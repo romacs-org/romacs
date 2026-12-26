@@ -23,7 +23,7 @@ impl Walk<'_> {
         };
         let slot = line.slot_at(byte);
         let (a, h, nominal, space) = self.metrics(slot);
-        let (ascent, height) = self.context.spacing.pad(cell.rise);
+        let (ascent, height) = self.context.room.spacing.pad(cell.rise);
         let end = cell.end.min(line.len());
         let shown = Shown::Composed { end, advance: cell.width };
         let step = self.box_step(slot, end, true, state.box_open, &mut 0);

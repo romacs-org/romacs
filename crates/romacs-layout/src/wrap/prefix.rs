@@ -15,7 +15,7 @@ impl Walk<'_> {
         let mut x = x0;
         // Leave one column for text so every row can make progress.
         let limit = self.context.last_x + self.context.shift - self.line.faces[0].metrics.2;
-        let spacing = self.context.spacing;
+        let spacing = self.context.room.spacing;
         let mut put = |ch, slot, glyph, shaped: Option<&ShapedCell>| {
             let (a, h, cell, space) = self.metrics(slot);
             let width = shaped.map_or_else(|| self.shown_advance(&glyph, slot, space, (x, x, x0)), |s| s.width);

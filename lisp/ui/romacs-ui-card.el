@@ -64,7 +64,14 @@ The boxes TEXT has already are drawn on it."
 
 (defun romacs-ui-box (&rest look)
   "The `romacs-block' of a box of LOOK, its plist, as :face, :edge, :rail,
-:radius, :extent and :id: for an overlay, or a list that draws one."
+:radius, :extent and :id: for an overlay, or a list that draws one.
+:pad is the room it keeps free around its lines, in pixels: N on every
+side, (SIDES . ENDS) beside them and over and under them, or (LEFT TOP
+RIGHT BOTTOM).  It moves the text, so a box with a :pad and nothing to draw
+is a margin.  An inline box keeps none, nor does a selection.  The box of
+an overlay is drawn in place of the text's boxes under it, whose room stays:
+no text moves unless that box has a :pad of its own, which then counts
+instead.  A `:align-to' counts from the inside of the room."
   (cons 'romacs-block look))
 
 (defun romacs-ui-block (text &rest look)

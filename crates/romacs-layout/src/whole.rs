@@ -37,7 +37,8 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
     let area = Rect::new(ox, oy + header, px::of(snapshot.width), body);
     let window = DisplayWindowId::new(i64::try_from(snapshot.id).map_err(|e| e.to_string())?);
     frame.set_draw_context(window, GlyphRowRole::Text, Some(area));
-    let chrome = Chrome { snapshot, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
+    let rooms = romacs_layout_input::Rooms::of(&snapshot.blocks, &snapshot.text.utf8);
+    let chrome = Chrome { snapshot, rooms: &rooms, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
     let (end, marks, rect) = walk::layout(&chrome, frame, resolver, padding, no_font)?;
     chrome.paint(frame, &end.rows, &marks, end.end == snapshot.text.utf8.len(), (cursor, rect), (oy, header))?;
     Ok(end)
@@ -158,9 +159,9 @@ impl WordBreaks {
     fn row_break(&mut self, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, last_x: f32, prefixes: &script::Prefixes) -> Option<usize> {
         let snapshot = chrome.snapshot;
         let text = &snapshot.text.utf8;
-        let stretch_at = |byte: usize| snapshot.stretches.binary_search_by_key(&byte, |s| s.byte).ok().map(|i| snapshot.stretches[i].width);
+        let stretch_at = |byte: usize| snapshot.stretches.binary_search_by_key(&byte, |s| s.byte).ok().map(|i| snapshot.stretches[i].width.inside(chrome.sides(byte)));
         let image_at = |byte: usize| snapshot.images.binary_search_by_key(&byte, |i| i.byte).ok().map(|i| snapshot.images[i]);
-        let (row, x0) = (self.row, chrome.gutter(self.row).0);
+        let (row, x0) = (self.row, chrome.text_left(self.row));
         let (mut x, mut hpos, mut may_wrap, mut wrap_at) = (x0, 0usize, false, None::<(usize, f32, bool)>);
         if !snapshot.prefixes.is_empty() { x += walk::prefix_width(prefixes, chrome, frame, row, self.continued.is_some(), last_x); }
         let mut inside = 0;
@@ -189,7 +190,7 @@ impl WordBreaks {
                 let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { last_x } else { x }, before));
                 self.box_open = open;
                 self.row = at;
-                self.continued = Some(self.continued.unwrap_or_default() + x);
+                self.continued = Some(self.continued.unwrap_or_default() + x - f32::from(chrome.sides(self.row).left));
                 return Some(at);
             }
             if !matches!(shown, Shown::Stretch(_)) || advance > 0.0 { hpos += 1; }

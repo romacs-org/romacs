@@ -36,6 +36,10 @@
 (defun resp-eval-mode-p ()
   (string-prefix-p "journey-eval" resp-mode))
 
+(defun resp-worker-mode-p ()
+  "Whether A's work runs on a worker, which `resp-ready' waits for."
+  (or (resp-eval-mode-p) (equal resp-mode "worker-order")))
+
 (defun resp-image-mode-p ()
   (string-prefix-p "journey-image" resp-mode))
 
@@ -342,6 +346,25 @@
   (setcdr progress 1)
   nil)
 
+(defun resp-run-worker (progress)
+  "Wait for a job on the worker `resp-ready' prepared, which ends once B is edited."
+  (let* ((worker (isolate-idle-worker nil))
+         (job (isolate-spawn
+               '(lambda (ready edited)
+                  (let ((end (+ (float-time) 6.0)) (n 0))
+                    (dotimes (_ 10000) (setq n (1+ n)))
+                    (write-region "ready" nil ready nil 'silent)
+                    (while (and (not (file-exists-p edited)) (< (float-time) end))
+                      (dotimes (_ 10000) (setq n (1+ n))))
+                    (if (file-exists-p edited) n 0)))
+               (expand-file-name "a-ready" resp-dir)
+               (expand-file-name "b-result" resp-dir))))
+    (unless (and worker (eq worker (isolate-future-isolate job)))
+      (error "The job did not take the prepared worker"))
+    (setcdr progress (isolate-await job 9))
+    (setcar progress 1))
+  nil)
+
 (defun resp-run-mode (progress)
   (cond
    ((string-prefix-p "browser-" resp-mode)
@@ -371,19 +394,7 @@
     (sleep-for 2.0)
     nil)
    ((equal resp-mode "worker-order")
-    (let ((job (isolate-spawn
-                '(lambda (ready edited)
-                   (let ((end (+ (float-time) 6.0)) (n 0))
-                     (dotimes (_ 10000) (setq n (1+ n)))
-                     (write-region "ready" nil ready nil 'silent)
-                     (while (and (not (file-exists-p edited)) (< (float-time) end))
-                       (dotimes (_ 10000) (setq n (1+ n))))
-                     (if (file-exists-p edited) n 0)))
-                (expand-file-name "a-ready" resp-dir)
-                (expand-file-name "b-result" resp-dir))))
-      (setcdr progress (isolate-await job 9))
-      (setcar progress 1))
-    nil)
+    (resp-run-worker progress))
    ((equal resp-mode "coop-order")
     (resp-run-coop-loop progress 120 0.025 4.0 "a-ready" (lambda () resp-b-recorded))
     nil)
@@ -572,7 +583,7 @@ Nothing else is scheduled, so the editor is idle until the output arrives."
 (defun resp-ready ()
   ;; Source boot belongs to setup.  The journey must exercise editing
   ;; during the computation, even when starting a worker takes longer.
-  (if (and (resp-eval-mode-p) (not (isolate-idle-worker nil)))
+  (if (and (resp-worker-mode-p) (not (isolate-idle-worker nil)))
       (run-at-time 0.02 nil #'resp-ready)
     (resp-write-whole "ready" (format "%d\n" (frame-pixel-width)))))
 
@@ -614,7 +625,7 @@ Nothing else is scheduled, so the editor is idle until the output arrives."
   (setq command-error-function #'resp-command-error)
   (add-hook 'pre-command-hook #'resp-pre-command)
   (add-hook 'post-command-hook #'resp-post-command)
-  (when (resp-eval-mode-p) (isolate-warm nil))
+  (when (resp-worker-mode-p) (isolate-warm nil))
   (resp-ready))
 
 (run-at-time 0 nil #'resp-setup)

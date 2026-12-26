@@ -412,9 +412,8 @@ impl Vm {
         let vscroll = self.window(window)?.vscroll_px;
         let opts = crate::layout_view::QueryOpts { body_height: Some(px::of(body_px)), vscroll_px: Some(vscroll), point_byte: Some(point), width: None };
         let q = romacs_layout_input::Query::Visible { start, pos: Some(point) };
-        if self.is_plain_for_query(window, buffer)? {
-            return Ok(match self.query_plain(window, buffer, opts, q)? { Some(romacs_layout_input::Reply::Visible(p)) => p, _ => None });
-        }
+        if self.is_plain_for_query(window, buffer)?
+            && let Some(romacs_layout_input::Reply::Visible(place)) = self.query_plain(window, buffer, opts, q)? { return Ok(place); }
         let screen_rows = self.rows_held(window, body_px.saturating_add(vscroll))?.saturating_add(2);
         let (_, to, shown) = self.shown_span_around(window, buffer, start, point, 0, crate::motion::Below::Screen(screen_rows))?;
         if point >= shown.range.end && to < self.shown_text(buffer)?.accessible().end.0 { return Ok(None); }
@@ -515,6 +514,8 @@ impl Step {
     /// cursor, except at end of line where it leaves four columns clear.
     fn position(self, scroll: Viewport, place: PointPlace, current_line: bool,
                 width: u32, column: u32, margin: i64) -> i64 {
+        // The room a box keeps on the right is no place for point.
+        let width = width.saturating_sub(px::extent(place.right));
         let place = from_leading_edge(place, width);
         let column = i64::from(column);
         let width = i64::from(width);

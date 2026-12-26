@@ -4,18 +4,21 @@
 //! the bands around them. The rows come from the line cache; what depends
 //! on the window (its start, its scroll, its height, point) is worked out
 //! here on each layout, a row at a time.
+mod geom;
+
+pub(crate) use geom::WrapGeom;
 use crate::faces::{self, Shows, Table};
 use crate::fringe::{self, RowMarks};
 use crate::line::{LineText, LineView, Lines};
 use crate::rows::{Cache, drawn};
 use crate::faces::Faces;
-use crate::wrap::{Ask, Clip, Context, Mode, Pointed, Restart, Row as Wrapped, Started, Walk, Walked};
+use crate::wrap::{Ask, Clip, Context, Pointed, Restart, Row as Wrapped, Started, Walk, Walked};
 use crate::{CursorRect, Metrics, add_cursor, frozen, ink, px};
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole};
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
-use romacs_layout_input::{FaceHandle, Hscroll, LineNumbers, LineWrap, PointPlace, Row, Spacing, TextSlice, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, LineNumbers, PointPlace, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
 
 /// What a layout works with beside its snapshot: the lines kept, the
 /// faces realised, and the fonts.
@@ -52,6 +55,8 @@ struct Pass<'a> {
     shown: Vec<Shows>,
     /// Faces kept regardless of text usage (band faces, fringe bitmaps, extends).
     keep: Vec<bool>,
+    /// The room its boxes keep free in its lines.
+    rooms: Rooms,
     /// The first line's start.
     from: usize,
 }
@@ -71,7 +76,7 @@ impl<'a> Pass<'a> {
         Pass {
             snapshot, table: Table::new(&snapshot.faces), view: LineView::default(),
             lines: Lines::from(snapshot, from), seen: vec![], slots: vec![],
-            shown: vec![], keep: build_keep(snapshot), from,
+            shown: vec![], keep: build_keep(snapshot), rooms: Rooms::of(&snapshot.blocks, &snapshot.text.utf8), from,
         }
     }
 
@@ -166,11 +171,12 @@ fn merge(shown: &mut [Shows], line: &LineText, slots: &[u32]) {
 }
 
 /// A row as a window shows it: the line it is of, the wrapped row, its
-/// top, and the scroll and gutter of its line.
+/// glyphs' top and the row's, and the scroll and gutter of its line.
 struct Placed {
     seen: Seen,
     row: Wrapped,
     y: f32,
+    top: f32,
     shift: f32,
     /// X of the truncation glyph on the side scrolled out of view.
     scroll_mark: Option<f32>,
@@ -179,13 +185,15 @@ struct Placed {
 impl Placed {
     /// The row as a block's box needs it, in a text AREA, no
     /// prefix before it when BARE.
-    fn line(&self, area: Rect, bare: bool) -> crate::blocks::Line {
+    fn line(&self, area: Rect, bare: bool, sides: Sides) -> crate::blocks::Line {
         let (seen, row) = (&self.seen, &self.row);
         let origin = area.x + if seen.rtl { self.shift } else { -self.shift };
         let text_end = if row.continued { seen.start + row.end } else { seen.end };
+        let (over, under) = sides.ends(row.restart.at == 0, !row.continued);
         crate::blocks::Line {
             bytes: seen.start + row.restart.at..text_end + usize::from(!row.continued && seen.newline), text_end,
-            top: area.y + self.y, bottom: area.y + self.y + row.height,
+            top: area.y + self.top, bottom: area.y + self.top + row.height,
+            room: crate::blocks::Around { sides, over, under },
             origin, left: bare.then_some(origin + row.x0), right: origin + row.pen, rtl: seen.rtl,
             row: row.ops.clone(), reordered: row.spans.is_some(),
         }
@@ -200,61 +208,6 @@ struct View {
     placed: Vec<Placed>,
     cursor: Option<CursorRect>,
     reached_end: bool,
-}
-
-/// Shared line-wrapping geometry for both `window.rs` and `query.rs`.
-pub(crate) struct WrapGeom {
-    pub(crate) width: f32,
-    pub(crate) truncate: bool,
-    pub(crate) word: bool,
-    pub(crate) special: char,
-    pub(crate) left_glyph: char,
-    glyphs_mark: [bool; 2],
-    special_width: f32,
-    dollar: f32,
-    pub(crate) tab_width: u32,
-    pub(crate) numbers_cell: f32,
-    spacing: Spacing,
-}
-
-impl WrapGeom {
-    #[expect(clippy::too_many_arguments, reason = "shared window wrap geometry computed once per pass")]
-    pub(crate) fn new(
-        width: u32, wrap: LineWrap, hscroll: Hscroll, (tab_width, spacing): (u32, Spacing),
-        fringes: [u32; 2], line_glyphs: [Option<char>; 2], numbers_cell: f32,
-        default: &faces::Realized, kept: &mut Kept,
-    ) -> Self {
-        let truncate = wrap == LineWrap::Truncate || !hscroll.is_zero();
-        let word = wrap == LineWrap::Word && !truncate;
-        let [truncation, continuation] = line_glyphs;
-        let special = if truncate { truncation.unwrap_or('$') } else { continuation.unwrap_or('\\') };
-        let glyphs_mark = fringes.map(|width| width == 0);
-        let special_width = if glyphs_mark.contains(&true) { default.advance(special, kept.faces, kept.fonts) } else { 0.0 };
-        let left_glyph = truncation.unwrap_or('$');
-        let dollar = if glyphs_mark.contains(&true) { default.advance(left_glyph, kept.faces, kept.fonts) } else { 0.0 };
-        Self { width: px::of(width), truncate, word, special, left_glyph, glyphs_mark, special_width, dollar, tab_width, numbers_cell, spacing }
-    }
-
-    /// Each missing fringe costs space on its own physical side. A
-    /// continuation takes the left fringe in a right-to-left paragraph.
-    pub(crate) fn directed(&self, mut context: Context, rtl: bool) -> Context {
-        let leading = usize::from(rtl);
-        context.glyphs_mark = self.glyphs_mark[1 - leading];
-        context.last_x = self.width - if context.glyphs_mark { self.special_width } else { 0.0 };
-        context.dollar = if self.glyphs_mark[leading] { self.dollar } else { 0.0 };
-        context
-    }
-
-    pub(crate) fn context(&self, line_numbers: Option<&LineNumbers>, line_start: usize, shift: f32, ghosts: Option<std::rc::Rc<[u64]>>) -> Context {
-        self.directed(Context {
-            width: self.width,
-            mode: if self.truncate { Mode::Truncate } else if self.word { Mode::Word } else { Mode::Window },
-            last_x: self.width, glyphs_mark: false, special: self.special,
-            left_glyph: self.left_glyph, dollar: 0.0, tab_width: self.tab_width,
-            x0: gutter(line_numbers, self.numbers_cell, line_start).0,
-            number_cell: self.numbers_cell, numbered: line_numbers.is_some(), shift, spacing: self.spacing, ghosts,
-        }, false)
-    }
 }
 
 /// The window's own inputs, read once.
@@ -344,6 +297,7 @@ fn validate_prefixes(snapshot: &WindowSnapshot) -> Result<(), String> {
 /// Line numbers take each row's first glyphs, its line's label or as many
 /// blanks, in cells of their face: the gutter's width at BYTE, the label
 /// when a row starting there starts its line, whether it is point's line.
+#[inline]
 pub(crate) fn gutter(line_numbers: Option<&LineNumbers>, cell: f32, byte: usize) -> (f32, Option<&str>, bool) {
     let Some(numbers) = line_numbers else { return (0.0, None, false) };
     let at = numbers.labels.partition_point(|(b, ..)| *b <= byte);
@@ -438,7 +392,7 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
             crate::glyph(frame, layout.geom.left_glyph, ox + x, oy + placed.y, spaced, FaceId::new(face_base));
         }
     }
-    let chrome = crate::chrome::Chrome { snapshot, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
+    let chrome = crate::chrome::Chrome { snapshot, rooms: &pass.rooms, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
     let above = chrome.paint(frame, &view.end.rows, &view.marks, view.reached_end, (cursor, view.cursor), (top, header))?;
     *next_face = next.max(above);
     Ok(view.end)
@@ -453,9 +407,11 @@ pub(crate) fn spaced(spacing: Spacing, (ascent, height, cell, space): Metrics) -
 /// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, on the rows PLACED
 /// there. Only a byte inside a row is looked for by walking it.
 fn blocks(snapshot: &WindowSnapshot, frame: &Frame, (window, area): (DisplayWindowId, Rect), placed: &[Placed], pass: &mut Pass, kept: &mut Kept) -> Result<Vec<TextBlock>, String> {
-    let Some(gutter) = placed.first().map(|first| first.row.x0) else { return Ok(vec![]) };
-    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty())).collect();
-    crate::blocks::boxes(snapshot, (window, area, gutter), &lines, &mut |at, byte| {
+    let room = |placed: &Placed| frame.geom.beside(snapshot.line_numbers.as_ref(), placed.seen.start, pass.rooms.at(placed.seen.start));
+    let Some(gutter) = placed.first().map(|first| room(first).0) else { return Ok(vec![]) };
+    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), room(placed).1)).collect();
+    let outside: Vec<_> = (0..snapshot.blocks.len()).map(|at| pass.rooms.outside(at)).collect();
+    crate::blocks::boxes(snapshot, &outside, (window, area, gutter), &lines, &mut |at, byte| {
         let Placed { seen, row, .. } = &placed[at];
         let context = context_of(snapshot, frame, pass, seen, kept)?;
         let shown = Shown { seen: *seen, layout: 0, context, point: None, body: frame.body_height, paint: false };
@@ -487,7 +443,7 @@ fn context_of(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, seen: &
         }
         ghosts = bits.iter().any(|&word| word != 0).then(|| bits.into());
     }
-    let context = frame.geom.context(snapshot.line_numbers.as_ref(), seen.start, shift, ghosts);
+    let context = frame.geom.context(snapshot.line_numbers.as_ref(), (seen.start, pass.rooms.at(seen.start)), shift, ghosts);
     Ok(frame.geom.directed(context, seen.rtl))
 }
 
@@ -530,10 +486,13 @@ impl Shown {
         with(&mut walk)
     }
 
+    /// Where the glyphs are of a row at Y, the line's FIRST or a later one.
+    fn clip(&self, first: bool, y: f32) -> Clip { Clip { y: y + self.context.room.sides.ends(first, false).0, body: self.body } }
+
     /// A top cut that drops a glyph can also change the settled baseline.
     /// Walk the row again for its place unless every glyph survives.
     fn kept(&self, kept: &mut Kept, index: usize, y: f32) -> Result<Option<Got>, String> {
-        let clip = Clip { y, body: self.body };
+        let clip = self.clip(index == 0, y);
         let Some(row) = kept.cache.row(self.seen.key, self.layout, index, self.paint.then_some(clip), kept.faces, kept.fonts)? else { return Ok(None) };
         let next = if row.continued { Next::Kept(index + 1) } else { Next::Done };
         if clip.keeps(&row) {
@@ -559,7 +518,7 @@ impl Shown {
     /// with what follows it and point when it is on it. MIXED: a glyph of
     /// another font's metrics was on the rows above the window's start.
     fn loose(&self, kept: &mut Kept, restart: &Restart, mixed: bool, y: f32) -> Result<(Wrapped, Option<Restart>, Option<Pointed>), String> {
-        let clip = Some(Clip { y, body: self.body });
+        let clip = Some(self.clip(restart.at == 0, y));
         let point = self.point;
         self.walk(kept, |walk| {
             let standing = walk.standing(restart, mixed);
@@ -744,12 +703,12 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
                 let mark = if last { RowMarks::last(continuation, scrolled, row.truncated) } else { RowMarks::wrapped(continuation) };
                 marks.push(mark.directed(seen.rtl));
                 if let Some(pointed) = pointed {
-                    let (dy, height) = pointed.cursor(&row);
+                    let (dy, height) = pointed.cursor(&row, &shown.context);
                     cursor = Some((pointed.rect.0, y + dy, pointed.rect.1, height, pointed.rect.3, pointed.cell, pointed.rtl));
                 }
-                if paint { placed.push(shown.placed(row, y, last && scrolled && y + default.1 > 0.0)); }
+                if paint { placed.push(shown.placed(row, y, last && scrolled, default.1)); }
             } else if let Some(pointed) = pointed {
-                cursor = Some((pointed.rect.0, y, pointed.rect.1, pointed.rect.2, pointed.rect.3, pointed.cell, pointed.rtl));
+                cursor = Some((pointed.rect.0, y + shown.context.ends(&row).0, pointed.rect.1, pointed.rect.2, pointed.rect.3, pointed.cell, pointed.rtl));
             }
             y += row_height;
             if ends_text { count(kept, wrapped); break 'lines true; }
@@ -769,10 +728,12 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
 }
 
 impl Shown {
-    fn placed(&self, row: Wrapped, y: f32, scrolled: bool) -> Placed {
+    /// ROW with its top at TOP. A mark HEIGHT tall says it is SCROLLED.
+    fn placed(&self, row: Wrapped, top: f32, scrolled: bool, height: f32) -> Placed {
         let width = self.context.left_mark();
-        let scroll_mark = (scrolled && width > 0.0).then_some(if self.seen.rtl { self.context.width - width } else { row.x0 });
-        Placed { seen: self.seen, y, shift: self.context.shift, scroll_mark, row }
+        let y = top + self.context.ends(&row).0;
+        let scroll_mark = (scrolled && width > 0.0 && y + height > 0.0).then_some(if self.seen.rtl { self.context.width - width } else { row.x0 });
+        Placed { seen: self.seen, y, top, shift: self.context.shift, scroll_mark, row }
     }
 }
 
@@ -787,6 +748,6 @@ fn count(kept: &mut Kept, before: u64) {
 fn invalid_placeholder_offset_is_rejected_without_overflow() {
     use romacs_layout_input::{Stretch, StretchWidth};
     let mut snapshot = crate::metrics_snapshot(&crate::test_fonts::face("monospace", 16.0));
-    snapshot.stretches.push(Stretch { byte: usize::MAX, width: StretchWidth::AlignTo(1), tree: None, rule: None });
+    snapshot.stretches.push(Stretch { byte: usize::MAX, width: StretchWidth::AlignTo(1, romacs_layout_input::AlignEdge::Left), tree: None, rule: None });
     assert!(crate::window::validate(&snapshot).is_err());
 }

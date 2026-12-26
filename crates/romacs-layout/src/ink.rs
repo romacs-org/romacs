@@ -26,15 +26,20 @@ impl crate::Shown {
     }
 }
 
-/// A numbered row shares its clip with the gutter. Crop the image source
-/// and its background together, leaving the full advance for point motion.
-pub(crate) fn crop_image(mut image: InlineImage, cut: f32) -> InlineImage {
-    let pixels = px::truncate(cut);
+/// A numbered row shares its clip with the gutter, and a row in a box with
+/// the room beside it. Crop the image source and its background together, by
+/// LEFT and RIGHT, leaving the full advance for point motion.
+pub(crate) fn crop_image(mut image: InlineImage, (left, right): (f32, f32)) -> InlineImage {
+    let pixels = px::truncate(left);
     let body = pixels.saturating_sub(image.body_x).max(0).min(image.source.2);
     image.width = image.width.saturating_sub(pixels);
     image.body_x = image.body_x.saturating_sub(pixels).max(0);
     image.source.0 = image.source.0.saturating_add(body);
     image.source.2 -= body;
+    if right > 0.0 {
+        image.width = image.width.saturating_sub(px::truncate(right.ceil())).max(0);
+        image.source.2 = image.source.2.min(image.width.saturating_sub(image.body_x).max(0));
+    }
     image
 }
 

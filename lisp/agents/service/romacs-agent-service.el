@@ -311,16 +311,17 @@ from a client, of which none is defined, is ignored."
 
 (defun romacs-agent-service--history (rpc params)
   "`agents/session.history': session ID's record units with AFTER < seq
-<= UPTO, or, with no AFTER, its last turns up to UPTO."
+<= UPTO, or, with no AFTER, its last turns up to UPTO, its last record
+unless given."
   (let* ((id (gethash "id" params))
-         (upto (gethash "upto" params))
+         (session (romacs-agent-service--read-session id))
+         (upto (or (gethash "upto" params) (romacs-agent-service--last-seq session)))
          (after (gethash "after" params))
          (turns (let ((n (gethash "turns" params))) (if (and (integerp n) (> n 0)) (min n 50) 3)))
          (records (let ((n (gethash "records" params)))
                     (if (and (integerp n) (> n 0))
                         (min n romacs-agent-service--records)
-                      romacs-agent-service--records)))
-         (session (romacs-agent-service--read-session id)))
+                      romacs-agent-service--records))))
     (unless (and (integerp upto) (or (null after) (and (integerp after) (<= after upto))))
       (romacs-agent-service--fail -32602 "bad-params" "upto, and after when given, are seqs, after <= upto"))
     (romacs-agent-service-history-read

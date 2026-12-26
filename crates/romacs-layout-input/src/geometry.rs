@@ -50,7 +50,7 @@ pub enum RowCoverage {
 /// which a truncated row keeps inside the text area (`set_cursor_from_row`
 /// puts it on the glyph past the row's last position); `LINE_X`, where point
 /// is on its line laid out unscrolled and infinitely wide, from the
-/// line's start; GUTTER, the line number's width before the text; whether
+/// line's start; GUTTER, what stands before the text; whether
 /// the row is TRUNCATED on the LEFT (scrolled) or RIGHT; and whether point
 /// is `AT_EOL`, on its line's newline or the text's end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, romacs_snapshot::Snapshot)]
@@ -61,6 +61,8 @@ pub struct PointPlace {
     pub x: f32,
     pub line_x: f32,
     pub gutter: f32,
+    /// The room a box keeps right of the line.
+    pub right: f32,
     pub truncated_left: bool,
     pub truncated_right: bool,
     pub at_eol: bool,

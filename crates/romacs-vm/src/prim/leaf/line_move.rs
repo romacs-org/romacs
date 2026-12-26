@@ -73,7 +73,7 @@ impl Leaf<'_> {
     }
 
     /// Point's x on its row as paint draws it, in canonical columns (GNU:
-    /// `posn-at-point` less the line numbers, over `frame-char-width`);
+    /// `posn-at-point` less what stands before the text, over `frame-char-width`);
     /// with no layout host, its column.
     fn point_columns(&mut self, window: Value) -> std::result::Result<Value, Fault> {
         let (buffer, point) = (self.current_buffer()?, self.point()?);
@@ -81,7 +81,7 @@ impl Leaf<'_> {
         let column = self.windows().text_area(window, "line-move")?.column.max(1) as f32;
         let place = self.vm.showing(window, buffer, |vm| vm.point_place(window, byte)).map_err(|e| self.vm.rows_fault(e))?;
         let cols = match place {
-            Some(p) => f64::from(if p.truncated_right { p.line_x } else { p.x - p.gutter } / column),
+            Some(p) => f64::from((if p.truncated_right { p.line_x } else { p.x } - p.gutter) / column),
             None => self.native_current_column()?.integer_value().unwrap_or(0) as f64,
         };
         Ok(self.float(cols))

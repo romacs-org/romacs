@@ -62,7 +62,7 @@ fn a_mixed_line_wraps_and_scrolls_like_a_fresh_walk() {
         let mut snapshot = window(text);
         snapshot.width = 84;
         let space = text.find(' ').unwrap();
-        snapshot.stretches.push(Stretch { byte: space, width: StretchWidth::AlignTo(58), tree: None, rule: None });
+        snapshot.stretches.push(Stretch { byte: space, width: StretchWidth::AlignTo(58, romacs_layout_input::AlignEdge::Left), tree: None, rule: None });
         for (wrap, shift) in [(LineWrap::Window, 0), (LineWrap::Word, 0), (LineWrap::Truncate, 13)] {
             snapshot.wrap = wrap;
             snapshot.hscroll = Hscroll::uniform(shift);
