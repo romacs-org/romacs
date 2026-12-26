@@ -142,6 +142,15 @@
       (should (equal (romacs-pgtk-primary) "theirs"))
       (dolist (_ '(1 2)) (should-not (pgtk-selection-owner-p 'PRIMARY))))))
 
+(ert-deftest romacs-primary-a-selection-made-while-asking-is-kept ()
+  (let ((romacs-pgtk--selections (list (cons 'PRIMARY "old"))) (romacs-pgtk--offered (list (cons 'PRIMARY "old"))))
+    (cl-letf (((symbol-function 'romacs-pgtk--frame) #'ignore)
+              ((symbol-function 'romacs--primary-offer) #'ignore)
+              ((symbol-function 'romacs--clipboard-text)
+               (lambda (&rest _) (pgtk-own-selection-internal 'PRIMARY "new") "theirs")))
+      (should (pgtk-selection-owner-p 'PRIMARY))
+      (should (equal (alist-get 'PRIMARY romacs-pgtk--selections) "new")))))
+
 (provide 'romacs-primary-tests)
 
 ;;; romacs-primary-tests.el ends here

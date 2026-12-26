@@ -31,24 +31,28 @@ function.")
 (defvar romacs-pgtk--offered nil
   "Alist of (SELECTION . TEXT) this session last put on the desktop.")
 
+(defun romacs-pgtk--offered (selection)
+  "The text this session last put on the desktop as SELECTION, or nil."
+  (cdr (assq selection romacs-pgtk--offered)))
+
 (defun romacs-pgtk--desktop (selection)
-  "The text of the desktop's SELECTION, nil for none."
-  (romacs--clipboard-text (eq selection 'PRIMARY)))
+  "The text of the desktop's SELECTION, nil for none.
+If it is anything but the text this session put there (other text, no
+text, or something not text), another program owns it, and this session's
+entry goes.  A selection this session made while its owner was asked stays."
+  (let* ((offered (romacs-pgtk--offered selection))
+         (text (romacs--clipboard-text (eq selection 'PRIMARY))))
+    (when (and offered (not (equal text offered)) (eq offered (romacs-pgtk--offered selection)))
+      (setq romacs-pgtk--selections (assq-delete-all selection romacs-pgtk--selections)
+            romacs-pgtk--offered (assq-delete-all selection romacs-pgtk--offered)))
+    text))
 
 (defun romacs-pgtk--owned (selection)
   "SELECTION's (SELECTION . VALUE) entry while this session owns it.
-Once the desktop's holds anything but the text this session put there
-\(other text, no text, or something not text), another program owns it,
-and this session's entry goes; one that cannot be read changes nothing."
-  (let ((entry (assq selection romacs-pgtk--selections))
-        (offered (assq selection romacs-pgtk--offered)))
-    (when (and entry offered)
-      (let ((desktop (condition-case nil (romacs-pgtk--desktop selection) (error 'unread))))
-        (unless (or (eq desktop 'unread) (equal desktop (cdr offered)))
-          (setq romacs-pgtk--selections (assq-delete-all selection romacs-pgtk--selections)
-                romacs-pgtk--offered (assq-delete-all selection romacs-pgtk--offered)
-                entry nil))))
-    entry))
+A desktop's that cannot be read changes nothing."
+  (when (and (assq selection romacs-pgtk--selections) (romacs-pgtk--offered selection))
+    (ignore-errors (romacs-pgtk--desktop selection)))
+  (assq selection romacs-pgtk--selections))
 
 (defun romacs-pgtk-primary ()
   "The text of the desktop's primary selection, nil for none.
