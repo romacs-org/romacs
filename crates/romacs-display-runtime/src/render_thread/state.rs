@@ -86,7 +86,7 @@ pub(super) struct RenderApp {
     pub(super) clipboard: Result<ClipboardService, String>,
 
     pub(super) gpu: Option<RenderGpuContext>,
-    pub(super) gpu_startup: Option<super::gpu_startup::PendingGpu>,
+    pub(super) gpu_startup: Option<super::gpu_startup::GpuStartup>,
     /// Every GPU startup worker's thread, joined when the app is dropped.
     pub(super) gpu_workers: super::gpu_startup::GpuWorkers,
     /// Last usable editor area for recreating a window during GPU startup.
