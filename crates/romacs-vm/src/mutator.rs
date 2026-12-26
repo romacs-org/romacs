@@ -186,15 +186,9 @@ pub(crate) struct Mutator {
     /// macro raised after catching a quit (`quit_watched`).
     // GC_CLASS(Free)
     pub(crate) quit_unwinding: bool,
-    /// A call the host made between commands has not ended (`Vm::in_host_lisp`).
+    /// The calls the host makes into Lisp between commands.
     // GC_CLASS(Free)
-    pub(crate) host_lisp: bool,
-    /// How many quits a C-g raised, whatever became of them.
-    // GC_CLASS(Free)
-    pub(crate) user_quits: u64,
-    /// How many of the host's calls a C-g ended.
-    // GC_CLASS(Free)
-    pub(crate) host_quits: u64,
+    pub(crate) host_lisp: crate::host_lisp::HostLisp,
     /// What leaves is a cleanup's own escape, not the quit `quit_unwinding`
     /// marks: `Vm::as_wait` reports it as the Lisp's error. A protect
     /// region's landing sets it (`cleanup_begins`), its resume restores it
@@ -314,9 +308,7 @@ impl Mutator {
             propagate_next: false,
             quit: gap_probe::as_hosted(std::sync::Arc::default()),
             quit_unwinding: false,
-            host_lisp: false,
-            user_quits: 0,
-            host_quits: 0,
+            host_lisp: crate::host_lisp::HostLisp::default(),
             quit_replaced: false,
             rooted_write: false,
             parkable: false,

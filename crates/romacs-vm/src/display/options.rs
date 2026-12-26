@@ -204,10 +204,10 @@ impl Vm {
         let slot = self.slot("#:vm2-window-buffer");
         self.set_var(root, window);
         self.set_var(slot, self.window(window)?.buffer);
-        let (forced, quits) = (self.window(window)?.viewport.force_start, self.mutator.host_quits);
+        let (forced, quits) = (self.window(window)?.viewport.force_start, self.mutator.host_lisp.ended);
         let outcome = self.snapshot_window_inner(root, slot, width, height)
             .and_then(|snapshot| self.project_caret(self.var(root), snapshot));
-        if self.mutator.host_quits != quits || outcome.as_ref().is_err_and(|e| e == romacs_layout_input::cancel::STOPPED) {
+        if self.mutator.host_lisp.ended != quits || outcome.as_ref().is_err_and(|e| e == romacs_layout_input::cancel::STOPPED) {
             self.redisplay_again(self.var(root), forced);
         }
         self.set_var(root, Value::UNBOUND);

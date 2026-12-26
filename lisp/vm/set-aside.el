@@ -12,6 +12,11 @@
 ;; aside: the display does without it in that buffer, until it is gone from
 ;; the hook or the mode line format it was in, as it is once its mode is
 ;; turned off.
+;;
+;; Some Lisp is only ended, by a second C-g each time it runs: a function
+;; that handles the quit itself, `window-scroll-functions', which is called
+;; as a whole, `window-state-change-hook', the tab bar's row, and an (:eval
+;; FORM) that another one's value holds.
 
 ;;; Code:
 

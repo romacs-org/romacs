@@ -259,7 +259,7 @@ impl Vm {
         if flag == throw_on_input {
             return (Some(Escape::Throw(flag, Value::TRUE)), expired);
         }
-        self.mutator.user_quits += 1;
+        self.mutator.host_lisp.user_quits += 1;
         let quit = self.intern("quit");
         (Some(Escape::Signal(quit, Value::NIL)), expired)
     }

@@ -19,9 +19,20 @@ const QUIT: &str = "(lambda (form) (let ((inhibit-message t)) (message \"Quit du
 /// again at the next frame.
 const STUCK: Duration = Duration::from_secs(1);
 
-/// What the call's end needs: when it began and `Mutator::user_quits` then,
+/// What a mutator knows of these calls.
+#[derive(Default)]
+pub(crate) struct HostLisp {
+    /// One has not ended (`Vm::in_host_lisp`).
+    running: bool,
+    /// How many quits a C-g raised, in one or not, whatever became of them.
+    pub(crate) user_quits: u64,
+    /// How many of the native ones (`Vm::host_lisp`) a C-g ended.
+    pub(crate) ended: u64,
+}
+
+/// What the call's end needs: when it began and `HostLisp::user_quits` then,
 /// and what it puts back. That is, for a call that found the evaluator idle,
-/// (`inhibit-quit` . `Mutator::host_lisp`) and `quit-flag` as they were, and
+/// (`inhibit-quit` . `HostLisp::running`) and `quit-flag` as they were, and
 /// nil for one inside another. A quit asked for before it is
 /// not the call's, and an `inhibit-quit` of the host's own (`safe_run_hooks`)
 /// is not meant for the function.
@@ -34,7 +45,7 @@ pub(crate) struct Ended { pub(crate) quit: bool, pub(crate) stuck: bool }
 impl Vm {
     /// Whether the evaluator runs such a call. The commands of a recursive
     /// edit in one are the user's, and what its wait displays a call of its own.
-    pub(crate) fn in_host_lisp(&self) -> bool { self.mutator.host_lisp && self.mutator.quit.non_command() }
+    pub(crate) fn in_host_lisp(&self) -> bool { self.mutator.host_lisp.running && self.mutator.quit.non_command() }
 
     /// Whether a call the host makes now is the display's own, or one inside
     /// such a call, and no command's or timer's.
@@ -44,12 +55,12 @@ impl Vm {
     pub(crate) fn host_lisp_begins(&mut self) -> Held {
         // HOST(quit::clock): when the call began, to know a stuck one by
         let began = Value::integer(crate::quit::clock()).unwrap_or(Value::NIL);
-        let quits = Value::integer(self.mutator.user_quits).unwrap_or(Value::NIL);
+        let quits = Value::integer(self.mutator.host_lisp.user_quits).unwrap_or(Value::NIL);
         if self.in_host_lisp() { return [began, quits, Value::NIL, Value::NIL]; }
         let [flag, inhibit, _] = self.quit_variables();
         self.set_quit_variables([Value::NIL; 2]);
         self.enter_non_command_busy();
-        let outer = if std::mem::replace(&mut self.mutator.host_lisp, true) { Value::TRUE } else { Value::NIL };
+        let outer = if std::mem::replace(&mut self.mutator.host_lisp.running, true) { Value::TRUE } else { Value::NIL };
         [began, quits, self.alloc_cons(inhibit, outer), flag]
     }
 
@@ -58,13 +69,13 @@ impl Vm {
     /// if one quit in it: Lisp that cleans up after a quit signals it again
     /// (`jit-lock-function`), which `quit_unwinding` does not tell from its own.
     pub(crate) fn host_lisp_ends(&mut self, [began, quits, held, flag]: Held, failed: bool) -> Ended {
-        let quit = failed && Value::integer(self.mutator.user_quits).is_ok_and(|now| now != quits);
+        let quit = failed && Value::integer(self.mutator.host_lisp.user_quits).is_ok_and(|now| now != quits);
         // HOST(quit::clock): how long the call ran
         let ran = began.integer_value().and_then(|began| u64::try_from(began).ok()).map_or(0, |began| crate::quit::clock().saturating_sub(began));
         if let Some((inhibit, outer)) = self.cons_pair_if(held) {
             let left = self.quit_variables()[0];
             self.set_quit_variables([inhibit, if flag == Value::NIL { left } else { flag }]);
-            self.mutator.host_lisp = outer != Value::NIL;
+            self.mutator.host_lisp.running = outer != Value::NIL;
             self.leave_busy();
         }
         Ended { quit, stuck: quit && Duration::from_nanos(ran) >= STUCK }
@@ -89,7 +100,7 @@ impl Vm {
         let outcome = run(self);
         if let Ok(value) = outcome { self.mutator.quit_unwinding = false; self.set_rooted(&frame, 4, value); }
         let ended = self.host_lisp_ends([0, 1, 2, 3].map(|i| self.rooted(&frame, i)), outcome.is_err());
-        if ended.quit { self.mutator.host_quits += 1; }
+        if ended.quit { self.mutator.host_lisp.ended += 1; }
         self.mutator.quit_unwinding = outer;
         let outcome = outcome.map(|_| self.rooted(&frame, 4));
         self.drop_frame(frame);
