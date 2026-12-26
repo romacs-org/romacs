@@ -57,8 +57,8 @@ shows, as none is known not to match; or nil, by what is known of them here."
   (when (hash-table-p (romacs-mail-tree--answer)) (romacs-mail-tree--answer)))
 
 (defun romacs-mail-tree--terms (filter)
-  "Return FILTER's words, downcased; `tag:T' words match a tag."
-  (and filter (split-string (downcase filter) nil t)))
+  "Return FILTER's words without case or accents; `tag:T' words match a tag."
+  (and filter (split-string (romacs-search-fold filter) nil t)))
 
 (defun romacs-mail-tree--text-terms (filter)
   "Return FILTER's words that match text, not tags."
@@ -68,7 +68,7 @@ shows, as none is known not to match; or nil, by what is known of them here."
   "Return a predicate over rows for FILTER and sender ONLY, or nil when neither.
 A row matches when it is from ONLY, has every `tag:T' of FILTER as a tag,
 and FILTER's words: as FOUND (a hash table of message ids) says, else
-each in its author, subject or snippet."
+each in its author, subject or snippet, whatever its case or accents."
   (let ((terms (romacs-mail-tree--terms filter)))
     (when (or terms only)
       (lambda (row)
@@ -77,11 +77,11 @@ each in its author, subject or snippet."
               (lambda (term)
                 (cond
                  ((string-prefix-p "tag:" term)
-                  (member (substring term 4) (romacs-mail-message-tags row)))
+                  (member (substring term 4) (mapcar #'romacs-search-fold (romacs-mail-message-tags row))))
                  (found (gethash (gethash "id" row) found))
                  (t (cl-some (lambda (key)
                                (let ((text (gethash key row)))
-                                 (and (stringp text) (string-search term (downcase text)))))
+                                 (and (stringp text) (romacs-search-folded term text))))
                              '("name" "from" "subject" "snippet")))))
               terms))))))
 

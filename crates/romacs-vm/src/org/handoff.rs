@@ -4,35 +4,28 @@
 //! [`super::scanner_cache::ScanCache::hand_over`] gives up its whole section.
 #![forbid(unsafe_code)]
 
-use super::elements::{is_blank_line, is_clock_line, line_bounds, skip_indent, starts_with_ignore_ascii_case, trim_end_ws};
+use super::elements::{is_clock_line, line_bounds, skip_indent, starts_with_ignore_ascii_case, trim_end_ws};
 use super::{OrgInterrupted, OrgPoll};
 
 /// Whether only the Lisp parser reads `line` right: a border of a `table.el`
-/// table or a clock line out of the usual form.
+/// table, a clock line out of the usual form or a block whose name has a colon,
+/// a keyword too.
 pub(super) fn needs_lisp(line: &[u8]) -> bool {
     let rest = trim_end_ws(&line[skip_indent(line)..]);
     match rest.first() {
         Some(b'+') => is_table_el_border(rest),
         Some(b'c' | b'C') => starts_with_ignore_ascii_case(rest, b"clock:") && !(is_clock_line(line) && is_plain_clock(rest)),
+        Some(b'#') if starts_with_ignore_ascii_case(rest, b"#+begin_") => {
+            rest.iter().take_while(|b| !b.is_ascii_whitespace()).any(|&b| b == b':')
+        }
         _ => false,
     }
 }
 
-/// Whether a line of `bytes` is blank but for a carriage return, which Lisp
-/// takes for text inside an element and for a blank line below it.
-pub(super) fn has_returned_blank(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {
-    let mut pos = 0;
-    while let Some(found) = memchr::memchr(b'\r', &bytes[pos..]) {
-        poll.tick()?;
-        let at = pos + found;
-        let begin = memchr::memrchr(b'\n', &bytes[pos..at]).map_or(pos, |newline| pos + newline + 1);
-        let (end, next) = line_bounds(bytes, at);
-        if is_blank_line(&bytes[begin..end]) {
-            return Ok(true);
-        }
-        pos = next;
-    }
-    Ok(false)
+/// Whether the text after a table that ends its item, block or drawer goes on
+/// with a formula line.  Lisp takes that for the table's, past the end.
+pub(super) fn has_formula_outside(rest: &[u8]) -> bool {
+    starts_with_ignore_ascii_case(&rest[skip_indent(rest)..], b"#+tblfm:")
 }
 
 /// Whether `bytes` has an `#+end` without its colon, which closes a dynamic
@@ -49,6 +42,12 @@ pub(super) fn has_colonless_end(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<
         pos = next;
     }
     Ok(false)
+}
+
+/// Whether a block's `name` is a pattern for others: Lisp looks for the end of
+/// a block in a list with the name as a regexp.
+pub(super) fn is_pattern(name: &[u8]) -> bool {
+    name.iter().any(|b| b".*+?[^$\\".contains(b))
 }
 
 /// Match `+--+---+`.

@@ -173,6 +173,8 @@ struct ObjState<'a, 'p, 's> {
     /// Positions before which no `src_` or `call_` opener can reach `[`/`{` or `[`/`(`.
     src_no_delim_before: usize,
     call_no_delim_before: usize,
+    /// The first `@` from the last place asked about, or the end.
+    next_key: usize,
     brackets: Option<Vec<u32>>,
     braces: Option<Vec<u32>>,
     parens: Option<Vec<u32>>,
@@ -192,6 +194,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
             ts_dead: [0; 2],
             src_no_delim_before: 0,
             call_no_delim_before: 0,
+            next_key: 0,
             brackets: None,
             braces: None,
             parens: None,
@@ -335,7 +338,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
 
     fn try_bracket_object(&mut self, i: usize) -> Result<Option<(Object, usize)>, OrgInterrupted> {
         if self.in_link {
-            return Ok(try_statistics_cookie(self.bytes, i, self.base));
+            return try_statistics_cookie(self.bytes, i, self.base, self.poll);
         }
         let rest = &self.bytes[i..];
         if rest.starts_with(b"[[") {
@@ -347,7 +350,10 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         if rest.starts_with(b"[cite:") || rest.starts_with(b"[cite/") {
             return self.try_citation(i);
         }
-        Ok(self.try_timestamp(i, false).or_else(|| try_statistics_cookie(self.bytes, i, self.base)))
+        match self.try_timestamp(i, false) {
+            None => try_statistics_cookie(self.bytes, i, self.base, self.poll),
+            stamp => Ok(stamp),
+        }
     }
 
     fn try_bracket_link(&mut self, i: usize) -> Result<Option<(Object, usize)>, OrgInterrupted> {
@@ -425,22 +431,24 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
     }
 
     fn try_citation(&mut self, i: usize) -> Result<Option<(Object, usize)>, OrgInterrupted> {
+        let rest = &self.bytes[i + 5..];
+        // Up to the next bracket only: a line can hold any number of openers.
+        let Some(colon) = memchr::memchr3(b':', b'[', b']', rest).filter(|&at| at != 1 && rest[at] == b':') else {
+            return Ok(None);
+        };
+        if !rest[..colon].iter().all(|b| b.is_ascii_alphanumeric() || b"/_-".contains(b) || !b.is_ascii()) {
+            return Ok(None);
+        }
         let Some(close) = self.match_bracket(i)? else {
             return Ok(None);
         };
-        let inner = &self.bytes[i + 5..close];
-        let Some(colon) = memchr::memchr(b':', inner) else {
-            return Ok(None);
-        };
-        let style = if colon > 1 && inner[0] == b'/' {
-            Some((self.base + i + 6)..(self.base + i + 5 + colon))
-        } else if colon == 0 {
-            None
-        } else {
-            return Ok(None);
-        };
+        let style = (colon > 0).then(|| (self.base + i + 6)..(self.base + i + 5 + colon));
         let body = (self.base + i + 5 + colon + 1)..(self.base + close);
-        if !self.bytes[(body.start - self.base)..(body.end - self.base)].contains(&b'@') {
+        let from = body.start - self.base;
+        if self.next_key < from {
+            self.next_key = memchr::memchr(b'@', &self.bytes[from..]).map_or(self.bytes.len(), |at| from + at);
+        }
+        if self.next_key >= close {
             return Ok(None);
         }
         Ok(Some((
@@ -486,11 +494,11 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
     }
 
     fn try_timestamp(&mut self, i: usize, active: bool) -> Option<(Object, usize)> {
-        let (open, close) = if active { (b'<', b'>') } else { (b'[', b']') };
+        let open = if active { b'<' } else { b'[' };
         let slot = usize::from(active);
-        let end1 = self.scan_single_timestamp(i, open, close, slot)?;
+        let end1 = self.scan_single_timestamp(i, open, slot)?;
         if self.bytes.get(end1..end1 + 2) == Some(b"--")
-            && let Some(end2) = self.scan_single_timestamp(end1 + 2, open, close, slot)
+            && let Some(end2) = self.scan_single_timestamp(end1 + 2, open, slot)
         {
             let kind = if active { TimestampKind::ActiveRange } else { TimestampKind::InactiveRange };
             return Some((Object { kind: ObjectKind::Timestamp { kind, active }, begin: self.base + i, end: self.base + end2 }, end2));
@@ -499,7 +507,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         Some((Object { kind: ObjectKind::Timestamp { kind, active }, begin: self.base + i, end: self.base + end1 }, end1))
     }
 
-    fn scan_single_timestamp(&mut self, i: usize, open: u8, close: u8, slot: usize) -> Option<usize> {
+    fn scan_single_timestamp(&mut self, i: usize, open: u8, slot: usize) -> Option<usize> {
         let rest = self.bytes.get(i..)?;
         if rest.len() < 12 || rest[0] != open || i < self.ts_dead[slot] {
             return None;
@@ -512,8 +520,9 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         if !valid_date {
             return None;
         }
-        match memchr::memchr2(close, b'\n', &self.bytes[i + 11..]) {
-            Some(rel) if self.bytes[i + 11 + rel] == close => Some(i + 12 + rel),
+        // Lisp lets either bracket close it.
+        match memchr::memchr3(b'>', b']', b'\n', &self.bytes[i + 11..]) {
+            Some(rel) if self.bytes[i + 11 + rel] != b'\n' => Some(i + 12 + rel),
             Some(rel) => {
                 self.ts_dead[slot] = i + 11 + rel;
                 None
