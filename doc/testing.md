@@ -163,8 +163,9 @@ the tests, up to the stop if one came. Use
 `python3 tools/gate full` for acceptance. The gate freezes the submitted tree
 and binds receipts to it. Use `--staged` to check just the index.
 
-Keep graphics serial with `--display-threads 1`. A full run with at least four
-VM workers lends two to batch work in the display suite. Count compiler
+All tests share `--threads` plus `--display-threads` slots of one Nextest run.
+At most `--display-threads` graphics tests and two browser tests run at once:
+keep graphics serial with `--display-threads 1`. Count compiler
 jobs and each test's internal workers as well as outer concurrency. Check
 selection and cost before a broad run. Separate build time, bootstrap and
 body execution before raising limits or adding workers or caches.

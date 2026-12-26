@@ -44,7 +44,7 @@ def metadata_command(*cmd, **kw):
 
 def listed_binaries(cmd, **kw):
     if '--binaries-metadata' in cmd:
-        json.dump({'rust-suites': {'pkg': {'package-name': 'pkg', 'binary-name': 'bin',
+        json.dump({'rust-suites': {'romacs-vm::bin': {'package-name': 'romacs-vm', 'binary-name': 'bin', 'kind': 'test',
             'testcases': {'probe': {'ignored': False, 'filter-match': {'status': 'matches'}}}}}}, kw['stdout'])
         return 0
     json.dump({'rust-build-meta': {'fixture': True}, 'rust-binaries': {
@@ -149,11 +149,12 @@ class StressProtocol(unittest.TestCase):
             return dict(type='suite', event=event, nextest=dict(
                 crate='pkg', test_binary=binary, kind='test', stress_index=index, stress_total=2))
         events = [dict(type='test', event='ok'), suite('ok', 'a', 0), suite('ok', 'a', 1)]
-        self.assertTrue(gate.stress_complete(events, 2))
-        self.assertFalse(gate.stress_complete(events[:-1], 2))
-        self.assertFalse(gate.stress_complete(events + [suite('started', 'b', 0)], 2))
-        self.assertFalse(gate.stress_complete([dict(type='test', event='ok')], 2))
-        self.assertTrue(gate.stress_complete([], 2), 'empty filtered suite is handled by nonempty gate')
+        binaries = {('pkg', 'a', 'test')}
+        self.assertTrue(gate.stress_complete(events, binaries, 2))
+        self.assertFalse(gate.stress_complete(events[:-1], binaries, 2))
+        self.assertFalse(gate.stress_complete(events + [suite('started', 'b', 0)], binaries, 2))
+        self.assertFalse(gate.stress_complete([dict(type='test', event='ok')], binaries, 2))
+        self.assertTrue(gate.stress_complete([], set(), 2), 'empty filtered suite is handled by nonempty gate')
 
 
 class BuildAndRun(unittest.TestCase):
@@ -172,9 +173,9 @@ class BuildAndRun(unittest.TestCase):
         def popen(argv, **kw):
             calls.append(argv)
             for index in range(2):
-                kw['stdout'].write(json.dumps(dict(type='test', event='ok', name=f'pkg::bin@stress-{index}$probe')) + '\n')
+                kw['stdout'].write(json.dumps(dict(type='test', event='ok', name=f'romacs-vm::bin@stress-{index}$probe')) + '\n')
                 kw['stdout'].write(json.dumps(dict(type='suite', event='ok', nextest=dict(
-                    crate='pkg', test_binary='bin', kind='test', stress_index=index, stress_total=2))) + '\n')
+                    crate='romacs-vm', test_binary='bin', kind='test', stress_index=index, stress_total=2))) + '\n')
             kw['stderr'].write('Summary [fixture] 2/2 stress run iterations: 2 passed\n')
             return mock.Mock(wait=mock.Mock(return_value=0))
         with mock.patch.multiple(gate, SHORT=root / 'ng', sh=metadata_command,
@@ -183,11 +184,10 @@ class BuildAndRun(unittest.TestCase):
              mock.patch.object(gate.subprocess, 'Popen', popen):
             self.assertEqual(gate.build_and_run(root, root, 'test(probe)',
                 {'vm': 1, 'display': 1}, True, time.monotonic(), {}, repeat=2), [])
-        self.assertEqual(len(calls), 2)
-        for argv in calls:
-            self.assertEqual(argv[argv.index('--stress-count') + 1], '2')
-            self.assertEqual(argv[argv.index('--retries') + 1], '0')
-            self.assertIn('--no-fail-fast', argv)
+        argv, = calls
+        self.assertEqual(argv[argv.index('--stress-count') + 1], '2')
+        self.assertEqual(argv[argv.index('--retries') + 1], '0')
+        self.assertIn('--no-fail-fast', argv)
 
     def test_a_file_that_is_a_module_of_all_is_neither_built_alone_nor_run_twice(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -214,10 +214,9 @@ class BuildAndRun(unittest.TestCase):
         self.assertEqual(build[build.index('--lib'):build.index('--list-type')],
                          ['--lib', '--bins', '--test', 'all', '--test', 'alone',
                           '--test', 'quit', '--test', 'rows'])
-        ran = {suite: set(json.loads((root / f'{suite}-binaries.json').read_text())['rust-binaries'])
-               for suite in ('vm', 'display')}
-        self.assertEqual(ran, {'vm': {'romacs-vm', 'romacs-vm::all', 'romacs-vm::alone'},
-                               'display': {'romacs-layout', 'romacs-layout::quit', 'romacs-layout::rows'}})
+        self.assertEqual(set(json.loads((root / 'run-binaries.json').read_text())['rust-binaries']),
+                         {'romacs-vm', 'romacs-vm::all', 'romacs-vm::alone',
+                          'romacs-layout', 'romacs-layout::quit', 'romacs-layout::rows'})
 
     def test_a_tree_without_an_all_target_builds_every_target(self):
         self.assertEqual(gate.test_targets({'packages': []}, {'romacs-vm'}, set()), [])
@@ -227,9 +226,9 @@ class BuildAndRun(unittest.TestCase):
         def popen(argv, **kw):
             for index, event in enumerate(('ok', 'failed')):
                 kw['stdout'].write(json.dumps(dict(type='test', event=event,
-                    name=f'pkg::bin@stress-{index}$probe')) + '\n')
+                    name=f'romacs-vm::bin@stress-{index}$probe')) + '\n')
                 kw['stdout'].write(json.dumps(dict(type='suite', event=event, nextest=dict(
-                    crate='pkg', test_binary='bin', kind='test', stress_index=index, stress_total=2))) + '\n')
+                    crate='romacs-vm', test_binary='bin', kind='test', stress_index=index, stress_total=2))) + '\n')
             kw['stderr'].write('Summary [fixture] 2/2 stress run iterations: 1 passed, 1 failed\n')
             return mock.Mock(wait=mock.Mock(return_value=0))
         with mock.patch.multiple(gate, SHORT=root / 'ng', sh=metadata_command,
@@ -238,7 +237,7 @@ class BuildAndRun(unittest.TestCase):
              mock.patch.object(gate.subprocess, 'Popen', popen):
             self.assertEqual(gate.build_and_run(root, root, 'test(probe)',
                 {'vm': 1, 'display': 1}, True, time.monotonic(), {}, repeat=2),
-                ['pkg::bin$probe', 'pkg::bin$probe'])
+                ['romacs-vm::bin$probe'])
 
     def run_protocol(self, records, repeat=1, ignored=(), selected=None, rc=0,
                      log='Summary [fixture] complete\n'):
@@ -248,7 +247,7 @@ class BuildAndRun(unittest.TestCase):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         def listing(cmd, **kw):
             if '--binaries-metadata' in cmd:
-                json.dump({'rust-suites': {'pkg': {'package-name': 'pkg', 'binary-name': 'bin',
+                json.dump({'rust-suites': {'romacs-vm::bin': {'package-name': 'romacs-vm', 'binary-name': 'bin', 'kind': 'test',
                     'testcases': dict({name: {'ignored': True} for name in ignored}, **{
                         name: {'ignored': False, 'filter-match': {'status': 'matches'}}
                         for name in selected})}}}, kw['stdout'])
@@ -272,36 +271,36 @@ class BuildAndRun(unittest.TestCase):
     def test_unfinished_test_is_red_and_named_in_normal_and_repeat_runs(self):
         for repeat in (1, 2):
             with self.subTest(repeat=repeat):
-                records = [dict(type='test', event='started', name='pkg::bin$lost')]
-                records += [dict(type='suite', event='ok', nextest=dict(crate='pkg',
+                records = [dict(type='test', event='started', name='romacs-vm::bin$lost')]
+                records += [dict(type='suite', event='ok', nextest=dict(crate='romacs-vm',
                     test_binary='bin', kind='test', stress_index=i, stress_total=repeat))
                     for i in range(repeat)]
                 result, output = self.run_protocol(records, repeat)
                 self.assertIsNone(result, 'a started test without a result must refuse GREEN')
-                self.assertIn('pkg::bin$lost', output)
+                self.assertIn('romacs-vm::bin$lost', output)
 
     def test_ignored_start_without_result_is_not_a_failure(self):
         result, _ = self.run_protocol([
-            dict(type='test', event='started', name='pkg::bin$ignored'),
-            dict(type='test', event='ok', name='pkg::bin$passed')], ignored=('ignored',))
+            dict(type='test', event='started', name='romacs-vm::bin$ignored'),
+            dict(type='test', event='ok', name='romacs-vm::bin$passed')], ignored=('ignored',))
         self.assertEqual(result, [])
 
     def test_repeat_requires_each_test_result_even_when_all_binaries_finish(self):
-        records = [dict(type='test', event='ok', name='pkg::bin@stress-0$short')]
-        records += [dict(type='suite', event='ok', nextest=dict(crate='pkg',
+        records = [dict(type='test', event='ok', name='romacs-vm::bin@stress-0$short')]
+        records += [dict(type='suite', event='ok', nextest=dict(crate='romacs-vm',
             test_binary='bin', kind='test', stress_index=i, stress_total=2)) for i in range(2)]
         result, output = self.run_protocol(records, 2)
         self.assertIsNone(result, 'a test with fewer than N results must refuse GREEN')
-        self.assertIn('pkg::bin$short', output)
+        self.assertIn('romacs-vm::bin$short', output)
 
 
     def test_missing_selected_body_is_incomplete_even_without_a_start(self):
         result, output = self.run_protocol([], selected={'absent'})
         self.assertIsNone(result)
-        self.assertIn('pkg::bin$absent', output)
+        self.assertIn('romacs-vm::bin$absent', output)
 
     def test_exit_summary_and_cancellation_must_agree_with_results(self):
-        records = [dict(type='test', event='ok', name='pkg::bin$probe')]
+        records = [dict(type='test', event='ok', name='romacs-vm::bin$probe')]
         for rc, log in ((100, 'Summary [fixture] complete\n'),
                         (-15, 'Summary [fixture] complete\n'), (0, ''),
                         (0, 'Summary [fixture] complete\nCancelling due to signal\n'),
@@ -314,8 +313,8 @@ class BuildAndRun(unittest.TestCase):
         for event in ('failed', 'timeout'):
             with self.subTest(event=event):
                 result, _ = self.run_protocol([
-                    dict(type='test', event=event, name='pkg::bin$probe')], rc=100)
-                self.assertEqual(result, ['pkg::bin$probe', 'pkg::bin$probe'])
+                    dict(type='test', event=event, name='romacs-vm::bin$probe')], rc=100)
+                self.assertEqual(result, ['romacs-vm::bin$probe'])
 
     def test_run_environment_creates_private_directories_and_drops_desktop_session(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -381,16 +380,27 @@ class BuildAndRun(unittest.TestCase):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         short, src, run_dir = root / 'ng', root / 'src', root / 'run'
         src.mkdir(), run_dir.mkdir()
-        started, real_popen = [], subprocess.Popen
+        started = []
 
-        def popen(cmd, **kw):
-            if started:
-                raise OSError('injected')
-            started.append(real_popen(['sleep', '60'], **kw))
-            return started[-1]
+        class Interrupted(subprocess.Popen):
+            """Tests still running when the gate's first wait for them fails."""
+            def __init__(self, cmd, **kw):
+                super().__init__(['sleep', '60'], **kw)
+                started.append(self)
+
+            def wait(self, *args, **kw):
+                if self.poll() is None and not self.terminated:
+                    raise OSError('injected')
+                return super().wait(*args, **kw)
+
+            terminated = False
+
+            def terminate(self):
+                self.terminated = True
+                super().terminate()
 
         with mock.patch.multiple(gate, SHORT=short, sh=metadata_command, cargo_flags=lambda s: []), \
-             mock.patch.object(gate.subprocess, 'call', listed_binaries), mock.patch.object(gate.subprocess, 'Popen', popen):
+             mock.patch.object(gate.subprocess, 'call', listed_binaries), mock.patch.object(gate.subprocess, 'Popen', Interrupted):
             with self.assertRaisesRegex(OSError, 'injected'):
                 gate.build_and_run(src, run_dir, 'all()', {'vm': 1, 'display': 1}, True, time.monotonic(), {})
         try:
@@ -410,7 +420,7 @@ class BuildAndRun(unittest.TestCase):
             return listed_binaries(argv, **kw)
         def popen(argv, **kw):
             calls.append(argv)
-            kw['stdout'].write('{"type":"test","event":"ok","name":"pkg::bin$probe"}\n')
+            kw['stdout'].write('{"type":"test","event":"ok","name":"romacs-vm::bin$probe"}\n')
             kw['stderr'].write('Summary [fixture] complete\n')
             return mock.Mock(wait=mock.Mock(return_value=0))
         for platform in ('linux', 'darwin'):
@@ -449,7 +459,7 @@ class BuildAndRun(unittest.TestCase):
         stage, = json.loads((root / 'stages.json').read_text())
         self.assertEqual((stage['stage'], stage['ended']), ('build', True))
 
-    def test_inventory_failure_preserves_suite_and_exit(self):
+    def test_inventory_failure_preserves_its_exit(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         def listing(argv, **kw):
             if '--binaries-metadata' in argv:
@@ -463,7 +473,7 @@ class BuildAndRun(unittest.TestCase):
                                                 True, time.monotonic(), {}))
         runs.assert_not_called()
         self.assertEqual((root / 'failure-reason.txt').read_text().strip(),
-                         'vm test inventory failed (exit 23)')
+                         'selected test inventory failed (exit 23)')
 
     def test_missing_package_is_not_an_empty_green(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -569,7 +579,7 @@ class GateArguments(unittest.TestCase):
 
         def popen(argv, **kw):
             runs.append(argv)
-            kw['stdout'].write('{"type":"test","event":"ok","name":"pkg::bin$probe"}\n')
+            kw['stdout'].write('{"type":"test","event":"ok","name":"romacs-vm::bin$probe"}\n')
             kw['stderr'].write('Summary [fixture] 1 test run: 1 passed, 0 skipped\n')
             return mock.Mock(wait=mock.Mock(return_value=0))
 
@@ -588,25 +598,23 @@ class GateArguments(unittest.TestCase):
              mock.patch.object(gate.subprocess, 'call', side_effect=listed_binaries) as builds, \
              mock.patch.object(gate.subprocess, 'Popen', side_effect=popen):
             self.assertEqual(gate.main(), 0)
-        self.assertEqual(len(runs), 2)
+        argv, = runs
         resolutions = [call.args[0] for call in builds.call_args_list
                        if '--binaries-metadata' not in call.args[0]]
         inventories = [call.args[0] for call in builds.call_args_list
                        if '--binaries-metadata' in call.args[0]]
         self.assertEqual(len(resolutions), 1)
-        self.assertEqual(len(inventories), 2)
+        self.assertEqual(len(inventories), 1)
         build = resolutions[0]
         packages = [build[i + 1] for i, arg in enumerate(build) if arg == '-p']
         self.assertEqual(packages, [p for suite in FIXTURE_SUITES.values() for p in suite])
-        for suite, threads, argv in zip(('vm', 'display'), (core, display), runs):
-            with self.subTest(suite=suite):
-                self.assertEqual(argv[argv.index('--test-threads') + 1], str(threads))
-                self.assertEqual(argv[argv.index('-E') + 1], 'test(n4_selected)')
-                self.assertEqual(pathlib.Path(argv[argv.index('--binaries-metadata') + 1]).name,
-                                 f'{suite}-binaries.json')
-                metadata = json.loads(pathlib.Path(argv[argv.index('--binaries-metadata') + 1]).read_text())
-                self.assertEqual(set(metadata['rust-binaries']), set(FIXTURE_SUITES[suite]))
-                self.assertEqual(metadata['rust-build-meta'], {'fixture': True})
+        self.assertEqual(argv[argv.index('--test-threads') + 1], str(core + display))
+        self.assertEqual(argv[argv.index('-E') + 1], 'test(n4_selected)')
+        config = gate.tomllib.loads(pathlib.Path(argv[argv.index('--config-file') + 1]).read_text())
+        self.assertEqual(config['test-groups'], {'graphics': {'max-threads': display}, 'browser': {'max-threads': 2}})
+        metadata = json.loads(pathlib.Path(argv[argv.index('--binaries-metadata') + 1]).read_text())
+        self.assertEqual(set(metadata['rust-binaries']), set(packages))
+        self.assertEqual(metadata['rust-build-meta'], {'fixture': True})
         self.assertEqual(list(gate.SHORT.iterdir()), [])
 
     def test_default_jobs_scale_with_cpus(self):
