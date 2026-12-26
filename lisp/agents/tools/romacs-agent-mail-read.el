@@ -209,12 +209,13 @@ ROWS, and call ON-READY."
                        (when (funcall waiting-p)
                          (funcall resolve (romacs-agent-mail--message-reply
                                            tid msgs matches opts (and workspace #'show-p))))))
-           (if (and words tid)
+           (if (and words (or tid msgs))
                (romacs-agent-mail--rpc
-                "filter" (romacs-agent-rpc-object "thread" tid "words" (vconcat words))
+                "filter" (romacs-agent-rpc-object "thread" (or tid (gethash "mail" (car msgs)))
+                                                  "words" (vconcat words))
                 (lambda (fres)
                   (answer (romacs-agent-mail--by-name (gethash "matches" fres))))
-                reject)
+                reject waiting-p)
              (answer nil)))))
      reject waiting-p)))
 

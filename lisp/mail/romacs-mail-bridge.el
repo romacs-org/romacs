@@ -14,6 +14,7 @@
 (declare-function romacs-mail-show--compute-body-data "romacs-mail-message" (msg &optional no-decrypt))
 (declare-function romacs-mail-show--body-key "romacs-mail-message" (msg))
 (declare-function romacs-mail-show--open "romacs-mail-show" (thread &optional one))
+(declare-function romacs-mail-show--render "romacs-mail-show" (&optional keep state))
 (declare-function romacs-mail-show--take "romacs-mail-show" (msgs err mark-read))
 (declare-function romacs-mail-show-mode "romacs-mail-show" ())
 (declare-function romacs-mail-show-flat "romacs-mail-show" (thread-id &optional keep-unread terms))
@@ -23,6 +24,7 @@
 (defvar romacs-mail-show--message-id)
 (defvar romacs-mail-show--messages)
 (defvar romacs-mail-show--tree)
+(defvar romacs-mail-show--rendering)
 (defvar romacs-mail-show--expanded)
 (defvar romacs-mail-show--body-cache)
 
@@ -70,6 +72,7 @@ With NO-DECRYPT, return only the daemon text and :sealed t for protected mail."
          (and (eq major-mode 'romacs-mail-show-mode)
               (equal name romacs-mail-show--message-id)
               (not romacs-mail-show--tree)
+              (not romacs-mail-show--rendering)
               romacs-mail-show--messages
               (eq (null body) (not (gethash name romacs-mail-show--expanded)))
               (equal body (gethash (romacs-mail-show--body-key msg) romacs-mail-show--body-cache))
@@ -105,8 +108,12 @@ remain folded until the user explicitly opens them."
     (unless (and (stringp name) (not (equal name (romacs-mail-message-id name))))
       (user-error "Mail reply has no stamped name"))
     (when (funcall wanted-p)
-      (or (romacs-mail--standalone-buffer msg body)
-          (romacs-mail--new-message-buffer msg body wanted-p)))))
+      ;; Signature details can refill the cache without redrawing the body.
+      (if-let* ((buf (romacs-mail--standalone-buffer msg body))
+                ((with-current-buffer buf (romacs-mail-show--render))))
+          (and (funcall wanted-p) buf)
+        (when (funcall wanted-p)
+          (romacs-mail--new-message-buffer msg body wanted-p))))))
 
 (defun romacs-mail-open-thread-buffer (thread &optional query keep-unread)
   "Open the thread of the mail THREAD and return its buffer.
