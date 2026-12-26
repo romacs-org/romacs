@@ -252,8 +252,9 @@ functions in OWN, its own variables in VARIABLES and the names it declares
 dynamic in SPECIAL.  FILES has the source of each library asked for, FUNCTIONS
 each function walked and VERDICTS what is known of each by name, FACTS what
 each does and WAYS what calling each leads to.  CODE is for
-`romacs-lint-fresh-origins'."
+`romacs-lint-fresh-origins'.  PRELUDES are the files of this host's lisp/vm/."
   root layout lines own variables special code
+  (preludes (file-expand-wildcards (expand-file-name "vm/*.el" lisp-directory)))
   (files (make-hash-table :test #'equal)) (functions (make-hash-table :test #'eq))
   (verdicts (make-hash-table :test #'eq)) (facts (make-hash-table :test #'eq)) (ways (make-hash-table :test #'eq)))
 
@@ -288,6 +289,14 @@ KIND is `inherited', `core' for a file of Romacs that declares itself one, or
                   (t 'shell))
             (romacs-lint-pure--index (romacs-lint-modules--file-forms file))))))
 
+(defun romacs-lint-pure--prelude (name type run)
+  "The file of lisp/vm/ that defines NAME, a `defun' or `defvar' by TYPE, for RUN.
+The machine loads those before there is a `load-history' to name them."
+  (cl-find-if (lambda (file)
+                (pcase-let ((`(,_ ,functions . ,variables) (romacs-lint-pure--source file run)))
+                  (gethash name (if (eq type 'defun) functions variables))))
+              (romacs-lint-pure--run-preludes run)))
+
 (defun romacs-lint-pure--defined (name type run)
   "Where NAME, a `defun' or `defvar' by TYPE, is defined, for RUN.
 Give (KIND FILE LINE . FORM), KIND `own' in the file judged, else as in
@@ -296,7 +305,7 @@ Give (KIND FILE LINE . FORM), KIND `own' in the file judged, else as in
       (cons 'own (cons nil own))
     (when-let* ((alias (and (eq type 'defun) (symbol-function name))) ((symbolp alias)))
       (setq name alias))
-    (when-let* ((file (symbol-file name type))
+    (when-let* ((file (or (symbol-file name type) (romacs-lint-pure--prelude name type run)))
                 (file (if (string-suffix-p ".elc" file) (substring file 0 -1) file))
                 ((and (string-suffix-p ".el" file) (file-readable-p file)))
                 (source (romacs-lint-pure--source file run))

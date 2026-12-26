@@ -118,6 +118,8 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (signal user-error "(x) (or x (user-error \"No x\"))")
             (signal error "(x) (or x (apply #'error x))")
             (signal signal "(x) (or x (funcall 'signal 'error x))")
+            ;; Where the machine has it from before it keeps a history.
+            (effect symbol-function "(x) (func-arity x)")
             (unresolved funcall "(x) (funcall (alist-get 'a trial-kinds) x)")
             (unresolved trial-kind "(x) (trial-kind x)")))
          (found (apply #'romacs-lint-pure-tests--core
@@ -166,6 +168,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     ;; A backslash and a w, sets of characters that look like more, and a class of its own.
     "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
     "(defun trial-parsed (x) (list (json-parse-string x :null-object nil) (json-parse-string x :object-type 'hash-table)))"
+    "(defun trial-address (x) (format-network-address x t))"
     "(defun trial-exactly (x) (let ((case-fold-search nil)) (string-match-p \"a\" x)))"
     "(defun trial-replaced (x) (replace-regexp-in-string \"a\" \"b\" (string-trim x)))"
     "(defun trial-kind (x) (or (plist-get x :kind) (alist-get x trial-kinds)))"
