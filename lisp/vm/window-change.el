@@ -43,9 +43,10 @@ frame, after `window-size-change-functions' ran for the change.")
 (defvar romacs--old-selected-frame nil "window.c old_selected_frame.")
 
 (defun romacs--window-change-call (function &rest arguments)
-  "safe_calln: FUNCTION with ARGUMENTS, an error reported, not raised."
+  "safe_calln: FUNCTION with ARGUMENTS, an error or a quit reported, not raised."
   (condition-case err
-      (apply function arguments)
+      (apply #'romacs--host-lisp function arguments)
+    (quit (message "Quit in %S" function))
     (error (message "Error in %S%s: %S" function (if arguments (format " %S" arguments) "") err))))
 
 (defun romacs--window-change-locally (symbol buffer window)

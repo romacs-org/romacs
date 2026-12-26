@@ -103,6 +103,8 @@ fn format_mode_line_of_another_buffer_as_pinned_gnu() {
 
 /// `pre_redisplay.el`: `pre-redisplay-function` and its hook run with the
 /// windows GNU's `prepare_menu_bars` passes, under `inhibit-redisplay`.
+/// The three steps of its sequence `error` are Romacs's own rule
+/// ([`OWN_RULE`]): a function that fails ends alone and the next one runs.
 #[test]
 fn pre_redisplay_function_runs_as_pinned_gnu() {
     replay(include_str!("pre_redisplay.el"), include_str!("pre_redisplay.gnu"), 30);
@@ -178,14 +180,23 @@ fn replay_stressed(probe: &str, answers: &str, least: usize, stress: u32) {
         let exotic = sequence.starts_with("wide-") || EXOTIC.contains(&sequence) || EXOTIC_STEPS.contains(&(sequence, line))
             || sequence.contains("-0-") || sequence.contains("-5-")
             || line.contains("(rp-shrink 0.8) (rp-recenter nil)") || prev.contains("(rp-shrink 0.8) (rp-recenter nil)");
-        if !exotic && !same_but_fringe_cursors(expected, &actual) { mismatches.push(format!("{sequence} {line}\n  GNU    {expected}\n  Romacs {actual}")); }
+        let expected = if sequence == OWN_RULE.0 { OWN_RULE.1 } else { expected };
+        if !exotic && !same_but_fringe_cursors(expected, &actual) { mismatches.push(format!("{sequence} {line}\n  Wanted {expected}\n  Romacs {actual}")); }
         prev = line;
     }
     assert!(steps > least, "{steps} steps");
-    assert!(invariant.is_empty() && mismatches.is_empty(), "{} cursors outside their text area:\n{}\n{} of {steps} steps differ from GNU:\n{}",
+    assert!(invariant.is_empty() && mismatches.is_empty(), "{} cursors outside their text area:\n{}\n{} of {steps} steps differ from GNU or Romacs's own rule:\n{}",
         invariant.len(), invariant.join("\n"), mismatches.len(), mismatches.join("\n"));
 }
 
+
+/// The sequence of `pre_redisplay.el` whose steps follow Romacs's own rule,
+/// and the answer to each. GNU puts one handler round the whole hook, so a
+/// function of `pre-redisplay-functions` that fails keeps the rest from
+/// running, and one broken package switches off the others' hooks. Romacs
+/// gives each function its own (`romacs--pre-redisplay-call`): `pr-failing`
+/// fails and `pr-hook` runs after it.
+const OWN_RULE: (&str, &str) = ("error", r#"("(failed)" "(hook \"pv*\" \"pv\" t t t)")"#);
 
 /// These sequences cover accepted differences in ellipsis rows,
 /// `auto-hscroll-mode` set to `current-line`, and moves within a window's
