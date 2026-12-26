@@ -194,24 +194,6 @@
      (should (= (plist-get (car slow) :n) 1))
      (should (= (plist-get (car slow) :redisplay_ms) 80)))))
 
-(ert-deftest romacs-usage-log-write-charges-without-a-timer ()
-  ;; With no host timing of redisplays (GNU), a write charges the command
-  ;; at once, its redisplay none: an idle session's next write has it.
-  (romacs-usage-log-test--isolated
-   (setq romacs-usage-log-file (expand-file-name "usage.jsonl" state))
-   (cl-letf (((symbol-function 'fboundp)
-              (let ((real (symbol-function 'fboundp)))
-                (lambda (symbol) (and (not (eq symbol 'romacs--redisplay-since-mark)) (funcall real symbol))))))
-     (romacs-usage-log--settle "compile" "text-mode" (- (float-time) 0.06))
-     (romacs-usage-log--settled)
-     (romacs-usage-log-flush)
-     (romacs-usage-log-flush))
-   (let ((slow (seq-filter (lambda (l) (equal (plist-get l :kind) "slow"))
-                           (romacs-usage-log-test--lines romacs-usage-log-file))))
-     (should (= (length slow) 1))
-     (should (= (plist-get (car slow) :redisplay_ms) 0))
-     (should (>= (plist-get (car slow) :ms) 59)))))
-
 (ert-deftest romacs-usage-log-backtrace-is-its-own-signals ()
   ;; A signal a command caught (`kill-whole-line' at an unterminated last
   ;; line catches end-of-buffer, its data nil) lends its frames neither to

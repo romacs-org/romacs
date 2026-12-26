@@ -231,7 +231,7 @@ comes back, the image kept."
       ;; it is through by any of them.
       (accept-process-output nil 0.02)
       (when (fboundp 'romacs--isolate-pump) (romacs--isolate-pump 0.02))
-      (when (fboundp 'romacs--timer-check) (romacs--timer-check)))
+      (romacs--timer-check))
     (when (eq result :pending)
       (error "A part of the image was not through in %s s: no buffer restored" warm-restart-part-wait))
     result))
