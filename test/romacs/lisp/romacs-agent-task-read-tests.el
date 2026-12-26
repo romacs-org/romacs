@@ -907,7 +907,7 @@ at seq 6 (a run note in SQLite), a turn after it in SQLite (seqs 7-9)."
                    "a1fa0000-0000-4000-8000-000000000001" :title "Alpha build" :state 'running :last-time 30.0
                    :options (list :parent lead)))
            (beta (romacs-agent-task-read-tests--session
-                  "be7a0000-0000-4000-8000-000000000002" :title "Beta review" :turns 1 :done-seq 3 :last-time 20.0
+                  "be7a0000-0000-4000-8000-000000000002" :title "Beta δοκιμή" :turns 1 :done-seq 3 :last-time 20.0
                   :options (list :parent lead)))
            (gamma (romacs-agent-task-read-tests--session
                    "9a3a0000-0000-4000-8000-000000000003" :title "Gamma probe" :state 'running :last-time 10.0
@@ -919,7 +919,7 @@ at seq 6 (a run note in SQLite), a turn after it in SQLite (seqs 7-9)."
         (should (equal (ids) (list (romacs-agent-id alpha) (romacs-agent-id beta))))
         (should (equal (ids "status" "active") (list (romacs-agent-id alpha))))
         (should (equal (ids "status" ["completed" "failed"]) (list (romacs-agent-id beta))))
-        (should (equal (ids "titleContains" "BETA") (list (romacs-agent-id beta))))
+        (should (equal (ids "titleContains" "BETA ΔΟΚΙΜΗ") (list (romacs-agent-id beta))))
         ;; A coordinator's own tasks.
         (should (equal (ids "parent" (romacs-agent-id alpha)) (list (romacs-agent-id gamma))))
         (should (equal (ids "parent" (romacs-agent-id alpha) "status" "completed") nil))

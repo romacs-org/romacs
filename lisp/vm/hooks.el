@@ -12,6 +12,17 @@
 (defvar romacs--hook-query-tag nil
   "Catch tag for a hook confirmation interrupted by fatal display loss.")
 
+(defvar romacs--shutdown-signal nil
+  "The signal whose shutdown runs `kill-emacs-hook', or nil.")
+
+(defun romacs--exit-hook-call (function)
+  "Call FUNCTION of `kill-emacs-hook'.  Its quit cancels the exit the user
+asked for, but ends only FUNCTION when a signal shuts the session down."
+  (if romacs--shutdown-signal
+      (condition-case nil (funcall function)
+        (quit (message "Quit in %S on kill-emacs-hook" function)))
+    (funcall function)))
+
 (defun romacs--safe-run-hooks (hook)
   "keyboard.c safe_run_hooks: run HOOK, each function under a handler that
 reports an error and removes that function from HOOK."

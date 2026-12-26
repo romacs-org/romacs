@@ -66,7 +66,7 @@ PNG files in a fresh directory, and `composer' its draft's text."
                    (should (= (overlay-end overlay) (point)))
                    (should (equal (overlay-get overlay 'romacs-agent-log-image) file))
                    (should (equal (overlay-get overlay 'display)
-                                  (romacs-agent-log-images--label (number-to-string (cl-incf number)))))))
+                                  (romacs-agent-log-images--mark-text (cl-incf number))))))
                files overlays))))
 
 (defun romacs-agent-log-attach-tests--key (key)

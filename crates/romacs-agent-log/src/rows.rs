@@ -27,6 +27,47 @@ mod ids;
 pub mod index;
 pub use ids::{IdQuery, Prefixes, list_ids};
 
+/// What a session is at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionState {
+    Unstarted,
+    Starting,
+    Running,
+    WaitingApproval,
+    Idle,
+    Ended,
+    Detached,
+}
+
+impl SessionState {
+    /// What a host's `status.json` calls RAW.
+    fn of_host(raw: &str) -> Self {
+        match raw {
+            "ask" | "waiting-approval" => Self::WaitingApproval,
+            "exited" | "ended" => Self::Ended,
+            "starting" => Self::Starting,
+            "running" => Self::Running,
+            "idle" => Self::Idle,
+            "unstarted" => Self::Unstarted,
+            _ => Self::Detached,
+        }
+    }
+
+    /// Its name in Lisp.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unstarted => "unstarted",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::WaitingApproval => "waiting-approval",
+            Self::Idle => "idle",
+            Self::Ended => "ended",
+            Self::Detached => "detached",
+        }
+    }
+}
+
 /// A session's summary row, matching the columns of
 /// `romacs-agent-store--row-columns` plus `request` for idempotency lookups.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,7 +80,7 @@ pub struct SessionRow {
     pub title: Option<String>,
     pub cwd: Option<String>,
     pub parent: Option<String>,
-    pub state: String,
+    pub state: SessionState,
     pub last_time: Option<f64>,
     pub cost: Option<f64>,
     pub input_seq: Option<i64>,
@@ -185,7 +226,7 @@ impl SessionRow {
 
     /// At its turn's work: its state holds only while its host runs.
     pub(crate) fn busy(&self) -> bool {
-        matches!(self.state.as_str(), "starting" | "running" | "waiting-approval")
+        matches!(self.state, SessionState::Starting | SessionState::Running | SessionState::WaitingApproval)
     }
 
     /// At work, or asking its user something, settled or not.
@@ -200,7 +241,7 @@ impl SessionRow {
     /// when SETTLED: what ended well is settled with it, its end once given.
     /// One settled through its last turn alone may have more to say since.
     pub(crate) fn done(&self, settled: bool) -> bool {
-        let ended = settled && !self.owed && matches!(self.state.as_str(), "idle" | "ended");
+        let ended = settled && !self.owed && matches!(self.state, SessionState::Idle | SessionState::Ended);
         self.settled_seq == Some(-1) || (!self.failed && !self.active() && (self.settled() || ended))
     }
 }
@@ -228,19 +269,6 @@ fn row_display_time(
 /// Convert a `(sec, nsec)` stamp to floating-point Unix seconds.
 fn stamp_secs(stamp: Stamp) -> f64 {
     stamp.0 as f64 + (stamp.1 as f64) * 1e-9
-}
-
-/// Map a ring host `status.json` state string to the board/row state name.
-fn map_host_state(raw: &str) -> &'static str {
-    match raw {
-        "ask" | "waiting-approval" => "waiting-approval",
-        "exited" | "ended" => "ended",
-        "starting" => "starting",
-        "running" => "running",
-        "idle" => "idle",
-        "unstarted" => "unstarted",
-        _ => "detached",
-    }
 }
 
 /// Extract an optional non-null string field from a JSON object.
@@ -297,12 +325,12 @@ fn read_marker(root_fd: &OwnedFd, id: &str, rel: &mut String, buf: &mut Vec<u8>)
 }
 
 /// A session's state: its marker's, else its valid STATUS's, else by whether it was USED.
-fn state_of(marker: Option<Marker>, status: Option<&Json>, used: bool) -> &'static str {
+fn state_of(marker: Option<Marker>, status: Option<&Json>, used: bool) -> SessionState {
     match (marker, status) {
-        (Some(Marker::Over), _) => "ended",
-        (Some(Marker::Reaped), _) => "idle",
-        (None, Some(status)) => map_host_state(status.get("state").and_then(Json::as_str).unwrap_or("detached")),
-        (None, None) => if used { "idle" } else { "unstarted" },
+        (Some(Marker::Over), _) => SessionState::Ended,
+        (Some(Marker::Reaped), _) => SessionState::Idle,
+        (None, Some(status)) => status.get("state").and_then(Json::as_str).map_or(SessionState::Detached, SessionState::of_host),
+        (None, None) => if used { SessionState::Idle } else { SessionState::Unstarted },
     }
 }
 
@@ -312,7 +340,7 @@ fn build_row(
     dir: String,
     manifest: &Json,
     status: Option<&Json>,
-    state: String,
+    state: SessionState,
     last_time: Option<f64>,
 ) -> Option<SessionRow> {
     if !manifest.is_object() {
@@ -394,10 +422,10 @@ fn read_session(root: &Path, root_fd: &OwnedFd, id: &str, alive: Alive, rel: &mu
     let state = state_of(read_marker(root_fd, id, rel, buf), status, used);
     let last_time = row_display_time(root_fd, id, &manifest, status, journal_stamp, rel);
     let dir = root.join(id).to_string_lossy().into_owned();
-    let mut row = build_row(id, dir, &manifest, status, state.to_owned(), last_time)?;
+    let mut row = build_row(id, dir, &manifest, status, state, last_time)?;
     row.owed = statx_exists(root_fd, &format!("marks/{id}.owed"));
     let mut host = valid.as_ref().filter(|_| row.busy()).and_then(|(_, host)| host_process(host));
-    if !runs(host, alive) { (row.state, host) = ("ended".to_owned(), None); }
+    if !runs(host, alive) { (row.state, host) = (SessionState::Ended, None); }
     Some(Session { row, host, status: valid.is_some() })
 }
 
@@ -562,17 +590,17 @@ mod tests {
         assert_eq!(claude.settled_seq, Some(6));
         assert_eq!(claude.turns, Some(3));
         let codex = read_one(tmp.path(), "s-codex").unwrap().unwrap();
-        assert_eq!(codex.state, "waiting-approval");
+        assert_eq!(codex.state, SessionState::WaitingApproval);
         assert_eq!(codex.harness, "codex");
         assert_eq!(codex.turns, None, "a status with no count says none");
         let agy = read_one(tmp.path(), "s-agy").unwrap().unwrap();
-        assert_eq!(agy.state, "running");
+        assert_eq!(agy.state, SessionState::Running);
         assert_eq!(agy.harness, "agy");
         let legacy = read_one(tmp.path(), "s-legacy").unwrap().unwrap();
-        assert_eq!(legacy.state, "idle");
+        assert_eq!(legacy.state, SessionState::Idle);
         assert_eq!(legacy.last_time, Some(1_700_000_055.0));
-        assert_eq!(read_one(tmp.path(), "s-notes").unwrap().unwrap().state, "idle");
-        assert_eq!(read_one(tmp.path(), "s-stale").unwrap().unwrap().state, "idle");
+        assert_eq!(read_one(tmp.path(), "s-notes").unwrap().unwrap().state, SessionState::Idle);
+        assert_eq!(read_one(tmp.path(), "s-stale").unwrap().unwrap().state, SessionState::Idle);
     }
 
     #[test]
@@ -589,7 +617,7 @@ mod tests {
             1_700_000_100,
         );
         std::fs::write(tmp.path().join("s-dead/host.json"), json!({"pid": 999_999_999_u32, "hostRun": "999999999-1"}).to_string()).unwrap();
-        assert_eq!(read_one(tmp.path(), "s-dead").unwrap().unwrap().state, "ended");
+        assert_eq!(read_one(tmp.path(), "s-dead").unwrap().unwrap().state, SessionState::Ended);
 
         // Reused PID (our own PID, wrong startTime) -> ended.
         let pid = std::process::id();
@@ -603,7 +631,7 @@ mod tests {
             1_700_000_100,
         );
         std::fs::write(tmp.path().join("s-reused/host.json"), json!({"pid": pid, "startTime": u64::MAX, "hostRun": format!("{pid}-1")}).to_string()).unwrap();
-        assert_eq!(read_one(tmp.path(), "s-reused").unwrap().unwrap().state, "ended");
+        assert_eq!(read_one(tmp.path(), "s-reused").unwrap().unwrap().state, SessionState::Ended);
 
         // Live PID with matching startTime -> running.
         let started_at = romacs_keeper::process::start(pid).unwrap();
@@ -617,7 +645,7 @@ mod tests {
             1_700_000_100,
         );
         std::fs::write(tmp.path().join("s-live/host.json"), json!({"pid": pid, "startTime": started_at, "hostRun": format!("{pid}-1")}).to_string()).unwrap();
-        assert_eq!(read_one(tmp.path(), "s-live").unwrap().unwrap().state, "running");
+        assert_eq!(read_one(tmp.path(), "s-live").unwrap().unwrap().state, SessionState::Running);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! GNU src/data.c `Fkeywordp`.
 use super::{Leaf, Value};
 
-defsubr! { name = "keywordp", gnu = "data.c:383", effect = Pure,
+defsubr! { name = "keywordp", gnu = "data.c:383", effect = Reads,
 fn keywordp(cx, object: Value) -> Value {
     if is_keyword(cx, object) { Value::TRUE } else { Value::NIL }
 }}

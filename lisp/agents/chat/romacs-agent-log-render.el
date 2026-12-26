@@ -675,7 +675,7 @@ The line itself has the state's colour only where light moves on it."
     (romacs-agent-log--sync-gap)
     (when romacs-agent-log--floating
       (romacs-agent-log-foot-place)
-      (romacs-agent-composer-refresh-header (current-buffer)))))
+      (romacs-agent-composer-refresh-foot (current-buffer)))))
 
 (defun romacs-agent-log--activity-refresh (&optional _window)
   "Show the round's threads and the active subagents above the divider."

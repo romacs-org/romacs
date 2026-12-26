@@ -8,6 +8,7 @@ mod procs;
 pub mod pty_bridge;
 pub mod tailscale;
 pub mod transport;
+mod watching;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;

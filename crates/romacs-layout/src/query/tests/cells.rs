@@ -48,10 +48,9 @@ impl TextView for Indexed<'_> {
     fn face_runs(&self, _: Range<usize>, _: &mut Vec<FaceRun>) {}
 }
 
-fn questions(pos: usize, start: usize) -> [Query; 12] {
+fn questions(pos: usize, start: usize) -> [Query; 11] {
     [
         Query::XOf { pos },
-        Query::StartForRows { from: pos, n: -2 },
         Query::Rows { from: pos, n: 0, anchor: None, row_start: false },
         Query::Rows { from: pos, n: -2, anchor: None, row_start: false },
         Query::Rows { from: pos, n: 2, anchor: Some(start), row_start: false },
@@ -93,7 +92,7 @@ fn visibility_does_not_read_text_to_wrap_a_certified_row() {
                 Query::JustVisible { start, pos: n, margin: 0.0, force_start: false, never_centre: false },
                 Query::Rows { from: n, n: -1, anchor: None, row_start: false },
                 Query::Centre { pos: n, row: None, margin: 0.0 },
-                Query::StartForRows { from: n, n: -2 },
+                Query::Rows { from: n, n: -2, anchor: None, row_start: false },
                 Query::RowsBetween { row_start: false, from: 0, to: n, y_limit: Some(81.0) },
             ] {
                 let actual = indexed.query(&view, &ctx, &OneColumn, q).unwrap();

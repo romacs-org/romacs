@@ -193,22 +193,42 @@ default filter of a unibyte buffer decodes as raw text."
         (romacs--proc-set proc 'pty-out pty))))
   (when stderr (romacs--proc-set proc 'stderrproc stderr)))
 
-(defun romacs--set-child-coding (proc coding name buffer command program)
-  "Resolve missing halves of CODING from one start-process lookup."
-  (let ((systems t)
-        (decode (cond ((consp coding) (car coding)) (coding) (coding-system-for-read))))
-    (unless decode
-      (when program
-        (setq systems (apply #'find-operation-coding-system 'start-process name buffer command)))
-      (setq decode (if (consp systems) (car systems) (car-safe default-process-coding-system))))
-    (romacs--proc-set proc 'decode decode)
-    (let ((encode (cond ((consp coding) (cdr coding)) (coding) (coding-system-for-write))))
-      (unless encode
-        (when (and (eq systems t) program)
-          (setq systems (apply #'find-operation-coding-system 'start-process name buffer command)))
-        (setq encode (if (consp systems) (cdr systems) (cdr-safe default-process-coding-system))))
-      (romacs--proc-set proc 'encode encode)))
-  (romacs--proc-set proc 'inherit-coding (and buffer inherit-process-coding-system)))
+(defun romacs--asked-coding (coding)
+  "(DECODE . ENCODE) as CODING, a process's :coding, asks, nil for a half
+that is not given: a pair as it stands, else CODING for both, else
+`coding-system-for-read' and `coding-system-for-write'."
+  (if (consp coding) coding
+    (cons (or coding coding-system-for-read) (or coding coding-system-for-write))))
+
+(defun romacs--fill-coding (asked decode-due encode-due lookup)
+  "ASKED, (DECODE . ENCODE), each missing half that is due (DECODE-DUE,
+ENCODE-DUE) taken from the pair the function LOOKUP returns, called at
+most once and only for such a half, or from
+`default-process-coding-system' when it returns none."
+  (let* ((decode-due (and decode-due (null (car asked))))
+         (encode-due (and encode-due (null (cdr asked))))
+         (systems (and (or decode-due encode-due) (funcall lookup))))
+    (unless (consp systems) (setq systems default-process-coding-system))
+    (cons (if decode-due (car-safe systems) (car asked))
+          (if encode-due (cdr-safe systems) (cdr asked)))))
+
+(defun romacs--child-coding (coding lookup)
+  "(DECODE . ENCODE) for a child asked for with CODING: each missing half,
+a pair's nil included, from LOOKUP (`romacs--fill-coding')."
+  (romacs--fill-coding (romacs--asked-coding coding) t t lookup))
+
+(defun romacs--stream-coding (coding decode-multibyte encode-multibyte lookup)
+  "(DECODE . ENCODE) for a pipe or socket asked for with CODING: an explicit
+pair keeps its nil halves, any other missing half is nil unless its side
+is multibyte (DECODE-MULTIBYTE, ENCODE-MULTIBYTE), and then from LOOKUP
+\(`romacs--fill-coding')."
+  (if (consp coding) coding
+    (romacs--fill-coding (romacs--asked-coding coding) decode-multibyte encode-multibyte lookup)))
+
+(defun romacs--proc-set-coding (proc coding)
+  "Set PROC's coding systems to CODING, (DECODE . ENCODE)."
+  (romacs--proc-set proc 'decode (car coding))
+  (romacs--proc-set proc 'encode (cdr coding)))
 
 (defun romacs--start-child (proc program command current-dir stderr)
   "Start PROGRAM with COMMAND's arguments, or open a pty alone."
@@ -259,7 +279,12 @@ default filter of a unibyte buffer decodes as raw text."
           (when noquery (romacs--proc-set proc 'kill-without-query t))
           (romacs--set-child-connection proc contact stderr)
           (romacs--update-process-mark proc)
-          (romacs--set-child-coding proc (plist-get contact :coding) name buffer command program)
+          (romacs--proc-set-coding
+           proc (romacs--child-coding
+                 (plist-get contact :coding)
+                 (lambda ()
+                   (and program (apply #'find-operation-coding-system 'start-process name buffer command)))))
+          (romacs--proc-set proc 'inherit-coding (and buffer inherit-process-coding-system))
           (romacs--start-child proc program command current-dir stderr))
       (romacs-remove-unstarted-child proc (unless (processp given) stderr)))
     proc))
@@ -283,29 +308,17 @@ that pipe is kept (VM2-PROC-STDERR1).  Removal runs no sentinel."
   (when (plist-get contact :stop) (romacs--proc-set proc 'command t)))
 
 (defun romacs--set-stream-coding (proc contact buffer &optional name host service)
-  "Set coding for a pipe or socket.  An explicit pair keeps its nil halves.
+  "Set coding for a pipe or socket, decoding into BUFFER.
 Only an Internet socket looks up the service's coding systems."
-  (let ((coding (plist-get contact :coding)) (systems t))
-    (romacs--proc-set
-     proc 'decode
-     (cond ((consp coding) (car coding))
-           (coding)
-           (coding-system-for-read)
-           ((if buffer (buffer-local-value 'enable-multibyte-characters buffer)
-              (default-value 'enable-multibyte-characters))
-            (setq systems (and host service
-                               (find-operation-coding-system 'open-network-stream name buffer host service)))
-            (if (consp systems) (car systems) (car-safe default-process-coding-system)))))
-    (romacs--proc-set
-     proc 'encode
-     (cond ((consp coding) (cdr coding))
-           (coding)
-           (coding-system-for-write)
-           (enable-multibyte-characters
-            (when (eq systems t)
-              (setq systems (and host service
-                                 (find-operation-coding-system 'open-network-stream name buffer host service))))
-            (if (consp systems) (cdr systems) (cdr-safe default-process-coding-system)))))))
+  (romacs--proc-set-coding
+   proc (romacs--stream-coding
+         (plist-get contact :coding)
+         (if buffer (buffer-local-value 'enable-multibyte-characters buffer)
+           (default-value 'enable-multibyte-characters))
+         enable-multibyte-characters
+         (lambda ()
+           (and host service
+                (find-operation-coding-system 'open-network-stream name buffer host service))))))
 
 ;; GNU process.c `Fmake_pipe_process'.
 (defun make-pipe-process (&rest args)

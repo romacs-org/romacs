@@ -33,14 +33,19 @@ pub fn fold_char(c: char, emit: &mut impl FnMut(char)) {
 }
 
 /// Whether `c` folds to itself, told without a table: the small letters
-/// most text is made of.
+/// most text is made of, and the letters of today's Hangul syllables.
 fn stays(c: char) -> bool {
-    matches!(c, 'a'..='z' | 'α'..='ρ' | 'σ'..='ω' | 'а'..='и' | 'к'..='я')
+    matches!(c, 'a'..='z' | 'α'..='ρ' | 'σ'..='ω' | 'а'..='и' | 'к'..='я'
+        | '\u{1100}'..='\u{1112}' | '\u{1161}'..='\u{1175}' | '\u{11a8}'..='\u{11c2}')
 }
 
 fn decompose(c: char, emit: &mut impl FnMut(char)) {
     if stays(c) {
         return emit(c);
+    }
+    // The accents of those letters, all of class 202 to 240.
+    if matches!(c, '\u{300}'..='\u{333}') {
+        return;
     }
     match DECOMPOSITIONS.decompose(c) {
         Decomposed::Default => undecomposed(c, emit),
@@ -109,10 +114,76 @@ pub fn source_span(sources: &[usize], (start, end): (usize, usize)) -> (usize, u
     (sources[start], after.copied().unwrap_or(last + 1))
 }
 
+/// Finds a word in a text given one folded character at a time: work linear
+/// in both (Knuth, Morris and Pratt), and only the word is kept.
+pub struct Matcher<T> {
+    word: Vec<T>,
+    /// How much of the word's start also ends it up to each character.
+    borders: Vec<usize>,
+    /// How much of the word the characters given last are.
+    matched: usize,
+    /// Where those are from, in a ring as long as the word.
+    places: Vec<usize>,
+    next: usize,
+}
+
+impl<T> Default for Matcher<T> {
+    fn default() -> Self {
+        Self { word: Vec::new(), borders: Vec::new(), matched: 0, places: Vec::new(), next: 0 }
+    }
+}
+
+impl<T: Copy + PartialEq> Matcher<T> {
+    /// Add `c` to the word, before any text is given.
+    pub fn want(&mut self, c: T) {
+        self.borders.push(self.borders.last().map_or(0, |&matched| self.after(matched, c)));
+        self.word.push(c);
+        self.places.push(0);
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool { self.word.is_empty() }
+
+    /// Give the text's next character, from `place`: the place of the word's
+    /// first once it is whole, after which it takes no more.
+    pub fn give(&mut self, c: T, place: usize) -> Option<usize> {
+        self.matched = self.after(self.matched, c);
+        if self.matched == 0 { return None; }
+        self.places[self.next] = place;
+        self.next = (self.next + 1) % self.word.len();
+        (self.matched == self.word.len()).then(|| self.places[self.next])
+    }
+
+    /// How much of the word is matched once `c` follows `matched` of it.
+    fn after(&self, mut matched: usize, c: T) -> usize {
+        while matched > 0 && self.word[matched] != c { matched = self.borders[matched - 1]; }
+        matched + usize::from(self.word[matched] == c)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use icu_normalizer::DecomposingNormalizerBorrowed;
+
+    thread_local!(static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+    #[derive(Clone, Copy)]
+    struct Counted(char);
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            COMPARED.set(COMPARED.get() + 1);
+            self.0 == other.0
+        }
+    }
+
+    #[test]
+    fn a_word_that_nearly_repeats_in_the_text_costs_what_both_are_long() {
+        let mut matcher = Matcher::default();
+        "a".repeat(1000).chars().chain(['b']).for_each(|c| matcher.want(Counted(c)));
+        assert!((0..100_000).all(|at| matcher.give(Counted('a'), at).is_none()));
+        assert!(COMPARED.get() < 4 * 101_000, "{} comparisons", COMPARED.get());
+        assert_eq!(matcher.give(Counted('b'), 100_000), Some(99_000));
+    }
 
     fn folded(text: &str) -> String {
         fold(text).into_iter().collect()

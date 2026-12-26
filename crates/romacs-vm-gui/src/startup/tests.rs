@@ -247,10 +247,10 @@ pub(super) fn tree_file(name: &str) -> String {
 }
 
 /// A runtime root for `--loadup`: `lisp/` holding FILES (relative to it),
-/// BOOTSTRAP as the shared chain, and an interactive session file that
+/// a shared chain of nothing, and an interactive session file that
 /// clears `noninteractive` and stands in for the startup sequence, each
 /// where the checkout has its library. Returns `lisp/`.
-fn scratch_runtime(name: &str, bootstrap: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+fn scratch_runtime(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
     let root = scratch_lisp(name, &[]);
     let gnu = root.join("lisp");
     std::fs::create_dir_all(&gnu).unwrap();
@@ -268,7 +268,8 @@ fn scratch_runtime(name: &str, bootstrap: &str, files: &[(&str, &str)]) -> std::
         std::os::unix::fs::symlink(source.join(&path), place(&path)).unwrap();
     }
     for (file, text) in files { std::fs::write(place(file), text).unwrap(); }
-    std::fs::write(place(&tree_file(LOADUP_BOOTSTRAP)), bootstrap).unwrap();
+    // A scratch chain has no subr.el, whose first keymap makes the VM's own.
+    std::fs::write(place(&tree_file(LOADUP_BOOTSTRAP)), "(make-sparse-keymap)\n").unwrap();
     // A scratch chain has no startup.el: its session file clears
     // `noninteractive', stands in for the screen's directory and
     // keymap, and always shows the full startup screen.

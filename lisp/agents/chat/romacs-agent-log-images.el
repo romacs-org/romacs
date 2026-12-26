@@ -20,6 +20,7 @@
 
 (require 'cl-lib)
 (require 'romacs-attach)
+(require 'romacs-ui-card)
 (require 'romacs-agent-glyphs)
 
 (declare-function romacs-markdown--fontify "crates/romacs-vm/src/prims/markdown.rs"
@@ -147,11 +148,11 @@ above its first and below its last."
                                     'display `((slice 0 ,(* row line) ,w ,line) ,spec)))
             (number-sequence 0 (1- rows)))))
 
-(defun romacs-agent-log-images--label (name)
+(defun romacs-agent-log-images--label (name &optional face)
   "What an image link shows in place of its text: NAME after the image
-glyph, one word, so that a line never breaks between them.
+glyph, one word, so that a line never breaks between them, in FACE.
 The chat and its composer show the no-break space plain."
-  (propertize (concat (romacs-agent-glyph 'image) "\u00a0" name) 'face 'romacs-agent-log-image-link))
+  (propertize (concat (romacs-agent-glyph 'image) "\u00a0" name) 'face (or face 'romacs-agent-log-image-link)))
 
 (defun romacs-agent-log-images--shown (links width lines)
   "Of LINKS, (BEG END FILE) each, those whose file can be shown within
@@ -226,6 +227,27 @@ the message's still, for a copy or a search."
 (defvar-local romacs-agent-log-images--composer nil
   "Overlays for the composer's image links, in order.")
 
+(defun romacs-agent-log-images--mark-box (lit)
+  "The box a composer's mark stands on, a selection's when LIT."
+  (romacs-ui-box :face (if lit 'romacs-input-mark-lit 'romacs-input-mark) :radius 6 :extent 'inline :bleed '(0 . -1)))
+
+(defun romacs-agent-log-images-light (lit-p)
+  "Light the composer's marks whose link LIT-P, called with where one
+starts, holds for."
+  (dolist (overlay romacs-agent-log-images--composer)
+    (let* ((lit (and (overlay-start overlay) (funcall lit-p (overlay-start overlay))))
+           (box (romacs-agent-log-images--mark-box lit)))
+      (unless (equal box (overlay-get overlay 'romacs-block))
+        (overlay-put overlay 'romacs-block box)
+        (overlay-put overlay 'display
+                     (romacs-agent-log-images--mark-text (overlay-get overlay 'romacs-agent-log-number) lit))))))
+
+(defun romacs-agent-log-images--mark-text (number &optional lit)
+  "What the composer shows for its image link NUMBER, a column on each side
+of it in its box: the cursor stands in the first.  LIT is that box's."
+  (concat "\u00a0" (romacs-agent-log-images--label (number-to-string number)
+                                         (if lit 'romacs-input-mark-ink 'romacs-input-key)) "\u00a0"))
+
 (defun romacs-agent-log-images--mark-overlay (mark)
   "An overlay showing MARK's link, (BEG END FILE NUMBER), as its number."
   (pcase-let* ((`(,beg ,end ,file ,number) mark)
@@ -233,7 +255,8 @@ the message's still, for a copy or a search."
     (overlay-put overlay 'evaporate t)
     (overlay-put overlay 'romacs-agent-log-image file)
     (overlay-put overlay 'romacs-agent-log-number number)
-    (overlay-put overlay 'display (romacs-agent-log-images--label (number-to-string number)))
+    (overlay-put overlay 'display (romacs-agent-log-images--mark-text number))
+    (overlay-put overlay 'romacs-block (romacs-agent-log-images--mark-box nil))
     (overlay-put overlay 'help-echo file)
     overlay))
 

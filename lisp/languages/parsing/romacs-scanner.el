@@ -34,9 +34,6 @@
 ;; differ, which catches a function that counts or consults a variable
 ;; that changes; it cannot prove purity.
 ;;
-;; Where the primitive `romacs--scanner-run' is absent the same table is
-;; walked in Lisp, with the same results.
-;;
 ;; Each scan hands the primitive the table as a vector, which it packs
 ;; again: a fixed cost a scan of a large region does not notice and many
 ;; scans of small regions would.
@@ -128,25 +125,6 @@ Nil is the first state; a state SCANNER does not have is an error."
       (if (equal (aref states number) state) (setq found t) (setq number (1+ number))))
     (if found number (signal 'wrong-type-argument (list 'romacs-scanner-state-p state)))))
 
-(defun romacs-scanner--walk (table state start end count)
-  "Walk TABLE from state number STATE over the text from START to END in Lisp.
-The answer of `romacs--scanner-run', for an engine without it."
-  (if (not (fixnump start)) (signal 'wrong-type-argument (list 'fixnump start)))
-  (if (not (fixnump end)) (signal 'wrong-type-argument (list 'fixnump end)))
-  (if (or (< start (point-min)) (> end (point-max)) (> start end))
-      (signal 'args-out-of-range (list start end)))
-  (let ((position start) (marked nil) (total 0))
-    (while (< position end)
-      (let* ((char (char-after position))
-             (entry (aref table (+ (* state romacs-scanner--symbols)
-                                   (if (< char 128) char romacs-scanner-other)))))
-        (if (>= entry 128)
-            (progn (setq total (1+ total))
-                   (if (not count) (setq marked (cons position marked)))))
-        (setq state (logand entry 127)))
-      (setq position (1+ position)))
-    (cons state (if count total (nreverse marked)))))
-
 (defun romacs-scanner--run (scanner start end state count)
   "Run SCANNER from START to END starting in STATE; COUNT as the primitive's."
   (romacs-scanner--check scanner)
@@ -155,9 +133,7 @@ The answer of `romacs--scanner-run', for an engine without it."
          (start (if (markerp start) (marker-position start) start))
          (end (if (markerp end) (marker-position end) end))
          (number (romacs-scanner--number scanner state))
-         (answer (if (fboundp 'romacs--scanner-run)
-                     (romacs--scanner-run (aref scanner 1) number start end count)
-                   (romacs-scanner--walk (aref scanner 1) number start end count))))
+         (answer (romacs--scanner-run (aref scanner 1) number start end count)))
     (cons (aref (aref scanner 2) (car answer)) (cdr answer))))
 
 ;;;###autoload

@@ -78,36 +78,18 @@ Signal an error unless MODE is `external', `child' or `keeper'."
     supervise))
 
 (defun romacs-service-core-make-spec (name plist)
-  "Build a `romacs-service-spec' for symbol NAME from keyword PLIST."
+  "Build a `romacs-service-spec' for symbol NAME from keyword PLIST.
+A nil value means the default, but turns `:reconnect' and the timeouts off."
   (unless (and (symbolp name) (not (keywordp name)) (not (null name)))
     (error "Service name must be a non-nil symbol: %S" name))
-  (let ((supervise (romacs-service-core-check-supervise (plist-get plist :supervise) name)))
-    (romacs-service-spec--make
-     :name name
-     :description (plist-get plist :description)
-     :socket-name (or (plist-get plist :socket-name) (format "%s.sock" name))
-     :socket-option (plist-get plist :socket-option)
-     :socket-env (plist-get plist :socket-env)
-     :program (plist-get plist :program)
-     :program-option (plist-get plist :program-option)
-     :args (plist-get plist :args)
-     :supervise supervise
-     :protocol-min (or (plist-get plist :protocol-min) 1)
-     :protocol-max (or (plist-get plist :protocol-max) 1)
-     :message-limit (or (plist-get plist :message-limit) romacs-service-default-message-limit)
-     :queue-limit (or (plist-get plist :queue-limit) romacs-service-default-queue-limit)
-     :max-queue (or (plist-get plist :max-queue) romacs-service-default-max-queue)
-     :reconnect (if (plist-member plist :reconnect) (plist-get plist :reconnect) t)
-     :backoff-min (or (plist-get plist :backoff-min) 0.5)
-     :backoff-max (or (plist-get plist :backoff-max) 30.0)
-     :handshake-timeout (if (plist-member plist :handshake-timeout)
-                            (plist-get plist :handshake-timeout) 10.0)
-     :request-timeout (if (plist-member plist :request-timeout)
-                          (plist-get plist :request-timeout) 30.0)
-     :on-hello (plist-get plist :on-hello)
-     :on-event (plist-get plist :on-event)
-     :on-state (plist-get plist :on-state)
-     :install-hint (plist-get plist :install-hint))))
+  (apply #'romacs-service-spec--make
+         :name name
+         :socket-name (or (plist-get plist :socket-name) (format "%s.sock" name))
+         :supervise (romacs-service-core-check-supervise (plist-get plist :supervise) name)
+         :allow-other-keys t
+         (cl-loop for (key value) on plist by #'cddr
+                  when (or value (memq key '(:reconnect :handshake-timeout :request-timeout)))
+                  append (list key value))))
 
 ;;; Path and program discovery
 
@@ -123,15 +105,11 @@ Signal an error unless MODE is `external', `child' or `keeper'."
   "Return the private services socket directory for RUNTIME-DIR and UID."
   (car (last (romacs-service-core-private-ancestors runtime-dir uid))))
 
-(defun romacs-service-core-socket-path (spec runtime-dir uid &optional option-val env-val)
-  "Resolve SPEC's Unix socket path from OPTION-VAL, ENV-VAL, or default dir.
-RUNTIME-DIR and UID determine the default private directory."
-  (cond ((and (stringp option-val) (not (string-empty-p option-val)))
-         (expand-file-name option-val))
-        ((and (stringp env-val) (not (string-empty-p env-val)))
-         (expand-file-name env-val))
-        (t (expand-file-name (romacs-service-spec-socket-name spec)
-                             (romacs-service-core-socket-dir runtime-dir uid)))))
+(defun romacs-service-core-socket-path (spec directory option-val env-val)
+  "Return SPEC's Unix socket path: OPTION-VAL, else ENV-VAL, else in DIRECTORY."
+  (cond ((and (stringp option-val) (not (string-empty-p option-val))) (expand-file-name option-val))
+        ((and (stringp env-val) (not (string-empty-p env-val))) (expand-file-name env-val))
+        (t (expand-file-name (romacs-service-spec-socket-name spec) directory))))
 
 (defun romacs-service-core-program-candidates (spec option-val path-match data-dirs)
   "Return ordered executable candidates for SPEC.

@@ -26,9 +26,7 @@
 (require 'romacs-list-select)
 (require 'romacs-ui-card)
 (require 'romacs-quantity)
-
-(defface romacs-agent-log-delegated-work '((t :inherit font-lock-type-face))
-  "The animation of a thread delegated by Romacs.")
+(declare-function romacs-agent-composer-pill-p "romacs-agent-composer" (chat))
 
 (defface romacs-agent-log-delegated-title
   '((t :inherit default :weight bold))
@@ -43,8 +41,9 @@
 
 (defvar-local romacs-agent-log-activity--nodes nil
   "Heading, `more', `gap', tool id or (session . ID) to EWOC node.
-Node data holds (KEY TEXT ORDER-ROW ROW).  ROW is what TEXT says.
-ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
+Node data holds (KEY TEXT ORDER-ROW ROW NEWS).  ROW is what TEXT says.
+ORDER-ROW supplies the sort key only and can outlive a change of ROW.  NEWS
+is when its mark last showed that something was heard.")
 (defvar-local romacs-agent-log-activity--version nil
   "The version of the workers last drawn here (`romacs-agent-crew-version').")
 (defvar-local romacs-agent-log-activity--threads nil
@@ -93,15 +92,28 @@ background: no subagent, no thread, shown (not :hidden), running."
                   (t (throw 'tie nil)))))
         lo))))
 
-(defun romacs-agent-log-activity--silent-p (row)
-  "Whether nothing was heard lately of what worker ROW does."
-  (romacs-agent-ui-silent-p (if-let* ((session (plist-get row :session))) (romacs-agent-last-time session)
-                              (or (plist-get row :time) (plist-get row :started)))))
+(defun romacs-agent-log-activity--heard (row)
+  "When worker ROW last told of itself, or nil: most of a harness never do.
+A summary's row names a thread by :id, and its :time is only as late as the
+row, so the thread's own summary says it."
+  (if-let* ((session (plist-get row :session))) (romacs-agent-last-time session)
+    (if-let* ((id (plist-get row :id)))
+        (if-let* ((summary (romacs-agent-summary id romacs-agent-log--source))) (romacs-agent-summary-last-time summary)
+          (plist-get row :time))
+      (plist-get row :heard))))
 
-(defun romacs-agent-log-activity--mark (row cols face)
-  "The mark of COLS columns in FACE for ROW at work: it moves unless silent."
-  (propertize (romacs-working-mark cols face (romacs-agent-log-activity--silent-p row))
+(defun romacs-agent-log-activity--silent-p (row)
+  "Whether worker ROW, at work, told of itself before and has not lately."
+  (romacs-agent-ui-silent-p (romacs-agent-log-activity--heard row)))
+
+(defun romacs-agent-log-activity--mark (row cols)
+  "The mark of COLS columns for ROW at work, which says if it is silent."
+  (propertize (romacs-working-mark cols nil (romacs-agent-log-activity--silent-p row))
               'romacs-agent-worker (romacs-agent-log-activity--id row)))
+
+(defun romacs-agent-log-activity--mark-columns (text)
+  "How wide the mark is that TEXT starts with."
+  (next-single-property-change 0 'romacs-film text))
 
 (defun romacs-agent-log-activity--marked-p (text)
   "Whether TEXT, a worker's, starts with the mark of one at work."
@@ -141,21 +153,22 @@ changes all the time.")
 (defun romacs-agent-log-activity--worker-line (row)
   "Draw harness worker ROW on its group's card: its mark, its title, and
 what it does at the right edge."
-  (let* ((group (romacs-agent-log-activity--group row)) (quiet (romacs-agent-log-activity--silent-p row))
+  (let* ((group (romacs-agent-log-activity--group row)) (mark (romacs-agent-log-activity--mark row 2))
+         (quiet (romacs-working-mark-silent-p mark)) (state (if quiet "Quiet" "Working"))
          (title (or (plist-get row :title) (cadr (assq group romacs-agent-log-activity--kinds))))
-         (doing (or (plist-get row :activity-row) (plist-get row :activity) (if quiet "Quiet" "Working"))))
+         (doing (or (plist-get row :activity-row) (plist-get row :activity) state)))
     (propertize (romacs-ui-card
                  nil :id group
                  :head (romacs-agent-log-threads-row
-                        (romacs-agent-log-activity--mark row 2 'romacs-ui-card-note) title
+                        mark title
                         (romacs-agent-log-threads-doing doing quiet)
                         romacs-agent-log-activity--doing-columns romacs-agent-log-activity--card))
-                'help-echo (concat title " · " (or (plist-get row :activity) "Working")))))
+                'help-echo (concat title " · " (or (plist-get row :activity) state)))))
 
 (defun romacs-agent-log-activity--slot (row)
   "Draw the state of thread ROW, with a fixed gap before the icon."
   (concat (if-let* ((key (romacs-agent-log-threads-key row)) ((eq key 'working)))
-              (romacs-agent-log-activity--mark row 2 'romacs-agent-log-delegated-work)
+              (romacs-agent-log-activity--mark row 2)
             (let ((glyph (romacs-agent-glyph (nth 1 (assq key romacs-agent-log-threads-states))))
                   (face (pcase key
                           ('failed 'romacs-agent-error)
@@ -216,7 +229,7 @@ the TITLE of one without any and what ONE is called where they are counted.")
 (defun romacs-agent-log-activity--thread-line (row)
   "The line of the threads' card for ROW."
   (let* ((mark (and (eq (romacs-agent-log-threads-key row) 'working)
-                    (romacs-agent-log-activity--mark row 2 'romacs-ui-card-note)))
+                    (romacs-agent-log-activity--mark row 2)))
          (line (romacs-agent-log-threads-line row mark romacs-agent-log-activity--card))
          (unit (plist-get row :unit)))
     (when unit
@@ -249,13 +262,20 @@ the TITLE of one without any and what ONE is called where they are counted.")
   "Whether point is the end of a selection or what a search found."
   (or (and (region-active-p) (not deactivate-mark)) (bound-and-true-p isearch-mode)))
 
+(defun romacs-agent-log-activity--on-pill-p ()
+  "Whether point is past the page's end, where the pill of a hidden draft
+stands for the draft and its cursor."
+  (and romacs-agent-log--input (>= (point) romacs-agent-log--input)
+       (fboundp 'romacs-agent-composer-pill-p) (romacs-agent-composer-pill-p (current-buffer))))
+
 (defun romacs-agent-log-activity--rest ()
   "Rest point on the title of a thread that a key brought it to, clear of
 its mark.  A click leaves it where it was made, a search on what it found,
 and a selection where it ends."
   (let* ((id (romacs-agent-log-activity--at-point))
-         (shown (or (null id) (romacs-agent-log-activity--marking-p))))
-    (unless (or shown (equal id romacs-agent-log-activity--on) (mouse-event-p last-command-event))
+         (bare (or (null id) (romacs-agent-log-activity--marking-p)))
+         (shown (and bare (not (romacs-agent-log-activity--on-pill-p)))))
+    (unless (or bare (equal id romacs-agent-log-activity--on) (mouse-event-p last-command-event))
       (goto-char (romacs-agent-log-activity--title-at (pos-bol))))
     (setq romacs-agent-log-activity--on nil)
     (romacs-agent-log-activity--set-cursor shown)))
@@ -275,7 +295,14 @@ over a mode line of its own, goes with the selected one's."
 says where point is: what no command changed, the hook after each does not."
   (when (eq (window-buffer) (current-buffer))
     (romacs-agent-log-activity--set-cursor
-     (or (not (romacs-agent-log-activity--at-point)) (romacs-agent-log-activity--marking-p)))))
+     (or (romacs-agent-log-activity--marking-p)
+         (not (or (romacs-agent-log-activity--at-point) (romacs-agent-log-activity--on-pill-p)))))))
+
+(defun romacs-agent-log-activity-cursor-setup ()
+  "Keep this chat's cursor hidden where something else says where point is:
+a thread's row, a hidden draft's pill."
+  (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
+  (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t))
 
 (defun romacs-agent-log-activity--row-at-point (focused)
   "The thread at point as `romacs-list-select-setup' asks for it, outlined
@@ -366,7 +393,7 @@ Dead or stale entries are pruned."
       (ewoc-invalidate ewoc node)
       (when (and (romacs-agent-log-activity--marked-p old) (romacs-agent-log-activity--marked-p text)
                  (not (eq (romacs-working-mark-silent-p old) (romacs-working-mark-silent-p text))))
-        (romacs-working-turn (ewoc-location node) (next-single-property-change 0 'romacs-film text))))))
+        (romacs-working-turn (ewoc-location node) (romacs-agent-log-activity--mark-columns text))))))
 
 (defun romacs-agent-log-activity--remove (ewoc node)
   "Remove NODE from EWOC."
@@ -382,7 +409,7 @@ Dead or stale entries are pruned."
           (romacs-agent-log-activity--replace ewoc old text row)
           (ewoc-next ewoc old))
       (when old (ewoc-delete ewoc old))
-      (let ((data (list key text row row)))
+      (let ((data (list key text row row nil)))
         (puthash key (if before (ewoc-enter-before ewoc before data) (ewoc-enter-last ewoc data))
                  romacs-agent-log-activity--nodes))
       before)))
@@ -409,8 +436,7 @@ Dead or stale entries are pruned."
       (romacs-agent-log-activity--track)
       (romacs-list-select-setup #'romacs-agent-log-activity--row-at-point)
       (add-hook 'pre-command-hook #'romacs-agent-log-activity--before nil t)
-      (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
-      (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t)
+      (romacs-agent-log-activity-cursor-setup)
       ewoc)))
 
 (defun romacs-agent-log-activity--group (row)
@@ -674,16 +700,26 @@ buffer, or WIDTH while none does."
   "Whether the mark in node DATA moves while its worker is silent, or stands."
   (not (eq (romacs-working-mark-silent-p (nth 1 data)) (romacs-agent-log-activity--silent-p (nth 3 data)))))
 
+(defun romacs-agent-log-activity--show-news (node now)
+  "Have the mark in NODE show that its worker told of itself just before NOW.
+One that tells all the time shows it every few seconds."
+  (let* ((data (ewoc-data node)) (heard (romacs-agent-log-activity--heard (nth 3 data))))
+    (when (and heard (> heard (- now 2)) (>= now (+ 3 (or (nth 4 data) 0)))
+               (romacs-working-heard (ewoc-location node) (romacs-agent-log-activity--mark-columns (nth 1 data))))
+      (setf (nth 4 data) now))))
+
 (defun romacs-agent-log-activity-tick ()
-  "Redraw the workers shown that fell silent or were heard again.
+  "Redraw the workers shown that fell silent or were heard again, and have
+the others show what was just heard of them.
 Whether any is at work, so that this is to be asked again."
-  (let ((working nil) (stale nil))
+  (let ((working nil) (stale nil) (now (float-time)))
     (when romacs-agent-log-activity--view
       (maphash (lambda (_key node)
                  (let ((data (ewoc-data node)))
                    (when (romacs-agent-log-activity--marked-p (nth 1 data))
                      (setq working t)
-                     (when (romacs-agent-log-activity--stale-p data) (push node stale)))))
+                     (if (romacs-agent-log-activity--stale-p data) (push node stale)
+                       (romacs-agent-log-activity--show-news node now)))))
                romacs-agent-log-activity--nodes))
     (when stale
       (let ((saved (romacs-agent-log-activity--anchors)))

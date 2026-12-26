@@ -76,6 +76,10 @@ impl Leaf<'_> {
         Ok(Value::NIL)
     }
 
+    pub(crate) fn isolate_leave(&mut self, id: u64) {
+        self.vm.isolates.leave(id);
+    }
+
     pub(crate) fn isolate_reap(&mut self, id: u64) -> Out {
         match self.vm.isolates.reap(id).map_err(Fault::Error)? {
             Some(crate::isolate::Exit::Status(status)) => Value::integer(status).map_err(Fault::Error),

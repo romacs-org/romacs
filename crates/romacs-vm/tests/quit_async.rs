@@ -268,15 +268,15 @@ fn a_quit_in_a_reads_wait_stays_a_quit() {
     }
 }
 
-/// A host snapshot outside any read has no engine to take the escape: the
-/// failure is the host's, and the next evaluation does not raise it again.
+/// A quit in a window change function ends that function, not the host's
+/// snapshot, and the next evaluation does not raise it again.
 #[test]
 fn a_quit_in_a_hosts_snapshot_does_not_outlive_it() {
     let (mut vm, signal) = busy_vm();
     vm.set_frame_geometry(800, 600, 20, 10).unwrap();
     eval(&mut vm, "(progn (defun quit-async-spin (_) (while t)) (setq window-buffer-change-functions '(quit-async-spin)) (switch-to-buffer (get-buffer-create \"quit-async\")))");
     let presser = press(&signal, Duration::from_millis(200), 1);
-    assert!(vm.frame_snapshot(800, 600).is_err(), "the press ended the window change functions");
+    vm.frame_snapshot(800, 600).expect("the press ends the function alone");
     presser.join().unwrap();
     eval(&mut vm, "(setq window-buffer-change-functions nil)");
     assert_eq!(eval(&mut vm, "(eval '(+ 1 1) t)"), "2");

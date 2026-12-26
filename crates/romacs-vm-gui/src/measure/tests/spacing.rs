@@ -456,33 +456,29 @@ fn a_composer_takes_room_in_its_own_window_alone() {
     assert_eq!(h.eval(state), bare);
 }
 
-/// An input is as high as its header and the draft as drawn, whose rows are
-/// spaced by its buffer and start with air: counted in the frame's lines,
-/// the last of a draft was cut. The air moves no letter, and counting the
-/// rows of plain words lays out no text.
+/// An input is as high as the draft as drawn, whose rows are spaced by its
+/// buffer, and its foot with the air over it: counted in the frame's lines,
+/// the last of a draft was cut. Counting the rows of plain words lays out no
+/// text.
 #[test]
 fn an_input_is_as_high_as_its_spaced_draft() {
     let mut h = windowed();
     h.eval(r#"(progn (require 'romacs-input) (defvar draft (generate-new-buffer " *draft*"))
         (with-current-buffer draft (setq-local line-spacing 0.2))
-        (defvar session (romacs-input-create :owner (current-buffer) :buffer draft :header-fn (lambda (_) "Model"))))"#);
+        (defvar session (romacs-input-create :owner (current-buffer) :buffer draft :foot-fn (lambda (_) "Model"))))"#);
     let line = i64::from(h.vm.canonical_cell().0);
+    let foot = line + h.eval("romacs-input--foot-air").parse::<i64>().unwrap();
     for lines in 1..=6_i64 {
-        h.eval(&format!(r#"(with-current-buffer draft (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n"))
-            (overlay-put (romacs-input-session-start-ov session) 'before-string romacs-input--header-air))"#));
+        h.eval(&format!(r#"(with-current-buffer draft (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n")))"#));
         let texts = |h: &mut Hosted| h.eval("(cdr (assq 'window-texts (romacs--display-stats)))");
         let before = texts(&mut h);
         let high: i64 = h.eval("(round (* (plist-get (cdr (romacs-input--session-geometry session (selected-window) (selected-frame))) :lines)
             (with-current-buffer draft (romacs-input--row-height (selected-frame)))))").parse().unwrap();
         assert_eq!(texts(&mut h), before, "{lines}: counted in a text of its own");
-        let widths = h.eval("(with-current-buffer draft (let ((ov (romacs-input-session-start-ov session)))
-            (cons (car (buffer-text-pixel-size)) (progn (overlay-put ov 'before-string nil) (prog1 (car (buffer-text-pixel-size)) (overlay-put ov 'before-string romacs-input--header-air))))))");
-        let (aired, bare) = widths.trim_matches(['(', ')']).split_once(" . ").unwrap();
-        assert_eq!(aired, bare, "{lines}: the first line starts apart from the others");
         let drawn: i64 = h.eval("(progn (set-window-buffer nil draft) (prog1 (cdr (window-text-pixel-size)) (set-window-buffer nil (romacs-input-session-owner session))))").parse().unwrap();
         let row: i64 = h.eval("(with-current-buffer draft (romacs-input--row-height (selected-frame)))").parse().unwrap();
-        assert!(row > line && drawn > lines * row, "{lines}: {drawn}, a row {row} of {line}");
-        assert!((line + drawn..=line + drawn + 4).contains(&high), "{lines}: {high} for {drawn} under a line of {line}");
+        assert!(row > line && drawn >= lines * row, "{lines}: {drawn}, a row {row} of {line}");
+        assert!((foot + drawn - 1..=foot + drawn + 4).contains(&high), "{lines}: {high} for {drawn} over a foot of {foot}");
     }
     // One that says none is not spaced, whatever text one reads is.
     let row = h.eval(r#"(progn (setq-default line-spacing 0.5)

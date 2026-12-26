@@ -25,7 +25,7 @@
                   "            " (propertize "function " 'face 'romacs-live-dim) "c changed\n"
                   "            " (propertize "function " 'face 'romacs-live-dim) "late removed\n"
                   "            " (propertize "keymap   " 'face 'romacs-live-dim)
-                  (propertize "keys replaced; your keys it now takes: x" 'face 'romacs-live-warning) "\n"
+                  (propertize "keys replaced; which keys were yours is not known; now the file's: x" 'face 'romacs-live-warning) "\n"
                   "            " (propertize "option   " 'face 'romacs-live-dim)
                   (propertize "opt: setter" 'face 'romacs-live-error) "\n"
                   "            " (propertize "face     " 'face 'romacs-live-dim) "f takes its new spec\n"
