@@ -18,8 +18,8 @@
 (require 'romacs-mail-tree)
 (require 'romacs-mail-send)
 (require 'romacs-desktop-view)
-(require 'romacs-test-socket
-         (expand-file-name "../romacs-test-socket" (file-name-directory (or load-file-name buffer-file-name))))
+(let ((load-path (cons (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))) load-path)))
+  (require 'romacs-test-socket))
 
 (defvar desktop-buffer-major-mode)
 
