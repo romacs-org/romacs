@@ -3035,6 +3035,11 @@ words go to the daemon and its lines replace the snippets."
         (should (equal (seq-remove (lambda (id) (gethash id romacs-mail-tree--context))
                                    (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible))
                        '("m3@example.org")))
+        (romacs-mail-tree-filter-by-tag "")
+        (romacs-mail-tree-filter-by-tag "εργα")
+        (should (equal (seq-remove (lambda (id) (gethash id romacs-mail-tree--context))
+                                   (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible))
+                       '("m3@example.org")))
         ;; Empty tag filter clears cleanly without setting `tag:'.
         (romacs-mail-tree-filter-by-tag "")
         (should-not romacs-mail-tree--filter)
