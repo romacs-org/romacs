@@ -413,7 +413,7 @@ A new run can be the first evidence that the earlier supervisor died."
 (defun romacs-agent--apply-exit-event (session event)
   "End SESSION's run from EVENT and keep any failed turn for its parent."
   (let ((transition (romacs-agent--exit-transition session event))
-        (cut (romacs-agent--cut-short-p session)))
+        (cut (romacs-agent--ends-turn-p session event)))
     (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)
@@ -680,6 +680,28 @@ A note the host wrote before exiting is applied and acknowledged once."
   (romacs-agent--read-on-from-seen session)
   (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
                               (romacs-agent-journal-start session)))
+
+(defun romacs-agent--fold-launch-exit (session status launched)
+  "Catch up SESSION to a final STATUS past its launch sequence LAUNCHED.
+Return non-nil if a lost ring's exit consumed STATUS itself."
+  (let* ((seq (gethash "seq" status))
+         (done (gethash "doneSeq" status))
+         (code (gethash "exitCode" status))
+         (ring (romacs-agent--ring-host-p session)))
+    (when (> seq (romacs-agent-seq session))
+      (cond
+       ;; The journal can grow between reads even without a new result.
+       ((not ring) (romacs-agent--fold-unseen session) nil)
+       ;; A lost ring has no records to read back.  The old result proves
+       ;; the new run exited before answering the waiting message.
+       ((and (integerp code) (integerp done) (<= done launched)
+             (romacs-agent-queue session) (eq (romacs-agent-state session) 'starting))
+        (romacs-agent--apply-status session status)
+        (let ((romacs-agent--journal-replay session))
+          (romacs-agent--deliver-record-events
+           session (list (list :type 'exit :status code :before-first-result t))
+           seq (romacs-agent--time (gethash "updated" status))))
+        t)))))
 
 (defun romacs-agent--record (session record)
   "Apply one journal RECORD of SESSION.

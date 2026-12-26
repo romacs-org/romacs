@@ -121,16 +121,18 @@ A failed start can leave the brief queued, with no input to record."
   (or (> (or (plist-get (romacs-agent-driver-state session) :run) 0) (romacs-agent-done-seq session))
       (romacs-agent--open-work-p session)))
 
-(defun romacs-agent--cut-short-p (session)
+(defun romacs-agent--cut-short-p (session &optional before-first-result)
   "Whether an exit now cuts SESSION's work short.  An idle harness that goes
-ends nothing, and a start that failed has told its own end."
-  (and (not (memq (romacs-agent-state session) '(idle unstarted))) (romacs-agent--unfinished-run-p session)))
+ends nothing, and a start that failed has told its own end.
+BEFORE-FIRST-RESULT confirms an unfinished run from a lost ring's status."
+  (and (not (memq (romacs-agent-state session) '(idle unstarted)))
+       (or before-first-result (romacs-agent--unfinished-run-p session))))
 
 (defun romacs-agent--ends-turn-p (session event)
   "Whether EVENT, not applied to SESSION yet, ends a turn of it."
   (pcase (plist-get event :type)
     ((or 'done 'unstarted) t)
-    ('exit (romacs-agent--cut-short-p session))
+    ('exit (romacs-agent--cut-short-p session (plist-get event :before-first-result)))
     ('status (pcase (plist-get event :text)
                ;; Said with its time once, and again as it is retried.  One that
                ;; finished no turn ends too: its brief can still wait.
