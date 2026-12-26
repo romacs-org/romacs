@@ -447,7 +447,7 @@ fn kernels_the_engine_runs_quit_per_chunk() {
         // first cons: the walk polls, not only the build after it.
         if p == Append { assert_eq!(vm.allocation.consed.conses, consed, "{args}: a cons made before the quit"); }
         let quit = vm.intern("quit");
-        assert!(matches!(vm.mutator.propagated_escape, Some(crate::threaded::Escape::Signal(c, _)) if c == quit), "{p:?}: the quit is pending");
+        assert!(matches!(vm.pending_escape(), Some(crate::threaded::Escape::Signal(c, _)) if *c == quit), "{p:?}: the quit is pending");
         vm.mutator.propagated_escape = None;
         vm.mutator.quit_unwinding = false;
         eval(&mut vm, "(setq inhibit-quit t)");

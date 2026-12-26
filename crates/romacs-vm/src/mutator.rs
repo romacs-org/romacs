@@ -103,7 +103,7 @@ pub(crate) struct Mutator {
     /// An escape leaving a reentrant `eval`'s engine, re-raised by the caller's
     /// engine. Traced by the collector while present.
     // GC_CLASS(Root)
-    pub(crate) propagated_escape: Option<threaded::Escape>,
+    pub(crate) propagated_escape: Option<threaded::Propagated>,
     // GC_CLASS(Root)
     pub(crate) signal_handlers: Vec<threaded::SignalHandler>,
     // GC_CLASS(Root)
@@ -148,10 +148,6 @@ pub(crate) struct Mutator {
     /// below it (`Vm::outside_quit_scope`).
     // GC_CLASS(Free)
     pub(crate) native_quit: bool,
-    // GC_CLASS(Free)
-    pub(crate) propagated_escape_hooked: bool,
-    // GC_CLASS(Free)
-    pub(crate) propagated_eval_depth: Option<usize>,
     /// Set immediately before executing an `eval` form; consumed by the engine.
     // GC_CLASS(Free)
     pub(crate) propagate_next: bool,
@@ -272,8 +268,6 @@ impl Mutator {
             external_roots: Vec::new(),
             dynamic: Vec::new(),
             native_quit: false,
-            propagated_escape_hooked: false,
-            propagated_eval_depth: None,
             propagate_next: false,
             quit: gap_probe::as_hosted(std::sync::Arc::default()),
             quit_unwinding: false,

@@ -88,7 +88,8 @@ fn resume_prompt(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
             Fault::Signal(tag, data) if tag == vm.known_symbol(Known::Error) => vm.cons_pair(data).map_err(Fault::Error)?.0,
             other => return Err(other),
         };
-        vm.mutator.propagated_escape = Some(crate::threaded::Escape::Throw(vm.intern("exit"), exit));
+        let tag = vm.intern("exit");
+        vm.leave_escape(crate::threaded::Escape::Throw(tag, exit));
         return Err(Fault::Escape);
     }
     Ok(read_step(cx, id))

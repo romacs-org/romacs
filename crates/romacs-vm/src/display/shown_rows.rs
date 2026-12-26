@@ -399,7 +399,7 @@ impl Vm {
             crate::prim::Fault::Escape => {}
             crate::prim::Fault::Error(error) if error == crate::quit::ESCAPED => {}
             &crate::prim::Fault::Signal(condition, data) if condition == self.intern("quit") =>
-                self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data)),
+                self.leave_escape(crate::threaded::Escape::Signal(condition, data)),
             _ => return Ok(()),
         }
         Err(crate::quit::ESCAPED.into())

@@ -443,7 +443,7 @@ mod tests {
         let resumed = interrupt_case(&mut vm, &signal, entry);
         assert!(matches!(resumed, Err(Fault::Escape)));
         assert!(matches!(
-            vm.mutator.propagated_escape.take(),
+            vm.take_escape(),
             Some(crate::threaded::Escape::Throw(tag, val)) if tag == Value::TRUE && val == Value::TRUE
         ));
         let log = vm.eval_source_raw("(prog1 case-quit-log (setq throw-on-input nil))").unwrap();

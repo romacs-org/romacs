@@ -727,14 +727,14 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
             if event == HostEvent::DisplayLost {
                 let slot = vm.slot("romacs--hook-query-tag");
                 if let Ok(tag) = vm.variable_value(slot) && tag != Value::UNBOUND && tag != Value::NIL {
-                    vm.mutator.propagated_escape = Some(threaded::Escape::Throw(tag, Value::TRUE));
+                    vm.leave_escape(threaded::Escape::Throw(tag, Value::TRUE));
                     return Err("display lost during hook confirmation".into());
                 }
             }
             vm.note_owner_terminal_closed();
             // Its data tells it from a C-g's (`command_loop::idle`'s `event`).
             let (quit, closed) = (vm.intern("quit"), vm.intern("frame-closed"));
-            vm.mutator.propagated_escape = Some(threaded::Escape::Signal(quit, closed));
+            vm.leave_escape(threaded::Escape::Signal(quit, closed));
             return Err("quit: frame closed while reading input".into());
         }
     };

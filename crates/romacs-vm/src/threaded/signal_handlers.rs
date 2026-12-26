@@ -111,14 +111,14 @@ impl Vm {
             Ok(value) => return Ok(Guarded::Returned(value)),
             Err(error) => error,
         };
-        let taken = match self.mutator.propagated_escape {
-            Some(Escape::Error { object, target, .. }) if pushed.condition.is_some_and(|(at, _)| target == Some(at)) => {
+        let taken = match self.pending_escape() {
+            Some(&Escape::Error { object, target, .. }) if pushed.condition.is_some_and(|(at, _)| target == Some(at)) => {
                 self.retire_thrown_no_catch(object);
                 Guarded::Caught(object)
             }
             // A signal no search saw, as the call's entry raises one past
             // `max-lisp-eval-depth' (`execute_args_on').
-            Some(Escape::Signal(condition, data)) => match pushed.condition {
+            Some(&Escape::Signal(condition, data)) => match pushed.condition {
                 Some((_, choices)) if {
                     let conditions = self.signal_conditions(condition);
                     matches(self, conditions, choices)
@@ -128,8 +128,6 @@ impl Vm {
             _ => return Err(error),
         };
         self.mutator.propagated_escape = None;
-        self.mutator.propagated_escape_hooked = false;
-        self.mutator.propagated_eval_depth = None;
         // Caught: a quit from C-g unwinding to here ends here.
         self.mutator.quit_unwinding = false;
         Ok(taken)
@@ -346,22 +344,16 @@ fn handler_callback<'b>(m: &mut Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, frame: Roo
         (mask, saved_depth, e.vm.max_ensure_room(200))
     });
     let (escaped, hooked, depth) = lend::callback(m, gc.by_ref(), &frame, (), |e, (), result| {
-        let replacement = e.vm.mutator.propagated_escape.take();
-        let hooked = std::mem::take(&mut e.vm.mutator.propagated_escape_hooked);
-        let depth = e.vm.mutator.propagated_eval_depth.take();
         e.fatal_image_failure |= e.vm.mutator.execution_fatal;
         e.code.resize_with(e.vm.functions.len(), Code::none);
-        let escaped = match (result, replacement) {
-            (_, Some(escape)) => { e.escape = Some(escape); true }
-            (Err(error), None) => {
-                let message = e.vm.make_lisp_string(error.into_bytes(), true);
-                let data = e.vm.list_value(&[message]);
-                e.escape = Some(Escape::Signal(e.vm.intern("error"), data));
-                true
-            }
-            (Ok(_), None) => false,
-        };
-        (escaped, hooked, depth)
+        let mut escaped = e.take_propagated_escape();
+        if !escaped && let Err(error) = result {
+            let message = e.vm.make_lisp_string(error.into_bytes(), true);
+            let data = e.vm.list_value(&[message]);
+            e.escape = Some(Escape::Signal(e.vm.intern("error"), data));
+            escaped = true;
+        }
+        (escaped, std::mem::take(&mut e.escape_hooked), e.failed_eval_depth.take())
     });
     m.leaf(frame, |e, frame| e.vm.drop_frame(frame));
     if escaped { prepare_signal(m, gc, hooked, depth); }

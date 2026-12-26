@@ -1,6 +1,6 @@
 //! Escapes, handlers and unwinding across control regions and frames.
 use super::{
-    DEBUGGER_HELPER, Eng, Engine, Form, Gc, Inst, K_CODE, K_FUNCTION, Nested, Op, Orch, Result,
+    DEBUGGER_HELPER, Eng, Engine, Form, Gc, Inst, K_CODE, K_FUNCTION, Nested, Op, Orch, Propagated, Result,
     SignalHandler, Value, Vm, handle, lend, orchestrate, prepare_signal, prim, release_control,
     speculative,
 };
@@ -16,18 +16,6 @@ pub(crate) enum Escape {
     /// Lisp's `signal`, which names it, until `prepare_signal`'s search.
     Error { condition: Value, object: Value, conditions: Value, target: Option<usize> },
 }
-impl Engine<'_> {
-    /// Carry a nested escape back with its handler-search state. Leave this
-    /// engine's own escape untouched when the nested call supplied none.
-    pub(super) fn take_propagated_escape(&mut self) -> bool {
-        let Some(escape) = self.vm.mutator.propagated_escape.take() else { return false };
-        self.escape = Some(escape);
-        self.escape_hooked = std::mem::take(&mut self.vm.mutator.propagated_escape_hooked);
-        self.failed_eval_depth = self.vm.mutator.propagated_eval_depth.take();
-        true
-    }
-}
-
 impl Escape {
     fn is_quit(&self, quit: Value) -> bool {
         matches!(*self, Self::Signal(condition, _) | Self::Error { condition, .. } if condition == quit)
@@ -101,7 +89,7 @@ pub(super) fn unbind_now(e: &mut Engine<'_>, n: usize) -> Option<bool> {
     for _ in 0..n {
         // REENTRY(unbind_one, clean): only with no watchers at all: it runs no Lisp
         if e.vm.unbind_one().is_err() {
-            let signal = e.vm.mutator.propagated_escape.take();
+            let signal = e.vm.take_escape();
             return Some(record_signal(e, signal));
         }
     }
@@ -198,12 +186,10 @@ fn run_in_signal<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, form: &Form, room
         e.vm.mutator.eval_depth = failed_depth.unwrap_or(e.depth());
         let token = e.vm.max_ensure_room(room);
         e.vm.mutator.propagated_escape = None;
-        e.vm.mutator.propagated_eval_depth = None;
-        e.vm.mutator.propagated_escape_hooked = false;
         (saved_depth, token)
     });
     lend::nested(m, gc, Nested::Form(form), around, |e, (saved_depth, token), result| {
-        let replacement = e.vm.mutator.propagated_escape.take();
+        let replacement = e.vm.take_escape();
         if let Some(old) = token { e.vm.restore_stack_limits(old); }
         e.vm.mutator.eval_depth = saved_depth;
         match (result, replacement) {
@@ -360,9 +346,7 @@ fn leave_frame(e: &mut Engine<'_>, original: Option<&str>) -> bool {
     }
     if e.propagate {
         e.error = Some(original.unwrap_or_else(|| "escape propagated to the eval caller".into()));
-        e.vm.mutator.propagated_escape = Some(escape);
-        e.vm.mutator.propagated_escape_hooked = true;
-        e.vm.mutator.propagated_eval_depth = None;
+        e.vm.mutator.propagated_escape = Some(Propagated::routed(escape));
         return false;
     }
     e.error = Some(original.unwrap_or_else(|| match escape {

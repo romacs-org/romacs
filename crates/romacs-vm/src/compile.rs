@@ -271,7 +271,7 @@ impl Vm {
             Ok(r) => Ok(r),
             // A throw to a catch around the compilation is no failure of
             // this form: it leaves now, as GNU's eager expansion's would.
-            Err(error) if matches!(self.mutator.propagated_escape, Some(threaded::Escape::Throw(..))) => Err(error),
+            Err(error) if matches!(self.pending_escape(), Some(threaded::Escape::Throw(..))) => Err(error),
             Err(_) => {
                 // GNU expands this form only when evaluation reaches it, and
                 // signals then (eval.c eval_sub). Discard the partial code and

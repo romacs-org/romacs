@@ -1,7 +1,7 @@
 //! Native entry, register file ownership, parking and return to the caller.
 use super::{
     Code, Eng, Engine, Escape, Form, Gc, Inst, K_FUNCTION, K_RES, NameMap, Orch,
-    Program, Result, SYMBOL_ENTRIES, SymbolEntry, Value, Vm, WINDOW, backtrace, call_window,
+    Program, Propagated, Result, SYMBOL_ENTRIES, SymbolEntry, Value, Vm, WINDOW, backtrace, call_window,
     eval_depth, execute_args_inner, file_limit, lend, orchestrate,
 };
 use super::poll::interrupt_quit;
@@ -73,8 +73,6 @@ impl Vm {
         self.with_site_leaf(|vm| {
             let out = vm.with_suspended_stack(|vm| {
                 vm.mutator.propagated_escape = None;
-                vm.mutator.propagated_escape_hooked = false;
-                vm.mutator.propagated_eval_depth = None;
                 run(vm)
             });
             vm.end_nested_execution();
@@ -184,14 +182,6 @@ impl Vm {
     pub(crate) fn programs_mut(&mut self) -> impl Iterator<Item = &mut Program> {
         every_program!(self, values_mut, iter_mut, mut)
     }
-
-    pub(crate) fn pending_eval_escape(&self) -> Option<(Value, Value)> {
-        match self.mutator.propagated_escape.as_ref() {
-            Some(Escape::Signal(condition, data)) => Some((*condition, *data)),
-            Some(Escape::Error { condition, object, .. }) => self.cons_pair(*object).ok().map(|(_, data)| (*condition, data)),
-            _ => None,
-        }
-    }
 }
 
 pub(crate) fn execute(vm: &mut Vm, function: usize) -> Result<Value> {
@@ -235,9 +225,7 @@ fn execute_args_on(vm: &mut Vm, entry: Entry<'_>, floor: usize, once: bool) -> R
     let result = if vm.check_eval_depth().is_err() {
         let condition = vm.intern("excessive-lisp-nesting");
         let data = vm.list_value(&[Value::integer(vm.mutator.eval_depth).expect("representable eval depth")]);
-        vm.mutator.propagated_escape = Some(Escape::Signal(condition, data));
-        vm.mutator.propagated_escape_hooked = false;
-        vm.mutator.propagated_eval_depth = Some(vm.mutator.eval_depth);
+        vm.mutator.propagated_escape = Some(Propagated::refused(Escape::Signal(condition, data), vm.mutator.eval_depth));
         Err("Lisp nesting exceeds `max-lisp-eval-depth'".into())
     } else {
         // An entry runs: no world is captured (`world_quiescent`). A caught

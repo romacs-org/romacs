@@ -84,9 +84,8 @@ fn set_global_lent<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, slot: usize, re
 /// forwarded store fault on VALUE, pending.
 fn write_failed(e: &mut Engine<'_>, outcome: Result<()>, value: Value) -> Result<()> {
     outcome.inspect_err(|error| {
-        if let Some(escape) = e.vm.mutator.propagated_escape.take() {
-            e.escape = Some(escape);
-        } else if let Some((condition, data)) = e.vm.forwarded_condition(error, value) {
+        if !e.take_propagated_escape()
+            && let Some((condition, data)) = e.vm.forwarded_condition(error, value) {
             e.escape = Some(Escape::Signal(condition, data));
         }
     })

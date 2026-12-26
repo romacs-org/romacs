@@ -527,8 +527,6 @@ pub(super) fn entry_code(vm: &mut Vm, function: usize) -> Result<usize> {
 pub(super) fn deferred(e: &mut Engine<'_>, function: usize) -> Option<usize> {
     e.vm.mutator.execution_fatal = false;
     e.vm.mutator.propagated_escape = None;
-    e.vm.mutator.propagated_escape_hooked = false;
-    e.vm.mutator.propagated_eval_depth = None;
     let saved_depth = e.vm.mutator.eval_depth;
     e.vm.mutator.eval_depth = e.depth();
     e.vm.mutator.gc_holds += 1;
@@ -649,7 +647,7 @@ pub(super) fn unbind<'a, 'b, B: Plain, R: Plain>(m: &mut Orch<'_, 'b, 'a>, _gc: 
         for _ in 0..n {
             // REENTRY(unbind_one, suspended): the binding stack is traced and the caller's Values are in its frame
             if vm.unbind_one().is_err() {
-                return vm.mutator.propagated_escape.take();
+                return vm.take_escape();
             }
         }
         None

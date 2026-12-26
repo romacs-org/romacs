@@ -20,7 +20,7 @@ impl Vm {
     /// the evaluation left some other way, ends with the request or the
     /// worker's job (`drop_deferred_escapes`): nothing later raises it.
     pub(crate) fn expansion_failed(&mut self, b: &mut Builder, f: &Form, quit: bool) -> Result<usize> {
-        let escape = self.mutator.propagated_escape.take();
+        let escape = self.take_escape();
         let ended = match &escape {
             Some(threaded::Escape::Error { object, .. }) => Some(*object),
             _ => None,

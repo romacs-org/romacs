@@ -34,6 +34,7 @@ mod frames;
 mod lend;
 mod poll;
 mod trace;
+mod propagated;
 mod unwind;
 mod signal_handlers;
 
@@ -67,6 +68,7 @@ use unwind::{Control, ControlKind, call_debugger, fail, native_stack_failure, ra
 pub(crate) use entry::{ParkedEngine, execute, execute_args, resume_parked};
 pub(crate) use frames::{Frame, Suspended, WINDOW, register_tops};
 pub(crate) use program::Program;
+pub(crate) use propagated::Propagated;
 pub(crate) use unwind::Escape;
 
 pub(crate) use signal_handlers::{Guarded, member as conditions_member, SignalHandler};

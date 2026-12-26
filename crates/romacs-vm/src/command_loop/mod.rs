@@ -202,7 +202,7 @@ fn escape(vm: &mut Vm, error: String) {
 fn signal(vm: &mut Vm, fault: Fault) {
     if !matches!(fault, Fault::Escape) {
         let (condition, data) = vm.fault(fault);
-        vm.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+        vm.leave_escape(crate::threaded::Escape::Signal(condition, data));
     }
 }
 /// A variable or symbol's name: its text, looked up each time, or a

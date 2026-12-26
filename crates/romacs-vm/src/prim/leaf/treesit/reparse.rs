@@ -138,7 +138,7 @@ impl Leaf<'_> {
                     None => {}
                     Some(crate::threaded::Escape::Signal(condition, data)) => return Err(Fault::Signal(condition, data)),
                     Some(escape) => {
-                        self.vm.mutator.propagated_escape = Some(escape);
+                        self.vm.leave_escape(escape);
                         return Err(Fault::Escape);
                     }
                 }

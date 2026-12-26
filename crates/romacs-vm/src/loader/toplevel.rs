@@ -253,7 +253,7 @@ impl Vm {
     /// text as a native expansion reports it (`Vm::run_expander`).
     fn caught_expansion(&mut self, caught: Value) -> String {
         let (condition, data) = self.cons_pair(caught).unwrap_or((caught, Value::NIL));
-        self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+        self.leave_escape(crate::threaded::Escape::Signal(condition, data));
         self.condition_text(condition, data)
     }
 

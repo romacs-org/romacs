@@ -373,7 +373,7 @@ fn string_as_unibyte_quits_between_byte_chunks() {
     assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED),
                "string-as-unibyte did not quit inside the conversion");
     let quit = vm.intern("quit");
-    assert!(matches!(vm.mutator.propagated_escape.take(), Some(crate::threaded::Escape::Signal(c, _)) if c == quit));
+    assert!(matches!(vm.take_escape(), Some(crate::threaded::Escape::Signal(c, _)) if c == quit));
     assert!(!signal.due());
     vm.mutator.quit_unwinding = false;
 
@@ -418,7 +418,7 @@ fn gated_kernels_take_their_scope_at_their_first_chunk() {
             if engine && n > K {
                 assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED), "{p:?} of {n}: no quit at its poll");
                 let quit = vm.intern("quit");
-                assert!(matches!(vm.mutator.propagated_escape, Some(crate::threaded::Escape::Signal(c, _)) if c == quit), "{p:?}: the quit is pending");
+                assert!(matches!(vm.pending_escape(), Some(crate::threaded::Escape::Signal(c, _)) if *c == quit), "{p:?}: the quit is pending");
             } else {
                 assert!(outcome.is_ok(), "{p:?} of {n} (engine {engine}): the call ends with a value");
                 assert!(signal.due(), "{p:?} of {n} (engine {engine}): the press stays pending");

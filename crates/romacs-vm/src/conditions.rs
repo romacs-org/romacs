@@ -164,7 +164,7 @@ impl Vm {
         // The engine takes any native poll escape first. A caller that only
         // accepts a condition must leave non-signal escapes in place.
         if error == crate::quit::ESCAPED
-            && let Some(threaded::Escape::Signal(condition, data)) = self.mutator.propagated_escape {
+            && let Some(&threaded::Escape::Signal(condition, data)) = self.pending_escape() {
             self.mutator.propagated_escape = None;
             return Some((condition, data));
         }
