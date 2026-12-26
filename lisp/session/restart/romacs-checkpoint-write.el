@@ -40,6 +40,7 @@
 
 (declare-function warm-restart-unsaved-p "warm-restart-capture" ())
 (declare-function warm-restart--unheld-views "warm-restart-capture" (held))
+(declare-function warm-restart--while-live "warm-restart-capture" (buffer function))
 (declare-function warm-restart--tick "warm-restart-capture" ())
 (declare-function warm-restart--blocker "warm-restart-capture" ())
 (declare-function warm-restart--classify "warm-restart-capture" ())
@@ -304,7 +305,7 @@ warm-restart.el loads only when a buffer may hold unsaved text."
     (when candidates
       (require 'warm-restart)
       (dolist (buffer candidates)
-        (pcase (romacs-checkpoint--assess buffer)
+        (pcase (warm-restart--while-live buffer #'romacs-checkpoint--assess)
           (`(entry . ,entry) (push entry entries))
           (`(lost . ,note) (push note lost)))))
     (list :entries (append romacs-checkpoint--views (nreverse entries)) :lost (nreverse lost))))

@@ -93,13 +93,13 @@
 FLAG :unsaved FLAG) per buffer, internal ones aside, :unsaved when it
 holds unsaved typed text (`warm-restart-unsaved-p'); :processes lists the
 live processes."
-  (list :buffers (cl-loop for buffer in (buffer-list)
-                          for entry = (with-current-buffer buffer (warm-restart--classify))
-                          when entry
-                          collect (list :name (buffer-name buffer) :strategy (car entry) :reason (cdr entry)
-                                        :modified (and (buffer-modified-p buffer) t)
-                                        :unsaved (with-current-buffer buffer (warm-restart-unsaved-p))
-                                        :buffer buffer))
+  (list :buffers (warm-restart--in-each-buffer
+                  (lambda ()
+                    (let ((buffer (current-buffer)))
+                      (when-let* ((entry (warm-restart--classify)))
+                        (list :name (buffer-name) :strategy (car entry) :reason (cdr entry)
+                              :modified (and (buffer-modified-p) t) :unsaved (warm-restart-unsaved-p)
+                              :buffer buffer)))))
         :processes (warm-restart--processes)))
 
 (defun warm-restart--register (value)
@@ -442,10 +442,10 @@ successor started, and may edit: what they left unsaved is looked at last
   ;; process locks these files again; this one's locks would name a pid
   ;; that is about to end.
   (with-demoted-errors "Restart: auto-save failed: %S" (do-auto-save t))
-  (dolist (buffer (buffer-list))
-    (with-current-buffer buffer
-      (when (and buffer-file-name (buffer-modified-p)) (ignore-errors (unlock-buffer)))
-      (setq buffer-auto-save-file-name nil)))
+  (warm-restart--in-each-buffer
+   (lambda ()
+     (when (and buffer-file-name (buffer-modified-p)) (ignore-errors (unlock-buffer)))
+     (setq buffer-auto-save-file-name nil)))
   (dolist (process (process-list)) (set-process-query-on-exit-flag process nil))
   ;; A turn holding a window configuration waits in place
   ;; (`Vm::turn_blocks_at'): from here to the end no other turn runs.

@@ -149,11 +149,14 @@ a reset refuses as a restart does."
       plan
     (plist-put (copy-sequence plan) :buffers
                (cl-remove-if-not (lambda (e)
-                                   (or (plist-get e :unsaved)
-                                       (with-current-buffer (plist-get e :buffer) (warm-restart--text-at-risk-p))
-                                       (memq (plist-get e :strategy) '(blocked handler))
-                                       (and (eq warm-restart-fresh 'buffers)
-                                            (memq (plist-get e :strategy) '(file indirect)))))
+                                   (warm-restart--while-live
+                                    (plist-get e :buffer)
+                                    (lambda (buffer)
+                                      (or (plist-get e :unsaved)
+                                          (with-current-buffer buffer (warm-restart--text-at-risk-p))
+                                          (memq (plist-get e :strategy) '(blocked handler))
+                                          (and (eq warm-restart-fresh 'buffers)
+                                               (memq (plist-get e :strategy) '(file indirect)))))))
                                  (plist-get plan :buffers)))))
 
 ;;;; Capturing a buffer
@@ -340,6 +343,23 @@ is not portable."
 
 ;;;; Capturing the session
 
+(defun warm-restart--while-live (buffer function)
+  "What FUNCTION gives, called with BUFFER, or nil once BUFFER is dead.
+Asking a package or a file can wait, and another turn kill BUFFER before
+or meanwhile: what FUNCTION made of it then, an error too, says nothing.
+A live buffer's error is signaled."
+  (when (buffer-live-p buffer)
+    (let ((value (condition-case err (funcall function buffer)
+                   (error (when (buffer-live-p buffer) (signal (car err) (cdr err)))))))
+      (and (buffer-live-p buffer) value))))
+
+(defun warm-restart--in-each-buffer (function)
+  "What FUNCTION gives, called in each buffer that lives through it, nils
+aside (`warm-restart--while-live')."
+  (cl-loop for buffer in (buffer-list)
+           for value = (warm-restart--while-live buffer (lambda (buffer) (with-current-buffer buffer (funcall function))))
+           when value collect value))
+
 (defun warm-restart--text-at-risk-p ()
   "Whether the current buffer's text is nowhere else: typed and not saved
 \(`warm-restart-unsaved-p'), or a file's whose file is gone
@@ -478,15 +498,14 @@ and the renames of the windows that showed those buffers, as (RECORDS
   "What the packages of every buffer say of it (`warm-restart--asked'): why
 it is blocked, then what each view has unsaved, which is only read."
   (let ((asked (make-hash-table :test #'eq)))
-    (dolist (buffer (buffer-list))
-      (when (buffer-live-p buffer)
-        (puthash buffer (list (with-current-buffer buffer (warm-restart--blocker))) asked)))
-    (dolist (buffer (buffer-list) asked)
-      (when (buffer-live-p buffer)
-        (with-current-buffer buffer
-          (when (warm-restart--handler)
-            (setcdr (or (gethash buffer asked) (puthash buffer (list nil) asked))
-                    (ignore-errors (warm-restart--unsaved-data)))))))))
+    (warm-restart--in-each-buffer
+     (lambda () (puthash (current-buffer) (list (warm-restart--blocker)) asked)))
+    (warm-restart--in-each-buffer
+     (lambda ()
+       (when (warm-restart--handler)
+         (setcdr (or (gethash (current-buffer) asked) (puthash (current-buffer) (list nil) asked))
+                 (ignore-errors (warm-restart--unsaved-data))))))
+    asked))
 
 (defun warm-restart--look (planner)
   "The plan PLANNER makes now, and what an image of it has to be true to, as
@@ -507,19 +526,21 @@ and what each view had unsaved with its buffer's id."
          (ids (cl-loop for r in records when (member (or (plist-get r :base) (plist-get r :id)) texts)
                        collect (plist-get r :id))))
     (append (cl-loop for (entry _ text) in seen
-                     for id = (and text (with-current-buffer (plist-get entry :buffer) (warm-restart--buffer-id)))
+                     for id = (and text (warm-restart--while-live (plist-get entry :buffer)
+                                                                (lambda (b) (with-current-buffer b (warm-restart--buffer-id)))))
                      when (member id ids) collect (list id (car text)))
             (cl-loop for r in records when (plist-get r :unsaved) collect (list (plist-get r :id) (plist-get r :unsaved))))))
 
 (defun warm-restart--unheld-views (held)
   "Plan entries of the views whose package has something unsaved that HELD
 \(`warm-restart--held-in') lacks, a chat's draft typed since."
-  (cl-loop for buffer in (buffer-list)
-           when (with-current-buffer buffer
-                  (when-let* (((eq (car (warm-restart--classify)) 'handler)) ; one with text of its own goes as that
-                              (data (ignore-errors (warm-restart--unsaved-data))))
-                    (not (member (list (warm-restart--buffer-id) data) held))))
-           collect (list :name (buffer-name buffer) :strategy 'handler :reason "typed since the image" :unsaved t :buffer buffer)))
+  (warm-restart--in-each-buffer
+   (lambda ()
+     (let ((buffer (current-buffer)) (name (buffer-name)))
+       (when-let* (((eq (car (warm-restart--classify)) 'handler)) ; one with text of its own goes as that
+                   (data (ignore-errors (warm-restart--unsaved-data)))
+                   ((not (member (list (warm-restart--buffer-id) data) held))))
+         (list :name name :strategy 'handler :reason "typed since the image" :unsaved t :buffer buffer))))))
 
 (defun warm-restart--write-records (file entries capture assemble &optional true-p)
   "Have ENTRIES written to FILE: (FORM . TICKET), the image form and what
@@ -533,7 +554,9 @@ checkpoints discard temporary copies even when a write fails."
         (warm-restart--staging (list nil)))
     (unwind-protect
         (let* ((records (cl-loop for entry in entries ; TRUE-P finds one killed meanwhile gone
-                                 when (buffer-live-p (plist-get entry :buffer)) collect (funcall capture entry blobs)))
+                                 for record = (warm-restart--while-live (plist-get entry :buffer)
+                                                                        (lambda (_) (funcall capture entry blobs)))
+                                 when record collect record))
                (named (warm-restart--name-companions records))
                (form (funcall assemble (warm-restart--based (car named)) (cdr named))))
           (when (or (null true-p) (funcall true-p))
