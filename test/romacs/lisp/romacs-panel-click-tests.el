@@ -186,6 +186,18 @@ the global map too: the panel's map has only the one."
       (pointer 'mouse-3 5 25)
       (should (chosen)))))
 
+(ert-deftest romacs-panel-click-a-drag-ends-as-it-began ()
+  "With a modifier held by then: the global map has a command for that."
+  (romacs-panel-click-tests--on 'focusable (define-keymap :parent romacs-floater-text-mouse-map "<down-mouse-9>" #'ignore)
+    (let ((track-mouse t) (romacs--reading-command-keys t))
+      (pointer 'down-mouse-1 5 5)
+      (should (eq (car (pointer 'mouse-1 5 5 0 nil 'M-)) 'mouse-1))
+      (pointer 'down-mouse-1 5 5)
+      (should (eq (car (pointer 'mouse-1 25 5 0 nil 'M-)) 'drag-mouse-1))
+      ;; With no command here either, it only ends.
+      (pointer 'down-mouse-9 5 5)
+      (should (eq (car (pointer 'mouse-9 5 5)) 'mouse-cancel)))))
+
 ;;;; A press used up
 
 (ert-deftest romacs-panel-click-a-used-up-press-counts-for-nothing ()
@@ -208,6 +220,17 @@ newer press of the button keeps its release, and any button closes one."
         (should (event 'mouse-1)))
       (should (romacs-floater-spend-click (event 'down-mouse-8)))
       (should-not (event 'mouse-8)))))
+
+(ert-deftest romacs-panel-click-a-used-up-press-still-holds-its-button ()
+  "The right button that opened a menu is down: the left one is no click."
+  (romacs-panel-click-tests--on 'passive (define-keymap "<down-mouse-1>" #'ignore "<mouse-1>" #'ignore "<down-mouse-3>" #'ignore)
+    (cl-flet ((chosen ()
+                (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
+                (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 1 '(rows))))
+      (romacs--pointer-spend (pointer 'down-mouse-3 5 5))
+      (should-not (chosen))
+      (should-not (pointer 'mouse-3 5 5))
+      (should (chosen)))))
 
 ;;;; The menu's own
 
@@ -263,6 +286,19 @@ which its row shows."
         (should (equal (answer ?o (lambda () (org--dnd-rmc "What to do with file?" '((?a "attach" attach) (?o "open" open)))))
                        'open)))
       (should (string-match-p "Attach +a *\n.*Open +o" shown)))))
+
+(ert-deftest romacs-panel-click-a-dialog-s-keys-are-each-one-s ()
+  "The key an item brings is its, whichever item comes first."
+  (let (asked typed)
+    (cl-letf (((symbol-function 'display-graphic-p) #'always)
+              ((symbol-function 'read-char-from-minibuffer) (lambda (prompt keys) (setq asked (cons (substring-no-properties prompt) keys)) typed)))
+      (cl-flet ((answer (key)
+                  (setq typed key)
+                  (x-popup-dialog t `("Save?" ("Yes" . act) ("No" . skip) ,(romacs-menu-answer ?n "Note It" 'note)))))
+        (should (eq (answer ?n) 'note))
+        (should (eq (answer ?o) 'skip))
+        (should (equal (car asked) "Save? (y) Yes  (o) No  (n) Note It "))
+        (should (equal (sort (cdr asked) #'<) '(?n ?o ?y)))))))
 
 (ert-deftest romacs-panel-click-no-display-no-menu ()
   (cl-letf (((symbol-function 'display-graphic-p) #'ignore)

@@ -29,6 +29,8 @@ Y TIME COUNT), keyboard.c's button_down_time and double_click_count.")
 name, where it was pressed (keyboard.c's button_down_location), its click
 count, the floating panel it was pressed on, or nil, and whether someone
 there took the press.")
+(defvar romacs--pointer-spent nil
+  "The base name of each button now down whose press was used up.")
 
 (defun romacs--pointer-count (base frame x y time)
   "The click count of BASE at X, Y of FRAME at TIME, in milliseconds: one
@@ -58,7 +60,8 @@ no double click.  A newer press of its button stands."
   (let* ((position (event-start event))
          (press (assoc (symbol-name (event-basic-type event)) romacs--pointer-pressed)))
     (when (equal (nth 1 press) position)
-      (setq romacs--pointer-pressed (delq press romacs--pointer-pressed))
+      (setq romacs--pointer-pressed (delq press romacs--pointer-pressed)
+            romacs--pointer-spent (cons (car press) romacs--pointer-spent))
       (when (eql (nth 4 romacs--pointer-last) (nth 3 position)) (setq romacs--pointer-last nil)))))
 
 ;;;; A click on a panel's row
@@ -79,7 +82,7 @@ list of what stands for its rows, `eql' as long as they stay.  Pressed
 while another button is down, it is no click."
   (let* ((name (symbol-name (car event))) (at (string-search "down-" name)))
     (setq romacs--gesture
-          (unless (cdr romacs--pointer-pressed)
+          (unless (or romacs--pointer-spent (cdr romacs--pointer-pressed))
             (cons (intern (concat (substring name 0 at) (substring name (+ at 5))))
                   (cons (window-buffer (posn-window (event-start event))) (cons row shown)))))))
 
@@ -123,7 +126,19 @@ is a window as any other."
     (cond ((not (or layer (romacs--pointer-keyless-p panel))) (car event))
           ((and (windowp window)
                 (with-current-buffer (window-buffer window) (romacs--pointer-bound-name event))))
-          ((or (eq layer 'transient) (and track-mouse (nth 6 held))) (car event)))))
+          ((eq layer 'transient) (car event))
+          ((and track-mouse (nth 6 held)) (romacs--pointer-drag-name event window)))))
+
+(defun romacs--pointer-drag-name (event window)
+  "The name of EVENT, in WINDOW or nil, by which it moves or ends a drag
+under way on a panel.  Modifiers held by its end are not the drag's, and
+no command of the global map ends one."
+  (let ((plain (intern (replace-regexp-in-string "\\`\\(?:[ACHMSs]-\\)+" "" (symbol-name (car event))))))
+    (cond ((or (eq plain 'mouse-movement) (not romacs--reading-command-keys)) (car event))
+          ((and (windowp window)
+                (with-current-buffer (window-buffer window)
+                  (romacs--pointer-bound-name (cons (romacs--pointer-name nil 1 (symbol-name plain)) (cdr event))))))
+          (t 'mouse-cancel))))
 
 (defun romacs--pointer-bound-name (event)
   "The name of EVENT that the current buffer's own maps bind at its place,
@@ -203,6 +218,8 @@ on a panel all else is outside, and a panel is to one pressed elsewhere.
 An event nobody on PANEL takes (`romacs--pointer-reads-as') is none, nor is
 a press on rows that were REPLACED before it was read.  Any but a motion
 ends the click under way (`romacs--gesture')."
+  ;; Pressed again or released, it is no more what was used up.
+  (setq romacs--pointer-spent (delete (string-remove-prefix "down-" (symbol-name (nth 2 pointer))) romacs--pointer-spent))
   (let* ((panel (nth 7 pointer)) (text (symbol-name (nth 2 pointer)))
          (held (if (equal text "mouse-movement") (car romacs--pointer-pressed)
                  (assoc text romacs--pointer-pressed)))
