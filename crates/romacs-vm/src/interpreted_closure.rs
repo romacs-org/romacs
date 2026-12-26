@@ -131,12 +131,11 @@ mod tests {
         // A spec that does not compile leaves the caller's scope as it was.
         for scope in [false, true] {
             vm.mutator.dynamic_scope = scope;
-            let kept = vm.mutator.keep_captures;
             let env = vm.eval_source_raw(if scope { "'(t)" } else { "nil" }).unwrap();
             vm.mutator.dynamic_scope = scope;
             let (slot, _) = vm.read_source_raw("(push 1)").unwrap().unwrap();
             assert!(vm.interactive_thunk(slot, env, &InterpretedEnvironment::default()).is_err());
-            assert_eq!((vm.mutator.dynamic_scope, vm.mutator.keep_captures), (scope, kept));
+            assert_eq!(vm.mutator.dynamic_scope, scope);
         }
     }
     #[test]
@@ -308,7 +307,7 @@ mod tests {
 }
 
 use super::{
-    Arc, Binding, Closure, Form, Function, LazyBody, LocalSpecials, Name, NameMap, NameSet,
+    Arc, Binding, Closure, Form, Function, FunctionRequest, LazyBody, LocalSpecials, Name, NameMap, NameSet,
     Op, Primitive, Result, Value, Vm, data, hash, lambda_arity, prim,
 };
 
@@ -704,10 +703,9 @@ impl Vm {
         } else {
             let forms = forms.into_iter().map(|v| self.expansion_form(v, 0)).collect::<Result<Vec<_>>>()?;
             let saved_scope = std::mem::replace(&mut self.mutator.dynamic_scope, dynamic);
-            let saved_captures = std::mem::replace(&mut self.mutator.keep_captures, true);
-            let result = self.function(&args, &crate::node::form_nodes(&forms), &outer.bindings, &outer.specials);
+            let request = FunctionRequest { keep_captures: true, ..FunctionRequest::default() };
+            let result = self.function(&args, &crate::node::form_nodes(&forms), &outer.bindings, &outer.specials, request);
             self.mutator.dynamic_scope = saved_scope;
-            self.mutator.keep_captures = saved_captures;
             result?
         };
         // fns.c internal_equal compares the interactive spec with the body
@@ -753,10 +751,9 @@ impl Vm {
         }
         let form = self.expansion_form(spec, 0)?;
         let saved_scope = std::mem::replace(&mut self.mutator.dynamic_scope, env == Value::NIL);
-        let saved_captures = std::mem::replace(&mut self.mutator.keep_captures, true);
-        let compiled = self.function(&[], &[crate::node::Node::F(&form)], &outer.bindings, &outer.specials);
+        let request = FunctionRequest { keep_captures: true, ..FunctionRequest::default() };
+        let compiled = self.function(&[], &[crate::node::Node::F(&form)], &outer.bindings, &outer.specials, request);
         self.mutator.dynamic_scope = saved_scope;
-        self.mutator.keep_captures = saved_captures;
         let (function, names) = compiled?;
         let body = self.list_value(&[spec]);
         Ok(self.alloc_closure(Closure {

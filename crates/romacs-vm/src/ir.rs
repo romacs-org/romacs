@@ -303,6 +303,22 @@ impl Name {
     }
 }
 
+/// What the compilation of one function is asked for beside its source. A
+/// function nested in it is asked for its own.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FunctionRequest<'a> {
+    /// Keep every capture register, used or not.
+    pub(crate) keep_captures: bool,
+    /// The closure slots `closure` takes out of the body (an interactive
+    /// spec and its modes), which its structural key covers as GNU's `equal`
+    /// compares them (`closure_key`).
+    pub(crate) key_extra: &'a [Form],
+    /// `Builder::loader_order`.
+    pub(crate) loader_order: bool,
+    /// `Builder::file_level`.
+    pub(crate) file_level: bool,
+}
+
 pub(crate) struct Builder {
     pub(crate) code: Vec<Op>,
     pub(crate) next: usize,
@@ -609,7 +625,7 @@ mod tests {
         let parameters = |names: &[&str]| names.iter().map(|name| Form::Sym((*name).into())).collect::<Vec<_>>();
         let mut vm = Vm::new();
         let mut compile = |args: &[Form]| {
-            vm.function(args, &[], &NameMap::default(), &LocalSpecials::default()).map(|(entry, _)| {
+            vm.function(args, &[], &NameMap::default(), &LocalSpecials::default(), super::FunctionRequest::default()).map(|(entry, _)| {
                 let function = &vm.functions[entry];
                 (function.arity, function.required, function.rest)
             })

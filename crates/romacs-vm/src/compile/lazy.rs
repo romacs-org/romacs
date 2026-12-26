@@ -1,5 +1,5 @@
 //! Creation and first-call compilation of unexpanded function bodies.
-use crate::{Binding, Builder, Form, Function, LazyBody, LocalSpecials, Name, NameMap, Node, Result, Vm,
+use crate::{Binding, Builder, Form, Function, FunctionRequest, LazyBody, LocalSpecials, Name, NameMap, Node, Result, Vm,
     closure_key, lambda_arity, macro_record, names::Names, slots::Slots};
 use crate::ir::LazyOrigin;
 use std::sync::Arc;
@@ -70,8 +70,7 @@ impl Vm {
     /// It captures every visible lexical binding, since free variables are unknown
     /// until expansion. Each capture is reported as mutated, so no binding
     /// it can see is ever unboxed out from under the later compilation.
-    pub(crate) fn lazy_lambda(&mut self, b: &mut Builder, args: &[Form], body: &[Node<'_>], deferred: bool) -> Result<usize> {
-        let key_extra = std::mem::take(&mut self.mutator.closure_key_extra);
+    pub(crate) fn lazy_lambda(&mut self, b: &mut Builder, args: &[Form], body: &[Node<'_>], key_extra: &[Form], deferred: bool) -> Result<usize> {
         let (arity, required, rest) = lambda_arity(args)?;
         let mut names: Vec<Name> = b.env.keys().cloned().collect();
         names.sort();
@@ -82,7 +81,7 @@ impl Vm {
         let macros = self.macro_record.lazy_record();
         let environment = self.capture_layout(&names, &b.env, &b.local_specials, None);
         let kept = self.kept_specials(&b.local_specials);
-        let key = closure_key::of_nodes(self, &closure_key::Context { dynamic: self.mutator.dynamic_scope, names: &names, specials: &kept }, args, body, &key_extra);
+        let key = closure_key::of_nodes(self, &closure_key::Context { dynamic: self.mutator.dynamic_scope, names: &names, specials: &kept }, args, body, key_extra);
         let id = self.request_code.install_compiled(&mut self.functions, Function {
             capture_mutations: vec![true; names.len()],
             code: vec![],
@@ -145,16 +144,16 @@ impl Vm {
         let saved_evaluating = std::mem::replace(&mut self.mutator.evaluating, lazy.evaluated);
         let saved_interpreting = std::mem::replace(&mut self.mutator.interpreting_source, lazy.interpreting);
         self.begin_compile();
-        self.mutator.keep_captures = true;
         let scope = self.macro_record.open_detached();
         // A deferred form is evaluated at its reach, as GNU's interpreter
         // evaluates it: an unbound head is named before the arguments run.
-        self.mutator.loader_order_request = lazy.origin.deferred();
-        self.mutator.file_level_request = lazy.origin.file_level();
+        let request = FunctionRequest {
+            keep_captures: true, key_extra: &[],
+            loader_order: lazy.origin.deferred(), file_level: lazy.origin.file_level(),
+        };
         // REENTRY(compile_lazy_request, held): an open compiler builder holds collection
-        let result = self.compile_lazy_request(&lazy.args, &crate::node::form_nodes(&body), &outer, &lazy.local_specials);
+        let result = self.compile_lazy_request(&lazy.args, &crate::node::form_nodes(&body), &outer, &lazy.local_specials, request);
         self.macro_record.close(scope);
-        self.mutator.keep_captures = false;
         self.mutator.compile_depth -= 1;
         self.mutator.lazy_regime = saved_regime;
         self.mutator.defer_expansion_errors = saved_defer;

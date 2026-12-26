@@ -5,7 +5,7 @@
 //! `Mutator`, not a second `Vm`. Fields move here slice by slice; each keeps
 //! its collector class (`tests/no_remote_references.rs`) and is carried in
 //! a world image as it was on `Vm`.
-use crate::{Form, Let, NameSet, Value, backtrace, gap_probe, quit, regexp, registers, threaded, watchers};
+use crate::{Let, NameSet, Value, backtrace, gap_probe, quit, regexp, registers, threaded, watchers};
 
 /// What one mutator is in the middle of. Reached by field path
 /// (`vm.mutator.FIELD`), never through an accessor, so a borrow of one
@@ -61,9 +61,8 @@ pub(crate) struct Mutator {
     /// `file_specials`.
     // GC_CLASS(Free)
     pub(crate) seed_file_specials: bool,
-    /// The next built function is a loading file's form (`Builder::file_level`):
-    /// set by the loader around its top-level compile, and by a deferred
-    /// form's thunk made in one.
+    /// The next request's form is a loading file's (`Builder::file_level`):
+    /// set by the loader around its top-level compile.
     // GC_CLASS(Free)
     pub(crate) file_level_request: bool,
     /// When `Vm::gnu_interprets` selects source interpretation, GNU's
@@ -91,17 +90,6 @@ pub(crate) struct Mutator {
     /// to defer again. Consumed by the call's own compilation.
     // GC_CLASS(Free)
     pub(crate) reached_head: Option<usize>,
-    /// Set for the builder about to be created (`Builder::loader_order`).
-    // GC_CLASS(Free)
-    pub(crate) loader_order_request: bool,
-    /// Consumed by the next `function` call: keep every capture register.
-    // GC_CLASS(Free)
-    pub(crate) keep_captures: bool,
-    /// Consumed by the next lambda compiled: the closure slots `closure`
-    /// takes out of its body (an interactive spec and its modes), which its
-    /// structural key covers as GNU's `equal` compares them (`closure_key`).
-    // GC_CLASS(Free)
-    pub(crate) closure_key_extra: Vec<Form>,
     /// Eager `lambda` bodies being compiled around the current form.
     // GC_CLASS(Free)
     pub(crate) lambda_depth: usize,
@@ -283,9 +271,6 @@ impl Mutator {
             evaluating: false,
             strict_root: false,
             reached_head: None,
-            loader_order_request: false,
-            keep_captures: false,
-            closure_key_extra: Vec::new(),
             lambda_depth: 0,
             expanded_symbols: None,
             expanding: Vec::new(),

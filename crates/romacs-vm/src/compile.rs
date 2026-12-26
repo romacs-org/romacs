@@ -3,7 +3,7 @@
 use crate::ir::optimize;
 use crate::repr::{call, quote, sym};
 use crate::{
-    Binding, Builder, Form, Function, LocalSpecials, Name, NameMap, Node, Op,
+    Binding, Builder, Form, Function, FunctionRequest, LocalSpecials, Name, NameMap, Node, Op,
     Result, Value, Vm, closure_key, eval_depth, expand, node, prim,
     threaded,
 };
@@ -85,9 +85,13 @@ impl Vm {
         if std::mem::take(&mut self.mutator.seed_file_specials) {
             specials.union(&self.mutator.file_specials);
         }
-        self.mutator.loader_order_request = true;
+        let request = FunctionRequest {
+            loader_order: true,
+            file_level: std::mem::take(&mut self.mutator.file_level_request),
+            ..FunctionRequest::default()
+        };
         let scope = self.macro_record.open_request(self.mutator.expanding.len());
-        let result = self.function(&[], &[node], outer, &specials);
+        let result = self.function(&[], &[node], outer, &specials, request);
         self.macro_record.close(scope);
         self.mutator.compile_depth -= 1;
         if self.mutator.compile_depth == 0 {
@@ -104,10 +108,11 @@ impl Vm {
         body: &[Node<'_>],
         outer: &NameMap<Name, Binding>,
         local_specials: &LocalSpecials,
+        request: FunctionRequest<'_>,
     ) -> Result<(usize, Vec<Name>)> {
         self.mutator.gc_holds += 1;
         let scope = self.macro_record.open_function();
-        let result = self.build_function(args, body, outer, local_specials);
+        let result = self.build_function(args, body, outer, local_specials, request);
         self.macro_record.close(scope);
         self.mutator.gc_holds -= 1;
         result
@@ -157,16 +162,14 @@ impl Vm {
         body: &[Node<'_>],
         outer: &NameMap<Name, Binding>,
         local_specials: &LocalSpecials,
+        request: FunctionRequest<'_>,
     ) -> Result<(usize, Vec<Name>)> {
-        let keep_captures = std::mem::take(&mut self.mutator.keep_captures);
-        let key_extra = std::mem::take(&mut self.mutator.closure_key_extra);
+        let FunctionRequest { keep_captures, key_extra, loader_order, file_level } = request;
         // Before the body compiles: its macros may edit the datum in place.
-        let source = closure_key::Source::of(self, args, body, &key_extra);
+        let source = closure_key::Source::of(self, args, body, key_extra);
         let mut b = Builder {
             code: vec![], next: 0, env: NameMap::default(), sites: vec![],
-            local_specials: local_specials.clone(),
-            loader_order: std::mem::take(&mut self.mutator.loader_order_request),
-            file_level: std::mem::take(&mut self.mutator.file_level_request),
+            local_specials: local_specials.clone(), loader_order, file_level,
         };
         let names = b.capture_env(outer, keep_captures && self.mutator.lazy_regime);
         let mut parameters = Vec::with_capacity(args.len());
@@ -200,17 +203,17 @@ impl Vm {
         self.finish_function(b, meta)
     }
 
-    pub(crate) fn lambda(&mut self, b: &mut Builder, args: &[Form], body: &[Node<'_>]) -> Result<usize> {
+    pub(crate) fn lambda(&mut self, b: &mut Builder, args: &[Form], body: &[Node<'_>], request: FunctionRequest<'_>) -> Result<usize> {
         // A lambda inside another's body that sees no lexical binding, as
         // `with-eval-after-load' wraps a `defun', compiles at its first
         // call: GNU's interpreter decides whether each `let' binds
         // dynamically when it runs, after the files loaded since have
         // declared their variables special (VM2-LATE-SPECIAL1).
         if self.mutator.lazy_regime || ((self.mutator.lambda_depth > 0 || self.mutator.evaluating) && b.env.is_empty()) {
-            return self.lazy_lambda(b, args, body, false);
+            return self.lazy_lambda(b, args, body, request.key_extra, false);
         }
         self.mutator.lambda_depth += 1;
-        let compiled = self.function(args, body, &b.env, &b.local_specials);
+        let compiled = self.function(args, body, &b.env, &b.local_specials, request);
         self.mutator.lambda_depth -= 1;
         let (id, names) = match compiled {
             Ok(function) => function,
@@ -218,7 +221,7 @@ impl Vm {
             // constant-binding rejection at call time, without aborting all
             // later declarations in an otherwise valid GNU source file.
             Err(error) if self.source_load_active() && error.contains("constant") => {
-                return self.lazy_lambda(b, args, body, true);
+                return self.lazy_lambda(b, args, body, request.key_extra, true);
             }
             Err(error) => return Err(error),
         };
@@ -337,7 +340,7 @@ impl Vm {
     /// A call of a closure, made here, whose body is F, compiled when the
     /// call is reached (GNU expands F then, eval.c `eval_sub`).
     pub(super) fn reach_thunk(&mut self, b: &mut Builder, f: Node<'_>) -> Result<usize> {
-        let thunk = self.lazy_lambda(b, &[], &[f], true)?;
+        let thunk = self.lazy_lambda(b, &[], &[f], &[], true)?;
         Ok(b.call_thunk(thunk))
     }
 

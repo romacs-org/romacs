@@ -138,7 +138,7 @@ mod tests {
             local_specials: crate::LocalSpecials::default(), loader_order: true, file_level: input & 8 != 0,
         };
         let body = [Form::Int(42)];
-        vm.lazy_lambda(&mut builder, &[], &crate::node::form_nodes(&body), input & 2 != 0).unwrap();
+        vm.lazy_lambda(&mut builder, &[], &crate::node::form_nodes(&body), &[], input & 2 != 0).unwrap();
         let [crate::Op::Closure(_, entry, _)] = builder.code[..] else { panic!("expected one closure") };
         let closure = vm.request_closure(entry, vec![]);
         encode(&vm, closure)
