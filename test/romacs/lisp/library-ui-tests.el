@@ -558,6 +558,16 @@ over the results that come after it."
       (with-selected-window two (switch-to-buffer (get-buffer-create " *library-other*")))
       (romacs--run-window-change-functions)
       (should (equal (library-ui-tests--boxes) (list one)))
+      ;; One that is closed runs no hook here: what it had goes as the
+      ;; screen is shown again, before any command.
+      (let ((library (current-buffer)))
+        (select-window two)
+        (delete-window one)
+        (romacs--run-window-change-functions)
+        (set-window-buffer two library)
+        (romacs--run-window-change-functions)
+        (set-buffer library)
+        (should (equal (library-ui-tests--boxes) (list two))))
       (library-ui-tests--keys "/ type:book RET")
       (should (library-ui--results-p))
       (should-not (library-ui-tests--boxes)))))
