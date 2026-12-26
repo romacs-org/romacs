@@ -198,7 +198,9 @@
   (romacs-agent-rows-tests--plain
    (let ((input (romacs-agent-rows-tests--table "code" "(let ((a 1)) a)" "description" "Measure the page")))
      (should (equal (romacs-agent-rows-tests--draw "romacs_eval" :ended input "1") "◈ λ Measure the page"))
-     (should (equal (romacs-agent-rows-tests--draw "romacs_eval" :body input "1") "(let ((a 1)) a)")))))
+     (should (equal (romacs-agent-rows-tests--draw "romacs_eval" :body input "1") "(let ((a 1)) a)"))
+     (puthash "description" " " input)
+     (should (equal (romacs-agent-rows-tests--draw "romacs_eval" :ended input "1") "◈ λ (let ((a 1)) a) ⇒ 1")))))
 
 (ert-deftest romacs-agent-rows-notices-are-never-the-users-words ()
   "Written by what writes them: a wording changed there fails here."
@@ -216,6 +218,9 @@
       (should (equal (read (verdict :verdict "verified")) '("Romacs" "restarted" "The new build is running, up in 9.5 s.")))
       (should (equal (seq-take (read (verdict :verdict "rolled-back" :failed "no frame")) 2) '("Romacs" "failed"))))
     (should (equal (read "Romacs restarted into 4a2d2e20 (/opt/r)") '("Romacs" "restarted" "Running 4a2d2e20.")))
+    (should (equal (read "Romacs restarted into the build at /opt/r") '("Romacs" "restarted" "Running /opt/r.")))
+    (should (equal (read "Romacs restart did not start, this session goes on: no room")
+                   '("Romacs" "failed" "It did not restart: no room")))
     (should-not (romacs-agent-incoming-of "Romacs restarted into the old build, why?"))
     (should-not (romacs-agent-incoming-of "Unit tests ended: badly"))
     (should-not (romacs-agent-incoming-of "Romacs restart 2026-04: can we check why it was slow?"))
