@@ -179,6 +179,18 @@ is said once it is known, too."
       (should (member '(tags "tag:lists" "lists" "12k") (romacs-page-items)))
       (should-not (romacs-page--find '(tags "tag:empty"))))))
 
+(ert-deftest romacs-mail-home-tags-stay-in-their-lines-while-indexing ()
+  "A dash is as wide as the count it stands for, but has more bytes."
+  (let ((indexing (romacs-agent-rpc-object "index" (romacs-agent-rpc-object "indexing" (romacs-agent-rpc-object "done" 1 "total" 9)))))
+    (dolist (count '(3 412 2210))
+      (romacs-mail-home-tests--drawn (cl-loop for n from 1 to 200 collect (cons (format "%054d" n) count))
+        (cl-flet ((widths () (mapcar #'string-width (split-string (buffer-string) "\n"))))
+          (let ((before (nthcdr 5 (widths))))
+            (should (> (length before) 6))
+            (romacs-mail-home-tests--says indexing)
+            (should (string-search "–" (buffer-string)))
+            (should (equal (seq-filter (lambda (width) (> width 1000)) (widths)) (seq-filter (lambda (width) (> width 1000)) before)))))))))
+
 (ert-deftest romacs-mail-home-windows-keep-their-items ()
   "A count, the tags and a whole new page leave each window on its own search
 or tag; one on a tag that a saved search asks for too stays on the tag."

@@ -44,7 +44,8 @@ ACTION, by default ID, is what opening it gives `romacs-page-open-function',
 and nil for something to read.  ICON is a text before it, NOTE a quiet one
 after it, KEY the keys that open it too and HELP what the mouse is told.
 TONE is `strong' for what waits, `accent' or nil.  STATE is `running' or
-`failed', and its NOTE says which, or `pending' for what is not known yet."
+`failed', and its NOTE says which, or `pending' for what is not known yet: a
+dash is in the place of NOTE, the last that was known, then."
   id text action icon note tone state key help)
 
 (cl-defstruct (romacs-page-section
@@ -89,10 +90,15 @@ drawn then."
     ('failed (concat (or (romacs-icon 'error 'romacs-ui-error) (propertize "!" 'face 'romacs-ui-error)) " "))
     (_ "")))
 
+(defun romacs-page--waiting (note)
+  "What stands for NOTE while that is not known: a dash, as wide."
+  (string-pad "–" (string-width note) nil t))
+
 (defun romacs-page--note (item)
   "The note of ITEM after the sign of its state, or \"\"."
   (concat (romacs-page--state item)
-          (if-let* ((note (romacs-page-item-note item)))
+          (if-let* ((note (romacs-page-item-note item))
+                    (note (if (eq (romacs-page-item-state item) 'pending) (romacs-page--waiting note) note)))
               (propertize (romacs-page--styled note (pcase (list (romacs-page-item-state item) (romacs-page-item-tone item))
                                                       ('(running nil) 'romacs-working-running) ('(failed nil) 'romacs-ui-error)
                                                       ('(nil strong) 'bold) (_ 'romacs-ui-muted)))
@@ -150,27 +156,40 @@ Their keys are in one column, after the longest name."
                                :id (list 'margin key) :pad (cons (romacs-ui-space 'l) 0)))
             items)))
 
+(defun romacs-page--unbroken (text)
+  "TEXT, in which no line breaks."
+  (subst-char-in-string ?\s ?\N{NO-BREAK SPACE} text))
+
 (defun romacs-page--chip (item)
   "ITEM as a chip, which no line breaks inside: a plain text if only to read."
   (let* ((note (romacs-page--note item))
          (text (concat (romacs-page--title item) (if (string-empty-p note) "" (concat " " note)))))
     (if (not (or (romacs-page-item-action item) (eq (romacs-page-item-state item) 'pending))) text
-      (propertize (subst-char-in-string ?\s ?\N{NO-BREAK SPACE}
-                                        ;; In a multibyte text: else it would put a byte there.
-                                        (concat "\N{NO-BREAK SPACE}" text "\N{NO-BREAK SPACE}"))
+      ;; In a multibyte text: else it would put a byte there.
+      (propertize (romacs-page--unbroken (concat "\N{NO-BREAK SPACE}" text "\N{NO-BREAK SPACE}"))
                   'romacs-block (romacs-ui-item-chip (romacs-page-item-id item) 'romacs-ui-surface)
                   'romacs-page-stop (and (romacs-page-item-action item) 'chip)))))
+
+(defun romacs-page--chip-bytes (item chip)
+  "The bytes to count for CHIP, which shows ITEM, and what parts it from the
+next: as many whether its note is known or not, so that lines end alike."
+  (let* ((note (or (romacs-page-item-note item) ""))
+         (known (string-bytes note)) (waiting (string-bytes (romacs-page--unbroken (romacs-page--waiting note)))))
+    (+ 1 (string-bytes chip)
+       (max 0 (if (eq (romacs-page-item-state item) 'pending) (- known waiting) (- waiting known))))))
 
 (defun romacs-page--chips (items key)
   "ITEMS as chips of the section KEY, many to a line of the buffer.
 A line that is too long costs each key more: it ends after some."
   (let ((count 0) (bytes 0))
-    (cl-loop for (chip . more) on (mapcar (lambda (item) (romacs-page--live (romacs-page--chip item) item)) items)
+    (cl-loop for ((chip . size) . more) on (mapcar (lambda (item)
+                                                     (let ((chip (romacs-page--live (romacs-page--chip item) item)))
+                                                       (cons chip (romacs-page--chip-bytes item chip))))
+                                                   items)
              collect (let ((ends (progn (cl-incf count)
-                                        ;; Each with the space or the newline after it.
-                                        (cl-incf bytes (1+ (string-bytes chip)))
+                                        (cl-incf bytes size)
                                         (or (null more) (= count romacs-page--line-items)
-                                            (> (+ bytes (string-bytes (car more)) 1) romacs-page--line-bytes)))))
+                                            (> (+ bytes (cdar more)) romacs-page--line-bytes)))))
                        (when ends (setq count 0 bytes 0))
                        (romacs-ui-block (concat chip (if ends "\n" " "))
                                         :id (list 'chips key) :pad (cons (romacs-ui-space 'l) 0))))))
