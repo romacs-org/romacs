@@ -289,12 +289,7 @@ impl TextAnimations {
 impl Running {
     /// Paint its scene or its cells over FRAME.
     fn paint_cells(&mut self, frame: &mut FrameGlyphBuffer) {
-        // A thread's block, confirmed on this frame's rows.
-        let Some(placed) = romacs_display_protocol::text_animation::located(frame, &self.animation) else {
-            self.report(Drawn::Hidden);
-            return;
-        };
-        let block = page_scenes::block(frame, &placed);
+        let block = page_scenes::block(frame, &self.animation);
         let shown = self.scene.as_ref().zip(block)
             .and_then(|(scene, block)| scene.picture(frame, &self.animation, self.moved, &block));
         self.report(match (&shown, block) {
@@ -314,7 +309,7 @@ impl Running {
         if self.cells.as_ref().map(|(at, _)| *at) != Some(moved) {
             self.cells = Some((moved, self.animation.cells(moved)));
         }
-        if let Some((_, cells)) = &self.cells { paint(frame, &placed, cells); }
+        if let Some((_, cells)) = &self.cells { paint(frame, &self.animation, cells); }
     }
 
     /// Whether a frame that shows its text draws it over that: not without

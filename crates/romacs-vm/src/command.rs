@@ -44,10 +44,20 @@ impl CommandEvent {
         })
     }
 }
-/// What the pointer did at (X, Y) of the top-level frame, in its pixels.
+/// The floating panel a pointer is on: its frame's id, and whether the
+/// screen has shown other text there since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerPanel {
+    pub frame: u64,
+    pub replaced: bool,
+}
+
+/// What the pointer did at (X, Y) of the top-level frame, in its pixels, or
+/// of its floating PANEL.
 /// MODIFIERS is the event symbol's modifier prefix (`C-M-`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PointerEvent {
+    pub panel: Option<PointerPanel>,
     pub x: i32,
     pub y: i32,
     pub modifiers: String,
@@ -58,7 +68,8 @@ pub struct PointerEvent {
 pub enum PointerAction {
     Move,
     Press(u32),
-    Release(u32),
+    /// TRAVEL is how far from its press the pointer went meanwhile.
+    Release { button: u32, travel: u32 },
     Wheel { direction: &'static str, lines: u32 },
 }
 impl PointerAction {
@@ -68,26 +79,36 @@ impl PointerAction {
         match self {
             Self::Move => "mouse-movement".into(),
             Self::Press(button) => format!("down-mouse-{button}"),
-            Self::Release(button) => format!("mouse-{button}"),
+            Self::Release { button, .. } => format!("mouse-{button}"),
             Self::Wheel { direction, .. } => format!("wheel-{direction}"),
         }
     }
-    fn lines(self) -> u32 {
-        match self { Self::Wheel { lines, .. } => lines, _ => 1 }
+    /// The lines a wheel turned, or how far a released button's pointer went.
+    fn amount(self) -> u32 {
+        match self { Self::Wheel { lines, .. } => lines, Self::Release { travel, .. } => travel, _ => 0 }
     }
 }
 impl PointerEvent {
     /// The event as the reader's Lisp takes it, which makes it a mouse
-    /// event: `(romacs-pointer PREFIX BASE X Y LINES AGE)`, PREFIX and BASE
-    /// symbols, PREFIX nil for none, AGE the milliseconds since it arrived.
+    /// event: `(romacs-pointer PREFIX BASE X Y AMOUNT AGE PANEL REPLACED)`,
+    /// PREFIX and BASE symbols, PREFIX nil for none, AMOUNT the action's, AGE
+    /// the milliseconds since it arrived, PANEL a frame, or nil, and REPLACED
+    /// whether PANEL's text is another by now than a press was made on. On a panel deleted since, it is
+    /// on none.
     pub(super) fn value(&self, vm: &mut Vm, age: std::time::Duration) -> Result<Value> {
         let head = vm.intern("romacs-pointer");
         let prefix = if self.modifiers.is_empty() { Value::NIL } else { vm.intern(&self.modifiers) };
         let base = vm.intern(&self.action.base());
-        let (x, y) = (Value::integer(self.x)?, Value::integer(self.y)?);
-        let lines = Value::integer(self.action.lines())?;
+        let panel = self.panel.map(|panel| vm.frame_of_id(panel.frame));
+        let (x, y) = if let Some(Err(_)) = panel { (-1, -1) } else { (self.x, self.y) };
+        let panel = panel.and_then(Result::ok).unwrap_or(Value::NIL);
+        let pressed = matches!(self.action, PointerAction::Press(_)) && panel != Value::NIL;
+        let replaced = pressed && (self.panel.is_some_and(|shown| shown.replaced) || vm.shows_other_text(panel)?);
+        let (x, y) = (Value::integer(x)?, Value::integer(y)?);
+        let amount = Value::integer(self.action.amount())?;
         let age = Value::integer(i64::try_from(age.as_millis()).unwrap_or(i64::MAX >> 3))?;
-        Ok(vm.list_value(&[head, prefix, base, x, y, lines, age]))
+        let replaced = if replaced { Value::TRUE } else { Value::NIL };
+        Ok(vm.list_value(&[head, prefix, base, x, y, amount, age, panel, replaced]))
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

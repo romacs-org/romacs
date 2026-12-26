@@ -491,10 +491,10 @@ the one that took its number has its own.")
         ;; Point starts on the first saved search (Inbox).
         (should (equal (get-text-property (pos-bol) 'romacs-mail-search-query) "tag:inbox"))
         (should (string-match-p "3 threads" (buffer-string)))
-        ;; H2: idle account has NO `romacs-working' element (steady check + relative ago).
-        (let ((wid (list 'romacs-mail-home (current-buffer) "Work")))
-          (should-not (romacs-working--element wid))
-          ;; Push a live syncing status event: creates col-0 working thread.
+        ;; H2: idle account has NO working mark (steady check + relative ago).
+        (cl-flet ((mark () (car (romacs-mail-home--find-span 'romacs-mail-home-work "Work"))))
+          (should-not (mark))
+          ;; Push a live syncing status event: puts a mark at column 0.
           (fake-send-event
            "status"
            (romacs-agent-rpc-object
@@ -502,21 +502,20 @@ the one that took its number has its own.")
             "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
           (should (romacs-mail-tests--wait
                    (lambda () (string-match-p "syncing" (buffer-string)))))
-          (let* ((el (romacs-working--element wid))
-                 (m (plist-get el :start)))
-            (should (eq (nth 1 (plist-get el :kind)) 'running))
+          (let ((m (copy-marker (mark))))
+            (should (get-text-property m 'romacs-film))
             ;; B2: syncing indicator starts at column 0 of its line.
             (save-excursion
               (goto-char m)
               (should (= (current-column) 0)))
-            ;; Second syncing status updates in place without replacing working marker.
+            ;; Second syncing status updates in place without writing the mark anew.
             (fake-send-event
              "status"
              (romacs-agent-rpc-object
               "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "syncing" "error" :null "last" 1764900300))
               "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
             (accept-process-output nil 0.05)
-            (should (eq (plist-get (romacs-working--element wid) :start) m))))
+            (should (= (mark) m))))
         ;; Hide home buffer and send `changed': must NOT fire count RPCs while hidden.
         (let ((other (get-buffer-create "*scratch*"))
               (before-counts (cl-count-if (lambda (r) (equal (car r) "count")) fake-requests)))
@@ -1349,11 +1348,10 @@ the one that took its number has its own.")
       (should (string-match-p "✓  Work" (buffer-string)))
       (goto-char (point-min))
       (should (string-match-p "Mail" (buffer-substring-no-properties (pos-bol) (pos-eol))))
-      (let* ((hdr-wid (list 'romacs-mail-home-header (current-buffer)))
-             (el (romacs-working--element hdr-wid)))
-        (should el)
+      (let ((mark (car (romacs-mail-home--find-span 'romacs-mail-home-work 'index))))
+        (should mark)
         (save-excursion
-          (goto-char (plist-get el :start))
+          (goto-char mark)
           (should (= (line-number-at-pos) 2))
           (should (= (current-column) 0))))
       ;; Transition indexing -> done: hl-line stays active on the Inbox row.
@@ -1365,8 +1363,7 @@ the one that took its number has its own.")
         (romacs-mail-home--update-status))
       (should (bound-and-true-p hl-line-overlay))
       (should (= (overlay-start hl-line-overlay) (pos-bol)))
-      (should (> (overlay-end hl-line-overlay) (overlay-start hl-line-overlay)))
-      (romacs-mail-home--stop-working)))
+      (should (> (overlay-end hl-line-overlay) (overlay-start hl-line-overlay)))))
   ;; T1/T2: collapsed message is 1 line with no rule line, narrow header never wraps, att count 1 omitted.
   (with-temp-buffer
     (romacs-mail-show-mode)
@@ -2079,8 +2076,7 @@ clean Cc, and point on a dedicated blank reply line."
       (should (eq (key-binding "s") #'romacs-mail-search))
       (should (string-match-p "^s new search · j saved search · m compose"
                               (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
-      (should (string-match-p "j s +.*Sent" (buffer-string)))
-      (romacs-mail-home--stop-working)))
+      (should (string-match-p "j s +.*Sent" (buffer-string)))))
   (let* ((opened nil)
          (romacs-mail-saved-searches '((:name "Bad" :query "tag:x" :key "ab")
                                        (:name "Inbox" :query "tag:inbox" :key "i")
@@ -2128,7 +2124,6 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
               (check '("tag:inbox" nil) '("tag:work" t))
               (set-window-point there (tag "tag:inbox"))
               (check '("tag:inbox" nil) '("tag:inbox" t))))
-        (with-current-buffer romacs-mail-home-buffer-name (romacs-mail-home--stop-working))
         (kill-buffer romacs-mail-home-buffer-name)))))
 
 (ert-deftest romacs-mail-tree-opens-on-ret-without-auto-showing ()

@@ -177,8 +177,10 @@ Return non-nil only when the chip is shown."
             (face (if error 'romacs-eval-chip-error 'romacs-eval-chip)))
         (with-current-buffer buffer
           (let ((inhibit-read-only t)) (erase-buffer) (insert (propertize chip 'face face)) (goto-char (point-min))))
-        (when (romacs-popup-show 'cursor buffer :anchor (cons window (marker-position (cdr anchor)))
-                                :columns (romacs-eval-chip--columns chip window) :lines 1 :face face)
+        (when-let* ((frame (romacs-popup-show 'cursor buffer :anchor (cons window (marker-position (cdr anchor)))
+                                              :columns (romacs-eval-chip--columns chip window) :lines 1 :face face)))
+          ;; It lies on the text one works in: a click is the text's.
+          (set-frame-parameter frame 'romacs-layer-pointer-passthrough t)
           (setq romacs-eval-chip--shown
                 (list (window-buffer window) (window-point window)
                       (buffer-modified-tick (window-buffer window)) window (window-start window)

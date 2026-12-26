@@ -139,6 +139,7 @@ fn wheel_input_atomically_carries_its_presentation() {
                     x: 50.0,
                     y: 40.0,
                     target_frame_id: 0x42,
+                    root_frame_id: 0x42,
                 },
                 target: crate::thread_comm::PointerTarget::Presented { presentation: 91 },
                 action: crate::thread_comm::PointerAction::Scroll {

@@ -4,8 +4,8 @@
 ;;; Commentary:
 ;; The `romacs-mail' home buffer: saved searches with semantic icons,
 ;; key pills, live async thread counts updated in place, every tag with
-;; its thread count (RET searches it), per-account
-;; `romacs-working' sync indicators, and a `keymap-popup' help menu.
+;; its thread count (RET searches it), a `romacs-working' mark
+;; for each account that syncs, and a `keymap-popup' help menu.
 
 ;;; Code:
 
@@ -32,11 +32,8 @@
     romacs-mail-sync romacs-mail-home-help quit-window)
   "Commands the home view's hint line names, in order.")
 
-(defconst romacs-mail-home--working-cols 6
-  "Width in columns of each syncing account's `romacs-working' indicator.")
-
-(defconst romacs-mail-home--header-cols 8
-  "Width in columns of the header indexing `romacs-working' indicator.")
+(defconst romacs-mail-home--working-cols 4
+  "The columns of a working mark.")
 
 (defvar-local romacs-mail-home--counts nil
   "Hash table mapping saved-search query strings to integer counts or nil.")
@@ -47,9 +44,6 @@
 (defvar-local romacs-mail-home--filling nil
   "The newest fill of this restored view, whose tags alone settle it.")
 
-(defvar-local romacs-mail-home--working-ids nil
-  "List of `romacs-working' ids owned by this home buffer.")
-
 (defvar-local romacs-mail-home--drawn nil
   "What this home buffer's layout was drawn for, by `romacs-mail-home--follows'.")
 
@@ -58,12 +52,6 @@
   (when-let* ((buffer (get-buffer romacs-mail-home-buffer-name)))
     (with-current-buffer buffer
       (and (derived-mode-p 'romacs-mail-home-mode) (not (romacs-desktop-view-unseen-p)) buffer))))
-
-(defun romacs-mail-home--stop-working ()
-  "Stop all `romacs-working' indicators owned by the current home buffer."
-  (dolist (id romacs-mail-home--working-ids)
-    (romacs-working-stop id))
-  (setq romacs-mail-home--working-ids nil))
 
 (defun romacs-mail-home--format-summary (status)
   "Format the index summary string from daemon STATUS hash table."
@@ -234,26 +222,30 @@ the index is built, a quiet `No tags' when none has a thread."
 
 (add-hook 'romacs-mail-tags-functions #'romacs-mail-home--update-tags)
 
+(defun romacs-mail-home--working-mark (work)
+  "The mark of WORK that goes on: an account's name, or `index'."
+  (propertize (romacs-working-mark romacs-mail-home--working-cols) 'romacs-mail-home-work work))
+
+(defun romacs-mail-home--heard (work)
+  "Show on its mark that something was heard of WORK."
+  (when-let* ((span (romacs-mail-home--find-span 'romacs-mail-home-work work)))
+    (romacs-working-heard (car span) romacs-mail-home--working-cols)))
+
 (defun romacs-mail-home--insert-account-row (acc)
   "Insert one account status row for ACC.
-Syncing accounts place `romacs-working' at column 0; idle and failed accounts
-show a steady check or error glyph without dotted braille cells."
+Syncing accounts have a working mark at column 0; idle and failed accounts
+show a steady check or error glyph."
   (let* ((name (or (gethash "name" acc) ""))
-         (state (or (gethash "state" acc) "idle"))
-         (start (point)))
+         (state (or (gethash "state" acc) "idle")))
     (cond
      ((equal state "syncing")
-      (let ((wid (list 'romacs-mail-home (current-buffer) name)))
-        (insert (romacs-working-still romacs-mail-home--working-cols 'running)
-                "  "
-                (propertize (format "%-16s" name) 'face 'romacs-mail-header-value)
-                " "
-                (propertize (romacs-mail-home--format-account-state acc)
-                            'romacs-mail-home-account-state name)
-                "\n")
-        (push wid romacs-mail-home--working-ids)
-        (romacs-working-show wid (current-buffer) start
-                             romacs-mail-home--working-cols 'running)))
+      (insert (romacs-mail-home--working-mark name)
+              "  "
+              (propertize (format "%-16s" name) 'face 'romacs-mail-header-value)
+              " "
+              (propertize (romacs-mail-home--format-account-state acc)
+                          'romacs-mail-home-account-state name)
+              "\n"))
      (t
       (let ((glyph (if (equal state "failed")
                        (let ((ic (romacs-mail-icon 'error 'error)))
@@ -275,8 +267,8 @@ show a steady check or error glyph without dotted braille cells."
 
 (defun romacs-mail-home--insert-header (indexing-p)
   "Insert the fixed title banner and 1-line working slot below it.
-Icon and \"Mail\" stay fixed on line 1; while INDEXING-P, line 2 hosts the
-column-0 `romacs-working' indicator so layout never jumps when indexing ends."
+Icon and \"Mail\" stay fixed on line 1; while INDEXING-P, line 2 has a
+working mark at column 0, so layout never jumps when indexing ends."
   (let ((icon (romacs-mail-icon 'mail 'romacs-mail-section))
         (summary (propertize (romacs-mail-home--format-summary (romacs-mail-status))
                              'face 'romacs-mail-muted
@@ -286,14 +278,7 @@ column-0 `romacs-working' indicator so layout never jumps when indexing ends."
             "   "
             summary
             "\n")
-    (if indexing-p
-        (let ((hdr-wid (list 'romacs-mail-home-header (current-buffer)))
-              (start (point)))
-          (insert (romacs-working-still romacs-mail-home--header-cols 'running) "\n")
-          (push hdr-wid romacs-mail-home--working-ids)
-          (romacs-working-show hdr-wid (current-buffer) start
-                               romacs-mail-home--header-cols 'running))
-      (insert "\n"))))
+    (insert (if indexing-p (romacs-mail-home--working-mark 'index) "") "\n")))
 
 (defun romacs-mail-home--spot (position)
   "What a redraw keeps of POSITION: (QUERY TAG LINE).
@@ -334,7 +319,6 @@ Each window keeps its own search or tag, else goes where point does."
          (spots (romacs-mail-home--window-spots))
          (indexing-p (romacs-mail-indexing-p (romacs-mail-status)))
          (accounts (romacs-mail-home--account-entries (romacs-mail-status))))
-    (romacs-mail-home--stop-working)
     (setq romacs-mail-home--drawn (romacs-mail-home--follows (romacs-mail-status) accounts))
     (with-silent-modifications
       (erase-buffer)
@@ -412,7 +396,7 @@ Each window keeps its own search or tag, else goes where point does."
   (dolist (acc accounts)
     (let ((name (or (gethash "name" acc) "")))
       (when (equal (gethash "state" acc) "syncing")
-        (romacs-working-advance (list 'romacs-mail-home (current-buffer) name)))
+        (romacs-mail-home--heard name))
       (romacs-mail-home--replace-span
        'romacs-mail-home-account-state name (romacs-mail-home--format-account-state acc)))))
 
@@ -425,8 +409,7 @@ Each window keeps its own search or tag, else goes where point does."
     (if (memq step '(rebuild recount))
         (romacs-mail-home--build (get-text-property (pos-bol) 'romacs-mail-search-query))
       (setq romacs-mail-home--drawn now)
-      (when (eq step 'advance)
-        (romacs-working-advance (list 'romacs-mail-home-header (current-buffer))))
+      (when (eq step 'advance) (romacs-mail-home--heard 'index))
       (romacs-mail-home--show-status status accounts))
     (when (eq step 'recount) (romacs-mail-home--fetch-counts))))
 
@@ -598,9 +581,7 @@ Then call DONE, if given, with the error or nil."
               romacs-mail-context-function (lambda () (list :kind "home" :buffer (buffer-name)))
               revert-buffer-function (lambda (&rest _) (romacs-mail-home-refresh)))
   (hl-line-mode 1)
-  (add-hook 'window-buffer-change-functions #'romacs-mail-home--freshen nil t)
-  (add-hook 'kill-buffer-hook #'romacs-mail-home--stop-working nil t)
-  (add-hook 'change-major-mode-hook #'romacs-mail-home--stop-working nil t))
+  (add-hook 'window-buffer-change-functions #'romacs-mail-home--freshen nil t))
 
 ;;; Across a restart
 

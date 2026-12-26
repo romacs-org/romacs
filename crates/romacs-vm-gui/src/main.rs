@@ -27,6 +27,7 @@ mod title;
 mod selected_window;
 mod trigger;
 mod hover;
+mod panels;
 mod prompt;
 mod roots;
 mod batch;
