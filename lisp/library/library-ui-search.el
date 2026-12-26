@@ -114,7 +114,7 @@ changes, once it is painted.  Returns a function that ends this."
   "What the search line begins with, and the input in its place."
   (concat (or (romacs-icon 'search 'romacs-ui-accent) "/") "  "))
 
-(defun library-ui-search--place (window)
+(defun library-ui-search-place (window)
   "Where the search line of the screen in WINDOW is, or nil if out of sight."
   (when (window-live-p window)
     (with-current-buffer (window-buffer window)
@@ -126,7 +126,7 @@ changes, once it is painted.  Returns a function that ends this."
 in it, each time that changes."
   (setq library-ui-search--asked nil)
   (let* ((end #'ignore) (window (selected-window)) (romacs-complete-count-format nil)
-         (romacs-complete-position (lambda () (library-ui-search--place window))))
+         (romacs-complete-position (lambda () (library-ui-search-place window))))
     (unwind-protect
         (minibuffer-with-setup-hook
             (lambda ()

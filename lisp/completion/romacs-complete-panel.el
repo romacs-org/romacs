@@ -54,7 +54,7 @@ top line) of that window, as wide as it, so a reader that filters the
 window's rows covers none of them while it offers no candidates; bind
 it around such a read.  A function: over the box it returns, (LEFT TOP
 WIDTH HEIGHT RADIUS) in the frame's pixels, as `romacs-ui-box-place' does,
-the input filling that box and the candidates below; as `window' if it
+the input filling that box and the candidates below; as `top' if it
 returns nil.  It is called without arguments as the panel opens, and when
 the frame changes size.  The panel is otherwise the same in each: centred
 across the frame, `romacs-complete-center-width' of it wide, glass
@@ -568,8 +568,7 @@ of its parent is not drawn."
                (`(,left ,top ,width ,height)
                 (romacs-complete--fit
                  (or (romacs-complete--given-placement frame rows)
-                     (and (or (eq romacs-complete-position 'window) (functionp romacs-complete-position))
-                          (romacs-complete--window-placement frame rows))
+                     (and (eq romacs-complete-position 'window) (romacs-complete--window-placement frame rows))
                      (romacs-complete--placement frame rows))
                  border (frame-native-width root) (frame-native-height root))))
     (setq left (romacs-popup-clear-drawers root left (+ width (* 2 border))))

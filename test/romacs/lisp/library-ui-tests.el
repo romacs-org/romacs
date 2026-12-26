@@ -380,6 +380,25 @@ Idle timers run in no batch session by themselves."
           (library-ui-tests--keys "/ b o o C-g")))
       (should (equal selected (library-ui-tests--selected))))))
 
+;; Defect: the field that is typed in is out of sight, or once it was brought
+;; into view the place the window was at is lost.
+(ert-deftest library-ui-a-search-from-far-down-goes-back ()
+  "Its line is in view while it is typed; quit, or left as it was, it was not."
+  (library-ui-tests--with (library-ui-tests--books 90)
+    (library-ui-tests--keys "/ type:book RET" "C-u 60 n")
+    (let ((one (selected-window)) (two (split-window-below)) (seen nil))
+      (select-window two)
+      (library-ui-tests--keys "C-u 9 p")
+      (dolist (window (list one two)) (with-selected-window window (recenter 2)))
+      (cl-flet ((places () (mapcar (lambda (window) (list (window-start window) (window-point window))) (list one two))))
+        (let ((before (places)))
+          (dolist (end '("C-g" "RET"))
+            (minibuffer-with-setup-hook (lambda () (setq seen (places)))
+              (library-ui-tests--keys (concat "/ " end)))
+            (should (equal (nth 0 seen) (nth 0 before)))
+            (should (= (car (nth 1 seen)) 1))
+            (should (equal (places) before))))))))
+
 (ert-deftest library-ui-a-search-that-was-quit-stays-so ()
   "Also when its last key was not painted yet, and so not looked for."
   (library-ui-tests--with (library-ui-tests--books 4)

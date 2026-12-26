@@ -271,22 +271,30 @@ WHOLE is `library-ui-preview-lines''s."
                  (library-ui--screen-query library-ui--now) (library-query text))
            (library-ui--held)))))
 
+(defun library-ui--reach-search ()
+  "Bring the selected window to its start if its search line is out of sight."
+  (unless (library-ui-search-place (selected-window))
+    (library-ui-first)
+    (set-window-start nil (point-min))
+    (romacs-list-highlight)))
+
 (defun library-ui-filter (&optional text)
   "Search the Library, from TEXT or what is searched now: what is found
-shows as it is typed.
-Quitting shows what was shown, each window where it was, with what changed
-in the Library since."
+shows as it is typed, in the place of the search line.
+Quitting, or searching for the same again, shows what was shown, each window
+where it was, with what changed in the Library since."
   (interactive nil library-ui-mode)
   (let ((screen (current-buffer)) (before (library-ui--copy library-ui--now))
         (places (library-ui--places)) (done nil))
+    (library-ui--reach-search)
     (unwind-protect
         (let ((text (library-ui-search-read
                      (or text (library-ui--screen-text before))
                      (lambda (text at)
                        (when (buffer-live-p screen)
                          (with-current-buffer screen (library-ui--typed text at)))))))
-          (setq done t)
-          (when (buffer-live-p screen)
+          (setq done (not (equal (string-trim text) (string-trim (library-ui--screen-text before)))))
+          (when (and done (buffer-live-p screen))
             (with-current-buffer screen (library-ui--typed (string-trim text) nil))))
       (unless (or done (not (buffer-live-p screen)))
         (with-current-buffer screen
