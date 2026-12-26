@@ -96,6 +96,9 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (argument aset "(x) (setf (trial-item-width x) 3)")
             (argument mapcan "(x) (mapcan #'cdr x)")
             (argument plist-put "(x) (plist-put x :width 3)")
+            (argument subst-char-in-string "(x) (subst-char-in-string ?a ?b x t)")
+            (argument subst-char-in-string "(x y) (subst-char-in-string ?a ?b x y)")
+            (argument aset "(x) (let ((y (subst-char-in-string ?a ?b x))) (aset y 0 ?c) y)")
             ;; What a fresh value holds may still be the caller's.
             (argument nreverse "(x) (nreverse (cons 1 x))")
             (argument nreverse "(x) (nreverse (gethash 1 (make-hash-table) x))")
@@ -171,6 +174,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     ;; A backslash and a w, sets of characters that look like more, and a class of its own.
     "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
     "(defun trial-parsed (x) (list (json-parse-string x :null-object nil) (json-parse-string x :object-type 'hash-table)))"
+    "(defun trial-dashed (x) (subst-char-in-string ?_ ?- x))"
     "(defun trial-digest (x) (secure-hash 'sha256 (concat \"a\" x) 0 8))"
     "(defun trial-address (x) (format-network-address x t))"
     "(defun trial-exactly (x) (let ((case-fold-search nil)) (string-match-p \"a\" x)))"

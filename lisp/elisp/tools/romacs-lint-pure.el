@@ -98,7 +98,7 @@ whose class is `mutates-args': their positions, or a word for which.")
 (defconst romacs-lint-pure--objects
   '((get-text-property . 2) (get-char-property . 2) (text-properties-at . 1) (next-property-change . 1) (previous-property-change . 1)
     (next-single-property-change . 2) (previous-single-property-change . 2) (next-single-char-property-change . 2)
-    (previous-single-char-property-change . 2) (text-property-any . 4) (text-property-not-all . 4)
+    (previous-single-char-property-change . 2) (text-property-any . 4) (text-property-not-all . 4) (object-intervals . 0)
     (put-text-property 4) (add-text-properties 3) (set-text-properties 3) (remove-text-properties 3)
     (remove-list-of-text-properties 3) (add-face-text-property 4) (replace-match . 3))
   "The argument that a function works on instead of the current buffer.
@@ -133,6 +133,8 @@ NAME is only named, ARGUMENTS is nil: a function of two times gets both."
                              always (if (eq key :object-type) (equal value ''hash-table) (keywordp key)))))
     ;; Of a symbol it is random data, of a buffer what gives the buffer is reported.
     ('secure-hash (and (nth 1 arguments) (not (eq (car-safe (nth 1 arguments)) 'quote))))
+    ;; Unless it is to change the string, it works on a copy.
+    ('subst-char-in-string (and arguments (null (nth 3 arguments))))
     ((or 'float-time 'time-to-seconds 'time-convert) (car arguments))
     ((or 'time-less-p 'time-equal-p 'time-add 'time-subtract) (not (memq nil arguments)))
     ('decode-time (and (car arguments) (cadr arguments)))
