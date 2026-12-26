@@ -42,11 +42,12 @@ fn frame(vm: &mut Vm) -> bool {
     vm.deferred_parse_done()
 }
 
-/// The frames a session shows until the parse its text is due has landed.
+/// The frames a session shows until a thread's parse has landed.
 fn settled(vm: &mut Vm) {
+    let mut landed = false;
     for _ in 0..40_000 {
-        vm.land_treesit();
-        if !frame(vm) && printed(vm, PARSING) == "nil" { return; }
+        landed |= vm.land_treesit();
+        if !frame(vm) && landed && printed(vm, PARSING) == "nil" { return; }
         std::thread::sleep(std::time::Duration::from_micros(500));
     }
     panic!("the parse never settled");
@@ -65,10 +66,13 @@ fn a_narrowed_buffer_leaves_its_first_parse_to_the_thread() {
         let before = parses();
         frame(&mut vm);
         assert_eq!((parses() - before, printed(&mut vm, PARSING), printed(&mut vm, COLOURED)), (1, "t".into(), "t".into()));
+        vm.eval_source("(set-window-point nil 4200)").unwrap();
+        frame(&mut vm);
+        assert_eq!((printed(&mut vm, PARSING), printed(&mut vm, COLOURED)), ("t".into(), "t".into()), "moving point takes the faces back");
         settled(&mut vm);
         assert_eq!((parses() - before, printed(&mut vm, COLOURED)), (1, "t".into()), "the evaluator parses the text again");
         vm.eval_source("(progn (goto-char 4100) (insert \" \"))").unwrap();
-        settled(&mut vm);
+        while frame(&mut vm) {}
         assert_eq!(parses() - before, 2, "a letter takes more than its own reparse");
     });
 }
