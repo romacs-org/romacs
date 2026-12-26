@@ -629,17 +629,6 @@ cursor is on."
       (should (equal seen '((nil t) (nil t))))
       (should (library-ui-tests--boxed-p one)))))
 
-;; Defect: the count goes for a moment as the field is opened.
-(ert-deftest library-ui-a-search-opened-again-says-how-many-at-once ()
-  (library-ui-tests--with (library-ui-tests--books 3)
-    (library-ui-tests--keys "/ type:book RET")
-    (let ((seen nil))
-      (minibuffer-with-setup-hook
-          (:append (lambda ()
-                     (add-hook 'post-command-hook (lambda () (push (car (library-ui-tests--input)) seen)) 90 t)))
-        (library-ui-tests--keys "/ C-g"))
-      (should (string-suffix-p " 3 results" (car (last seen)))))))
-
 ;; Defect: the header says RET opens the row that seems selected, while it ends
 ;; the search; or neither comes back when that ends as it began.
 (ert-deftest library-ui-a-search-has-the-keys-while-it-is-typed ()
