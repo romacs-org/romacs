@@ -196,19 +196,20 @@ fn loops_share_one_grid_however_they_start() {
 fn one_shots_carry_the_loops_and_then_settle() {
     let flash = overlaid(1, TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 1000 });
     for hz in [60_u16, 120, 165, 240] {
-        // One at every refresh of 990 ms.
-        let expected = usize::from(hz) * 99 / 100;
+        // One at every refresh while it plays.
+        let refreshes = |ms: usize| usize::from(hz) * ms / 1000;
         let mut display = Display::new(hz);
         display.show(vec![(1, flash.clone())]);
         let alone = display.run(MS * 990);
-        assert!(alone.abs_diff(expected) <= 1, "{alone} at {hz} Hz");
+        assert!(alone.abs_diff(refreshes(990)) <= 1, "{alone} at {hz} Hz");
         display.run(MS * 50);
         assert_eq!(display.pass(), (false, None), "settled: no more wakes");
         display.show(vec![(1, TextAnimation { window: 2, ..flash.clone() }), (2, sweep(true))]);
         display.root().compositor.text_animations.running.get_mut(&1).unwrap().moved = 0.0;
-        let both = display.run(MS * 990);
-        assert!(both.abs_diff(expected) <= 1, "{both} together at {hz} Hz");
-        display.run(MS * 50);
+        // The frame that showed them moved it on: it ends sooner.
+        let both = display.run(MS * 950);
+        assert!(both.abs_diff(refreshes(950)) <= 1, "{both} together at {hz} Hz");
+        display.run(MS * 90);
         assert!(display.run(MS * 1000) <= 31, "the loop alone");
     }
 }
