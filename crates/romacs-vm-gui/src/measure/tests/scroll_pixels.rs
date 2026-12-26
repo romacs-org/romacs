@@ -51,6 +51,50 @@ fn step(h: &mut Hosted, pixels: i64) -> i64 {
     moved
 }
 
+/// A page goes through a row taller than the window by the window's height
+/// less the rows it keeps, and a line of a wheel by a plain row's: by rows,
+/// the rest of a tall picture never showed. Both ways, below and above
+/// plain rows it shares the window with.
+#[test]
+fn a_row_taller_than_the_window_shows_page_by_page() {
+    let mut h = hosted();
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    let [body, line] = ["(window-body-height nil t)", "(default-line-height)"].map(|form| h.eval(form).parse::<i64>().unwrap());
+    for before in [0, 2, 30] {
+        for context in [0, 2] {
+            h.eval(&format!(r#"(progn (setq next-screen-context-lines {context}) (erase-buffer) (dotimes (_ {before}) (insert "before\n"))
+                (insert (propertize " " 'display '(image :type svg :width 20 :height {} :data "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='9'/>")) "\n")
+                (dotimes (_ 60) (insert "after\n")) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t))"#, 7 * body / 2));
+            // How far down the text the window is, once painted.
+            let place = |h: &mut Hosted, form: &str| {
+                h.eval(form);
+                let now = "(+ (window-vscroll nil t) (cdr (window-text-pixel-size nil 1 (window-start))))";
+                let (asked, _) = (h.eval(now), h.paint());
+                assert_eq!(h.eval(now), asked, "redisplay kept the place of {form}");
+                asked.parse::<i64>().unwrap()
+            };
+            let (top, end) = (before * line, before * line + 7 * body / 2);
+            let page = body - context * line;
+            let mut at = 0;
+            while at < end {
+                let next = place(&mut h, "(scroll-up)");
+                assert!(next > at && next - at <= body, "{before} before, {context} kept: down from {at} to {next}");
+                if at >= top && at + body < end { assert_eq!(next - at, page, "{before} before, {context} kept: down from {at}"); }
+                at = next;
+            }
+            while at > 0 {
+                let next = place(&mut h, "(scroll-down)");
+                assert!(next < at && at - next <= body, "{before} before, {context} kept: up from {at} to {next}");
+                if at > top && at < end { assert_eq!(at - next, page.min(at), "{before} before, {context} kept: up from {at}"); }
+                at = next;
+            }
+            h.eval(&format!("(progn (goto-char 1) (forward-line {before}) (set-window-start nil (point)))"));
+            assert_eq!([place(&mut h, "(scroll-up 1)"), place(&mut h, "(scroll-up 3)"), place(&mut h, "(scroll-down 2)")], [1, 4, 2].map(|lines| top + lines * line));
+        }
+    }
+}
+
 #[test]
 fn text_moves_by_the_pixels_asked_for_whatever_its_rows() {
     let mut h = hosted();

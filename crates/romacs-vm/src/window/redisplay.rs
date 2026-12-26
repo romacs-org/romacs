@@ -290,6 +290,10 @@ impl Vm {
                 self.set_window_vscroll_px(window, 0)?;
             }
         }
+        if let Some(pixels) = self.within_tall_row(window, buffer, start_byte, (n, whole, body_px, context))? {
+            let moved = self.scroll_pixels_in(window, buffer, pixels, false)?;
+            return Ok((moved == 0).then_some(if n < 0 { Known::BeginningOfBuffer } else { Known::EndOfBuffer }));
+        }
         if n < 0 && start_byte <= range.start.0 { return Ok(Some(Known::BeginningOfBuffer)); }
         let new_start = if whole { self.page_start(window, start_byte, body_px, context, n > 0)? }
             else if n < 0 { self.rows_vertical_motion(window, start_byte, n, None)?.ok_or("no layout host")?.0 }

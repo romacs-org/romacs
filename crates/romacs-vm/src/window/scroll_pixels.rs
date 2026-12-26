@@ -5,7 +5,7 @@
 //! the text moves by the pixels asked for whatever the rows are.
 use super::{redisplay::byte_at, Windows};
 use crate::{
-    layout_view::QueryOpts, motion::{shown_row_start, Below}, prim::Fault,
+    coordinates::text_count, layout_view::QueryOpts, motion::{shown_row_start, Below}, prim::Fault,
     Result, Value, Vm,
 };
 use romacs_display_protocol::px;
@@ -14,16 +14,35 @@ use romacs_layout_input::{Query, Reply, Scrolled};
 impl Vm {
     /// Move WINDOW's text up by PIXELS, down when they are negative, and
     /// point with it where its row would leave the window. The pixels it
-    /// moved, fewer than asked for at an end of the text.
-    pub(crate) fn scroll_window_pixels(&mut self, window: Value, pixels: i64) -> std::result::Result<i64, Fault> {
+    /// moved, fewer than asked for at an end of the text. Redisplay holds
+    /// the window there unless NOFORCE, as for `set-window-start`.
+    pub(crate) fn scroll_window_pixels(&mut self, window: Value, pixels: i64, noforce: bool) -> std::result::Result<i64, Fault> {
         let follow = Windows::new(self).old_point_is_point(window)?;
-        let moved = self.with_window_buffer(window, |vm, buffer| vm.scroll_pixels_in(window, buffer, pixels))
+        let moved = self.with_window_buffer(window, |vm, buffer| vm.scroll_pixels_in(window, buffer, pixels, noforce))
             .map_err(|error| self.rows_fault(error))?;
         if moved != 0 && follow { Windows::new(self).old_point_to_point(window)?; }
         Ok(moved)
     }
 
-    fn scroll_pixels_in(&mut self, window: Value, buffer: Value, pixels: i64) -> Result<i64> {
+    /// The pixels a scroll of WINDOW by N lines, or a page the way N goes,
+    /// moves its text where a row taller than the window is in the way: by
+    /// rows, the part of it that does not show would be skipped. A page
+    /// keeps CONTEXT rows of the plain height. None where no such row is.
+    pub(super) fn within_tall_row(&mut self, window: Value, buffer: Value, start: usize, (n, page, body, context): (i64, bool, u32, i64)) -> Result<Option<i64>> {
+        let Some(laid) = self.window_layout(window)? else { return Ok(None) };
+        let context = if page { context } else { 0 };
+        let tall = if n > 0 {
+            laid.filled.foot.is_some_and(|row| text_count(row) <= context.max(text_count(laid.filled.cut)))
+        } else {
+            laid.filled.head || n < 0 && self.window_scrolled(window, buffer, start, -1, body)?
+                .is_some_and(|above| above.short == 0.0 && above.y + 1.0 > px::of(body))
+        };
+        let unit = i64::from(self.window_row_height(window)?);
+        let pixels = if page { (i64::from(body) - context * unit).max(unit) * n.signum() } else { n * unit };
+        Ok((tall && n != 0).then_some(pixels))
+    }
+
+    pub(super) fn scroll_pixels_in(&mut self, window: Value, buffer: Value, pixels: i64, noforce: bool) -> Result<i64> {
         self.mirror_shown(buffer)?;
         let body = self.window_text_body_height(window)?;
         let (marker, vscroll) = { let w = self.window(window)?; (w.start, w.vscroll_px) };
@@ -43,7 +62,7 @@ impl Vm {
         // Text cut short under the window left it past the end already.
         if (pixels - left).signum() != pixels.signum() { return Ok(0); }
         let position = self.pos_at(buffer, start)?;
-        self.set_window_start(window, position, false)?;
+        self.set_lisp_window_start(window, position, noforce)?;
         self.set_window_vscroll_px(window, u32::try_from(hidden).unwrap_or(0))?;
         self.point_into_whole_rows(window, buffer, start, body)?;
         Ok(pixels - left)

@@ -379,21 +379,35 @@ fn a_zoomed_row_counts_before_it_is_painted() {
 fn a_chat_s_last_words_stay_clear_of_its_composer() {
     let mut h = hosted_with(Some((900, 900)));
     let (line, _) = h.vm.canonical_cell();
-    h.eval(r#"(progn (require 'romacs-agent-log-foot) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
+    h.eval(r#"(progn (require 'romacs-agent-log) (romacs-agent-log-mode) (setq inhibit-read-only t line-spacing nil header-line-format nil)
+        (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
         (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
         (insert romacs-agent-log-foot-row) (romacs-agent-log-foot-show-end nil))"#);
     let body: i64 = h.eval("(window-body-height nil t)").parse().unwrap();
+    // Where the last words' row begins, over what the composer covers.
+    let free = |h: &mut Hosted, covered: i64| {
+        h.paint();
+        let top: i64 = h.eval("(nth 1 (pos-visible-in-window-p (- (point-max) 2) nil t))").parse().unwrap();
+        body - covered - top - i64::from(line)
+    };
     for covered in [70, 260, 100, 0] {
         h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
-        h.paint();
-        // Half a line, or the empty row that is left, stands between them, and
-        // what is over of a window that scrolls by lines.
-        let top: i64 = h.eval("(nth 1 (pos-visible-in-window-p (- (point-max) 2) nil t))").parse().unwrap();
-        let line = i64::from(line);
-        let (free, own) = (body - covered - top - line, if covered == 0 { line } else { line / 2 });
-        assert!((own - 1..=own + line + 1).contains(&free), "{covered}: {free} free of a line of {line}");
+        // Half a line, or the empty row that is left, stands between them,
+        // and as much once the chat grew, by rows of any height.
+        let own = i64::from(if covered == 0 { line } else { line / 2 });
+        for grown in ["", "(list 1.0)", "(list 1.0 1.0)", "(list 1.7)", "(list 0.3)", "(list 0.3 0.3)"] {
+            h.eval(&format!(r#"(save-excursion (goto-char (- (point-max) 5)) (dolist (height {}) (insert (propertize "row\n" 'face (list :height height)))))"#, if grown.is_empty() { "nil" } else { grown }));
+            let free = free(&mut h, covered);
+            assert!((own - 1..=own + 1).contains(&free), "{covered}, {grown}: {free} free of a line of {line}");
+        }
     }
-    h.eval("(romacs-agent-log-foot-cover (selected-window) 70)");
+    // Point among the last words, where the reader left it.
+    for covered in [260, 100] {
+        h.eval(&format!("(progn (goto-char (point-max)) (forward-line -4) (romacs-agent-log-foot-cover (selected-window) {covered}))"));
+        let free = free(&mut h, covered);
+        assert!((i64::from(line / 2) - 1..=i64::from(line / 2) + 1).contains(&free), "{covered}, point above: {free} free");
+    }
+    h.eval("(progn (goto-char (point-max)) (romacs-agent-log-foot-cover (selected-window) 70))");
     for up in [2, 40] {
         h.eval(&format!("(progn (romacs-agent-log-foot-show-end nil) (goto-char (window-start)) (forward-line -{up}) (set-window-start nil (point)))"));
         h.paint();

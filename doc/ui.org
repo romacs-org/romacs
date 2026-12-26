@@ -412,10 +412,11 @@ arrive while Romacs is busy become one.
 
 - =mouse-wheel-scroll-pixels= nil makes a touchpad scroll by whole lines too,
   one for each 50 pixels.
-- =(romacs-scroll-pixels PIXELS &optional WINDOW)= moves the text of a window
+- =(romacs-scroll-pixels PIXELS &optional WINDOW NOFORCE)= moves the text of a window
   up by PIXELS, or down when they are negative, and point with it when its row
   would leave the window.  It returns the pixels it moved, 0 at an end of the
-  text.
+  text.  With NOFORCE, as for =set-window-start=, redisplay may start the window
+  elsewhere to show point.
 - A command of your own on =<wheel-up>= and =<wheel-down>= gets whole lines.
   To get the pixels, give it the property =romacs-takes-pixels=: a function
   that returns non-nil, called in the buffer under the pointer.  Its event is
