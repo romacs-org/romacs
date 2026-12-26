@@ -11030,6 +11030,8 @@ See `scroll-up-command' for details."
                  #'scroll-up-command)
              lines)))
 
+(put 'scroll-other-window 'scroll-command t)
+
 (defun scroll-other-window-down (&optional lines)
   "Scroll next window downward LINES lines; or near full screen if no ARG.
 See `scroll-down-command' for details."
@@ -11038,6 +11040,8 @@ See `scroll-down-command' for details."
     (funcall (or (command-remapping #'scroll-down-command)
                  #'scroll-down-command)
              lines)))
+
+(put 'scroll-other-window-down 'scroll-command t)
 
 ;;; Scrolling commands which scroll a line instead of full screen.
 

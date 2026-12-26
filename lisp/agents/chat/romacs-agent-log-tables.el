@@ -17,6 +17,7 @@
 (require 'subr-x)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-fit)
+(require 'romacs-agent-log-foot)
 (require 'romacs-markdown)
 (require 'romacs-markdown-links)
 (require 'romacs-ui-card)
@@ -106,7 +107,7 @@ Point, the markers and the overlays within stay at the words they are at."
       ;; A window begins with a line, not at a word within it.
       (dolist (window windows)
         (goto-char (window-start window))
-        (set-window-start window (pos-bol) t))
+        (romacs-agent-log-foot-start window (pos-bol) t))
       (goto-char point))))
 
 (defun romacs-agent-log-tables--put (beg end grid)
