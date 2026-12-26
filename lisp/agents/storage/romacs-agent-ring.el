@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;; Purity: core
+
 ;;; Commentary:
 ;; A ring host keeps every record of a turn until its harness has logged
 ;; it: a long turn's are many megabytes.  A chat, and the service for a
@@ -11,7 +13,7 @@
 
 ;;; Code:
 
-(declare-function romacs-agent--value "romacs-agent-record" (value))
+(require 'romacs-agent-record)
 
 (defun romacs-agent-ring--held (meta)
   "The seq from which on a ring of META holds every record, or nil when it

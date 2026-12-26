@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'subr-x)
+(require 'romacs-agent-agy-subagents)
 (require 'romacs-agent-agy-tools)
 (require 'romacs-agent-core)
 (require 'romacs-agent-driver)

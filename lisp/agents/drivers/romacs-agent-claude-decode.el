@@ -13,9 +13,7 @@
 (require 'subr-x)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
-(require 'romacs-agent-pools)
 (require 'romacs-agent-record)
-(require 'romacs-agent-transport)
 (require 'romacs-agent-usage)
 (require 'romacs-agent-claude-messages)
 
@@ -55,7 +53,7 @@ LINE is another session's or Romacs's own, or has no uuid to follow."
   (let ((uuid (romacs-agent--value (gethash "uuid" line))))
     (and (stringp uuid)
          (not (romacs-agent--value (gethash "romacsOwn" line)))
-         (not (romacs-agent--messages-of (gethash "romacsMessages" line)))
+         (not (romacs-agent--messages-of (gethash "romacsMessages" line) nil))
          ;; A Claude Code that reports no queue takes none off: keep the last few.
          (list :sent (last (append sent (list (list uuid text nil))) 32)))))
 
