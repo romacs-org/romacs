@@ -41,10 +41,8 @@ The empty string when TIME is not a number."
 ;;;###autoload
 (defun romacs-grouped (count)
   "The whole number COUNT with a comma between thousands: 21,034."
-  (let ((text (number-to-string count)))
-    (while (string-match "\\`\\(-?[0-9]+\\)\\([0-9]\\{3\\}\\)" text)
-      (setq text (replace-match "\\1,\\2" t nil text)))
-    text))
+  (if (< -1000 count 1000) (number-to-string count)
+    (format "%s,%03d" (romacs-grouped (/ count 1000)) (abs (% count 1000)))))
 
 ;;;###autoload
 (defun romacs-counted (count one &optional many)
