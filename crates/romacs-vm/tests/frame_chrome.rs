@@ -308,11 +308,14 @@ fn a_divider_or_measure_change_runs_the_size_change_functions() {
         eval(&mut vm, &format!("(push '{mark} probe-log)"));
     }
     vm.frame_snapshot(1216, 876).unwrap();
-    eval(&mut vm, "(setq-local romacs-measure 40)");
+    // A page is centred in a window as wide as its frame alone.
+    eval(&mut vm, "(delete-other-windows)");
+    vm.frame_snapshot(1216, 876).unwrap();
+    eval(&mut vm, "(progn (push 'alone probe-log) (setq-local romacs-measure 40))");
     vm.frame_snapshot(1216, 876).unwrap();
     eval(&mut vm, "(push 'measure probe-log)");
     vm.frame_snapshot(1216, 876).unwrap();
-    assert_eq!(eval(&mut vm, "(reverse probe-log)"), "(size right size bottom size measure)");
+    assert_eq!(eval(&mut vm, "(reverse probe-log)"), "(size right size bottom size alone size measure)");
 }
 
 /// A border the split windows cannot fit inside is refused and the frame

@@ -671,14 +671,14 @@ for has redisplay draw them again."
       (delete-directory dir t))))
 
 (ert-deftest romacs-markdown-view-mode-reads-in-a-measure ()
-  "A page is read in 80 columns, where someone reads: batch has them all."
+  "A page is read in 100 columns, where someone reads: batch has them all."
   (with-temp-buffer
     (save-window-excursion
       (delete-other-windows)
       (switch-to-buffer (current-buffer))
       (let ((width (window-width)))
         (romacs-markdown-view-mode)
-        (should (= romacs-measure 80))
+        (should (= romacs-measure 100))
         (setq romacs-measure 30)
         (should (= (window-width) width))))))
 

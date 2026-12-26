@@ -167,23 +167,20 @@ impl Vm {
 
     /// `window_sides` were V WIDTH wide.
     pub(crate) fn window_sides_at(&mut self, v: Value, width: u32) -> Result<Sides> {
-        let measure = self.window_measure(v)?;
+        let w = self.window(v)?;
+        let buffer = w.buffer;
+        let measure = if w.live() { self.measure_showing(v, buffer, width)? } else { None };
         Ok(self.own_sides(v)?.centred(width, measure))
     }
 
-    /// The pixels V's buffer keeps its lines within (`romacs-measure`, in
-    /// canonical columns), where it asks for that.
-    fn window_measure(&mut self, v: Value) -> Result<Option<u32>> {
+    /// The pixels V, WIDTH wide and showing BUFFER, keeps its lines within
+    /// (`romacs-measure`, in canonical columns), where the buffer asks for
+    /// that. Beside another window text takes all its window has, and in a
+    /// batch session, which nobody reads.
+    pub(crate) fn measure_showing(&mut self, v: Value, buffer: Value, width: u32) -> Result<Option<u32>> {
         let w = self.window(v)?;
-        if !w.live() { return Ok(None); }
-        let buffer = w.buffer;
-        self.measure_showing(v, buffer)
-    }
-
-    /// `window_measure` were V showing BUFFER. A batch session has nobody
-    /// reading: its windows give their text all they have.
-    pub(crate) fn measure_showing(&mut self, v: Value, buffer: Value) -> Result<Option<u32>> {
-        if self.window(v)?.mini || !self.ui.window_system_open() { return Ok(None); }
+        if w.mini || !self.ui.window_system_open() { return Ok(None); }
+        if width < self.window(self.frame(w.frame)?.root)?.width { return Ok(None); }
         let slot = self.known_slot(Known::RomacsMeasure);
         let columns = self.value_in_buffer_or_nil(slot, buffer)?;
         let columns = columns.integer_value().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);

@@ -54,31 +54,76 @@ fn paint_lisp_and_clicks_agree_on_where_the_text_stands() {
     }
 }
 
-/// Dragging the divider a pixel at a time past where a page's measure fits
-/// each window: its text keeps the measure's pixels, only its place moves,
-/// and lines wrap, `:align-to` lands and point goes down as in a window
-/// that wide. A click there is on the row beside it. The window's own margins stay as they were set.
+/// Two windows one above the other, each as wide as the frame, `beside`'s
+/// left one selected.
+fn stacked() -> Hosted {
+    let mut h = beside();
+    h.eval("(progn (delete-other-windows) (set-window-buffer (split-window-below) (current-buffer)))");
+    h
+}
+
+/// The frame made WIDTH wide, as by its native window's edge.
+fn widen(h: &mut Hosted, width: u32) {
+    h.width = width;
+    let (line, column) = h.vm.canonical_cell();
+    h.vm.set_frame_geometry(width, h.height, line, column).unwrap();
+}
+
+/// Text takes all of a window with another beside it, a side window too, and
+/// a page's columns in one as wide as the frame, alone or in a stack: what
+/// is painted, what Lisp is told, the room it adds and where clicks land
+/// change together, in each window for itself, and back again.
+#[test]
+fn a_page_is_centred_only_in_a_window_as_wide_as_its_frame() {
+    let mut h = beside();
+    h.eval("(setq romacs-measure 40)");
+    for (layout, windows, centred) in [
+        ("(ignore)", 2, false),
+        ("(delete-other-windows)", 1, true),
+        ("(split-window-below)", 2, true),
+        ("(progn (delete-other-windows) (split-window-right) (split-window-below))", 3, false),
+        ("(progn (delete-other-windows) (display-buffer-in-side-window (get-buffer-create \"hosted-other\") '((side . right))))", 2, false),
+        ("(delete-other-windows)", 1, true),
+    ] {
+        h.eval(layout);
+        if windows > 1 { agree(&mut h, INSIDE, layout); } else { shown(&mut h); }
+        let pages = "(mapcar (lambda (w) (list (window-full-width-p w) (= (window-body-width w t) (* 40 (frame-char-width))) (> (window-measure-room w) 0)
+            (= (+ (window-body-width w t) (window-measure-room w)) (- (window-pixel-width w) 16 (window-right-divider-width w)))))
+          (delq nil (mapcar (lambda (w) (and (eq (window-buffer w) (current-buffer)) w)) (window-list nil 'no-mini))))";
+        let page = if centred { "(t t t t)" } else { "(nil nil nil t)" };
+        let shown_in = if layout.contains("side-window") { 1 } else { windows };
+        assert_eq!(h.eval(pages), format!("({})", vec![page; shown_in].join(" ")), "{layout}");
+    }
+}
+
+/// Dragging the frame's edge a pixel at a time past where a page's measure
+/// fits its windows: the text keeps the measure's pixels, only its place
+/// moves, and lines wrap, `:align-to` lands and point goes down as in a
+/// window that wide. A click there is on the row beside it. A window's own
+/// margins stay as they were set.
 #[test]
 fn a_measured_page_keeps_its_lines_as_its_window_is_dragged() {
-    let mut h = beside();
-    h.eval(r#"(progn (setq window-resize-pixelwise t romacs-measure 40 truncate-partial-width-windows nil truncate-lines nil word-wrap nil line-move-visual t)
+    let mut h = stacked();
+    h.eval(r#"(progn (setq romacs-measure 40 truncate-partial-width-windows nil truncate-lines nil word-wrap nil line-move-visual t)
       (erase-buffer) (insert (make-string 90 ?a) "\nb" (propertize " " 'display '(space :align-to 10)) "C"
                              (propertize " " 'display '(space :align-to (- right 2))) "D\n")
       (set-window-margins (next-window) 2 1))"#);
     let column: i64 = h.eval("(frame-char-width)").parse().unwrap();
-    // The left window from a pixel narrower than its sides and the measure need.
-    let from = format!("(window-resize nil (- (+ (* 40 {column}) 16 5 -1) (window-pixel-width)) t t t)");
+    // The frame from a pixel narrower than the window's fringes and the measure need.
+    let from = u32::try_from(40 * column + 16 - 1).unwrap();
     let mut widths = vec![];
     for step in 0..4 {
-        h.eval(if step == 0 { &from } else { "(window-resize nil 1 t t t)" });
+        widen(&mut h, from + step);
         agree(&mut h, INSIDE, &format!("step {step}"));
         let both = h.eval("(mapcar (lambda (w) (list (window-body-width w t) (window-width w) (- (car (window-edges w t nil t)) (window-pixel-left w)) (window-margins w))) (list (selected-window) (next-window)))");
         widths.push(both.split_once(") (").map(|(left, _)| left.trim_start_matches('(').to_owned()).unwrap());
-        assert!(both.contains(&format!("({} 40 ", 40 * column)), "the wide window reads in 40 columns: {both}");
-        assert!(both.ends_with("(2 . 1)))"), "its own margins stand: {both}");
+        assert!(both.ends_with("(2 . 1)))"), "a window's own margins stand: {both}");
     }
     let m = 40 * column;
     assert_eq!(widths, [format!("{} 39 8 (nil)", m - 1), format!("{m} 40 8 (nil)"), format!("{m} 40 8 (nil)"), format!("{m} 40 9 (nil)")]);
+    widen(&mut h, 1213);
+    agree(&mut h, INSIDE, "wide");
+    assert_eq!(h.eval("(mapcar #'window-width (list (selected-window) (next-window)))"), "(40 40)");
     let left = shown(&mut h)[0].0;
     let paint = h.paint();
     let at = |c: char| px::truncate(paint.glyphs.iter().find(|g| g.0 == c && g.5 == GlyphRowRole::Text).unwrap().1) - i64::from(left);
@@ -100,10 +145,12 @@ fn the_end_of_a_full_row_is_found_where_it_is_told() {
     let mut h = beside();
     h.eval("(setq truncate-lines t auto-hscroll-mode nil window-resize-pixelwise t)");
     for measure in ["nil", "40"] {
+        // A page's window is as wide as its frame, another 40 columns.
+        if measure == "40" { h.eval("(progn (delete-other-windows) (set-window-buffer (split-window-below) (current-buffer)))"); }
         for margins in ["0 0", "3 5"] {
             for outside in ["nil", "t"] {
                 h.eval(&format!("(let ((w (next-window))) (setq romacs-measure {measure}) (set-window-margins w {margins}) (set-window-fringes w 8 8 {outside})
-                  (window-resize w (- (+ (* 40 (frame-char-width)) (if romacs-measure 101 0)) (window-body-width w t) (window-measure-room w)) t t t)
+                  (unless romacs-measure (window-resize w (- (* 40 (frame-char-width)) (window-body-width w t)) t t t))
                   (erase-buffer) (insert (make-string (window-body-width w) ?a) \"\nb\") (set-window-point w (1+ (window-body-width w))))"));
                 shown(&mut h);
                 let found = h.eval("(let* ((w (next-window)) (told (posn-at-point (1+ (window-body-width w)) w)) (xy (posn-x-y told)) (at (posn-at-x-y (car xy) (cdr xy) w t)))
@@ -119,12 +166,12 @@ fn the_end_of_a_full_row_is_found_where_it_is_told() {
 #[test]
 fn line_numbers_stay_as_a_measured_window_grows() {
     let mut h = beside();
-    h.eval("(progn (modify-frame-parameters nil '((left-fringe . 4) (right-fringe . 4) (right-divider-width . 0))) (setq window-resize-pixelwise t window-min-width 2 romacs-measure 10 display-line-numbers t display-line-numbers-width 4) (window-resize nil (- 190 (window-pixel-width)) t t t))");
+    h.eval("(progn (delete-other-windows) (modify-frame-parameters nil '((left-fringe . 4) (right-fringe . 4))) (setq romacs-measure 10 display-line-numbers t display-line-numbers-width 4))");
     let mut widths = vec![];
-    for _ in 0..12 {
+    for step in 0..12 {
+        widen(&mut h, 190 + step);
         shown(&mut h);
         widths.push(h.eval("(list (window-body-width nil t) (line-number-display-width))"));
-        h.eval("(window-resize nil 1 t t t)");
     }
     widths.dedup();
     assert_eq!(widths.len(), 1, "{widths:?}");
@@ -159,14 +206,14 @@ fn windows_are_resized_by_their_own_width_not_their_measure() {
         let columns = ["nil", "40"].map(|measure| h.eval(&bound(area, measure)));
         assert_eq!(columns[0], columns[1], "{area}");
     }
-    h.eval("(progn (delete-other-windows) (modify-frame-parameters nil '((bottom-divider-width . 0))) (setq romacs-measure 40) (split-window-right 90))");
+    h.eval("(progn (delete-other-windows) (modify-frame-parameters nil '((bottom-divider-width . 0))) (setq romacs-measure 40))");
     assert_eq!(h.eval("(let ((split-width-threshold 60)) (list (window-width) (window-splittable-p (selected-window) t)))"), "(40 t)");
-    // `body-columns', a swap and a preserved width, 40 columns read of each.
-    h.eval("(progn (window-resize nil (- 700 (window-pixel-width)) t t t) (window-preserve-size nil t t))");
-    assert_eq!(h.eval("(list (window-size-fixed-p nil t) (progn (window-resize nil 40 t t t) (window-size-fixed-p nil t)) (window-width))"), "(t nil 40)");
+    // `body-columns', a swap and a preserved width of windows side by side.
+    h.eval("(progn (split-window-right 90) (window-resize nil (- 700 (window-pixel-width)) t t t) (window-preserve-size nil t t))");
+    assert_eq!(h.eval("(list (window-size-fixed-p nil t) (progn (window-resize nil 40 t t t) (window-size-fixed-p nil t)))"), "(t nil)");
     assert_eq!(h.eval("(let* ((a (selected-window)) (b (next-window)) (size (lambda (w) (- (window-pixel-width w) (window-right-divider-width w)))) (old (list (funcall size a) (funcall size b))))
         (window-swap-states a b t) (list (/= (car old) (cadr old)) (equal (list (funcall size b) (funcall size a)) old)))"), "(t t)");
-    assert_eq!(h.eval("(let ((w (display-buffer-in-direction (current-buffer) '((direction . right) (window-width . (body-columns . 50)))))) (list (window-width w) (/ (+ (window-body-width w t) (window-measure-room w)) (frame-char-width))))"), "(40 50)");
+    assert_eq!(h.eval("(let ((w (display-buffer-in-direction (current-buffer) '((direction . right) (window-width . (body-columns . 50)))))) (list (window-width w) (/ (+ (window-body-width w t) (window-measure-room w)) (frame-char-width))))"), "(50 50)");
 }
 
 /// Asked how much room its text wants, a measured window answers for the
@@ -174,11 +221,12 @@ fn windows_are_resized_by_their_own_width_not_their_measure() {
 #[test]
 fn a_measured_text_is_fitted_in_its_measure() {
     let mut h = beside();
-    h.eval("(progn (setq window-resize-pixelwise t fit-window-to-buffer-horizontally t romacs-measure 40) (erase-buffer) (insert (make-string 90 ?x)))");
+    h.eval("(progn (setq window-resize-pixelwise t fit-window-to-buffer-horizontally t romacs-measure 40) (erase-buffer) (insert (make-string 90 ?x)) (delete-other-windows))");
     let cell = |columns: &str, lines: usize| format!("(equal (window-text-pixel-size nil nil nil {columns}) (cons (* 40 (frame-char-width)) (* {lines} (frame-char-height))))");
     assert_eq!(h.eval(&cell("nil", 3)), "t");
     assert_eq!(h.eval(&cell("(* 100 (frame-char-width))", 3)), "t");
-    assert_eq!(h.eval("(progn (window-resize nil 100 t t t) (fit-window-to-buffer) (list (window-body-width) (window-measure-room)))"), "(40 0)");
+    // Beside another window it has no measure, and is fitted to its line.
+    assert_eq!(h.eval("(progn (split-window-right 60) (fit-window-to-buffer) (list (window-body-width) (window-measure-room)))"), "(90 0)");
     // Another buffer's text is measured as that buffer is shown.
     assert_eq!(h.eval("(with-temp-buffer (insert (make-string 45 ?x)) (window-resize nil 200 t t t)
         (mapcar (lambda (limit) (/ (car (buffer-text-pixel-size nil nil limit)) (frame-char-width))) '(nil t)))"), "(45 45)");
