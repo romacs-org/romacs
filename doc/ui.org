@@ -984,7 +984,8 @@ loose with a slow wave along it.  Use that for work that told of itself and then
 silent, not for work that never tells.  Call =romacs-working-turn= on a mark
 that changed from one to the other and it unwinds, or is wound, and
 =romacs-working-heard= on one whose work just told something and it is brighter
-for a moment.  A chat's subagents, commands and threads use them.
+for a moment.  A chat's subagents, commands and threads use them, and so do a
+list's banner and the mail home.
 
 * Kit consumers
 
