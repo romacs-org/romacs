@@ -488,7 +488,7 @@ impl Vm {
         let old = self.top_geometry(root)?.mini_lines;
         // grow-only's shrink to one line, then the next cycle's growth
         // (window.c shrink_mini_window), in one step.
-        let exact = mode != self.known_symbol(crate::known::Known::GrowOnly) || empty || !self.minibuffer_active();
+        let exact = mode != self.known_symbol(crate::known::Known::GrowOnly) || empty || self.minibuffer_level_here() <= 0;
         if height > old || (exact && height != old) {
             self.top_geometry_mut(root)?.mini_lines = height;
             return Ok(true);
@@ -501,12 +501,6 @@ impl Vm {
             self.set_marker_object(marker, Value::integer(start)?, buffer)?;
         }
         Ok(())
-    }
-
-    /// Whether a minibuffer is active (minibuf.c `minibuf_level`).
-    fn minibuffer_active(&mut self) -> bool {
-        let slot = self.slot("romacs--minibuf-level");
-        self.variable_value(slot).ok().and_then(Value::integer_value).is_some_and(|level| level > 0)
     }
 }
 

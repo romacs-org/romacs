@@ -110,6 +110,12 @@ user's alone, replacing only a stale socket of this user's."
         romacs-agent-service--commands-root nil)
   (clrhash romacs-agent-service--units))
 
+(defun romacs-agent-service-disown ()
+  "Forget the listeners and peers, closing none: in a worker of a session's
+live image they are the session's (`romacs--live-image-adopted')."
+  (setq romacs-agent-service--listeners nil)
+  (romacs-agent-service--disown-peers))
+
 ;;; Service events and timers
 
 (defun romacs-agent-service--event (session event)

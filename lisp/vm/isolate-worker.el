@@ -311,7 +311,7 @@ The files the preparation loaded (the warm functions' loads too), their
 stamp, and this thread, the one that forks."
   (let ((refusal (or (and romacs--isolate-unprepared
                           (format "its preparation failed: %S" romacs--isolate-unprepared))
-                     (and (fboundp 'process-list) (process-list) "a subprocess")
+                     (and (process-list) "a subprocess")
                      (romacs--isolate-new-timer)
                      (romacs--isolate-fork-refusal))))
     (when refusal (signal 'isolate-refused (list "Cannot become a zygote" refusal))))
