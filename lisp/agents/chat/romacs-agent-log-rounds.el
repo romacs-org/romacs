@@ -68,16 +68,21 @@ that needs seeing to, whom it is from, its state, and TIME."
              :state state :state-tone tone)
             (and time (propertize (format-time-string "  %H:%M" time) 'face 'romacs-agent-log-note)))))
 
+(defun romacs-agent-log-rounds--report-box ()
+  "The box of what another session said: a card's edge, and no rail."
+  (romacs-ui-box :face (romacs-ui-surface-face nil) :edge t :radius 8 :pad (cons romacs-agent-log-message-pad 9)))
+
 (defun romacs-agent-log-rounds-incoming (event incoming)
-  "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own,
-not the user's; its first lines dim, RET shows all.  Under a subagent's
+  "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own
+on a card, not the user's; its first lines dim, RET shows all.  Under a subagent's
 call it is that call's, in its lines; else it opens a round, the one
 before it ended."
   (pcase-let* ((`(,parent . ,depth) (romacs-agent-log--where event))
                ;; One blank line before it: an arrival before ends in its own.
+               (said (concat (romacs-agent-log-rounds--head incoming (plist-get event :at)) "\n"
+                             (romacs-agent-log-quote (or (plist-get incoming :text) "") depth) "\n"))
                (text (concat (if (and (not parent) (> romacs-agent-log--end (1+ (point-min))) (romacs-agent-log--blank-p)) "" "\n")
-                             (romacs-agent-log-rounds--head incoming (plist-get event :at)) "\n"
-                             (romacs-agent-log-quote (or (plist-get incoming :text) "") depth) "\n"
+                             (if parent said (romacs-ui-on-block said (romacs-agent-log-rounds--report-box)))
                              (if parent "" "\n"))))
     (let ((text (propertize (romacs-agent-log--shared-faces text)
                             'romacs-agent-log-full (cons nil (or (plist-get incoming :full)

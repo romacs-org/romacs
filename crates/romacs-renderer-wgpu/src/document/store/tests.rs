@@ -42,6 +42,23 @@ impl DocumentGpuHost for Host {
     }
 }
 
+/// What a tick did: whether a view was redrawn, and whether one scrolls.
+struct Ticked {
+    redrawn: bool,
+    moving: bool,
+}
+
+impl DocumentStore {
+    /// A pass of the loop at NOW, then the frame of a window showing every
+    /// view.
+    fn tick(&mut self, now: Instant, host: &mut Host) -> Ticked {
+        let before = host.draws.len();
+        self.serve(now, host);
+        self.draw(now, |_| true, host);
+        Ticked { redrawn: host.draws.len() > before, moving: !self.gliding().is_empty() }
+    }
+}
+
 struct NoPending;
 impl Pending for NoPending {
     fn cancel(&self) {}
@@ -287,7 +304,8 @@ fn a_scroll_eases_to_its_target_and_then_tells_where_it_is() {
 }
 
 /// View 1's place after scrolling five screens for 48 ms, each 8 ms ticked
-/// at TICKS instants TWICE over, scrolled on by a line half way.
+/// at TICKS instants TWICE over, as by more windows showing it or faster
+/// ones, scrolled on by a line half way.
 fn scrolled(ticks: u32, twice: bool) -> f32 {
     let (mut store, _, mut host, now) = opened(10);
     store.update(1, DocumentChange::Scroll { lines: 0.0, pages: 5.0 });
@@ -322,6 +340,83 @@ fn a_scroll_ticked_again_at_one_instant_draws_nothing_more() {
         for _ in 0..10 { assert!(store.tick(at, &mut host).moving); }
         assert_eq!((store.docs[&1].top.to_bits(), host.draws.len()), (top.to_bits(), draws));
     }
+}
+
+/// A key midway sends the scroll farther: the next frame goes on from where
+/// the last one left it, as far as its own time takes it, whenever the loop
+/// heard of the key. Defects: it starts over from where it began, or from the
+/// loop's pass, and so stands still for a while.
+#[test]
+fn a_new_goal_midway_goes_on_from_the_last_frame() {
+    let (mut store, _, mut host, now) = opened(10);
+    store.update(1, DocumentChange::Scroll { lines: 0.0, pages: 2.0 });
+    for step in 0..5 { store.tick(now + Duration::from_millis(8) * step, &mut host); }
+    let before = store.docs[&1].top;
+    store.update(1, DocumentChange::Scroll { lines: 0.0, pages: 2.0 });
+    store.serve(now + Duration::from_millis(39), &mut host);
+    assert_eq!(store.docs[&1].top.to_bits(), before.to_bits(), "a frame alone moves it");
+    store.draw(now + Duration::from_millis(40), |_| true, &mut host);
+    let doc = &store.docs[&1];
+    let step = (doc.target - before) * (1.0 - (-8.0_f32 / 55.0).exp());
+    assert!((doc.top - before - step).abs() < 1.0, "{} on, not {step}", doc.top - before);
+}
+
+/// Frames stop for a while midway, and then a key sends the scroll elsewhere,
+/// or the pages are laid out anew: it goes there from where it is, from about
+/// now on. Defect: the new way starts at the last frame's time, so its first
+/// frame shows nearly all of it, or the loop ends it at once as overdue.
+#[test]
+fn a_new_goal_after_a_stall_starts_about_now() {
+    let page = |pages| DocumentChange::Scroll { lines: 0.0, pages };
+    for change in [page(2.0), page(-1.0), DocumentChange::Zoom(1.1)] {
+        let (mut store, _, mut host, now) = opened(10);
+        let at = |ms| now + Duration::from_millis(ms);
+        store.update(1, page(2.0));
+        for ms in [0, 16] { store.tick(at(ms), &mut host); }
+        store.update(1, change.clone());
+        let before = store.docs[&1].top;
+        let way = store.docs[&1].target - before;
+        store.serve(at(500), &mut host);
+        store.draw(at(508), |_| true, &mut host);
+        let gone = (store.docs[&1].top - before) / way;
+        assert!((0.1..0.2).contains(&gone), "{change:?}: {gone} of its way in one frame");
+    }
+}
+
+/// The frame of a window that does not show a view that scrolls leaves it
+/// alone, even past the scroll's end: it would take the last step from the
+/// window that shows it.
+#[test]
+fn a_frame_without_the_view_neither_moves_nor_draws_it() {
+    let (mut store, _, mut host, now) = opened(10);
+    store.update(1, DocumentChange::Scroll { lines: 0.0, pages: 2.0 });
+    for ms in [0, 8, 16] { store.tick(now + Duration::from_millis(ms), &mut host); }
+    let (top, draws) = (store.docs[&1].top, host.draws.len());
+    store.draw(now + Duration::from_secs(1), |_| false, &mut host);
+    assert_eq!((store.docs[&1].top.to_bits(), host.draws.len()), (top.to_bits(), draws));
+    assert_eq!(store.gliding(), HashSet::from([1]));
+}
+
+/// A page made ahead comes while the view stands still: the picture is what
+/// it was, so no frame is owed.
+#[test]
+fn a_page_made_ahead_draws_nothing() {
+    let (mut store, source, mut host, now) = opening_source(Source { pages: 10, hold: Some(3), ..Source::default() });
+    for _ in 0..500 {
+        store.tick(now, &mut host);
+        if store.docs[&1].sizes_from == Sizes::Settled { break; }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    store.tick(now, &mut host);
+    let draws = host.draws.len();
+    for finish in source.held.lock().unwrap().drain(..) { finish(); }
+    store.tick(now, &mut host);
+    assert!(store.docs[&1].held.iter().any(|key| key.page == 3), "it is kept for later");
+    assert_eq!(host.draws.len(), draws);
+    store.update(1, DocumentChange::Goto { page: 3, y: None, center: false, sequence: 1 });
+    store.tick(now, &mut host);
+    assert_eq!(host.draws.last().unwrap().pages.first().map(|page| page.key.page), Some(3), "it is there once scrolled to");
+    assert_eq!(source.asked.lock().unwrap().iter().filter(|(key, _)| key.page == 3).count(), 1);
 }
 
 /// A loop held up past the whole scroll still tells where the view is.

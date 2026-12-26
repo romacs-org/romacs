@@ -226,7 +226,7 @@ pub struct FrameSchedSnapshot {
     /// for.
     pub presented_reasons: [u64; super::frame_sched::DemandReason::COUNT],
     /// Frames submitted in which each `Mover` moved, in its order: text,
-    /// films, faces, glow, layers, busy.
+    /// films, faces, glow, layers, busy, documents.
     pub moved: [u64; Mover::COUNT],
     /// Frames rendered with no demand reason. Must stay 0.
     pub unattributed_present_attempts: u64,
