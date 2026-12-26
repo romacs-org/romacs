@@ -110,22 +110,23 @@ impl RenderApp {
     /// The loop wake's work for the surfaces other threads feed: models,
     /// documents and the browser's frames; then a frame for each window
     /// showing a surface they wrote.
-    fn service_surfaces(&mut self, now: romacs_display_protocol::frame_time::EventTime) {
+    pub(super) fn service_surfaces(&mut self, now: romacs_display_protocol::frame_time::EventTime) {
         self.service_models(now);
-        self.render_dirty_documents(now.into_instant());
+        self.serve_documents(now);
         self.service_external_frames();
-        self.redraw_written_surfaces();
+        self.redraw_written_surfaces(None);
     }
 
     /// Mark dirty and redraw each top-level window whose last picture
     /// showed a surface installed, written or freed since the last call;
-    /// the rest keep their scene and their retained raster. The frame is
-    /// the scheduler's, under `DemandReason::ExternalSurface`, declared
-    /// before the redraw is asked.
-    pub(super) fn redraw_written_surfaces(&mut self) {
+    /// the rest keep their scene and their retained raster. So does the one
+    /// DRAWING now, whose frame shows them already. A document that scrolls is
+    /// on the clock of its windows. The frame is the scheduler's, under
+    /// `DemandReason::ExternalSurface`, declared before the redraw is asked.
+    pub(super) fn redraw_written_surfaces(&mut self, drawing: Option<u64>) {
         use super::frame_sched::{Cadence, DemandReason, FrameDemand, Invalidation};
         let Some(renderer) = self.renderer.as_mut() else { return };
-        let written = renderer.take_written_surfaces();
+        let written = &renderer.take_written_surfaces() - &self.documents.gliding();
         if written.is_empty() {
             return;
         }
@@ -136,11 +137,11 @@ impl RenderApp {
             reason: DemandReason::ExternalSurface,
         };
         for (key, window_state) in &self.frame_windows.windows {
-            if window_state.render.compositor.shows_any(&written) {
+            if drawing != Some(window_state.render.emacs_frame_id) && window_state.render.compositor.shows_any(&written) {
                 self.frame_coordinator.submit_demand(key.native_id(), demand, now);
             }
         }
-        self.frame_windows.redraw_windows_showing(&written);
+        self.frame_windows.redraw_windows_showing(&written, drawing);
     }
 
     pub(super) fn handle_about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -323,7 +324,7 @@ impl RenderApp {
             // Poll for receipts without manufacturing a redraw.
             self.presentation_observer.dispatch_deadline(now).map(EventTime::into_instant),
             self.model_deadline(instant),
-            self.documents_busy().then(|| now.plus(super::documents::ENGINE_POLL).into_instant()),
+            self.documents_deadline(now),
             self.surface_pointers.deadline().map(EventTime::into_instant),
             self.busy_toast_deadline().map(EventTime::into_instant),
             // Last, so the line counts this pass's requests.
@@ -393,6 +394,7 @@ impl RenderApp {
             .prune_windows(|id| self.frame_windows.contains_native_id(id));
 
         let plays_move = self.render_policy.plays_move();
+        let gliding = self.documents.gliding();
         for (key, window) in &mut self.frame_windows.windows {
             let id = key.native_id();
             if window.window().is_none() {
@@ -411,7 +413,7 @@ impl RenderApp {
                 surfaces,
                 || Self::window_max_rate(window),
             );
-            let motion = window.render.motion(plays_move);
+            let motion = window.render.motion(plays_move, &gliding);
             let holds = window.lifecycle.native().is_some_and(|native| native.holds_redraws);
             let paced = self.frame_coordinator.pace_motion(id, motion, holds, || Self::window_max_rate(window), now);
             if [action, paced].contains(&PacingAction::RequestRedraw) {
@@ -638,7 +640,7 @@ mod tests {
         window.render.set_current_frame(Some(FrameGlyphBuffer::with_size(800.0, 600.0)));
         window.render.set_dirty(false);
         window.render.compositor.text_animations.replace(vec![(1, logo)]);
-        assert_ne!(window.render.motion(true), crate::render_thread::motion_clock::Motion::default());
+        assert_ne!(window.render.motion(true, &std::collections::HashSet::new()), crate::render_thread::motion_clock::Motion::default());
         let tick = FrameTick { frame_time: now, estimated_interval: Duration::from_millis(6) };
         let plan = app.frame_coordinator.platform_redraw_plan(id, tick, true);
         app.frame_coordinator.finish_frame(id, &plan, SubmissionResult::Submitted, now);

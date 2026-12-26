@@ -7,6 +7,8 @@ use romacs_renderer_wgpu::gpu_policy::test_gpu;
 use crate::render_thread::RenderApp;
 use crate::thread_comm::{AssetCommand, RenderCommand, ThreadComms};
 
+mod clock_test;
+
 const DOCUMENT: u32 = 40;
 const OTHER: u32 = 41;
 

@@ -691,10 +691,11 @@ impl GuiFrameWindowManager {
     }
 
     /// Mark dirty and ask a frame of each top-level window whose last
-    /// picture showed one of WRITTEN; the others are left alone.
-    pub(super) fn redraw_windows_showing(&mut self, written: &HashSet<u32>) {
+    /// picture showed one of WRITTEN; the others are left alone, as is the
+    /// one DRAWING now.
+    pub(super) fn redraw_windows_showing(&mut self, written: &HashSet<u32>, drawing: Option<u64>) {
         self.for_each_top_level_window_mut(|window_state| {
-            if window_state.render.compositor.shows_any(written) {
+            if drawing != Some(window_state.render.emacs_frame_id) && window_state.render.compositor.shows_any(written) {
                 window_state.render.compositor.dirty = true;
                 window_state.request_redraw();
             }

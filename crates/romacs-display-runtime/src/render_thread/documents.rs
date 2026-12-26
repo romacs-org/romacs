@@ -3,13 +3,15 @@
 //! (crates/romacs-documents) that opens documents and renders pages on its
 //! threads, the renderer that draws them, the frame loop and the input
 //! channel. Nothing here waits on the engine: opens, pages and answers come
-//! back through the store's channel and are taken at each loop wake.
+//! back through the store's channel and are taken at each loop wake. A scroll
+//! is on the clock of each window showing it: its frames alone move it.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use romacs_display_protocol::document::{DocumentChange, DocumentEvent, PageRect};
+use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_protocol::modifier_policy::EventKind;
 use romacs_documents::{DocId, Engine, Lease, Priority, RenderJob, Target};
 use romacs_renderer_wgpu::WgpuRenderer;
@@ -19,7 +21,7 @@ use romacs_renderer_wgpu::document::store::MAX_PICTURE;
 use super::RenderApp;
 
 /// How often the loop looks for the engine's work while some is out.
-pub(super) const ENGINE_POLL: std::time::Duration = std::time::Duration::from_millis(8);
+const ENGINE_POLL: std::time::Duration = std::time::Duration::from_millis(8);
 
 /// One open document as the store asks the engine for it. The lease keeps
 /// the document open while a view holds this source; the last drop releases
@@ -114,40 +116,55 @@ impl RenderApp {
         self.documents.free(id, host(&mut self.renderer));
     }
 
-    /// Before a frame composites: follow the device scale, take the
-    /// engine's work and draw every view that changed into its texture.
-    pub(super) fn render_dirty_documents(&mut self, now: std::time::Instant) {
+    /// The loop's part, at NOW: follow the device scale, take the engine's
+    /// work and draw every view that changed and stands still. A view drawn is
+    /// a surface written (`redraw_written_surfaces`).
+    pub(super) fn serve_documents(&mut self, now: EventTime) {
         if self.documents.is_empty() {
             return;
         }
         self.documents.set_scale(self.frame_windows.max_scale());
-        // A view drawn is a surface written: the windows showing it redraw
-        // (`redraw_written_surfaces`), and a scroll still moving keeps the
-        // loop awake (`documents_busy`).
         if let Some(host) = host(&mut self.renderer) {
-            self.documents.tick(now, host);
+            self.documents.serve(now.into_instant(), host);
         }
         self.flush_document_events();
     }
 
-    /// Whether a view needs the loop again soon: a scroll still moving, or
-    /// work out on the engine's threads.
-    pub(super) fn documents_busy(&self) -> bool {
-        self.documents.busy()
+    /// The part of window FRAME's frame, before it composites: move the
+    /// scrolls it shows to its time and draw every view that changed. It shows
+    /// what it drew, so only the other windows showing that are asked.
+    pub(super) fn draw_documents(&mut self, frame: u64) {
+        if self.documents.is_empty() {
+            return;
+        }
+        self.documents.set_scale(self.frame_windows.max_scale());
+        if let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.frame_windows.get(frame)) {
+            let now = renderer.frame_sample().frame_time().into_instant();
+            self.documents.draw(now, |id| window.render.compositor.shows(id), renderer);
+        }
+        self.flush_document_events();
+        self.redraw_written_surfaces(Some(frame));
     }
 
-    /// Draw the views a drain's commands made or changed, which came after
+    /// When the loop next looks at the documents at the latest, after NOW:
+    /// soon while the engine works, else to end a scroll no frame ends.
+    pub(super) fn documents_deadline(&self, now: EventTime) -> Option<std::time::Instant> {
+        let soon = now.plus(ENGINE_POLL).into_instant();
+        if self.documents.busy() { Some(soon) } else { self.documents.overdue().map(|at| at.max(soon)) }
+    }
+
+    /// Serve the views a drain's commands made or changed, which came after
     /// the pass's `service_surfaces`, and redraw the windows showing them.
     pub(super) fn redraw_updated_documents(&mut self) {
-        self.render_dirty_documents(romacs_display_protocol::frame_time::observe_platform_now().into_instant());
-        self.redraw_written_surfaces();
+        self.serve_documents(romacs_display_protocol::frame_time::observe_platform_now());
+        self.redraw_written_surfaces(None);
     }
 
     /// Scroll view ID by PIXELS and redraw the windows showing it; the
     /// others keep their picture.
     pub(super) fn wheel_over_document(&mut self, id: u32, pixels: f32) {
         self.documents.wheel(id, pixels);
-        self.frame_windows.redraw_windows_showing(&HashSet::from([id]));
+        self.frame_windows.redraw_windows_showing(&HashSet::from([id]), None);
     }
 }
 

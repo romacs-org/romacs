@@ -36,6 +36,8 @@ pub(crate) enum Mover {
     Layers,
     /// The busy mark's bursts.
     Busy,
+    /// A document scrolling to where a key sent it.
+    Documents,
 }
 
 /// Whether nobody looks at a window. Films, face changes, glows and the busy
@@ -164,6 +166,9 @@ impl FrameCompositor {
     pub(in crate::render_thread) fn note_shown_surfaces(&mut self, referenced: HashSet<u32>) {
         self.shown_surfaces = referenced;
     }
+
+    /// Whether the last presented picture shows SURFACE.
+    pub(in crate::render_thread) fn shows(&self, surface: u32) -> bool { self.shown_surfaces.contains(&surface) }
 
     /// Whether the last presented picture shows any of SURFACES.
     pub(in crate::render_thread) fn shows_any(&self, surfaces: &HashSet<u32>) -> bool {
