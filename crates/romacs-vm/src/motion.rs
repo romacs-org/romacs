@@ -451,22 +451,22 @@ impl Vm {
         let Some(Reply::JustVisible(vis)) = self.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
         if force_start && vis.start == start_off {
             let pt = if vis.point == q_pos && in_span { pos } else { shown_row_start(&shown, self.shown_text(buffer)?, from, vis.point) };
-            return Ok(Some(Visibility { start, point: pt, clear_vscroll: false }));
+            return Ok(Some(Visibility { start, point: pt, vscroll: None }));
         }
         if in_span {
-            let start = if vis.clear_vscroll { shown_row_start(&shown, self.shown_text(buffer)?, from, vis.start) } else { start };
-            return Ok(Some(Visibility { start, point: pos, clear_vscroll: vis.clear_vscroll }));
+            let start = if vis.vscroll.is_some() { shown_row_start(&shown, self.shown_text(buffer)?, from, vis.start) } else { start };
+            return Ok(Some(Visibility { start, point: pos, vscroll: vis.vscroll }));
         }
         let (from2, to2, shown2) = if never_centre { self.shown_span_around(window, buffer, pos, pos, body_rows, Below::Rows(0))? }
             else { self.shown_span_around(window, buffer, start, pos, 0, Below::Screen(screen_rows.saturating_add(body_rows)))? };
         if !never_centre && !(pos >= shown2.range.start && (pos < shown2.range.end || to2 >= zv)) {
             let new_start = self.shown_centre(window, buffer, pos, None, body, 0.0)?.unwrap_or(pos);
-            return Ok(Some(Visibility { start: new_start, point: pos, clear_vscroll: true }));
+            return Ok(Some(Visibility { start: new_start, point: pos, vscroll: Some(0) }));
         }
-        let opts2 = QueryOpts { vscroll_px: Some(if never_centre { 0 } else { vscroll }), point_byte: Some(shown2.point_byte), ..base_opts };
+        let opts2 = QueryOpts { vscroll_px: Some(vscroll), point_byte: Some(shown2.point_byte), ..base_opts };
         let q2 = Query::JustVisible { start: if never_centre { 0 } else { shown2.start_byte() }, pos: shown2.point_byte, margin, force_start: false, never_centre };
         let Some(Reply::JustVisible(v2)) = self.query_shown(window, buffer, &shown2, opts2, q2)? else { return Ok(None) };
-        Ok(Some(Visibility { start: shown_row_start(&shown2, self.shown_text(buffer)?, from2, v2.start), point: pos, clear_vscroll: true }))
+        Ok(Some(Visibility { start: shown_row_start(&shown2, self.shown_text(buffer)?, from2, v2.start), point: pos, vscroll: v2.vscroll.or(Some(0)) }))
     }
 
     #[expect(clippy::too_many_arguments, reason = "ShownText upward-jump helper for shown_just_visible")]
@@ -487,7 +487,7 @@ impl Vm {
             Some(Reply::JustVisible(v)) => v.start,
             _ => return Ok(None),
         };
-        Ok(Some(Visibility { start: shown_row_start(&shown, self.shown_text(buffer)?, from, off), point: pos, clear_vscroll: true }))
+        Ok(Some(Visibility { start: shown_row_start(&shown, self.shown_text(buffer)?, from, off), point: pos, vscroll: Some(0) }))
     }
 
     /// Motion by LINES buffer lines from byte PT of BUFFER's accessible text.

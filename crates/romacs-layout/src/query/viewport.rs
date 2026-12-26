@@ -160,12 +160,19 @@ impl Pass<'_, '_> {
         })?.transpose()
     }
 
-    fn just_visible_start(&mut self, kept: &mut Kept, pos: usize, body: f32, margin: f32, at_top: bool) -> Result<usize, String> {
-        self.rows_above_while(kept, pos, |above, h, _, p_h| {
+    /// The start and vertical scroll that show POS's row whole, as near as
+    /// can be to the top or else to the foot. A window scrolled by part of
+    /// a row moves by the pixels that takes, any other by whole rows.
+    fn just_visible_start(&mut self, kept: &mut Kept, pos: usize, body: f32, margin: f32, at_top: bool) -> Result<(usize, u32), String> {
+        let by_pixels = !at_top && self.ctx.vscroll_px > 0;
+        let (mut kept_free, mut height) = (0.0, 0.0);
+        let (top, above) = self.rows_above_while(kept, pos, |above, h, _, p_h| {
             if p_h > body { return false; }
             let eff = margin.min(((body - p_h) / 2.0).max(0.0));
-            above + h + p_h <= body - eff && (!at_top || above < eff)
-        }).map(|(top, _)| top)
+            (kept_free, height) = (eff, p_h);
+            if by_pixels { above + p_h < body - eff } else { above + h + p_h <= body - eff && (!at_top || above < eff) }
+        })?;
+        Ok((top, if by_pixels { px::extent((above + height - (body - kept_free)).ceil().max(0.0)) } else { 0 }))
     }
 
     fn within_height(&mut self, kept: &mut Kept, from: usize, target: usize, rem: f32, include_target: bool) -> Result<bool, String> {
@@ -221,20 +228,20 @@ impl Pass<'_, '_> {
 
     pub(super) fn just_visible(&mut self, kept: &mut Kept, start: usize, pos: usize, margin: f32, force_start: bool, never_centre: bool) -> Result<Visibility, String> {
         let body = self.ctx.body_height;
-        if self.ctx.width == 0 || body <= 0.0 { return Ok(Visibility { start, point: pos, clear_vscroll: false }); }
+        if self.ctx.width == 0 || body <= 0.0 { return Ok(Visibility { start, point: pos, vscroll: None }); }
         let margin = margin.clamp(0.0, (body / 4.0).max(0.0));
         if !force_start && pos < start {
             let near = never_centre || self.within_height(kept, pos, start, body, false)?;
-            let new_start = if near { self.just_visible_start(kept, pos, body, margin, true)? }
-                else { self.centre_middle(kept, pos, body)? };
-            return Ok(Visibility { start: new_start, point: pos, clear_vscroll: true });
+            let (start, vscroll) = if near { self.just_visible_start(kept, pos, body, margin, true)? }
+                else { (self.centre_middle(kept, pos, body)?, 0) };
+            return Ok(Visibility { start, point: pos, vscroll: Some(vscroll) });
         }
         let scan = self.scan_screen(kept, start, pos, margin)?;
-        if scan.hit == Some((true, true)) { return Ok(Visibility { start, point: pos, clear_vscroll: false }); }
+        if scan.hit == Some((true, true)) { return Ok(Visibility { start, point: pos, vscroll: None }); }
         if force_start && !scan.hit_full {
             let (first, last) = scan.edges.into_iter().find(|e| e.0.is_some()).unwrap_or_default();
             let row = match scan.hit { None => scan.middle, Some((false, _)) => first, Some(_) => last };
-            return Ok(Visibility { start, point: row.unwrap_or(start), clear_vscroll: false });
+            return Ok(Visibility { start, point: row.unwrap_or(start), vscroll: None });
         }
         // A visible cursor inside the margin sends force_start to try_to_scroll.
         let above = scan.hit.is_some_and(|(top_ok, _)| !top_ok);
@@ -242,9 +249,9 @@ impl Pass<'_, '_> {
             Some(after) => self.within_height(kept, after, pos, body - (scan.last_bottom - body).max(0.0), true)?,
             None => true,
         });
-        let new_start = if near { self.just_visible_start(kept, pos, body, margin, above)? }
-            else { self.centre_middle(kept, pos, body)? };
-        Ok(Visibility { start: new_start, point: pos, clear_vscroll: true })
+        let (start, vscroll) = if near { self.just_visible_start(kept, pos, body, margin, above)? }
+            else { (self.centre_middle(kept, pos, body)?, 0) };
+        Ok(Visibility { start, point: pos, vscroll: Some(vscroll) })
     }
 }
 

@@ -249,7 +249,7 @@ fn rows_centre_and_just_visible_rules() {
     for i in 0..50 { let _ = std::fmt::Write::write_fmt(&mut text, format_args!("L{i:02}\n")); }
     let (slice, ctx, line) = (plain_slice(&text), hold.ctx(100, 100.0, LineWrap::Window, Hscroll::default()), |n: usize| n * 4);
     let view = SliceView::new(&slice);
-    let v = |start, point, clear_vscroll| Visibility { start, point, clear_vscroll };
+    let v = |start, point, moved: bool| Visibility { start, point, vscroll: moved.then_some(0) };
     // rows: down, up, zero, clamped at edges.
     for (from, n, want) in [(line(10) + 2, 0, line(10)), (line(10), 8, line(18)), (line(10), -4, line(6)), (line(2), -10, 0), (line(48), 10, text.len())] {
         assert_eq!(q_rows(&mut eng, &view, &ctx, from, n).pos, want);
@@ -287,6 +287,13 @@ fn rows_centre_and_just_visible_rules() {
     vctx.vscroll_px = 20;
     assert_eq!(q_just(&mut eng, &view, &vctx, Query::JustVisible { start: line(10), pos: line(15), margin: 0.0, force_start: false, never_centre: false }), v(line(10), line(15), false));
     assert_eq!(q_just(&mut eng, &view, &vctx, Query::JustVisible { start: line(10), pos: line(10), margin: 0.0, force_start: false, never_centre: false }), v(line(10), line(10), true));
+    // One scrolled by part of a row moves by the pixels a row below takes.
+    let mut part = hold.ctx(100, 97.0, LineWrap::Window, Hscroll::default());
+    part.vscroll_px = 4;
+    for (to, start, vscroll) in [(19, 10, None), (20, 11, Some(3)), (23, 14, Some(3)), (10, 10, Some(0)), (8, 8, Some(0))] {
+        assert_eq!(q_just(&mut eng, &view, &part, Query::JustVisible { start: line(10), pos: line(to), margin: 0.0, force_start: false, never_centre: false }),
+            Visibility { start: line(start), point: line(to), vscroll }, "to line {to}");
+    }
     let tiny = hold.ctx(100, 6.0, LineWrap::Window, Hscroll::default());
     assert_eq!(q_just(&mut eng, &view, &tiny, Query::JustVisible { start: line(10), pos: line(10), margin: 0.0, force_start: false, never_centre: false }), v(line(10), line(10), false));
 }

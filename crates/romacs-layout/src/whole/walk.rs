@@ -311,7 +311,7 @@ impl<'a> Walk<'a> {
     fn finish_row(&mut self, frame: &mut FrameGlyphBuilder<'_>, next: usize, kind: Break) {
         let (pen, ink, chrome) = (&mut self.pen, &mut self.ink, self.chrome);
         let area = chrome.area;
-        if self.end.visible_end == pen.start && pen.y >= 0.0 && pen.y + pen.height <= area.height {
+        if self.end.visible_end == pen.start && pen.y + pen.height <= area.height {
             self.end.visible_end = next;
         }
         if kind == Break::End && pen.y >= area.height { return; }

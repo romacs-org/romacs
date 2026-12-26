@@ -676,7 +676,6 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
     let mut y = top;
     let mut end_byte = snapshot.start_byte;
     let mut visible_end = snapshot.start_byte;
-    let fully_visible = |y: f32, height: f32| y >= 0.0 && y + height <= body;
     let (mut rows, mut marks, mut placed, mut visual_spans) = (vec![], vec![], vec![], Vec::new());
     let (mut place, mut cursor): (Option<PointPlace>, Option<CursorRect>) = (None, None);
     let mut n = 0;
@@ -731,7 +730,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
             let (last, row_height) = (!row.continued, row.height);
             let ends_text = last && !seen.newline;
             let row_end = if !last { seen.start + row.end } else if seen.newline { seen.end + 1 } else { text_len };
-            if visible_end == row_start && fully_visible(y, row.raw_height) {
+            if visible_end == row_start && y + row.raw_height <= body {
                 visible_end = if ends_text { text_len + 1 } else { row_end };
             }
             end_byte = row_end;

@@ -245,3 +245,49 @@ fn motion_down_from_a_string_stays_on_the_row_that_shows_other_text() {
     let mut h = with_text(r#"(insert "abcXdef\nnext") (put-text-property 4 5 'display "long\nz")"#, 4);
     assert_eq!(h.eval("(list (vertical-motion '(3 . 1)) (point))"), "(1 7)", "to f on the row of zdef");
 }
+
+/// Where a finger left the text, keys leave it: motion inside the window
+/// moves point alone, and past an edge the text goes by the pixels that
+/// show point's row whole, not by a row and what was hidden of one.
+#[test]
+fn keys_keep_the_text_where_a_finger_left_it() {
+    let mut h = with_text(r#"(dotimes (i 90) (insert (format "%d " i) (if (= (% i 7) 3) (propertize "BIG" 'face 'hosted-big) "") "\n"))"#, 1);
+    let body: i64 = h.eval("(window-body-height nil t)").parse().unwrap();
+    // How far down the text the window begins, and where point's row does and ends.
+    let place = |h: &mut Hosted| -> [i64; 3] {
+        let depth = |at: &str| format!("(cdr (window-text-pixel-size nil 1 {at}))");
+        ["(+ (window-vscroll nil t) DEPTH)".replace("DEPTH", &depth("(window-start)")), depth("(pos-bol)"), depth("(pos-bol 2)")]
+            .map(|form| h.eval(&form).parse().unwrap())
+    };
+    for conservative in [0, 101] {
+        for finger in [7, 13, 312] {
+            h.eval(&format!("(progn (setq scroll-conservatively {conservative}) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t) (romacs-scroll-pixels {finger}))"));
+            h.paint();
+            let ([mut top, ..], mut kept, mut moved) = (place(&mut h), 0, 0);
+            assert_eq!(top, finger);
+            for arg in [1; 40].into_iter().chain([-1; 60]) {
+                line_move(&mut h, arg, "next-line", true);
+                h.paint();
+                let [now, begins, ends] = place(&mut h);
+                let want = if begins < top { begins } else { top.max(ends - body) };
+                assert_eq!(now, want, "scroll-conservatively {conservative}, {finger} px, {arg}: from {top}, point's row {begins} to {ends}");
+                if now == top { kept += 1 } else { moved += 1 }
+                top = now;
+            }
+            assert!(kept > 30 && moved > 20, "kept {kept}, moved {moved}");
+        }
+    }
+}
+
+/// A picture taller than the window, scrolled so that its end shows with
+/// text below: C-p from there moves point, not the picture.
+#[test]
+fn motion_up_below_a_tall_row_moves_point() {
+    let mut h = with_text(TALL, 5);
+    h.eval("(progn (goto-char (point-max)) (insert \"more\\nand more\\n\") (goto-char 5) (romacs-scroll-pixels (- (* 3 (window-body-height nil t)) 90)) (goto-char 15))");
+    h.paint();
+    let vscroll = h.eval("(window-vscroll nil t)");
+    assert_eq!(line_move(&mut h, -1, "next-line", true), "(t 9)");
+    h.paint();
+    assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), format!("(5 {vscroll})"));
+}

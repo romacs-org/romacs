@@ -35,7 +35,6 @@ impl Leaf<'_> {
         let o = self.line_move_options()?;
         let window = self.vm.selected_window_value().map_err(Fault::Error)?;
         if o.interactive && o.vscroll && try_vscroll && matches!(arg, 1 | -1) && self.vscroll_step(window, arg)? { return Ok(true); }
-        self.vm.set_window_vscroll_px(window, 0).map_err(Fault::Error)?;
         let hscrolled = self.vm.window(window).map_err(Fault::Error)?.viewport.hscroll > 0;
         if o.visual && o.goal_column.is_none() && !hscrolled && o.interactive { self.visual_lines(window, &o, arg) }
         else { self.logical_lines(window, &o, arg) }
@@ -274,11 +273,7 @@ impl Leaf<'_> {
     fn vscroll_step(&mut self, window: Value, arg: i64) -> std::result::Result<bool, Fault> {
         let (buffer, vscroll, step) = { let w = self.vm.window(window).map_err(Fault::Error)?; (w.buffer, w.vscroll_px, self.vm.min_row_height()) };
         if buffer != self.current_buffer()? { return Ok(false); }
-        if arg < 0 {
-            if vscroll <= step { return Ok(false); }
-            self.vm.set_window_vscroll_px(window, vscroll - step).map_err(Fault::Error)?;
-            return Ok(true);
-        }
+        if arg < 0 && vscroll <= step { return Ok(false); }
         let body = self.vm.window_text_body_height(window).map_err(Fault::Error)?;
         if self.vm.rows_line_height(window).map_err(|e| self.vm.rows_fault(e))?.is_none_or(|h| h <= body) { return Ok(false); }
         let (begv, zv) = self.accessible_positions(buffer)?;
@@ -286,6 +281,12 @@ impl Leaf<'_> {
         let point = self.point()?;
         let (start, point) = (self.byte_of(buffer, start)?, self.byte_of(buffer, point)?);
         let Some(p) = self.vm.scroll_visible_place(window, buffer, start, point, body).map_err(|e| self.vm.rows_fault(e))? else { return Ok(false) };
+        if arg < 0 {
+            // Scrolled by a finger, the window can begin with another row.
+            if p.vpos > 0 { return Ok(false); }
+            self.vm.set_window_vscroll_px(window, vscroll - step).map_err(Fault::Error)?;
+            return Ok(true);
+        }
         let hidden = p.row_y + p.row_height - body as f32;
         if hidden <= 0.0 { return Ok(false); }
         if p.vpos > 0 {

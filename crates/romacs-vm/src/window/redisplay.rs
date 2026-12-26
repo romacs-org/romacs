@@ -162,7 +162,7 @@ impl Vm {
             self.set_marker_object(start_marker, new_start, buffer)?;
             self.window_mut(window)?.viewport.current = false;
         }
-        if vis.clear_vscroll { self.set_window_vscroll_px(window, 0)?; }
+        if let Some(vscroll) = vis.vscroll { self.set_window_vscroll_px(window, vscroll)?; }
         if new_point.integer_value() != Some(old_point) { self.set_window_point_position(window, new_point)?; }
         Ok(moved)
     }
@@ -199,15 +199,13 @@ impl Vm {
     }
 
     /// O(1) reuse-path check: `POINT_BYTE` is on a fully visible row of WINDOW
-    /// from `START_BYTE` when there is no vertical scroll or scroll margin.
+    /// from `START_BYTE` when there is no scroll margin.
     pub(crate) fn point_on_visible_rows(&mut self, window: Value, start_byte: usize, point_byte: usize) -> Result<bool> {
-        let w = self.window(window)?;
-        if w.vscroll_px != 0 { return Ok(false); }
-        let buffer = w.buffer;
+        let buffer = self.window(window)?.buffer;
         if self.buffer_known(buffer, Known::ScrollMargin)?.integer_value().is_some_and(|m| m > 0) {
             return Ok(false);
         }
-        Ok(point_byte >= start_byte && self.window_layout(window)?.is_some_and(|laid| point_byte < laid.visible_end))
+        Ok(point_byte >= start_byte && self.window_layout(window)?.is_some_and(|laid| (laid.visible_start..laid.visible_end).contains(&point_byte)))
     }
 
     /// GNU `Frecenter`: place point on TARGET row (from top when >= 0, from
@@ -281,7 +279,7 @@ impl Vm {
         let saved_pos = (preserve != Value::NIL).then(|| self.scroll_preserve_pos(window, buffer, start_byte, point_byte, body_px)).transpose()?;
         let visible = (point_byte == start_byte && vscroll == 0)
             || self.point_on_visible_rows(window, start_byte, point_byte)?
-            || (point_byte >= start_byte && self.window_just_visible(window, start_byte, point_byte, body_px, 0.0, false, true)?.is_some_and(|v| !v.clear_vscroll));
+            || (point_byte >= start_byte && self.window_just_visible(window, start_byte, point_byte, body_px, 0.0, false, true)?.is_some_and(|v| v.vscroll.is_none()));
         if !visible && let Some(b) = self.window_centre(window, point_byte, None, body_px, 0.0)? {
             // What is in the way is told by the rows the window shows.
             start_byte = b;
