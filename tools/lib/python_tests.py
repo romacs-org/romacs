@@ -14,10 +14,11 @@ disagrees with the tree), 2 when this runner could not do its own part
 (git, a private directory, starting a test process): that proves nothing
 about the tests.
 
-usage: python_tests.py [--root DIR] [--jobs N] [FILE ...]
+usage: python_tests.py [--root DIR] [--jobs N] [--report FILE] [FILE ...]
 """
 import argparse
 import concurrent.futures
+import json
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 NAME = re.compile(r'(^|/)(test_[^/]*|test-[^/]*|[^/]*_test)\.py$')
 OUTSIDE = 'lisp/'
@@ -36,8 +38,46 @@ ELSEWHERE = {
     'crates/romacs-vm-gui/harness/test_scaling_live.py': 'crates/romacs-vm-gui/tests/scaling.rs',
     'tools/tests/test_module_ert.py': 'crates/romacs-vm-gui/tests/module_ert.rs',
 }
-RAN = re.compile(r'^Ran (\d+) tests? in ', re.M)
-SKIPPED = re.compile(r'^(?:OK|FAILED) \(.*?\bskipped=(\d+)', re.M)
+# Runs the tests of the file argv[2] as `python -m unittest' does, and writes to argv[1] how many
+# ran and whether any failed. A skipped test did not run, one with a skipped subtest did, and a file that
+# cannot be loaded has a failure but no test.
+CHILD = '''
+import json, os, sys, unittest
+report, name = sys.argv[1:]
+sys.argv[1:], sys.path[0] = [name], os.getcwd()
+
+class Result(unittest.TextTestResult):
+    ran, current = 0, None
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.current = None if isinstance(test, unittest.loader._FailedTest) else test
+        self.ran += self.current is not None
+
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        if test is self.current:
+            self.ran, self.current = self.ran - 1, None
+
+class Runner(unittest.TextTestRunner):
+    resultclass = Result
+
+result = unittest.main(None, argv=['python -m unittest', name], testRunner=Runner, exit=False).result
+with open(report, 'w') as file:
+    json.dump(dict(tests=result.ran, failed=not result.wasSuccessful()), file)
+sys.exit(not result.wasSuccessful())
+'''
+EMPTY, LATE, UNSTARTED = 'no test ran', 'its time ran out', 'it could not run'
+
+
+class Row(NamedTuple):
+    """What came of one test file. OK is None when it could not be run at all: the runner's failure, not the test's."""
+    path: str
+    ok: bool | None
+    seconds: float
+    tail: str
+    tests: int = 0  # Not skipped.
+    why: str | None = None  # Why the file, or the rest of it, has no verdict.
 
 
 def test_files(root):
@@ -59,11 +99,9 @@ def unowned(root, files):
     return [path for path in files if path not in ELSEWHERE]
 
 
-def command(path):
-    """Run PATH's tests: as a module where its name is one, else as a script."""
-    name = Path(path).stem
-    return ([sys.executable, '-B', '-m', 'unittest', name] if name.isidentifier()
-            else [sys.executable, '-B', Path(path).name])
+def command(path, report):
+    """Run PATH's tests from its directory and leave their counts in REPORT."""
+    return [sys.executable, '-B', '-c', CHILD, str(report), Path(path).name]
 
 
 # What a hung test file takes, not what a quiet host does: gate_test.py
@@ -71,58 +109,72 @@ def command(path):
 HANG = 1800
 
 
-def run(root, path, timeout=HANG):
-    """(PATH, ok, seconds, output tail) for one test file; ok is None when
-    the file could not be run at all (the runner's failure, not the test's)."""
+def measure(root, path, timeout=HANG):
+    """The Row of one test file."""
     started = time.monotonic()
-    output = code = None
+    output, code, counts = None, None, {}
     try:
         with tempfile.TemporaryDirectory(prefix='pytest-') as private:
-            home, tmp = Path(private, 'home'), Path(private, 'tmp')
+            home, tmp, report = (Path(private, name) for name in ('home', 'tmp', 'report.json'))
             home.mkdir(), tmp.mkdir()
             env = {**os.environ, 'HOME': str(home), 'TMPDIR': str(tmp),
                    'PYTHONDONTWRITEBYTECODE': '1'}
             try:
-                done = subprocess.run(command(path), cwd=(root / path).parent, env=env, stdin=subprocess.DEVNULL,
+                done = subprocess.run(command(path, report), cwd=(root / path).parent, env=env, stdin=subprocess.DEVNULL,
                                       capture_output=True, text=True, errors='replace', timeout=timeout)
                 output, code = done.stdout + done.stderr, done.returncode
+                counts = json.loads(report.read_text()) if report.is_file() else {}
             except subprocess.TimeoutExpired:
-                output, code = f'timed out after {timeout}s', -1
+                output, code = f'timed out after {timeout}s', LATE
             finally:
                 subprocess.run(['chmod', '-R', 'u+w', private], check=False)
     except OSError as error:
         if code is None:  # the file never ran; a failure to clean up after it changes nothing
-            return path, None, time.monotonic() - started, f'could not run it: {error}'
-    executed = sum(int(n) for n in RAN.findall(output)) - sum(int(n) for n in SKIPPED.findall(output))
-    return path, code == 0 and executed > 0, time.monotonic() - started, '\n'.join(output.splitlines()[-15:])
+            return Row(path, None, time.monotonic() - started, f'could not run it: {error}', why=UNSTARTED)
+    tests = counts.get('tests', 0)
+    # A file that ended without its counts crashed, which is a failure.
+    why = LATE if code == LATE else EMPTY if counts and not tests and not counts['failed'] else None
+    return Row(path, code == 0 and tests > 0, time.monotonic() - started, '\n'.join(output.splitlines()[-15:]), tests, why)
+
+
+def run(root, path):
+    """(PATH, ok, seconds, output tail) of one test file."""
+    return tuple(measure(root, path)[:4])
 
 
 def run_all(root, files, jobs):
-    """run() of each of FILES, JOBS at a time; one no worker ran (the host
+    """The Row of each of FILES, JOBS at a time; one no worker ran (the host
     gave no thread) is not run (ok None), every other one's verdict kept."""
     done = {}
 
     def one(path):
-        done[path] = run(root, path)
+        done[path] = measure(root, path)
     try:
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
             for path in files:
                 pool.submit(one, path)
     except RuntimeError:
         pass  # no thread for the rest; what the started ones take is waited for
-    return [done.get(path) or (path, None, 0.0, 'could not run it: no worker thread') for path in files]
+    return [done.get(path) or Row(path, None, 0.0, 'could not run it: no worker thread', why=UNSTARTED) for path in files]
 
 
 def verdict(results):
     """The exit for RESULTS: a failed file outweighs one that could not run."""
-    oks = [ok for _, ok, _, _ in results]
+    oks = [row[1] for row in results]
     return 1 if False in oks else 2 if None in oks else 0
+
+
+def totals(rows):
+    """(tests run, failed files, files without a verdict and why) of ROWS. A hang is both, an empty file only the last."""
+    return (sum(row.tests for row in rows), [row.path for row in rows if row.ok is False and row.why != EMPTY],
+            [f'{row.path}: {row.why}' for row in rows if row.why])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--root', default='.')
     parser.add_argument('--jobs', type=int, default=8)
+    parser.add_argument('--report', type=Path, metavar='FILE', help='write the Row of each file there, as JSON')
     parser.add_argument('files', nargs='*', help='only these (root-relative) test files')
     args = parser.parse_args()
     root = Path(args.root).resolve()
@@ -136,8 +188,10 @@ def main():
         return 2
     started = time.monotonic()
     results = run_all(root, selected, args.jobs)
-    failed = [r for r in results if not r[1]]
-    for path, ok, seconds, tail in failed:
+    if args.report:
+        args.report.write_text(json.dumps([row._asdict() for row in results]))
+    failed = [r for r in results if not r.ok]
+    for path, ok, seconds, tail, *_ in failed:
         print(f'python-tests: {"FAIL" if ok is False else "NOT RUN"} {path} ({seconds:.1f}s)\n{tail}',
               file=sys.stderr)
     slowest = max(results, key=lambda r: r[2], default=None)
