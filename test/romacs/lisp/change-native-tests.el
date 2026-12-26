@@ -262,4 +262,19 @@
       (kill-buffer text)
       (kill-buffer other))))
 
+;; The one change reported for the deferred ones covers them, with the
+;; length of the text it replaced.
+(ert-deftest change-native-combined-changes-report-their-region ()
+  (dolist (case '(((lambda () (upcase-region 8 20)) (8 20 12))
+                  ((lambda () (delete-region 5 8)) (5 5 3))
+                  ((lambda () (goto-char 5) (insert "xy")) (5 7 0))
+                  ((lambda () (upcase-region 8 10) (delete-region 15 18)) (8 15 10))
+                  ((lambda () (delete-region 15 18) (goto-char 4) (insert "xyz")) (4 18 14))))
+    (let ((heard nil))
+      (with-temp-buffer
+        (insert "abcdefghijklmnopqrstuvwxyz")
+        (add-hook 'after-change-functions (lambda (b e l) (push (list b e l) heard)) nil t)
+        (combine-after-change-calls (funcall (car case)))
+        (should (equal heard (cdr case)))))))
+
 ;;; change-native-tests.el ends here

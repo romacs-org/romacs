@@ -89,14 +89,12 @@ the after hooks exit.  The value is RESULT."
   "Record the current buffer's change of BEG..END, which replaced LENGTH
 characters, as signal_after_change does.  The changes deferred in another
 buffer run then: this one is queued first, so that it is still heard when
-one of their hooks exits non-locally.  The end count is the buffer's size
-past END less LENGTH, so a deletion's combined end falls before its start."
+one of their hooks exits non-locally."
   (let* ((changes romacs--combined-changes)
          (buffer romacs--combined-changes-buffer)
          (same (eq (current-buffer) buffer)))
     (setq romacs--combined-changes
-          (cons (list (1- beg) (- (1+ (buffer-size)) (- end length))
-                      (- end beg length))
+          (cons (list (1- beg) (- (1+ (buffer-size)) end) (- end beg length))
                 (if same changes)))
     (setq romacs--combined-changes-buffer (current-buffer))
     (unless same (romacs--run-combined-changes changes buffer))))
