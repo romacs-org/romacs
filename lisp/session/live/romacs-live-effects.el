@@ -15,24 +15,22 @@
 
 ;;;; Keymaps, in place
 
-(defun romacs-live--keymap-owned-p (var entry defined)
-  "Whether load-history ENTRY's file makes the keymap VAR, not a file below it.
-Its forms do when DEFINED, the variables they give a value, has VAR.
-`define-derived-mode' says its mode's map too, whoever made it: that is
-this file's only when no other file's entry has it."
-  (or (memq var defined)
-      (not (cl-some (lambda (other) (and (not (eq other entry)) (memq var (cdr other)))) load-history))))
-
-(defun romacs-live--keymap-variables (entry record)
+(defun romacs-live--keymap-variables (entry forms)
   "The variables whose value is a keymap list that ENTRY's file makes.
-ENTRY is the file's in `load-history', RECORD its survey."
-  (let ((defined (append (romacs-live-forms-valued (plist-get record :old-forms))
-                         (romacs-live-forms-valued (plist-get record :forms)))))
-    (delete-dups
-     (cl-loop for item in (cdr entry)
-              when (and (symbolp item) (boundp item) (keymapp (default-value item)) (consp (default-value item))
-                        (romacs-live--keymap-owned-p item entry defined))
-              collect item))))
+ENTRY is the file's in `load-history'.  `define-derived-mode' says its
+mode's map there too, whoever made it: a map another file's entry has is
+this file's only when its forms, which the function FORMS returns, give it
+a value."
+  (let ((maps (delete-dups
+               (cl-loop for item in (cdr entry)
+                        when (and (symbolp item) (boundp item) (keymapp (default-value item)) (consp (default-value item)))
+                        collect item)))
+        (valued :unread))
+    (cl-remove-if (lambda (var)
+                    (and (cl-some (lambda (other) (and (not (eq other entry)) (memq var (cdr other)))) load-history)
+                         (progn (when (eq valued :unread) (setq valued (romacs-live-forms-valued (funcall forms))))
+                                (not (memq var valued)))))
+                  maps)))
 
 (defun romacs-live--substitute-in (map pairs seen)
   "Make every NEW of PAIRS ((NEW . OLD) ...) held in MAP's cells OLD."
