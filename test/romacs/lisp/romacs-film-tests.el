@@ -79,22 +79,29 @@
 
 (ert-deftest romacs-motion-facts-has-only-the-marks-in-view ()
   (define-film 'romacs-film-tests-seen :columns 1 :frames '((60 "f") (60 "0")))
+  (define-film 'romacs-film-tests-still :columns 1 :frames '((60 "f")))
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (let ((mark (lambda (text film &rest props) (insert (apply #'propertize text 'romacs-film film props) "\n"))))
+        (funcall mark "--" 'above)
+        (set-window-start nil (point-min))
+        (narrow-to-region (point) (point))
         (funcall mark "--" 'romacs-film-tests-seen)
         (funcall mark "---" 'romacs-film-tests-seen)
+        (funcall mark "-" 'romacs-film-tests-still)
         (funcall mark "--" 'folded 'invisible t)
         (let ((end (point)))
           (funcall mark "--" 'below)
-          (set-window-start nil (point-min))
           ;; Batch lays no window out: its end is the buffer's, and nothing shows.
           (cl-letf (((symbol-function 'window-end) (lambda (&rest _) end))
-                    ((symbol-function 'pos-visible-in-window-p) #'always))
-            (should (equal (mapcar (lambda (film) (list (plist-get film :buffer) (plist-get film :film) (plist-get film :columns)))
-                                   (plist-get (romacs-motion-facts) :films))
-                           `((,(current-buffer) romacs-film-tests-seen 5))))))))))
+                    ((symbol-function 'pos-visible-in-window-p) #'always)
+                    ((symbol-function 'romacs-animate-motion-p) #'always)
+                    ((symbol-function 'romacs-animate--focused-p) #'always))
+            (should (< (window-start) (point-min)))
+            (should (equal (plist-get (romacs-motion-facts) :films)
+                           `((:buffer ,(current-buffer) :film romacs-film-tests-seen :columns 5 :plays t)
+                             (:buffer ,(current-buffer) :film romacs-film-tests-still :columns 1 :plays nil))))))))))
 
 (ert-deftest romacs-motion-report-counts-one-second-and-not-the-session ()
   (with-temp-buffer

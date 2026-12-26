@@ -69,17 +69,23 @@ for one that is dearer or misdrawn, and leave NAME as it was.  Return NAME."
 (defun romacs-motion--marks (window)
   "The marks in the text WINDOW shows: (FILM . COLUMNS) for each stretch."
   (with-current-buffer (window-buffer window)
-    (let ((pos (window-start window)) (end (min (point-max) (window-end window t))) marks)
+    (let ((end (min (point-max) (window-end window t)))
+          ;; Narrowed since it was last drawn, a window can start before the text.
+          (pos (max (point-min) (window-start window))) marks)
       (while (< pos end)
-        (let* ((hidden (invisible-p pos))
+        (let* ((hidden (invisible-p (get-char-property pos 'invisible window)))
                (film (and (not hidden) (get-text-property pos 'romacs-film)))
                (next (next-single-char-property-change pos 'invisible nil end)))
+          ;; That sees no overlay of this window alone.
+          (unless (invisible-p pos) (setq next (min next (next-overlay-change pos))))
           (unless hidden (setq next (next-single-property-change pos 'romacs-film nil next)))
+          (when film
+            (setq next (min next (max (1+ pos) (save-excursion (goto-char pos) (pos-eol))))))
           ;; A line cut at the window's edge goes on unseen.
-          (when (and film (pos-visible-in-window-p pos window t))
+          (when (and film (/= (char-after pos) ?\n) (pos-visible-in-window-p pos window t))
             (push (cons film (string-width (buffer-substring-no-properties pos next))) marks))
           (setq pos next)))
-      marks)))
+      (nreverse marks))))
 
 (defun romacs-motion--films ()
   "The films the selected frame shows, as `romacs-motion-facts' gives them."
@@ -98,6 +104,12 @@ for one that is dearer or misdrawn, and leave NAME as it was.  Return NAME."
            for more = (- frames (alist-get mover before 0))
            when (> more 0) collect (cons mover more)))
 
+(defun romacs-motion--counts (&optional since)
+  "The part of `romacs-motion-facts' that is counted, SINCE as there."
+  (let ((frames (romacs--moved-frames)))
+    (nconc (list :frames frames :time (float-time))
+           (and since (list :moved (romacs-motion--since (plist-get since :frames) frames))))))
+
 ;;;###autoload
 (defun romacs-motion-facts (&optional since)
   "What moves on the screen, as a plist.
@@ -111,9 +123,7 @@ and the `busy' mark.  `:time' is when that was, as `float-time'.
 With SINCE, what an earlier call returned, `:moved' is the same for the frames
 drawn since that call, without those that did not move.  Two calls a second
 apart tell what moves now.  Nothing here waits."
-  (let ((frames (romacs--moved-frames)))
-    (nconc (list :films (romacs-motion--films) :frames frames :time (float-time))
-           (and since (list :moved (romacs-motion--since (plist-get since :frames) frames))))))
+  (nconc (list :films (romacs-motion--films)) (romacs-motion--counts since)))
 
 (defvar-local romacs-motion-report--timer nil
   "The timer this report's count waits on.")
@@ -128,12 +138,12 @@ apart tell what moves now.  Nothing here waits."
 
 (defun romacs-motion-report--begin ()
   "Count in this buffer what moves in the second that begins."
-  (let ((before (romacs-motion-facts)))
+  (let ((before (romacs-motion--counts)))
     (romacs-motion-report--in 1 (lambda () (romacs-motion-report--count before)))))
 
 (defun romacs-motion-report--count (before)
-  "Say in this buffer what moved since BEFORE, facts of a while ago."
-  (let* ((now (romacs-motion-facts before))
+  "Say in this buffer what moved since BEFORE, counts of a while ago."
+  (let* ((now (romacs-motion--counts before))
          (seconds (- (plist-get now :time) (plist-get before :time)))
          (inhibit-read-only t))
     (save-excursion
