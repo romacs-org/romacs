@@ -393,16 +393,18 @@ their items.  Those that are outside of BEG to END move as text does."
             (when start (set-window-start window (romacs-page--back start (window-start window) beg end) t)))
           (set-buffer-modified-p nil))))))
 
-(defun romacs-page--shown-p ()
+(defun romacs-page-shown-p ()
   "Whether the text is a page's.  Who writes something else in its place, as
 why it cannot be read, leaves none of it."
-  (and (< (point-min) (point-max)) (get-text-property (point-min) 'romacs-page-section) t))
+  (save-restriction
+    (widen)
+    (and (< (point-min) (point-max)) (get-text-property (point-min) 'romacs-page-section) t)))
 
 (defun romacs-page--mend ()
   "Put back what a second quit left torn, unless that is gone since."
   (pcase romacs-page--torn
     (`(,beg ,end . ,text)
-     (when (romacs-page--shown-p)
+     (when (romacs-page-shown-p)
        (romacs-page--change-at (marker-position beg) (marker-position end) (romacs-page--items-of text)))
      (set-marker beg nil)
      (set-marker end nil)
@@ -416,7 +418,7 @@ is written all the same, and stays so."
       (save-restriction
         (widen)
         (romacs-page--mend)
-        (when (or (not key) (romacs-page--shown-p))
+        (when (or (not key) (romacs-page-shown-p))
           (let ((at (if key (romacs-page--section key) (cons (point-min) (point-max)))))
             (unless at (error "The page has no section %S" key))
             (romacs-page--change-at (car at) (cdr at) texts))))
@@ -438,7 +440,7 @@ A page shown for the first time has its first item selected."
 (defun romacs-page-replace (section)
   "Have the page show SECTION in place of its section of that key, alone.
 Nothing happens before `romacs-page-show', or once another text took the
-page's place: show the whole page then."
+page's place (`romacs-page-shown-p'): show the whole page then."
   (romacs-page--change (romacs-page--drawn section) (romacs-page-section-key section)))
 
 ;;;; What is selected

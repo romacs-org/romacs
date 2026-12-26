@@ -632,6 +632,38 @@ of it then stays, whatever is heard, until it is asked for again."
       (should (equal (romacs-page-selected-name) '(tags "tag:travel")))
       (should (equal (mapcar #'car (romacs-page-items)) '(search search saved saved tags tags tags accounts))))))
 
+(ert-deftest romacs-mail-desktop-home-stopped-as-it-is-read-again-comes-back ()
+  "Its tags are still to come from the time before, and do."
+  (romacs-mail-desktop-tests--with
+    (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
+    (let* ((buffer (romacs-mail-desktop-tests--restart (current-buffer))) (writes 0)
+           (stops (lambda (&rest _) (when (= (cl-incf writes) 1) (signal 'quit nil)))))
+      (setq romacs-mail--tag-counts nil)
+      (romacs-mail-desktop-tests--show buffer)
+      (should (romacs-mail-awaiting-p "tags"))
+      ;; So that there is something to write.
+      (setq romacs-mail--tag-counts '(("inbox" . 4)))
+      (add-hook 'after-change-functions stops nil t)
+      (should (eq 'quit (condition-case nil (call-interactively (key-binding "g")) (quit 'quit))))
+      (remove-hook 'after-change-functions stops t)
+      (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-awaiting-p "tags")))))
+      (should (string-prefix-p "Reading was stopped.\n" (buffer-string)))
+      (call-interactively (key-binding "g"))
+      (should (assq 'saved (romacs-page-items)))
+      (romacs-mail-desktop-tests--settled buffer)
+      (should (equal (romacs-page-selected-name) '(tags "tag:travel"))))))
+
+(ert-deftest romacs-mail-desktop-home-is-read-when-asked-for-if-nobody-said-it-shows ()
+  "A quit in what runs as windows change leaves out the rest of it."
+  (romacs-mail-desktop-tests--with
+    (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
+    (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))))
+      (set-window-buffer (selected-window) buffer)
+      (set-buffer buffer)
+      (call-interactively (key-binding "g"))
+      (should (assq 'saved (romacs-page-items)))
+      (romacs-mail-desktop-tests--settled buffer))))
+
 (ert-deftest romacs-mail-desktop-opening-an-unseen-home-asks-once ()
   (romacs-mail-desktop-tests--with
     (romacs-mail)

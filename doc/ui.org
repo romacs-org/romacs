@@ -844,7 +844,7 @@ Mail's home is one.  A mode turns on =romacs-page-mode=, sets
   and each window stays on its item and at its place.  A quit or an error leaves
   the page as it was, so note what is shown once it is.  Where another text took
   the page's place, as why it cannot be read, it does nothing: the whole page is
-  shown again first.
+  shown again first, where =romacs-page-shown-p= says there is none.
 - The text is the same whatever windows show it, so a page never asks how wide
   one is: the display wraps and aligns it in each.  =romacs-measure= says how
   wide it gets.

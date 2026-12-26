@@ -279,9 +279,14 @@ Then call DONE, if given, with the error or nil."
   (if (stringp action) (romacs-mail-search action) (call-interactively #'romacs-mail-search)))
 
 (defun romacs-mail-home-refresh ()
-  "Refresh saved-search counts, the tags and daemon sync status."
+  "Refresh saved-search counts, the tags and daemon sync status.
+Where no page is shown, whatever became of it, draw it first."
   (interactive nil romacs-mail-home-mode)
-  (unless (romacs-desktop-view-refill) (romacs-mail-home--fetch)))
+  ;; Who asks for it does not wait for a window.
+  (romacs-desktop-view-claim)
+  (unless (romacs-desktop-view-refill)
+    (unless (romacs-page-shown-p) (romacs-mail-home--draw))
+    (romacs-mail-home--fetch)))
 
 (defun romacs-mail-home--fetch (&optional done)
   "Ask for all the home view shows, the tags last.
@@ -347,9 +352,10 @@ Then call DONE, if given, with the error or nil."
   "Draw the restored home view on the item HOW says and ask for its counts.
 A tag may come with the tags alone: point goes there then, and each window,
 if it is still where it was put."
-  (romacs-mail-home--draw)
   (let* ((home (current-buffer)) (name (romacs-mail-home--name how))
-         (put (or romacs-mail-home--filling (romacs-page-places)))
+         ;; The fill before settles nothing from here on, though this is stopped.
+         (before (prog1 romacs-mail-home--filling (setq romacs-mail-home--filling nil)))
+         (put (progn (romacs-mail-home--draw) (or before (romacs-page-places))))
          ;; Where it is there already, no place is one to wait at.
          (fill (if (and name (apply #'romacs-page-goto-from put name)) (list '(nil)) (copy-sequence put))))
     (setq romacs-mail-home--filling fill)
