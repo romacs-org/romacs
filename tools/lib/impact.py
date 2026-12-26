@@ -256,7 +256,7 @@ PYTHON_ONLY = {
 QUICK_TOOLS = {
     'tools/lib/nonincremental_ert.txt': ('test_nonincremental_ert',),
     'tools/lib/nonincremental_harnesses.txt': ('test_nonincremental_harnesses',),
-    'tools/lib/build_scope.py': ('test_smells', 'test_dev_check'),
+    'tools/lib/build_scope.py': ('test_smells', 'test_dev_check', 'test_check_macos'),
     'tools/lib/smells.py': ('test_smells', 'test_smells_functions'),
     'tools/lib/source_census.py': ('test_smells', 'test_smells_functions'),
     'tools/lib/state_census.py': ('test_smells_functions',),

@@ -13,7 +13,6 @@ use crate::data::Object;
 use crate::coordinates::{ByteOffset, CharOffset, text_count};
 use romacs_display_protocol::px;
 use crate::layout_view::QueryOpts;
-use crate::text::Newlines;
 use crate::window::TextArea;
 use romacs_layout_input::{Query, Reply};
 

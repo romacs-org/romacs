@@ -201,6 +201,8 @@ fn a_measure_up_to_a_height_converts_the_lines_it_measures() {
 #[test]
 fn a_window_ends_where_a_row_of_joined_lines_does() {
     let mut vm = session();
+    // From here on the window has its size.
+    drawn(&mut vm);
     for joined in 0..6 {
         for above in 0..3 {
             eval(&mut vm, &format!(r#"(progn (erase-buffer) (dotimes (_ (- (window-body-height) {above})) (insert "x\n"))

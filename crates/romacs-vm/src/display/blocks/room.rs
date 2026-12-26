@@ -1,8 +1,10 @@
 //! The room a box keeps free around its lines (`:pad`): what its plist
 //! says, and whether text has any.
 use super::{Key, MEMBERS, NESTED, Result, ShownText, Value, Vm};
+use crate::known::Known;
 use romacs_display_protocol::px;
 use romacs_layout_input::Sides;
+use std::cell::Cell;
 use std::ops::Range;
 
 impl Vm {
@@ -17,6 +19,17 @@ impl Vm {
         let key = Key::ROMACS_BLOCK;
         let own = self.shown_text(buffer).is_ok_and(|text| text.store().props().has_prop_key(crate::store_val::store_key(key)));
         own || self.keys_overlay_mask(buffer, &[key]) != 0
+    }
+
+    /// Whether nothing in BUFFER can give its text a box, told from what the
+    /// store sums up: every question of a text that is not plain asks.
+    pub(super) fn boxless(&self, buffer: Value) -> bool {
+        let keys = [Key::ROMACS_BLOCK, Key::CATEGORY];
+        let mask = romacs_store::props::keys_mask(&keys.map(crate::store_val::store_key));
+        let (aliases, defaults) = self.textget_variables_in(buffer);
+        let named = self.annotation_aliases(aliases, Key::ROMACS_BLOCK.symbol()).is_ok_and(|mut names| names.next().is_none());
+        named && defaults == Value::NIL && self.keys_overlay_mask(buffer, &keys) == 0
+            && self.shown_text(buffer).is_ok_and(|text| text.store().props().summary_mask() & mask == 0)
     }
 
     /// Whether some box on the text SPANS of BUFFER may keep room in WINDOW.
@@ -40,7 +53,14 @@ impl Vm {
             if from == Key::CATEGORY { self.annotation_base(&[(from, value)][..], key).is_some_and(|value| self.asks_room(value)) } else { self.asks_room(value) }
         };
         let asked = deciding.into_iter().any(|from| {
-            let none = |prop: Option<&romacs_store::props::Prop<_>>| !prop.is_some_and(|prop| asks(from, self.store_pool.resolve(&prop.value)));
+            // A box is one value on many runs of its text: look at it once.
+            let without = Cell::new(None);
+            let none = |prop: Option<&romacs_store::props::Prop<_>>| prop.is_none_or(|prop| {
+                let value = self.store_pool.resolve(&prop.value);
+                let none = without.get() == Some(value) || !asks(from, value);
+                if none { without.set(Some(value)); }
+                none
+            });
             spans.iter().any(|span| runs.prop_unlike_by(romacs_store::Dir::Forward, span.clone(), crate::store_val::store_key(from), none).is_some())
         });
         Ok(asked || self.asks_room(self.conses().find_plist_value(self.textget_variables_in(buffer).1, |name| name == key)?))
@@ -50,12 +70,13 @@ impl Vm {
     /// keeps none. Nothing is copied but a selection's: a question asks this
     /// of every box in its text.
     pub(super) fn asks_room(&self, value: Value) -> bool {
+        let pad = Value::reference(self.known_captured(Known::KeyPad) + 1, 7);
         let gives = |spec| {
             let mut plist = self.cons_pair_if(spec).map_or(Value::NIL, |(_, plist)| plist);
             for _ in 0..2 * MEMBERS.len() {
                 let Some((name, rest)) = self.cons_pair_if(plist) else { return false };
                 let Some((value, rest)) = self.cons_pair_if(rest) else { return false };
-                if value != Value::NIL && self.block_symbol(name) == Some(":pad") { return !self.selects(spec); }
+                if value != Value::NIL && name == pad { return !self.selects(spec); }
                 plist = rest;
             }
             false

@@ -107,7 +107,7 @@ BAR says that it has a line for how far it was read."
         (progress (library-progress item)))
     (list :lines `(,(concat icon (if (string-empty-p icon) "" " ") (propertize title 'face 'bold))
                    ,(library-ui--muted (if left (string-join left " · ") " "))
-                   ,@(and bar (list (if progress (romacs-ui-progress progress (max 8 (- width 4))) ""))))
+                   ,@(and bar (list (if progress (romacs-ui-progress progress (library-ui-drawn-width (max 8 (- width 4)))) ""))))
           :props (library-ui-home--props (cons 'card (plist-get item :id))
                                          (format "Open %s" title)))))
 
@@ -173,16 +173,18 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
   "LINES under TITLE, which NOTE follows, or \"\" when there are none."
   (if (null lines) ""
     (concat (romacs-ui-block (concat "  " (propertize title 'face 'library-ui-heading) "  "
-                                     (library-ui--muted note) "\n")
+                                     note "\n")
                              :id (list 'library-section title) :pad '(0 24 0 8))
             (mapconcat (lambda (line) (concat line "\n")) lines ""))))
 
 (defun library-ui-home--more (count shown id help)
   "COUNT, as a section's note, and the stop ID to the ones past SHOWN of it."
-  (concat (library-ui--count count)
+  (concat (library-ui--muted (library-ui--count count))
           (if (<= count shown) ""
             (concat "  " (library-ui-home--entry
-                          (format "+%s more" (library-ui--count (- count shown))) id help)))))
+                          (propertize (format "+%s more" (library-ui--count (- count shown)))
+                                      'face 'romacs-ui-accent)
+                          id help)))))
 
 (defun library-ui-home--listed (title note cells columns width)
   "CELLS in COLUMNS of WIDTH under TITLE and NOTE."
@@ -192,7 +194,7 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
 (defun library-ui-home--manual-lines (manuals columns width)
   "The lines of MANUALS, (TITLE . ABOUT) each, in COLUMNS of WIDTH."
   (library-ui-home--listed
-   "Romacs manuals" (number-to-string (length manuals))
+   "Romacs manuals" (library-ui--muted (number-to-string (length manuals)))
    (mapcar (pcase-lambda (`(,title . ,_)) (list title (cons 'manual title) (format "Read %s" title)))
            manuals)
    columns width))
@@ -245,7 +247,7 @@ UNEVEN is `library-ui-home-text''s."
             (string-join (library-ui-home--types facts width) "\n") "\n"
             (if items
                 (library-ui-home--section
-                 "Continue" (number-to-string (length items))
+                 "Continue" (library-ui--muted (number-to-string (length items)))
                  (string-trim-right (library-ui-home--cards items width uneven) "\n"))
               ""))))
 
