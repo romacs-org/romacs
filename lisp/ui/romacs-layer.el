@@ -528,7 +528,7 @@ its bottom waits hidden, but the question shows past it."
         (set-frame-size frame width height t)
         ;; Never over the minibuffer's layer (the command panel): below it
         ;; where they would meet.
-        (when-let* ((host (and (fboundp 'romacs--minibuffer-host) (romacs--minibuffer-host)))
+        (when-let* ((host (romacs--minibuffer-host))
                     ((frame-visible-p host)))
           (pcase-let ((`(,hx . ,hy) (frame-position host))
                       (x (- right width (* 2 border) margin)))

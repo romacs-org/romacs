@@ -286,7 +286,7 @@ day and names) marked, and the key hints when HINTS."
 (defun calendar-floater--anchor (width)
   "The floater's outer top-left (LEFT . TOP) for an outer WIDTH in pixels:
 centred under the prompt's layer while one shows, else top centre."
-  (let* ((host (and (fboundp 'romacs--minibuffer-host) (romacs--minibuffer-host)))
+  (let* ((host (romacs--minibuffer-host))
          (root (calendar-floater--root)))
     (if (and host (frame-visible-p host) (minibufferp (window-buffer (minibuffer-window host))))
         (pcase-let ((`(,left . ,top) (frame-position host)))
