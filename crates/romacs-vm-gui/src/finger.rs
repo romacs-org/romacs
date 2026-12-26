@@ -24,7 +24,8 @@ fn on_its_axis(delta: ScrollDelta) -> Option<ScrollDelta> {
 }
 
 /// Two movements on their axes: one if they go the same way, `Err` where
-/// neither may pass the other: the finger turned back.
+/// neither may pass the other: the finger turned back. That is no sum, as
+/// the way there can stop short at an end of the text and the way back not.
 fn sum(a: ScrollDelta, b: ScrollDelta) -> Result<Option<ScrollDelta>, ()> {
     let (ScrollDelta::Pixels { x, y, lines: [across, along] }, ScrollDelta::Pixels { x: dx, y: dy, lines: [more_across, more_along] }) = (a, b) else { return Err(()) };
     if (y == 0.0) != (dy == 0.0) { return Ok(None); }

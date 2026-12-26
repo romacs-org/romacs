@@ -16,6 +16,10 @@ const MIXED: &str = r#"(progn
       (6 (let ((over (make-overlay (- (point) 3) (point))))
            (overlay-put over 'before-string (propertize "Of its own row\n" 'face 'hosted-big))))
       (5 (insert (propertize (string-join (make-list 12 "gone\n")) 'invisible 'gone) "after"))
+      ;; An empty line under a heading, as a commit can start with.
+      (8 (when (< i 80)
+           (insert "\n")
+           (overlay-put (make-overlay (point) (point)) 'before-string (propertize "Over none\n" 'face 'hosted-big))))
       (7 (when (= (% i 2) 1)
            (insert (propertize " " 'display '(image :type svg :width 20 :height 130
                      :data "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='130'/>"))))))
@@ -172,6 +176,10 @@ fn a_window_starts_at_a_place_its_text_has() {
     assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), "(1 0)");
     h.eval("(set-window-configuration places)");
     assert_eq!(depth(&mut h), top + 1600 - tall - 10);
+    // Without that buffer the one it shows keeps its own.
+    h.eval(r#"(progn (switch-to-buffer "*other*") (forward-line -3) (kill-buffer chat) (set-window-configuration places))"#);
+    h.paint();
+    assert_eq!(h.eval("(list (buffer-name) (window-start) (window-vscroll nil t))"), "(\"*other*\" 1 0)");
 }
 
 /// A finger moves point only off a row that redisplay would not leave it

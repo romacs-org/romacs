@@ -127,6 +127,10 @@ impl ShownText {
     pub(crate) fn line_numbers(&self) -> Option<&romacs_layout_input::LineNumbers> { self.line_numbers.as_ref() }
     pub(crate) fn published_faces(&self, vm: &Vm) -> romacs_layout_input::Faces { self.faces.published(vm.face_table(&self.table)) }
     pub(crate) fn has_segments(&self) -> bool { self.segments.is_some() }
+    /// Whether display byte DISPLAY is a string's, not the buffer's own.
+    pub(crate) fn of_string(&self, display: usize) -> bool {
+        self.segments.as_deref().is_some_and(|segs| segs.get(segs.partition_point(|s| s.display + s.len <= display)).is_some_and(|s| s.string))
+    }
 }
 
 /// The display byte SEGMENTS show buffer byte BUFFER at, a string shown
