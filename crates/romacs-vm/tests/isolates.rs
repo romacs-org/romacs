@@ -939,7 +939,7 @@ fn a_retired_worker_ends_without_a_wait_or_a_death_report() {
 /// and never defined reaches the awaiter as a peculiar error.
 #[test]
 fn every_condition_isolate_el_raises_is_an_isolate_error() {
-    let lifecycle = tree_lisp::text("vm/isolate-lifecycle.el");
+    let lifecycle = ["vm/isolate-transition.el", "vm/isolate-lifecycle.el"].map(tree_lisp::text).concat();
     let source = ["vm/isolate.el", "vm/isolate-zygote.el", "vm/isolate-delivery.el", "vm/isolate-worker.el"]
         .map(tree_lisp::text).concat() + &lifecycle;
     // `(romacs--isolate-dead ISOLATE 'NAME ...)` and `(signal 'NAME ...)`.

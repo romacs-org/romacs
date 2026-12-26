@@ -290,7 +290,7 @@
         (kill-buffer foreign)))))
 
 (ert-deftest keymap-popup-mouse-test-requires-matching-press ()
-  (dolist (change '(orphan replacement submenu target))
+  (dolist (change '(orphan replacement submenu target key))
     (keymap-popup-input--with-source
       (let* ((called nil)
              (command (lambda () (interactive) (setq called t) (insert "!")))
@@ -308,6 +308,7 @@
                  (vector (list 'down-mouse-1
                                (keymap-popup-mouse-test--position "Action")))))
               (pcase change
+                ('key (execute-kbd-macro (kbd "C-u")))
                 ('replacement (switch-to-buffer other) (keymap-popup map))
                 ('submenu (keymap-popup--push-submenu
                            (keymap-popup--popup-buffer) map)))

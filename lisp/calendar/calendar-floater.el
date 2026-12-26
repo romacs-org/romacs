@@ -367,7 +367,7 @@ that move it."
   "." #'calendar-goto-today "g d" #'calendar-goto-date
   "h" #'calendar-cursor-holidays
   "C-SPC" #'calendar-set-mark "C-@" #'calendar-set-mark
-  "RET" #'calendar-floater-pick "<mouse-1>" #'calendar-floater-mouse-select
+  "RET" #'calendar-floater-pick
   "q" #'calendar-exit "<escape>" #'calendar-exit)
 
 (define-derived-mode calendar-mode special-mode "Calendar"
@@ -377,6 +377,8 @@ that move it."
               truncate-lines t
               mode-line-format nil
               header-line-format nil
+              romacs-floater-row-function (lambda (at) (get-text-property at 'calendar-date))
+              romacs-floater-select-function #'calendar-goto-date
               buffer-undo-list t))
 
 (defun calendar-cursor-to-date (&optional error event)
@@ -494,12 +496,6 @@ three-month calendar scrolls.  EVENT is ignored."
          (holidays (calendar-check-holidays date)))
     (message "%s: %s" (calendar-date-string date t)
              (if holidays (mapconcat #'identity holidays "; ") "No holidays known"))))
-
-(defun calendar-floater-mouse-select (event)
-  "Select the day clicked on, as EVENT gives it."
-  (interactive "e" calendar-mode)
-  (when-let* ((date (calendar-cursor-to-date nil event)))
-    (calendar-goto-date date)))
 
 (defun calendar-exit (&optional kill)
   "Close the calendar floater; kill its buffer too when KILL."

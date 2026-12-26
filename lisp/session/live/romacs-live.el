@@ -83,7 +83,7 @@ under the XDG state directory."
 (defvar romacs-live-keymap-defaults-function #'romacs-live--worker-keymap-defaults
   "Function given (FILES LIBRARY VARIABLES CALLBACK): call CALLBACK with an
 alist of each keymap variable in VARIABLES to its bindings as LIBRARY alone
-makes them, flattened (`romacs-live-forms-keymap-flat'), after loading
+makes them, flattened (`romacs-live-keymap-flat'), after loading
 FILES; or with nil when that cannot be known.  nil: never known.")
 
 (defvar romacs-live--running nil "The update in progress, or nil.")
@@ -407,10 +407,19 @@ their list, or t)."
          (defaults (plist-get plan :keymap-defaults)))
     (romacs-live--apply-records plan loaded defaults roots (float-time) unbind-gone)))
 
+(defun romacs-live--store-records (records roots)
+  "Keep the copies RECORDS load or stage in the store, by their names under
+ROOTS.  Before the first load: writing one can let another turn run, which
+must not find one file new and the next one old."
+  (dolist (record records)
+    (when (memq (plist-get record :action) '(load stage))
+      (romacs-live--store-put (plist-get record :new) (romacs-live--load-name (plist-get record :path) roots) (plist-get record :bytes)))))
+
 (defun romacs-live--apply-records (plan loaded defaults roots start unbind-gone)
   "Load PLAN's records with LOADED, DEFAULTS and ROOTS, begun at START,
 and UNBIND-GONE; the report (`romacs-live-apply')."
   (let ((rows nil) (failed nil))
+    (romacs-live--store-records (plist-get plan :records) roots)
     (romacs-live--set-owed (plist-get plan :owed))
     (cl-loop for record in (plist-get plan :records)
              until failed
@@ -471,7 +480,7 @@ Lisp tree, edited since, makes the session forget it: AGAIN, from source."
       (funcall callback nil)
     (condition-case nil
         (isolate-on-done
-         (isolate-spawn 'romacs-live-forms-library-keymaps files library variables :require '(romacs-live-forms) :fresh t)
+         (isolate-spawn 'romacs-live-library-keymaps files library variables :require '(romacs-live-effects) :fresh t)
          (lambda (future)
            (let* ((refused nil)
                   (defaults (condition-case nil (isolate-await future 0)

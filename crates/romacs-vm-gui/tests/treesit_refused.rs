@@ -1,4 +1,4 @@
-//! A text whose grammar would parse it for ever, as Kotlin's does `ENDLESS`,
+//! A text whose grammar would parse it for ever, as upstream's Kotlin does,
 //! has no tree: asking is an error, once until the text changes, and frames,
 //! typing and code blocks go on without one.
 #[path = "support/output.rs"]
@@ -20,7 +20,14 @@ fn kotlin(typed: &str) -> String {
 
 /// A VM on Romacs's loadup chain with the bundled grammars.
 fn bootstrapped() -> Vm {
-    romacs_vm_gui::grammars::register();
+    // Upstream's Kotlin for ours, whose scanner is corrected: a grammar the
+    // user installs can be as endless.
+    romacs_vm::register_bundled_grammars(romacs_grammars::BUNDLED.iter().map(|g| romacs_vm::BundledGrammar {
+        name: g.name,
+        language: if g.name == "kotlin" { tree_sitter_kotlin_ng::LANGUAGE } else { g.language },
+        url: g.url,
+        commit: g.commit,
+    }).collect());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut vm = Vm::new();
     vm.eval_source("(setq noninteractive t)").unwrap();

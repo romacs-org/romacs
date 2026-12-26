@@ -201,7 +201,6 @@ pub(super) fn overlay_paint(overlay: &MotionOverlay, offset: (f32, f32), scale: 
             let word = Rect::new((r.x + offset.0) * scale, (r.y + offset.1) * scale, r.width * scale, r.height * scale);
             word_paint(word, scale, colours.word, if still { [1.0; 6] } else { letters(moved) })
         }
-        TextAnimationKind::Working { .. } => OverlayPaint::default(),
     }
 }
 

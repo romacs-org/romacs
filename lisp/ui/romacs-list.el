@@ -5,13 +5,13 @@
 
 ;;; Commentary:
 ;; A list: rows drawn as lines in a buffer of `romacs-list-mode' (or a mode
-;; derived from it), under a banner (the working thread, romacs-working.el)
-;; and over a line of
-;; key hints.  What a row is belongs to the mode: a plist with at least
-;; :id, which names it across redraws, and :kind.  The list owns drawing,
-;; point kept on its row across redraws in every window showing it, row
-;; motion past rules, columns fitted to the width, cells asked again every
-;; second while their row is live, drill-down into a level, and the banner.
+;; derived from it), under a banner (a rule, after a working mark while work
+;; runs, romacs-working.el) and over a line of key hints.  What a row is
+;; belongs to the mode: a plist with at least :id, which names it across
+;; redraws, and :kind.  The list owns drawing, point kept on its row across
+;; redraws in every window showing it, row motion past rules, columns fitted
+;; to the width, cells asked again every second while their row is live,
+;; drill-down into a level, and the banner.
 ;;
 ;; A mode derived from `romacs-list-mode' sets, buffer-locally:
 ;;
@@ -49,9 +49,7 @@
 (require 'romacs-list-select)
 
 (declare-function romacs-truncate "romacs-truncate" (string width &optional padding))
-(declare-function romacs-working-still "romacs-working" (cols work))
-(declare-function romacs-working-show "romacs-working" (id buffer start cols &optional work))
-(declare-function romacs-working-stop "romacs-working" (id))
+(declare-function romacs-working-mark "romacs-working" (cols &optional face silent))
 (declare-function romacs-ui-mark-insert "romacs-ui-motion" (id &rest args))
 (defvar hl-line-face)
 (defvar hl-line-sticky-flag)
@@ -102,8 +100,8 @@ follows a compact Romacs mark animated under that ID.")
   "The list's last line, a function of its width giving it, or nil for none.")
 
 (defvar-local romacs-list-banner nil
-  "Whether the list's first line is a banner: the chat's working thread
-\(romacs-working.el), moving while the list has something live.")
+  "Whether the list's first line is a banner.
+It is a rule, after a working mark while the list has something live.")
 
 (defvar-local romacs-list-live-function #'ignore
   "Whether the list's rows, its argument, have something live: its banner
@@ -255,20 +253,17 @@ native try a row, never all the rows' again."
 
 ;;; The banner
 
-(defun romacs-list--banner-id ()
-  "The id the buffer's banner shows by."
-  (cons 'romacs-list (current-buffer)))
-
 (defun romacs-list--banner-work (rows)
   "The banner's work for ROWS: running while they have something live."
   (if (funcall romacs-list-live-function rows) 'running 'idle))
 
 (defun romacs-list--banner (work width)
-  "Return the banner's line for WORK, WIDTH columns of it: a rule when idle."
+  "Return the banner's line for WORK, WIDTH columns of it.
+It is a rule, and while work runs a working mark stands before it where
+both fit."
   (require 'romacs-working)
-  (concat (if (eq work 'idle) (romacs-ui-rule :width width :face romacs-list-rule-face)
-            (romacs-working-still width work))
-          "\n"))
+  (let ((mark (if (or (eq work 'idle) (< width 5)) "" (concat (romacs-working-mark 4) " "))))
+    (concat mark (romacs-ui-rule :width (- width (length mark)) :face romacs-list-rule-face) "\n")))
 
 ;;; Drawing
 
@@ -350,14 +345,7 @@ wanted now, defer the current row instead of rewriting its followers."
           (rows (romacs-list--insert-rows rows width))
           (t (romacs-list--insert-empty)))
     (when romacs-list-hint-function (insert (funcall romacs-list-hint-function width)))
-    (unless keep-banner
-      (if (null work) (romacs-list--stop-banner)
-        (romacs-working-show (romacs-list--banner-id) (current-buffer) (point-min) width work)))
     (setq romacs-list--drawn-work work)))
-
-(defun romacs-list--stop-banner ()
-  "Show the list's banner no more: there is none unless one was shown."
-  (when (featurep 'romacs-working) (romacs-working-stop (romacs-list--banner-id))))
 
 (defun romacs-list-draw (rows width &optional reuse)
   "Draw ROWS, WIDTH columns wide, in the current buffer: the row point was
@@ -482,11 +470,6 @@ while the list shows one; else stop."
     (cancel-timer romacs-list--ticker)
     (setq romacs-list--ticker nil)))
 
-(defun romacs-list--stop ()
-  "Stop the list's clock and banner: its buffer goes, or leaves the mode."
-  (romacs-list--stop-ticker)
-  (romacs-list--stop-banner))
-
 ;;; Windows
 
 (defun romacs-list--in (window)
@@ -595,8 +578,8 @@ up, on the row of the level it came from."
   (add-hook 'change-major-mode-after-body-hook #'romacs-list--highlight nil t)
   (add-hook 'window-buffer-change-functions #'romacs-list--shown-in nil t)
   (add-hook 'window-size-change-functions #'romacs-list--resized nil t)
-  (add-hook 'kill-buffer-hook #'romacs-list--stop nil t)
-  (add-hook 'change-major-mode-hook #'romacs-list--stop nil t))
+  (add-hook 'kill-buffer-hook #'romacs-list--stop-ticker nil t)
+  (add-hook 'change-major-mode-hook #'romacs-list--stop-ticker nil t))
 
 (provide 'romacs-list)
 ;;; romacs-list.el ends here

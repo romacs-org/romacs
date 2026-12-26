@@ -218,7 +218,7 @@
     (should (string-match-p "\\` *\\'" (substring divider 0 end)))
     (when (= end 1) (should (equal (get-text-property 0 'display divider) '(space :width 8))))
     (dotimes (i end)
-      (should (eq (get-text-property i 'face divider) (if (eq work 'running) 'romacs-ui-rule 'romacs-agent-log-rule-line))))
+      (should (eq (get-text-property i 'face divider) (if (eq work 'running) face 'romacs-agent-log-rule-line))))
     (if label
         (let ((start (string-search label divider)))
           (should start)

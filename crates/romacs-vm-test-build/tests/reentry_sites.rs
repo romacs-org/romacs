@@ -23,7 +23,7 @@ const ENTRIES: &[&str] = &[
     "unwind", "unbind", "unbind_forwarded", "loader_primitive",
     "eval_primitive", "macroexpand_primitive", "macroexpand_value", "force_lazy", "resolve_live",
     "lambda_list_closure",
-    "compile", "compile_node", "compile_request", "compile_lazy_request",
+    "compile", "compile_node", "compile_request", "compile_request_in", "compile_lazy_request",
     "cached_source_form", "finish_request", "collect_garbage", "collect_garbage_until_key",
     "collect_compacting", "collect_until_key", "write_from_native",
     "perform_write", "perform_rooted", "perform_deferred", "prepared_function", "prepare_source",

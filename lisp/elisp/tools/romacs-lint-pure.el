@@ -15,6 +15,7 @@
 ;;
 ;;   purity-effect      reaches the machine: a variable, a buffer, the clock
 ;;   purity-match       uses the match data, which every match writes
+;;   purity-syntax      matches by the current buffer's syntax or category table
 ;;   purity-argument    changes a value it was given
 ;;   purity-shared      changes a value nobody can tell is its own
 ;;   purity-signal      signals, where a core returns the refusal
@@ -22,6 +23,9 @@
 ;;   purity-marker      a marker lost since the base, or one that is not read
 ;;
 ;; What a primitive does is in its Rust definition (`romacs--subr-effect').
+;; Most functions of a file name are effects, since a handler for the name may
+;; run any Lisp: `file-name-nondirectory' too.  `file-name-concat',
+;; `directory-name-p' and `convert-standard-filename' ask no handler.
 ;; Changing a value the function made is no finding, nor is calling a function
 ;; it was given: that is as pure as what the caller passes.  An invariant of
 ;; the program may signal through `cl-assert', or by hand under the comment
@@ -29,16 +33,22 @@
 ;; file fills is a `defconst'.  To fill one with `with-memoization' a function
 ;; says so: `;; SMELL(memo): VARIABLE, REASON'.
 ;;
+;; What `mapc' and its like pass to a function counts as shared, even of a list
+;; made here: walk that with `dolist'.
+;;
 ;; Not seen:
 ;; - advice, what a macro does as it expands, and what runs as the file loads;
 ;; - a constant's table that another file changes;
 ;; - what a function changes that is applied to another, (apply #'mapcar ...);
 ;; - an error that a macro makes, as `pcase-exhaustive' does: it is an assertion;
 ;; - a time that is nil when the program runs, which is the clock's;
-;; - `case-fold-search', which every match reads;
+;; - `case-fold-search', which every match reads, and the session's preferred
+;;   coding, by which `secure-hash' takes the characters outside ASCII;
+;; - a regexp that no string in the code spells, as `rx-to-string' makes;
 ;; - a marker lost as its file is renamed, moved or split;
+;; - a parameter that holds a buffer, given to a function that takes a string too;
+;; - a value stored in what another function returns, where that is its argument;
 ;; - an object given to JSON as `:null-object' or `:false-object', in its value;
-;; - a value that `plist-put' stores in a local plist, changed through the plist;
 ;; - a string or a table in what `copy-tree' copies, which stays shared.
 
 ;;; Code:
@@ -94,7 +104,7 @@ whose class is `mutates-args': their positions, or a word for which.")
 (defconst romacs-lint-pure--objects
   '((get-text-property . 2) (get-char-property . 2) (text-properties-at . 1) (next-property-change . 1) (previous-property-change . 1)
     (next-single-property-change . 2) (previous-single-property-change . 2) (next-single-char-property-change . 2)
-    (previous-single-char-property-change . 2) (text-property-any . 4) (text-property-not-all . 4)
+    (previous-single-char-property-change . 2) (text-property-any . 4) (text-property-not-all . 4) (object-intervals . 0)
     (put-text-property 4) (add-text-properties 3) (set-text-properties 3) (remove-text-properties 3)
     (remove-list-of-text-properties 3) (add-face-text-property 4) (replace-match . 3))
   "The argument that a function works on instead of the current buffer.
@@ -112,12 +122,25 @@ In a list, it is changed.")
 Of a primitive whose class says that it calls, it is the first unless this
 says so.")
 
+(defconst romacs-lint-pure--regexps
+  '((string-match 0) (string-match-p 0) (replace-regexp-in-string 0) (split-string 1 3) (string-trim 1 2)
+    (string-trim-left 1) (string-trim-right 1))
+  "Which arguments of a function of text are regexps.")
+
 (defun romacs-lint-pure--told-p (name arguments scope)
   "Whether ARGUMENTS in SCOPE give NAME all that it would ask the machine for.
 Without a time that is the clock's, and without a zone this machine's.  When
 NAME is only named, ARGUMENTS is nil: a function of two times gets both."
   (pcase name
     ('make-hash-table (member (plist-get arguments :test) '(nil 'eq #'eq 'eql #'eql 'equal #'equal)))
+    ;; The keys of an alist or a plist are interned, a table's are strings.
+    ('json-parse-string
+     (and arguments (cl-loop for (key value) on (cdr arguments) by #'cddr
+                             always (if (eq key :object-type) (equal value ''hash-table) (keywordp key)))))
+    ;; Of a symbol it is random data, of a buffer what gives the buffer is reported.
+    ('secure-hash (and (nth 1 arguments) (not (eq (car-safe (nth 1 arguments)) 'quote))))
+    ;; Unless it is to change the string, it works on a copy.
+    ('subst-char-in-string (and arguments (null (nth 3 arguments))))
     ((or 'float-time 'time-to-seconds 'time-convert) (car arguments))
     ((or 'time-less-p 'time-equal-p 'time-add 'time-subtract) (not (memq nil arguments)))
     ('decode-time (and (car arguments) (cadr arguments)))
@@ -158,10 +181,14 @@ may signal, and MEMO is the variable whose table it may fill."
   "Walk each form of BODY in SCOPE of FUNCTION for RUN."
   (dolist (form body) (romacs-lint-pure--walk form scope function run)))
 
-(defun romacs-lint-pure--walk-lambda (form scope function run)
-  "Walk FORM, (function (lambda ...)), in SCOPE of FUNCTION for RUN."
+(defun romacs-lint-pure--walk-lambda (form scope function run &optional values)
+  "Walk FORM, (function (lambda ...)), in SCOPE of FUNCTION for RUN.
+VALUES are forms for what its parameters are given, nil for an unknown one."
   (pcase-let* ((`(,_ (,_ ,arglist . ,body)) form)
                (inner (romacs-lint-pure--bound (romacs-lint-pure--parameters arglist) scope)))
+    (cl-loop for value in values for (_ . cell) in inner
+             when value do (setf (romacs-lint-fresh-cell-parameter cell) nil
+                                 (romacs-lint-fresh-cell-values cell) (list (cons value scope))))
     (puthash form inner (romacs-lint-fresh-code-scopes (romacs-lint-pure--run-code run)))
     (romacs-lint-pure--walk-body body inner function run)))
 
@@ -195,11 +222,12 @@ may signal, and MEMO is the variable whose table it may fill."
              (romacs-lint-pure--note function name "is a variable it sets"))))
 
 (defun romacs-lint-pure--stored (form)
-  "When FORM stores a value in another, (TARGET . ITEM): TARGET has ITEM's too."
+  "When FORM stores a value in another, (TARGET PLACE . ITEM), ITEM at PLACE."
   (pcase form
-    (`(setcdr ,target ,tail) (cons target `(cons nil ,tail)))
-    (`(nconc ,target . ,tails) (cons target `(cons nil (nconc ,@tails))))
-    ((or `(setcar ,target ,item) `(aset ,target ,_ ,item) `(puthash ,_ ,item ,target)) (cons target `(list ,item)))))
+    (`(setcdr ,target ,tail) `(,target 1 . ,tail))
+    (`(nconc ,target . ,tails) `((last ,target) 1 . (nconc ,@tails)))
+    (`(plist-put ,target ,_ ,item . ,_) `((last ,target) 2 . ,item))
+    ((or `(setcar ,target ,item) `(aset ,target ,_ ,item) `(puthash ,_ ,item ,target)) `(,target 2 . ,item))))
 
 (defun romacs-lint-pure--walk (form scope function run)
   "Note in FUNCTION what FORM, expanded, does in SCOPE, for RUN."
@@ -226,12 +254,17 @@ may signal, and MEMO is the variable whose table it may fill."
       (`(,(and head (or 'interactive 'defvar 'defconst)) . ,_)
        (romacs-lint-pure--note function head "belongs at the top of a shell file"))
       (`(,(and head (pred symbolp)) . ,arguments)
-       (pcase (romacs-lint-pure--stored form)
-         (`(,target . ,item) (romacs-lint-fresh-store target (cons item scope) scope (romacs-lint-pure--run-code run))))
        (cond ((not (special-form-p head)) (push (list head arguments scope) (romacs-lint-pure--function-calls function)))
              ((memq head '(save-excursion save-restriction save-current-buffer))
               (romacs-lint-pure--note function head "works on the current buffer")))
-       (walk arguments)))))
+       (pcase form
+         (`(maphash ,(and lambda `(function (lambda (,_ ,_) . ,_))) ,table)
+          (romacs-lint-pure--walk-lambda lambda scope function run `(nil (gethash nil ,table)))
+          (walk (list table)))
+         (_ (walk arguments)))
+       (pcase (romacs-lint-pure--stored form)
+         (`(,target ,place . ,item)
+          (romacs-lint-fresh-origins target scope 0 (romacs-lint-pure--run-code run) (cons place (cons item scope)))))))))
 
 ;;;; The functions there are
 
@@ -240,11 +273,13 @@ may signal, and MEMO is the variable whose table it may fill."
 functions in OWN, its own variables in VARIABLES and the names it declares
 dynamic in SPECIAL.  FILES has the source of each library asked for, FUNCTIONS
 each function walked and VERDICTS what is known of each by name, FACTS what
-each does and WAYS what calling each leads to.  CODE is for
-`romacs-lint-fresh-origins'."
+each does and WAYS what calling each leads to.  PARTS has what a table decides
+in each constant that is a regexp, in a list.  CODE is for
+`romacs-lint-fresh-origins'.  PRELUDES are the files of this host's lisp/vm/."
   root layout lines own variables special code
+  (preludes (file-expand-wildcards (expand-file-name "vm/*.el" lisp-directory)))
   (files (make-hash-table :test #'equal)) (functions (make-hash-table :test #'eq))
-  (verdicts (make-hash-table :test #'eq)) (facts (make-hash-table :test #'eq)) (ways (make-hash-table :test #'eq)))
+  (parts (make-hash-table :test #'eq)) (verdicts (make-hash-table :test #'eq)) (facts (make-hash-table :test #'eq)) (ways (make-hash-table :test #'eq)))
 
 (defun romacs-lint-pure--index (entries)
   "Index what ENTRIES, each (LINE . FORM), define by name, as (LINE . FORM).
@@ -277,6 +312,14 @@ KIND is `inherited', `core' for a file of Romacs that declares itself one, or
                   (t 'shell))
             (romacs-lint-pure--index (romacs-lint-modules--file-forms file))))))
 
+(defun romacs-lint-pure--prelude (name type run)
+  "The file of lisp/vm/ that defines NAME, a `defun' or `defvar' by TYPE, for RUN.
+The machine loads those before there is a `load-history' to name them."
+  (cl-find-if (lambda (file)
+                (pcase-let ((`(,_ ,functions . ,variables) (romacs-lint-pure--source file run)))
+                  (gethash name (if (eq type 'defun) functions variables))))
+              (romacs-lint-pure--run-preludes run)))
+
 (defun romacs-lint-pure--defined (name type run)
   "Where NAME, a `defun' or `defvar' by TYPE, is defined, for RUN.
 Give (KIND FILE LINE . FORM), KIND `own' in the file judged, else as in
@@ -285,7 +328,7 @@ Give (KIND FILE LINE . FORM), KIND `own' in the file judged, else as in
       (cons 'own (cons nil own))
     (when-let* ((alias (and (eq type 'defun) (symbol-function name))) ((symbolp alias)))
       (setq name alias))
-    (when-let* ((file (symbol-file name type))
+    (when-let* ((file (or (symbol-file name type) (romacs-lint-pure--prelude name type run)))
                 (file (if (string-suffix-p ".elc" file) (substring file 0 -1) file))
                 ((and (string-suffix-p ".el" file) (file-readable-p file)))
                 (source (romacs-lint-pure--source file run))
@@ -418,6 +461,45 @@ A library that is not followed says so by the names of its parameters."
                     when (memq parameter '(pred func function predicate cl-pred cl-func cl-function))
                     collect argument)))))))
 
+(defun romacs-lint-pure--by-table (regexp)
+  "The first part of REGEXP that a syntax or category table decides, or nil."
+  (cl-loop with at = 0
+           ;; An escape, or a set of characters with the classes in it.
+           while (string-match "\\\\[_sScC]?[^z-a]\\|\\[^?]?\\(?:\\[:[a-z]+:]\\|[^]]\\)*]" regexp at)
+           for part = (match-string 0 regexp) do (setq at (match-end 0))
+           when (if (eq (aref part 0) ?\\) (memq (aref part 1) '(?_ ?< ?> ?b ?B ?w ?W ?s ?S ?c ?C))
+                  (string-match-p "\\[:\\(?:punct\\|space\\|word\\):]" part 1))
+           return part))
+
+(defun romacs-lint-pure--constant-part (name run)
+  "As `romacs-lint-pure--table-part' for the constant NAME, read once for RUN."
+  (let ((parts (romacs-lint-pure--run-parts run)))
+    (car (or (gethash name parts)
+             (progn
+               (puthash name (list nil) parts)
+               (pcase (romacs-lint-pure--defined name 'defvar run)
+                 (`(,_ ,_ ,_ defconst ,_ ,value . ,_)
+                  (let ((value (macroexpand-all value)))
+                    ;; Its variables have to be known before they are followed.
+                    (romacs-lint-pure--walk value nil (romacs-lint-pure--make-function) run)
+                    (puthash name (list (romacs-lint-pure--table-part value nil run)) parts)))))))))
+
+(defun romacs-lint-pure--table-part (form scope run &optional seen)
+  "The first part of the regexp FORM in SCOPE that a table decides, or nil.
+RUN has the constants it names.  SEEN are the variables it was looked for in."
+  (cl-loop with seen = (or seen (make-hash-table :test #'eq))
+           for (form . scope) in (romacs-lint-fresh--values form scope (romacs-lint-pure--run-code run) seen
+                                                            (lambda (cell) (mapcan (lambda (at) (copy-sequence (cdr at))) (romacs-lint-fresh-cell-stored cell))))
+           thereis (pcase form
+                     ((pred stringp) (romacs-lint-pure--by-table form))
+                     ((pred symbolp) (unless (assq form scope) (romacs-lint-pure--constant-part form run)))
+                     (`(quote ,data) (cl-some #'romacs-lint-pure--by-table (cl-remove-if-not #'stringp (flatten-tree data))))
+                     ;; What these make asks no table, whatever they are given.
+                     (`(regexp-opt ,_ . ,paren) (cdr (assoc paren '((('words) . "\\<") (('symbols) . "\\_<")))))
+                     (`(,head . ,arguments)
+                      (unless (eq head 'regexp-quote)
+                        (cl-some (lambda (argument) (romacs-lint-pure--table-part argument scope run seen)) arguments))))))
+
 ;; A cause is (KIND WORDS NAME...): what is wrong, and the calls that lead to
 ;; the function or variable WORDS says it of, which is the last.  WORDS that are
 ;; a symbol are the parameter or variable changed.  One more KIND is no fault:
@@ -435,7 +517,14 @@ A library that is not followed says so by the names of its parameters."
          (list (list 'purity-match words name))))
       (`(purity-match . ,_) (list (list 'purity-effect "works on the current buffer" name)))
       (`(,kind . ,words)
-       (unless (or object (romacs-lint-pure--told-p name arguments scope)) (list (list kind words name)))))))
+       (unless object (list (list kind words name)))))))
+
+(defun romacs-lint-pure--syntax-causes (name arguments scope run)
+  "The cause in that NAME matches a regexp of ARGUMENTS by a table of the buffer.
+SCOPE is that of the call, for RUN."
+  (cl-loop for at in (alist-get name romacs-lint-pure--regexps)
+           for part = (romacs-lint-pure--table-part (nth at arguments) scope run)
+           when part collect (list 'purity-syntax (format "matches `%s' by the current buffer's table" part) name)))
 
 (defun romacs-lint-pure--value-causes (name value place scope function run)
   "The causes in that NAME changes what is at PLACE in VALUE in SCOPE.
@@ -490,16 +579,19 @@ NAMES are the functions it is told to call.  FUNCTION, of RUN, calls it."
                                                                    scope function run)))))
 
 (defun romacs-lint-pure--call-facts (call function run)
-  "What CALL, one of FUNCTION's, does in RUN, as (CAUSES . NAMES)."
-  (pcase-let* ((`(,name ,arguments ,scope) call)
-               (called (mapcar (lambda (value) (romacs-lint-pure--called-causes name value scope function run))
-                               (romacs-lint-pure--called name arguments run)))
-               (names (mapcan #'cdr called)))
-    (cons (append (romacs-lint-pure--name-cause name arguments scope run)
-                  (mapcan #'car called)
-                  (cl-loop for named in names append (romacs-lint-pure--name-cause named nil scope run))
-                  (romacs-lint-pure--change-causes name names arguments scope function run))
-          (cons name names))))
+  "What CALL, one of FUNCTION's, does in RUN, as (CAUSES . NAMES).
+NAMES are the functions it calls, without one that is told all it asks for."
+  (pcase-let ((`(,name ,arguments ,scope) call))
+    (unless (romacs-lint-pure--told-p name arguments scope)
+      (let* ((called (mapcar (lambda (value) (romacs-lint-pure--called-causes name value scope function run))
+                             (romacs-lint-pure--called name arguments run)))
+             (names (cl-remove-if (lambda (named) (romacs-lint-pure--told-p named nil scope)) (mapcan #'cdr called))))
+        (cons (append (romacs-lint-pure--name-cause name arguments scope run)
+                      (romacs-lint-pure--syntax-causes name arguments scope run)
+                      (mapcan #'car called)
+                      (cl-loop for named in names append (romacs-lint-pure--name-cause named nil scope run))
+                      (romacs-lint-pure--change-causes name names arguments scope function run))
+              (cons name names))))))
 
 (defun romacs-lint-pure--gather (function run)
   "The facts of FUNCTION in RUN, as `romacs-lint-pure--facts' gives them."
@@ -537,7 +629,7 @@ What it signals and the matches it makes are its own affair."
       (cl-flet ((facts (way) (romacs-lint-pure--facts (romacs-lint-pure--function (car way) run) run)))
         (while (and ways (not found))
           (setq found (cl-loop for way in ways
-                               for (kind words . path) = (cl-find-if (lambda (cause) (memq (car cause) '(purity-effect purity-shared purity-unresolved)))
+                               for (kind words . path) = (cl-find-if (lambda (cause) (memq (car cause) '(purity-effect purity-syntax purity-shared purity-unresolved)))
                                                                      (car (facts way)))
                                when kind return `(,kind ,words ,@(reverse way) ,@path))
                 ways (cl-loop for way in ways
@@ -550,6 +642,7 @@ What it signals and the matches it makes are its own affair."
 (defconst romacs-lint-pure--fixes
   '((purity-effect . "pass what it gives in as an argument, or return what to do and let the caller do it")
     (purity-match . "use `string-match-p', or `save-match-data' around the match and what reads it")
+    (purity-syntax . "spell out the characters, or have the caller match, under a syntax table that it chooses")
     (purity-argument . "return a new value, or work on a copy")
     (variable . "work on a copy, or return what to change; for a memo write `;; SMELL(memo): VARIABLE, REASON' above the function")
     (purity-shared . "make the value in this function, or work on a copy (vectors, by `copy-tree' with a second argument)")

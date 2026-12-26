@@ -226,6 +226,81 @@
         (romacs-complete--update)
         (should (equal (romacs-complete--candidate) "apple"))))))
 
+;; Accents: "καφές" is written with one character for its accented letter
+;; or, as some systems name files, with two.
+(ert-deftest romacs-complete-an-accent-never-hides-a-match ()
+  (let* ((completion-styles '(fzf))
+         (completion-category-defaults nil)
+         (completion-lazy-hilit nil)
+         (apart "καφε\u0301ς")
+         (found (lambda (query names)
+                  (let ((all (completion-all-completions query names nil (length query))))
+                    (when all (setcdr (last all) nil))
+                    all)))
+         (marked (lambda (name)
+                   (cl-loop for i below (length name) when (get-text-property i 'face name) collect i))))
+    (pcase-dolist (`(,query ,names ,expected)
+                   `(("Αντωνης" ("ΑΝΤΩΝΗΣ" "Αντώνης") ("Αντώνης"))
+                     ("αντώνης" ("ΑΝΤΩΝΗΣ" "Αντώνης") ("Αντώνης" "ΑΝΤΩΝΗΣ"))
+                     ;; As typed first, but only among equally good ones.
+                     ("καφες" ("καφές" "καφες.org") ("καφες.org" "καφές"))
+                     ("καφές" ("καφες" "καφές.org") ("καφές.org" "καφες"))
+                     ("αντω" ("ανα-τονος-ωμος" "Αντώνης") ("Αντώνης" "ανα-τονος-ωμος"))
+                     ("φες" (,apart "νερό") (,apart))
+                     ("!καφε" ("καφές" ,apart "νερό") ("νερό"))
+                     ;; An accent alone, as a dead key can leave.
+                     ("\u0301" ("καφές" "νερό") ("καφές" "νερό"))
+                     ("\u0301 νε" ("καφές" "νερό") ("νερό"))))
+      (should (equal (mapcar #'substring-no-properties (funcall found query names)) expected)))
+    (should (equal (funcall marked (car (funcall found "φες" '("ο καφές")))) '(4 5 6)))
+    (should (equal (funcall marked (car (funcall found "φες" (list apart)))) '(2 3 4 5)))))
+
+(defun romacs-complete-tests--type (keys read)
+  "What READ, a minibuffer read, returns once KEYS are typed."
+  (let ((executing-kbd-macro t)
+        (unread-command-events (listify-key-sequence keys)))
+    (funcall read)))
+
+(ert-deftest romacs-complete-a-new-name-beside-one-with-accents ()
+  (let* ((dir (file-name-as-directory (make-temp-file "romacs-complete-accents" t)))
+         (default-directory dir)
+         (file-name-history nil)
+         (completion-styles '(fzf))
+         (completion-category-defaults nil)
+         (read (lambda () (file-name-nondirectory (read-file-name "File: " dir)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (write-region "" nil "καφές.org" nil 'quiet)
+          (should (equal (romacs-complete-tests--type "Αντωνης\r" (lambda () (completing-read "Who: " '("ΑΝΤΩΝΗΣ" "Αντώνης") nil t)))
+                         "Αντώνης"))
+          (should (equal (romacs-complete-tests--type "καφες.org\r" read) "καφές.org"))
+          (should (equal (romacs-complete-tests--type (vconcat "καφες.org" [?\M-\r]) read) "καφες.org")))
+      (romacs-complete-mode -1)
+      (delete-directory dir t))))
+
+(ert-deftest romacs-complete-an-update-put-off-is-its-reader-s ()
+  "Typed ahead of, a picker shows its candidates later: a picker opened in
+it leaves that be, and none comes once the picker is over."
+  (let* ((romacs-complete-map (copy-keymap romacs-complete-map))
+         (executing-kbd-macro t) (enable-recursive-minibuffers t) idle
+         (unread-command-events (append "a" [f7] "b\C-g\C-g" nil))
+         kept)
+    (cl-flet ((late () (seq-remove (lambda (timer) (or (memq timer idle) (eq (timer--function timer) 'completions--background-update)))
+                                   timer-idle-list))
+              (pick (prompt) (condition-case nil (completing-read prompt '("ab" "bc")) (quit nil))))
+      (define-key romacs-complete-map [f7]
+        (lambda () (interactive)
+          (let ((mine (late))) (pick "Inner: ") (setq kept (and mine (equal (late) mine))))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+            (romacs-complete-mode 1)
+            (setq idle (copy-sequence timer-idle-list))
+            (pick "Outer: ")
+            (should kept)
+            (should-not (late)))
+        (romacs-complete-mode -1)))))
+
 (defun romacs-complete-tests--nested-read (setup)
   "Run SETUP at each depth and return from the inner and outer prompts."
   (let ((executing-kbd-macro t)
@@ -347,6 +422,20 @@
           (should (eq (romacs-layer--toast-make-room) (nth 1 buffers)))
           (should (equal romacs-layer--toast-lasting (list (car buffers)))))
       (mapc #'kill-buffer buffers))))
+
+(ert-deftest romacs-layer-toast-names-every-file-of-a-message-from-a-lisp-buffer ()
+  "The buffer a message comes from does not say where a file name ends."
+  (let* ((home (directory-file-name (expand-file-name "~"))) (text (format "%s/a.el\n%s/b.el\N{NO-BREAK SPACE}%s/c.el" home home home))
+         (romacs-layer--toasts nil) (romacs-layer--toast-lasting nil))
+    (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame) ((symbol-function 'current-message) (lambda () text)))
+      (with-temp-buffer
+        (emacs-lisp-mode)
+        (romacs-complete--message text))
+      (let ((toast (car romacs-layer--toasts)))
+        (unwind-protect (should (equal (nth 1 toast) "~/a.el\n~/b.el\N{NO-BREAK SPACE}~/c.el"))
+          (cancel-timer (nth 2 toast))
+          (romacs-layer-hide (car toast))
+          (kill-buffer (car toast)))))))
 
 (ert-deftest romacs-complete-startup-prompt-survives-notifications-and-nested-reads ()
   (let ((echo "Startup key") (romacs-layer-toast-max 1)

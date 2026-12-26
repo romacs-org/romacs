@@ -189,7 +189,7 @@ Lisp caller's string can hold) goes to no harness and no store."
 
 (defun romacs-agent-store--queued-message (kept)
   "Restore KEPT with nil text when the queued item supplies it."
-  (let ((message (romacs-agent--message-of kept)))
+  (let ((message (romacs-agent--message-of kept (romacs-agent--driver-sender-fields))))
     (if (equal (plist-get message :text) "")
         (plist-put message :text nil)
       message)))

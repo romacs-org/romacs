@@ -24,6 +24,8 @@
 ;; isolate-zygote.el handles preparation, admission and forking.
 ;; isolate-delivery.el handles waits, replies and shutdown, and provides
 ;; the isolate feature once the spawner's operations are defined.
+;; isolate-transition.el decides an isolate's next phase and
+;; isolate-lifecycle.el carries it out.
 
 ;;; Code:
 

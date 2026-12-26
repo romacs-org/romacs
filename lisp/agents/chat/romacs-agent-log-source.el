@@ -33,7 +33,7 @@
 (declare-function romacs-agent-replay-copy "romacs-agent-state" (session from &optional harness))
 (declare-function romacs-agent--clear-message "romacs-agent-journal" (session))
 (declare-function romacs-agent-replay-record "romacs-agent-state" (copy record))
-(declare-function romacs-agent--record-note-event "romacs-agent-record" (note))
+(declare-function romacs-agent--record-note-event "romacs-agent-record" (note &optional sender-fields))
 (declare-function romacs-agent--value "romacs-agent-record" (value))
 (declare-function romacs-agent-ask-open "romacs-agent-ask" (session id questions &optional place respond))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))

@@ -7286,6 +7286,8 @@ a mistake; see the documentation of `set-mark'."
 
 ;; Behind display-selections-p.
 
+(declare-function romacs-primary-offer-last "romacs-primary" ())
+
 (defun deactivate-mark (&optional force)
   "Deactivate the mark.
 If Transient Mark mode is disabled, this function normally does
@@ -7301,26 +7303,8 @@ of the variable `transient-mark-mode'; if this causes Transient
 Mark mode to be disabled, don't change `mark-active' to nil or
 run `deactivate-mark-hook'."
   (when (or (region-active-p) force)
-    (when (and (if (eq select-active-regions 'only)
-		   (eq (car-safe transient-mark-mode) 'only)
-		 select-active-regions)
-               (not (eq deactivate-mark 'dont-save))
-	       (region-active-p)
-	       (display-selections-p))
-      ;; The var `saved-region-selection', if non-nil, is the text in
-      ;; the region prior to the last command modifying the buffer.
-      ;; Set the selection to that, or to the current region.
-      (cond (saved-region-selection
-	     (if (gui-backend-selection-owner-p 'PRIMARY)
-		 (gui-set-selection 'PRIMARY saved-region-selection))
-	     (setq saved-region-selection nil))
-	    ;; If another program has acquired the selection, region
-	    ;; deactivation should not clobber it (Bug#11772).
-	    ((and (/= (region-beginning) (region-end))
-		  (or (gui-backend-selection-owner-p 'PRIMARY)
-		      (null (gui-backend-selection-exists-p 'PRIMARY))))
-	     (gui-set-selection 'PRIMARY
-                                (funcall region-extract-function nil)))))
+    (when (and (not (eq deactivate-mark 'dont-save)) (display-selections-p))
+      (romacs-primary-offer-last))
     (when mark-active (force-mode-line-update)) ;Refresh toolbar (bug#16382).
     (cond
      ((eq (car-safe transient-mark-mode) 'only)
@@ -7808,7 +7792,9 @@ temporarily."
           ((xor arg (if exchange-point-and-mark-highlight-region
                         (not (region-active-p))
                       (not region-was-active)))
-	   (deactivate-mark))
+           ;; A region active only here is not for other programs.
+	   (let ((select-active-regions (and region-was-active select-active-regions)))
+	     (deactivate-mark)))
 	  (t (activate-mark)))
     nil))
 
@@ -9575,7 +9561,6 @@ During execution of Lisp code, this character causes a quit directly.
 At top-level, as an editor command, this simply beeps."
   (interactive)
   ;; Avoid adding the region to the window selection.
-  (setq saved-region-selection nil)
   (let (select-active-regions)
     (deactivate-mark))
   (if (fboundp 'kmacro-keyboard-quit)

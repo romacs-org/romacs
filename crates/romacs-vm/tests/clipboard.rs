@@ -1,7 +1,9 @@
-//! Native clipboard offer and image bridge (`romacs--clipboard-offers`,
-//! `romacs--clipboard-image`) through `HostInput`.
+//! Native clipboard text, offer and image bridge (`romacs--clipboard-text`,
+//! `romacs--clipboard-offers`, `romacs--clipboard-image`) through `HostInput`.
+use romacs_display_protocol::Selection;
+use romacs_core::{Step, TurnId, Wait, Woke};
 use romacs_vm::host_calls::{self, Side};
-use romacs_vm::{HostEvent, HostFrame, HostInput, QuitSignal, Vm, WindowEnd};
+use romacs_vm::{ClipboardAnswer, HostEvent, HostFrame, HostInput, QuitSignal, Vm, WindowEnd};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,6 +18,8 @@ struct State {
     image_mimes: Vec<String>,
     interrupt_on_offers: Option<Arc<QuitSignal>>,
     interrupt_on_image: Option<Arc<QuitSignal>>,
+    /// The text reads asked for and not answered yet.
+    asked: Vec<ClipboardAnswer>,
 }
 
 struct StubClipboard {
@@ -26,6 +30,11 @@ impl HostInput for StubClipboard {
     fn input_pending(&mut self) -> bool { false }
     fn redisplay(&mut self, _: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> { Ok(Vec::new()) }
     fn next_event(&mut self, _: Option<Duration>) -> Result<HostEvent, String> { Err("no events".into()) }
+
+    fn read_selection_text(&mut self, _: Selection, _: std::time::Instant, answer: ClipboardAnswer) -> Result<(), String> {
+        self.state.borrow_mut().asked.push(answer);
+        Ok(())
+    }
 
     fn clipboard_offers(&mut self) -> Result<Vec<String>, String> {
         let mut state = self.state.borrow_mut();
@@ -266,4 +275,43 @@ fn clipboard_calls_honor_quit_before_during_and_under_inhibit_quit() {
         ),
         "(3 1 3)"
     );
+}
+
+/// A read waits parked, so another turn runs meanwhile: its text, no text, a
+/// failure and a display that closed each end it, and so does C-g, at once,
+/// whose text is then nobody's.
+#[test]
+fn a_text_read_parks_until_its_answer_or_a_quit() {
+    let (mut vm, state) = vm_with_clipboard(State::default());
+    vm.share_quit_signal(Arc::new(QuitSignal::new()));
+    vm.enter_busy();
+    let mut ended = |woken: &dyn Fn(ClipboardAnswer) -> Option<Woke>| {
+        let id = TurnId(1);
+        let step = vm.run_turn(id, "(setq got (condition-case e (romacs--clipboard-text) (quit 'quit) (error (car (cdr e)))))").unwrap();
+        let Step::Waiting(Wait::Poll { fds, deadline: Some(_) }) = step else { panic!("{step:?}") };
+        assert_eq!(vm.run_turn(TurnId(2), "(setq other (list 'ran))").unwrap(), Step::Done);
+        let asked = state.borrow_mut().asked.pop().expect("the host was asked");
+        let woke = woken(asked).unwrap_or_else(|| Woke::Polled(romacs_vm::poll_now(&fds).unwrap()));
+        assert_eq!(vm.resume_turn(id, woke).unwrap(), Step::Done);
+        eval(&mut vm, "(prog1 got (setq got nil))")
+    };
+    assert_eq!(ended(&|answer| { answer(Ok(Some("καλημέρα".into()))); None }), "\"καλημέρα\"");
+    assert_eq!(ended(&|answer| { answer(Ok(None)); None }), "nil");
+    assert_eq!(ended(&|answer| { answer(Err("no focus".into())); None }), "\"no focus\"");
+    assert_eq!(ended(&|answer| { drop(answer); None }), "\"The display closed while reading the selection\"");
+    let kept = RefCell::new(None);
+    assert_eq!(ended(&|answer| { *kept.borrow_mut() = Some(answer); Some(Woke::Quit) }), "quit");
+    kept.take().expect("kept")(Ok(Some("late".into())));
+    assert_eq!(eval(&mut vm, "got"), "nil", "a late text is nobody's");
+}
+
+/// Where the turn may not park, an owner that never answers ends the wait at
+/// its deadline.
+#[test]
+fn a_text_read_nobody_answers_ends_at_its_deadline() {
+    let (mut vm, state) = vm_with_clipboard(State::default());
+    let began = std::time::Instant::now();
+    assert_eq!(eval(&mut vm, "(condition-case e (romacs--clipboard-text) (error e))"), "(error \"The program that owns the selection did not answer\")");
+    assert!(began.elapsed() >= Duration::from_secs(1));
+    assert_eq!(state.borrow().asked.len(), 1);
 }

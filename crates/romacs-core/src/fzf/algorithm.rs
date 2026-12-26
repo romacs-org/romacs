@@ -47,7 +47,7 @@ fn found(start: usize, end: usize, score: i32) -> Found {
 
 /// The first and last possible matched characters, inclusive of
 /// overlapping alignments. Keep the preceding class separately.
-fn fuzzy_index(text: &[u32], pattern: &[u32]) -> Option<std::ops::Range<usize>> {
+pub(super) fn fuzzy_index(text: &[u32], pattern: &[u32]) -> Option<std::ops::Range<usize>> {
     let (&first, rest) = pattern.split_first()?;
     let start = text.iter().position(|&ch| ch == first)?;
     let mut end = start + 1;

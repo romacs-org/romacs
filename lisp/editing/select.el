@@ -183,10 +183,6 @@ MS-Windows does not have a \"primary\" selection."
     (gui-set-selection 'PRIMARY text)
     (gui--set-last-primary-selection text))
   (when select-enable-clipboard
-    ;; When cutting, the selection is cleared and PRIMARY
-    ;; set to the empty string.  Prevent that, PRIMARY
-    ;; should not be reset by cut (Bug#16382).
-    (setq saved-region-selection text)
     (gui-set-selection 'CLIPBOARD text)
     (gui--set-last-clipboard-selection text))
   ;; Record which selections we now have ownership over.

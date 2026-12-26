@@ -162,7 +162,11 @@ Use \\[romacs-agent-ask-pick] to pick an option or type its digit.
 Use \\[romacs-agent-ask-hide] to hide the questions without answering.
 \\{romacs-agent-ask-mode-map}"
   :interactive nil
-  (setq-local cursor-type nil mode-line-format nil)
+  (setq-local cursor-type nil mode-line-format nil
+              romacs-floater-row-function
+              (lambda (at) (save-excursion (goto-char at) (and (romacs-agent-ask--here) (pos-bol))))
+              romacs-floater-select-function
+              (lambda (row) (goto-char row) (romacs-agent-ask--follow)))
   ;; A question or an option longer than the layer is wide wraps: none
   ;; is cut.
   (romacs-layer-wrap-words))

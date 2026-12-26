@@ -159,10 +159,11 @@ The function's value is the number of actions taken."
 	      (action (if help (capitalize (nth 2 help)))))
 	  (setq map `(("Yes" . act) ("No" . skip)
 		      ,@(mapcar (lambda (elt)
-				  (cons (with-syntax-table
-					    text-mode-syntax-table
-					  (capitalize (nth 2 elt)))
-					(vector (nth 1 elt))))
+				  (romacs-menu-answer
+				   (car elt)
+				   (with-syntax-table text-mode-syntax-table
+				     (capitalize (nth 2 elt)))
+				   (vector (nth 1 elt))))
 				action-alist)
 		      (,(if help (concat action " This But No More")
 			  "Do This But No More") . act-and-exit)
@@ -526,8 +527,8 @@ When `use-dialog-box' is t, pop up a dialog window to get user input."
                                         t
                                         (cons question
                                               (mapcar (lambda (a)
-                                                        (cons (capitalize (nth 0 a))
-                                                              (nth 0 a)))
+                                                        (romacs-menu-answer (nth 1 a) (capitalize (nth 0 a))
+                                                                            (nth 0 a)))
                                                       answers-with-help))))
                                       (short
                                        (read-from-minibuffer

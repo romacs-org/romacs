@@ -159,17 +159,6 @@ draws again.")
 instance's (`romacs-agent-note-room')."
   (romacs-agent-note-room (romacs-agent-provider session) event))
 
-(defun romacs-agent-refuses-account-p (event)
-  "Whether EVENT, a turn's `rate-limit' report, says its account refuses
-requests: rejected at a window of the account's own, one it reports
-\(its :windows), as what is kept of it then has no room
-\(`romacs-agent-room'); not at its overage's, nor a model's own window,
-which refuse only the models they limit."
-  (and (eq (plist-get event :status) 'rejected)
-       (not (string-match-p "overage" (format "%s" (plist-get event :window))))
-       (assoc (plist-get event :window) (plist-get event :windows))
-       t))
-
 (defun romacs-agent-note-room (provider event)
   "Fold EVENT, a `rate-limit' report of instance PROVIDER's usage, into
 what is known of its limits (`romacs-agent-usage-apply'), unless it is

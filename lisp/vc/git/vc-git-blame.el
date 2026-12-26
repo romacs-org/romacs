@@ -13,10 +13,7 @@
 
 (require 'cl-lib)
 (require 'vc-git)
-
-(defun vc-git--blame-path (text)
-  "TEXT, a path as git blame writes it, unquoted."
-  (if (string-prefix-p "\"" text) (car (read-from-string text)) text))
+(require 'vc-git-change-parse)
 
 (defun vc-git--blame-entry (lines commits)
   "LINES, one whole --incremental entry, as a chunk plist (see
@@ -33,8 +30,8 @@
           ("author-time" (setq info (plist-put info :time (string-to-number value))))
           ("summary" (setq info (plist-put info :summary value)))
           ("previous" (let ((space (string-search " " value)))
-                        (setq previous (cons (substring value 0 space) (vc-git--blame-path (substring value (1+ space)))))))
-          ("filename" (setq file (vc-git--blame-path value))))))
+                        (setq previous (cons (substring value 0 space) (vc-git--unquote (substring value (1+ space)))))))
+          ("filename" (setq file (vc-git--unquote value))))))
     (puthash id info commits)
     (let ((committed (vc-git--change-oid id)))
       (list :id committed :line (string-to-number line) :count (string-to-number count)

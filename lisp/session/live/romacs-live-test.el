@@ -165,13 +165,15 @@ last card has them: its heading, or a test already named under its file."
 (defun romacs-live-test--take (run module line)
   "Take the runner's LINE into RUN and show it on MODULE's card, the last
 one: in its head what it runs, any other under it, a failure once."
-  (setf (plist-get run :result) (romacs-live-test--parse line (plist-get run :result)))
-  (if-let* ((scope (romacs-live-test--scope line)))
-      (progn (setf (plist-get run :meta) scope)
-             (romacs-live-test--show-head run module))
-    (unless (romacs-live-test--repeats-p run line)
-      (when-let* ((test (romacs-live-test--failure line))) (push test (plist-get run :failed)))
-      (romacs-live-test--show module line))))
+  ;; The runner's words are in capitals; "timeout" is a test's own.
+  (let ((case-fold-search nil))
+    (setf (plist-get run :result) (romacs-live-test--parse line (plist-get run :result)))
+    (if-let* ((scope (romacs-live-test--scope line)))
+        (progn (setf (plist-get run :meta) scope)
+               (romacs-live-test--show-head run module))
+      (unless (romacs-live-test--repeats-p run line)
+        (when-let* ((test (romacs-live-test--failure line))) (push test (plist-get run :failed)))
+        (romacs-live-test--show module line)))))
 
 (defun romacs-live-test--command (tree module logs)
   "The runner of TREE on MODULE's suites, its logs in LOGS, run by this

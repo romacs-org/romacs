@@ -191,9 +191,9 @@ DOC says what it does, HANDLER runs it."
 
 (defun romacs-agent-slash-command (text)
   "The slash command TEXT, a draft, is, as (NAME HANDLER . ARGS), or nil:
-a defined name after its slash, then nothing or a space.  Any other text
+a defined name after its slash, then nothing or whitespace.  Any other text
 starting with a slash (a path, a harness's own command) is a message."
-  (when (string-match "\\`/\\([[:alnum:]-]+\\)\\(?:[[:space:]]+\\(\\(?:.\\|\n\\)*\\)\\)?\\'" text)
+  (when (string-match "\\`/\\([[:alnum:]-]+\\)\\(?:[ \t\n\r]+\\(\\(?:.\\|\n\\)*\\)\\)?\\'" text)
     (when-let* ((name (match-string 1 text))
                 (entry (alist-get name romacs-agent-slash-commands nil nil #'equal)))
       (cons name (cons (car entry) (string-trim (or (match-string 2 text) "")))))))
