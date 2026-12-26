@@ -253,5 +253,35 @@ chrome's bottom layers end and `window' has no placement."
         (should (and placed (>= placed 0) (<= (+ placed 644) 1400)))
         (should (or (<= (+ placed 644) x) (>= placed (+ x 584))))))))
 
+;; Defect: an input moves off the field it opened over as what is typed
+;; draws the page anew, or stays where a frame of another size had it.
+(ert-deftest romacs-complete-panel-stays-on-the-box-it-is-given ()
+  (let* ((place '(34 59 900 57 14)) (asked 0) (border 1)
+         (romacs-complete--given nil) (romacs-complete--looks nil) (romacs-layer-glass t)
+         (romacs-complete-position (lambda () (incf asked) place)))
+    (cl-letf (((symbol-function 'frame-parent) (lambda (&rest _) 'root))
+              ((symbol-function 'frame-parameter)
+               (lambda (_ name) (and (eq name 'child-frame-border-width) border)))
+              ((symbol-function 'modify-frame-parameters)
+               (lambda (_ parameters)
+                 (setq border (alist-get 'child-frame-border-width parameters))
+                 (should (eql (alist-get 'romacs-layer-radius parameters) 14))))
+              ((symbol-function 'frame-char-height) (lambda (&rest _) 25))
+              ((symbol-function 'minibuffer-window) (lambda (&rest _) 'mini))
+              ((symbol-function 'window-pixel-height) (lambda (&rest _) 25)))
+      (cl-flet ((outer (rows)
+                  (romacs-complete--look 'panel)
+                  (pcase-let ((`(,left ,top ,width ,height) (romacs-complete--given-placement 'panel rows)))
+                    (list left top (+ width (* 2 border)) (+ height (* 2 border))))))
+        ;; Alone the input is the box, and candidates only add to its foot.
+        (should (equal (outer 0) '(34 59 900 57)))
+        (setq place '(0 0 100 57 14))
+        (should (equal (outer 3) '(34 59 900 132)))
+        (should (= asked 1))
+        ;; What ends a read, or a frame of a new size, has it asked again.
+        (romacs-complete--prompt-clear-metrics)
+        (should (equal (outer 0) '(0 0 100 57)))
+        (should (= asked 2))))))
+
 (provide 'romacs-complete-placement-tests)
 ;;; romacs-complete-placement-tests.el ends here

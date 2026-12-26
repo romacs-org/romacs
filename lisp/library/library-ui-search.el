@@ -15,6 +15,7 @@
 
 (defvar romacs-complete-preselect)
 (defvar romacs-complete-count-format)
+(defvar romacs-complete-position)
 (defvar library-ui-search-history nil "The searches typed.")
 
 ;;;; What may be typed
@@ -58,8 +59,14 @@ What completes, draws and marks the same input asks once.")
                                  "A Library search, as its core reads it."))
 (add-to-list 'completion-category-defaults '(library-query (styles library-ui-search)))
 
+(defconst library-ui-search--examples
+  '(("type:" . "book, paper, film") ("tag:" . "a subject") ("year:" . "2015, >2015, 2010..2015")
+    ("is:" . "reading, done, new") ("in:" . "a source"))
+  "What each field takes, as its name is listed.")
+
 (defun library-ui-search--affixes (values)
-  "VALUES as they are listed: an icon before, how many items have one after."
+  "VALUES as they are listed: an icon before, how many items have one after,
+or after a field what it takes."
   (let* ((found (mapcar (lambda (value) (cdr (assoc value (nth 3 library-ui-search--asked))))
                         values))
          (counts (mapcar (lambda (candidate)
@@ -72,7 +79,10 @@ What completes, draws and marks the same input asks once.")
                                                (if (eq (cadr candidate) 'tag) 'romacs-ui-info
                                                  'romacs-ui-accent))))
                    (list value (if (string-empty-p icon) "   " (concat " " icon " "))
-                         (if (string-empty-p count) ""
+                         (if (string-empty-p count)
+                             (concat (make-string (+ 3 (- width (string-width value))) ?\s)
+                                     (library-ui--muted
+                                      (alist-get value library-ui-search--examples "" nil #'equal)))
                            (concat (make-string (+ 3 (- width (string-width value))
                                                    (- room (length count)))
                                                 ?\s)
@@ -100,17 +110,32 @@ changes, once it is painted.  Returns a function that ends this."
   "Call SHOW with INPUT; an error is told of and ends nothing."
   (with-demoted-errors "Library: %S" (apply show input)))
 
+(defun library-ui-search--mark ()
+  "What the search line begins with, and the input in its place."
+  (concat (or (romacs-icon 'search 'romacs-ui-accent) "/") "  "))
+
+(defun library-ui-search--place (window)
+  "Where the search line of the screen in WINDOW is, or nil if out of sight."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (and (equal (get-text-property (point-min) 'library-ui-stop) '(search))
+           (romacs-ui-box-place (point-min) window)))))
+
 (defun library-ui-search-read (text show)
   "Read a search, TEXT at first, calling SHOW with it and where the cursor is
 in it, each time that changes."
   (setq library-ui-search--asked nil)
-  (let ((end #'ignore) (romacs-complete-count-format nil))
+  (let* ((end #'ignore) (window (selected-window)) (romacs-complete-count-format nil)
+         (romacs-complete-position (lambda () (library-ui-search--place window))))
     (unwind-protect
         (minibuffer-with-setup-hook
             (lambda ()
               (setq-local romacs-complete-preselect 'prompt)
+              ;; The magnifier as the field has it, not as a prompt's words.
+              (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
+                           'face '(:inherit romacs-ui-accent :weight normal))
               (setq end (library-ui-search--follow show)))
-          (completing-read "Library: " #'library-ui-search--table nil nil text
+          (completing-read (library-ui-search--mark) #'library-ui-search--table nil nil text
                            'library-ui-search-history))
       (funcall end))))
 
@@ -174,14 +199,13 @@ IGNORED is what nothing is known by, unless it is still typed AT it."
 (defun library-ui-search-line (width drawn &optional ignored count)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
 IGNORED and COUNT, a text."
-  (let* ((icon (or (romacs-icon 'search 'romacs-ui-accent) "/"))
-         (notes (delq nil
+  (let* ((notes (delq nil
                       (list (and ignored (concat (string-join ignored ", ") " ignored")) count)))
          (right (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) ""))
          ;; Two columns at each side of the box, and its own room.
          (inner (- width 4 (ceiling (* 2 library-ui-search--side) (* (library-ui-scale) (frame-char-width)))))
          (room (- inner (if (string-empty-p right) 0 (+ 3 (string-width right)))))
-         (left (romacs-truncate (concat icon "  " drawn) (max 10 room)))
+         (left (romacs-truncate (concat (library-ui-search--mark) drawn) (max 10 room)))
          ;; Plain spaces, as in the rows (`library-ui-results--joined').
          (gap (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s)))
     (propertize

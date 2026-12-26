@@ -22,6 +22,7 @@
 (require 'romacs-evil-views)
 
 (defvar manual-program)
+(defvar romacs-complete-position)
 
 ;;;; A Library of invented things, on the screen
 
@@ -479,6 +480,21 @@ Idle timers run in no batch session by themselves."
       (should asked)
       ;; One after another the same is one input asked for twice.
       (should-not (cl-loop for (one two) on asked thereis (equal one two))))))
+
+;; Defect: the input opens near the top of the frame, or over another window's
+;; search line.  Batch draws no box, so where one is has its own test.
+(ert-deftest library-ui-a-search-is-typed-where-its-line-is ()
+  "On Home and over results, in the window it is typed in."
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let ((one (selected-window)) (two (split-window-below)))
+      (cl-letf (((symbol-function 'romacs-ui-box-place)
+                 (lambda (at window) (list (get-text-property at 'library-ui-stop (window-buffer window)) window))))
+        (pcase-dolist (`(,window . ,keys) `((,one . "/ type:book RET") (,two . "/ C-g")))
+          (let ((place nil))
+            (select-window window)
+            (minibuffer-with-setup-hook (lambda () (setq place (funcall romacs-complete-position)))
+              (library-ui-tests--keys keys))
+            (should (equal place `((search) ,window)))))))))
 
 (ert-deftest library-ui-click-on-the-search-line-keeps-the-selection ()
   (library-ui-tests--with (library-ui-tests--books 3)

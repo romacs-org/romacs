@@ -52,7 +52,11 @@
 minibuffer was entered from.  `window': over the header line (else the
 top line) of that window, as wide as it, so a reader that filters the
 window's rows covers none of them while it offers no candidates; bind
-it around such a read.  The panel is otherwise the same in each: centred
+it around such a read.  A function: over the box it returns, (LEFT TOP
+WIDTH HEIGHT RADIUS) in the frame's pixels, as `romacs-ui-box-place' does,
+the input filling that box and the candidates below; as `window' if it
+returns nil.  It is called without arguments as the panel opens, and when
+the frame changes size.  The panel is otherwise the same in each: centred
 across the frame, `romacs-complete-center-width' of it wide, glass
 \(`romacs-layer-glass'), its input on top and its candidates below.
 At `top' and `center' its input stays where the tallest panel would
@@ -60,7 +64,7 @@ start, so it grows downward as candidates come and go; at `bottom' it is
 as tall as what it shows, its bottom edge a line above the mode line, so
 a prompt alone is one line there and the panel grows upward."
   :group 'romacs-complete
-  :type '(choice (const top) (const center) (const bottom) (const window)))
+  :type '(choice (const top) (const center) (const bottom) (const window) function))
 
 (defcustom romacs-complete-center-width 0.42
   "Width of the centred panel, as a fraction of the frame's width."
@@ -349,6 +353,16 @@ pixels; nil for a completion one (`romacs-complete--measure-prompt').")
 (defvar romacs-complete--prompt-height nil
   "Minibuffer window pixel height last placed for a prompt-only layer, or nil.")
 
+(defvar romacs-complete--given nil
+  "What `romacs-complete-position', a function, returned: (FUNCTION . PLACE).")
+
+(defun romacs-complete--given ()
+  "The box `romacs-complete-position' gives the panel, or nil."
+  (when (functionp romacs-complete-position)
+    (unless (eq (car romacs-complete--given) romacs-complete-position)
+      (setq romacs-complete--given (cons romacs-complete-position (funcall romacs-complete-position))))
+    (cdr romacs-complete--given)))
+
 (defun romacs-complete--prompt-room (frame)
   "The widest FRAME's layer can be, in pixels: its root frame's text width
 less the layer's borders."
@@ -397,8 +411,9 @@ read-from-minibuffer menu (notmuch-jump, read-multiple-choice, y-or-n-p)."
   (and (buffer-live-p buffer) (not (local-variable-p 'romacs-complete--input buffer))))
 
 (defun romacs-complete--prompt-clear-metrics ()
-  "Reset cached prompt-only minibuffer geometry metrics."
-  (setq romacs-complete--prompt-width nil
+  "Forget where the last prompt was given a place, and a prompt-only one's size."
+  (setq romacs-complete--given nil
+        romacs-complete--prompt-width nil
         romacs-complete--prompt-lines nil
         romacs-complete--prompt-height nil))
 
@@ -484,6 +499,16 @@ its bottom on that line's, as wide as the window; the candidates below."
               (max (frame-char-width root) (- (window-pixel-width window) (* 2 border)))
               (+ (* rows (frame-char-height root)) mini))))))
 
+(defun romacs-complete--given-placement (frame rows)
+  "FRAME's (LEFT TOP WIDTH HEIGHT) with ROWS candidate rows over the box
+`romacs-complete--given', or nil without one.  `romacs-complete--look' has
+made its border the room the box has around a line."
+  (pcase (romacs-complete--given)
+    (`(,left ,top ,width . ,_)
+     (let ((root (frame-parent frame)))
+       (list left top (- width (* 2 (or (frame-parameter frame 'child-frame-border-width) 0)))
+             (+ (* rows (frame-char-height root)) (window-pixel-height (minibuffer-window root))))))))
+
 (defun romacs-complete--placement (frame rows)
   "Where FRAME goes with ROWS candidate rows below the minibuffer
 window: (LEFT TOP WIDTH HEIGHT) in pixels, the outer position in the
@@ -512,15 +537,18 @@ upward from the mode line."
           width (+ (* rows ch) mini))))
 
 (defvar romacs-complete--looks nil
-  "The frame and glass setting the layer's look was last made for.")
+  "The frame, glass setting and given box the layer's look was last made for.")
 
 (defun romacs-complete--look (frame)
   "Make FRAME glass (`romacs-layer-glass'), else the plain square border,
-when the setting changed."
-  (let ((look (list frame romacs-layer-glass)))
+when the setting changed.  Glass is as round as the box the panel is given,
+if any, with the room that has around a line."
+  (let* ((given (romacs-complete--given))
+         (room (and given (max 0 (ceiling (- (nth 3 given) (frame-char-height (frame-parent frame))) 2))))
+         (look (list frame romacs-layer-glass room (nth 4 given))))
     (unless (equal look romacs-complete--looks)
       (setq romacs-complete--looks look)
-      (modify-frame-parameters frame (romacs-layer-glass-parameters romacs-layer-glass)))))
+      (modify-frame-parameters frame (romacs-layer-glass-parameters romacs-layer-glass nil room (nth 4 given))))))
 
 (defun romacs-complete--fit (placement border frame-width frame-height)
   "PLACEMENT, (LEFT TOP WIDTH HEIGHT) with BORDER round it, moved and cut
@@ -539,7 +567,9 @@ of its parent is not drawn."
                (border (or (frame-parameter frame 'child-frame-border-width) 0))
                (`(,left ,top ,width ,height)
                 (romacs-complete--fit
-                 (or (and (eq romacs-complete-position 'window) (romacs-complete--window-placement frame rows))
+                 (or (romacs-complete--given-placement frame rows)
+                     (and (or (eq romacs-complete-position 'window) (functionp romacs-complete-position))
+                          (romacs-complete--window-placement frame rows))
                      (romacs-complete--placement frame rows))
                  border (frame-native-width root) (frame-native-height root))))
     (setq left (romacs-popup-clear-drawers root left (+ width (* 2 border))))
@@ -672,6 +702,9 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
               ((frame-visible-p panel))
               ((eq frame (frame-parent panel)))
               (mini (active-minibuffer-window)))
+    (when (functionp romacs-complete-position)
+      (setq romacs-complete--given nil)
+      (romacs-complete--look panel))
     (with-current-buffer (window-buffer mini)
       (cond
        ((romacs-complete--prompt-only-p (current-buffer))
@@ -682,7 +715,7 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
           (setq romacs-complete--prompt-height
                 (window-pixel-height (minibuffer-window frame)))))
        ((or romacs-complete--file-preview
-            (eq romacs-complete-position 'bottom))
+            (not (memq romacs-complete-position '(top center))))
         (let ((rows (min (length romacs-complete--lines) (romacs-complete--rows))))
           (romacs-complete--refit-panel panel rows))
         (when romacs-complete--file-preview

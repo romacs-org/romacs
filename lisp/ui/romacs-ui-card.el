@@ -78,6 +78,50 @@ instead.  A `:align-to' counts from the inside of the room."
   "TEXT on one box of its own drawn behind it, of LOOK (`romacs-ui-box')."
   (romacs-ui-on-block text (apply #'romacs-ui-box look)))
 
+;;;; Where a box shows
+
+(defun romacs-ui-box--pads (box)
+  "The room BOX keeps free around its lines, as (LEFT TOP RIGHT BOTTOM)."
+  (pcase (plist-get (cdr box) :pad)
+    ('nil '(0 0 0 0))
+    ((and pad (pred numberp)) (list pad pad pad pad))
+    ((and pads `(,_ ,_ ,_ ,_)) pads)
+    (`(,sides . ,ends) (list sides ends sides ends))))
+
+(defun romacs-ui-box--bounds (boxes body row column)
+  "The place of the innermost of BOXES, `romacs-ui-box-place''s, or nil.
+BODY is the text area, (LEFT TOP RIGHT BOTTOM), ROW the (TOP . HEIGHT) of the
+line in it, and COLUMN how wide a column is."
+  (pcase-let* ((look (cdar (last boxes)))
+               (`(,_ ,over ,_ ,under) (romacs-ui-box--pads (car (last boxes))))
+               (outer (mapcar #'romacs-ui-box--pads (butlast boxes)))
+               (inset (lambda (key side)
+                        (let ((size (or (plist-get look key) 0)))
+                          (apply #'+ (truncate (if (consp size) (car size) (* size column)))
+                                 (mapcar (lambda (pads) (nth side pads)) outer)))))
+               (left (+ (nth 0 body) (funcall inset :left 0)))
+               (right (- (nth 2 body) (funcall inset :inset-right 2)))
+               (top (- (car row) over))
+               (bottom (+ (car row) (cdr row) under)))
+    (when (and (<= (nth 1 body) top) (<= bottom (nth 3 body)) (< left right))
+      (list left top (- right left) (- bottom top) (plist-get look :radius)))))
+
+(defun romacs-ui-box-place (at window)
+  "Where WINDOW shows the box of the one line that begins AT, or nil unless
+the whole of it is in view: (LEFT TOP WIDTH HEIGHT RADIUS), in pixels of its
+frame.  Around another it is the innermost box, which does not :bleed.
+A function that returns this is a `romacs-complete-position': a field drawn
+in a page is then where its input opens."
+  (when-let* ((boxes (get-text-property at 'romacs-block (window-buffer window)))
+              (posn (posn-at-point at window)))
+    (let* ((body (window-edges window t nil t))
+           (line (window-default-line-height window))
+           ;; What `line-spacing' has over the text, the odd pixel too.
+           (over (ceiling (- line (cdr (posn-object-width-height posn))) 2)))
+      (romacs-ui-box--bounds (if (eq (car boxes) 'romacs-block) (list boxes) boxes) body
+                             (cons (- (+ (nth 1 body) (cdr (posn-x-y posn))) over) line)
+                             (frame-char-width (window-frame window))))))
+
 (cl-defun romacs-ui-tag (text &key look on face (edge t) (bleed '(0 . -1)))
   "TEXT in a small rounded box within its line, in LOOK, a tone: a state, or
 a key and what it does.  Without one its text keeps its own faces, on the
