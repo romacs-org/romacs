@@ -20,7 +20,7 @@ const QUIT: &str = "(lambda (form) (let ((inhibit-message t)) (message \"Quit du
 const STUCK: Duration = Duration::from_secs(1);
 
 /// What a mutator knows of these calls.
-#[derive(Default)]
+#[derive(Default, romacs_snapshot::Snapshot)]
 pub(crate) struct HostLisp {
     /// One has not ended (`Vm::in_host_lisp`).
     running: bool,
