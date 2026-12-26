@@ -59,7 +59,8 @@
    ((equal method "tags")
     (romacs-agent-rpc-result
      id (romacs-agent-rpc-object
-         "tags" (vector (romacs-agent-rpc-object "tag" "project" "threads" 3)
+         "tags" (vector (romacs-agent-rpc-object "tag" "inbox" "threads" 4)
+                        (romacs-agent-rpc-object "tag" "project" "threads" 3)
                         (romacs-agent-rpc-object "tag" "travel" "threads" 2))
          "folders" [])))
    (t (romacs-mail-tests--default-handler method params id))))
@@ -570,19 +571,24 @@ the shown file's, by Message-ID and digest."
 
 ;;; Home
 
-(ert-deftest romacs-mail-desktop-home-comes-back-on-its-row ()
+(defun romacs-mail-desktop-tests--home-on (name)
+  "Mail's home, with its tags read, on the item NAME."
+  (unless (get-buffer romacs-mail-home-buffer-name) (romacs-mail))
+  (set-buffer romacs-mail-home-buffer-name)
+  (should (romacs-mail-tests--wait (lambda () (romacs-page--find '(tags "tag:travel")))))
+  (apply #'romacs-page-goto name))
+
+(ert-deftest romacs-mail-desktop-home-comes-back-on-its-item ()
+  "Also on one of the tags, which come late, that a saved search asks for too."
   (romacs-mail-desktop-tests--with
-    (romacs-mail)
-    (set-buffer romacs-mail-home-buffer-name)
-    (should (romacs-mail-tests--wait (lambda () (romacs-mail-home--find-span 'romacs-mail-search-query "tag:travel"))))
-    (dolist (query '("*" "tag:travel"))
-      (romacs-desktop-view-goto (car (romacs-mail-home--find-span 'romacs-mail-search-query query)))
+    (dolist (name '((saved (:name "All" :query "*")) (tags "tag:travel") (tags "tag:inbox") (saved (:name "Inbox" :query "tag:inbox"))))
+      (should (romacs-mail-desktop-tests--home-on name))
       (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))))
         (setq romacs-mail--tag-counts nil)
         (romacs-mail-desktop-tests--asks 1 "status"
           (romacs-mail-desktop-tests--show buffer)
           (romacs-mail-desktop-tests--settled buffer))
-        (should (equal (get-text-property (point) 'romacs-mail-search-query) query))
+        (should (equal (romacs-page-selected-name) name))
         (should (= (window-point) (point)))
         (should (equal (buffer-name) romacs-mail-home-buffer-name))
         (accept-process-output nil 0.05)))))
