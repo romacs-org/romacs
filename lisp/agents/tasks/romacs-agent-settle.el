@@ -35,7 +35,7 @@
            (if (and (not (plist-get (romacs-agent-options session) :parent))
                     (not (romacs-agent-item-messages item))
                     (let ((case-fold-search nil))
-                      (string-match-p "^/settle[[:space:]]*\\'" (romacs-agent-item-text item))))
+                      (string-match-p "^/settle[ \t\n\r]*\\'" (romacs-agent-item-text item))))
                (puthash session 'allowed romacs-agent-settle--grants)
              (remhash session romacs-agent-settle--grants)))
           ((integerp (gethash session romacs-agent-settle--grants))
