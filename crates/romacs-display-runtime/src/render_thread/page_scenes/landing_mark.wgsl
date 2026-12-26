@@ -14,7 +14,7 @@
 // around the mark in logical pixels, u7.x the key light as 0xRRGGBB (the
 // theme's `romacs-landing-mark', landing.rs key_light), u7.y the ribbon
 // accent as 0xRRGGBB (-1 for a plain mark). Rust prepends FIELD_HALF and
-// MARK_HALF.  The output is straight alpha.
+// MARK_HALF.  The output is premultiplied.
 
 const FIELD_RANGE: f32 = 0.35;
 const DEPTH: f32 = 0.14;
@@ -325,5 +325,5 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
             }
         }
     }
-    return vec4<f32>(out.rgb / max(out.a, 1e-4), out.a);
+    return out;
 }

@@ -23,9 +23,9 @@
 ;; `completion-ignore-case' decides.  Case folds through the buffer's
 ;; case table.  Accents never hide a match: `καφες' finds "καφές".
 ;; Matches sort best first: by fzf's score, then those that match as
-;; typed, then shorter, then in the table's order, through the metadata's sort functions as
-;; GNU's `flex' sorts (`completion--adjust-metadata').  Highlighting
-;; follows `completion-lazy-hilit'.  ledger/divergences VM2-FZF.
+;; typed, then shorter, then in the table's order, through the metadata's
+;; sort functions as GNU's `flex' sorts (`completion--adjust-metadata').
+;; Highlighting follows `completion-lazy-hilit'.  ledger/divergences VM2-FZF.
 
 ;;; Code:
 

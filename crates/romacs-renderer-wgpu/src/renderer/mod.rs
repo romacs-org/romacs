@@ -48,7 +48,6 @@ mod resources;
 mod rows;
 pub use rows::RowCache;
 pub use glyph_pass::GlyphPicture;
-mod scene_placements;
 mod scissor;
 mod snapshot_pool;
 pub(crate) use snapshot_pool::{SnapshotPool, SnapshotResources};
@@ -59,6 +58,7 @@ mod stats;
 mod svg_mask;
 mod tree_connector;
 mod ui_overlays;
+mod wordmark;
 pub(crate) use resources::*;
 pub use stats::*;
 
@@ -78,8 +78,6 @@ pub struct WgpuRenderer {
     pub(super) models: models::ModelCache,
     /// Document surfaces and their page pictures (document/mod.rs).
     pub(super) documents: documents::DocumentCache,
-    /// Scene placements drawn into surfaces (`scene_placements.rs`).
-    pub(super) scene_placements: scene_placements::ScenePlacements,
     /// Bounded asynchronous timestamp queries for frame-content passes.
     pub(super) root_gpu_timer: crate::root_gpu_timing::RootGpuTimer,
     /// Pane chrome quads the root passes drew since the last take.
@@ -187,13 +185,12 @@ impl WgpuRenderer {
             draw_parameters: draw::DrawParameterCache::new(bind_group_layout),
             submissions: frame_submission::FrameSubmissions::default(),
             films: films::FramePlay::default(),
-            caches: RenderCaches { image: image_cache, surface: shader_surface_cache, mark_masks: std::collections::VecDeque::default() },
+            caches: RenderCaches { image: image_cache, surface: shader_surface_cache, mark_masks: std::collections::VecDeque::default(), word_masks: std::collections::VecDeque::default() },
             root_gpu_timer,
             pane_quads: 0,
             arenas: VertexArenas::new(),
             models: models::ModelCache::new(),
             documents: documents::DocumentCache::default(),
-            scene_placements: scene_placements::ScenePlacements::default(),
             media_limit: DEFAULT_MEDIA_LIMIT,
             snapshots: SnapshotPool::new(GpuBudget::new()),
             scale_factor,

@@ -32,7 +32,7 @@ pub fn user_input_root(event: &InputEvent) -> Option<u64> {
         | InputEvent::SurfaceStreamEnded { .. }
         | InputEvent::PresentationActivated { .. } => None,
         InputEvent::Key { emacs_frame_id, .. } => Some(*emacs_frame_id),
-        InputEvent::PositionedPointer(input) => Some(input.position.target_frame_id),
+        InputEvent::PositionedPointer(input) => Some(input.position.root_frame_id),
     }
 }
 

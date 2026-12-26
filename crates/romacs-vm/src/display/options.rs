@@ -145,6 +145,21 @@ impl Vm {
             _ => None,
         }
     }
+    /// Whether a window of FRAME would show other text than its last
+    /// redisplay did: another buffer, an edited one, or from another place
+    /// or height.
+    /// Its minibuffer's text is no row of a panel.
+    pub(crate) fn shows_other_text(&mut self, frame: Value) -> Result<bool> {
+        for id in self.leaf_ids(self.frame(frame)?.root)? {
+            let Some(window) = self.live_window(id) else { continue };
+            let Some(shown) = self.display_state.shown.get(&id) else { continue };
+            let w = self.window(window)?;
+            if w.mini { continue; }
+            let start = self.marker_position_value(w.start)?.integer_value();
+            if (shown.view_generation, shown.text_revision, Some(shown.key.start), shown.key.geometry.4) != (w.shows, self.text_revision(w.buffer), start, w.vscroll_px) { return Ok(true); }
+        }
+        Ok(false)
+    }
     /// Window ID's publication in FRAME, the one this paint lays out: how
     /// its display bytes map to its buffer, and what it showed of it.
     pub(crate) fn display_picture(&self, frame: &romacs_layout_input::FrameSnapshot, id: u64) -> Option<crate::TypingPicture> {
@@ -311,7 +326,7 @@ impl Vm {
         let highlight = self.known_slot(crate::known::Known::HighlightRegionFunction);
         if self.variable_value(highlight)? == self.known_symbol(crate::known::Known::NativeRegion) { return Ok(true); }
         let (key, token) = (self.known_symbol(crate::known::Known::InternalRegionOverlay), self.known_symbol(crate::known::Known::NativeRegionToken));
-        Ok(self.window(window)?.parameters.iter().find(|&&(k, _)| k == key).is_none_or(|&(_, v)| v == token))
+        Ok(self.window(window)?.parameter(key).is_none_or(|v| v == token))
     }
     pub(super) fn snapshot_region(&mut self, window: Value, buffer: Value, point: i64) -> Result<Option<std::ops::Range<usize>>> {
         if window != self.selected_window_value()? { return Ok(None); }

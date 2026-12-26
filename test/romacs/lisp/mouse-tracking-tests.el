@@ -34,7 +34,7 @@
           (should-not tip))))))
 
 (ert-deftest mouse-tracking-outside-release-does-not-dispatch-a-drag ()
-  (dolist (state '((nil nil) (t nil) (t t) (t drag-tracking)))
+  (dolist (state '((nil nil) (t nil) (t t)))
     (let ((romacs--reading-command-keys (car state))
           (track-mouse (cadr state))
           (romacs--pointer-pressed nil)
@@ -43,6 +43,30 @@
       (should-not (romacs--pointer-event '(romacs-pointer nil mouse-1 -1 -1 1)))
       (should-not romacs--pointer-pressed)
       (should-not (romacs--pointer-event '(romacs-pointer nil mouse-1 1 1 1))))))
+
+(ert-deftest mouse-tracking-outside-release-ends-a-selecting-drag ()
+  "Released over a panel, or off the frame, a drag leaves the text it
+selected, and the pointer selects no more."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "abcdefghijklm\n")
+      (let* ((romacs--reading-command-keys t) (romacs--pointer-pressed nil) (romacs--pointer-last nil)
+             (overriding-terminal-local-map nil) (pre-command-hook nil)
+             (start (list (selected-window) 3 '(16 . 5) 100))
+             (end (list (selected-window) 8 '(56 . 5) 110))
+             (keys [mouse-cancel]))
+        (mouse-drag-track (list 'down-mouse-1 start))
+        (funcall (lookup-key overriding-terminal-local-map [mouse-movement]) (list 'mouse-movement end))
+        (setq romacs--pointer-pressed (list (list "mouse-1" start 16 5 1 nil)))
+        (should (eq (romacs--pointer-event '(romacs-pointer nil mouse-1 -1 -1 1)) 'mouse-cancel))
+        (should (eq (key-binding keys) #'ignore))
+        (cl-letf (((symbol-function 'this-command-keys-vector) (lambda () keys)))
+          (run-hooks 'pre-command-hook))
+        (should-not track-mouse)
+        (should-not (lookup-key (or overriding-terminal-local-map (make-sparse-keymap)) [mouse-movement]))
+        (should (region-active-p))
+        (should (equal (list (mark) (point)) '(3 8)))))))
 
 (ert-deftest mouse-tracking-outside-release-ends-synchronous-read ()
   (let ((romacs--pointer-pressed nil)

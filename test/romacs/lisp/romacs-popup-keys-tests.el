@@ -143,20 +143,64 @@ taking keys, and `home', the window the user was in."
     (romacs-popup-take-keys menu)
     (should (= (cl-count romacs-floater--keys-map (cdr overriding-terminal-local-map)) 1))))
 
-(ert-deftest romacs-popup-keys-outside-pointer-and-wheel-dismiss ()
+(defun romacs-popup-keys-tests--mouse (name window at)
+  "A mouse event NAME on WINDOW's text at AT, as a key sequence."
+  (romacs--pointer-name nil 1 (symbol-name name))
+  (vector (list name (list window at '(0 . 0) 0))))
+
+(ert-deftest romacs-popup-keys-a-click-outside-only-ends-the-menu ()
   (romacs-popup-keys-tests--with
-    (let* ((other (selected-window))
-           (click (vector (list 'mouse-1 (list other 1 '(0 . 0) 0))))
-           (wheel (vector (list 'wheel-down (list other 1 '(0 . 0) 0))))
-           (inside (vector (list 'mouse-1 (list window 1 '(0 . 0) 0)))))
-      (should (romacs-floater--outside-mouse-p click window))
-      (should (romacs-floater--outside-mouse-p wheel window))
-      (should-not (romacs-floater--outside-mouse-p inside window))
-      (let ((unread-command-events nil))
-        (romacs-floater--menu-key click)
-        (should (equal hidden (list menu)))
-        (should-not romacs-floater--keys-buffer)
-        (should (equal unread-command-events (romacs-popup-keys-tests--unrecorded click)))))))
+    (let ((unread-command-events nil)
+          (romacs--pointer-pressed (list (list "mouse-1" (list home 1 '(0 . 0) 0) 0 0 1 nil))))
+      (romacs-floater--menu-key (romacs-popup-keys-tests--mouse 'down-mouse-1 home 1))
+      (should (equal hidden (list menu)))
+      (should-not romacs-floater--keys-buffer)
+      ;; Neither the press nor its release reaches the text under it.
+      (should-not unread-command-events)
+      (should-not romacs--pointer-pressed))))
+
+(ert-deftest romacs-popup-keys-a-wheel-outside-goes-on ()
+  (romacs-popup-keys-tests--with
+    (let ((unread-command-events nil) (wheel (romacs-popup-keys-tests--mouse 'wheel-down home 1)))
+      (romacs-floater--menu-key wheel)
+      (should (equal hidden (list menu)))
+      (should (equal unread-command-events (romacs-popup-keys-tests--unrecorded wheel))))))
+
+(ert-deftest romacs-popup-keys-a-click-chooses-the-row-it-pressed ()
+  (romacs-popup-keys-tests--with
+    (let (chosen)
+      (cl-flet ((mouse (name at)
+                  (let* ((keys (romacs-popup-keys-tests--mouse name window at))
+                         (last-input-event (aref keys 0)))
+                    (romacs-floater--menu-key keys))))
+        (with-current-buffer menu
+          (setq romacs-floater-row-function
+                (lambda (at) (save-excursion (goto-char at) (and (< (pos-bol) 9) (pos-bol)))))
+          (use-local-map (define-keymap "RET" (lambda () (interactive) (push (point) chosen)))))
+        ;; Two is pressed: point goes there, and only its own release chooses.
+        (mouse 'down-mouse-1 6)
+        (should (= (window-point window) 5))
+        (mouse 'mouse-1 2)
+        (mouse 'mouse-1 6)
+        (should-not chosen)
+        ;; The rows changed under the button.
+        (mouse 'down-mouse-1 6)
+        (with-current-buffer menu (save-excursion (goto-char 9) (insert "new\n")))
+        (mouse 'mouse-1 6)
+        (should-not chosen)
+        ;; Another row is the selected one.
+        (mouse 'down-mouse-1 6)
+        (set-window-point window 1)
+        (mouse 'mouse-1 6)
+        (should-not chosen)
+        ;; Off the rows, and with another button.
+        (mouse 'down-mouse-1 14) (mouse 'mouse-1 14)
+        (mouse 'down-mouse-3 6) (mouse 'mouse-3 6)
+        (should-not chosen)
+        (mouse 'down-mouse-1 6) (mouse 'mouse-1 7)
+        (should (equal chosen '(5))))
+      (should-not hidden)
+      (should (eq romacs-floater--keys-buffer menu)))))
 
 (ert-deftest romacs-popup-keys-dismiss-ends-keys-and-hides ()
   (romacs-popup-keys-tests--with
