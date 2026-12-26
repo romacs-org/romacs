@@ -37,7 +37,7 @@
 (ert-deftest romacs-mail-home-progress-brightens-its-mark-alone ()
   "What is heard of the index or a sync shows on that mark for a moment, and
 leaves the rest of its line, the other marks and what follows as they are."
-  (let* ((romacs-working--heard nil)
+  (let* ((romacs-working--heard nil) (romacs-working--news-time 0)
          (status (lambda (done)
                    (romacs-agent-rpc-object
                     "accounts" (vconcat (mapcar (lambda (name) (romacs-agent-rpc-object "name" name "state" "syncing" "error" :null "last" 1764900300))
@@ -55,17 +55,16 @@ leaves the rest of its line, the other marks and what follows as they are."
             (should (equal (mapcar (lambda (mark) (- (cdr mark) (car mark))) marks) '(4 4 4)))
             (romacs-mail-home--heard "Home")
             (should (equal (bright) '(nil nil t)))
-            (let ((romacs-working--news-time -1)) (romacs-working--unhear))
-            (setq romacs-working--heard nil)
-            (romacs-mail-home--build)
+            (romacs-working--unhear)
+            (should (equal (bright) '(nil nil nil)))
             (setf (romacs-mail--conn-status romacs-mail--conn) (funcall status 60))
             (romacs-mail-home--update-status)
             (should (equal (bright) '(t t t)))
-            ;; Below the title, all but the marks' faces is what it was.
-            (cl-flet ((rest-of (text)
-                        (pcase-dolist (`(,start . ,end) marks) (put-text-property (1- start) (1- end) 'face nil text))
-                        (substring text (1- (caar marks)))))
-              (should (equal-including-properties (rest-of (buffer-string)) (rest-of before))))))))))
+            ;; Once that is over, all below the title is what it was.
+            (romacs-working--unhear)
+            (should-not romacs-working--heard)
+            (cl-flet ((below (text) (substring text (1- (caar marks)))))
+              (should (equal-including-properties (below (buffer-string)) (below before))))))))))
 
 (ert-deftest romacs-mail-home-status-step ()
   (let ((idle '(("Work" . "idle"))) (syncing '(("Work" . "syncing"))) (two '(("Work" . "idle") ("Home" . "idle"))))

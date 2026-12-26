@@ -6,11 +6,12 @@
 ;;; Commentary:
 ;; A list: rows drawn as lines in a buffer of `romacs-list-mode' (or a mode
 ;; derived from it), under a banner (a rule, after a working mark while work
-;; runs, romacs-working.el) and over a line of key hints.  What a row is belongs to the mode: a plist with at least
-;; :id, which names it across redraws, and :kind.  The list owns drawing,
-;; point kept on its row across redraws in every window showing it, row
-;; motion past rules, columns fitted to the width, cells asked again every
-;; second while their row is live, drill-down into a level, and the banner.
+;; runs, romacs-working.el) and over a line of key hints.  What a row is
+;; belongs to the mode: a plist with at least :id, which names it across
+;; redraws, and :kind.  The list owns drawing, point kept on its row across
+;; redraws in every window showing it, row motion past rules, columns fitted
+;; to the width, cells asked again every second while their row is live,
+;; drill-down into a level, and the banner.
 ;;
 ;; A mode derived from `romacs-list-mode' sets, buffer-locally:
 ;;
@@ -99,8 +100,8 @@ follows a compact Romacs mark animated under that ID.")
   "The list's last line, a function of its width giving it, or nil for none.")
 
 (defvar-local romacs-list-banner nil
-  "Whether the list's first line is a banner: the chat's working thread
-\(romacs-working.el), moving while the list has something live.")
+  "Whether the list's first line is a banner.
+It is a rule, after a working mark while the list has something live.")
 
 (defvar-local romacs-list-live-function #'ignore
   "Whether the list's rows, its argument, have something live: its banner
@@ -258,10 +259,11 @@ native try a row, never all the rows' again."
 
 (defun romacs-list--banner (work width)
   "Return the banner's line for WORK, WIDTH columns of it.
-It is a rule, and while work runs a working mark stands before it."
+It is a rule, and while work runs a working mark stands before it where
+both fit."
   (require 'romacs-working)
-  (let ((mark (if (eq work 'idle) "" (concat (romacs-working-mark 4) " "))))
-    (concat mark (romacs-ui-rule :width (max 0 (- width (length mark))) :face romacs-list-rule-face) "\n")))
+  (let ((mark (if (or (eq work 'idle) (< width 5)) "" (concat (romacs-working-mark 4) " "))))
+    (concat mark (romacs-ui-rule :width (- width (length mark)) :face romacs-list-rule-face) "\n")))
 
 ;;; Drawing
 

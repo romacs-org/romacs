@@ -182,6 +182,9 @@ level, that colour's alone."
       (should (get-text-property 1 'romacs-film))
       ;; As wide as the rule alone.
       (should (= (string-width (car (romacs-list-tests--lines))) (string-width rule)))
+      ;; Too narrow for both, the rule alone.
+      (should (equal (mapcar (lambda (width) (string-width (string-trim-right (romacs-list--banner 'running width) "\n"))) '(1 4 5))
+                     '(1 4 5)))
       (setq romacs-list-tests--fruit '((apple red nil)))
       (funcall romacs-list-redraw-function)
       (should-not (get-text-property 1 'romacs-film)))))

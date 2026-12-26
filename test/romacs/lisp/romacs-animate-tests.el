@@ -6,7 +6,6 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-animate)
-(require 'romacs-working)
 (require 'romacs-landing)
 (require 'romacs-key-hint)
 
@@ -166,7 +165,7 @@ by, and the end that killing the buffer brings."
                                     (lambda (_) (list :start 1 :cols 1 :rows 1 :kind kind)))
               (romacs-animate-refresh 'romacs-animate-tests)
               (should (equal (mapcar #'cadr romacs-animate--elements) (list (frame-root-window child))))
-              ;; A logo or a thread stays the top-level frame's.
+              ;; A logo stays the top-level frame's.
               (setq kind '(logo 0.5 0))
               (romacs-animate-refresh 'romacs-animate-tests)
               (should-not romacs-animate--elements))
