@@ -18,9 +18,8 @@ impl Vm {
     /// BUFFER, keyed by KEY and WINDOW.  START is the buffer position (or
     /// marker) where the block's first row begins.  MOVING is t, nil (held
     /// where it is) or `still` (motion is off: its still frame).  KIND is
-    /// (logo CELL-ASPECT EPOCH [RIBBON-FACE]), (working WORK EPOCH FACE BEATS), or one a
-    /// GPU draws over the block from START's character on
-    /// (`text_overlay_kind`).
+    /// (logo CELL-ASPECT EPOCH [RIBBON-FACE]), or one a GPU draws over the
+    /// block from START's character on (`text_overlay_kind`).
     /// They travel with the frame, so each frame the display shows says
     /// which animations it has: none once the buffer is no longer shown.
     /// The block's row in WINDOW is counted here, from the window start
@@ -56,8 +55,8 @@ impl Vm {
             let text = self.shown_text(buffer).map_err(|_| "buffer required")?;
             let (byte, top, in_view) = animation_row(text, start, rows, window_start, window_rows)?;
             let kind = self.text_animation_kind(kind)?;
-            // A working thread, or a kind drawn over the text, is placed by
-            // the host where its layout lays START: a byte of the text it published.
+            // A kind drawn over the text is placed by the host where its
+            // layout lays START: a byte of the text it published.
             let anchor = if matches!(kind, TextAnimationKind::Logo { .. }) { None } else {
                 let Some(anchor) = self.display_state.published_byte(window, byte) else { continue };
                 Some(anchor)
@@ -70,12 +69,11 @@ impl Vm {
         }
         Ok(animations)
     }
-    /// The kind of a text animation entry, KIND: (logo CELL-ASPECT EPOCH [RIBBON-FACE]) or
-    /// (working WORK EPOCH FACE BEATS), its faces read as this frame
-    /// freezes, so a theme switch recolours it.
+    /// The kind of a text animation entry, KIND: (logo CELL-ASPECT EPOCH
+    /// [RIBBON-FACE]) or one of `text_overlay_kind`, its faces read as this
+    /// frame freezes, so a theme switch recolours it.
     fn text_animation_kind(&mut self, kind: Value) -> Result<TextAnimationKind> {
         let logo = self.intern("logo");
-        let working = self.intern("working");
         Ok(match self.list_values(kind)?[..] {
             [head, cell_aspect, epoch, ref ribbon @ ..] if head == logo && ribbon.len() <= 1 => {
                 let cell_aspect = self.number_value(cell_aspect).ok_or("number required")?;
@@ -86,21 +84,6 @@ impl Vm {
                     ribbon: ribbon.first().map(|&face| self.face_colour(face)).transpose()?,
                 };
                 TextAnimationKind::Logo { cell_aspect, epoch: natural(epoch)?, colours }
-            }
-            // (working WORK EPOCH FACE BEATS): lisp/ui/romacs-working.el's
-            // thread, in FACE's foreground.
-            [head, work, epoch, face, beats] if head == working => {
-                use romacs_logo::working::Work;
-                let work = match self.symbol_name_of(work).as_deref() {
-                    Some("running") => Work::Running,
-                    Some("waiting") => Work::Waiting,
-                    Some("failed") => Work::Failed,
-                    _ => Work::Idle,
-                };
-                let face = self.symbol_name_of(face).ok_or("face symbol required")?;
-                TextAnimationKind::Working { work, beats: natural(beats)?, epoch: natural(epoch)?,
-                                             colour: self.display_face(&face)?.foreground,
-                                             bead: self.display_face("default")?.foreground }
             }
             ref items => self.text_overlay_kind(items)?.ok_or("bad text animation kind")?,
         })

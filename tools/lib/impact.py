@@ -193,10 +193,9 @@ HARNESS_RULES = (
                 r'|crates/romacs-display-runtime/src/render_thread/(?:input|window_events)\.rs'
                 rf'|crates/romacs-vm/src/terminal/keys\.rs|{LIBRARY}romacs-editing\.el$'
                 r'|crates/romacs-vm-gui/harness/gui_keys_live\.py)'), 'gui_keys'),
-    # The working thread: drawn by the render thread while the main VM is busy.
-    (re.compile(rf'^(?:{LIBRARY}romacs-(?:working|animate)\.el$|crates/romacs-logo/src/working\.rs'
-                r'|crates/romacs-display-protocol/src/text_animation\.rs'
-                r'|crates/romacs-display-runtime/src/render_thread/text_animations(?:\.rs|/)'
+    # A working mark: moved by the render thread while the main VM is busy.
+    (re.compile(rf'^(?:{LIBRARY}romacs-(?:working|film|animate)\.el$|crates/romacs-motion/src/'
+                r'|crates/romacs-display-runtime/src/render_thread/playing\.rs'
                 r'|crates/romacs-vm-gui/harness/working_live\.py)'), 'working'),
     # Lisp changed in a worktree loaded into a running session (romacs-live-update).
     (re.compile(r'^(?:lisp/session/live/romacs-live[^/]*\.el|crates/romacs-vm-gui/harness/live_update_live\.py)'),
