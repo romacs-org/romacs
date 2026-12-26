@@ -162,7 +162,7 @@ impl Vm {
     /// next nested run instead of reallocating, refilling and relowering.
     pub(super) fn end_nested_execution(&mut self) {
         // A run that ends its nesting at once gave its spare back itself
-        // (`execute_args_once`): nothing is here.
+        // (`Vm::reader_call`): nothing is here.
         if self.mutator_rest.execution.registers.is_empty() && self.mutator_rest.execution.holds_nothing() {
             return;
         }
@@ -230,7 +230,7 @@ fn execute_args_on(vm: &mut Vm, entry: Entry<'_>, floor: usize, once: bool) -> R
 /// Obtain the register file and lowered code for this entry: the VM's
 /// current program, or, in a run nested in one (whose registers are set
 /// aside), a spare (true), which a single-entry run gives straight back
-/// (`execute_args_once`).
+/// (`Vm::reader_call`).
 /// A failed lowering returns the program to the VM for its next entry.
 fn lower_entry_program(vm: &mut Vm, function: usize) -> Result<(Program, bool)> {
     let rest = &mut vm.mutator_rest;
@@ -501,7 +501,7 @@ pub(super) fn finish(engine: &mut Engine<'_>, marks: Marks, mut value: Value, mu
 /// The program a finished engine ran, its file given back with how far its
 /// run wrote (`Program::dirty`, cleared by the next collection): back among
 /// the spares when it ends its nesting at once (`give_back`,
-/// `execute_args_once`), else the VM's current program.
+/// `Vm::reader_call`), else the VM's current program.
 fn put_back_program(engine: &mut Engine<'_>, give_back: bool) {
     // Every write raises `stack_used` (frames, continuation layouts, apply's
     // spreads): the file goes back with that extent (`Registers::leave`).

@@ -44,6 +44,12 @@ impl Engine<'_> {
         self.failed_eval_depth = eval_depth;
         true
     }
+
+    /// Take the search state of this engine's escape: whether the hook has
+    /// heard it, and a refused entry's depth.
+    pub(super) fn take_search(&mut self) -> (bool, Option<usize>) {
+        (std::mem::take(&mut self.escape_hooked), self.failed_eval_depth.take())
+    }
 }
 
 impl Vm {

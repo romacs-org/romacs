@@ -89,23 +89,17 @@ pub(super) fn unbind_now(e: &mut Engine<'_>, n: usize) -> Option<bool> {
     for _ in 0..n {
         // REENTRY(unbind_one, clean): only with no watchers at all: it runs no Lisp
         if e.vm.unbind_one().is_err() {
-            let signal = e.vm.take_escape();
-            return Some(record_signal(e, signal));
+            return Some(e.take_propagated_escape());
         }
     }
     Some(false)
 }
 
-fn record_signal(e: &mut Engine<'_>, signal: Option<Escape>) -> bool {
-    let Some(signal) = signal else { return false };
-    e.escape = Some(signal);
-    true
-}
 /// `unbind_now`'s lend: the unlet watchers may collect. True when a restore
 /// signalled; its escape is then the pending one.
 pub(super) fn unbind_lent<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, n: usize) -> bool {
     // REENTRY(unbind, suspended): `lend::unbind', which takes the permission
-    lend::unbind(m, gc, n, (), |e, (), signal| record_signal(e, signal))
+    lend::unbind(m, gc, n, (), |e, (), failed| failed && e.take_propagated_escape())
 }
 /// Unbind N from orchestration: in a leaf when nothing is trapped, else lent.
 /// True when a restore signalled; its escape is then the pending one.
@@ -395,12 +389,12 @@ fn begin_unwind(e: &mut Engine<'_>, (): ()) {
 fn route_escape<'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (): ()) -> Option<usize> {
     // What the native call that escaped queued came before its escape.
     drain_writes(&mut m, gc.by_ref());
-    let (mut original, failed_depth, hooked) = m.leaf((), |e, ()| {
+    let (mut original, (hooked, failed_depth)) = m.leaf((), |e, ()| {
         let original = e.error.take();
         if e.escape.is_none() {
             e.escape = Some(unrouted(e, original.as_deref()));
         }
-        (original, e.failed_eval_depth.take(), std::mem::take(&mut e.escape_hooked))
+        (original, e.take_search())
     });
     if prepare_signal(&mut m, gc.by_ref(), hooked, failed_depth) { original = None; }
     // Marked a throw only if no handler-bind or debugger replaced it.
@@ -418,7 +412,8 @@ fn route_escape<'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (): ()) -> Opti
         // a saved integer forwarding can replace the pending escape.
         while let Some(n) = m.leaf((), |e, ()| (e.controls.len() > e.controls_base).then(|| e.vm.mutator.dynamic.len() - e.controls.last().unwrap().dynamic)) {
             if unbind_from(&mut m, gc.by_ref(), n) {
-                prepare_signal(&mut m, gc.by_ref(), false, None);
+                let (hooked, failed_depth) = m.leaf((), |e, ()| e.take_search());
+                prepare_signal(&mut m, gc.by_ref(), hooked, failed_depth);
                 original = None;
                 continue;
             }
@@ -440,7 +435,8 @@ fn route_escape<'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (): ()) -> Opti
         }
         let n = m.leaf((), |e, ()| e.vm.mutator.dynamic.len() - e.dynamic);
         if unbind_from(&mut m, gc.by_ref(), n) {
-            prepare_signal(&mut m, gc.by_ref(), false, None);
+            let (hooked, failed_depth) = m.leaf((), |e, ()| e.take_search());
+            prepare_signal(&mut m, gc.by_ref(), hooked, failed_depth);
             original = None;
             continue;
         }

@@ -211,6 +211,26 @@ fn compiler_native_stack_worker() {
     }).unwrap().join().unwrap();
 }
 
+/// A watcher refused for depth: the hook borrows its levels from the depth
+/// refused, whether a set or a `let`'s end called the watcher.
+#[test]
+fn signal_hook_borrows_from_a_refused_watchers_depth() {
+    check("(progn (defvar depth-watched 0) (defvar depth-hook-seen nil)
+      (add-variable-watcher 'depth-watched (lambda (&rest _) nil))
+      (defun depth-hook-limit (_ data) (setq depth-hook-seen (list data max-lisp-eval-depth)))
+      (defun depth-set-1 () (setq max-lisp-eval-depth 100) (setq depth-watched 1) nil)
+      (defun depth-unlet-1 () (let ((depth-watched 1)) (setq max-lisp-eval-depth 100)) nil)
+      (defmacro depth-set () (depth-set-1))
+      (defmacro depth-unlet () (depth-unlet-1))
+      (defun depth-expand (n form) (if (= n 0) (macroexpand form) (depth-expand (1- n) form)))
+      (defun depth-borrowed (form)
+        (let ((max-lisp-eval-depth 150) (lisp-eval-depth-reserve 200) (signal-hook-function #'depth-hook-limit))
+          (condition-case nil (depth-expand 110 form) (excessive-lisp-nesting nil)))
+        (- (car (cdr depth-hook-seen)) (car (car depth-hook-seen))))
+      (list (depth-borrowed '(depth-set)) (depth-borrowed '(depth-unlet))))",
+      "(20 20)", "DEPTH_HOOK_WATCHER");
+}
+
 #[test]
 fn signal_data_is_not_internal_depth_state() {
     check("(defvar depth-hook-seen nil)

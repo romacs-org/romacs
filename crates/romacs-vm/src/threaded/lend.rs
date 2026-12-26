@@ -14,7 +14,7 @@
 //! orchestration over a `Vm` (`crate::loader`, `crate::command`,
 //! `crate::host_input`) may ask.
 use super::{
-    CF_NATIVE, CallKind, Code, Continue, Engine, EntryCache, Escape, Form, Imm, Inst, K_CODE, K_F,
+    CF_NATIVE, CallKind, Code, Continue, Engine, EntryCache, Form, Imm, Inst, K_CODE, K_F,
     K_FUNCTION, K_PRIM, K_RES, K_SAVED, K_SAVED_N, NO_MARK, Op, Primitive, Program, Result, RootFrame,
     Suspended, TRAMPOLINE_ARITY, UNLISTED, Value, Vm, depth_room, execute_args, fail, native_stack_failure, prim,
     raise, release_requests, take_step,
@@ -631,22 +631,17 @@ pub(super) fn deferred_write<'a, 'b, B: Plain, R: Plain>(m: &mut Orch<'_, 'b, 'a
     let outcome = e.code_suspended(|vm| rooted_writer(vm, |vm| vm.perform_deferred(frame, i)));
     then(e, b, outcome)
 }
-/// Unbind N bindings, their unlet watchers free to collect; the first
-/// restore that signals is consumed and its escape handed to THEN, like
-/// `unbind_to`'s pop.
+/// Unbind N bindings, their unlet watchers free to collect, up to the first
+/// restore that signals, like `unbind_to`'s pop: whether one did goes to
+/// THEN, its escape still pending.
 pub(super) fn unbind<'a, 'b, B: Plain, R: Plain>(m: &mut Orch<'_, 'b, 'a>, _gc: Gc<'_, 'b>, n: usize, b: B,
-    then: impl FnOnce(&mut Engine<'a>, B, Option<Escape>) -> R + Copy + 'static) -> R {
+    then: impl FnOnce(&mut Engine<'a>, B, bool) -> R + Copy + 'static) -> R {
     let e = m.raw(&EngineKey);
-    let escape = e.code_suspended(|vm| rooted_writer(vm, |vm| {
-        for _ in 0..n {
-            // REENTRY(unbind_one, suspended): the binding stack is traced and the caller's Values are in its frame
-            if vm.unbind_one().is_err() {
-                return vm.take_escape();
-            }
-        }
-        None
+    let failed = e.code_suspended(|vm| rooted_writer(vm, |vm| {
+        // REENTRY(unbind_one, suspended): the binding stack is traced and the caller's Values are in its frame
+        (0..n).any(|_| vm.unbind_one().is_err())
     }));
-    then(e, b, escape)
+    then(e, b, failed)
 }
 
 /// Pop N bindings as an engine's exit does (`Vm::unwind`): a restore that

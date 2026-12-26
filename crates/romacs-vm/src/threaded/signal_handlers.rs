@@ -343,7 +343,7 @@ fn handler_callback<'b>(m: &mut Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, frame: Roo
         let saved_depth = e.swap_eval_depth();
         (mask, saved_depth, e.vm.max_ensure_room(200))
     });
-    let (escaped, hooked, depth) = lend::callback(m, gc.by_ref(), &frame, (), |e, (), result| {
+    let (escaped, (hooked, depth)) = lend::callback(m, gc.by_ref(), &frame, (), |e, (), result| {
         e.fatal_image_failure |= e.vm.mutator.execution_fatal;
         e.code.resize_with(e.vm.functions.len(), Code::none);
         let mut escaped = e.take_propagated_escape();
@@ -353,7 +353,7 @@ fn handler_callback<'b>(m: &mut Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, frame: Roo
             e.escape = Some(Escape::Signal(e.vm.intern("error"), data));
             escaped = true;
         }
-        (escaped, std::mem::take(&mut e.escape_hooked), e.failed_eval_depth.take())
+        (escaped, e.take_search())
     });
     m.leaf(frame, |e, frame| e.vm.drop_frame(frame));
     if escaped { prepare_signal(m, gc, hooked, depth); }
