@@ -3,12 +3,13 @@
 ;; A page (romacs-page.el) of N tags, from amidst which point moves on by a
 ;; row, in which the count of a row above them all changes, and work under them
 ;; is heard of, as in Mail's home: each step writes one item and a mark, and is
-;; laid out where the window is, however many tags there are.  A redisplay reads as many lines of the buffer
-;; as the window has rows, of 64 chips each: more than those follow the middle
-;; at both sizes, which is as far into its line, and the names are as long.
-;; What a step still grows by, 220 to 270 instructions a tag as measured, is the
-;; display's reading of the properties of a long text: Lisp here has no part
-;; in it.  To walk the tags once costs thousands.
+;; laid out where the window is, however many tags there are.  A redisplay reads
+;; as many lines of the buffer as the window has rows, of 64 chips each: more
+;; than those follow the middle at both sizes, which is as far into its line,
+;; and the names are as long.  What a step still grows by, 220 to 270
+;; instructions a tag as measured, is the display's reading of the properties
+;; of a long text: Lisp here has no part in it.  To walk the tags once costs
+;; thousands.
 
 (defun scaling--page-count (i)
   "The section `counts' as step I has it."
