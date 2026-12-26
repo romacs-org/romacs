@@ -26,9 +26,10 @@
   "Name of the `romacs-mail' home buffer.")
 
 (defconst romacs-mail-home--hints
-  '(romacs-mail-search romacs-mail-jump romacs-mail-compose romacs-mail-home-refresh
-    romacs-mail-sync romacs-mail-home-help quit-window)
-  "Commands the home view's header line names, in order.")
+  '(romacs-mail-search romacs-mail-home-help romacs-mail-jump romacs-mail-compose
+    romacs-mail-home-refresh romacs-mail-sync quit-window)
+  "Commands the home view's header line names, in order: the menu names all
+that a narrow window has no room for.")
 
 (defvar-local romacs-mail-home--counts nil
   "Hash table mapping saved-search query strings to integer counts or nil.")
@@ -37,7 +38,11 @@
   "Non-nil when mail changed since the counts and tags were last asked for.")
 
 (defvar-local romacs-mail-home--filling nil
-  "The newest fill of this restored view, whose tags alone settle it.")
+  "The newest fill of this restored view, whose tags alone settle it, or nil.
+It is a list of where the first one left point and each window.")
+
+(defvar-local romacs-mail-home--failure nil
+  "Why there was no status when last asked for, until one comes, or nil.")
 
 (defvar-local romacs-mail-home--index nil
   "What this view was last told of the index, by `romacs-mail-home--index-of'.")
@@ -117,22 +122,22 @@ on, else `built', or nil when it is unknown."
         ((< n 10000) (format "%.1fk" (/ n 1000.0)))
         (t (format "%dk" (round n 1000)))))
 
-(defun romacs-mail-home--tag (counted)
-  "The item of COUNTED, (TAG . THREADS), a dot in the colour of the tag."
-  (pcase-let ((`(,tag . ,threads) counted))
-    (romacs-page-item (concat "tag:" tag) tag
-                      ;; The tag's face has a background too, that of a list's chips.
-                      :icon (propertize "●" 'face (list :foreground (face-foreground (romacs-mail-tag-face tag) nil t)))
-                      :note (romacs-mail-home--short-count threads) :help (romacs-counted threads "thread"))))
+(defun romacs-mail-home--tag (tag threads)
+  "The item of TAG, a dot in its colour, and THREADS, nil for not known now."
+  (romacs-page-item (concat "tag:" tag) tag
+                    ;; The tag's face has a background too, that of a list's chips.
+                    :icon (propertize "●" 'face (list :foreground (face-foreground (romacs-mail-tag-face tag) nil t)))
+                    :note (and threads (romacs-mail-home--short-count threads)) :help (and threads (romacs-counted threads "thread"))))
 
 (defun romacs-mail-home--tags ()
-  "Every tag that has a thread."
-  (romacs-page-section 'tags "Tags" 'chips
-                       (cl-loop for (tag . threads) in romacs-mail--tag-counts
-                                when (and (integerp threads) (> threads 0))
-                                collect (romacs-mail-home--tag (cons tag threads)))
-                       ;; None is known before the daemon said anything.
-                       :empty (if (eq (romacs-mail-home--index-of (romacs-mail-status)) 'built) "No tags" "…")))
+  "Every tag that has a thread.  Its count waits while the index is built."
+  (let ((index (romacs-mail-home--index-of (romacs-mail-status))))
+    (romacs-page-section 'tags "Tags" 'chips
+                         (cl-loop for (tag . threads) in romacs-mail--tag-counts
+                                  when (and (integerp threads) (> threads 0))
+                                  collect (romacs-mail-home--tag tag (and (not (integerp index)) threads)))
+                         ;; None is known before the daemon said anything.
+                         :empty (if (eq index 'built) "No tags" t))))
 
 (defun romacs-mail-home--account (account)
   "The item of ACCOUNT, which is only to read."
@@ -144,22 +149,23 @@ on, else `built', or nil when it is unknown."
   "The accounts as STATUS has them."
   (romacs-page-section 'accounts "Accounts" 'rows
                        (mapcar #'romacs-mail-home--account (romacs-mail-home--account-entries status))
-                       :empty "No accounts: add one with romacs-mail-account"))
+                       :empty (if status "No accounts: add one with romacs-mail-account" t)))
 
-(defun romacs-mail-home--top (status &optional failure)
+(defun romacs-mail-home--top (status)
   "The field to search with, and under it what STATUS says of the index, or
-FAILURE, why there is no status."
-  (romacs-page-section 'search nil 'field
-                       (list (romacs-page-item '(search) "Search mail" :help "Search mail")
-                             (romacs-page-item 'summary (or failure (romacs-mail-home--format-summary status)) :action nil
-                                               :state (cond (failure 'failed) ((romacs-mail-indexing-p status) 'running))))))
+why there is none."
+  (let ((failure romacs-mail-home--failure))
+    (romacs-page-section 'search nil 'field
+                         (list (romacs-page-item '(search) "Search mail" :help "Search mail")
+                               (romacs-page-item 'summary (or failure (romacs-mail-home--format-summary status)) :action nil
+                                                 :state (cond (failure 'failed) ((romacs-mail-indexing-p status) 'running)))))))
 
 (defun romacs-mail-home--draw ()
   "Show the whole page as things are now."
   (let ((status (romacs-mail-status)))
-    (setq romacs-mail-home--index (romacs-mail-home--index-of status))
     (romacs-page-show (list (romacs-mail-home--top status) (romacs-mail-home--searches)
-                            (romacs-mail-home--tags) (romacs-mail-home--accounts status)))))
+                            (romacs-mail-home--tags) (romacs-mail-home--accounts status)))
+    (setq romacs-mail-home--index (romacs-mail-home--index-of status))))
 
 ;;; What changes on it
 
@@ -172,10 +178,10 @@ FAILURE, why there is no status."
 ;; Once the tags' own faces are derived.
 (add-hook 'romacs-chrome-faces-functions #'romacs-mail-home--on-tags t)
 
-(defun romacs-mail-home--heard (was status)
+(defun romacs-mail-home--heard (was is status)
   "Show on its mark what was heard in STATUS: of the index, where WAS files
-were indexed before, and of each account that syncs."
-  (when (and (integerp was) (integerp romacs-mail-home--index) (/= was romacs-mail-home--index))
+were indexed before and IS are now, and of each account that syncs."
+  (when (and (integerp was) (integerp is) (/= was is))
     (romacs-page-heard 'search 'summary))
   (dolist (account (romacs-mail-home--account-entries status))
     (when (romacs-mail-home--account-state account) (romacs-page-heard 'accounts (gethash "name" account)))))
@@ -183,13 +189,15 @@ were indexed before, and of each account that syncs."
 (defun romacs-mail-home--update-status ()
   "Show the daemon's status.  Counts wait while the index is built."
   (let* ((status (romacs-mail-status)) (was romacs-mail-home--index) (is (romacs-mail-home--index-of status)))
-    (setq romacs-mail-home--index is)
+    (when status (setq romacs-mail-home--failure nil))
     (romacs-page-replace (romacs-mail-home--top status))
     (romacs-page-replace (romacs-mail-home--accounts status))
     (unless (eq (integerp was) (integerp is))
       (romacs-page-replace (romacs-mail-home--searches))
       (romacs-page-replace (romacs-mail-home--tags)))
-    (romacs-mail-home--heard was status)
+    ;; Once it shows: what a quit left undone is done with the next status.
+    (setq romacs-mail-home--index is)
+    (romacs-mail-home--heard was is status)
     (when (and (integerp was) (eq is 'built)) (romacs-mail-home--fetch-counts))))
 
 ;;; Async requests and hooks
@@ -214,8 +222,8 @@ were indexed before, and of each account that syncs."
   (romacs-mail-view-request
    "status" (romacs-agent-rpc-object)
    (lambda (result err)
-     (cond (err (romacs-page-replace
-                 (romacs-mail-home--top nil (format "unavailable: %s" (romacs-mail-error-text err)))))
+     (cond (err (setq romacs-mail-home--failure (format "unavailable: %s" (romacs-mail-error-text err)))
+                (romacs-page-replace (romacs-mail-home--top nil)))
            ((hash-table-p result)
             (romacs-mail--take-status result))))))
 
@@ -327,22 +335,22 @@ Then call DONE, if given, with the error or nil."
 
 (defun romacs-mail-home--fill (_home how)
   "Draw the restored home view on the item HOW says and ask for its counts.
-A tag may come with the tags alone: point goes there then, if it is still
-where it was put, and so does each window that is."
+A tag may come with the tags alone: point goes there then, and each window,
+if it is still where it was put."
   (romacs-mail-home--draw)
-  (let* ((home (current-buffer)) (name (romacs-mail-home--name how)) (found (and name (apply #'romacs-page-goto name)))
-         (at (romacs-page-selected-name)) (fill (setq romacs-mail-home--filling (list at))))
+  (let* ((home (current-buffer)) (name (romacs-mail-home--name how))
+         (put (or romacs-mail-home--filling (romacs-page-places)))
+         ;; Where it is there already, no place is one to wait at.
+         (fill (if (and name (apply #'romacs-page-goto-from put name)) (list '(nil)) (copy-sequence put))))
+    (setq romacs-mail-home--filling fill)
     (romacs-mail-home--fetch
      (lambda (err)
        (when (and (null err) (buffer-live-p home) (eq fill (buffer-local-value 'romacs-mail-home--filling home)))
          (with-current-buffer home
-           (when (and (romacs-desktop-view-recipe) name (not found) (equal at (romacs-page-selected-name)))
-             (let ((windows (seq-filter (lambda (window) (equal at (romacs-page-selected-name window)))
-                                        (get-buffer-window-list nil nil t))))
-               (when-let* ((there (apply #'romacs-page-goto name)))
-                 (dolist (window windows) (set-window-point window there))
-                 (romacs-list-highlight))))
-           (romacs-desktop-view-settle)))))))
+           (setq romacs-mail-home--filling nil)
+           (when (romacs-desktop-view-recipe)
+             (when name (apply #'romacs-page-goto-from fill name))
+             (romacs-desktop-view-settle))))))))
 
 (romacs-desktop-view-define 'romacs-mail-home-mode
   :save #'romacs-mail-home--recipe :fill #'romacs-mail-home--fill :refresh #'romacs-mail-home-refresh)

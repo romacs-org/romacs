@@ -593,6 +593,24 @@ the shown file's, by Message-ID and digest."
         (should (equal (buffer-name) romacs-mail-home-buffer-name))
         (accept-process-output nil 0.05)))))
 
+(ert-deftest romacs-mail-desktop-home-puts-each-window-on-a-late-tag ()
+  "With nothing else to select meanwhile, too.  One that was moved stays."
+  (dolist (moves '(nil t))
+    (romacs-mail-desktop-tests--with
+      (unless moves (setq romacs-mail-saved-searches nil))
+      (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
+      (delete-other-windows)
+      (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))) (there (split-window)))
+        (setq romacs-mail--tag-counts nil)
+        (set-window-buffer there buffer)
+        (romacs-mail-desktop-tests--show buffer)
+        (should-not (romacs-page--find '(tags "tag:travel")))
+        (when moves (romacs-page-down 1))
+        (let ((here (if moves (romacs-page-selected-name) '(tags "tag:travel"))))
+          (romacs-mail-desktop-tests--settled buffer)
+          (should (equal (romacs-page-selected-name there) '(tags "tag:travel")))
+          (should (equal (romacs-page-selected-name) here)))))))
+
 (ert-deftest romacs-mail-desktop-opening-an-unseen-home-asks-once ()
   (romacs-mail-desktop-tests--with
     (romacs-mail)
