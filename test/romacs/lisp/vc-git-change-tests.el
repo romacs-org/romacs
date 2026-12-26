@@ -108,6 +108,10 @@ new mode 100755
         (should (string-match-p "^\\+keep.txt" (buffer-substring (car link) (cdr link)))))
       (should (= (cddr (car (last spans))) (point-max))))))
 
+(ert-deftest vc-git-change-reads-a-quoted-name ()
+  (should (equal (vc-git--patch-file "diff --git \"a/x\\r\\\"\\\\n\\001\" \"b/x\\r\\\"\\\\n\\001\"\nold mode 100644\n")
+                 "x\r\"\\n\1")))
+
 (ert-deftest vc-git-change-only-its-own-patch ()
   (let ((out (generate-new-buffer " *patch*")) got)
     (unwind-protect
