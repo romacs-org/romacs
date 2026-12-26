@@ -290,7 +290,6 @@ known! {
     // What the change bracket and the change protocol read (insdel.rs, change_due.rs).
     InhibitReadOnly = "inhibit-read-only",
     BufferFileName = "buffer-file-name",
-    SelectActiveRegions = "select-active-regions",
     CombineAfterChangeCalls = "combine-after-change-calls",
     RomacsCombinedChanges = "romacs--combined-changes",
     WarmRestartLockPending = "warm-restart-lock-pending",
@@ -344,8 +343,6 @@ known! {
     FirstChangeHook = "first-change-hook",
     InhibitModificationHooks = "inhibit-modification-hooks",
     UndoAutoUndoableChange = "undo-auto--undoable-change",
-    RegionExtractFunction = "region-extract-function",
-    SavedRegionSelection = "saved-region-selection",
     DeferAfterChange = "romacs--defer-after-change",
     CombineAfterChangeExecute = "romacs--combine-after-change-execute",
     ChangeLock = "romacs--change-lock",

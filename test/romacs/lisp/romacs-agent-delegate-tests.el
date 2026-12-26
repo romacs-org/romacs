@@ -1130,7 +1130,7 @@ message's record for TEXT, `interrupted' each interrupted."
          (steer (romacs-mcp--object "id" "turn/steer:4" "method" "turn/steer"
                                     "romacsMessages" (vector (romacs-agent--message-json message))
                                     "params" (romacs-mcp--object "input" (vector (romacs-agent--codex-text "late"))))))
-    (dolist (event (romacs-agent--codex-message (romacs-agent-driver-state session) steer))
+    (dolist (event (romacs-agent--codex-message (romacs-agent-driver-state session) steer nil))
       (when (eq (plist-get event :type) 'handshake) (romacs-agent--raise session event)))
     (dolist (event (romacs-agent--codex-steered (romacs-agent-driver-state session) "turn/steer:4" "no active turn"))
       (when (eq (plist-get event :type) 'handshake) (romacs-agent--raise session event)))
@@ -1139,7 +1139,7 @@ message's record for TEXT, `interrupted' each interrupted."
            (sent (romacs-agent--text-of (gethash "input" (gethash "params" line)))))
       (should (string-prefix-p "<romacs-message " sent))
       ;; Its echo: the message, as written, from the other session.
-      (let ((input (car (romacs-agent--codex-message (romacs-agent-driver-state session) line))))
+      (let ((input (car (romacs-agent--codex-message (romacs-agent-driver-state session) line nil))))
         (should (equal (plist-get input :text) "late"))
         (should (equal (plist-get (car (plist-get input :messages)) :id) (plist-get message :id)))))))
 
@@ -1234,7 +1234,7 @@ message's record for TEXT, `interrupted' each interrupted."
           (should (equal (mapcar (lambda (w) (plist-get w :state)) wakes) '("completed" "sent"))))
         (let ((object (romacs-agent--message-json wake)))
           (should (equal (gethash "state" (gethash "wake" object)) "completed"))
-          (let ((back (romacs-agent--message-of object)))
+          (let ((back (romacs-agent--message-of object nil)))
             (dolist (key '(:id :kind :from :in-reply-to :text :wake))
               (should (equal (plist-get back key) (plist-get wake key))))))))))
 
@@ -1275,7 +1275,7 @@ message's record for TEXT, `interrupted' each interrupted."
           (should (equal (plist-get answer :in-reply-to) (plist-get asked :id)))
           (should (string-search "by-user=\"true\"" (romacs-agent--message-envelope answer "X, from me")))
           (should (eq (gethash "byUser" (gethash "from" (romacs-agent--message-json answer))) t))
-          (should (plist-get (plist-get (romacs-agent--message-of (romacs-agent--message-json answer)) :from) :by-user))
+          (should (plist-get (plist-get (romacs-agent--message-of (romacs-agent--message-json answer) nil) :from) :by-user))
           (let ((replied (cl-find 'replied seen :key (lambda (e) (plist-get e :type)))))
             (should (equal (plist-get replied :message) (plist-get asked :id)))
             (should (equal (plist-get replied :reply) (gethash "messageId" record)))

@@ -22,9 +22,10 @@
 shaping's, whatever the buffer the message came from.")
 
 (defconst romacs-layer--toast-path-regexp
-  "\\(?:\\`\\|[[:space:]\"'`(]\\)\\(\\(?:/\\|~[^/[:space:]\"'`)]*/\\)[^[:space:]\"'`)]*\\)"
+  "\\(?:\\`\\|[[:space:]\n\r\"'`(]\\)\\(\\(?:/\\|~[^/[:space:]\n\r\"'`)]*/\\)[^[:space:]\n\r\"'`)]*\\)"
   "A file name in a message: an absolute or home-relative one (`~/',
-`~USER/'), after a space, a quote or a parenthesis.")
+`~USER/'), after a space, a quote or a parenthesis.  A newline is no
+`[:space:]' in a program's buffer, where a message may start.")
 
 (defun romacs-layer--toast-width (string)
   "STRING's width in the root frame's columns as the display paints it:

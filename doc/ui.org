@@ -321,7 +321,8 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   binding it does nothing.  Text one
   types in, a composer's, an input line's or a prompt's, has
   =romacs-floater-text-mouse-map= in its own: the left button places the
-  cursor and selects, and the wheel scrolls.
+  cursor and selects, the middle one pastes what was last selected, and the
+  wheel scrolls.
 - A press belongs to the layer it was made on.  Released on another frame it
   runs nothing, and a selection being dragged ends there.
 - Rows are buttons: the press selects the row, the release on that same row
@@ -403,6 +404,23 @@ Every Romacs UI surface holds to seven invariants:
    =read-string= (preserving input-method inheritance and history), and
    multi-line sessions keep their companion buffer alive without creating child
    frames so ERT suites run headlessly.
+
+** Selecting and pasting
+
+A middle click pastes what was last selected in any program (the desktop's
+primary selection), and what is selected in Romacs is offered to the others
+once the selecting ends: when the region rests for 0.1 s or its mark is
+deactivated.  Each selection is offered once, so it never takes back what
+another program selected since.  A change copies nothing: a region selected
+and changed within that time is not offered, nor is one over 4 million
+characters.  =lisp/ui/romacs-primary.el= holds both sides.
+
+No paste may hold up the keys.  A middle click marks its place and asks; the
+text goes in there when its owner answers, before anything typed meanwhile.
+An owner that says nothing for a second, or a place that is gone or read-only
+by then or outside the narrowing, gets nothing pasted, and the echo area says
+why.  In a terminal the text goes to the terminal clicked on.  =yank= waits for
+the clipboard's owner for a second at most, and =C-g= ends that wait at once.
 
 * Shared floating input primitive (=romacs-input=)
 

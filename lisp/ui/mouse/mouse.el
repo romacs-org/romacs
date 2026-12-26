@@ -2256,7 +2256,7 @@ regardless of where you click."
   (yank arg))
 
 (defun mouse-yank-primary (&optional event)
-  "Insert the primary selection,
+  "Insert the primary selection once the program that owns it answers.
 Move point to the end of the inserted text, and set mark at
 beginning.  If `mouse-yank-at-point' is non-nil, insert at point
 otherwise insert it at the position of EVENT."
@@ -2269,9 +2269,9 @@ otherwise insert it at the position of EVENT."
     (let (select-active-regions)
       (deactivate-mark)))
   (or mouse-yank-at-point (mouse-set-point event))
-  (let ((primary (gui-get-primary-selection)))
-    (push-mark)
-    (insert-for-yank primary)))
+  (romacs-primary-yank))
+
+(declare-function romacs-primary-yank "romacs-primary" ())
 
 (defun mouse-kill-ring-save (click)
   "Copy the region between point and the mouse click in the kill ring.

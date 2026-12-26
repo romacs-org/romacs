@@ -14,8 +14,8 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
   joins), `vc-git-review.el`, `vc-git-status.el`, `vc-git-log.el`,
   `vc-git-history.el`, `vc-git-ops.el`, `vc-git-blame.el`,
   `vc-git-reflog.el`, `vc-git-bisect.el`, `vc-git-rebase.el`, named `vc-git-`
-  so `vc-call-backend` finds them.  Each requires `vc-git` and no sibling;
-  `vc-git.el` requires them all after its provide.  A new part joins that list.
+  so `vc-call-backend` finds them.  Each requires `vc-git`, no sibling but the
+  pure `vc-git-change-parse.el`, and joins `vc-git.el`'s closing requires.
 
 ## The change and running git
 

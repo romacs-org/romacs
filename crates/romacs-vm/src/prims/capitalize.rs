@@ -97,12 +97,12 @@ pub(crate) fn word_flags(cx: &mut Leaf<'_>, chars: &[u32]) -> std::result::Resul
     })
 }
 
-defsubr! { name = "capitalize", gnu = "casefiddle.c:400", effect = Settings,
+defsubr! { name = "capitalize", gnu = "casefiddle.c:400", effect = Reads,
 fn capitalize(cx, object: Value) {
     cx.quittable(|cx| capitalized(cx, object, false))
 }}
 
-defsubr! { name = "upcase-initials", gnu = "casefiddle.c:418", effect = Settings,
+defsubr! { name = "upcase-initials", gnu = "casefiddle.c:418", effect = Reads,
 fn upcase_initials(cx, object: Value) {
     cx.quittable(|cx| capitalized(cx, object, true))
 }}

@@ -316,7 +316,7 @@ fn strip_embedded_absolute(
     Ok(cx.make_string(bytes[start..].to_vec(), multibyte))
 }
 
-defsubr! { name = "file-name-absolute-p", gnu = "fileio.c:2967", effect = Pure,
+defsubr! { name = "file-name-absolute-p", gnu = "fileio.c:2967", effect = Reads,
 fn file_name_absolute_p(cx, filename: Value) {
     let bytes = cx.string_bytes(filename)?;
     // SSDATA is read as a C string.
