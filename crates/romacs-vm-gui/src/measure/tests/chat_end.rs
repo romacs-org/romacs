@@ -84,3 +84,80 @@ fn a_key_near_a_chat_s_end_leaves_point() {
     says(&mut h, "more\n");
     assert_eq!(h.eval("(point)"), point);
 }
+
+/// A chat in another window, scrolled from this one, holds still and comes
+/// back as one scrolled by hand.
+#[test]
+fn a_chat_scrolled_from_another_window_leaves_its_end_and_comes_back() {
+    let mut h = chat(90);
+    h.eval("(progn (setq foot-test-chat (selected-window)) (select-window (next-window)))");
+    h.paint();
+    let on_chat = |h: &mut Hosted, form: &str| h.eval(&format!("(with-current-buffer (window-buffer foot-test-chat) {form})"));
+    let place = "(list (window-start foot-test-chat) (window-vscroll foot-test-chat t))";
+    let follows = "(= (window-point foot-test-chat) (point-max))";
+    let add = "(save-excursion (goto-char romacs-agent-log--end) (insert \"more\n\"))";
+    on_chat(&mut h, "(romacs-agent-log-foot-show-end foot-test-chat)");
+    h.paint();
+    for lines in ["1", "nil"] {
+        assert_eq!(on_chat(&mut h, follows), "t", "before {lines}");
+        h.eval(&format!("(progn (setq this-command 'scroll-other-window-down) (scroll-other-window-down {lines}))"));
+        h.paint();
+        let held = h.eval(place);
+        for _ in 0..4 {
+            on_chat(&mut h, add);
+            h.paint();
+            assert_eq!(h.eval(place), held, "up by {lines}");
+        }
+        for _ in 0..3 {
+            h.eval("(progn (setq this-command 'scroll-other-window) (condition-case nil (scroll-other-window) (error nil)))");
+            h.paint();
+        }
+    }
+    on_chat(&mut h, add);
+    h.paint();
+    assert_eq!(on_chat(&mut h, follows), "t", "back at the end");
+}
+
+/// The end comes into view under a reader who selects or searches there:
+/// point is theirs.
+#[test]
+fn a_scroll_to_the_end_leaves_a_point_in_use() {
+    for (using, back) in [("nil", true), ("(progn (setq transient-mark-mode t) (push-mark (- (point) 4) t t))", false), ("(setq isearch-mode \" Isearch\")", false)] {
+        let mut h = chat(90);
+        scrolls(&mut h, "(romacs-scroll-pixels -30)");
+        h.eval(&format!("(progn (goto-char romacs-agent-log--end) (forward-line -6) {using})"));
+        h.paint();
+        let point = h.eval("(point)");
+        scrolls(&mut h, "(romacs-scroll-pixels 30)");
+        assert_eq!(h.eval("(pos-visible-in-window-p (point-max))"), "t", "{using}");
+        assert_eq!(follows(&mut h), back, "{using}");
+        assert_eq!(h.eval("(point)") == point, !back, "{using}");
+    }
+}
+
+/// Up is away from the end, though that still shows.
+#[test]
+fn a_scroll_up_never_goes_back_to_the_end() {
+    let mut h = chat(90);
+    h.eval("(progn (setq this-command 'recenter-top-bottom) (goto-char romacs-agent-log--end) (forward-line -4) (recenter 12))");
+    h.paint();
+    let point = h.eval("(point)");
+    scrolls(&mut h, "(scroll-down 2)");
+    assert_eq!(h.eval("(pos-visible-in-window-p (point-max))"), "t");
+    assert_eq!(h.eval("(point)"), point);
+    let place = h.eval(PLACE);
+    says(&mut h, "more\n");
+    assert_eq!(h.eval(PLACE), place);
+}
+
+/// The last a narrowed chat shows is not its end.
+#[test]
+fn the_last_a_narrowed_chat_shows_is_not_its_end() {
+    let mut h = chat(90);
+    h.eval("(progn (goto-char 1) (narrow-to-region 1 401) (set-window-start nil 1) (setq this-command 'narrow-to-region))");
+    h.paint();
+    scrolls(&mut h, "(scroll-up 70)");
+    assert_eq!(h.eval("(pos-visible-in-window-p (point-max))"), "t");
+    assert_eq!(h.eval("(= (point) (point-max))"), "nil");
+    assert_eq!(h.eval("(romacs-agent-log-foot-at-end-p nil)"), "nil");
+}

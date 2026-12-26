@@ -463,7 +463,8 @@ impl Vm {
             let new_start = self.shown_centre(window, buffer, pos, None, body, 0.0)?.unwrap_or(pos);
             return Ok(Some(Visibility { start: new_start, point: pos, vscroll: Some(0) }));
         }
-        let opts2 = QueryOpts { vscroll_px: Some(vscroll), point_byte: Some(shown2.point_byte), ..base_opts };
+        // The pixels hidden are above the window's start, not above `from2`.
+        let opts2 = QueryOpts { vscroll_px: Some(if never_centre { 0 } else { vscroll }), point_byte: Some(shown2.point_byte), ..base_opts };
         let q2 = Query::JustVisible { start: if never_centre { 0 } else { shown2.start_byte() }, pos: shown2.point_byte, margin, force_start: false, never_centre };
         let Some(Reply::JustVisible(v2)) = self.query_shown(window, buffer, &shown2, opts2, q2)? else { return Ok(None) };
         Ok(Some(Visibility { start: shown_row_start(&shown2, self.shown_text(buffer)?, from2, v2.start), point: pos, vscroll: v2.vscroll.or(Some(0)) }))

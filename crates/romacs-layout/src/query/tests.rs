@@ -294,6 +294,11 @@ fn rows_centre_and_just_visible_rules() {
         assert_eq!(q_just(&mut eng, &view, &part, Query::JustVisible { start: line(10), pos: line(to), margin: 0.0, force_start: false, never_centre: false }),
             Visibility { start: line(start), point: line(to), vscroll }, "to line {to}");
     }
+    // A margin of part of a pixel leaves no row whole above the edge.
+    let mut quarter = hold.ctx(100, 94.0, LineWrap::Window, Hscroll::default());
+    quarter.vscroll_px = 4;
+    assert_eq!(q_just(&mut eng, &view, &quarter, Query::JustVisible { start: line(10), pos: line(20), margin: 30.0, force_start: false, never_centre: false }),
+        Visibility { start: line(14), point: line(20), vscroll: Some(0) });
     let tiny = hold.ctx(100, 6.0, LineWrap::Window, Hscroll::default());
     assert_eq!(q_just(&mut eng, &view, &tiny, Query::JustVisible { start: line(10), pos: line(10), margin: 0.0, force_start: false, never_centre: false }), v(line(10), line(10), false));
 }

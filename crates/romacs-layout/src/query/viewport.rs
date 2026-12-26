@@ -165,14 +165,14 @@ impl Pass<'_, '_> {
     /// a row moves by the pixels that takes, any other by whole rows.
     fn just_visible_start(&mut self, kept: &mut Kept, pos: usize, body: f32, margin: f32, at_top: bool) -> Result<(usize, u32), String> {
         let by_pixels = !at_top && self.ctx.vscroll_px > 0;
-        let (mut kept_free, mut height) = (0.0, 0.0);
+        let (mut limit, mut height) = (0.0, 0.0);
         let (top, above) = self.rows_above_while(kept, pos, |above, h, _, p_h| {
             if p_h > body { return false; }
             let eff = margin.min(((body - p_h) / 2.0).max(0.0));
-            (kept_free, height) = (eff, p_h);
-            if by_pixels { above + p_h < body - eff } else { above + h + p_h <= body - eff && (!at_top || above < eff) }
+            (limit, height) = ((body - eff).floor(), p_h);
+            if by_pixels { above + p_h < limit } else { above + h + p_h <= body - eff && (!at_top || above < eff) }
         })?;
-        Ok((top, if by_pixels { px::extent((above + height - (body - kept_free)).ceil().max(0.0)) } else { 0 }))
+        Ok((top, if by_pixels { px::extent((above + height - limit).ceil().max(0.0)) } else { 0 }))
     }
 
     fn within_height(&mut self, kept: &mut Kept, from: usize, target: usize, rem: f32, include_target: bool) -> Result<bool, String> {

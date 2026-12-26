@@ -291,3 +291,47 @@ fn motion_up_below_a_tall_row_moves_point() {
     h.paint();
     assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), format!("(5 {vscroll})"));
 }
+
+/// A first row taller than the window has nothing above it to move to:
+/// C-p shows the last of it that a key or a finger hid.
+#[test]
+fn motion_up_shows_the_top_of_a_tall_first_row() {
+    for hide in ["(romacs--line-move 1 t)", "(romacs-scroll-pixels 1)", "(romacs-scroll-pixels 7)"] {
+        let mut h = with_text(r#"(insert (propertize "X" 'display '(space :width 9 :height 200)) "\nmore\n")"#, 1);
+        h.eval(hide);
+        h.paint();
+        assert_ne!(h.eval("(window-vscroll nil t)"), "0", "{hide}");
+        assert_eq!(line_move(&mut h, -1, "next-line", true), "(t 1)", "{hide}");
+        h.paint();
+        assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), "(1 0)", "{hide}");
+    }
+}
+
+/// Point goes back up to a character shown as several rows, whose first
+/// are above the window's edge: they are shown again.
+#[test]
+fn a_string_cut_at_the_edge_shows_point_on_its_first_row() {
+    let mut h = with_text(r#"(insert "X\nb\nc\n") (dotimes (_ 90) (insert "more\n")) (put-text-property 1 2 'display "r1\nr2\nr3")"#, 1);
+    h.eval("(progn (goto-char 3) (romacs-scroll-pixels 30))");
+    h.paint();
+    assert_eq!(h.eval("(list (point) (window-start))"), "(3 1)");
+    assert_ne!(h.eval("(window-vscroll nil t)"), "0");
+    h.eval("(goto-char 1)");
+    h.paint();
+    assert_eq!(h.eval("(list (point) (window-start) (window-vscroll nil t))"), "(1 1 0)");
+}
+
+/// However much of a row above the edge was hidden, point sent a long way
+/// down is on a row the window shows.
+#[test]
+fn a_long_way_down_from_a_tall_row_shows_point() {
+    for finger in [80, 200] {
+        let mut h = with_text(r#"(insert (propertize "X" 'display '(space :width 9 :height 60)) "\n") (dotimes (i 200) (insert (propertize (format "%d\n" i) 'face 'bold)))"#, 1);
+        h.eval(&format!("(progn (setq scroll-conservatively 101) (romacs-scroll-pixels {finger}))"));
+        h.paint();
+        assert_eq!(h.eval("(window-vscroll nil t)"), finger.to_string());
+        h.eval("(progn (goto-char (point-min)) (forward-line 150))");
+        h.paint();
+        assert_eq!(h.eval("(pos-visible-in-window-p)"), "t", "{finger} px");
+    }
+}

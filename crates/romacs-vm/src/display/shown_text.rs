@@ -182,6 +182,17 @@ pub(super) fn shown_byte(segments: &[mini_window::Segment], display: usize) -> u
     buffer_of(segments, display, end)
 }
 
+/// The first buffer byte SEGMENTS begin to show at DISPLAY or after it: one
+/// whose string began before that is where the string did.
+fn first_from(segments: &[mini_window::Segment], display: usize) -> usize {
+    let at = shown_byte(segments, display);
+    if display_in(segments, at).is_none_or(|begins| begins >= display) { return at; }
+    let next = segments.partition_point(|s| s.display <= display);
+    let inside = next.checked_sub(1).is_some_and(|within| segments[within].string);
+    let after = segments[next..].iter().find(|s| !s.string || s.buffer > at).filter(|_| inside);
+    after.map_or(at + 1, |s| s.buffer.max(at + 1))
+}
+
 /// The record of END, a layout of LEN display bytes ending at the buffer
 /// byte given.
 pub(super) fn laid(
@@ -195,7 +206,8 @@ pub(super) fn laid(
     let byte = |display: usize| segments.map_or(base + display, |s| shown_byte(s, display));
     let visible_end = match end.visible_end > len { true if at_zv => usize::MAX, true => byte(len), false => byte(end.visible_end) };
     let cut = end.rows.iter().take_while(|row| row.y < 0.0).count();
-    let visible_start = if cut == 0 { 0 } else { end.rows.get(cut).map_or(usize::MAX, |row| byte(row.start)) };
+    let first = |display: usize| segments.map_or(base + display, |s| first_from(s, display));
+    let visible_start = if cut == 0 { 0 } else { end.rows.get(cut).map_or(usize::MAX, |row| first(row.start)) };
     Laid { end: byte_end, visible_start, visible_end, body_height: end.body_height, filled: Filled::of(&end.rows, end.body_height) }
 }
 

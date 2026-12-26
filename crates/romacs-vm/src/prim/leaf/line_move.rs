@@ -268,12 +268,12 @@ impl Leaf<'_> {
     /// GNU's `line-move-partial`: a single-line move over a row taller
     /// than WINDOW's text area scrolls it by one row height instead,
     /// down while its bottom is hidden (first bringing it to the top), up
-    /// while more than a row of it is scrolled away. True when it did.
+    /// while any of it is scrolled away. True when it did.
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "pixel heights, the hidden part positive")]
     fn vscroll_step(&mut self, window: Value, arg: i64) -> std::result::Result<bool, Fault> {
         let (buffer, vscroll, step) = { let w = self.vm.window(window).map_err(Fault::Error)?; (w.buffer, w.vscroll_px, self.vm.min_row_height()) };
         if buffer != self.current_buffer()? { return Ok(false); }
-        if arg < 0 && vscroll <= step { return Ok(false); }
+        if arg < 0 && vscroll == 0 { return Ok(false); }
         let body = self.vm.window_text_body_height(window).map_err(Fault::Error)?;
         if self.vm.rows_line_height(window).map_err(|e| self.vm.rows_fault(e))?.is_none_or(|h| h <= body) { return Ok(false); }
         let (begv, zv) = self.accessible_positions(buffer)?;
@@ -284,7 +284,7 @@ impl Leaf<'_> {
         if arg < 0 {
             // Scrolled by a finger, the window can begin with another row.
             if p.vpos > 0 { return Ok(false); }
-            self.vm.set_window_vscroll_px(window, vscroll - step).map_err(Fault::Error)?;
+            self.vm.set_window_vscroll_px(window, vscroll.saturating_sub(step)).map_err(Fault::Error)?;
             return Ok(true);
         }
         let hidden = p.row_y + p.row_height - body as f32;
