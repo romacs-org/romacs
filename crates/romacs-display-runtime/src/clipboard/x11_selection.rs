@@ -91,8 +91,9 @@ impl X11SelectionReader {
                 Transfer::Refused => Ok(None),
                 Transfer::TooLarge => Err("the selected text is too large to read over X11".to_owned()),
             };
-            if let Some(mime) = TextMime::choose(&names).or(names.is_empty().then_some(TextMime::Utf8String))
-                && let Some(bytes) = text(mime.as_str())?
+            let unnamed = names.is_empty().then_some((TextMime::Utf8String, TextMime::Utf8String.as_str()));
+            if let Some((mime, name)) = TextMime::choose(&names).or(unnamed)
+                && let Some(bytes) = text(name)?
             {
                 return Ok(TextRead::Text(mime.decode(&bytes)));
             }

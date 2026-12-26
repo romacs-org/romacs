@@ -32,15 +32,16 @@ fn utf8_types_win_in_offer_order_and_plain_text_is_a_fallback() {
             "UTF8_STRING",
             "text/plain;charset=utf-8"
         ])),
-        Some(TextMime::Utf8String)
+        Some((TextMime::Utf8String, "UTF8_STRING"))
     );
+    // Asked for by the name it was offered under.
     assert_eq!(
-        TextMime::choose(&offered(&["TEXT", "text/plain;charset=utf-8"])),
-        Some(TextMime::TextPlainUtf8)
+        TextMime::choose(&offered(&["TEXT", "text/plain;charset=UTF-8"])),
+        Some((TextMime::TextPlainUtf8, "text/plain;charset=UTF-8"))
     );
     assert_eq!(
         TextMime::choose(&offered(&["image/png", "text/plain"])),
-        Some(TextMime::TextPlain)
+        Some((TextMime::TextPlain, "text/plain"))
     );
 }
 
@@ -130,7 +131,7 @@ fn text_mime_spellings_round_trip_exactly() {
     ] {
         assert_eq!(mime.as_str(), spelling);
         assert_eq!(spelling.parse::<TextMime>(), Ok(mime));
-        assert_eq!(TextMime::choose(&offered(&[spelling])), Some(mime));
+        assert_eq!(TextMime::choose(&offered(&[spelling])), Some((mime, spelling)));
     }
 }
 
@@ -142,7 +143,6 @@ fn text_mime_recognition_does_not_accept_aliases_or_normalize_names() {
         "TextPlain",
         "utf8_string",
         "TEXT/PLAIN",
-        "text/plain;charset=UTF-8",
         " text/plain",
         "text/plain ",
         "text/plain; charset=utf-8",

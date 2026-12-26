@@ -437,7 +437,8 @@ enum DataControl {
 }
 
 /// READ's value, made on a thread of its own, or an error at DEADLINE: the
-/// thread then goes on alone, and holds up nothing asked after it.
+/// thread then goes on alone, and holds up nothing asked after it.  An owner
+/// that is stuck costs one per attempt, only where there is no data-control.
 #[cfg(target_os = "linux")]
 fn before<T: Send + 'static>(deadline: Instant, read: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     let (done, answer) = crossbeam_channel::bounded(1);

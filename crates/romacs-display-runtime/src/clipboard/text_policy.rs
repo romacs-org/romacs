@@ -104,7 +104,7 @@ impl TextRead {
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
 pub(super) enum TextMime {
-    #[strum(serialize = "text/plain;charset=utf-8")]
+    #[strum(serialize = "text/plain;charset=utf-8", ascii_case_insensitive)]
     TextPlainUtf8,
     #[strum(serialize = "UTF8_STRING")]
     Utf8String,
@@ -118,16 +118,17 @@ impl TextMime {
         self.into()
     }
 
-    /// The first UTF-8 type offered, else plain text as a fallback; mirrors
-    /// smithay-clipboard's `MimeType::find_allowed` exactly, so the
-    /// data-control reader and smithay answer the same offer identically.
-    pub(super) fn choose(offered: &[String]) -> Option<Self> {
+    /// The first UTF-8 type offered, else plain text as a fallback, with the
+    /// name to ask its owner for: as it was offered.  Mirrors
+    /// smithay-clipboard's `MimeType::find_allowed`, so the data-control
+    /// reader and smithay answer the same offer identically, but for the
+    /// charset's letter case, which some owners write as `UTF-8`.
+    pub(super) fn choose(offered: &[String]) -> Option<(Self, &str)> {
         let mut fallback = None;
         for mime in offered {
             match mime.parse::<Self>() {
-                Ok(Self::TextPlainUtf8) => return Some(Self::TextPlainUtf8),
-                Ok(Self::Utf8String) => return Some(Self::Utf8String),
-                Ok(Self::TextPlain) => fallback = Some(Self::TextPlain),
+                Ok(Self::TextPlain) => fallback = Some((Self::TextPlain, mime.as_str())),
+                Ok(utf8) => return Some((utf8, mime)),
                 Err(_) => {}
             }
         }

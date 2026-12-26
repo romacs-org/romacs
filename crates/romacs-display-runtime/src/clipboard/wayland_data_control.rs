@@ -156,11 +156,12 @@ impl DataControlReader {
             let Some(offer) = selection else {
                 return Ok(TextRead::NoSelection);
             };
-            let Some(mime) = TextMime::choose(&offer_mimes(offer)) else {
+            let offered = offer_mimes(offer);
+            let Some((mime, name)) = TextMime::choose(&offered) else {
                 return Ok(TextRead::TargetUnavailable);
             };
             let bytes = reader
-                .transfer(offer, mime.as_str(), usize::MAX, deadline)?
+                .transfer(offer, name, usize::MAX, deadline)?
                 .ok_or("data-control text transfer exceeded memory")?;
             Ok(TextRead::Text(mime.decode(&bytes)))
         })
