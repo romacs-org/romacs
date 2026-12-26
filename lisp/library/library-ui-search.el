@@ -309,12 +309,24 @@ columns of the search line and END the column here its text ends at.")
 
 (defvar-local library-ui-search--note nil "The overlay with what is at the input's right.")
 
+(defun library-ui-search--clear-note ()
+  "Say nothing at the input's right."
+  (when library-ui-search--note (delete-overlay library-ui-search--note))
+  (setq library-ui-search--note nil))
+
+(defun library-ui-search--told-p ()
+  "Whether a message is after the input, which with the note would not fit."
+  (seq-some (lambda (overlay)
+              (and (overlay-get overlay 'after-string)
+                   (not (memq overlay (cons library-ui-search--note library-ui-search--overlays)))))
+            (overlays-in (point-max) (point-max))))
+
 (defun library-ui-search--draw-note ()
   "Say at the input's right what the search line says there, while the input
-is not near that."
-  (when library-ui-search--note (delete-overlay library-ui-search--note))
+is not near that and has nothing else after it, as a message."
+  (library-ui-search--clear-note)
   (pcase-let ((`(,count ,width ,end) library-ui-search--count) (`(,columns . ,ignored) library-ui-search--drawn-as))
-    (when width
+    (when (and width (not (library-ui-search--told-p)))
       (let* ((note (library-ui-search--notes ignored count width))
              (gap (- end columns (string-width note))))
         (when (>= gap 3)
@@ -377,6 +389,8 @@ painted.  Returns a function that ends this."
               (lambda ()
                 (let ((input (list (minibuffer-contents-no-properties)
                                    (- (point) (minibuffer-prompt-end)))))
+                  (when (or (not library-ui-search--note) (library-ui-search--told-p))
+                    (library-ui-search--draw-note))
                   (unless (equal input shown)
                     (when timer (cancel-timer timer))
                     (library-ui-search--draw hint)

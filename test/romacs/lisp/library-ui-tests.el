@@ -566,16 +566,19 @@ cursor is on."
                        (list (list (substring line 1) 27) (list (substring line 1) 4) (list (substring line 1) 6) (list (substring line 1) 15))))
         (should (equal empty "type:book tag:topic …"))))))
 
-;; Defect: the count is an old one, or over what is typed, or has it wrap.
+;; Defect: the count is an old one, or over what is typed, or has that or a message
+;; after it wrap.
 (ert-deftest library-ui-a-search-says-how-many-as-it-is-typed ()
   (library-ui-tests--with (library-ui-tests--books 3)
-    (let ((seen nil) (room (library-ui-search--inner (library-ui-width))))
+    (let ((seen nil) (told nil) (room (library-ui-search--inner (library-ui-width))))
       (minibuffer-with-setup-hook
           (lambda ()
             (local-set-key [f5] (lambda () (interactive) (library-ui-tests--painted)
-                                  (push (car (library-ui-tests--input)) seen))))
+                                  (push (car (library-ui-tests--input)) seen)))
+            (local-set-key [f6] (lambda () (interactive) (minibuffer-message "Told")
+                                  (add-hook 'post-command-hook (lambda () (push (car (library-ui-tests--input)) told)) 90 t))))
         (library-ui-tests--keys
-         (concat "/ <f5> type:book <f5> SPC 002 <f5> x <f5> "
+         (concat "/ <f5> type:book <f5> <f6> C-b C-f SPC 002 <f5> x <f5> "
                  (mapconcat #'char-to-string (make-string 30 ?z) " ") " <f5> C-g")))
       (pcase-let ((`(,long ,none ,one ,all ,empty) seen))
         (should-not (string-search "result" empty))
@@ -584,7 +587,9 @@ cursor is on."
         (should (string-suffix-p " no results" none))
         ;; Three columns are the magnifier's, and one the first box's blank.
         (dolist (line (list all one none)) (should (= (+ 4 (string-width line)) room)))
-        (should (string-suffix-p "z" long))))))
+        (should (string-suffix-p "z" long))
+        (should (string-suffix-p " [Told]" (car (last told))))
+        (should (string-suffix-p " 3 results" (car (last told 2))))))))
 
 ;; Defect: a prompt from a search opens over the Library's field too, and so does
 ;; every prompt after it, or the header has the search's keys for it.
