@@ -394,9 +394,10 @@ steers): each (TEXT IMAGES), oldest first."
         (method (gethash "method" line))
         (id (gethash "id" line)))
     (cond ((eq direction 'in)
-           (list :state state :request (unless method
-                                          (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
-                                                   (romacs-agent-approvals session)))))
+           (list :state state :sender-fields (romacs-agent--driver-sender-fields)
+                 :request (unless method
+                            (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
+                                     (romacs-agent-approvals session)))))
           ((gethash "type" line) (romacs-agent--codex-exec-context session line))
           ((and method id) (list :state state))
           ((not method)

@@ -375,7 +375,7 @@ Further mentions remain ordinary text."
       (let* ((live (romacs-agent--live-p session))
              (new-turn (and live (equal method "session/prompt") (null (plist-get state :prompt))))
              (fresh-prompt (and new-turn (null (plist-get state :subagents)))))
-        (append (list :state state
+        (append (list :state state :sender-fields (romacs-agent--driver-sender-fields)
                       :request (unless method
                                  (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
                                           (romacs-agent-approvals session))))
