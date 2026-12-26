@@ -84,6 +84,41 @@ It is stored and sent, so it is plain and ends one way on every display."
   (when-let* ((reason (romacs-agent--failure-reason value)))
     (unless (member (downcase reason) '("interrupted" "cancelled")) reason)))
 
+(defun romacs-agent-driver--sniff-image-mime (file)
+  "Sniff image MIME type from FILE's leading magic bytes, or nil."
+  (when (and (stringp file) (file-readable-p file) (not (file-directory-p file)))
+    (ignore-errors
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert-file-contents-literally file nil 0 12)
+        (let ((bytes (buffer-string)))
+          (cond
+           ((string-prefix-p "\x89PNG\r\n\x1a\n" bytes) "image/png")
+           ((string-prefix-p "\xff\xd8\xff" bytes) "image/jpeg")
+           ((or (string-prefix-p "GIF87a" bytes) (string-prefix-p "GIF89a" bytes)) "image/gif")
+           ((and (>= (length bytes) 12)
+                 (string-prefix-p "RIFF" bytes)
+                 (equal (substring bytes 8 12) "WEBP"))
+            "image/webp")))))))
+
+(defun romacs-agent-driver-image-mime (file)
+  "Return the MIME media type for image FILE.
+Sniffs leading magic bytes when FILE is readable, falling back to extension."
+  (or (romacs-agent-driver--sniff-image-mime file)
+      (pcase (downcase (or (file-name-extension file) ""))
+        ((or "jpg" "jpeg") "image/jpeg")
+        ("gif" "image/gif")
+        ("webp" "image/webp")
+        (_ "image/png"))))
+
+(defun romacs-agent-driver-image-base64 (file)
+  "Read image FILE literally and return its base64 encoding without line breaks."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (base64-encode-region (point-min) (point-max) t)
+    (buffer-string)))
+
 (defun romacs-agent-image-file-p (file)
   "Whether FILE is a regular file with an image's name, of a size to send."
   (and (string-match-p "\\.\\(?:png\\|jpe?g\\|webp\\|gif\\)\\'" file)
