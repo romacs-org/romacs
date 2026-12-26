@@ -130,6 +130,32 @@ impl PaintHost {
         self.render.maximize_primary = true;
     }
 
+    /// A descriptor of its own on the X11 connection's socket, or `None`
+    /// off X11. Only to watch the socket: Xlib alone reads and writes it.
+    ///
+    /// # Errors
+    /// The display has no handle, libX11 cannot be loaded or the process
+    /// has no descriptor left.
+    #[cfg(target_os = "linux")]
+    #[expect(unsafe_code, reason = "winit lends its Xlib display only as a raw pointer")]
+    pub fn x11_connection(&self) -> std::io::Result<Option<std::os::fd::OwnedFd>> {
+        use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+        let error = |error: &dyn std::fmt::Display| std::io::Error::other(error.to_string());
+        let owner = self.event_loop.owned_display_handle();
+        let RawDisplayHandle::Xlib(handle) = owner.display_handle().map_err(|e| error(&e))?.as_raw() else { return Ok(None) };
+        let Some(display) = handle.display else { return Ok(None) };
+        let xlib = x11_dl::xlib::Xlib::open().map_err(|e| error(&e))?;
+        // SAFETY: OWNER holds winit's connection, so the display is open
+        // and its descriptor stays open until this function returns, after
+        // the copy below. XConnectionNumber only reads the open display.
+        // UNSAFE(XConnectionNumber): winit lends its Xlib display only as a
+        // raw pointer, and Xlib its socket only as a number.
+        let socket = unsafe {
+            std::os::fd::BorrowedFd::borrow_raw((xlib.XConnectionNumber)(display.as_ptr().cast()))
+        };
+        Ok(Some(rustix::io::fcntl_dupfd_cloexec(socket, 0)?))
+    }
+
     /// Run the native event loop on this thread until the session ends,
     /// then END the session with how the loop ended. On macOS END may run
     /// inside `AppKit`'s wait on a request to quit, which the loop cannot
