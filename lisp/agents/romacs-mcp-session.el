@@ -294,7 +294,11 @@ only when asked for.")
   "BUFFER's kind: agent, chat, mail, file, directory, process or other;
 PROCESSES is the set of buffers a process has."
   (with-current-buffer buffer
-    (cond ((or (derived-mode-p 'romacs-agent-log-mode 'romacs-agent-board-mode)
+    ;; A renamed Mail view can match the agent or chat prefixes below.
+    (cond ((derived-mode-p '(romacs-mail-home-mode romacs-mail-search-mode
+                             romacs-mail-tree-mode romacs-mail-show-mode))
+           "mail")
+          ((or (derived-mode-p 'romacs-agent-log-mode 'romacs-agent-board-mode)
                (string-match-p "\\`\\*\\(agent\\|subagent\\|history\\): " (buffer-name)))
            "agent")
           ((or (derived-mode-p 'jabber-chat-mode 'jabber-roster-mode 'erc-mode)
