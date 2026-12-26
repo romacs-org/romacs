@@ -1,5 +1,4 @@
-use super::{REVEAL, Reveal, ease_out_cubic, reveal_demand};
-use crate::render_thread::frame_sched::{DemandReason, FrameCoordinator, LoopWake, NativeWindowId, PacingAction};
+use super::{REVEAL, Reveal, ease_out_cubic};
 use crate::render_thread::child_frames::{ChildDraw, ChildFrameManager};
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::frame_time::{EventTime, FrameSample, observe_platform_now};
@@ -35,10 +34,18 @@ fn manager() -> ChildFrameManager {
     frames
 }
 
+/// A frame drawn at AT, presented at once, as far as what begins and ends with
+/// it goes; whether one still moves.
+fn advance(frames: &mut ChildFrameManager, at: EventTime) -> bool {
+    frames.begin_pending(at);
+    frames.settle_shown(sample(at));
+    frames.animating()
+}
+
 #[test]
 fn a_reveal_eases_out_from_transparent_and_below_to_in_place() {
     let start = observe_platform_now();
-    let reveal = Reveal::appearing(true).at(start);
+    let reveal = Reveal::appearing(true).begun(start);
     assert_eq!(reveal, Reveal::Since { start, from: (0.0, 4.0) });
     assert_eq!(reveal.look(sample(start), 1.0), (0.0, 4.0));
     let (mid_alpha, mid_dy) = reveal.look(sample(start.plus(ms(60))), 1.0);
@@ -51,8 +58,8 @@ fn a_reveal_eases_out_from_transparent_and_below_to_in_place() {
         last = alpha;
     }
     assert_eq!(reveal.look(sample(start.plus(REVEAL)), 1.0), (1.0, 0.0));
-    assert_eq!(reveal.at(start.plus(ms(119))), reveal, "still running before its end");
-    assert_eq!(reveal.at(start.plus(REVEAL)), Reveal::Settled);
+    assert_eq!(reveal.shown(sample(start.plus(ms(119)))), reveal, "still running before its end");
+    assert_eq!(reveal.shown(sample(start.plus(REVEAL))), Reveal::Settled);
     assert_eq!(Reveal::Settled.look(sample(start), 1.0), (1.0, 0.0));
 }
 
@@ -63,11 +70,11 @@ fn only_a_new_appearance_reveals_and_updates_keep_the_reveal() {
     assert!(frames.update_frame(child(7, 100.0)));
     assert_eq!(frames.frames[&7].reveal, Reveal::appearing(true));
     let start = observe_platform_now();
-    assert!(frames.advance_reveals(start));
+    assert!(advance(&mut frames, start));
     // A resize or new content mid-reveal neither restarts nor settles it.
     assert!(frames.update_frame(child(7, 140.0)));
     assert_eq!(frames.frames[&7].reveal, Reveal::Since { start, from: (0.0, 4.0) });
-    assert!(!frames.advance_reveals(start.plus(REVEAL)));
+    assert!(!advance(&mut frames, start.plus(REVEAL)));
     assert_eq!(frames.frames[&7].reveal, Reveal::Settled);
     // Updates of a frame already shown never reveal it again.
     assert!(frames.update_frame(child(7, 90.0)));
@@ -77,8 +84,8 @@ fn only_a_new_appearance_reveals_and_updates_keep_the_reveal() {
     frames.note_drawn(ChildDraw::Live(7), sample(start.plus(REVEAL)), None);
     frames.remove_frame(7);
     let dismissed = start.plus(REVEAL.mul_f32(2.0));
-    assert!(frames.advance_reveals(dismissed), "its ghost fades");
-    assert!(!frames.advance_reveals(dismissed.plus(super::super::exit::EXIT)));
+    assert!(advance(&mut frames, dismissed), "its ghost fades");
+    assert!(!advance(&mut frames, dismissed.plus(super::super::exit::EXIT)));
     frames.update_frame(child(7, 90.0));
     assert_eq!(frames.frames[&7].reveal, Reveal::appearing(true));
 }
@@ -89,7 +96,7 @@ fn without_motion_a_frame_shows_at_once_and_running_reveals_settle() {
     frames.set_motion(false);
     frames.update_frame(child(3, 100.0));
     assert_eq!(frames.frames[&3].reveal, Reveal::Settled);
-    assert!(!frames.advance_reveals(observe_platform_now()));
+    assert!(!advance(&mut frames, observe_platform_now()));
     frames.set_motion(true);
     frames.update_frame(child(4, 100.0));
     assert!(frames.animating());
@@ -105,28 +112,11 @@ fn the_drawn_opacity_is_the_frames_own_times_its_reveal() {
     frames.set_motion(true);
     frames.update_frame(child(5, 100.0));
     let start = observe_platform_now();
-    frames.advance_reveals(start);
+    advance(&mut frames, start);
     let entry = frames.frames.get_mut(&5).unwrap();
     entry.applied_frame_alpha = 0.5;
     let (alpha, dy) = entry.drawn(sample(start.plus(ms(60))));
     assert!((alpha - 0.5 * ease_out_cubic(0.5)).abs() < 1e-4);
     assert!(dy > 0.0 && dy < 4.0);
     assert!(entry.drawn(sample(start)).0 <= 0.0, "a reveal's first instant shows nothing");
-}
-
-#[test]
-fn a_reveal_asks_for_frames_while_it_runs_and_retracts_once_settled() {
-    let start = observe_platform_now();
-    let id = NativeWindowId(1);
-    let rate = std::num::NonZeroU16::new(120);
-    let mut coordinator = FrameCoordinator::new();
-    assert_eq!(reveal_demand(&mut coordinator, id, rate, start), PacingAction::RequestRedraw);
-    assert!(coordinator.active_reasons(id).contains(&DemandReason::FiniteEffect));
-    // Still running a frame later: its next frame is scheduled at the rate.
-    reveal_demand(&mut coordinator, id, rate, start.plus(ms(1)));
-    assert!(coordinator.has_deadline(id, DemandReason::FiniteEffect));
-    // Settled: no standing demand, and nothing wakes the loop for it.
-    assert_eq!(reveal_demand(&mut coordinator, id, None, start.plus(REVEAL)), PacingAction::Sleep);
-    assert!(!coordinator.has_deadline(id, DemandReason::FiniteEffect));
-    assert_eq!(coordinator.service_deadlines(start.plus(ms(500))).wake, LoopWake::Idle);
 }

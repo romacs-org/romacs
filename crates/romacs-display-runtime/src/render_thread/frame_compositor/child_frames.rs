@@ -33,7 +33,7 @@ impl GuiFrameRenderState {
     }
 
     /// The child frames shown changed without an ingest (a frame removed,
-    /// its ghost gone): bump the scene generation and draw again.
+    /// motion turned off): bump the scene generation and draw again.
     pub(in crate::render_thread) fn note_child_scene_change(&mut self) {
         self.compositor.current_scene_generation =
             crate::render_thread::frame_state::next_scene_generation();

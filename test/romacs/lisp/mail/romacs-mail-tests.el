@@ -2903,6 +2903,7 @@ refresh, and legacy row-view clearing."
     (should (equal (romacs-mail-find--candidates "-to:ann" people nil nil) '("-to:ann@example.org"))))
   (should (equal (romacs-mail-find--candidates "tag:bug" nil '("inbox" "emacs-bugs" "unread") nil)
                  '("tag:emacs-bugs")))
+  (should (equal (romacs-mail-find--candidates "folder:εργα" nil nil '("INBOX" "Έργα/Νέα")) '("folder:Έργα/Νέα")))
   (should (equal (romacs-mail-find--candidates "date:1" nil nil nil) '("date:1y..")))
   (should (equal (romacs-mail-find--candidates "fr" nil nil nil) '("from:")))
   (should-not (romacs-mail-find--candidates "subject:x" nil nil nil))
@@ -3047,11 +3048,33 @@ refresh, and legacy row-view clearing."
     (should (string-match-p "dash" cut))
     (should (memq 'romacs-mail-match (ensure-list (get-text-property (string-search "dash" cut) 'face cut))))))
 
+(ert-deftest romacs-mail-words-are-found-and-marked-whatever-their-accents ()
+  "The filter finds a row, and its line and message are marked, at the
+places the text has: an accent of its own and an ß fold to other lengths."
+  (let ((text "Straße: Ο Αντω\u0301νης, ΑΝΤΩΝΗΣ")
+        (row (romacs-mail-tests--tree-row 1 0 0 "Ann <ann@example.org>" nil "" "Γεια σου Αντώνη" nil)))
+    (should (funcall (romacs-mail-tree--matcher "αντωνη γειά" nil) row))
+    (should-not (funcall (romacs-mail-tree--matcher "αντωνης" nil) row))
+    (let ((marked (romacs-mail-highlight text '("αντώνης" "\u0301"))))
+      (should (equal (seq-filter (lambda (i) (get-text-property i 'face marked)) (number-sequence 0 (1- (length text))))
+                     (append (number-sequence 10 17) (number-sequence 20 26)))))
+    (with-temp-buffer
+      (insert "x" text)
+      (narrow-to-region 2 (point-max))
+      (cl-flet ((marked () (sort (mapcar (lambda (ov) (buffer-substring (overlay-start ov) (overlay-end ov)))
+                                         (overlays-in (point-min) (point-max)))
+                                 #'string<)))
+        (romacs-mail-show-mark-terms '("αντωνης*" "*"))
+        (should (equal (marked) '("ΑΝΤΩΝΗΣ" "Αντω\u0301νης")))
+        (let ((romacs-mail-show--most-marks 1)) (romacs-mail-show-mark-terms '("ΑΝΤΩΝΗΣ")))
+        (should (equal (marked) '("Αντω\u0301νης")))))))
+
 (ert-deftest romacs-mail-tree-from-a-search-and-filtered-by-the-daemon ()
   "A tree opened from a search dims what it does not match; a filter's
 words go to the daemon and its lines replace the snippets."
   (let ((rows (romacs-mail-tests--tree-rows))
         (romacs-mail-tests--capabilities ["client" "seen" "search" "tag" "status" "configure" "tree" "filter" "hits" "show"]))
+    (puthash "tags" ["inbox" "Έργα"] (seq-find (lambda (row) (eql (gethash "id" row) 3)) rows))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -3095,6 +3118,18 @@ words go to the daemon and its lines replace the snippets."
         (should (equal (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible) '("m1@example.org" "m2@example.org" "m4@example.org")))
         (should (string-match-p "goes deeper" (aref (funcall romacs-mail-tree--format 2) 4)))
         (should (equal (romacs-mail-tree--marked-terms) '("dee")))
+        ;; A tag is one of the thread's, and shows the messages that have it.
+        (cl-letf (((symbol-function 'completing-read) (lambda (_prompt tags &rest _) (car (member "Έργα" tags)))))
+          (call-interactively #'romacs-mail-tree-filter-by-tag))
+        (should (equal (romacs-mail-tree--filter) "tag:Έργα"))
+        (should (equal (seq-remove (lambda (id) (gethash id romacs-mail-tree--context))
+                                   (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible))
+                       '("m3@example.org")))
+        (romacs-mail-tree-filter-by-tag "")
+        (romacs-mail-tree-filter-by-tag "εργα")
+        (should (equal (seq-remove (lambda (id) (gethash id romacs-mail-tree--context))
+                                   (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible))
+                       '("m3@example.org")))
         ;; Empty tag filter clears cleanly without setting `tag:'.
         (romacs-mail-tree-filter-by-tag "")
         (should-not (romacs-mail-tree--filter))

@@ -225,15 +225,13 @@ pub(crate) struct FaceTransitions {
     active: FxHashMap<CellKey, Transition>,
     /// No frame has drawn every transition settled yet.
     owed: bool,
-    unfocused: bool,
-    occluded: bool,
 }
 
 impl FaceTransitions {
     /// Compare FRAME, committed at NOW, with the last frame, and start a
     /// transition over DURATION for each cell that changed face in place.
     pub(crate) fn observe(&mut self, frame: &FrameGlyphBuffer, now: Instant, duration: Duration) {
-        if duration.is_zero() || self.halted() {
+        if duration.is_zero() {
             self.settle();
             return;
         }
@@ -418,20 +416,6 @@ impl FaceTransitions {
     /// Its redraws until one has drawn every transition settled.
     pub(super) fn motion(&self) -> Motion {
         if self.owed { Motion::one_shot() } else { Motion::default() }
-    }
-
-    pub(crate) fn focus(&mut self, focused: bool) {
-        self.unfocused = !focused;
-        if !focused { self.settle(); }
-    }
-
-    pub(crate) fn occlude(&mut self, occluded: bool) {
-        self.occluded = occluded;
-        if occluded { self.settle(); }
-    }
-
-    fn halted(&self) -> bool {
-        self.unfocused || self.occluded
     }
 
     /// Settle every transition now and forget the frame they started from:

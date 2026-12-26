@@ -8,8 +8,7 @@
 //!
 //! Must not: draw window chrome (that is `chrome`), pick a target view, or
 //! decide whether the frame happens. It draws onto the view it is handed and
-//! reports continued animation the only way this pass may: by marking the
-//! frame dirty, so the scheduler asks for another one.
+//! asks for no other: what moves asks the window's clock (`motion_clock`).
 //!
 //! A child frame from a stale font-catalog generation is skipped rather than
 //! drawn: its glyph indices name fonts the current atlas no longer has, and
@@ -112,9 +111,6 @@ pub(super) fn render_frame_content_overlays(
     render.compositor.child_pictures.retain(|id, _| ids.contains(id));
     render.compositor.afterglow.note_drawn(|id| id == frame.frame_placement.frame().get() || ids.contains(&id));
     render.compositor.child_frames.note_pass(sample, drawn, &unseen);
-    if render.compositor.child_frames.animating() {
-        render.mark_dirty();
-    }
     Ok(())
 }
 

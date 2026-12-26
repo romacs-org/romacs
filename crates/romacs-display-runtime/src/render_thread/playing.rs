@@ -21,21 +21,12 @@ use super::motion_clock::Motion;
 pub(crate) struct Playing {
     /// When what the last frame drew changes: none if nothing does.
     change: Option<Change<EventTime>>,
-    unfocused: bool,
-    occluded: bool,
 }
 
 impl Playing {
-    pub(super) fn focus(&mut self, focused: bool) { self.unfocused = !focused; }
-
-    pub(super) fn occlude(&mut self, occluded: bool) { self.occluded = occluded; }
-
-    /// Whether it moves here, where the display ALLOWS it.
-    fn moves(&self, allows: bool) -> bool { allows && !self.unfocused && !self.occluded }
-
-    /// What it asks of the window's clock, where the display ALLOWS motion.
-    pub(super) fn motion(&self, allows: bool) -> Motion {
-        self.change.filter(|_| self.moves(allows)).map_or_else(Motion::default, Motion::changing)
+    /// What it asks of the window's clock where it may move.
+    pub(super) fn motion(&self) -> Motion {
+        self.change.map_or_else(Motion::default, Motion::changing)
     }
 }
 
@@ -47,7 +38,7 @@ impl RenderApp {
     pub(super) fn set_play_time(&mut self, id: NativeWindowId, plan: &FramePlan) {
         let Some((renderer, window)) = self.renderer.as_mut().zip(self.frame_windows.get(id.0)) else { return };
         let (grid, at) = self.frame_coordinator.grid_at(id, plan.tick, Self::window_max_rate(window));
-        let moving = window.render.compositor.playing.moves(self.render_policy.plays_move());
+        let moving = window.render.compositor.plays(self.render_policy.plays_move());
         renderer.set_play_time(PlayTime { grid, at, moving });
     }
 
