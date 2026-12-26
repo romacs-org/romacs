@@ -184,15 +184,26 @@
         (should-not (romacs-desktop-view-recipe))))))
 
 (ert-deftest romacs-desktop-view-quit-while-filling-is-read-by-its-key ()
+  "One quit ends the fill, and nothing but its key starts another.
+In a command that is one C-g.  Between commands the first C-g is a key and
+the second quits (crates/romacs-vm-gui/tests/quit_in_host_lisp.rs)."
   (romacs-desktop-view-tests--with
     (let ((buffer (romacs-desktop-view-tests--restore record)) (romacs-desktop-view-tests--failure 'quit))
       (warm-restart--activate)
-      (should (eq 'quit (condition-case nil (romacs-desktop-view-tests--show buffer) (quit 'quit))))
+      ;; It ends the fill alone, as it does any window change function.
+      (romacs-desktop-view-tests--show buffer)
+      (dolist (next (list (get-scratch-buffer-create) buffer))
+        (romacs-desktop-view-tests--show next))
+      (should (length= romacs-desktop-view-tests--filled 1))
       (with-current-buffer buffer
+        (should (equal (buffer-string) "Reading was stopped.\ng tries again."))
         (should (equal (romacs-desktop-view-recipe) '("fruit" . 7)))
+        ;; Its key's own quit is the command's.
+        (should (eq 'quit (condition-case nil (call-interactively (key-binding "g")) (quit 'quit))))
         (setq romacs-desktop-view-tests--failure nil)
         (call-interactively (key-binding "g"))
-        (should (length= romacs-desktop-view-tests--filled 2))
+        (should (length= romacs-desktop-view-tests--filled 3))
+        (should (equal (buffer-string) "fruit at 7"))
         (should-not (romacs-desktop-view-recipe))))))
 
 (ert-deftest romacs-desktop-view-claimed-buffer-waits-no-more ()
