@@ -125,7 +125,7 @@ is asked for once; and not when the daemon left in the meantime."
         (romacs-mail-home--on-tags)
         (should (equal (notes 'tags) '("4" "12")))
         (romacs-mail-home-tests--says indexing)
-        (should (equal (list (tags) (notes 'tags)) '(("inbox" "work") (nil nil))))
+        (should (equal (list (tags) (notes 'tags)) '(("inbox" "work") ("–" " –"))))
         ;; A quit as they come back leaves it to the next status.
         (let ((stops (lambda (&rest _) (when (eq (get-text-property (point) 'romacs-page-section) 'saved) (signal 'quit nil)))))
           (add-hook 'after-change-functions stops nil t)
@@ -134,7 +134,16 @@ is asked for once; and not when the daemon left in the meantime."
         (should (equal (counts) '("–" "–")))
         (romacs-mail-home-tests--says built)
         (should (equal (list (counts) (notes 'tags)) '(("0" "12") ("4" "12"))))
-        (should (= (length asked) 4))))))
+        (should (= (length asked) 4))
+        ;; One as they go, too, though the next says what was so before.
+        (let ((stops (lambda (&rest _) (when (eq (get-text-property (point) 'romacs-page-section) 'tags) (signal 'quit nil)))))
+          (add-hook 'after-change-functions stops nil t)
+          (should (eq 'quit (condition-case nil (romacs-mail-home-tests--says indexing) (quit 'quit))))
+          (remove-hook 'after-change-functions stops t))
+        (should (equal (list (counts) (notes 'tags)) '(("–" "–") ("4" "12"))))
+        (romacs-mail-home-tests--says built)
+        (should (equal (list (counts) (notes 'tags)) '(("0" "12") ("4" "12"))))
+        (should (= (length asked) 6))))))
 
 (ert-deftest romacs-mail-home-says-why-it-has-no-status-until-one-comes ()
   "The daemon leaves as its status is waited for.  That there are no accounts

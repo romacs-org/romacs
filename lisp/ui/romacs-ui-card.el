@@ -338,7 +338,7 @@ ID is as `romacs-ui-card's.  Ends in a newline."
 
 ;;;; A page's
 
-(defconst romacs-ui-spaces '((xs . 4) (s . 8) (m . 12) (l . 16) (xl . 24))
+(defconst romacs-ui-spaces '((xs . 6) (s . 8) (m . 12) (l . 16) (xl . 24))
   "The pixels of each space a page has between and inside its boxes.")
 
 (defun romacs-ui-space (name)

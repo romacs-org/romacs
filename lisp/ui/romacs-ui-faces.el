@@ -540,12 +540,17 @@ the way to the background, where that is seen."
   "The least the fill of a selected card stands off what it is on where it has
 no outline to say so, on a dark theme: a light one's goes the other way.")
 
+(defconst romacs-ui-faces--unfocused-edge 1.9
+  "The least its outline, which a chip has, stands off that fill: seen, and far
+from the text's own colour, which is the outline where the focus is.")
+
 (defun romacs-ui-faces--unfocused (colours)
   "The attributes of the box at point of a window without the focus."
-  (let ((fill (romacs-ui-faces--selected-fill colours nil)) (glass (or (plist-get colours :glass) (plist-get colours :bg))))
-    (list 'romacs-ui-surface-selected-unfocused :foreground (romacs-ui-faces--hairline colours)
-          :background (if (romacs-ui-faces-light-p (plist-get colours :bg)) fill
-                        (romacs-ui-faces--on fill (list glass) romacs-ui-faces--unfocused-step)))))
+  (let* ((lifted (romacs-ui-faces--selected-fill colours nil)) (glass (or (plist-get colours :glass) (plist-get colours :bg)))
+         (fill (if (romacs-ui-faces-light-p (plist-get colours :bg)) lifted
+                 (romacs-ui-faces--on lifted (list glass) romacs-ui-faces--unfocused-step))))
+    (list 'romacs-ui-surface-selected-unfocused :background fill
+          :foreground (romacs-ui-faces--on (romacs-ui-faces--hairline colours) (list fill) romacs-ui-faces--unfocused-edge))))
 
 (defun romacs-ui-faces--selected (colours)
   "The attributes of the box at point from COLOURS, plain and in each tone

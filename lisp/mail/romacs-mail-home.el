@@ -45,7 +45,8 @@ It is a list of where the first one left point and each window.")
   "Why there was no status when last asked for, until one comes, or nil.")
 
 (defvar-local romacs-mail-home--index nil
-  "What this view was last told of the index, by `romacs-mail-home--index-of'.")
+  "What this view shows of the index, by `romacs-mail-home--index-of', or
+`unsure' when a change of that was cut short.")
 
 (defun romacs-mail-home--live ()
   "The home buffer, or nil: none, or one restored and not yet shown."
@@ -70,8 +71,8 @@ on, else `built', or nil when it is unknown."
          (indexing (and (hash-table-p index) (gethash "indexing" index))))
     (cond
      ((hash-table-p indexing)
-      (format "indexing %s/%s files" (or (gethash "done" indexing) 0)
-              (or (gethash "total" indexing) 0)))
+      (format "indexing %s/%s files" (romacs-grouped (or (gethash "done" indexing) 0))
+              (romacs-grouped (or (gethash "total" indexing) 0))))
      ((and (integerp threads) (integerp msgs))
       (concat (romacs-counted threads "thread") " · " (romacs-counted msgs "message")))
      (t "connecting..."))))
@@ -110,7 +111,7 @@ on, else `built', or nil when it is unknown."
          (count (and (not (romacs-mail-indexing-p (romacs-mail-status))) (gethash query romacs-mail-home--counts))))
     (romacs-page-item entry (plist-get entry :name) :action query :key (romacs-mail-home--search-key entry)
                       :icon (romacs-mail-icon (or (plist-get entry :icon) 'mail) (or (plist-get entry :face) 'romacs-icons-blue))
-                      :note (if count (number-to-string count) "–") :tone (and count (> count 0) 'strong))))
+                      :note (if count (romacs-grouped count) "–") :tone (and count (> count 0) 'strong))))
 
 (defun romacs-mail-home--searches ()
   "The saved searches: a count that arrives writes this section anew."
@@ -122,12 +123,15 @@ on, else `built', or nil when it is unknown."
         ((< n 10000) (format "%.1fk" (/ n 1000.0)))
         (t (format "%dk" (round n 1000)))))
 
-(defun romacs-mail-home--tag (tag threads)
-  "The item of TAG, a dot in its colour, and THREADS, nil for not known now."
+(defun romacs-mail-home--tag (tag threads waits)
+  "The item of TAG, a dot in its colour, and THREADS.  When that WAITS, a dash
+is where it was, as wide, so that no chip moves."
   (romacs-page-item (concat "tag:" tag) tag
                     ;; The tag's face has a background too, that of a list's chips.
                     :icon (propertize "●" 'face (list :foreground (face-foreground (romacs-mail-tag-face tag) nil t)))
-                    :note (and threads (romacs-mail-home--short-count threads)) :help (and threads (romacs-counted threads "thread"))))
+                    :note (let ((count (romacs-mail-home--short-count threads)))
+                            (if waits (string-pad "–" (string-width count) nil t) count))
+                    :help (and (not waits) (romacs-counted threads "thread"))))
 
 (defun romacs-mail-home--tags ()
   "Every tag that has a thread.  Its count waits while the index is built."
@@ -135,7 +139,7 @@ on, else `built', or nil when it is unknown."
     (romacs-page-section 'tags "Tags" 'chips
                          (cl-loop for (tag . threads) in romacs-mail--tag-counts
                                   when (and (integerp threads) (> threads 0))
-                                  collect (romacs-mail-home--tag tag (and (not (integerp index)) threads)))
+                                  collect (romacs-mail-home--tag tag threads (integerp index)))
                          ;; None is known before the daemon said anything.
                          :empty (if (eq index 'built) "No tags" t))))
 
@@ -188,17 +192,19 @@ were indexed before and IS are now, and of each account that syncs."
 
 (defun romacs-mail-home--update-status ()
   "Show the daemon's status.  Counts wait while the index is built."
-  (let* ((status (romacs-mail-status)) (was romacs-mail-home--index) (is (romacs-mail-home--index-of status)))
+  (let* ((status (romacs-mail-status)) (was romacs-mail-home--index) (is (romacs-mail-home--index-of status))
+         (turns (or (eq was 'unsure) (not (eq (integerp was) (integerp is))))))
     (when status (setq romacs-mail-home--failure nil))
     (romacs-page-replace (romacs-mail-home--top status))
     (romacs-page-replace (romacs-mail-home--accounts status))
-    (unless (eq (integerp was) (integerp is))
+    (when turns
+      ;; A quit may leave one of them written: the next status does both then.
+      (setq romacs-mail-home--index 'unsure)
       (romacs-page-replace (romacs-mail-home--searches))
       (romacs-page-replace (romacs-mail-home--tags)))
-    ;; Once it shows: what a quit left undone is done with the next status.
     (setq romacs-mail-home--index is)
     (romacs-mail-home--heard was is status)
-    (when (and (integerp was) (eq is 'built)) (romacs-mail-home--fetch-counts))))
+    (when (and turns (eq is 'built)) (romacs-mail-home--fetch-counts))))
 
 ;;; Async requests and hooks
 
