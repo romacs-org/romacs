@@ -153,9 +153,9 @@
       (should-not (local-variable-p 'warm-restart-lock-pending))
       (setq buffer-file-name nil))))
 
-;; Under `combine-after-change-calls' a change in another buffer runs the
-;; deferred batch's execution, which, as GNU's, defers it again there.
-(ert-deftest change-native-combined-changes-pass-to-the-next-buffer ()
+;; Under `combine-after-change-calls' a change in another buffer first runs
+;; the hooks of those deferred.
+(ert-deftest change-native-combined-changes-run-before-the-next-buffers ()
   (let ((log nil) (a (get-buffer-create " *change-native-combine*")))
     (with-current-buffer a
       (erase-buffer)
@@ -173,6 +173,6 @@
           (push 'body-end log))
       (combine-after-change-execute))
     (kill-buffer a)
-    (should (equal (nreverse log) '(in-b body-end)))))
+    (should (equal (nreverse log) '((a 2 3 0) in-b body-end)))))
 
 ;;; change-native-tests.el ends here

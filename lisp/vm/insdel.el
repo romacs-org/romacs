@@ -115,7 +115,8 @@ deferred changes' combined region, in their buffer, and forget them."
               (setq beg (min beg (nth 0 change)))
               (setq end (min end (nth 1 change))))
             (setq changes (cdr changes)))
-          (let ((combine-after-change-calls combine-after-change-calls)
+          ;; Run now, not deferred again among the next buffer's.
+          (let ((combine-after-change-calls nil)
                 (start (1+ beg)) (stop (- z end)))
             (romacs--signal-change start stop (- stop start growth))))))
     nil))
