@@ -5,8 +5,10 @@ use super::*;
 use crate::render_thread::RenderApp;
 use crate::render_thread::frame_sched::{DemandReason, NativeWindowId};
 use crate::render_thread::models::{frame_rate, picture_of};
+use romacs_display_protocol::call_count;
 use romacs_display_protocol::model::{ModelChange, ModelMeshSpec, ModelView};
 use romacs_display_protocol::types::SurfaceId;
+use romacs_renderer_wgpu::cost;
 use romacs_renderer_wgpu::gpu_policy::test_gpu;
 use romacs_renderer_wgpu::model::ModelStatus;
 use std::time::Instant;
@@ -89,9 +91,11 @@ fn a_model_in_a_popup_asks_its_root_once_loaded_and_at_each_turn() {
     app.redraw_written_surfaces();
     let dirty = [ROOT, OTHER].map(|id| app.frame_windows.get(id).unwrap().render.compositor.dirty);
     assert_eq!(dirty, [true, false], "the load asks the root alone");
-    // The second turn draws over a popup replayed from its kept picture.
+    // Each turn draws over a popup replayed from its kept picture.
     for step in 1..=2 {
+        let replays = call_count::of(cost::CHILD_REPLAYS);
         draw(&mut app);
+        assert_eq!(call_count::of(cost::CHILD_REPLAYS), replays + 1);
         assert!(!asks(&app, ROOT), "the root shows it");
         turn(&mut app, step);
         assert_eq!([ROOT, OTHER].map(|id| asks(&app, id)), [true, false]);

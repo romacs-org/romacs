@@ -736,6 +736,42 @@ fn a_slow_viewer_ends_on_the_last_turn() {
     assert_eq!(pace(&mut app, B, 60, at(41)), PacingAction::RequestRedraw);
 }
 
+/// A model that goes on changing keeps to its display's rate, whichever
+/// passes the loop makes between two frames: while the redraw is on its way,
+/// and once the picture is current. Mailbox presentation holds nothing back.
+/// After a rest a change draws at once.
+#[test]
+fn a_model_that_goes_on_changing_keeps_to_the_displays_rate() {
+    let ms = Duration::from_millis;
+    let mut early = Vec::new();
+    for passes @ (asked, current) in [(true, false), (false, true), (true, true)] {
+        let mut host = FakeHost::default();
+        let mut app = app_with_two_viewers(&mut host);
+        let start = observe_platform_now();
+        update(&mut app, &mut host, 1, yaw(10.0));
+        assert_eq!(pace(&mut app, A, 60, start), PacingAction::RequestRedraw);
+        if asked {
+            assert_ne!(pace(&mut app, A, 60, start.plus(ms(1))), PacingAction::RequestRedraw);
+        }
+        draw(&mut app, &mut host, A, start.plus(ms(2)));
+        if current {
+            assert_eq!(pace(&mut app, A, 60, start.plus(ms(3))), PacingAction::Sleep);
+        }
+        update(&mut app, &mut host, 2, yaw(20.0));
+        if pace(&mut app, A, 60, start.plus(ms(4))) == PacingAction::RequestRedraw {
+            early.push(passes);
+            continue;
+        }
+        let due = start.plus(ms(17));
+        assert_eq!(app.frame_coordinator.service_deadlines(due).redraw, [NativeWindowId(A)]);
+        draw(&mut app, &mut host, A, due);
+        pace(&mut app, A, 60, due);
+        update(&mut app, &mut host, 3, yaw(30.0));
+        assert_eq!(pace(&mut app, A, 60, start.plus(ms(500))), PacingAction::RequestRedraw, "after a rest");
+    }
+    assert_eq!(early, [], "drew before the period ended, by (asked, current) passes");
+}
+
 /// The model turns under a covered window, and another window's draw takes
 /// the turn. The covered one makes no wake, and draws once it is exposed:
 /// macOS and X11 may send no redraw of their own then.

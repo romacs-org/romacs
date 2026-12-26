@@ -568,11 +568,10 @@ impl FrameCoordinator {
 
     /// Withdraw a reason's demand (effect disabled, timer cancelled). Due
     /// work already merged from that reason stays merged; only its standing
-    /// deadline and phase anchor are dropped.
+    /// deadline is dropped. Its phase stays, waking nothing: a demand that
+    /// comes and goes with each frame keeps to its rate all the same.
     pub(crate) fn retract(&mut self, id: NativeWindowId, reason: DemandReason) {
-        let ws = self.window(id);
-        ws.scheduled[reason] = None;
-        ws.anchors[reason] = None;
+        self.window(id).scheduled[reason] = None;
     }
 
     pub(crate) fn has_deadline(&self, id: NativeWindowId, reason: DemandReason) -> bool {
