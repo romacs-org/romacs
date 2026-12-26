@@ -222,12 +222,12 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
              (romacs-lint-pure--note function name "is a variable it sets"))))
 
 (defun romacs-lint-pure--stored (form)
-  "When FORM stores a value in another, (TARGET . ITEM): TARGET has ITEM's too."
+  "When FORM stores a value in another, (TARGET PLACE . ITEM), ITEM at PLACE."
   (pcase form
-    (`(setcdr ,target ,tail) (cons target `(cons nil ,tail)))
-    (`(nconc ,target . ,tails) (cons `(last ,target) `(cons nil (nconc ,@tails))))
-    (`(plist-put ,target ,_ ,item . ,_) (cons `(last ,target) `(list nil ,item)))
-    ((or `(setcar ,target ,item) `(aset ,target ,_ ,item) `(puthash ,_ ,item ,target)) (cons target `(list ,item)))))
+    (`(setcdr ,target ,tail) `(,target 1 . ,tail))
+    (`(nconc ,target . ,tails) `((last ,target) 1 . (nconc ,@tails)))
+    (`(plist-put ,target ,_ ,item . ,_) `((last ,target) 2 . ,item))
+    ((or `(setcar ,target ,item) `(aset ,target ,_ ,item) `(puthash ,_ ,item ,target)) `(,target 2 . ,item))))
 
 (defun romacs-lint-pure--walk (form scope function run)
   "Note in FUNCTION what FORM, expanded, does in SCOPE, for RUN."
@@ -263,7 +263,8 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
           (walk (list table)))
          (_ (walk arguments)))
        (pcase (romacs-lint-pure--stored form)
-         (`(,target . ,item) (romacs-lint-fresh-origins target scope 0 (romacs-lint-pure--run-code run) (cons item scope))))))))
+         (`(,target ,place . ,item)
+          (romacs-lint-fresh-origins target scope 0 (romacs-lint-pure--run-code run) (cons place (cons item scope)))))))))
 
 ;;;; The functions there are
 
@@ -487,7 +488,8 @@ A library that is not followed says so by the names of its parameters."
   "The first part of the regexp FORM in SCOPE that a table decides, or nil.
 RUN has the constants it names.  SEEN are the variables it was looked for in."
   (cl-loop with seen = (or seen (make-hash-table :test #'eq))
-           for (form . scope) in (romacs-lint-fresh--values form scope (romacs-lint-pure--run-code run) seen)
+           for (form . scope) in (romacs-lint-fresh--values form scope (romacs-lint-pure--run-code run) seen
+                                                            (lambda (cell) (mapcan (lambda (at) (copy-sequence (cdr at))) (romacs-lint-fresh-cell-stored cell))))
            thereis (pcase form
                      ((pred stringp) (romacs-lint-pure--by-table form))
                      ((pred symbolp) (unless (assq form scope) (romacs-lint-pure--constant-part form run)))

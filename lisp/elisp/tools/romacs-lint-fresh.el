@@ -24,9 +24,10 @@
 
 (cl-defstruct (romacs-lint-fresh-cell (:constructor romacs-lint-fresh-cell-make) (:copier nil))
   "A lexical variable, for as long as its scope: whether it is a PARAMETER,
-and each (FORM . SCOPE) it is given in VALUES.
+each (FORM . SCOPE) it is given in VALUES, and in STORED those that were put
+in one of these, by the place they were put at.
 A scope is an alist from names to cells."
-  parameter values)
+  parameter values stored)
 
 (cl-defstruct (romacs-lint-fresh-code (:constructor romacs-lint-fresh-code-make) (:copier nil))
   "What following a value needs to know of code: the inner scope of each `let'
@@ -77,7 +78,8 @@ function returns by (NAME . PLACE), and OPEN those still being found."
 (defun romacs-lint-fresh--values (form scope code &optional seen visit)
   "Each (FORM . SCOPE) that gives FORM its value in SCOPE of CODE.
 Variables and branches are followed, up to a parameter, a call or a constant.
-A variable in SEEN is not, VISIT is called with any other."
+A variable in SEEN is not.  VISIT is called with the cell of any other, and
+gives more to follow."
   (let ((pending (list (cons form scope))) (seen (or seen (make-hash-table :test #'eq))) found)
     (while pending
       (pcase-let* ((`(,form . ,scope) (pop pending))
@@ -86,39 +88,43 @@ A variable in SEEN is not, VISIT is called with any other."
         (cond ((and cell (not (romacs-lint-fresh-cell-parameter cell)))
                (unless (gethash cell seen)
                  (puthash cell t seen)
-                 (setq pending (append (romacs-lint-fresh-cell-values cell) pending))
-                 (when visit (funcall visit cell))))
+                 (setq pending (append (romacs-lint-fresh-cell-values cell) (and visit (funcall visit cell)) pending))))
               ((eq branches 'itself) (push (cons form scope) found))
               (t (let ((inner (gethash form (romacs-lint-fresh-code-scopes code) scope)))
                    (dolist (branch branches) (push (cons branch inner) pending)))))))
     (nreverse found)))
 
 ;; One step of a search gives a list of origins and of [FORM SCOPE PLACE]s to
-;; look at next, so that each form is looked at once for each place.
+;; look at next, so that each form and variable is looked at once for each place.
+
+(defun romacs-lint-fresh--inside (cell place)
+  "The steps to what was stored in the value of CELL and is at PLACE of it."
+  (cl-loop for (at . items) in (romacs-lint-fresh-cell-stored cell)
+           when (<= at place) nconc (cl-loop for (form . scope) in items collect (vector form scope (- place (logand at -2))))))
 
 (defun romacs-lint-fresh-origins (form scope place code &optional item)
   "Where what is at PLACE in the value of FORM in SCOPE of CODE comes from.
-Each variable that holds it is given ITEM too, a (FORM . SCOPE), at that place:
-then no other function is looked into, which may not be walked yet."
-  (let ((pending (list (vector form scope place))) (seen (make-hash-table :test #'eq))
+Each variable that holds it is given ITEM too, an (AT FORM . SCOPE) stored at AT
+from there: then no other function is looked into, which may not be walked yet."
+  (let ((pending (list (vector form scope place))) (seen (make-vector (1+ romacs-lint-fresh--deepest) nil))
         (origins (make-hash-table :test #'equal))
         (code (if item (romacs-lint-fresh-code-make :scopes (romacs-lint-fresh-code-scopes code) :definition #'ignore) code)))
     (while pending
       (pcase-let ((`[,form ,scope ,place] (pop pending)))
         (if (> place romacs-lint-fresh--deepest) (puthash t t origins)
-          (pcase-dolist (`(,leaf . ,scope)
-                         (romacs-lint-fresh--values
-                          form scope code nil
-                          (and item (lambda (cell)
-                                      (unless (memq place (gethash cell seen))
-                                        (push place (gethash cell seen))
-                                        (let ((held (car item)))
-                                          (dotimes (_ (/ place 2)) (setq held `(list ,held)))
-                                          (push (cons held (cdr item)) (romacs-lint-fresh-cell-values cell))))))))
-            (unless (memq place (gethash leaf seen))
-              (push place (gethash leaf seen))
-              (dolist (step (romacs-lint-fresh--leaf leaf scope place code))
-                (if (vectorp step) (push step pending) (puthash step t origins))))))))
+          (let ((seen (with-memoization (aref seen place) (make-hash-table :test #'eq))))
+            (pcase-dolist (`(,leaf . ,scope)
+                           (romacs-lint-fresh--values
+                            form scope code seen
+                            (lambda (cell)
+                              (setq pending (nconc (romacs-lint-fresh--inside cell place) pending))
+                              (when item
+                                (push (cdr item) (alist-get (+ (car item) (logand place -2)) (romacs-lint-fresh-cell-stored cell))))
+                              nil)))
+              (unless (gethash leaf seen)
+                (puthash leaf t seen)
+                (dolist (step (romacs-lint-fresh--leaf leaf scope place code))
+                  (if (vectorp step) (push step pending) (puthash step t origins)))))))))
     (hash-table-keys origins)))
 
 (defun romacs-lint-fresh--leaf (form scope place code)

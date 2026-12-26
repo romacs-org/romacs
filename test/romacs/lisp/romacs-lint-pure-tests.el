@@ -89,6 +89,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (syntax string-match-p "(x) (string-match-p (concat \"^\" trial-word) x)")
             (syntax string-match-p "(x) (string-match-p trial-verb x)")
             (syntax string-match-p "(x) (string-match-p trial-line x)")
+            (syntax string-match-p "(x) (let ((y (list \"a\"))) (nconc y (list \"\\\\w\")) (string-match-p (string-join y) x))")
             (syntax split-string "(x) (let ((by \"[]a]\\\\\\\\\\\\S-\")) (split-string x by))")
             (argument nconc "(x) (nconc x (list 1))")
             (argument puthash "(x) (let ((y (or x (make-hash-table)))) (puthash 1 2 y) y)")
@@ -227,6 +228,18 @@ fix: pass what it gives in as an argument, or return what to do and let the call
        (add-text-properties 0 1 '(face bold) (car cell)) (setcar (cdr cell) 3) (nconc cell (list 2))))"
     ";; SMELL(signal): only the program's own tables come here."
     "(defun trial-invariant (x) (or x (error \"No x\")))")))
+
+(ert-deftest romacs-lint-pure-tests-many-stores ()
+  "Four times the stores in one value take no more than four times the steps."
+  (dolist (store '("(setcar y x)" "(puthash x x z)" "(plist-put y x x)" "(push x (cdr y))"))
+    (cl-flet ((steps (count)
+                (let ((steps 0) (step (symbol-function 'romacs-lint-fresh--branches)))
+                  (cl-letf (((symbol-function 'romacs-lint-fresh--branches) (lambda (form) (cl-incf steps) (funcall step form))))
+                    (should-not (romacs-lint-pure-tests--core
+                                 (format "(defun trial-many (x) (let ((y (list 1)) (z (make-hash-table))) %s (list y z)))"
+                                         (string-join (make-list count store) "\n")))))
+                  steps)))
+      (ert-info (store) (should (<= 1 (steps 16) (steps 64) (* 4 (steps 16))))))))
 
 (ert-deftest romacs-lint-pure-tests-other-files ()
   "A core may call another core with a pure function; of an undeclared file nothing is known."
