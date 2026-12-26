@@ -142,8 +142,8 @@
     (with-temp-buffer
       (romacs-mail-home-mode)
       (should romacs-evil-views--active)
-      (should (eq (key-binding "j") 'romacs-mail-home-next))
-      (should (eq (key-binding "k") 'romacs-mail-home-previous))
+      (should (eq (key-binding "j") 'romacs-page-down))
+      (should (eq (key-binding "k") 'romacs-page-up))
       (should (eq (key-binding "J") 'romacs-mail-jump))
       (should-not (eq (key-binding "K") 'romacs-mail-tag-jump))
       (should (eq (key-binding "g") 'romacs-mail-home-refresh))

@@ -16,7 +16,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
   at point of any view), `lisp/ui/romacs-rows.el` (sources of rows), `lisp/ui/romacs-list-rows.el` (a list of one's),
   `lisp/ui/romacs-sections.el`, `lisp/ui/romacs-tree.el` (sections whose children come as they open),
   `lisp/ui/romacs-grid.el`, `lisp/ui/romacs-truncate.el`, `lisp/ui/romacs-quantity.el`, `lisp/ui/romacs-working.el`, `lisp/ui/romacs-film.el`.
-- In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces`, `-motion` and `-showcase`.
+- In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces`, `-motion` and `-showcase`. `lisp/ui/romacs-page.el`: a screen as sections of items.
 - Reusable UI only; never imports domains (`lisp/agents/`, `lisp/packages/gnosis/`,
   `lisp/mail/`, `lisp/browser/`, `lisp/search/`).
 
@@ -32,7 +32,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
   background (`romacs-color-legible`, `romacs-theme-roles-floors`).
 - Rules are `(space ... :rule STYLE)` stretches in a foreground-only face;
   animated kinds anchor on a real character the kit inserted, never a stretch.
-- A box behind text is one `romacs-block`, which `romacs-ui-card.el` alone writes.
+- A box behind text is one `romacs-block`, which `romacs-ui-card.el` alone writes. A page's text is the same whatever windows show it.
 - A click in a layer runs only its own bindings (`doc/ui.org`, "The mouse on layers").
 - `romacs-layer-glass` nil falls back to a 1px child frame (single-line
   `romacs-input`: `read-string`); `--batch` skips frames.

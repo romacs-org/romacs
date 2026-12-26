@@ -176,7 +176,7 @@ the list has, `romacs-list-rows-held''s: with more to come it says so."
   (pcase (if stored (cons stored t) held)
     ('nil nil)
     ('(1 . t) "1 result")
-    (`(,n . ,whole) (format "%s%s results" (library-ui--count n) (if whole "" "+")))))
+    (`(,n . ,whole) (format "%s%s results" (romacs-grouped n) (if whole "" "+")))))
 
 (provide 'library-ui-results)
 ;;; library-ui-results.el ends here

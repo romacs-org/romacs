@@ -378,8 +378,37 @@ nothing, after a command, another window's selection, a scroll or a draw."
           (fundamental-mode)
           (should-not (romacs-list-tests--boxes)))))))
 
+(ert-deftest romacs-list-a-window-that-goes-leaves-no-row-behind ()
+  "A buffer has as many rows at point as windows show it.  The last one may be
+closed from elsewhere, which none of the buffer's own hooks is told, and a
+buffer drawn anew while nothing shows it has none."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert (propertize "one\n" 'row 1) (propertize "two\n" 'row 2))
+      (goto-char (point-min))
+      (romacs-list-select-setup
+       (lambda (_) (when-let* ((row (get-text-property (point) 'row))) (list (pos-bol) (1+ (pos-eol)) (list 'romacs-block :id row)))))
+      (let ((view (current-buffer)) (other (selected-window)))
+        (cl-flet ((boxes () (with-current-buffer view (length (romacs-list-tests--boxes)))))
+          (switch-to-buffer "*scratch*")
+          (dolist (focused '(t nil))
+            (let ((window (split-window)))
+              (set-window-buffer window view)
+              (when focused (select-window window))
+              (romacs--run-window-change-functions)
+              (should (= (boxes) 1))
+              (select-window other)
+              (when focused (romacs--run-window-change-functions) (should (= (boxes) 1)))
+              (delete-window window)
+              (romacs--run-window-change-functions)
+              (should (= (boxes) 0))
+              (with-current-buffer view (romacs-list-highlight))
+              (should (= (boxes) 0)))))))))
+
 (ert-deftest romacs-list-multiline-rows-move-select-and-preserve-col-zero ()
   (with-temp-buffer
+    (switch-to-buffer (current-buffer))
     (romacs-list-mode)
     (setq-local romacs-list-multiline t
                 romacs-list-selection-box (lambda (row) (list 'romacs-block :id (plist-get row :id)))
