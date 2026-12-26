@@ -6,11 +6,10 @@ use crate::buffer::PropertyEdit;
 /// and the run's plist, and in a multibyte buffer markers at both ends (the
 /// end one advancing) that show whether the hooks moved or resized I (nil in
 /// a unibyte buffer, which has no markers; there any text change counts).
-/// HOOKS says modification hooks were not inhibited.
-pub(crate) struct Retry { pub chars: u64, pub plist: Value, pub start: Value, pub end: Value, pub position: i64, pub length: i64, pub hooks: bool }
+pub(crate) struct Retry { pub chars: u64, pub plist: Value, pub start: Value, pub end: Value, pub position: i64, pub length: i64 }
 
 /// What a property primitive does next: it is finished, or the change hooks
-/// must run around it (`romacs--before-change' ... `romacs--after-change').
+/// must run around it (prims/change.rs).
 pub(crate) enum PropertyBegin {
     Done(Value),
     /// RETRY is what GNU's retry check compares after the hooks.
@@ -75,13 +74,13 @@ impl Leaf<'_> {
                 let (start, end) = if matches!(self.vm.object_if(buffer), Some(data::Object::Buffer(_))) {
                     (self.vm.watch_marker(buffer, position, false)?, self.vm.watch_marker(buffer, position + length, true)?)
                 } else { (Value::NIL, Value::NIL) };
-                let retry = Retry { chars, plist, start, end, position, length, hooks: !prepared.inhibited };
+                let retry = Retry { chars, plist, start, end, position, length };
                 Ok(PropertyBegin::Hooks { buffer, start: plan.start, end: plan.end, prepared, retry })
             }
         }
     }
 
-    /// The rest of the primitive once the before hooks ran: the modify tail,
+    /// The rest of the primitive once the before entry is done: the modify tail,
     /// then the change, applied even if the hooks made it moot unless GNU's
     /// interval I changed under it. GNU then re-scans, and if nothing is left
     /// to do returns nil and runs no after-change hooks (None). I changes
@@ -108,14 +107,15 @@ impl Leaf<'_> {
                 if matches!(edit, PropertyEdit::Set(_)) { shorter } else { shorter && !same }
             }
         };
+        let hooks = !self.vm.change_inhibited()?;
         let plan = self.vm.property_plan(edit, start, end, buffer, !rescan)?;
         let Some(plan) = plan else {
-            self.vm.property_modify_tail(buffer, retry.hooks)?;
+            self.vm.property_modify_tail(buffer, hooks)?;
             return Ok(None);
         };
         let positions = (plan.start, plan.end);
         let undo = self.vm.keeps_undo(buffer)?;
-        self.vm.property_apply(plan, retry.hooks, undo)?;
+        self.vm.property_apply(plan, hooks, undo)?;
         Ok(Some(positions))
     }
 

@@ -34,7 +34,7 @@ pub(crate) enum Resume {
     Nil, Saved,
     InsertEdit, InsertNext, DeleteEdit,
     TranslateStart, TranslateNext, TranslateReplace,
-    TransposeSwap,
+    TransposeSwap, PropertyEdit,
 }
 
 /// An entry's outcome: done at once, with the before entry's PRESERVE and
@@ -44,11 +44,11 @@ pub(crate) enum Entered { Done(Value, Value), Called(Step) }
 
 impl Resume {
     /// Every continuation, each at its code.
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Nil, Self::Saved,
         Self::InsertEdit, Self::InsertNext, Self::DeleteEdit,
         Self::TranslateStart, Self::TranslateNext, Self::TranslateReplace,
-        Self::TransposeSwap,
+        Self::TransposeSwap, Self::PropertyEdit,
     ];
     fn code(self) -> Value { Value::expect_fixnum(self as i64) }
     fn of(code: Value) -> Self { Self::ALL[code.saved_index()] }
@@ -63,8 +63,12 @@ impl Resume {
             Self::TranslateNext => super::translate_region::next_translation,
             Self::TranslateReplace => super::translate_region::replace_translation,
             Self::TransposeSwap => super::transpose_regions::swap,
+            Self::PropertyEdit => super::text_properties::changed,
         }
     }
+    /// The caller reads its text, where a quit can land, before the change
+    /// starts, and sets `deactivate-mark` itself once it does.
+    fn scans_first(self) -> bool { matches!(self, Self::PropertyEdit) }
     /// The value the primitive returns after this change, when it returns next.
     fn returns(self, caller: &[Value]) -> Option<Value> {
         match self {
@@ -123,7 +127,7 @@ pub(crate) fn before(cx: &mut Leaf<'_>, beg: i64, end: i64, preserve: Option<i64
                      resume: Resume, caller: &[Value]) -> Answer<Entered> {
     let preserve = preserve.map_or(Value::NIL, Value::expect_fixnum);
     if !prepared.runs_before() {
-        if !prepared.inhibited { cx.change_deactivates_mark(false)?; }
+        if !resume.scans_first() { cx.change_deactivates_mark(prepared.inhibited)?; }
         return Ok(Entered::Done(preserve, Value::NIL));
     }
     cx.hold_current_buffer();
@@ -178,7 +182,7 @@ fn before_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>>
             },
             Some(SIGNAL) => signal(cx, saved)?,
             phase => {
-                if phase == Some(DONE) { cx.change_deactivates_mark(false)?; }
+                if phase == Some(DONE) && !Resume::of(saved[RESUME]).scans_first() { cx.change_deactivates_mark(false)?; }
                 cx.release_hold()?;
                 return Ok(None);
             }
@@ -321,7 +325,7 @@ fn signal_before_change(cx, beg: Value, end: Value, preserve: Value, first: Valu
 
 /// A body's step: a `Done` leaves no activation, so what the body bound for
 /// one is unbound here (no Lisp has run since it was bound).
-fn unbound_if_done(cx: &mut Leaf<'_>, next: Next) -> Next {
+pub(super) fn unbound_if_done(cx: &mut Leaf<'_>, next: Next) -> Next {
     if let Ok(Step::Done(_)) = next { cx.unbind_unused()?; }
     next
 }
