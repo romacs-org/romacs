@@ -134,12 +134,11 @@ impl HostInput for PointerInput {
 
 fn with_display(check: impl FnOnce(&mut Vm, &crate::measure::Host) + Send + 'static) {
     crate::evaluator::on_evaluator(move || {
-        let mut vm = Vm::new();
+        let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         vm.set_frame_geometry(960, 800, 20, 10).unwrap();
         vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
         crate::test_home::private_home(&mut vm, "wheel");
-        crate::startup::initialize_loadup(&mut vm, None)
-            .unwrap();
+        crate::startup::resume_loadup(&mut vm, loadup).unwrap();
         let engine = std::rc::Rc::new(std::cell::RefCell::new(
             romacs_layout::LayoutEngine::new().unwrap(),
         ));
