@@ -52,6 +52,14 @@ the ID tells apart the watches sharing it.")
 stored and file notification events read from the instance, not yet
 handled, oldest first.  An event's error leaves the rest here.")
 
+(defun romacs--inotify-disown ()
+  "Forget the watches this VM's image holds and the events they queued:
+they are the process's that made it (`romacs--live-image-adopted')."
+  (setq romacs--inotify-watch-list nil
+        romacs--special-events
+        (delq nil (mapcar (lambda (event) (unless (eq (car event) 'file-notify) event))
+                          romacs--special-events))))
+
 (defconst romacs--special-event-kinds
   '(delete-frame iconify-frame make-frame-visible save-session file-notify
     config-changed-event focus-in focus-out move-frame sleep-event)
@@ -258,16 +266,14 @@ watch of its WD in turn; a WD's IN_IGNORED drops it from the list."
   "Whether a special event waits or a watch is live, so events may yet come."
   (and (or romacs--special-events
            romacs--inotify-watch-list
-           (and (fboundp 'romacs--file-watch-watching-p)
-                (romacs--file-watch-watching-p)))
+           (romacs--file-watch-watching-p))
        t))
 
 (defun romacs--file-notify-dispatch ()
   "read_char for the queued special events, file notification events
 read first: run each through its `special-event-map' binding.  An error
 leaves the rest queued.  Non-nil if any ran."
-  (when (fboundp 'romacs--file-watch-drain)
-    (romacs--file-watch-drain))
+  (romacs--file-watch-drain)
   (when (or romacs--special-events romacs--inotify-watch-list)
     (when romacs--inotify-watch-list
       (setq romacs--special-events

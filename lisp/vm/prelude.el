@@ -514,11 +514,12 @@ and forward again however it exits."
 ;; when this says yes, it calls `debugger' itself under call_debugger's
 ;; bindings (threaded/unwind.rs call_debugger), so no frame of this file's sits
 ;; between the debugger and the error.
-(defun romacs--call-debugger-p (conditions error)
-  "Whether to call `debugger' for ERROR, whose CONDITIONS are its
-`error-conditions': unless `debug-on-error' lists none of them,
-`debug-ignored-errors' matches it, or the debugger already ran for the
-current input event.  Yes notes the event, as call_debugger does."
+(defun romacs--claim-debugger (conditions error)
+  "Claim the current input event's one call of `debugger' for ERROR.
+CONDITIONS are its `error-conditions'.  Nil, with nothing noted, when
+`debug-on-error' lists none of them, `debug-ignored-errors' matches it or
+the event's call was already claimed.  Else note the event, as
+call_debugger does, and return t."
   (when (and (or (memq 'quit conditions)
                  (not (consp debug-on-error))
                  (let ((tail conditions) (found nil))

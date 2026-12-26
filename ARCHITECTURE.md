@@ -37,7 +37,7 @@ Follow a row from left to right. Links to tests open the examples.
 | Windows and bars | [Window tree](crates/romacs-vm/src/window.rs), [frames](crates/romacs-vm/src/frame.rs), [mode line](crates/romacs-vm/src/display/mode_line.rs) |
 | One frame | [`romacs-display-protocol`](crates/romacs-display-protocol/src/lib.rs) → [`romacs-layout-input`](crates/romacs-layout-input/src/lib.rs) → [`romacs-layout`](crates/romacs-layout/src/lib.rs) |
 | Redraw | [Frame reuse](crates/romacs-layout/src/frame.rs) and [bar layout](crates/romacs-layout/src/bars.rs) · [rejected header and fresh layout tests](crates/romacs-layout/src/differential_tests.rs) |
-| Drawing | [`romacs-scene`](crates/romacs-scene/src/lib.rs) → [render thread](crates/romacs-display-runtime/src/render_thread/) in [`romacs-display-runtime`](crates/romacs-display-runtime/src/lib.rs) → [`romacs-renderer-wgpu`](crates/romacs-renderer-wgpu/src/lib.rs) |
+| Drawing | [render thread](crates/romacs-display-runtime/src/render_thread/) in [`romacs-display-runtime`](crates/romacs-display-runtime/src/lib.rs) → [`romacs-renderer-wgpu`](crates/romacs-renderer-wgpu/src/lib.rs) |
 | Faces, themes and fonts | [`romacs-face`](crates/romacs-face/src/lib.rs), [`romacs-font`](crates/romacs-font/src/lib.rs), [`romacs-icon-font`](crates/romacs-icon-font/src/lib.rs) |
 | Images and the logo | [`romacs-imaging`](crates/romacs-imaging/src/lib.rs), [`romacs-logo`](crates/romacs-logo/src/lib.rs), [assets](assets/) |
 | Looping pictures in text | [`romacs-motion`](crates/romacs-motion/src/lib.rs) says which picture shows and when it next changes. |

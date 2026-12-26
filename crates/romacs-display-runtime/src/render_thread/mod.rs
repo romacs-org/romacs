@@ -28,6 +28,7 @@ pub(crate) mod frame_stats;
 pub(crate) mod frame_windows;
 mod gpu_startup;
 mod input;
+mod key_action;
 mod key_repeat;
 mod latin_letter;
 #[cfg(any(target_os = "macos", test))]

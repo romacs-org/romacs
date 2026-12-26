@@ -83,6 +83,9 @@ pub(crate) struct FrameCompositor {
     /// The surfaces the last presented picture referenced, root and child
     /// frames, drawn or not: the window to redraw when one is written.
     shown_surfaces: HashSet<u32>,
+    /// The models in the last picture, each as it was drawn; empty after a
+    /// draw that failed, which the coordinator or the next scene draws again.
+    pub(in crate::render_thread) shown_models: super::models::ModelPicture,
 }
 
 impl FrameCompositor {
@@ -153,6 +156,7 @@ impl FrameCompositor {
             root_picture: None,
             child_pictures: HashMap::new(),
             shown_surfaces: HashSet::new(),
+            shown_models: super::models::ModelPicture::new(),
         }
     }
 

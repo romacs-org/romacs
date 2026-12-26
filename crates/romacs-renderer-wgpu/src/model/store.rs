@@ -379,10 +379,16 @@ impl ModelStore {
     // ------------------------------------------------------------------
     // Drawing and presentation
 
-    /// Whether any model needs drawing (the loop then requests a redraw).
+    /// Whether a model in PICTURE, what a window last presented, has changed
+    /// since. Drawing a model into its texture does not settle this: only
+    /// the window's own next picture does.
     #[must_use]
-    pub fn has_dirty(&self) -> bool {
-        self.entries.values().any(Entry::needs_render)
+    pub fn outdates(&self, picture: &BTreeMap<u32, Snapshot>) -> bool {
+        picture.iter().any(|(id, shown)| {
+            self.entries.get(id).is_some_and(|entry| {
+                entry.uploaded && entry.status == ModelStatus::Ready && entry.readiness.rev() != shown.rev
+            })
+        })
     }
 
     /// Draw every dirty model into its texture.
