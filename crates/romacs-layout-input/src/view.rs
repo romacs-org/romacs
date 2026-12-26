@@ -258,13 +258,16 @@ pub enum Query {
     /// Visibility and cursor rectangle of `pos` (or the last visible row if
     /// `None`) in a window starting at `start`.
     Visible { start: usize, pos: Option<usize> },
-    /// The row Y pixels below, or for a negative Y above, the top of the
-    /// row a window starts at with START.
-    Scrolled { start: usize, y: f32 },
+    /// Where a window that starts Y pixels below the top of the row START
+    /// begins is after TRAVEL.
+    Scrolled { start: usize, y: f32, travel: Travel },
     /// Window start putting `pos` on visual row `row` (0-based from top,
     /// negative from bottom, or `None` for the middle), respecting `margin` px.
     /// Returns `None` when a negative `row` asks for more below `pos` than fits.
     Centre { pos: usize, row: Option<i64>, margin: f32 },
+    /// `pos` where its row shows whole, `margin` px from the edges, in a
+    /// window that starts with START, or else the nearest row that does.
+    Within { start: usize, pos: usize, margin: f32 },
     /// Point visibility rule: keep `start` when `pos` is fully shown inside
     /// `margin` px; else scroll just enough when within a window's height (or
     /// `never_centre`) and centre otherwise; when `force_start` is true, keep
@@ -306,16 +309,27 @@ pub struct Split {
     pub row_rtl: bool,
 }
 
+/// How far a window's text goes up, down when negative: by pixels, or by
+/// N rows, each UNIT pixels of a row taller than the window counting as one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Travel { Pixels(f32), Lines { n: i64, unit: f32 } }
+
 /// Result of `Query::Scrolled`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scrolled {
     /// Byte offset of the row's start.
     pub start: usize,
-    /// How far below the row's top the place asked for is, or the nearest
-    /// one the text has.
+    /// How much of that row is above the window's edge.
     pub y: f32,
-    /// The pixels the text ends short of the place asked for.
-    pub short: f32,
+    /// The pixels it moved from the nearest place the text has to the one
+    /// asked for.
+    pub moved: f32,
+    /// How far past the text's end the place asked for was.
+    pub past: f32,
+    /// Whether it looked at the text's beginning, and at its end.
+    pub met: [bool; 2],
+    /// Whether some of its lines were parts of a row taller than the window.
+    pub tall: bool,
 }
 
 /// Result of `Query::JustVisible`.

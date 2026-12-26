@@ -1,6 +1,6 @@
 //! Hit testing and point visibility on the rows inside one viewport.
 use super::{After, Clip, Goal, Kept, LineHandle, Pass, Visibility, Wrapped, line_start, px};
-use romacs_layout_input::{PlacedPos, PointPlace, Scrolled, TextView};
+use romacs_layout_input::{PlacedPos, PointPlace, TextView};
 use std::ops::ControlFlow;
 
 fn place_truncated_left(place: PointPlace, shift: f64) -> bool {
@@ -73,7 +73,7 @@ impl Pass<'_, '_> {
         Ok(line.row_starting(at, kept)?.is_none().then_some(at))
     }
 
-    fn first_line_rows(&mut self, kept: &mut Kept, start: usize) -> Result<(LineHandle, usize), String> {
+    pub(super) fn first_line_rows(&mut self, kept: &mut Kept, start: usize) -> Result<(LineHandle, usize), String> {
         let zv = self.view.bounds().end;
         if self.geom.truncate {
             let on_pt = self.point_line.is_some_and(|pl| pl == start || (pl < start && line_start(self.view, start) == pl));
@@ -160,36 +160,6 @@ impl Pass<'_, '_> {
         })?.transpose()
     }
 
-    /// The row Y pixels from the top of the one a window starts at with START.
-    /// The text ends with its last row at the top, or a row taller than
-    /// the window with its foot at the window's.
-    pub(super) fn scrolled(&mut self, kept: &mut Kept, start: usize, mut y: f32) -> Result<Scrolled, String> {
-        if self.ctx.width == 0 { return Ok(Scrolled { start, y: 0.0, short: y.abs() }); }
-        if y < 0.0 {
-            let (top, above) = self.rows_above_while(kept, start, |above, _, _, _| above + y < 0.0)?;
-            let y = above + y;
-            return Ok(Scrolled { start: top, y: y.max(0.0), short: (-y).max(0.0) });
-        }
-        let (mut handle, mut i) = self.first_line_rows(kept, start)?;
-        let (view, zv) = (self.view, self.view.bounds().end);
-        loop {
-            while let Some(row) = handle.row(i, kept)? {
-                let start = handle.start + row.restart.at;
-                // The empty row after a final newline is no place to start.
-                if !row.continued && handle.next_line_start(view, zv).is_none_or(|next| next >= zv) {
-                    let reached = y.min((row.height - self.ctx.body_height).max(0.0));
-                    return Ok(Scrolled { start, y: reached, short: y - reached });
-                }
-                if y < row.height { return Ok(Scrolled { start, y, short: 0.0 }); }
-                y -= row.height;
-                if !row.continued { break; }
-                i += 1;
-            }
-            let Some(next) = handle.next_line_start(view, zv) else { return Ok(Scrolled { start, y: 0.0, short: y }) };
-            (handle, i) = (self.read_line(kept, next, zv, false, None)?, 0);
-        }
-    }
-
     fn just_visible_start(&mut self, kept: &mut Kept, pos: usize, body: f32, margin: f32, at_top: bool) -> Result<usize, String> {
         self.rows_above_while(kept, pos, |above, h, _, p_h| {
             if p_h > body { return false; }
@@ -237,6 +207,16 @@ impl Pass<'_, '_> {
             ControlFlow::Continue(())
         })?;
         Ok(scan)
+    }
+
+    pub(super) fn within(&mut self, kept: &mut Kept, start: usize, pos: usize, margin: f32) -> Result<usize, String> {
+        let body = self.ctx.body_height;
+        if self.ctx.width == 0 || body <= 0.0 { return Ok(pos); }
+        let scan = self.scan_screen(kept, start, pos, margin.clamp(0.0, body / 4.0))?;
+        if scan.hit == Some((true, true)) { return Ok(pos); }
+        let (first, last) = scan.edges.into_iter().find(|edge| edge.0.is_some()).unwrap_or_default();
+        let first = first.unwrap_or(start);
+        Ok(if pos < first { first } else { last.unwrap_or(first) })
     }
 
     pub(super) fn just_visible(&mut self, kept: &mut Kept, start: usize, pos: usize, margin: f32, force_start: bool, never_centre: bool) -> Result<Visibility, String> {

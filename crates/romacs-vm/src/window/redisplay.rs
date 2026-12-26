@@ -126,7 +126,7 @@ impl Vm {
         ((text_height / line) as usize, text_height.div_ceil(line) as usize)
     }
 
-    fn scroll_margin_pixels(&mut self, window: Value, height: u32) -> Result<f32> {
+    pub(super) fn scroll_margin_pixels(&mut self, window: Value, height: u32) -> Result<f32> {
         let rows = self.scroll_margin_rows(window, height)?;
         Ok(px::signed(rows * i64::from(self.window_row_height(window)?)))
     }
@@ -150,6 +150,7 @@ impl Vm {
         let old_start = self.marker_position_value(start_marker)?.integer_value().unwrap_or(1);
         let text = self.shown_text(buffer)?;
         let (start_byte, point_byte) = (byte_at(text, old_start)?, byte_at(text, old_point)?);
+        let start_byte = self.settle_window_start(window, buffer, start_byte, text_height)?;
         let never_centre = self.buffer_known(buffer, Known::ScrollConservatively)?.integer_value().unwrap_or(0) > 100;
         let margin_px = self.scroll_margin_pixels(window, text_height)?;
         let Some(vis) = self.window_just_visible(window, start_byte, point_byte, text_height, margin_px, forced, never_centre)? else {
@@ -282,16 +283,15 @@ impl Vm {
             || self.point_on_visible_rows(window, start_byte, point_byte)?
             || (point_byte >= start_byte && self.window_just_visible(window, start_byte, point_byte, body_px, 0.0, false, true)?.is_some_and(|v| !v.clear_vscroll));
         if !visible && let Some(b) = self.window_centre(window, point_byte, None, body_px, 0.0)? {
+            // What is in the way is told by the rows the window shows.
             start_byte = b;
-            // A page is of the rows the window shows.
-            if whole {
-                let pos = self.pos_at(buffer, b)?;
-                self.set_window_start(window, pos, false)?;
-                self.set_window_vscroll_px(window, 0)?;
-            }
+            let pos = self.pos_at(buffer, b)?;
+            self.set_window_start(window, pos, false)?;
+            self.set_window_vscroll_px(window, 0)?;
         }
-        if let Some(pixels) = self.within_tall_row(window, buffer, start_byte, (n, whole, body_px, context))? {
-            let moved = self.scroll_pixels_in(window, buffer, pixels, false)?;
+        if let Some(travel) = self.past_tall_row(window, buffer, start_byte, (n, whole, body_px, context))?
+            && let Some(moved) = self.travel(window, buffer, travel, false)?
+        {
             return Ok((moved == 0).then_some(if n < 0 { Known::BeginningOfBuffer } else { Known::EndOfBuffer }));
         }
         if n < 0 && start_byte <= range.start.0 { return Ok(Some(Known::BeginningOfBuffer)); }

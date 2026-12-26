@@ -112,6 +112,7 @@ impl Vm {
             self.set_window_old_point(v, pos, buffer)?;
             let w = self.window_mut(v)?;
             w.viewport.reset_hscroll();
+            (w.vscroll_px, w.pending_vscroll) = (0, None);
         }
         // window.c:4395, whatever KEEP-MARGINS kept: the old point inserts
         // as the buffer's window points do.

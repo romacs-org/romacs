@@ -23,7 +23,7 @@ pub mod tree;
 pub mod view;
 pub use advance::{stretch_advance, tab_advance};
 pub use fontset::{Alternative, Alternatives, FontDef, Fontset, FontsetMode, FontsetState, FontsetTarget, OpenedDefFont, OtfSpec};
-pub use view::{MotionRows, PlacedPos, Query, Reply, Scrolled, Slice, SliceView, SpanRows, TextView, Visibility, WindowCtx};
+pub use view::{MotionRows, PlacedPos, Query, Reply, Scrolled, Slice, SliceView, SpanRows, TextView, Travel, Visibility, WindowCtx};
 pub use romacs_display_protocol::{RuleStyle, TreeNodeKind};
 pub use tree::TreeConnector;
 pub use bands::{BAND_ACCENT, BAND_PAD, BandMarks, HeaderShape, PaneHeaderSnapshot, PaneHeaders, Pill, Segment, band_columns};

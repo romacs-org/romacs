@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 /// Ninety lines, each after a label of its own: headings in a larger face,
 /// low rows, lines that wrap, hidden text and tall pictures among plain ones.
 const MIXED: &str = r#"(progn
-  (setq word-wrap t) (erase-buffer) (setq buffer-invisibility-spec '(gone))
+  (setq word-wrap t) (delete-all-overlays) (erase-buffer) (setq buffer-invisibility-spec '(gone))
   (dotimes (i 90)
     (insert (+ ?a (/ i 26)) (+ ?a (% i 26)) " ")
     (pcase (% i 9)
@@ -13,6 +13,8 @@ const MIXED: &str = r#"(progn
       (2 (dotimes (_ 9) (insert "some words to wrap ")))
       (4 (insert "shown" (propertize (make-string 300 ?h) 'invisible 'gone) " again"))
       (3 (dotimes (_ 12) (insert (propertize "low" 'face '(:height 0.3)) "\n")))
+      (6 (let ((over (make-overlay (- (point) 3) (point))))
+           (overlay-put over 'before-string (propertize "Of its own row\n" 'face 'hosted-big))))
       (5 (insert (propertize (string-join (make-list 12 "gone\n")) 'invisible 'gone) "after"))
       (7 (when (= (% i 2) 1)
            (insert (propertize " " 'display '(image :type svg :width 20 :height 130
@@ -91,6 +93,12 @@ fn a_row_taller_than_the_window_shows_page_by_page() {
             }
             h.eval(&format!("(progn (goto-char 1) (forward-line {before}) (set-window-start nil (point)))"));
             assert_eq!([place(&mut h, "(scroll-up 1)"), place(&mut h, "(scroll-up 3)"), place(&mut h, "(scroll-down 2)")], [1, 4, 2].map(|lines| top + lines * line));
+            // Several at once, into it from either side and out again.
+            let start = (before - 2).max(0) * line;
+            h.eval(&format!("(progn (goto-char 1) (forward-line {}) (set-window-start nil (point)) (set-window-vscroll nil 0 t))", (before - 2).max(0)));
+            assert_eq!([place(&mut h, "(scroll-up 5)"), place(&mut h, "(scroll-down 5)")], [start + 5 * line, start]);
+            h.eval(&format!("(progn (goto-char 1) (forward-line {}) (set-window-start nil (point)) (set-window-vscroll nil 0 t))", before + 3));
+            assert_eq!([place(&mut h, "(scroll-down 5)"), place(&mut h, "(scroll-up 5)")], [end - 3 * line, end + 2 * line]);
         }
     }
 }
@@ -128,5 +136,66 @@ fn text_moves_by_the_pixels_asked_for_whatever_its_rows() {
         :data "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='1600'/>")) (make-string 90 ?\n)) (set-window-start nil 1))"#);
     for depth in [900, 1350, 1580] {
         assert_eq!(h.eval(&format!("(list (romacs-scroll-pixels {depth}) (romacs-scroll-pixels {}))", -depth)), format!("({depth} {})", -depth));
+    }
+}
+
+/// How far down its text the window is, painted.
+fn depth(h: &mut Hosted) -> i64 {
+    h.paint();
+    h.eval("(+ (window-vscroll nil t) (cdr (window-text-pixel-size nil 1 (window-start))))").parse().unwrap()
+}
+
+const TALL: &str = r#"(propertize " " 'display '(image :type svg :width 20 :height 1600 :data "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='1600'/>"))"#;
+
+/// Where a window is stays a place its text has: a taller one showed blank
+/// under a picture that ends the text, and no small step up moved it.
+#[test]
+fn a_window_starts_at_a_place_its_text_has() {
+    let mut h = hosted();
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    let body = "(window-body-height nil t)";
+    h.eval(&format!(r#"(progn (erase-buffer) (insert "one\ntwo\n" {TALL}) (goto-char 1) (split-window) (set-window-start nil 1) (romacs-scroll-pixels 9000))"#));
+    let (low, top) = (h.eval(body).parse::<i64>().unwrap(), 2 * h.eval("(default-line-height)").parse::<i64>().unwrap());
+    assert_eq!(depth(&mut h), top + 1600 - low);
+    h.eval("(delete-other-windows)");
+    let tall = h.eval(body).parse::<i64>().unwrap();
+    assert!(tall > low + 50);
+    assert_eq!(depth(&mut h), top + 1600 - tall, "its foot stays at the window's");
+    // Asked before a redisplay too.
+    h.eval("(set-window-vscroll nil 1590 t)");
+    assert_eq!(h.eval("(romacs-scroll-pixels -10)"), "-10");
+    assert_eq!(depth(&mut h), top + 1600 - tall - 10);
+    // Another buffer has a start of its own, and a configuration its place.
+    h.eval(r#"(progn (setq places (current-window-configuration) chat (current-buffer)) (switch-to-buffer "*other*") (dotimes (_ 9) (insert "other\n")))"#);
+    h.paint();
+    assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), "(1 0)");
+    h.eval("(set-window-configuration places)");
+    assert_eq!(depth(&mut h), top + 1600 - tall - 10);
+}
+
+/// A finger moves point only off a row that redisplay would not leave it
+/// on: rows of other heights than the plain one fill `scroll-margin` with
+/// fewer or more of them.
+#[test]
+fn point_stays_on_its_row_inside_the_margin() {
+    let mut h = hosted();
+    for height in ["0.4", "1.0", "2.6"] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq scroll-margin 2) (dotimes (i 90) (insert (propertize (format "%d\n" i) 'face '(:height {height})))))"#));
+        let [body, line] = ["(window-body-height nil t)", "(default-line-height)"].map(|form| h.eval(form).parse::<i64>().unwrap());
+        for row in 0..12 {
+            h.eval(&format!("(progn (goto-char 1) (forward-line 20) (set-window-start nil (point)) (set-window-vscroll nil 0 t) (forward-line {row}))"));
+            let at = "(let ((box (pos-visible-in-window-p nil nil t))) (list (point) (or (nth 1 box) -1) (line-pixel-height)))";
+            let read = |shown: String| shown.trim_matches(['(', ')']).split(' ').map(|n| n.parse::<i64>().unwrap()).collect::<Vec<_>>();
+            let before = read(h.eval(at));
+            assert_eq!(h.eval("(romacs-scroll-pixels 3)"), "3");
+            let after = read(h.eval(at));
+            let fits = before[1] - 3 >= 2 * line && before[1] - 3 + before[2] <= body - 2 * line;
+            assert_eq!(after[0] == before[0], fits, "{height}, row {row}: {before:?} {after:?}, {body} high");
+            let place = "(list (window-start) (window-vscroll nil t) (point))";
+            let left = h.eval(place);
+            h.paint();
+            assert_eq!(h.eval(place), left, "{height}, row {row}: redisplay leaves it");
+        }
     }
 }
