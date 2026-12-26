@@ -88,7 +88,7 @@ fn a_large_tree_is_freed_on_another_thread() {
         drop(tree.unwrap().unwrap());
         held - super::memory::held()
     };
-    assert!(freed(100) > 0, "a small tree is freed here");
+    assert!(freed(100) > 0, "a small tree is not freed here");
     assert_eq!(freed(60_000), 0, "a large tree is freed here");
 }
 
