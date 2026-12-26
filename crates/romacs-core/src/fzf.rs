@@ -67,7 +67,14 @@ enum Class {
 const INITIAL_CLASS: Class = Class::White;
 const DELIMITERS: &[u32] = &['/' as u32, ',' as u32, ':' as u32, ';' as u32, '|' as u32];
 
+/// The class of each character of one or two bytes.
+static NEAR: std::sync::LazyLock<Vec<Class>> = std::sync::LazyLock::new(|| (0..0x800).map(read_class).collect());
+
 fn class_of(code: u32) -> Class {
+    NEAR.get(code as usize).copied().unwrap_or_else(|| read_class(code))
+}
+
+fn read_class(code: u32) -> Class {
     if let Ok(c @ 0..=127) = u8::try_from(code) {
         return match c {
             b'a'..=b'z' => Class::Lower,
@@ -523,7 +530,7 @@ fn rank_subset(query: &Query, corpus: &Corpus, subset: Option<&[usize]>, paralle
         score_range(query, corpus, subset, 0..n, stale)?
     };
     if query.sortable {
-        scored.sort_unstable_by_key(|&hit| rank_key(hit, corpus.written(hit.0)));
+        scored.sort_by_cached_key(|&hit| rank_key(hit, corpus.written(hit.0)));
     }
     let order = scored.into_iter().map(|(i, ..)| i).collect();
     (!stale()).then_some(order)
