@@ -135,12 +135,13 @@ BAR says that it has a line for how far it was read."
 
 (defun library-ui-home--in-columns (cells columns width)
   "The lines of CELLS down COLUMNS equal columns of WIDTH, then across.
-Each is (TEXT ID HELP), the stop ID, and takes the whole of its column."
+Each is (TEXT ID HELP), the stop ID."
   (let* ((room (library-ui-home--column-width columns width))
          (cells (mapcar (pcase-lambda (`(,text ,id ,help))
                           (let ((text (romacs-truncate text room)))
-                            (library-ui-home--entry
-                             (concat text (make-string (- room (string-width text)) ?\s)) id help)))
+                            ;; The box is round the words: the last column has no room after its own.
+                            (concat (library-ui-home--entry text id help)
+                                    (make-string (- room (string-width text)) ?\s))))
                         cells))
          (blocks (seq-partition cells (max 1 (ceiling (length cells) columns))))
          ;; The margin is the first column's: the others are aligned to theirs.
@@ -151,7 +152,7 @@ Each is (TEXT ID HELP), the stop ID, and takes the whole of its column."
   "TEXT, plain, as the stop ID."
   (library-ui--stop (propertize text 'library-ui-selected
                                 (romacs-ui-box :id 'library-sel :face (romacs-ui-selected-face)
-                                               :radius 6 :extent 'inline :bleed '(10 . 0)))
+                                               :edge t :radius 6 :extent 'inline :bleed '(10 . 0)))
                     id help))
 
 (defun library-ui-home--counted (names field room help)
