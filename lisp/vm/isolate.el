@@ -24,6 +24,8 @@
 ;; isolate-zygote.el handles preparation, admission and forking.
 ;; isolate-delivery.el handles waits, replies and shutdown, and provides
 ;; the isolate feature once the spawner's operations are defined.
+;; isolate-transition.el decides an isolate's next phase and
+;; isolate-lifecycle.el carries it out.
 
 ;;; Code:
 
@@ -220,6 +222,14 @@ then boot without (the `world-refused' row of `romacs--isolate-transition').")
 (defvar romacs--isolate-retired nil
   "In a worker: a job changed the features, so queued jobs go back to the
 spawner to run on a worker with the features they were queued for.")
+
+(defun romacs--isolate-disown ()
+  "Forget the isolates and jobs this VM's image holds, which are the
+process's that made it, and end none (`romacs--live-image-adopted')."
+  (setq romacs--isolates nil romacs--isolate-inbox nil romacs--isolate-waiting nil
+        romacs--isolate-deferred nil romacs--isolate-forks nil)
+  (clrhash romacs--isolate-zygotes)
+  (clrhash romacs--isolate-zygote-images))
 
 (define-error 'isolate-error "Isolate error")
 (define-error 'isolate-world-unavailable "No world for a worker isolate" 'isolate-error)

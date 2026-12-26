@@ -41,7 +41,7 @@ mod tests {
 
     fn scroll(frame: u64, modifiers: u32, delta: ScrollDelta) -> InputEvent {
         let event = InputEvent::PositionedPointer(PositionedPointerInput {
-            position: PointerPosition { x: 40.0, y: 50.0, target_frame_id: frame },
+            position: PointerPosition { x: 40.0, y: 50.0, target_frame_id: frame, root_frame_id: 0 },
             target: PointerTarget::Presented { presentation: 1 },
             action: PointerAction::Scroll { delta, modifiers },
         });

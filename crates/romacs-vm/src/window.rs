@@ -107,6 +107,19 @@ impl Window {
         self.buffer = buffer;
     }
 
+    /// The value of window parameter KEY: none when it was never set.
+    pub(crate) fn parameter(&self, key: Value) -> Option<Value> {
+        self.parameters.iter().find_map(|&(k, v)| (k == key).then_some(v))
+    }
+
+    /// Set window parameter KEY to VALUE, a new one first, as GNU does.
+    fn set_parameter(&mut self, key: Value, value: Value) {
+        match self.parameters.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, old)) => *old = value,
+            None => self.parameters.insert(0, (key, value)),
+        }
+    }
+
     fn new(id: u64, buffer: Value) -> Self {
         Self {
             id,
@@ -738,8 +751,7 @@ impl<'a> Windows<'a> {
 
     /// `window-parameter` of WINDOW, a window, for KEY: nil when unset.
     pub(crate) fn parameter(&mut self, window: Value, key: Value) -> Out {
-        let window = self.vm.window(window).map_err(Fault::Error)?;
-        Ok(window.parameters.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |(_, v)| *v))
+        Ok(self.vm.window(window).map_err(Fault::Error)?.parameter(key).unwrap_or(Value::NIL))
     }
 
     /// Whether live WINDOW's point is at its old point.

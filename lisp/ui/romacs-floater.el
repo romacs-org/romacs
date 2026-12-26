@@ -89,13 +89,35 @@ given one, (COMMAND . INDEX), INDEX the place of that buffer among their
 arguments: run from a menu taking keys, they are given the menu's."
   :type '(alist :key-type symbol :value-type natnum))
 
+(defvar-local romacs-floater-row-function nil
+  "In a menu's buffer, a function of a POSITION returning where the row
+there is, for `romacs-floater-select-function', or nil where there is
+none: a click on a row then selects it and does what RET does.  Nil when
+the menu's rows take no click.")
+
+(defvar-local romacs-floater-select-function #'goto-char
+  "How a click selects a row of this menu: called with its place.")
+
 (defvar romacs-floater--keys-buffer nil "The buffer whose menu takes keys.")
 (defvar romacs-floater--keys-exit nil "What ends its transient map.")
+
+(defvar-local romacs-floater-own-keys nil
+  "Non-nil in the buffer of a menu that takes its keys and clicks by means
+of its own, not `romacs-floater-take-keys'.")
+
+(defvar-keymap romacs-floater-text-mouse-map
+  :doc "The mouse in a floater's text one types in: the left button places
+the cursor and selects, the wheel scrolls.  A floater runs no command of the
+global map, so a map for such text has this one for its parent."
+  "<down-mouse-1>" #'mouse-drag-region "<mouse-1>" #'mouse-set-point "<drag-mouse-1>" #'mouse-set-region
+  "<wheel-up>" #'mwheel-scroll "<wheel-down>" #'mwheel-scroll)
 
 (defun romacs-floater-interaction-parameters (kind &optional buffer)
   "The frame parameters of KIND's interaction (`romacs-floater-kinds'):
 `transient''s while BUFFER's menu takes keys."
-  (alist-get (cond ((and buffer (eq buffer romacs-floater--keys-buffer)) 'transient)
+  (alist-get (cond ((and buffer (or (eq buffer romacs-floater--keys-buffer)
+                                    (buffer-local-value 'romacs-floater-own-keys buffer)))
+                    'transient)
                    ((plist-get (alist-get kind romacs-floater-kinds) :interaction))
                    (t 'passive))
              romacs-floater-interactions))
@@ -152,6 +174,7 @@ buffer.  Return non-nil when FRAME was visible."
   (let ((return-p (and (not keep-focus) (romacs-floater-should-return-focus-p return-focus frame)))
         (shown (and (frame-live-p frame) (frame-visible-p frame) t)))
     (when shown
+      (romacs-gesture-end (window-buffer (frame-root-window frame)))
       (make-frame-invisible frame)
       (run-hook-with-args 'romacs-floater-hide-functions frame (window-buffer (frame-root-window frame))))
     (when return-p (romacs-floater-return-focus frame anchor owner))
@@ -323,11 +346,90 @@ through `romacs-floater-outside-display-function', LEAVE hiding the menu."
          (target (and (consp ev) (posnp (event-start ev)) (posn-window (event-start ev)))))
     (and (windowp target) (not (eq target window)))))
 
+(defun romacs-floater--menu-row (window at)
+  "The row at AT of the menu WINDOW shows, or nil off its rows."
+  (with-current-buffer (window-buffer window)
+    (and romacs-floater-row-function (integerp at) (funcall romacs-floater-row-function at))))
+
+(defun romacs-floater--menu-shown (window)
+  "What the menu in WINDOW shows, as `romacs-gesture-hold' takes it."
+  (list (window-start window) (buffer-chars-modified-tick (window-buffer window))))
+
+(defun romacs-floater--menu-select (event)
+  "Put the menu's point on the row EVENT presses, and start a click there."
+  (interactive (list last-input-event))
+  (let* ((window (posn-window (event-start event))) (at (posn-point (event-start event))))
+    (when-let* ((row (romacs-floater--menu-row window at)))
+      (funcall romacs-floater-select-function row)
+      ;; Selecting may draw the menu anew.
+      (when (equal row (romacs-floater--menu-row window at))
+        (romacs-gesture-hold event row (romacs-floater--menu-shown window))))))
+
+(defun romacs-floater--mouse-command (event window)
+  "What EVENT, the mouse's in WINDOW, the menu taking keys, runs there:
+a press selects its row, its release on that very row does what RET does
+\(`romacs-gesture-choose-p'), a wheel scrolls and another event is its
+map's.  The menu stays."
+  (let ((map (with-current-buffer (window-buffer window) (current-local-map))))
+    (pcase (event-basic-type event)
+      ((or 'wheel-up 'wheel-down) #'mwheel-scroll)
+      ('mouse-1 (cond ((memq 'down (event-modifiers event)) #'romacs-floater--menu-select)
+                      ((romacs-gesture-choose-p
+                        event (romacs-floater--menu-row window (posn-point (event-start event)))
+                        (romacs-floater--menu-row window (window-point window))
+                        (romacs-floater--menu-shown window))
+                       (romacs-floater--menu-command (kbd "RET") map))))
+      (_ (romacs-floater--menu-command (vector (car event)) map)))))
+
+(defun romacs-floater-wheel-lines (event)
+  "How many rows the wheel EVENT scrolls a panel, less than none upwards."
+  (let* ((step (car mouse-wheel-scroll-amount))
+         (lines (* (if (integerp step) step 1) (event-line-count event)
+                   (if mouse-wheel-progressive-speed (event-click-count event) 1))))
+    (if (eq (event-basic-type event) 'wheel-up) (- lines) lines)))
+
+(defun romacs-floater-spend-click (event)
+  "Use up EVENT when it is a mouse button's, its release too: it only ends
+a menu it is outside of.  Nil for any other event, a wheel's among them."
+  (when (or (mouse-event-p event)
+            ;; The side buttons, which GNU's predicate leaves out.
+            (and (consp event) (symbolp (car event))
+                 (string-match-p "\\`mouse-[0-9]+\\'" (symbol-name (event-basic-type event)))))
+    (romacs--pointer-spend event)
+    t))
+
+(defun romacs-floater--menu-mouse (event window)
+  "Take the mouse's EVENT for the menu taking keys, shown in WINDOW.  Outside
+it a wheel goes on to what it is over, and a click ends the menu and is
+used up (`romacs-floater-spend-click')."
+  (if (not (romacs-floater--outside-mouse-p (vector event) window))
+      (when-let* ((command (romacs-floater--mouse-command event window)))
+        (romacs-floater--menu-run command window nil))
+    (romacs-floater--keys-done)
+    (unless (romacs-floater-spend-click event)
+      (push (cons 'no-record event) unread-command-events))))
+
 (defun romacs-floater--menu-key (keys)
   "Run KEYS in the menu taking keys, or hide it and requeue them unrecorded."
-  (let* ((window (romacs-floater--keys-window))
-         (outside (and window (romacs-floater--outside-mouse-p keys window)))
-         (map (and window (not outside) (with-current-buffer (window-buffer window) (current-local-map))))
+  (let ((window (romacs-floater--keys-window)) (event (aref keys (1- (length keys)))))
+    (if (and window (consp event) (posnp (event-start event))
+             ;; A click on a header or a mode line comes after its area's name.
+             (or (= (length keys) 1) (eq (aref keys 0) (posn-area (event-start event)))))
+        (romacs-floater--menu-mouse event window)
+      (romacs-floater--menu-type keys window))))
+
+(defun romacs-floater-read-keys (buffer)
+  "Read and run keys for the menu showing BUFFER, which takes them, until it
+ends: for a caller that waits for its answer."
+  (unwind-protect
+      (while (and (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-window))
+        (romacs-floater--menu-key (read-key-sequence-vector nil)))
+    (when (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-done))))
+
+(defun romacs-floater--menu-type (keys window)
+  "Run KEYS, typed, in the menu taking keys, shown in WINDOW, or hide it
+and requeue them unrecorded."
+  (let* ((map (and window (with-current-buffer (window-buffer window) (current-local-map))))
          (takes (lambda (before) (lambda (key) (romacs-floater--menu-command (vconcat before (vector key)) map))))
          (typed keys)
          (command (when map

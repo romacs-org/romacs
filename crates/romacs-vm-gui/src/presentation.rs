@@ -745,9 +745,9 @@ mod tests {
         let resize = InputEvent::WindowResize { width: 900, height: 700, scale_factor: 2.0, emacs_frame_id: 1 };
         let focus = InputEvent::WindowFocus { focused: true, emacs_frame_id: 1 };
         let release = InputEvent::PositionedPointer(PositionedPointerInput {
-            position: PointerPosition { x: 10.0, y: 20.0, target_frame_id: 1 },
+            position: PointerPosition { x: 10.0, y: 20.0, target_frame_id: 1, root_frame_id: 1 },
             target: PointerTarget::Unpresented,
-            action: PointerAction::Button { button: 1, pressed: false, modifiers: 0 },
+            action: PointerAction::Button { button: 1, pressed: false, travel: 0, modifiers: 0 },
         });
         let mut queue = std::collections::VecDeque::from([
             wrap(native_key('x')),

@@ -12,8 +12,8 @@ use romacs_display_runtime::backend::wgpu::{
     ROMACS_SHIFT_MASK as SHIFT, ROMACS_SUPER_MASK as SUPER,
 };
 use romacs_display_runtime::host_types::FrontendKey;
-use romacs_display_runtime::thread_comm::{InputEvent, PointerAction, PositionedPointerInput, ScrollDelta};
-use romacs_vm::{CommandEvent, PointerAction as Action, PointerEvent};
+use romacs_display_runtime::thread_comm::{InputEvent, PointerAction, PointerPosition, PositionedPointerInput, ScrollDelta};
+use romacs_vm::{CommandEvent, PointerAction as Action, PointerEvent, PointerPanel};
 
 /// GNU's modifier bits on a character event (lisp.h `CHAR_ALT` ... `CHAR_META`).
 const CHAR_SHIFT: i64 = 1 << 25;
@@ -41,7 +41,7 @@ pub fn event_root(event: &InputEvent) -> Option<u64> {
         | InputEvent::WindowClose { emacs_frame_id } | InputEvent::WindowFailed { emacs_frame_id }
         | InputEvent::WindowFocus { emacs_frame_id, .. }
         | InputEvent::PresentationActivated { emacs_frame_id, .. } => *emacs_frame_id,
-        InputEvent::PositionedPointer(input) => input.position.target_frame_id,
+        InputEvent::PositionedPointer(input) => input.position.root_frame_id,
         InputEvent::Document { .. }
         | InputEvent::Model { .. }
         | InputEvent::KeyEdge(_)
@@ -57,7 +57,7 @@ pub fn translate(event: InputEvent) -> Option<CommandEvent> {
     let (key, modifiers) = match event {
         InputEvent::Tracked { event, .. } => return translate(*event),
         InputEvent::Key { key, modifiers, pressed: true, .. } => (key, modifiers),
-        InputEvent::PositionedPointer(input) => return pointer(&input, input.position.target_frame_id == 0),
+        InputEvent::PositionedPointer(input) => return pointer(&input, Over::reported(input.position)),
         _ => return None,
     };
     match key {
@@ -68,15 +68,43 @@ pub fn translate(event: InputEvent) -> Option<CommandEvent> {
     }
 }
 
-/// Translate pointer EVENT against PAINTED, the top-level frame it landed on:
-/// outside any painted top-level frame (including child overlays), only a
-/// left-button release translates, at `(-1, -1)`.
+/// What of a window's frame a pointer is over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    Nothing,
+    Window,
+    /// The floating panel whose frame has this id.
+    Panel(u64),
+}
+
+impl Over {
+    /// As the display found it at POSITION.
+    fn reported(position: PointerPosition) -> Self {
+        match (position.root_frame_id, position.target_frame_id) {
+            (0, _) | (_, 0) => Self::Nothing,
+            (root, target) if root == target => Self::Window,
+            (_, panel) => Self::Panel(panel),
+        }
+    }
+
+    /// As reported, where PAINTED, on screen, is that window's frame and
+    /// still has that panel.
+    fn painted(position: PointerPosition, painted: Option<&romacs_layout_input::FrameSnapshot>) -> Self {
+        let Some(frame) = painted.filter(|frame| frame.id == position.root_frame_id) else { return Self::Nothing };
+        match Self::reported(position) {
+            Self::Panel(id) if frame.children.iter().all(|child| child.id != id) => Self::Nothing,
+            over => over,
+        }
+    }
+}
+
+/// Translate pointer EVENT against PAINTED, the top-level frame of its
+/// window: outside that and its floating panels only a button's release
+/// translates, at `(-1, -1)`.
 #[must_use]
 pub fn translate_pointer(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>) -> Option<CommandEvent> {
     let InputEvent::PositionedPointer(input) = unwrap_ref(event) else { return None };
-    let id = input.position.target_frame_id;
-    let outside = id == 0 || painted.is_none_or(|frame| id != frame.id);
-    pointer(input, outside)
+    pointer(input, Over::painted(input.position, painted))
 }
 
 /// The buttons down whose press a read took, by their numbers in Lisp.
@@ -101,17 +129,18 @@ impl Held {
 /// forward `mouse-9`, as on GNU's X and pgtk frames.
 fn lisp_button(button: u32) -> u32 { if button <= 3 { button } else { button + 4 } }
 
-/// A wheel step, button edge or motion on a top-level frame.
+/// A wheel step, button edge or motion OVER a frame.
 /// The reader makes its position (`romacs--pointer-event`).
-fn pointer(input: &PositionedPointerInput, outside: bool) -> Option<CommandEvent> {
+fn pointer(input: &PositionedPointerInput, over: Over) -> Option<CommandEvent> {
     let position = input.position;
-    // A release on a child frame still ends its press, outside every window.
+    let outside = over == Over::Nothing;
+    // A release on no frame still ends its press.
     if outside && !matches!(input.action, PointerAction::Button { pressed: false, .. }) { return None; }
     let (x, y) = if outside { (-1, -1) } else { (px::whole(position.x.trunc()), px::whole(position.y.trunc())) };
     let (modifiers, action) = match input.action {
         PointerAction::Move { .. } => (0, Action::Move),
-        PointerAction::Button { button, pressed: true, modifiers } => (modifiers, Action::Press(lisp_button(button))),
-        PointerAction::Button { button, pressed: false, modifiers } => (modifiers, Action::Release(lisp_button(button))),
+        PointerAction::Button { button, pressed: true, modifiers, .. } => (modifiers, Action::Press(lisp_button(button))),
+        PointerAction::Button { button, pressed: false, travel, modifiers } => (modifiers, Action::Release { button: lisp_button(button), travel }),
         PointerAction::Scroll { delta, modifiers } => {
             let (lines, pixels) = match delta {
                 ScrollDelta::Lines { x, y } => ([x, y], [0.0; 2]),
@@ -121,6 +150,7 @@ fn pointer(input: &PositionedPointerInput, outside: bool) -> Option<CommandEvent
         }
     };
     Some(CommandEvent::Pointer(PointerEvent {
+        panel: if let Over::Panel(frame) = over { Some(PointerPanel { frame, replaced: false }) } else { None },
         x, y, modifiers: prefix(modifiers), action,
     }))
 }
@@ -141,13 +171,17 @@ fn wheel([x, y]: [f32; 2], [across, along]: [f32; 2]) -> Option<Action> {
 }
 
 /// Whether EVENT is a pointer's on the windows of PAINTED, the top-level
-/// frame on screen, their pane headers included: the tab bar's clicks are
-/// the loop's own, and nothing is on screen before its first paint.
+/// frame on screen, their pane headers included, or on its floating panels:
+/// the tab bar's clicks are the loop's own, and nothing is on screen before
+/// its first paint.
 #[must_use]
 pub fn on_window(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>) -> bool {
     let (InputEvent::PositionedPointer(input), Some(frame)) = (unwrap_ref(event), painted) else { return false };
-    let tab_bar = frame.tab_bar.as_ref().is_some_and(|bar| input.position.y < px::of(bar.height));
-    input.position.target_frame_id != 0 && input.position.target_frame_id == frame.id && !tab_bar
+    match Over::painted(input.position, Some(frame)) {
+        Over::Nothing => false,
+        Over::Window => frame.tab_bar.as_ref().is_none_or(|bar| input.position.y >= px::of(bar.height)),
+        Over::Panel(_) => true,
+    }
 }
 
 /// Whether EVENT moves the pointer without a button edge or wheel turn.
@@ -348,9 +382,9 @@ mod tests {
     }
 
     fn pointer_event(target_frame_id: u64, x: f32, y: f32, action: PointerAction) -> InputEvent {
-        use romacs_display_runtime::thread_comm::{PointerPosition, PointerTarget};
+        use romacs_display_runtime::thread_comm::PointerTarget;
         InputEvent::PositionedPointer(PositionedPointerInput {
-            position: PointerPosition { x, y, target_frame_id },
+            position: PointerPosition { x, y, target_frame_id, root_frame_id: target_frame_id },
             target: PointerTarget::Presented { presentation: 1 },
             action,
         })
@@ -362,7 +396,7 @@ mod tests {
             delta: ScrollDelta::Lines { x: 0.0, y: -1.75 }, modifiers: 0,
         });
         assert_eq!(translate(event), Some(CommandEvent::Pointer(PointerEvent {
-            x: -3, y: 4, modifiers: String::new(), action: Action::Wheel { direction: "down", lines: 1, pixels: 0 },
+            panel: None, x: -3, y: 4, modifiers: String::new(), action: Action::Wheel { direction: "down", lines: 1, pixels: 0 },
         })));
     }
 
@@ -399,7 +433,7 @@ mod tests {
     #[test]
     fn event_root_extracts_frame_ids_across_tracked_and_window_events() {
         let k = InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed: true, emacs_frame_id: 2 };
-        let p = pointer_event(4, 10.0, 20.0, PointerAction::Button { button: 1, pressed: true, modifiers: 0 });
+        let p = pointer_event(4, 10.0, 20.0, PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 });
         let resize = InputEvent::WindowResize { width: 500, height: 400, scale_factor: 1.0, emacs_frame_id: 3 };
         let close = InputEvent::WindowClose { emacs_frame_id: 5 };
         let focus = InputEvent::WindowFocus { focused: true, emacs_frame_id: 6 };
@@ -421,21 +455,21 @@ mod tests {
     }
 
     #[test]
-    fn pointer_routing_uses_frame_id_and_excludes_child_overlays() {
+    fn pointer_routing_uses_frame_id_and_excludes_other_frames() {
         let frame2 = snapshot(2, Some(24));
         let mut down = Held::default();
         down.press(1);
         let motion = tracked(pointer_event(2, 40.0, 50.0, PointerAction::Move { modifiers: 0 }));
         assert!(!reaches_reader(&motion, Some(&frame2), Held::default()));
         assert!(reaches_reader(&motion, Some(&frame2), down));
-        let press = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: true, modifiers: 0 });
-        let release = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: false, modifiers: 0 });
+        let press = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 });
+        let release = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: false, travel: 0, modifiers: 0 });
         let wheel = |fid| pointer_event(fid, 40.0, 50.0, PointerAction::Scroll { delta: ScrollDelta::Lines { x: 0.0, y: -1.0 }, modifiers: 0 });
         assert!(on_window(&press(2, 50.0), Some(&frame2)));
         assert!(on_window(&tracked(press(2, 50.0)), Some(&frame2)));
         assert!(!on_window(&press(2, 10.0), Some(&frame2)), "tab bar is excluded");
-        assert!(!on_window(&press(3, 50.0), Some(&frame2)), "child overlay is excluded");
-        assert!(!on_window(&press(3, 50.0), None), "unmatched child overlay is excluded");
+        assert!(!on_window(&press(3, 50.0), Some(&frame2)), "another frame is excluded");
+        assert!(!on_window(&press(3, 50.0), None), "nothing is painted");
         assert!(reaches_reader(&tracked(press(2, 50.0)), Some(&frame2), Held::default()));
         assert!(!reaches_reader(&press(3, 50.0), Some(&frame2), Held::default()));
         assert_eq!(released(&tracked(release(3, 50.0))), Some(1));
@@ -443,22 +477,49 @@ mod tests {
         assert!(!reaches_reader(&tracked(release(3, 50.0)), None, Held::default()));
         assert_eq!(
             translate_pointer(&tracked(press(2, 50.0)), Some(&frame2)),
-            Some(CommandEvent::Pointer(PointerEvent { x: 40, y: 50, modifiers: String::new(), action: Action::Press(1) })),
+            Some(CommandEvent::Pointer(PointerEvent { panel: None, x: 40, y: 50, modifiers: String::new(), action: Action::Press(1) })),
         );
         assert_eq!(
             translate_pointer(&wheel(2), Some(&frame2)),
-            Some(CommandEvent::Pointer(PointerEvent { x: 40, y: 50, modifiers: String::new(), action: Action::Wheel { direction: "down", lines: 1, pixels: 0 } })),
+            Some(CommandEvent::Pointer(PointerEvent { panel: None, x: 40, y: 50, modifiers: String::new(), action: Action::Wheel { direction: "down", lines: 1, pixels: 0 } })),
         );
         assert_eq!(translate_pointer(&press(3, 50.0), Some(&frame2)), None);
         assert_eq!(
             translate_pointer(&tracked(release(3, 50.0)), None),
-            Some(CommandEvent::Pointer(PointerEvent { x: -1, y: -1, modifiers: String::new(), action: Action::Release(1) })),
+            Some(CommandEvent::Pointer(PointerEvent { panel: None, x: -1, y: -1, modifiers: String::new(), action: Action::Release { button: 1, travel: 0 } })),
         );
         assert_eq!(
             translate(press(2, 50.0)),
-            Some(CommandEvent::Pointer(PointerEvent { x: 40, y: 50, modifiers: String::new(), action: Action::Press(1) })),
+            Some(CommandEvent::Pointer(PointerEvent { panel: None, x: 40, y: 50, modifiers: String::new(), action: Action::Press(1) })),
         );
         assert_eq!(translate(press(0, 50.0)), None);
+    }
+
+    /// A floating panel's events are its own, in its pixels, for as long as
+    /// the window shows it.
+    #[test]
+    fn a_shown_panel_takes_its_presses_and_a_hidden_one_none() {
+        let mut shown = snapshot(2, Some(24));
+        let hidden = shown.clone();
+        shown.children.push(romacs_layout_input::ChildFrameSnapshot {
+            id: 3, x: 0, y: 0, width: 80, height: 40, border: 0, border_color: [0; 3], background: [0; 3], background_alpha: 1.0,
+            windows: vec![], selection: None, radius: 0, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None,
+        });
+        let on_panel = |pressed| {
+            let InputEvent::PositionedPointer(mut input) = pointer_event(3, 40.0, 5.0, PointerAction::Button { button: 1, pressed, travel: 0, modifiers: 0 })
+                else { unreachable!() };
+            input.position.root_frame_id = 2;
+            tracked(InputEvent::PositionedPointer(input))
+        };
+        let read = |event: InputEvent, painted| translate_pointer(&event, Some(painted));
+        let pointer = |panel: Option<u64>, x, y, action| Some(CommandEvent::Pointer(PointerEvent { panel: panel.map(|frame| PointerPanel { frame, replaced: false }), x, y, modifiers: String::new(), action }));
+        assert_eq!(event_root(&on_panel(true)), Some(2));
+        assert!(on_window(&on_panel(true), Some(&shown)), "the tab bar's height is the window's, not the panel's");
+        assert_eq!(read(on_panel(true), &shown), pointer(Some(3), 40, 5, Action::Press(1)));
+        assert_eq!(read(on_panel(false), &shown), pointer(Some(3), 40, 5, Action::Release { button: 1, travel: 0 }));
+        assert!(!on_window(&on_panel(true), Some(&hidden)));
+        assert_eq!(read(on_panel(true), &hidden), None);
+        assert_eq!(read(on_panel(false), &hidden), pointer(None, -1, -1, Action::Release { button: 1, travel: 0 }));
     }
 }
 

@@ -245,9 +245,11 @@ def journey(args, base):
         time.sleep(.5)
         s.keys_text('Right front')
         s.key('Return')
-        until(lambda: s.value('(model-live-shown (equal "region" (alist-get (quote kind) (gnosis-model-target'
+        # Until the name is read the prompt is what is shown, with no context.
+        until(lambda: s.value('(model-live-shown (and gnosis-model--author-context'
+                              ' (equal "region" (alist-get (quote kind) (gnosis-model-target'
                               ' (plist-get gnosis-model--author-context :scene)'
-                              ' (plist-get gnosis-model--author-context :target)))))') is True, 15, 'the region')
+                              ' (plist-get gnosis-model--author-context :target))))))') is True, 15, 'the region')
         until(lambda: s.value('(model-live-shown (and (gnosis-model-backend-get :ready) t))') is True, 15, 'the region painted')
         s.shot(shots / '4-region.png')
         s.keys('F')

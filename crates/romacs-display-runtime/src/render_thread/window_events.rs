@@ -1,5 +1,6 @@
 use super::RenderApp;
-use super::latin_letter::{latin_letter, with_latin};
+use super::key_action::{Held, KeyAction, KeyChange, key_action, typed_keys};
+use super::latin_letter::latin_letter;
 use super::frame_sched::{FramePlan, FrameTick, NativeWindowId, PacingAction, SubmissionResult, frame_interval};
 use super::frame_stats;
 use super::state::SceneDraw;
@@ -9,6 +10,7 @@ use crate::host_types::FrontendKey;
 use romacs_display_protocol::TransportModifierBit;
 use winit::event::{ElementState, Ime, KeyEvent, WindowEvent};
 use romacs_display_protocol::frame_time::EventTime;
+use romacs_display_protocol::modifier_policy::EventKind;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
 use winit::window::WindowId;
@@ -383,77 +385,30 @@ impl RenderApp {
         self.send_key_edge(physical, pressed, event.repeat);
         if self.key_is_the_systems(&event.logical_key) { return; }
         if pressed && !self.key_repeats.admit(window, physical, event.repeat) { return; }
-        let ingress = pressed.then(|| self.key_press(window, physical, event.repeat));
-        let logical = &event.logical_key;
-        if pressed {
-            tracing::debug!(
-                "KeyboardInput: logical_key={logical:?} physical_key={physical:?} text={:?} mods={} ime={}",
-                event.text, self.modifiers, self.frame_windows.primary_window().is_some_and(|ws| ws.render.has_ime_preedit())
-            );
-        }
-        if self.frame_windows.get_by_winit(window).is_some_and(|ws| ws.render.has_ime_preedit()) {
-            tracing::debug!("IME preedit active, suppressing KeyboardInput: {logical:?}");
-            return;
-        }
-        let latin = if pressed { latin_letter(event) } else { None };
-        if pressed && Self::should_use_committed_text(logical)
-            && let Some(text) = &event.text
-            && self.send_committed_text(window, event, (text.as_str(), latin), ingress)
-        {
-            return;
-        }
-        // The layout key has Shift applied, with no command modifier folded in.
-        // This is the identity GNU reads for a command chord.
-        if let Some(key) = Self::translate_key_input(logical) {
-            let key = with_latin(key, latin);
-            let modifiers = self.modifiers_for(super::input::key_kind(key));
-            tracing::debug!(
-                "KeyboardInput translated path: logical_key={logical:?} physical_key={physical:?} key={key:?} mods=0x{modifiers:x} pressed={pressed}"
-            );
-            if pressed && let Some(ws) = self.frame_windows.get_by_winit_mut(window) {
-                ws.set_mouse_hidden_for_typing(true);
-            }
-            let emacs_frame_id = self.emacs_frame_for_window_event(window);
-            self.send_native_key(window, physical, InputEvent::Key { key, modifiers, pressed, emacs_frame_id }, ingress);
-        } else if pressed {
-            tracing::debug!(
-                "KeyboardInput dropped after translation: logical_key={logical:?} physical_key={physical:?} text={:?} mods=0x{:x}",
-                event.text, self.modifiers
-            );
-        }
-    }
-
-    /// One platform event can deliver several characters. Only the first
-    /// key carries the time the platform delivered them.
-    fn send_committed_text(
-        &mut self,
-        window: WindowId,
-        event: &KeyEvent,
-        (text, latin): (&str, Option<char>),
-        mut ingress: Option<EventTime>,
-    ) -> bool {
-        let modifiers = self.modifiers;
-        let mut send = |key, modifiers| {
-            let emacs_frame_id = self.emacs_frame_for_window_event(window);
-            let input = InputEvent::Key { key, modifiers, pressed: true, emacs_frame_id };
-            self.send_native_key(window, event.physical_key, input, ingress.take());
+        let mut ingress = pressed.then(|| self.key_press(window, physical, event.repeat));
+        let composing = self.frame_windows.get_by_winit(window).is_some_and(|ws| ws.render.has_ime_preedit());
+        let latin = if pressed && !composing { latin_letter(event) } else { None };
+        let change = KeyChange { logical: &event.logical_key, text: event.text.as_deref(), pressed, latin };
+        let held = Held { ordinary: self.modifiers_for(EventKind::Ordinary), function: self.modifiers_for(EventKind::Function) };
+        let action = key_action(change, held, composing);
+        tracing::debug!("KeyboardInput: {physical:?} {change:?} {held:x?}: {action:?}");
+        // One platform event can deliver several characters. Only the first
+        // key carries the time the platform delivered them.
+        let emacs_frame_id = self.emacs_frame_for_window_event(window);
+        let mut send = |app: &mut Self, key, modifiers| {
+            app.send_native_key(window, physical, InputEvent::Key { key, modifiers, pressed, emacs_frame_id }, ingress.take());
         };
-        if let Some(key) = Self::translate_control_text(text, &event.logical_key) {
-            let key = with_latin(key, latin);
-            let modifiers = super::input::control_text_modifiers(modifiers, cfg!(not(target_os = "macos")));
-            tracing::debug!("KeyboardInput control text path: text={text:?} key={key:?} mods=0x{modifiers:x}");
-            send(key, modifiers);
-        } else if let Some(keys) = Self::translate_committed_text(text, modifiers) {
-            tracing::debug!("KeyboardInput committed text path: text={text:?} keys={keys:?} mods=0x{modifiers:x}");
-            for key in keys {
-                let key = with_latin(key, latin);
-                tracing::debug!("Queueing text key event: key={key:?} mods=0x{modifiers:x}");
-                send(key, modifiers);
+        match action {
+            KeyAction::Composing | KeyAction::Unknown => {}
+            KeyAction::Text(text, modifiers) => typed_keys(text, latin).for_each(|key| send(self, key, modifiers)),
+            KeyAction::Control(key, modifiers) => send(self, key, modifiers),
+            KeyAction::Key(key, modifiers) => {
+                if pressed && let Some(ws) = self.frame_windows.get_by_winit_mut(window) {
+                    ws.set_mouse_hidden_for_typing(true);
+                }
+                send(self, key, modifiers);
             }
-        } else {
-            return false;
         }
-        true
     }
 
     fn ime_event(&mut self, window: WindowId, event: Ime) {
@@ -514,7 +469,7 @@ pub(super) fn transport_modifiers(state: winit::keyboard::ModifiersState) -> u32
 
 #[cfg(test)]
 mod tests {
-    use super::{InputEvent, NativeWindowId, SceneDraw, SubmissionResult, transport_modifiers};
+    use super::{ElementState, FrontendKey, InputEvent, KeyEvent, NativeWindowId, PhysicalKey, SceneDraw, SubmissionResult, transport_modifiers};
     use crate::render_thread::cursor::CursorTarget;
     use crate::render_thread::frame_sched::{
         Cadence, DemandReason, FrameDemand, Invalidation, LoopWake, SceneArrival,
@@ -523,7 +478,7 @@ mod tests {
     use crate::render_thread::surface_pointer::tests::{WINDOW, app_with_surface};
     use romacs_display_protocol::TransportModifierBit::{Ctrl, Meta, Shift, Super};
     use winit::event::Ime;
-    use winit::keyboard::ModifiersState;
+    use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState};
 
     #[test]
     fn ime_popup_follows_the_painted_caret_without_moving_the_preedit() {
@@ -584,6 +539,42 @@ mod tests {
             let InputEvent::Tracked { delivery, .. } = key else { panic!("undated: {key:?}") };
             assert!(delivery.ingress().is_some_and(|at| before <= at && at <= after));
         }
+    }
+
+    /// The keys the evaluator got, each with whether it is dated.
+    fn keys(emacs: &crate::thread_comm::EmacsComms) -> Vec<(FrontendKey, bool, bool)> {
+        emacs.input_rx.try_iter().map(|event| {
+            let (event, dated) = match event {
+                InputEvent::Tracked { event, delivery } => (*event, delivery.ingress().is_some()),
+                event => (event, false),
+            };
+            let InputEvent::Key { key, pressed, .. } = event else { panic!("no key: {event:?}") };
+            (key, pressed, dated)
+        }).collect()
+    }
+
+    #[test]
+    fn one_press_of_two_characters_dates_the_first_and_a_composing_window_takes_none() {
+        let (mut app, emacs) = app_with_surface();
+        let mut event = KeyEvent {
+            physical_key: PhysicalKey::Code(KeyCode::KeyA),
+            logical_key: Key::Character("a".into()),
+            text: Some("´a".into()),
+            location: KeyLocation::Standard,
+            state: ElementState::Pressed,
+            repeat: false,
+            text_with_all_modifiers: None,
+            key_without_modifiers: Key::Character("a".into()),
+        };
+        app.keyboard_input(WINDOW, &event);
+        assert_eq!(keys(&emacs), [(FrontendKey::Character('´'), true, true), (FrontendKey::Character('a'), true, false)]);
+        app.ime_event(WINDOW, Ime::Preedit("x".into(), None));
+        event.state = ElementState::Released;
+        app.keyboard_input(WINDOW, &event);
+        assert_eq!(keys(&emacs), []);
+        app.ime_event(WINDOW, Ime::Preedit(String::new(), None));
+        app.keyboard_input(WINDOW, &event);
+        assert_eq!(keys(&emacs), [(FrontendKey::Character('a'), false, false)]);
     }
 
     #[test]

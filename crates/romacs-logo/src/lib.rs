@@ -15,7 +15,6 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub mod landing;
-pub mod working;
 
 /// One cell: its character and, unless it is empty, its colour as RGB.
 pub type Cell = (char, Option<u32>);

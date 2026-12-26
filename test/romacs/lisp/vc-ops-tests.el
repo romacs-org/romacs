@@ -792,27 +792,28 @@ come from the backend as the prompt shows, hold it."
                            "feat lacks 1 commit of main: rebase it onto main first"))))))))
 
 (ert-deftest vc-ops-lists-land-only-on-the-trunk-they-showed ()
-  "Reset backward, or moved along the branch itself, since it was listed."
-  (dolist (moved '("main~1" "feat~1"))
+  "Reset backward, or moved along the branch itself, since it was listed.
+One landing in each repository: a refused one refreshes both views, which
+then show where the trunk is and may land."
+  (pcase-dolist (`(,moved ,view) '(("main~1" list) ("main~1" status) ("feat~1" list) ("feat~1" status)))
     (vc-ops-tests--with-repo
       (let ((tree (expand-file-name "tree" scratch)) (vc-review-trunk "main"))
         (vc-ops-tests--commit root "a.txt" "two\n" "two")
         (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
         (vc-ops-tests--commit tree "b.txt" "b\n" "feature b")
         (vc-ops-tests--commit tree "c.txt" "c\n" "feature c")
-        (let ((list (vc-ops-tests--reviewing root)) (status (vc-ops-tests--status-on-worktree root)))
+        (with-current-buffer (if (eq view 'list) (vc-ops-tests--reviewing root) (vc-ops-tests--status-on-worktree root))
           (vc-ops-tests--git root "reset" "-q" "--hard" moved)
+          (when (eq view 'list) (should (romacs-list-goto (list 'worktree tree))))
           (let ((at (vc-ops-tests--head root)))
-            (with-current-buffer list
-              (should (romacs-list-goto (list 'worktree tree)))
-              (should (string-match-p "the trunk changed" (or (vc-ops-tests--do t #'vc-review-land) "landed"))))
-            (with-current-buffer status
-              (should (string-match-p "the trunk changed" (or (vc-ops-tests--do t #'vc-status-worktrees-land) "landed"))))
-            (should (equal (vc-ops-tests--head root) at)))
-          (with-current-buffer (vc-ops-tests--reviewing root)
-            (should (romacs-list-goto (list 'worktree tree)))
-            (should-not (vc-ops-tests--do t #'vc-review-land)))
-          (should (equal (vc-ops-tests--head root) (vc-ops-tests--head tree))))))))
+            (should (string-match-p "the trunk changed"
+                                    (or (vc-ops-tests--do t (if (eq view 'list) #'vc-review-land #'vc-status-worktrees-land))
+                                        "landed")))
+            (should (equal (vc-ops-tests--head root) at))))
+        (with-current-buffer (vc-ops-tests--reviewing root)
+          (should (romacs-list-goto (list 'worktree tree)))
+          (should-not (vc-ops-tests--do t #'vc-review-land)))
+        (should (equal (vc-ops-tests--head root) (vc-ops-tests--head tree)))))))
 
 (ert-deftest vc-ops-review-landing-keeps-the-view-s-unfolded-files ()
   (vc-ops-tests--with-repo

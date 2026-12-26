@@ -20,12 +20,14 @@ use romacs_display_protocol::ImageId;
 pub use romacs_display_protocol::VisualConfig;
 
 /// Frame-local logical coordinates shared by one pointer action and its
-/// presentation-qualified target.
+/// presentation-qualified target, a floating panel's frame or the window's
+/// own, `root_frame_id`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerPosition {
     pub x: f32,
     pub y: f32,
     pub target_frame_id: u64,
+    pub root_frame_id: u64,
 }
 
 /// How a pointer position relates to the immutable presentation on screen.
@@ -54,6 +56,9 @@ pub enum PointerAction {
     Button {
         button: u32,
         pressed: bool,
+        /// How far from its press the pointer went before a release, in
+        /// whole logical pixels: motion between them may have been dropped.
+        travel: u32,
         modifiers: u32,
     },
     Move {

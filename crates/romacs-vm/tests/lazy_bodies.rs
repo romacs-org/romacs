@@ -88,6 +88,22 @@ fn reach_time_expansion_keeps_a_non_error_condition_structured() {
     );
 }
 
+/// A first call in a buffer of the other dialect binds `lexical-binding`
+/// around the body's compilation, and a watcher's Lisp compiles there too.
+/// The body keeps the captures its closure holds, used or not.
+#[test]
+fn a_dialect_watcher_that_compiles_leaves_the_body_its_captures() {
+    let mut vm = Vm::new();
+    let path = source_file("watched.el", "(let ((used 1) (unused 2)) (defalias 'lz-watched (function (lambda () used))))\n");
+    vm.load_file(&path).unwrap();
+    let watched = "(let ((seen 0))
+        (set-buffer (get-buffer-create \"lz-dynamic\"))
+        (setq lexical-binding nil)
+        (add-variable-watcher 'lexical-binding (function (lambda (&rest _) (setq seen (eval '(let ((n 6)) (1+ n)) t)))))
+        (list (condition-case e (lz-watched) (error e)) seen))";
+    assert_eq!(shown(&mut vm, watched), "(1 7)");
+}
+
 /// GNU data.c:541: t only for an interpreted closure. Romacs loads no .elc, so
 /// every closure built from Lisp source is interpreted in GNU's sense; a
 /// primitive is not. GNU: car => nil, nil => nil, (lambda (x) x) => t,

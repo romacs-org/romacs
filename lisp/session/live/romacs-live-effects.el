@@ -6,12 +6,46 @@
 ;; A plain `load' over a session leaves a keymap's holders on the old map,
 ;; and an option, a face or a variable on its old default.  For each kind,
 ;; one function notes what is there before the load, and one puts it right
-;; after.
+;; after.  A worker VM loads this file too, to flatten the keymaps a library
+;; makes there (`romacs-live-library-keymaps').
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'romacs-live-forms)
+
+;;;; Keymaps, as data
+
+(defun romacs-live-keymap-flat (map &optional raw)
+  "MAP's own bindings as an alist of key vectors to bindings, each as
+`romacs-live-forms--binding' makes it, or with RAW the binding itself.
+Prefix keymaps are followed and their keys listed whole; the parent is
+not."
+  (let ((flat nil) (seen nil))
+    (cl-labels ((walk (map prefix)
+                  (unless (memq map seen)
+                    (push map seen)
+                    (map-keymap-internal
+                     (lambda (event value)
+                       (let ((key (vconcat prefix (vector event))))
+                         (if (and (keymapp value) (not (symbolp value)))
+                             (walk value key)
+                           (push (cons key (if raw value (romacs-live-forms--binding value))) flat))))
+                     map))))
+      (walk map []))
+    (nreverse flat)))
+
+(defun romacs-live-library-keymaps (files library variables)
+  "Load FILES, then LIBRARY, and return what it alone binds in the keymap
+VARIABLES it defines, as an alist of variable to its flattened keymap.
+Each is unbound first: a world may hold the library already, its keymaps
+filled by the files that build on it."
+  (dolist (file files) (load file nil t))
+  (mapc #'makunbound variables)
+  (load library nil t)
+  (mapcar (lambda (var)
+            (cons var (and (boundp var) (keymapp (symbol-value var)) (romacs-live-keymap-flat (symbol-value var)))))
+          variables))
 
 ;;;; Keymaps, in place
 
@@ -75,14 +109,14 @@ known."
   (cl-loop for var in variables
            collect (let* ((old (default-value var))
                           (default (and (listp defaults) (assq var defaults))))
-                     (list var old (romacs-live-forms-user-bindings (romacs-live-forms-keymap-flat old t) (cdr default))
+                     (list var old (romacs-live-forms-user-bindings (romacs-live-keymap-flat old t) (cdr default))
                            (and default t)))))
 
 (defun romacs-live--taken (map)
   "A table of the keys MAP itself binds, each to its binding as
 `romacs-live-forms--binding' makes it, and of their prefixes, to `prefix'."
   (let ((taken (make-hash-table :test #'equal)))
-    (pcase-dolist (`(,key . ,binding) (romacs-live-forms-keymap-flat map))
+    (pcase-dolist (`(,key . ,binding) (romacs-live-keymap-flat map))
       (dotimes (n (1- (length key))) (puthash (substring key 0 (1+ n)) 'prefix taken))
       (puthash key binding taken))
     taken))

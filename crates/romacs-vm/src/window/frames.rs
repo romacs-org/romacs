@@ -104,7 +104,7 @@ impl Windows<'_> {
         let f = self.vm.frame(root).map_err(internal)?;
         let (mini, windows) = (f.minibuffer, f.root);
         let hidden = self.vm.minibuffer_host(root).is_some_and(|host| !self.vm.frame_shown(host));
-        if !hidden || self.vm.selected_window_peek() != mini || self.minibuf_level() > 0 { return Ok(()); }
+        if !hidden || self.vm.selected_window_peek() != mini || self.vm.minibuffer_level_here() > 0 { return Ok(()); }
         let mut leaves = vec![];
         self.vm.window_leaves(windows, &mut leaves).map_err(internal)?;
         let Some(window) = leaves.into_iter().max_by_key(|&w| self.vm.window(w).map_or(0, |w| w.use_time)) else { return Ok(()) };

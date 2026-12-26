@@ -5,7 +5,7 @@
 //! # Architecture
 //!
 //! ```text
-//! Editor Runtime (Rust) ──► Scene Graph ──► wgpu ──► GPU
+//! Editor Runtime (Rust) ──► Frame Glyphs ──► wgpu ──► GPU
 //! ```
 
 // Backend/window entry points and GPU-plumbing helpers take many positional
@@ -53,6 +53,13 @@ pub use render_thread::frame_stats::{set_frame_diagnostic_writer, write_line as 
 #[must_use]
 pub fn frame_metrics_snapshot() -> FrameSchedSnapshot {
     render_thread::frame_stats::snapshot()
+}
+
+/// The frames each mover (text, films, faces, glow, layers, busy) moved in, in
+/// all windows since the process started, by its name, from any thread.
+#[must_use]
+pub fn moved_frames() -> Vec<(&'static str, u64)> {
+    render_thread::frame_stats::moved_frames()
 }
 
 /// The paints other processes (the browser among them) made that were

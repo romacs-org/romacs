@@ -65,6 +65,7 @@ pub(crate) struct RenderCaches {
     pub(crate) image: ImageCache,
     pub(crate) surface: ShaderSurfaceCache,
     pub(super) mark_masks: std::collections::VecDeque<super::svg_mask::MarkMask>,
+    pub(super) word_masks: super::wordmark::WordMasks,
 }
 
 /// Per-frame reusable vertex upload arenas.
