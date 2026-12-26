@@ -99,6 +99,15 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-section-heading '((t :inherit bold))
   "A section heading's title.")
 
+(defface romacs-ui-heading '((t :inherit (variable-pitch romacs-ui-section-heading) :height 1.2))
+  "The heading of a section of a page.")
+
+(defface romacs-ui-caption '((t :inherit romacs-ui-muted :height 0.9))
+  "A quiet line of a page.")
+
+(defface romacs-ui-caption-key '((t :inherit romacs-ui-card-note :height 0.9))
+  "The keys beside an item of a page, on its card: quieter than its name.")
+
 (defface romacs-ui-note '((t :inherit romacs-layer-glow))
   "Text in the note tone: an aside's, legible on its card.")
 
@@ -159,6 +168,11 @@ point is there; the fill still says the state."
   (custom-declare-face (romacs-ui-selected-face tone) '((t :inherit romacs-layer-selection))
                        (format "The surface of the box at point%s." (if tone (format ", on a card in %s" tone) ""))
                        :group 'romacs-ui))
+
+(defface romacs-ui-surface-selected-unfocused '((t :inherit romacs-ui-surface-selected))
+  "The surface of the box at point in a window without the focus: seen on its
+card by the fill alone.  Its foreground, an outline where the fill may be the
+page's own colour, is a rule's.")
 
 (defface romacs-ui-mark '((t :inherit romacs-layer-glow :weight bold))
   "The Romacs mark's R: the theme's accent, never an error's red, legible
@@ -478,10 +492,14 @@ its fill, and a hairline a third of the way to INK."
 (defun romacs-ui-faces--with-note (colours surfaces)
   "SURFACES, faces and their attributes, and what COLOURS make of small
 text legible on each: `romacs-ui-card-note', the text a step toward the
-background, and `romacs-ui-card-key'."
+background, `romacs-ui-caption-key', less than half of that, and
+`romacs-ui-card-key'."
   (let ((on (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)))
     `((romacs-ui-card-note
        :foreground ,(romacs-ui-faces--quiet (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.35) colours on))
+      (romacs-ui-caption-key
+       :height 0.9
+       :foreground ,(romacs-ui-faces--quiet (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.15) colours on))
       (romacs-ui-card-key :weight semibold :foreground ,(romacs-ui-faces--on (plist-get colours :accent) on 4.5))
       ,@surfaces)))
 
@@ -525,13 +543,33 @@ the way to the background, where that is seen."
                 (romacs-ui-faces-surface glass (plist-get colours :fg)))
               glass colours)))))
 
+(defconst romacs-ui-faces--unfocused-step 1.2
+  "The least the fill of a selected card stands off what it is on where it has
+no outline to say so, on a dark theme: a light one's goes the other way.")
+
+(defconst romacs-ui-faces--unfocused-edge '(2.4 . 1.9)
+  "The least its outline, which a chip has, stands off that fill, on a dark
+theme and on a light one: seen, and far from the text's own colour, which is
+the outline where the focus is.")
+
+(defun romacs-ui-faces--unfocused (colours)
+  "The attributes of the box at point of a window without the focus."
+  (let* ((lifted (romacs-ui-faces--selected-fill colours nil)) (glass (or (plist-get colours :glass) (plist-get colours :bg)))
+         (light (romacs-ui-faces-light-p (plist-get colours :bg)))
+         (fill (if light lifted
+                 (romacs-ui-faces--on lifted (list glass) romacs-ui-faces--unfocused-step))))
+    (list 'romacs-ui-surface-selected-unfocused :background fill
+          :foreground (romacs-ui-faces--on (romacs-ui-faces--hairline colours) (list fill)
+                                           (funcall (if light #'cdr #'car) romacs-ui-faces--unfocused-edge)))))
+
 (defun romacs-ui-faces--selected (colours)
   "The attributes of the box at point from COLOURS, plain and in each tone
 of `romacs-ui-selected-tones': outlined near the text's own colour."
   (let ((edge (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.12)))
-    (mapcar (lambda (tone)
-              (list (romacs-ui-selected-face tone) :foreground edge :background (romacs-ui-faces--selected-fill colours tone)))
-            (cons nil romacs-ui-selected-tones))))
+    (cons (romacs-ui-faces--unfocused colours)
+          (mapcar (lambda (tone)
+                    (list (romacs-ui-selected-face tone) :foreground edge :background (romacs-ui-faces--selected-fill colours tone)))
+                  (cons nil romacs-ui-selected-tones)))))
 
 (defun romacs-ui-faces--surfaces (colours)
   "The surface faces' attributes from COLOURS: plain, each tone's, each of

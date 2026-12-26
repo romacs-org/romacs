@@ -63,7 +63,7 @@ What completes, draws and marks the same input asks once.")
   (let* ((found (mapcar (lambda (value) (cdr (assoc value (nth 3 library-ui-search--asked))))
                         values))
          (counts (mapcar (lambda (candidate)
-                           (if (car candidate) (library-ui--count (car candidate)) ""))
+                           (if (car candidate) (romacs-grouped (car candidate)) ""))
                          found))
          (width (seq-max (cons 0 (mapcar #'string-width values))))
          (room (seq-max (cons 0 (mapcar #'length counts)))))
@@ -168,9 +168,6 @@ IGNORED is what nothing is known by, unless it is still typed AT it."
           (mapcar (pcase-lambda (`(,beg . ,end)) (substring-no-properties text beg end))
                   (nreverse ignored)))))
 
-(defconst library-ui-search--side 16
-  "The pixels between the search line's text and the sides of its box.")
-
 (defun library-ui-search-line (width drawn &optional ignored count)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
 IGNORED and COUNT, a text."
@@ -179,19 +176,15 @@ IGNORED and COUNT, a text."
                       (list (and ignored (concat (string-join ignored ", ") " ignored")) count)))
          (right (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) ""))
          ;; Two columns at each side of the box, and its own room.
-         (inner (- width 4 (ceiling (* 2 library-ui-search--side) (* (library-ui-scale) (frame-char-width)))))
+         (inner (- width 4 (ceiling (* 2 (romacs-ui-space 'l)) (* (library-ui-scale) (frame-char-width)))))
          (room (- inner (if (string-empty-p right) 0 (+ 3 (string-width right)))))
          (left (romacs-truncate (concat icon "  " drawn) (max 10 room)))
          ;; Plain spaces, as in the rows (`library-ui-results--joined').
          (gap (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s)))
     (propertize
-     (romacs-ui-block
-      (romacs-ui-block (library-ui--stop
-                        (concat "  " left (if (string-empty-p right) "" (concat gap right)) "\n")
-                        '(search) "Search the Library")
-                       :id 'library-search :face 'romacs-ui-surface :edge t :radius 14
-                       :left (library-ui-margin) :inset-right (library-ui-margin) :pad (cons library-ui-search--side 12))
-      :id 'library-search-margin :pad '(0 16 0 16))
+     (romacs-ui-field (library-ui--stop (concat "  " left (if (string-empty-p right) "" (concat gap right)) "\n")
+                                        '(search) "Search the Library")
+                      'library-search '(0 16 0 16) (library-ui-margin))
      'keymap library-ui-search-line-map)))
 
 (defun library-ui-search-head (text query width &optional at count)

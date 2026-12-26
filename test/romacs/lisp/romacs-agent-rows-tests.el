@@ -1,6 +1,9 @@
 ;;; romacs-agent-rows-tests.el --- How a chat draws Romacs's own tools -*- lexical-binding: t; -*-
 (require 'ert)
 (require 'romacs-agent-rows)
+(require 'romacs-agent-incoming)
+(require 'romacs-agent-watch)
+(require 'warm-restart-launch)
 
 (defun romacs-agent-rows-tests--table (&rest pairs)
   (let ((table (make-hash-table :test #'equal)))
@@ -191,6 +194,42 @@
      (should (equal (romacs-agent-rows-tests--draw "romacs_eval" :body input "f")
                     "(defun f ()\n  \"doc\")")))))
 
+(ert-deftest romacs-agent-rows-eval-says-what-it-is-for ()
+  (romacs-agent-rows-tests--plain
+   (let ((input (romacs-agent-rows-tests--table "code" "(let ((a 1)) a)" "description" "Measure the page")))
+     (should (equal (romacs-agent-rows-tests--draw "romacs_eval" :ended input "1") "◈ λ Measure the page"))
+     (should (equal (romacs-agent-rows-tests--draw "romacs_eval" :body input "1") "(let ((a 1)) a)"))
+     (puthash "description" " " input)
+     (should (equal (romacs-agent-rows-tests--draw "romacs_eval" :ended input "1") "◈ λ (let ((a 1)) a) ⇒ 1")))))
+
+(ert-deftest romacs-agent-rows-notices-are-never-the-users-words ()
+  "Written by what writes them: a wording changed there fails here."
+  (cl-flet ((read (text) (let ((notice (car (romacs-agent-incoming-of text))))
+                           (list (plist-get notice :from) (plist-get notice :state) (plist-get notice :text)))))
+    (should (equal (read (romacs-agent-watch--message '(:unit "build.service" :output "/tmp/log") "exit 0" "a\nb"))
+                   '("build" "ended" "exit 0\na\nb")))
+    (should (equal (read (romacs-agent-watch--message '(:unit "build.service") "exit 1")) '("build" "ended" "exit 1")))
+    (cl-flet ((verdict (&rest record)
+                (concat (romacs-restart--summary
+                         (json-parse-string (json-serialize (append record '(:plan (:id "20261226T140228370075-1500561"
+                                                                             :target (:exe "/new") :old (:exe "/old"))
+                                                                             :phases [(:at 9.5)])))))
+                        "\nRecord: /r.json")))
+      (should (equal (read (verdict :verdict "verified")) '("Romacs" "restarted" "The new build is running, up in 9.5 s.")))
+      (should (equal (seq-take (read (verdict :verdict "rolled-back" :failed "no frame")) 2) '("Romacs" "failed"))))
+    (should (equal (read "Romacs restarted into 4a2d2e20 (/opt/r)") '("Romacs" "restarted" "Running 4a2d2e20.")))
+    (should (equal (read "Romacs restarted into the build at /opt/r") '("Romacs" "restarted" "Running /opt/r.")))
+    (should (equal (read "Romacs restart did not start, this session goes on: no room")
+                   '("Romacs" "failed" "It did not restart: no room")))
+    (should-not (romacs-agent-incoming-of "Romacs restarted into the old build, why?"))
+    (should-not (romacs-agent-incoming-of "Unit tests ended: badly"))
+    (should-not (romacs-agent-incoming-of "Romacs restart 2026-04: can we check why it was slow?"))
+    (should-not (romacs-agent-incoming-of "Romacs restarted into beta (/opt/a) instead of my branch (/opt/b)"))
+    ;; The watched file's name may hold the words around it; RET still has it all.
+    (let ((text "New under \"To decide\" in /n/tasks in queue.md (romacs_task_watch):\n- A1"))
+      (should (equal (read text) '("tasks in queue.md" "changed" "- A1")))
+      (should (equal (plist-get (car (romacs-agent-incoming-of text)) :full) text)))))
+
 (ert-deftest romacs-agent-rows-tables-line-up ()
   (romacs-agent-rows-tests--plain
    (let ((providers "{\"providers\":[{\"providerInstanceId\":\"claude\",\"harness\":\"claude\",\"enabled\":true,\"models\":[1,2]},{\"providerInstanceId\":\"codex-second\",\"harness\":\"codex\",\"enabled\":false,\"models\":[]}]}"))
@@ -291,13 +330,21 @@
       (should (equal (funcall draw "Message subagent" :body msg "") "Check logs")))
     (should (equal (funcall draw "Message subagent" :row
                             (funcall T "recipient" "28d33c1f-8496-4613-b467-b6d4b9c66d8b"))
-                   "✉\uFE0E 28d33c1f"))
+                   "✉\uFE0E subagent"))
     (should (equal (funcall draw "Message subagent" :body (funcall T "prompt" "Ping") "") "Ping"))
     ;; Claude Code's own: its receipt is no outcome.
     (let ((msg (funcall T "to" "reviewer" "message" "Look again")))
       (should (equal (funcall draw "SendMessage" :ended msg "{\"success\":true,\"message\":\"Message queued\"}")
                      "✉\uFE0E reviewer · sent"))
       (should (equal (romacs-agent-rows-sent "SendMessage" msg) "Look again")))
+    ;; To one it knows by id alone: what it is about, never the id, and once.
+    (let ((msg (funcall T "to" "ac6b5784481eed621" "summary" "Carry on" "message" "Your work is untouched")))
+      (should (equal (funcall draw "SendMessage" :ended msg "{\"success\":true}") "✉\uFE0E subagent · Carry on · sent"))
+      (should-not (romacs-agent-rows-sent "SendMessage" msg)))
+    ;; A blank summary says nothing: the words are shown.
+    (let ((msg (funcall T "to" "ac6b5784481eed621" "summary" " " "message" "Go on")))
+      (should (equal (funcall draw "SendMessage" :ended msg "{\"success\":true}") "✉\uFE0E subagent · sent"))
+      (should (equal (romacs-agent-rows-sent "SendMessage" msg) "Go on")))
     ;; Manage subagents: list, kill singular/plural, kill_all.
     (should (equal (funcall draw "Manage subagents" :row (funcall T "action" "list")) "◷ list subagents"))
     (should (equal (funcall draw "Manage subagents" :row (funcall T "action" "kill" "conversation_ids" ["a"]))

@@ -249,7 +249,6 @@ and its usage after it).  RET still shows all of it."
       (setq report (substring report 0 (match-beginning 0))))
     (string-trim report)))
 
-
 (defun romacs-agent-rows--agent-ended (input output)
   "Row text for an Agent or Task call with INPUT that ended with OUTPUT."
   (let* ((base (romacs-agent-rows--delegated (or (romacs-agent-rows--field input "description") "task")
@@ -275,34 +274,43 @@ and its usage after it).  RET still shows all of it."
    ;; Its report's first line: the whole report is RET away.
    :ended #'romacs-agent-rows--agent-ended))
 
+(defconst romacs-agent-rows--id-regexp
+  "\\`\\(?:[[:space:]]*\\|[0-9a-fA-F]\\{8\\}-[0-9a-fA-F]\\{4\\}-.*\\|a[0-9a-f]\\{16\\}\\)\\'"
+  "A recipient with no name to show: empty, a UUID or Claude Code's own id.")
+
 (defun romacs-agent-rows--subagent-target (input)
   "Recipient label for a harness subagent message INPUT."
-  (or (romacs-agent-rows--field input "recipient_title")
-      (when-let* ((id (or (romacs-agent-rows--field input "recipient")
-                          (romacs-agent-rows--field input "to")
+  (or (romacs-agent-rows--said input "recipient_title")
+      (when-let* ((id (or (romacs-agent-rows--said input "recipient")
+                          (romacs-agent-rows--said input "to")
                           (when-let* ((recs (romacs-agent-rows--get input "receivers"))
                                       ((vectorp recs)) ((> (length recs) 0))
                                       ((stringp (aref recs 0))))
                             (aref recs 0))))
-                  ((not (string-empty-p id))))
-        (if (string-match-p "\\`[0-9a-fA-F]\\{8\\}-[0-9a-fA-F]\\{4\\}-" id)
-            (substring id 0 8)
-          (romacs-first-line id 36)))
+                  ((not (string-match-p romacs-agent-rows--id-regexp id))))
+        (romacs-first-line id 36))
       "subagent"))
+
+(defun romacs-agent-rows--subagent-to (input)
+  "Whom a harness's message INPUT goes to and, where it says so, what of."
+  (let ((summary (romacs-agent-rows--said input "summary")))
+    (concat (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input))
+            (and summary (concat (romacs-agent-rows--dim " · ") (romacs-first-line summary 80))))))
 
 (defun romacs-agent-rows--subagent-messaged (input output)
   "The row of a message INPUT sent, OUTPUT its answer: a receipt says sent."
   (let ((outcome (if (string-prefix-p "{" (or output "")) "" (romacs-agent-rows-outcome output))))
-    (concat (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input))
+    (concat (romacs-agent-rows--subagent-to input)
             (if (string-empty-p outcome) (romacs-agent-rows--dim " · sent") outcome))))
 
 ;; Codex and Agy by their drivers' name, Claude Code by its own.
 (dolist (name '("Message subagent" "SendMessage"))
   (romacs-agent-rows-define
    name
-   :row (lambda (input) (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input)))
+   :row #'romacs-agent-rows--subagent-to
    :ended #'romacs-agent-rows--subagent-messaged
-   :sent #'romacs-agent-rows--message-words
+   ;; Its row says what a message with a summary is about: the words, RET.
+   :sent (lambda (input) (unless (romacs-agent-rows--said input "summary") (romacs-agent-rows--message-words input)))
    :body #'romacs-agent-rows--message-body))
 
 (defun romacs-agent-rows--manage-subagents (input past)
@@ -418,19 +426,20 @@ and its usage after it).  RET still shows all of it."
   "CODE coloured by its lexical classes, as Elisp (romacs-lexical.el)."
   (romacs-lexical-string 'emacs-lisp code))
 
+(defun romacs-agent-rows--eval (input columns)
+  "What Lisp called with INPUT is for, in its words, else its code in COLUMNS."
+  (concat (romacs-agent-glyph-styled 'eval) " "
+          (if-let* ((purpose (romacs-agent-rows--said input "description"))) (romacs-first-line purpose romacs-agent-rows--widest)
+            (romacs-agent-rows-lisp (romacs-one-line (romacs-agent-rows--field input "code") columns)))))
+
 (romacs-agent-rows-define
  "romacs_eval"
- :row (lambda (input)
-        (romacs-agent-rows--romacs
-         (concat (romacs-agent-glyph-styled 'eval) " "
-                 (romacs-agent-rows-lisp (romacs-one-line (romacs-agent-rows--field input "code") romacs-agent-rows--widest)))))
- ;; What it gave, after the form: the form whole, and the answer, RET.
+ :row (lambda (input) (romacs-agent-rows--romacs (romacs-agent-rows--eval input romacs-agent-rows--widest)))
  :ended (lambda (input output)
           (romacs-agent-rows--romacs
-           (concat (romacs-agent-glyph-styled 'eval) " "
-                   (romacs-agent-rows-lisp (romacs-one-line (romacs-agent-rows--field input "code") 60))
-                   (romacs-agent-rows--dim (concat " " (romacs-agent-glyph 'result) " "))
-                   (romacs-first-line output 60))))
+           (concat (romacs-agent-rows--eval input 60)
+                   (unless (romacs-agent-rows--said input "description")
+                     (concat (romacs-agent-rows--dim (concat " " (romacs-agent-glyph 'result) " ")) (romacs-first-line output 60))))))
  :body (lambda (input _output) (romacs-agent-rows-lisp (string-trim (or (romacs-agent-rows--field input "code") "")))))
 
 ;;; Tables

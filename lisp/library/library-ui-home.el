@@ -67,7 +67,7 @@
                    ;; An emoji is as tall as its line, and would touch the box.
                    (emoji (concat (propertize icon 'face '(:height 0.85)) " "))
                    (t (concat icon " ")))
-             name " " (library-ui--muted (library-ui--count count)))
+             name " " (library-ui--muted (romacs-grouped count)))
      (cons 'type type) (format "Show the %s" (downcase name)))))
 
 (defun library-ui-home--wrapped (chips room)
@@ -84,7 +84,7 @@
 
 (defun library-ui-home--types (facts width)
   "The lines of the types in FACTS, one where WIDTH has room for them."
-  (let* ((total (library-ui--muted (library-ui--count (plist-get facts :total))))
+  (let* ((total (library-ui--muted (romacs-grouped (plist-get facts :total))))
          (all (concat (propertize "All" 'face '(bold romacs-ui-accent)) " " total))
          (chips (cons (library-ui-home--chip all '(type) "Show all items" t)
                       (cl-loop for (type . count) in (plist-get facts :types)
@@ -161,7 +161,7 @@ Each is (TEXT ID HELP), the stop ID."
   "NAMES, (NAME . COUNT), as cells of ROOM columns, each count after its name.
 Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
   (mapcar (pcase-lambda (`(,name . ,count))
-            (let ((count (library-ui--count count)))
+            (let ((count (romacs-grouped count)))
               (list (concat (romacs-truncate name (max 8 (- room (length count) 2))) "  "
                             (library-ui--muted count))
                     (cons field name) (format help name))))
@@ -179,10 +179,10 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
 
 (defun library-ui-home--more (count shown id help)
   "COUNT, as a section's note, and the stop ID to the ones past SHOWN of it."
-  (concat (library-ui--muted (library-ui--count count))
+  (concat (library-ui--muted (romacs-grouped count))
           (if (<= count shown) ""
             (concat "  " (library-ui-home--entry
-                          (propertize (format "+%s more" (library-ui--count (- count shown)))
+                          (propertize (format "+%s more" (romacs-grouped (- count shown)))
                                       'face 'romacs-ui-accent)
                           id help)))))
 

@@ -336,6 +336,46 @@ ID is as `romacs-ui-card's.  Ends in a newline."
              ;; Its left edge on the text's, as a card's is.
              :left ,(or column '(14)) :bleed (14 . ,(if column 0 romacs-ui-card--bleed))))))
 
+;;;; A page's
+
+(defconst romacs-ui-spaces '((xs . 6) (s . 8) (m . 12) (l . 16) (xl . 24))
+  "The pixels of each space a page has between and inside its boxes.")
+
+(defun romacs-ui-space (name)
+  "The pixels of the space NAME, of `romacs-ui-spaces'."
+  (or (cdr (assq name romacs-ui-spaces)) (error "No space is called %S" name)))
+
+(defun romacs-ui-field (line id around &optional columns)
+  "LINE, a whole one, as a field to type in, a box that ID names.
+AROUND is the room round it, as `:pad' in `romacs-ui-box', and COLUMNS what
+the box stands in from the sides besides."
+  (romacs-ui-block
+   (apply #'romacs-ui-block line :id id :face 'romacs-ui-surface :edge t :radius 14
+          :pad (cons (romacs-ui-space 'l) (romacs-ui-space 'm))
+          (and columns (list :left columns :inset-right columns)))
+   :id (list 'around id) :pad around))
+
+(defconst romacs-ui-row-room '(14 . 4)
+  "The pixels a row of a card keeps free inside its outline, (SIDES . ENDS).
+An icon is drawn up to two past its place, and stands clear of it by the rest.")
+
+(defun romacs-ui-rows-card (id)
+  "The `romacs-block' of a card, which ID names, of rows (`romacs-ui-inner-row').
+Their boxes stand in from its edge a little, on all sides alike."
+  (romacs-ui-box :id id :face 'romacs-ui-surface :edge t :radius 10 :pad (romacs-ui-space 'xs)))
+
+(defun romacs-ui-inner-row (id &optional face edge)
+  "The `romacs-block' of the row ID of a `romacs-ui-rows-card': the room it
+keeps free around its text.  In FACE, outlined with EDGE, the box over all of
+that for an overlay: it keeps none, so nothing moves."
+  ;; Each has a surface, the card's: that of an overlay lies where it is.
+  (apply #'romacs-ui-box :id id :radius 7 :face (or face 'romacs-ui-surface) (if face (list :edge edge) (list :pad romacs-ui-row-room))))
+
+(defun romacs-ui-item-chip (id face &optional edge)
+  "The `romacs-block' of the chip ID, something to open, in FACE and outlined
+with EDGE."
+  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline :bleed '(0 . -3)))
+
 ;;;; Rows
 
 (cl-defun romacs-ui-table-box (columns &key (face 'romacs-ui-table-surface) left filled)

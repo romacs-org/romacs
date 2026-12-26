@@ -867,10 +867,7 @@ The editor has asked for its mail, by `romacs-mail-connect'."
 (ert-deftest romacs-mail-identity-home-settles-on-its-newest-tags-alone ()
   "The tags an older fill asked for leave what the newer one goes to."
   (romacs-mail-desktop-tests--with
-    (romacs-mail)
-    (set-buffer romacs-mail-home-buffer-name)
-    (should (romacs-mail-tests--wait (lambda () (romacs-mail-home--find-span 'romacs-mail-search-query "tag:travel"))))
-    (romacs-desktop-view-goto (car (romacs-mail-home--find-span 'romacs-mail-search-query "tag:travel")))
+    (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer)))
           (tags (romacs-agent-rpc-object "tags" (vector (romacs-agent-rpc-object "tag" "travel" "threads" 2)) "folders" [])))
       (setq romacs-mail--tag-counts nil)
@@ -885,7 +882,7 @@ The editor has asked for its mail, by `romacs-mail-connect'."
             (should (romacs-desktop-view-recipe))
             (funcall new tags nil)
             (should-not (romacs-desktop-view-recipe))
-            (should (equal "tag:travel" (get-text-property (point) 'romacs-mail-search-query)))))))))
+            (should (equal '(tags "tag:travel") (romacs-page-selected-name)))))))))
 
 (ert-deftest romacs-mail-identity-an-open-thread-is-read-again-in-linear-time ()
   (let ((calls (lambda (n)

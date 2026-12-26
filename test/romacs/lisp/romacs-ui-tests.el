@@ -215,10 +215,16 @@ key does, and never stands out over the card's own text."
                         collect (cons (romacs-color-contrast (plist-get (cdr palette) :fg) (plist-get look :background))
                                       (romacs-color-contrast note (plist-get look :background)))))
            (least (min 4.5 (* 0.85 (apply #'min (mapcar #'car on)))))
-           (key (plist-get (cdr (assq 'romacs-ui-card-key specs)) :foreground)))
+           (key (plist-get (cdr (assq 'romacs-ui-card-key specs)) :foreground))
+           (beside (cdr (assq 'romacs-ui-caption-key specs))) (surface (plist-get (cdr (assq 'romacs-ui-surface specs)) :background)))
       (cl-loop for (face . look) in specs
                when (string-prefix-p "romacs-ui-surface" (symbol-name face))
                do (should (>= (+ 0.01 (romacs-color-contrast key (plist-get look :background))) 4.5)))
+      ;; A page's keys are small too, and between the two; a theme of low
+      ;; contrast has both the note and them at the least there is.
+      (should (equal (plist-get beside :height) 0.9))
+      (should (< (- (romacs-color-contrast note surface) 0.1) (romacs-color-contrast (plist-get beside :foreground) surface)
+                 (romacs-color-contrast (plist-get (cdr palette) :fg) surface)))
       (pcase-dolist (`(,text . ,small) on)
         (should (>= (+ 0.01 small) least))
         (should (< small text))))))
