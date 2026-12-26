@@ -253,7 +253,7 @@ impl Vm {
     /// text as a native expansion reports it (`Vm::run_expander`).
     fn caught_expansion(&mut self, caught: Value) -> String {
         let (condition, data) = self.cons_pair(caught).unwrap_or((caught, Value::NIL));
-        self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+        self.leave_escape(crate::threaded::Escape::Signal(condition, data));
         self.condition_text(condition, data)
     }
 
@@ -274,15 +274,9 @@ impl Vm {
 }
 
 fn compile_form<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, form: TopForm<'_>) -> Result<usize> {
-    let mark = m.leaf((), |vm, ()| {
-        vm.mutator.file_level_request = true;
-        vm.enter_load_expansion()
-    });
+    let mark = m.leaf((), |vm, ()| vm.enter_load_expansion());
     let compiled = crate::threaded::compile_rooted(m, gc.by_ref(), form);
-    m.leaf(mark, |vm, mark| {
-        vm.leave_load_expansion(mark);
-        vm.mutator.file_level_request = false;
-    });
+    m.leaf(mark, Vm::leave_load_expansion);
     compiled.map_err(|error| m.leaf(error, Vm::eager_expansion_failure))
 }
 

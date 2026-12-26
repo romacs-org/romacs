@@ -233,7 +233,7 @@ mod tests {
             assert_eq!(&vm.mutator.stack[..], &file);
         });
         let quit = vm.intern("quit");
-        assert!(matches!(vm.mutator.propagated_escape, Some(crate::threaded::Escape::Signal(c, _)) if c == quit));
+        assert!(matches!(vm.pending_escape(), Some(crate::threaded::Escape::Signal(c, _)) if *c == quit));
         assert!(!signal.due());
         // Naming what ended a long list walks it again, and quits as well.
         vm.mutator.propagated_escape = None;

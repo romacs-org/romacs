@@ -62,7 +62,7 @@ mod tests {
         assert!(signal.interrupt(), "a busy evaluator takes the press");
         assert!(rescan(&mut Leaf::new(&mut vm), Value::NIL, &resumed).is_err(), "no quit in the rescan");
         vm.mutator.propagated_escape = None;
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         let state = vm.eval_source_raw("(and (string= (buffer-string) (make-string 50000 ?a)) (not deactivate-mark) (not (buffer-modified-p)))");
         assert_eq!(state.unwrap(), Value::TRUE);
     }

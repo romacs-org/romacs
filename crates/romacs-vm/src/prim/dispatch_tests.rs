@@ -180,7 +180,7 @@ fn watcher_and_ordinary_calls_report_the_target_and_argument_count() {
         panic!("identity requires one argument");
     };
     assert!(call_native_watcher(&mut vm, watcher, &[Value::NIL, Value::TRUE]).is_err());
-    let Some(crate::threaded::Escape::Signal(condition, data)) = vm.mutator.propagated_escape.take() else {
+    let Some(crate::threaded::Escape::Signal(condition, data)) = vm.take_escape() else {
         panic!("missing watcher signal");
     };
     for ((signal, data), target, count) in [(generated, subr, 0), ((condition, data), watcher, 2)] {

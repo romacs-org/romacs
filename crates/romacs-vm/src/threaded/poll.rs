@@ -126,8 +126,6 @@ pub(super) fn park_or_block(mut e: Eng<'_, '_>) -> Value {
 fn block_parked<'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (): ()) -> Continue<'static> {
     let saved_depth = m.leaf((), |e, ()| {
         e.vm.mutator.propagated_escape = None;
-        e.vm.mutator.propagated_escape_hooked = false;
-        e.vm.mutator.propagated_eval_depth = None;
         e.swap_eval_depth()
     });
     let woke = lend::block_engine(&mut m, gc.by_ref());

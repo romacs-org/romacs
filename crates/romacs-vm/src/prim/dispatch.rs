@@ -56,7 +56,7 @@ pub(crate) fn call_native_watcher(vm: &mut Vm, watcher: Value, args: &[Value]) -
         }
     };
     // funcall_subr passes the watcher's own signal through the write.
-    vm.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+    vm.leave_escape(crate::threaded::Escape::Signal(condition, data));
     Err(format!("variable watcher {} signalled", d.name))
 }
 
@@ -86,7 +86,7 @@ impl Vm {
             Ok(home) => home,
             Err(fault) => {
                 let (condition, data) = self.fault(fault);
-                self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+                self.leave_escape(crate::threaded::Escape::Signal(condition, data));
                 return Err("expand-file-name signalled".into());
             }
         };
@@ -106,7 +106,7 @@ impl Vm {
             Ok(None) => Err("Romacs VM expand-file-name matching file name handler is unsupported".into()),
             Err(fault) => {
                 let (condition, data) = self.fault(fault);
-                self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+                self.leave_escape(crate::threaded::Escape::Signal(condition, data));
                 Err("expand-file-name signalled".into())
             }
         }
@@ -143,7 +143,7 @@ impl Vm {
         decoded.map_err(|fault| {
             let (condition, data) = self.fault(fault);
             let text = format!("source coding detection signalled {}", self.display(condition).unwrap_or_default());
-            self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+            self.leave_escape(crate::threaded::Escape::Signal(condition, data));
             text
         })
     }
@@ -255,16 +255,11 @@ impl Vm {
         (!matches!(fault, Fault::Escape)).then(|| self.fault(fault))
     }
     fn take_watcher_signal(&mut self) -> (Value, Value) {
-        match self.mutator.propagated_escape.take() {
-            Some(crate::threaded::Escape::Signal(condition, data)) => (condition, data),
-            Some(crate::threaded::Escape::Error { condition, object, .. }) => {
-                (condition, self.cons_pair(object).expect("normalized signal object").1)
-            }
-            _ => {
-                let text = self.make_lisp_string(b"Romacs VM variable watcher escape was lost".to_vec(), false);
-                self.condition("error", &[text])
-            }
-        }
+        self.take_signal().unwrap_or_else(|| {
+            self.mutator.propagated_escape = None;
+            let text = self.make_lisp_string(b"Romacs VM variable watcher escape was lost".to_vec(), false);
+            self.condition("error", &[text])
+        })
     }
     /// FAULT as condition+data. A pending `Fault::Escape` is taken and
     /// signalled afresh, by callers that cannot resume it.

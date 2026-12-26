@@ -1,5 +1,5 @@
 //! Preserve an expansion's escape until the compiled form reaches it.
-use crate::{Builder, Form, Known, Node, Result, Value, Vm, threaded};
+use crate::{Builder, Form, Known, Node, Result, Value, Vm, mutator::QuitMarks, threaded};
 
 /// The primitive a reach takes its deferred escape with (`Vm::defer_escape`).
 const TAKE_DEFERRED_ESCAPE: &str = "romacs--take-deferred-escape";
@@ -20,7 +20,7 @@ impl Vm {
     /// the evaluation left some other way, ends with the request or the
     /// worker's job (`drop_deferred_escapes`): nothing later raises it.
     pub(crate) fn expansion_failed(&mut self, b: &mut Builder, f: &Form, quit: bool) -> Result<usize> {
-        let escape = self.mutator.propagated_escape.take();
+        let escape = self.take_escape();
         let ended = match &escape {
             Some(threaded::Escape::Error { object, .. }) => Some(*object),
             _ => None,
@@ -59,7 +59,7 @@ impl Vm {
         };
         self.deferred_escapes += 1;
         let id = self.deferred_escapes;
-        let [kind, replaced] = [throw, self.mutator.quit_replaced].map(Value::from_bool);
+        let [kind, replaced] = [throw, self.mutator.quit_marks.replaced].map(Value::from_bool);
         let entry = self.list_value(&[Value::integer(id).ok()?, kind, a, b, replaced]);
         let mut pending = self.deferred_escape_list();
         pending.push(entry);
@@ -95,7 +95,7 @@ impl Vm {
         self.set_deferred_escape_list(&pending);
         // The quit C-g began, unwinding as `maybe_quit` raised it, or a cleanup's
         // escape that replaced it (REPLACED): an expansion it leaves defers it again.
-        (self.mutator.quit_unwinding, self.mutator.quit_replaced) = (true, entry.get(4).is_some_and(|&r| r != Value::NIL));
+        self.mutator.quit_marks = QuitMarks { unwinding: true, replaced: entry.get(4).is_some_and(|&r| r != Value::NIL) };
         Some((entry[1] != Value::NIL, entry[2], entry[3]))
     }
 

@@ -28,17 +28,7 @@ impl Leaf<'_> {
                 .ok_or_else(|| Fault::Error(format!("No buffer named {name}")));
         }
         let (buffer, created) = self.vm.get_or_make_buffer(name).map_err(|error| {
-            match self.vm.mutator.propagated_escape.take() {
-                Some(crate::threaded::Escape::Signal(condition, data)) => Fault::Signal(condition, data),
-                Some(crate::threaded::Escape::Error { condition, object, .. }) => {
-                    let (_, data) = self.vm.cons_pair(object).expect("normalized signal object");
-                    Fault::Signal(condition, data)
-                }
-                escape => {
-                    self.vm.mutator.propagated_escape = escape;
-                    Fault::Error(error)
-                }
-            }
+            self.vm.take_signal().map_or_else(|| Fault::Error(error), |(condition, data)| Fault::Signal(condition, data))
         })?;
         if !created { return Ok((buffer, false)); }
         self.vm.buffer_state_mut(buffer).map_err(Fault::Error)?.inhibit_buffer_hooks = inhibit;
