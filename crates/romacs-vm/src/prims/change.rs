@@ -1,8 +1,7 @@
 //! insdel.c's protocol around a change of the current buffer's text, ported
 //! phase by phase: `prepare_to_modify_buffer_1` before it (undo-auto's notice,
-//! the text's modification hooks, the file lock, the region save, then
-//! `signal_before_change` and `deactivate-mark`), and `signal_after_change`
-//! after it. The checks and decisions are native and Lisp is called only
+//! the text's modification hooks, the file lock, then `signal_before_change`
+//! and `deactivate-mark`), and `signal_after_change` after it. The checks and decisions are native and Lisp is called only
 //! where GNU calls Lisp: a hook member that has no native twin.
 //!
 //! `signal_before_change`'s and `signal_after_change`'s hook calls run in an
@@ -88,13 +87,11 @@ const WIDTH: usize = WALK + hook_walk::WIDTH;
 const UNDO: i64 = 0;
 const MODIFY: i64 = 1;
 const LOCK: i64 = 2;
-const SELECT: i64 = 3;
-const SELECTED: i64 = 4;
-const SIGNAL: i64 = 5;
-const SIGNALLED: i64 = 6;
-const DONE: i64 = 7;
+const SIGNAL: i64 = 3;
+const SIGNALLED: i64 = 4;
+const DONE: i64 = 5;
 /// Inhibited after the text's hooks: no lock, signal or `deactivate-mark`.
-const INHIBITED: i64 = 8;
+const INHIBITED: i64 = 6;
 
 /// The before entry for a change of BEG..END prepared as PREPARED (its
 /// read-only checks made, its modification hooks found), PRESERVE the
@@ -147,7 +144,6 @@ fn before_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>>
                 Lock::Install => return super::insdel::install_half(cx, before_called, std::mem::take(saved)).map(Some),
                 Lock::Next => None,
             },
-            Some(SELECT) => select(cx, saved)?,
             Some(SIGNAL) => signal(cx, saved)?,
             Some(DONE) => {
                 cx.change_deactivates_mark(false)?;
@@ -165,12 +161,6 @@ fn before_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>>
 fn before_called(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     let mut saved = saved.to_vec();
     match saved[PHASE].integer_value() {
-        // prepare_to_modify_buffer_1 stores the region C's way, unheard.
-        Some(SELECTED) => {
-            let selection = cx.known_symbol(Known::SavedRegionSelection);
-            cx.store_variable(selection, value)?;
-            saved[PHASE] = Value::expect_fixnum(SIGNAL);
-        }
         Some(SIGNALLED) => {
             let (preserve, overlays) = cx.pair(value).unwrap_or((value, Value::NIL));
             if saved[PRESERVE] != Value::NIL { saved[PRESERVE] = preserve; }
@@ -217,24 +207,12 @@ enum Lock { Call((Value, Vec<Value>)), Install, Next }
 /// warm-restart retry: the Lisp half's `romacs--change-lock` decides.
 fn lock(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Lock> {
     if !cx.change_lock_due()? {
-        saved[PHASE] = Value::expect_fixnum(SELECT);
+        saved[PHASE] = Value::expect_fixnum(SIGNAL);
         return Ok(Lock::Next);
     }
     if super::insdel::half_missing(cx)? { return Ok(Lock::Install); }
-    saved[PHASE] = Value::expect_fixnum(SELECT);
+    saved[PHASE] = Value::expect_fixnum(SIGNAL);
     Ok(Lock::Call((cx.known_symbol(Known::ChangeLock), vec![])))
-}
-
-/// select-active-regions: `region-extract-function` saves the region.
-fn select(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value, Vec<Value>)>> {
-    if !cx.selection_due()? {
-        saved[PHASE] = Value::expect_fixnum(SIGNAL);
-        return Ok(None);
-    }
-    saved[PHASE] = Value::expect_fixnum(SELECTED);
-    let extract = cx.known_symbol(Known::RegionExtractFunction);
-    let f = cx.variable_value(extract)?.unwrap_or(Value::NIL);
-    Ok(Some((f, vec![Value::NIL])))
 }
 
 /// `signal_before_change`: here while each step is native. A first-change
