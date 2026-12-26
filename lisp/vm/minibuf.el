@@ -254,12 +254,14 @@ A command during whose reading of arguments it grew is not recorded in
       (romacs-input-text prompt-end (point-max)))))
 
 (defun romacs--minibuf-end-command (buffer keys prefix)
-  "Run the exit hook in BUFFER before restoring the caller's KEYS and PREFIX."
-  (when (buffer-live-p buffer)
-    (set-buffer buffer)
-    (romacs--safe-run-hooks 'minibuffer-exit-hook))
-  (romacs--set-command-keys keys)
-  (setq current-prefix-arg prefix prefix-arg nil))
+  "Run the exit hook in BUFFER, then restore the caller's KEYS and PREFIX.
+A hook may throw."
+  (unwind-protect
+      (when (buffer-live-p buffer)
+        (set-buffer buffer)
+        (romacs--safe-run-hooks 'minibuffer-exit-hook))
+    (romacs--set-command-keys keys)
+    (setq current-prefix-arg prefix prefix-arg nil)))
 
 (defun romacs--minibuf-leave (buffer mini mini-buffer calling-window calling-buffer)
   "Release BUFFER for reuse and return to the caller if it is still live."
@@ -320,15 +322,16 @@ with no minibuffer and no history (read_minibuf_noninteractive)."
         (progn
           (romacs--minibuf-select buffer level mini calling-window directory)
           (setq val (romacs--minibuf-read-input buffer prompt keymap initial pos input-method)))
-      (romacs--minibuf-end-command buffer outer-keys outer-prefix)
-      (setq minibuffer-default outer-default romacs--minibuf-level outer-level
-            current-minibuffer-command outer-command
-            romacs--minibuf-selected-window outer-selected
-            romacs--minibuf-prompts outer-prompts romacs--minibuf-loop-levels outer-loop-levels
-            minibuffer-history-variable outer-history-variable
-            minibuffer-history-position outer-history-position
-            minibuffer-completing-file-name outer-completing-file-name)
-      (romacs--minibuf-leave buffer mini mini-buffer calling-window calling-buffer))
+      (unwind-protect
+          (romacs--minibuf-end-command buffer outer-keys outer-prefix)
+        (setq minibuffer-default outer-default romacs--minibuf-level outer-level
+              current-minibuffer-command outer-command
+              romacs--minibuf-selected-window outer-selected
+              romacs--minibuf-prompts outer-prompts romacs--minibuf-loop-levels outer-loop-levels
+              minibuffer-history-variable outer-history-variable
+              minibuffer-history-position outer-history-position
+              minibuffer-completing-file-name outer-completing-file-name)
+        (romacs--minibuf-leave buffer mini mini-buffer calling-window calling-buffer)))
     (romacs--minibuf-record-history histvar val default)
     val))
 
