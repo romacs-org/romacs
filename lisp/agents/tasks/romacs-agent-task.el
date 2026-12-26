@@ -441,7 +441,9 @@ and the message's id and number."
          (numbered (romacs-agent-sent-numbered target (romacs-agent-tools--message kind sender in-reply-to by-user)))
          (message (if (equal mode "queue") (plist-put (copy-sequence numbered) :explicit-queue t) numbered))
          (replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller)))
-         (delivery (romacs-agent-tools--tell target text (intern mode) nil (list message) replaced)))
+         (delivery (romacs-agent-messages-observe
+                    target message text
+                    (lambda () (romacs-agent-tools--tell target text (intern mode) nil (list message) replaced)))))
     ;; Text no harness takes is never copied: it would ride every wake after.
     (when (and (equal kind "sibling") (romacs-agent--encodable-p (romacs-agent-item text)))
       (let ((parent (plist-get (romacs-agent-options target) :parent)))

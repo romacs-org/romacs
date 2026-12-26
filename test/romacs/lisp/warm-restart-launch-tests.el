@@ -6,6 +6,8 @@
 (require 'cl-lib)
 (require 'warm-restart)
 (require 'romacs-checkpoint)
+(require 'romacs-live)
+(require 'romacs-usage-log)
 
 (defvar romacs-server-name)
 
@@ -14,9 +16,9 @@
         (romacs-restart-command nil)
         (romacs--restart-flags '("--loadup" "--geometry" "900x640" "-Q")))
     (setenv "ROMACS_RESTART_COMMAND" nil)
-    (should (equal (cdr (car (romacs-restart--command))) romacs--restart-flags))
+    (should (equal (cdr (car (romacs-restart-successor-command))) romacs--restart-flags))
     (let ((romacs-restart-command '("/tmp/other" "--live")))
-      (should (equal (romacs-restart--command) '(("/tmp/other" "--live") . t))))))
+      (should (equal (romacs-restart-successor-command) '(("/tmp/other" "--live") . t))))))
 
 (ert-deftest warm-restart-launch-darwin-checkpoint-owner ()
   (let ((system-type 'darwin))
@@ -97,5 +99,17 @@
         (should (member "KEPT=1" given)))
       ;; The side is what the restart was checked with.
       (should (equal side checked)))))
+
+(ert-deftest warm-restart-launch-an-unusable-state-directory-is-the-default ()
+  ;; Taken as it is, an empty or relative one is a directory below whatever
+  ;; buffer is current, and the client that starts a server reads elsewhere.
+  (dolist (given '("" "state"))
+    (let* ((process-environment (cons (concat "XDG_STATE_HOME=" given) process-environment))
+           (default-directory temporary-file-directory)
+           (warm-restart-directory nil) (romacs-live-directory nil)
+           (state (expand-file-name "~/.local/state/romacs/")))
+      (dolist (place (list (warm-restart--base-directory) (romacs-restart--directory) (romacs-live--store)
+                           (romacs-usage-log-sessions) (romacs-usage-log--session-pointer "work")))
+        (should (string-prefix-p state place))))))
 
 ;;; warm-restart-launch-tests.el ends here

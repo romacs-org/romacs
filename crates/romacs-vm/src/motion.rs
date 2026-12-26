@@ -327,14 +327,14 @@ impl Vm {
         Ok(usize::try_from(body / self.row_floor_of(&faces).max(1)).unwrap_or(usize::MAX))
     }
 
-    /// Pure `start_for_rows`: window start `n` screen rows below (`n > 0`) or
+    /// Pure `Query::Rows`: window start `n` screen rows below (`n > 0`) or
     /// above (`n < 0`) byte `from`. None without a layout host.
     pub(crate) fn window_start_for_rows(&mut self, window: Value, from: usize, n: i64) -> Result<Option<usize>> {
         if !self.ui.has_layout() { return Ok(None); }
         self.with_window_buffer(window, |vm, buffer| {
             if vm.is_plain_for_query(window, buffer)? {
-                return Ok(match vm.query_plain(window, buffer, ZERO_VSCROLL, Query::StartForRows { from, n })? {
-                    Some(Reply::Start(b)) => Some(b),
+                return Ok(match vm.query_plain(window, buffer, ZERO_VSCROLL, Query::Rows { from, n, anchor: None, row_start: false })? {
+                    Some(Reply::Rows(row)) => Some(row.pos),
                     _ => None,
                 });
             }

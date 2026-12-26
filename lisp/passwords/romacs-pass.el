@@ -301,9 +301,11 @@ after `romacs-pass-clear-seconds', or earlier at Unix time EXPIRES or exit."
 
 (defun romacs-pass--forget (copy)
   "Take COPY out of the clipboard while it holds it, the kill ring and the
-Edit menu's yank list.  Then wipe it, and the menu's title for it."
+Edit menu's yank list.  Then wipe it, and the menu's title for it.
+A newer copy of the same text keeps the clipboard for its own time."
   (setq romacs-pass--copies (delq copy romacs-pass--copies))
   (when (and interprogram-cut-function
+             (not (member copy romacs-pass--copies))
              (equal (ignore-errors (gui-get-selection 'CLIPBOARD 'UTF8_STRING)) copy))
     (funcall interprogram-cut-function ""))
   (when (eq (car kill-ring-yank-pointer) copy)

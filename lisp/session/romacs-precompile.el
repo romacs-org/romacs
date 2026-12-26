@@ -35,13 +35,12 @@
 (defun romacs-precompile-start ()
   "Compile likely libraries in the background while idle, in an
 interactive session that compiles Lisp."
-  (when (and romacs-precompile (not noninteractive) (fboundp 'romacs--compiled-lisp-background))
+  (when (and romacs-precompile (not noninteractive))
     (romacs--compiled-lisp-background t romacs-precompile-idle-delay)))
 
 (defun romacs-precompile-stop ()
   "Start no more background compiles; a compile running finishes."
-  (when (fboundp 'romacs--compiled-lisp-background)
-    (romacs--compiled-lisp-background nil nil)))
+  (romacs--compiled-lisp-background nil nil))
 
 (add-hook 'emacs-startup-hook #'romacs-precompile-start)
 

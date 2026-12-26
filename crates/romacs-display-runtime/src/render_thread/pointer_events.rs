@@ -477,9 +477,7 @@ impl RenderApp {
         scale: f64,
     ) -> bool {
         if self.documents.contains(surface_id) {
-            self.documents
-                .wheel(surface_id, super::documents::wheel_pixels(delta, scale));
-            self.request_documents_redraw();
+            self.wheel_over_document(surface_id, super::documents::wheel_pixels(delta, scale));
             return true;
         }
         if self.models.is_interactive(surface_id) {

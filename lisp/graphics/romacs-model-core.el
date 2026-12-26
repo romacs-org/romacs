@@ -123,8 +123,7 @@ its callback closes over it; collection frees its GPU objects.")
 
 (defun romacs-model-available-p ()
   "Return non-nil if a renderer that can draw native models is live now."
-  (and (fboundp 'romacs-model--available-p)
-       (romacs-model--available-p)))
+  (romacs-model--available-p))
 
 (defun romacs-model--rgb (color)
   "Return colour name COLOR as three numbers in 0..1, or nil."
@@ -254,13 +253,12 @@ Return the request number."
   "Largest number of :layers one `romacs-model-set-highlight' paints.")
 
 (defun romacs-model-capabilities ()
-  "Return a list of the optional native model features available.
-Members:
+  "Return a list of the native model features a client may ask for.
+Every Romacs has them all.  Members:
   `highlight-layers'  `romacs-model-set-highlight' accepts :layers.
   `display-state'     `romacs-model-set-display' sets per-mesh display,
                       and `romacs-model-set-view' takes a TARGET."
-  (append (and (fboundp 'romacs-model--set-highlight-layers) (list 'highlight-layers))
-          (and (fboundp 'romacs-model--set-display) (list 'display-state))))
+  (list 'highlight-layers 'display-state))
 
 (defun romacs-model--color-rgb (color)
   "Return colour string COLOR as three numbers in 0..1, or nil.

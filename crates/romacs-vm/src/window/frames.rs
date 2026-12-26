@@ -48,12 +48,9 @@ impl Windows<'_> {
         if self.is_child_frame(frame)? { return Ok(()); }
         let old = std::mem::replace(&mut self.vm.frame_mut(frame).map_err(internal)?.border, border);
         if old == border { return Ok(()); }
-        // A border its windows cannot fit inside is refused, the old one and
-        // a grown mini-window's lines kept.
-        let mini_lines = self.vm.top_geometry(frame).map_err(internal)?.mini_lines;
+        // A border its windows cannot fit inside is refused, the old one kept.
         self.vm.frame_changed(frame).or_else(|error| {
             self.vm.frame_mut(frame).map_err(internal)?.border = old;
-            self.vm.top_geometry_mut(frame).map_err(internal)?.mini_lines = mini_lines;
             self.vm.frame_changed(frame).map_err(internal)?;
             Err(internal(error))
         })

@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use romacs_remote::client::RemoteManager;
+use romacs_remote_proto::msg::WatchEventKind;
 use romacs_remote_proto::path::{RemotePath, parse_remote_path};
 
 fn remote(path: &Path) -> RemotePath {
@@ -178,4 +179,26 @@ fn a_watch_of_a_lost_connection_is_not_a_later_one() {
     mgr.ping_us(&remote(dir.path()), &mut || false).expect("the removal is done");
     fs::write(dir.path().join("f"), "").expect("write");
     soon("the new watch lives on", || mgr.drain_watch_events().iter().any(|event| event.watch_id == new));
+}
+
+/// Whoever ends the connection, its watches hear of it last and once.
+#[test]
+fn a_lost_connection_stops_its_watches() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let watch = || mgr.watch_add(&remote(dir.path()), false, &mut || false);
+    let Ok((key, removed)) = watch() else {
+        return; // No file watcher on this system (`server/watch_none.rs`).
+    };
+    mgr.watch_remove(&key, removed);
+    let (_, lost) = watch().expect("watch");
+    assert!(mgr.disconnect(&key));
+    let mut events = Vec::new();
+    soon("the watch is stopped", || {
+        events.extend(mgr.drain_watch_events());
+        !events.is_empty()
+    });
+    settle();
+    events.extend(mgr.drain_watch_events());
+    let told: Vec<_> = events.iter().map(|event| (event.watch_id, event.kind, event.path.as_str())).collect();
+    assert_eq!(told, [(lost, WatchEventKind::Stopped, dir.path().to_str().expect("path"))]);
 }

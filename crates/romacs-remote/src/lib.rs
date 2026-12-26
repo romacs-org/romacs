@@ -9,6 +9,7 @@
 #![expect(clippy::similar_names, reason = "POSIX atime/mtime/ctime and uid/gid pairs follow standard OS naming")]
 #![expect(clippy::too_many_arguments, reason = "RPC wrappers mirror Emacs primitive argument lists")]
 
+mod child_end;
 pub mod client;
 mod endpoint;
 pub mod server;
