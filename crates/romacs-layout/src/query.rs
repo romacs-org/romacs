@@ -37,7 +37,7 @@ impl LayoutEngine {
         store.rules(ctx.font_selection, ctx.font_alternatives, ctx.fontsets, ctx.no_font);
         store.pass(|store| store.kept(columns, |kept| {
             let fast_rows = matches!(q, Query::Rows { .. } | Query::RowEnd { .. } | Query::RowsBetween { .. } |
-                Query::Centre { .. } | Query::JustVisible { .. });
+                Query::Centre { .. } | Query::JustVisible { .. } | Query::Scrolled { .. });
             let mut pass = Pass::new(ctx, view, kept, fast_rows)?;
             let bounds = view.bounds();
             let clamp = |at: usize| at.clamp(bounds.start, bounds.end);
@@ -59,6 +59,7 @@ impl LayoutEngine {
                 Query::XOf { pos } => Reply::XOf(pass.x_of(kept, clamp(pos))?),
                 Query::Split { win_start, pos, before } => pass.split(kept, clamp(win_start), clamp(pos), before)?,
                 Query::Visual { pos, right, anchor } => pass.visual(kept, clamp(pos), right, anchor)?,
+                Query::Scrolled { start, y } => Reply::Scrolled(pass.scrolled(kept, clamp(start), y)?),
                 Query::Visible { start, pos } => Reply::Visible(pass.visible(kept, clamp(start), pos)?),
                 Query::Centre { pos, row, margin } => Reply::Centre(pass.centre(kept, clamp(pos), row, margin)?),
                 Query::JustVisible { start, pos, margin, force_start, never_centre } => {

@@ -53,13 +53,15 @@ pub struct PointerEvent {
     pub modifiers: String,
     pub action: PointerAction,
 }
-/// A button's edge, tracked motion, or a wheel turned LINES lines.
+/// A button's edge, tracked motion, or a wheel turned LINES lines: a finger
+/// on a touchpad moved the text PIXELS, positive ones down, of which the
+/// lines are whole steps. A mouse's wheel has no pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerAction {
     Move,
     Press(u32),
     Release(u32),
-    Wheel { direction: &'static str, lines: u32 },
+    Wheel { direction: &'static str, lines: u32, pixels: i32 },
 }
 impl PointerAction {
     /// The symbol's base: `down-mouse-1`, `mouse-1`, `wheel-down`.
@@ -75,11 +77,15 @@ impl PointerAction {
     fn lines(self) -> u32 {
         match self { Self::Wheel { lines, .. } => lines, _ => 1 }
     }
+    fn pixels(self) -> i32 {
+        match self { Self::Wheel { pixels, .. } => pixels, _ => 0 }
+    }
 }
 impl PointerEvent {
     /// The event as the reader's Lisp takes it, which makes it a mouse
-    /// event: `(romacs-pointer PREFIX BASE X Y LINES AGE)`, PREFIX and BASE
-    /// symbols, PREFIX nil for none, AGE the milliseconds since it arrived.
+    /// event: `(romacs-pointer PREFIX BASE X Y LINES AGE PIXELS)`, PREFIX and
+    /// BASE symbols, PREFIX nil for none, AGE the milliseconds since it
+    /// arrived.
     pub(super) fn value(&self, vm: &mut Vm, age: std::time::Duration) -> Result<Value> {
         let head = vm.intern("romacs-pointer");
         let prefix = if self.modifiers.is_empty() { Value::NIL } else { vm.intern(&self.modifiers) };
@@ -87,7 +93,8 @@ impl PointerEvent {
         let (x, y) = (Value::integer(self.x)?, Value::integer(self.y)?);
         let lines = Value::integer(self.action.lines())?;
         let age = Value::integer(i64::try_from(age.as_millis()).unwrap_or(i64::MAX >> 3))?;
-        Ok(vm.list_value(&[head, prefix, base, x, y, lines, age]))
+        let pixels = Value::integer(self.action.pixels())?;
+        Ok(vm.list_value(&[head, prefix, base, x, y, lines, age, pixels]))
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

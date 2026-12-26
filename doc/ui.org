@@ -373,6 +373,25 @@ Every Romacs UI surface holds to seven invariants:
    multi-line sessions keep their companion buffer alive without creating child
    frames so ERT suites run headlessly.
 
+* Scrolling with a touchpad
+
+Text follows the fingers on a touchpad pixel by pixel, in files, chats and
+lists alike.  A mouse's wheel goes by whole lines, as before.  Steps that
+arrive while Romacs is busy become one.
+
+- =mouse-wheel-scroll-pixels= nil makes a touchpad scroll by whole lines too,
+  one for each 50 pixels.
+- =(romacs-scroll-pixels PIXELS &optional WINDOW)= moves the text of a window
+  up by PIXELS, or down when they are negative, and point with it when its row
+  would leave the window.  It returns the pixels it moved, 0 at an end of the
+  text.
+- A command of your own on =<wheel-up>= and =<wheel-down>= gets whole lines.
+  To get the pixels, give it the property =romacs-takes-pixels=: a function
+  that returns non-nil, called in the buffer under the pointer.  Its event is
+  then =(wheel-down POSITION 1 LINES (0 . PIXELS))=, PIXELS positive for text
+  that moves down, and LINES may be 0.  With a modifier or within a key
+  sequence it gets lines.
+
 * Shared floating input primitive (=romacs-input=)
 
 =lisp/ui/romacs-input.el= is the single owner for window-anchored floating

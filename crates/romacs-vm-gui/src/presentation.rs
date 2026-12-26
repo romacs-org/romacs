@@ -18,7 +18,7 @@ pub fn admit(
     incoming: impl Iterator<Item = InputEvent>,
     available: usize,
 ) {
-    queue.extend(incoming.take(available));
+    incoming.take(available).for_each(|event| crate::finger::enqueue(queue, event));
 }
 
 /// Maximum Lisp unread-queue turns run in one inner input pass before

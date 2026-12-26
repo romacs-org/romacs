@@ -49,7 +49,7 @@ pub(crate) fn shown_bytes(text: &TextBody, accessible: std::ops::Range<usize>, s
 }
 
 /// The byte for a window marker or point, clipped to the accessible region.
-fn byte_at(buffer: &AnnotatedBuffer, pos: i64) -> Result<usize> {
+pub(super) fn byte_at(buffer: &AnnotatedBuffer, pos: i64) -> Result<usize> {
     let at = CharOffset::from_position(pos.max(1)).ok_or("index out of range")?;
     let range = buffer.accessible();
     Ok(buffer.byte_of_char(at)?.0.clamp(range.start.0, range.end.0))
@@ -131,7 +131,7 @@ impl Vm {
         Ok(px::signed(rows * i64::from(self.window_row_height(window)?)))
     }
 
-    fn pos_at(&self, buffer: Value, byte: usize) -> Result<Value> {
+    pub(super) fn pos_at(&self, buffer: Value, byte: usize) -> Result<Value> {
         let b = self.shown_text(buffer)?;
         let r = b.accessible();
         Value::integer(b.char_of_byte(ByteOffset(byte.clamp(r.start.0, r.end.0)))?.position())
@@ -341,7 +341,7 @@ impl Vm {
     /// Where WINDOW, scrolled as it is, shows its first whole row, counted
     /// from its start, and how many it shows, the empty ones below the text
     /// as tall as a plain row.
-    fn whole_rows(&mut self, window: Value, body_px: u32) -> Result<(i64, i64)> {
+    pub(super) fn whole_rows(&mut self, window: Value, body_px: u32) -> Result<(i64, i64)> {
         let unit = i64::from(self.window_row_height(window)?);
         let Some(laid) = self.window_layout(window)? else { return Ok((0, (i64::from(body_px) / unit).max(1))) };
         let empty = px::truncate((laid.body_height - laid.filled.bottom).max(0.0)) / unit;
@@ -472,7 +472,7 @@ impl Vm {
         Ok(())
     }
 
-    fn set_window_point_position(&mut self, window: Value, position: Value) -> Result<()> {
+    pub(super) fn set_window_point_position(&mut self, window: Value, position: Value) -> Result<()> {
         if window == self.selected_window_value()? {
             self.set_buffer_point_for_window(window, position)
         } else {

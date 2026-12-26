@@ -196,25 +196,6 @@ fn the_left_truncation_mark_stands_with_its_text() {
     assert_eq!(place('$'), place('e'));
 }
 
-/// Scrolling by pixels moves the text by as many, although a row's glyphs
-/// stand below its top by their room.
-#[test]
-fn precision_scrolling_moves_by_the_pixels_asked_for() {
-    let mut h = windowed();
-    h.eval("(require 'pixel-scroll)");
-    for spacing in ["'(6 . 0)", "5"] {
-        h.eval(&format!(r#"(progn (erase-buffer) (setq line-spacing {spacing}) (dotimes (_ 60) (insert "plain\n")) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t))"#));
-        h.paint();
-        let mut moved = 0;
-        for delta in [5, 40, 3, 71, 20] {
-            h.eval(&format!("(pixel-scroll-precision-scroll-down-page {delta})"));
-            h.paint();
-            moved += delta;
-            assert_eq!(h.eval("(+ (window-vscroll nil t) (* (1- (line-number-at-pos (window-start))) (default-line-height)))"), moved.to_string(), "{spacing}");
-        }
-    }
-}
-
 /// The slices of a picture in a chat, each on a row with a prefix, meet: a
 /// slice is as tall as a row with its spacing and stands on the same
 /// baseline, whichever way the spacing divides.

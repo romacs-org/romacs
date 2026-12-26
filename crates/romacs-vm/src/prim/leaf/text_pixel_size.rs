@@ -261,6 +261,9 @@ impl Leaf<'_> {
         self.vm.scroll_window(whole, n)?;
         Ok(Value::NIL)
     }
+    pub(crate) fn scroll_window_pixels(&mut self, window: Value, pixels: i64) -> std::result::Result<i64, Fault> {
+        self.vm.scroll_window_pixels(window, pixels)
+    }
     pub(crate) fn move_to_window_line(&mut self, target: Option<i64>) -> super::super::Out {
         let moved = self.vm.move_to_window_line(target).map_err(|e| self.vm.rows_fault(e))?;
         Value::integer(moved).map_err(Fault::Error)

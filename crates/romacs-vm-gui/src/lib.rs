@@ -4,6 +4,7 @@
 pub mod bundled_fonts;
 pub mod command;
 pub mod echo;
+mod finger;
 pub mod fonts;
 pub mod grammars;
 pub mod host_wait;

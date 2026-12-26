@@ -258,6 +258,9 @@ pub enum Query {
     /// Visibility and cursor rectangle of `pos` (or the last visible row if
     /// `None`) in a window starting at `start`.
     Visible { start: usize, pos: Option<usize> },
+    /// The row Y pixels below, or for a negative Y above, the top of the
+    /// row a window starts at with START.
+    Scrolled { start: usize, y: f32 },
     /// Window start putting `pos` on visual row `row` (0-based from top,
     /// negative from bottom, or `None` for the middle), respecting `margin` px.
     /// Returns `None` when a negative `row` asks for more below `pos` than fits.
@@ -288,6 +291,7 @@ pub enum Reply {
     /// No stop in this direction within the accessible text.
     VisualBoundary { end: bool },
     Visible(Option<PlacedPos>),
+    Scrolled(Scrolled),
     Centre(Option<usize>),
     JustVisible(Visibility),
 }
@@ -300,6 +304,18 @@ pub struct Split {
     pub point: usize,
     pub cell_rtl: bool,
     pub row_rtl: bool,
+}
+
+/// Result of `Query::Scrolled`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scrolled {
+    /// Byte offset of the row's start.
+    pub start: usize,
+    /// How far below the row's top the place asked for is, or the nearest
+    /// one the text has.
+    pub y: f32,
+    /// The pixels the text ends short of the place asked for.
+    pub short: f32,
 }
 
 /// Result of `Query::JustVisible`.

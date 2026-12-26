@@ -14,6 +14,7 @@ mod metrics;
 mod placement;
 pub(crate) use placement::HeaderPlacement;
 mod primitives;
+mod scroll_pixels;
 mod selection;
 mod shown;
 mod tree;
@@ -554,7 +555,7 @@ impl<'a> Windows<'a> {
     }
 
     /// GNU `decode_live_window` (nil is the selected window).
-    fn live(&mut self, v: Value) -> Out {
+    pub(crate) fn live(&mut self, v: Value) -> Out {
         self.vm.ensure_windows().map_err(internal)?;
         let w = if v == Value::NIL { self.vm.window_root_peek(SELECTED) } else { v };
         match self.vm.object_if(w) {

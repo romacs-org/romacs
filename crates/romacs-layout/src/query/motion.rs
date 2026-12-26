@@ -129,7 +129,7 @@ impl Pass<'_, '_> {
 
     /// Walk back from POS while the preceding row fits. Search the cached
     /// rows for the tail of each earlier line and visit only as many as fit.
-    pub(super) fn rows_above_while(&mut self, kept: &mut Kept, pos: usize, mut can_add: impl FnMut(f32, f32, usize, f32) -> bool) -> Result<usize, String> {
+    pub(super) fn rows_above_while(&mut self, kept: &mut Kept, pos: usize, mut can_add: impl FnMut(f32, f32, usize, f32) -> bool) -> Result<(usize, f32), String> {
         let bounds = self.view.bounds();
         let mut line = line_start(self.view, pos);
         let mut handle = self.read_line(kept, line, bounds.end, false, None)?;
@@ -139,10 +139,10 @@ impl Pass<'_, '_> {
         loop {
             for i in (0..at).rev() {
                 let Some((start, height)) = handle.geometry(i, kept)? else { continue };
-                if !can_add(above, height, count, point_height) { return Ok(top); }
+                if !can_add(above, height, count, point_height) { return Ok((top, above)); }
                 (top, above, count) = (start, above + height, count + 1);
             }
-            if line <= bounds.start || !can_add(above, 0.001, count, point_height) { return Ok(top); }
+            if line <= bounds.start || !can_add(above, 0.001, count, point_height) { return Ok((top, above)); }
             let prev = line_start(self.view, line - 1);
             handle = self.read_line(kept, prev, line, false, None)?;
             at = handle.row_holding(usize::MAX, kept)? + 1;
@@ -189,7 +189,7 @@ impl Pass<'_, '_> {
                 let top = self.rows_above_while(kept, pos, |above, h, count, p_h| {
                     count < want && above + h + p_h <= body
                 })?;
-                Ok(Some(top))
+                Ok(Some(top.0))
             }
             Some(k) => {
                 let minimum = margin_rows.saturating_add(1);
@@ -197,7 +197,7 @@ impl Pass<'_, '_> {
                 let target = body - self.rows_below_height(kept, pos, usize::try_from(lines).unwrap_or(usize::MAX))?;
                 if target <= 0.0 { return Ok(None); }
                 let top = self.rows_above_while(kept, pos, |above, h, _, _| above + h <= target)?;
-                Ok(Some(top))
+                Ok(Some(top.0))
             }
         }
     }
@@ -205,6 +205,6 @@ impl Pass<'_, '_> {
     pub(super) fn centre_middle(&mut self, kept: &mut Kept, pos: usize, body: f32) -> Result<usize, String> {
         self.rows_above_while(kept, pos, |above, h, _, p_h| {
             body / 2.0 - above > h * (2.0 / 3.0) && above + h + p_h <= body
-        })
+        }).map(|(top, _)| top)
     }
 }

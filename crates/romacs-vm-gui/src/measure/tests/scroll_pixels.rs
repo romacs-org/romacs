@@ -1,0 +1,81 @@
+//! Text under a finger moves by the finger's pixels (`romacs-scroll-pixels`).
+use super::*;
+use std::collections::BTreeMap;
+
+/// Ninety lines, each after a label of its own: headings in a larger face,
+/// lines that wrap, hidden text and tall pictures among plain ones.
+const MIXED: &str = r#"(progn
+  (setq word-wrap t) (erase-buffer) (setq buffer-invisibility-spec '(gone))
+  (dotimes (i 90)
+    (insert (+ ?a (/ i 26)) (+ ?a (% i 26)) " ")
+    (pcase (% i 9)
+      (0 (insert (propertize "Heading" 'face 'hosted-big)))
+      (2 (dotimes (_ 9) (insert "some words to wrap ")))
+      (4 (insert "shown" (propertize (make-string 300 ?h) 'invisible 'gone) " again"))
+      (5 (insert (propertize (string-join (make-list 12 "gone\n")) 'invisible 'gone) "after"))
+      (7 (when (= (% i 2) 1)
+           (insert (propertize " " 'display '(image :type svg :width 20 :height 130
+                     :data "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='130'/>"))))))
+    (insert "\n")))"#;
+const PLAIN: &str = r#"(progn (erase-buffer)
+  (dotimes (i 90) (insert (+ ?a (/ i 26)) (+ ?a (% i 26)) (if (= (% i 5) 2) (make-string 80 ?w) " plain") "\n")))"#;
+
+/// Where each line's label is.
+fn labels(paint: &Paint) -> BTreeMap<String, f32> {
+    let mut rows: BTreeMap<i64, (f32, Vec<(f32, char)>)> = BTreeMap::new();
+    for &(char, x, y, _, _, role) in &paint.glyphs {
+        if role == GlyphRowRole::Text { rows.entry(px::truncate(y * 8.0)).or_insert((y, vec![])).1.push((x, char)); }
+    }
+    rows.into_values().filter_map(|(y, mut row)| {
+        row.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let [(_, a), (_, b), (_, ' ' | 'w'), ..] = row[..] else { return None };
+        ("abcd".contains(a) && b.is_ascii_lowercase()).then(|| (format!("{a}{b}"), y))
+    }).collect()
+}
+
+/// Move the text by PIXELS and paint it. The pixels moved, by which each
+/// line on screen before and after went; redisplay leaves the place alone.
+fn step(h: &mut Hosted, pixels: i64) -> i64 {
+    const PLACE: &str = "(list (window-start) (window-vscroll nil t) (window-point))";
+    let before = labels(&h.paint());
+    let moved = h.eval(&format!("(romacs-scroll-pixels {pixels})")).parse::<i64>().unwrap();
+    let place = h.eval(PLACE);
+    let after = labels(&h.paint());
+    assert_eq!(h.eval(PLACE), place, "redisplay moved the text {pixels} had moved");
+    for (label, y) in &before {
+        if let Some(now) = after.get(label) { assert_eq!(px::truncate(y - now), moved, "{label} by {pixels}"); }
+    }
+    let shared = before.keys().filter(|label| after.contains_key(*label)).count();
+    assert!(pixels.abs() > 60 || shared > 0, "{before:?} {after:?}");
+    moved
+}
+
+#[test]
+fn text_moves_by_the_pixels_asked_for_whatever_its_rows() {
+    let mut h = hosted();
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    for (text, spacing, margin) in [(PLAIN, "nil", 0), (PLAIN, "5", 3), (MIXED, "nil", 0), (MIXED, "'(3 . 1)", 2)] {
+        h.eval(&format!("(progn {text} (setq line-spacing {spacing} scroll-margin {margin}) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t))"));
+        assert_eq!(step(&mut h, -5), 0, "above the text");
+        let (mut down, mut steps) = (0, [1, 7, 25, 40, 3, 58, 900].iter().cycle());
+        if margin > 0 {
+            for pixels in [90, 7, 25, 40, 3, 58, 170] { down += step(&mut h, pixels); }
+        } else {
+            while { let &pixels = steps.next().unwrap(); let moved = step(&mut h, pixels); down += moved; moved == pixels } {}
+            // Its last line is at the top, as the last a wheel's lines stop at.
+            assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"),
+                h.eval("(list (save-excursion (goto-char (point-max)) (forward-line -1) (point)) 0)"), "{text}");
+            assert_eq!(step(&mut h, 9), 0, "below the text");
+        }
+        while down > 0 {
+            let &pixels = steps.next().unwrap();
+            let moved = step(&mut h, -pixels);
+            assert_eq!(moved, -pixels.min(down));
+            down += moved;
+        }
+        assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), "(1 0)");
+        // The way as one step, past what the window shows.
+        assert_eq!(h.eval("(+ (romacs-scroll-pixels 4000) (romacs-scroll-pixels -4000))"), "0");
+    }
+}

@@ -58,26 +58,41 @@ def fence(engine, pointer):
     parity_live.wait(lambda: engine.ask("wheel-live-fenced"), 5, "native keyboard fence")
 
 
-def finger_scroll(engine):
-    """Small Wayland finger deltas must add up to visible downward scrolling."""
-    engine.ask("(wheel-fixture-setup 'single)")
+def finger(engine, steps, at=None):
+    """Move two fingers by STEPS of a touchpad's units, down the text when positive,
+    over AT or the test glyph; where that is."""
     engine.ask("(setq wheel-live-fenced nil)")
     pointer = Pointer(engine.env)
     pointer.sock.settimeout(5)
     try:
-        put_pointer(engine, pointer)
-        for _ in range(10):
+        if at:
+            pointer.move(*at)
+        else:
+            at = put_pointer(engine, pointer)
+        for step in steps:
             pointer.send(5, 5, struct.pack("<I", 1))  # axis_source: finger
-            pointer.send(5, 3, struct.pack("<IIi", int(time.time() * 1000) & 0xffffffff, 0, 12 * 256))
+            pointer.send(5, 3, struct.pack("<IIi", int(time.time() * 1000) & 0xffffffff, 0, int(step * 256)))
             pointer.send(5, 4)  # frame
-            time.sleep(.015)
+            time.sleep(.004)
         pointer.send(5, 5, struct.pack("<I", 1))
         pointer.send(5, 6, struct.pack("<II", int(time.time() * 1000) & 0xffffffff, 0))  # axis_stop
         pointer.send(5, 4)
         fence(engine, pointer)
-        assert engine.ask("(> (window-start wheel-fixture-target) 1)"), "finger scroll left the first line visible"
     finally:
         pointer.sock.close()
+    return at
+
+
+def finger_scroll(engine):
+    """Text follows the finger pixel by pixel, in a file and in a chat, down and back."""
+    results = {}
+    for name, setup in (("file", "(wheel-fixture-setup 'single)"), ("chat", "(wheel-fixture-chat-setup)")):
+        engine.ask(f"(prin1-to-string {setup})")
+        at = None
+        for case, steps, depth in (("down", [12] * 10 + [.4] * 5, 122), ("up", [-7] * 11, 45), ("top", [-30] * 3, 0)):
+            at = finger(engine, steps, at)
+            results[f"{name}/finger-{case}"] = {"gnu": str(depth), "romacs": engine.ask("(number-to-string (wheel-fixture-depth))")}
+    return results
 
 
 def chat_wheel(engine):
@@ -123,7 +138,7 @@ def run(engine):
         case = f"{layout}/{action}"
         actual = engine.ask("(prin1-to-string (wheel-fixture-result))")
         results[case] = {"gnu": expected[case], "romacs": actual}
-    finger_scroll(engine)
+    results |= finger_scroll(engine)
     results["chat/wheel-down"] = chat_wheel(engine)
     return results
 
