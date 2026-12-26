@@ -407,10 +407,19 @@ their list, or t)."
          (defaults (plist-get plan :keymap-defaults)))
     (romacs-live--apply-records plan loaded defaults roots (float-time) unbind-gone)))
 
+(defun romacs-live--store-records (records roots)
+  "Keep the copies RECORDS load or stage in the store, by their names under
+ROOTS.  Before the first load: writing one can let another turn run, which
+must not find one file new and the next one old."
+  (dolist (record records)
+    (when (memq (plist-get record :action) '(load stage))
+      (romacs-live--store-put (plist-get record :new) (romacs-live--load-name (plist-get record :path) roots) (plist-get record :bytes)))))
+
 (defun romacs-live--apply-records (plan loaded defaults roots start unbind-gone)
   "Load PLAN's records with LOADED, DEFAULTS and ROOTS, begun at START,
 and UNBIND-GONE; the report (`romacs-live-apply')."
   (let ((rows nil) (failed nil))
+    (romacs-live--store-records (plist-get plan :records) roots)
     (romacs-live--set-owed (plist-get plan :owed))
     (cl-loop for record in (plist-get plan :records)
              until failed

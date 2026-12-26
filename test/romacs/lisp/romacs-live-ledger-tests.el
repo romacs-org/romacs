@@ -189,6 +189,43 @@
     (delete-file (expand-file-name "lisp/rll-dp.el" (plist-get fx :src)))
     (should (string-match-p "unfinished: lisp/rll-dp\\.el" (romacs-live-summary (romacs-live-tests--update fx))))))
 
+;;;; The copies, before the loads
+
+(defun romacs-live-ledger-tests--pair (name value)
+  "An alist of path to text of two files, NAME-a and NAME-b which needs it,
+each defining a function of its name and -f that returns VALUE."
+  (let ((a (concat name "-a")) (b (concat name "-b")))
+    `((,(format "lisp/%s.el" a) . ,(romacs-live-ledger-tests--lib a value))
+      (,(format "lisp/%s.el" b) . ,(romacs-live-tests--file b (format "(require '%s)" a) (format "(defun %s-f () %s)" b value))))))
+
+(defun romacs-live-ledger-tests--update-storing (fixture name check)
+  "Load FIXTURE's pair NAME, change it from 1 to 2 and update, calling
+CHECK before each copy is written; the report."
+  (require (intern (concat name "-b")))
+  (pcase-dolist (`(,path . ,text) (romacs-live-ledger-tests--pair name 2))
+    (romacs-live-tests--edit fixture path text))
+  (cl-letf* ((make (symbol-function 'make-temp-file))
+             ((symbol-function 'make-temp-file) (lambda (&rest args) (funcall check) (apply make args))))
+    (romacs-live-tests--update fixture)))
+
+(ert-deftest romacs-live-ledger-every-copy-is-written-before-the-first-load ()
+  ;; Another turn can run while a copy is written: it must not find one
+  ;; file new and the other old.
+  (romacs-live-tests--with fx (romacs-live-ledger-tests--pair "rll-cw" 1)
+    (let ((seen nil))
+      (romacs-live-ledger-tests--update-storing fx "rll-cw" (lambda () (push (funcall 'rll-cw-a-f) seen)))
+      (should (equal seen '(1 1)))
+      (should (equal (list (funcall 'rll-cw-a-f) (funcall 'rll-cw-b-f)) '(2 2))))))
+
+(ert-deftest romacs-live-ledger-a-copy-that-cannot-be-written-loads-nothing ()
+  (romacs-live-tests--with fx (romacs-live-ledger-tests--pair "rll-cn" 1)
+    (let* ((written 0)
+           (report (romacs-live-ledger-tests--update-storing
+                    fx "rll-cn" (lambda () (when (= (cl-incf written) 2) (error "No space left"))))))
+      (should (equal (plist-get report :stopped) "No space left"))
+      (should (equal (list (funcall 'rll-cn-a-f) (funcall 'rll-cn-b-f)) '(1 1)))
+      (should-not romacs-live-ledger))))
+
 ;;;; What an update still owes
 
 (defmacro romacs-live-ledger-tests--with-user (fixture &rest body)
