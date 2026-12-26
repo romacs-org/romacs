@@ -106,6 +106,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (argument nreverse "(x) (let ((y (list 1 nil))) (setcar (cdr y) x) (nreverse (cadr y)))")
             (argument nreverse "(x) (let* ((y (list nil)) (z y)) (setcar z x) (nreverse (car y)))")
             (shared aset "(x) (let ((y (copy-tree x nil))) (setf (trial-item-width y) 3) y)")
+            (shared setcar "(x) (let ((y (make-hash-table))) (puthash x 1 y) (setcar (car (hash-table-keys y)) 1))")
             (argument match-data "(x) (save-match-data (match-data t x))")
             (argument romacs--timer-delete "(x) (romacs--timer-delete 1 x nil)")
             (argument romacs--timer-insert "(x) (romacs--timer-insert 1 nil x nil)")

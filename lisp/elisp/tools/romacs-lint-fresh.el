@@ -43,7 +43,7 @@ function returns by (NAME . PLACE), and OPEN those still being found."
 
 (defconst romacs-lint-fresh--copies
   '((copy-sequence . 0) (reverse . 0) (copy-hash-table . 0) (copy-alist . 0) (cl-copy-list . 0) (butlast . 0)
-    (take . 1) (remove . 1) (hash-table-keys . 0) (hash-table-values . 0) (seq-filter . 1) (seq-remove . 1)
+    (take . 1) (remove . 1) (hash-table-values . 0) (seq-filter . 1) (seq-remove . 1)
     (seq-uniq . 0))
   "Functions whose value is new and holds what that argument does.")
 
@@ -148,6 +148,8 @@ OF gives the step to an argument at a place.  CODE is as in
        ((memq head '(list vector record)) (and held (all arguments held)))
        ((memq head '(make-vector make-list)) (and held (funcall of (cadr arguments) held)))
        ((eq head 'append) (all (if held arguments (last arguments)) place))
+       ;; Nobody notes whose a key is.
+       ((eq head 'hash-table-keys) (and held (list t)))
        ((eq head 'vconcat) (and held (all arguments place)))
        ((eq head 'nconc) (all arguments place))
        ((eq head 'sort) (and (or held (= (length arguments) 2)) (funcall of (car arguments) (max 1 place))))
