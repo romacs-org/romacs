@@ -23,7 +23,7 @@ impl Vm {
         let face = self.intern("face");
         let row = self.with_frame_selected(frame, |vm| {
             // REENTRY(call_prepared_source_raw, clean): no arguments; the frame and buffer to restore are rooted, and only the returned row is read after it, by reads that do not allocate
-            vm.call_prepared_source_raw("(lambda () (romacs--tab-bar-string))", &[])
+            vm.host_lisp(|vm| vm.call_prepared_source_raw("(lambda () (romacs--tab-bar-string))", &[])).0
         });
         let row = match row {
             Ok(row) => row,

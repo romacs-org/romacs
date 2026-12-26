@@ -199,9 +199,15 @@ impl Caller<'_> {
         let index = protect_index(e, protect, &saved);
         write_activation(e, offset, self.target, index, f, saved, args);
         protect_call(e, protect);
-        if let CallFrame::Quittable { register } = protect.frame {
-            let previous = crate::command_loop::enter_quittable_call(e.vm);
-            e.set_reg(K_SAVED + register, previous);
+        match protect.frame {
+            CallFrame::Quittable { register } => {
+                let previous = crate::command_loop::enter_quittable_call(e.vm);
+                e.set_reg(K_SAVED + register, previous);
+            }
+            CallFrame::Host => {
+                for (i, held) in e.vm.host_lisp_begins().into_iter().enumerate() { e.set_reg(K_SAVED + i, held); }
+            }
+            _ => {}
         }
         true
     }
@@ -272,7 +278,7 @@ fn write_activation(e: &mut Engine<'_>, offset: usize, target: Value, index: usi
 
 /// Record an internal frame before the request's saved values move into registers.
 fn protect_index(e: &mut Engine<'_>, protect: &'static prim::Protect, saved: &[Value]) -> usize {
-    let internal = !matches!(protect.frame, CallFrame::Ordinary | CallFrame::Quittable { .. });
+    let internal = !matches!(protect.frame, CallFrame::Ordinary | CallFrame::Quittable { .. } | CallFrame::Host);
     if internal {
         count_level(e, false);
         lend::internal_call(e, protect.frame, saved);

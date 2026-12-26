@@ -253,7 +253,8 @@ pub(super) fn speculative(e: &mut Engine<'_>, condition: Value) -> bool {
 /// command loop's catch-all is `(debug t)`, GNU's C handler `error`).
 /// `romacs--claim-debugger` (lisp/vm/prelude.el) makes the rest. None is
 /// entered beside a parked prompt: its turn owns the input, so the
-/// debugger could not read a key and its command loop would never end.
+/// debugger could not read a key and its command loop would never end. Nor
+/// is one for a quit in the display's own Lisp, which GNU's `safe_call` catches.
 fn debugger_wanted(e: &mut Engine<'_>) -> bool {
     if e.vm.parked_prompt().is_some() { return false; }
     let Some(Escape::Error { conditions, target, .. }) = e.escape.as_ref() else { return false; };
@@ -272,9 +273,10 @@ fn debugger_wanted(e: &mut Engine<'_>) -> bool {
         || debug
         || (clause.tag() == 3 && { let debug = e.vm.intern("debug"); member(e.vm, debug, clause) })
         || set(e, "debug-on-signal");
-    if !considered || set(e, "inhibit-debugger") { return false; }
     let quit = e.vm.intern("quit");
-    let wanted = if member(e.vm, quit, conditions) { set(e, "debug-on-quit") } else { set(e, "debug-on-error") };
+    let quits = member(e.vm, quit, conditions);
+    if !considered || quits && e.vm.in_host_lisp() || set(e, "inhibit-debugger") { return false; }
+    let wanted = if quits { set(e, "debug-on-quit") } else { set(e, "debug-on-error") };
     let helper = e.vm.slot(DEBUGGER_HELPER);
     wanted && !matches!(e.vm.slots[helper].function, Value::NIL | Value::UNBOUND)
 }

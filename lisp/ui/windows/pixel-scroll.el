@@ -64,20 +64,10 @@
 ;; and `wheel-down' to a command that tries to scroll the display
 ;; according to the precise movement of a trackpad or mouse.
 
-;; But it operates in a much more intelligent manner than simply
-;; setting the vscroll.  It will set window start to the position
-;; closest to the position at the top-left corner of the window if
-;; vscroll were set accordingly, in a smart and fast manner, and only
-;; set vscroll the rest of the way.  There is no visible difference,
-;; but it is much faster, and doesn't move the display by a huge
-;; portion if vscroll is reset for some reason.
-
-;; It also tries to move point out of the way, so redisplay will not
-;; recenter the display as it scrolls.  This works well almost all of
-;; the time, but is impossible to get right with images larger than
-;; the window they're displayed in.  A feature that will allow
-;; redisplay to skip recentering is in the works, and will completely
-;; resolve this problem.
+;; `romacs-scroll-pixels' does the scrolling, as it does for a touchpad
+;; without this mode (`mouse-wheel-scroll-pixels'): the window starts at
+;; the row at its top, and its vscroll hides the part of that row above
+;; the edge.
 
 ;;; Todo:
 ;;
@@ -500,107 +490,22 @@ Otherwise, redisplay will reset the window's vscroll."
   (set-window-vscroll nil vscroll t))
 
 ;;;###autoload
-(defun pixel-scroll-precision-scroll-down-page (delta)
-  "Scroll the current window down by DELTA pixels.
-Note that this function doesn't work if DELTA is larger than or
-equal to the text height of the current window in pixels."
-  (let* ((desired-pos (posn-at-x-y 0 (+ delta
-					(window-tab-line-height)
-					(window-header-line-height))))
-	 (desired-start (posn-point desired-pos))
-         (current-vs (window-vscroll nil t))
-         (start-posn (unless (eq desired-start (window-start))
-                       (posn-at-point desired-start)))
-	 (desired-vscroll (if start-posn
-                              ;; Its glyph stands below its row's room.
-                              (- (+ delta (romacs--line-height (selected-window) 'above))
-                                 (cdr (posn-x-y start-posn)))
-                            (+ current-vs delta)))
-         (scroll-preserve-screen-position nil)
-         (auto-window-vscroll nil)
-         (new-start-position (if (zerop (window-hscroll))
-                                 desired-start
-                               (save-excursion
-                                 (goto-char desired-start)
-                                 (beginning-of-visual-line)
-                                 (point)))))
-    (set-window-start nil new-start-position
-                      (not (zerop desired-vscroll)))
-    (set-window-vscroll nil desired-vscroll t t)
-    ;; Constrain point to a location that will not result in
-    ;; recentering, if it is no longer completely visible.
-    (unless (pos-visible-in-window-p (point))
-      ;; If desired-vscroll is 0, target the window start itself.  But
-      ;; in any other case, target the line immediately below the
-      ;; window start, unless that line is itself invisible.  This
-      ;; improves the appearance of the window by maintaining the
-      ;; cursor row in a fully visible state.
-      (if (zerop desired-vscroll)
-          (goto-char new-start-position)
-        (let ((line-after (save-excursion
-                            (goto-char new-start-position)
-                            (if (zerop (vertical-motion 1))
-                                (progn
-                                  (set-window-vscroll nil 0 t t)
-                                  nil) ; nil means move to new-start-position.
-                              (point)))))
-          (if (not line-after)
-              (progn
-                (goto-char new-start-position)
-                (signal 'end-of-buffer nil))
-            (if (pos-visible-in-window-p line-after nil t)
-                (goto-char line-after)
-              (goto-char new-start-position))))))))
-
 (defun pixel-scroll-precision-scroll-down (delta)
-  "Scroll the current window down by DELTA pixels."
-  (let ((max-height (1- (window-text-height nil t))))
-    (while (> delta max-height)
-      (pixel-scroll-precision-scroll-down-page max-height)
-      (setq delta (- delta max-height)))
-    (pixel-scroll-precision-scroll-down-page delta)))
+  "Scroll the current window down by DELTA pixels.
+Signal `end-of-buffer' where its text ends."
+  (mwheel--scroll-pixels (- delta)))
 
 ;;;###autoload
-(defun pixel-scroll-precision-scroll-up-page (delta)
+(defalias 'pixel-scroll-precision-scroll-down-page #'pixel-scroll-precision-scroll-down)
+
+;;;###autoload
+(defun pixel-scroll-precision-scroll-up (delta)
   "Scroll the current window up by DELTA pixels.
-Note that this function doesn't work if DELTA is larger than
-the height of the current window."
-  (let* ((edges (window-edges nil t nil t))
-         (max-y (- (nth 3 edges)
-                   (nth 1 edges)))
-         (posn (posn-at-x-y 0 (+ (window-tab-line-height)
-                                 (window-header-line-height)
-                                 (- max-y delta))))
-         (point (posn-point posn)))
-    (let ((current-vscroll (window-vscroll nil t))
-          (wanted-pos (window-start)))
-      (setq delta (- delta current-vscroll))
-      (set-window-vscroll nil 0 t t)
-      (when (> delta 0)
-        (let* ((start (window-start))
-               (dims (window-text-pixel-size nil (cons start (- delta))
-                                             start nil nil nil t))
-               (height (nth 1 dims))
-               (position (nth 2 dims)))
-          (setq wanted-pos position)
-          (when (or (not position) (eq position start))
-            (signal 'beginning-of-buffer nil))
-          (setq delta (- delta height))))
-      (set-window-start nil wanted-pos
-                        (not (zerop delta)))
-      (when (< delta 0)
-        (set-window-vscroll nil (- delta) t t))
-      ;; vscroll and the window start are now set.  Move point to a
-      ;; position where redisplay will not recenter, if it is now
-      ;; outside the window.
-      (unless (pos-visible-in-window-p (point))
-        (let ((up-pos (save-excursion
-                        (goto-char point)
-                        (vertical-motion -1)
-                        (point))))
-          (if (pos-visible-in-window-p up-pos nil t)
-              (goto-char up-pos)
-            (goto-char (window-start))))))))
+Signal `beginning-of-buffer' where its text starts."
+  (mwheel--scroll-pixels delta))
+
+;;;###autoload
+(defalias 'pixel-scroll-precision-scroll-up-page #'pixel-scroll-precision-scroll-up)
 
 (defun pixel-scroll-precision-interpolate (delta &optional old-window factor)
   "Interpolate a scroll of DELTA pixels.
@@ -666,18 +571,6 @@ to `pixel-scroll-precision-interpolation-factor'."
                             'interpolated-scroll-remainder-time
                             nil))))
 
-(defun pixel-scroll-precision-scroll-up (delta)
-  "Scroll the current window up by DELTA pixels."
-  (let ((max-height (window-text-height nil t)))
-    (when (> max-height 0)
-      (while (> delta max-height)
-        (pixel-scroll-precision-scroll-up-page max-height)
-        (setq delta (- delta max-height)))
-      (pixel-scroll-precision-scroll-up-page delta))))
-
-;; FIXME: This doesn't _always_ work when there's an image above the
-;; current line that is taller than the window, and scrolling can
-;; sometimes be jumpy in that case.
 (defun pixel-scroll-precision (event)
   "Scroll the display vertically by pixels according to EVENT.
 Move the display up or down by the pixel deltas in EVENT to
@@ -728,6 +621,7 @@ wheel."
 
 ;; isearch-scroll support
 (put 'pixel-scroll-precision 'scroll-command t)
+(put 'pixel-scroll-precision 'romacs-takes-pixels #'always)
 
 (defun pixel-scroll-kinetic-state (&optional window)
   "Return the kinetic scroll state of WINDOW.

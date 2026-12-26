@@ -132,6 +132,7 @@ impl Vm {
         values.extend(self.aftermath.doomed());
         values.extend(self.slots.constant_names);
         values.extend(self.terminal_bindings.values());
+        values.extend(self.fzf_roots());
         values
     }
 

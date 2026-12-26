@@ -212,6 +212,41 @@ fn turn_left(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
     Ok(Step::Done(Value::TRUE))
 }
 
+// FUNCTION called with ARGS as xdisp.c's safe_calln calls a hook's function or
+// a redisplay's, but for the catch, which is the caller's: where the host makes
+// the call between commands, a second C-g while it runs quits, and one it was
+// stuck at sets FUNCTION aside in this buffer (`host_lisp.rs').  Nil, uncalled,
+// where it is set aside.
+defsubr! { name = "romacs--host-lisp", gnu = "romacs:keyboard", effect = Global,
+fn host_lisp(cx, function: Value; rest args) -> Step {
+    let vm = cx.vm_mut();
+    if vm.is_set_aside(function) { return Step::Done(Value::NIL); }
+    let args = args.to_vec();
+    if !vm.runs_host_lisp() { return Step::Call { f: function, args, then: super::RETURNED, saved: Vec::new() }; }
+    Step::Protected { f: function, args, protect: &HOST_LISP, saved: vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL, function] }
+}}
+fn host_lisp_ends(cx: &mut Leaf<'_>, saved: &[Value], quit: bool) -> bool {
+    cx.vm_mut().host_lisp_ends([saved[0], saved[1], saved[2], saved[3]], quit).stuck
+}
+const HOST_LISP_RETURNS: Then = |cx, value, saved| {
+    host_lisp_ends(cx, saved, false);
+    Ok(Step::Done(value))
+};
+const HOST_LISP_UNWINDS: Then = |cx, outcome, saved| {
+    let quit = cx.known_symbol(crate::known::Known::Quit);
+    let quit = cx.vm_mut().cons_pair_if(outcome).is_some_and(|(exit, _)| exit == quit);
+    if !host_lisp_ends(cx, saved, quit) { return Ok(Step::Done(Value::NIL)); }
+    Ok(Step::Call { f: cx.intern("romacs--set-aside"), args: vec![saved[4]], then: super::RETURNED, saved: Vec::new() })
+};
+const HOST_LISP: Protect = Protect {
+    guard: Guard::NONE,
+    then: HOST_LISP_RETURNS,
+    caught: HOST_LISP_RETURNS,
+    thrown: HOST_LISP_RETURNS,
+    unwound: Some(HOST_LISP_UNWINDS),
+    frame: crate::step_call::CallFrame::Host,
+};
+
 // keyboard.c handle_user_signal's debugger entry, for a host whose loop found the signal
 // (`Vm::run_debug_event'): taken here, inside the catch, as at any safepoint.
 defsubr! { name = "romacs--debug-event", gnu = "romacs:keyboard", effect = Global,

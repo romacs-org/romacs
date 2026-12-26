@@ -20,6 +20,11 @@ fn temporary_profiles_are_each_users_own() {
     assert!(!run.shared);
     let shared = [7, 8].map(|uid| Root::new(None, Some(dir.clone()), uid));
     assert!(shared.iter().all(|root| root.shared));
+    // Not a private directory of the system's either: checked as shared space.
+    for unset in ["", "run", "~/run"] {
+        let root = Root::new(Some(unset.into()), Some(dir.clone()), 7);
+        assert_eq!((root.shared, &root.base), (true, &shared[0].base), "{unset:?}");
+    }
     assert_ne!(shared[0].base, shared[1].base);
     for root in [run, Root { base: dir.join("romacs7"), shared: true }] {
         for _ in 0..2 {

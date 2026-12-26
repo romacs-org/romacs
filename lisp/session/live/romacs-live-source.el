@@ -56,7 +56,7 @@ runtime root has no build.json."
     (let* ((root (romacs-live--runtime-root))
            (record (romacs-build-record root)))
       (list :commit (plist-get record :commit) :tree (plist-get record :tree) :root root
-            :epoch (and (fboundp 'romacs-runtime-epoch) (romacs-runtime-epoch))
+            :epoch (romacs-runtime-epoch)
             :executable (romacs-live--executable)))))
 
 (defun romacs-live--executable ()

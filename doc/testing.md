@@ -163,8 +163,9 @@ the tests, up to the stop if one came. Use
 `python3 tools/gate full` for acceptance. The gate freezes the submitted tree
 and binds receipts to it. Use `--staged` to check just the index.
 
-Keep graphics serial with `--display-threads 1`. A full run with at least four
-VM workers lends two to batch work in the display suite. Count compiler
+All tests share `--threads` plus `--display-threads` slots of one Nextest run.
+At most `--display-threads` graphics tests and two browser tests run at once:
+keep graphics serial with `--display-threads 1`. Count compiler
 jobs and each test's internal workers as well as outer concurrency. Check
 selection and cost before a broad run. Separate build time, bootstrap and
 body execution before raising limits or adding workers or caches.
@@ -174,6 +175,14 @@ Display packages run one test at a time, but `--quick` runs the unit tests of
 `romacs-vm-gui`, which open no display, with those workers too. Use
 `--threads 1` to serialize every package. The batch scaling test always
 runs four sessions side by side and takes four Nextest threads.
+
+Its source-rules stage runs the rules of `tools/check-source-rules` when a crate
+they read changes, even with `--no-tests`: they read Rust sources and build one
+small crate without dependencies, so they count as a lint. The tests stage does
+not repeat them. On Linux the stage and the workspace Clippy of
+`tools/check-derived` run in `romacs-build.slice` under a 14 GiB cap with 4 GiB
+of swap, unless a cap already holds, and with four compiler jobs.
+`ROMACS_CLIPPY_MEM` and `ROMACS_CLIPPY_JOBS` change that.
 
 Its macos stage runs `tools/check-macos`, which type-checks the macOS side from
 Linux when a change touches Rust or its build. It downloads Rust's macOS

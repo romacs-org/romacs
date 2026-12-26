@@ -122,6 +122,12 @@ fn state_home(given: Option<OsString>, home: &Path) -> PathBuf {
     given.map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join(".local/state"))
 }
 
+/// Whether GIVEN, the value of `$XDG_RUNTIME_DIR`, names the system's own
+/// private directory. `runtime_base` takes an empty or relative one as unset.
+fn system_private(given: Option<OsString>) -> bool {
+    given.is_some_and(|dir| Path::new(&dir).is_absolute())
+}
+
 pub fn socket_path(name: &str) -> PathBuf {
     runtime_dir().join("romacs").join(name).join("server.sock")
 }
@@ -132,7 +138,7 @@ pub fn socket_path(name: &str) -> PathBuf {
 /// effective uid's. Older servers made only the leaf private. Their
 /// ancestors may be readable, but only the owner may write them.
 fn verify_private_dirs(socket: &Path) -> Result<(), String> {
-    if std::env::var_os("XDG_RUNTIME_DIR").is_some() { return Ok(()) }
+    if system_private(std::env::var_os("XDG_RUNTIME_DIR")) { return Ok(()) }
     verify_socket_tree(&runtime_dir(), socket)
 }
 
@@ -147,7 +153,7 @@ fn verify_socket_tree(base: &Path, socket: &Path) -> Result<(), String> {
 /// Refuse a server that runs as another user, where its socket is not
 /// under `$XDG_RUNTIME_DIR`, the system's own private directory.
 fn verify_peer(stream: &UnixStream) -> Result<(), String> {
-    if std::env::var_os("XDG_RUNTIME_DIR").is_some() { return Ok(()) }
+    if system_private(std::env::var_os("XDG_RUNTIME_DIR")) { return Ok(()) }
     let uid = peer_uid(stream).map_err(|e| format!("server credentials: {e}"))?;
     if uid == rustix::process::geteuid().as_raw() { Ok(()) } else { Err(format!("the server runs as uid {uid}")) }
 }
@@ -547,6 +553,12 @@ mod tests {
             let temporary = std::env::var_os("TMPDIR").filter(|_| !cfg!(target_os = "macos")).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
             assert_eq!(socket_path("work"), temporary.join(format!("romacs{uid}/romacs/work/server.sock")));
         }
+    }
+
+    #[test]
+    fn only_an_absolute_runtime_dir_is_the_systems_private_one() {
+        assert!(system_private(Some("/run/user/1000".into())));
+        for given in [None, Some(""), Some("run"), Some("~/run")] { assert!(!system_private(given.map(OsString::from)), "{given:?}"); }
     }
 
     #[test]

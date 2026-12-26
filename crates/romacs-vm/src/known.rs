@@ -240,6 +240,9 @@ known! {
     RomacsCommandLoopPrologue = "romacs--command-loop-prologue",
     // What a host runs outside a command, and its idle round.
     RomacsHostTurn = "romacs--host-turn",
+    RomacsSetAside = "romacs-set-aside",
+    RomacsSetAsideAfter = "romacs--set-aside-after",
+    RomacsSetAsideBuffers = "romacs--set-aside-buffers",
     RomacsIdleRound = "romacs--idle-round",
     // The step's own parts, each its own activation (command_loop/step.rs).
     RomacsCommandLoopRead = "romacs--command-loop-read",

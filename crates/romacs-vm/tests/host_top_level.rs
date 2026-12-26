@@ -152,6 +152,26 @@ fn a_debug_event_as_a_turn_begins_waits_for_its_catch() {
     });
 }
 
+/// In the display's own Lisp the signal waits: a debugger entered in the
+/// middle of a redisplay could not show itself.
+#[test]
+fn a_debug_event_waits_for_the_display_s_own_lisp_to_end() {
+    if !own_test::alone(module_path!(), "a_debug_event_waits_for_the_display_s_own_lisp_to_end") { return; }
+    romacs_vm::host::catch_user_signals().unwrap();
+    let mut vm = gnu_lisp::gnu_lisp(&[]);
+    vm.set_host_parking(true);
+    eval(&mut vm, SETUP);
+    eval(&mut vm, "(progn (setq debug-on-event 'sigusr2 debugger (lambda (&rest _) (push 'debugger t-log)))
+        (add-hook 'window-state-change-functions (lambda (_) (dotimes (_ 1000000)) (push 'ran t-log)))
+        (split-window))");
+    // A new VM starts busy, as in a command; the GUI clears that before its loop.
+    vm.leave_busy();
+    debug_signal(&vm);
+    assert_eq!(vm.run_redisplay_turn(TurnId(1)).unwrap(), None);
+    assert_eq!(eval(&mut vm, "t-log"), "(ran)");
+    assert!(vm.debug_event_waiting(), "it is the loop's");
+}
+
 /// SIGUSR2 to this process once a call it is to break has begun.
 fn signal_soon() -> std::thread::JoinHandle<()> {
     std::thread::spawn(|| {

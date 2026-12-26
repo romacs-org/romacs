@@ -6,6 +6,22 @@
 (defvar warm-restart-directory)
 (defvar romacs-checkpoint--inhibit-recovery)
 
+;; The client starts the server in the user's home and asks for the socket
+;; from its own directory: a relative value would name two places.
+(ert-deftest romacs-server-an-invalid-runtime-directory-is-none ()
+  (let* ((dir (file-truename (make-temp-file "romacs-server-runtime" t))) (default-directory (file-name-as-directory dir)))
+    (cl-flet ((made (value)
+                (with-environment-variables (("XDG_RUNTIME_DIR" value) ("TMPDIR" dir))
+                  (let (checked)
+                    (cl-letf (((symbol-function 'romacs-service-ensure-private-dir) (lambda (part) (push part checked))))
+                      (list (romacs-server--make-directory "work") checked))))))
+      (unwind-protect
+          (let ((none (made nil)))
+            (should (= (length (cadr none)) 3))
+            (dolist (unset '("" "run" "~/run")) (should (equal (made unset) none)))
+            (should (equal (made dir) (list (expand-file-name "romacs/work/" dir) nil))))
+        (delete-directory dir t)))))
+
 (ert-deftest romacs-server-stop-asks-only-after-its-window-opens ()
   (let ((id 7) (params (romacs-agent-rpc-object "save" "ask")) held replies questions)
     (cl-letf (((symbol-function 'romacs--native-window)

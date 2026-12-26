@@ -18,6 +18,7 @@
 #[cfg(test)] mod plist_tests;
 #[cfg(test)] mod rest_tests;
 #[cfg(test)] mod window_tests;
+#[cfg(test)] mod host_lisp_tests;
 mod repr;
 mod ir;
 mod compile;
@@ -65,6 +66,7 @@ use interpreted_closure::{CaptureBinding, CaptureLayout, CaptureSlot};
 mod cell_pairs;
 mod oclosure;
 mod host_input;
+mod host_lisp;
 mod batch_input;
 pub use batch_input::BatchInput;
 mod typing;
@@ -363,7 +365,8 @@ pub struct Vm {
     // GC_CLASS(Free)
     loader: loader::Loader,
     #[snapshot(at_rest)]
-    // GC_CLASS(Cache)
+    // All caches but the completion lists kept for a prompt (`fzf_roots`).
+    // GC_CLASS(Root)
     list_indexes: list_index::ListIndexes,
     // GC_CLASS(Free)
     source_cache: source_cache::SourceCache,

@@ -63,14 +63,16 @@ pub struct PointerEvent {
     pub modifiers: String,
     pub action: PointerAction,
 }
-/// A button's edge, tracked motion, or a wheel turned LINES lines.
+/// A button's edge, tracked motion, or a wheel turned LINES lines: a finger
+/// on a touchpad moved the text PIXELS, positive ones down, of which the
+/// lines are whole steps. A mouse's wheel has no pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerAction {
     Move,
     Press(u32),
     /// TRAVEL is how far from its press the pointer went meanwhile.
     Release { button: u32, travel: u32 },
-    Wheel { direction: &'static str, lines: u32 },
+    Wheel { direction: &'static str, lines: u32, pixels: i32 },
 }
 impl PointerAction {
     /// The symbol's base: `down-mouse-1`, `mouse-1`, `wheel-down`.
@@ -87,10 +89,13 @@ impl PointerAction {
     fn amount(self) -> u32 {
         match self { Self::Wheel { lines, .. } => lines, Self::Release { travel, .. } => travel, _ => 0 }
     }
+    fn pixels(self) -> i32 {
+        match self { Self::Wheel { pixels, .. } => pixels, _ => 0 }
+    }
 }
 impl PointerEvent {
     /// The event as the reader's Lisp takes it, which makes it a mouse
-    /// event: `(romacs-pointer PREFIX BASE X Y AMOUNT AGE PANEL REPLACED)`,
+    /// event: `(romacs-pointer PREFIX BASE X Y AMOUNT AGE PANEL REPLACED PIXELS)`,
     /// PREFIX and BASE symbols, PREFIX nil for none, AMOUNT the action's, AGE
     /// the milliseconds since it arrived, PANEL a frame, or nil, and REPLACED
     /// whether PANEL's text is another by now than a press was made on. On a panel deleted since, it is
@@ -107,8 +112,9 @@ impl PointerEvent {
         let (x, y) = (Value::integer(x)?, Value::integer(y)?);
         let amount = Value::integer(self.action.amount())?;
         let age = Value::integer(i64::try_from(age.as_millis()).unwrap_or(i64::MAX >> 3))?;
+        let pixels = Value::integer(self.action.pixels())?;
         let replaced = if replaced { Value::TRUE } else { Value::NIL };
-        Ok(vm.list_value(&[head, prefix, base, x, y, amount, age, panel, replaced]))
+        Ok(vm.list_value(&[head, prefix, base, x, y, amount, age, panel, replaced, pixels]))
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

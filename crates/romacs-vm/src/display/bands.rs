@@ -200,6 +200,8 @@ impl Vm {
         let face = self.var(face_slot);
         for slot in [root, buffer_slot, face_slot, saved_window, saved_buffer] { self.set_var(slot, Value::UNBOUND); }
         let band = outcome?;
+        // A quit that cut it short is the caller's now, not its cleanup's.
+        self.poll_quit()?;
         self.mode_line_string(&band, face)
     }
     /// The colour of the 1 px rule under WINDOW's header line

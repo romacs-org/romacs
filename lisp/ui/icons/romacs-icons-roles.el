@@ -71,6 +71,7 @@ else each role's Unicode symbol; `text', always the symbol."
 (defvar romacs-icons--font 'unknown
   "Whether Romacs Icons is there, once a graphic display answered.")
 
+;; SMELL(impure-predicate): romacs-icons--font, a memo of the display's answer.
 (defun romacs-icons-font-p ()
   "Whether Romacs Icons can draw icons here."
   (when (eq romacs-icons--font 'unknown)

@@ -337,6 +337,23 @@ impl Vm {
         Ok(n)
     }
 
+    /// The construct `(:eval EXPR)` stands for; none where this buffer does
+    /// without it.
+    fn mode_line_eval(&mut self, expr: &Form) -> Result<Option<Form>> {
+        if self.sets_aside() {
+            let element = self.eval_element(expr)?;
+            if self.is_set_aside(element) { return Ok(None); }
+        }
+        self.display_state.mode_line_evals += 1;
+        // REENTRY(eval_datum_raw, rooted): forms hold rooted objects; window and buffer are #: slots (display.rs)
+        let (value, ended) = self.host_lisp(|vm| vm.eval_datum_raw(expr));
+        if ended.quit { self.eval_quit(expr, ended.stuck); }
+        Ok(Some(match value {
+            Ok(v) => self.mode_line_form(v),
+            Err(e) => { self.display_diagnostic(format!(":eval: {e}")); Form::Sym("nil".into()) }
+        }))
+    }
+
     fn mode_line_list(&mut self, band: &mut Band, state: &SpecState, car: Form, cdr: Form,
                       element: &mut Element<'_>) -> Result<Step> {
         Ok(match car {
@@ -346,12 +363,7 @@ impl Vm {
                 if self.is_pane_header_marker_eval(&expr)? {
                     return Ok(Step::Done(self.splice_native_bar(band, state, element.precision, element.props)?));
                 }
-                self.display_state.mode_line_evals += 1;
-                // REENTRY(eval_datum_raw, rooted): forms hold rooted objects; window and buffer are #: slots (display.rs)
-                let spec = match self.eval_datum_raw(&expr) {
-                    Ok(v) => self.mode_line_form(v),
-                    Err(e) => { self.display_diagnostic(format!(":eval: {e}")); Form::Sym("nil".into()) }
-                };
+                let Some(spec) = self.mode_line_eval(&expr)? else { return Ok(Step::Done(0)) };
                 Step::Done(self.mode_line_element(band, state, spec, *element)?)
             }
             Form::Sym(s) if s == ":propertize" => {
@@ -438,7 +450,7 @@ impl Vm {
                 ]);
                 self.display_state.mode_line_evals += 1;
                 // REENTRY(eval_datum_raw, clean): constant form (%@); window and buffer are #: slots (display.rs)
-                if self.eval_datum_raw(&form).is_ok_and(|v| v != Value::NIL) { "@" } else { "-" }.into()
+                if self.host_lisp(|vm| vm.eval_datum_raw(&form)).0.is_ok_and(|v| v != Value::NIL) { "@" } else { "-" }.into()
             }
             'l' => format!("{:>w$}", state.line), 'c' => format!("{:>w$}", state.column), 'C' => format!("{:>w$}", state.column + 1),
             'o' | 'p' | 'P' | 'q' => mode_spec_percent(c, state),

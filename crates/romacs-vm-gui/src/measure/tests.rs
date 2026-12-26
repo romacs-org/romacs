@@ -19,6 +19,7 @@ mod publication;
 mod rows;
 mod spacing;
 mod scaling;
+mod scroll_pixels;
 mod long_line;
 mod window_sides;
 #[path = "../../../romacs-vm/tests/support/twin.rs"]

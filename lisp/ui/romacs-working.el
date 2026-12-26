@@ -42,7 +42,6 @@ Its colour is the running one's, further from the background.")
 It is the colour that tints the card it is on.")
 (defface romacs-working-failed '((t :inherit romacs-ui-error)) "Work that failed: every view's mark of it.")
 
-(declare-function romacs-theme-color "romacs-theme" (slot &optional theme))
 (declare-function color-name-to-rgb "color" (color &optional frame))
 (declare-function color-rgb-to-hex "color" (red green blue &optional digits-per-component))
 
