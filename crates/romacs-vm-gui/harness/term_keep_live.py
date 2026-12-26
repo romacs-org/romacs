@@ -298,8 +298,9 @@ def one(args, index, output):
         if args.refuse:
             # A successor build that reads other helper versions: the restart
             # must be refused before anything is detached, naming the terminal.
+            speaks = engine.ask('(with-current-buffer "*romacs-term*" (romacs--term-helper-version romacs-term-session))')
             fake = work / 'successor'
-            fake.write_text('#!/bin/sh\n[ "$1" = --terminal-versions ] && echo "4 5"\n')
+            fake.write_text(f'#!/bin/sh\n[ "$1" = --terminal-versions ] && echo "{speaks + 1} {speaks + 2}"\n')
             fake.chmod(0o755)
             engine.ask(f'(progn (setq romacs-restart-command (list {lisp_string(str(fake))})) t)')
             engine.ask('(progn (require (quote warm-restart)) t)')
@@ -307,11 +308,11 @@ def one(args, index, output):
             refusal = engine.ask('(condition-case err (progn (romacs-restart) "restarted") (error (error-message-string err)))')
             time.sleep(1.0)
             tick = last_tick(work / 'term.ticks')
-            entry['refuse'] = {'helper_version': engine.ask('(with-current-buffer "*romacs-term*" (romacs--term-helper-version romacs-term-session))'),
+            entry['refuse'] = {'helper_version': speaks,
                                'blocked': blocked, 'romacs_restart_said': refusal, 'session_alive': engine.process.poll() is None,
                                'shell_still_ticking': bool(tick and time.time() - tick[1] < 0.5),
                                'terminal_running': bool(engine.ask('(with-current-buffer "*romacs-term*" (and (romacs-term-running-p) t))'))}
-            entry['refuse']['pass'] = bool(any('*romacs-term*' in b and 'helper version 3' in b and '4-5' in b for b in blocked or [])
+            entry['refuse']['pass'] = bool(any('*romacs-term*' in b and f'helper version {speaks},' in b and f'reads {speaks + 1}-{speaks + 2};' in b for b in blocked or [])
                                            and entry['refuse']['session_alive'] and entry['refuse']['shell_still_ticking'] and entry['refuse']['terminal_running']
                                            and refusal != 'restarted')
             entry['keeper_pid'] = engine.ask('(romacs-session-pid)')
@@ -460,15 +461,24 @@ def one(args, index, output):
         text = engine.ask('(and (get-buffer "*romacs-term*") (with-current-buffer "*romacs-term*" (buffer-substring-no-properties (point-min) (point-max))))') or ''
         shown = [n for n in during if f'line {n}\n' in text or text.rstrip().endswith(f'line {n}')]
         time.sleep(0.5)
-        later = last_tick(work / 'term.ticks')
-        text2 = engine.ask('(and (get-buffer "*romacs-term*") (with-current-buffer "*romacs-term*" (buffer-substring-no-properties (point-min) (point-max))))') or ''
+        # A line the script has just printed may still be on its way.
+        later, asked = last_tick(work / 'term.ticks'), time.time()
+        line = lisp_string(f'line {later[0]}\n') if later else None
+        follows = bool(line and not args.kill_helper)
+        try:
+            if follows:
+                wait(lambda: engine.ask(f'(with-current-buffer "*romacs-term*" (and (string-search {line} (buffer-substring-no-properties (point-min) (point-max))) t))'),
+                     2, 'the terminal to show the newest line', None, .005)
+        except TimeoutError:
+            follows = False
         entry['k2_shell'] = {
             'pid_alive': alive(pids['shell']),
             'terminal_running': bool(died['after_terminal_running']),
             'max_tick_gap_seconds': max(gaps) if gaps else None,
             'ticks_during_restart': during,
             'ticks_during_restart_shown': shown,
-            'buffer_follows_new_output': bool(later and f'line {later[0]}' in text2),
+            'buffer_follows_new_output': follows,
+            'newest_line_after_seconds': round(time.time() - asked, 3),
             'handle': engine.ask('(and (get-buffer "*romacs-term*") (boundp (quote romacs-term-handle)) (with-current-buffer "*romacs-term*" romacs-term-handle))'),
             'session_pid': engine.ask('(condition-case nil (progn (require (quote romacs-keeper)) (romacs-session-pid)) (error nil))'),
             'reattach_microseconds': engine.ask('(and (boundp (quote romacs-term-reattach-seconds)) (mapcar (lambda (e) (round (* 1000000 (cdr e)))) romacs-term-reattach-seconds))'),

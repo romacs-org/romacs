@@ -223,7 +223,7 @@ impl Vm {
             let run = "(lambda (plan) (and (fboundp 'romacs--window-change-run)
                          (unwind-protect
                              (condition-case err (romacs--window-change-run plan)
-                               (error (message \"Error in window change functions: %S\" err)))
+                               ((error quit) (message \"Error in window change functions: %S\" err)))
                            (romacs--window-change-record))))";
             // REENTRY(call_prepared_source_propagating, clean): PLAN is only the call's argument; its value is discarded
             self.call_prepared_source_propagating(run, &[plan])?;

@@ -247,8 +247,7 @@ derived is left out."
 it reaches the 3:1 contrast WCAG asks of graphics on the frame's
 background, which the headers are drawn on, else the default foreground."
   (let ((hex (romacs-color-hex (face-background 'default nil t))))
-    (if (and hex (fboundp 'romacs-color-contrast)
-             (>= (romacs-color-contrast romacs-chrome-mark-red hex) 3.0))
+    (if (and hex (>= (romacs-color-contrast romacs-chrome-mark-red hex) 3.0))
         romacs-chrome-mark-red
       (face-foreground 'default nil t))))
 

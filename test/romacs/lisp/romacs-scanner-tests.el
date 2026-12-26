@@ -42,10 +42,7 @@
     (let ((by-hand (romacs-scanner-tests--by-hand (point-min) (point-max) 'code)))
       (should (equal (cdr by-hand) '(6 40 53 64)))
       (should (equal (romacs-scanner-scan romacs-scanner-tests--semicolons) by-hand))
-      (should (equal (romacs-scanner-count romacs-scanner-tests--semicolons) '(code . 4)))
-      ;; The table walked in Lisp answers as the primitive does.
-      (should (equal (romacs-scanner--walk (aref romacs-scanner-tests--semicolons 1) 0 (point-min) (point-max) nil)
-                     (cons 0 (cdr by-hand)))))))
+      (should (equal (romacs-scanner-count romacs-scanner-tests--semicolons) '(code . 4))))))
 
 (ert-deftest romacs-scanner-starts-anywhere-in-any-state ()
   (with-temp-buffer

@@ -11,6 +11,7 @@
 use romacs_display_runtime::render_thread::DisplaySelection;
 use romacs_vm::host::LAUNCH_COLOURS;
 use serde_json::{Value as Json, json};
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -115,8 +116,10 @@ fn runtime_dir() -> PathBuf {
     romacs_keeper::run::runtime_base(var("XDG_RUNTIME_DIR"), var("TMPDIR"), rustix::process::geteuid().as_raw())
 }
 
-fn state_home(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME").map_or_else(|| home.join(".local/state"), PathBuf::from)
+/// The state directory as `xdg-state-home` has it: GIVEN, the value of
+/// `$XDG_STATE_HOME`, only when absolute.
+fn state_home(given: Option<OsString>, home: &Path) -> PathBuf {
+    given.map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join(".local/state"))
 }
 
 pub fn socket_path(name: &str) -> PathBuf {
@@ -186,7 +189,7 @@ fn unit_command(name: &str, exe: &Path, home: &Path, unset: &[&str], colours: Op
         .arg(format!("--working-directory={}", home.display()));
     // A slice for the server's unit, as a test or a desktop's policy sets.
     if let Some(slice) = std::env::var_os("ROMACS_SERVER_SLICE") {
-        let mut option = std::ffi::OsString::from("--slice=");
+        let mut option = OsString::from("--slice=");
         option.push(slice);
         command.arg(option);
     }
@@ -195,7 +198,7 @@ fn unit_command(name: &str, exe: &Path, home: &Path, unset: &[&str], colours: Op
     for (key, _) in romacs_vm::host::inherited_env() {
         let key_text = key.to_string_lossy();
         if unset.contains(&key_text.as_ref()) || LOCAL_ENV.contains(&key_text.as_ref()) || key_text.starts_with("LISTEN_") || key_text.contains('=') { continue; }
-        let mut setting = std::ffi::OsString::from("--setenv=");
+        let mut setting = OsString::from("--setenv=");
         setting.push(&key);
         command.arg(setting);
     }
@@ -236,7 +239,7 @@ fn start(request: &Request) -> Result<Option<Started>, String> {
             Err(error) => eprintln!("romacs: systemd-run: {error}"),
         }
     }
-    let state = state_home(Path::new(&home)).join("romacs");
+    let state = state_home(std::env::var_os("XDG_STATE_HOME"), Path::new(&home)).join("romacs");
     std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
     let path = state.join(format!("server-{}.log", request.name));
     let log = std::fs::File::create(&path).map_err(|e| e.to_string())?;
@@ -319,7 +322,7 @@ pub fn exited(argv: &[String]) -> i32 {
     let var = |key: &str| std::env::var(key).unwrap_or_default();
     let (result, code, status) = (var("SERVICE_RESULT"), var("EXIT_CODE"), var("EXIT_STATUS"));
     let home = std::env::var_os("HOME").unwrap_or_else(|| "/".into());
-    let state = state_home(Path::new(&home));
+    let state = state_home(std::env::var_os("XDG_STATE_HOME"), Path::new(&home));
     let session = record_end(&state, name, &var("INVOCATION_ID"), &result, &code, &status, now());
     if let Some((title, mut body)) = crash_notice(name, &result, &code, &status) {
         if let Some(directory) = &session { let _ = write!(body, "\nSession: {}", directory.display()); }
@@ -544,6 +547,13 @@ mod tests {
             let temporary = std::env::var_os("TMPDIR").filter(|_| !cfg!(target_os = "macos")).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
             assert_eq!(socket_path("work"), temporary.join(format!("romacs{uid}/romacs/work/server.sock")));
         }
+    }
+
+    #[test]
+    fn a_relative_state_directory_counts_as_unset() {
+        let state = |given: Option<&str>| state_home(given.map(OsString::from), Path::new("/home/u"));
+        assert_eq!(state(Some("/state")), Path::new("/state"));
+        for given in [None, Some(""), Some("state")] { assert_eq!(state(given), Path::new("/home/u/.local/state")); }
     }
 
     #[test]

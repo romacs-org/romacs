@@ -15,8 +15,10 @@ pub mod curve;
 mod film;
 mod grid;
 mod print;
+mod stroke;
 
 pub use cast::{Cast, Change, Play, Showing};
-pub use film::{Cell, Film, Frame, MAX_CELL, MAX_FRAMES, MAX_SAMPLES, Refusal};
+pub use film::{Cell, Film, Frame, MAX_CELL, MAX_FRAMES, MAX_SAMPLES, Refusal, Sketch};
 pub use grid::Grid;
 pub use print::Print;
+pub use stroke::{MAX_POINTS, Point, Stroke};

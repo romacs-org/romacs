@@ -187,7 +187,7 @@ PREV-ATTENTION or OLD-STATE) into `blocked', `done' or `error'."
 
 (defun romacs-term-attention-safe-state (session)
   "Return `romacs--term-state' plist for SESSION, or nil when unavailable."
-  (when (and session (fboundp 'romacs--term-state))
+  (when session
     (ignore-errors (romacs--term-state session))))
 
 (defun romacs-term-attention-entry (buffer)
@@ -199,7 +199,7 @@ PREV-ATTENTION or OLD-STATE) into `blocked', `done' or `error'."
            (progress romacs-term-progress)
            (state (romacs-term-attention-effective-state romacs-term-attention-state status progress))
            (note romacs-term-attention--unseen-note)
-           (running (and session (fboundp 'romacs--term-running-p)
+           (running (and session
                          (ignore-errors (romacs--term-running-p session)) t)))
       (list :buffer buffer
             :name (buffer-name buffer)
@@ -262,7 +262,7 @@ session, also invoke `notifications-notify'."
   (let ((old romacs-term-attention-state))
     (unless (eq old next)
       (setq romacs-term-attention-state next)
-      (when (fboundp 'force-mode-line-update) (force-mode-line-update))
+      (force-mode-line-update)
       (run-hook-with-args 'romacs-term-attention-change-functions old next)
       t)))
 
@@ -275,7 +275,7 @@ session, also invoke `notifications-notify'."
                        (romacs-term-attention--focus-next romacs-term-attention-state))))
         (setq romacs-term-attention--unseen-note nil)
         (when (or changed had-note)
-          (when (and had-note (not changed) (fboundp 'force-mode-line-update))
+          (when (and had-note (not changed))
             (force-mode-line-update))
           (romacs-term-attention--redraw-if-open))))))
 

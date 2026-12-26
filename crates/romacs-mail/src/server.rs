@@ -9,7 +9,7 @@ use crate::db::tags::{folders, tag_counts};
 use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
 use crate::model::{
-    AccountStatus, IndexStatus, MAX_LINE_BYTES, MailConfig, MailError, SearchReply, StatusPayload,
+    AccountStatus, IndexStatus, MAX_LINE_BYTES, MailConfig, MailError, SearchReply, StatusPayload, SyncState,
 };
 use crate::net::{AccountConfig, send_message};
 use crate::now_unix;
@@ -17,7 +17,7 @@ use crate::proto::{
     ReadLineResult, RpcRequest, format_arrived_event, format_error_line, format_event_line,
     format_result_line, make_hello, read_bounded_line,
 };
-use crate::query::compiler::{CompiledSearch, compile_search};
+use crate::query::compiler::direct_search;
 use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
 use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
@@ -217,7 +217,7 @@ impl SharedState {
             .map(|name| {
                 self.sync.status(&name).unwrap_or(AccountStatus {
                     name,
-                    state: "idle".into(),
+                    state: SyncState::Idle,
                     error: None,
                     last: None,
                 })
@@ -551,7 +551,7 @@ impl Client {
         let shared = &self.shared;
         let replace = params["replace"].as_i64();
         let clock = clock(params);
-        let result = if let CompiledSearch::Direct(mut reply) = compile_search(query, clock.now, clock.utc_offset)? {
+        let result = if let Some(mut reply) = direct_search(&parse_query(query)?) {
             if let Some(old) = replace {
                 let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
             }
@@ -568,7 +568,7 @@ impl Client {
     fn count(&self, params: &Value) -> Result<Value, MailError> {
         let query = req_str(params, "query")?;
         let count = self.with_reader(|conn| {
-            execute_count(conn, Some(&*lock::read(&self.shared.fast_index)?), query, clock(params))
+            execute_count(conn, &*lock::read(&self.shared.fast_index)?, query, clock(params))
         })?;
         Ok(json!({ "count": count }))
     }
@@ -577,7 +577,7 @@ impl Client {
         self.with_reader(|conn| {
             let index = lock::read(&self.shared.fast_index)?;
             let clock = clock(params);
-            let tags = tag_counts(conn, Some(&index), clock.now, clock.utc_offset)?;
+            let tags = tag_counts(conn, &index, clock.now, clock.utc_offset)?;
             drop(index);
             Ok(json!({ "tags": tags, "folders": folders(conn)? }))
         })

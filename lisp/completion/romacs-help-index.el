@@ -21,6 +21,7 @@
 
 ;;; Code:
 
+(declare-function xdg-cache-home "xdg" ())
 (declare-function isolate-spawn "isolate" (function &rest args))
 (declare-function isolate-on-done "isolate" (future callback))
 (declare-function isolate-await "isolate" (future &optional timeout))
@@ -237,8 +238,8 @@ pieces left (`romacs-help-index-pieces') and the table so far.")
 
 (defun romacs-help-index--cache-file ()
   "Where the worker keeps the index: under the user's cache directory."
-  (expand-file-name "romacs/help-index.eld"
-                    (or (getenv "XDG_CACHE_HOME") (expand-file-name "~/.cache"))))
+  (require 'xdg)                        ; not at launch, when this file loads
+  (expand-file-name "romacs/help-index.eld" (xdg-cache-home)))
 
 (defun romacs-help-index--request-path (path base)
   "Resolve PATH's nil and relative entries against BASE in search order.

@@ -849,21 +849,21 @@ layer it was asked from is anchored to."
   ;; alone holds it with a card too, which then does not show.
   (with-temp-buffer
     (setq romacs-input-above-lines 2)
-    (let* ((session (romacs-input--session-make :buffer (current-buffer) :header-fn #'ignore))
+    (let* ((session (romacs-input--session-make :buffer (current-buffer) :foot-fn #'ignore))
            (root (selected-frame))
            (card (romacs-input-above-height 2 root))
-           ;; A draft's rows are higher than a line, and its header has air under it.
+           ;; A draft's rows are higher than a line, and its foot has air over it.
            (row (ceiling (* 1.3 (frame-char-height root))))
-           (header (romacs-input--header-rows session row root))
+           (foot (romacs-input--foot-rows session row root))
            (most (seq-find (lambda (height) (> (romacs-input--above-room session height row root) 0))
                            (number-sequence 1 1000))))
       (cl-flet ((laid (height inset)
                   (romacs-input-geometry
                    1000 height (frame-char-width root) row
                    (if romacs-layer-glass (romacs-input--look :padding) 1)
-                   "x" 1 10 :header-lines header :top-inset inset)))
+                   "x" 1 10 :header-lines foot :top-inset inset)))
         (should (= (romacs-input--above-room session most row root) card))
-        ;; Under the card the input keeps a row and its header.
+        ;; Under the card the input keeps a row and its foot.
         (should-not (plist-get (laid most (+ 12 card)) :too-small))
         (should (> (plist-get (laid most (+ 12 card)) :header) 0))
         ;; Not kept from a pane that has the room, either.

@@ -13,8 +13,12 @@ mod formats;
 #[cfg(target_os = "linux")]
 #[path = "support/framed.rs"]
 mod framed;
+#[path = "support/hold.rs"]
+mod hold;
 #[path = "support/http.rs"]
 mod http;
+#[path = "support/loads.rs"]
+mod loads;
 #[path = "support/mailto.rs"]
 mod mailto;
 #[path = "support/paint.rs"]
@@ -30,10 +34,11 @@ mod software;
 #[path = "support/webstore.rs"]
 mod webstore;
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use http::{http_response, http_serve, http_server, http_trickle};
+use http::{http_held, http_response, http_serve, http_server, http_trickle};
 use processes::{group_alive, leftovers, sandboxed_renderers};
 use romacs_browser_proto::{Ask, Dialog, DownloadStatus, FileMode, Go, POPUP_BASE, PageEvent, PageState, PopupDisposition, Push, Request, Viewport, exit};
 use runtime::cef;
@@ -339,6 +344,62 @@ fn reload_stop_and_history_during_bootstrap() {
     let (code, stderr) = wait(&mut child);
     stop.store(true, Ordering::Release);
     assert_eq!(code, Some(0), "{stderr}");
+}
+
+/// A stop ends the load it gives up, whatever names it: CEF names no URL
+/// for a reload or a move in history.
+#[test]
+fn a_stop_ends_the_load_the_session_waits_for() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("stop");
+    let staged = staged(&runtime, &dir.join("staged"));
+    let hold = Arc::new(AtomicBool::new(false));
+    let (url, kept, stop) = http_held(Arc::clone(&hold));
+    // Else a page gone back to is there at once.
+    let launch = Launch { switches: vec!["--disable-features=BackForwardCache".into()], ..Launch::default() };
+    let (child, mut session, _) = session::spawn_with(&staged, &dir.join("profile"), &launch);
+    session.until("Ready", |push| matches!(push, Push::Ready { .. }));
+    session.send(&Request::Open { page: 1, url: url.clone(), viewport: viewport(), hidden: false, load: 1 });
+    session.wait_for_load(1, 1);
+    session.send(&Request::Navigate { page: 1, url: format!("{url}other"), load: 2 });
+    session.wait_for_load(1, 2);
+
+    let keep_waiting = |session: &mut Session, request: &Request| {
+        let before = kept.lock().expect("kept").len();
+        session.send(request);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while kept.lock().expect("kept").len() == before {
+            assert!(Instant::now() < deadline, "{request:?} reaches the server");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let ended = |session: &mut Session| session.until("an end", |push| matches!(push, Push::Event { .. }));
+    let aborted = |load| Push::Event { page: 1, event: PageEvent::LoadFailed, status: -3, load };
+    let done = |load| Push::Event { page: 1, event: PageEvent::LoadFinished, status: 200, load };
+    hold.store(true, Ordering::Release);
+    for (load, go) in [(3, Go::Reload), (4, Go::Back)] {
+        keep_waiting(&mut session, &Request::Go { page: 1, go, load });
+        session.send(&Request::Go { page: 1, go: Go::Stop, load });
+        assert_eq!(ended(&mut session), aborted(load));
+    }
+    // What CEF says of the stopped load is not taken for the next one's.
+    keep_waiting(&mut session, &Request::Navigate { page: 1, url: format!("{url}away"), load: 5 });
+    hold.store(false, Ordering::Release);
+    session.send(&Request::Go { page: 1, go: Go::Stop, load: 5 });
+    session.send(&Request::Navigate { page: 1, url: format!("{url}away"), load: 6 });
+    assert_eq!((ended(&mut session), ended(&mut session)), (aborted(5), done(6)));
+
+    // A document that is there in part is a load that finished.
+    session.send(&Request::Navigate { page: 1, url: format!("{url}half"), load: 7 });
+    session.until("its start", |push| matches!(push, Push::State { state, .. } if state.url.ends_with("half")));
+    session.send(&Request::Go { page: 1, go: Go::Stop, load: 7 });
+    session.wait_for_load(1, 7);
+    // A stop on a page at rest ends nothing, and leaves the next load alone.
+    session.send(&Request::Go { page: 1, go: Go::Stop, load: 7 });
+    session.send(&Request::Navigate { page: 1, url, load: 8 });
+    assert_eq!(ended(&mut session), done(8));
+    shut(child, session);
+    stop.store(true, Ordering::Release);
 }
 
 #[test]

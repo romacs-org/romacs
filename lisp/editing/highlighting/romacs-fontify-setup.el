@@ -196,6 +196,7 @@ as the session does.")
        (romacs-fontify--syntax-same-p (aref then 14) (bound-and-true-p syntax-ppss-table))
        (equal (aref then 15) (romacs-fontify--option-values))))
 
+;; SMELL(impure-predicate): state, whose next check is the fast one
 (defun romacs-fontify--setup-current-p (state)
   "Whether the current buffer's Font Lock setup still matches STATE."
   (or (romacs-fontify--setup-fast-same-p (aref state 6))

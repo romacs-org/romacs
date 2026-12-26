@@ -138,7 +138,7 @@ Defaults to nil so the web page fills the entire viewport."
                ("l" . romacs-browser-back) ("r" . romacs-browser-forward)
                ("g" . romacs-browser-reload) ("C-c C-r" . romacs-browser-reload)
                ("w" . romacs-browser-copy-url) ("C-c C-u" . romacs-browser-copy-url)
-               ("C-c C-l" . romacs-browser-copy-hint-url)
+               ("C-c C-l" . romacs-browser-copy-hint-url) ("C-c C-k" . romacs-browser-stop)
                ("i" . romacs-browser-insert) ("C-c C-i" . romacs-browser-insert)
                ("n" . romacs-browser-scroll-line-down) ("C-n" . romacs-browser-scroll-line-down)
                ("p" . romacs-browser-scroll-line-up) ("C-p" . romacs-browser-scroll-line-up)
@@ -182,7 +182,7 @@ the next key as is, and unbound keys go to the page.")
 
 (keymap-popup-annotate romacs-browser-mode-map
   :description "Browser" :exit-key "C-g" :group "Pages" romacs-browser-open "Open URL" romacs-browser-reload "Reload"
-  romacs-browser-back "Back" romacs-browser-forward "Forward"
+  romacs-browser-stop "Stop loading" romacs-browser-back "Back" romacs-browser-forward "Forward"
   :group "Links" romacs-browser-follow-hint "Follow link"
   romacs-browser-follow-hint-new-buffer "Open link in new buffer" romacs-browser-copy-url "Copy URL"
   :group "Page controls" romacs-browser-find "Find" romacs-browser-insert "Insert mode"
@@ -586,6 +586,11 @@ browser buffer."
         ((and romacs-browser-page (not (romacs-browser--live-p))) (romacs-browser--reopen))
         (t (romacs-browser--go (romacs-browser--page) 'reload))))
 
+(defun romacs-browser-stop ()
+  "Stop loading this page: it keeps what it has, or stays where it is."
+  (interactive nil romacs-browser-mode)
+  (romacs-browser--go (romacs-browser--page) 'stop))
+
 (defun romacs-browser--reopen ()
   "Open this buffer's dead page's URL, as its state last gave it, in a
 new page shown here, then close the dead one.  A new page that cannot
@@ -633,17 +638,13 @@ Empty TEXT repeats `romacs-browser--find-text'."
       (message "Not found: %s" text))))
 
 (defun romacs-browser-find (text)
-  "Find TEXT in this page, after the last match; empty TEXT repeats the
-last find."
-  (interactive (list (read-string (format-prompt "Find" romacs-browser--find-text)))
-               romacs-browser-mode)
+  "Find TEXT in this page after the last match; empty, the last TEXT."
+  (interactive (list (read-string (format-prompt "Find" romacs-browser--find-text))) romacs-browser-mode)
   (romacs-browser--find text nil))
 
 (defun romacs-browser-find-backward (text)
-  "Find TEXT in this page, before the last match; empty TEXT repeats the
-last find."
-  (interactive (list (read-string (format-prompt "Find backward" romacs-browser--find-text)))
-               romacs-browser-mode)
+  "Find TEXT in this page before the last match; empty, the last TEXT."
+  (interactive (list (read-string (format-prompt "Find backward" romacs-browser--find-text))) romacs-browser-mode)
   (romacs-browser--find text t))
 
 ;;;; Commands: keys

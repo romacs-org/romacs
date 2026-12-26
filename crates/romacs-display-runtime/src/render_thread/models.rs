@@ -7,12 +7,12 @@
 //! reports, in order behind the surface pointer events before it and
 //! never waiting on a full queue (`send_in_order`).
 
-use romacs_display_protocol::px;
 use std::collections::HashSet;
 use std::time::Instant;
 
 use romacs_display_protocol::frame_time::EventTime;
 
+use romacs_renderer_wgpu::WgpuRenderer;
 use romacs_renderer_wgpu::model::store::ModelGpuHost;
 
 use super::RenderApp;
@@ -31,13 +31,12 @@ pub(super) fn picture_of(drawn: Option<HashSet<u32>>, current: &ModelPicture) ->
         .collect()
 }
 
-impl RenderApp {
-    fn model_host(&mut self) -> Option<&mut dyn ModelGpuHost> {
-        self.renderer
-            .as_mut()
-            .map(|renderer| renderer as &mut dyn ModelGpuHost)
-    }
+/// RENDERER as the store's GPU, borrowed apart from the store.
+fn host(renderer: &mut Option<WgpuRenderer>) -> Option<&mut dyn ModelGpuHost> {
+    renderer.as_mut().map(|renderer| renderer as &mut dyn ModelGpuHost)
+}
 
+impl RenderApp {
     /// Send every pending model event to the evaluator, in order.
     pub(super) fn flush_model_events(&mut self) {
         let events: Vec<_> = self.models.take_events().into_iter()
@@ -56,13 +55,11 @@ impl RenderApp {
         if self.models.is_empty() && !self.models.has_pending_loads() {
             return;
         }
-        let mut models = std::mem::take(&mut self.models);
-        models.poll_loads(self.model_host());
-        if let Some(host) = self.model_host() {
-            models.upload_pending(host);
+        self.models.poll_loads(host(&mut self.renderer));
+        if let Some(host) = host(&mut self.renderer) {
+            self.models.upload_pending(host);
         }
-        models.tick(now.into_instant(), self.model_host());
-        self.models = models;
+        self.models.tick(now.into_instant(), host(&mut self.renderer));
         self.flush_model_events();
     }
 
@@ -72,21 +69,13 @@ impl RenderApp {
         if self.models.is_empty() {
             return;
         }
-        let scale = self
-            .frame_windows
-            .windows
-            .values()
-            .filter(|window| window.window().is_some())
-            .map(|window| px::narrow(window.scale_factor()))
-            .fold(0.0f32, f32::max);
-        let mut models = std::mem::take(&mut self.models);
-        if let Some(host) = self.model_host() {
+        let scale = self.frame_windows.max_scale();
+        if let Some(host) = host(&mut self.renderer) {
             if scale > 0.0 {
-                models.set_scale(scale, host);
+                self.models.set_scale(scale, host);
             }
-            models.render_dirty(host);
+            self.models.render_dirty(host);
         }
-        self.models = models;
         self.flush_model_events();
     }
 
@@ -177,17 +166,13 @@ impl RenderApp {
         req: u64,
         change: romacs_display_protocol::model::ModelChange,
     ) {
-        let mut models = std::mem::take(&mut self.models);
-        models.update(id, req, change, self.model_host());
-        self.models = models;
+        self.models.update(id, req, change, host(&mut self.renderer));
         self.flush_model_events();
     }
 
     /// Free model `id`; nothing when no model has that id.
     pub(super) fn handle_model_free(&mut self, id: u32) {
-        let mut models = std::mem::take(&mut self.models);
-        models.free(id, self.model_host());
-        self.models = models;
+        self.models.free(id, host(&mut self.renderer));
     }
 }
 

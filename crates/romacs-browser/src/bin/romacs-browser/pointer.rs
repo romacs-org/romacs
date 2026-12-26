@@ -28,7 +28,6 @@ pub fn held_after(held: u32, action: Mouse) -> u32 {
     match action {
         Mouse::Down { button, .. } => held | held_flag(button),
         Mouse::Up { button, .. } => held & !held_flag(button),
-        Mouse::Leave => 0,
         Mouse::Move | Mouse::Wheel { .. } => held,
     }
 }
@@ -38,7 +37,6 @@ pub fn act(host: &BrowserHost, action: Mouse, (x, y): (i32, i32), mods: u8, held
     let event = MouseEvent { x, y, modifiers: crate::keys::flags(mods) | held };
     match action {
         Mouse::Move => host.send_mouse_move_event(Some(&event), 0),
-        Mouse::Leave => host.send_mouse_move_event(Some(&event), 1),
         Mouse::Down { button, clicks } => host.send_mouse_click_event(Some(&event), button_type(button), 0, i32::from(clicks.max(1))),
         Mouse::Up { button, clicks } => host.send_mouse_click_event(Some(&event), button_type(button), 1, i32::from(clicks.max(1))),
         Mouse::Wheel { dx, dy } => host.send_mouse_wheel_event(Some(&event), dx, dy),

@@ -44,7 +44,7 @@ does not end) stops it as an error does."
           (handler-bind (((error quit)
                           (lambda (_)
                             (unless trace
-                              (setq loads (and (fboundp 'romacs--loads-in-progress) (romacs--loads-in-progress))
+                              (setq loads (romacs--loads-in-progress)
                                     trace (or (ignore-errors (require 'backtrace) (backtrace-to-string)) ""))))))
             (load file nil t t))
           nil)

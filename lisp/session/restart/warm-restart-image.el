@@ -299,41 +299,11 @@ reach an image, and each secret in it starred, or, with REFUSE, refused."
                                     (not (gethash (plist-get record :base) ids)))
                           return (format "indirect record %S has no base" (plist-get record :id))))))))
 
-(defun warm-restart--fold-starred (form)
-  "FORM, an image's, with the copies a build before this one set apart
-\(`:starred': a file's text, its secrets starred) among its buffers, each
-an inert text record headed as a companion is, offered to be saved at
-exit, and the lost entries that named them for older readers gone.
-Delete this once no installed image has a `:starred' list: one install
-after the build that stopped writing them."
-  (let ((starred (plist-get form :starred)))
-    (if (not (and (consp starred) (proper-list-p starred) (proper-list-p (plist-get form :buffers))))
-        form
-      (thread-first form
-                    (plist-put :buffers
-                               (append (plist-get form :buffers)
-                                       (mapcar (lambda (r)
-                                                 (if (not (eq (plist-get r :strategy) 'starred))
-                                                     r
-                                                   (thread-first (copy-sequence r)
-                                                                 (plist-put :strategy 'text) (plist-put :companion (plist-get r :copy-of))
-                                                                 (plist-put :mode 'fundamental-mode) (plist-put :minor-modes nil)
-                                                                 (plist-put :modified t)
-                                                                 (plist-put :locals (append (plist-get r :locals)
-                                                                                            (list (cons 'header-line-format
-                                                                                                        (format "Text of %s, its secrets starred"
-                                                                                                                (plist-get r :copy-of)))
-                                                                                                  (cons 'buffer-offer-save t)))))))
-                                               starred)))
-                    (plist-put :starred nil)
-                    (plist-put :lost (cl-remove-if (lambda (e) (plist-get e :starred)) (plist-get form :lost)))))))
-
 (defun warm-restart--read (file)
   "The form and the blob vector of image FILE, checked whole before any of
 it is applied."
   (pcase-let* ((`(,text . ,blobs) (romacs--session-image-read file))
-               (`(,form . ,end) (read-from-string text))
-               (form (warm-restart--fold-starred form)))
+               (`(,form . ,end) (read-from-string text)))
     (when-let* ((why (or (and (/= end (length text)) "text after the image's form")
                          (warm-restart--invalid form blobs))))
       (error "Not a usable session image: %s" why))

@@ -580,29 +580,37 @@ A pending one's :check is the state of its build's check
               (warm-restart--request-advance request check)))
         (error (warm-restart--request-fail request (error-message-string err)))))))
 
+(defun warm-restart--request-next (request obstacles ready now idle)
+  "What REQUEST, looked at NOW, does next, as (STEP . SINCE).
+OBSTACLES are in its way, READY says its build can start, and the editor
+has been IDLE that many seconds.  STEP is `expire', `defer', `wait' or
+`run', and SINCE when the quiet it waits for began, or nil."
+  (let ((since (plist-get request :since)) (delay (plist-get request :delay)))
+    (cond ((> now (plist-get request :deadline)) (cons 'expire since))
+          (obstacles (cons 'defer nil))
+          ((null since) (cons 'wait now))
+          ;; Quiet since the first clean look, and idle all that time.  Quiet
+          ;; while the build is checked counts: that holds only the restart back.
+          ((and (>= (- now since) delay) (>= idle delay)) (cons (if ready 'run 'defer) since))
+          ;; A command between two looks starts the wait again.
+          ((< idle (- now since)) (cons 'wait now))
+          (t (cons 'wait since)))))
+
 (defun warm-restart--request-advance (request check)
   "Take REQUEST, whose build CHECK has not refused, a step further."
   (let* ((obstacles (warm-restart--obstacles request)) (now (float-time))
          (ready (eq 'ready (warm-restart-check-state check)))
-         ;; Quiet while the check runs counts: it holds only the restart back.
-         (waits (append obstacles (unless ready (list (warm-restart-check-describe check))))))
-    (cond ((> now (plist-get request :deadline))
-           (warm-restart--request-end (list :status 'expired :target (plist-get request :target) :obstacles waits))
-           (warm-restart--request-tell request (format "it waited %d s and these were still in the way: %s"
-                                                       (round (- now (plist-get request :since-request)))
-                                                       (string-join waits "; "))))
-          (obstacles
-           (setf (plist-get request :since) nil)
-           (warm-restart--request-defer request waits))
-          ((null (plist-get request :since)) (setf (plist-get request :since) now))
-          ;; Quiet since the first clean check, and idle all that time: a
-          ;; command between two checks starts the wait again.
-          ((and (>= (- now (plist-get request :since)) (plist-get request :delay))
-                (>= (float-time (or (current-idle-time) 0)) (plist-get request :delay)))
-           (if ready (warm-restart--request-run request)
-             (warm-restart--request-defer request waits)))
-          ((< (float-time (or (current-idle-time) 0)) (- now (plist-get request :since)))
-           (setf (plist-get request :since) now)))))
+         (waits (append obstacles (unless ready (list (warm-restart-check-describe check)))))
+         (next (warm-restart--request-next request obstacles ready now (float-time (or (current-idle-time) 0)))))
+    (setf (plist-get request :since) (cdr next))
+    (pcase (car next)
+      ('expire
+       (warm-restart--request-end (list :status 'expired :target (plist-get request :target) :obstacles waits))
+       (warm-restart--request-tell request (format "it waited %d s and these were still in the way: %s"
+                                                   (round (- now (plist-get request :since-request)))
+                                                   (string-join waits "; "))))
+      ('defer (warm-restart--request-defer request waits))
+      ('run (warm-restart--request-run request)))))
 
 (defun warm-restart--request-defer (request obstacles)
   "Say that REQUEST waits for OBSTACLES."

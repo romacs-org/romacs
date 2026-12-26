@@ -406,11 +406,6 @@ grey of an unselected window's header line."
   "Theme-derived palette chip face 5."
   :group 'romacs-mail)
 
-(defface romacs-mail-avatar
-  '((t :inherit romacs-layer-glass :weight bold :box (:line-width (-1 . -1) :style flat-button)))
-  "Base face for softened sender initial pills."
-  :group 'romacs-mail)
-
 (defconst romacs-mail--tag-faces
   '(("inbox" . romacs-mail-tag-inbox)
     ("unread" . romacs-mail-tag-unread)
