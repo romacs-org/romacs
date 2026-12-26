@@ -124,7 +124,13 @@ class Desk:
 
 def offers(desk):
     desk.fresh()
-    desk.drag(7, 11)
+
+    def dragged():
+        """Drag, and whether it came: a window not drawn yet takes no press."""
+        desk.drag(7, 11)
+        time.sleep(.3)
+        return desk.server.eval('(with-current-buffer "work" (list (point) (mark t)))') == '(11 7)'
+    until(dragged, 15, 'the drag')
     return until(lambda: desk.others('--primary') == 'beta', 10, 'beta offered')
 
 
