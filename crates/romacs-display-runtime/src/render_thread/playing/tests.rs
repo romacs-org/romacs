@@ -56,8 +56,9 @@ impl Window {
     fn run(&mut self, span: Duration) -> Vec<(Duration, Vec<usize>)> {
         let (end, before) = (self.now.plus(span), self.drawn.len());
         loop {
+            assert!(self.drawn.len() - before < 1000, "it draws without end");
             let motion = self.compositor.motion(None, self.allows).and(self.beside);
-            let asked = self.coordinator.pace_motion(ID, motion, || self.hz, self.now) == PacingAction::RequestRedraw;
+            let asked = self.coordinator.pace_motion(ID, motion, false, || self.hz, self.now) == PacingAction::RequestRedraw;
             let service = self.coordinator.service_deadlines(self.now);
             match service.wake {
                 _ if asked || !service.redraw.is_empty() => self.draw(),
@@ -119,8 +120,7 @@ fn a_reveal_beside_a_film_takes_every_refresh_and_gives_it_back() {
         let alone = window.run(SECOND).len();
         window.beside = Motion::every_refresh();
         let refreshes = usize::from(hz) * 12 / 100;
-        // The first at once, and two more as nothing holds them.
-        assert!((refreshes..=refreshes + 3).contains(&window.run(SECOND * 12 / 100).len()), "{hz} Hz");
+        assert!((refreshes..=refreshes + 1).contains(&window.run(SECOND * 12 / 100).len()), "{hz} Hz");
         window.beside = Motion::default();
         assert!(window.run(SECOND).len().abs_diff(alone) <= 1, "{hz} Hz: at the film's own rate");
     }

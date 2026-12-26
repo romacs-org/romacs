@@ -530,18 +530,20 @@ impl FrameCoordinator {
     }
 
     /// Keep the one standing deadline of all the motion in window ID, on an
-    /// HZ display. A frame already asked for, or the recovery of a draw that
-    /// failed, carries it: until that is drawn there is no wake, so none for
-    /// a window the platform draws no more.
+    /// HZ display, and whether the window HOLDS its redraws to that display
+    /// (`GuiFrameNativeWindowState::holds_redraws`). A frame already asked
+    /// for, or the recovery of a draw that failed, carries it: until that is
+    /// drawn there is no wake, so none for a window the platform draws no more.
     pub(crate) fn pace_motion(
         &mut self,
         id: NativeWindowId,
         motion: Motion,
+        holds: bool,
         hz: impl FnOnce() -> NonZeroU16,
         now: EventTime,
     ) -> PacingAction {
         let ws = self.window(id);
-        let due = if ws.request_pending || motion == Motion::default() { None } else { ws.motion.due(motion, hz().into()) };
+        let due = if ws.request_pending || motion == Motion::default() { None } else { ws.motion.due(motion, holds, hz().into()) };
         let Some(at) = due else {
             self.retract(id, DemandReason::Motion);
             return PacingAction::Sleep;

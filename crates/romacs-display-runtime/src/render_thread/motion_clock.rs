@@ -88,9 +88,6 @@ impl Motion {
 /// those in time after which they ask for all again.
 const LATE_FRAMES: u32 = 4;
 const TIMELY_FRAMES: u32 = 60;
-/// Frames in a row within half a refresh of the one before, each asked for at
-/// once, that tell that no display holds them. The clock's ticks pace the rest.
-const UNHELD_FRAMES: u32 = 2;
 /// The longest wait, in ticks at `LOOP_RATE`, there is for that reason: two
 /// pictures of a film that holds each 99 ms.
 const LONGEST_SLOW: u64 = 6;
@@ -130,11 +127,6 @@ pub(super) struct MotionClock {
     last: Option<EventTime>,
     /// When a frame was last asked for, and when it is late.
     asked: Option<(EventTime, EventTime)>,
-    /// Before when the next frame is too soon for a display that holds a
-    /// redraw to its refresh, while something moves at every refresh.
-    soon: Option<EventTime>,
-    /// The frames in a row that came too soon.
-    unheld: u32,
     pace: Pace,
 }
 
@@ -142,17 +134,13 @@ impl MotionClock {
     pub(super) fn drew(&mut self, at: EventTime) {
         self.start.get_or_insert(at);
         self.last = Some(at);
-        self.unheld = match self.soon.take() {
-            Some(soon) if at < soon || self.unheld == UNHELD_FRAMES => UNHELD_FRAMES.min(self.unheld + 1),
-            _ => 0,
-        };
         // A frame before then was drawn for something else, and tells nothing.
         if let Some((_, late)) = self.asked.take().filter(|&(due, _)| due <= at) { self.pace.drew(late <= at); }
     }
 
     /// A draw failed. Its recovery has a pace of its own, so motion asks for
     /// nothing until a frame is drawn, which carries it.
-    pub(super) fn failed(&mut self) { (self.last, self.asked, self.soon) = (None, None, None); }
+    pub(super) fn failed(&mut self) { (self.last, self.asked) = (None, None); }
 
     /// The grid a window plays on, on an HZ display, and where on it a frame
     /// drawn AT then is: the first starts it.
@@ -162,14 +150,13 @@ impl MotionClock {
     }
 
     /// When MOTION next needs a frame on an HZ display: the tick after the
-    /// last frame's, the one after a hold ends, or a change's own, at once for
-    /// what moves at every refresh where the display holds redraws, and later
-    /// for loops where frames come late. It stays the same until another frame is drawn.
-    pub(super) fn due(&mut self, motion: Motion, hz: NonZeroU32) -> Option<EventTime> {
+    /// last frame's, the one after a hold ends, or a change's own, and later for
+    /// loops where frames come late. What moves at every refresh asks at once
+    /// where the window HOLDS a redraw to the display's own: a timer that wakes
+    /// late would lose one. It stays the same until another frame is drawn.
+    pub(super) fn due(&mut self, motion: Motion, holds: bool, hz: NonZeroU32) -> Option<EventTime> {
         let (start, last) = self.start.zip(self.last)?;
-        self.soon = (motion.rate == Some(EVERY_REFRESH)).then(|| last.plus(Duration::from_secs(1) / hz.get() / 2));
-        // The display paces it: a timer that wakes late would lose a refresh.
-        if self.soon.is_some() && self.unheld < UNHELD_FRAMES { return Some(last); }
+        if holds && motion.rate == Some(EVERY_REFRESH) { return Some(last); }
         let next = |after: EventTime, cap| {
             let grid = Grid::new(hz, cap);
             start.plus(grid.start(grid.tick(after.saturating_since(start)) + 1))
