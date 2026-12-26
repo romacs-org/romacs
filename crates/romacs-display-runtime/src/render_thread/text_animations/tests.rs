@@ -782,7 +782,7 @@ fn a_failed_scene_keeps_the_rate_of_its_cells() {
     let mut animations = TextAnimations { dynamic: true, ..Default::default() };
     animations.replace(vec![(1, logo(true, 0))]);
     animations.running.get_mut(&1).unwrap().scene = Some(shown_scene());
-    assert_eq!(animations.motion(), Motion::one_shot());
+    assert_eq!(animations.motion(), Motion::every_refresh());
     animations.running.get_mut(&1).unwrap().scene.as_mut().unwrap().failed = true;
     assert_eq!(animations.motion(), Motion::looping(25));
 }
