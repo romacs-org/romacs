@@ -611,6 +611,27 @@
                 (delete-directory root t)))))
       (delete-process process))))
 
+(ert-deftest romacs-agent-children-a-dead-supervisor-ends-its-work ()
+  "What a harness ran in the background ended with its supervisor, if no
+record says so: found dead as its session is loaded, after a restart of the
+machine too, when its pid is another process's, or as it cannot be reached."
+  (dolist (case `((,(1- (expt 2 30)) 1 "cancelled")
+                  (,(emacs-pid) 1 "cancelled")
+                  (,(emacs-pid) ,(romacs-agent-tools--start-time (emacs-pid)) "running")))
+    (dolist (find (list (lambda (session) (romacs-agent-ui--restore-workers session nil))
+                        (lambda (session) (romacs-agent-ui--track-children session '(:type status :text "supervisor not reachable")))))
+      (romacs-agent-children-tests--with
+        (let ((root (make-temp-file "romacs-children-dead-" t)))
+          (unwind-protect
+              (pcase-let ((`(,pid ,started ,shown) case))
+                (romacs-agent--write-json (expand-file-name "host.json" root) (romacs-mcp--object "pid" pid "startTime" started))
+                (setf (romacs-agent-state parent) 'detached (romacs-agent-dir parent) root)
+                (romacs-agent-children-tests--background parent)
+                (funcall find parent)
+                (should (equal (plist-get (romacs-agent-ui-worker parent "t9") :state) shown)))
+            (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
+            (delete-directory root t)))))))
+
 ;; Past nine workers, and glyphs for states.
 
 (ert-deftest romacs-agent-children-glyphs ()

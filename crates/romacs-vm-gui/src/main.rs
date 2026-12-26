@@ -184,7 +184,7 @@ fn service_unread_yield(
         return Ok(Some(exit::Exit::new("window-close", "", 0)));
     };
     let ran = serviced.unwrap_or_else(|error| {
-        let _ = echo::show(vm, &format!("Timer: {error}"));
+        let _ = echo::say(vm, &format!("Timer: {error}"));
         true
     });
     if ran {

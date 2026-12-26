@@ -37,7 +37,7 @@ fn theme_setting_delete(cx, theme: Value, settings: Value, prop: Value, symbol: 
     Ok(Step::Done(head))
 }}
 
-defsubr! { name = "romacs--custom-group-add", gnu = "custom.el:566", effect = MutatesArgs,
+defsubr! { name = "romacs--custom-group-add", gnu = "custom.el:566", effect = Global,
 fn custom_group_add(cx, group: Value, option: Value, widget: Value) {
     // `custom-add-to-group': (OPTION WIDGET) joins the end of GROUP's
     // members unless a member is `equal' to it. The members, or nil.

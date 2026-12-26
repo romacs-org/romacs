@@ -13,7 +13,7 @@ pub struct IdleRound {
     /// redisplay.
     pub ran: bool,
     /// The echo area holds a message the display has not shown
-    /// (`romacs--echo-shown`).
+    /// (`romacs--echo-shown`), and no prompt keeps it back.
     pub message: bool,
     /// How long until the next thing is due; None when nothing is.
     pub delay: Option<Duration>,

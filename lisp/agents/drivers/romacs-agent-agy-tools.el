@@ -375,7 +375,7 @@ subagent back into `:subagents'."
     (cond
      (active
       (list (list :type 'handshake :state '(:brain-stamp nil))
-            (list :type 'task :id (car active) :state 'progress :subagent t :activity "Message sent")))
+            (list :type 'task :id (car active) :state 'progress :subagent t :sent t :activity "Message sent")))
      (old
       (let* ((tid (car old)) (cid (nth 1 old)) (title (nth 2 old))
              (entry (list tid cid title (plist-get state :prompt)))
@@ -383,7 +383,7 @@ subagent back into `:subagents'."
              (seen (remove cid (plist-get state :seen-subagents))))
         (list (list :type 'handshake :state (list :subagents next :seen-subagents seen :brain-stamp nil))
               (list :type 'task :id tid :task tid :state 'started :subagent t :background t :title title)
-              (list :type 'task :id tid :state 'progress :subagent t :activity "Message sent")))))))
+              (list :type 'task :id tid :state 'progress :subagent t :sent t :activity "Message sent")))))))
 
 (defun romacs-agent--agy-subagent-ended (raw-name id input update shown ended failed state)
   "Task and state events after RAW-NAME call ID ends with ENDED and FAILED."

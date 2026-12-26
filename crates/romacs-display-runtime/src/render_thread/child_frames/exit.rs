@@ -13,8 +13,8 @@
 //! renumbered after (`below`); a frame shown again takes its ghost's place,
 //! easing in from the ghost's last drawn look; without motion every ghost
 //! vanishes.  The render pass records what it drew once it succeeds
-//! (`ChildFrameManager::note_drawn`); the loop pass stamps and ends ghosts
-//! with the reveals (`advance_reveals`).
+//! (`ChildFrameManager::note_pass`), and drops each ghost it showed no more;
+//! the loop pass begins their fades with the reveals (`begin_pending`).
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -88,10 +88,9 @@ impl ExitingChildFrame {
         (alpha * (1.0 - t), dy + DROP * t)
     }
 
-    /// Bring it to NOW, starting its fade if pending; whether it still shows.
-    fn advance(&mut self, now: EventTime) -> bool {
-        let start = *self.start.get_or_insert(now);
-        now.saturating_since(start) < EXIT
+    /// Whether SAMPLE's frame shows it no more.
+    fn faded(&self, sample: FrameSample) -> bool {
+        self.start.is_some_and(|start| sample.since_at_presentation(start) >= EXIT)
     }
 }
 
@@ -138,16 +137,21 @@ impl ChildFrameManager {
         }
     }
 
-    /// Bring every ghost to NOW, dropping those whose fade has ended;
-    /// whether one still fades.
-    pub(super) fn advance_exits(&mut self, now: EventTime) -> bool {
-        let ended: Vec<u64> = self.exiting.values_mut().filter_map(|ghost| (!ghost.advance(now)).then_some(ghost.entry.frame_id)).collect();
+    /// Begin every ghost's fade at NOW, if it is pending.
+    pub(super) fn begin_exits(&mut self, now: EventTime) {
+        for ghost in self.exiting.values_mut() {
+            ghost.start.get_or_insert(now);
+        }
+    }
+
+    /// Drop the ghosts SAMPLE's frame, drawn, showed no more.
+    pub(super) fn drop_faded(&mut self, sample: FrameSample) {
+        let ended: Vec<u64> = self.exiting.values().filter(|ghost| ghost.faded(sample)).map(|ghost| ghost.entry.frame_id).collect();
         for id in ended {
             if let Some(ghost) = self.exiting.remove(&id) {
                 self.reanchor(id, ghost.below);
             }
         }
-        self.fading()
     }
 
     /// The ghost of frame ID, shown again, taken out: its frame as it was
@@ -175,7 +179,7 @@ impl ChildFrameManager {
     }
 
     /// What a pass that succeeded drew at SAMPLE (`note_drawn`) and did
-    /// not (`note_unseen`).
+    /// not (`note_unseen`), and what is over with it (`settle_shown`).
     pub(crate) fn note_pass(&mut self, sample: FrameSample, drawn: Vec<(ChildDraw, Option<FrameGlyphBuffer>)>, unseen: &[ChildDraw]) {
         for &item in unseen {
             self.note_unseen(item);
@@ -183,6 +187,7 @@ impl ChildFrameManager {
         for (item, painted) in drawn {
             self.note_drawn(item, sample, painted);
         }
+        self.settle_shown(sample);
     }
 
     /// ITEM was not drawn by a pass that succeeded (clipped away, faded

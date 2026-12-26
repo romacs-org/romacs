@@ -97,23 +97,96 @@ fn a_turn_that_parked_is_left_for_the_top_level() {
     });
 }
 
+/// SIGUSR2 sent to this process, and counted: `debug-on-event` waits.
+fn debug_signal(vm: &Vm) {
+    assert!(!vm.debug_event_waiting());
+    rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR2).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !vm.debug_event_waiting() {
+        assert!(std::time::Instant::now() < end, "the signal arrived");
+        std::thread::yield_now();
+    }
+}
+
+/// The loop's own look at the signal, busy as a host's is.
+fn run_debug_event(vm: &mut Vm) {
+    vm.enter_non_command_busy();
+    vm.run_debug_event().unwrap();
+    vm.leave_busy();
+    assert!(!vm.debug_event_waiting(), "taken once");
+}
+
+const DEBUGS: &str = "(setq debug-on-event 'sigusr2 debugger #'t-dig)";
+
 /// SIGUSR2 while the host's loop waits: the debugger it enters is left as
 /// one a callback entered.
 #[test]
 fn a_debug_event_while_idle_is_left_for_the_top_level() {
     if !own_test::alone(module_path!(), "a_debug_event_while_idle_is_left_for_the_top_level") { return; }
     romacs_vm::host::catch_user_signals().unwrap();
-    leaves("(setq debug-on-event 'sigusr2 debugger #'t-dig)", |vm| {
-        assert!(!vm.debug_event_waiting());
-        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR2).unwrap();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !vm.debug_event_waiting() {
-            assert!(std::time::Instant::now() < end, "the signal arrived");
-            std::thread::yield_now();
-        }
+    leaves(DEBUGS, |vm| {
+        debug_signal(vm);
+        run_debug_event(vm);
+    });
+}
+
+/// The signal came after the loop looked for it: the turn entered next does
+/// not take it before its catch stands.
+#[test]
+fn a_debug_event_as_a_turn_begins_waits_for_its_catch() {
+    if !own_test::alone(module_path!(), "a_debug_event_as_a_turn_begins_waits_for_its_catch") { return; }
+    romacs_vm::host::catch_user_signals().unwrap();
+    leaves(&format!("(progn {DEBUGS} (run-with-timer 0 nil (lambda () (dotimes (_ 1000000)) (push 'ran t-log))))"), |vm| {
+        debug_signal(vm);
         vm.enter_non_command_busy();
-        vm.run_debug_event().unwrap();
+        assert_eq!(vm.run_timer_turn(TurnId(1)).unwrap(), Some(Step::Done));
         vm.leave_busy();
-        assert!(!vm.debug_event_waiting(), "taken once");
+        assert!(!vm.debug_event_waiting(), "the timer's loop was broken by it");
+    });
+    leaves(DEBUGS, |vm| {
+        debug_signal(vm);
+        vm.enter_non_command_busy();
+        vm.idle_round(false).unwrap();
+        vm.leave_busy();
+        if vm.debug_event_waiting() { run_debug_event(vm); }
+    });
+}
+
+/// SIGUSR2 to this process once a call it is to break has begun.
+fn signal_soon() -> std::thread::JoinHandle<()> {
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR2).unwrap();
+    })
+}
+
+/// Lisp the host calls with no catch, as redisplay's, is broken all the same.
+#[test]
+fn a_debug_event_breaks_a_call_without_a_catch() {
+    if !own_test::alone(module_path!(), "a_debug_event_breaks_a_call_without_a_catch") { return; }
+    romacs_vm::host::catch_user_signals().unwrap();
+    let mut vm = gnu_lisp::gnu_lisp(&[]);
+    vm.set_host_parking(true);
+    eval(&mut vm, "(progn (setq debug-on-event 'sigusr2 debugger #'ignore)
+        (defun t-stuck () (let ((end (+ (float-time) 10))) (while (< (float-time) end)) 'ran-on)))");
+    let sender = signal_soon();
+    vm.enter_non_command_busy();
+    let got = eval(&mut vm, "(condition-case nil (t-stuck) (quit 'broken))");
+    vm.leave_busy();
+    sender.join().unwrap();
+    assert_eq!(got, "broken");
+}
+
+/// A C-g already pending ends no more than itself: the signal's debugger is
+/// entered, and the one quit was both.
+#[test]
+fn a_pending_quit_does_not_lose_a_debug_event() {
+    if !own_test::alone(module_path!(), "a_pending_quit_does_not_lose_a_debug_event") { return; }
+    romacs_vm::host::catch_user_signals().unwrap();
+    leaves(DEBUGS, |vm| {
+        eval(vm, "(let ((inhibit-quit t)) (setq quit-flag t) nil)");
+        debug_signal(vm);
+        run_debug_event(vm);
+        assert!(!vm.take_quit_key(), "no second quit is left");
     });
 }

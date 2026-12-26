@@ -4,7 +4,7 @@ use super::{Reply, SearchCmd, SharedState, TagCmd, WriteCmd, rescan};
 use crate::db::index::index_sent_file;
 use crate::db::schema::save_config;
 use crate::db::search::{drop_search_result, execute_search};
-use crate::db::tag::{TagEdit, apply_tags_with_index};
+use crate::db::tag::{TagEdit, apply_tags};
 use crate::lock;
 use crate::model::{MailConfig, MailError};
 use crate::sync::store::{CommitOutcome, SyncCommit, apply_commit_with_partial};
@@ -99,7 +99,7 @@ impl Writer {
             id
         });
         let result = lock::read(&self.shared.fast_index)
-            .and_then(|index| execute_search(&mut self.conn, Some(&index), &cmd.query, cmd.clock, id, cmd.limit));
+            .and_then(|index| execute_search(&mut self.conn, &index, &cmd.query, cmd.clock, id, cmd.limit));
         let _ = cmd.reply.send(result);
     }
 
@@ -128,7 +128,7 @@ impl Writer {
             readonly: lock::hold(&self.shared.config).readonly,
         };
         let result = lock::read(&self.shared.fast_index)
-            .and_then(|index| apply_tags_with_index(&mut self.conn, Some(&index), &edit));
+            .and_then(|index| apply_tags(&mut self.conn, &index, &edit));
         match result {
             Ok(tags) => {
                 // Tags add no message and no thread: the counts stay.

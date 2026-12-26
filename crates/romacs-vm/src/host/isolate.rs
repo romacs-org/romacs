@@ -425,6 +425,12 @@ extern "C" fn note_user_signal(signal: libc::c_int) {
     wake_termination_pipe();
 }
 
+/// Whether a user signal arrived since a safepoint last looked.
+// HOST(pure): looks at a signal flag, takes nothing
+pub fn user_signal_arrived() -> bool {
+    USER_SIGNAL_ARRIVED.load(Ordering::Relaxed)
+}
+
 /// Forget that a user signal arrived: the safepoints stop asking.
 // HOST(pure): clears a flag of this process: no host access
 pub fn clear_user_signal_arrival() {

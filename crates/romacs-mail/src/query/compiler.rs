@@ -1,107 +1,9 @@
-//! Pure compiler from query AST (`Expr`) to SQL + bound parameters.
+//! What a query (`Expr`) is in SQL: a relation that already lists its threads,
+//! or an FTS5 `MATCH` expression.  The rest of it `db::eval` finds in memory.
 
-use crate::db::name;
-use crate::model::{EXCLUDED_TAGS, MailError, SearchReply, excluded_tag_bit};
-use crate::query::date::parse_date_range;
-use crate::query::parser::{Expr, Term, parse_query};
+use crate::model::{EXCLUDED_TAGS, SearchReply, excluded_tag_bit};
+use crate::query::parser::{Expr, Term};
 use rustc_hash::FxHashSet;
-
-/// Bound parameter value for compiled SQL.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SqlParam {
-    /// 64-bit integer parameter.
-    Int(i64),
-    /// UTF-8 string parameter.
-    Text(String),
-}
-
-impl SqlParam {
-    /// Convert into a JSON value for `SearchReply.args`.
-    #[must_use]
-    pub fn to_json(&self) -> serde_json::Value {
-        match self {
-            Self::Int(n) => serde_json::Value::from(*n),
-            Self::Text(s) => serde_json::Value::from(s.as_str()),
-        }
-    }
-}
-
-/// Strategy chosen for executing a compiled query.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CompiledSearch {
-    /// Fast direct relation over `threads` or `thread_tag_rows` (no materialization, <0.3 ms/page).
-    Direct(SearchReply),
-    /// Pure FTS5 query executed via the compact `FastIndex` bitset + sorted `search_results` insert.
-    FtsFast {
-        /// FTS5 `MATCH` expression.
-        fts_match: String,
-        /// Bitmask of excluded tags (`spam=1, deleted=2, muted=4`).
-        excl_mask: u8,
-    },
-    /// General message-level predicate over `messages m` materialized into `search_results`.
-    Materialize {
-        /// SQL boolean predicate referencing table alias `m` (`messages`).
-        msg_where: String,
-        /// Positional `?` arguments matching `msg_where`.
-        args: Vec<SqlParam>,
-    },
-}
-
-/// Compile a query string for `search` (applying default spam/deleted/muted exclusion).
-///
-/// # Errors
-/// Returns `MailError::Query` on invalid syntax or date/thread values.
-pub fn compile_search(
-    query: &str,
-    now_unix: i64,
-    utc_offset: i64,
-) -> Result<CompiledSearch, MailError> {
-    let expr = parse_query(query)?;
-    compile_expr(&expr, now_unix, utc_offset, true)
-}
-
-/// Compile a query string to a message-level SQL predicate (used by `tag`).
-///
-/// # Errors
-/// Returns `MailError::Query` on invalid syntax or date/thread values.
-pub fn compile_message_where(
-    query: &str,
-    now_unix: i64,
-    utc_offset: i64,
-    exclude_defaults: bool,
-) -> Result<(String, Vec<SqlParam>), MailError> {
-    let expr = parse_query(query)?;
-    compile_to_message_sql(&expr, now_unix, utc_offset, exclude_defaults)
-}
-
-/// Compile a parsed `Expr` into a `CompiledSearch`.
-///
-/// # Errors
-/// Returns `MailError::Query` on invalid date terms.
-pub fn compile_expr(
-    expr: &Expr,
-    now_unix: i64,
-    utc_offset: i64,
-    exclude_defaults: bool,
-) -> Result<CompiledSearch, MailError> {
-    if exclude_defaults
-        && let Some(direct) = try_direct_search(expr) {
-            return Ok(CompiledSearch::Direct(direct));
-        }
-    if let Some(fts_match) = try_pure_fts_match(expr) {
-        let excl_mask = if exclude_defaults {
-            compute_excl_mask(expr)
-        } else {
-            0
-        };
-        return Ok(CompiledSearch::FtsFast {
-            fts_match,
-            excl_mask,
-        });
-    }
-    let (msg_where, args) = compile_to_message_sql(expr, now_unix, utc_offset, exclude_defaults)?;
-    Ok(CompiledSearch::Materialize { msg_where, args })
-}
 
 /// The column of the relation `from` that names a thread: the name of its
 /// first message.
@@ -118,7 +20,10 @@ pub(crate) fn messages_of(from: &str) -> String {
 /// every relation `from` can be.
 pub(crate) const THREAD_OF: &str = "SELECT thread_id FROM messages WHERE name = ?";
 
-fn try_direct_search(expr: &Expr) -> Option<SearchReply> {
+/// The relation with the threads of `expr`, if one is kept: all mail, or a tag
+/// that hides none.
+#[must_use]
+pub fn direct_search(expr: &Expr) -> Option<SearchReply> {
     match expr {
         Expr::All => Some(SearchReply {
             mail: first_message_of("threads"),
@@ -180,147 +85,6 @@ pub(crate) fn compute_excl_mask(expr: &Expr) -> u8 {
         .iter()
         .filter(|&&t| !named_tags.contains(t))
         .fold(0u8, |acc, &t| acc | excluded_tag_bit(t))
-}
-
-fn compile_to_message_sql(
-    expr: &Expr,
-    now_unix: i64,
-    utc_offset: i64,
-    exclude_defaults: bool,
-) -> Result<(String, Vec<SqlParam>), MailError> {
-    let mut ctx = EmitCtx {
-        now_unix,
-        utc_offset,
-        args: Vec::new(),
-    };
-    let core = emit_expr(expr, &mut ctx)?;
-    if !exclude_defaults {
-        return Ok((core, ctx.args));
-    }
-    let excl_mask = compute_excl_mask(expr);
-    if excl_mask == 0 {
-        return Ok((core, ctx.args));
-    }
-    ctx.args.push(SqlParam::Int(i64::from(excl_mask)));
-    let sql = format!("({core}) AND (m.excluded_mask & ?) = 0");
-    Ok((sql, ctx.args))
-}
-
-struct EmitCtx {
-    now_unix: i64,
-    utc_offset: i64,
-    args: Vec<SqlParam>,
-}
-
-fn emit_expr(expr: &Expr, ctx: &mut EmitCtx) -> Result<String, MailError> {
-    match expr {
-        Expr::All => Ok("1 = 1".into()),
-        Expr::Term(term) => emit_term(term, ctx),
-        Expr::Not(inner) => {
-            let sub = emit_expr(inner, ctx)?;
-            Ok(format!("NOT ({sub})"))
-        }
-        Expr::Or(items) => {
-            let mut parts = Vec::with_capacity(items.len());
-            for item in items {
-                parts.push(format!("({})", emit_expr(item, ctx)?));
-            }
-            Ok(parts.join(" OR "))
-        }
-        Expr::And(items) => emit_and(items, ctx),
-    }
-}
-
-fn emit_and(items: &[Expr], ctx: &mut EmitCtx) -> Result<String, MailError> {
-    let mut fts_clauses = Vec::new();
-    let mut sql_parts = Vec::new();
-    for item in items {
-        if let Some(fts) = as_fts_clause(item) {
-            fts_clauses.push(fts);
-        } else {
-            sql_parts.push(format!("({})", emit_expr(item, ctx)?));
-        }
-    }
-    if !fts_clauses.is_empty() {
-        let combined = fts_clauses.join(" AND ");
-        ctx.args.push(SqlParam::Text(combined));
-        sql_parts.push("m.id IN (SELECT rowid FROM fts WHERE fts MATCH ?)".into());
-    }
-    Ok(sql_parts.join(" AND "))
-}
-
-fn emit_term(term: &Term, ctx: &mut EmitCtx) -> Result<String, MailError> {
-    if let Some(fts) = term_to_fts(term) {
-        ctx.args.push(SqlParam::Text(fts));
-        return Ok("m.id IN (SELECT rowid FROM fts WHERE fts MATCH ?)".into());
-    }
-    match term {
-        Term::Tag(tag) => {
-            ctx.args.push(SqlParam::Text(tag.clone()));
-            Ok("EXISTS (SELECT 1 FROM tags t WHERE t.message_id = m.id AND t.tag = ?)".into())
-        }
-        Term::Folder(folder) => {
-            ctx.args.push(SqlParam::Text(folder.clone()));
-            Ok("EXISTS (SELECT 1 FROM files f WHERE f.message_id = m.id AND f.folder = ?)".into())
-        }
-        Term::Id(mid) => Ok(emit_named(mid, ctx)),
-        Term::Thread(tid) => {
-            ctx.args.push(SqlParam::Int(*tid));
-            Ok("m.thread_id = ?".into())
-        }
-        Term::ThreadOf(mid) => {
-            Ok(format!("m.thread_id IN (SELECT thread_id FROM messages WHERE {})", emit_named(mid, ctx)))
-        }
-        Term::Date(spec) => emit_date(spec, ctx),
-        Term::From(val) => Ok(emit_like("m.from_addr", val, ctx)),
-        Term::To(val) => Ok(emit_like("m.to_addr", val, ctx)),
-        Term::Subject(val) | Term::Text(val) | Term::Phrase(val) => {
-            Ok(emit_like("m.subject", val, ctx))
-        }
-    }
-}
-
-fn emit_named(text: &str, ctx: &mut EmitCtx) -> String {
-    let (sql, args) = name::condition(text);
-    ctx.args.extend(args.into_iter().map(SqlParam::Text));
-    sql.to_owned()
-}
-
-fn emit_date(spec: &str, ctx: &mut EmitCtx) -> Result<String, MailError> {
-    let bounds = parse_date_range(spec, ctx.now_unix, ctx.utc_offset)?;
-    match (bounds.start, bounds.end) {
-        (Some(s), Some(e)) => {
-            ctx.args.push(SqlParam::Int(s));
-            ctx.args.push(SqlParam::Int(e));
-            Ok("(m.date >= ? AND m.date <= ?)".into())
-        }
-        (Some(s), None) => {
-            ctx.args.push(SqlParam::Int(s));
-            Ok("m.date >= ?".into())
-        }
-        (None, Some(e)) => {
-            ctx.args.push(SqlParam::Int(e));
-            Ok("m.date <= ?".into())
-        }
-        (None, None) => Ok("1 = 1".into()),
-    }
-}
-
-fn emit_like(col: &str, val: &str, ctx: &mut EmitCtx) -> String {
-    let escaped = val
-        .to_ascii_lowercase()
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    ctx.args.push(SqlParam::Text(format!("%{escaped}%")));
-    format!("lower({col}) LIKE ? ESCAPE '\\'")
-}
-
-fn as_fts_clause(expr: &Expr) -> Option<String> {
-    match expr {
-        Expr::Term(t) => term_to_fts(t),
-        _ => None,
-    }
 }
 
 /// Shortest `from:`/`to:` value matched as a prefix: shorter ones would
