@@ -88,6 +88,20 @@ fn popup_menus_answer_as_menu_c_does() {
         report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "n\r\r"));
         report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "n\rp\rp\r"));
         report.push(probe(&mut vm, "(x-popup-dialog t '(\"Really?\" (\"Yes\" . yes) nil (\"No\" . no)))", "n"));
+        // What the user reads, as the minibuffer has it.
+        printed(&mut vm, "(progn (setq menu-probe-asked nil) (add-hook 'minibuffer-setup-hook
+            (lambda () (push (buffer-substring-no-properties (point-min) (point-max)) menu-probe-asked))))");
+        for (ask, answer) in [
+            ("(y-or-n-p \"Overwrite it?\")", "n"),
+            ("(map-y-or-n-p \"Save %s? \" #'ignore '(\"one\") '(\"file\" \"files\" \"save\") '((?! ignore \"look at it\")))", "n"),
+            ("(read-answer \"Recover it? \" '((\"yes\" ?y \"do\") (\"no\" ?n \"do not\") (\"later\" ?w \"wait\")))", "w"),
+            ("(car (read-multiple-choice \"Connect?\" '((?a \"always\") (?s \"session only\"))))", "s"),
+            ("(x-popup-dialog t '(\"Unsaved\" (\"Close\" . close) (\"Save All\" . save) (\"Cancel\" . cancel)))", "a"),
+        ] {
+            printed(&mut vm, "(setq menu-probe-asked nil)");
+            let asked = probe(&mut vm, &format!("(let* ((last-nonmenu-event (list 'mouse-1 (posn-at-point))) (last-input-event last-nonmenu-event)) {ask})"), answer);
+            report.push(format!("{asked} {}", printed(&mut vm, "menu-probe-asked")));
+        }
         // F10 on the frame: the menu bar's menus.
         let signal = command(&mut vm, CommandEvent::Named("f10".into()), "\x07");
         report.push(format!("{:?}", signal.map(|signal| signal.condition)));
@@ -107,6 +121,11 @@ fn popup_menus_answer_as_menu_c_does() {
         "None (beta beta)",
         "None (alpha alpha)",
         "None (no nil)",
+        r#"None (nil nil) ("Overwrite it? (y) Yes  (n) No ")"#,
+        r#"None (0 nil) ("Save one? (y) Yes  (n) No  (!) Look At It  (s) Save This But No More  (a) Save All Files  (f) No For All ")"#,
+        r#"None ("later" nil) ("Recover it? (y) Yes  (n) No  (w) Later  (?) Help ")"#,
+        r#"None (115 nil) ("Connect? (a) Always  (s) Session Only ")"#,
+        r#"None (cancel nil) ("Unsaved (c) Close  (s) Save All  (a) Cancel ")"#,
         r#"Some("quit")"#,
     ], "{report:#?}");
 }

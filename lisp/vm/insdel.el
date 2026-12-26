@@ -70,7 +70,6 @@ of a modified buffer whose base has a local `warm-restart-lock-pending'
 a refusal refuses this edit and the next one asks again."
   (let ((base (or (buffer-base-buffer) (current-buffer))))
     (if (and (or (not (buffer-modified-p)) (local-variable-p 'warm-restart-lock-pending base))
-             (fboundp 'lock-file)
              (buffer-local-value 'buffer-file-truename base)
              (buffer-local-value 'buffer-file-name base))
         (progn
@@ -278,10 +277,10 @@ deferred changes' combined region, in their buffer, and forget them."
   "The rest of cmds.c `self-insert-command' once N and C are checked:
 `undo-auto-amalgamate' for a single character, then a character C is
 translated by `translation-table-for-input' and inserted N times, and a
-non-character calls `ding' if defined."
+non-character calls `ding'."
   (if (and (< n 2) (fboundp 'undo-auto-amalgamate)) (undo-auto-amalgamate))
   (if (not (characterp c))
-      (if (fboundp 'ding) (ding))
+      (ding)
     ;; translate_char: a character the table gives replaces C.
     (let* ((translated (if (char-table-p translation-table-for-input)
                            (aref translation-table-for-input c)))
@@ -463,8 +462,7 @@ replacement inherits no properties, and INHERIT moves the match data."
         (when before
           (romacs--after-change (current-buffer) beg (+ beg new-length) old-length
                                 nil nil (cdr before))
-          (when (and (not (buffer-modified-p)) (stringp buffer-file-truename)
-                     (fboundp 'unlock-file))
+          (when (and (not (buffer-modified-p)) (stringp buffer-file-truename))
             (unlock-file buffer-file-truename))))
       t))))
 )

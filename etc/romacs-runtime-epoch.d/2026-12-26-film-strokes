@@ -1,0 +1,1 @@
+Films can be drawn in strokes: `romacs--film-compile' takes and returns them.

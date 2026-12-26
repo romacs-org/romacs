@@ -714,6 +714,22 @@ will use an up-to-date value of `auto-revert-interval'."
 	auto-revert-notify-modified-p nil)
   (auto-revert--sync-polled))
 
+(defun auto-revert--disown ()
+  "Forget every buffer's watch and its turn to be checked, removing no
+watch: in a worker of a session's live image they are the session's
+\(`romacs--live-image-adopted')."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when auto-revert-notify-watch-descriptor
+        (setq auto-revert-notify-watch-descriptor nil
+              auto-revert-notify-modified-p nil
+              auto-revert--lockout-timer nil)
+        (remove-hook 'kill-buffer-hook #'auto-revert-notify-rm-watch t))))
+  (clrhash auto-revert--buffer-by-watch-descriptor)
+  (setq auto-revert--polled nil
+        auto-revert--queue-timer nil
+        auto-revert-remaining-buffers nil))
+
 (defun auto-revert-notify-add-watch ()
   "Enable file notification for current buffer's associated file."
   ;; We can assume that `auto-revert-notify-watch-descriptor' is nil.

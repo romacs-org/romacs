@@ -248,16 +248,17 @@ fn tag_counts_agree_with_count() {
     index_maildir(&mut conn, &config(&root), |_, _| {}).expect("index");
     let mut tag = |query: &str, add: &[&str]| {
         let add: Vec<String> = add.iter().map(|t| (*t).to_owned()).collect();
-        romacs_mail::db::tag::apply_tags(&mut conn, query, &add, &[], 0, 0, true).expect("tag");
+        crate::support::apply_tags(&mut conn, query, &add, &[], 0, 0, true).expect("tag");
     };
     tag("subject:alpha", &["project", "spam"]);
     tag("subject:beta", &["project"]);
     tag("subject:gamma", &["deleted", "spam"]);
 
-    let counts = romacs_mail::db::tags::tag_counts(&conn, None, 0, 0).expect("tags");
+    let index = crate::support::loaded(&conn);
+    let counts = romacs_mail::db::tags::tag_counts(&conn, &index, 0, 0).expect("tags");
     assert!(counts.iter().any(|c| c.tag == "project"));
     for c in &counts {
-        let want = execute_count(&conn, None, &format!("tag:{}", c.tag), Clock { now: 0, utc_offset: 0 }).expect("count");
+        let want = execute_count(&conn, &index, &format!("tag:{}", c.tag), Clock { now: 0, utc_offset: 0 }).expect("count");
         assert_eq!(c.threads, want, "tag {}", c.tag);
     }
     assert_eq!(romacs_mail::db::tags::folders(&conn).expect("folders"), ["Inbox"]);

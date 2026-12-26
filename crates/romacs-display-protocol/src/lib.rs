@@ -24,7 +24,6 @@ pub mod model;
 pub mod modifier_policy;
 pub mod monitor;
 pub mod document;
-pub mod motion_spec;
 pub mod present_mapping;
 pub mod present_trace;
 pub mod presentation_point;
@@ -56,7 +55,6 @@ pub use surface_stream::SurfaceStreamEnd;
 
 pub use layer::*;
 pub use presented_frame::*;
-pub use motion_spec::TransitionEasing;
 pub use types::*;
 pub use visual_config::*;
 pub use x11_colors::{x11_color_lookup, x11_color_spec_16bit, x11_color_value, X11_COLOR_NAMES};

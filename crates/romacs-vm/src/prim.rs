@@ -37,14 +37,22 @@ pub(crate) use leaf::{
 #[cfg(test)]
 pub(crate) use leaf::{NO_RUNS, RUN_CHARS};
 
+/// What a primitive does besides giving a value. One that mutates or calls may
+/// compare with `equal`, so read a marker's position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Result depends only on arguments; no observable writes. Stageable.
     Pure,
+    /// As `Pure`, but for the options a session sets for text and printing.
+    Settings,
+    /// Writes nothing itself, but calls a function it is given.
+    Calls,
     /// Reads mutable world state (buffers, specials) but writes none.
     Reads,
     /// Mutates its arguments (setcar-like). Write-barrier candidate.
     MutatesArgs,
+    /// Both `MutatesArgs` and `Calls`.
+    MutatesCalls,
     /// Writes hidden global state (match data, current buffer, ...).
     Global,
 }
@@ -417,6 +425,12 @@ impl Descriptor {
             Self::Generated(d) => d.name,
         }
     }
+    pub(crate) fn effect(self) -> Effect {
+        match self {
+            Self::Legacy(p) => p.effect(),
+            Self::Generated(d) => d.effect,
+        }
+    }
     // Traversal kernels specialize a legacy descriptor at compile time. Keep
     // this projection inline across gate-profile codegen units so their next
     // handler remains a sibling call (traversal's bounded-stack regression).
@@ -486,13 +500,16 @@ pub(crate) fn generated(v: Value) -> Option<&'static PrimDesc> {
 pub(crate) const LEAF_ARGUMENTS: usize = 8;
 
 /// Leaves that write and still run with no activation, audited: they run no
-/// Lisp, read no frame and do not collect. `intern` may make a symbol;
+/// Lisp, read no frame and do not collect. `intern` may make a symbol, and so
+/// may a face query, of a face's name in a string;
 /// `romacs--timer-stop-idle` ends idleness, once or twice a key; the point
 /// motions, including syntax skips, write only point, and `set-buffer` only
 /// the current buffer's cell (or makes `*scratch*`).
 pub(crate) const SITE_WRITERS: &[&str] = &["intern", "intern-soft", "romacs--timer-stop-idle",
     "forward-char", "backward-char", "skip-syntax-forward", "skip-syntax-backward",
-    "forward-line", "beginning-of-line", "end-of-line", "set-buffer", "goto-char"];
+    "forward-line", "beginning-of-line", "end-of-line", "set-buffer", "goto-char",
+    "face-font", "font-face-attributes", "internal-get-lisp-face-attribute", "internal-lisp-face-empty-p",
+    "internal-lisp-face-equal-p", "internal-lisp-face-p", "romacs--face-attr-match-p"];
 
 /// Whether a call site may run D with ARGC arguments and no activation:
 /// nothing can see the missing frame. Stack readers are `Body::Call` primitives
@@ -502,7 +519,7 @@ pub(crate) const SITE_WRITERS: &[&str] = &["intern", "intern-soft", "romacs--tim
 pub(crate) fn site_leaf(d: &PrimDesc, argc: usize) -> Option<LeafBody> {
     let Body::Leaf(f) = d.body else { return None };
     let audited =
-        matches!(d.effect, Effect::Pure | Effect::Reads) || SITE_WRITERS.contains(&d.name);
+        matches!(d.effect, Effect::Pure | Effect::Settings | Effect::Reads) || SITE_WRITERS.contains(&d.name);
     (audited && d.accepts(argc) && argc <= LEAF_ARGUMENTS).then_some(f)
 }
 

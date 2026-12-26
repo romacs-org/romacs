@@ -150,11 +150,11 @@ fn an_outside_change_reads_its_own_session_only() {
             manifest(root, &id, harness, None, None);
             let state = |store: &mut Store| {
                 ready(store, root);
-                store.index().unwrap().row(&id).unwrap().state.clone()
+                store.index().unwrap().row(&id).unwrap().state
             };
             if ring {
                 status(root, &id, harness, "running", 5000.0, &json!({"ring": true}));
-                assert_eq!(state(&mut store), "running");
+                assert_eq!(state(&mut store), SessionState::Running);
                 assert_eq!(changed(&mut store, root, &mut place), [id.as_str()]);
                 status(root, &id, harness, "idle", 6000.0, &json!({"ring": true}));
                 assert_eq!(window(&mut store, root, 1), [id.as_str()], "the newest root");
@@ -168,9 +168,9 @@ fn an_outside_change_reads_its_own_session_only() {
                 assert_eq!(changed(&mut store, root, &mut place), [id.as_str()]);
                 assert!(store.index().unwrap().row(&id).unwrap().last_time.unwrap() > 1e9);
             }
-            assert_eq!(state(&mut store), "idle");
+            assert_eq!(state(&mut store), SessionState::Idle);
             fs::write(root.join(&id).join("stopped"), "").unwrap();
-            assert_eq!(state(&mut store), "ended");
+            assert_eq!(state(&mut store), SessionState::Ended);
             manifest(root, &id, harness, None, Some(-1));
             assert!(!window(&mut store, root, 99).contains(&id), "settled");
             changed(&mut store, root, &mut place);
@@ -392,13 +392,13 @@ fn a_dead_host_ends_its_session() {
     }
     let mut store = opened(root);
     let mut place = store.place(root, false).unwrap();
-    assert_eq!(store.index().unwrap().row("listed").unwrap().state, "waiting-approval");
+    assert_eq!(store.index().unwrap().row("listed").unwrap().state, SessionState::WaitingApproval);
     host.kill().unwrap();
     host.wait().unwrap();
-    assert_eq!(store.one(root, "asked").unwrap().unwrap().state, "ended", "at once by its id");
+    assert_eq!(store.one(root, "asked").unwrap().unwrap().state, SessionState::Ended, "at once by its id");
     store.hosts_at = None;
     assert_eq!(changed(&mut store, root, &mut place), ["asked", "listed"]);
-    assert_eq!(store.index().unwrap().row("listed").unwrap().state, "ended");
+    assert_eq!(store.index().unwrap().row("listed").unwrap().state, SessionState::Ended);
     assert!(store.reads.is_empty());
 }
 

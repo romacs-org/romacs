@@ -59,15 +59,16 @@ impl RenderApp {
             .get_mut(id)
             .map(|ws| &mut ws.render)
         {
+            let watched = root.compositor.watched();
             let transitions = &mut root.compositor.face_transitions;
-            match face_transition {
+            match face_transition.filter(|_| watched) {
                 Some(duration) => {
                     let now = romacs_display_protocol::frame_time::observe_platform_now().into_instant();
                     transitions.observe(&frame, now, duration);
                 }
                 None => transitions.settle(),
             }
-            if moves { root.compositor.afterglow.observe(&frame, romacs_display_protocol::frame_time::observe_platform_now()); }
+            if moves { root.compositor.afterglow.observe(&frame, romacs_display_protocol::frame_time::observe_platform_now(), watched); }
             let presentation = Self::ingest_top_level_render_frame(root, frame);
             if let Some(activated) = presentation {
                 self.comms.send_input(
@@ -94,7 +95,10 @@ impl RenderApp {
                 .get(&frame_id.get())
                 .map(|entry| entry.frame.presentation_id);
             let new_presentation = frame.presentation_id;
-            if self.render_policy.plays_move() { ws.render.compositor.afterglow.observe(&frame, romacs_display_protocol::frame_time::observe_platform_now()); }
+            if self.render_policy.plays_move() {
+                let watched = ws.render.compositor.watched();
+                ws.render.compositor.afterglow.observe(&frame, romacs_display_protocol::frame_time::observe_platform_now(), watched);
+            }
             if ws.render.update_child_frame(frame)
                 && let Some(activated) =
                     newly_active_presentation(old_presentation, new_presentation)

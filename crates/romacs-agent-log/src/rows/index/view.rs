@@ -2,8 +2,9 @@
 //! those a filter's words match, with what waits on the user and what the
 //! rows shown are drawn by. It costs what it lists, but for a filter, which
 //! looks at the words of every session of its group.
-use super::super::SessionRow;
+use super::super::{SessionRow, SessionState};
 use super::{Entry, Group, Index, groups, sort_newest, time_key};
+use romacs_core::search_fold::fold;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
@@ -12,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 pub enum Term {
     /// `parent:ID`, as typed: ID's children, listed instead of the roots.
     Parent(String),
-    /// What the title, project, provider or model holds, in any case.
+    /// What the title, project, provider or model holds, whatever its case or accents.
     Text(String),
     /// The directories it may work in, each without the slash at its end.
     Directories(HashSet<String>),
@@ -30,7 +31,7 @@ fn bare(name: &str) -> &str { if name.len() > 1 { name.strip_suffix('/').unwrap_
 
 impl From<&str> for Term {
     fn from(word: &str) -> Self {
-        word.strip_prefix("parent:").map_or_else(|| Self::Text(lower(word)), |id| Self::Parent(id.to_owned()))
+        word.strip_prefix("parent:").map_or_else(|| Self::Text(folded(word)), |id| Self::Parent(id.to_owned()))
     }
 }
 
@@ -61,27 +62,14 @@ pub struct Listed {
     pub total: usize,
 }
 
-/// TEXT in lower case as Lisp's `downcase` has it: a capital sigma that ends
-/// a word is another letter than one within, and a word ends at any character
-/// the standard syntax has in none, which Unicode's own rule does not say.
-fn lower(text: &str) -> String {
-    if !text.contains('Σ') { return text.to_lowercase(); }
-    let in_word = |c: char| c.is_alphanumeric() || matches!(c, '$' | '%');
-    let (mut out, mut within) = (String::with_capacity(text.len()), false);
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        let last = !chars.peek().is_some_and(|next| in_word(*next));
-        if c == 'Σ' { out.push(if within && last { 'ς' } else { 'σ' }); } else { out.extend(c.to_lowercase()); }
-        within = in_word(c);
-    }
-    out
-}
+/// TEXT without case or accents, as `romacs-search-fold` gives it to Lisp.
+fn folded(text: &str) -> String { fold(text).into_iter().collect() }
 
 type Shown<'a> = HashMap<&'a str, &'a SessionRow>;
 
 /// What a filter's words match in ROW (`romacs-agent-board--text`).
 pub(super) fn text(row: &SessionRow) -> String {
-    lower(&[row.title.as_deref(), row.cwd.as_deref(), Some(row.provider.as_str()), row.model.as_deref()]
+    folded(&[row.title.as_deref(), row.cwd.as_deref(), Some(row.provider.as_str()), row.model.as_deref()]
         .into_iter().flatten().collect::<Vec<_>>().join(" "))
 }
 
@@ -91,11 +79,11 @@ pub(super) fn text(row: &SessionRow) -> String {
 /// seen; a child whose parent is KNOWN stays so, but not once it ended.
 pub(super) fn urgency(row: &SessionRow, known: bool) -> u8 {
     let news = row.parent.is_none() && row.seen_seq.is_some_and(|seen| row.done_seq > seen);
-    match row.state.as_str() {
-        "detached" => 2,
-        "unstarted" => 1,
+    match row.state {
+        SessionState::Detached => 2,
+        SessionState::Unstarted => 1,
         _ if news => 4,
-        "ended" => 0,
+        SessionState::Ended => 0,
         _ if known && row.done_seq > 0 => 4,
         _ => 3,
     }

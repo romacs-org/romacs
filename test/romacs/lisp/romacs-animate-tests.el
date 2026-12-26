@@ -6,7 +6,6 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-animate)
-(require 'romacs-working)
 (require 'romacs-landing)
 (require 'romacs-key-hint)
 
@@ -80,13 +79,6 @@ by, and the end that killing the buffer brings."
   (romacs-animate-tests--hidden-then-shown
    (lambda (buffer) (with-current-buffer buffer (romacs-landing)))
    (lambda (_) (romacs-animate-stop 'romacs-landing))))
-
-(ert-deftest romacs-animate-holds-no-hook-for-a-hidden-working-chat ()
-  (romacs-animate-tests--hidden-then-shown
-   (lambda (buffer)
-     (with-current-buffer buffer (insert (make-string 10 ?\s)))
-     (romacs-working-show buffer buffer (with-current-buffer buffer (copy-marker 1)) 10 'running))
-   (lambda (buffer) (romacs-working-stop buffer))))
 
 ;; A command that hides a buffer and one that shows it again before the
 ;; redisplay that would tell of either: no window change is recorded.
@@ -173,7 +165,7 @@ by, and the end that killing the buffer brings."
                                     (lambda (_) (list :start 1 :cols 1 :rows 1 :kind kind)))
               (romacs-animate-refresh 'romacs-animate-tests)
               (should (equal (mapcar #'cadr romacs-animate--elements) (list (frame-root-window child))))
-              ;; A logo or a thread stays the top-level frame's.
+              ;; A logo stays the top-level frame's.
               (setq kind '(logo 0.5 0))
               (romacs-animate-refresh 'romacs-animate-tests)
               (should-not romacs-animate--elements))

@@ -239,8 +239,7 @@ A command during whose reading of arguments it grew is not recorded in
     (use-local-map keymap)
     (when (and (stringp input-method) (fboundp 'activate-input-method))
       (activate-input-method input-method))
-    (when (and minibuffer-setup-hook (fboundp 'run-hooks))
-      (run-hooks 'minibuffer-setup-hook))
+    (run-hooks 'minibuffer-setup-hook)
     (with-current-buffer buffer
       (unless (eq buffer-undo-list t)
         (setq buffer-undo-list nil)))

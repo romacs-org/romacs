@@ -26,7 +26,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 - `lisp/mail/romacs-mail-tree.el` handles `tree` and `filter`. `RET` opens a message and marks it read.
   `lisp/mail/romacs-mail-tree-rows.el` folds, filters and pages rows, dimming context; `lisp/mail/romacs-mail-tree-format.el` draws them.
 - `lisp/mail/romacs-mail-send.el`: `romacs-mail-user-agent`, compose, reply/forward
-  account matching, non-blocking outbox spool sending; `lisp/mail/romacs-mail-bridge.el` exposes public mail context/helpers; `lisp/mail/romacs-mail-address.el` completes recipients (`addresses`) at point.
+  account matching, non-blocking outbox spool sending; `lisp/mail/romacs-mail-bridge.el` exposes public mail helpers and, by its `romacs-mail-context-function`, what each view shows; `lisp/mail/romacs-mail-address.el` completes recipients (`addresses`) at point.
 
 ## Contracts
 

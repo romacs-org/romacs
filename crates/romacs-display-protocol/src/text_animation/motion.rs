@@ -1,6 +1,7 @@
 //! The motion of the kinds a GPU draws over a block as vectors and masks
 //! (`TextAnimationKind::overlaid`): the Romacs mark, a rule's light sweep,
-//! a flash and a beacon.  Each is a pure function of its seconds of motion,
+//! a flash and a beacon, and the wordmark of the landing, the overlay its
+//! scene adds.  Each is a pure function of its seconds of motion,
 //! so the render thread's clock alone moves it, a one-shot kind knows when
 //! it has settled (and asks for no more frames), and the renderer draws
 //! whatever a frame samples.
@@ -45,7 +46,8 @@ pub const MARK_PERIOD: f64 = 2.4;
 pub const SPIN_FLOOR: f32 = 0.30;
 
 /// T (0 to 1) eased in and out.
-fn ease_in_out(t: f64) -> f64 {
+#[must_use]
+pub fn ease_in_out(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
 }
@@ -121,6 +123,31 @@ pub fn flash_alpha(moved: f64, duration: u32) -> f32 {
     FLASH_ALPHA * px::narrow(rest * rest * rest)
 }
 
+/// How far below its place a letter of the landing's wordmark comes in, in
+/// logical pixels.
+pub const LETTER_RISE: f32 = 14.0;
+
+/// How far each letter of the landing's wordmark has arrived MOVED seconds
+/// into the landing, 0 to 1: its opacity, and the share of its rise it has
+/// made.  All set out at once, each a little slower than the one before.
+#[must_use]
+pub fn letters(moved: f64) -> [f32; 6] {
+    [1.87, 2.015, 2.16, 2.305, 2.45, 2.595].map(|length| px::narrow(late((moved / length).clamp(0.0, 1.0))))
+}
+
+/// U (0 to 1) held back to its last third: the cubic Bezier through
+/// (0.96, 0) and (0.66, 0).
+fn late(u: f64) -> f64 {
+    if u >= 1.0 { return 1.0; }
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..32 {
+        let t: f64 = f64::midpoint(low, high);
+        let x = 3.0 * (1.0 - t) * t * ((1.0 - t) * 0.96 + t * 0.66) + t.powi(3);
+        if u < x { high = t } else { low = t }
+    }
+    low.powi(3)
+}
+
 /// The beacon's breath after MOVED seconds (0 to 1).
 #[must_use]
 pub fn beacon_pulse(moved: f64) -> f32 {
@@ -166,7 +193,7 @@ impl TextAnimationKind {
 
 /// One overlay a frame draws over its glyphs: ANIMATION's KIND in RECT
 /// (frame pixels), cut to CLIP, MOVED seconds into its motion, or its still
-/// form when STILL.
+/// form when STILL.  The logo's is its wordmark.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MotionOverlay {
     pub kind: TextAnimationKind,

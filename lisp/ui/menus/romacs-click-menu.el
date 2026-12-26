@@ -11,7 +11,8 @@
 ;;
 ;; The menu is a floater that takes keys (`romacs-floater-take-keys'): the
 ;; arrows, n and p move, RET or a click chooses, <right> enters a submenu
-;; and <left> leaves it, in the same place.  ESC, or a click outside, only
+;; and <left> leaves it, in the same place.  A question's answers have
+;; letters too (`romacs-menu-answer').  ESC, or a click outside, only
 ;; closes it.
 
 ;;; Code:
@@ -42,8 +43,9 @@
 
 (cl-defstruct (romacs-click-menu-row (:constructor romacs-click-menu--row))
   "A row: KIND `item', `submenu', `back', `title' or `rule'.  An item's CONTENT is
-its value, a submenu's its keymap; its PATH, the events that lead to it."
-  kind label content path keys on help (enabled t))
+its value, a submenu's its keymap; its PATH, the events that lead to it.
+ANSWER is the character that chooses it, or nil."
+  kind label content path keys on help (enabled t) answer)
 
 (defun romacs-click-menu--ask (form)
   "The value of FORM, a menu item's property; nil when it signals."
@@ -119,12 +121,15 @@ its value, a submenu's its keymap; its PATH, the events that lead to it."
 
 (defun romacs-click-menu--pane-rows (pane)
   "The rows of PANE, (TITLE ITEM...): an ITEM is (LABEL . VALUE), a string
-nobody can choose, or nil, a rule."
+nobody can choose, or a rule, \"--\" or nil."
   (romacs-click-menu--titled
    (car pane)
    (mapcar (lambda (item)
-             (cond ((consp item) (romacs-click-menu--row :kind 'item :label (car item) :content (cdr item)))
-                   (item (romacs-click-menu--row :kind 'item :label item :enabled nil))
+             (cond ((consp item)
+                    (let ((key (get-text-property 0 'romacs-menu-key (car item))))
+                      (romacs-click-menu--row :kind 'item :label (car item) :content (cdr item)
+                                              :answer key :keys (and key (single-key-description key)))))
+                   ((and item (not (string-prefix-p "--" item))) (romacs-click-menu--row :kind 'item :label item :enabled nil))
                    (t (romacs-click-menu--row :kind 'rule))))
            (cdr pane))))
 
@@ -210,6 +215,14 @@ its items ask about the buffer, they ask of that one.")
   "<right>" #'romacs-click-menu-enter "<left>" #'romacs-click-menu-leave
   "C-g" #'romacs-click-menu-quit "<escape>" #'romacs-click-menu-quit "ESC" #'romacs-click-menu-quit "q" #'romacs-click-menu-quit)
 
+(defun romacs-click-menu--map (rows)
+  "The menu's keys, with those that answer ROWS."
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map romacs-click-menu-mode-map)
+    (dolist (row rows map)
+      (when-let* ((key (romacs-click-menu-row-answer row)))
+        (define-key map (vector key) (lambda () (interactive) (romacs-click-menu--take row)))))))
+
 (define-derived-mode romacs-click-menu-mode special-mode "Menu"
   "A menu shown where one clicks.
 \\{romacs-click-menu-mode-map}"
@@ -253,6 +266,7 @@ first row one can choose.  Its frame, or nil."
          (edges (* 2 (plist-get (alist-get 'palette romacs-popup-look) :padding)))
          (inhibit-read-only t))
     (setq romacs-click-menu--now rows)
+    (use-local-map (romacs-click-menu--map rows))
     (erase-buffer)
     (insert (car text))
     (goto-char (or point (point-min)))
@@ -323,8 +337,12 @@ when ORIGIN, what they are about, is gone or shows another buffer."
     (pcase (romacs-click-menu-row-kind row)
       ('submenu (romacs-click-menu-enter))
       ('back (romacs-click-menu-leave))
-      (_ (setq romacs-click-menu--choice (list (romacs-click-menu-row-content row)))
-         (romacs-popup-dismiss (current-buffer))))))
+      (_ (romacs-click-menu--take row)))))
+
+(defun romacs-click-menu--take (row)
+  "Choose ROW, an item, which closes the menu."
+  (setq romacs-click-menu--choice (list (romacs-click-menu-row-content row)))
+  (romacs-popup-dismiss (current-buffer)))
 
 (defun romacs-click-menu-quit ()
   "Close the menu; nothing is chosen."

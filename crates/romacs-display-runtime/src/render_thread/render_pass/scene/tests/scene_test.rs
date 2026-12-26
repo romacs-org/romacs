@@ -2,6 +2,8 @@
 
 #[path = "child_replay_test.rs"]
 mod child_replay;
+#[path = "popup_model_test.rs"]
+mod popup_model;
 #[path = "native_boundary_test.rs"]
 mod native_boundary;
 #[path = "pane_size_boundary_test.rs"]

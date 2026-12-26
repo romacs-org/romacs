@@ -213,7 +213,7 @@ The host can run other commands while this turn waits for the worker."
                                  (if romacs--isolate-next-deadline
                                      (max 0 (- romacs--isolate-next-deadline (float-time)))
                                    0.5)) t)
-      (when (fboundp 'romacs--timer-check) (romacs--timer-check))))
+      (romacs--timer-check)))
   (romacs--isolate-future-value future))
 
 (defun romacs--isolate-interrupt-generation (isolate generation &optional queued)
@@ -340,13 +340,15 @@ wait for traffic or input.  A VM without timers is pumped by its waits
   (romacs--isolate-pump 0))
 
 (defun isolate-kill-all ()
-  "Kill every isolate, as a session's end does.  Every one is signalled,
-and every call settled, before any callback or `isolate-error-functions'
-runs.  Zygotes, job children their zygotes have not reported and every
-retired isolate get SIGKILL at once, their subprocess groups SIGHUP, and
-are not waited for: their deaths arrive at a later wait point, if one
-comes.  Any other live worker is killed and waited for, job children
-before their zygotes."
+  "Kill every isolate.  A session's end does not call this: a live worker
+ends as its spawner does, and the host kills the retired ones
+\(`Isolates::kill_leaving').  Every one is signalled, and every call
+settled, before any callback or `isolate-error-functions' runs.
+Zygotes, job children their zygotes have not reported and every retired
+isolate get SIGKILL at once, their subprocess groups SIGHUP, and are not
+waited for: their deaths arrive at a later wait point, if one comes.
+Any other live worker is killed and waited for, job children before
+their zygotes."
   (let ((waiting romacs--isolate-waiting) (resolved nil))
     (setq romacs--isolate-waiting nil)
     (dolist (future waiting)

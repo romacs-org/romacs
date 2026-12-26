@@ -54,6 +54,10 @@ ids to `romacs-agent-service--subscription' records."
     (process-put process 'romacs-agent-rpc rpc)
     (push rpc romacs-agent-service--peers)))
 
+(defun romacs-agent-service--disown-peers ()
+  "Forget the connections and close none (`romacs-agent-service-disown')."
+  (setq romacs-agent-service--peers nil))
+
 (defun romacs-agent-service--accept (_listener process _message)
   (romacs-agent-service--connect-peer
    process (romacs-agent-rpc-object "via" "local" "login" (user-login-name))))

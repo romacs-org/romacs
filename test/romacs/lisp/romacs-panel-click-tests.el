@@ -26,10 +26,17 @@
   "<move>" '(menu-item "Move here" ignore))
 
 (defun romacs-panel-click-tests--choose (events &optional menu)
-  "What is chosen in MENU, or Copy here and Move here, by EVENTS: called
+  "What is chosen in MENU, or Copy here and Move here, by EVENTS
+\(`romacs-panel-click-tests--answer')."
+  (let ((place (list 'mouse-3 (list (selected-window) 1 '(0 . 0) 0))))
+    (romacs-panel-click-tests--answer
+     events (lambda () (x-popup-menu place (or menu romacs-panel-click-tests--copy-or-move))))))
+
+(defun romacs-panel-click-tests--answer (events ask)
+  "The value of ASK, a function that pops up a menu, with EVENTS: called
 with the menu's window for what is read there, before a C-g.  Without a
 display a window of this frame shows the menu."
-  (let ((home (selected-window)) (window (split-window)) (unread-command-events nil))
+  (let ((window (split-window)) (unread-command-events nil))
     (unwind-protect
         (cl-letf (((symbol-function 'display-graphic-p) #'always)
                   ((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 20)))
@@ -41,7 +48,7 @@ display a window of this frame shows the menu."
                        (setq unread-command-events (append (funcall events window) '(?\C-g))))
                      (set-window-point window (with-current-buffer buffer (point)))
                      (selected-frame))))
-          (x-popup-menu (list 'mouse-3 (list home 1 '(0 . 0) 0)) (or menu romacs-panel-click-tests--copy-or-move)))
+          (funcall ask))
       (when (window-live-p window) (delete-window window)))))
 
 (ert-deftest romacs-panel-click-a-key-ends-it ()
@@ -136,7 +143,7 @@ scrolls.  A menu of the windows is not for it."
     (should (eq (car (pointer 'mouse-1 25 5)) 'drag-mouse-1))
     (should (pointer 'down-mouse-1 25 5))
     (pointer 'mouse-1 25 5)
-    (should (eq (car (pointer 'down-mouse-1 25 5)) 'double-down-mouse-1))
+    (pointer 'down-mouse-1 25 5)
     (pointer 'mouse-1 25 5)
     (should (pointer 'wheel-down 5 5 1))
     (pointer 'down-mouse-2 5 5)
@@ -154,6 +161,44 @@ scrolls.  A menu of the windows is not for it."
     (should (eq (lookup-key map [down-mouse-1]) #'mouse-drag-region))
     (should (eq (lookup-key map [mouse-1]) #'mouse-set-point))
     (should (eq (lookup-key map [mouse-2]) #'mouse-yank-primary))))
+
+(ert-deftest romacs-panel-click-a-double-click-is-read-by-the-panel-s-name ()
+  "The reader looks a second or third press up under its own name first, in
+the global map too: the panel's map has only the one."
+  (romacs-panel-click-tests--on 'focusable (define-keymap :parent romacs-floater-text-mouse-map "<down-mouse-9>" #'ignore "<double-mouse-9>" #'ignore "<mouse-9>" #'ignore)
+    (dolist (count '(1 2 3))
+      (let ((down (pointer 'down-mouse-1 5 5)) (up (pointer 'mouse-1 (if (= count 3) 25 5) 5)))
+        (should (equal (list (car down) (event-click-count down)) (list 'down-mouse-1 count)))
+        ;; A drag has its count behind its two ends.
+        (should (equal (if (= count 3) (list (car up) (nth 3 up)) (list (car up) (event-click-count up)))
+                       (list (if (= count 3) 'drag-mouse-1 'mouse-1) count)))))
+    ;; A panel that tells them apart does; a third is then a second.
+    (setq romacs--pointer-last nil)
+    (dolist (name '(mouse-9 double-mouse-9 double-mouse-9))
+      (pointer 'down-mouse-9 5 5)
+      (should (eq (car (pointer 'mouse-9 5 5)) name)))))
+
+(ert-deftest romacs-panel-click-with-another-button-down-is-none ()
+  (romacs-panel-click-tests--on 'passive (define-keymap "<down-mouse-1>" #'ignore "<mouse-1>" #'ignore)
+    (cl-flet ((chosen ()
+                (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
+                (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 1 '(rows))))
+      (pointer 'down-mouse-3 5 25)
+      (should-not (chosen))
+      (pointer 'mouse-3 5 25)
+      (should (chosen)))))
+
+(ert-deftest romacs-panel-click-a-drag-ends-as-it-began ()
+  "With a modifier held by then: the global map has a command for that."
+  (romacs-panel-click-tests--on 'focusable (define-keymap :parent romacs-floater-text-mouse-map "<down-mouse-9>" #'ignore)
+    (let ((track-mouse t) (romacs--reading-command-keys t))
+      (pointer 'down-mouse-1 5 5)
+      (should (eq (car (pointer 'mouse-1 5 5 0 nil 'M-)) 'mouse-1))
+      (pointer 'down-mouse-1 5 5)
+      (should (eq (car (pointer 'mouse-1 25 5 0 nil 'M-)) 'drag-mouse-1))
+      ;; With no command here either, it only ends.
+      (pointer 'down-mouse-9 5 5)
+      (should (eq (car (pointer 'mouse-9 5 5)) 'mouse-cancel)))))
 
 ;;;; A press used up
 
@@ -177,6 +222,17 @@ newer press of the button keeps its release, and any button closes one."
         (should (event 'mouse-1)))
       (should (romacs-floater-spend-click (event 'down-mouse-8)))
       (should-not (event 'mouse-8)))))
+
+(ert-deftest romacs-panel-click-a-used-up-press-still-holds-its-button ()
+  "The right button that opened a menu is down: the left one is no click."
+  (romacs-panel-click-tests--on 'passive (define-keymap "<down-mouse-1>" #'ignore "<mouse-1>" #'ignore "<down-mouse-3>" #'ignore)
+    (cl-flet ((chosen ()
+                (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
+                (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 1 '(rows))))
+      (romacs--pointer-spend (pointer 'down-mouse-3 5 5))
+      (should-not (chosen))
+      (should-not (pointer 'mouse-3 5 5))
+      (should (chosen)))))
 
 ;;;; The menu's own
 
@@ -212,6 +268,39 @@ newer press of the button keeps its release, and any button closes one."
       (should (equal (recorded '(item) 'down ?\r) (list ?a click 'item)))
       (should (equal unread-command-events (list (cons 'no-record click) '(no-record . item))))
       (should (equal (recorded nil 'down ?x) (list ?a ?x))))))
+
+(ert-deftest romacs-panel-click-a-question-s-letters-answer-it ()
+  "Dropped on Dired or Org, a file's question is answered by a letter,
+which its row shows."
+  (require 'dired) (require 'org)
+  (let (shown)
+    (cl-flet ((answer (key ask)
+                (romacs-panel-click-tests--answer
+                 (lambda (window)
+                   (setq shown (with-current-buffer (window-buffer window) (buffer-substring-no-properties (point-min) (point-max))))
+                   (list key))
+                 ask)))
+      (cl-letf (((symbol-function 'dired-dnd-handle-local-file) (lambda (_ action) action)))
+        (dolist (each '((?c . copy) (?m . move) (?l . link)))
+          (should (eq (answer (car each) (lambda () (dired-dnd-do-ask-action "file:///a"))) (cdr each)))))
+      (should (string-match-p "Copy here +c *\n.*Move here +m *\n.*Link here +l *\n *─+ *\n.*Cancel" shown))
+      (cl-letf (((symbol-function 'use-dialog-box-p) #'always))
+        (should (equal (answer ?o (lambda () (org--dnd-rmc "What to do with file?" '((?a "attach" attach) (?o "open" open)))))
+                       'open)))
+      (should (string-match-p "Attach +a *\n.*Open +o" shown)))))
+
+(ert-deftest romacs-panel-click-a-dialog-s-keys-are-each-one-s ()
+  "The key an item brings is its, whichever item comes first."
+  (let (asked typed)
+    (cl-letf (((symbol-function 'display-graphic-p) #'always)
+              ((symbol-function 'read-char-from-minibuffer) (lambda (prompt keys) (setq asked (cons (substring-no-properties prompt) keys)) typed)))
+      (cl-flet ((answer (key)
+                  (setq typed key)
+                  (x-popup-dialog t `("Save?" ("Yes" . act) ("No" . skip) ,(romacs-menu-answer ?n "Note It" 'note)))))
+        (should (eq (answer ?n) 'note))
+        (should (eq (answer ?o) 'skip))
+        (should (equal (car asked) "Save? (y) Yes  (o) No  (n) Note It "))
+        (should (equal (sort (cdr asked) #'<) '(?n ?o ?y)))))))
 
 (ert-deftest romacs-panel-click-no-display-no-menu ()
   (cl-letf (((symbol-function 'display-graphic-p) #'ignore)

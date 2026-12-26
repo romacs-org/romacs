@@ -8,9 +8,10 @@
 ;;
 ;; Errors identify read and load failures, invalid calls and declarations,
 ;; and dependency cycles.  Warnings cover variable use, obsolete calls,
-;; documentation, line pins and subsystem boundaries.  Hints suggest native
-;; APIs, worker experiments for stateless traversals, struct repairs, match
-;; groups read after a helper matched again and flags an early exit leaves set.
+;; documentation, line pins, subsystem boundaries, and what keeps a file from
+;; being the pure core it declares (`romacs-lint-pure').  Hints suggest native
+;; APIs, struct repairs, match groups read after a helper matched again and
+;; flags an early exit leaves set.
 ;; They also name work a loop or a mapping call repeats (complexity), and tests
 ;; of which Emacs runs the code, whose answer is settled (settled-guard).
 ;;
@@ -33,7 +34,7 @@
   (require 'romacs-lint-binding (and sibling (file-exists-p sibling) sibling)))
 (require 'cl-lib)
 (require 'subr-x)
-;; What the hints read of functions no defsubr classifies (its `pure'),
+;; What the restore hint reads of primitives (their `side-effect-free'),
 ;; loaded before any file the lint loads: a file can leave the machine
 ;; unable to load a library after it, as the loadup bootstrap does.
 (require 'byte-opt nil t)
@@ -44,8 +45,8 @@
   (require 'romacs-lint-load (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules-graph.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules-graph (and sibling (file-exists-p sibling) sibling)))
-(let ((sibling (and load-file-name (expand-file-name "romacs-lint-worker.el" (file-name-directory load-file-name)))))
-  (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-pure.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-pure (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-reach (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-match.el" (file-name-directory load-file-name)))))
@@ -93,9 +94,6 @@ default `romacs-lint--binders'."
 
 (defvar romacs-lint--within nil
   "Unknown functions around the draft form walked, which may be macros.")
-
-;; A trusted comparison may load a previous romacs-lint-modules.el.
-(defalias 'romacs-lint--guards #'romacs-lint-modules-guards)
 
 (defun romacs-lint--special-p (name special)
   "Non-nil for a dynamic NAME, global or in the file's SPECIAL declarations."
@@ -210,10 +208,9 @@ A global may be declared SPECIAL or KNOWN from a guard."
   "Walk expanded or draft FORM, reporting events to EMIT.
 ENV maps lexical names to usage cells.  KNOWN holds guard facts and
 SPECIAL the file's special variables.  Report calls, references, free
-and unused names, state access and function entry and exit.  Draft
-events also carry original calls, unexpanded macro sites and, as `site',
-the form a call or function name is in with the unknown functions
-around it."
+and unused names, and state access.  Draft events also carry original
+calls, unexpanded macro sites and, as `site', the form a call or function
+name is in with the unknown functions around it."
   (pcase form
     ((or (pred keywordp) 'nil 't) nil)
     ((pred symbolp) (romacs-lint--variable form env known special emit))
@@ -229,9 +226,7 @@ around it."
        (romacs-lint--walk-lambda arglist body env known special emit)))
     (`(function (lambda ,arglist . ,body))
      (if romacs-lint--direct-site (funcall emit '(omitted function))
-       (funcall emit '(enter))
-       (romacs-lint--walk-lambda arglist body env known special emit)
-       (funcall emit '(leave))))
+       (romacs-lint--walk-lambda arglist body env known special emit)))
     (`(function ,(and name (pred symbolp)))
      (when romacs-lint--unexpanded (funcall emit (list 'site form romacs-lint--within)))
      (funcall emit (list 'function name known)))
@@ -307,8 +302,6 @@ A draft FORM still has the macros that expand to `defvar'."
                           (with-suppressed-warnings . (lambda (_warnings &rest body) (cons 'romacs-lint--quiet body))))))
 
 ;;;; What the machine says of a function
-
-(defalias 'romacs-lint--arglist-arity #'romacs-call-arglist-arity)
 
 (defun romacs-lint--similar (name)
   "The defined function whose name is nearest unknown NAME's, or nil."
@@ -620,24 +613,10 @@ DECLARED are the functions the file declares, OWN the ones it defines."
             (when-let* ((text (romacs-lint--call-hint name))) (push (list 'hint text) findings)))))))
     (nreverse findings)))
 
-(defun romacs-lint--inner-callees (events)
-  "The functions EVENTS name inside a function body: what a definition
-calls when it runs, the calls that install it apart.  A body that reads,
-writes or binds a variable not its own, or saves the buffer's state,
-names `romacs-lint--state' among them, which is no function."
-  (let ((depth 0) callees)
-    (pcase-dolist (`(,kind ,name) events)
-      (pcase kind
-        ('enter (setq depth (1+ depth)))
-        ('leave (setq depth (1- depth)))
-        ('state (when (> depth 0) (cl-pushnew 'romacs-lint--state callees)))
-        ((or 'call 'function) (when (> depth 0) (cl-pushnew name callees)))))
-    (nreverse callees)))
-
 (defun romacs-lint--form-findings (line form special declared own)
-  "Top-level FORM at LINE, as (FINDINGS . CALLEES): what is wrong in it,
-and the functions its bodies name.  SPECIAL, DECLARED and OWN are the file's
-declared variables, declared functions and own definitions."
+  "What is wrong in top-level FORM at LINE, each (LINE LEVEL TEXT).
+SPECIAL, DECLARED and OWN are the file's declared variables, declared
+functions and own definitions."
   (let* ((name (romacs-lint--name form))
          (where (if name (format "in %s: " name) ""))
          events findings)
@@ -656,9 +635,8 @@ declared variables, declared functions and own definitions."
         ('unseen (push (list 'warning (format "this `let' of `%s' binds nothing while %s, which declares it, is not loaded: a callee that loads it does not see the binding; fix: add (defvar %s) before the function, or require %s before the `let'" variable library variable library)) findings))
         ('unused (push (list 'warning (format "lexical variable `%s' is never used; fix: drop it or name it `_%s'; if a callee reads it, it is dynamic: add (defvar %s)" variable variable variable)) findings))))
     (let ((calls (cl-remove-if-not (lambda (event) (memq (car event) '(call function))) events)))
-      (cons (mapcar (lambda (finding) (list line (car finding) (concat where (cadr finding))))
-                    (delete-dups (append (nreverse findings) (romacs-lint--judge-calls calls declared own))))
-            (romacs-lint--inner-callees events)))))
+      (mapcar (lambda (finding) (list line (car finding) (concat where (cadr finding))))
+              (delete-dups (append (nreverse findings) (romacs-lint--judge-calls calls declared own)))))))
 
 (defun romacs-lint--header-findings (unread load-error cookie)
   "Report UNREAD in preference to LOAD-ERROR and check the binding COOKIE."
@@ -670,21 +648,6 @@ declared variables, declared functions and own definitions."
                 (list 1 'warning "no lexical-binding cookie: this machine loads the file lexically; fix: add -*- lexical-binding: t -*- to the first line"))
                ((equal cookie "nil")
                 (list 1 'warning "lexical-binding: nil asks for dynamic binding, which nothing else here uses; fix: set it to t and `defvar' the variables callees read"))))))
-
-(defun romacs-lint--code-findings (forms special declared own)
-  "Collect findings from FORMS, then judge worker hints with all callees known.
-SPECIAL, DECLARED and OWN are as in `romacs-lint--form-findings'."
-  (let (findings calls)
-    (pcase-dolist (`(,line . ,form) forms)
-      (pcase-let* ((`(,issues . ,callees) (romacs-lint--form-findings line form special declared own))
-                   (name (romacs-lint--name form)))
-        (dolist (issue issues) (push issue findings))
-        (when name (push (cons name callees) calls))))
-    (setq calls (romacs-lint--call-index (nreverse calls)))
-    (nconc (nreverse findings)
-           (cl-loop for (line . form) in forms
-                    for hint = (romacs-lint--worker-hint form calls)
-                    when hint collect (list line 'hint (format "in %s: %s" (cadr form) hint))))))
 
 (defun romacs-lint-file (file &optional base-revision load-error)
   "The findings for FILE, each (LINE LEVEL TEXT), in line order.
@@ -717,6 +680,7 @@ revision its struct layouts are held to."
           (romacs-lint-reach-findings (romacs-lint-modules-flatten forms))
           (romacs-lint-match-findings (romacs-lint-modules-flatten forms))
           (romacs-lint-restore-findings (romacs-lint-modules-flatten forms) special)
+          (romacs-lint-pure-findings text base forms special root)
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations
                    for untrue = (romacs-lint--declaration function library arglist root)
@@ -725,7 +689,9 @@ revision its struct layouts are held to."
           (and (romacs-lint-modules-own-file-p file root)
                (append (romacs-lint--undocumented-findings forms text) (romacs-lint-modules-findings file forms root)
                        (romacs-lint-own-findings forms text root)))
-          (unless (equal cookie "nil") (romacs-lint--code-findings forms special declared own)))
+          (unless (equal cookie "nil")
+            (cl-loop for (line . form) in forms
+                     append (romacs-lint--form-findings line form special declared own))))
          (lambda (a b) (< (car a) (car b))))))))
 
 ;;;; Several files, and the command line

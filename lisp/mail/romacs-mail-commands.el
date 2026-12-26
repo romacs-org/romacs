@@ -336,7 +336,10 @@ has a number, `a.png (2)', when one before it is named so too."
      (let* ((choices (romacs-mail-attachment-choices (append (gethash "attachments" msg) nil)))
             (att (cond ((null choices) (user-error "No attachment"))
                        ((null (cdr choices)) (cdar choices))
-                       (t (cdr (assoc (completing-read "Save attachment: " choices nil t) choices)))))
+                       (t (let ((label (completing-read "Save attachment: " choices nil t)))
+                            ;; The prompt takes nothing for an answer, and some another case.
+                            (cdr (or (assoc label choices) (assoc-string label choices t)
+                                     (user-error "No attachment chosen")))))))
             (name (romacs-mail-attachment-name (gethash "name" att)))
             (file (romacs-mail-attachment-file
                    name (read-file-name "Save to: " nil nil nil name))))

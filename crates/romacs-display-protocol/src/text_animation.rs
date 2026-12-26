@@ -11,7 +11,7 @@ use crate::types::{Color, FaceId};
 use rustc_hash::FxHashMap;
 
 mod motion;
-pub use motion::{BEACON_PERIOD, Block, LOOP_CYCLE, MARK_PERIOD, SPIN_FLOOR, MarkSample, MarkStyle, MotionOverlay, SWEEP, beacon_pulse, clear_within, flash_alpha, sweep_head};
+pub use motion::{BEACON_PERIOD, Block, LETTER_RISE, LOOP_CYCLE, MARK_PERIOD, SPIN_FLOOR, MarkSample, MarkStyle, MotionOverlay, SWEEP, beacon_pulse, clear_within, ease_in_out, flash_alpha, letters, sweep_head};
 
 /// One animation over window WINDOW's text: its ROWS by COLS cells,
 /// whose first row is the window's visual row TOP (negative when scrolled
@@ -59,17 +59,6 @@ pub enum TextAnimationKind {
     /// The launch screen starts at the landing's assembled pose. Its
     /// fallback is the still logo already laid out by the startup host.
     LaunchLogo { colours: LogoColours },
-    /// A thread in one row whose motion says how a piece of work goes
-    /// (`romacs_logo::working`), BEATS its progress, in COLOUR.  A new EPOCH
-    /// starts it over; a new WORK or more BEATS go on from where it was.
-    Working {
-        work: romacs_logo::working::Work,
-        beats: u64,
-        epoch: u64,
-        colour: [u8; 3],
-        /// The bead's: the text's own colour.
-        bead: [u8; 3],
-    },
     /// The Romacs mark (`romacs_logo::status_icon_path`) fitted to the
     /// block, in COLOUR, moving in STYLE with touches of ACCENT.  A new
     /// EPOCH starts the motion over.
@@ -111,8 +100,7 @@ impl Default for LogoColours {
 
 impl TextAnimationKind {
     /// Whether the display draws it as a page scene on a GPU: the logo
-    /// alone; an overlaid kind is drawn over its block (`Self::overlaid`),
-    /// a working thread as its cells.
+    /// alone; any other is drawn over its block (`Self::overlaid`).
     #[must_use]
     pub fn scened(&self) -> bool {
         matches!(self, Self::Logo { .. } | Self::LaunchLogo { .. })
@@ -123,8 +111,8 @@ impl TextAnimationKind {
     pub fn epoch(&self) -> u64 {
         match *self {
             Self::LaunchLogo { .. } => 0,
-            Self::Logo { epoch, .. } | Self::Working { epoch, .. } | Self::Mark { epoch, .. }
-            | Self::RuleSweep { epoch, .. } | Self::Flash { epoch, .. } | Self::Beacon { epoch, .. } => epoch,
+            Self::Logo { epoch, .. } | Self::Mark { epoch, .. } | Self::RuleSweep { epoch, .. }
+            | Self::Flash { epoch, .. } | Self::Beacon { epoch, .. } => epoch,
         }
     }
 }
@@ -156,7 +144,6 @@ impl TextAnimation {
     /// colour (none for an empty cell).
     #[must_use]
     pub fn cells(&self, moved: f64) -> Vec<romacs_logo::Cell> {
-        let rgb = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
         match self.kind {
             TextAnimationKind::Logo { cell_aspect, .. } => {
                 let view = romacs_logo::View {
@@ -171,9 +158,6 @@ impl TextAnimation {
                 } else {
                     romacs_logo::landing::moving_frame(view, moved)
                 }
-            }
-            TextAnimationKind::Working { work, beats, colour, bead, .. } => {
-                romacs_logo::working::thread(self.cols as usize, work, beats, rgb(colour), rgb(bead), moved)
             }
             // Drawn over the block, leaving its laid-out fallback intact.
             TextAnimationKind::LaunchLogo { .. } |
@@ -297,48 +281,6 @@ fn text_slot(glyph: &FrameGlyph, animation: &TextAnimation) -> Option<DisplaySlo
         } if row_role.is_text_row() && slot_id.window_id.get().cast_unsigned() == animation.window => Some(*slot_id),
         _ => None,
     }
-}
-
-/// ANIMATION as FRAME shows it: a working thread only where
-/// its own cells are, from a glyph row within the laid row the host
-/// placed it on (`TextAnimation::placed`'s RISE: a taller glyph on its
-/// line moves its text down within that row) whose cells, and those of
-/// the block's rows below it, all hold its still frame's kind of
-/// character (braille), so it never paints
-/// over text not its own (a line-number gutter, a wrapped line); none
-/// while motion is off, the evaluator's still frame showing alone.  Any
-/// other kind as it is.
-#[must_use]
-pub fn located(frame: &FrameGlyphBuffer, animation: &TextAnimation) -> Option<TextAnimation> {
-    if animation.kind.scened() {
-        return Some(animation.clone());
-    }
-    if animation.still {
-        return None;
-    }
-    let (first_row, first_col) = origin(frame, animation)?;
-    let (top, height) = animation.rise?;
-    let ours = |c: char| ('\u{2800}'..='\u{28ff}').contains(&c);
-    // The glyph rows within that laid row, and the cells of its kind of
-    // character, by row and column from the window's first.
-    let mut rows: Vec<u32> = vec![];
-    let mut owned = std::collections::HashSet::new();
-    for glyph in frame.glyphs() {
-        if let FrameGlyph::Char { slot_id, char, y, row_role, composed: None, .. } = &glyph
-            && row_role.is_text_row()
-            && slot_id.window_id.get().cast_unsigned() == animation.window
-        {
-            if *y > top - 0.5 && *y < top + height.max(1.0) { rows.push(slot_id.row); }
-            if ours(*char) { owned.insert((slot_id.row, u32::from(slot_id.col - first_col))); }
-        }
-    }
-    rows.sort_unstable();
-    rows.dedup();
-    let row = rows.into_iter().find(|&row| {
-        (0..animation.rows).all(|r| (0..animation.cols).all(|col| owned.contains(&(row + r, col))))
-    })?;
-    let top = i32::try_from(i64::from(row) - i64::from(first_row)).ok()?;
-    Some(TextAnimation { top, ..animation.clone() })
 }
 
 /// ANIMATION's window's first text row and column in FRAME, where its

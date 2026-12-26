@@ -155,7 +155,7 @@ impl Vm {
         }
         let horizontal = self.window(parent)?.horizontal();
         let root = self.root_of(v)?;
-        let root_size = if horizontal { self.window(root)?.width } else { self.window(root)?.height };
+        let root_size = self.window(root)?.extent(horizontal);
         if !self.prepared_check(root, horizontal, v)? || self.window(root)?.new_pixel != root_size {
             return Err("Deletion failed".into());
         }
@@ -170,7 +170,7 @@ impl Vm {
         // forwards a surviving window without compacting its vectors. Shrink so
         // peak child counts do not stick on long-lived parents.
         self.window_mut(parent)?.children.shrink_to_fit();
-        let edge = if horizontal { self.window(parent)?.x } else { self.window(parent)?.y };
+        let edge = self.window(parent)?.origin(horizontal);
         self.apply_prepared(parent, horizontal, edge)?;
         let selected = self.window_root_peek(SELECTED);
         let selected_point = self.window_point_value(selected)?;
@@ -227,15 +227,11 @@ impl Vm {
             .position(|c| *c == v)
             .ok_or("broken window parent")?;
         p.children.splice(at..=at, children.iter().copied());
-        let (horizontal, extent) = (p.horizontal(), if p.horizontal() { p.width } else { p.height });
+        let (horizontal, extent) = (p.horizontal(), p.extent(p.horizontal()));
         for c in children {
             // window.c:2646-2653: a promoted child's normal size is its
             // share of its new parent.
-            let size = {
-                let w = self.window(c)?;
-                if horizontal { w.width } else { w.height }
-            };
-            let share = window_geometry::recombine_normal_share(size, extent);
+            let share = window_geometry::recombine_normal_share(self.window(c)?.extent(horizontal), extent);
             let normal = self.allocate_object(Object::Float(share));
             let w = self.window_mut(c)?;
             w.parent = parent;
@@ -468,14 +464,13 @@ impl Windows<'_> {
     }
 
     pub(crate) fn subtree_expansion(&self, w: Value, root: Value, horizontal: bool) -> Out {
-        let size = |v| self.get(v).map(|w| if horizontal { w.width } else { w.height });
+        let size = |v| self.get(v).map(|w| w.extent(horizontal));
         Self::int(i64::from(size(root)?) - i64::from(size(w)?))
     }
 
     pub(crate) fn subtree_expansion_prepared(&mut self, w: Value, root: Value, horizontal: bool) -> std::result::Result<bool, Fault> {
         self.delete_other_windows_target(w, root)?;
-        let r = self.get(root)?;
-        let size = if horizontal { r.width } else { r.height };
+        let size = self.get(root)?.extent(horizontal);
         self.vm.prepared_size_valid(w, horizontal, size).map_err(internal)
     }
 

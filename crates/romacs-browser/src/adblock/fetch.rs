@@ -129,9 +129,11 @@ impl Blocker {
         } else {
             self.publish_policy();
         }
-        if should_refresh(config, &self.state.load().meta, unix_now()) {
+        if lacks_engine(config, &self.state.load().meta) {
             self.trigger_refresh(None);
         }
+        // Under its lock the worker waits, or has yet to read the state above.
+        let _guard = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.worker.1.notify_one();
     }
 
@@ -226,10 +228,10 @@ fn spawn_worker(
         .ok()
 }
 
-/// Whether CONFIG, taken at NOW, needs its lists fetched, META that of the
-/// engine at hand: it is not theirs, or it is old. None are while disabled.
-fn should_refresh(config: &BlockerConfig, meta: &EngineMeta, now: u64) -> bool {
-    config.enabled && (!meta.ready || meta.asked != config.lists || next_refresh(config, meta, now, None) == Some(0))
+/// Whether the engine at hand, META its metadata, is not of CONFIG's lists,
+/// which are to be fetched now. None are while disabled.
+fn lacks_engine(config: &BlockerConfig, meta: &EngineMeta) -> bool {
+    config.enabled && (!meta.ready || meta.asked != config.lists)
 }
 
 fn worker_loop(
@@ -317,13 +319,12 @@ impl Retry {
 
 /// The seconds from NOW to the next refresh by itself, if there is to be
 /// one: the failed one's RETRY, else the interval since the engine of META
-/// was built, which is a first retry's when that lacks a list.
+/// was built, which is a first retry's when that says what failed.
 fn next_refresh(config: &BlockerConfig, meta: &EngineMeta, now: u64, retry: Option<Retry>) -> Option<u64> {
     if !config.enabled || config.lists.is_empty() || config.refresh_seconds == 0 {
         return None;
     }
-    let short = meta.lists.len() < meta.asked.len();
-    let retry = retry.or_else(|| short.then(|| Retry::after(None, meta.last_updated, config.refresh_seconds)));
+    let retry = retry.or_else(|| meta.error.as_ref().map(|_| Retry::after(None, meta.last_updated, config.refresh_seconds)));
     let (anchor, interval) = retry.map_or((meta.last_updated, config.refresh_seconds), |retry| (retry.at, retry.wait));
     Some(interval.saturating_sub(now.saturating_sub(anchor)))
 }
@@ -332,7 +333,8 @@ fn next_refresh(config: &BlockerConfig, meta: &EngineMeta, now: u64, retry: Opti
 struct Refresh {
     /// The engine is the blocker's: no newer configuration came meanwhile.
     published: bool,
-    /// A list could not be fetched; `EngineMeta::error` says why.
+    /// A list could not be fetched, or the engine not saved, as
+    /// `EngineMeta::error` says.
     missed: bool,
 }
 
@@ -361,11 +363,11 @@ fn run_refresh(
         resources: resource_count,
         last_updated: unix_now(),
         engine_sha256: None,
-        error: missed.clone(),
+        error: missed,
         ready: true,
     };
     let published = publish_built_engine(state, publish, epoch, &config.cache_dir, engine, &mut meta);
-    Ok(Refresh { published, missed: missed.is_some() })
+    Ok(Refresh { published, missed: meta.error.is_some() })
 }
 
 fn publish_built_engine(
@@ -788,7 +790,7 @@ mod tests {
         let last = (0..20).fold(second, |retry, _| Retry::after(Some(retry), 9000, day));
         assert_eq!(wait(9000, Some(last)), day, "no later than a refresh");
         assert_eq!(Retry::after(None, 5000, 30).wait, 600, "nor sooner for a short interval");
-        meta.asked.clone_from(&config.lists);
+        meta.error = Some("fetch: no route".into());
         assert_eq!(next_refresh(&config, &meta, 1100, None), Some(500), "a helper that ended meanwhile did not retry");
     }
 

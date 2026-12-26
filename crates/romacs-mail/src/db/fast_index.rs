@@ -7,7 +7,7 @@
 use crate::db::bitset::Bitset;
 use crate::db::name::mark;
 use crate::model::MailError;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::OnceLock;
 
@@ -65,6 +65,66 @@ impl NamedSets {
 /// The [`mark`] of a message by its name, the last column of `row`.
 fn row_mark(row: &rusqlite::Row<'_>) -> Result<u64, rusqlite::Error> {
     Ok(mark(row.get_ref(4)?.as_str_or_null()?.unwrap_or_default()))
+}
+
+#[derive(Debug)]
+struct MessageFacts {
+    id: i64,
+    thread: i64,
+    excl: i64,
+    date: i64,
+    mark: u64,
+}
+
+/// All a [`FastIndex`] has of some threads, as the database has it now: what
+/// tagging, sync or a sent copy changed.
+#[derive(Debug, Default)]
+pub struct ThreadFacts {
+    /// Each once.
+    threads: Vec<i64>,
+    /// The newest date of each of `threads`, `i64::MIN` of one that is gone.
+    newest: Vec<i64>,
+    messages: Vec<MessageFacts>,
+    /// `(message, tag)`.
+    tags: Vec<(i64, String)>,
+    /// `(message, folder)`.
+    folders: Vec<(i64, String)>,
+}
+
+impl ThreadFacts {
+    /// Read those of `thread_ids`.
+    ///
+    /// # Errors
+    /// Returns `MailError::Db` on `SQLite` failure.
+    pub fn read(conn: &Connection, thread_ids: &[i64]) -> Result<Self, MailError> {
+        let mut facts = Self { threads: unique_threads(thread_ids), ..Self::default() };
+        let mut messages = conn.prepare_cached(
+            "SELECT id, thread_id, excluded_mask, date, name FROM messages WHERE thread_id = ?1",
+        )?;
+        let mut tags = conn.prepare_cached(
+            "SELECT t.message_id, t.tag FROM tags t JOIN messages m ON m.id = t.message_id WHERE m.thread_id = ?1",
+        )?;
+        let mut folders = conn.prepare_cached(
+            "SELECT f.message_id, f.folder FROM files f JOIN messages m ON m.id = f.message_id WHERE m.thread_id = ?1",
+        )?;
+        let mut newest = conn.prepare_cached("SELECT newest FROM threads WHERE id = ?1")?;
+        for thread in &facts.threads {
+            for row in messages.query_map([thread], |row| {
+                let (id, thread, excl, date) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+                Ok(MessageFacts { id, thread, excl, date, mark: row_mark(row)? })
+            })? {
+                facts.messages.push(row?);
+            }
+            for row in tags.query_map([thread], |row| row.try_into())? {
+                facts.tags.push(row?);
+            }
+            for row in folders.query_map([thread], |row| row.try_into())? {
+                facts.folders.push(row?);
+            }
+            facts.newest.push(newest.query_row([thread], |row| row.get(0)).optional()?.unwrap_or(i64::MIN));
+        }
+        Ok(facts)
+    }
 }
 
 /// In-memory lookup tables indexed by integer `messages.id` and `threads.id`.
@@ -241,53 +301,34 @@ impl FastIndex {
         self.thread_newest[t] = newest;
     }
 
-    /// Read again every message of `thread_ids` and those threads' newest
-    /// dates: what tagging, sync or a sent copy changed.  A message that
-    /// left one of them (deleted, rethreaded) is forgotten first.
-    ///
-    /// # Errors
-    /// Returns `MailError::Db` on `SQLite` failure.
-    pub fn refresh_threads(&mut self, conn: &Connection, thread_ids: &[i64]) -> Result<(), MailError> {
-        let unique = unique_threads(thread_ids);
+    /// Replace every message of the threads `read` is of, and their newest
+    /// dates.  A message that left one of them (deleted, rethreaded) is
+    /// forgotten first.
+    pub fn take_in(&mut self, read: &ThreadFacts) {
         let cached_dates = self.by_date.take();
-        let mut removed_dates = cached_dates.as_ref().map(|_| self.collect_thread_dates(&unique));
+        let mut removed_dates = cached_dates.as_ref().map(|_| self.collect_thread_dates(&read.threads));
         let mut dates_dirty = false;
-        self.clear_stale_threads(&unique);
-        let mut msgs = conn.prepare_cached(
-            "SELECT id, thread_id, excluded_mask, date, name FROM messages WHERE thread_id = ?1",
-        )?;
-        let mut tags = conn.prepare_cached(
-            "SELECT t.message_id, t.tag FROM tags t JOIN messages m ON m.id = t.message_id WHERE m.thread_id = ?1",
-        )?;
-        let mut files = conn.prepare_cached(
-            "SELECT f.message_id, f.folder FROM files f JOIN messages m ON m.id = f.message_id WHERE m.thread_id = ?1",
-        )?;
-        let mut newest = conn.prepare_cached("SELECT newest FROM threads WHERE id = ?1")?;
-        for &tid in &unique {
-            let mut rows = msgs.query([tid])?;
-            while let Some(row) = rows.next()? {
-                let (id, date): (i64, i64) = (row.get(0)?, row.get(3)?);
-                if let Some(removed) = removed_dates.as_mut() {
-                    dates_dirty |= self.note_date_change(removed, id, date);
-                }
-                if let Ok(i) = usize::try_from(id)
-                    && self.live.contains(i)
-                {
-                    self.tags.clear_message(i);
-                    self.folders.clear_message(i);
-                }
-                self.set_message(id, row.get(1)?, row.get(2)?, date, row_mark(row)?);
+        self.clear_stale_threads(&read.threads);
+        for &MessageFacts { id, thread, excl, date, mark } in &read.messages {
+            if let Some(removed) = removed_dates.as_mut() {
+                dates_dirty |= self.note_date_change(removed, id, date);
             }
-            let mut rows = tags.query([tid])?;
-            while let Some(row) = rows.next()? {
-                self.tags.insert(&row.get::<_, String>(1)?, row.get(0)?);
+            if let Ok(i) = usize::try_from(id)
+                && self.live.contains(i)
+            {
+                self.tags.clear_message(i);
+                self.folders.clear_message(i);
             }
-            let mut rows = files.query([tid])?;
-            while let Some(row) = rows.next()? {
-                self.folders.insert(&row.get::<_, String>(1)?, row.get(0)?);
-            }
-            let n = newest.query_row([tid], |r| r.get::<_, i64>(0)).unwrap_or(i64::MIN);
-            self.set_newest(tid, n);
+            self.set_message(id, thread, excl, date, mark);
+        }
+        for (id, tag) in &read.tags {
+            self.tags.insert(tag, *id);
+        }
+        for (id, folder) in &read.folders {
+            self.folders.insert(folder, *id);
+        }
+        for (&thread, &newest) in read.threads.iter().zip(&read.newest) {
+            self.set_newest(thread, newest);
         }
         if !dates_dirty
             && removed_dates.is_none_or(|m| m.is_empty())
@@ -295,7 +336,6 @@ impl FastIndex {
         {
             let _ = self.by_date.set(cached);
         }
-        Ok(())
     }
 
     /// Every message there is.
@@ -532,7 +572,7 @@ mod tests {
              UPDATE threads SET newest = 250 WHERE id = 1;",
         )
         .expect("mutate");
-        fi.refresh_threads(&conn, &[1, 1]).expect("refresh");
+        fi.take_in(&ThreadFacts::read(&conn, &[1, 1]).expect("refresh"));
 
         assert_eq!(fi.in_thread(1).iter().collect::<Vec<_>>(), [10, 20]);
         assert_eq!(fi.in_thread(2).count(), 0);
@@ -580,7 +620,7 @@ mod tests {
         // Tag-only refresh (dates unchanged) keeps by_date warm.
         assert!(fi.by_date.get().is_some());
         conn.execute_batch("UPDATE messages SET excluded_mask = 2 WHERE id = 1;").expect("retag");
-        fi.refresh_threads(&conn, &[1]).expect("refresh tag");
+        fi.take_in(&ThreadFacts::read(&conn, &[1]).expect("refresh tag"));
         assert!(fi.by_date.get().is_some(), "tag-only refresh must preserve by_date cache");
         check_all(&fi);
 
@@ -591,7 +631,7 @@ mod tests {
              INSERT INTO messages VALUES (7, 3, 4, 125);",
         )
         .expect("mutate dates");
-        fi.refresh_threads(&conn, &[3]).expect("refresh dates");
+        fi.take_in(&ThreadFacts::read(&conn, &[3]).expect("refresh dates"));
         assert!(fi.by_date.get().is_none(), "date/live change must invalidate by_date");
         check_all(&fi);
     }

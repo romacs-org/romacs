@@ -317,7 +317,8 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
 ** The mouse on layers
 
 - A click in a layer runs only what the layer binds: its own keys and the
-  text's, never the global map.  With no binding it does nothing.  Text one
+  text's, never the global map, a second or third press too.  With no
+  binding it does nothing.  Text one
   types in, a composer's, an input line's or a prompt's, has
   =romacs-floater-text-mouse-map= in its own: the left button places the
   cursor and selects, the middle one pastes what was last selected, and the
@@ -330,7 +331,10 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   layer hiding.  A layer keeps no press of its own: it calls
   =romacs-gesture-hold= at the press and =romacs-gesture-choose-p= at the
   release, with the row and what its rows are drawn from.
-- A press made on rows that were replaced before Romacs read it does nothing.
+  Neither is a press made while another button is down a click.
+- A press made on rows that were replaced or moved before Romacs read it does
+  nothing: a click is on what the screen showed.  A click that is none runs no
+  command, so what waits for one catches up by itself.
 - The wheel scrolls the rows under the pointer.
 - While a menu takes keys, a click outside closes it and is used up
   (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker
@@ -338,7 +342,9 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
 - A click bound to a keymap shows it as a menu at the click
   (=romacs-click-menu=), and what is chosen goes on as the rest of the key
   sequence, which is what a keyboard macro records.  =x-popup-menu= shows its
-  menus the same way.
+  menus the same way, and =x-popup-dialog= asks its question in the minibuffer
+  with each answer's key beside it.  =romacs-menu-answer= gives an item of
+  either the key that chooses it.
 
 * Visual and interaction invariants
 
@@ -959,6 +965,22 @@ the picture once and mark text with the property =romacs-film=:
 (insert (propertize "●" 'romacs-film 'my-blink 'face 'success))
 #+end_src
 
+Rows of digits are samples, and larger text shows them larger.  For lines,
+draw in strokes: curves through a few points, sharp in text of any size.
+
+#+begin_src emacs-lisp
+(define-film 'my-swing :columns 2
+  :frames (cl-loop for i below 20 for up = (* 0.4 (sin (/ (* i float-pi) 10)))
+                   collect `(66 (0 (0.2 0 0.17 1) (1 ,(- up) 0.17 1) (1.8 0 0.17 1)))))
+(insert (propertize "--" 'romacs-film 'my-swing 'face 'success))
+#+end_src
+
+A point is its place across and down from the middle of the line, how broad
+the line is there and how much of the colour it takes.  Places and breadths
+are in columns.  The number before a stroke's points is how far to its sides it
+clears what is behind it, for one thread to pass over another.  A film whose
+strokes take too long to draw at the text's size shows its text instead.
+
 - A mark is its text.  Nothing is registered, started or stopped, and it
   scrolls, folds, moves and goes with its line.
 - Each character one column wide shows one column of the film in its face's
@@ -971,6 +993,13 @@ the picture once and mark text with the property =romacs-film=:
   (=romacs-motion-reduced=) see its =:still= frame.
 - Leave a film for what is happening now.  What waits, failed or is done is
   still text.
+
+To see what moves, call =M-x romacs-motion-report=.  It lists the films in the
+visible text of the frame, how many columns show each and whether it plays or
+rests.  It then counts for a second in how many frames films, text animations,
+layers and the rest moved, in all windows.  Press =g= to look again.  Lisp and
+agents get the same from =romacs-motion-facts=.  To make a film of your own,
+use =define-film= as above.
 
 A film need not be drawn by hand: its frames are a list any Lisp makes.  This
 one is a glider of Conway's Game of Life that crosses four columns, on a ring
@@ -999,10 +1028,13 @@ twelve cells wide and six high, where it is back after 48 generations:
 #+end_src
 
 =romacs-working-mark= is the mark of a row at work, two or four columns wide:
-a thread of two strands that turns, and with SILENT one that lies loose, when
-nothing was heard of the work for a while.  Call
-=romacs-working-turn= on a mark that changed from one to the other and it
-unwinds, or is wound.  A chat's subagents and threads use it.
+a thread in an eight with a light going round it, and with SILENT one that lies
+loose with a slow wave along it.  Use that for work that told of itself and then fell
+silent, not for work that never tells.  Call =romacs-working-turn= on a mark
+that changed from one to the other and it unwinds, or is wound, and
+=romacs-working-heard= on one whose work just told something and it is brighter
+for a moment.  A chat's subagents, commands and threads use them, and so do a
+list's banner and the mail home.
 
 * Kit consumers
 

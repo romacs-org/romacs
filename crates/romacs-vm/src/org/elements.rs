@@ -117,7 +117,7 @@ pub(crate) enum ElementKind {
         value: Range<usize>,
     },
     ExportBlock {
-        backend: Range<usize>,
+        backend: Option<Range<usize>>,
         value: Range<usize>,
     },
     CommentBlock {

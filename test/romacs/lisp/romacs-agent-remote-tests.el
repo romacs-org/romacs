@@ -274,7 +274,7 @@
 
 (ert-deftest romacs-agent-remote-compact-after-switch-to-claude ()
   (should (equal (romacs-agent-remote-tests--compact-after-switch "codex" "claude")
-                 '(working . "compacting context..."))))
+                 '(working . "compacting context…"))))
 
 (ert-deftest romacs-agent-remote-compact-after-switch-to-codex ()
   (should-not (romacs-agent-remote-tests--compact-after-switch "claude" "codex")))

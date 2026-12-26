@@ -9,7 +9,7 @@ use std::time::Duration;
 use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowFilm, RowGlyph, RowInk, RowKind};
 use romacs_display_protocol::{Rect, RootSurfaceRect, call_count};
 use romacs_font::subpixel::FontconfigSubpixelOrder;
-use romacs_motion::{Cell, Change, Film, Frame, Grid};
+use romacs_motion::{Cell, Change, Film, Frame, Grid, Point, Sketch, Stroke};
 use romacs_renderer_wgpu::renderer::{PlayTime, PreparedChildFrame};
 use romacs_renderer_wgpu::{GlyphPicture, RowCache, SnapshotSize, cost};
 
@@ -297,6 +297,22 @@ fn another_film_shows_at_once_and_a_huge_one_shows_its_text() {
     let huge = |film| frame(vec![row(2.0, 1, (140.0, 12.0), film)], 1.0, 9);
     let mut text = RowCache::default();
     assert!(draw(&mut h, Some(&mut text), &huge(Some(&wide)), 1.0, (TICK, true)).0 == draw(&mut h, None, &huge(None), 1.0, (TICK, true)).0);
+}
+
+/// What a film costs to draw is asked once for a size, whatever number of
+/// characters show it in whatever number of frames.
+#[test]
+fn a_film_too_dear_to_draw_is_asked_once() {
+    let mut h = try_harness().expect("films need a GPU adapter");
+    let to_and_fro = (0..4000).map(|at| Point::new([f64::from(at % 2), 0.0, 2.0, 1.0]).unwrap()).collect();
+    let sketch = Sketch { hold: Duration::from_millis(66), strokes: vec![Stroke::new(1.0, to_and_fro).unwrap()] };
+    let dear = Arc::new(Film::sketched(2, vec![sketch], 0).unwrap());
+    let readied = call_count::of(cost::FILMS_READIED);
+    for identity in 1..4 {
+        let rows = [2.0, 16.0].map(|y| row(y, 3, (7.0, 12.0), Some(&dear))).into();
+        draw(&mut h, Some(&mut RowCache::default()), &frame(rows, 1.0, identity), 1.0, (TICK, true));
+    }
+    assert_eq!(call_count::of(cost::FILMS_READIED) - readied, 1);
 }
 
 /// Two rows full of ink, one under the other, scrolled about: at every

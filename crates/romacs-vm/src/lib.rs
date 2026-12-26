@@ -113,7 +113,7 @@ pub use session_end::SessionVm;
 pub use ui::SessionHost;
 pub use romacs_layout_input::WindowEnd;
 pub use browser_host::{
-    BrowserButton, BrowserDownloadAction, BrowserEvent, BrowserEventKind, BrowserField, BrowserGo, BrowserHost, BrowserKey, BrowserMouse, BrowserOpen, BrowserPageState, BrowserPointer,
+    BrowserButton, BrowserCallError, BrowserDownloadAction, BrowserEvent, BrowserEventKind, BrowserField, BrowserGo, BrowserHost, BrowserKey, BrowserMouse, BrowserOpen, BrowserPageState, BrowserPointer,
     BrowserStatus, BrowserTicket,
 };
 pub use terminal::{DEFAULT_ANSI, KITTY_DISAMBIGUATE, KITTY_REPORT_ALL_KEYS, KITTY_REPORT_ALTERNATE, KITTY_REPORT_EVENTS, KITTY_REPORT_TEXT, MOUSE_DRAG, MOUSE_MOTION, MOUSE_REPORT_CLICK, MOUSE_SGR, TerminalAttachStatus, TerminalBatch, TerminalColor, TerminalCommand, TerminalCursorShape, TerminalDelta, TerminalEdit, TerminalFallback, TerminalHost, TerminalInputState, TerminalKeyMode, TerminalLinkRun, TerminalNotification, TerminalPalette, TerminalProgramState, TerminalProgramStatus, TerminalProgress, TerminalProgressState, TerminalPublication, TerminalResume, TerminalSideband, TerminalStyle, TerminalStyleRun, TerminalUnderline, dim as terminal_dim};

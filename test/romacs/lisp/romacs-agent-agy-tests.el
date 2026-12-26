@@ -864,6 +864,10 @@ assistant message chunk) or :tool (a tool call run and ended)."
         (should (equal (plist-get (gethash "sa-cut" (romacs-agent-subagents session)) :state) "cancelled"))
         (should-not (plist-get (romacs-agent-driver-state session) :subagents))))))
 
+(defun romacs-agent-agy-tests--track-timed (session event)
+  "Track EVENT of SESSION with a time, as one read from its journal has."
+  (romacs-agent-ui-track-workers session (cl-list* :time 100 event)))
+
 (ert-deftest romacs-agent-agy-subagent-messaging-and-management ()
   (require 'romacs-agent-ui)
   (romacs-agent-agy-tests--with ()
@@ -874,7 +878,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
       (out "jsonrpc" "2.0" "id" (gethash "id" start)
            "result" (romacs-agent-agy-tests--session-result "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"))
       (setq romacs-agent-event-functions
-            (list #'romacs-agent-ui-track-workers (lambda (_s ev) (push ev seen))))
+            (list #'romacs-agent-agy-tests--track-timed (lambda (_s ev) (push ev seen))))
       (let ((prompt (romacs-agent--agy-input session "orchestrate" 12)))
         (romacs-agent--line session prompt)
         (echo)
@@ -901,6 +905,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
           (should (equal (plist-get msg-ev :name) "Message subagent"))
           (should (equal (gethash "recipient_title" (plist-get msg-ev :input)) "Alpha")))
         (should (equal (plist-get (gethash "sa-a" (romacs-agent-subagents session)) :activity) "Message sent"))
+        (should-not (plist-get (gethash "sa-a" (romacs-agent-subagents session)) :heard))
         ;; manage_subagents kill stops only conv-alpha; kill_all stops conv-beta.
         (update "sessionUpdate" "tool_call_update" "toolCallId" "kill-1" "name" "manage_subagents" "status" "completed"
                 "args" (romacs-mcp--object "Action" "kill" "ConversationIds" ["conv-alpha"]))
@@ -1923,7 +1928,7 @@ reports not signed in, run without a display and with a failing browser."
             (out "jsonrpc" "2.0" "id" (gethash "id" start)
                  "result" (romacs-agent-agy-tests--session-result root-sid))
             (setq romacs-agent-event-functions
-                  (list #'romacs-agent-ui-track-workers (lambda (_s ev) (push ev seen))))
+                  (list #'romacs-agent-agy-tests--track-timed (lambda (_s ev) (push ev seen))))
             (let ((prompt (romacs-agent--agy-input session "run worker" 50)))
               (romacs-agent--line session prompt)
               (echo)
@@ -1961,6 +1966,7 @@ reports not signed in, run without a display and with a failing browser."
                 (should (equal (gethash "recipient_title" (plist-get msg-ev :input)) "Quiet Worker")))
               (should (equal (plist-get (gethash "sa-idle" (romacs-agent-subagents session)) :state) "running"))
               (should (equal (plist-get (gethash "sa-idle" (romacs-agent-subagents session)) :activity) "Message sent"))
+              (should-not (plist-get (gethash "sa-idle" (romacs-agent-subagents session)) :heard))
               (should (equal (mapcar #'car (plist-get (romacs-agent-driver-state session) :subagents)) '("sa-idle"))))))
       (delete-directory agy-home t))))
 

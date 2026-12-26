@@ -16,7 +16,7 @@ use super::elements::{
     parse_property_line, parse_src_header, skip_indent, split_first_word, trim_end_ws, trimmed_range,
 };
 use super::headline::{headline_level, parse_headline};
-use super::handoff::{has_returned_blank, needs_lisp};
+use super::handoff::{has_formula_outside, needs_lisp};
 use super::list_rows::{descend_list, parse_plain_list};
 use super::scanner_cache::{ScanCache, find_block_close, find_drawer_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_table};
@@ -163,6 +163,23 @@ pub(crate) fn element_chain_at(bytes: &[u8], base: usize, target_byte: usize, cf
         .expect("unstopped poll cannot interrupt")
 }
 
+/// Parse the elements right in the section `bytes`, or give it to the Lisp parser.
+pub(crate) fn parse_section_elements(
+    bytes: &[u8],
+    base: usize,
+    start: RangeStart,
+    cfg: &Config,
+    cache: &mut ScanCache,
+    poll: &mut OrgPoll<'_>,
+) -> Result<Vec<Element>, OrgInterrupted> {
+    // The scanner takes a carriage return for a blank or the end of a line, Lisp for text.
+    if memchr::memchr(b'\r', bytes).is_some() {
+        cache.hand_over();
+        return Ok(Vec::new());
+    }
+    parse_elements_in_range(bytes, base, 0..bytes.len(), start, cfg, cache, poll)
+}
+
 /// Return outermost-to-innermost elements containing `target_byte` iteratively
 /// (O(1) stack, shared O(log N) block-end cache, quittable).  Return none where
 /// the Lisp parser must answer.
@@ -174,12 +191,9 @@ pub(crate) fn element_chain_at_in_polled(
     cfg: &Config,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Element>, OrgInterrupted> {
-    if has_returned_blank(bytes, poll)? {
-        return Ok(Vec::new());
-    }
     let mut cache = ScanCache::default();
     let mut chain = Vec::new();
-    let elems = parse_elements_in_range(bytes, base, 0..bytes.len(), start, cfg, &mut cache, poll)?;
+    let elems = parse_section_elements(bytes, base, start, cfg, &mut cache, poll)?;
     for elem in elems {
         let covers = target_byte >= elem.begin
             && (target_byte < elem.end || (target_byte == elem.end && elem.end == base + bytes.len()));
@@ -408,7 +422,11 @@ fn try_parse_structured(
         return Ok(Some(elem));
     }
     if is_table_line(ctx.line) {
-        return Ok(Some(parse_table(ctx, poll)?));
+        let table = parse_table(ctx, poll)?;
+        if table.end - ctx.base == ctx.bytes.len() && has_formula_outside(&ctx.root_bytes[ctx.bytes.len()..]) {
+            cache.hand_over();
+        }
+        return Ok(Some(table));
     }
     if parse_list_item_start(ctx.line).is_some() {
         return Ok(Some(parse_plain_list(ctx, cache, poll)?));
@@ -531,11 +549,16 @@ fn build_block_kind(
             (ElementKind::SrcBlock { language, switches, parameters, preserve_indent, value: val }, None)
         }
         IndexedBlockKind::Example => {
-            let switches = trimmed_range(rest, rest_base);
+            // Blanks alone are switches to Lisp.
+            let switches = trimmed_range(rest, rest_base).or((!rest.is_empty()).then_some(rest_base..rest_base));
             (ElementKind::ExampleBlock { switches, value: val }, None)
         }
         IndexedBlockKind::Export => {
-            let backend = trimmed_range(rest, rest_base).unwrap_or(rest_base..rest_base);
+            // Lisp sees no backend in more than one word.
+            let backend = match split_first_word(rest, rest_base) {
+                (backend, None) => backend,
+                _ => None,
+            };
             (ElementKind::ExportBlock { backend, value: val }, None)
         }
         IndexedBlockKind::Dynamic => {

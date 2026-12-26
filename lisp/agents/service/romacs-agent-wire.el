@@ -27,7 +27,7 @@
     (message-end message parent)
     (tool id name (state symbol) input output parent (subagent list))
     (tool-output id text)
-    (task id task (state symbol) background activity summary title subagent)
+    (task id task (state symbol) background activity summary title subagent sent)
     (status text full parent)
     (steps (steps list) note parent)
     (error text parent)

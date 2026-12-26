@@ -146,7 +146,7 @@
                    (list event)))
       ("interacted" (when-let* ((start (romacs-agent--codex-agent-event id 'started title))
                                 (progress (romacs-agent--codex-agent-event id 'progress title "Message sent")))
-                      (list start progress)))
+                      (list start (append progress '(:sent t)))))
       ((or "interrupted" "completed")
        (when-let* ((event (romacs-agent--codex-agent-event id (if (equal kind "interrupted") 'stopped 'completed) title)))
          (list (plist-put event :summary path)))))))

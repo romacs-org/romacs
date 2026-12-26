@@ -3,7 +3,7 @@ use super::{Fault, Leaf, Value};
 use crate::prim::leaf::Span;
 use std::cmp::Ordering;
 
-defsubr! { name = "compare-strings", gnu = "fns.c:361", effect = Reads,
+defsubr! { name = "compare-strings", gnu = "fns.c:361", effect = Settings,
 #[expect(clippy::too_many_arguments, reason = "a fixed-arity primitive: its parameters are its Lisp arguments")]
 fn compare_strings(cx, first: Value, from: Value, to: Value, second: Value,
                    other_from: Value, other_to: Value; optional fold: Value) {
@@ -49,7 +49,7 @@ pub(super) fn prefix(
     cx.compare_text(Span { text: a, start: 0, end: length }, Span { text: b, start: 0, end: length }, fold)
 }
 
-defsubr! { name = "assoc-string", gnu = "minibuf.c:2203", effect = Reads,
+defsubr! { name = "assoc-string", gnu = "minibuf.c:2203", effect = Settings,
 fn assoc_string(cx, key: Value, list: Value; optional fold: Value) {
     let mut tail = list;
     let mut seen = std::collections::HashSet::new();
@@ -68,12 +68,12 @@ fn assoc_string(cx, key: Value, list: Value; optional fold: Value) {
     Ok(Value::NIL)
 }}
 
-defsubr! { name = "string-collate-lessp", gnu = "fns.c:603", effect = Reads,
+defsubr! { name = "string-collate-lessp", gnu = "fns.c:603", effect = Settings,
 fn string_collate_lessp(cx, first: Value, second: Value; optional locale: Value, ignore_case: Value) {
     Ok(if collate(cx, first, second, locale, ignore_case)?.is_lt() { Value::TRUE } else { Value::NIL })
 }}
 
-defsubr! { name = "string-collate-equalp", gnu = "fns.c:650", effect = Reads,
+defsubr! { name = "string-collate-equalp", gnu = "fns.c:650", effect = Settings,
 fn string_collate_equalp(cx, first: Value, second: Value; optional locale: Value, ignore_case: Value) {
     Ok(if collate(cx, first, second, locale, ignore_case)?.is_eq() { Value::TRUE } else { Value::NIL })
 }}

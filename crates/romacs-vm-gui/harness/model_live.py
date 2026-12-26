@@ -48,14 +48,18 @@ INIT = ''';; -*- lexical-binding: t -*-
 (defmacro model-live-shown (&rest body)
   "Run BODY in the buffer the selected window shows."
   `(with-current-buffer (window-buffer (selected-window)) ,@body))
+(defun model-live-glyph-at (window)
+  "Where the model glyph in WINDOW's buffer is, or nil."
+  (with-current-buffer (window-buffer window)
+    (text-property-not-all (point-min) (point-max) 'romacs-model nil)))
 (defun model-live-glyph ()
-  "The shown model glyph: frame pixel x, y and its square size."
-  (model-live-shown
-   (let* ((w (selected-window)) (edges (window-inside-pixel-edges w))
-          (glyph (text-property-not-all (point-min) (point-max) 'romacs-model nil))
-          (at (posn-x-y (posn-at-point glyph w))))
-     (vector (+ (nth 0 edges) (car at)) (+ (nth 1 edges) (cdr at))
-             (plist-get (gnosis-model-backend-snapshot) :size)))))
+  "The shown model glyph: frame pixel x, y and its square size.
+The selected window's, else another's: an agent's viewer opens beside it."
+  (let ((w (or (seq-find #'model-live-glyph-at (window-list)) (error "No window shows a model"))))
+    (with-current-buffer (window-buffer w)
+      (let ((edges (window-inside-pixel-edges w)) (at (posn-x-y (posn-at-point (model-live-glyph-at w) w))))
+        (vector (+ (nth 0 edges) (car at)) (+ (nth 1 edges) (cdr at))
+                (plist-get (gnosis-model-backend-snapshot) :size))))))
 (defvar model-live-resource nil)
 (defvar model-live-review nil)
 (defun model-live-review ()
@@ -137,7 +141,7 @@ class Session(Server):
         return self.value(f'(model-live-tool {json.dumps(name)} {pairs})')
 
     def glyph(self):
-        """The selected window's model glyph: frame pixel (x, y, size)."""
+        """The shown model glyph: frame pixel (x, y, size)."""
         return self.value('(model-live-glyph)')
 
     def shot(self, path):
@@ -311,10 +315,14 @@ def lifetime(args, base):
         meshes = f'(list (list "left" {json.dumps(str(source.parent / "left.obj"))}))'
         surface = s.value(f'(let ((m (romacs-model-create :meshes {meshes} :width 64 :height 64)))'
                           ' (romacs-model--id m))')
-        # Only the finalizer frees it: a request to the id is refused once
-        # it ran, and nothing here destroys the surface itself.
-        refused = lambda: s.value(f'(progn (garbage-collect) (condition-case e (progn (romacs-model--set-view {surface} 1 0 0 1) "live")'
-                                  ' (error (error-message-string e))))') == 'Model is destroyed'
+        # Only the finalizer frees it: a request to the id is refused once it
+        # ran, and nothing here destroys the surface itself.  A timer collects,
+        # not the eval that looks: a register that eval has not written yet can
+        # hold the handle an earlier one left there (crates/romacs-vm/src/registers.rs).
+        def refused():
+            s.eval("(progn (run-at-time 0 nil #'garbage-collect) t)")
+            return s.value(f'(condition-case e (progn (romacs-model--set-view {surface} 1 0 0 1) "live")'
+                           ' (error (error-message-string e)))') == 'Model is destroyed'
         checks['dropped handle freed by its finalizer'] = until(refused, 15, 'the finalizer')
         # A callback's prompt reads the keys typed ahead of its event, in order.
         # The keys and the model's `ready' queue while the session sleeps,

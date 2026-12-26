@@ -92,11 +92,7 @@ pub(in crate::render_thread::render_pass) fn draw_busy(
     size: (u32, u32),
 ) {
     let Some(start) = render.overlays.busy_since else { return };
-    let age = renderer.frame_sample().since_at_presentation(start);
-    let glitch = render.overlays.busy_motion
-        .then(|| romacs_display_protocol::busy_logo::BusyLogoSample::at(age).glitch)
-        .flatten();
-    render.overlays.busy_glitched = glitch.is_some();
+    let glitch = render.overlays.draw_step(start, renderer.frame_sample());
     for mark in &render.overlays.busy_marks {
         let elapsed = renderer.frame_sample().since_at_presentation(mark.since);
         let label = if mark.computing { "Evaluating" } else { "Waiting" };

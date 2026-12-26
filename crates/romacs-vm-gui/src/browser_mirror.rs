@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 
 use romacs_browser_proto::{Ask, Download, PageEvent, PageState, PopupDisposition, Push};
-use romacs_vm::{BrowserEvent, BrowserEventKind, BrowserField, BrowserPageState};
+use romacs_vm::{BrowserCallError, BrowserEvent, BrowserEventKind, BrowserField, BrowserPageState};
 
 use crate::browser_prompts::{self, Asks, Fields, Stall};
 
@@ -57,7 +57,7 @@ struct Page {
 struct Reply {
     page: u64,
     ready: OwnedFd,
-    answer: Option<Result<String, String>>,
+    answer: Option<Result<String, BrowserCallError>>,
 }
 
 #[derive(Default)]
@@ -117,8 +117,6 @@ impl Mirror {
         self.pages.get(&page).map(|p| p.state.dead || p.ended >= p.load || asking).ok_or_else(|| format!("No browser page {page}"))
     }
 
-    fn stalled(page: u64) -> String { format!("Browser page {page} is waiting for an answer to its question") }
-
     /// Whether events wait for Lisp.
     pub(crate) fn pending(&self) -> bool { !self.changed.is_empty() || !self.edges.is_empty() || !self.downloads.is_empty() }
 
@@ -128,7 +126,7 @@ impl Mirror {
             Push::Ready { .. } => {}
             Push::State { page, state } => self.set_state(page, &state),
             Push::Event { page, event, status, load } => self.edge(page, event, status, load),
-            Push::Reply { request, ok, result } => self.answer(request, if ok { Ok(result) } else { Err(result) }),
+            Push::Reply { request, ok, result } => self.answer(request, if ok { Ok(result) } else { Err(BrowserCallError::Failed(result)) }),
             Push::Closed { page, itself } => self.leave(page, itself),
             Push::Prompt { page, prompt, ask } => self.ask(page, prompt, &ask),
             Push::PromptGone { page, prompt } => {
@@ -164,7 +162,7 @@ impl Mirror {
         let (stall, fields) = self.asks.ask(page, prompt, ask);
         let stalls = stall >= Stall::Calls;
         for reply in self.replies.values_mut().filter(|reply| stalls && reply.page == page && reply.answer.is_none()) {
-            reply.answer = Some(Err(Self::stalled(page)));
+            reply.answer = Some(Err(BrowserCallError::Asking(page)));
             signal(&reply.ready);
         }
         self.push_fields(page, BrowserEventKind::Prompt, fields);
@@ -255,7 +253,7 @@ impl Mirror {
         self.watchers.values().filter(|(on, _)| *on == page).for_each(|(_, fd)| signal(fd));
     }
 
-    fn answer(&mut self, request: u64, answer: Result<String, String>) {
+    fn answer(&mut self, request: u64, answer: Result<String, BrowserCallError>) {
         // A request given up has no slot: its late answer is dropped.
         if let Some(reply) = self.replies.get_mut(&request) {
             reply.answer = Some(answer);
@@ -295,23 +293,24 @@ impl Mirror {
             self.wake_watchers(id);
         }
         for reply in self.replies.values_mut().filter(|reply| reply.answer.is_none()) {
-            reply.answer = Some(Err(why.to_owned()));
+            reply.answer = Some(Err(BrowserCallError::Failed(why.to_owned())));
             signal(&reply.ready);
         }
     }
 
-    /// Await request ID's answer, a call on PAGE, on READY; refused, the
-    /// call not to be sent, when no helper serves the page or it waits on a
-    /// prompt whose answer may block the call.
-    pub(crate) fn expect_reply(&mut self, id: u64, page: u64, ready: OwnedFd) -> Result<(), String> {
-        let stalled = (self.asks.stall(page) >= Stall::Calls).then(|| Self::stalled(page));
-        if let Some(why) = self.gone.clone().or(stalled) { return Err(why) }
-        self.replies.insert(id, Reply { page, ready, answer: None });
-        Ok(())
+    /// Await request ID's answer, a call on PAGE, on READY: whether to send
+    /// the call. One on a page that waits on a prompt whose answer may block
+    /// it is answered here; none is awaited when no helper serves the page.
+    pub(crate) fn expect_reply(&mut self, id: u64, page: u64, ready: OwnedFd) -> Result<bool, String> {
+        if let Some(why) = &self.gone { return Err(why.clone()) }
+        let asking = self.asks.stall(page) >= Stall::Calls;
+        if asking { signal(&ready); }
+        self.replies.insert(id, Reply { page, ready, answer: asking.then_some(Err(BrowserCallError::Asking(page))) });
+        Ok(!asking)
     }
 
     /// Request ID's answer, once in; taken, the request is retired.
-    pub(crate) fn take_reply(&mut self, id: u64) -> Option<Result<String, String>> {
+    pub(crate) fn take_reply(&mut self, id: u64) -> Option<Result<String, BrowserCallError>> {
         self.replies.get(&id)?.answer.as_ref()?;
         self.replies.remove(&id).and_then(|reply| reply.answer)
     }
@@ -435,7 +434,7 @@ mod tests {
         mirror.watch(4, 2, watch.try_clone().unwrap());
         mirror.die();
         assert!(readable(&reply) && readable(&watch));
-        assert_eq!(mirror.take_reply(3), Some(Err("browser helper exited".into())));
+        assert_eq!(mirror.take_reply(3), Some(Err(BrowserCallError::Failed("browser helper exited".into()))));
         assert!(mirror.state(1).is_ok_and(|s| s.dead) && mirror.settled(2) == Ok(true));
         let kinds: Vec<_> = mirror.take_events().iter().map(|e| (e.page, e.kind)).collect();
         assert_eq!(kinds, [(1, BrowserEventKind::State), (2, BrowserEventKind::State), (1, BrowserEventKind::Dead), (2, BrowserEventKind::Dead)]);
@@ -466,7 +465,7 @@ mod tests {
         mirror.expect_reply(2, 1, reply.try_clone().unwrap()).unwrap();
         mirror.fail_start("The browser could not start.");
         assert!(readable(&reply));
-        assert_eq!(mirror.take_reply(2), Some(Err("The browser could not start.".into())));
+        assert_eq!(mirror.take_reply(2), Some(Err(BrowserCallError::Failed("The browser could not start.".into()))));
         let edge = mirror.take_events().into_iter().find(|e| e.kind == BrowserEventKind::StartFailed);
         assert_eq!(edge.and_then(|e| e.message).as_deref(), Some("The browser could not start."));
         assert!(mirror.settled(1) == Ok(true) && mirror.state(1).is_ok_and(|s| s.dead));
@@ -488,11 +487,14 @@ mod tests {
         assert_eq!(mirror.settled(1), Ok(false));
         mirror.apply(confirm(9));
         assert!(readable(&mine) && !readable(&other), "only the asking page's call fails");
-        assert!(mirror.take_reply(5).is_some_and(|answer| answer.is_err()));
+        assert_eq!(mirror.take_reply(5), Some(Err(BrowserCallError::Asking(1))));
         assert_eq!(mirror.settled(1), Ok(true), "a load wait ends while the page asks");
         let prompt = mirror.take_events().into_iter().find(|e| e.kind == BrowserEventKind::Prompt).expect("a prompt event");
         assert!(prompt.fields.contains(&(":prompt", romacs_vm::BrowserField::Int(1))), "the session's id, not the helper's");
-        assert!(mirror.expect_reply(7, 1, eventfd()).is_err(), "a call made while the dialog is up is refused, never sent");
+        let refused = eventfd();
+        assert_eq!(mirror.expect_reply(7, 1, refused.try_clone().unwrap()), Ok(false), "a call made while the dialog is up is never sent");
+        assert!(readable(&refused));
+        assert_eq!(mirror.take_reply(7), Some(Err(BrowserCallError::Asking(1))));
         assert_eq!(mirror.answered(1), Ok(9), "the answer goes to the helper's prompt");
         assert!(mirror.answered(1).is_err(), "answered once");
         assert_eq!(mirror.settled(1), Ok(false));
@@ -508,9 +510,9 @@ mod tests {
         mirror.apply(Push::Prompt { page: 1, prompt: 2, ask });
         assert!(readable(&reply), "the call may wait on the chooser");
         assert_eq!(mirror.settled(1), Ok(false), "the load goes on");
-        assert!(mirror.expect_reply(6, 1, eventfd()).is_err(), "new calls wait until the chooser is answered");
+        assert_eq!(mirror.expect_reply(6, 1, eventfd()), Ok(false), "new calls wait until the chooser is answered");
         assert_eq!(mirror.answered(1), Ok(2));
-        assert!(mirror.expect_reply(7, 1, eventfd()).is_ok(), "calls resume once answered");
+        assert_eq!(mirror.expect_reply(7, 1, eventfd()), Ok(true), "calls resume once answered");
     }
 
     #[test]

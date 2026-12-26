@@ -6,12 +6,14 @@ runs the whole way: the display's hit on the panel, the host's report, the
 event's keys and the command.  After each click nobody should take, the
 windows, their text and the panels are what they were.  A row pressed and
 released chooses nothing when the pointer left it meanwhile, or another
-button went down.
+button was or went down.
 
   picker    a click chooses its row; a slip, another button, a wheel and a
             click outside choose nothing and leave the prompt; in the typed
             text one puts point there and a drag selects
-  line      in an input line a click puts point there and a drag selects
+  behind    text typed before a click that is none has its choices shown
+  line      in an input line a click puts point there, a second one selects
+            the word, whatever the global map binds, and a drag selects
   question  a click picks its option; a slip and another button do nothing
   page      a key menu's row runs its command; a click outside only ends it
   composer  a click puts point there; a drag selects, and ends outside
@@ -74,6 +76,8 @@ SETUP = r"""(progn
   (global-set-key [f6] (lambda () (interactive)
     (romacs-agent-ask-open panel-chat "ask" '(("Which way?" :options ("Tail" "Virtual") :no-other t)) nil
                            (lambda (chosen &rest _) (push chosen panel-ran)))))
+  (defun panel-busy () (let ((end (+ 1.5 (float-time)))) (while (< (float-time) end))))
+  (global-set-key [f2] (lambda () (interactive) (panel-busy) (insert "07")))
   (setq calendar-pick-function (lambda (date) (push date panel-ran)))
   (global-set-key [f3] (lambda () (interactive) (calendar) (calendar-goto-date '(12 3 2026))))
   (global-set-key [f7] (lambda () (interactive) (keymap-popup panel-page-map)))
@@ -86,7 +90,7 @@ SETUP = r"""(progn
   (defun panel-swap ()
     "Be busy a while, then show the rows the other way round."
     (interactive)
-    (let ((end (+ 1.5 (float-time)))) (while (< (float-time) end)))
+    (panel-busy)
     (apply #'panel-rows (reverse (split-string (panel-text "stale rows") "\n"))))
   (global-set-key [f4] (lambda () (interactive) (push (romacs-input-read-string "Name: ") panel-ran)))
   (global-set-key [f12] (lambda () (interactive)
@@ -155,6 +159,17 @@ class Panels:
         self.button(button, 0)
         time.sleep(0.2)
 
+    def choose(self, name, row):
+        """Click ROW of the panel NAME, once: it is chosen.  Its rows are new
+        ones, in Lisp before they are on the screen, and a click on the old
+        ones, still shown, is none."""
+        self.server.eval('(progn (redisplay t) t)')
+        time.sleep(0.3)
+        self.drag(self.at(name, row))
+        time.sleep(0.5)
+        if (ran := self.ran()) != f'("{row}")':
+            raise AssertionError(f'a click on {row} chose {ran}')
+
     def selected(self, start, end, window):
         """The text of WINDOW that a drag from START to END selects."""
         self.drag(start, (start[0] + 8, start[1]), end)
@@ -182,9 +197,10 @@ class Panels:
 
     def slips(self, row, away):
         """No click on ROW: dragged AWAY and back, with another button between
-        the press and the release, or that one's release alone between."""
+        the press and the release, that one's release alone between, or that
+        one down since before."""
         self.untouched((LEFT, row, away, row))
-        for buttons in ((LEFT, RIGHT, RIGHT, LEFT), (LEFT, RIGHT, LEFT, RIGHT)):
+        for buttons in ((LEFT, RIGHT, RIGHT, LEFT), (LEFT, RIGHT, LEFT, RIGHT), (RIGHT, LEFT, LEFT, RIGHT)):
             before, held = self.state(), set()
             self.move(row)
             for button in buttons:
@@ -231,6 +247,20 @@ def picker(p):
     return p.hidden(name) and p.ran() == '("item-03")'
 
 
+def behind(p):
+    name = 'romacs-complete'
+    p.key('F5')
+    p.shows(name)
+    row = p.at(name, 'item-06')
+    # Lisp is busy in a key's command that types.
+    p.key('F2')
+    time.sleep(0.7)
+    p.drag(row)
+    until(lambda: p.server.eval(f'(panel-text "{name}")') == '"item-07"', 10, 'the choices that match')
+    p.choose(name, 'item-07')
+    return p.hidden(name)
+
+
 def line(p):
     name = 'romacs-input'
     p.key('F4')
@@ -245,6 +275,25 @@ def line(p):
     until(lambda: p.server.eval(text) == '("brave new" 7)', 10, 'point where the line was clicked')
     if (chosen := p.selected(p.at(name, 'rave'), place, window)) != '"rave "':
         raise AssertionError(f'a drag in the line selected {chosen}')
+    # The harness may be slow between them.
+    p.server.eval('(setq double-click-time 1500)')
+    names = ('double-down-mouse-1', 'double-mouse-1', 'triple-down-mouse-1', 'triple-mouse-1')
+    for each in names:
+        p.server.eval(f"(progn (global-set-key [{each}] (lambda () (interactive) (push '{each} panel-ran))) t)")
+    word = f'(with-current-buffer (window-buffer {window}) (list (and mark-active (buffer-substring (region-beginning) (region-end))) panel-ran))'
+    p.server.eval(f'(with-current-buffer (window-buffer {window}) (deactivate-mark))')
+    for count, chosen in ((2, '"new"'), (3, '"brave new"')):
+        time.sleep(1.6)
+        for _ in range(count):
+            p.pointer.move(*place)
+            p.button(LEFT, 1)
+            p.button(LEFT, 0)
+        time.sleep(0.3)
+        if (now := p.server.eval(word)) != f'({chosen} nil)':
+            raise AssertionError(f'{count} clicks in the line: {now}')
+    for each in names:
+        p.server.eval(f'(progn (global-unset-key [{each}]) t)')
+    p.server.eval('(setq double-click-time 500)')
     p.key('Return')
     return p.hidden(name) and p.ran() == '("brave new")'
 
@@ -291,8 +340,7 @@ def stale(p):
         p.drag(row)
         if (ran := p.ran()) != 'nil' or other not in p.server.eval(f'(panel-text "{name}")')[:8]:
             raise AssertionError(f'a click on {shown}, read once {other} was there: {ran}')
-    p.drag(p.at(name, 'Keep'))
-    until(lambda: p.ran() == '("Keep")', 10, 'the row run')
+    p.choose(name, 'Keep')
     p.server.keys('q')
     return p.hidden(name)
 
@@ -450,7 +498,7 @@ def menu(p):
     return p.server.eval('(with-current-buffer "work" (= (- (region-end) (region-beginning)) (buffer-size)))') == 't'
 
 
-STEPS = (picker, line, question, page, stale, calendar, board, message, composer, card, menu)
+STEPS = (picker, behind, line, question, page, stale, calendar, board, message, composer, card, menu)
 
 
 def journey(args, out):
