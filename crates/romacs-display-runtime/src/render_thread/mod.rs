@@ -52,6 +52,7 @@ mod render_quality;
 mod runtime_tests;
 mod scroll_input;
 mod startup;
+mod startup_input;
 mod surface_pointer;
 mod state;
 mod text_animations;

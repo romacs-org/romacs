@@ -198,7 +198,7 @@ fn loops_ask_for_half_the_frames_where_frames_come_late() {
     assert_eq!(run(looping, &[], 0), 30);
     assert_eq!(run(looping, &[], 3), 30, "never four in a row");
     assert_eq!(run(looping, &[], 4), 15);
-    assert_eq!(run(Motion::one_shot(), &[], 4), 60, "it ends");
+    assert_eq!(run(Motion::every_refresh(), &[], 4), 60, "it ends");
     assert_eq!(run(Motion::default(), &[&[200; 3]], 4), run(Motion::default(), &[&[200; 3]], 0), "a long hold");
 }
 

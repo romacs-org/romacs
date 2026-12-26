@@ -7,6 +7,8 @@ use romacs_renderer_wgpu::gpu_policy::test_gpu;
 use crate::render_thread::RenderApp;
 use crate::thread_comm::{AssetCommand, RenderCommand, ThreadComms};
 
+mod clock_test;
+
 const DOCUMENT: u32 = 40;
 const OTHER: u32 = 41;
 
@@ -44,7 +46,8 @@ fn a_document_change_redraws_only_the_window_showing_it() {
     app.process_commands();
     assert_eq!(take_dirty(&mut app), [1], "Lisp's change");
 
-    app.wheel_over_document(DOCUMENT, 40.0);
+    app.documents.wheel(DOCUMENT, 40.0);
+    app.service_surfaces(romacs_display_protocol::frame_time::observe_platform_now());
     assert_eq!(take_dirty(&mut app), [1], "the wheel");
 
     app.route_document_button(winit::event::ElementState::Pressed, None);

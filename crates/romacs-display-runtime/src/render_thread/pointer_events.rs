@@ -477,7 +477,8 @@ impl RenderApp {
         scale: f64,
     ) -> bool {
         if self.documents.contains(surface_id) {
-            self.wheel_over_document(surface_id, super::documents::wheel_pixels(delta, scale));
+            // The loop's pass after this event draws it.
+            self.documents.wheel(surface_id, super::documents::wheel_pixels(delta, scale));
             return true;
         }
         if self.models.is_interactive(surface_id) {

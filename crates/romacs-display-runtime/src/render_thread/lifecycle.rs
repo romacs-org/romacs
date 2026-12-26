@@ -1,7 +1,7 @@
 use super::RenderApp;
 use super::frame_sched::{FrameCoordinator, NativeWindowId, PacingAction};
 use super::frame_windows::{FrameLifecycle, enable_text_input};
-use super::gpu_startup::PendingGpu;
+use super::gpu_startup::{GpuStartup, PendingGpu};
 use super::state::RenderGpuContext;
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_renderer_wgpu::shader_surface_cache::ShaderRate;
@@ -94,7 +94,7 @@ impl RenderApp {
         let proxy = event_loop.create_proxy();
         match PendingGpu::start(Arc::clone(window), descriptor, proxy, &mut self.gpu_workers) {
             Ok(pending) => {
-                self.gpu_startup = Some(pending);
+                self.gpu_startup = Some(pending.into());
                 self.observe_pending_content(phys);
             }
             Err(error) => self.startup_error = Some(error),
@@ -110,22 +110,23 @@ impl RenderApp {
     /// The loop wake's work for the surfaces other threads feed: models,
     /// documents and the browser's frames; then a frame for each window
     /// showing a surface they wrote.
-    fn service_surfaces(&mut self, now: romacs_display_protocol::frame_time::EventTime) {
+    pub(super) fn service_surfaces(&mut self, now: romacs_display_protocol::frame_time::EventTime) {
         self.service_models(now);
-        self.render_dirty_documents(now.into_instant());
+        self.serve_documents(now);
         self.service_external_frames();
-        self.redraw_written_surfaces();
+        self.redraw_written_surfaces(None);
     }
 
     /// Mark dirty and redraw each top-level window whose last picture
     /// showed a surface installed, written or freed since the last call;
-    /// the rest keep their scene and their retained raster. The frame is
-    /// the scheduler's, under `DemandReason::ExternalSurface`, declared
-    /// before the redraw is asked.
-    pub(super) fn redraw_written_surfaces(&mut self) {
+    /// the rest keep their scene and their retained raster. So does the one
+    /// DRAWING now, whose frame shows them already. A document that scrolls is
+    /// on the clock of its windows. The frame is the scheduler's, under
+    /// `DemandReason::ExternalSurface`, declared before the redraw is asked.
+    pub(super) fn redraw_written_surfaces(&mut self, drawing: Option<u64>) {
         use super::frame_sched::{Cadence, DemandReason, FrameDemand, Invalidation};
         let Some(renderer) = self.renderer.as_mut() else { return };
-        let written = renderer.take_written_surfaces();
+        let written = &renderer.take_written_surfaces() - &self.documents.gliding();
         if written.is_empty() {
             return;
         }
@@ -135,12 +136,14 @@ impl RenderApp {
             cadence: Cadence::NextPresentation,
             reason: DemandReason::ExternalSurface,
         };
-        for (key, window_state) in &self.frame_windows.windows {
-            if window_state.render.compositor.shows_any(&written) {
-                self.frame_coordinator.submit_demand(key.native_id(), demand, now);
+        for (key, window) in &mut self.frame_windows.windows {
+            if drawing == Some(window.render.emacs_frame_id) || !window.render.compositor.shows_any(&written) { continue; }
+            window.render.mark_dirty();
+            // Nothing for one asked already. A covered one draws once shown.
+            if self.frame_coordinator.submit_demand(key.native_id(), demand, now) == PacingAction::RequestRedraw {
+                window.request_redraw();
             }
         }
-        self.frame_windows.redraw_windows_showing(&written);
     }
 
     pub(super) fn handle_about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -209,20 +212,23 @@ impl RenderApp {
         event_loop.exit();
     }
 
-    /// False if startup failed and this pass must stop. A pending result
+    /// False if startup failed or the evaluator shut down, and this pass
+    /// must stop. A pending result
     /// still lets the loop service CPU commands.
     fn poll_gpu_startup(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
-        if let Some(pending) = self.gpu_startup.take() {
+        if let Some(GpuStartup { pending, input }) = self.gpu_startup.take() {
             match pending.poll(&event_loop.create_proxy(), &mut self.gpu_workers) {
                 Ok(super::gpu_startup::GpuPoll::Pending(pending)) => {
-                    self.gpu_startup = Some(pending);
+                    self.gpu_startup = Some(GpuStartup { pending, input });
                 }
                 Ok(super::gpu_startup::GpuPoll::Ready(prepared)) => {
-                    // X11 may already have focused the mapped window while the
-                    // pending handler was withholding keyboard input.
-                    let focused = prepared.window.has_focus().then(|| prepared.window.id());
+                    let (window, focused) = (prepared.window.id(), prepared.window.has_focus());
                     self.install_wgpu(prepared);
-                    if let Some(window) = focused { self.handle_native_focus(window, true); }
+                    // Before the loop dispatches anything newer.
+                    if self.finish_startup(window, focused, input, Some(&event_loop.create_proxy())) {
+                        self.exit_render_loop(event_loop);
+                        return false;
+                    }
                 }
                 Err(error) => {
                     self.startup_error = Some(error);
@@ -323,7 +329,7 @@ impl RenderApp {
             // Poll for receipts without manufacturing a redraw.
             self.presentation_observer.dispatch_deadline(now).map(EventTime::into_instant),
             self.model_deadline(instant),
-            self.documents_busy().then(|| now.plus(super::documents::ENGINE_POLL).into_instant()),
+            self.documents_deadline(now),
             self.surface_pointers.deadline().map(EventTime::into_instant),
             self.busy_toast_deadline().map(EventTime::into_instant),
             // Last, so the line counts this pass's requests.
@@ -393,6 +399,7 @@ impl RenderApp {
             .prune_windows(|id| self.frame_windows.contains_native_id(id));
 
         let plays_move = self.render_policy.plays_move();
+        let gliding = self.documents.gliding();
         for (key, window) in &mut self.frame_windows.windows {
             let id = key.native_id();
             if window.window().is_none() {
@@ -411,7 +418,7 @@ impl RenderApp {
                 surfaces,
                 || Self::window_max_rate(window),
             );
-            let motion = window.render.motion(plays_move);
+            let motion = window.render.motion(plays_move, &gliding);
             let holds = window.lifecycle.native().is_some_and(|native| native.holds_redraws);
             let paced = self.frame_coordinator.pace_motion(id, motion, holds, || Self::window_max_rate(window), now);
             if [action, paced].contains(&PacingAction::RequestRedraw) {
@@ -450,8 +457,8 @@ impl RenderApp {
     }
 
     pub(super) fn observe_pending_content(&mut self, surface: winit::dpi::PhysicalSize<u32>) {
-        if let Some(pending) = &self.gpu_startup {
-            let window = pending.window();
+        if let Some(startup) = &self.gpu_startup {
+            let window = startup.pending.window();
             let (width, height) = super::state::emacs_pixels_from_window_size(
                 surface.width,
                 surface.height,
@@ -638,7 +645,7 @@ mod tests {
         window.render.set_current_frame(Some(FrameGlyphBuffer::with_size(800.0, 600.0)));
         window.render.set_dirty(false);
         window.render.compositor.text_animations.replace(vec![(1, logo)]);
-        assert_ne!(window.render.motion(true), crate::render_thread::motion_clock::Motion::default());
+        assert_ne!(window.render.motion(true, &std::collections::HashSet::new()), crate::render_thread::motion_clock::Motion::default());
         let tick = FrameTick { frame_time: now, estimated_interval: Duration::from_millis(6) };
         let plan = app.frame_coordinator.platform_redraw_plan(id, tick, true);
         app.frame_coordinator.finish_frame(id, &plan, SubmissionResult::Submitted, now);

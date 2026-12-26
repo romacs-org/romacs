@@ -356,10 +356,9 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
   (let* ((text (string-trim (or (plist-get event :text) "")))
          (images (plist-get event :images))
          (_ (push text romacs-agent-log--prompts))
-         (face (romacs-agent-log-rounds-you-face text))
-         (shown (romacs-agent-log-images-message (romacs-markdown-hang-items (propertize text 'face face))))
-         (head (if (plist-get event :steer) (propertize (concat (romacs-agent-glyph 'steer) " ") 'face face)
-                 ;; Its colour says whose it is; the mark says so in the text.
+         (shown (romacs-agent-log-images-message (romacs-markdown-hang-items text)))
+         (head (if (plist-get event :steer) (propertize (concat (romacs-agent-glyph 'steer) " ") 'face 'romacs-agent-log-prompt)
+                 ;; Its box says whose it is; the mark says so in the text.
                  (propertize (concat (romacs-agent-glyph 'prompt) " ") 'face 'romacs-agent-log-prompt-mark
                              'invisible t 'romacs-agent-decor t))))
     (romacs-agent-log--line event 'prompt

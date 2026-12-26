@@ -55,6 +55,33 @@ class Runner(unittest.TestCase):
         self.assertEqual(verdicts, {'tools/test_pass.py': True, 'tools/test_fail.py': False,
                                     'tools/test_empty.py': False, 'tools/test_skipped.py': False})
 
+    def test_each_end_of_a_file_is_told_apart(self):
+        """A count read from what a test printed, or a hang, a crash or an empty file taken for another end."""
+        case = 'import os, sys, time, unittest\nclass T(unittest.TestCase):\n    def test_x(self): %s\n    def test_y(self): pass\n'
+        skipped = 'import unittest\n@unittest.skip("")\nclass T(unittest.TestCase):\n    def test_x(self): pass\n'
+        subtests = 'import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        for n in 1, 2:\n            with self.subTest(n=n): %s\n'
+        set_up = 'import unittest\nclass T(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls): %s\n    def test_x(self): pass\n'
+        path = 'tools/test_it.py'
+        for text, ok, tests, failed, why in (
+                (case % 'pass', True, 2, [], None), (case % 'self.fail()', False, 2, [path], None),
+                (case % 'self.skipTest("")', True, 1, [], None),
+                (case % 'print("Ran 9 tests in 1s\\n\\nOK (skipped=9)")', True, 2, [], None),
+                (case % 'os._exit(0)', False, 0, [path], None), (case % 'os.abort()', False, 0, [path], None),
+                ('import unittest, absent\n', False, 0, [path], None),
+                (subtests % 'self.skipTest("")', True, 1, [], None), (subtests % 'self.fail()', False, 1, [path], None),
+                (set_up % 'raise unittest.SkipTest("")', False, 0, [], python_tests.EMPTY), (set_up % '0 / 0', False, 0, [path], None),
+                ('import unittest\n', False, 0, [], python_tests.EMPTY), (skipped, False, 0, [], python_tests.EMPTY),
+                (case % 'time.sleep(60)', False, 0, [path], python_tests.LATE)):
+            with self.subTest(text=text):
+                self.write(path, text)
+                row = python_tests.measure(self.root, path, timeout=2 if why == python_tests.LATE else 60)
+                self.assertEqual((row.ok, row.tests, row.why), (ok, tests, why), row.tail)
+                self.assertEqual(python_tests.totals([row]), (tests, failed, [f'{path}: {why}'] if why else []))
+
+    def test_a_name_no_module_can_have_is_tested_too(self):
+        self.write('tools/test-it.py', 'import unittest\nclass T(unittest.TestCase):\n    def test_x(self): pass\n')
+        self.assertTrue(python_tests.measure(self.root, 'tools/test-it.py').ok)
+
     def test_a_file_that_cannot_be_started_is_not_run_rather_than_failed(self):
         self.write('tools/test_pass.py', 'import unittest\nclass T(unittest.TestCase):\n    def test_x(self): pass\n')
         with mock.patch.object(python_tests, 'command', return_value=[str(self.root / 'no-such-python')]):
@@ -97,12 +124,12 @@ class Runner(unittest.TestCase):
                 gate.set()  # the busy worker goes on to what is queued
                 raise RuntimeError("can't start new thread")
             return real(thread)
-        def run(root, path):
+        def measure(root, path):
             gate.wait(5)  # the one worker is busy while the second is refused
-            return path, False, 0.0, ''
-        with mock.patch.object(python_tests, 'run', run), mock.patch.object(threading.Thread, 'start', start):
+            return python_tests.Row(path, False, 0.0, '')
+        with mock.patch.object(python_tests, 'measure', measure), mock.patch.object(threading.Thread, 'start', start):
             results = python_tests.run_all(self.root, ['a', 'b', 'c'], 2)
-        self.assertEqual([(path, ok) for path, ok, _, _ in results], [('a', False), ('b', False), ('c', None)])
+        self.assertEqual([row[:2] for row in results], [('a', False), ('b', False), ('c', None)])
         self.assertEqual(python_tests.verdict(results), 1)
 
     def test_the_exit_is_1_for_a_failure_2_for_the_runner_s_own_and_0_otherwise(self):

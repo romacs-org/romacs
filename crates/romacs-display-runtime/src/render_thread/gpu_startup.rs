@@ -122,6 +122,19 @@ pub(super) enum PendingGpu {
     },
 }
 
+/// A window whose GPU is starting, and what was typed at it meanwhile:
+/// a startup that ends without its window takes the input with it.
+pub(super) struct GpuStartup {
+    pub(super) pending: PendingGpu,
+    pub(super) input: super::startup_input::StartupInput,
+}
+
+impl From<PendingGpu> for GpuStartup {
+    fn from(pending: PendingGpu) -> Self {
+        Self { pending, input: super::startup_input::StartupInput::default() }
+    }
+}
+
 pub(super) enum GpuPoll {
     Pending(PendingGpu),
     Ready(PreparedGpu),
