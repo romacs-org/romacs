@@ -6,7 +6,8 @@
 //! stored into a cell or object it watches (`table::watch`); else it is
 //! made again from the list. The lists stay the truth: what Lisp writes
 //! to them it writes as GNU's code does.
-//! An index holds Values as bits only, read while it is current.
+//! An index holds Values as bits only, read while it is current. `fzf`'s alone
+//! outlives a collection, which marks its lists for it.
 use crate::{Result, Value, Vm, data::Conses, table::watch::Watch};
 
 pub(crate) mod custom;
@@ -80,6 +81,12 @@ impl Vm {
     pub(crate) fn list_stamp(&self, kind: Kind) -> Stamp {
         let kind = kind as usize;
         Stamp([self.forwarded.collection_epoch, self.conses.watch.stores(kind), self.objects.watch.stores(kind)])
+    }
+
+    /// `list_stamp` without the collections, for an index whose objects a
+    /// collection holds alive where they are.
+    pub(crate) fn list_stores(&self, kind: Kind) -> Stamp {
+        Stamp([0, self.conses.watch.stores(kind as usize), self.objects.watch.stores(kind as usize)])
     }
 
     /// Only private conses and objects can change. Frozen entries are

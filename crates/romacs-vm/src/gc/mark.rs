@@ -128,7 +128,8 @@ impl Vm {
     /// traces (`traced`): ROOTS and the external ones, suspended
     /// engines', the finalizers doomed, permanent symbols, terminal bindings,
     /// the escape in flight, signal handlers, the backtrace and the profiler,
-    /// GNU's C globals, the case tables, the command point and the charsets.
+    /// GNU's C globals, the case tables, the command point, the charsets
+    /// and the completion list kept for a prompt.
     fn mark_roots(&mut self, roots: &[Value], in_obarray: &[bool], minor: bool) -> Vec<Value> {
         let keep = |v: &Value| traced(*v, in_obarray);
         let mut pending: Vec<Value> = roots.iter().copied().filter(keep).collect();
@@ -158,6 +159,7 @@ impl Vm {
         pending.extend_from_slice(self.standard_cases.roots());
         pending.push(self.mutator.command_point.1);
         self.charsets.trace(&mut pending);
+        pending.extend(self.fzf_roots().filter(keep));
         if minor {
             self.store_pool.mark_minor_roots(&mut pending);
         }
