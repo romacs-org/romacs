@@ -359,14 +359,15 @@ else the last, or nil on a page without any.  It is stored nowhere."
     (when-let* ((at (romacs-page-selected))) (get-text-property at 'romacs-page-item))))
 
 (defun romacs-page--selection (focused)
-  "The selected item as `romacs-list-select-setup' asks for it, outlined when
-FOCUSED."
+  "The selected item as `romacs-list-select-setup' asks for it, a row outlined
+when FOCUSED.  A chip always is: it lies on the page itself, whose colour its
+fill has in a light theme."
   (when-let* ((at (romacs-page-selected)))
-    (let ((box (if (eq (get-text-property at 'romacs-page-stop) 'row) #'romacs-ui-inner-row #'romacs-ui-item-chip))
-          (end (romacs-page--end at)))
+    (let ((row (eq (get-text-property at 'romacs-page-stop) 'row)) (end (romacs-page--end at)))
       ;; What parts a chip from the next is no part of it.
       (list at (if (get-text-property (1- end) 'romacs-page-stop) end (previous-single-property-change end 'romacs-page-stop))
-            (funcall box (get-text-property at 'romacs-page-item) (romacs-ui-selected-face) focused)))))
+            (funcall (if row #'romacs-ui-inner-row #'romacs-ui-item-chip)
+                     (get-text-property at 'romacs-page-item) (romacs-ui-selected-face) (or focused (not row)))))))
 
 ;;;; Moving
 
