@@ -9,6 +9,7 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-log)
+  (require 'romacs-agent-log-test-page)
   (require 'romacs-agent-claude)
   (require 'romacs-agent-ui))
 
@@ -78,7 +79,7 @@ them inherits."
             romacs-agent-log--input (point-min-marker))
       (set-marker-insertion-type romacs-agent-log--end t)
       (romacs-agent-log-draw session '(:type input :text "first line\nsecond line" :request 1))
-      (goto-char (1+ (point-min)))
+      (goto-char (point-min))
       (should (looking-at "❯ first line\nsecond line"))
       (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (point) 'face)))
       (should (invisible-p (point)))
@@ -87,7 +88,7 @@ them inherits."
       (let ((box (get-text-property (point) 'romacs-block)))
         (should (plist-get (cdr box) :pad))
         (should (= (next-single-property-change (point) 'romacs-block) (pos-bol 3)))
-        (should-not (get-text-property (1- (point)) 'romacs-block)))
+        (should-not (get-text-property (pos-bol 3) 'romacs-block)))
       (should (equal (string-trim (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))
                      "first line\nsecond line")))))
 
@@ -273,7 +274,7 @@ them inherits."
 (ert-deftest romacs-agent-eye-a-blank-line-stays-empty ()
   (romacs-agent-eye-tests--chat
     (draw :type 'input :text "one\n\ntwo" :request 1)
-    (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end) "\n❯ one\n\ntwo\n\n"))))
+    (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end) "❯ one\n\ntwo\n\n"))))
 
 (ert-deftest romacs-agent-eye-a-failure-is-marked ()
   (should (string-match-p "✗ failed" (romacs-agent-rows--said-state "failed")))
@@ -289,7 +290,7 @@ them inherits."
   (romacs-agent-eye-tests--chat
     (draw :type 'thinking :text "First thought.\n\nSecond")
     (draw :type 'thinking :text " thought.\n\nThird.")
-    (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end)
+    (should (equal (romacs-agent-log-test-page)
                    "∴ First thought.\n\n∴ Second thought.\n\n∴ Third.\n"))))
 
 (ert-deftest romacs-agent-eye-copy-leaves-the-prompt-mark-out ()

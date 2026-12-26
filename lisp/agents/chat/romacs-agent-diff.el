@@ -200,28 +200,34 @@ follows it; TURN nil spans every turn."
               (let ((last (car (last checkpoints))))
                 (and (eq (nth 1 last) 'end) last)))))))
 
-(defun romacs-agent-diff--show (title root from to)
+(defun romacs-agent-diff--show (title root from to &optional file)
   "Show the change from tree FROM to tree TO of the project at ROOT in a
-change view titled TITLE, in another window than this one."
+change view titled TITLE, in another window than this one; at FILE when given."
   (require 'vc-change)
   (let ((display-buffer-overriding-action
          '((display-buffer-reuse-window display-buffer-pop-up-window) (inhibit-same-window . t))))
-    (vc-change-show root from to title)))
+    (if file (vc-change-show-file root from to (file-relative-name file root) title)
+      (vc-change-show root from to title))))
 
-(defun romacs-agent-diff-turn (session turn)
+(defun romacs-agent-diff-shows-p (session turn file)
+  "Whether `romacs-agent-diff-turn' can show what SESSION's TURN did to FILE."
+  (when-let* ((turn) (span (romacs-agent-diff--span (romacs-agent-diff--checkpoints session) turn)))
+    (file-in-directory-p file (nth 3 (car span)))))
+
+(defun romacs-agent-diff-turn (session turn &optional file)
   "Show what SESSION's TURN (its message's request id) changed in its
-project; TURN nil, what all its turns did.  A turn still running is
-compared with the project now."
+project, at FILE when given; TURN nil, what all its turns did.  A turn
+still running is compared with the project now."
   (let* ((span (or (romacs-agent-diff--span (romacs-agent-diff--checkpoints session) turn)
                    (user-error (if turn "No checkpoint of this turn" "No checkpoints in this session"))))
          (start (car span)) (end (cadr span))
          (title (format "agent diff: %s %s" (romacs-agent-title session) (if turn (format "#%d" turn) "all"))))
     (if end
-        (romacs-agent-diff--show title (nth 3 start) (nth 2 start) (nth 2 end))
+        (romacs-agent-diff--show title (nth 3 start) (nth 2 start) (nth 2 end) file)
       (romacs-agent-diff--snapshot
        session (car start) 'now
        (lambda (tree root)
-         (if tree (romacs-agent-diff--show title root (nth 2 start) tree)
+         (if tree (romacs-agent-diff--show title root (nth 2 start) tree file)
            (message "Could not read the project now")))))))
 
 (provide 'romacs-agent-diff)

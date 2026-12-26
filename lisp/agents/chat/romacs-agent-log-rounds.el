@@ -23,6 +23,7 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-quote)
+(require 'romacs-agent-log-work)
 (require 'romacs-agent-glyphs)
 (require 'romacs-ui-card)
 (require 'romacs-truncate)
@@ -40,10 +41,9 @@
   "The box of what the user said: the composer's surface, with a rail.")
 
 (defun romacs-agent-log-rounds-you (text)
-  "Open a round with TEXT, its prompt mark and body, on a box of its own.
-It stands a blank line further off than paragraphs do."
+  "Open a round with TEXT, its prompt mark and body, on a box of its own."
   (let* ((body (string-trim-left text "\n+"))
-         (text (concat "\n" (substring text 0 (- (length text) (length body)))
+         (text (concat (substring text 0 (- (length text) (length body)))
                        (romacs-ui-on-block (concat body "\n") romacs-agent-log-rounds--you-box) "\n")))
     (put-text-property 0 1 'romacs-agent-log-round t text)
     text))
@@ -72,11 +72,33 @@ that needs seeing to, whom it is from, its state, and TIME."
   "The box of what another session said: a card's edge, and no rail."
   (romacs-ui-box :face (romacs-ui-surface-face nil) :edge t :radius 8 :pad (cons romacs-agent-log-message-pad 9)))
 
+(defun romacs-agent-log-rounds--full (incoming)
+  "What RET on INCOMING shows: all of it."
+  (cons nil (or (plist-get incoming :full) (romacs-agent-log-quote-body (or (plist-get incoming :text) "")))))
+
+(defun romacs-agent-log-rounds--row (event incoming)
+  "Draw INCOMING, from EVENT, as one row of the work of the turn under way."
+  (romacs-agent-log--close-stream)
+  (romacs-agent-log--work-apart)
+  (let ((said (romacs-first-line (romacs-agent-log-quote-first-line (or (plist-get incoming :text) "")) 200)))
+    (romacs-agent-log--put-row
+     (propertize (romacs-agent-log--entry
+                  (romacs-agent-log--style-tool-row (concat (romacs-agent-log-rounds--head incoming) "  " said)) 'arrival event)
+                 'romacs-agent-log-full (romacs-agent-log-rounds--full incoming))))
+  ;; What the agent says next stands apart from it, as from a call.
+  (romacs-agent-log--ended-in 'tool))
+
 (defun romacs-agent-log-rounds-incoming (event incoming)
-  "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own
-on a card, not the user's; its first lines dim, RET shows all.  Under a subagent's
-call it is that call's, in its lines; else it opens a round, the one
-before it ended."
+  "Draw INCOMING, from EVENT, a message from elsewhere: a row while a turn
+goes on, on a card when it begins one, under a subagent's call in its lines."
+  (if (and romacs-agent-log-work--now (not (car (romacs-agent-log--where event))))
+      (romacs-agent-log-rounds--row event incoming)
+    (romacs-agent-log-rounds--card event incoming)))
+
+(defun romacs-agent-log-rounds--card (event incoming)
+  "Draw INCOMING, from EVENT: a round of its own on a card, not the user's;
+its first lines dim, RET shows all.  Under a subagent's call it is that
+call's, in its lines."
   (pcase-let* ((`(,parent . ,depth) (romacs-agent-log--where event))
                ;; One blank line before it: an arrival before ends in its own.
                (said (concat (romacs-agent-log-rounds--head incoming (plist-get event :at)) "\n"
@@ -85,8 +107,7 @@ before it ended."
                              (if parent said (romacs-ui-on-block said (romacs-agent-log-rounds--report-box)))
                              (if parent "" "\n"))))
     (let ((text (propertize (romacs-agent-log--shared-faces text)
-                            'romacs-agent-log-full (cons nil (or (plist-get incoming :full)
-                                                                 (romacs-agent-log-quote-body (or (plist-get incoming :text) "")))))))
+                            'romacs-agent-log-full (romacs-agent-log-rounds--full incoming))))
       (unless parent (put-text-property 0 1 'romacs-agent-log-round t text))
       ;; A journaled input's turn: diff and rollback read it.
       (when-let* ((request (plist-get event :request)))

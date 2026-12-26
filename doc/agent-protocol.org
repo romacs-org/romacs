@@ -859,7 +859,7 @@ Served: =send=, =answer=, =interrupt=, =start=, =select=,
 | =incoming= | =text prompt messages= (messages from other sessions) |
 | =delta= | =message text parent= (text appended to message =message=) |
 | =thinking= | =text parent= |
-| =message-end= | =message parent= (the message's deltas are all of it) |
+| =message-end= | =message parent commentary= (the message's deltas are all of it; =commentary=: its harness marks it as said between calls) |
 | =tool= | =id name state input output parent subagent= (=state=: =started=, =completed=, =failed=; =subagent=: ={title, type}= when the tool spawns a harness subagent) |
 | =tool-output= | =id text= (streamed command output, live only) |
 | =task= | =id task state background activity summary title subagent sent= (=subagent= is true for work delegated by the harness; =sent= is true for a message sent to it, which says nothing of what it does) |

@@ -187,7 +187,7 @@ Recent commits exclude commits already listed in Unpushed."
       (vc-status--insert-worktrees spec now width))
      ((memq kind '(conflict untracked unstaged staged))
       (when-let* ((files (vc-status--files kind)))
-        (let ((largest (vc-change--largest (plist-get vc-status--data :files))))
+        (let ((largest (vc-file-row-largest (plist-get vc-status--data :files))))
           (romacs-sections-insert
            (vc-status-render-heading (nth 1 spec) (nth 2 spec) (length files)
                                      (vc-status-render-file-totals files))

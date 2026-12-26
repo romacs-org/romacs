@@ -17,6 +17,7 @@
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-steps)
+(require 'romacs-agent-log-work)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-events)
 (require 'romacs-agent-submit)
@@ -107,6 +108,7 @@ drew forgotten, its markers let go, its composer kept."
   (romacs-agent-log-ahead-forget)
   (romacs-agent-log-turns-forget)
   (romacs-agent-log-steps-forget)
+  (romacs-agent-log-work-forget)
   (romacs-agent-log--writing
     (delete-region (point-min) romacs-agent-log--end))
   (setq romacs-agent-log--current nil romacs-agent-log--early nil romacs-agent-log--asks nil
@@ -190,8 +192,9 @@ end, replayed into a copy so the session is not touched."
                        (romacs-agent-log-draw session event))
                      (when-let* ((seq (plist-get event :seq))) (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))))))))
       ;; What a whole record says again is drawn from that.
-      (romacs-agent--read-journal session (lambda (record) (romacs-agent-replay-record scratch record)) from end
-                                  (romacs-agent--harness-get session :streamed-skip)))
+      (romacs-agent-log-work-at-once
+        (romacs-agent--read-journal session (lambda (record) (romacs-agent-replay-record scratch record)) from end
+                                    (romacs-agent--harness-get session :streamed-skip))))
     (romacs-agent-log--close-stream)))
 
 (defun romacs-agent-log--earlier-line (from)
@@ -236,7 +239,8 @@ returns its events, KEPT whether a rest was kept."
                 (romacs-agent-log--line nil 'error (format "%s %s is gone" (romacs-agent-glyph 'denied) (abbreviate-file-name path)) 'romacs-agent-log-denied)
               (when (and (cdr read) (not paged))
                 (romacs-agent-log--note nil (format "earlier turns are in %s" (abbreviate-file-name path))))
-              (dolist (event (car read)) (romacs-agent-log-draw session event))
+              (romacs-agent-log-work-at-once
+                (dolist (event (car read)) (romacs-agent-log-draw session event)))
               (romacs-agent-log--close-stream))
             (car read))
           kept)))
@@ -419,8 +423,8 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
                 (save-excursion
                   (goto-char (point-min))
                   (insert (romacs-agent-log--earlier-line 'transcript)))))
-            (dolist (event events)
-              (romacs-agent-log-draw session event))
+            (romacs-agent-log-work-at-once
+              (dolist (event events) (romacs-agent-log-draw session event)))
             (romacs-agent-log--close-stream)
             (setq ready t)
             events))
@@ -465,11 +469,12 @@ WINDOW, when given, says which of their events to draw."
                      (mapc draw (if window (romacs-agent-log-ring-take window event) (list event)))
                      (when-let* ((seq (plist-get event :seq)))
                        (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))))))))
-      (dolist (record records)
-        (if (hash-table-p record)
-            (romacs-agent-replay-record scratch record)
-          (romacs-agent-log--close-stream)
-          (romacs-agent-log-draw session record))))
+      (romacs-agent-log-work-at-once
+        (dolist (record records)
+          (if (hash-table-p record)
+              (romacs-agent-replay-record scratch record)
+            (romacs-agent-log--close-stream)
+            (romacs-agent-log-draw session record)))))
     (unless keep-stream (romacs-agent-log--close-stream))))
 
 (defun romacs-agent-log--sync-asks (session)
@@ -541,7 +546,7 @@ FROM, nil at the session's start."
   (let* ((width (romacs-agent-log-fit-width))
          (text-map romacs-agent-log--text-map)
          (descriptive romacs-markdown-link-descriptive)
-         (thinking nil) (prompts nil)
+         (thinking nil) (prompts nil) (works nil)
          (text (with-temp-buffer
                  (if romacs-agent-log-page-init-function
                      (funcall romacs-agent-log-page-init-function)
@@ -554,7 +559,7 @@ FROM, nil at the session's start."
                              romacs-agent-log--end (point-max-marker)
                              romacs-agent-log--input (point-max-marker))
                  (set-marker-insertion-type romacs-agent-log--end t)
-                 (funcall draw)
+                 (romacs-agent-log-work-at-once (funcall draw))
                  (romacs-agent-log--close-stream)
                  ;; Its last turn may go on below, with a step list of its own.
                  (romacs-agent-log-steps-end)
@@ -562,7 +567,8 @@ FROM, nil at the session's start."
                  ;; is settled, and one still waited on has its block at
                  ;; the chat's end (`romacs-agent-log--sync-asks').
                  (dolist (id (mapcar #'romacs-agent-log-ask-id romacs-agent-log--asks)) (romacs-agent-log--settle-ask id))
-                 (setq thinking romacs-agent-log--thinking-applied prompts romacs-agent-log--prompts)
+                 (setq works (romacs-agent-log-work-carry)
+                       thinking romacs-agent-log--thinking-applied prompts romacs-agent-log--prompts)
                  (buffer-substring (point-min) romacs-agent-log--end))))
     (when thinking (romacs-agent-log--ensure-thinking-display))
     ;; M-p may hold cells of the chat's own: they stay.
@@ -573,7 +579,9 @@ FROM, nil at the session's start."
       (romacs-agent-log--writing
         (save-excursion
           (goto-char (romacs-agent-log--begin-at from))
-          (insert text)
+          (let ((at (point)))
+            (insert text)
+            (save-excursion (romacs-agent-log-work-adopt works at (copy-marker (point)))))
           ;; A rollback either side of the new page's start reaches over it.
           (romacs-agent-log-turns--dim-above (point)))))))
 

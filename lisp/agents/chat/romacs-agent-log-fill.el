@@ -44,9 +44,9 @@
   "Resolve ANCHOR from `romacs-agent-log--pos-anchor' in the refilled chat."
   (pcase anchor
     (`(composer . ,off) (min (point-max) (+ romacs-agent-log--input (max 0 off))))
-    (`(at . ,coord) (or (romacs-agent-log--find-at coord) (point-min)))
+    (`(at . ,coord) (romacs-agent-log-work-at (or (romacs-agent-log--find-at coord) (point-min))))
     (`(line . ,n)
-     (save-excursion (goto-char (point-min)) (forward-line (max 0 (1- n))) (point)))
+     (romacs-agent-log-work-at (save-excursion (goto-char (point-min)) (forward-line (max 0 (1- n))) (point))))
     (_ (point-max))))
 
 (defun romacs-agent-log--save-windows ()

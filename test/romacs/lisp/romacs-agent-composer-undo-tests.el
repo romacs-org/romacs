@@ -26,7 +26,7 @@
           (let ((transcript (buffer-substring-no-properties (point-min) romacs-agent-log--end))
                 (last-command 'self-insert-command)
                 (this-command 'undo))
-            (should (equal transcript "Reply continues streaming\n"))
+            (should (equal transcript " \n\nReply continues streaming\n"))
             (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max))
                            "draft tail"))
             (call-interactively #'undo)

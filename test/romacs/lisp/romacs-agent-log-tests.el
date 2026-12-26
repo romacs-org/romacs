@@ -13,6 +13,7 @@
   (require 'romacs-agent)
   (require 'romacs-agent-claude)
   (require 'romacs-agent-log)
+  (require 'romacs-agent-log-test-page)
   (require 'romacs-agent-menu)
   (require 'romacs-agent-board))
 
@@ -44,7 +45,7 @@
     (load (expand-file-name "vm/window-change.el" lisp) nil t)))
 
 (defun romacs-agent-log-tests--transcript ()
-  (buffer-substring-no-properties (point-min) romacs-agent-log--end))
+  (romacs-agent-log-test-page))
 
 (defun romacs-agent-log-tests--input (&rest pairs)
   (let ((table (make-hash-table :test #'equal)))
@@ -73,8 +74,8 @@ them inherits."
       (should (string-match-p "wc -l notes.txt" text))
       ;; The output under its call, before what followed the call.
       (should (string-match-p "\\$ wc -l notes.txt · 2 notes.txt\n\nRunning it now." text))
-      ;; Its rule says how long and when; what it cost is RET away.
-      (should (string-match-p "✻ 9s · [0-9][0-9]:[0-9][0-9]" text))
+      ;; Its work's line says how long and when; what it cost is on hover.
+      (should (string-match-p "▸ Work .*1.*9s · [0-9][0-9]:[0-9][0-9]\n" (buffer-string)))
       (should-not (string-search "0.12" text)))))
 
 (ert-deftest romacs-agent-log-streams-without-blank-trails ()
@@ -89,7 +90,7 @@ them inherits."
     (draw :type 'message-end)
     (draw :type 'input :text "next")
     (should (equal (romacs-agent-log-tests--transcript)
-                   "∴ I think.\n\nPara one.\n\nPara two.\n\n\n❯ next\n\n"))))
+                   "∴ I think.\n\nPara one.\n\nPara two.\n\n❯ next\n\n"))))
 
 (ert-deftest romacs-agent-log-work-and-the-turns-end-stand-apart ()
   ;; A blank line between the agent's words and the work after them, and
@@ -102,7 +103,7 @@ them inherits."
       (draw :type 'delta :text "Two calls.")
       (draw :type 'message-end)
       (draw :type 'done :duration 9)
-      (should (equal (romacs-agent-log-tests--transcript) "I look.\n\n$ ls\n$ pwd\n\nTwo calls.\n\n✻ 9s\n")))))
+      (should (equal (romacs-agent-log-tests--transcript) "I look.\n\n$ ls\n$ pwd\n\nTwo calls.\n\n")))))
 
 (ert-deftest romacs-agent-log-tool-rows-mark-failures ()
   (romacs-agent-log-tests--with
@@ -646,13 +647,23 @@ IDS, `started' and `ended', units of SEQ starting and ending `t9'."
     (draw :type 'input :text "one")
     (draw :type 'tool :state 'started :id "t" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
     (draw :type 'input :text "two")
-    (goto-char (point-min))
-    (romacs-agent-log-next 1)
-    (should (eq (get-text-property (point) 'romacs-agent-log-entry) 'tool))
-    (romacs-agent-log-next 1)
-    (should (eq (get-text-property (point) 'romacs-agent-log-entry) 'prompt))
-    (romacs-agent-log-previous 1)
-    (should (eq (get-text-property (point) 'romacs-agent-log-entry) 'tool))))
+    (cl-flet ((goes (n) (romacs-agent-log-next n) (get-text-property (point) 'romacs-agent-log-entry)))
+      (goto-char (point-min))
+      ;; Past a turn's work, and through it once it is open.
+      (should (eq (goes 1) 'work))
+      (should (eq (goes 1) 'prompt))
+      (should (eq (goes -1) 'work))
+      (romacs-agent-log-open)
+      (should (eq (goes 1) 'tool))
+      (should (eq (goes 1) 'prompt))
+      (should (eq (goes -1) 'tool))
+      ;; A prompt after a blank line begins at its mark, which is hidden.
+      (draw :type 'delta :text "Done.")
+      (draw :type 'done :duration 1)
+      (draw :type 'input :text "three")
+      (goto-char (point-max))
+      (should (eq (goes -1) 'prompt))
+      (should (looking-at-p "❯ three")))))
 
 ;; Sol review round 1 (2026-11-19).
 
@@ -664,7 +675,7 @@ IDS, `started' and `ended', units of SEQ starting and ending `t9'."
     (draw :type 'input :text "two")
     (goto-char (point-min))
     (romacs-agent-log-next-prompt 1)
-    (should (looking-at-p "\n+❯ two"))
+    (should (looking-at-p "❯ two"))
     ;; Past the last prompt: said, never a hang.
     (should-error (romacs-agent-log-next-prompt 1) :type 'user-error)
     (goto-char (point-min))
@@ -1503,7 +1514,7 @@ whether that is the chat's end."
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "w" :name "WebSearch" :input (romacs-agent-log-tests--input))
     (draw :type 'tool :state 'completed :id "w" :input (romacs-agent-log-tests--input "query" "romacs") :output "found")
-    (goto-char (point-min))
+    (romacs-agent-log-test-unfold)
     (should (equal (gethash "query" (car (get-text-property (point) 'romacs-agent-log-full))) "romacs"))))
 
 ;; Sol review round 3.
@@ -1514,15 +1525,15 @@ whether that is the chat's end."
     (draw :type 'tool :state 'started :id "b" :name "WebSearch" :input (romacs-agent-log-tests--input))
     (draw :type 'tool :state 'completed :id "a" :input (romacs-agent-log-tests--input "query" "one") :output "A")
     (draw :type 'tool :state 'completed :id "b" :input (romacs-agent-log-tests--input "query" "two") :output "B")
-    (goto-char (point-min))
+    (romacs-agent-log-test-unfold)
     (should (equal (gethash "query" (car (get-text-property (point) 'romacs-agent-log-full))) "one"))
     ;; Each row says its own query and what came of it.
     (goto-char (search-forward "◍ one · A"))
     (goto-char (match-beginning 0))
     (should (equal (gethash "query" (car (get-text-property (point) 'romacs-agent-log-full))) "one"))
     (should (search-forward "◍ two · B" nil t))
-    (goto-char (point-min))
-    (romacs-agent-log-next 2)
+    (romacs-agent-log-test-unfold)
+    (romacs-agent-log-next 1)
     (should (equal (gethash "query" (car (get-text-property (point) 'romacs-agent-log-full))) "two"))))
 
 (ert-deftest romacs-agent-log-work-ended-first-closes-with-its-call ()
@@ -2228,16 +2239,16 @@ none when dropped.")
 
 (ert-deftest romacs-agent-log-blank-lines-are-one ()
   (romacs-agent-log-tests--with
-    ;; Two prompts, two rounds: the air a round opens after between them.
+    ;; Two prompts, two rounds.
     (draw :type 'input :text "one" :request 1)
     (draw :type 'input :text "two" :request 2)
-    (should (equal (romacs-agent-log-tests--transcript) "\n❯ one\n\n\n❯ two\n\n"))
+    (should (equal (romacs-agent-log-tests--transcript) "❯ one\n\n❯ two\n\n"))
     ;; Thinking of line breaks only, a call, then the reply: no trace of
     ;; the thinking, one blank line before the reply.
     (draw :type 'thinking :text "\n\n")
     (draw :type 'tool :state 'started :id "t1" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
     (draw :type 'delta :text "Done.")
-    (should (string-match-p "\\`\n❯ one\n\n\n❯ two\n\n\\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "\\`❯ one\n\n❯ two\n\n\\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-rounds-arrival-without-its-call-is-top-level ()
   ;; Its parent call never drawn: a round of its own at the top level.

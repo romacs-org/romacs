@@ -159,6 +159,7 @@ position, a function as `fn'."
              'keymap))
         ((hash-table-p value) (cons 'hash (sort (let (pairs) (maphash (lambda (k v) (push (cons k (romacs-agent-log-golden-tests--plain v)) pairs)) value) pairs)
                                                  (lambda (a b) (string< (format "%S" (car a)) (format "%S" (car b)))))))
+        ((recordp value) (type-of value))
         ((markerp value) (cons 'marker (marker-position value)))
         ((stringp value) (substring-no-properties value))
         ((and (functionp value) (not (symbolp value))) 'fn)

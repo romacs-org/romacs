@@ -263,6 +263,10 @@
                  (lambda (&rest args) (or from (apply tail args)))))
         (romacs-agent-log-source-fill romacs-agent-log-local session))
       (when earlier (romacs-agent-log-source-earlier romacs-agent-log-local session))
+      ;; Without the lines of its turns' work, which stand a blank line off
+      ;; what is above them.
+      (while-let ((work (text-property-any (point-min) romacs-agent-log--end 'romacs-agent-log-entry 'work)))
+        (let ((inhibit-read-only t)) (goto-char work) (delete-region work (pos-bol 3))))
       (buffer-substring (point-min) romacs-agent-log--end))))
 
 (defun romacs-agent-fill-skip-tests--fill (session from earlier &optional no-skip)
@@ -303,7 +307,7 @@ EXPECTED, when given with identical text, supplies the original faces."
 
 (defun romacs-agent-fill-skip-tests--without-duplicate (baseline suffix)
   "Drop one leading SUFFIX before its whole block in BASELINE."
-  (let* ((body (1+ (string-search "\n" baseline)))
+  (let* ((body (string-match "[^\n]" baseline (string-search "\n" baseline)))
          (mark (concat (romacs-agent-glyph 'thinking) " "))
          (start (if (string-prefix-p mark (substring baseline body)) (+ body (length mark)) body))
          (end (+ start (length suffix))))
@@ -535,7 +539,7 @@ EXPECTED, when given with identical text, supplies the original faces."
               (fill (romacs-agent-fill-skip-tests--opening-fill session from))
               (chat (car fill))
               (header (substring-no-properties (romacs-agent-log--earlier-line place))))
-         (should (equal (substring-no-properties chat) (concat header body)))
+         (should (equal (substring-no-properties chat) (concat header "\n" body)))
          (romacs-agent-fill-skip-tests--equal chat baseline 'claude duplicate)
          (should-not (cdr fill))
          (should (equal (romacs-agent-message session) id)))))))
@@ -574,7 +578,7 @@ EXPECTED, when given with identical text, supplies the original faces."
                           (romacs-agent-fill-skip-tests--claude-text-message "msg-b" reply))))
     (romacs-agent-fill-skip-tests--check-live-window
      store records "msg-b" (cadr first)
-     (concat (cadr first) "\n\n\n❯ Continue the inventory\n\n"
+     (concat (cadr first) "\n\n❯ Continue the inventory\n\n"
              (apply #'concat reply) "\n"))))
 
 (romacs-agent-fill-skip-tests--case live-window-last-block-whole (harness store claude)

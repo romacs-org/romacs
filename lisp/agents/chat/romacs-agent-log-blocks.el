@@ -50,8 +50,9 @@ and its thinking or work, and after a quote."
                "\n")))
     (romacs-agent-log--put nl)
     (setf (romacs-agent-log-stream-start stream) start
-          (romacs-agent-log-stream-at stream) (copy-marker start t)))
-  (setq romacs-agent-log--root-kind (romacs-agent-log-stream-kind stream)))
+          (romacs-agent-log-stream-at stream) (copy-marker start t))
+    (setq romacs-agent-log--root-kind (romacs-agent-log-stream-kind stream))
+    (funcall romacs-agent-log--entry-function romacs-agent-log--root-kind (marker-position start))))
 
 (defun romacs-agent-log--stream-root (kind text &optional at)
   "Stream TEXT of KIND at the transcript's end, tagged with transcript
@@ -339,16 +340,23 @@ shows all of it.  A bounded part of TEXT is read, its end for the outcome."
       (let ((outcome (romacs-agent-log--outcome (substring text (- size (min size limit))) limit)))
         (concat (string-trim-right (truncate-string-to-width row (- limit (string-width outcome) 1))) "…" outcome)))))
 
+(defconst romacs-agent-log--outcome-regexp " · [^·\n\r]+\\'\\| +\\+[0-9]+\\(?: −[0-9]+\\)?\\(?: [^ [:alnum:]]+\\)?\\'"
+  "What a row says last: its lines, or those changed and their bar.")
+
 (defun romacs-agent-log--outcome (row limit)
   "What ROW, cut to LIMIT columns, says last: its outcome, unless that is long."
-  (let ((outcome (if (string-match " · [^·\n\r]+\\'" row) (match-string 0 row) "")))
+  (let ((outcome (if (string-match romacs-agent-log--outcome-regexp row) (match-string 0 row) "")))
     (if (<= (string-width outcome) (/ limit 2)) outcome "")))
+
+(defun romacs-agent-log--row-width (row)
+  "The columns ROW takes: a block of a bar, drawn from another font, up to two."
+  (+ (string-width row) (cl-count-if (lambda (char) (<= #x2580 char #x25ff)) row)))
 
 (defun romacs-agent-log--row-cut (row limit)
   "What ROW leaves out to fit LIMIT columns, (FROM . TO), nil when it fits."
-  (when (> (string-width row) limit)
+  (when (> (romacs-agent-log--row-width row) limit)
     (let ((outcome (romacs-agent-log--outcome row limit)))
-      (cons (length (string-trim-right (truncate-string-to-width row (- limit (string-width outcome) 1))))
+      (cons (length (string-trim-right (truncate-string-to-width row (- limit (romacs-agent-log--row-width outcome) 1))))
             (- (length row) (length outcome))))))
 
 (defun romacs-agent-log--fit-row (at width)

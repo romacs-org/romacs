@@ -155,7 +155,7 @@ Return nil when DATA is nil."
         (string-join
          (delq nil
                (list (when (or (> added 0) (> deleted 0))
-                       (vc-change--counts added deleted))
+                       (vc-file-row-counts added deleted))
                      (propertize (format "%d %s" count (if (= count 1) "file" "files")) 'face 'vc-status-label)
                      (when (> conflicts 0)
                        (propertize (format "%d %s" conflicts (if (= conflicts 1) "conflict" "conflicts"))
@@ -374,7 +374,7 @@ it, ruled to the edge: a function of whether the section is open, for
   "Return `+N −M' for FILES when any line counts are known, else nil."
   (let ((totals (vc-change--totals files)))
     (when (or (> (car totals) 0) (> (cdr totals) 0))
-      (vc-change--counts (car totals) (cdr totals)))))
+      (vc-file-row-counts (car totals) (cdr totals)))))
 
 ;;;; Commit and stash rows
 
