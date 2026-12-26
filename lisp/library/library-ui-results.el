@@ -92,7 +92,7 @@ out again, in a way that takes several times as long for each key."
 
 (defun library-ui-results--chip (tag)
   "TAG in a box, and a space."
-  (concat (romacs-ui-tag (propertize tag 'face 'library-ui-tag) :face 'library-ui-tag-surface :bleed '(0 . -3)) " "))
+  (concat (romacs-ui-tag (propertize tag 'face 'library-ui-tag) :face 'library-ui-tag-surface :edge nil :bleed '(0 . -5)) " "))
 
 (defun library-ui-results--chips (tags layout)
   "Those of TAGS that fit in LAYOUT, or nil: short ones first, else a long one cut."
