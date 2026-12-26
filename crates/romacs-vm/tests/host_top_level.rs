@@ -164,6 +164,8 @@ fn a_debug_event_waits_for_the_display_s_own_lisp_to_end() {
     eval(&mut vm, "(progn (setq debug-on-event 'sigusr2 debugger (lambda (&rest _) (push 'debugger t-log)))
         (add-hook 'window-state-change-functions (lambda (_) (dotimes (_ 1000000)) (push 'ran t-log)))
         (split-window))");
+    // A new VM starts busy, as in a command; the GUI clears that before its loop.
+    vm.leave_busy();
     debug_signal(&vm);
     assert_eq!(vm.run_redisplay_turn(TurnId(1)).unwrap(), None);
     assert_eq!(eval(&mut vm, "t-log"), "(ran)");
