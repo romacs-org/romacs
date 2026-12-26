@@ -71,11 +71,23 @@
 
 ;;; What observe lists
 
+(defun romacs-mcp-dogfood--check-buffer-summary ()
+  "Check that the default inventory counts conversations without naming them."
+  (let* ((summary (romacs-mcp-session--buffers (romacs-mcp--object)))
+         (kinds (gethash "byKind" summary)))
+    (should (hash-table-p summary))
+    (should (>= (gethash "agent" kinds 0) 1))
+    (should (>= (gethash "chat" kinds 0) 1))
+    (should (>= (gethash "mail" kinds 0) 4))
+    (should-not (string-search "someone@example.org" (json-serialize summary)))
+    (should-not (string-search "Private subject" (json-serialize summary)))))
+
 (ert-deftest romacs-mcp-dogfood-observe-buffers ()
   (let* ((view (generate-new-buffer "*Message: Private subject*"))
          (html (generate-new-buffer "*Mail HTML: Private subject*"))
+         (draft (generate-new-buffer "*agent: a private draft*"))
          (plain (generate-new-buffer "plain-notes"))
-         (conversations (list view html (get-buffer-create "*agent: a private chat*")
+         (conversations (list view html draft (get-buffer-create "*agent: a private chat*")
                               (get-buffer-create "*-jabber-chat-someone@example.org*")
                               (get-buffer-create "*notmuch-search-inbox*"))))
     (unwind-protect
@@ -85,15 +97,9 @@
           (with-current-buffer plain (setq-local major-mode 'romacs-browser-mode))
           (with-current-buffer html
             (setq-local major-mode 'romacs-browser-mode romacs-mail-html-view-mode t))
-          ;; By default only how many of each kind.
-          (let* ((summary (romacs-mcp-session--buffers (romacs-mcp--object)))
-                 (kinds (gethash "byKind" summary)))
-            (should (hash-table-p summary))
-            (should (>= (gethash "agent" kinds 0) 1))
-            (should (>= (gethash "chat" kinds 0) 1))
-            (should (>= (gethash "mail" kinds 0) 3))
-            (should-not (string-search "someone@example.org" (json-serialize summary)))
-            (should-not (string-search "Private subject" (json-serialize summary))))
+          (with-current-buffer draft
+            (setq-local major-mode 'message-mode romacs-mail-compose-minor-mode t))
+          (romacs-mcp-dogfood--check-buffer-summary)
           ;; Names when asked; conversations only when asked for.
           (let ((public (names "buffers" t))
                 (private (names "buffers" t "private" t)))
@@ -110,7 +116,11 @@
           ;; A user-chosen title can also match another kind's naming convention.
           (with-current-buffer view (rename-buffer "*agent: a private reply*"))
           (should (equal (names "bufferKind" "agent") '("*agent: a private chat*")))
-          (should (member (buffer-name view) (names "bufferKind" "mail"))))
+          (should (member (buffer-name view) (names "bufferKind" "mail")))
+          (should (member (buffer-name draft) (names "bufferKind" "mail")))
+          (with-current-buffer draft (rename-buffer "*-jabber-private-draft*"))
+          (should-not (member (buffer-name draft) (names "bufferKind" "chat")))
+          (should (member (buffer-name draft) (names "bufferKind" "mail"))))
       (mapc #'kill-buffer (cons plain conversations)))))
 
 (ert-deftest romacs-mcp-dogfood-help-and-instructions ()

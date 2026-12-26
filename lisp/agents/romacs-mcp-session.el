@@ -294,8 +294,9 @@ only when asked for.")
   "BUFFER's kind: agent, chat, mail, file, directory, process or other;
 PROCESSES is the set of buffers a process has."
   (with-current-buffer buffer
-    ;; A renamed Mail view can match the agent or chat prefixes below.
+    ;; Renamed Mail views and drafts can match the agent or chat prefixes below.
     (cond ((or (bound-and-true-p romacs-mail-html-view-mode)
+               (bound-and-true-p romacs-mail-compose-minor-mode)
                (derived-mode-p '(romacs-mail-home-mode romacs-mail-search-mode
                                  romacs-mail-tree-mode romacs-mail-show-mode)))
            "mail")
