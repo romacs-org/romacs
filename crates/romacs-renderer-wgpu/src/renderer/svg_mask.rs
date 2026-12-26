@@ -6,6 +6,7 @@
 //! pipeline.  The landing's wordmark (wordmark.rs) keeps masks of its own and
 //! draws through the same pass.
 
+use romacs_display_protocol::image::{AxisSize, ImageSizeSpec};
 use romacs_display_protocol::px;
 use super::WgpuRenderer;
 use super::layer_media::textured_quad_vertices;
@@ -150,11 +151,13 @@ impl WgpuRenderer {
     }
 
     /// SVG rasterized into a mask to sample, in the pixels the decoder gave
-    /// it: fewer than SVG's extent past the largest raster.
+    /// it: fewer than SVG's extent past its largest raster or the device's
+    /// largest texture.
     pub(super) fn rasterize_mask(&self, svg: &str) -> Option<wgpu::BindGroup> {
+        let largest = AxisSize::AtMost(self.device.limits().max_texture_dimension_2d);
         let pixels = romacs_imaging::svg::decode(
             svg.as_bytes(),
-            romacs_display_protocol::ImageSizeSpec::default(),
+            ImageSizeSpec::new(largest, largest),
             romacs_display_protocol::ImageRotation::None,
             romacs_display_protocol::ImageRealization::default(),
             ImageColorContext::default().with_background_policy(ImageBackgroundPolicy::Transparent),

@@ -179,4 +179,16 @@ mod tests {
         }
         assert!(rests.len() < WORD_SLOTS, "{} masks, and one for a word beside it", rests.len());
     }
+
+    /// A GPU whose textures are smaller than the decoder's largest raster
+    /// gets a mask it can hold.
+    #[test]
+    fn a_mask_fits_the_devices_largest_texture() {
+        let limits = wgpu::Limits { max_texture_dimension_2d: 2048, ..wgpu::Limits::downlevel_defaults() };
+        let (device, queue) = crate::gpu_policy::test_gpu::device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() })
+            .expect("GPU required");
+        let mut renderer = WgpuRenderer::offscreen(device.into(), queue.into());
+        assert_eq!(renderer.device.limits().max_texture_dimension_2d, 2048);
+        assert!(renderer.word_mask(Rest { height: 450.0, offset: kurbo::Vec2::ZERO }).is_some());
+    }
 }
