@@ -297,6 +297,7 @@ PROCESSES is the set of buffers a process has."
     ;; Renamed Mail views and drafts can match the agent or chat prefixes below.
     (cond ((or (bound-and-true-p romacs-mail-html-view-mode)
                (bound-and-true-p romacs-mail-compose-minor-mode)
+               (bound-and-true-p romacs-mail-raw-view)
                (derived-mode-p '(romacs-mail-home-mode romacs-mail-search-mode
                                  romacs-mail-tree-mode romacs-mail-show-mode)))
            "mail")
