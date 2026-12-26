@@ -4,7 +4,7 @@
 ;;; Commentary:
 ;; Public entry points into the `mail' subsystem for external callers such
 ;; as `romacs-agent-mail': account maildir resolution, cached folders,
-;; body/crypto decoding, and read-only inspection of open mail views.
+;; body/crypto decoding, and opening and inspecting mail views.
 
 ;;; Code:
 
@@ -12,10 +12,17 @@
 (require 'romacs-mail)
 
 (declare-function romacs-mail-show--compute-body-data "romacs-mail-message" (msg))
+(declare-function romacs-mail-show--open "romacs-mail-show" (thread &optional one))
+(declare-function romacs-mail-show--take "romacs-mail-show" (msgs err mark-read))
+(declare-function romacs-mail-show-mode "romacs-mail-show" ())
 (declare-function romacs-mail-show-flat "romacs-mail-show" (thread-id &optional keep-unread terms))
 (declare-function romacs-mail-show "romacs-mail-show" (thread-id &optional query single terms))
 
 (defvar romacs-mail--folders)
+(defvar romacs-mail-show--message-id)
+(defvar romacs-mail-show--messages)
+(defvar romacs-mail-show--tree)
+(defvar romacs-mail-show--expanded)
 
 (defun romacs-mail-account-maildir (name maildir &optional root)
   "Return normalized MAILDIR path for account NAME relative to ROOT."
@@ -46,9 +53,55 @@
    (lambda (buf)
      (when-let* ((ctx (romacs-mail-view-context buf))
                  ((member (plist-get ctx :kind) '("show" "tree"))))
-       (or (and thread (equal (plist-get ctx :thread) thread))
+       (or (and thread (equal (plist-get ctx :thread) thread)
+                (not (buffer-local-value 'romacs-mail-show--message-id buf)))
            (and message (equal (plist-get ctx :message) message)))))
    (buffer-list)))
+
+(defun romacs-mail--standalone-buffer (msg folded)
+  "Find a standalone view already showing MSG with the requested FOLDED state."
+  (let ((name (romacs-mail-name msg)))
+    (cl-find-if
+     (lambda (buf)
+       (with-current-buffer buf
+         (and (eq major-mode 'romacs-mail-show-mode)
+              (equal name romacs-mail-show--message-id)
+              (not romacs-mail-show--tree)
+              romacs-mail-show--messages
+              (eq folded (not (gethash name romacs-mail-show--expanded)))
+              (cl-every (lambda (key)
+                          (equal (gethash key msg) (gethash key (car romacs-mail-show--messages))))
+                        '("digest" "path" "thread" "tags")))))
+     (buffer-list))))
+
+(defun romacs-mail--new-message-buffer (msg folded wanted-p)
+  "Render MSG alone, initially FOLDED if requested.  Discard it if WANTED-P lapses."
+  (let ((buf (generate-new-buffer "*romacs-mail-message: loading*"))
+        (name (romacs-mail-name msg)) keep)
+    (unwind-protect
+        (with-current-buffer buf
+          (romacs-mail-show-mode)
+          (romacs-mail-show--open name name)
+          (when folded (setq romacs-mail-show--expanded (make-hash-table :test #'equal)))
+          (when (funcall wanted-p)
+            (romacs-mail-show--take (list msg) nil nil)
+            (when (and (eq msg (car romacs-mail-show--messages)) (funcall wanted-p))
+              (setq keep buf))))
+      (unless keep (kill-buffer buf)))))
+
+(defun romacs-mail-open-message-buffer (msg decrypt wanted-p)
+  "Return a standalone view of the daemon's MSG while WANTED-P still holds.
+Leave windows and unread tags alone.  Without DECRYPT keep signed and
+encrypted bodies folded until the user explicitly opens them."
+  (require 'romacs-mail-show)
+  (let ((name (romacs-mail-name msg))
+        (folded (and (not decrypt)
+                     (or (eq (gethash "encrypted" msg) t) (eq (gethash "signed" msg) t)))))
+    (unless (and (stringp name) (not (equal name (romacs-mail-message-id name))))
+      (user-error "Mail reply has no stamped name"))
+    (when (funcall wanted-p)
+      (or (romacs-mail--standalone-buffer msg folded)
+          (romacs-mail--new-message-buffer msg folded wanted-p)))))
 
 (defun romacs-mail-open-thread-buffer (thread &optional query keep-unread)
   "Open the thread of the mail THREAD and return its buffer.
