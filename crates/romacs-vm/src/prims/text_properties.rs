@@ -1,17 +1,15 @@
 //! Bulk edits reuse native annotation storage to preserve run ordering.
+use super::change::{self, Resume, position};
 use super::{Fault, Leaf, Next, Step, Value};
 use crate::buffer::PropertyEdit;
 use crate::prim::leaf::{PropertyBegin, Retry};
 
 // Saved registers of a property change waiting on its hooks:
-//   [KIND, BEG, END, ARG, BUFFER, CHARS, PLIST, START, END-MARKER, POSITION, LENGTH, INHIBITED]
+//   [KIND, BEG, END, ARG, BUFFER, CHARS, PLIST, START, END-MARKER, POSITION, LENGTH]
 // KIND is 0 add, 1 set, 2 remove, 3 put, 4/5 face prepend/append, 6
 // remove-list; BEG and END the validated positions (markers the hooks move
 // do not move the edit); ARG the plist, the names to remove as a list, or
-// the face; then GNU's retry state (Retry) and whether modification hooks
-// were inhibited. The hooks run in Lisp (romacs--before-change, which
-// returns the overlay hooks it met, and romacs--after-change in
-// lisp/vm/insdel.el); these registers are traced.
+// the face; then GNU's retry state (Retry).
 fn edit_of(cx: &Leaf<'_>, kind: usize, arg: Value) -> PropertyEdit {
     match kind {
         0 | 3 => PropertyEdit::Add(arg),
@@ -38,46 +36,33 @@ fn property_edit(cx: &mut Leaf<'_>, kind: usize, edit: &PropertyEdit, start: Val
     let kind = Value::expect_fixnum(kind);
     match cx.property_begin(edit, start, end, object)? {
         PropertyBegin::Done(value) => Ok(Step::Done(if put { Value::NIL } else { value })),
-        PropertyBegin::Hooks { retry, .. } if super::insdel::half_missing(cx)? => {
-            // The Lisp half first; the change is then planned afresh.
-            for marker in [retry.start, retry.end] {
-                if marker != Value::NIL { cx.release_watch(marker)?; }
-            }
-            let arg = arg(cx);
-            super::insdel::install_half(cx, replan, vec![kind, start, end, arg, object])
-        }
         PropertyBegin::Hooks { buffer, start: beg, end: stop, prepared, retry } => {
-            let arg = arg(cx);
-            let hooks = cx.list(&prepared.modification_hooks);
-            let undoable = Value::from_bool(prepared.undo_notice_due());
-            let (b, e) = (Value::expect_fixnum(beg), Value::expect_fixnum(stop));
-            let chars = cx.bigint(retry.chars.into());
-            Ok(Step::Call { f: cx.intern("romacs--before-change"), args: vec![buffer, b, e, hooks, undoable], then: changed,
-                saved: vec![kind, b, e, arg, buffer, chars, retry.plist, retry.start, retry.end,
-                    Value::expect_fixnum(retry.position), Value::expect_fixnum(retry.length),
-                    Value::from_bool(prepared.inhibited)] })
+            // The hooks run in the text's buffer (textprop.c:85).
+            if buffer != cx.current_buffer()? {
+                cx.hold_current_buffer();
+                cx.return_to_buffer(buffer)?;
+            }
+            let caller = [kind, Value::expect_fixnum(beg), Value::expect_fixnum(stop), arg(cx), buffer,
+                cx.bigint(retry.chars.into()), retry.plist, retry.start, retry.end,
+                Value::expect_fixnum(retry.position), Value::expect_fixnum(retry.length)];
+            let next = change::before_then(cx, beg, stop, None, &prepared, Resume::PropertyEdit, &caller);
+            change::unbound_if_done(cx, next)
         }
     }
 }
 
-fn replan(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    property_change(cx, saved[0].saved_index(), saved[1], saved[2], saved[3], saved[4])
-}
-
-fn changed(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
+/// The before entry's continuation: [PRESERVE, OVERLAYS, REGISTERS..].
+pub(super) fn changed(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
+    let (overlays, saved) = (resumed[1], &resumed[2..]);
     let kind = saved[0].saved_index();
     let edit = edit_of(cx, kind, saved[3]);
     let chars = cx.bigint_value(saved[5]).and_then(|n| u64::try_from(n).ok()).expect("chars register");
-    let retry = Retry { chars, plist: saved[6], start: saved[7], end: saved[8],
-        position: super::change::position(saved[9])?, length: super::change::position(saved[10])?, hooks: saved[11] == Value::NIL };
+    let retry = Retry { chars, plist: saved[6], start: saved[7], end: saved[8], position: position(saved[9])?, length: position(saved[10])? };
     let Some((beg, end)) = cx.property_finish(&edit, saved[1], saved[2], saved[4], &retry, kind != 6)? else {
         return Ok(Step::Done(Value::NIL));
     };
-    let overlays = super::insdel::found_overlays(cx, before);
-    let args = vec![saved[4], Value::expect_fixnum(beg), Value::expect_fixnum(end), Value::expect_fixnum(end - beg),
-        Value::NIL, Value::NIL, overlays];
-    let then = if matches!(kind, 3..=5) { super::RETURN_NIL } else { super::RETURN_TRUE };
-    Ok(Step::Call { f: cx.intern("romacs--after-change"), args, then, saved: vec![] })
+    let value = Value::from_bool(!matches!(kind, 3..=5));
+    change::after_then(cx, beg, end, end - beg, overlays, Resume::Saved, &[value])
 }
 
 defsubr! { name = "add-text-properties", gnu = "textprop.c:1296", effect = Global,

@@ -629,7 +629,7 @@ impl Vm {
     fn map_test_fault(&mut self, fault: Fault) -> String {
         let quit = self.intern("quit");
         if matches!(fault, Fault::Signal(sym, _) if sym == quit) {
-            self.mutator.quit_unwinding = false;
+            self.mutator.quit_ends();
             return "quit".into();
         }
         if let Fault::Error(msg) = fault { return msg; }

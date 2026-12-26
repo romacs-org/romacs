@@ -73,7 +73,7 @@ impl Vm {
     pub(crate) fn signal_error(&mut self, condition: &str, data: &[Value], text: String) -> String {
         let condition = self.intern(condition);
         let data = self.list_value(data);
-        self.mutator.propagated_escape = Some(threaded::Escape::Signal(condition, data));
+        self.leave_escape(threaded::Escape::Signal(condition, data));
         text
     }
     /// GNU `Findirect_function (FUNNAME, Qnil)`: the end of the alias chain,

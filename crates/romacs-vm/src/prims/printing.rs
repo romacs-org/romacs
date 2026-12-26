@@ -114,12 +114,12 @@ fn flush_standard_output(cx) {
     Ok(Value::NIL)
 }}
 
-/// Printing with change hooks to run: the insertion's bracket, in Lisp.
-const PRINT_HOOKED: Then = |cx, _, saved| {
+/// Printing with change hooks to run: point and the marker are Lisp's.
+fn print_hooked(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let insert = crate::prim::subr_named("romacs--insert-printed").expect("print_finish subr");
     let args = vec![saved[2], saved[1], insert];
     Ok(Step::Call { f: cx.intern("romacs--print-insert"), args, then: super::RETURN_SAVED, saved: vec![saved[0]] })
-};
+}
 fn destination(cx: &mut Leaf<'_>, stream: Value) -> Out {
     if stream == Value::NIL {
         let symbol = cx.intern("standard-output");
@@ -149,8 +149,7 @@ fn output(cx: &mut Leaf<'_>, result: Value, text: Value, stream: Value) -> Next 
         let view = cx.string_view(text)?;
         let (bytes, multibyte) = (view.bytes().to_vec(), view.is_multibyte());
         let saved = vec![result, cx.make_string(bytes, multibyte), stream];
-        if super::insdel::half_missing(cx)? { return super::insdel::install_half(cx, PRINT_HOOKED, saved); }
-        return PRINT_HOOKED(cx, Value::NIL, &saved);
+        return super::insdel::with_half(cx, &saved, print_hooked);
     }
     next_char(cx, vec![result, text, stream, Value::expect_fixnum(0)])
 }

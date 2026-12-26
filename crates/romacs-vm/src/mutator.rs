@@ -77,12 +77,6 @@ pub(crate) struct Mutator {
     /// that readevalloop binds once per file). Saved and restored per load.
     // GC_CLASS(Free)
     pub(crate) file_specials: crate::LocalSpecials,
-    /// The next request's form is a loading file's: that compilation, and
-    /// nothing nested in it, starts from `file_specials` and declares for the
-    /// file's rest (`Builder::file_level`). Set by the loader around its
-    /// top-level compile.
-    // GC_CLASS(Free)
-    pub(crate) file_level_request: bool,
     // GC_CLASS(Free)
     pub(crate) regime: Regime,
     /// Building a compiled Lisp unit, whose call sites have fixed expansions.
@@ -103,7 +97,7 @@ pub(crate) struct Mutator {
     /// An escape leaving a reentrant `eval`'s engine, re-raised by the caller's
     /// engine. Traced by the collector while present.
     // GC_CLASS(Root)
-    pub(crate) propagated_escape: Option<threaded::Escape>,
+    pub(crate) propagated_escape: Option<threaded::Propagated>,
     // GC_CLASS(Root)
     pub(crate) signal_handlers: Vec<threaded::SignalHandler>,
     // GC_CLASS(Root)
@@ -148,32 +142,15 @@ pub(crate) struct Mutator {
     /// below it (`Vm::outside_quit_scope`).
     // GC_CLASS(Free)
     pub(crate) native_quit: bool,
-    // GC_CLASS(Free)
-    pub(crate) propagated_escape_hooked: bool,
-    // GC_CLASS(Free)
-    pub(crate) propagated_eval_depth: Option<usize>,
-    /// Set immediately before executing an `eval` form; consumed by the engine.
-    // GC_CLASS(Free)
-    pub(crate) propagate_next: bool,
     /// The host's `C-g`, shared with its input thread (quit.rs).
     // GC_CLASS(Free)
     pub(crate) quit: std::sync::Arc<quit::QuitSignal>,
-    /// A quit (or `throw-on-input` throw) `maybe_quit` raised from C-g or
-    /// `quit-flag` is unwinding: no `catch` or `condition-case` has ended it
-    /// since. An unwind-protect cleanup that replaces it keeps it set, so
-    /// what leaves an expansion it began in is told apart from an error the
-    /// macro raised after catching a quit (`quit_watched`).
+    /// The quit from C-g that unwinds, if any.
     // GC_CLASS(Free)
-    pub(crate) quit_unwinding: bool,
+    pub(crate) quit_marks: QuitMarks,
     /// The calls the host makes into Lisp between commands.
     // GC_CLASS(Free)
     pub(crate) host_lisp: crate::host_lisp::HostLisp,
-    /// What leaves is a cleanup's own escape, not the quit `quit_unwinding`
-    /// marks: `Vm::as_wait` reports it as the Lisp's error. A protect
-    /// region's landing sets it (`cleanup_begins`), its resume restores it
-    /// (`cleanup_ends`), and `mark_quit` clears it.
-    // GC_CLASS(Free)
-    pub(crate) quit_replaced: bool,
     /// The writer notifying watchers is an engine write suspended for it,
     /// whose own Values the write roots (`threaded::watched_write`).
     // GC_CLASS(Free)
@@ -257,7 +234,6 @@ impl Mutator {
             compile_depth: 0,
             pending_specials: NameSet::default(),
             file_specials: crate::LocalSpecials::default(),
-            file_level_request: false,
             regime: Regime::default(),
             compiling_unit: false,
             lambda_depth: 0,
@@ -272,13 +248,9 @@ impl Mutator {
             external_roots: Vec::new(),
             dynamic: Vec::new(),
             native_quit: false,
-            propagated_escape_hooked: false,
-            propagated_eval_depth: None,
-            propagate_next: false,
             quit: gap_probe::as_hosted(std::sync::Arc::default()),
-            quit_unwinding: false,
+            quit_marks: QuitMarks::default(),
             host_lisp: crate::host_lisp::HostLisp::default(),
-            quit_replaced: false,
             rooted_write: false,
             parkable: false,
             turn_window: None,
@@ -371,16 +343,21 @@ pub(crate) struct MutatorRest {
 impl Mutator {
     /// A quit from C-g starts to unwind: itself, no cleanup's replacement.
     pub(crate) fn mark_quit(&mut self) {
-        self.quit_unwinding = true;
-        self.quit_replaced = false;
+        self.quit_marks = QuitMarks { unwinding: true, replaced: false };
+    }
+
+    /// The quit that unwinds, if any, ends here: a handler caught it, or no
+    /// Lisp is left for it to unwind.
+    pub(crate) fn quit_ends(&mut self) {
+        self.quit_marks = QuitMarks::default();
     }
 
     /// A protect region's cleanup begins: any escape that leaves it, but
     /// the exit it resumes or a fresh quit, replaces that exit. The marks
     /// its resume restores.
     pub(crate) fn cleanup_begins(&mut self) -> QuitMarks {
-        let marks = QuitMarks { unwinding: self.quit_unwinding, replaced: self.quit_replaced };
-        self.quit_replaced = true;
+        let marks = self.quit_marks;
+        self.quit_marks.replaced = true;
         marks
     }
 
@@ -388,7 +365,7 @@ impl Mutator {
     /// A catch inside the cleanup may have cleared the interrupted quit.
     /// A fresh quit escaping the cleanup keeps its own marks.
     pub(crate) fn cleanup_escaped(&mut self, saved: QuitMarks) {
-        if saved.unwinding && !self.quit_unwinding {
+        if saved.unwinding && !self.quit_marks.unwinding {
             self.cleanup_ends(QuitMarks::REPLACEMENT);
         }
     }
@@ -397,16 +374,23 @@ impl Mutator {
     /// it landed with: a quit the cleanup caught a signal under still
     /// unwinds, as the one it was.
     pub(crate) fn cleanup_ends(&mut self, marks: QuitMarks) {
-        self.quit_unwinding = marks.unwinding;
-        self.quit_replaced = marks.replaced;
+        self.quit_marks = marks;
     }
 }
 
-/// `quit_unwinding` and `quit_replaced` as a protect region landed.
-#[derive(Clone, Copy, Debug, Default)]
+/// Whether what unwinds began as a quit from C-g.
+#[derive(Clone, Copy, Debug, Default, romacs_snapshot::Snapshot)]
 pub(crate) struct QuitMarks {
-    unwinding: bool,
-    replaced: bool,
+    /// A quit (or `throw-on-input` throw) `maybe_quit` raised from C-g or
+    /// `quit-flag` is unwinding: no `catch` or `condition-case` has ended it
+    /// since. An unwind-protect cleanup that replaces it keeps it set, so
+    /// what leaves an expansion it began in is told apart from an error the
+    /// macro raised after catching a quit (`quit_watched`).
+    pub(crate) unwinding: bool,
+    /// What leaves is a cleanup's own escape, not that quit: `Vm::as_wait`
+    /// reports it as the Lisp's error. A protect region's landing sets it
+    /// (`cleanup_begins`), and its resume restores it (`cleanup_ends`).
+    pub(crate) replaced: bool,
 }
 
 impl QuitMarks {

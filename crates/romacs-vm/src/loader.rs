@@ -382,12 +382,12 @@ impl Vm {
     /// or another signal that is no error passes as it is, as does a throw
     /// to a catch outside the load.
     fn eager_expansion_failure(&mut self, error: String) -> String {
-        let (condition, object) = match self.mutator.propagated_escape {
-            Some(threaded::Escape::Signal(condition, data)) => {
+        let (condition, object) = match self.pending_escape() {
+            Some(&threaded::Escape::Signal(condition, data)) => {
                 let cons = self.alloc_cons(condition, data);
                 (condition, cons)
             }
-            Some(threaded::Escape::Error { condition, object, .. }) => (condition, object),
+            Some(&threaded::Escape::Error { condition, object, .. }) => (condition, object),
             _ => return error,
         };
         let error_symbol = self.intern("error");
@@ -398,7 +398,7 @@ impl Vm {
         let message = format!("Eager macro-expansion failure: {printed}");
         let Ok(text) = self.literal(&Form::String(message.clone())) else { return error };
         let data = self.list_value(&[text]);
-        self.mutator.propagated_escape = Some(threaded::Escape::Signal(error_symbol, data));
+        self.leave_escape(threaded::Escape::Signal(error_symbol, data));
         message
     }
     /// Whether a load, or an `eval-buffer` form, is being evaluated.
@@ -603,7 +603,6 @@ fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, origin
 /// returns. The definitions and closures it made stay while reachable; only those
 /// count toward a code collection.
 fn run_form<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, entry: usize, out: Out<'_>) -> Result<()> {
-    m.leaf((), |vm, ()| vm.mutator.propagate_next |= vm.loader.active.propagate != 0);
     crate::threaded::run_function(m, gc, entry, (entry, out), |vm, (entry, out), outcome| {
         vm.release_request_entry(entry);
         stored(vm, out, outcome)

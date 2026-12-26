@@ -12,7 +12,6 @@ impl Engine<'_> {
     pub(in crate::threaded) fn enter_load(&mut self, caller: usize) -> usize {
         self.vm.mutator.execution_fatal = false;
         self.vm.mutator.propagated_escape = None;
-        self.vm.mutator.propagated_eval_depth = None;
         self.vm.loader.active.propagate += 1;
         std::mem::replace(&mut self.vm.mutator.eval_depth, caller)
     }

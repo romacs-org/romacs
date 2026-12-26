@@ -168,9 +168,7 @@ fn step_escape(e: &mut Engine<'_>, signal: Option<(Value, Value)>) -> Continue<'
         e.escape = Some(Escape::Signal(condition, data));
     } else {
         // A watcher's escape, its handler search already done.
-        e.escape = e.vm.mutator.propagated_escape.take();
-        e.escape_hooked = std::mem::take(&mut e.vm.mutator.propagated_escape_hooked);
-        e.failed_eval_depth = e.vm.mutator.propagated_eval_depth.take();
+        e.take_propagated_escape();
     }
     Continue::Stop
 }

@@ -136,7 +136,7 @@ fn a_native_sort_quits_in_its_merge() {
     }).map(|()| Value::NIL);
     assert!(pressed, "the merge compared across runs");
     assert!(quit_signalled(&mut vm, &outcome), "the merge did not quit at its poll");
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn a_native_sort_quits_while_copying_a_merge_tail() {
     assert!(quit_signalled(&mut vm, &outcome), "the merge tail did not poll");
     assert_eq!(order, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0],
                "the interrupted merge published a partial level");
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn list_walks_quit_inside_their_own_scope() {
         let outcome = vm.with_kernel_stack(&[list], |vm, n| vm.inside_quit_scope(|vm| vm.primitive(p, 0, n)));
         assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED), "{p:?}: no quit at its poll");
         vm.mutator.propagated_escape = None;
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         assert_eq!(eval(&mut vm, "(length l)").integer_value(), Some(50000), "{p:?}: the list is whole");
         // Under inhibit-quit it runs to its end and the press waits.
         eval(&mut vm, "(setq inhibit-quit t)");
@@ -292,7 +292,7 @@ fn nreverse_of_a_multibyte_string_quits_between_parts() {
     let outcome = call_kernel(&mut vm, crate::Primitive::Nreverse, &args, true);
     assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED), "no quit between its parts");
     vm.mutator.propagated_escape = None;
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     assert_eq!(eval(&mut vm, "(string= s (make-string 50000 ?é))"), Value::TRUE);
     let reversed = "(let ((s (concat (let (l) (dotimes (i 40000) (push (- 40000 i) l)) (apply #'string l)) (string-to-multibyte \"\\377\\200\") \"é\")))
                       (equal (nreverse (copy-sequence s)) (concat (reverse (append s nil)))))";
@@ -373,9 +373,9 @@ fn string_as_unibyte_quits_between_byte_chunks() {
     assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED),
                "string-as-unibyte did not quit inside the conversion");
     let quit = vm.intern("quit");
-    assert!(matches!(vm.mutator.propagated_escape.take(), Some(crate::threaded::Escape::Signal(c, _)) if c == quit));
+    assert!(matches!(vm.take_escape(), Some(crate::threaded::Escape::Signal(c, _)) if c == quit));
     assert!(!signal.due());
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
 
     eval(&mut vm, "(setq inhibit-quit t)");
     assert!(signal.interrupt());
@@ -418,7 +418,7 @@ fn gated_kernels_take_their_scope_at_their_first_chunk() {
             if engine && n > K {
                 assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED), "{p:?} of {n}: no quit at its poll");
                 let quit = vm.intern("quit");
-                assert!(matches!(vm.mutator.propagated_escape, Some(crate::threaded::Escape::Signal(c, _)) if c == quit), "{p:?}: the quit is pending");
+                assert!(matches!(vm.pending_escape(), Some(crate::threaded::Escape::Signal(c, _)) if *c == quit), "{p:?}: the quit is pending");
             } else {
                 assert!(outcome.is_ok(), "{p:?} of {n} (engine {engine}): the call ends with a value");
                 assert!(signal.due(), "{p:?} of {n} (engine {engine}): the press stays pending");
@@ -439,7 +439,7 @@ fn nreverse_polls_at_its_first_chunk() {
     let outcome = call_kernel(&mut vm, crate::Primitive::Nreverse, &args, true);
     assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED), "no quit at its first chunk");
     vm.mutator.propagated_escape = None;
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     assert_eq!(eval(&mut vm, "(equal (list (length l) (car l) (nth 19999 l)) '(20000 1 20000))"), Value::TRUE, "the list is whole");
 }
 
@@ -454,7 +454,7 @@ fn nreverse_polls_at_the_step_that_finds_its_cycle() {
     let outcome = call_kernel(&mut vm, crate::Primitive::Nreverse, &args, true);
     assert_eq!(outcome.err().as_deref(), Some(crate::quit::ESCAPED), "no quit at the step that finds the cycle");
     vm.mutator.propagated_escape = None;
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     let shape = eval(&mut vm, "(let ((c (nthcdr 16383 l))) (list (car l) (car c) (eq (cdr c) c) (car (nthcdr 100 l))))");
     assert_eq!(vm.display(shape).unwrap(), "(1 16384 t 101)", "the list is unmodified");
 }

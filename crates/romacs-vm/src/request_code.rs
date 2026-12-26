@@ -232,7 +232,14 @@ impl Vm {
     pub(super) fn compile_request_in(
         &mut self, form: &Form, outer: &NameMap<Name, Binding>, specials: LocalSpecials,
     ) -> Result<(usize, Vec<Name>)> {
-        self.request_compilation(|vm| vm.compile_entry(Node::F(form), outer, specials)).0
+        self.request_compilation(|vm| vm.compile_entry(Node::F(form), outer, specials, false)).0
+    }
+
+    /// `compile_request` of FORM, a loading file's: that compilation, and
+    /// nothing nested in it, starts from `file_specials` and declares for the
+    /// file's rest (`Builder::file_level`).
+    pub(crate) fn compile_file_form(&mut self, form: Value) -> Result<usize> {
+        self.request_compilation(|vm| vm.compile_entry(Node::V(form), &NameMap::default(), LocalSpecials::default(), true)).0.map(|(id, _)| id)
     }
 
     fn request_compilation<T>(&mut self, compile: impl FnOnce(&mut Self) -> Result<T>) -> (Result<T>, Vec<usize>) {
@@ -347,8 +354,6 @@ impl Vm {
     pub(super) fn finish_request(&mut self, mut outcome: Result<Value>) -> Result<Value> {
         if self.mutator.eval_depth == 0 {
             self.mutator.propagated_escape = None;
-            self.mutator.propagated_escape_hooked = false;
-            self.mutator.propagated_eval_depth = None;
             self.drop_deferred_escapes();
         }
         // A request boundary: no engine's registers are live here, and any
@@ -526,7 +531,7 @@ mod tests {
             "invalid function"
         );
         assert_eq!(
-            threaded::execute_args(&mut vm, id, &[])
+            threaded::execute_args(&mut vm, id, &[], false)
                 .unwrap_err(),
             "invalid function"
         );

@@ -153,9 +153,9 @@
       (should-not (local-variable-p 'warm-restart-lock-pending))
       (setq buffer-file-name nil))))
 
-;; Under `combine-after-change-calls' a change in another buffer runs the
-;; deferred batch's execution, which, as GNU's, defers it again there.
-(ert-deftest change-native-combined-changes-pass-to-the-next-buffer ()
+;; Under `combine-after-change-calls' a change in another buffer first runs
+;; the hooks of those deferred.
+(ert-deftest change-native-combined-changes-run-before-the-next-buffers ()
   (let ((log nil) (a (get-buffer-create " *change-native-combine*")))
     (with-current-buffer a
       (erase-buffer)
@@ -173,6 +173,161 @@
           (push 'body-end log))
       (combine-after-change-execute))
     (kill-buffer a)
-    (should (equal (nreverse log) '(in-b body-end)))))
+    (should (equal (nreverse log) '((a 2 3 0) in-b body-end)))))
+
+;; A change is made in the buffer it was prepared for, or not at all.
+(ert-deftest change-native-hooks-cannot-move-a-change-to-another-buffer ()
+  (dolist (change (list (lambda () (insert "x")) (lambda () (delete-region 1 3))
+                        (lambda () (upcase-region 1 3)) (lambda () (put-text-property 1 3 'face 'bold))))
+    (dolist (kill '(nil t))
+      (with-temp-buffer
+        (insert "other")
+        (let ((other (current-buffer)) (text (generate-new-buffer " *change-native-moved*" t)))
+          (unwind-protect
+              (with-current-buffer text
+                (insert "abc")
+                (goto-char 1)
+                (add-hook 'before-change-functions
+                          (lambda (_b _e) (set-buffer other) (if kill (kill-buffer text))) nil t)
+                (if kill
+                    (should-error (funcall change))
+                  (funcall change)
+                  (should (eq (current-buffer) text))
+                  (should-not (equal-including-properties (buffer-string) "abc"))))
+            (if (buffer-live-p text) (kill-buffer text)))
+          (should (equal-including-properties (with-current-buffer other (buffer-string)) "other")))))))
+
+;; Under `combine-after-change-calls' a deferred change in another buffer
+;; first runs the hooks of those waiting.  One that signals, or kills the
+;; buffer of the change just made, takes no notice from it or to another:
+;; here deferred, or made known at once with an overlay in its buffer.
+(ert-deftest change-native-combined-changes-survive-another-buffers-hook ()
+  (dolist (case '((nil signal ((a 2 3 0) (b 3 5 0))) (t signal ((a 2 3 0) (b 3 5 0)))
+                  (nil kill ((a 2 3 0))) (t kill ((a 2 3 0) (b 3 5 0)))))
+    (pcase-let* ((`(,overlay ,action ,expected) case)
+                 (heard nil)
+                 (a (generate-new-buffer " *change-native-a*" t))
+                 (b (generate-new-buffer " *change-native-b*" t)))
+      (unwind-protect
+          (progn
+            (with-current-buffer a
+              (insert "abcdef")
+              (add-hook 'after-change-functions
+                        (lambda (beg end length)
+                          (push (list 'a beg end length) heard)
+                          (if (eq action 'kill) (kill-buffer b) (error "A's hook")))
+                        nil t))
+            (with-current-buffer b
+              (insert "abcdef")
+              (if overlay (make-overlay 1 1))
+              (add-hook 'after-change-functions
+                        (lambda (beg end length) (push (list 'b beg end length) heard)) nil t))
+            (condition-case nil
+                (combine-after-change-calls
+                  (with-current-buffer a (goto-char 2) (insert "X"))
+                  (with-current-buffer b (goto-char 3) (insert "YZ")))
+              (error (should (eq action 'signal))))
+            (should (equal (sort heard (lambda (x _) (eq (car x) 'a))) expected)))
+        (kill-buffer a)
+        (if (buffer-live-p b) (kill-buffer b))))))
+
+;; Every hook of a change runs in its buffer, whichever the one before left
+;; current: the first-change and before hooks, the overlays', and after.
+(ert-deftest change-native-each-hook-runs-in-the-changes-buffer ()
+  (let ((text (generate-new-buffer " *change-native-hooks*")) (other (generate-new-buffer " *change-native-other*"))
+        (log nil))
+    (unwind-protect
+        (progn
+          (dolist (buffer (list text other))
+            (with-current-buffer buffer
+              (insert "abcdef")
+              (set-buffer-modified-p nil)
+              (let ((overlay (make-overlay 1 6)))
+                (dolist (hook '(modification-hooks insert-in-front-hooks insert-behind-hooks))
+                  (overlay-put overlay hook
+                               (list (lambda (overlay after &rest _)
+                                       (push (list 'overlay after (overlay-buffer overlay) (current-buffer)) log)
+                                       (set-buffer other))))))
+              (dolist (hook '(first-change-hook before-change-functions after-change-functions))
+                (dolist (n '(2 1))
+                  (add-hook hook (lambda (&rest _) (push (list hook n buffer (current-buffer)) log) (set-buffer other))
+                            nil t)))))
+          (with-current-buffer text (delete-region 2 4))
+          (should (equal (nreverse log)
+                         (mapcar (lambda (call) (append call (list text text)))
+                                 '((first-change-hook 1) (first-change-hook 2)
+                                   (before-change-functions 1) (before-change-functions 2) (overlay nil)
+                                   (after-change-functions 1) (after-change-functions 2) (overlay t)))))
+          (should (equal (with-current-buffer other (buffer-string)) "abcdef")))
+      (kill-buffer text)
+      (kill-buffer other))))
+
+;; The one change reported for the deferred ones covers them, with the
+;; length of the text it replaced.
+(ert-deftest change-native-combined-changes-report-their-region ()
+  (dolist (case '(((lambda () (upcase-region 8 20)) (8 20 12))
+                  ((lambda () (delete-region 5 8)) (5 5 3))
+                  ((lambda () (goto-char 5) (insert "xy")) (5 7 0))
+                  ((lambda () (upcase-region 8 10) (delete-region 15 18)) (8 15 10))
+                  ((lambda () (delete-region 15 18) (goto-char 4) (insert "xyz")) (4 18 14))))
+    (let ((heard nil))
+      (with-temp-buffer
+        (insert "abcdefghijklmnopqrstuvwxyz")
+        (add-hook 'after-change-functions (lambda (b e l) (push (list b e l) heard)) nil t)
+        (combine-after-change-calls (funcall (car case)))
+        (should (equal heard (cdr case)))))))
+
+;; The parts left of an insertion or a translation are for its own buffer:
+;; they go there when an after-change hook leaves another current, and
+;; nowhere when it kills theirs.
+(ert-deftest change-native-later-parts-stay-in-their-buffer ()
+  (dolist (change (list (lambda () (insert "x" "y" ?z))
+                        (lambda () (translate-region 1 4 (concat (number-sequence 0 96) "ABC")))))
+    (dolist (kill '(nil t))
+      (with-temp-buffer
+        (insert "aaaaaa")
+        (let ((other (current-buffer)) (text (generate-new-buffer " *change-native-parts*" t)) (calls 0))
+          (unwind-protect
+              (with-current-buffer text
+                (insert "abc")
+                (goto-char 1)
+                (add-hook 'after-change-functions
+                          (lambda (&rest _)
+                            (setq calls (1+ calls))
+                            (set-buffer other)
+                            (if kill (kill-buffer text)))
+                          nil t)
+                (if kill
+                    (progn
+                      (should (equal (should-error (funcall change)) '(error "Marker does not point anywhere")))
+                      (should (= calls 1)))
+                  (funcall change)
+                  (should (= calls 3))
+                  (should (member (buffer-string) '("xyzabc" "ABC")))))
+            (if (buffer-live-p text) (kill-buffer text)))
+          (should (equal (with-current-buffer other (buffer-string)) "aaaaaa")))))))
+
+;; The body of `combine-change-calls' too is for the buffer it began in.
+(ert-deftest change-native-combine-change-calls-stays-in-its-buffer ()
+  (dolist (kill '(nil t))
+    (with-temp-buffer
+      (insert "other")
+      (let ((other (current-buffer)) (text (generate-new-buffer " *change-native-combine-calls*" t)) (after nil))
+        (unwind-protect
+            (with-current-buffer text
+              (insert "abcdef")
+              (add-hook 'before-change-functions
+                        (lambda (&rest _) (set-buffer other) (if kill (kill-buffer text))) nil t)
+              (add-hook 'after-change-functions
+                        (lambda (&rest args) (push args after) (set-buffer other)) nil t)
+              (let ((change (lambda () (combine-change-calls 2 5 (delete-region 2 4)))))
+                (if kill
+                    (should-error (funcall change))
+                  (funcall change)
+                  (should (eq (current-buffer) text))
+                  (should (equal (buffer-string) "adef"))
+                  (should (equal after '((2 3 3)))))))
+          (if (buffer-live-p text) (kill-buffer text)))
+        (should (equal (with-current-buffer other (buffer-string)) "other"))))))
 
 ;;; change-native-tests.el ends here

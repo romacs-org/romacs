@@ -16,14 +16,14 @@ use std::collections::BTreeMap;
 
 /// Calls that can run Lisp (and so collect) or collect directly.
 const ENTRIES: &[&str] = &[
-    "execute_raw", "execute_rooted", "execute_args", "execute_args_once", "execute", "reader_call", "eval_form_raw",
+    "execute_raw", "execute_rooted", "execute_args", "execute_entry", "execute", "reader_call", "eval_form_raw",
     "eval_source_raw", "load_file_raw", "autoload_do_load", "invoke_prepared_raw",
     "call_macro_expander", "expand_macro", "call_macro", "run_expander", "expand_rooted", "notify_watchers", "notify_watchers_at",
     "call_lisp_at_write", "safe_call", "set_variable_value", "bind_variable", "unbind_one",
     "unwind", "unbind", "unbind_forwarded", "loader_primitive",
     "eval_primitive", "macroexpand_primitive", "macroexpand_value", "force_lazy", "resolve_live",
     "lambda_list_closure",
-    "compile", "compile_node", "compile_request", "compile_request_in", "compile_lazy_request",
+    "compile", "compile_node", "compile_request", "compile_request_in", "compile_file_form", "compile_lazy_request",
     "cached_source_form", "finish_request", "collect_garbage", "collect_garbage_until_key",
     "collect_compacting", "collect_until_key", "write_from_native",
     "perform_write", "perform_rooted", "perform_deferred", "prepared_function", "prepare_source",
