@@ -17,6 +17,7 @@
 (require 'json)
 (require 'subr-x)
 (require 'romacs-agent-drivers)
+(require 'romacs-agent-agy-subagents)
 (require 'romacs-agent-record)
 
 (declare-function sqlite-open "crates/romacs-vm/src/prims/sqlite.rs" (&optional file readonly disable-uri))
@@ -34,41 +35,6 @@
   "Maximum prefix bytes read from an Antigravity `ERROR_MESSAGE' step payload.")
 
 ;;; Pure helpers
-
-(defun romacs-agent--agy-non-blank (value)
-  "Trimmed VALUE when it is a non-blank string, else nil."
-  (when (stringp value)
-    (let ((trimmed (string-trim value)))
-      (unless (string-empty-p trimmed) trimmed))))
-
-(defun romacs-agent--agy-keep-seen (seen ids)
-  "Return SEEN with non-nil string IDS added and deduped."
-  (let ((next seen))
-    (dolist (id ids next)
-      (when (and (stringp id) (not (member id next)))
-        (push id next)))))
-
-(defun romacs-agent--agy-subagent-entry (subagents id)
-  "Find SUBAGENTS entry (TOOL-ID CONV-ID TITLE PROMPT-ID) matching ID."
-  (when (stringp id)
-    (cl-find-if (lambda (entry) (or (equal (car entry) id) (equal (nth 1 entry) id)))
-                subagents)))
-
-(defun romacs-agent--agy-keep-retired (retired entries)
-  "Return RETIRED with completed ENTRIES added and deduped by id."
-  (let ((next retired))
-    (dolist (entry entries next)
-      (let ((tid (car entry)) (cid (nth 1 entry)) (title (nth 2 entry)))
-        (setq next (cl-remove-if (lambda (r) (or (equal (car r) tid) (and cid (equal (nth 1 r) cid)))) next))
-        (push (list tid cid title) next)))))
-
-(defun romacs-agent--agy-merge-retired (retired active entries)
-  "Add disk ENTRIES to RETIRED unless already tracked in ACTIVE or RETIRED."
-  (let ((missing (cl-remove-if (lambda (e)
-                                 (or (romacs-agent--agy-subagent-entry active (nth 1 e))
-                                     (romacs-agent--agy-subagent-entry retired (nth 1 e))))
-                               entries)))
-    (if missing (romacs-agent--agy-keep-retired retired missing) retired)))
 
 (defun romacs-agent--agy-native-id-p (id)
   "Whether ID is a safe Antigravity conversation identifier."
@@ -99,31 +65,6 @@ When a child goes idle without calling `send_message', Antigravity writes a
           (and (hash-table-p meta)
                (romacs-agent--agy-non-blank (romacs-agent--value (gethash "conversationId" meta)))))
       sender)))
-
-(defun romacs-agent--agy-match-subagents (subagents records &optional seen)
-  "Match active SUBAGENTS entries to disk RECORDS as ((TOOL-ID . RECORD) ...).
-SEEN lists retired conversation ids excluded from role-only fallback matching."
-  (let ((claimed (make-hash-table :test #'equal))
-        (matched nil)
-        (unmatched nil))
-    (dolist (entry subagents)
-      (if-let* ((conv-id (nth 1 entry))
-                (rec (cl-find conv-id records :key (lambda (r) (plist-get r :id)) :test #'equal)))
-          (progn (puthash conv-id t claimed)
-                 (push (cons (car entry) rec) matched))
-        (unless (nth 1 entry) (push entry unmatched))))
-    (let ((pool (cl-remove-if (lambda (r)
-                                (let ((cid (plist-get r :id)))
-                                  (or (gethash cid claimed) (member cid seen))))
-                              records)))
-      (dolist (entry unmatched)
-        (let ((title (nth 2 entry)))
-          (when (and (stringp title) (not (string-empty-p title))
-                     (= 1 (cl-count title unmatched :key #'caddr :test #'equal)))
-            (let ((hits (cl-remove-if-not (lambda (r) (equal (plist-get r :role) title)) pool)))
-              (when (= (length hits) 1)
-                (push (cons (car entry) (car hits)) matched)))))))
-    (nreverse matched)))
 
 ;;; Symlink-safe filesystem readers
 
@@ -381,42 +322,6 @@ nil when a file could not be read: the next scan reads it again."
                                          (list (car entry) cid (nth 2 entry) (nth 3 entry)))))
            (next-stamp (and remaining (equal remaining subagents) (not romacs-agent--agy-unread) stamp)))
       (list :settled settled :matched-ids matched-ids :brain-stamp next-stamp))))
-
-(defun romacs-agent--agy-settle-subagents (state scan)
-  "Return (EVENTS . NEXT-STATE) for brain SCAN against driver STATE."
-  (let ((subagents (plist-get state :subagents)))
-    (if (or (null scan) (null subagents))
-        (cons nil state)
-      (let* ((settled (plist-get scan :settled))
-             (matched-ids (plist-get scan :matched-ids))
-             (stamp (plist-get scan :brain-stamp))
-             (done nil) (remaining nil) (changed nil))
-        (dolist (entry subagents)
-          (let ((cid (or (nth 1 entry) (cdr (assoc (car entry) matched-ids)))))
-            (unless (equal cid (nth 1 entry)) (setq changed t))
-            (if (assoc (car entry) settled)
-                (push (list (car entry) cid (nth 2 entry) (nth 3 entry)) done)
-              (push (list (car entry) cid (nth 2 entry) (nth 3 entry)) remaining))))
-        (let* ((done (nreverse done))
-               (remaining (nreverse remaining))
-               (clear-bg (and (null remaining) (null (plist-get state :bg-tools)) (plist-get state :waiting-bg)))
-               (seen (romacs-agent--agy-keep-seen
-                      (plist-get state :seen-subagents) (delq nil (mapcar #'cadr done))))
-               (done-completed (cl-remove-if-not (lambda (e) (eq (cdr (assoc (car e) settled)) 'completed)) done))
-               (retired (if done-completed
-                            (romacs-agent--agy-keep-retired (plist-get state :retired-subagents) done-completed)
-                          (plist-get state :retired-subagents)))
-               (patch (append (when (or done changed) (list :subagents remaining))
-                              (when done (list :seen-subagents seen))
-                              (when done-completed (list :retired-subagents retired))
-                              (when clear-bg '(:waiting-bg nil))
-                              (list :brain-stamp (and remaining stamp))))
-               (next (copy-sequence state)))
-          (cl-loop for (k v) on patch by #'cddr do (setq next (plist-put next k v)))
-          (cons (cons (list :type 'handshake :state patch)
-                      (mapcar (lambda (entry) (list :type 'task :id (car entry) :state (cdr (assoc (car entry) settled)) :subagent t))
-                              done))
-                next))))))
 
 ;;; Native conversation SQLite turn-outcome reader
 

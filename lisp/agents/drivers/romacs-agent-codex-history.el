@@ -10,7 +10,6 @@
 (require 'cl-lib)
 (require 'romacs-agent-transcript)
 (require 'romacs-agent-record)
-(require 'romacs-agent-transport)
 (require 'romacs-agent-incoming)
 (require 'romacs-agent-codex-tools)
 

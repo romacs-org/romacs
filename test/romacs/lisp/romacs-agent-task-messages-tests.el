@@ -251,7 +251,7 @@ messages: (LAST-READ UNREAD)."
 (ert-deftest romacs-agent-task-messages-the-journal-keeps-a-number ()
   ;; A journal record and a kept queue keep a message's number and time.
   (let* ((message (list :id "m-5" :kind "parent" :from '(:session "p" :name "lead") :number 5 :sent 1000.5))
-         (back (romacs-agent--message-of (romacs-agent--message-json message))))
+         (back (romacs-agent--message-of (romacs-agent--message-json message) nil)))
     (should (equal (list (plist-get back :number) (plist-get back :sent)) '(5 1000.5)))))
 
 (ert-deftest romacs-agent-task-messages-a-broken-count-goes-on ()

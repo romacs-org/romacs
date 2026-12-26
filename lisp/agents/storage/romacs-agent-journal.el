@@ -186,7 +186,7 @@ THEN, when given, is called once written."
                (romacs-agent--record-prompt input (romacs-agent-incoming session))))
         ((hash-table-p input)
          (let* ((steer (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))
-                (context (romacs-agent--record-input-context input steer)))
+                (context (romacs-agent--record-input-context input steer (romacs-agent--driver-sender-fields))))
            (romacs-agent--annotate-input-events
             (romacs-agent--decode-driver-record session 'in input)
             context)))
@@ -201,7 +201,7 @@ THEN, when given, is called once written."
           ((stringp out) (list (list :type 'unknown :raw out)))
           ((not (eq input :absent)) (romacs-agent--record-input-events session input))
           ((not (eq exit :absent)) (list (list :type 'exit :status exit)))
-          ((hash-table-p note) (romacs-agent--record-note-events note)))))
+          ((hash-table-p note) (romacs-agent--decode-note note)))))
 
 (defun romacs-agent--apply-record-state (session state parent)
   "Apply decoded STATE to SESSION, from the tool PARENT when streaming."

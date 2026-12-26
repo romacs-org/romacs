@@ -135,8 +135,8 @@ is chosen, neither what is under the pointer nor what is selected."
     (should (pointer 'down-mouse-1 5 5 0 t))))
 
 (ert-deftest romacs-panel-click-a-focused-panel-keeps-to-its-own ()
-  "In a panel one types in the mouse places the cursor, selects and
-scrolls.  Pasting, or a menu of the windows, is not for it."
+  "In a panel one types in the mouse places the cursor, selects, pastes and
+scrolls.  A menu of the windows is not for it."
   (romacs-panel-click-tests--on 'focusable (define-keymap :parent romacs-floater-text-mouse-map "<mouse-9>" #'ignore)
     (should (eq (car (pointer 'down-mouse-1 5 5)) 'down-mouse-1))
     (let ((track-mouse t)) (should (eq (car (pointer 'mouse-movement 9 5)) 'mouse-movement)))
@@ -146,9 +146,10 @@ scrolls.  Pasting, or a menu of the windows, is not for it."
     (pointer 'down-mouse-1 25 5)
     (pointer 'mouse-1 25 5)
     (should (pointer 'wheel-down 5 5 1))
-    (dolist (button '(mouse-2 mouse-3))
-      (should-not (pointer (intern (format "down-%s" button)) 5 5))
-      (should-not (pointer button 5 5)))
+    (pointer 'down-mouse-2 5 5)
+    (should (pointer 'mouse-2 5 5))
+    (should-not (pointer 'down-mouse-3 5 5))
+    (should-not (pointer 'mouse-3 5 5))
     (should-not (pointer 'down-mouse-1 5 5 0 nil 'C-))
     (should-not (pointer 'mouse-1 5 5 0 nil 'C-))
     (pointer 'down-mouse-9 5 5)
@@ -158,7 +159,8 @@ scrolls.  Pasting, or a menu of the windows, is not for it."
   "In its own map: a panel hears nothing of the global one."
   (dolist (map (list romacs-agent-composer-mode-map romacs-input-mode-map minibuffer-local-map romacs-complete-map))
     (should (eq (lookup-key map [down-mouse-1]) #'mouse-drag-region))
-    (should (eq (lookup-key map [mouse-1]) #'mouse-set-point))))
+    (should (eq (lookup-key map [mouse-1]) #'mouse-set-point))
+    (should (eq (lookup-key map [mouse-2]) #'mouse-yank-primary))))
 
 (ert-deftest romacs-panel-click-a-double-click-is-read-by-the-panel-s-name ()
   "The reader looks a second or third press up under its own name first, in

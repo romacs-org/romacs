@@ -107,9 +107,11 @@ of its own, not `romacs-floater-take-keys'.")
 
 (defvar-keymap romacs-floater-text-mouse-map
   :doc "The mouse in a floater's text one types in: the left button places
-the cursor and selects, the wheel scrolls.  A floater runs no command of the
+the cursor and selects, the middle one pastes what was last selected, the
+wheel scrolls.  A floater runs no command of the
 global map, so a map for such text has this one for its parent."
   "<down-mouse-1>" #'mouse-drag-region "<mouse-1>" #'mouse-set-point "<drag-mouse-1>" #'mouse-set-region
+  "<mouse-2>" #'mouse-yank-primary
   "<wheel-up>" #'mwheel-scroll "<wheel-down>" #'mwheel-scroll)
 
 (defun romacs-floater-interaction-parameters (kind &optional buffer)

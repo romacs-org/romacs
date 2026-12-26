@@ -18,6 +18,9 @@
 ;; Not seen: that two variables hold one value, when each took it from a place
 ;; of its own.  What is stored through one is not known to be in the other.
 ;;
+;; Each list that `nconc' adds to one is told of every later one, so appending
+;; N named lists to a list costs N cubed steps.  Other stores in it cost N.
+;;
 ;; After a change here, run test/romacs/lisp/romacs-lint-pure-random.el: it
 ;; looks for programs that change what they are given and pass.
 

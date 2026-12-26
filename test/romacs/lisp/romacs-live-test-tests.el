@@ -67,16 +67,21 @@ runner, which is run by python3: git keeps it not executable)."
       (delete-directory tree t))))
 
 (ert-deftest romacs-live-test-counts-failures-by-module ()
-  "A test of the same name failing in two libraries counts in both."
+  "A test of the same name failing in two libraries counts in both, and what a
+failed suite's tests print themselves counts in none."
   (let ((tree (romacs-live-test-tests--tree
                (concat "print('FAIL       test/' + module + '-tests.el  0/1 skipped=0 0.1s')\n"
+                       "print('timeout waiting for the server')\n"
+                       "print('  failed to connect')\n"
                        "print('   FAILED  1/1  shared-name (0.01 sec) at x')\n"
                        "print('1 unexpected results:')\n"
                        "print('   FAILED  shared-name')\n"
                        "sys.exit(1)\n"))))
     (unwind-protect
-        (progn
-          (romacs-live-test-tests--run tree '("alpha" "beta"))
+        (let ((result (romacs-live-test-tests--run tree '("alpha" "beta"))))
+          (should (equal (mapcar (lambda (f) (plist-get f :file)) (plist-get result :files))
+                         '("test/alpha-tests.el" "test/beta-tests.el")))
+          (should (equal (plist-get result :failed) '("shared-name")))
           (with-current-buffer "*romacs-live-tests*"
             (should (string-match-p "^alpha   ✗ 1 failed" (buffer-string)))
             (should (string-match-p "^beta   ✗ 1 failed" (buffer-string)))

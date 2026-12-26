@@ -13,6 +13,8 @@
 (require 'romacs-agent-test-attached)
 (require 'romacs-agent-test-stored)
 
+(defvar romacs-agent--contacts)
+(defvar romacs-agent-settle--grants)
 (declare-function romacs-agent-submit "romacs-agent-submit" (session-id intent callback))
 
 (defun romacs-agent-submit-tests--record (session object &optional journal)
@@ -93,6 +95,26 @@
        (setf (romacs-agent-state session) 'ended)
        (should (equal (romacs-agent-submit-tests--answer id intent) first))
        (should (equal (romacs-agent-submit-tests--inputs session) '("say once")))))))
+
+(ert-deftest romacs-agent-submit-reads-a-draft-the-same-from-a-c-buffer ()
+  ;; A newline ends a comment in C: its syntax there is not whitespace.
+  (romacs-agent-submit-tests--session
+   (lambda (session)
+     (let ((id (romacs-agent-id session)) (peer (romacs-agent--uuid))
+           (romacs-agent-slash-commands (copy-sequence romacs-agent-slash-commands)) (said nil))
+       (romacs-agent-define-slash-command "probe" "Keep its text." (lambda (_ text) (setq said text) "Done"))
+       (with-temp-buffer
+         (delay-mode-hooks (c-mode))
+         (cl-flet ((answer (text) (romacs-agent-submit-tests--answer id (romacs-agent-submit-tests--intent text))))
+           (should (equal (plist-get (answer "/probe\nmore\ntext") :command) "probe"))
+           (should (equal said "more\ntext"))
+           (should-not (romacs-agent-submit-tests--inputs session))
+           (answer "Fix it.\n/settle\n")
+           (should (eq (gethash session romacs-agent-settle--grants) 'allowed))
+           (setf (romacs-agent-state session) 'idle)
+           (answer (format "Ask them.\n/contact %s\n" peer))
+           (should (equal (cdr (gethash session romacs-agent--contacts)) peer))
+           (should-not (gethash session romacs-agent-settle--grants))))))))
 
 (ert-deftest romacs-agent-submit-no-session ()
   (romacs-agent-test-with-store

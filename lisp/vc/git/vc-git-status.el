@@ -14,6 +14,7 @@
 
 (require 'cl-lib)
 (require 'vc-git)
+(require 'vc-git-change-parse)
 
 (declare-function vc-git--log-ref "vc-git-log" (text))
 (declare-function vc-git-review-main-root "vc-git-review" (root))

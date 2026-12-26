@@ -3,14 +3,33 @@
 //! time without them, and a query's terms lose theirs, so that `καφες` finds
 //! `καφές`.  What a match's rank and marks need of the text as written is
 //! asked here.  Case stays as it is: the caller folds it.
-use super::{Corpus, Item, Query, Scratch, match_item};
+use super::{Corpus, Item, Kind, Query, Scratch, Term, algorithm::fuzzy_index, match_item};
 use crate::search_fold::{source_span, strip_char};
 
 /// A candidate that is the same without accents.
 const AS_WRITTEN: u32 = u32::MAX;
 
+/// What each character of one or two bytes is without its accents, or
+/// `NOT_ONE` where that is not one character.
+static NEAR: std::sync::LazyLock<Vec<u32>> = std::sync::LazyLock::new(|| (0..0x800).map(|code| {
+    let mut found = vec![];
+    read_code(code, &mut |c| found.push(c));
+    if let [one] = found[..] { one } else { NOT_ONE }
+}).collect());
+
+/// No character's code.
+const NOT_ONE: u32 = u32::MAX;
+
 /// Give EMIT what CODE is without its accents: itself when no character.
+#[inline]
 fn strip_code(code: u32, emit: &mut impl FnMut(u32)) {
+    match NEAR.get(code as usize) {
+        Some(&one) if one != NOT_ONE => emit(one),
+        _ => read_code(code, emit),
+    }
+}
+
+fn read_code(code: u32, emit: &mut impl FnMut(u32)) {
     match char::from_u32(code) {
         Some(c) => strip_char(c, &mut |c| emit(u32::from(c))),
         None => emit(code),
@@ -18,6 +37,21 @@ fn strip_code(code: u32, emit: &mut impl FnMut(u32)) {
 }
 
 impl Query {
+    /// Whether ITEM matches, without the score: for fuzzy terms it is enough
+    /// that their characters are there in order.
+    pub(super) fn finds(&self, s: &mut Scratch, item: Item<'_>) -> bool {
+        let ordered = |term: &Term| {
+            let text = if term.sensitive { item.original } else { item.folded };
+            fuzzy_index(text, &term.text).is_some()
+        };
+        let fuzzy = |term: &Term| term.kind == Kind::Fuzzy && !term.inverse;
+        if self.sets.iter().flatten().all(fuzzy) {
+            self.sets.iter().all(|set| set.iter().any(ordered))
+        } else {
+            match_item(s, self, item, false).is_some()
+        }
+    }
+
     /// The query without accents.  A term of accents alone does not filter,
     /// as an empty one does not.
     #[must_use]
@@ -97,7 +131,7 @@ impl Corpus {
     /// Whether QUERY, which candidate I matches, matches it as typed.
     pub(super) fn as_typed(&self, s: &mut Scratch, query: &Query, i: usize) -> bool {
         let same = query.typed.is_none() && self.accentless.item(i).is_none();
-        same || match_item(s, query.typed.as_deref().unwrap_or(query), self.written(i), false).is_some()
+        same || query.typed.as_deref().unwrap_or(query).finds(s, self.written(i))
     }
 
     /// The POSITIONS [`match_item`] gave for candidate I in its text as
