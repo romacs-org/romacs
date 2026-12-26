@@ -18,6 +18,7 @@
 (require 'romacs-markdown)
 (require 'romacs-markdown-links)
 (require 'romacs-truncate)
+(require 'romacs-ui-card)
 
 (define-obsolete-variable-alias 'romacs-agent-log-rounds-other-lines 'romacs-agent-log-quote-lines "0.4.0")
 (defcustom romacs-agent-log-quote-lines 4
@@ -116,7 +117,10 @@ DEPTH is the subagent nesting depth (default 0) to draw it anew at."
                                append (list k v)))
                (dimmed (or (plist-get outer 'romacs-agent-log-dimmed)
                            (get-text-property at 'romacs-agent-log-dimmed)))
+               ;; The box it is on, a card's, which the line's end has alone.
+               (box (get-text-property end 'romacs-block))
                (fresh (romacs-agent-log-quote body depth indent)))
+    (when box (setq fresh (romacs-ui-on-block fresh box)))
     (cl-remf outer 'romacs-agent-log-dimmed)
     (add-text-properties 0 (length fresh) outer fresh)
     (setq fresh (romacs-agent-log--indent fresh depth))

@@ -166,10 +166,12 @@
     (cl-flet ((boxed (words)
                 (goto-char (point-min))
                 (search-forward words)
-                (and (get-text-property (match-beginning 0) 'romacs-block) t)))
+                ;; How many boxes: the card's, and the code's on it.
+                (let ((boxes (get-text-property (match-beginning 0) 'romacs-block)))
+                  (cond ((null boxes) 0) ((eq (car boxes) 'romacs-block) 1) (t (length boxes))))))
       (dolist (link '("a." "https://e.org" "a."))
         (should (string-search link (shown)))
-        (should (equal (mapcar #'boxed '("peer" "See" "ls")) '(nil nil t)))
+        (should (equal (mapcar #'boxed '("peer" "See" "ls")) '(1 1 2)))
         (romacs-markdown-toggle-link-display))
       (romacs-markdown-toggle-link-display))))
 

@@ -80,10 +80,11 @@ the notes' titles.")
                                                   (plist-get item :id)))
                (notes (library-ui-preview--count 'scratch nodes "note"))
                (cards (library-ui-preview--count 'study themata "card"))
-               (room (- width 6 (string-width (concat notes cards)))))
+               (room (- width 6 (string-width (concat notes cards))))
+               (from (and titles (> room 24) (library-ui--muted "linked from"))))
     (and (or notes cards)
-         (let ((titles (and titles (library-ui-preview--named titles (max 8 room)))))
-           (string-join (delq nil (list notes titles cards)) "  ")))))
+         (let ((titles (and titles (library-ui-preview--named titles (max 8 (- room (if from 13 0)))))))
+           (string-join (delq nil (list cards notes from titles)) "  ")))))
 
 (defconst library-ui-preview-whole 7 "The lines a card tells of an item on, when WHOLE.")
 
@@ -92,7 +93,6 @@ the notes' titles.")
 last the keys, here, of COMMANDS, as `romacs-key-hints' has them.  WHOLE is
 to say as well what there is not, so that every item takes as many lines."
   (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-progress item)))
-         (progress (or progress (and whole 0.0)))
          (place (or (library-ui-preview--place item)
                     (and whole (library-ui-preview--unplaced item))))
          (fields (or (library-ui-preview--fields item width)
@@ -105,16 +105,19 @@ to say as well what there is not, so that every item takes as many lines."
                                      :look 'accent :icon (unless (string-empty-p icon) icon))
                 fields
                 (and place (romacs-truncate place width))
-                (and progress (romacs-ui-progress progress width nil nil 'top))
+                (and progress (romacs-ui-progress progress (library-ui-drawn-width width)))
                 links
+                ;; A bar of nothing read would be one more rule: its room is here.
+                (and whole (not progress) "")
                 ;; The bar parts the keys from the rest as well.
-                (and (or links (not progress)) (romacs-ui-rule :width width))
+                (and (or links (not progress)) (romacs-ui-rule :width (library-ui-drawn-width width)))
                 (romacs-key-hints commands 'romacs-ui-card-note (max 20 width))))))
 
 (defun library-ui-preview-card (lines)
   "LINES, `library-ui-preview-lines'', on a card."
-  (romacs-ui-card (string-join (cdr lines) "\n") :head (car lines) :look 'accent :quiet t :inset 2
-                  :id 'library-preview))
+  (library-ui--roomy
+   (romacs-ui-card (string-join (cdr lines) "\n") :head (car lines) :look 'accent :quiet t :inset (library-ui-margin)
+                   :id 'library-preview)))
 
 ;;;; In a layer
 
@@ -128,8 +131,11 @@ to say as well what there is not, so that every item takes as many lines."
     (kill-buffer library-ui-preview--layer))
   (setq library-ui-preview--layer nil))
 
-(defconst library-ui-preview--air 14
-  "The pixels below the card in its layer: its box's own edge, then a gap.")
+(defconst library-ui-preview--gap 20 "The pixels under the card in its layer.")
+
+(defconst library-ui-preview--air (+ library-ui-preview--gap (* 2 library-ui--room))
+  "The pixels of the card's layer that no line has: the gap under the card,
+and the room in it.")
 
 (defconst library-ui-preview--edge 1 "The pixel left at the foot, of the window's own frame.")
 
@@ -155,7 +161,7 @@ to say as well what there is not, so that every item takes as many lines."
   "The pixel of WINDOW's text that a layer of a card of LINES starts at."
   (- (window-body-height window t) library-ui-preview--air
      ;; A line over the card, for the box's edge and a gap.
-     (* (1+ lines) (frame-char-height (window-frame window)))))
+     (* (1+ lines) (window-default-line-height window))))
 
 (defun library-ui-preview-fits-p (window)
   "Whether the layer leaves WINDOW a whole row, the one at point, to show."
@@ -170,7 +176,9 @@ its place."
          (row (library-ui-preview--row window y)))
     ;; Where the text has ended there is no row to keep whole.
     (if (and row (< (car row) (with-current-buffer (window-buffer window) (point-max))))
-        row
+        ;; The room over a row is not the row: a card may cover that.
+        ;; A tag's outline starts a pixel over the row, in the room under the last.
+        (cons (car row) (max 0 (min y (- (cdr row) 4))))
       (cons (if row (car row) (window-end window)) y))))
 
 (defun library-ui-preview--uncover (window from)
@@ -202,19 +210,21 @@ WINDOW's point and of no other row a part, as they are displayed now."
     (library-ui-preview--put window lines (cdr room))))
 
 (defun library-ui-preview--breathe ()
-  "Share the room the card in the current buffer leaves in its place, over
-and under it.  No line is lower than one of text."
-  (let* ((line (frame-char-height)) (inhibit-read-only t)
-         (slack (- (car (last library-ui-preview--put-at)) (* library-ui-preview--lines line))))
+  "Have the room the card in the current buffer leaves in its place over it,
+but for the gap under it.  No line is lower than one of text."
+  (pcase-let* ((`(,height ,line) (last library-ui-preview--put-at 2)) (inhibit-read-only t)
+               (slack (- height (* library-ui-preview--lines line) library-ui-preview--air))
+               ;; In lines without the spacing, which comes after this one too.
+               (over (- (* (1+ library-ui--spacing) (/ slack (float line))) library-ui--spacing)))
     (put-text-property (point-min) (1+ (point-min)) 'display
-                       `(space :width (1) :height ,(max 1.0 (/ slack 2.0 line)) :ascent 58))))
+                       `(space :width (1) :height ,(max 1.0 over) :ascent 58))))
 
 (defun library-ui-preview--put (window lines top)
   "Put the layer, of a card of LINES, over WINDOW from TOP to its foot."
   (pcase-let* ((`(,left ,edge . ,_) (window-edges window t nil t))
                (width (window-body-width window t))
                (height (- (window-body-height window t) top library-ui-preview--edge))
-               (place (list window left edge top width height)))
+               (place (list window left edge top width height (window-default-line-height window))))
     (unless (equal place (buffer-local-value 'library-ui-preview--put-at library-ui-preview--layer))
       (with-current-buffer library-ui-preview--layer
         (setq library-ui-preview--put-at place)
@@ -232,6 +242,11 @@ and under it.  No line is lower than one of text."
 on the card and in the place there that they have under a few rows."
   (unless (buffer-live-p library-ui-preview--layer)
     (setq library-ui-preview--layer (generate-new-buffer " *library-preview*")))
+  (let ((zoom (library-ui-zoom)))
+    ;; Its lines are as high as the screen's.
+    (with-current-buffer library-ui-preview--layer
+      (setq-local line-spacing library-ui--spacing)
+      (unless (= zoom (library-ui-zoom)) (text-scale-set zoom))))
   (with-current-buffer library-ui-preview--layer
     (let ((inhibit-read-only t))
       (setq-local cursor-type nil truncate-lines t mode-line-format nil header-line-format nil)
