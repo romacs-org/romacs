@@ -7,7 +7,6 @@
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
 
 /// A job's stop: true once its asker gave it up.
 pub(crate) type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
@@ -78,7 +77,7 @@ pub(crate) struct Ticket<T> {
     job: Arc<WorkerJob<T>>,
     abort: Option<Box<dyn Fn() + Send>>,
     /// When its asker waits no longer, and the answer it then takes.
-    late: Option<(Instant, fn() -> T)>,
+    late: Option<(std::time::Instant, fn() -> T)>,
 }
 
 /// An answer owed by something that is no pool's worker, as a ticket's
@@ -115,7 +114,7 @@ impl<T> Ticket<T> {
     ///
     /// # Errors
     /// Returns the host error if the ticket could not get a descriptor.
-    pub(crate) fn promised(deadline: Instant, late: fn() -> T, broken: fn() -> T) -> std::io::Result<(Self, Promise<T>)>
+    pub(crate) fn promised(deadline: std::time::Instant, late: fn() -> T, broken: fn() -> T) -> std::io::Result<(Self, Promise<T>)>
     where T: Send {
         let job = WorkerJob::new()?;
         let promise = Promise { job: Arc::clone(&job), broken: Some(broken) };

@@ -19,6 +19,7 @@ pub(crate) use edit::{
 };
 use encoding::collect_unibyte_bytes;
 pub(crate) use encoding::{
+    internal_with_stand_ins,
     COLUMN_STAND_INS, LETTER_STAND_INS, append_multibyte_octets, check_held, internal_as_multibyte,
     octets_as_multibyte, octets_to_multibyte, unheld_message,
 };
