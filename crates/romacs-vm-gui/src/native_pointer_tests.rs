@@ -783,8 +783,10 @@ fn pointer_finger_scrolls_by_pixels_or_by_whole_lines() {
             vm.eval_source("(progn (setq mouse-wheel-scroll-pixels t) (kill-local-variable 'mwheel-scroll-up-function))").unwrap();
         }
         setup(vm, host, "single");
-        let keys = [translate(at(80.0, 30.0, finger(-15.0, 0.0))).unwrap(), CommandEvent::Character(i64::from(b'='))];
-        vm.set_host_input(Some(Box::new(PointerInput(std::iter::once(CommandEvent::Character(24)).chain(keys).collect()))));
+        let mut keys = events(vm, "plain", &[finger(-15.0, 0.0)]);
+        keys.push_front(CommandEvent::Character(24));
+        keys.push_back(CommandEvent::Character(i64::from(b'=')));
+        vm.set_host_input(Some(Box::new(PointerInput(keys))));
         assert_eq!(vm.host_command().unwrap().command.as_deref(), Some("what-cursor-position"));
         vm.set_host_input(None);
         go(vm, "(wheel-fixture-bind-log)", "plain", &[finger(-15.0, 0.0), finger(-40.0, -1.0)]);

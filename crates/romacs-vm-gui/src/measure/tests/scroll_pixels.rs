@@ -3,7 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 /// Ninety lines, each after a label of its own: headings in a larger face,
-/// lines that wrap, hidden text and tall pictures among plain ones.
+/// low rows, lines that wrap, hidden text and tall pictures among plain ones.
 const MIXED: &str = r#"(progn
   (setq word-wrap t) (erase-buffer) (setq buffer-invisibility-spec '(gone))
   (dotimes (i 90)
@@ -12,6 +12,7 @@ const MIXED: &str = r#"(progn
       (0 (insert (propertize "Heading" 'face 'hosted-big)))
       (2 (dotimes (_ 9) (insert "some words to wrap ")))
       (4 (insert "shown" (propertize (make-string 300 ?h) 'invisible 'gone) " again"))
+      (3 (dotimes (_ 12) (insert (propertize "low" 'face '(:height 0.3)) "\n")))
       (5 (insert (propertize (string-join (make-list 12 "gone\n")) 'invisible 'gone) "after"))
       (7 (when (= (% i 2) 1)
            (insert (propertize " " 'display '(image :type svg :width 20 :height 130
@@ -77,5 +78,11 @@ fn text_moves_by_the_pixels_asked_for_whatever_its_rows() {
         assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), "(1 0)");
         // The way as one step, past what the window shows.
         assert_eq!(h.eval("(+ (romacs-scroll-pixels 4000) (romacs-scroll-pixels -4000))"), "0");
+    }
+    // A picture taller than the window is no last row while text follows.
+    h.eval(r#"(progn (erase-buffer) (insert (propertize " " 'display '(image :type svg :width 20 :height 1600
+        :data "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='1600'/>")) (make-string 90 ?\n)) (set-window-start nil 1))"#);
+    for depth in [900, 1350, 1580] {
+        assert_eq!(h.eval(&format!("(list (romacs-scroll-pixels {depth}) (romacs-scroll-pixels {}))", -depth)), format!("({depth} {})", -depth));
     }
 }

@@ -64,7 +64,8 @@ impl Vm {
             let (from, to, shown) = self.shown_span_around(window, buffer, start, start, up, Below::Screen(down))?;
             let query = Query::Scrolled { start: shown.display_byte(start), y };
             let Some(Reply::Scrolled(place)) = self.query_shown(window, buffer, &shown, opts, query)? else { return Ok(None) };
-            // The text shown may end before the buffer's does.
+            // A row taller than Y fills what was asked for: the text shown
+            // ends with it, and it looks like the last one.
             if place.short > 0.0 && (if y < 0.0 { from > ends.0 } else { to < ends.1 }) {
                 self.native_poll_text()?;
                 rows = rows.saturating_mul(2);
