@@ -40,8 +40,7 @@ nothing where one of that stands already."
 
 (defun library-ui-search--table (string _pred action)
   "A completion table of what may stand at the end of the search STRING.
-What it offers starts there: where `library-ui-search--all' has nothing, other
-styles ask this for all that may stand in the place of a value."
+`library-ui-search--all' alone says what: it knows where the cursor is."
   (pcase action
     ('metadata '(metadata (category . library-query) (display-sort-function . identity)
                           (affixation-function . library-ui-search--affixes)))
@@ -50,16 +49,15 @@ styles ask this for all that may stand in the place of a value."
        (pcase (library-ui-search--ask (concat string after) at)
          (`(,beg ,end ,(pred consp)) `(boundaries ,beg . ,(- end at)))
          (_ `(boundaries ,at . 0)))))
-    ('t (pcase (library-ui-search--ask string (length string))
-          (`(,(pred (= (length string))) ,_ ,values) (mapcar #'car values))))
     ('nil string)))
 
 (defun library-ui-search--try (string _table _pred point)
-  "Complete STRING at POINT if one value alone may stand there."
+  "Complete STRING at POINT if one value alone may stand there.
+Else it stays, which is an answer too: no other style is asked."
   (pcase (library-ui-search--ask string point)
     (`(,beg ,end (,(and `(,value . ,_) (let done (concat (substring string 0 beg) value)))))
      (cons (concat done (substring string end)) (length done)))
-    (`(,_ ,_ ,(pred consp)) (cons string point))))
+    (_ (cons string point))))
 
 (defun library-ui-search--all (string _table _pred point)
   "What may stand at POINT in STRING, whatever comes after it."
@@ -92,7 +90,7 @@ styles ask this for all that may stand in the place of a value."
 
 (defun library-ui-search--affixes (values)
   "VALUES as they are listed: an icon before, how many items have one after,
-or after a field what it takes."
+or after a field, in the accent, what it takes."
   (let* ((found (mapcar (lambda (value) (cdr (assoc value (nth 3 library-ui-search--asked))))
                         values))
          (counts (mapcar (lambda (candidate)
@@ -104,7 +102,8 @@ or after a field what it takes."
                  (let ((icon (library-ui--icon (cadr candidate)
                                                (if (eq (cadr candidate) 'tag) 'romacs-ui-info
                                                  'romacs-ui-accent))))
-                   (list value (if (string-empty-p icon) "   " (concat " " icon " "))
+                   (list (if (string-suffix-p ":" value) (library-ui-search-field value) value)
+                         (if (string-empty-p icon) "   " (concat " " icon " "))
                          (if (string-empty-p count)
                              (concat (make-string (+ 3 (- width (string-width value))) ?\s)
                                      (library-ui--muted (library-ui-search--example value)))
@@ -115,6 +114,13 @@ or after a field what it takes."
                values found counts)))
 
 ;;;; What is shown
+
+(defun library-ui-search-field (text)
+  "TEXT, an example of what may be typed: a field's name in the accent, and
+what is after it muted."
+  (let ((name (if (string-match "\\`[a-z]+:" text) (match-end 0) 0)))
+    (concat (propertize (substring text 0 name) 'face 'romacs-ui-accent)
+            (library-ui--muted (substring text name)))))
 
 (defun library-ui-search--mark ()
   "What the search line begins with, and the input in its place."
@@ -137,6 +143,12 @@ or after a field what it takes."
     (if (plist-get term :not) 'warning
       (pcase field ("type" 'accent) ("tag" 'info) ("is" 'success) (_ 'muted)))))
 
+(defun library-ui-search--typed-look (token)
+  "The look of TOKEN's box, which finds nothing yet: its field's."
+  (if (string-match "\\`\\(-\\)?\\([a-z]+\\):" token)
+      (library-ui-search--look (list :field (match-string 2 token) :not (match-string 1 token)))
+    'muted))
+
 (defun library-ui-search--parts (text query at)
   "The search TEXT, whose QUERY is parsed, part by part: (PARTS . IGNORED).
 Each part is (BEG END LOOK), LOOK its box's or nil for one without.  IGNORED
@@ -150,12 +162,16 @@ are the spans nothing is known by, unless still typed AT it."
         (unless typing (push span ignored))
         ;; One of a term's values is drawn with the term.
         (unless (seq-some (lambda (term) (<= (plist-get term :beg) beg end (plist-get term :end))) terms)
-          (push (list beg end (and typing 'muted)) parts))))
+          (push (list beg end (and typing (library-ui-search--typed-look (substring text beg end)))) parts))))
     (cons (sort parts :key #'car) (nreverse ignored))))
+
+(defconst library-ui-search--box-room 3
+  "The pixels between a blank at the side of a part's text and its box's edge,
+where the cursor stands clear of that.")
 
 (defun library-ui-search--box (text look &optional side)
   "TEXT in LOOK's box, a blank at each side of it, which SIDE pixels are round."
-  (romacs-ui-tag text :look look :bleed (cons (or side 0) (if side 0 -3))))
+  (romacs-ui-tag text :look look :bleed (cons (+ library-ui-search--box-room (or side 0)) (if side 0 -3))))
 
 (defun library-ui-search--part (text part ignored)
   "PART of the search TEXT as it shows, with what is in the spans IGNORED said."
@@ -167,24 +183,36 @@ are the spans nothing is known by, unless still typed AT it."
       (when (<= beg from to end)
         (add-face-text-property (- from start) (- to start) 'library-ui-ignored nil drawn)))))
 
+(defun library-ui-search--words (text spans)
+  "What is at SPANS in TEXT."
+  (mapcar (pcase-lambda (`(,beg . ,end)) (substring-no-properties text beg end)) spans))
+
 (defun library-ui-search--drawn (text query at)
   "TEXT, whose QUERY is parsed, part by part: (DRAWN . IGNORED).
 IGNORED is what nothing is known by, unless it is still typed AT it."
   (pcase-let ((`(,parts . ,ignored) (library-ui-search--parts text query at)))
     (cons (mapconcat (lambda (part) (library-ui-search--part text part ignored)) parts " ")
-          (mapcar (pcase-lambda (`(,beg . ,end)) (substring-no-properties text beg end)) ignored))))
+          (library-ui-search--words text ignored))))
 
 (defconst library-ui-search--side 16
   "The pixels between the search line's text and the sides of its box.")
 
+(defun library-ui-search--inner (width)
+  "The columns the search line has for text, WIDTH columns wide: without two
+at each side of its box, and the box's own room."
+  (- width 4 (ceiling (* 2 library-ui-search--side) (* (library-ui-scale) (frame-char-width)))))
+
+(defun library-ui-search--notes (ignored count width)
+  "What stands at the right of the search line, WIDTH columns wide: the words
+IGNORED and COUNT, a text."
+  (let ((notes (delq nil (list (and ignored (concat (string-join ignored ", ") " ignored")) count))))
+    (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) "")))
+
 (defun library-ui-search-line (width drawn &optional ignored count)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
 IGNORED and COUNT, a text."
-  (let* ((notes (delq nil
-                      (list (and ignored (concat (string-join ignored ", ") " ignored")) count)))
-         (right (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) ""))
-         ;; Two columns at each side of the box, and its own room.
-         (inner (- width 4 (ceiling (* 2 library-ui-search--side) (* (library-ui-scale) (frame-char-width)))))
+  (let* ((right (library-ui-search--notes ignored count width))
+         (inner (library-ui-search--inner width))
          (room (- inner (if (string-empty-p right) 0 (+ 3 (string-width right)))))
          (left (romacs-truncate (concat (library-ui-search--mark) drawn) (max 10 room)))
          ;; Plain spaces, as in the rows (`library-ui-results--joined').
@@ -234,12 +262,14 @@ the one whose search line that is over; or nil.")
 
 (defun library-ui-search-keys ()
   "The keys of the search typed over the selected window, for its header line;
-nil without one."
+nil without one, and while another prompt is over that."
   (pcase library-ui-search-reading
-    (`(,(pred (eq (selected-window))) . ,(and minibuffer (pred buffer-live-p)))
+    ((and `(,(pred (eq (selected-window))) . ,minibuffer)
+          (guard (when-let* ((active (active-minibuffer-window))) (eq minibuffer (window-buffer active)))))
      (with-current-buffer minibuffer
        (romacs-key-hints-after " " '((romacs-complete-insert . "complete") (exit-minibuffer . "keep")
-                                     (abort-minibuffers . "cancel") (minibuffer-keyboard-quit . "cancel"))
+                                     (abort-minibuffers . "cancel") (minibuffer-keyboard-quit . "cancel")
+                                     (next-line . "next") (previous-line . "previous"))
                                'library-ui-muted)))))
 
 (defun library-ui-search-place (window)
@@ -269,21 +299,73 @@ these it stays beside the text it is at."
         (library-ui-search--overlay (1- beg) beg 'before-string blank)
         (apply #'library-ui-search--overlay beg end 'after-string blank (text-properties-at 1 box))))))
 
+(defvar-local library-ui-search--count nil
+  "How many the input finds: (COUNT WIDTH END), COUNT a text or nil, WIDTH the
+columns of the search line and END the column here its text ends at.")
+
+(defvar-local library-ui-search--drawn-as nil
+  "The columns the input takes as it is drawn, and its words that are ignored:
+\(COLUMNS . IGNORED).")
+
+(defvar-local library-ui-search--note nil "The overlay with what is at the input's right.")
+
+(defun library-ui-search--draw-note ()
+  "Say at the input's right what the search line says there, while the input
+is not near that."
+  (when library-ui-search--note (delete-overlay library-ui-search--note))
+  (pcase-let ((`(,count ,width ,end) library-ui-search--count) (`(,columns . ,ignored) library-ui-search--drawn-as))
+    (when width
+      (let* ((note (library-ui-search--notes ignored count width))
+             (gap (- end columns (string-width note))))
+        (when (>= gap 3)
+          (setq library-ui-search--note (make-overlay (point-max) (point-max)))
+          ;; After the blank of a box that ends there.
+          (overlay-put library-ui-search--note 'priority -1)
+          (overlay-put library-ui-search--note 'after-string
+                       ;; The cursor stays at the input's end.  Plain spaces, as at
+                       ;; rest: a minibuffer shows no other in such a string.
+                       (concat (propertize " " 'cursor t) (make-string (1- gap) ?\s) note)))))))
+
+(defun library-ui-search-counted (count width)
+  "Say COUNT, a text or nil, in the search typed over this screen, if one is,
+at its right as the search line does, WIDTH columns wide."
+  (when-let* ((minibuffer (cdr library-ui-search-reading)) ((buffer-live-p minibuffer)))
+    (let ((end (floor (* (library-ui-search--inner width) (library-ui-scale)))))
+      (with-current-buffer minibuffer
+        (setq library-ui-search--count (list count width end))
+        (library-ui-search--draw-note)))))
+
+(defun library-ui-search--draw-hint (hint)
+  "Draw HINT, a text, where nothing is typed."
+  (let ((hint (copy-sequence hint)) (start (minibuffer-prompt-end)))
+    (put-text-property 0 (min 1 (length hint)) 'cursor t hint)
+    (library-ui-search--overlay start start 'after-string hint)
+    (setq library-ui-search--drawn-as (list (+ (string-width (minibuffer-prompt)) (string-width hint))))))
+
+(defun library-ui-search--draw-text (text)
+  "Draw TEXT, the input."
+  (pcase-let* ((start (minibuffer-prompt-end))
+               (`(,parts . ,ignored) (library-ui-search--parts text (library-query text) (- (point) start))))
+    (dolist (part parts) (library-ui-search--draw-part start text part))
+    (pcase-dolist (`(,beg . ,end) ignored)
+      (library-ui-search--overlay (+ start beg) (+ start end) 'face 'library-ui-ignored 'priority 1))
+    (setq library-ui-search--drawn-as
+          (cons (+ (string-width (minibuffer-prompt))
+                   ;; As painted: a line that wraps would move what is under it.
+                   (ceiling (string-pixel-width text) (frame-char-width))
+                   ;; The blanks in each box.
+                   (* 2 (seq-count (lambda (part) (nth 2 part)) parts)))
+                (library-ui-search--words text ignored)))))
+
 (defun library-ui-search--draw (hint)
   "Draw what is typed as the search line has it; HINT, called, says what
 stands there while that is nothing."
   (mapc #'delete-overlay library-ui-search--overlays)
   (setq library-ui-search--overlays nil)
-  (let ((text (minibuffer-contents-no-properties)) (start (minibuffer-prompt-end)))
-    (if (string-empty-p text)
-        (let ((hint (library-ui--muted (or (funcall hint) ""))))
-          (put-text-property 0 (min 1 (length hint)) 'cursor t hint)
-          (library-ui-search--overlay start start 'after-string hint))
-      (pcase-let ((`(,parts . ,ignored)
-                   (library-ui-search--parts text (library-query text) (- (point) start))))
-        (dolist (part parts) (library-ui-search--draw-part start text part))
-        (pcase-dolist (`(,beg . ,end) ignored)
-          (library-ui-search--overlay (+ start beg) (+ start end) 'face 'library-ui-ignored 'priority 1))))))
+  (let ((text (minibuffer-contents-no-properties)))
+    (if (string-empty-p text) (library-ui-search--draw-hint (or (funcall hint) ""))
+      (library-ui-search--draw-text text)))
+  (library-ui-search--draw-note))
 
 (defun library-ui-search--follow (show hint)
   "Draw what is typed, and HINT as `library-ui-search--draw' does, now and as
@@ -314,11 +396,16 @@ painted.  Returns a function that ends this."
 calling SHOW with it and where the cursor is in it, each time that changes.
 HINT returns what the line says while there is none."
   (setq library-ui-search--asked nil library-ui-search--sources nil)
-  (let ((end #'ignore) (window (selected-window)) (screen (current-buffer)) (romacs-complete-count-format nil))
+  (let* ((end #'ignore) (window (selected-window)) (screen (current-buffer)) (romacs-complete-count-format nil)
+         ;; Another prompt over this one has its own keys.
+         (prompted (lambda (_frame)
+                     (when (buffer-live-p screen) (with-current-buffer screen (force-mode-line-update))))))
+    (add-hook 'window-buffer-change-functions prompted)
     (unwind-protect
         (minibuffer-with-setup-hook
             (lambda ()
-              (setq-local romacs-complete-preselect 'prompt
+              (setq-local completion-styles nil ; but the search's own
+                          romacs-complete-preselect 'prompt
                           romacs-complete-position (lambda () (library-ui-search-place window)))
               ;; The magnifier as the field has it, not as a prompt's words.
               (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
@@ -327,6 +414,7 @@ HINT returns what the line says while there is none."
               (setq end (library-ui-search--follow show hint)))
           (completing-read (library-ui-search--mark) #'library-ui-search--table nil nil text
                            'library-ui-search-history))
+      (remove-hook 'window-buffer-change-functions prompted)
       (funcall end)
       (library-ui-search--read-at screen nil))))
 

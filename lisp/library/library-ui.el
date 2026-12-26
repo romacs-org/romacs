@@ -99,6 +99,7 @@ selected item, `few' under a few results alone, or nil."
 (defun library-ui--draw-home (places)
   "Draw Home, its windows at PLACES."
   (library-ui--tell nil)
+  (library-ui-search-counted nil (library-ui-width))
   (romacs-list-rows-show (romacs-rows-sequence []))
   (romacs-list-rows-frame
    'head (library-ui-home-text (library-ui--facts) (library-ui-width) (library-ui-height)
@@ -131,7 +132,8 @@ selected item, `few' under a few results alone, or nil."
     (unless (equal head (cdr library-ui--headed))
       (let ((drawn (apply #'library-ui-search-head head)))
         (setq library-ui--headed (cons (length drawn) head))
-        (romacs-list-rows-frame 'head drawn)))))
+        (romacs-list-rows-frame 'head drawn)
+        (library-ui-search-counted (nth 4 head) (nth 2 head))))))
 
 (defun library-ui--held ()
   "Count the results anew: the list has more of them, or others."
@@ -278,7 +280,7 @@ WHOLE is `library-ui-preview-lines''s."
 
 (defun library-ui--placeholder ()
   "What the search line says while nothing is searched."
-  (if (and (library-ui--results-p) (string-empty-p (library-ui--screen-text library-ui--now))) "All"
+  (if (and (library-ui--results-p) (string-empty-p (library-ui--screen-text library-ui--now))) (library-ui--muted "All")
     (library-ui-home--example (library-ui--facts))))
 
 (defun library-ui-filter (&optional text)
@@ -545,12 +547,13 @@ which are the search's while that is typed."
         (concat " " search "  " hints)
       hints)))
 
-(defun library-ui--selection (row)
-  "The box of ROW, the result at point; none in the window a search is typed
-over, whose keys are the search's."
-  (let ((window (car library-ui-search-reading)))
-    (unless (and (window-live-p window) (= (point) (window-point window)))
-      (library-ui-results-box row))))
+(defun library-ui--unselect (&rest _)
+  "Show no result as selected in the window a search is typed over, whose keys
+are the search's.  It is run after all that shows one, in each window."
+  (when-let* ((window (car library-ui-search-reading)) ((window-live-p window)))
+    (dolist (overlay (overlays-at (window-point window)))
+      (when (and (eq (overlay-get overlay 'window) window) (overlay-get overlay 'romacs-block))
+        (overlay-put overlay 'romacs-block nil)))))
 
 (defun library-ui--none ()
   "What the list says when it has no row."
@@ -592,7 +595,7 @@ closed."
   (setq-local line-spacing library-ui--spacing)
   (setq library-ui--now (library-ui--screen))
   (setq-local romacs-list-multiline t
-              romacs-list-selection-box #'library-ui--selection
+              romacs-list-selection-box #'library-ui-results-box
               romacs-list-rows-columns '(("Item" 1 nil))
               romacs-list-rows-limit library-ui-filter-limit
               romacs-list-rows-slice 10
@@ -604,6 +607,9 @@ closed."
               header-line-format '((:eval (library-ui--header))))
   (add-hook 'romacs-list-rows-held-hook #'library-ui--held nil t)
   (add-hook 'romacs-list-highlight-hook #'library-ui--sync nil t)
+  (dolist (hook '(romacs-list-highlight-hook window-selection-change-functions
+                                             window-buffer-change-functions window-scroll-functions))
+    (add-hook hook #'library-ui--unselect 90 t))
   (add-hook 'post-command-hook #'library-ui--sync nil t)
   (add-hook 'text-scale-mode-hook #'library-ui--redraw nil t)
   (add-hook 'window-size-change-functions #'library-ui--resized 10 t)

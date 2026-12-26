@@ -248,8 +248,7 @@ The stack trace of an error is shown in the *Messages* buffer."
        ;; Romacs: as many rows as the panel has room for, below the
        ;; input as it wraps at the panel's width.
        (romacs--resize-mini-window)
-       (let ((romacs-complete-count (romacs-complete--rows)))
-         (romacs-complete--display-candidates (romacs-complete--arrange-candidates)))
+       (romacs-complete--lay-out)
        (romacs-complete--preview)))))
 
 (defun romacs-complete-refresh (minibuffer)

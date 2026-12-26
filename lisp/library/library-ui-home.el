@@ -234,15 +234,16 @@ types are."
   "A search to type, of a type and a short tag that FACTS has."
   (let ((type (caar (plist-get facts :types)))
         (tag (seq-find (lambda (tag) (<= (string-width tag) library-ui--short-tag)) (mapcar #'car (plist-get facts :tags)))))
-    (string-join (delq nil (list (and type (library-query-term "type" (symbol-name type)))
-                                 (and tag (library-query-term "tag" tag)) "…"))
-                 " ")))
+    (mapconcat #'library-ui-search-field
+               (delq nil (list (and type (library-query-term "type" (symbol-name type)))
+                               (and tag (library-query-term "tag" tag)) "…"))
+               " ")))
 
 (defun library-ui-home--top (facts width uneven)
   "The search line of Home, the types in FACTS and what was read last.
 UNEVEN is `library-ui-home-text''s."
   (let ((items (plist-get facts :items)))
-    (concat (library-ui-search-line width (library-ui--muted (library-ui-home--example facts)) nil
+    (concat (library-ui-search-line width (library-ui-home--example facts) nil
                                     (and (library-refreshing-p) "looking at your folders…"))
             (string-join (library-ui-home--types facts width) "\n") "\n"
             (if items
