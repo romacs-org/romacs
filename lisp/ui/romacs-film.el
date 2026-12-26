@@ -119,7 +119,8 @@ whether it `:plays' or rests on its still.
 `:frames' is ((MOVER . FRAMES)...): the frames drawn since the session began, in
 all windows, in which each of these moved: `text' animations, `films', `faces'
 easing into another, the `glow' a selection left, `layers' that open or close,
-and the `busy' mark.  `:time' is when that was, as `float-time'.
+the `busy' mark and `documents' that scroll.  `:time' is when that was, as
+`float-time'.
 With SINCE, what an earlier call returned, `:moved' is the same for the frames
 drawn since that call, without those that did not move.  Two calls a second
 apart tell what moves now.  Nothing here waits."
@@ -150,7 +151,7 @@ apart tell what moves now.  Nothing here waits."
       (goto-char (point-max))
       (delete-region (pos-bol) (point))
       (pcase-dolist (`(,mover . ,frames) (plist-get now :moved))
-        (insert (format "  %-8s %d frame%s\n" mover frames (if (= frames 1) "" "s"))))
+        (insert (format "  %-9s %d frame%s\n" mover frames (if (= frames 1) "" "s"))))
       (insert (if (plist-get now :moved) (format "  Counted for %.1f seconds." seconds)
                 (format "  Nothing moved in %.1f seconds." seconds))))))
 

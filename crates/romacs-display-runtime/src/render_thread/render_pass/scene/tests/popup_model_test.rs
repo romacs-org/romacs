@@ -88,7 +88,7 @@ fn a_model_in_a_popup_asks_its_root_once_loaded_and_at_each_turn() {
     if !test_gpu::draws_models() { return }
     let mut app = popup_app(renderer);
     load(&mut app);
-    app.redraw_written_surfaces();
+    app.redraw_written_surfaces(None);
     let dirty = [ROOT, OTHER].map(|id| app.frame_windows.get(id).unwrap().render.compositor.dirty);
     assert_eq!(dirty, [true, false], "the load asks the root alone");
     // Each turn draws over a popup replayed from its kept picture.
