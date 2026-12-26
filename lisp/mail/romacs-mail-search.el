@@ -270,7 +270,7 @@ they are asked again when their page is next read."
                 filter (and (null romacs-mail-search--filter) (cdr romacs-mail-search--pending) 'romacs-mail-count)
                 (if romacs-mail-search--pending (propertize " ..." 'face 'romacs-mail-count) "")
                 (if (or (null romacs-mail-search--source) (romacs-mail-syncing-p))
-                    (concat " " (romacs-working-still 4 'running)) "")
+                    (concat " " (romacs-working-mark 4)) "")
                 (max 0 (- width (if filter (+ clear-w 4) 4)))))
          (room (- width (string-width lead) 4))
          (cmds (if filter (cons 'romacs-mail-search-clear-filter romacs-mail-search--header-hints)

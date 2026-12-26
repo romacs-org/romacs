@@ -206,3 +206,25 @@ fn motion_goes_ahead_of_a_focus_loss() {
     app.pointer_window_event(WINDOW, &winit::event::WindowEvent::Focused(false));
     assert_eq!(kinds(&pointer_events(&emacs)), [SurfacePointerKind::Move { u: 0.25, v: 0.25 }]);
 }
+
+/// A release says how far its button's pointer went from the press, though
+/// it is back where it was and Lisp read none of the motion.
+#[test]
+fn a_release_says_how_far_its_pointer_went() {
+    use crate::thread_comm::PointerAction;
+    let (mut app, emacs) = app_with_surface();
+    let mut held = |places: &[(f64, f64)]| {
+        move_to(&mut app, 100.0, 100.0);
+        app.handle_mouse_input(WINDOW, ElementState::Pressed, MouseButton::Left);
+        for &(x, y) in places { move_to(&mut app, x, y); }
+        app.handle_mouse_input(WINDOW, ElementState::Released, MouseButton::Left);
+        std::iter::from_fn(|| emacs.input_rx.try_recv().ok()).filter_map(|event| {
+            let event = if let InputEvent::Tracked { event, .. } = event { *event } else { event };
+            let InputEvent::PositionedPointer(input) = event else { return None };
+            if let PointerAction::Button { pressed: false, travel, .. } = input.action { Some(travel) } else { None }
+        }).collect::<Vec<_>>()
+    };
+    assert_eq!(held(&[]), [0]);
+    assert_eq!(held(&[(103.0, 140.0), (100.0, 100.0)]), [40]);
+    assert_eq!(held(&[(101.0, 100.0)]), [1], "each press counts anew");
+}

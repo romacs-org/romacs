@@ -11,10 +11,14 @@ autotests = false
 name = "all"
 path = "tests/all/main.rs"
 
-# The file of tests/all/standalone.txt.
+# The files of tests/all/standalone.txt.
 [[test]]
 name = "bold_metrics"
 path = "tests/bold_metrics.rs"
+
+[[test]]
+name = "treesit_refused"
+path = "tests/treesit_refused.rs"
 
 [build-dependencies]
 data-encoding.workspace = true
@@ -58,6 +62,8 @@ romacs-infra.workspace = true
 rustix = { workspace = true, features = ["process", "pty"] }
 romacs-renderer-wgpu = { workspace = true, features = ["test-gpu"] }
 romacs-test-fonts.workspace = true
+# A grammar that parses some texts for ever, which ours has corrected.
+tree-sitter-kotlin-ng = "=1.1.0"
 tempfile.workspace = true
 wgpu.workspace = true
 # The `all` target's module list (tests/all/main.rs), made when the tests build.

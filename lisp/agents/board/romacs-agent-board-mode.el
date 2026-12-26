@@ -604,7 +604,8 @@ it, and how full the thread's context is."
               romacs-list-empty-mark 'romacs-agent-board-mark
               romacs-list-stop-function #'romacs-agent-board--stop-p
               romacs-list-live-function #'romacs-agent-board--live-p
-              romacs-list-fresh-function #'romacs-agent-board--fresh)
+              romacs-list-fresh-function #'romacs-agent-board--fresh
+              romacs-floater-row-function (lambda (at) (car (romacs-list-row-bounds at))))
   (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--select nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--show-whole nil t)

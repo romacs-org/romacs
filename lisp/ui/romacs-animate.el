@@ -22,9 +22,8 @@
 ;; `romacs-animate--elements' keeps it, which every frame the evaluator
 ;; freezes carries to the display while the window shows BUFFER.
 ;;
-;; Besides (logo CELL-ASPECT EPOCH [RIBBON-FACE]) and
-;; (working WORK EPOCH FACE BEATS),
-;; a :kind a GPU draws over the block from :start's character on:
+;; Besides (logo CELL-ASPECT EPOCH [RIBBON-FACE]), a :kind a GPU draws over
+;; the block from :start's character on:
 ;; (mark STYLE EPOCH FACE ACCENT-FACE), STYLE `glitch', `fade' or `spin';
 ;; (rule-sweep EPOCH FACE ACCENT-FACE LOOPING); (flash EPOCH FACE
 ;; DURATION-MS); (beacon EPOCH FACE).  A new EPOCH starts one over; the

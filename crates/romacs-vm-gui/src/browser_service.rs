@@ -197,6 +197,16 @@ impl Service {
         self.send(&make(load))
     }
 
+    /// Tell PAGE how it is shown, with REQUEST. One that died is told
+    /// nothing, and that is no failure: a start may fail while Lisp still
+    /// opens its page, and the page's own event says so next. The link and
+    /// the mirror end as one step, so a request no link takes finds the
+    /// page dead.
+    fn show(&self, page: u64, request: &Request) -> Result<(), String> {
+        self.page(page)?;
+        self.send(request).or_else(|why| if self.shared.mirror().state(page)?.dead { Ok(()) } else { Err(why) })
+    }
+
     /// PAGE, if it is one of this session's.
     fn page(&self, page: u64) -> Result<u64, String> { self.shared.mirror().state(page).map(|_| page) }
 
@@ -546,14 +556,14 @@ impl BrowserHost for Service {
     }
 
     fn resize(&mut self, page: u64, width: u32, height: u32, scale: f32) -> Result<(), String> {
-        self.send(&Request::Resize { page: self.page(page)?, viewport: viewport(width, height, scale) })
+        self.show(page, &Request::Resize { page, viewport: viewport(width, height, scale) })
     }
 
-    fn set_hidden(&mut self, page: u64, hidden: bool) -> Result<(), String> { self.send(&Request::Hidden { page: self.page(page)?, hidden }) }
+    fn set_hidden(&mut self, page: u64, hidden: bool) -> Result<(), String> { self.show(page, &Request::Hidden { page, hidden }) }
 
-    fn set_watched(&mut self, page: u64, watched: bool) -> Result<(), String> { self.send(&Request::Watched { page: self.page(page)?, watched }) }
+    fn set_watched(&mut self, page: u64, watched: bool) -> Result<(), String> { self.show(page, &Request::Watched { page, watched }) }
 
-    fn focus(&mut self, page: u64, focused: bool) -> Result<(), String> { self.send(&Request::Focus { page: self.page(page)?, focused }) }
+    fn focus(&mut self, page: u64, focused: bool) -> Result<(), String> { self.show(page, &Request::Focus { page, focused }) }
 
     fn key(&mut self, page: u64, key: &BrowserKey) -> Result<(), String> {
         let mods = [(key.shift, proto::modifier::SHIFT), (key.control, proto::modifier::CONTROL), (key.alt, proto::modifier::ALT)]

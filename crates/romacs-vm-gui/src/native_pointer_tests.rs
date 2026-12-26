@@ -11,6 +11,7 @@ fn at(x: f32, y: f32, action: PointerAction) -> InputEvent {
             x,
             y,
             target_frame_id: 1,
+            root_frame_id: 1,
         },
         target: PointerTarget::Presented { presentation: 1 },
         action,
@@ -28,7 +29,7 @@ fn button(button: u32, pressed: bool) -> PointerAction {
     PointerAction::Button {
         button,
         pressed,
-        modifiers: 0,
+        travel: 0, modifiers: 0,
     }
 }
 
@@ -322,7 +323,7 @@ fn pointer_every_button_reaches_lisp_by_its_name() {
     with_display(|vm, host| {
         setup(vm, host, "single");
         for (index, name) in [(1, "mouse-1"), (2, "mouse-2"), (3, "mouse-3"), (4, "mouse-8"), (5, "mouse-9")] {
-            let edge = |x, pressed, modifiers| translate(at(x, 25.0, PointerAction::Button { button: index, pressed, modifiers })).unwrap();
+            let edge = |x, pressed, modifiers| translate(at(x, 25.0, PointerAction::Button { button: index, pressed, travel: 0, modifiers })).unwrap();
             vm.set_host_input(Some(Box::new(PointerInput(VecDeque::from([
                 edge(40.0, true, 0), edge(40.0, false, 0), edge(40.0, true, 0), edge(40.0, false, 0),
                 edge(80.0, true, CTRL), edge(120.0, false, CTRL),
@@ -362,7 +363,7 @@ fn pointer_lisp_binding_receives_both_positions_and_counts() {
         let modified = [true, false].map(|pressed| PointerAction::Button {
             button: 1,
             pressed,
-            modifiers: mods,
+            travel: 0, modifiers: mods,
         });
         check_logged(
             vm,
@@ -400,7 +401,7 @@ fn pointer_lisp_area_prefixes_match_gnu() {
 }
 
 #[test]
-fn pointer_bars_and_child_frames_are_not_windows() {
+fn pointer_bars_and_unshown_frames_are_not_windows() {
     with_display(|vm, _| {
         vm.eval_source("(modify-frame-parameters nil '((romacs-pane-header . pill) (tab-bar-lines . 1)))").unwrap();
         let frame = vm.frame_snapshot(960, 800).unwrap();
@@ -416,7 +417,7 @@ fn pointer_bars_and_child_frames_are_not_windows() {
             assert!(on(100.0, 300.0, action, 1), "text: {action:?}");
             assert!(on(100.0, px::of(header.y + header.height / 2), action, 1), "pane header: {action:?}");
             assert!(!on(100.0, px::of(tab.height) / 2.0, action, 1), "tab bar: {action:?}");
-            assert!(!on(100.0, 300.0, action, 2), "a child frame: {action:?}");
+            assert!(!on(100.0, 300.0, action, 2), "a frame not shown: {action:?}");
         }
         assert!(!super::on_window(&at(100.0, 300.0, button(1, true)), None), "before the first paint");
     });

@@ -40,7 +40,7 @@ pub(crate) use repr::{
 };
 #[cfg(test)]
 pub(crate) use repr::TestStats;
-pub(crate) use ir::{Binding, Builder, Function, LazyBody, Name, Op, PendingBody, lambda_arity, optimize};
+pub(crate) use ir::{Binding, Builder, Function, FunctionRequest, LazyBody, Name, Op, PendingBody, lambda_arity, optimize};
 mod keymap;
 #[path = "prims/capitalize-tables.in"]
 mod case_tables;
@@ -102,7 +102,7 @@ mod environment;
 mod watchers;
 mod user_db;
 mod locale_info;
-pub use command::{CommandEvent, CommandOutcome, CommandSignal, PointerAction, PointerEvent};
+pub use command::{CommandEvent, CommandOutcome, CommandSignal, PointerAction, PointerEvent, PointerPanel};
 pub use park::CommandStep;
 pub use command_loop::IdleRound;
 pub use host_input::{HostEvent, HostFrame, HostInput, NativeWindow, PeerScene, QUIT_CHAR};
@@ -232,6 +232,7 @@ mod loader;
 mod local_specials;
 mod node;
 use node::Node;
+use mutator::Regime;
 use local_specials::LocalSpecials;
 pub use loader::{Step as LoadStep, StepStatus as LoadStepStatus};
 mod autoload;

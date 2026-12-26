@@ -1,6 +1,6 @@
 //! UTF-8/Latin-1 source loading. Feature state lives in the Lisp `features`
 //! variable, not a shadow Rust set. Unsupported coding/compiled files fail closed.
-use super::{Arc, Form, Known, LocalSpecials, NameSet, Primitive, Result, Value, Vm, eval_depth, hash, prim, threaded};
+use super::{Arc, Form, Known, LocalSpecials, NameSet, Primitive, Regime, Result, Value, Vm, eval_depth, hash, prim, threaded};
 use crate::brand::{Gc, Mx};
 use crate::gc::RootFrame;
 use std::collections::HashMap;
@@ -18,16 +18,7 @@ use toplevel::eval_toplevel;
 /// What a readevalloop sets for its forms, as it was: `Vm::enter_regime`.
 #[derive(romacs_snapshot::Snapshot)]
 struct SourceRegime {
-    interpreting: bool,
-    dynamic: bool,
-    expansion: ExpansionState,
-}
-
-/// A nested load saves the outer compiler's policy and recursion guards.
-#[derive(romacs_snapshot::Snapshot)]
-struct ExpansionState {
-    lazy: bool,
-    defer: bool,
+    regime: Regime,
     /// The outer compile's runaway count.
     expansions: usize,
     expanded_symbols: Option<NameSet<String>>,
@@ -455,10 +446,8 @@ impl Vm {
     /// eagerly, INTERPRETING when GNU interprets them, DYNAMIC for dynamic
     /// binding. `Self::leave_regime` puts back what it replaces.
     fn enter_regime(&mut self, lazy: bool, interpreting: bool, dynamic: bool) {
-        let saved_lazy = std::mem::replace(&mut self.mutator.lazy_regime, lazy);
-        let defer = std::mem::replace(&mut self.mutator.defer_expansion_errors, lazy);
-        let interpreting = std::mem::replace(&mut self.mutator.interpreting_source, interpreting);
-        let dynamic = std::mem::replace(&mut self.mutator.dynamic_scope, dynamic);
+        let regime = self.mutator.regime;
+        self.mutator.regime = Regime { lazy, defer_errors: lazy, interpreting, dynamic_scope: dynamic, ..regime };
         // readevalloop binds `internal-interpreter-environment' once for the
         // file, so a top-level `(defvar NAME)' reaches every LATER form of
         // this file and no other file (VM2-FILESPECIAL1 in ledger/divergences).
@@ -467,8 +456,7 @@ impl Vm {
         // Child compilations must not erase its nonconstant-macro guards.
         let expansions = std::mem::take(&mut self.macro_record.expansions);
         let expanded_symbols = std::mem::take(&mut self.mutator.expanded_symbols);
-        let expansion = ExpansionState { lazy: saved_lazy, defer, expansions, expanded_symbols };
-        self.loader.active.regimes.push(SourceRegime { interpreting, dynamic, expansion });
+        self.loader.active.regimes.push(SourceRegime { regime, expansions, expanded_symbols });
     }
     /// Enter `eval_toplevel_primitive`'s regime; its FORM stays in ARGS.
     fn enter_toplevel_form(&mut self, args: &RootFrame) -> Result<()> {
@@ -516,13 +504,10 @@ impl Vm {
     }
     fn leave_regime(&mut self) {
         let saved = self.loader.active.regimes.pop().expect("a readevalloop's regime");
-        self.mutator.lazy_regime = saved.expansion.lazy;
-        self.mutator.defer_expansion_errors = saved.expansion.defer;
-        self.mutator.interpreting_source = saved.interpreting;
-        self.mutator.dynamic_scope = saved.dynamic;
+        self.mutator.regime = saved.regime;
         self.leave_file_specials();
-        self.macro_record.expansions = saved.expansion.expansions;
-        self.mutator.expanded_symbols = saved.expansion.expanded_symbols;
+        self.macro_record.expansions = saved.expansions;
+        self.mutator.expanded_symbols = saved.expanded_symbols;
     }
 }
 /// Where a value goes: a root frame's slot.

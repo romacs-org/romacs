@@ -65,10 +65,11 @@ pub(in crate::render_thread) struct SurfaceHitAt {
     pub role: SurfaceRole,
 }
 
-/// Where a window's pointer is for one event: who owns the point, the
-/// frame-local place `(x, y, frame)`, and the surface under it when the
-/// event asked.
+/// Where a window's pointer is for one event: its place in the window, who
+/// owns that point, the frame-local place `(x, y, frame)`, and the surface
+/// under it when the event asked.
 pub(in crate::render_thread) struct PointerAt {
+    pub window: (f32, f32),
     pub owner: super::PointerOwner,
     pub place: (f32, f32, u64),
     pub hit: Option<SurfaceHitAt>,
@@ -141,11 +142,11 @@ impl RenderApp {
     /// Where the window's pointer is, and, when WANTED, the surface under it.
     pub(in crate::render_thread) fn pointer_at(&self, window_id: winit::window::WindowId, wanted: bool) -> Option<PointerAt> {
         let window_state = self.frame_windows.get_by_winit(window_id)?;
-        let (x, y) = window_state.render.mouse_pos;
-        let owner = Self::pointer_owner(window_state, x, y);
+        let window = window_state.render.mouse_pos;
+        let owner = Self::pointer_owner(window_state, window.0, window.1);
         let place = owner.raw_target();
         let hit = if wanted { self.resolve_surface_hit(window_state, place) } else { None };
-        Some(PointerAt { owner, place, hit })
+        Some(PointerAt { window, owner, place, hit })
     }
 
     /// What the hit test reads of this app's surfaces, at `window_state`'s scale.

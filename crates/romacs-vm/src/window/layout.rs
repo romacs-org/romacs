@@ -236,7 +236,11 @@ impl Vm {
     pub(crate) fn snapshot_leaves(&mut self, ids: Vec<u64>) -> Result<Vec<romacs_layout_input::PlacedWindowSnapshot>> {
         let mut snapshots = vec![];
         for id in ids {
-            let Some((v, (x, y, width, height))) = self.shown_leaf(id)? else { continue };
+            let Some((v, (x, y, width, height))) = self.shown_leaf(id)? else {
+                // Nothing of it is on the screen from here on.
+                self.display_state.forget_window(id);
+                continue;
+            };
             let window = self.window(v)?;
             let (buffer, mini) = (window.buffer, window.mini);
             let buffer_id = if mini { None } else { self.assign_busy_buffer_id(buffer) };
