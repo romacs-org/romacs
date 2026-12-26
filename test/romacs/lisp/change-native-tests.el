@@ -175,4 +175,26 @@
     (kill-buffer a)
     (should (equal (nreverse log) '((a 2 3 0) in-b body-end)))))
 
+;; A change is made in the buffer it was prepared for, or not at all.
+(ert-deftest change-native-hooks-cannot-move-a-change-to-another-buffer ()
+  (dolist (change (list (lambda () (insert "x")) (lambda () (delete-region 1 3))
+                        (lambda () (upcase-region 1 3)) (lambda () (put-text-property 1 3 'face 'bold))))
+    (dolist (kill '(nil t))
+      (with-temp-buffer
+        (insert "other")
+        (let ((other (current-buffer)) (text (generate-new-buffer " *change-native-moved*" t)))
+          (unwind-protect
+              (with-current-buffer text
+                (insert "abc")
+                (goto-char 1)
+                (add-hook 'before-change-functions
+                          (lambda (_b _e) (set-buffer other) (if kill (kill-buffer text))) nil t)
+                (if kill
+                    (should-error (funcall change))
+                  (funcall change)
+                  (should (eq (current-buffer) text))
+                  (should-not (equal-including-properties (buffer-string) "abc"))))
+            (if (buffer-live-p text) (kill-buffer text)))
+          (should (equal-including-properties (with-current-buffer other (buffer-string)) "other")))))))
+
 ;;; change-native-tests.el ends here
