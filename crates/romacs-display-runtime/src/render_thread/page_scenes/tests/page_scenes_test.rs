@@ -193,3 +193,20 @@ fn the_wordmark_in_an_unselected_pane_is_as_dim_as_the_pane() {
     assert_eq!(word(100.0), [255; 3], "the selected pane is not dimmed");
     assert_eq!(word(600.0), [188; 3], "half the light, as sRGB");
 }
+
+/// The loading screen starts after the landing's entrance: its letters are
+/// in while its mark turns, and do not rise again.
+#[test]
+fn the_loading_screens_word_is_whole_from_its_first_frame() {
+    let frame = frame(7, 36, 110);
+    let word = |kind| {
+        let animation = TextAnimation { cols: 110, rows: 36, kind, ..logo(7, 0) };
+        let at = block(&frame, &animation).unwrap();
+        let mut scene = PageScene::new();
+        scene.shown = landing::geometry(romacs_logo::View { cols: 110, rows: 36, cell_aspect: 0.45 }, at.cell, false);
+        scene.picture(&frame, &animation, 0.0, &at).unwrap().word
+    };
+    let colours = LogoColours::default();
+    assert!(word(TextAnimationKind::LaunchLogo { colours }).still);
+    assert!(!word(TextAnimationKind::Logo { cell_aspect: 0.45, epoch: 0, colours }).still, "the page's letters rise");
+}

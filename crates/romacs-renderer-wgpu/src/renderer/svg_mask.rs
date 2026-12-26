@@ -140,7 +140,7 @@ impl WgpuRenderer {
             masks.push_front(mask);
             return Some(binding);
         }
-        let binding = self.rasterize_mask(size, &outline()?.svg(size))?;
+        let binding = self.rasterize_mask(&outline()?.svg(size))?;
         let masks = &mut self.caches.mark_masks;
         if masks.len() == MASK_SLOTS {
             masks.pop_back();
@@ -149,8 +149,9 @@ impl WgpuRenderer {
         Some(binding)
     }
 
-    /// SVG, SIZE device pixels in extent, rasterized into a mask to sample.
-    pub(super) fn rasterize_mask(&self, size: (u32, u32), svg: &str) -> Option<wgpu::BindGroup> {
+    /// SVG rasterized into a mask to sample, in the pixels the decoder gave
+    /// it: fewer than SVG's extent past the largest raster.
+    pub(super) fn rasterize_mask(&self, svg: &str) -> Option<wgpu::BindGroup> {
         let pixels = romacs_imaging::svg::decode(
             svg.as_bytes(),
             romacs_display_protocol::ImageSizeSpec::default(),
@@ -159,7 +160,7 @@ impl WgpuRenderer {
             ImageColorContext::default().with_background_policy(ImageBackgroundPolicy::Transparent),
             crate::svg::SvgResourceContext::Isolated,
         )?;
-        Some(self.upload_mask(size, &pixels.rgba))
+        Some(self.upload_mask(pixels.geometry.raster().dimensions(), &pixels.rgba))
     }
 
     fn upload_mask(&self, (width, height): (u32, u32), pixels: &[u8]) -> wgpu::BindGroup {

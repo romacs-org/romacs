@@ -11,9 +11,12 @@ use romacs_display_protocol::{Rect, px};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
-/// Words kept, each one size and place on the pixels: enough for a landing
-/// shown in a few windows at once.
-const WORD_SLOTS: usize = 4;
+/// The places in a pixel a word can rest in, along each axis: a sixteenth of
+/// one off at most, which does not show.
+const STEPS: f64 = 8.0;
+/// Words kept, each one size and place on the pixels: every place a word
+/// scrolls through, and a word that stands beside it.
+const WORD_SLOTS: usize = 9;
 /// Clear pixels round each letter, so a quad between two pixels takes in
 /// nothing of the letter beside it.
 const PAD: f64 = 1.0;
@@ -48,8 +51,7 @@ struct Strip {
 impl Rest {
     /// WORD's, device pixels, with the whole pixel it starts in.
     fn of(word: Rect) -> (kurbo::Vec2, Self) {
-        // Steps of a 64th: the last bits of a scrolled place are noise.
-        let [x, y] = [word.x, word.y].map(|v| (f64::from(v) * 64.0).round() / 64.0);
+        let [x, y] = [word.x, word.y].map(|v| (f64::from(v) * STEPS).round() / STEPS);
         let whole = kurbo::Vec2::new(x.floor(), y.floor());
         (whole, Self { height: f64::from(word.height), offset: kurbo::Vec2::new(x, y) - whole })
     }
@@ -112,7 +114,7 @@ pub(super) type WordMasks = std::collections::VecDeque<(Rest, wgpu::BindGroup)>;
 
 impl WgpuRenderer {
     /// The mask of the word at REST, kept or rasterized now; None where it
-    /// has no extent or one past the device's.
+    /// has no extent.
     pub(super) fn word_mask(&mut self, rest: Rest) -> Option<wgpu::BindGroup> {
         let masks = &mut self.caches.word_masks;
         if let Some(mask) = masks.iter().position(|(held, _)| *held == rest).and_then(|index| masks.remove(index)) {
@@ -121,9 +123,7 @@ impl WgpuRenderer {
             return Some(binding);
         }
         let strips = rest.strips();
-        let size = Rest::size(&strips);
-        if size.0.max(size.1) > self.device.limits().max_texture_dimension_2d { return None; }
-        let binding = self.rasterize_mask(size, &rest.svg(&strips))?;
+        let binding = self.rasterize_mask(&rest.svg(&strips))?;
         let masks = &mut self.caches.word_masks;
         masks.truncate(WORD_SLOTS - 1);
         masks.push_front((rest, binding.clone()));
@@ -134,5 +134,49 @@ impl WgpuRenderer {
     /// its own again.
     pub fn free_wordmarks(&mut self) {
         self.caches.word_masks.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A letter whose strip ran into the next one's, or whose quad showed
+    /// less than its strip, would carry a piece of another or lose its edge.
+    #[test]
+    fn each_letter_is_drawn_from_a_strip_of_its_own() {
+        for (x, height) in [(100.0, 55.0), (100.4, 68.75), (0.99, 109.3)] {
+            let word = Rect::new(x, 40.3, height * 11.0, height);
+            let (quads, rest) = word_quads(word, [1.0; 3], [1.0; 6], 1.0);
+            let (whole, _) = Rest::of(word);
+            let strips = rest.strips();
+            let width = f64::from(Rest::size(&strips).0);
+            let mut taken = 0.0;
+            for ((quad, strip), letter) in quads.chunks_exact(6).zip(&strips).zip(letters()) {
+                let ends = |of: fn(&GlyphVertex) -> f32| {
+                    quad.iter().map(of).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v.into()), b.max(v.into())))
+                };
+                let (u, x) = (ends(|v| v.tex_coords[0]), ends(|v| v.position[0]));
+                assert!(u.0 * width >= taken - 1e-3, "{height}: a strip starts at {}, inside the one before", u.0 * width);
+                assert!(((u.1 - u.0) * width - (x.1 - x.0)).abs() < 1e-3, "{height}: a pixel of the mask is not one of the screen");
+                taken = u.1 * width;
+                let ink = rest.placed().transform_rect_bbox(letter.bounding_box()) + whole;
+                assert!(x.0 + PAD <= ink.x0 + 1e-3 && ink.x1 <= x.1 - PAD + 1e-3, "{height}: {ink:?} is cut at {x:?}");
+                assert!(strip.at.height() <= f64::from(Rest::size(&strips).1));
+            }
+            assert!(quads.len() == 36 && taken <= width + 1e-3);
+        }
+    }
+
+    /// Rasterizing a word costs a good part of a millisecond, so a landing
+    /// that scrolls by fractions of a pixel must come to use what is kept.
+    #[test]
+    fn a_scrolling_word_needs_no_more_masks_than_are_kept() {
+        let mut rests = Vec::new();
+        for step in 0_u8..=250 {
+            let (_, rest) = Rest::of(Rect::new(80.4, 300.0 - f32::from(step) * 0.037, 600.0, 55.0));
+            if !rests.contains(&rest) { rests.push(rest); }
+        }
+        assert!(rests.len() < WORD_SLOTS, "{} masks, and one for a word beside it", rests.len());
     }
 }
