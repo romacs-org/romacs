@@ -164,16 +164,20 @@ Folded by `romacs-search-fold', as the recorded sessions' index has it."
                                 (romacs-agent-summary-model summary)))
                 " ")))
 
+(defun romacs-agent-board--search-words (words)
+  "WORDS as `romacs-agent-board--text' has its text; `parent:ID' as typed."
+  (mapcar (lambda (word) (if (string-prefix-p "parent:" word) word (romacs-search-fold word))) words))
+
 (defun romacs-agent-board--text-matches-p (text words &optional parent)
-  "Whether folded TEXT and PARENT match all filter terms in WORDS."
+  "Whether folded TEXT and PARENT match all filter terms in folded WORDS."
   (cl-every (lambda (word)
               (if (string-prefix-p "parent:" word)
                   (equal parent (substring word (length "parent:")))
-                (string-search (romacs-search-fold word) text)))
+                (string-search word text)))
             words))
 
 (defun romacs-agent-board--matches-p (summary words)
-  "Whether SUMMARY matches all filter terms in WORDS."
+  "Whether SUMMARY matches all filter terms in folded WORDS."
   (or (null words)
       (romacs-agent-board--text-matches-p (romacs-agent-board--text summary) words
                                           (romacs-agent-summary-parent summary))))
@@ -253,7 +257,7 @@ label.  Another machine's are not looked for here."
 
 (defun romacs-agent-board--history-rows (history view projects now)
   "Project newest-first HISTORY for VIEW using PROJECTS at NOW."
-  (let* ((words (plist-get view :words))
+  (let* ((words (romacs-agent-board--search-words (plist-get view :words)))
          (only (plist-get view :project))
          (items (seq-filter (lambda (item)
                               (or (null words)
@@ -297,7 +301,7 @@ label.  Another machine's are not looked for here."
   "Project a prepared LISTING into flat rows for VIEW."
   (pcase-let* ((`(,sessions ,children ,asks ,roots ,history ,projects ,keys) listing)
                (now (float-time))
-               (words (plist-get view :words))
+               (words (romacs-agent-board--search-words (plist-get view :words)))
                (settled-view (and (plist-get view :settled) t))
                (only (plist-get view :project))
                (pool (if (romacs-agent-board--parent-filter-p words) sessions roots))

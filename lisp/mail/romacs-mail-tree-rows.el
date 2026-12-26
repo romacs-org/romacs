@@ -47,8 +47,8 @@ Every message shows then, as none is known not to match.")
 ;;; Filtering and folding
 
 (defun romacs-mail-tree--terms (filter)
-  "Return FILTER's words, downcased; `tag:T' words match a tag."
-  (and filter (split-string (downcase filter) nil t)))
+  "Return FILTER's words without case or accents; `tag:T' words match a tag."
+  (and filter (split-string (romacs-search-fold filter) nil t)))
 
 (defun romacs-mail-tree--text-terms (filter)
   "Return FILTER's words that match text, not tags."
@@ -67,7 +67,7 @@ each in its author, subject or snippet, whatever its case or accents."
               (lambda (term)
                 (cond
                  ((string-prefix-p "tag:" term)
-                  (member (substring term 4) (romacs-mail-message-tags row)))
+                  (member (substring term 4) (mapcar #'romacs-search-fold (romacs-mail-message-tags row))))
                  (found (gethash (gethash "id" row) found))
                  (t (cl-some (lambda (key)
                                (let ((text (gethash key row)))

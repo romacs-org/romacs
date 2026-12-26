@@ -2984,6 +2984,7 @@ places the text has: an accent of its own and an ß fold to other lengths."
 words go to the daemon and its lines replace the snippets."
   (let ((rows (romacs-mail-tests--tree-rows))
         (romacs-mail-tests--capabilities ["client" "seen" "search" "tag" "status" "configure" "tree" "filter" "hits" "show"]))
+    (puthash "tags" ["inbox" "Έργα"] (seq-find (lambda (row) (eql (gethash "id" row) 3)) rows))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -3027,6 +3028,13 @@ words go to the daemon and its lines replace the snippets."
         (should (equal (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible) '("m1@example.org" "m2@example.org" "m4@example.org")))
         (should (string-match-p "goes deeper" (aref (funcall romacs-mail-tree--format 2) 4)))
         (should (equal (romacs-mail-tree--marked-terms) '("dee")))
+        ;; A tag is one of the thread's, and shows the messages that have it.
+        (cl-letf (((symbol-function 'completing-read) (lambda (_prompt tags &rest _) (car (member "Έργα" tags)))))
+          (call-interactively #'romacs-mail-tree-filter-by-tag))
+        (should (equal romacs-mail-tree--filter "tag:Έργα"))
+        (should (equal (seq-remove (lambda (id) (gethash id romacs-mail-tree--context))
+                                   (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible))
+                       '("m3@example.org")))
         ;; Empty tag filter clears cleanly without setting `tag:'.
         (romacs-mail-tree-filter-by-tag "")
         (should-not romacs-mail-tree--filter)
