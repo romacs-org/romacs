@@ -564,8 +564,10 @@ impl Walk<'_> {
             Shown::Image(image) => {
                 if visible {
                     let cut = if self.guarded() { (pen.x0 + pen.shift - pen.x).max(0.0) } else { 0.0 };
-                    let slot = Rect::new(self.chrome.area.x - pen.shift + pen.x + cut, self.chrome.area.y + pen.y, width - cut, item.height);
-                    paint_image(frame, &ink::crop_image(*image, cut), slot, &self.chrome.snapshot.faces[item.index], item.id);
+                    // What is over the room right of the line.
+                    let over = if self.sides.right > 0 { (pen.x - pen.shift + width - self.ends.inner).max(0.0) } else { 0.0 };
+                    let slot = Rect::new(self.chrome.area.x - pen.shift + pen.x + cut, self.chrome.area.y + pen.y, width - cut - over, item.height);
+                    paint_image(frame, &ink::crop_image(*image, (cut, over)), slot, &self.chrome.snapshot.faces[item.index], item.id);
                     // The slot and every component of the image move together.
                     self.ink.images.extend((mark..frame.rows.len()).map(|at| (at, item.ascent)));
                 }

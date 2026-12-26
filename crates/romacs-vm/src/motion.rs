@@ -307,7 +307,7 @@ impl Vm {
                 let to = shown.range.end;
                 let q = Query::RowsBetween { row_start: true, from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
-                if to >= zv || span.height >= limit {
+                if to >= zv || span.reach(&shown.text.utf8, limit) {
                     // Hidden text at the end is in the window where the row
                     // it is on is: the last one, or an empty one after it.
                     let last = shown.text.utf8.len();

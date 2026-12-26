@@ -619,7 +619,9 @@ fn relief_strips(image: &romacs_layout_input::InlineImage, x: f32, y: f32, base:
     // A relief wider than a pixel has a pixel of the other color outside.
     if left_p && thick > 1.0 { strips.push((left, top, 1.0, height, bottom_right)); }
     if top_p && thick > 1.0 { strips.push((left, top, width, 1.0, bottom_right)); }
-    strips
+    // A crop ends them with the slot.
+    let end = x + px::signed(image.width);
+    strips.into_iter().map(|(at, y, w, h, pixel)| (at, y, w.min(end - at), h, pixel)).filter(|strip| strip.2 > 0.0).collect()
 }
 
 /// A box run glyph's edges: the LEFT and the RIGHT, either or neither.

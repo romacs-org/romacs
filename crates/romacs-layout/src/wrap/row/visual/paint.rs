@@ -35,7 +35,8 @@ impl Walk<'_> {
                 shaped.width + item.step.lead
             } else {
                 let cut = if self.context.guarded() { (row.pen.x0 + visual.shift - x).max(0.0) } else { 0.0 };
-                self.draw(&item, (x, cut), cell.width, byte, ops, &mut row.images)
+                let over = self.context.over(x + cell.width - visual.shift);
+                self.draw(&item, (x, (cut, over)), cell.width, byte, ops, &mut row.images)
             };
             if at_point {
                 let glyph = shows_glyphs(&item.shown).then_some(CharCell { x: x - visual.shift, width: cursor, byte });

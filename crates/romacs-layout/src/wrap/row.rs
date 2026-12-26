@@ -92,7 +92,7 @@ impl Walk<'_> {
                 } else { walk.context.in_from_left(pen.x0, x, width) })
             {
                 if let Some(cell) = shaped { visual::paint::draw_shaped(ops, cell, item, x, None); }
-                else { walk.draw(item, (x, 0.0), width, None, Some(ops), &mut row.images); }
+                else { walk.draw(item, (x, (0.0, 0.0)), width, None, Some(ops), &mut row.images); }
             }
         });
     }
@@ -184,7 +184,8 @@ impl Walk<'_> {
         let ops = ask.ops.as_deref_mut().filter(|_| visible);
         let cursor = if ops.is_some() || at_point || first {
             let cut = if self.context.guarded() { (row.pen.x0 + self.context.shift - x).max(0.0) } else { 0.0 };
-            self.draw(item, (x, cut), width, byte, ops, &mut row.images)
+            let over = self.context.over(x + width - self.context.shift);
+            self.draw(item, (x, (cut, over)), width, byte, ops, &mut row.images)
         } else { 0.0 };
         row.settle |= visible && match item.shown {
             Shown::Image(_) => true,

@@ -343,6 +343,17 @@ pub struct SpanRows {
     pub end: usize,
 }
 
+impl SpanRows {
+    /// Whether the rows of TEXT, the first lines of a longer one, reach LIMIT
+    /// as they do in all of it. The empty row after its last line stands for
+    /// the next one, whose own may be taller. A string for a newline joins two
+    /// lines, so TEXT may also end inside a row.
+    #[must_use]
+    pub fn reach(&self, text: &str, limit: f32) -> bool {
+        self.height >= limit && text.ends_with('\n') && self.rows.last().is_none_or(|row| row.start < text.len())
+    }
+}
+
 /// Result of `Query::Visible` and `Query::PositionAtXy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedPos {

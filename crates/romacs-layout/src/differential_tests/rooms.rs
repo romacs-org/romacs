@@ -57,7 +57,9 @@ fn generated_boxes_with_room_lay_out_as_whole() {
     let mut engine = crate::test_fonts::engine();
     for seed in 1..400u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-        let window = window(&mut rng);
+        let mut window = window(&mut rng);
+        // Some pictures wider than any room.
+        for image in &mut window.images { if rng.chance(30) { (image.width, image.source.2, image.full.0) = (602, 600, 600); } }
         both(&mut engine, &frame(vec![window]), seed);
     }
 }

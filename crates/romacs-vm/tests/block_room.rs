@@ -196,6 +196,28 @@ fn a_measure_up_to_a_height_converts_the_lines_it_measures() {
     assert_eq!(eval(&mut vm, widths), "(26 26 26 90 90)");
 }
 
+/// Defect: lines a string joins (a newline shown as a space) measured, or the
+/// window's end found, in the middle of the row they are on.
+#[test]
+fn a_few_lines_of_a_text_end_where_a_row_does() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn (insert "a\nbbbb") (put-text-property 2 3 'display " "))"#);
+    drawn(&mut vm);
+    assert_eq!(eval(&mut vm, "(window-text-pixel-size nil 1 (point-max) nil 10)"), "(60 . 10)");
+    for joined in 0..6 {
+        for above in 0..3 {
+            eval(&mut vm, &format!(r#"(progn (erase-buffer) (dotimes (_ (- (window-body-height) {above})) (insert "x\n"))
+                (dotimes (_ {joined}) (insert "joined" (propertize "\n" 'display " "))) (dotimes (_ 99) (insert "end\n"))
+                (goto-char 1) (set-window-start nil 1))"#));
+            // An edit, after which the window as drawn answers nothing.
+            eval(&mut vm, "(save-excursion (goto-char (point-max)) (insert \"x\") (delete-char -1))");
+            let ends = "(list (window-end nil t) (progn (goto-char 1) (vertical-motion (ceiling (window-body-height nil t) 25.0)) (point)))";
+            let ends = eval(&mut vm, &format!("(let ((ends {ends})) (goto-char 1) (or (= (car ends) (cadr ends)) ends))"));
+            assert_eq!(ends, "t", "{joined} joined, {above} above");
+        }
+    }
+}
+
 /// Lines in boxes, nested and side by side, of a text and of overlays.
 const TEXTS: &str = r#"(progn
   (defun room-below (n) (setq room-dice (% (+ (* room-dice 1103515245) 12345) 2147483648)) (% (/ room-dice 65536) n))

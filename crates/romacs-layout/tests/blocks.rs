@@ -5,7 +5,7 @@
 use crate::support;
 use romacs_display_protocol::{Color, FrameGlyph, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::{Block, BoxRoom, Extent, Face, FaceHandle, Hscroll, LineNumbers, LineWrap, Prefix, PrefixRun, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Extent, Face, FaceHandle, Hscroll, InlineImage, LineNumbers, LineWrap, Prefix, PrefixRun, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -153,6 +153,31 @@ fn a_pad_wider_than_the_window_leaves_the_text_a_cell() {
                 assert!(made.bounds.x <= letters[0].1 && letters[0].1 + column <= made.bounds.right() + 0.5 && Px(made.bounds.height) == Px(3.0 * line), "{:?} round {letters:?}", made.bounds);
             }
         }
+    }
+}
+
+/// Defect: a picture wider than its room painting over the pad
+/// beside it, up to the window's edge.
+#[test]
+fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
+    let (line, _) = cell();
+    let image = InlineImage { byte: 0, image: 7, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 90, ascent: 12, descent: 0,
+        body_x: 2, body_y: 2, source: (0, 0, 86, 8), full: (86, 8), relief: 2, relief_background: None };
+    for (text, wrap, shift, whole) in [(" \n", LineWrap::Truncate, 0, 90.0), (" \n", LineWrap::Truncate, 5, 85.0), (" ab\n", LineWrap::default(), 0, 90.0), (" \u{5d0}\u{5d1}\n", LineWrap::default(), 0, 100.0)] {
+        let paints = |right| {
+            let padded = Block { room: BoxRoom { pad: Sides { left: 0, top: 0, right, bottom: 0 }, ..BoxRoom::default() }, face: None, ..block(0..text.len(), Extent::Full) };
+            let shown = WindowSnapshot { width: 100, wrap, images: vec![image], hscroll: Hscroll::uniform(shift), ..window(text, 6, vec![padded]) };
+            let (frame, end) = lay_out(&mut LayoutEngine::new().unwrap(), &shown);
+            let ends: Vec<_> = frame.glyphs().filter_map(|glyph| match glyph {
+                FrameGlyph::Image { x, width, slot_rect, .. } => Some((x + width).max(slot_rect.right())),
+                FrameGlyph::Stretch { x, y, width, .. } if y < line => Some(x + width),
+                _ => None,
+            }).collect();
+            (ends.into_iter().fold(0.0f32, f32::max), end.rows)
+        };
+        let ((free, rows), (cut, padded)) = (paints(0), paints(30));
+        assert_eq!([Px(free), Px(cut)], [Px(whole), Px(70.0)], "{text:?} by {shift}");
+        assert_eq!(rows, padded, "its advance is its own");
     }
 }
 
