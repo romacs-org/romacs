@@ -174,10 +174,22 @@ def judge(stages, reason, cancelled):
     return ('incomplete', 2, reason) if reason else ('failed', 1, None) if failed else ('passed', 0, None)
 
 
-def checkout():
-    """What is tested: HEAD, its tree, and whether the checkout has changes beside them."""
+def checkout(mode, what):
+    """What is tested, as (its commit, tree and whether it has changes beside them; the trunk; the changed paths)."""
     commit, tree = subprocess.check_output(['git', 'rev-parse', 'HEAD', 'HEAD^{tree}'], cwd=ROOT, text=True).split()
-    return dict(commit=commit, tree=tree, dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT)))
+    dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT))
+    trunk = git_changes.trunk(ROOT, what[0] if what and mode != 'only' else os.environ.get('ROMACS_BASE') or 'beta')
+    paths = git_changes.changed(ROOT, trunk) if mode in ('changed', 'quick') else []
+    return dict(commit=commit, tree=tree, dirty=dirty), trunk, paths
+
+
+def claimed(directory):
+    """Whether DIRECTORY is this run's alone, until it ends."""
+    try:
+        fcntl.flock(os.open(directory, os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
 
 
 class Run:
@@ -265,7 +277,9 @@ class Run:
         report = ROOT / 'target/nextest/default/junit.xml'  # Whatever Cargo's target directory is.
         report.parent.mkdir(parents=True, exist_ok=True)
         with open(report.with_name('tools-test.lock'), 'w') as lock:
-            while not self.cancelled:  # A blocking wait would outlast a stop.
+            while True:  # A blocking wait would outlast a stop.
+                if self.cancelled:
+                    raise RuntimeError(f"stopped by {self.cancelled} while another run had Nextest's report")
                 with contextlib.suppress(BlockingIOError):
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
@@ -281,7 +295,7 @@ class Run:
                 raise RuntimeError(f'no Rust test matches {expression}' if code == 4 else
                                    f'nextest ended with exit {code}, report: {report.is_file()}')
             shutil.copy(report, self.out / 'rust.xml')
-        cases = list(ElementTree.parse(self.out / 'rust.xml').iter('testcase'))
+            cases = list(ElementTree.parse(report).iter('testcase'))
         failed = [f"{case.get('classname')} {case.get('name')}: {bad.get('type')}"
                   for case in cases for bad in (*case.findall('failure'), *case.findall('error'))]
         if code and not failed:
@@ -322,10 +336,12 @@ def slow_tests():
     return ' + '.join(['none()', *(f"({rule['filter']})" for rule in rules if 'slow-timeout' in rule)])
 
 
-def plan(run, what):
-    """(the Nextest expression, the ERT files, the Python files, the linters as `check' takes them) RUN runs."""
+def plan(run, what, paths):
+    """(the Nextest expression, the ERT files, the Python files, the linters as `check' takes them) RUN runs, for PATHS that changed."""
     every = {package['name'] for package in run.packages}
-    python = python_tests.unowned(ROOT, python_tests.test_files(ROOT))
+    new = {path for path in paths if python_tests.NAME.search(path) and not path.startswith(python_tests.OUTSIDE)
+           and (ROOT / path).is_file() and 'unittest' in (ROOT / path).read_text(errors='replace')}  # Git may not know it yet.
+    python = python_tests.unowned(ROOT, sorted(new.union(python_tests.test_files(ROOT))))
     if run.mode == 'full':  # Without what only its own change runs, as in tools/gate (ON_DEMAND).
         return 'all() - package(romacs-gui-oracle)', ert_files.every(ROOT), python, run.clippy(every)
     if run.mode == 'only':
@@ -334,7 +350,6 @@ def plan(run, what):
         return (' + '.join([*(f'({name})' for name in what if not name.endswith(('.el', '.py'))), *owned(python)]),
                 [path for path in files if path.suffix == '.el'],
                 [path for path in python if path not in python_tests.ELSEWHERE], [])
-    paths = git_changes.changed(ROOT, os.environ['ROMACS_BASE'])
     packages, lisp, notes = reached(paths, run.mode == 'quick')
     rust = 'all()' if packages is None else packages and f"rdeps(/^({'|'.join(sorted(packages))})$/)"
     if run.mode == 'quick':
@@ -353,18 +368,21 @@ def plan(run, what):
     return rust, lisp, python, lint
 
 
-def execute(run, scratch, what):
-    """Run the stages. One that could not run, or a build that failed, ends the run."""
-    run.result.update(checkout())
+def execute(run, scratch, what, found):
+    """Run the stages for what `checkout' FOUND, or raise the error it had. One that could not run, or
+    a build that failed, ends the run."""
+    if isinstance(found, Exception):
+        raise found
+    identity, trunk, paths = found
+    run.result.update(identity)
     if run.result['dirty'] and run.mode in ('full', 'changed'):
         raise RuntimeError(f"{run.mode} judges a commit: commit the changes, or use `quick'")
-    base = what[0] if what and run.mode != 'only' else os.environ.get('ROMACS_BASE') or 'beta'
     environment = prepared(scratch, run.mode == 'compile')
     os.environ.clear()  # So no stage, nor what it starts, can see the caller's.
-    os.environ.update(environment, ROMACS_BASE=git_changes.trunk(ROOT, base))
+    os.environ.update(environment, ROMACS_BASE=trunk)
     tempfile.tempdir = None  # Read TMPDIR again.
     run.cargo()
-    rust, lisp, python, lint = (None, [], [], []) if run.mode == 'compile' else plan(run, what)
+    rust, lisp, python, lint = (None, [], [], []) if run.mode == 'compile' else plan(run, what, paths)
     if rust or lisp or lint or run.mode == 'compile':
         # The second puts the programs the editor starts, of other packages, beside it.
         run.stage('build', run.check, 'the build', [*run.nextest, '--no-run'],
@@ -396,8 +414,16 @@ def main():
     args = arguments()
     out = args.result.absolute()
     out.mkdir(parents=True, exist_ok=True)
+    if not claimed(out):
+        print(f'test: incomplete: another run writes its results in {out}', file=sys.stderr)
+        return 2
     (out / 'result.json').unlink(missing_ok=True)  # An earlier run's.
-    run, reason, scratch = Run(args.mode, out, limit_memory(args.mem)), None, None
+    memory = limit_memory(args.mem)
+    try:
+        found = checkout(args.mode, args.what)  # Before this run writes a file, which may be in the checkout.
+    except Exception as error:
+        found = error
+    run, reason, scratch = Run(args.mode, out, memory), None, None
     print(f'test: {args.mode}, {SLOTS} tests at once, memory limit {run.memory}', flush=True)
     try:
         tool_env.prepare_shell(ROOT)
@@ -405,7 +431,7 @@ def main():
             signal.signal(number, run.stop)
         CACHE.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix='rt-', dir=CACHE))  # On disk, and short: a socket's path has at most 108 bytes.
-        execute(run, scratch, args.what)
+        execute(run, scratch, args.what, found)
     except (Exception, SystemExit) as error:
         reason = f'{type(error).__name__}: {error}'.removeprefix('RuntimeError: ')
     if scratch:

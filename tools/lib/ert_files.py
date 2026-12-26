@@ -21,25 +21,28 @@ def related(root, paths):
                              [root / tests for tests in impact.ERT_ROOTS])
 
 
-def unexpected(output, status):
-    """The tests in a file's OUTPUT that did not end as expected, or the one its host died in."""
+def rows(output, status):
+    """({test: its result}, the tests that had started and gave none) of a file's OUTPUT."""
     try:
-        results = parse_report(output, status)['results']
+        return parse_report(output, status)['results'], []
     except ReportError as error:
-        return sorted(set(error.evidence['started']) - set(error.evidence['results']))
-    return [name for name, row in results.items() if row['outcome'] != 'skipped' and not row['as_expected']]
+        return error.evidence['results'], sorted(set(error.evidence['started']) - set(error.evidence['results']))
 
 
 def outcome(root, result):
     """(tests run, failed ones, those without a verdict) of a file's RESULT. A crash or a hang is a failure of the
-    test it was in. A hang, a report that is not whole and a full disk leave the others unjudged."""
+    test it was in, beside those before it. A hang and a report that is not whole leave the others unjudged."""
     path, status, reason = result['path'], result['status'], result['reason']
     name = path.relative_to(root) if path.is_relative_to(root) else path
-    if status in ('timeout', 'incomplete'):
-        why = [f"{name} {' '.join(unexpected(result['output'], None))}: {reason}"]
-        return 0, why if status == 'timeout' or reason == CRASHED else [], [] if reason == CRASHED else why
-    failed = unexpected(result['output'], 1) if status == 'fail' else []
-    return result['selected'] - result['skipped'], [f'{name} {test}' for test in failed], []
+    results, running = rows(result['output'], int(status == 'fail'))
+    ran = {test: row for test, row in results.items() if row['outcome'] != 'skipped'}
+    failed = [f'{name} {test}' for test, row in ran.items() if not row['as_expected']]
+    if status not in ('timeout', 'incomplete'):
+        return len(ran), failed, []
+    why = f"{name} {' '.join(running)}: {reason}"
+    if status == 'incomplete' and reason != CRASHED:
+        return len(ran), [] if reason.startswith('storage ran out') else failed, [why]
+    return len(ran), [*failed, why], [why] if status == 'timeout' else []
 
 
 def run(root, files, binary, store, logs, jobs, interrupted):

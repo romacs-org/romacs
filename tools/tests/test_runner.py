@@ -16,6 +16,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
+import ert_files  # noqa: E402
 import python_tests  # noqa: E402
 
 PACKAGES = {'romacs-vm': [], 'romacs-vm-gui': ['romacs-vm'], 'romacs-vm-test-build': [], 'romacs-json': []}
@@ -162,7 +163,8 @@ class Runner(unittest.TestCase):
     def finish(self, process, code):
         """The result.json of PROCESS, which must exit with CODE and say so."""
         output = process.communicate(timeout=120)[0]
-        result = json.loads((self.root / 'target/test/result.json').read_text())
+        out = self.root / (process.args[process.args.index('--result') + 1] if '--result' in process.args else 'target/test')
+        result = json.loads((out / 'result.json').read_text())
         self.assertEqual((process.returncode, result['exit'], result['verdict']),
                          (code, code, ('passed', 'failed', 'incomplete')[code]), output)
         self.assertEqual(bool(result['reason']), code == 2, output)  # Every incomplete end says why.
@@ -257,6 +259,21 @@ class Runner(unittest.TestCase):
         self.assertEqual([stage['stage'] for stage in self.run_test(0, 'only', path)['stages']], ['build', 'rust'])
         self.assertEqual(self.expression(), term)
 
+    def test_quick_runs_a_python_test_git_does_not_know_yet(self):
+        """A new failing test that ends green until it is added."""
+        write(self.root, 'tools/tests/test_new.py', PYTHON_TEST % False)
+        self.assertEqual(self.run_test(1, 'quick')['stages'][0]['failed'], ['tools/tests/test_new.py'])
+
+    def test_results_kept_in_the_checkout_are_no_change_of_it(self):
+        """A clean checkout refused, or every test reached, for the run's own files."""
+        for mode in ('full', 'changed', 'quick'):
+            with self.subTest(mode=mode):
+                result = self.run_test(0, mode, '--result', 'results')
+                self.assertFalse(result['dirty'])
+                self.assertEqual([stage['stage'] for stage in result['stages']],
+                                 ['build', 'rust', 'ert', 'python', 'clippy'] if mode == 'full' else ['python'])
+                shutil.rmtree(self.root / 'results')
+
     def test_a_stop_while_the_run_cleans_up_is_never_green(self):
         write(self.root, 'bin/chmod', '#!/bin/sh\nkill -TERM $PPID\n')
         (self.root / 'bin/chmod').chmod(0o755)
@@ -289,6 +306,10 @@ class Runner(unittest.TestCase):
         process, hanging, deadline = self.start('only', 'all()'), self.root / 'hanging', time.monotonic() + 60
         while not (hanging.exists() and hanging.read_text()) and time.monotonic() < deadline:
             time.sleep(0.05)
+        result = self.root / 'target/test/result.json'
+        before, second = result.read_text(), self.start('only', 'all()')
+        self.assertIn('another run', second.communicate(timeout=60)[0])  # Its result is not another's to write.
+        self.assertEqual((second.returncode, result.read_text()), (2, before))
         process.send_signal(signal.SIGTERM)
         self.assertEqual(self.finish(process, 2)['reason'], 'rust was stopped by SIGTERM')
         self.assertFalse(Path('/proc', hanging.read_text()).exists())
@@ -318,6 +339,22 @@ class Runner(unittest.TestCase):
         self.assertIn('batch_probes_scale_within_their_budgets', self.expression())
         self.assertEqual([stage['stage'] for stage in result['stages']], ['build', 'rust', 'clippy'])
         self.assertIn('not run', result['notes'][-1])
+
+
+class ErtOutcome(unittest.TestCase):
+    def test_a_hang_or_a_crash_keeps_the_failures_before_it(self):
+        """A file's ordinary failures hidden by the test that ended its host."""
+        rows = (dict(event='selected', names=['bad', 'good', 'last']), dict(event='started', test='bad'),
+                dict(event='result', test='bad', outcome='failed', as_expected=False, vacuous_void_function=[]),
+                dict(event='started', test='good'),
+                dict(event='result', test='good', outcome='passed', as_expected=True, vacuous_void_function=[]),
+                dict(event='started', test='last'))
+        output = ''.join(f'ERT-SCOREBOARD {json.dumps(row)}\n' for row in rows)
+        for status, reason in (('timeout', 'no result within 600s'), ('incomplete', ert_files.CRASHED)):
+            with self.subTest(status=status):
+                ran, failed, unjudged = ert_files.outcome(ROOT, dict(path=ROOT / 'a.el', status=status, reason=reason, output=output))
+                self.assertEqual((ran, failed), (2, ['a.el bad', f'a.el last: {reason}']))
+                self.assertEqual(unjudged, [f'a.el last: {reason}'] if status == 'timeout' else [])
 
 
 class InProcess(unittest.TestCase):
@@ -400,9 +437,12 @@ class InProcess(unittest.TestCase):
                 order.append(('first', report.read_text()))
             thread.join(30)
             self.assertEqual(order, [('first', 'first'), ('second', False)])
-            with self.run.report():
+            with self.run.report() as report:
+                report.write_text('first')
                 other.stop(signal.SIGTERM, None)
-                second()  # A stopped run waits for nothing.
+                with self.assertRaisesRegex(RuntimeError, 'stopped'):
+                    second()  # A stopped run waits for nothing, and touches nothing that is not its own.
+                self.assertEqual(report.read_text(), 'first')
 
     def test_nothing_run_is_incomplete(self):
         self.assertEqual(self.judged(), ('incomplete', 2, 'nothing to run'))
