@@ -76,6 +76,43 @@
       (should (string-match-p "Nothing pasted" (pop romacs-primary-tests--said))))
     (should (equal (buffer-string) "text"))))
 
+(ert-deftest romacs-primary-a-place-narrowed-away-gets-nothing ()
+  (romacs-primary-tests--with "one two three"
+    (goto-char 1)
+    (romacs-primary-yank)
+    (narrow-to-region 5 8)
+    (answer "new ")
+    (widen)
+    (should (equal (buffer-string) "one two three"))
+    (should (string-match-p "Nothing pasted" (car romacs-primary-tests--said)))))
+
+(ert-deftest romacs-primary-a-late-paste-leaves-the-yank-before-it-alone ()
+  (romacs-primary-tests--with "one two three"
+    (goto-char 5)
+    (romacs-primary-yank)
+    (goto-char (point-max))
+    (push-mark nil t)
+    (insert " yanked")
+    (let ((last-command 'yank))
+      (answer "late ")
+      (should (equal (buffer-substring (mark t) (point)) " yanked"))
+      (while asked (apply (pop asked)))
+      (should-not last-command))
+    (should (equal (buffer-string) "one late two three yanked"))))
+
+(ert-deftest romacs-primary-a-region-come-back-to-is-not-offered-again ()
+  (romacs-primary-tests--with "one two three"
+    (select 1 4)
+    (romacs-primary--idle)
+    (let ((buffer (current-buffer)))
+      (with-temp-buffer
+        (set-window-buffer nil (current-buffer))
+        (romacs-primary--idle))
+      (set-window-buffer nil buffer))
+    (run-hooks 'activate-mark-hook)
+    (romacs-primary--idle)
+    (should (equal offered '("one")))))
+
 (ert-deftest romacs-primary-a-selection-is-offered-once ()
   (romacs-primary-tests--with "one two three"
     (select 1 4)
