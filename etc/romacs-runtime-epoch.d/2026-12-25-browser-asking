@@ -1,0 +1,1 @@
+romacs-browser--call signals romacs-browser-asking, a child of error with the page's number, where it signalled error with prose. browser_act catches it when a page asks the user.

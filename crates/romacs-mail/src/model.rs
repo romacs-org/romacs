@@ -354,13 +354,22 @@ pub struct IndexStatus {
     pub indexing: Option<IndexingProgress>,
 }
 
+/// What an account's sync is at.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncState {
+    Idle,
+    Syncing,
+    Failed,
+}
+
 /// Per-account sync state in `status`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AccountStatus {
     /// Account name.
     pub name: String,
-    /// `"idle"`, `"syncing"`, or `"failed"`.
-    pub state: String,
+    /// What its sync is at.
+    pub state: SyncState,
     /// Last error message if failed.
     pub error: Option<String>,
     /// Last sync Unix timestamp, if any.

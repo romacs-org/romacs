@@ -2,7 +2,7 @@
 use super::{Fault, Value};
 use crate::tails::TailWalk;
 
-defsubr! { name = "rassoc", gnu = "fns.c:2062", effect = Pure,
+defsubr! { name = "rassoc", gnu = "fns.c:2062", effect = Reads,
 fn rassoc(cx, key: Value, alist: Value) {
     let mut tail = alist;
     let mut walk = TailWalk::new(alist);

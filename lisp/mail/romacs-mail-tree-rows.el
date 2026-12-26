@@ -35,16 +35,26 @@ What is asked for since does not count until it is drawn.")
 (defvar-local romacs-mail-tree--format nil "Function making shown row I a list row.")
 (defvar-local romacs-mail-tree--summary-cache nil "`romacs-mail-tree--summary' of rows until changed.")
 (defvar-local romacs-mail-tree--collapsed nil "Hash table of message ids whose replies are hidden.")
-(defvar-local romacs-mail-tree--only nil "Sender (`from') whose messages alone match, or nil.")
-(defvar-local romacs-mail-tree--filter nil "Filter text the messages match, or nil.")
-(defvar-local romacs-mail-tree--found nil "Daemon matches for the filter's words (id -> match), or nil to match locally.")
-(defvar-local romacs-mail-tree--filter-failed nil
-  "Non-nil when the daemon could not say what matches the filter.
-Every message shows then, as none is known not to match.")
+(defvar-local romacs-mail-tree--narrowing nil
+  "What `romacs-mail-tree--narrow' was last told: (FILTER ONLY ANSWER), or nil.")
 (defvar-local romacs-mail-tree--query-matches nil "Hash table of message ids the search matches, or nil.")
 (defvar-local romacs-mail-tree--query-terms nil "The search's text terms.")
 
 ;;; Filtering and folding
+
+(defun romacs-mail-tree--narrow (filter only &optional answer)
+  "Have the messages match the text FILTER and be from the sender ONLY, nil any.
+ANSWER says which match FILTER's words: a table (id -> match) the daemon
+gave, `asked' until it does, `failed' when it could not, and every message
+shows, as none is known not to match; or nil, by what is known of them here."
+  (setq romacs-mail-tree--narrowing (and (or filter only) (list filter only answer))))
+
+(defun romacs-mail-tree--filter () "The filter's text, or nil." (car romacs-mail-tree--narrowing))
+(defun romacs-mail-tree--only () "The sender shown alone, or nil." (cadr romacs-mail-tree--narrowing))
+(defun romacs-mail-tree--answer () "The filter's answer." (caddr romacs-mail-tree--narrowing))
+(defun romacs-mail-tree--found ()
+  "The daemon's table of what matches the filter, or nil."
+  (when (hash-table-p (romacs-mail-tree--answer)) (romacs-mail-tree--answer)))
 
 (defun romacs-mail-tree--terms (filter)
   "Return FILTER's words, downcased; `tag:T' words match a tag."
@@ -78,12 +88,12 @@ each in its author, subject or snippet."
 (defun romacs-mail-tree--marked-terms ()
   "The words rows and opened messages mark: the filter's, else the search's."
   (mapcar (lambda (term) (string-trim-right term "\\*"))
-          (or (romacs-mail-tree--text-terms romacs-mail-tree--filter)
+          (or (romacs-mail-tree--text-terms (romacs-mail-tree--filter))
               romacs-mail-tree--query-terms)))
 
 (defun romacs-mail-tree--searching-p ()
   "Whether rows show as matches of a search or a filter, others as context."
-  (and (or romacs-mail-tree--filter romacs-mail-tree--only romacs-mail-tree--query-matches) t))
+  (and (or romacs-mail-tree--narrowing romacs-mail-tree--query-matches) t))
 
 (defun romacs-mail-tree--shown (rows by-id collapsed match)
   "Return (SHOWN . CONTEXT) for ROWS, hiding replies under COLLAPSED ids.
@@ -273,8 +283,9 @@ first unread row, else the first."
   (when-let* ((id (romacs-mail-tree--id-at-point))
               (index (and romacs-mail-tree--index (gethash id romacs-mail-tree--index)))
               (places romacs-mail-tree--places)
-              (path (romacs-mail-tree--path places index))
               (win (get-buffer-window (current-buffer)))
+              (from (gethash (get-text-property (window-start win) 'romacs-list-id) romacs-mail-tree--index 0))
+              (path (romacs-mail-tree--path places index from))
               (end (min (point-max) (window-end win t))))
     (save-excursion
       (goto-char (window-start win))
@@ -319,7 +330,7 @@ its graph drawn at its one of PLACES."
          (ctx (list :now (float-time) :narrow narrow :room room :char-px char-px
                     :step (romacs-mail-tree--step places (* room (or char-px 8)))
                     :searching (romacs-mail-tree--searching-p) :terms (romacs-mail-tree--marked-terms)
-                    :found romacs-mail-tree--found :common (plist-get (romacs-mail-tree--thread-summary) :common)
+                    :found (romacs-mail-tree--found) :common (plist-get (romacs-mail-tree--thread-summary) :common)
                     :root (and (> (length rows) 0) (gethash "id" (aref rows 0))))))
     (lambda (i)
       (with-current-buffer buffer
@@ -339,11 +350,11 @@ its graph drawn at its one of PLACES."
 
 (defun romacs-mail-tree--redisplay (&optional keep)
   "Rebuild visible rows, from the first; with KEEP, each window on its own."
-  (pcase-let* ((match (if (or romacs-mail-tree--filter romacs-mail-tree--only)
-                          (romacs-mail-tree--matcher (and (not romacs-mail-tree--filter-failed)
-                                                          romacs-mail-tree--filter)
-                                                     romacs-mail-tree--only
-                                                     romacs-mail-tree--found)
+  (pcase-let* ((match (if romacs-mail-tree--narrowing
+                          (romacs-mail-tree--matcher (and (not (eq (romacs-mail-tree--answer) 'failed))
+                                                          (romacs-mail-tree--filter))
+                                                     (romacs-mail-tree--only)
+                                                     (romacs-mail-tree--found))
                         romacs-mail-tree--query-matches))
                (`(,visible . ,context) (romacs-mail-tree--shown
                                        romacs-mail-tree--rows romacs-mail-tree--by-id

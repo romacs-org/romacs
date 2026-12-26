@@ -49,8 +49,7 @@ pub fn bracketed(text: &str) -> Option<&str> {
 /// alone says how, for whoever writes a Message-ID can make it another mail's
 /// name: in brackets it is a Message-ID, and else what looks like a name is
 /// one, also when its mail is gone, and other text a Message-ID.
-#[must_use]
-pub fn condition(text: &str) -> (&'static str, Vec<String>) {
+fn condition(text: &str) -> (&'static str, Vec<String>) {
     match bracketed(text) {
         None if message_id(text).is_some() => ("name = ?", vec![text.to_owned()]),
         id => with_id(id.unwrap_or(text)),

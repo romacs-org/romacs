@@ -2,6 +2,7 @@
 //! The evaluator can propagate a quit at kernel entry. Native calls keep
 //! the caller's quit scope. The primitive and its argument bounds are the
 //! same on both paths (see `registry`).
+mod effect;
 pub(crate) mod registry;
 
 use crate::{Primitive, Result, Value, Vm, char_table, data::Object, prim, prim_call::Kernel, tails::TailEnd};

@@ -303,10 +303,15 @@ impl Store {
     }
 
     /// The seq to number on from, its last record's or FLOOR if higher, and
-    /// its prompts' last request id, 0 for none.
+    /// its prompts' last request id, 0 for none.  Of a journal only what its
+    /// last host had not counted yet is read.
     fn tip(&self, floor: u64) -> Result<(u64, u64), String> {
         let (seq, request) = match self {
-            Store::Journal { path, .. } => host_append::journal_tip(path)?,
+            Store::Journal { path, .. } => {
+                let counted = path.parent().map_or((0, 0), host_append::counted);
+                let (seq, request) = host_append::journal_tip(path, counted.0)?;
+                (seq.max(counted.0), request.max(counted.1))
+            }
             Store::Ring(ring) => (ring.last_numbered(), 0),
         };
         Ok((seq.max(floor), request))
@@ -798,7 +803,7 @@ mod tests {
     }
 
     fn last_seq(path: &Path) -> u64 {
-        host_append::journal_tip(path).unwrap().0
+        host_append::journal_tip(path, 0).unwrap().0
     }
 
     fn test_shared(store: Store) -> Shared {

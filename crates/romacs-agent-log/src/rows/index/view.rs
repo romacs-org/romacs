@@ -2,7 +2,7 @@
 //! those a filter's words match, with what waits on the user and what the
 //! rows shown are drawn by. It costs what it lists, but for a filter, which
 //! looks at the words of every session of its group.
-use super::super::SessionRow;
+use super::super::{SessionRow, SessionState};
 use super::{Entry, Group, Index, groups, sort_newest, time_key};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -91,11 +91,11 @@ pub(super) fn text(row: &SessionRow) -> String {
 /// seen; a child whose parent is KNOWN stays so, but not once it ended.
 pub(super) fn urgency(row: &SessionRow, known: bool) -> u8 {
     let news = row.parent.is_none() && row.seen_seq.is_some_and(|seen| row.done_seq > seen);
-    match row.state.as_str() {
-        "detached" => 2,
-        "unstarted" => 1,
+    match row.state {
+        SessionState::Detached => 2,
+        SessionState::Unstarted => 1,
         _ if news => 4,
-        "ended" => 0,
+        SessionState::Ended => 0,
         _ if known && row.done_seq > 0 => 4,
         _ => 3,
     }

@@ -277,8 +277,8 @@ them inherits."
           (should (equal (cdr (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (should (< (car (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (let ((mark (text-property-not-all (point-min) (point-max) 'romacs-agent-worker nil)))
-            ;; Quiet: only its mark moves, its name is the text's own face.
-            (should (eq (get-text-property mark 'face) 'romacs-ui-card-note))
+            ;; Its mark has the colour of work that runs, its name the text's own face.
+            (should (eq (get-text-property mark 'face) 'romacs-working-running))
             (save-excursion
               (goto-char mark)
               (search-forward "Read the docs" (line-end-position))
@@ -357,8 +357,8 @@ them inherits."
                (start (text-property-not-all (car bounds) (cdr bounds) 'romacs-agent-log-delegated-thread nil)))
           (should (= (cdr bounds) romacs-agent-log--divider))
           (should (equal (get-text-property start 'romacs-agent-log-delegated-thread) "worker"))
-          ;; At work it needs nothing of the user, and has no colour.
-          (should (eq (get-text-property start 'face) 'romacs-ui-card-note))
+          ;; At work it needs nothing of the user: its mark is as any work's.
+          (should (eq (get-text-property start 'face) 'romacs-working-running))
           (goto-char start)
           (should (eq (key-binding (kbd "RET")) 'romacs-agent-log-open))
           (cl-letf (((symbol-function 'romacs-agent-show)

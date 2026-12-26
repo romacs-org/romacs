@@ -271,6 +271,16 @@ the ledger's entry has, when that is a partial one already."
             (cl-loop for (key value) on entry by #'cddr
                      unless (memq key '(:state :new :ended :macros :made :applied)) append (list key value)))))
 
+(defun romacs-live--record-keymaps (record entry)
+  "The keymap variables RECORD's file, load-history's ENTRY, makes.
+A dependent is planned without its forms: its file is read when they decide."
+  (romacs-live--keymap-variables
+   entry (lambda ()
+           (let ((record (if (or (plist-get record :forms) (not (eq (plist-get record :action) 'dependent))) record
+                           ;; Unreadable, its load says so.
+                           (ignore-errors (romacs-live--read-dependent record)))))
+             (append (plist-get record :old-forms) (plist-get record :forms))))))
+
 (defun romacs-live--reload (record name loaded-p defaults roots)
   "Load RECORD by NAME, updating keymaps, values and load history.
 LOADED-P names the previous copy.  DEFAULTS and ROOTS come from the plan."
@@ -286,7 +296,8 @@ LOADED-P names the previous copy.  DEFAULTS and ROOTS come from the plan."
                       (progn
                         (unwind-protect
                             (progn (setq keymaps (romacs-live--before-keymaps
-                                                  entry (if defaults (cdr (assoc path defaults)) :unknown)))
+                                                  (romacs-live--record-keymaps record entry)
+                                                  (if defaults (cdr (assoc path defaults)) :unknown)))
                                    ;; Unbound, the load makes each anew.
                                    (dolist (item keymaps) (makunbound (car item)))
                                    (load (or exact (file-name-sans-extension name)) nil t)
@@ -449,7 +460,7 @@ which had the library's keys, is gone."
              for file = (gethash (plist-get r :path) loaded)
              for vars = (and (memq (plist-get r :action) '(load revert dependent))
                              (or (plist-get r :old) (not (eq (plist-get r :action) 'load)))
-                             (romacs-live--keymap-variables (assoc file load-history)))
+                             (romacs-live--record-keymaps r (assoc file load-history)))
              when vars collect (list (plist-get r :path) file vars))))
 
 (defun romacs-live--worker-keymap-defaults (files library variables callback &optional again)

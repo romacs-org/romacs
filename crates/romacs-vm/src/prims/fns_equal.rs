@@ -3,7 +3,7 @@
 use super::{Fault, Leaf, Next, Out, Step, Value};
 pub(super) use crate::tails::next_tail;
 
-defsubr! { name = "assoc", gnu = "fns.c:2006", effect = Global,
+defsubr! { name = "assoc", gnu = "fns.c:2006", effect = Calls,
 fn assoc(cx, key: Value, alist: Value; optional testfn: Value) -> Next {
     assoc_scan(cx, key, alist, testfn, alist, alist, 0)
 }}
@@ -144,7 +144,7 @@ fn delete_from_list(cx: &mut Leaf<'_>, elt: Value, mut seq: Value) -> Out {
     Ok(seq)
 }
 
-defsubr! { name = "equal-including-properties", gnu = "fns.c:2822", effect = Pure,
+defsubr! { name = "equal-including-properties", gnu = "fns.c:2822", effect = Reads,
 fn equal_including_properties(cx, o1: Value, o2: Value) {
     let same = cx.equal_including_properties(o1, o2).map_err(|e| match e {
         crate::hash::HashFault::Wrong(p, v) => Fault::Wrong(p, v),

@@ -61,6 +61,26 @@ with WINDOW, BUFFER current."
   (dolist (function (default-value symbol))
     (unless (eq function t) (romacs--window-change-call function frame))))
 
+(defun romacs--window-configuration-change-locally (window)
+  "Run the hook's functions local to WINDOW's buffer with WINDOW selected.
+Selecting WINDOW moves the buffer's point to WINDOW's.  A point that was
+elsewhere, a place left in another window, is put back, unless the window
+selected again shows the buffer: its point is the buffer's."
+  (let* ((old (selected-window))
+         (buffer (window-buffer window))
+         (left (with-current-buffer buffer
+                 (unless (= (point) (window-point window)) (point-marker)))))
+    (unwind-protect
+        (progn
+          (select-window window t)
+          (dolist (function (buffer-local-value 'window-configuration-change-hook buffer))
+            (unless (eq function t) (romacs--window-change-call function))))
+      (when (window-live-p old) (select-window old t))
+      (when left
+        (when (and (buffer-live-p buffer) (not (eq buffer (window-buffer (selected-window)))))
+          (with-current-buffer buffer (goto-char left)))
+        (set-marker left nil)))))
+
 (defun romacs--run-window-configuration-change-hook (frame)
   "window.c run_window_configuration_change_hook: each of FRAME's windows'
 buffer-local functions with the window selected, then the default ones."
@@ -72,15 +92,8 @@ buffer-local functions with the window selected, then the default ones."
             (progn
               (unless (eq old-frame frame) (select-frame frame t))
               (dolist (window (window-list frame 'never))
-                (let ((buffer (window-buffer window)))
-                  (when (local-variable-p 'window-configuration-change-hook buffer)
-                    (let ((old (selected-window)))
-                      (unwind-protect
-                          (progn
-                            (select-window window t)
-                            (dolist (function (buffer-local-value 'window-configuration-change-hook buffer))
-                              (unless (eq function t) (romacs--window-change-call function))))
-                        (when (window-live-p old) (select-window old t)))))))
+                (when (local-variable-p 'window-configuration-change-hook (window-buffer window))
+                  (romacs--window-configuration-change-locally window)))
               (dolist (function global)
                 (unless (eq function t) (romacs--window-change-call function))))
           (when (and (frame-live-p old-frame) (not (eq old-frame (selected-frame))))
