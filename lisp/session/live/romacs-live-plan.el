@@ -62,8 +62,7 @@ has the slots of the session's structs, for one the old text lacks."
   "Warnings for RECORDS' files that find files beside themselves: they load
 from their store copy, where those files are not."
   (cl-loop for r in records
-           when (and (memq (plist-get r :action) '(load stage)) (plist-get r :text)
-                     (string-match-p "\\_<load-\\(?:true-\\)?file-name\\_>" (plist-get r :text)))
+           when (and (memq (plist-get r :action) '(load stage)) (plist-get r :names-its-file))
            collect (format "%s reads load-file-name: it runs from its store copy, so files it finds beside itself are looked up there"
                            (plist-get r :path))))
 

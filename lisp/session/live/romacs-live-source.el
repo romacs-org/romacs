@@ -439,14 +439,21 @@ does not read."
         (error (signal 'romacs-live-unreadable (list name (point) (error-message-string err)))))
       (nreverse forms))))
 
+(defun romacs-live--names-its-file-p (text)
+  "Whether TEXT, Lisp source, names the file that it is loaded from."
+  (let ((case-fold-search nil))
+    (with-syntax-table emacs-lisp-mode-syntax-table
+      (string-match-p "\\_<load-\\(?:true-\\)?file-name\\_>" text))))
+
 (defun romacs-live--parse (survey)
   "SURVEY with its files' texts read, `:text' as `:forms' and `:old', as far
-as it reads, as `:old-forms'.  A file whose text does not read is a refusal."
+as it reads, as `:old-forms'; `:names-its-file' says whether `:text' names the
+file it loads from.  A file whose text does not read is a refusal."
   (let ((files nil) (refusals (plist-get survey :refusals)))
     (dolist (file (plist-get survey :files))
-      (let ((path (plist-get file :path)))
+      (let ((path (plist-get file :path)) (text (or (plist-get file :text) "")))
         (condition-case err
-            (push (append (list :forms (romacs-live-forms-read (or (plist-get file :text) "") path)
+            (push (append (list :forms (romacs-live-forms-read text path) :names-its-file (romacs-live--names-its-file-p text)
                                 :old-forms (ignore-errors (romacs-live-forms-read (or (plist-get file :old) "") path)))
                           file)
                   files)
