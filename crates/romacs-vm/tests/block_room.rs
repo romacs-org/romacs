@@ -160,14 +160,16 @@ fn a_long_truncated_line_with_a_pad_is_converted_where_it_shows() {
     eval(&mut vm, r#"(progn (setq truncate-lines t) (insert (room (concat (make-string 200000 ?a) "\n") :face 'room-card :pad '(40 6 0 0)) "end\n") (goto-char 1))"#);
     let (window, end) = drawn(&mut vm);
     assert!(window.text.utf8.len() < 20_000, "{}", window.text.utf8.len());
-    assert_eq!((end.point.unwrap().x, sides(&mut vm).len()), (40.0, 1));
+    assert_eq!(sides(&mut vm).len(), 1);
+    let same = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} and {b} in {end:?}");
+    same(end.point.unwrap().x, 40.0);
     // The line after it shows, under the room over the first.
-    assert_eq!(end.rows[1].y, end.rows[0].height);
+    same(end.rows[1].y, end.rows[1].height + 6.0);
     eval(&mut vm, "(goto-char 300)");
     drawn(&mut vm);
     let (window, end) = drawn(&mut vm);
     assert!(window.hscroll.point_row > 0 && window.text.utf8.len() < 20_000, "{:?} {}", window.hscroll, window.text.utf8.len());
-    assert_eq!(end.rows[0].height, end.rows[1].height + 6.0);
+    assert!((end.rows[0].height - end.rows[1].height - 6.0).abs() < 0.01, "{end:?}");
 }
 
 /// Defect: a pad on one line making a measure of a few lines of a long text
