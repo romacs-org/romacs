@@ -578,9 +578,9 @@ cursor is on."
             (local-set-key [f6] (lambda () (interactive) (minibuffer-message "Told")
                                   (add-hook 'post-command-hook (lambda () (push (car (library-ui-tests--input)) told)) 90 t))))
         (library-ui-tests--keys
-         (concat "/ <f5> type:book <f5> <f6> C-b C-f SPC 002 <f5> x <f5> "
+         (concat "/ type:book <f5> C-a C-k <f5> type:book <f5> <f6> C-b C-f SPC 002 <f5> x <f5> "
                  (mapconcat #'char-to-string (make-string 30 ?z) " ") " <f5> C-g")))
-      (pcase-let ((`(,long ,none ,one ,all ,empty) seen))
+      (pcase-let ((`(,long ,none ,one ,all ,empty . ,_) seen))
         (should-not (string-search "result" empty))
         (should (string-suffix-p " 3 results" all))
         (should (string-suffix-p " 1 result" one))
@@ -588,7 +588,8 @@ cursor is on."
         ;; Three columns are the magnifier's, and one the first box's blank.
         (dolist (line (list all one none)) (should (= (+ 4 (string-width line)) room)))
         (should (string-suffix-p "z" long))
-        (should (string-suffix-p " [Told]" (car (last told))))
+        (should (string-search " [Told]" (car (last told))))
+        (should-not (string-search "result" (car (last told))))
         (should (string-suffix-p " 3 results" (car (last told 2))))))))
 
 ;; Defect: a prompt from a search opens over the Library's field too, and so does
