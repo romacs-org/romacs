@@ -808,6 +808,42 @@ message that went out has an outline.  The rest is text: the user's words
 in the accent, a message that came in dim under a head in its sender's hue,
 a plan under an accent head.
 
+** Pages (=romacs-page=)
+
+=lisp/ui/romacs-page.el= shows a screen written as a list of what is on it.
+Mail's home is one.  A mode turns on =romacs-page-mode=, sets
+=romacs-page-open-function= and shows sections of items:
+
+#+begin_src emacs-lisp
+(romacs-page-show
+ (list (romacs-page-section 'find nil 'field
+                            (list (romacs-page-item '(find) "Find a plant")))
+       (romacs-page-section 'beds "Beds" 'rows
+                            (list (romacs-page-item 'herbs "Herbs" :key "b h" :note "12")))
+       (romacs-page-section 'tags "Tags" 'chips
+                            (list (romacs-page-item "shade" "shade" :note "7"))
+                            :empty "No tags")))
+#+end_src
+
+- A =field= is a line to search with, and quiet lines under it.  =rows= are
+  one a line on a card, each with its keys in one column and its note at the
+  right edge.  =chips= are as wide as their words and wrap.
+- An item is known by its section's key and its own ID.  Opening it calls the
+  function with its =:action=, by default the ID.  One with an action of nil is
+  only to read, and motion passes it by.
+- =romacs-page-replace= shows one section anew.  It writes what differs alone,
+  and each window stays on its item and at its place.
+- The text is the same whatever windows show it, so a page never asks how wide
+  one is: the display wraps and aligns it in each.  =romacs-measure= says how
+  wide it gets.
+- What is selected is the item at point, else the next.  Nothing stores it.
+  Up and down go by the rows a window has.
+- =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
+  =romacs-page-goto= and =romacs-page-open= take a key and an ID.
+
+Its spaces are =romacs-ui-spaces=, by name, and its headings and quiet lines
+are in =romacs-ui-heading= and =romacs-ui-caption=.
+
 ** Blocks
 
 The =romacs-block= property, on text or an overlay, draws a rounded box
@@ -876,7 +912,7 @@ square, for text right at the window's side, and round as a picker's once
 =romacs-list-inset= has its text stand in from there.  Any other view of
 rows calls =romacs-list-select-setup= once in its buffer, with a function that
 gives the bounds and the box of the row at point, or nil where there is none.
-The box then follows point in each window showing the view, and costs next to
+In place of the function, nil ends it.  The box then follows point in each window showing the view, and costs next to
 nothing off a row.  =romacs-ui-selection= is the box itself, for an overlay of
 the view's own, as of a tile (=:extent inline=), with an =:id= of its own for
 each.  =:motion-selection= in the theme's style is =glow=, the default, or nil,
@@ -1105,7 +1141,7 @@ list's banner and the mail home.
   =romacs-ui-fit-chips=, a hairline between the header block and the
   sections, and =romacs-ui-section-heading= headings; clean, ahead and
   behind take the success and warning states, authors the muted text.
-- *Mail:* hairlines after the home's section names and between a message's
+- *Mail:* its home is a page (=romacs-page=); a hairline between a message's
   headers and its body; =romacs-ui-hue-colour= and =romacs-ui-state-slots=.
   Indexing keeps =romacs-working= as its one busy indication.
 - *Lists and agents:* =romacs-list='s group rules are GPU rules over their

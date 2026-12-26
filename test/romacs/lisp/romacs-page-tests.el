@@ -136,7 +136,7 @@
                 (change (&rest sections)
                   (with-current-buffer page (mapc #'romacs-page-replace sections))))
         (check `(,one (days 3) t) `(,two (trees "elm") nil))
-        (change (romacs-page-tests--rows '(1 . "100") '(3) '(2) '(4)) (romacs-page-tests--chips "yew" "ash" "elm" "oak"))
+        (change (romacs-page-tests--rows '(1 . "100") '(3) '(2) '(4)) (romacs-page-tests--chips "yew" "elm" "oak" "ash"))
         (check `(,one (days 3) t) `(,two (trees "elm") nil))
         ;; The one of a window goes: that is on what is in its place, or the last.
         (change (romacs-page-tests--rows '(1) '(2) '(4)) (romacs-page-tests--chips "ash"))
