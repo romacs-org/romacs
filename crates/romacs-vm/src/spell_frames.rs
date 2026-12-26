@@ -139,6 +139,8 @@ impl Vm {
 
     /// The characters R of BUFFER's text, a placeholder as one letter.
     pub(crate) fn spell_read(&self, buffer: Value, r: Range<usize>) -> Result<Vec<char>> {
+        #[cfg(test)]
+        tests::READ.set(tests::READ.get() + r.len());
         let text = self.spell_text(buffer).ok_or("multibyte buffer required")?;
         let bytes = text.byte_of_char(CharOffset(r.start))?..text.byte_of_char(CharOffset(r.end))?;
         Ok(text.slice_standing_in(bytes, &crate::text::LETTER_STAND_INS)?.chars().collect())
@@ -206,9 +208,11 @@ impl Vm {
         { let spell = text.spell.borrow(); if !spell.on() || spell.out() { return Ok(()); } }
         let chars = |byte: usize| text.char_of_byte(ByteOffset(byte.min(text.len_bytes()))).map(|c| c.0);
         // Ordinary line boundaries need no margin read on a settled frame.
-        let boundary = |byte: usize| byte == 0 || byte >= text.len_bytes()
-            || text.byte_at(byte - 1).is_some_and(|b| b.is_ascii_whitespace())
-            || text.byte_at(byte).is_some_and(|b| b.is_ascii_whitespace());
+        let space = |byte: usize| text.byte_at(byte).is_some_and(|b| b.is_ascii_whitespace());
+        let boundary = |byte: usize| byte == 0 || byte >= text.len_bytes() || space(byte - 1) || space(byte);
+        // Other edges read as far as the whitespace that ends their chunk.
+        let before = |byte: usize| (byte.saturating_sub(MARGIN)..byte).rev().find(|&at| space(at)).map(|at| chars(at + 1));
+        let after = |byte: usize| (byte..byte + MARGIN).find(|&at| space(at)).map(chars);
         let (len, point) = (text.len_chars(), point.and_then(|p| usize::try_from(p - 1).ok()));
         let (mut spans, mut texts, mut budget) = (Vec::<Range<usize>>::new(), Vec::new(), MOST);
         for shown in shown {
@@ -219,8 +223,11 @@ impl Vm {
             if start >= end { continue; }
             budget -= end - start;
             let (from, to) = (start.saturating_sub(MARGIN), (end + MARGIN).min(len));
-            let left = if boundary(shown.start) { start } else { from };
-            let right = if end == shown_end && boundary(shown.end) { end } else { to };
+            // No chunk below reaches past FROM..TO: checked through there,
+            // the span has nothing to send and its text need not be read.
+            if text.spell.borrow().settled(from..to) { continue; }
+            let left = if boundary(shown.start) { start } else { before(shown.start).transpose()?.unwrap_or(from) };
+            let right = if end < shown_end { to } else if boundary(shown.end) { end } else { after(shown.end).transpose()?.unwrap_or(to) };
             let chunks = self.spell_chunks(buffer, start..end, left..right)?;
             if text.spell.borrow().settled(chunks.clone()) { continue; }
             let read = self.spell_read(buffer, from..to)?;
@@ -347,6 +354,38 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    thread_local! {
+        /// The characters of a text its checks read (`Vm::spell_read`).
+        pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Hidden markup cuts a window's text into spans that end at no word's
+    /// end, as Org's emphasis and links do, and a link's address is never
+    /// shown, so never checked. Once the shown words are checked, a frame
+    /// that only moved point reads no more than the words at the cuts.
+    #[test]
+    fn a_checked_window_of_many_spans_reads_little_of_its_text() {
+        let mut s = Session::new("spans", r#"(dotimes (_ 200) (insert "hello hello =hello=, hello [[file:hello][hello]], hello\n"))
+              (goto-char 1) (while (re-search-forward "=\\|\\[\\[file:hello\\]\\[\\|\\]\\]" nil t)
+                (put-text-property (match-beginning 0) (match-end 0) 'invisible t))
+              (goto-char 1)"#);
+        let frame = |s: &mut Session| {
+            s.shown(0);
+            let before = READ.get();
+            s.vm.dispatch_spell();
+            READ.get() - before
+        };
+        s.shown(0);
+        s.settle();
+        let id = s.vm.selected_window_value().and_then(|w| s.vm.window(w).map(|w| w.id)).unwrap();
+        let spans = s.vm.display_state.published_spans(id).len();
+        assert!(spans > 80, "the markup cuts the text: {spans}");
+        let still = frame(&mut s);
+        assert!(still < 64 * spans, "{still} characters read for {spans} spans");
+        s.vm.eval_source_raw("(forward-line 1)").unwrap();
+        assert_eq!(frame(&mut s), still, "point moved");
     }
 
     #[test]
