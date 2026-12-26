@@ -185,16 +185,18 @@ harness has acted on it."
 (add-hook 'romacs-agent-input-functions #'romacs-agent-diff--on-input)
 (add-hook 'romacs-agent-event-functions #'romacs-agent-diff--on-event)
 
-(defun romacs-agent-diff--span (checkpoints turn)
+(defun romacs-agent-diff--span (checkpoints turn &optional last)
   "TURN's (START END) checkpoints among CHECKPOINTS, END nil while none
-follows it; TURN nil spans every turn."
+follows it; with LAST, a message sent as the turn went on, from TURN's start
+to LAST's end.  TURN nil spans every turn."
   (let* ((starts (seq-filter (lambda (c) (eq (nth 1 c) 'start)) checkpoints))
          (start (if turn (seq-find (lambda (c) (= (car c) turn)) starts) (car starts)))
-         (later (and start (seq-filter (lambda (c) (> (car c) (car start))) starts))))
+         (last (or last (car start)))
+         (later (and start (seq-filter (lambda (c) (> (car c) last)) starts))))
     (when start
       (list start
             (if turn
-                (or (seq-find (lambda (c) (and (= (car c) turn) (eq (nth 1 c) 'end))) checkpoints)
+                (or (seq-find (lambda (c) (and (= (car c) last) (eq (nth 1 c) 'end))) checkpoints)
                     (car later))
               ;; Every turn: to the last one's end; while it runs, none.
               (let ((last (car (last checkpoints))))
@@ -214,11 +216,12 @@ change view titled TITLE, in another window than this one; at FILE when given."
   (when-let* ((turn) (span (romacs-agent-diff--span (romacs-agent-diff--checkpoints session) turn)))
     (file-in-directory-p file (nth 3 (car span)))))
 
-(defun romacs-agent-diff-turn (session turn &optional file)
+(defun romacs-agent-diff-turn (session turn &optional file last)
   "Show what SESSION's TURN (its message's request id) changed in its
-project, at FILE when given; TURN nil, what all its turns did.  A turn
-still running is compared with the project now."
-  (let* ((span (or (romacs-agent-diff--span (romacs-agent-diff--checkpoints session) turn)
+project, at FILE when given; TURN nil, what all its turns did.  LAST is the
+request id of the last message sent as it went on, if any.  A turn still
+running is compared with the project now."
+  (let* ((span (or (romacs-agent-diff--span (romacs-agent-diff--checkpoints session) turn last)
                    (user-error (if turn "No checkpoint of this turn" "No checkpoints in this session"))))
          (start (car span)) (end (cadr span))
          (title (format "agent diff: %s %s" (romacs-agent-title session) (if turn (format "#%d" turn) "all"))))

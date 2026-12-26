@@ -58,9 +58,15 @@
       files)))
 
 (defun romacs-agent-log-tally-call (tally input output)
-  "Count in TALLY a call that ended well, with INPUT and OUTPUT."
-  (dolist (edit (romacs-agent-log-tally--edits input output))
-    (setf (romacs-agent-log-tally-files tally) (romacs-agent-log-tally--edited (romacs-agent-log-tally-files tally) edit)))
+  "Count in TALLY a call that ended well, with INPUT and OUTPUT.  Return
+whether anything came of it."
+  (let ((edits (romacs-agent-log-tally--edits input output)))
+    (dolist (edit edits)
+      (setf (romacs-agent-log-tally-files tally) (romacs-agent-log-tally--edited (romacs-agent-log-tally-files tally) edit)))
+    (or (romacs-agent-log-tally--commit tally input output) edits)))
+
+(defun romacs-agent-log-tally--commit (tally input output)
+  "Count in TALLY the commit a call with INPUT made, as its OUTPUT says."
   (when-let* (((stringp output)) (command (romacs-agent-rows--field input "command"))
               ((string-match-p "\\bgit\\b.*\\bcommit\\b" command))
               ;; As Git says it: [branch 5ef2a1f] The subject.

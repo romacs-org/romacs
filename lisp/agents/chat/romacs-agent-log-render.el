@@ -219,8 +219,9 @@ its heading."
 (defun romacs-agent-log--close-asks (session event how)
   "SESSION's turn ended or its harness exited (HOW, `turn-end' or `exit',
 at EVENT) with approvals drawn open: each it no longer waits on (then,
-in a replay) settled, and said why.  One answered was not delivered: a
-recorded answer settles its block."
+in a replay) settled, and said why, an entry of kind `stop': that stays on
+the page.  One answered was not delivered: a recorded answer settles its
+block."
   (let ((approvals (if romacs-agent-log--replaying (romacs-agent-approvals romacs-agent-log--replaying)
                      (romacs-agent-log-source-approvals romacs-agent-log--source session))))
     (dolist (ask romacs-agent-log--asks)
@@ -234,7 +235,7 @@ recorded answer settles its block."
                         (t "the turn ended with it unanswered"))))
         (cond ((and (not (gethash id approvals)) (not romacs-agent-log--closes-deferred))
                (romacs-agent-log--settle-ask id)
-               (romacs-agent-log--note event why)
+               (romacs-agent-log--note event why 'stop)
                (romacs-agent-log--drop-ended id))
               ;; Still listed by a source that says so later, or drawn
               ;; from a source's history before what it waits on now:
@@ -243,7 +244,7 @@ recorded answer settles its block."
               ((and (not romacs-agent-log--replaying) (not (romacs-agent-log--owed id)))
                (romacs-agent-log--close-stream)
                (push (romacs-agent-log-owed--make
-                      :id id :entry (romacs-agent-log--entry (propertize (concat "· " why) 'face 'romacs-agent-log-note) 'note event)
+                      :id id :entry (romacs-agent-log--entry (propertize (concat "· " why) 'face 'romacs-agent-log-note) 'stop event)
                       :at (copy-marker romacs-agent-log--end))
                      romacs-agent-log--ended-asks)))))))
 
@@ -319,7 +320,7 @@ unless a note said who gave it, that it was answered."
     (romacs-agent-log--drop-ended id)
     ;; Settled by the harness over an answer it never took.
     (when (and harness attributed)
-      (romacs-agent-log--note event "an answer not delivered: the harness settled it first"))))
+      (romacs-agent-log--note event "an answer not delivered: the harness settled it first" 'stop))))
 
 (defun romacs-agent-log--incomings (event)
   "What input EVENT brought from elsewhere, as plists of :from :state
@@ -446,7 +447,7 @@ and an exit a per-turn driver's turn did not mean is said."
   (romacs-agent-log--close-asks session event 'exit)
   (romacs-agent-log--close-stream)
   (unless (and (romacs-agent--per-turn-p session) (eql (plist-get event :status) 0))
-    (romacs-agent-log--note event (format "harness exited (%s)" (plist-get event :status)))))
+    (romacs-agent-log--note event (format "harness exited (%s)" (plist-get event :status)) 'stop)))
 
 (defun romacs-agent-log--unknown (event)
   "Draw EVENT, what Romacs does not read of its harness: named, its whole

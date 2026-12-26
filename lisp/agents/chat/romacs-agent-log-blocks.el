@@ -264,14 +264,15 @@ decoration, its run tagged `romacs-agent-log-prose' by message."
                             depth)
                            at)))
 
-(defun romacs-agent-log--note (event text)
-  "Draw note line TEXT for EVENT, marking it openable when EVENT has `:journal'."
+(defun romacs-agent-log--note (event text &optional kind)
+  "Draw note line TEXT for EVENT, marking it openable when EVENT has `:journal'.
+Its entry's KIND is `note' unless given."
   (if (plist-get event :journal)
-      (romacs-agent-log--line event 'note
+      (romacs-agent-log--line event (or kind 'note)
                               (propertize (concat "· " text)
                                           'face 'romacs-agent-log-note
                                           'romacs-agent-log-journal t))
-    (romacs-agent-log--line event 'note (concat "· " text) 'romacs-agent-log-note)))
+    (romacs-agent-log--line event (or kind 'note) (concat "· " text) 'romacs-agent-log-note)))
 
 ;;; Tool and task blocks
 

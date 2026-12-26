@@ -154,14 +154,14 @@ between them, or a long one with one."
   "The IDs of the words among ENTRIES that stay on the page, the first first.
 With OVER the turn is, and its last words are the answer; else they are
 not among them unless another reason keeps them."
-  (let ((kept nil) (before nil) (asked nil) (last nil))
-    (cl-flet ((keep (says) (when (and says (not (romacs-agent-log-replies--commentary-p says))) (cl-pushnew (cadr says) kept))))
+  (let ((kept (make-hash-table :test #'eq)) (before nil) (asked nil) (last nil))
+    (cl-flet ((keep (says) (when (and says (not (romacs-agent-log-replies--commentary-p says))) (puthash (cadr says) t kept))))
       (dolist (entry entries)
         (pcase (car entry)
           ('says
            ;; What is said first after the user wrote answers them, however
            ;; its harness marks it.
-           (when asked (cl-pushnew (cadr entry) kept))
+           (when asked (puthash (cadr entry) t kept))
            (setq asked nil last (cons entry before))
            (when (> (length (romacs-agent-log-replies--text entry)) romacs-agent-log-replies--long) (keep entry)))
           ('waits (keep (romacs-agent-log-replies--waited-on before)))
@@ -170,8 +170,8 @@ not among them unless another reason keeps them."
         (push entry before))
       (when (and over last)
         (keep (romacs-agent-log-replies--signed-off (car last) (cdr last)))
-        (cl-pushnew (cadar last) kept)))
-    (cl-loop for entry in entries when (and (eq (car entry) 'says) (memq (cadr entry) kept)) collect (cadr entry))))
+        (puthash (cadar last) t kept)))
+    (cl-loop for entry in entries when (and (eq (car entry) 'says) (gethash (cadr entry) kept)) collect (cadr entry))))
 
 (provide 'romacs-agent-log-replies)
 ;;; romacs-agent-log-replies.el ends here

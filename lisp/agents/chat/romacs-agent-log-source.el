@@ -487,7 +487,8 @@ records drew: a block no longer waited on settled, one waited on drawn."
         ;; Said where it ended: what streams since goes on unbroken.
         (when-let* ((ended (romacs-agent-log--drop-ended id)))
           (romacs-agent-log--writing
-            (save-excursion (goto-char (cdr ended)) (insert (romacs-agent-log--sealed (car ended))))))))
+            (save-excursion (goto-char (cdr ended)) (insert (romacs-agent-log--sealed (car ended)))))
+          (romacs-agent-log-work-tell (cdr ended) (+ (cdr ended) (length (car ended)))))))
     (maphash (lambda (id request)
                (unless (romacs-agent-log--ask-of id)
                  (romacs-agent-log--ask-block (romacs-agent-log-source-request-event romacs-agent-log--source session id request))))
@@ -546,7 +547,7 @@ FROM, nil at the session's start."
   (let* ((width (romacs-agent-log-fit-width))
          (text-map romacs-agent-log--text-map)
          (descriptive romacs-markdown-link-descriptive)
-         (thinking nil) (prompts nil) (works nil)
+         (thinking nil) (prompts nil) (page nil)
          (text (with-temp-buffer
                  (if romacs-agent-log-page-init-function
                      (funcall romacs-agent-log-page-init-function)
@@ -556,6 +557,7 @@ FROM, nil at the session's start."
                  (setq-local romacs-agent-log--text-map text-map
                              romacs-markdown-link-descriptive descriptive
                              romacs-agent-log--session session
+                             romacs-agent-log--from from
                              romacs-agent-log--end (point-max-marker)
                              romacs-agent-log--input (point-max-marker))
                  (set-marker-insertion-type romacs-agent-log--end t)
@@ -567,7 +569,7 @@ FROM, nil at the session's start."
                  ;; is settled, and one still waited on has its block at
                  ;; the chat's end (`romacs-agent-log--sync-asks').
                  (dolist (id (mapcar #'romacs-agent-log-ask-id romacs-agent-log--asks)) (romacs-agent-log--settle-ask id))
-                 (setq works (romacs-agent-log-work-carry)
+                 (setq page (romacs-agent-log-work-carry)
                        thinking romacs-agent-log--thinking-applied prompts romacs-agent-log--prompts)
                  (buffer-substring (point-min) romacs-agent-log--end))))
     (when thinking (romacs-agent-log--ensure-thinking-display))
@@ -581,7 +583,7 @@ FROM, nil at the session's start."
           (goto-char (romacs-agent-log--begin-at from))
           (let ((at (point)))
             (insert text)
-            (save-excursion (romacs-agent-log-work-adopt works at (copy-marker (point)))))
+            (save-excursion (romacs-agent-log-work-adopt page at (copy-marker (point)))))
           ;; A rollback either side of the new page's start reaches over it.
           (romacs-agent-log-turns--dim-above (point)))))))
 

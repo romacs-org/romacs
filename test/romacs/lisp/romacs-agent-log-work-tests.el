@@ -101,7 +101,7 @@
 
 ;; Defect: a turn cut short stays open for good, and the next ask is drawn in it.
 (ert-deftest romacs-agent-log-work-ends-however-the-turn-does ()
-  (dolist (end '((:type done :interrupted t) (:type exit :code 1) nil))
+  (dolist (end '((:type done :interrupted t) (:type exit :status 137) nil))
     (romacs-agent-log-work-tests--with
       (draw :type 'input :text "Fix it")
       (say "I look.")
@@ -113,10 +113,14 @@
         (should (string-match-p "▸ Work .*1" page))
         (should-not (string-search "a.el" page))
         (should (string-match-p "Next\n\n *\n\nSecond" page))
-        (should (string-search "I look." page)))
-      ;; What the call says yet belongs to the turn it was made in.
+        (should (string-search "I look." page))
+        ;; Why it stopped stays on the page.
+        (when (eq (plist-get end :type) 'exit) (should (string-search "harness exited (137)" page))))
+      ;; What the call says yet, and what came of it, belongs to its turn.
       (draw :type 'tool :state 'completed :id "1" :output "late")
-      (should-not (string-search "a.el" (romacs-agent-log-work-tests--page))))))
+      (let ((page (romacs-agent-log-work-tests--page)))
+        (should-not (string-search "late" page))
+        (should (string-match-p "\n\nM a\\.el .*\n\nNext\n" page))))))
 
 ;; Defect: a message sent meanwhile ends the turn, or it or its answer is hidden.
 (ert-deftest romacs-agent-log-work-keeps-what-was-asked-meanwhile ()
@@ -204,6 +208,191 @@
       (romacs-agent-log-test-unfold)
       (should (romacs-agent-log-work-tests--says
                "Fix it\n\n▾ Work .*\n\n.*a\\.el.*\n\nThen b\\.\n\n.*b\\.el.*\n.*a\\.el.*\n\nFixed\\.\n\nM a.*\nM b.*")))))
+
+;; Defect: that a question the user left was not answered is folded away.
+(ert-deftest romacs-agent-log-work-says-what-was-left-unanswered ()
+  (romacs-agent-log-work-tests--with
+    (draw :type 'input :text "Fix it")
+    (call "1" "a.el")
+    (draw :type 'approval :request-id "p" :tool "Bash" :input (romacs-agent-log-tests--input "command" "rm x"))
+    (say "Done.")
+    (draw :type 'exit :status 137)
+    (let ((page (romacs-agent-log-work-tests--page)))
+      (should (string-search "the harness exited with it unanswered" page))
+      (should-not (string-search "rm x" page)))))
+
+;; Defect: the same, said once its host lets go of the request, a turn later.
+(ert-deftest romacs-agent-log-work-says-what-was-left-unanswered-late ()
+  (romacs-agent-log-work-tests--with
+    (let ((waits (make-hash-table :test #'equal)))
+      (puthash "p" (list :tool "Bash") waits)
+      (cl-letf (((symbol-function 'romacs-agent-log-source-approvals) (lambda (&rest _) waits)))
+        (draw :type 'input :text "Fix it")
+        (call "1" "a.el")
+        (draw :type 'approval :request-id "p" :tool "Bash" :input (romacs-agent-log-tests--input "command" "rm x"))
+        (say "Done.")
+        (draw :type 'exit :status 137)
+        (draw :type 'input :text "Next")
+        (say "Second.")
+        (remhash "p" waits)
+        (romacs-agent-log--sync-asks session)
+        (draw :type 'done :duration 9)
+        (should (romacs-agent-log-work-tests--says
+                 "Fix it\n\n▸ Work .*1.*\n\n.*rm x\n\nDone\\.\n· the harness exited with it unanswered\n· harness exited (137)\n\nNext\n\n.*9s\n\nSecond\\."))))))
+
+;; Defect: what the agent answers a message sent before it began is folded.
+(ert-deftest romacs-agent-log-work-keeps-what-was-asked-at-once ()
+  (dolist (ahead '(nil t))
+    (romacs-agent-log-work-tests--with
+      (draw :type 'input :text "Do it")
+      (when ahead
+        (romacs-agent-log-ahead-draw "d" "And b?" (lambda () (romacs-agent-log--prompt '(:type input :text "And b?" :steer t)))))
+      (draw :type 'input :text "And b?" :steer t :queued (and ahead "d"))
+      (say "Yes, b.")
+      (call "1" "b.el" 'failed)
+      (say "Finished.")
+      (draw :type 'done :duration 9)
+      (should (romacs-agent-log-work-tests--says "Do it\n\n▸ Work .*1.*9s\n\n. And b\\?\n\nYes, b\\.\n\nFinished\\.")))))
+
+;; Defect: while a reader selects in the work, each word said reads all of it.
+(ert-deftest romacs-agent-log-work-reads-what-came-once ()
+  (cl-flet ((read (calls)
+              (let ((entries 0) (rule (symbol-function 'romacs-agent-log-replies-kept)))
+                (romacs-agent-log-work-tests--with
+                  (draw :type 'input :text "Fix it")
+                  (say "I look.")
+                  (dotimes (n calls) (call (number-to-string n) "a.el"))
+                  (set-mark (point-min))
+                  (goto-char romacs-agent-log--end)
+                  (activate-mark)
+                  (cl-letf (((symbol-function 'romacs-agent-log-replies-kept)
+                             (lambda (turn &rest over) (cl-incf entries (length turn)) (apply rule turn over))))
+                    (dotimes (_ 50) (draw :type 'delta :text "word ")))
+                  entries))))
+    (should (<= 1 (read 60) 6))))
+
+;; Defect: what a subagent changes once the next turn began is told as that one's.
+(ert-deftest romacs-agent-log-work-counts-a-subagent-in-the-turn-that-sent-it ()
+  (romacs-agent-log-work-tests--with
+    (draw :type 'input :text "Send it")
+    (draw :type 'tool :state 'started :id "s" :name "Agent" :input (romacs-agent-log-tests--input "description" "Fixer"))
+    (say "Sent.")
+    (draw :type 'done :duration 9)
+    (draw :type 'input :text "Next")
+    (say "Second.")
+    (draw :type 'tool :state 'started :id "c" :parent "s" :name "Edit"
+          :input (romacs-agent-log-tests--input "file_path" "/work/a.el" "old_string" "a\nb" "new_string" "c"))
+    (draw :type 'tool :state 'completed :id "c" :parent "s" :output "ok")
+    (draw :type 'done :duration 8)
+    (should (romacs-agent-log-work-tests--says
+             "Send it\n\n▸ Work .*9s\n\nSent\\.\n\nM a\\.el .*\n\nNext\n\n.*8s\n\nSecond\\."))))
+
+;; Defect: a turn that went on over a second message shows of its files what
+;; changed since that one alone.
+(ert-deftest romacs-agent-log-work-shows-a-file-over-its-whole-turn ()
+  (romacs-agent-log-work-tests--with
+    (draw :type 'input :text "Fix it" :request 1)
+    (call "1" "first.el")
+    (draw :type 'input :text "And b?" :steer t :request 2)
+    (call "2" "second.el")
+    (draw :type 'done :duration 9)
+    (let ((shown nil))
+      (cl-letf (((symbol-function 'romacs-agent-diff--checkpoints)
+                 (lambda (_) '((1 start "a" "/work/") (2 start "b" "/work/") (2 end "c" "/work/") (3 start "d" "/work/"))))
+                ((symbol-function 'romacs-agent-diff-shows-p) #'always)
+                ((symbol-function 'romacs-agent-diff--show)
+                 (lambda (_ _ from to &optional file) (push (list from to file) shown))))
+        (dolist (file '("first.el" "second.el"))
+          (goto-char (point-max))
+          (search-backward (concat "M " file))
+          (romacs-agent-log-open)))
+      (should (equal shown '(("a" "c" "/work/second.el") ("a" "c" "/work/first.el")))))))
+
+;; Defect: a turn whose reader stayed over the end of the next never folds.
+(ert-deftest romacs-agent-log-work-folds-each-turn-its-reader-left ()
+  (romacs-agent-log-width-tests--shown
+    (cl-flet ((draw (&rest event) (romacs-agent-log-draw session event) (romacs-agent-log--separator)))
+      (dolist (n '("1" "2"))
+        (draw :type 'input :text (concat "Ask " n))
+        (draw :type 'delta :text (concat "I look " n "."))
+        (draw :type 'message-end)
+        (draw :type 'tool :state 'started :id n :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
+        (when (equal n "1")
+          (goto-char (point-min))
+          (search-forward "I look")
+          (run-hooks 'post-command-hook))
+        (draw :type 'delta :text "Done.")
+        (draw :type 'done :duration 9))
+      (should (string-search "I look 1." (romacs-agent-log-work-tests--page)))
+      (goto-char (point-max))
+      (run-hooks 'post-command-hook)
+      (draw :type 'input :text "Next")
+      (should-not (string-search "I look" (romacs-agent-log-work-tests--page))))))
+
+;; Defect: work closed in one window leaves another inside the hidden text.
+(ert-deftest romacs-agent-log-work-closes-in-every-window ()
+  (romacs-agent-log-width-tests--shown
+    (cl-flet ((draw (&rest event) (romacs-agent-log-draw session event) (romacs-agent-log--separator)))
+      (draw :type 'input :text "Fix it")
+      (dotimes (n 9)
+        (draw :type 'tool :state 'started :id (number-to-string n) :name "Bash" :input (romacs-agent-log-tests--input "command" "ls")))
+      (draw :type 'delta :text "Done.")
+      (draw :type 'done :duration 9)
+      (goto-char (point-min))
+      (search-forward "Work")
+      (romacs-agent-log-open)
+      (let ((other (split-window)) (head (point)))
+        (set-window-start other (pos-bol 6))
+        (set-window-point other (pos-bol 8))
+        (romacs-agent-log-open)
+        (should (= (window-point other) head))
+        (should-not (invisible-p (window-start other)))))))
+
+;; Defect: a turn that two pages have shows other words than one read whole:
+;; its answer is folded, or a call it made is counted twice.
+(ert-deftest romacs-agent-log-work-reads-the-same-wherever-it-is-cut ()
+  (cl-flet* ((says (text &optional commentary) `((:type delta :text ,text) (:type message-end :commentary ,commentary)))
+             (begins (id) `((:type tool :state started :id ,id :name "Edit"
+                                   :input ,(romacs-agent-log-tests--input "file_path" (concat "/work/" id ".el") "old_string" "a\nb" "new_string" "c"))))
+             (ends (id) `((:type tool :state completed :id ,id :output "ok")))
+             (draw-all (session records) (dolist (record records) (dolist (event record) (romacs-agent-log-draw session event)))))
+    (dolist (ended '(t nil))
+      (let ((records `(((:type input :text "Fix it")) ,(says "I look." t) ,(begins "1") ,(ends "1")
+                       ((:type input :text "And b?" :steer t)) ,(says "Also b.") ,(begins "2") ,(begins "3") ,(ends "2") ,(ends "3")
+                       ((:type status :text "retrying"))
+                       ,(says (string-join (make-list 8 "The lock was taken twice, by the reader and by its timer.") " "))
+                       ,(begins "4") ,(ends "4") ,(says "Fixed.")
+                       ,@(and ended '(((:type done :duration 9))))))
+            (whole nil))
+        (dotimes (cut (length records))
+          (romacs-agent-log-work-tests--with
+            (when (> cut 0) (setq romacs-agent-log--from 'transcript))
+            (romacs-agent-log-work-at-once (draw-all session (nthcdr cut records)))
+            (when (> cut 0)
+              (romacs-agent-log--draw-above session nil (lambda () (draw-all session (take cut records)))))
+            ;; In the work what a call said on the later page has a row of its own.
+            (let ((page (list (romacs-agent-log-work-tests--page)
+                              (progn (romacs-agent-log-test-unfold)
+                                     (replace-regexp-in-string "^· tool ended.*\n\\|^\n" "" (romacs-agent-log-work-tests--page))))))
+              (if whole (should (equal (list cut page) (list cut whole)))
+                (should (string-match-p (if ended "Also b\\.\n\nThe lock .*\n\nFixed\\." "Also b\\.\n\nFixed\\.") (car page)))
+                (setq whole page)))))))))
+
+;; Defect: a turn that a report began is taken for the end of the turn
+;; before it, on an earlier page, whose answer is then folded away.
+(ert-deftest romacs-agent-log-work-begins-anew-at-a-report ()
+  (romacs-agent-log-work-tests--with
+    (setq romacs-agent-log--from 'transcript)
+    (draw :type 'arrival :from "peer" :text "Built.")
+    (call "2" "b.el" 'failed)
+    (say "Second.")
+    (draw :type 'done :duration 9)
+    (romacs-agent-log--draw-above
+     session nil
+     (lambda ()
+       (dolist (event '((:type input :text "Fix it") (:type delta :text "First.") (:type message-end)))
+         (romacs-agent-log-draw session event))))
+    (should (romacs-agent-log-work-tests--says "Fix it\n\n.*\n\nFirst\\.\n+.*peer.*\n\\(?:.*\n\\)*▸ Work .*1.*9s\n\nSecond\\."))))
 
 ;; Defect: a chat opened while a turn goes on shows all its work until the
 ;; next event.
