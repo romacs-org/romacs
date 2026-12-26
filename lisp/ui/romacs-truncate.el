@@ -137,13 +137,17 @@ are read, however long TEXT is."
 No more of TEXT is read than WIDTH shows, however long it is."
   (let* ((text (or text "")) (width (max 0 width))
          (from (or (string-match-p romacs-truncate--said text) (length text)))
-         (columns (+ width 32)) to line)
+         (part (+ width 32)) to line)
     ;; Blanks can leave the line short of WIDTH: then read twice as far.
     (while (progn
-             (setq to (romacs--string-cut text columns from)
+             (setq to (min (length text) (+ from part))
                    line (string-join (split-string (substring text from to)) " ")
-                   columns (* 2 columns))
-             (and to (not (romacs--string-cut line width)))))
+                   part (* 2 part))
+             (and (string-match-p romacs-truncate--said text to)
+                  ;; The part can end inside a character.  Those before a cut are whole.
+                  (let ((whole (romacs--string-cut line (+ width 8))))
+                    (setq line (substring line 0 whole))
+                    (not (and whole (romacs--string-cut line width)))))))
     (romacs-truncate line width)))
 
 (provide 'romacs-truncate)
