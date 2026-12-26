@@ -97,6 +97,11 @@ is yours, and the file is listed as a new one. That is so when two files are the
 same, when you copied the file before you deleted it and a scan saw both, and
 when you renamed it right after its first use, before Romacs had read it.
 
+An Org heading can cite a page in its =STUDY_SOURCES= property with a link
+like ~[[library:ID::page=12][Title]]~. After a move, run ~library-refresh~.
+Then ~documents-open-study-sources~ opens the cited page at the new path.
+If the heading lists pages after the link, those pages take precedence.
+
 * Names it can read
 
 A title, a year and an author are read from names of these forms. Any other
@@ -126,7 +131,12 @@ called with the source's properties and returns a list of
 (library-add "https://example.org/" "A page" :type 'web :tags '("reference"))
 (library-open ID "page=12")
 (library-link ID)                       ; [[library:ID::page=12][Title]]
+(library-link-target (concat ID "::page=12"))
 #+end_src
+
+~library-link-target~ returns the item and the link's own fields as
+~(ITEM . FIELDS)~ without opening the item. An unknown ID gives nil.
+A malformed link signals ~user-error~.
 
 ~library-query-parse~ and ~library-query-where~ are pure. ~library-rows~ gives a
 source for ~romacs-list-rows-mode~. ~library-refresh-hook~ runs when a scan is
