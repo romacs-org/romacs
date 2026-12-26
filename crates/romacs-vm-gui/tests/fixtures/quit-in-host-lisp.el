@@ -49,6 +49,24 @@
                             (quit-test-say (if (< (- quit-test-runs runs) 20) "idle" "again and again"))
                             (kill-emacs 0)))))
 
+;; A function held once it left a message.
+
+(defun quit-test-speak (&rest _)
+  "Leave a message, once, and the hook to `quit-test-fail'."
+  (remove-hook 'pre-redisplay-functions #'quit-test-speak)
+  (add-hook 'pre-redisplay-functions #'quit-test-fail)
+  (message "A message"))
+
+(defun quit-test-wait (&rest _)
+  "Leave a message, then at the next call wait while a timer and a filter fail."
+  (setq quit-test-runs (1+ quit-test-runs))
+  (pcase quit-test-runs
+    (1 (message "A message"))
+    (2 (run-with-timer 0.1 nil #'error "Failure in a timer")
+       (make-process :name "quit-test" :command '("echo" "x")
+                     :filter (lambda (&rest _) (message "Failure in a filter")))
+       (sleep-for 0.5))))
+
 (defvar quit-test-ran nil "Whether `quit-test-run-away' ran.")
 
 (defun quit-test-run-away (&optional start)
@@ -115,6 +133,12 @@ F7 then says whether the session is usable.  No quit enters the debugger."
      (display-buffer (messages-buffer))
      (add-hook 'pre-redisplay-functions #'quit-test-fail)
      (run-with-timer 1 nil #'quit-test-count))
+    ("failing-later"
+     (add-hook 'pre-redisplay-functions #'quit-test-speak)
+     (run-with-timer 1 nil #'quit-test-count))
+    ("waiting"
+     (add-hook 'pre-redisplay-functions #'quit-test-wait)
+     (run-with-timer 2 nil #'quit-test-count))
     ("header-line" (quit-test-shown #'quit-test-header-line))
     ("fontification" (quit-test-shown #'quit-test-fontification))
     ("shutdown"

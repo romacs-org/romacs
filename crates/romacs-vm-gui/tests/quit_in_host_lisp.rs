@@ -96,6 +96,20 @@ fn a_function_failing_before_every_redisplay_leaves_the_session_idle() {
     assert_eq!(ended, ("said once\nidle\n".into(), Some(0)));
 }
 
+/// A message at every redisplay is held, but only for the function that left
+/// one: what another says, and what runs while it waits, is heard.
+#[test]
+fn a_function_that_left_a_message_does_not_hide_another_s_failure() {
+    let Some(ended) = session("failing-later") else { return };
+    assert_eq!(ended, ("said once\nidle\n".into(), Some(0)));
+}
+
+#[test]
+fn a_held_function_that_waits_does_not_mute_a_timer_or_a_filter() {
+    let Some(ended) = session("waiting") else { return };
+    assert_eq!(ended, ("said 2\nidle\n".into(), Some(0)));
+}
+
 #[test]
 fn a_quit_in_kill_emacs_hook_goes_on_with_the_next_function() {
     let Some(ended) = session("shutdown") else { return };

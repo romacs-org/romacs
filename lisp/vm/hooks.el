@@ -48,5 +48,51 @@ reports an error and removes that function from HOOK."
                 (set-default hook (funcall without (default-value hook))))))))
   nil)
 
+;;; xdisp.c: `pre-redisplay-function'
+
+(defvar romacs--pre-redisplay-said nil
+  "(EVENTS FUNCTION...): the functions called before a redisplay that left a
+message while `num-nonmacro-input-events' was EVENTS.")
+
+(defvar romacs--message-hold nil
+  "While a function runs whose messages are held, what held them outside it:
+\(INHIBIT-MESSAGE . MESSAGE-LOG-MAX).  Lisp that a wait of the function
+runs, a timer's or a filter's, speaks as if outside it.")
+
+(defun romacs--pre-redisplay-call (function argument)
+  "Call FUNCTION with ARGUMENT as xdisp.c's safe_call does: an error or a
+quit ends it alone, with a message.  Value: nil, for `run-hook-wrapped'.
+A message is itself a change to display, so one left at every redisplay
+would ask for the next without end.  Once FUNCTION has left one, its own
+or its error's, later ones are neither shown nor logged until the next
+input event."
+  (let* ((said (if (eql (car romacs--pre-redisplay-said) num-nonmacro-input-events)
+                   romacs--pre-redisplay-said
+                 (list num-nonmacro-input-events)))
+         (held (memq function (cdr said)))
+         (shown (current-message))
+         (romacs--message-hold
+          (or romacs--message-hold (and held (cons inhibit-message message-log-max))))
+         (inhibit-message (or held inhibit-message))
+         (message-log-max (and (not held) message-log-max)))
+    (condition-case err
+        (romacs--host-lisp function argument)
+      ((debug error) (message "Error during redisplay in %S: %S" function err))
+      (quit (message "Quit during redisplay in %S" function)))
+    (unless (or held (eq shown (current-message)))
+      (setq romacs--pre-redisplay-said (cons (car said) (cons function (cdr said))))))
+  nil)
+
+(defun romacs--pre-redisplay (windows)
+  "xdisp.c prepare_menu_bars's call of `pre-redisplay-function' on WINDOWS.
+simple.el's own, unadvised, calls each hook function through
+`romacs--pre-redisplay-call'.  Any other is one such call."
+  (let ((inhibit-redisplay t)
+        (inhibit-quit t))
+    (if (and (eq pre-redisplay-function 'redisplay--pre-redisplay-functions)
+             (not (advice--p (symbol-function pre-redisplay-function))))
+        (funcall pre-redisplay-function windows)
+      (romacs--pre-redisplay-call pre-redisplay-function windows))))
+
 )
 ;;; hooks.el ends here

@@ -280,45 +280,6 @@ the current buffer's major mode."
         (funcall function)))
     nil))
 
-(defun romacs--pre-redisplay-stock-p ()
-  "Whether `pre-redisplay-function' is simple.el's own, unadvised, which
-calls each hook function through `romacs--pre-redisplay-call'."
-  (and (eq pre-redisplay-function 'redisplay--pre-redisplay-functions)
-       (not (advice--p (symbol-function pre-redisplay-function)))))
-
-(defun romacs--pre-redisplay-call (function window)
-  "Call FUNCTION of `pre-redisplay-functions' with WINDOW.
-A quit ends FUNCTION alone.  Value: nil, so that `run-hook-wrapped' goes on."
-  (condition-case nil
-      (romacs--host-lisp function window)
-    (quit (message "Quit during redisplay in %S" function)))
-  nil)
-
-(defvar romacs--pre-redisplay-said nil
-  "`num-nonmacro-input-events' as `romacs--pre-redisplay' last left a message.")
-
-(defun romacs--pre-redisplay (windows)
-  "xdisp.c prepare_menu_bars's call of `pre-redisplay-function' on WINDOWS,
-as safe_call makes it: an error or a quit ends here, with a message.
-A message is itself a change to display, so one left at every call would
-ask for redisplays without end.  Once the call has left one, its own or a
-hook function's, later ones are neither shown nor logged until the next
-input event."
-  (let* ((said (eql romacs--pre-redisplay-said num-nonmacro-input-events))
-         (shown (current-message))
-         (inhibit-message (or said inhibit-message))
-         (message-log-max (and (not said) message-log-max))
-         (inhibit-redisplay t)
-         (inhibit-quit t))
-    (condition-case err
-        (if (romacs--pre-redisplay-stock-p)
-            (funcall pre-redisplay-function windows)
-          (romacs--host-lisp pre-redisplay-function windows))
-      (error (message "Error during redisplay: %S" err))
-      (quit (message "Quit during redisplay in %S" pre-redisplay-function)))
-    (unless (or said (eq shown (current-message)))
-      (setq romacs--pre-redisplay-said num-nonmacro-input-events))))
-
 (defun romacs--redisplay-scroll-functions (window)
   "Call `run-window-scroll-functions' on WINDOW with `inhibit-redisplay'
 and `inhibit-quit' bound to t, messaging any error instead of signaling."
