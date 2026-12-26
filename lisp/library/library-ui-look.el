@@ -56,20 +56,13 @@
   "The text of a tag in a result's row, quieter than its title."
   :group 'library-ui)
 
-(defface library-ui-row-selected '((t :inherit romacs-list-row))
-  "Full-row calm highlight surface for the selected result row."
-  :group 'library-ui)
-
 (defun library-ui--refresh-faces (&rest _)
-  "Derive Library chip, tag, and selected-row surfaces from the active theme."
+  "Derive Library chip and tag surfaces from the active theme."
   (when-let* ((bg (romacs-color-hex (face-background 'default nil t)))
               (fg (romacs-color-hex (face-foreground 'default nil t))))
     (let* ((light (romacs-ui-faces-light-p bg))
-           (active (or (romacs-color-hex (face-background 'romacs-list-row nil t))
-                       (romacs-color-band bg fg 1.25)))
            (fill (or (romacs-color-band bg fg (if light 1.28 1.18))
                      (romacs-color-mix bg fg (if light 0.16 0.12)))))
-      (romacs-faces-derive 'library-ui-row-selected (list :background active))
       (romacs-faces-derive 'library-ui-tag-surface
                            (list :background fill :foreground (romacs-color-mix fill fg 0.24)))
       (romacs-faces-derive 'library-ui-tag
@@ -105,7 +98,7 @@
 
 ;;;; Room
 
-(defconst library-ui--spacing 0.25 "What a row has more than its text, in rows (`line-spacing').")
+(defconst library-ui--spacing 0.35 "What a row has more than its text, in rows (`line-spacing').")
 
 (defconst library-ui--room 12 "The pixels over the text of a card, and under it.")
 
@@ -135,8 +128,13 @@ The innermost box of a row has it, and so do those that are round it."
   (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
 
 (defun library-ui-scale ()
-  "How large the screen's text is, 1 being the frame's own."
-  (let ((zoom (library-ui-zoom))) (if (= zoom 0) 1 (expt text-scale-mode-step zoom))))
+  "How wide the screen's characters are, 1 being the frame's own.
+As its font has them, in whole pixels, and not as it was asked for."
+  (if (= (library-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width)))))
+
+(defun library-ui-drawn-width (columns)
+  "COLUMNS of the screen's text as the frame's, which a bar and a rule take."
+  (floor (* columns (library-ui-scale))))
 
 (defun library-ui-width ()
   "The columns the screen has: its narrowest window's, of its own size of text."

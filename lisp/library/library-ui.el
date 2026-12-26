@@ -94,13 +94,15 @@ selected item, `few' under a few results alone, or nil."
   (if (library-ui--results-p) (library-ui--draw-results places) (library-ui--draw-home places))
   (force-mode-line-update))
 
+(defvar-local library-ui--uneven nil "Whether Home was drawn for uneven windows.")
+
 (defun library-ui--draw-home (places)
   "Draw Home, its windows at PLACES."
   (library-ui--tell nil)
   (romacs-list-rows-show (romacs-rows-sequence []))
   (romacs-list-rows-frame
    'head (library-ui-home-text (library-ui--facts) (library-ui-width) (library-ui-height)
-                               (library-ui-uneven-p)))
+                               (setq library-ui--uneven (library-ui-uneven-p))))
   (library-ui-home-index)
   (library-ui-home-first-card)
   (dolist (window (romacs-list-windows (current-buffer))) (set-window-point window (point)))
@@ -211,7 +213,8 @@ What is under the rows is text, the same in each window: only a window alone
 has the card there, and among several it is over the one whose item it tells."
   (let* ((held (romacs-list-rows-held)) (window (get-buffer-window))
          (alone (length< (get-buffer-window-list nil nil t) 2))
-         (size (and window (cons (window-body-height window t) (window-default-line-height window))))
+         (columns (and window (floor (window-body-width window) (library-ui-scale))))
+         (size (and window (list columns (window-body-height window t) (window-default-line-height window))))
          (few (and (library-ui--results-p) (cdr held)
                    (<= (car held) library-ui-inline-preview-max)))
          (fits (and window (display-graphic-p) (library-ui-preview-fits-p window)))
@@ -225,8 +228,7 @@ has the card there, and among several it is over the one whose item it tells."
                                (car held) (if alone (length lines) library-ui-preview-whole) window)))
              (under (and alone room lines))
              (over (and item fits (not under) (or asked room)
-                        (library-ui--lines
-                         item (floor (window-body-width window) (library-ui-scale)) t))))
+                        (library-ui--lines item columns t))))
         (romacs-list-rows-frame
          'foot (and under (concat "\n\n" (library-ui-preview-card under) "\n")))
         (if over (library-ui-preview-float over window) (library-ui-preview-hide))
@@ -524,6 +526,14 @@ line: the name's icon, lock and box, and the gaps between them.")
                      " or \\[library-ui-home] for Home.")
              'library-ui-muted))))
 
+(defun library-ui--resized (window)
+  "See to what the size of WINDOW, showing the screen, changes without its
+width in columns, for which the list is drawn anew (`romacs-list--resized')."
+  (when (eq (window-buffer window) (current-buffer))
+    (if (or (library-ui--results-p) (eq (not library-ui--uneven) (not (library-ui-uneven-p))))
+        (library-ui--sync)
+      (library-ui--redraw))))
+
 (defun library-ui--windows-changed (frame)
   "Leave nothing of a screen in FRAME's windows that show it no more, or are
 closed."
@@ -561,6 +571,7 @@ closed."
   (add-hook 'romacs-list-highlight-hook #'library-ui--sync nil t)
   (add-hook 'post-command-hook #'library-ui--sync nil t)
   (add-hook 'text-scale-mode-hook #'library-ui--redraw nil t)
+  (add-hook 'window-size-change-functions #'library-ui--resized 10 t)
   (add-hook 'kill-buffer-hook #'library-ui-preview-hide nil t)
   (add-hook 'change-major-mode-hook #'library-ui-preview-hide nil t))
 

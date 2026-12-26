@@ -673,6 +673,31 @@ over the results that come after it."
       (library-ui--sync)
       (should-not (shown)))))
 
+(ert-deftest library-ui-sees-its-windows-resized-from-another ()
+  "What a screen shows still fits, though no command runs in it."
+  (library-ui-tests--with (library-ui-tests--books 6 :opened 100.0)
+    (let* ((screen (current-buffer)) (other (split-window-below))
+           (resized (lambda (lines)
+                      (with-selected-window other (enlarge-window lines))
+                      (romacs--run-window-change-functions)
+                      (set-buffer screen)))
+           (shown (lambda () (string-search "· Shelf" (buffer-string))))
+           (beside (lambda ()
+                     (goto-char (point-min))
+                     (re-search-forward "Book 00.*Book 00" nil t))))
+      (set-window-buffer other (get-buffer-create "*scratch*"))
+      (romacs--run-window-change-functions)
+      (should (funcall beside))
+      ;; As another window that shows Home grows: this one stays as wide.
+      (cl-letf (((symbol-function 'library-ui-uneven-p) #'always)) (funcall resized 1))
+      (should-not (funcall beside))
+      (cl-letf (((symbol-function 'library-ui--leave-room-p) #'always))
+        (library-ui-tests--keys "/ type:book RET")
+        (should (funcall shown)))
+      (select-window other)
+      (cl-letf (((symbol-function 'library-ui--leave-room-p) #'ignore)) (funcall resized 1))
+      (should-not (funcall shown)))))
+
 (ert-deftest library-ui-preview-that-moves-point-takes-the-selection-along ()
   "Scrolling may leave point under the layer, from where it is moved."
   (library-ui-tests--with (library-ui-tests--books 9)
@@ -761,7 +786,7 @@ over the results that come after it."
           (library-ui-tests--keys "/ type:book RET")
           (should-not (string-search "1 note" (buffer-string)))
           (library-ui-tests--keys "n")
-          (should (string-match-p "1 note.*Notes of the Shore.*1 card" (buffer-string))))
+          (should (string-match-p "1 card.*1 note.*Notes of the Shore" (buffer-string))))
       (gnosis-sqlite-close gnosis-db)
       (delete-directory dir t))))
 

@@ -83,7 +83,7 @@ the notes' titles.")
                (room (- width 6 (string-width (concat notes cards)))))
     (and (or notes cards)
          (let ((titles (and titles (library-ui-preview--named titles (max 8 room)))))
-           (string-join (delq nil (list notes titles cards)) "  ")))))
+           (string-join (delq nil (list cards notes titles)) "  ")))))
 
 (defconst library-ui-preview-whole 7 "The lines a card tells of an item on, when WHOLE.")
 
@@ -105,10 +105,10 @@ to say as well what there is not, so that every item takes as many lines."
                                      :look 'accent :icon (unless (string-empty-p icon) icon))
                 fields
                 (and place (romacs-truncate place width))
-                (and progress (romacs-ui-progress progress width nil nil 'top))
+                (and progress (romacs-ui-progress progress (library-ui-drawn-width width) nil nil 'top))
                 links
                 ;; The bar parts the keys from the rest as well.
-                (and (or links (not progress)) (romacs-ui-rule :width width))
+                (and (or links (not progress)) (romacs-ui-rule :width (library-ui-drawn-width width)))
                 (romacs-key-hints commands 'romacs-ui-card-note (max 20 width))))))
 
 (defun library-ui-preview-card (lines)
@@ -129,7 +129,7 @@ to say as well what there is not, so that every item takes as many lines."
     (kill-buffer library-ui-preview--layer))
   (setq library-ui-preview--layer nil))
 
-(defconst library-ui-preview--air (+ 8 (* 2 library-ui--room))
+(defconst library-ui-preview--air (+ 20 (* 2 library-ui--room))
   "The pixels of the card's layer that no line has: a gap below the card, and
 the room in it.")
 

@@ -189,10 +189,13 @@ the maximum columns per row."
     (cons cols (max 8 (if max-width (min width max-width) width)))))
 
 (defun romacs-ui-cards--fit-line (line width props)
-  "Fit LINE within WIDTH columns, keeping image displays intact and adding PROPS."
+  "Fit LINE within WIDTH columns, adding PROPS.
+An image is kept whole, and so is a bar (`romacs-ui-progress'), which in
+zoomed text has more of the frame's columns than the card has of its own."
   (let* ((line (or line ""))
-         (image-p (and (> (length line) 0)
-                       (eq (car-safe (get-text-property 0 'display line)) 'image)))
+         (shown (and (> (length line) 0) (get-text-property 0 'display line)))
+         (image-p (or (eq (car-safe shown) 'image)
+                      (and (eq (car-safe shown) 'space) (plist-get (cdr shown) :height))))
          (fit (if (or image-p (<= (string-width line) width))
                   line
                 (romacs-truncate line width)))

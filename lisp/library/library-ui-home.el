@@ -107,7 +107,7 @@ BAR says that it has a line for how far it was read."
         (progress (library-progress item)))
     (list :lines `(,(concat icon (if (string-empty-p icon) "" " ") (propertize title 'face 'bold))
                    ,(library-ui--muted (if left (string-join left " · ") " "))
-                   ,@(and bar (list (if progress (romacs-ui-progress progress (max 8 (- width 4))) ""))))
+                   ,@(and bar (list (if progress (romacs-ui-progress progress (library-ui-drawn-width (max 8 (- width 4)))) ""))))
           :props (library-ui-home--props (cons 'card (plist-get item :id))
                                          (format "Open %s" title)))))
 

@@ -16,9 +16,10 @@
 (require 'romacs-truncate)
 
 (defun library-ui-results-box (row)
-  "The box of ROW when selected, its own: the row left glows a while."
-  (romacs-ui-box :id (list 'library-row (plist-get row :id)) :face 'library-ui-row-selected
-                 :rail 'romacs-ui-accent :radius 0 :bleed '(0 . 0)))
+  "The box of ROW when selected, its own: the row left glows a while.
+It is as wide as the search line, and looks as what is selected on Home."
+  (romacs-ui-box :id (list 'library-row (plist-get row :id)) :face (romacs-ui-selected-face)
+                 :edge t :radius 6 :left 2 :inset-right 2 :bleed '(0 . 0)))
 
 (defun library-ui-results--layout (words width)
   "Where a row WIDTH columns wide has what, and the regexp of WORDS in it.
