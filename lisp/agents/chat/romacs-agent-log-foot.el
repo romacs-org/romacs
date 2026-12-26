@@ -45,11 +45,16 @@ pixels, (WINDOW . PIXELS); nil when it covers none.")
   "Move the chat's end, where WINDOW's point is, down to WINDOW's bottom.
 A window that starts at a whole row leaves up to a row there, more or less
 as the composer's height is, and the last words stood as much further from
-it.  A `window-scroll-functions' hook, so that it holds as the chat grows,
-and a `window-size-change-functions' one, as a window gets taller."
+it."
   (when (and romacs-agent-log--floating (= (window-point window) (point-max)))
     (let ((below (romacs-agent-log-foot--below window)))
       (when (> below 0) (romacs-scroll-pixels (- below) window t)))))
+
+(defun romacs-agent-log-foot-setup ()
+  "Keep the end of the current chat down as it grows and its windows do."
+  (add-hook 'window-scroll-functions #'romacs-agent-log-foot-settle nil t)
+  ;; Once `romacs-agent-log-fit' gave the text its new width.
+  (add-hook 'window-size-change-functions #'romacs-agent-log-foot-settle t t))
 
 (defun romacs-agent-log-foot-show-end (window)
   "WINDOW at the chat's end, its composer, at its bottom."

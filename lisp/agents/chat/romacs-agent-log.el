@@ -782,9 +782,8 @@ On the transcript's text:
   (setq-local pending-undo-list nil undo-in-region nil)
   ;; A quote's bar is decoration: never in what one copies.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)
-  (add-hook 'window-scroll-functions #'romacs-agent-log-foot-settle nil t)
+  (romacs-agent-log-foot-setup)
   (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
-  (add-hook 'window-size-change-functions #'romacs-agent-log-foot-settle t t)
   ;; A narrower pane can leave the chat without resizing any pane still in it.
   (add-hook 'window-configuration-change-hook #'romacs-agent-log-fit nil t)
   (add-hook 'kill-buffer-hook #'romacs-agent-log-fit--cancel nil t)
