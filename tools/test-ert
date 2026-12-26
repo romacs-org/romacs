@@ -40,15 +40,18 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 from ert_report import PREFIX, EmptySelection, ReportError, parse_report
-from built_host import HOST, PROFILES
+from built_host import HOST
 import impact
 import lisp_layout
 
 SELECTOR_DEFAULT = '(not (or (tag :expensive-test) (tag :unstable)))'
+# What make check, check-expensive and check-all run: whole suites, not tests by name.
+WHOLE_SELECTORS = (SELECTOR_DEFAULT, '(not (tag :unstable))', 't')
 TIMEOUT_DEFAULT = 600.0
 SUITES = tuple(ROOT / path for path in impact.ERT_ROOTS)
 SCRUBBED = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'EMACSLOADPATH',
@@ -62,16 +65,17 @@ WHY_LENGTH = 8000  # Of a host's last words, past any path in them.
 # The library each file's world holds beside the batch chain (`--world-preload').
 PRELOADED = ('--world-preload', 'ert')
 SLOW_CPU = 1.0  # Seconds of CPU over which the summary names a test.
-# The program of romacs-mcp the agents' Lisp starts, the suites that fail without it rather
-# than skip, and those of them that fail with one of before CLEAR_SOCKETS.
-COMPANION = 'romacs-agent-host'
+# The programs of romacs-mcp the agents' Lisp starts, each with the suites that fail without
+# it rather than skip, and the suites that fail with an AGENT_HOST of before CLEAR_SOCKETS.
+AGENT_HOST = 'romacs-agent-host'
 CLEAR_SOCKETS = '--clear-sockets'
 CLEARING_SUITES = frozenset(('romacs-agent-marks-reap-tests.el',))
-COMPANION_SUITES = CLEARING_SUITES | {f'romacs-agent-{name}-tests.el'
-                                      for name in ('dead-host', 'index', 'launch', 'notes-host',
-                                                   'refusals', 'relay', 'results')}
+COMPANION_SUITES = {program: frozenset(f'romacs-agent-{name}-tests.el' for name in names) for program, names in (
+    (AGENT_HOST, ('dead-host', 'index', 'launch', 'marks-reap', 'notes-host', 'refusals', 'relay', 'results')),
+    ('romacs-mcp', ('dead-host', 'launch', 'refusals', 'relay', 'results')))}
 STORAGE_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
-STORAGE_SAID = re.compile(r'^.*(?:no space left on device|disk quota exceeded).*$', re.IGNORECASE | re.MULTILINE)
+STORAGE_SAID = tuple(re.compile(f'^.*{words}.*$', re.IGNORECASE | re.MULTILINE)
+                     for words in ('no space left on device', 'disk quota exceeded'))
 
 
 def directories(root):
@@ -289,11 +293,11 @@ def prepared_store(files, binary, persistent, directory, runtime_dir, timeout, c
         yield (own / 'worlds', world, None) if world else (None, [], f'{why}; and in a store of its own, {own_why}')
 
 
-def clears_sockets(companion):
-    """Whether COMPANION takes CLEAR_SOCKETS. Alone it does nothing, and an older program
+def clears_sockets(agent_host):
+    """Whether AGENT_HOST takes CLEAR_SOCKETS. Alone it does nothing, and an older program
     refuses it. One too slow to answer is not known to be old."""
     try:
-        return subprocess.run([companion, CLEAR_SOCKETS], stdin=subprocess.DEVNULL, capture_output=True,
+        return subprocess.run([agent_host, CLEAR_SOCKETS], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=30).returncode == 0
     except subprocess.TimeoutExpired:
         return True
@@ -302,24 +306,32 @@ def clears_sockets(companion):
 
 
 def companion_rebuild(binary):
+    """How to build what goes beside BINARY, whose directory Cargo named for its profile."""
+    profiles = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['profile']
     built = binary.parent.name
-    profile = {'debug': 'dev'}.get(built, built) if built in PROFILES else 'PROFILE'
+    profile = 'dev' if built == 'debug' else built if built in profiles else 'PROFILE'
     return f'in the tree that built the host, cargo build --locked --profile {profile} -p romacs-mcp --bins'
 
 
 def companion_fault(files, binary):
-    """Why FILES cannot run on the Romacs BINARY for want of COMPANION, which building the
-    editor alone does not build, or None. Found as `romacs-agent--found-program' finds it."""
-    names = {p.name for p in files}
-    needing = names & COMPANION_SUITES
-    if binary.name != HOST or not needing:
+    """Why FILES cannot run on the Romacs BINARY for want of the programs of romacs-mcp, which
+    building the editor alone does not build, or None. Found as `romacs-agent--found-program'
+    finds them."""
+    if binary.name != HOST:
         return None
-    beside = binary.parent / COMPANION
-    found = beside if os.access(beside, os.X_OK) else shutil.which(COMPANION)
-    if not found:
-        fault = f'{COMPANION} is neither beside {binary} nor on PATH'
-    elif (needing := names & CLEARING_SUITES) and not clears_sockets(found):
-        fault = f'{found} does not take {CLEAR_SOCKETS}: it is older than this Lisp'
+    names = {p.name for p in files}
+
+    def found(program):
+        beside = binary.parent / program
+        return beside if os.access(beside, os.X_OK) else shutil.which(program)
+
+    missing = {program: names & suites for program, suites in COMPANION_SUITES.items()
+               if names & suites and not found(program)}
+    if missing:
+        needing = set().union(*missing.values())
+        fault = f'{" and ".join(missing)} {"are" if len(missing) > 1 else "is"} neither beside {binary} nor on PATH'
+    elif (needing := names & CLEARING_SUITES) and not clears_sockets(found(AGENT_HOST)):
+        fault = f'{found(AGENT_HOST)} does not take {CLEAR_SOCKETS}: it is older than this Lisp'
     else:
         return None
     return f'{fault}; needed by {", ".join(sorted(needing))}; fix: {companion_rebuild(binary)}'
@@ -332,17 +344,18 @@ def storage_reason(said, directories):
 
 def storage_fault(path, output, home):
     """What shows that the suite at PATH ran out of storage, or None: its HOME takes no
-    more, or its host's OUTPUT says so. A suite that has those words itself stages the
+    more, or its host's OUTPUT says so. A suite that has an error's words itself stages that
     error, so there they show nothing."""
     try:
-        (home / 'space').write_bytes(bytes(1 << 16))
+        # Unnamed: a test may have left a link of any name.
+        with tempfile.TemporaryFile(dir=home) as space:
+            space.write(bytes(1 << 16))
     except OSError as error:
         if error.errno in STORAGE_ERRNOS:
             return error.strerror
-    said = STORAGE_SAID.search(output)
-    if said and not STORAGE_SAID.search(path.read_text(encoding='utf-8', errors='replace')):
-        return said[0].strip()[:300]
-    return None
+    source = path.read_text(encoding='utf-8', errors='replace')
+    said = (words.search(output) for words in STORAGE_SAID if not words.search(source))
+    return next((line[0].strip()[:300] for line in said if line), None)
 
 
 def wait_host(process, timeout, interrupted):
@@ -609,18 +622,19 @@ def main(interrupted):
     binary = Path(args.binary or target / 'gate/romacs-vm-gui').expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         parser.error('Prebuilt host missing; set ROMACS_TEST_BINARY to its executable')
-    if fault := companion_fault(files, binary):
+    # Tests named by a selector may need none, and one is of a build without them.
+    if args.selector in WHOLE_SELECTORS and (fault := companion_fault(files, binary)):
         print(f'ERT incomplete: {fault}', file=sys.stderr)
         return 2
     # The CLI tests this checkout even when launched inside a different Romacs.
     # compat_ert calls run_files directly to exercise an installed runtime.
     os.environ.update(ROMACS_LISP_DIR=str(ROOT / 'lisp'), ROMACS_RUNTIME_ROOT=str(ROOT))
-    if args.logs:
-        args.logs.mkdir(parents=True, exist_ok=True)
     scope = 'focused' if args.related or args.changed else args.module or 'all'
     print(f'ERT module={scope} files={len(files)} selector={args.selector} '
           f'jobs={args.jobs} timeout={args.timeout:g}s host={binary}', flush=True)
     try:
+        if args.logs:
+            args.logs.mkdir(parents=True, exist_ok=True)
         results = run_files(args, files, binary, bases, interrupted)
     except OSError as error:
         if error.errno not in STORAGE_ERRNOS:

@@ -959,6 +959,10 @@ ERT-SCOREBOARD {"event":"done"}
         self.bin = self.home / 'gate'
         self.bin.mkdir()
         self.ran = self.home / 'ran'
+        # The machine's own PATH may have an installed Romacs on it.
+        self.path = self.home / 'path'
+        self.path.mkdir()
+        (self.path / 'cat').symlink_to(shutil.which('cat'))
 
     def script(self, path, body):
         path.write_text(f'#!/bin/sh\n{body}\n')
@@ -978,10 +982,16 @@ exit 1""")
         path.write_text(f'(ert-deftest a () (should nil)) {text}\n')
         return path
 
-    def invoke(self, binary, suite, **env):
+    def companions(self, directory):
+        """Both programs of romacs-mcp in DIRECTORY, as new as the Lisp."""
+        for name in ('romacs-agent-host', 'romacs-mcp'):
+            self.script(directory / name, '[ "$*" = --clear-sockets ]')
+
+    def invoke(self, binary, suite, *args):
         command = [sys.executable, str(ROOT / 'tools/test-ert'), '--binary', str(binary), '--file', str(suite),
-                   '--selector', 't', '--store', str(self.home / 'store')]
-        env = {k: v for k, v in os.environ.items() if k not in ('MODULE', 'TEST_FILES')} | env
+                   '--store', str(self.home / 'store'), *args]
+        env = {k: v for k, v in os.environ.items() if k not in ('MODULE', 'TEST_FILES', 'SELECTOR')}
+        env['PATH'] = str(self.path)
         return subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
 
     def assert_refused(self, result, why):
@@ -997,21 +1007,39 @@ exit 1""")
     def test_a_companion_a_suite_starts_is_beside_the_host_and_as_new(self):
         host, suite = self.host(), self.suite('romacs-agent-marks-reap-tests.el')
         self.assert_refused(self.invoke(host, suite), 'romacs-agent-host is neither beside')
+        self.companions(self.bin)
         # As the program of before --clear-sockets answered it.
         self.script(self.bin / 'romacs-agent-host', 'echo "usage: romacs-agent-host --dir DIR" >&2; exit 1')
         self.assert_refused(self.invoke(host, suite), 'does not take --clear-sockets')
         self.assert_ran(self.invoke(host, self.suite('romacs-agent-relay-tests.el')))
         self.ran.unlink()
-        self.script(self.bin / 'romacs-agent-host', '[ "$*" = --clear-sockets ]')
+        self.companions(self.bin)
         self.assert_ran(self.invoke(host, suite))
 
+    def test_a_suite_that_starts_sessions_needs_the_relay_too(self):
+        host, suite = self.host(), self.suite('romacs-agent-launch-tests.el')
+        self.assert_refused(self.invoke(host, suite), 'romacs-agent-host and romacs-mcp are neither beside')
+        self.companions(self.bin)
+        (self.bin / 'romacs-mcp').unlink()
+        self.assert_refused(self.invoke(host, suite), 'romacs-mcp is neither beside')
+        self.assert_ran(self.invoke(host, self.suite('romacs-agent-marks-reap-tests.el')))
+
     def test_a_companion_on_path_serves_as_it_does_the_lisp(self):
-        elsewhere = self.home / 'elsewhere'
-        elsewhere.mkdir()
-        self.script(elsewhere / 'romacs-agent-host', '[ "$*" = --clear-sockets ]')
-        result = self.invoke(self.host(), self.suite('romacs-agent-marks-reap-tests.el'),
-                             PATH=f'{elsewhere}{os.pathsep}{os.environ["PATH"]}')
-        self.assert_ran(result)
+        self.companions(self.path)
+        self.assert_ran(self.invoke(self.host(), self.suite('romacs-agent-marks-reap-tests.el')))
+
+    def test_tests_named_by_a_selector_run_without_a_companion(self):
+        # One of them is of a build that lacks it.
+        host, suite = self.host(), self.suite('romacs-agent-launch-tests.el')
+        for whole in ('t', '(not (tag :unstable))'):
+            self.assert_refused(self.invoke(host, suite, '--selector', whole), 'romacs-agent-host')
+        self.assert_ran(self.invoke(host, suite, '--selector', 'romacs-agent-launch-a-missing-companion-is-an-error'))
+
+    def test_the_rebuild_names_the_profile_the_host_was_built_with(self):
+        rebuild = runpy.run_path(str(ROOT / 'tools/test-ert'))['companion_rebuild']
+        for built, profile in (('debug', 'dev'), ('gate', 'gate'), ('release-dist', 'release-dist'),
+                               ('release-pgo', 'release-pgo'), ('profiling', 'profiling'), ('bin', 'PROFILE')):
+            self.assertIn(f'--profile {profile} ', rebuild(Path('/target', built, 'romacs-vm-gui')))
 
     def test_no_companion_is_asked_of_other_suites_or_hosts(self):
         self.assert_ran(self.invoke(self.host(), self.suite()))
@@ -1029,6 +1057,9 @@ exit 1""")
         words = self.FULL[0]
         suite = self.suite(text=f'(signal (quote file-error) (list "Writing" "{words}"))')
         self.assert_ran(self.invoke(self.host(f'(file-error "Writing" "{words}")'), suite))
+        # Staging one shows nothing of the other.
+        result = self.invoke(self.host(f'(file-error "Writing" "{words}")\n(file-error "Writing" "{self.FULL[1]}")'), suite)
+        self.assertRegex(result.stderr, f'ERT incomplete: .*{self.FULL[1]}')
 
     def test_a_home_that_takes_no_more_is_incomplete_whatever_the_host_said(self):
         # Its output is in that HOME too: cut short, it need not say why.
@@ -1037,8 +1068,33 @@ exit 1""")
         self.assertIsNone(fault(suite, '', self.home))
         for number, caught in ((errno.ENOSPC, True), (errno.EDQUOT, True), (errno.EACCES, False)):
             with self.subTest(number=number), patch.object(
-                    Path, 'write_bytes', side_effect=OSError(number, os.strerror(number))):
+                    tempfile, 'TemporaryFile', side_effect=OSError(number, os.strerror(number))):
                 self.assertEqual(fault(suite, '', self.home), os.strerror(number) if caught else None)
+
+    def test_asking_a_home_for_space_writes_through_no_link_in_it(self):
+        fault = runpy.run_path(str(ROOT / 'tools/test-ert'))['storage_fault']
+        home, kept = self.home / 'suite-home', self.home / 'kept'
+        home.mkdir()
+        kept.write_text('kept')
+        (home / 'space').symlink_to(kept)
+        self.assertIsNone(fault(self.suite(), '', home))
+        self.assertEqual(kept.read_text(), 'kept')
+        self.assertEqual([p.name for p in home.iterdir()], ['space'])
+
+    def test_no_storage_for_the_logs_is_incomplete(self):
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        logs, mkdir = self.home / 'logs', Path.mkdir
+
+        def full(path, *args, **kwargs):
+            if path == logs:
+                raise OSError(errno.EDQUOT, os.strerror(errno.EDQUOT), str(path))
+            mkdir(path, *args, **kwargs)
+
+        argv = ['test-ert', '--binary', str(self.host()), '--file', str(self.suite()), '--logs', str(logs)]
+        with (patch.object(sys, 'argv', argv), patch.dict(os.environ), patch.object(Path, 'mkdir', full),
+              patch('sys.stdout', io.StringIO()), patch('sys.stderr', new_callable=io.StringIO) as said):
+            self.assertEqual(runner['main'](lambda: None), 2)
+        self.assertRegex(said.getvalue(), f'ERT incomplete: .*Disk quota exceeded.*free space in {logs}')
 
     def test_a_runner_out_of_storage_is_incomplete(self):
         runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
@@ -1057,7 +1113,6 @@ exit 1""")
                 self.assertRegex(said.getvalue(), f'ERT incomplete: .*{os.strerror(number)}.*TMPDIR=/var/tmp')
         with patch.object(tempfile, 'TemporaryDirectory', side_effect=PermissionError(errno.EACCES, 'no')):
             self.assertRaises(PermissionError, runner['run_suite'], *run)
-
 
 
 if __name__ == '__main__':
