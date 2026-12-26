@@ -299,6 +299,20 @@ fn another_film_shows_at_once_and_a_huge_one_shows_its_text() {
     assert!(draw(&mut h, Some(&mut text), &huge(Some(&wide)), 1.0, (TICK, true)).0 == draw(&mut h, None, &huge(None), 1.0, (TICK, true)).0);
 }
 
+/// What a film costs to draw is asked once for a size, whatever number of
+/// characters show it in whatever number of frames.
+#[test]
+fn a_film_too_dear_to_draw_is_asked_once() {
+    let mut h = try_harness().expect("films need a GPU adapter");
+    let dear = film(16, 1, |_, _, _| 255);
+    let readied = call_count::of(cost::FILMS_READIED);
+    for identity in 1..4 {
+        let rows = [2.0, 16.0].map(|y| row(y, 3, (140.0, 12.0), Some(&dear))).into();
+        draw(&mut h, Some(&mut RowCache::default()), &frame(rows, 1.0, identity), 1.0, (TICK, true));
+    }
+    assert_eq!(call_count::of(cost::FILMS_READIED) - readied, 1);
+}
+
 /// Two rows full of ink, one under the other, scrolled about: at every
 /// scale they are drawn as from nothing, and no line of the ground shows
 /// between them or between their cells.

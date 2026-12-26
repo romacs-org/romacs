@@ -37,7 +37,14 @@ pub(super) struct Block {
     written: u64,
 }
 
-pub(super) type Films = FxHashMap<Key, Block>;
+/// The block of each film at each size: none for one too dear to draw, which
+/// is not to be asked again for every character that shows it.
+pub(super) type Films = FxHashMap<Key, Option<Block>>;
+
+/// Forget the films whose block GONE holds for, and those that have none.
+pub(super) fn forget(films: &mut Films, gone: impl Fn(AnyAtlasEntry) -> bool) {
+    films.retain(|_, block| block.as_ref().is_some_and(|block| !gone(block.entry)));
+}
 
 const NO_METRICS: GlyphMetrics = GlyphMetrics { bearing_x: 0.0, bearing_y: 0.0, advance_width: 0.0 };
 
@@ -47,7 +54,7 @@ impl WgpuGlyphAtlas {
     pub(crate) fn film_cell(&mut self, device: &wgpu::Device, film: &Arc<Film>, cell: Cell, column: u32) -> Option<AnyAtlasEntry> {
         let key = Key { film: film.clone(), cell };
         let entry = match self.films.get(&key) {
-            Some(block) => block.entry,
+            Some(block) => block.as_ref()?.entry,
             None => self.film_block(device, key)?,
         };
         self.pin_live(entry).then(|| self.column(entry.entry(), cell, column)).flatten()
@@ -55,7 +62,11 @@ impl WgpuGlyphAtlas {
 
     /// Make the block of KEY's film.
     fn film_block(&mut self, device: &wgpu::Device, key: Key) -> Option<AnyAtlasEntry> {
-        let print = key.film.print(key.cell)?;
+        cost::add(cost::FILMS_READIED, 1);
+        let Some(print) = key.film.print(key.cell) else {
+            self.films.insert(key, None);
+            return None;
+        };
         let (width, height) = print.size();
         let material = GlyphMaterialKind::AlphaMask;
         let slot = self.allocate_with_eviction(material, PixelSize::new(width, height)?, device).ok()?;
@@ -63,7 +74,7 @@ impl WgpuGlyphAtlas {
         let uv = UvRect::from_content_rect(rect, self.atlas_config.page_size);
         let entry = AnyAtlasEntry::new(material, AtlasEntry::new(slot.page_id, slot.generation, rect, uv, NO_METRICS));
         self.drop_idle_prints();
-        self.films.insert(key, Block { entry, print, holds: None, written: self.frame_number });
+        self.films.insert(key, Some(Block { entry, print, holds: None, written: self.frame_number }));
         Some(entry)
     }
 
@@ -79,9 +90,9 @@ impl WgpuGlyphAtlas {
     /// submitted: one write, and none when it holds it already.
     pub(crate) fn show_film(&mut self, queue: &wgpu::Queue, showing: &Showing, picture: usize) {
         let key = Key { film: showing.film().clone(), cell: showing.cell() };
-        let Some(entry) = self.films.get(&key).filter(|block| block.holds != Some(picture)).map(|block| block.entry) else { return };
+        let Some(entry) = self.films.get(&key).and_then(Option::as_ref).filter(|block| block.holds != Some(picture)).map(|block| block.entry) else { return };
         let Some(texture) = self.live_page(entry).ok().map(|page| page.texture.clone()) else { return };
-        let Some(block) = self.films.get_mut(&key) else { return };
+        let Some(Some(block)) = self.films.get_mut(&key) else { return };
         (block.holds, block.written) = (Some(picture), self.frame_number);
         let (width, height) = block.print.size();
         Self::upload_to_atlas_page(queue, &texture, entry.rect(), block.print.picture(&key.film, picture), width, height, 1);
@@ -91,7 +102,7 @@ impl WgpuGlyphAtlas {
     /// A film shown again after so long is drawn again.
     fn drop_idle_prints(&mut self) {
         let frame = self.frame_number;
-        for block in self.films.values_mut().filter(|block| frame.wrapping_sub(block.written) > IDLE_FRAMES) {
+        for block in self.films.values_mut().flatten().filter(|block| frame.wrapping_sub(block.written) > IDLE_FRAMES) {
             block.print.forget();
         }
     }
