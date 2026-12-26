@@ -288,9 +288,10 @@ impl DisplayState {
         true
     }
 
-    /// Forget a deleted window's last publication. Ids are monotonic and never
-    /// reused, so without this the map grows for the life of the VM.
-    pub(super) fn forget_window(&mut self, id: u64) {
+    /// Forget the last publication of a window deleted or left without lines:
+    /// the screen shows none of it. Ids are monotonic and never reused, so
+    /// without this the map grows for the life of the VM.
+    pub(crate) fn forget_window(&mut self, id: u64) {
         self.previous.remove(&id);
         self.recoloured.remove(&id);
         self.shown.remove(&id);
