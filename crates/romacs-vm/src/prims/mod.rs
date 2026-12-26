@@ -37,6 +37,7 @@ pub(crate) const PRELUDES: &[&str] = &[
     "vm/isolate-zygote.el",
     "vm/isolate-delivery.el",
     // An isolate's lifecycle: one pure transition, its effects at one edge.
+    "vm/isolate-transition.el",
     "vm/isolate-lifecycle.el",
     // T3 tier: a worker isolate's loop, and a zygote's forking.
     "vm/isolate-worker.el",

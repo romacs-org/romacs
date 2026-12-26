@@ -37,6 +37,8 @@ fn rows_match_as_their_lines_do() {
     ] {
         assert_eq!(native(exact, ""), reference(fuzzy), "{exact}");
     }
+    // Completion finds "naïve" so, a row filter does not.
+    assert_eq!((native("naive", ""), reference("'naive")), ("nil".into(), "(9)".into()));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use super::{Builder, Form, Name, Node, Primitive, Result, Value, Vm};
+use super::{Builder, Form, FunctionRequest, Name, Node, Primitive, Result, Value, Vm};
 
 /// The argument exposed by `oclosure--fix-type` can be a bare lambda or
 /// a function-quoted one. Leave all other expressions to ordinary expansion.
@@ -32,11 +32,8 @@ impl Vm {
     pub(super) fn lambda_with_metadata(
         &mut self, b: &mut Builder, args: &[Form], body: &[Node<'_>], exposed: bool,
     ) -> Result<usize> {
-        let saved = self.mutator.keep_captures;
-        self.mutator.keep_captures |= exposed;
-        let result = self.lambda(b, args, body);
-        self.mutator.keep_captures = saved;
-        let result = result?;
+        let request = FunctionRequest { keep_captures: exposed, ..FunctionRequest::default() };
+        let result = self.lambda(b, args, body, request)?;
         if exposed { self.expose_closure(b, args, body, result) } else { Ok(result) }
     }
 

@@ -1,4 +1,4 @@
-//! The isolate lifecycle's transition (lisp/vm/isolate-lifecycle.el) as a
+//! The isolate lifecycle's transition (lisp/vm/isolate-transition.el) as a
 //! pure function, each from a state built by hand.
 use romacs_vm::Vm;
 include!("support/eval_or_error.rs");

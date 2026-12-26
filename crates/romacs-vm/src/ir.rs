@@ -250,7 +250,7 @@ pub(crate) struct LazyBody {
     /// Compiled for `eval` (`evaluating`): its quoted objects are the very
     /// structure `eval` was handed, as GNU's interpreter evaluates it.
     pub(crate) evaluated: bool,
-    /// Made while interpreting a source file (`Mutator::interpreting_source`).
+    /// Made while interpreting a source file (`Regime::interpreting`).
     pub(crate) interpreting: bool,
 }
 
@@ -303,6 +303,24 @@ impl Name {
     }
 }
 
+/// What the compilation of one function is asked for beside its source. A
+/// function nested in it is asked for its own.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FunctionRequest<'a> {
+    /// Keep every capture register, used or not.
+    pub(crate) keep_captures: bool,
+    /// The closure slots `closure` takes out of the body (an interactive
+    /// spec and its modes), which its structural key covers as GNU's `equal`
+    /// compares them (`closure_key`).
+    pub(crate) key_extra: &'a [Form],
+    /// `Builder::loader_order`.
+    pub(crate) loader_order: bool,
+    /// `Builder::file_level`.
+    pub(crate) file_level: bool,
+    /// The first form is a deferred call reached (`Vm::expr_reached`).
+    pub(crate) reached: bool,
+}
+
 pub(crate) struct Builder {
     pub(crate) code: Vec<Op>,
     pub(crate) next: usize,
@@ -316,6 +334,10 @@ pub(crate) struct Builder {
     /// A loading file's form itself (`compile` seeded with the file's
     /// specials), whose value-less defvars declare for the file's rest.
     pub(crate) file_level: bool,
+    /// The head of the deferred call being reached, while it compiles: with
+    /// no function, that call compiles to signal void-function at once, not
+    /// to defer again. Consumed by the call's own compilation.
+    pub(crate) reached_head: Option<usize>,
 }
 
 impl Builder {
@@ -609,7 +631,7 @@ mod tests {
         let parameters = |names: &[&str]| names.iter().map(|name| Form::Sym((*name).into())).collect::<Vec<_>>();
         let mut vm = Vm::new();
         let mut compile = |args: &[Form]| {
-            vm.function(args, &[], &NameMap::default(), &LocalSpecials::default()).map(|(entry, _)| {
+            vm.function(args, &[], &NameMap::default(), &LocalSpecials::default(), super::FunctionRequest::default()).map(|(entry, _)| {
                 let function = &vm.functions[entry];
                 (function.arity, function.required, function.rest)
             })
