@@ -114,7 +114,7 @@ impl Afterglow {
 
     pub(super) fn motion(&self) -> Motion {
         let glows = self.frames.values().flatten().any(|seen| seen.now.glow.is_some());
-        if glows { Motion::one_shot() } else { Motion::default() }
+        if glows { Motion::every_refresh() } else { Motion::default() }
     }
 
     /// No glow, and none from what was shown: motion was turned off.

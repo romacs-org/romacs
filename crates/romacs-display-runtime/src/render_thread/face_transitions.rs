@@ -415,7 +415,7 @@ impl FaceTransitions {
 
     /// Its redraws until one has drawn every transition settled.
     pub(super) fn motion(&self) -> Motion {
-        if self.owed { Motion::one_shot() } else { Motion::default() }
+        if self.owed { Motion::every_refresh() } else { Motion::default() }
     }
 
     /// Settle every transition now and forget the frame they started from:

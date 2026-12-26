@@ -20,8 +20,6 @@ use romacs_motion::{Change, Grid};
 /// Most frames a second a loop asks for: 33 at 165 Hz, 30 at 60 and 120,
 /// 25 at 75.
 pub(super) const LOOP_RATE: u32 = 33;
-/// Most a motion that ends asks for.
-const ONE_SHOT_RATE: u32 = 60;
 /// A rate above every display's: a frame at each refresh.
 const EVERY_REFRESH: NonZeroU32 = NonZeroU32::MAX;
 
@@ -49,11 +47,7 @@ impl Motion {
         Self { rate: NonZeroU32::new(fps.min(LOOP_RATE)), ..Self::default() }
     }
 
-    pub(super) fn one_shot() -> Self {
-        Self { rate: NonZeroU32::new(ONE_SHOT_RATE), ..Self::default() }
-    }
-
-    /// A frame at every refresh, whatever the display.
+    /// A frame at every refresh, whatever the display: for what ends.
     pub(super) fn every_refresh() -> Self {
         Self { rate: Some(EVERY_REFRESH), ..Self::default() }
     }
