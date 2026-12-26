@@ -384,10 +384,11 @@ and more to come.  QUERY is `library-query''s."
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
                                    :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
 
-(defun library-finds-p (query id)
-  "Whether QUERY, `library-query''s, finds the item ID."
+(defun library-row-key (query id)
+  "The key of the item ID's row among those `library-rows' has of QUERY, or
+nil when QUERY does not find it."
   (pcase-let ((`(,where . ,values) (library--and (list "id = ?" id) (library-query-where query))))
-    (and (apply #'library--select (concat "SELECT 1 FROM items WHERE " where) values) t)))
+    (car (apply #'library--select (concat "SELECT words, path FROM items WHERE " where) values))))
 
 (defun library-count-stored (query)
   "How many items QUERY finds if that is counted already, else nil.

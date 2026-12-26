@@ -169,7 +169,11 @@ Idle timers run in no batch session by themselves."
         (should (= reads 0))
         (library-ui-tests--show home)
         (should (equal (library-ui-tests--selected) "Zinc"))
-        (library-ui-tests--show search)
+        ;; At once, however many rows are before it: they are not all drawn.
+        (switch-to-buffer search)
+        (romacs--run-window-change-functions)
+        (should (equal (plist-get (library-ui-results-item) :title) "Book 061"))
+        (library-ui-tests--settle)
         (should (equal (library-ui-tests--selected) "Book 061"))
         (should (equal (library-ui-tests--result-count) '(99)))
         ;; It is there still, but the search does not find it.

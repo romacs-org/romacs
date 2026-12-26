@@ -655,13 +655,13 @@ the selected item's or nil.  While a search is typed, what it is typed over."
 (defun library-ui--fill (search id)
   "Show again what SEARCH finds, or Home when it is no text, each window on the
 item ID, or on the first when that is not there any more."
-  (let ((results (stringp search)) (inhibit-read-only t))
+  (let* ((results (stringp search)) (inhibit-read-only t)
+         (key (and results id (library-row-key (library-query search) id))))
     (with-silent-modifications (erase-buffer))
     (setf (library-ui--screen-results library-ui--now) results
           (library-ui--screen-text library-ui--now) (if results search "")
           (library-ui--screen-facts library-ui--now) nil)
-    (library-ui--draw (and results id (library-finds-p (library-query search) id)
-                           (list id nil (/ (library-ui-height) 2) 0)))
+    (library-ui--draw (and key (list id key (/ (library-ui-height) 2) 0)))
     (unless results
       (library-ui-home-select id)
       (library-ui--sync))
