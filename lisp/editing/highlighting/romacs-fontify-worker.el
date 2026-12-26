@@ -1,98 +1,16 @@
-;;; romacs-fontify-worker.el --- Reuse a parser across Font Lock jobs  -*- lexical-binding: t -*-
+;;; romacs-fontify-worker.el --- What a Font Lock job runs in its worker  -*- lexical-binding: t -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
 
-;; A bounded set of buffers can keep a private tree-sitter parser between
-;; jobs.  A revision identifies the text that the next edit may replace.
+;; Lambda forms, not symbols: a worker's world does not hold this module.
 
 ;;; Code:
 
 (require 'romacs-fontify-setup)
 
 (autoload 'romacs-ui-unbox-code "romacs-ui-card")
-
-(defvar-local romacs-fontify--worker nil "Private isolate for this buffer's parser.")
-(defvar-local romacs-fontify--edit nil
-  "Pending replacement as [BASE-TOKEN BEGIN UNCHANGED-SUFFIX TICK GENERATION].")
-(defvar romacs-fontify--leases nil "Buffers with a private parser worker.")
-(defvar-local romacs-fontify--expiry nil "Idle retirement timer for this buffer.")
-
-(defun romacs-fontify--release ()
-  "Release this buffer's private worker, leaving completed blocks usable."
-  (when (timerp romacs-fontify--expiry)
-    (cancel-timer romacs-fontify--expiry)
-    (setq romacs-fontify--expiry nil))
-  (let ((worker romacs-fontify--worker))
-    (setq romacs-fontify--worker nil romacs-fontify--edit nil
-          romacs-fontify--leases (delq (current-buffer) romacs-fontify--leases))
-    (when (and worker (isolate-live-p worker))
-      ;; Preparation and the job can settle in either order when a
-      ;; queued job is cancelled.  Only the final callback can retire.
-      (unless (isolate-retire worker)
-        (dolist (entry (aref worker 5))
-          (isolate-on-done (cdr entry) (lambda (_) (isolate-retire worker))))))))
-
-(defun romacs-fontify--idle ()
-  "Reset the retirement deadline after a completed parser job."
-  (when (timerp romacs-fontify--expiry) (cancel-timer romacs-fontify--expiry))
-  (setq romacs-fontify--expiry
-        (run-at-time 30 nil #'romacs-fontify--expire (current-buffer) romacs-fontify--worker)))
-
-(defun romacs-fontify--expire (buffer worker)
-  "Retire idle WORKER if BUFFER still owns it."
-  (when (and (buffer-live-p buffer) (zerop (isolate-pending worker)))
-    (with-current-buffer buffer
-      (when (eq worker romacs-fontify--worker)
-        (romacs-fontify--release)))))
-
-(defun romacs-fontify--acquire (features)
-  "Reserve a bounded parser worker prepared with FEATURES, if available."
-  (when (and (bound-and-true-p treesit-font-lock-settings)
-             (< (length romacs-fontify--leases) (min 2 (isolate--pool-size)))
-             (or (null isolate-queue-limit) (> isolate-queue-limit 1)))
-    (when-let* ((worker (condition-case nil
-                            (isolate-create :name "Font Lock" :require features)
-                          (isolate-error nil))))
-      (push (current-buffer) romacs-fontify--leases)
-      (setq romacs-fontify--worker worker))))
-
-(defun romacs-fontify--snapshot ()
-  "Snapshot the replacement text, or the full text for a fresh worker."
-  (save-restriction
-    (widen)
-    (when romacs-fontify--edit
-      (narrow-to-region (aref romacs-fontify--edit 1)
-                        (- (point-max) (aref romacs-fontify--edit 2))))
-    (buffer-snapshot)))
-
-(defconst romacs-fontify--mirror
-  '(lambda (snapshot edit token)
-     (let ((buffer (if edit (get-buffer "*Font Lock parser*")
-                     (generate-new-buffer "*Font Lock parser*"))))
-       (unless (buffer-live-p buffer) (error "Missing worker buffer"))
-       (with-current-buffer buffer
-         (if edit
-             (let ((inhibit-read-only t))
-               (unless (eql (aref edit 0) (bound-and-true-p romacs-fontify--revision))
-                 (error "Stale worker revision"))
-               (goto-char (snapshot-begin snapshot))
-               (delete-region (point) (- (point-max) (aref edit 2)))
-               (insert (snapshot-string snapshot)))
-           (buffer-disable-undo)
-           (insert (snapshot-string snapshot))
-           (set-buffer-modified-p nil)
-           (goto-char (snapshot-point snapshot))
-           (setq default-directory (aref snapshot 8))
-           (let ((tick (buffer-chars-modified-tick)))
-             (funcall (snapshot-mode snapshot))
-             (unless (= tick (buffer-chars-modified-tick))
-               (error "Mode modified worker text")))
-           (setq buffer-read-only t))
-         (set (make-local-variable 'romacs-fontify--revision) token))
-       buffer))
-  "Worker form applying one versioned replacement to its private parser buffer.")
 
 (defconst romacs-fontify--job-shippable
   '(lambda (plist)

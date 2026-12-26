@@ -708,7 +708,7 @@ the shown file's, by Message-ID and digest."
         (romacs-mail-desktop-tests--show buffer)
         (romacs-mail-desktop-tests--settled buffer))
       (should (equal (list romacs-mail-tree--thread-id romacs-mail-tree--number) '("m1@example.org" 7)))
-      (should (equal romacs-mail-tree--filter "tag:unread"))
+      (should (equal (romacs-mail-tree--filter) "tag:unread"))
       (should (equal (romacs-mail-tree--id-at-point) "m3@example.org"))
       (should (= (window-point) (point))))))
 

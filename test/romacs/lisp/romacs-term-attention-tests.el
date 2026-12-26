@@ -65,6 +65,23 @@
       (romacs-term--apply-event bg '(:status (:state idle)))
       (should-not (buffer-local-value 'romacs-term-attention-state bg)))))
 
+(ert-deftest romacs-term-attention-an-exited-terminal-is-not-at-work ()
+  "What a program said of its work ends with it, before the exit hook runs."
+  (romacs-term-attention-tests--with-terms
+      ((worker "*term-exited*" 621))
+    (cl-letf (((symbol-function 'romacs--term-running-p) #'ignore))
+      (let* ((states nil)
+             (romacs-term-exit-hook
+              (list (lambda () (push (list (plist-get romacs-term-program-status :state) romacs-term-progress
+                                           (plist-get (romacs-term-attention-entry worker) :state))
+                                     states)))))
+        (dolist (reported '(working blocked error))
+          (with-current-buffer worker
+            (setq romacs-term--exit-notified nil romacs-term-attention-state nil))
+          (romacs-term--apply-event worker `(:status (:state ,reported) :progress (:state normal :percent 40)))
+          (romacs-term--apply-event worker '(:exited t)))
+        (should (equal (nreverse states) '((nil nil done) (nil nil idle) (error nil error))))))))
+
 (ert-deftest romacs-term-attention-command-and-note-keep-blocked-and-error ()
   "Command finish & OSC 9/99 mark unseen `done' unless sticky `blocked'/`error'."
   (romacs-term-attention-tests--with-terms

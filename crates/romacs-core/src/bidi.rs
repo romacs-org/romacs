@@ -6,7 +6,7 @@
 //! starting byte and a regexp matcher; character classes are Unicode's
 //! (`unicode-bidi`). A view can expose a replacing display property as
 //! a single neutral object through `BidiText::char_at`.
-use std::ops::{Range, RangeInclusive};
+use std::ops::Range;
 use unicode_bidi::{BidiClass, bidi_class};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,9 +40,14 @@ pub type Looking<'a> = dyn FnMut(Re, usize) -> Option<usize> + 'a;
 
 const MAX_PARAGRAPH_SEARCH: usize = 7500;
 const MAX_STRONG_CHAR_SEARCH: usize = 100_000;
-/// Characters a pass reads past the first of its lines, to save a search
-/// back which may have ended at once.
-const MAX_LOOK_AHEAD: usize = 10_000;
+/// Characters read between two looks for a quit.
+const CHARS_A_LOOK: usize = 1024;
+/// Characters without a letter before the text is asked for the first.
+const CHARS_A_LEAP: usize = if cfg!(test) { 3 } else { 1024 };
+
+/// A quit is due: what a search has found so far is no answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Quit;
 
 /// Read-only text view for `paragraph_direction`: implemented for `&str` and
 /// for chunked store buffers without materializing the buffer text.
@@ -55,9 +60,36 @@ pub trait BidiText {
     fn previous(&self, pos: usize) -> usize;
     fn line_start(&self, pos: usize) -> usize;
     fn chars_in(&self, start: usize, end: usize) -> usize;
-    /// Whether no line of LINES, from one line start to another, can open
-    /// with a right-to-left character: false too when that takes a search.
-    fn opens_ltr(&self, _lines: Range<usize>) -> bool { false }
+    /// A place in the last line [`START_RE`] matches of those with a newline
+    /// of RANGE on both sides, else RANGE's start. None where the text does
+    /// not know.
+    ///
+    /// # Errors
+    /// [`Quit`] where one stops the answer.
+    fn last_blank(&self, _range: Range<usize>) -> Result<Option<usize>, Quit> { Ok(None) }
+    /// The end of the last character before AT that may be a strong one,
+    /// else 0. None where the text does not know.
+    ///
+    /// # Errors
+    /// As [`Self::last_blank`].
+    fn last_letter(&self, _at: usize) -> Result<Option<usize>, Quit> { Ok(None) }
+    /// A place among the CHARS from AT on that no letter and no form feed
+    /// comes before.
+    ///
+    /// # Errors
+    /// As [`Self::last_blank`].
+    fn letterless(&self, at: usize, _chars: usize) -> Result<usize, Quit> { Ok(at) }
+    /// Whether to end a search.
+    ///
+    /// # Errors
+    /// [`Quit`] once one is due.
+    fn poll(&self) -> Result<(), Quit> { Ok(()) }
+}
+
+/// [`BidiText::poll`] at every [`CHARS_A_LOOK`]th of the STEPS of a loop.
+fn step<T: BidiText + ?Sized>(text: &T, steps: &mut usize) -> Result<(), Quit> {
+    *steps += 1;
+    if steps.is_multiple_of(CHARS_A_LOOK) { text.poll() } else { Ok(()) }
 }
 
 impl BidiText for str {
@@ -87,7 +119,7 @@ impl BidiText for str {
 /// the previous non-blank line, `bidi_paragraph_init` with `NO_DEFAULT_P`.
 #[cfg(test)]
 fn paragraph_direction<T: BidiText + ?Sized>(text: &T, point: usize, looks: &mut Looking) -> Direction {
-    Paragraphs::default().at(text, point, looks)
+    Paragraphs::default().at(text, point, looks).unwrap()
 }
 
 /// One pass over a single immutable accessible text and its paragraph
@@ -95,60 +127,12 @@ fn paragraph_direction<T: BidiText + ?Sized>(text: &T, point: usize, looks: &mut
 /// Moving either way within that range needs no new first-strong search.
 #[derive(Default)]
 pub struct Paragraphs {
+    /// Ask the text what it knows, instead of walking over its lines.
+    asks: bool,
+    /// The lines that end a paragraph are those that start one, but for some
+    /// with a form feed: [`Re::Separate`] is [`SEPARATE_RE`].
+    leaps: bool,
     last: Option<Paragraph>,
-    opened: Option<Opened>,
-}
-
-/// What a pass knows of its lines without the start of their paragraph.
-#[derive(Default)]
-struct Opened {
-    /// No line before this one opens right to left.
-    ltr: usize,
-    /// One before this line may.
-    doubt: Option<usize>,
-    /// Lines that share a first strong character, and whether it is, or its
-    /// lack leaves them, left to right.
-    ahead: Option<(RangeInclusive<usize>, bool)>,
-    /// Characters read ahead, of [`MAX_LOOK_AHEAD`].
-    spent: usize,
-}
-
-impl Opened {
-    fn ltr_before<T: BidiText + ?Sized>(&mut self, text: &T, line: usize) -> bool {
-        if line <= self.ltr { return true; }
-        if self.doubt.is_some_and(|doubt| line >= doubt) { return false; }
-        let ltr = text.opens_ltr(self.ltr..line);
-        if ltr { self.ltr = line; } else { self.doubt = Some(line); }
-        ltr
-    }
-
-    /// None where [`Self::look_ahead`] gives up.
-    fn ltr_from<T: BidiText + ?Sized>(&mut self, text: &T, line: usize, looks: &mut Looking) -> Option<bool> {
-        if let Some((lines, ltr)) = &self.ahead && lines.contains(&line) { return Some(*ltr); }
-        let (ltr, end) = self.look_ahead(text, line, looks)?;
-        self.ahead = Some((line..=text.line_start(end), ltr));
-        Some(ltr)
-    }
-
-    /// Whether the paragraph from LINE on opens left to right, or with no
-    /// strong character at all, and where that shows. None at an isolate,
-    /// whose end may be far away, and once [`MAX_LOOK_AHEAD`] is spent.
-    fn look_ahead<T: BidiText + ?Sized>(&mut self, text: &T, line: usize, looks: &mut Looking) -> Option<(bool, usize)> {
-        let mut at = line;
-        while self.spent < MAX_LOOK_AHEAD {
-            if let Some((lines, ltr)) = &self.ahead && *lines.start() == at { return Some((*ltr, *lines.end())); }
-            let (class, next) = fetch(text, at);
-            match class {
-                BidiClass::L => return Some((true, at)),
-                BidiClass::R | BidiClass::AL => return Some((false, at)),
-                BidiClass::LRI | BidiClass::RLI | BidiClass::FSI => return None,
-                BidiClass::B if next >= text.len() || at_paragraph_end(next, looks) => return Some((true, at)),
-                _ => at = next,
-            }
-            self.spent += 1;
-        }
-        None
-    }
 }
 
 struct Paragraph {
@@ -159,78 +143,94 @@ struct Paragraph {
 }
 
 impl Paragraphs {
-    /// A pass that asks [`BidiText::opens_ltr`] before it searches. Right
-    /// only where paragraphs start at whole lines, as the default patterns
-    /// have it, and no object stands for text, which may hide a line's end.
+    /// A pass that asks [`BidiText::last_blank`] and [`BidiText::last_letter`]:
+    /// right where [`Re::Start`] is [`START_RE`], which only blank lines match.
     #[must_use]
-    pub fn by_line() -> Self { Self { last: None, opened: Some(Opened::default()) } }
+    pub fn asking(separate_re: &[u8]) -> Self {
+        Self { asks: true, leaps: separate_re == SEPARATE_RE.as_bytes(), last: None }
+    }
 
-    pub fn at<T: BidiText + ?Sized>(&mut self, text: &T, point: usize, looks: &mut Looking) -> Direction {
-        if text.is_empty() { return Direction::LeftToRight; }
-        let pos = paragraph_position(text, point, looks);
+    /// The direction of the paragraph at POINT.
+    ///
+    /// # Errors
+    /// [`Quit`] once the text has one due.
+    pub fn at<T: BidiText + ?Sized>(&mut self, text: &T, point: usize, looks: &mut Looking) -> Result<Direction, Quit> {
+        if text.is_empty() { return Ok(Direction::LeftToRight); }
+        let pos = paragraph_position(text, point, looks)?;
         let last = self.last.as_ref();
         if let Some(p) = last && p.depth < MAX_PARAGRAPH_SEARCH && (p.start..=p.through).contains(&pos) {
-            return p.direction;
+            return Ok(p.direction);
         }
-        if self.plainly_ltr(text, pos, looks) { return Direction::LeftToRight; }
-        let last = self.last.as_ref();
-        let (start, depth) = paragraph_start(text, pos, looks, last);
-        let direction = last.filter(|p| p.start == start)
-            .map_or_else(|| self.resolve(text, start, looks), |p| p.direction);
+        let (start, depth) = self.start(text, pos, looks)?;
+        let direction = match last {
+            Some(p) if p.start == start => p.direction,
+            _ => self.resolve(text, start, looks)?,
+        };
         self.last = Some(Paragraph { start, through: pos, depth, direction });
-        direction
+        Ok(direction)
     }
 
-    /// Whether the line at POS is left to right wherever its paragraph
-    /// starts: no line before it opens right to left, nor does the paragraph
-    /// from here on. Saves the search back for the start. A pass that gives
-    /// up once goes on as one search, which keeps what it covers.
-    fn plainly_ltr<T: BidiText + ?Sized>(&mut self, text: &T, pos: usize, looks: &mut Looking) -> bool {
-        let Some(opened) = &mut self.opened else { return false };
-        let line = text.line_start(pos);
-        if !opened.ltr_before(text, line) { return false; }
-        let ltr = opened.ltr_from(text, line, looks);
-        if ltr.is_none() { self.opened = None; }
-        ltr == Some(true)
-    }
-
-    fn resolve<T: BidiText + ?Sized>(&self, text: &T, mut start: usize, looks: &mut Looking) -> Direction {
+    fn resolve<T: BidiText + ?Sized>(&self, text: &T, mut start: usize, looks: &mut Looking) -> Result<Direction, Quit> {
         loop {
-            match first_strong(text, start, looks) {
-                BidiClass::R | BidiClass::AL => return Direction::RightToLeft,
-                BidiClass::L => return Direction::LeftToRight,
-                _ if start == 0 => return Direction::LeftToRight,
+            text.poll()?;
+            match first_strong(text, start, looks, self.leaps)? {
+                BidiClass::R | BidiClass::AL => return Ok(Direction::RightToLeft),
+                BidiClass::L => return Ok(Direction::LeftToRight),
+                _ if start == 0 => return Ok(Direction::LeftToRight),
                 _ => {}
             }
-            let (mut previous_start, mut at) = (start, start);
+            // Those after the last letter have no direction either. Where an
+            // object hides the end of one, it reads what the next one does.
+            let letter = if self.asks { text.last_letter(start)? } else { None };
+            let mut at = letter.unwrap_or(start).min(text.previous(start));
+            let mut previous_start = self.start(text, at, looks)?.0;
             while at > 0 && previous_start >= start {
                 at = text.previous(at);
-                previous_start = paragraph_start(text, at, looks, self.last.as_ref()).0;
+                previous_start = self.start(text, at, looks)?.0;
             }
-            if let Some(p) = &self.last && previous_start == p.start { return p.direction; }
+            if let Some(p) = &self.last && (previous_start..start).contains(&p.start) { return Ok(p.direction); }
             start = previous_start;
         }
     }
+
+    /// The start of the paragraph at POS, and the lines searched for it.
+    fn start<T: BidiText + ?Sized>(&self, text: &T, pos: usize, looks: &mut Looking) -> Result<(usize, usize), Quit> {
+        let last = self.last.as_ref();
+        if self.asks && let Some(start) = known_start(text, pos, looks, last)? { return Ok((start, 0)); }
+        paragraph_start(text, pos, looks, last)
+    }
 }
 
-fn paragraph_position<T: BidiText + ?Sized>(text: &T, point: usize, looks: &mut Looking) -> usize {
+/// The last line up to POS that [`Re::Start`] matches, else the beginning.
+fn known_start<T: BidiText + ?Sized>(text: &T, pos: usize, looks: &mut Looking, last: Option<&Paragraph>) -> Result<Option<usize>, Quit> {
+    let line = text.line_start(pos);
+    let (from, start) = last.filter(|p| p.through <= line).map_or((0, 0), |p| (p.through, p.start));
+    if line == from { return Ok(Some(start)); }
+    // The text knows of no line without a newline, as its last one may be.
+    if looks(Re::Start, line).is_some() { return Ok(Some(line)); }
+    Ok(text.last_blank(from..line)?.map(|blank| if blank == from { start } else { text.line_start(blank) }))
+}
+
+fn paragraph_position<T: BidiText + ?Sized>(text: &T, point: usize, looks: &mut Looking) -> Result<usize, Quit> {
     let zv = text.len();
     let mut pos = point.min(zv);
     if pos >= zv && pos > 0 { pos = text.previous(pos); }
     if looks(Re::TrailingBlank, pos).is_some_and(|n| n > 0) {
+        let mut steps = 0;
         while pos < zv && matches!(text.byte_at(pos), Some(b'\n' | b' ' | b'\t' | 0x0c)) {
             if pos == 0 { break; }
             pos -= 1;
+            step(text, &mut steps)?;
         }
         pos = text.floor_boundary(pos);
     }
     if pos > 0 && text.byte_at(pos) == Some(b'\n') { pos += 1; }
-    pos
+    Ok(pos)
 }
 
 /// `bidi_find_paragraph_start`: back over lines from POS until
 /// `bidi-paragraph-start-re` matches at one's start, else the beginning.
-fn paragraph_start<T: BidiText + ?Sized>(text: &T, mut pos: usize, looks: &mut Looking, last: Option<&Paragraph>) -> (usize, usize) {
+fn paragraph_start<T: BidiText + ?Sized>(text: &T, mut pos: usize, looks: &mut Looking, last: Option<&Paragraph>) -> Result<(usize, usize), Quit> {
     let mut searched = 0;
     while pos > 0 && searched < MAX_PARAGRAPH_SEARCH {
         if let Some(p) = last && pos == p.through {
@@ -240,25 +240,42 @@ fn paragraph_start<T: BidiText + ?Sized>(text: &T, mut pos: usize, looks: &mut L
         }
         searched += 1;
         if looks(Re::Start, pos).is_some() { break; }
+        text.poll()?;
         pos = text.line_start(text.previous(pos));
     }
-    if searched >= MAX_PARAGRAPH_SEARCH { (0, MAX_PARAGRAPH_SEARCH) } else { (pos, searched) }
+    Ok(if searched >= MAX_PARAGRAPH_SEARCH { (0, MAX_PARAGRAPH_SEARCH) } else { (pos, searched) })
 }
 
 /// `find_first_strong_char` from POS: the class of the first strong
 /// character, past isolates, or the neutral it stopped at (the end of the
 /// paragraph or of the text, or a search too long).
-fn first_strong<T: BidiText + ?Sized>(text: &T, pos: usize, looks: &mut Looking) -> BidiClass {
-    let (mut class, mut pos) = fetch_skipping_isolates(text, pos);
-    let mut examined = 1;
+fn first_strong<T: BidiText + ?Sized>(text: &T, pos: usize, looks: &mut Looking, leaps: bool) -> Result<BidiClass, Quit> {
+    let (mut class, mut pos) = fetch_skipping_isolates(text, pos)?;
+    let (mut examined, mut steps, mut leap) = (1, 0, CHARS_A_LEAP);
     while !matches!(class, BidiClass::L | BidiClass::R | BidiClass::AL) && examined < MAX_STRONG_CHAR_SEARCH {
-        if pos >= text.len() { return BidiClass::B; }
+        step(text, &mut steps)?;
+        if pos >= text.len() { return Ok(BidiClass::B); }
         if class == BidiClass::B && at_paragraph_end(pos, looks) { break; }
-        let (next_class, next) = fetch_skipping_isolates(text, pos);
+        if class == BidiClass::B && leaps && examined > leap {
+            let next = leap_from(text, pos, MAX_STRONG_CHAR_SEARCH - examined)?;
+            examined += text.chars_in(pos, next);
+            (pos, leap) = (next, examined + CHARS_A_LEAP);
+            if examined >= MAX_STRONG_CHAR_SEARCH || at_paragraph_end(pos, looks) { break; }
+        }
+        let (next_class, next) = fetch_skipping_isolates(text, pos)?;
         examined += text.chars_in(pos, next);
         (class, pos) = (next_class, next);
     }
-    class
+    Ok(class)
+}
+
+/// The line that a search of CHARS from the line at POS comes to past others
+/// without a letter or the end of the paragraph, else POS. An object there may
+/// hide the newline that ends an isolate.
+fn leap_from<T: BidiText + ?Sized>(text: &T, pos: usize, chars: usize) -> Result<usize, Quit> {
+    let line = text.line_start(text.letterless(pos, chars)?);
+    let clear = line > pos && text.last_blank(pos..line)? == Some(pos) && text.char_at(line - 1) == Some(('\n', 1));
+    Ok(if clear { line } else { pos })
 }
 
 /// `bidi_at_paragraph_end`'s answer >= -1: a separator or a new paragraph
@@ -271,11 +288,12 @@ fn at_paragraph_end(pos: usize, looks: &mut Looking) -> bool {
 /// after an isolate initiator, of the one that closes it or ends its
 /// paragraph; and the byte after it. The end of the text is a paragraph
 /// separator.
-fn fetch_skipping_isolates<T: BidiText + ?Sized>(text: &T, pos: usize) -> (BidiClass, usize) {
+fn fetch_skipping_isolates<T: BidiText + ?Sized>(text: &T, pos: usize) -> Result<(BidiClass, usize), Quit> {
     let (mut class, mut next) = fetch(text, pos);
     if matches!(class, BidiClass::LRI | BidiClass::RLI | BidiClass::FSI) {
-        let mut level = 1;
+        let (mut level, mut steps) = (1, 0);
         while level > 0 && class != BidiClass::B {
+            step(text, &mut steps)?;
             (class, next) = fetch(text, next);
             match class {
                 BidiClass::LRI | BidiClass::RLI | BidiClass::FSI => level += 1,
@@ -284,7 +302,7 @@ fn fetch_skipping_isolates<T: BidiText + ?Sized>(text: &T, pos: usize) -> (BidiC
             }
         }
     }
-    (class, next)
+    Ok((class, next))
 }
 
 fn fetch<T: BidiText + ?Sized>(text: &T, pos: usize) -> (BidiClass, usize) {
@@ -317,71 +335,148 @@ mod tests {
         paragraph_direction(text, point, &mut looks(text))
     }
 
-    #[test]
-    fn a_pass_over_hard_lines_agrees_with_independent_lookups() {
-        let text = "שלום\nabc\n123\n\n123\n\nabc\nשלום\n\n\nمرحبا";
-        let lines: Vec<_> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
-        let mut paragraphs = Paragraphs::default();
-        for &at in lines.iter().chain(lines.iter().rev()) {
-            assert_eq!(paragraphs.at(text, at, &mut looks(text)), direction(text, at), "at {at}");
-        }
-    }
+    /// Text that answers for its blank lines and letters, and counts the
+    /// characters and lines read of it. A quit is due after QUIT of them.
+    struct Answering<'a> { text: &'a str, object: Range<usize>, read: std::cell::Cell<usize>, quit: usize }
 
-    /// Text whose lines before any one are known to open left to right.
-    struct Known<'a> { text: &'a str, read: std::cell::Cell<usize> }
-
-    impl BidiText for Known<'_> {
+    impl BidiText for Answering<'_> {
         fn len(&self) -> usize { self.text.len() }
-        fn byte_at(&self, at: usize) -> Option<u8> { self.text.byte_at(at) }
+        fn byte_at(&self, at: usize) -> Option<u8> {
+            self.read.set(self.read.get() + 1);
+            self.text.byte_at(at)
+        }
         fn floor_boundary(&self, at: usize) -> usize { self.text.floor_boundary(at) }
         fn char_at(&self, pos: usize) -> Option<(char, usize)> {
             self.read.set(self.read.get() + 1);
+            if self.object.contains(&pos) { return Some(('\u{fffc}', self.object.end - pos)); }
             self.text.char_at(pos)
         }
         fn previous(&self, pos: usize) -> usize { self.text.previous(pos) }
-        fn line_start(&self, pos: usize) -> usize { self.text.line_start(pos) }
+        fn line_start(&self, pos: usize) -> usize {
+            self.read.set(self.read.get() + 1);
+            self.text.line_start(pos)
+        }
         fn chars_in(&self, start: usize, end: usize) -> usize { self.text.chars_in(start, end) }
-        fn opens_ltr(&self, _: Range<usize>) -> bool { true }
-    }
-
-    /// The characters a pass reads for LINES of TEXT, each as a search has it.
-    fn reads(text: &str, lines: impl IntoIterator<Item = usize>) -> usize {
-        let known = Known { text, read: 0.into() };
-        let (mut by_line, mut search) = (Paragraphs::by_line(), Paragraphs::default());
-        for at in lines {
-            assert_eq!(by_line.at(&known, at, &mut looks(text)), search.at(text, at, &mut looks(text)), "at {at}");
+        fn last_blank(&self, range: Range<usize>) -> Result<Option<usize>, Quit> {
+            self.poll()?;
+            let mut lines = looks(self.text);
+            let blank = self.text[range.clone()].rmatch_indices('\n').skip(1).map(|(at, _)| range.start + at + 1)
+                .find(|&at| lines(Re::Start, at).is_some());
+            Ok(Some(blank.unwrap_or(range.start)))
         }
-        known.read.get()
+        fn last_letter(&self, at: usize) -> Result<Option<usize>, Quit> {
+            self.poll()?;
+            Ok(Some(self.text[..at].char_indices().rev().find(|(_, c)| c.is_alphabetic()).map_or(0, |(at, c)| at + c.len_utf8())))
+        }
+        fn letterless(&self, at: usize, chars: usize) -> Result<usize, Quit> {
+            self.poll()?;
+            let end = self.text[at..].char_indices().nth(chars).map_or(self.text.len(), |(to, _)| at + to);
+            Ok(self.text[at..end].find(|c: char| c == '\u{c}' || c.is_alphabetic()).map_or(end, |to| at + to))
+        }
+        fn poll(&self) -> Result<(), Quit> { if self.read.get() >= self.quit { Err(Quit) } else { Ok(()) } }
     }
 
     #[test]
-    fn lines_without_letters_look_ahead_once_for_the_pass() {
-        for end in ["", "abc", "\n\nשלום"] {
-            let text = format!("{}{end}", "123\n".repeat(500));
-            let lines = (0..500).map(|line| 4 * line);
-            let (down, up) = (reads(&text, lines.clone()), reads(&text, lines.rev()));
-            assert!(down.max(up) < 2 * text.len(), "{down} characters read down, {up} up");
-        }
-    }
-
-    /// The letter before settles these lines at once in a search back.
-    #[test]
-    fn a_look_ahead_gives_up_on_what_may_be_far_away() {
-        for line in ["\u{2066}", "1"] {
-            let text = format!("α\n{line}{}א", "x1".repeat(100_000).replace('x', if line == "1" { "1" } else { "x" }));
-            let read = reads(&text, [3, 3, 0]);
-            assert!(read < 2 * MAX_LOOK_AHEAD, "{read} characters read");
+    fn a_pass_over_hard_lines_agrees_with_independent_lookups() {
+        let text = "שלום\nabc\n123\n\n123\n\nabc\nשלום\n\n\n123\n\n456\n\nمرحبا";
+        let lines: Vec<_> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+        let known = Answering { text, object: 0..0, read: 0.into(), quit: usize::MAX };
+        for mut paragraphs in [Paragraphs::default(), Paragraphs::asking(SEPARATE_RE.as_bytes())] {
+            for &at in lines.iter().chain(lines.iter().rev()) {
+                assert_eq!(paragraphs.at(&known, at, &mut looks(text)), Ok(direction(text, at)), "at {at}");
+            }
         }
     }
 
     #[test]
-    fn a_pass_that_gave_up_or_spent_its_look_ahead_searches() {
-        let paragraph = format!("α\n{}\n\n", "1".repeat(3000));
-        let read = reads(&paragraph.repeat(20), (0..20).map(|n| 3 + n * paragraph.len()));
-        assert!(read < 2 * MAX_LOOK_AHEAD, "{read} characters read for twenty paragraphs");
-        let isolate = "\u{2066}x\u{2069}1\n\n";
-        let read = reads(&format!("{isolate}{paragraph}"), [0, isolate.len() + 3]);
-        assert!(read < 100, "{read} characters read");
+    fn a_long_paragraph_has_its_own_start_and_not_the_beginning_of_the_text() {
+        let text = format!("abc\n\nשלום\n{}", "x\n".repeat(2 * MAX_PARAGRAPH_SEARCH));
+        let known = Answering { text: &text, object: 0..0, read: 0.into(), quit: usize::MAX };
+        let mut paragraphs = Paragraphs::asking(SEPARATE_RE.as_bytes());
+        for at in [text.len() - 2, text.len() / 2, 5, 0] {
+            let rtl = paragraphs.at(&known, at, &mut looks(&text)) == Ok(Direction::RightToLeft);
+            assert_eq!(rtl, at > 0, "at {at}");
+        }
+    }
+
+    /// The two kinds of pass over texts of a few pieces, some with an object.
+    #[test]
+    fn a_pass_that_asks_gives_what_a_search_gives() {
+        const PIECES: [&str; 14] = ["\n", "\n", "\n", "1", "1", "1", " ", "\u{c}", "α", "ש", "\u{2066}", "\u{2069}", "\u{2029}", "\n1\n1\n"];
+        let mut dice = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = |n: usize| {
+            dice ^= dice << 13;
+            dice ^= dice >> 7;
+            dice ^= dice << 17;
+            usize::try_from(dice >> 33).unwrap() % n
+        };
+        for round in 0..20_000 {
+            let text: String = (0..below(24)).map(|_| PIECES[below(PIECES.len() - 3 * (round % 2))]).collect();
+            let [a, b, point] = [(); 3].map(|()| text.floor_char_boundary(below(text.len() + 1)));
+            let object = if round % 3 == 0 { a..b } else { 0..0 };
+            let known = Answering { text: &text, object, read: 0.into(), quit: usize::MAX };
+            // Now and then every line with a 1 ends a paragraph.
+            let own = round % 5 == 0;
+            let mut asking = Paragraphs::asking(if own { b"^1" } else { SEPARATE_RE.as_bytes() });
+            let mut searching = Paragraphs::default();
+            let mut looks = |re, at| {
+                if own && re == Re::Separate { (known.line_start(at) == at && text[at..].starts_with('1')).then_some(1) } else { looks(&text)(re, at) }
+            };
+            for at in [point, 0, text.len()] {
+                assert_eq!(asking.at(&known, at, &mut looks), searching.at(&known, at, &mut looks), "at {at} of {text:?}, object {:?}", known.object);
+            }
+        }
+    }
+
+    /// The isolate goes on past the object, over the letter after it.
+    #[test]
+    fn an_object_over_a_newline_leaves_the_isolate_before_it_open() {
+        let text = "111\n\u{2066}1\nש1\nα";
+        let object = text.match_indices('\n').nth(1).map(|(at, _)| at..at + 1).unwrap();
+        let known = Answering { text, object, read: 0.into(), quit: usize::MAX };
+        for mut paragraphs in [Paragraphs::default(), Paragraphs::asking(SEPARATE_RE.as_bytes())] {
+            assert_eq!(paragraphs.at(&known, 0, &mut looks(text)), Ok(Direction::LeftToRight));
+        }
+    }
+
+    #[test]
+    fn lines_without_a_letter_are_passed_over_to_the_first() {
+        for (lines, direction) in [(20_000, Direction::RightToLeft), (MAX_STRONG_CHAR_SEARCH, Direction::LeftToRight)] {
+            let text = format!("{}ש", "123\n".repeat(lines));
+            let known = Answering { text: &text, object: 0..0, read: 0.into(), quit: usize::MAX };
+            assert_eq!(Paragraphs::asking(SEPARATE_RE.as_bytes()).at(&known, 40_000, &mut looks(&text)), Ok(direction));
+            assert!(known.read.get() < 50, "{} characters read", known.read.get());
+        }
+    }
+
+    /// Not the search that a text without an answer takes, which here meets
+    /// an isolate far from point.
+    #[test]
+    fn a_quit_ends_a_search_and_the_scans_in_it() {
+        let isolate = format!("\u{2067}{}\u{2069}א", "a".repeat(100 * CHARS_A_LOOK));
+        let lookup = format!("{isolate}\n\nא\nabc\nabc");
+        let [blanks, digits, lines] = ["\n", "1", "1\n"].map(|piece| piece.repeat(100 * CHARS_A_LOOK));
+        for (text, at) in [(&lookup, lookup.len() - 1), (&isolate, 0), (&blanks, blanks.len() - 1), (&digits, 0), (&lines, lines.len() - 2)] {
+            for mut paragraphs in [Paragraphs::default(), Paragraphs::asking(SEPARATE_RE.as_bytes())] {
+                let known = Answering { text, object: 0..0, read: 0.into(), quit: 1 };
+                assert_eq!(paragraphs.at(&known, at, &mut looks(text)), Err(Quit));
+                assert!(known.read.get() < 2 * CHARS_A_LOOK, "{} characters read", known.read.get());
+            }
+        }
+    }
+
+    #[test]
+    fn paragraphs_without_letters_are_passed_over_at_once() {
+        let numbers = "123\n\n".repeat(1000);
+        for (head, direction) in [("", Direction::LeftToRight), ("שלום\n\n", Direction::RightToLeft)] {
+            let text = format!("{head}{numbers}");
+            let known = Answering { text: &text, object: 0..0, read: 0.into(), quit: usize::MAX };
+            for from_end in [2, 7, 12] {
+                let at = text.len() - from_end;
+                assert_eq!(Paragraphs::asking(SEPARATE_RE.as_bytes()).at(&known, at, &mut looks(&text)), Ok(direction));
+            }
+            assert!(known.read.get() < 50, "{} characters read", known.read.get());
+        }
     }
 
     #[test]
@@ -389,10 +484,10 @@ mod tests {
         let text = format!("abc\n\nשלום\n{}x", "x\n".repeat(MAX_PARAGRAPH_SEARCH));
         let mut paragraphs = Paragraphs::default();
         for at in text.match_indices('\n').map(|(i, _)| i + 1) {
-            paragraphs.at(text.as_str(), at, &mut looks(&text));
+            paragraphs.at(text.as_str(), at, &mut looks(&text)).unwrap();
         }
         let last = text.len() - 1;
-        assert_eq!(paragraphs.at(text.as_str(), last, &mut looks(&text)), direction(&text, last));
+        assert_eq!(paragraphs.at(text.as_str(), last, &mut looks(&text)), Ok(direction(&text, last)));
     }
 
     #[test]

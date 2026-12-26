@@ -6,7 +6,6 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-animate)
-(require 'romacs-working)
 (require 'romacs-landing)
 (require 'romacs-key-hint)
 
@@ -24,7 +23,7 @@
 not shown."
   (declare (indent 1))
   `(let ((romacs-animate--animations nil) (romacs-animate--awake nil) (romacs-animate--elements nil)
-         (romacs-animate--timer nil) (romacs-animate--interval nil) (romacs-animate--retry nil)
+         (romacs-animate--retry nil)
          (post-command-hook nil) (window-size-change-functions nil)
          (after-focus-change-function #'ignore) (timer-list nil)
          (origin (window-buffer)) (,buffer (generate-new-buffer " *animate-test*")))
@@ -63,7 +62,7 @@ not shown."
   "A new major mode in an animation's buffer leaves it the wake it is shown
 by, and the end that killing the buffer brings."
   (romacs-animate-tests--with buffer
-    (romacs-animate-start 'romacs-animate-tests-mode buffer 10 #'ignore)
+    (romacs-animate-start 'romacs-animate-tests-mode buffer 10 #'ignore #'ignore)
     (romacs-animate--wake)
     (with-current-buffer buffer (fundamental-mode))
     (romacs-animate-tests--shown buffer)
@@ -73,7 +72,7 @@ by, and the end that killing the buffer brings."
 
 (ert-deftest romacs-animate-holds-no-hook-for-a-hidden-animation ()
   (romacs-animate-tests--hidden-then-shown
-   (lambda (buffer) (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore))
+   (lambda (buffer) (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore #'ignore))
    (lambda (_) (romacs-animate-stop 'romacs-animate-tests))))
 
 (ert-deftest romacs-animate-holds-no-hook-for-a-hidden-logo ()
@@ -81,18 +80,11 @@ by, and the end that killing the buffer brings."
    (lambda (buffer) (with-current-buffer buffer (romacs-landing)))
    (lambda (_) (romacs-animate-stop 'romacs-landing))))
 
-(ert-deftest romacs-animate-holds-no-hook-for-a-hidden-working-chat ()
-  (romacs-animate-tests--hidden-then-shown
-   (lambda (buffer)
-     (with-current-buffer buffer (insert (make-string 10 ?\s)))
-     (romacs-working-show buffer buffer (with-current-buffer buffer (copy-marker 1)) 10 'running))
-   (lambda (buffer) (romacs-working-stop buffer))))
-
 ;; A command that hides a buffer and one that shows it again before the
 ;; redisplay that would tell of either: no window change is recorded.
 (ert-deftest romacs-animate-keeps-the-hooks-until-a-hidden-buffer-is-recorded ()
   (romacs-animate-tests--with buffer
-    (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore)
+    (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore #'ignore)
     (romacs-animate-tests--shown buffer)
     (romacs--window-change-record)
     (set-window-buffer (selected-window) origin)
@@ -112,7 +104,7 @@ by, and the end that killing the buffer brings."
     (save-window-excursion
       (let ((window (split-window)))
         (set-window-buffer window buffer)
-        (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore)
+        (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore #'ignore)
         (romacs-animate--wake)
         (romacs--window-change-record)
         (delete-window window)
@@ -129,8 +121,8 @@ by, and the end that killing the buffer brings."
     (let ((hidden (generate-new-buffer " *animate-test-hidden*")) (looked 0))
       (unwind-protect
           (progn
-            (romacs-animate-start 'romacs-animate-tests-hidden hidden 25 #'ignore)
-            (romacs-animate-start 'romacs-animate-tests-shown shown 25 #'ignore)
+            (romacs-animate-start 'romacs-animate-tests-hidden hidden 25 #'ignore #'ignore)
+            (romacs-animate-start 'romacs-animate-tests-shown shown 25 #'ignore #'ignore)
             (romacs-animate-tests--shown shown)
             (setq romacs-animate--elements (list (list (romacs-animate--slot (romacs-animate--get 'romacs-animate-tests-hidden) :key) 'window hidden)))
             (setq romacs-animate--awake (copy-sequence romacs-animate--animations))
@@ -173,7 +165,7 @@ by, and the end that killing the buffer brings."
                                     (lambda (_) (list :start 1 :cols 1 :rows 1 :kind kind)))
               (romacs-animate-refresh 'romacs-animate-tests)
               (should (equal (mapcar #'cadr romacs-animate--elements) (list (frame-root-window child))))
-              ;; A logo or a thread stays the top-level frame's.
+              ;; A logo stays the top-level frame's.
               (setq kind '(logo 0.5 0))
               (romacs-animate-refresh 'romacs-animate-tests)
               (should-not romacs-animate--elements))
@@ -182,7 +174,7 @@ by, and the end that killing the buffer brings."
 (ert-deftest romacs-animate-wakes-as-a-layer-shows-its-buffer-again ()
   (romacs-animate-tests--with buffer
     (should (memq #'romacs-animate--shown (default-value 'romacs-layer-show-functions)))
-    (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore)
+    (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore #'ignore)
     (set-window-buffer (selected-window) buffer)
     (run-hook-with-args 'romacs-layer-show-functions (selected-frame))
     (should (equal (romacs-animate-tests--woken) romacs-animate-tests--all))))
@@ -218,13 +210,28 @@ by, and the end that killing the buffer brings."
     (let ((hidden (generate-new-buffer " *animate-test-hidden*")))
       (unwind-protect
           (progn
-            (romacs-animate-start 'romacs-animate-tests-hidden hidden 25 #'ignore)
-            (romacs-animate-start 'romacs-animate-tests-shown shown 25 #'ignore)
+            (romacs-animate-start 'romacs-animate-tests-hidden hidden 25 #'ignore #'ignore)
+            (romacs-animate-start 'romacs-animate-tests-shown shown 25 #'ignore #'ignore)
             (romacs-animate-tests--shown shown)
             (should (equal (romacs-animate-tests--woken) romacs-animate-tests--all))
             (romacs-animate-stop 'romacs-animate-tests-shown)
             (should (equal (romacs-animate-tests--woken) romacs-animate-tests--none)))
         (kill-buffer hidden)))))
+
+(ert-deftest romacs-animate-draws-a-still-frame-again-only-on-a-new-size ()
+  (romacs-animate-tests--with buffer
+    (let ((drawn 0))
+      (save-window-excursion
+        (romacs-animate-start 'romacs-animate-tests buffer 25 (lambda (_) (cl-incf drawn)) #'ignore)
+        (romacs-animate-tests--shown buffer)
+        (should (= drawn 1))
+        (run-hooks 'post-command-hook)
+        (should (= drawn 1))
+        (set-window-buffer (split-window) origin)
+        (run-hook-with-args 'window-size-change-functions (selected-frame))
+        (should (= drawn 2))
+        (run-hooks 'post-command-hook)
+        (should (= drawn 2))))))
 
 (ert-deftest romacs-animate-an-option-set-by-no-command-stills-the-display ()
   "What the display draws stands still once `romacs-animation' says so,

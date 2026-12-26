@@ -33,8 +33,11 @@
 
 (defconst romacs-dev-guide--effects
   '((pure . "depends on its arguments alone")
+    (settings . "depends on its arguments, and on what a session sets for text and printing")
+    (calls . "writes nothing, but calls a function it is given")
     (reads . "reads the machine's state, writes none")
     (mutates-args . "writes what it is given, nothing else")
+    (mutates-calls . "writes what it is given, and calls a function it is given")
     (global . "writes the machine's state"))
   "What each effect class of a primitive means (`romacs--subr-effect').")
 

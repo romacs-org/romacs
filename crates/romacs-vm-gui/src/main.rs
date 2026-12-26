@@ -27,6 +27,7 @@ mod title;
 mod selected_window;
 mod trigger;
 mod hover;
+mod panels;
 mod prompt;
 mod roots;
 mod batch;
@@ -184,7 +185,7 @@ fn service_unread_yield(
         return Ok(Some(exit::Exit::new("window-close", "", 0)));
     };
     let ran = serviced.unwrap_or_else(|error| {
-        let _ = echo::show(vm, &format!("Timer: {error}"));
+        let _ = echo::say(vm, &format!("Timer: {error}"));
         true
     });
     if ran {
@@ -638,7 +639,7 @@ fn terminate(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>
     if display_loss::pending() { return Err("display lost".into()); }
     let Some(signal) = romacs_vm::host::termination_signal(false) else { return Ok(()) };
     display_loss::begin_termination()?;
-    lent.run(host, |_| vm.eval_source(&format!("(kill-emacs {signal})"))).0.map(|_| ())
+    lent.run(host, |_| vm.eval_source(&format!("(let ((romacs--shutdown-signal {signal})) (kill-emacs {signal}))"))).0.map(|_| ())
 }
 
 /// The outer loop's presentation state, lent to the prompt host

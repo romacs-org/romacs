@@ -42,14 +42,12 @@
 The digest is its file's: copies of a mail can differ.")
 
 (defun romacs-mail-show--html-to-text (html)
-  "Render HTML string to plain text using `shr', falling back to tag stripping."
+  "HTML, a string, as the plain text `shr' renders it to."
+  (require 'shr)
   (with-temp-buffer
     (insert html)
-    (if (and (fboundp 'libxml-parse-html-region) (require 'shr nil t))
-        (let ((shr-width 78) (shr-max-width 78) (shr-use-fonts nil) (shr-inhibit-images t))
-          (shr-render-region (point-min) (point-max)))
-      (goto-char (point-min))
-      (while (re-search-forward "<[^>]+>" nil t) (replace-match "" t t)))
+    (let ((shr-width 78) (shr-max-width 78) (shr-use-fonts nil) (shr-inhibit-images t))
+      (shr-render-region (point-min) (point-max)))
     (string-trim (buffer-string))))
 
 (defun romacs-mail-show--find-part-by-prefix (handle prefix)
@@ -85,6 +83,13 @@ The digest is its file's: copies of a mail can differ.")
    ((string-match-p "\\b\\(Bad\\|Failed\\|Corrupted\\|Expired\\|Revoked\\)\\b" info) 'bad)
    ((string-match-p "\\b\\(Good\\|OK\\)\\b" info) 'good)
    (t 'unknown)))
+
+(defun romacs-mail-show--sig-face (sig-status)
+  "Return the semantic face for EPG verification SIG-STATUS."
+  (pcase sig-status
+    ('good 'success)
+    ('bad 'error)
+    (_ 'romacs-mail-muted)))
 
 (defun romacs-mail-show--verify-status (handles)
   "Inspect MIME HANDLES for EPG verification status: (STATUS . INFO)."
@@ -265,19 +270,14 @@ marked where they show; a trailing `*' marks a prefix.")
   "Mark TERMS, words, where this buffer shows them, as `romacs-mail-show-terms'."
   (setq romacs-mail-show-terms terms)
   (remove-overlays (point-min) (point-max) 'romacs-mail-term t)
-  (let ((case-fold-search t))
-    (dolist (term terms)
-      (let ((word (string-trim-right term "\\*"))
-            (left romacs-mail-show--most-marks))
-        (unless (string-empty-p word)
-          (save-excursion
-            (goto-char (point-min))
-            (while (and (> left 0) (search-forward word nil t))
-              (setq left (1- left))
-              (let ((ov (make-overlay (match-beginning 0) (match-end 0))))
-                (overlay-put ov 'romacs-mail-term t)
-                (overlay-put ov 'evaporate t)
-                (overlay-put ov 'face 'romacs-mail-match)))))))))
+  (when terms
+    (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+      (dolist (term terms)
+        (pcase-dolist (`(,beg . ,end) (romacs-mail-places (string-trim-right term "\\*") text romacs-mail-show--most-marks))
+          (let ((ov (make-overlay (+ (point-min) beg) (+ (point-min) end))))
+            (overlay-put ov 'romacs-mail-term t)
+            (overlay-put ov 'evaporate t)
+            (overlay-put ov 'face 'romacs-mail-match)))))))
 
 (provide 'romacs-mail-message)
 ;;; romacs-mail-message.el ends here

@@ -243,6 +243,7 @@
     (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
       (gnosis-test-dashboard-navigation--node "n1" "One" "n2")
       (gnosis-test-dashboard-navigation--node "n2" "Two")
+      (gnosis-test-dashboard-navigation--node "n3" "Ανατομία")
       (dolist (command '(gnosis-dashboard-nodes-filter-by-title
                           gnosis-dashboard-nodes-filter-by-content
                           gnosis-dashboard-nodes-filter-by-tag))
@@ -253,6 +254,11 @@
                            (_ "tag")))
         (should (equal '("n1") gnosis-dashboard-nodes-current-ids))
         (call-interactively (local-key-binding (kbd "q"))))
+      ;; A title is found without its accents, whatever the case.
+      (gnosis-dashboard-output-nodes '("n1" "n3"))
+      (gnosis-dashboard-nodes-filter-by-title "ΑΝΑΤΟΜΙΑ")
+      (should (equal '("n3") gnosis-dashboard-nodes-current-ids))
+      (call-interactively (local-key-binding (kbd "q")))
       (gnosis-dashboard-output-nodes '("n1"))
       (call-interactively (local-key-binding (kbd "f")))
       (should (equal '("n2") gnosis-dashboard-nodes-current-ids))

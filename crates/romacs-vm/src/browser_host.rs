@@ -178,6 +178,24 @@ pub struct BrowserTicket {
     pub ready: OwnedFd,
 }
 
+/// Why a call on a page has no result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowserCallError {
+    /// The page waits for the answer to a question it asks the user, and
+    /// the call may wait on that: `romacs-browser-asking` in Lisp.
+    Asking(u64),
+    Failed(String),
+}
+
+impl std::fmt::Display for BrowserCallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Asking(page) => write!(f, "browser page {page} waits for an answer to its question"),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
 /// One press of a key on a page: its Windows key code (Chromium's
 /// `VKEY_*`, 0 for a key with none), its modifiers (Emacs's Meta is Alt),
 /// the text it types (empty for none), and any Chromium editing commands
@@ -209,7 +227,6 @@ pub enum BrowserPointer {
     Up { button: BrowserButton, clicks: u8 },
     /// The wheel turned DX, DY CSS pixels, positive DY scrolling up.
     Wheel { dx: i32, dy: i32 },
-    Leave,
 }
 
 /// The pointer's ACTION at (X, Y) of a page's view, in CSS pixels, with
@@ -256,9 +273,9 @@ pub trait BrowserHost {
     fn settled(&mut self, page: u64) -> Result<bool, String>;
     /// Call the `DevTools` METHOD with PARAMS (a JSON object) on PAGE.
     fn call(&mut self, page: u64, method: &str, params: &str) -> Result<BrowserTicket, String>;
-    /// The answer to request ID once it is in: the result's JSON, or the
-    /// error's message. Taking it retires the request.
-    fn take_reply(&mut self, id: u64) -> Option<Result<String, String>>;
+    /// The answer to request ID once it is in: the result's JSON, or why
+    /// there is none. Taking it retires the request.
+    fn take_reply(&mut self, id: u64) -> Option<Result<String, BrowserCallError>>;
     /// Give up request ID: its late answer is dropped.
     fn cancel(&mut self, id: u64);
     /// Answer prompt PROMPT (a `Prompt` event's `:prompt`): OK with VALUES

@@ -1,6 +1,7 @@
 //! Maildir scanning, ignore filtering, flag decoding, and pure flag-rename planning.
 
 use crate::db::schema::expand_tilde;
+use crate::folder::{FolderRole, folder_role};
 use crate::model::MailError;
 use rustc_hash::{FxHashMap, FxHashSet};
 use rustix::fs::{Access, CWD, RenameFlags, access, renameat_with};
@@ -288,15 +289,12 @@ pub fn is_archive_export_folder(folder: &str) -> bool {
 #[must_use]
 pub fn indexer_tags(folder: &str, from_own: bool, flag_tags: &[&'static str]) -> Vec<&'static str> {
     let mut tags = flag_tags.to_vec();
-    let folder_lower = folder.to_ascii_lowercase();
-    if from_own || folder_lower.ends_with("sent") || folder_lower.ends_with("sent mail") {
-        tags.push("sent");
-    } else if folder_lower.contains("spam") || folder_lower.contains("junk") {
-        tags.push("spam");
-    } else if folder_lower.contains("draft") {
-        tags.push("draft");
-    } else if folder_lower.is_empty() || folder_lower.ends_with("inbox") {
-        tags.push("inbox");
+    match if from_own { FolderRole::Sent } else { folder_role(folder) } {
+        FolderRole::Sent => tags.push("sent"),
+        FolderRole::Spam => tags.push("spam"),
+        FolderRole::Drafts => tags.push("draft"),
+        FolderRole::Inbox => tags.push("inbox"),
+        FolderRole::Trash | FolderRole::Other => {}
     }
     tags
 }

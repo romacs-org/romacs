@@ -72,13 +72,6 @@
 
 ;;; Rendering
 
-(defun romacs-mail-show--sig-face (sig-status)
-  "Return the semantic face for EPG verification SIG-STATUS."
-  (pcase sig-status
-    ('good 'success)
-    ('bad 'error)
-    (_ 'romacs-mail-muted)))
-
 (defun romacs-mail-show--sig-badge (msg sig-status sig-info)
   "Return a compact inline signature badge for MSG with full text in `help-echo'."
   (if (not (eq (gethash "signed" msg) t))
@@ -559,6 +552,14 @@ this buffer is of, also before its body comes.  A thread's end has none."
       (list (romacs-mail-name msg) msg (gethash "subject" msg))
     (and romacs-mail-show--message-id (list romacs-mail-show--message-id nil nil))))
 
+(defun romacs-mail-show--view-context ()
+  "This view and the message at point, else the last, as
+`romacs-mail-context-function' has it."
+  (let ((msg (or (get-text-property (point) 'romacs-mail-message) (car (last romacs-mail-show--messages)))))
+    (list :kind "show" :buffer (buffer-name) :thread romacs-mail-show--thread-id
+          :message (or romacs-mail-show--message-id (and msg (romacs-mail-name msg)))
+          :subject (and msg (gethash "subject" msg)) :from (and msg (gethash "from" msg)))))
+
 (defun romacs-mail-show--target ()
   "What mail commands act on: the message at point or, before its body comes,
 the one opened from a tree.  One message shown is all: its thread is not seen."
@@ -580,10 +581,6 @@ the one opened from a tree.  One message shown is all: its thread is not seen."
                        :path (gethash "path" msg) :tags (romacs-mail-message-tags msg)
                        :query thread))))
 
-(defun romacs-mail-show--last-message-p ()
-  "Return non-nil when the message at point is the last one shown."
-  (eq (romacs-mail-show--current-message) (car (last romacs-mail-show--messages))))
-
 (defun romacs-mail-show-archive-then-next ()
   "Archive the message at point, then move to the next one."
   (interactive nil romacs-mail-show-mode)
@@ -595,7 +592,7 @@ the one opened from a tree.  One message shown is all: its thread is not seen."
   (interactive nil romacs-mail-show-mode)
   (let ((last (if-let* ((last-p (romacs-mail-show--tree-op :last-p)))
                   (funcall last-p romacs-mail-show--message-id)
-                (romacs-mail-show--last-message-p))))
+                (eq (romacs-mail-show--current-message) (car (last romacs-mail-show--messages))))))
     (romacs-mail-archive)
     (if last (romacs-mail-show-quit) (romacs-mail-show-next))))
 
@@ -740,6 +737,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               word-wrap t
               truncate-lines nil
               romacs-mail-target-function #'romacs-mail-show--target
+              romacs-mail-context-function #'romacs-mail-show--view-context
               romacs-mail-show--body-cache (make-hash-table :test #'equal)
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)

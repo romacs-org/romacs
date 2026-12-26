@@ -108,6 +108,12 @@ fn q_vis(eng: &mut LayoutEngine, view: &dyn TextView, ctx: &WindowCtx<'_>, start
 fn q_xy(eng: &mut LayoutEngine, view: &dyn TextView, ctx: &WindowCtx<'_>, win_start: usize, x: f32, y: f32) -> Option<PlacedPos> {
     match eng.query(view, ctx, &OneColumn, Query::PositionAtXy { win_start, x, y }).unwrap() { Reply::PositionAtXy(p) => p, _ => panic!() }
 }
+fn q_centre(eng: &mut LayoutEngine, view: &dyn TextView, ctx: &WindowCtx<'_>, pos: usize, row: Option<i64>, margin: f32) -> Option<usize> {
+    match eng.query(view, ctx, &OneColumn, Query::Centre { pos, row, margin }).unwrap() { Reply::Centre(start) => start, _ => panic!() }
+}
+fn q_just(eng: &mut LayoutEngine, view: &dyn TextView, ctx: &WindowCtx<'_>, just_visible: Query) -> Visibility {
+    match eng.query(view, ctx, &OneColumn, just_visible).unwrap() { Reply::JustVisible(shown) => shown, _ => panic!() }
+}
 
 #[test]
 fn rows_wrapped_and_word_wrapped_up_and_down() {
@@ -146,7 +152,7 @@ fn backwards_from_a_partial_line_counts_rows_in_utf8_bytes() {
             assert_eq!((row.pos, row.moved), (want, n.max(-3)), "from {from}, n {n}");
         }
     }
-    assert_eq!(engine.centre(&view, &ctx, &OneColumn, 19, Some(2), 0.0).unwrap(), Some(6));
+    assert_eq!(q_centre(&mut engine, &view, &ctx, 19, Some(2), 0.0), Some(6));
 }
 
 #[test]
@@ -237,15 +243,15 @@ fn long_truncated_line_reads_bounded_prefix_only() {
 }
 
 #[test]
-fn start_for_rows_centre_and_just_visible_rules() {
+fn rows_centre_and_just_visible_rules() {
     let (mut eng, hold, mut text) = (LayoutEngine::cells(10, 10), CtxHold::new(), String::with_capacity(200));
     for i in 0..50 { let _ = std::fmt::Write::write_fmt(&mut text, format_args!("L{i:02}\n")); }
     let (slice, ctx, line) = (plain_slice(&text), hold.ctx(100, 100.0, LineWrap::Window, Hscroll::default()), |n: usize| n * 4);
     let view = SliceView::new(&slice);
     let v = |start, point, clear_vscroll| Visibility { start, point, clear_vscroll };
-    // start_for_rows: down, up, zero, clamped at edges.
+    // rows: down, up, zero, clamped at edges.
     for (from, n, want) in [(line(10) + 2, 0, line(10)), (line(10), 8, line(18)), (line(10), -4, line(6)), (line(2), -10, 0), (line(48), 10, text.len())] {
-        assert_eq!(eng.start_for_rows(&view, &ctx, &OneColumn, from, n).unwrap(), want);
+        assert_eq!(q_rows(&mut eng, &view, &ctx, from, n).pos, want);
     }
     // centre: middle, top K, bottom -K, margin cap, kept when -K fills window.
     for (pos, row, m, want) in [
@@ -254,7 +260,7 @@ fn start_for_rows_centre_and_just_visible_rules() {
         (line(25), Some(-3), 0.0, Some(line(18))), (line(25), Some(-20), 0.0, None),
         (text.len(), Some(-3), 0.0, Some(line(43))),
     ] {
-        assert_eq!(eng.centre(&view, &ctx, &OneColumn, pos, row, m).unwrap(), want);
+        assert_eq!(q_centre(&mut eng, &view, &ctx, pos, row, m), want);
     }
     // just_visible: visible stays, near scrolls just enough, far centres (unless never_centre), margin, force_start.
     for (s, p, m, force, never, want) in [
@@ -273,15 +279,15 @@ fn start_for_rows_centre_and_just_visible_rules() {
         (line(20), line(40), 20.0, true, false, v(line(20), line(24), false)),
         (line(20), line(25), 20.0, true, false, v(line(20), line(25), false)),
     ] {
-        assert_eq!(eng.just_visible(&view, &ctx, &OneColumn, s, p, m, force, never).unwrap(), want);
+        assert_eq!(q_just(&mut eng, &view, &ctx, Query::JustVisible { start: s, pos: p, margin: m, force_start: force, never_centre: never }), want);
     }
     // vscroll keeps shown row and clears hidden row; tall row counts as shown.
     let mut vctx = ctx;
     vctx.vscroll_px = 20;
-    assert_eq!(eng.just_visible(&view, &vctx, &OneColumn, line(10), line(15), 0.0, false, false).unwrap(), v(line(10), line(15), false));
-    assert_eq!(eng.just_visible(&view, &vctx, &OneColumn, line(10), line(10), 0.0, false, false).unwrap(), v(line(10), line(10), true));
+    assert_eq!(q_just(&mut eng, &view, &vctx, Query::JustVisible { start: line(10), pos: line(15), margin: 0.0, force_start: false, never_centre: false }), v(line(10), line(15), false));
+    assert_eq!(q_just(&mut eng, &view, &vctx, Query::JustVisible { start: line(10), pos: line(10), margin: 0.0, force_start: false, never_centre: false }), v(line(10), line(10), true));
     let tiny = hold.ctx(100, 6.0, LineWrap::Window, Hscroll::default());
-    assert_eq!(eng.just_visible(&view, &tiny, &OneColumn, line(10), line(10), 0.0, false, false).unwrap(), v(line(10), line(10), false));
+    assert_eq!(q_just(&mut eng, &view, &tiny, Query::JustVisible { start: line(10), pos: line(10), margin: 0.0, force_start: false, never_centre: false }), v(line(10), line(10), false));
 }
 
 /// Deep in one long word-wrapped line, the questions that find a row
@@ -310,7 +316,7 @@ fn rows_found_deep_in_a_long_line_agree_with_the_walk() {
     }
     let placed = q_vis(&mut eng, &view, &ctx, starts[300], Some(starts[303] + 1)).unwrap();
     assert_eq!((placed.vpos, placed.row_start), (3, starts[303]));
-    let vis = eng.just_visible(&view, &ctx, &OneColumn, starts[300], starts[340] + 1, 0.0, false, true).unwrap();
+    let vis = q_just(&mut eng, &view, &ctx, Query::JustVisible { start: starts[300], pos: starts[340] + 1, margin: 0.0, force_start: false, never_centre: true });
     assert_eq!((vis.start, vis.point), (starts[331], starts[340] + 1));
 }
 
@@ -342,6 +348,6 @@ fn rows_down_x_of_and_rows_below_height_seek_deep_in_long_line() {
         assert_eq!(place.x.to_bits(), 20.0f32.to_bits(), "row {k}");
     }
     // centre with negative row uses rows_below_height deep in the wrapped line.
-    assert_eq!(eng.centre(&view, &ctx, &OneColumn, starts[350] + 1, Some(-3), 0.0).unwrap(), Some(starts[343]));
-    assert_eq!(eng.centre(&view, &ctx, &OneColumn, starts[last] + 1, Some(-3), 0.0).unwrap(), Some(starts[last - 7]));
+    assert_eq!(q_centre(&mut eng, &view, &ctx, starts[350] + 1, Some(-3), 0.0), Some(starts[343]));
+    assert_eq!(q_centre(&mut eng, &view, &ctx, starts[last] + 1, Some(-3), 0.0), Some(starts[last - 7]));
 }

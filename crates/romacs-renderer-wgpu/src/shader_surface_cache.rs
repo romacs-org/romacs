@@ -42,10 +42,11 @@ pub struct CachedShaderSurface {
     width_px: u32,
     height_px: u32,
     scale: f32,
-    /// Page-scene inputs follow their owning window independently.
-    scene_input: bool,
-    /// The texture holds premultiplied colour (a scene placement's root);
-    /// every other surface holds straight alpha.
+    /// Its scale is its owner's window's, not the renderer's.
+    owned: bool,
+    /// The texture holds premultiplied colour, as an owned surface's shader
+    /// returns and a compositor's buffer has it; every other surface holds
+    /// straight alpha.
     pub premultiplied: bool,
     /// How a glyph whose `:fit` is the default fits the texture
     /// (`present.rs`): native for another process's pictures, else fill.
@@ -73,7 +74,7 @@ impl CachedShaderSurface {
             width_px,
             height_px,
             scale: 1.0,
-            scene_input: false,
+            owned: false,
             premultiplied: false,
             default_fit: SurfaceFit::Fill,
             nearest_bind_group: None,
@@ -375,9 +376,11 @@ impl ShaderSurfaceCache {
         std::mem::take(&mut self.written.pending)
     }
 
-    pub(crate) fn pin_scene_input(&mut self, id: u32) {
+    /// Leave surface `id`'s scale to its owner and blend it premultiplied:
+    /// between two pixels a soft edge then keeps its colour.
+    pub(crate) fn own(&mut self, id: u32) {
         if let Some(surface) = self.surfaces.get_mut(&id) {
-            surface.scene_input = true;
+            (surface.owned, surface.premultiplied) = (true, true);
         }
     }
 
@@ -403,7 +406,7 @@ impl ShaderSurfaceCache {
         let new_scale = usable_scale(new_scale);
         let mut rescaled = Vec::new();
         for (id, surface) in &mut self.surfaces {
-            if surface.program.is_none() || surface.scene_input {
+            if surface.program.is_none() || surface.owned {
                 continue;
             }
             let (new_w, new_h) = Self::clamp_size(surface.width, surface.height, new_scale);

@@ -93,7 +93,7 @@ impl Leaf<'_> {
     /// COLUMNS and PROPERTIES of `romacs-insert-rows`, checked, with the
     /// current buffer's widths; None where a display table changes them.
     pub(crate) fn row_spec(&mut self, columns: Value, properties: Value, ellipsis: Value) -> R<Option<RowSpec>> {
-        if self.display_table()?.is_some() {
+        if self.character_glyphs()?.is_some() {
             return Ok(None);
         }
         let columns = self.vector_values(columns)?.into_iter().map(|column| self.row_column(column)).collect::<R<Vec<_>>>()?;

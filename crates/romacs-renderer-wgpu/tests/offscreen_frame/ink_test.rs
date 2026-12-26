@@ -500,3 +500,39 @@ fn ink_that_leans_out_of_a_box_cursor_keeps_its_own_colour() {
     }
     assert!(leaning > 0, "no letter leans out of its cell");
 }
+
+/// A rounded layer with a ground hides the page it lies on round its corners
+/// and as far below as it says, all but the outline of the pane under it.
+#[test]
+fn a_layers_ground_hides_the_page_round_and_under_it() {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    for outlined in [false, true] {
+        let end = if outlined { 46 } else { 47 };
+        let pixels = grounded_layer(&mut h, outlined);
+        for (x, y) in [(10, 10), (69, 10), (10, 39), (40, 40), (10, end), (69, end)] {
+            assert!(green(px(&pixels, x, y)), "the page shows at {x}, {y}: {:?}", px(&pixels, x, y));
+        }
+        for (x, y) in [(9, 25), (70, 25), (40, 9), (40, end + 1)] {
+            assert!(lit(px(&pixels, x, y)), "hidden at {x}, {y}");
+        }
+        assert!(!green(px(&pixels, 40, 25)) && !lit(px(&pixels, 40, 25)), "the layer is over its ground");
+    }
+}
+
+/// A rounded layer 60 by 30 at 10, 10 on a white page, its green ground 8
+/// pixels below it, OUTLINED or not.
+fn grounded_layer(h: &mut Harness, outlined: bool) -> Vec<u8> {
+    clear(h, Color::WHITE);
+    let mut child = FrameGlyphBuffer::with_size(60.0, 30.0);
+    child.background = Color::rgb(0.1, 0.1, 0.3);
+    child.layer.radius = 12.0;
+    child.layer.outline = Some(Color::RED);
+    child.layer.ground = Some(romacs_display_protocol::Ground { below: 8.0, outlined, color: Color::GREEN });
+    h.renderer.render_child_frame(&h.view, &child, 10.0, 10.0,
+        romacs_display_protocol::RootSurfaceRect::new(10.0, 10.0, 60.0, 30.0).unwrap(),
+        &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");
+    read_back(h)
+}

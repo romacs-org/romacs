@@ -1,0 +1,1 @@
+romacs-search-folded finds one folded text in another and says where (prims/search_fold.rs, romacs-core's search_fold).

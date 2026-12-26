@@ -48,12 +48,9 @@ impl Windows<'_> {
         if self.is_child_frame(frame)? { return Ok(()); }
         let old = std::mem::replace(&mut self.vm.frame_mut(frame).map_err(internal)?.border, border);
         if old == border { return Ok(()); }
-        // A border its windows cannot fit inside is refused, the old one and
-        // a grown mini-window's lines kept.
-        let mini_lines = self.vm.top_geometry(frame).map_err(internal)?.mini_lines;
+        // A border its windows cannot fit inside is refused, the old one kept.
         self.vm.frame_changed(frame).or_else(|error| {
             self.vm.frame_mut(frame).map_err(internal)?.border = old;
-            self.vm.top_geometry_mut(frame).map_err(internal)?.mini_lines = mini_lines;
             self.vm.frame_changed(frame).map_err(internal)?;
             Err(internal(error))
         })
@@ -107,7 +104,7 @@ impl Windows<'_> {
         let f = self.vm.frame(root).map_err(internal)?;
         let (mini, windows) = (f.minibuffer, f.root);
         let hidden = self.vm.minibuffer_host(root).is_some_and(|host| !self.vm.frame_shown(host));
-        if !hidden || self.vm.selected_window_peek() != mini || self.minibuf_level() > 0 { return Ok(()); }
+        if !hidden || self.vm.selected_window_peek() != mini || self.vm.minibuffer_level_here() > 0 { return Ok(()); }
         let mut leaves = vec![];
         self.vm.window_leaves(windows, &mut leaves).map_err(internal)?;
         let Some(window) = leaves.into_iter().max_by_key(|&w| self.vm.window(w).map_or(0, |w| w.use_time)) else { return Ok(()) };

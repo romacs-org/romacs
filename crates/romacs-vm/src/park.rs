@@ -115,7 +115,7 @@ impl Vm {
         let outer = self.mutator.quit.busy_state();
         let outcome = self.run_parkable(id, "(and (fboundp 'romacs--run-window-change-functions)
                                              (condition-case err (romacs--host-turn 'romacs--run-window-change-functions)
-                                               (error (message \"Error in window change functions: %S\" err))))");
+                                               ((error quit) (message \"Error in window change functions: %S\" err))))");
         let wait = self.settle_turn(id, outer)?;
         // REENTRY(finish_request, collector): its value is not kept
         if wait.is_none() { self.finish_request(outcome)?; }
@@ -302,8 +302,17 @@ impl Vm {
             && self.window(self.selected_window_peek()).is_ok_and(|w| w.live() && w.mini)
     }
 
+    /// The depth of the minibuffers being read (minibuf.c `minibuf_level`),
+    /// as its global value has it.
     pub(crate) fn minibuffer_level(&self) -> i64 {
         self.known_slot_peek(Known::RomacsMinibufLevel).and_then(|slot| self.var(slot).integer_value()).unwrap_or(0)
+    }
+
+    /// `minibuffer_level` as Lisp reads it in the current buffer, whose own
+    /// value or an alias's it would be.
+    pub(crate) fn minibuffer_level_here(&mut self) -> i64 {
+        let slot = self.known_slot(Known::RomacsMinibufLevel);
+        self.variable_value(slot).ok().and_then(Value::integer_value).unwrap_or(0)
     }
 
     /// Why the running turn may not park now, as its blocks are counted:

@@ -1,4 +1,5 @@
-//! The bound against the shipped grammars: Kotlin's parses `endless` for ever.
+//! The bound against a grammar that parses `endless` for ever, upstream's of
+//! Kotlin, whose scanner ours corrects, and against the shipped ones.
 use super::native::{Chunk, Language, Parser, Source, Tree};
 use super::bound::Halt;
 use std::cell::Cell;
@@ -28,19 +29,21 @@ fn parse(name: &str, text: String, wanted: &Weak<()>) -> (Result<bool, Halt>, us
 }
 /// The end of that parse itself.
 fn tree(name: &str, text: String, wanted: &Weak<()>) -> (Result<Option<Tree>, Halt>, usize) {
-    let grammar = romacs_grammars::BUNDLED.iter().find(|grammar| grammar.name == name).expect("a bundled grammar");
+    let grammar = match name {
+        "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
+        _ => romacs_grammars::BUNDLED.iter().find(|grammar| grammar.name == name).expect("a bundled grammar").language,
+    };
     let mut parser = Parser::new();
-    assert!(parser.set_language(&Language::from_function(grammar.language)));
+    assert!(parser.set_language(&Language::from_function(grammar)));
     let text = Text { text, reads: Cell::new(0) };
     let end = parser.parse(None, &text, wanted);
     (end, text.reads.get())
 }
 
-/// A VM with the bundled Kotlin grammar.
+/// A VM with upstream's Kotlin grammar.
 pub(super) fn kotlin_vm() -> crate::Vm {
-    let kotlin = romacs_grammars::BUNDLED.iter().find(|g| g.name == "kotlin").expect("a bundled grammar");
     crate::register_bundled_grammars(vec![crate::BundledGrammar {
-        name: kotlin.name, language: kotlin.language, url: kotlin.url, commit: kotlin.commit,
+        name: "kotlin", language: tree_sitter_kotlin_ng::LANGUAGE, url: "", commit: "",
     }]);
     let mut vm = crate::Vm::new();
     vm.install_lisp_prelude().unwrap();

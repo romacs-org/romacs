@@ -9,11 +9,15 @@ impl Vm {
     /// completes: the embedder's wait blocks instead of polling for them.
     pub fn set_background_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) { self.process_jobs.set_wake(wake) }
 
-    /// Cancel and settle background children before the native window shuts down.
+    /// End the retired isolates, then cancel and settle background children,
+    /// before the native window shuts down. No Lisp runs.
     ///
     /// # Errors
     /// Returns an error if a background worker is still running one second after cancellation.
-    pub fn shutdown_background_processes(&mut self) -> Result<()> { self.process_jobs.shutdown() }
+    pub fn shutdown_background_processes(&mut self) -> Result<()> {
+        self.isolates.kill_leaving();
+        self.process_jobs.shutdown()
+    }
 
     pub(super) fn process_lines(&mut self, start: usize, n: usize) -> Result<Value> {
         if n == 0 {

@@ -127,13 +127,13 @@ string, an overlay."
           (setq buffer (romacs-agent-history-open
                         (list :path file :title "h" :harness 'claude :provider "claude" :id "h1" :cwd "/")))
           (with-current-buffer buffer
-            (should (string-search "History  " (romacs-agent-header-tests--header)))
+            (should (string-search "History " (romacs-agent-header-tests--header)))
             (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
               (unwind-protect
                   (progn (customize-set-variable 'romacs-agent-glyphs t)
-                         (should (string-search "◇  " (romacs-agent-header-tests--header))))
+                         (should (string-search "◇ " (romacs-agent-header-tests--header))))
                 (customize-set-variable 'romacs-agent-glyphs nil)))
-            (should (string-search "History  " (romacs-agent-header-tests--header)))))
+            (should (string-search "History " (romacs-agent-header-tests--header)))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (delete-file file))))
 
@@ -422,7 +422,7 @@ string, an overlay."
                 ((symbol-function 'romacs-agent-sessions) (lambda () (list session))))
         (unwind-protect
             (progn (customize-set-variable 'romacs-agent-glyphs t)
-                   (should (string-suffix-p "✳ opus-5-5 · high  ●  bypass  ≡ 1  44%%" (romacs-agent-header-tests--header))))
+                   (should (string-suffix-p "✳ opus-5-5 · high  ●  bypass  1 thread live  44%%" (romacs-agent-header-tests--header))))
           (customize-set-variable 'romacs-agent-glyphs nil))
         (should (string-suffix-p "✳ opus-5-5 · high  Working  bypass  1 thread live  44%%" (romacs-agent-header-tests--header))))
       ;; A font set that cannot draw the harness's icon: its name.
@@ -479,7 +479,7 @@ string, an overlay."
       (with-temp-buffer
         (use-local-map (make-sparse-keymap))
         (keymap-set (current-local-map) "C-c 6" #'romacs-agent-composer-switch)
-        (let* ((chip (romacs-agent-composer--chip (romacs-agent-ui-chip-of chat)))
+        (let* ((chip (romacs-agent-ui-chip-copy (romacs-agent-ui-chip-of chat) "\\[romacs-agent-composer-switch]"))
                (hint (get-text-property 0 'help-echo chip)))
           (should (string-search "C-c 6" hint))
           (should-not (string-search "C-c 5" hint))))
@@ -547,9 +547,9 @@ string, an overlay."
 
 (ert-deftest romacs-agent-header-is-one-line-for-every-window ()
   ;; Nothing of the header is a window's: two windows of one chat, one too
-  ;; narrow for it, are handed the same string, which display clips where
-  ;; each ends.  So what matters most comes first: what it runs on, the
-  ;; chip the composer shows too, then its state.
+  ;; narrow for it, are handed the same string, of which display takes the
+  ;; form that fits each.  What matters most comes first: what it runs on,
+  ;; the chip the composer shows too, then its state.
   (romacs-agent-header-tests--with
     (romacs-agent--raise session (list :type 'input :text "go" :time (float-time)))
     (romacs-agent--raise session (list :type 'mode :permission-mode "acceptEdits"))
@@ -572,14 +572,31 @@ string, an overlay."
           (should-not (seq-some (lambda (parameter) (stringp (cdr parameter))) (window-parameters window)))
           (should (eq (buffer-local-value 'header-line-format (window-buffer window)) header-line-format)))))))
 
+;; Defect: a narrow window cut the line where it ended, its context first.
+(ert-deftest romacs-agent-header-gives-up-its-context-last ()
+  (let* ((parts `((chip . "chip") (state . "Working") (mode . "bypass")
+                  (workers . ,(propertize "2 subagents · 8 threads live" 'romacs-agent-ui-short "2 sub · 8 thr"))
+                  (share . "44%") (elapsed . "3m") (stops . "C-c C-k stops")))
+         (line (romacs-agent-ui--header-line parts)))
+    (should (equal (cl-loop while line collect (substring-no-properties line)
+                            do (setq line (get-text-property 0 'romacs-header-narrower line)))
+                   '("chip  Working  bypass  2 subagents · 8 threads live  44%%  3m · C-c C-k stops"
+                     "chip  Working  bypass  2 subagents · 8 threads live  44%%  3m"
+                     "chip  Working  bypass  2 sub · 8 thr  44%%  3m"
+                     "chip  Working  bypass  2 sub · 8 thr  44%%"
+                     "chip  Working  bypass  44%%"
+                     "chip  Working  44%%"
+                     "chip  44%%"
+                     "chip")))))
+
 (ert-deftest romacs-agent-header-says-every-harness-s-mode-alike ()
   ;; Each harness names its permission modes its own way; the header says
-  ;; them in the same five words, each in its colour, else a shadowed "?".
+  ;; them in the same five words, each in its colour, and nothing until it is known.
   (cl-flet ((codex (json) (romacs-agent--codex-mode-kind
                            (romacs-agent--codex-mode (json-parse-string json))))
             (shown (session)
               (let ((text (romacs-agent-ui--header-text (romacs-agent-ui--header-inputs session))))
-                (string-match "  \\([a-z?]+\\)\\'" text)
+                (string-match "  \\([a-z]+\\)\\'" text)
                 (list (match-string-no-properties 1 text)
                       (get-text-property (match-beginning 1) 'face text)))))
     (should (equal (mapcar #'romacs-agent--claude-mode-kind
@@ -596,7 +613,7 @@ string, an overlay."
           (session (romacs-agent--make :id "S-mode" :harness 'codex :provider "codex" :state 'idle
                                        :model "gpt-6.2-sol")))
       ;; A Codex that has not said its mode yet.
-      (should (equal (shown session) '("?" romacs-agent-mode-unknown)))
+      (should-not (string-search "?" (romacs-agent-ui--header-text (romacs-agent-ui--header-inputs session))))
       (setf (romacs-agent-permission-mode session) "never dangerFullAccess user")
       (should (equal (shown session) '("bypass" romacs-agent-mode-bypass)))
       (setf (romacs-agent-options session) '(:plan t))
@@ -613,17 +630,15 @@ string, an overlay."
                   (let ((badge (romacs-agent-composer--mode-badge session))
                         (inputs (romacs-agent-ui--header-inputs session)))
                     (list (plist-get inputs :mode) (and badge (intern (substring-no-properties badge)))
-                          (romacs-agent-composer--rim-face session nil)))))
+                          (and badge (get-text-property 0 'face badge))))))
         (let ((kind (pcase harness ('claude 'edits) ('agy 'auto))))
           (should (equal (shown) (list kind kind (pcase kind ('edits 'romacs-agent-mode-edits)
-                                                   ('auto 'romacs-agent-mode-auto) (_ 'romacs-layer-glow))))))
+                                                   ('auto 'romacs-agent-mode-auto))))))
         (setf (romacs-agent-permission-mode session) said)
-        (should (equal (shown) '(bypass bypass romacs-agent-mode-bypass)))
+        (should (equal (shown) '(bypass bypass romacs-input-header)))
         ;; Planning keeps the mode to go back to.
         (setf (romacs-agent-options session) (append '(:plan t) (romacs-agent-options session)))
-        (should (equal (shown) '(plan plan romacs-layer-glow)))
-        (should (eq (get-text-property 0 'face (romacs-agent-composer--mode-badge session))
-                    'romacs-agent-composer-mode-plan))))))
+        (should (equal (shown) '(plan plan romacs-agent-composer-mode-plan)))))))
 
 (ert-deftest romacs-agent-header-reports-harness-speed-separately ()
   (romacs-agent-header-tests--with

@@ -8,20 +8,20 @@
 (require 'romacs-agent-log-source)
 
 (ert-deftest romacs-agent-complete-ui-font-change ()
-  (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 10 25) '(80 6 6)))
-  (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 11 27) '(72 6 7)))
-  (should (equal (romacs-agent-complete-ui--geometry 82 160 10 10 25 11 27) '(72 5 6)))
+  (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 10 25) '(81 6 6)))
+  (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 11 27) '(73 6 7)))
+  (should (equal (romacs-agent-complete-ui--geometry 82 160 10 10 25 11 27) '(73 5 6)))
   (should-not (romacs-agent-complete-ui--geometry 82 30 10 10 25 11 27)))
 
 (ert-deftest romacs-agent-complete-ui-viewport ()
   (let* ((rows '(("one" "") ("two" "") ("three" "several\nlines\there") ("four" "abcdef")))
          (lines (romacs-agent-complete-ui--lines rows 2 16 2)))
     (should (= (length lines) 2))
-    (should (string-prefix-p "› three" (cadr lines)))
+    (should (string-prefix-p " three" (cadr lines)))
     (dolist (line lines)
       (should (<= (string-width line) 16))
       (should-not (string-match-p "[\n\t]" line)))
-    (should (string-prefix-p "› four" (cadr (romacs-agent-complete-ui--lines rows 3 16 2))))))
+    (should (string-prefix-p " four" (cadr (romacs-agent-complete-ui--lines rows 3 16 2))))))
 
 (ert-deftest romacs-agent-complete-ui-draft-keys ()
   (with-temp-buffer
@@ -49,6 +49,48 @@
         (insert "lear")
         (should (romacs-agent-complete-ui--submitted-p (car rows)))
         (should-not (romacs-agent-complete-ui--submitted-p (cadr rows)))))))
+
+(ert-deftest romacs-agent-complete-ui-a-click-accepts-only-the-row-it-pressed ()
+  (let ((window (split-window)) accepted)
+    (unwind-protect
+        (with-temp-buffer
+          (set-window-buffer window (romacs-agent-complete-ui--menu))
+          (cl-letf (((symbol-function 'romacs-agent-complete-ui--draw)
+                     (lambda (&optional _)
+                       (let ((lines (romacs-agent-complete-ui--lines romacs-agent-complete-ui--rows romacs-agent-complete-ui--index 20 3)))
+                         (with-current-buffer (window-buffer window) (erase-buffer) (insert (string-join lines "\n"))) t)))
+                    ((symbol-function 'romacs-agent-complete-accept) (lambda (row) (push (car row) accepted))))
+            (setq romacs-agent-complete-ui--stamp (romacs-agent-complete-ui--state))
+            (cl-flet ((mouse (command row)
+                        (funcall command (list (if (eq command #'romacs-agent-complete-ui-press) 'down-mouse-1 'mouse-1)
+                                               (list window (with-current-buffer (window-buffer window)
+                                                                       (goto-char (point-min)) (pos-bol (1+ row)))
+                                                     '(0 . 0) 0)))))
+              (romacs-agent-complete-ui--show '(("/one" "") ("/two" "") ("/three" "")))
+              (mouse #'romacs-agent-complete-ui-press 1)
+              (mouse #'romacs-agent-complete-ui-release 2)
+              ;; New candidates between the press and the release.
+              (mouse #'romacs-agent-complete-ui-press 1)
+              (romacs-agent-complete-ui--show '(("/six" "") ("/seven" "") ("/eight" "")))
+              (mouse #'romacs-agent-complete-ui-release 1)
+              (should-not accepted)
+              (mouse #'romacs-agent-complete-ui-press 1)
+              (mouse #'romacs-agent-complete-ui-release 1)
+              (should (equal accepted '("/seven"))))))
+      (delete-window window))))
+
+;; The menu's own frame, first shown, is the selected one as window hooks run.
+(ert-deftest romacs-agent-complete-ui-stays-as-another-window-is-selected ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((input (split-window)) drawn-in)
+        (set-window-buffer input (current-buffer))
+        (setq romacs-agent-complete-ui--rows '(("/clear" "new")))
+        (cl-letf (((symbol-function 'romacs-agent-complete-ui--draw)
+                   (lambda () (setq drawn-in (selected-window)))))
+          (romacs-agent-complete-ui--refit))
+        (should romacs-agent-complete-ui--rows)
+        (should (eq drawn-in input))))))
 
 (ert-deftest romacs-agent-complete-ui-reconfirm-modified-file ()
   (let ((source (generate-new-buffer "example.txt")))

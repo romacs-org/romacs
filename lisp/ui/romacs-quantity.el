@@ -1,6 +1,7 @@
 ;;; romacs-quantity.el --- Ages, durations and counts in words  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+;; Purity: core
 
 ;;; Commentary:
 ;; How every view says how long ago, how long and how many, so that two
@@ -10,12 +11,12 @@
 ;;; Code:
 
 ;;;###autoload
-(defun romacs-age (time &optional now)
-  "How long before NOW (default the present) TIME is, both in seconds.
+(defun romacs-age (time now)
+  "How long before NOW TIME is, both in seconds.
 One whole unit in at most four columns: now, 5m, 3h, 2d, 6w, 4mo or 2y.
 The empty string when TIME is not a number."
   (if (not (numberp time)) ""
-    (let ((s (truncate (max 0 (- (or now (float-time)) time)))))
+    (let ((s (truncate (max 0 (- now time)))))
       (cond ((< s 60) "now")
             ((< s 3600) (format "%dm" (/ s 60)))
             ((< s 86400) (format "%dh" (/ s 3600)))

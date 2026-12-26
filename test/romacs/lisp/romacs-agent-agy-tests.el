@@ -837,7 +837,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
           (should (equal (plist-get r2 :state) "running"))
           (should (equal (plist-get r2 :title) "Fix impact precision")))
         (let ((lines (romacs-agent-test-activity-lines (hash-table-values (romacs-agent-subagents session)) 80)))
-          (should (string-match-p "Subagents (2)" lines))
+          (should (string-match-p "2 subagents" lines))
           (should (string-match-p "Log Auditor" lines))
           (should (string-match-p "Fix impact precision" lines)))
         ;; Ending the prompt cleanly completes all subagents launched in that prompt.
@@ -864,6 +864,10 @@ assistant message chunk) or :tool (a tool call run and ended)."
         (should (equal (plist-get (gethash "sa-cut" (romacs-agent-subagents session)) :state) "cancelled"))
         (should-not (plist-get (romacs-agent-driver-state session) :subagents))))))
 
+(defun romacs-agent-agy-tests--track-timed (session event)
+  "Track EVENT of SESSION with a time, as one read from its journal has."
+  (romacs-agent-ui-track-workers session (cl-list* :time 100 event)))
+
 (ert-deftest romacs-agent-agy-subagent-messaging-and-management ()
   (require 'romacs-agent-ui)
   (romacs-agent-agy-tests--with ()
@@ -874,7 +878,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
       (out "jsonrpc" "2.0" "id" (gethash "id" start)
            "result" (romacs-agent-agy-tests--session-result "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"))
       (setq romacs-agent-event-functions
-            (list #'romacs-agent-ui-track-workers (lambda (_s ev) (push ev seen))))
+            (list #'romacs-agent-agy-tests--track-timed (lambda (_s ev) (push ev seen))))
       (let ((prompt (romacs-agent--agy-input session "orchestrate" 12)))
         (romacs-agent--line session prompt)
         (echo)
@@ -901,6 +905,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
           (should (equal (plist-get msg-ev :name) "Message subagent"))
           (should (equal (gethash "recipient_title" (plist-get msg-ev :input)) "Alpha")))
         (should (equal (plist-get (gethash "sa-a" (romacs-agent-subagents session)) :activity) "Message sent"))
+        (should-not (plist-get (gethash "sa-a" (romacs-agent-subagents session)) :heard))
         ;; manage_subagents kill stops only conv-alpha; kill_all stops conv-beta.
         (update "sessionUpdate" "tool_call_update" "toolCallId" "kill-1" "name" "manage_subagents" "status" "completed"
                 "args" (romacs-mcp--object "Action" "kill" "ConversationIds" ["conv-alpha"]))
@@ -1192,7 +1197,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
               (should (equal (mapcar #'car (plist-get (romacs-agent-driver-state session) :subagents)) '("sa-2")))
               (should (romacs-agent--background-waiting-p session))
               (let ((lines (romacs-agent-test-activity-lines (hash-table-values (romacs-agent-subagents session)) 80)))
-                (should (string-match-p "Subagents (1)" lines))
+                (should (string-match-p "1 subagent" lines))
                 (should (string-match-p "Fixer" lines))
                 (should-not (string-match-p "Auditor" lines)))
               ;; Second child finishes: :subagents empties and :waiting-bg clears cleanly.
@@ -1923,7 +1928,7 @@ reports not signed in, run without a display and with a failing browser."
             (out "jsonrpc" "2.0" "id" (gethash "id" start)
                  "result" (romacs-agent-agy-tests--session-result root-sid))
             (setq romacs-agent-event-functions
-                  (list #'romacs-agent-ui-track-workers (lambda (_s ev) (push ev seen))))
+                  (list #'romacs-agent-agy-tests--track-timed (lambda (_s ev) (push ev seen))))
             (let ((prompt (romacs-agent--agy-input session "run worker" 50)))
               (romacs-agent--line session prompt)
               (echo)
@@ -1961,6 +1966,7 @@ reports not signed in, run without a display and with a failing browser."
                 (should (equal (gethash "recipient_title" (plist-get msg-ev :input)) "Quiet Worker")))
               (should (equal (plist-get (gethash "sa-idle" (romacs-agent-subagents session)) :state) "running"))
               (should (equal (plist-get (gethash "sa-idle" (romacs-agent-subagents session)) :activity) "Message sent"))
+              (should-not (plist-get (gethash "sa-idle" (romacs-agent-subagents session)) :heard))
               (should (equal (mapcar #'car (plist-get (romacs-agent-driver-state session) :subagents)) '("sa-idle"))))))
       (delete-directory agy-home t))))
 
@@ -2365,7 +2371,7 @@ reports not signed in, run without a display and with a failing browser."
           (romacs-agent-ui--summarize-children session)
           (should (romacs-agent-ui--workers-live-p session))
           (let ((lines (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))
-            (should (string-match-p "Commands (1)" lines))
+            (should (string-match-p "1 command" lines))
             (should (string-match-p "sleep 30" lines)))
           (with-temp-buffer
             (romacs-agent-log-mode)
@@ -2423,7 +2429,7 @@ reports not signed in, run without a display and with a failing browser."
         (should (romacs-agent--background-waiting-p session))
         ;; The build runs: a worker of the session, a line of its chat.
         (romacs-agent-ui--summarize-children session)
-        (should (string-match-p "Commands (1)[^z-a]*Build the release binary"
+        (should (string-match-p "1 command[^z-a]*Build the release binary"
                                 (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))
         ;; Parked, the turn takes both results, in one prompt.
         (romacs-agent--dispatch session)
@@ -2448,7 +2454,7 @@ reports not signed in, run without a display and with a failing browser."
         (should (cl-find-if (lambda (e) (and (eq (plist-get e :type) 'task-end) (equal (plist-get e :id) "build"))) seen))
         (should-not (cl-find-if (lambda (e) (eq (plist-get e :type) 'task)) seen))
         (romacs-agent-ui--summarize-children session)
-        (should-not (string-match-p "Commands"
+        (should-not (string-match-p "command"
                                     (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))))))
 
 (ert-deftest romacs-agent-agy-background-command-uses-the-chat-title ()

@@ -196,6 +196,11 @@ impl Engine<'_> {
     fn frame_count(&self) -> usize {
         self.vm.mutator_rest.frames.len() - self.frames_base
     }
+    /// Whether this is the outermost engine, in the form itself that a host
+    /// with its own loop entered it by (`Vm::set_host_parking`).
+    fn host_form(&self) -> bool {
+        self.vm.host_parks() && self.vm.mutator.running_engines == 1 && self.frame_count() == 0
+    }
     /// This engine's innermost frame, if it has one.
     #[inline]
     fn top_frame(&self) -> Option<&Frame> {

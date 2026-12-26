@@ -45,6 +45,8 @@ const SIDES: &[(&str, Side)] = &[
     ("display.set_fontsets", Own), ("display.opened_def_font", Own),
     // fonts.rs: the launch screen's report, a lock in the host's own process.
     ("display.startup_progress", Own),
+    // fonts.rs: the render thread's counters, read in the process.
+    ("display.moved_frames", Cross),
     // main.rs: hooks that call the paint sender.
     ("display.set_frame_alpha", Through), ("display.set_frame_fullscreen", Through), ("display.set_visual_config", Through),
     ("display.lose_device", Through),
@@ -201,6 +203,7 @@ impl LayoutHost for Counted<Box<dyn LayoutHost>> {
 impl DisplayHost for Counted<Box<dyn DisplayHost>> {
     fn window_system(&self) -> &str { count("display.window_system"); self.0.window_system() }
     fn display_name(&self) -> String { count("display.display_name"); self.0.display_name() }
+    fn moved_frames(&self) -> Vec<(&'static str, u64)> { count("display.moved_frames"); self.0.moved_frames() }
     fn model_available(&self) -> bool { count("display.model_available"); self.0.model_available() }
     counted! { "display";
         fn list_fonts(&mut self, query: &FontQuery) -> Vec<FontEntity>;
@@ -309,7 +312,7 @@ impl crate::BrowserHost for Counted<Box<dyn crate::BrowserHost>> {
         fn page_state(&mut self, page: u64) -> Result<crate::BrowserPageState, String>;
         fn settled(&mut self, page: u64) -> Result<bool, String>;
         fn call(&mut self, page: u64, method: &str, params: &str) -> Result<crate::BrowserTicket, String>;
-        fn take_reply(&mut self, id: u64) -> Option<Result<String, String>>;
+        fn take_reply(&mut self, id: u64) -> Option<Result<String, crate::BrowserCallError>>;
         fn cancel(&mut self, id: u64);
         fn answer(&mut self, prompt: u64, ok: bool, values: &[String]) -> Result<(), String>;
         fn download(&mut self, download: u64, action: crate::BrowserDownloadAction) -> Result<(), String>;

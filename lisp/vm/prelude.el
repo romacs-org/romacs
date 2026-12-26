@@ -280,14 +280,28 @@ the current buffer's major mode."
         (funcall function)))
     nil))
 
+(defvar romacs--pre-redisplay-said nil
+  "`num-nonmacro-input-events' as `romacs--pre-redisplay' last left a message.")
+
 (defun romacs--pre-redisplay (windows)
   "xdisp.c prepare_menu_bars's call of `pre-redisplay-function' on WINDOWS,
-as safe_call makes it."
-  (let ((inhibit-redisplay t)
-        (inhibit-quit t))
+as safe_call makes it: an error or a quit ends here, with a message.
+A message is itself a change to display, so one left at every call would
+ask for redisplays without end.  Once the call has left one, its own or a
+hook function's, later ones are neither shown nor logged until the next
+input event."
+  (let* ((said (eql romacs--pre-redisplay-said num-nonmacro-input-events))
+         (shown (current-message))
+         (inhibit-message (or said inhibit-message))
+         (message-log-max (and (not said) message-log-max))
+         (inhibit-redisplay t)
+         (inhibit-quit t))
     (condition-case err
         (funcall pre-redisplay-function windows)
-      (error (message "Error during redisplay: %S" err)))))
+      (error (message "Error during redisplay: %S" err))
+      (quit (message "Quit during redisplay")))
+    (unless (or said (eq shown (current-message)))
+      (setq romacs--pre-redisplay-said num-nonmacro-input-events))))
 
 (defun romacs--redisplay-scroll-functions (window)
   "Call `run-window-scroll-functions' on WINDOW with `inhibit-redisplay'
@@ -500,11 +514,12 @@ and forward again however it exits."
 ;; when this says yes, it calls `debugger' itself under call_debugger's
 ;; bindings (threaded/unwind.rs call_debugger), so no frame of this file's sits
 ;; between the debugger and the error.
-(defun romacs--call-debugger-p (conditions error)
-  "Whether to call `debugger' for ERROR, whose CONDITIONS are its
-`error-conditions': unless `debug-on-error' lists none of them,
-`debug-ignored-errors' matches it, or the debugger already ran for the
-current input event.  Yes notes the event, as call_debugger does."
+(defun romacs--claim-debugger (conditions error)
+  "Claim the current input event's one call of `debugger' for ERROR.
+CONDITIONS are its `error-conditions'.  Nil, with nothing noted, when
+`debug-on-error' lists none of them, `debug-ignored-errors' matches it or
+the event's call was already claimed.  Else note the event, as
+call_debugger does, and return t."
   (when (and (or (memq 'quit conditions)
                  (not (consp debug-on-error))
                  (let ((tail conditions) (found nil))

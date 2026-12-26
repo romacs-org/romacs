@@ -87,7 +87,7 @@ fn a_covered_dismissed_and_reopened_child_never_draws_a_stale_picture() {
     // The pixels at MS, those of a pass with no picture kept, and whether
     // the child replayed.
     let stage = |renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, ms, label: &str| {
-        render.compositor.child_frames.advance_reveals(at(ms));
+        render.compositor.child_frames.begin_pending(at(ms));
         let kept = std::mem::take(&mut render.compositor.child_pictures);
         let fresh = draw_at(renderer, render, at(ms));
         render.compositor.child_pictures = kept;
@@ -97,7 +97,7 @@ fn a_covered_dismissed_and_reopened_child_never_draws_a_stale_picture() {
         (drawn, call_count::of(cost::CHILD_REPLAYS) - before)
     };
     assert!(render.update_child_frame(card()));
-    render.compositor.child_frames.advance_reveals(start);
+    render.compositor.child_frames.begin_pending(start);
     let (plain, _) = stage(&mut renderer, &mut render, 200, "warm");
     assert_eq!(stage(&mut renderer, &mut render, 201, "again").1, 1, "the warm child replays");
     let kind = TextAnimationKind::Mark { style: MarkStyle::Spin, epoch: 1, colour: [255; 3], accent: [0; 3] };

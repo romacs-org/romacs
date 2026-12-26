@@ -251,8 +251,11 @@ pub(super) fn speculative(e: &mut Engine<'_>, condition: Value) -> bool {
 /// need no Lisp. It is considered with `debug-on-signal`, when no handler
 /// catches the error, or when the catching clause lists `debug` (the
 /// command loop's catch-all is `(debug t)`, GNU's C handler `error`).
-/// `romacs--call-debugger-p` (lisp/vm/prelude.el) makes the rest.
+/// `romacs--claim-debugger` (lisp/vm/prelude.el) makes the rest. None is
+/// entered beside a parked prompt: its turn owns the input, so the
+/// debugger could not read a key and its command loop would never end.
 fn debugger_wanted(e: &mut Engine<'_>) -> bool {
+    if e.vm.parked_prompt().is_some() { return false; }
     let Some(Escape::Error { conditions, target, .. }) = e.escape.as_ref() else { return false; };
     let (conditions, clause, debug) = match target.and_then(|at| e.vm.mutator.signal_handlers.get(at)) {
         // A compile-time expansion's escape: GNU signals it at the form's
@@ -277,7 +280,7 @@ fn debugger_wanted(e: &mut Engine<'_>) -> bool {
 }
 
 /// The Lisp half of `maybe_call_debugger`'s tests.
-pub(super) const DEBUGGER_HELPER: &str = "romacs--call-debugger-p";
+pub(super) const DEBUGGER_HELPER: &str = "romacs--claim-debugger";
 
 /// What a handler search finds at one handler.
 enum Found {

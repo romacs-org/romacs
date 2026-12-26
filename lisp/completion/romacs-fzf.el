@@ -21,10 +21,11 @@
 ;; With `romacs-fzf-smart-case' a term with an upper-case letter
 ;; respects case and any other ignores it; without it,
 ;; `completion-ignore-case' decides.  Case folds through the buffer's
-;; case table.  Matches sort best first: by fzf's score, then shorter,
-;; then in the table's order, through the metadata's sort functions as
-;; GNU's `flex' sorts (`completion--adjust-metadata').  Highlighting
-;; follows `completion-lazy-hilit'.  ledger/divergences VM2-FZF.
+;; case table.  Accents never hide a match: `καφες' finds "καφές".
+;; Matches sort best first: by fzf's score, then those that match as
+;; typed, then shorter, then in the table's order, through the metadata's
+;; sort functions as GNU's `flex' sorts (`completion--adjust-metadata').
+;; Highlighting follows `completion-lazy-hilit'.  ledger/divergences VM2-FZF.
 
 ;;; Code:
 
@@ -37,7 +38,10 @@
 (defcustom romacs-fzf-smart-case t
   "Whether a term's own case decides whether it ignores case.
 Non-nil: a term with an upper-case letter respects case and any other
-ignores it.  Nil: `completion-ignore-case' decides for every term."
+ignores it.  Nil: `completion-ignore-case' decides for every term.
+Accents never hide a match, in either: of two equally good ones the one
+as typed comes first.  To keep a new name beside such a match, take the
+text as typed with \\<romacs-complete-map>\\[romacs-complete-exit-input]."
   :type 'boolean)
 
 (defcustom romacs-fzf-parallel-threshold 2000

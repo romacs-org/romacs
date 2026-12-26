@@ -79,27 +79,29 @@ hints do.  A panel's hiding or its buffer's death removes it.")
   "Functions called with no argument after a `panel' menu shows or hides,
 so what depends on one being shown (transient-map hints) can follow.")
 
-(defun romacs-popup--parameters (kind face &optional buffer)
+(defun romacs-popup--parameters (kind face &optional buffer rim)
   "The frame parameters of a KIND menu in FACE: its glass, or a plain square
-child frame while `romacs-layer-glass' is nil, and its interaction
+child frame while `romacs-layer-glass' is nil, its edge in face RIM where one
+is given, and its interaction
 \(`romacs-floater-interaction-parameters', BUFFER's while it takes keys)."
   (let ((look (alist-get kind romacs-popup-look)))
     `(,@(romacs-layer-glass-parameters romacs-layer-glass face
                                        (plist-get look :padding) (plist-get look :radius))
+      ,@(when (and rim romacs-layer-glass) (romacs-layer-rim-parameters rim))
       ,@(romacs-floater-interaction-parameters kind buffer)
       (romacs-popup-kind . ,kind))))
 
-(cl-defun romacs-popup-show (kind buffer &key anchor columns lines max-lines (face 'romacs-popup))
+(cl-defun romacs-popup-show (kind buffer &key anchor columns lines max-lines (face 'romacs-popup) rim)
   "Show BUFFER as a KIND menu (see `romacs-popup-look') and return its
 frame, or nil when it cannot show.  ANCHOR is a `cursor' menu's
 \(WINDOW . POSITION), a `hints' menu's window (the selected one), a
 `card''s top-left (LEFT . TOP) in pixels, a `palette''s when not centred.
 COLUMNS and LINES size it, by default to BUFFER's text, at most
-MAX-LINES lines (by default the kind's); FACE paints its background.
-Run `romacs-floater-show-functions' once shown."
+MAX-LINES lines (by default the kind's); FACE paints its background,
+RIM its edge.  Run `romacs-floater-show-functions' once shown."
   (let* ((buffer (window-normalize-buffer buffer))
          (frame (romacs-layer--frame buffer)))
-    (modify-frame-parameters frame (romacs-popup--parameters kind face buffer))
+    (modify-frame-parameters frame (romacs-popup--parameters kind face buffer rim))
     (set-window-hscroll (frame-root-window frame) 0)
     (when-let* ((shown (romacs-layer-show buffer :position (romacs-popup--position kind anchor)
                                           :columns columns :lines lines
@@ -293,12 +295,14 @@ around each read, with no hints, schedules nothing."
     (romacs-popup--hints-schedule)))
 
 (defun romacs-popup--set-transient-map (orig map &rest args)
-  "Register MAP for hints and call ORIG, `set-transient-map', with MAP
-and ARGS unchanged; its MESSAGE text is what it then shows."
-  (unless romacs-popup-hints-inhibit (puthash map t romacs-popup--hint-maps))
-  (prog1 (apply orig map args)
-    (when (and (nth 2 args) (not romacs-popup-hints-inhibit) (current-message))
-      (puthash map (substring-no-properties (current-message)) romacs-popup--hint-maps))))
+  "Register MAP for hints, or with them inhibited forget it, and call ORIG,
+`set-transient-map', with MAP and ARGS unchanged; its MESSAGE text is what
+it then shows.  A drag's map has no keys to show."
+  (let ((hints (not (or romacs-popup-hints-inhibit (lookup-key map [mouse-movement])))))
+    (if hints (puthash map t romacs-popup--hint-maps) (remhash map romacs-popup--hint-maps))
+    (prog1 (apply orig map args)
+      (when (and hints (nth 2 args) (current-message))
+        (puthash map (substring-no-properties (current-message)) romacs-popup--hint-maps)))))
 
 (defun romacs-popup--hints-claim (text)
   "Claim TEXT, the echo area's new message, when it is the MESSAGE of the

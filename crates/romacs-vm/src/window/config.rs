@@ -184,7 +184,7 @@ impl Vm {
         let w = self.window(window)?;
         let index = out.len();
         let parameters = persistent.iter().map(|&p| {
-            (p, w.parameters.iter().find(|(k, _)| *k == p).map_or(Value::NIL, |(_, v)| *v))
+            (p, w.parameter(p).unwrap_or(Value::NIL))
         }).collect();
         out.push(SavedWindow {
             window,

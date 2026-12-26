@@ -2,6 +2,9 @@
 //! `set-locale-environment` from the process's LANG sets the language
 //! environment and the keyboard, terminal, locale and process coding systems
 //! that `char-displayable-p` and process decoding read.
+#[path = "../../romacs-vm/tests/support/fast_tempdir.rs"]
+mod fast_tempdir;
+use fast_tempdir::fast_tempdir;
 use std::process::Command;
 
 const STATE: &str = "(princ (list (terminal-coding-system) (keyboard-coding-system) locale-coding-system
@@ -18,8 +21,8 @@ const STATE: &str = "(princ (list (terminal-coding-system) (keyboard-coding-syst
 /// What FORM prints in a source boot under LANG: the test replays the
 /// restore itself.
 fn printed(lang: Option<&str>, form: &str) -> String {
-    let home = std::env::temp_dir().join(format!("romacs-locale-replay-{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
+    let temp = fast_tempdir("locale-replay-");
+    let home = temp.path().to_path_buf();
     let mut command = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"));
     command.args(["-Q", "--batch", "--eval", form]).current_dir(&home).env("HOME", &home)
         .env_remove("LC_ALL").env_remove("LC_CTYPE").env_remove("LANG").env("ROMACS_WORLD", "off");

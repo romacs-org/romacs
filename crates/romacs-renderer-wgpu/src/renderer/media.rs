@@ -44,8 +44,9 @@ impl WgpuRenderer {
     /// Create a shader surface from user WGSL. The composite bind group uses
     /// the image cache's layout/sampler so the inline-media phase can draw it
     /// with the shared image pipeline. Texture is allocated at physical
-    /// resolution. Shared surfaces follow the renderer's scale. An explicit
-    /// scene scale stays fixed until its owning window replaces the input.
+    /// resolution. Shared surfaces follow the renderer's scale and hold
+    /// straight alpha. One with its `own_scale` keeps that until its owner
+    /// replaces it, and its shader returns premultiplied colour.
     ///
     /// # Errors
     /// Returns the shader validation, pipeline creation or size error.
@@ -57,7 +58,7 @@ impl WgpuRenderer {
         width: u32,
         height: u32,
         channel0: Option<u32>,
-        scene_scale: Option<f32>,
+        own_scale: Option<f32>,
     ) -> Result<(), String> {
         let layout = self.caches.image.bind_group_layout();
         let sampler = self.caches.image.sampler();
@@ -71,11 +72,11 @@ impl WgpuRenderer {
             uniforms,
             width,
             height,
-            scene_scale.unwrap_or(self.scale_factor),
+            own_scale.unwrap_or(self.scale_factor),
             channel0,
         )?;
-        if scene_scale.is_some() {
-            self.caches.surface.pin_scene_input(id);
+        if own_scale.is_some() {
+            self.caches.surface.own(id);
         }
         self.register_surface_bytes(id, width_px, height_px, false);
         Ok(())

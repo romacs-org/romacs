@@ -260,10 +260,10 @@ fn end_typing(cx: &mut Leaf<'_>, saved: &[Value], completed: bool) -> Step {
 /// start as one turn (`command-prologue`, owner KIND `command`), run when a
 /// shell enters or re-enters its loop. ENTRY `(error DATA)` reports DATA
 /// (`romacs--cmd-error`), ENTRY `top-level` evaluates `top-level` under its
-/// catch (`romacs--top-level-1`); then `prefix-arg`, `last-prefix-arg` and
-/// `deactivate-mark` are cleared and the command keys too,
-/// `post-command-hook` runs, and the last command rotates
-/// (`romacs--command-loop-recover`). Value: nil.
+/// catch (`romacs--top-level-1`); then `prefix-arg`, `last-prefix-arg`,
+/// `deactivate-mark` and a click under way (`romacs--gesture`) are cleared
+/// and the command keys too, `post-command-hook` runs, and the last command
+/// rotates (`romacs--command-loop-recover`). Value: nil.
 pub(crate) fn command_loop_prologue(cx: &mut Leaf<'_>, entry: Value) -> Step {
     let label = cx.known_symbol(Known::CommandPrologue);
     let body = cx.known_symbol(Known::RomacsCommandLoopRecover);
@@ -285,7 +285,7 @@ pub(crate) fn command_loop_recover(cx: &mut Leaf<'_>, entry: Value) -> Next {
 
 fn reported(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
     let vm = cx.vm_mut();
-    for name in [Known::PrefixArg, Known::LastPrefixArg, Known::DeactivateMark] { put(vm, name, Value::NIL)?; }
+    for name in [Known::PrefixArg, Known::LastPrefixArg, Known::DeactivateMark, Known::RomacsGesture] { put(vm, name, Value::NIL)?; }
     vm.store_stream(super::Store::Keys(&[], 0));
     run_hook(cx, Known::PostCommandHook, recovered, &[])
 }

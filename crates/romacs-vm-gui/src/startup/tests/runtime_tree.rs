@@ -198,7 +198,7 @@ fn loadup_runs_the_romacs_lisp_its_tree_holds_now() {
     let paths = ["romacs-startup", "romacs-key-hint", "romacs-editing"].map(super::tree_file);
     let files: Vec<(&str, String)> = paths.iter().map(|path| (path.as_str(), edited(path))).collect();
     for (path, text) in files {
-        let dir = scratch_runtime("tree-edit", "", &[(path, &text)]);
+        let dir = scratch_runtime("tree-edit", &[(path, &text)]);
         let ran = on_evaluator(move || {
             let mut vm = Vm::new();
             vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
@@ -236,9 +236,9 @@ fn a_romacs_file_that_signals_is_reported_not_fatal() {
     let files = [(switch.as_str(), broken(&switch)), (process.as_str(), broken(&process))];
     let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (*path, text.as_str())).collect();
     // Shown with nothing but `message': no usage log, no warnings.
-    let bare = scratch_runtime("broken-bare", "", &files);
+    let bare = scratch_runtime("broken-bare", &files);
     // Shown where a warning signals and the usage log records.
-    let warned = scratch_runtime("broken-warned", "", &files);
+    let warned = scratch_runtime("broken-warned", &files);
     let report = |dir: std::path::PathBuf, setup: &'static str| on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();

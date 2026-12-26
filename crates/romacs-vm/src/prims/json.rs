@@ -1,7 +1,7 @@
 //! GNU json.c: native JSON serialization and parsing (`prim/leaf/json.rs`).
 use super::{Step, Value};
 
-defsubr! { name = "json-serialize", gnu = "json.c:589", effect = Reads,
+defsubr! { name = "json-serialize", gnu = "json.c:589", effect = Pure,
 fn json_serialize(cx, object: Value; rest args) {
     let bytes = cx.quittable(|cx| cx.json_serialize_bytes(object, args))?;
     Ok(cx.make_string(bytes, false))
@@ -16,7 +16,7 @@ fn json_insert(cx, object: Value; rest args) -> Next {
     Ok(Step::Call { f: cx.intern("insert"), args: vec![text], then: super::RETURN_NIL, saved: vec![] })
 }}
 
-defsubr! { name = "json-parse-string", gnu = "json.c:1665", effect = Pure,
+defsubr! { name = "json-parse-string", gnu = "json.c:1665", effect = Global,
 fn json_parse_string(cx, string: Value; rest args) {
     cx.quittable(|cx| cx.json_parse_string(string, args))
 }}

@@ -19,7 +19,7 @@
   "Run BODY with no animation registered and BUFFER a new current buffer."
   (declare (indent 1))
   `(let ((romacs-animate--animations nil) (romacs-animate--awake nil) (romacs-animate--elements nil)
-         (romacs-animate--timer nil) (romacs-animate--interval nil) (romacs-animate--retry nil)
+         (romacs-animate--retry nil)
          (post-command-hook nil) (window-size-change-functions nil)
          (after-focus-change-function #'ignore) (timer-list nil)
          (origin (window-buffer)) (,buffer (generate-new-buffer " *ui-motion-test*")))

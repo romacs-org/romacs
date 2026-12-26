@@ -37,14 +37,14 @@ impl Display {
         let display = Self::new(&stream, romacs_browser_proto::frame_class(), Pictures::default());
         let receiver = Arc::clone(&display);
         std::thread::spawn(move || {
-            let (mut decoder, mut buffer) = (Decoder::default(), vec![0u8; 16 << 10]);
+            let (mut decoder, mut buffer, mut fds) = (Decoder::default(), vec![0u8; 16 << 10], 0);
             loop {
                 let mut arrived = Vec::new();
                 match romacs_record::channel::receive(&stream, &mut buffer, &mut arrived) {
                     Ok(0) | Err(_) => return,
                     Ok(count) => decoder.push(&buffer[..count]),
                 }
-                *receiver.kept.fds.lock().expect("fds") += arrived.len();
+                fds += arrived.len();
                 while let Some(record) = decoder.pop().expect("well-formed frames") {
                     let paint = match (record.class, record.kind) {
                         (FRAME_CLASS, frame::PAINT) => frame::Paint::decode(&record.payload).expect("a paint"),
@@ -58,7 +58,10 @@ impl Display {
                     romacs_record::record::encode(paint.seq, FRAME_CLASS, frame::ACK, &frame::ack(paint.page, paint.seq), &mut ack);
                     let view = record.kind == frame::PAINT;
                     if view {
-                        receiver.kept.paints.lock().expect("paints").push((Instant::now(), paint));
+                        let mut paints = receiver.kept.paints.lock().expect("paints");
+                        paints.push((Instant::now(), paint));
+                        // Under the paints' lock: a check sees both or neither.
+                        *receiver.kept.fds.lock().expect("fds") += std::mem::take(&mut fds);
                     }
                     receiver.received(view, &ack);
                 }

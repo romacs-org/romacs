@@ -151,7 +151,7 @@ impl StatusTracker {
     /// The last prompt's request id is above `request_floor` and the last one
     /// a `status.json` there kept, so a new run's never reuses one.
     pub fn new_unwritten(dir: &Path, base_seq: u64, request_floor: u64, harness: String, host_run: String) -> Self {
-        let previous = previous_status(dir);
+        let previous = read_json(dir, "status.json");
         Self {
             dir: dir.to_path_buf(),
             harness,
@@ -569,17 +569,18 @@ impl RingStore {
     }
 }
 
-fn previous_status(dir: &Path) -> Json {
-    std::fs::read_to_string(dir.join("status.json"))
+/// The JSON file NAME of the session in DIR, null for none.
+pub(super) fn read_json(dir: &Path, name: &str) -> Json {
+    std::fs::read_to_string(dir.join(name))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
 
 pub fn initial_seq(dir: &Path, seq_floor: u64) -> Result<u64, String> {
-    let previous = previous_status(dir);
+    let previous = read_json(dir, "status.json");
     let seq = previous["seq"].as_u64().unwrap_or(0);
     let reserved = previous["seqReserved"].as_u64().unwrap_or(0);
-    let (from_journal, _) = super::host_append::journal_tip(&dir.join("journal.jsonl"))?;
+    let (from_journal, _) = super::host_append::journal_tip(&dir.join("journal.jsonl"), seq)?;
     Ok(seq_floor.max(seq).max(reserved).max(from_journal))
 }

@@ -292,6 +292,20 @@ TIMER is a timer, and stands for the time when its next repeat is scheduled.
 TIME is a Lisp time value."
   (float-time (time-subtract time (timer--time timer))))
 
+(defun timer--run-handler (timer)
+  "Call TIMER's function, and report an error it ends with."
+  (condition-case-unless-debug err
+      ;; Timer functions should not change the current buffer.
+      ;; If they do, all kinds of nasty surprises can happen,
+      ;; and it can be hellish to track down their source.
+      (save-current-buffer
+        (apply (timer--function timer) (timer--args timer)))
+    (error (message "Error running timer%s: %S"
+                    (if (symbolp (timer--function timer))
+                        (format-message " `%s'" (timer--function timer))
+                      "")
+                    err))))
+
 (defun timer-event-handler (timer)
   "Call the handler for the timer TIMER.
 This function is called, by name, directly by the C code."
@@ -339,24 +353,16 @@ This function is called, by name, directly by the C code."
               ;; timer--function, so it can cancel-timer itself.
               (timer-activate timer t cell)
               (setq retrigger t)))
-        ;; Run handler.
-        (condition-case-unless-debug err
-            ;; Timer functions should not change the current buffer.
-            ;; If they do, all kinds of nasty surprises can happen,
-            ;; and it can be hellish to track down their source.
-            (save-current-buffer
-              (apply (timer--function timer) (timer--args timer)))
-          (error (message "Error running timer%s: %S"
-                          (if (symbolp (timer--function timer))
-                              (format-message " `%s'" (timer--function timer))
-                            "")
-                          err)))
-        (when (and retrigger
-                   ;; If the timer's been canceled, don't "retrigger" it
-                   ;; since it might still be in the copy of timer-list kept
-                   ;; by keyboard.c:timer_check (bug#14156).
-                   (romacs--timer-cell timer timer-list nil))
-          (romacs--timer-aset timer 0 nil))))))
+        ;; Retrigger it however the handler is left: a throw, as the
+        ;; debugger's `q' makes, must not leave it marked for good.
+        (unwind-protect
+            (timer--run-handler timer)
+          (when (and retrigger
+                     ;; If the timer's been canceled, don't "retrigger" it
+                     ;; since it might still be in the copy of timer-list kept
+                     ;; by keyboard.c:timer_check (bug#14156).
+                     (romacs--timer-cell timer timer-list nil))
+            (romacs--timer-aset timer 0 nil)))))))
 
 (defun timeout-event-p (event)
   "Non-nil if EVENT is a timeout event."

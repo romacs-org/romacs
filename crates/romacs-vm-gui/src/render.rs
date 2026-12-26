@@ -52,12 +52,12 @@ pub(crate) fn frames_alike(a: &FrameSnapshot, b: &FrameSnapshot) -> bool {
 fn child_frames_alike(a: &ChildFrameSnapshot, b: &ChildFrameSnapshot) -> bool {
     let ChildFrameSnapshot {
         id, x, y, width, height, border, border_color, background, background_alpha,
-        radius, glow, shadow, pointer_passthrough, outline, selection, cursor_color, windows,
+        radius, glow, shadow, ground, pointer_passthrough, outline, selection, cursor_color, windows,
     } = a;
     (*id, *x, *y, *width, *height) == (b.id, b.x, b.y, b.width, b.height)
         && *border == b.border && *border_color == b.border_color
         && (*background, *background_alpha) == (b.background, b.background_alpha)
-        && *radius == b.radius && *glow == b.glow && *shadow == b.shadow && *pointer_passthrough == b.pointer_passthrough && *outline == b.outline
+        && *radius == b.radius && *glow == b.glow && *shadow == b.shadow && *ground == b.ground && *pointer_passthrough == b.pointer_passthrough && *outline == b.outline
         && *selection == b.selection && *cursor_color == b.cursor_color
         && windows_alike(windows, &b.windows)
 }
@@ -317,6 +317,7 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
 /// redisplay finds on screen (`prompt::Shared::unchanged`).
 pub(super) fn record_painted(shared: &mut prompt::Shared, shown: Shown) -> Shown {
     let frame = &shown.frame;
+    shared.roots.panels.painted(&frame.snapshot, shown.presentation);
     shared.painted = Some((std::rc::Rc::clone(&frame.snapshot), frame.selected, shown.presentation, std::rc::Rc::clone(&shown.ends), frame.animations.clone()));
     shown
 }

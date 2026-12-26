@@ -151,10 +151,11 @@ fn a_prompt_wait_under_save_window_excursion_blocks_in_place() {
 }
 
 mod blocked_prompt {
-    use super::{fresh_prompt_reads, peer_refused, prompt_host, rescue_prompt, step_of, text};
+    use super::super::own_test;
+    use super::{Keys, fresh_prompt_reads, peer_refused, prompt_host, rescue_prompt, step_of, text};
     use romacs_core::{TurnId, Wait, Woke};
-    use romacs_vm::{CommandEvent, CommandStep};
-    use std::time::Instant;
+    use romacs_vm::{CommandEvent, CommandStep, Vm};
+    use std::time::{Duration, Instant};
 
     /// C-g in the prompt's frame queues one quit for the prompt alone; one in
     /// another frame is ignored; nothing of the prompt is left after it.
@@ -189,6 +190,72 @@ mod blocked_prompt {
         assert_eq!(text(&mut vm, "(list t-after t-other (minibuffer-depth) t-dynamic)"), "(nil nil 0 outer)");
         assert!(signal.busy_owners().is_empty());
         fresh_prompt_reads(&mut vm, &keys, 3);
+    }
+
+    fn debug_signal(vm: &Vm) {
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR2).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !vm.debug_event_waiting() {
+            assert!(Instant::now() < end, "the signal arrived");
+            std::thread::yield_now();
+        }
+    }
+
+    /// The host gives a waiting signal to the blocked prompt, whose debugger
+    /// reads in the prompt's own turn and leaves for the top level.
+    fn debugged(vm: &mut Vm, keys: &Keys) {
+        vm.run_debug_event().unwrap();
+        assert_eq!(vm.take_turn_quits(), vec![TurnId(2)], "the prompt's wait ends");
+        peer_refused(vm, keys);
+        assert_eq!(text(vm, "t-debug"), "nil", "a peer leaves it to the prompt");
+        keys.press(CommandEvent::Character(120));
+        let end = vm.resume_command_turn(TurnId(2), Woke::Quit).unwrap();
+        assert_eq!(step_of(end), Err(None), "left for the top level");
+        assert_eq!(text(vm, "(list t-debug (minibuffer-depth))"), "((top (1 120)) 0)");
+        assert!(!vm.debug_event_waiting(), "taken once");
+        fresh_prompt_reads(vm, keys, 3);
+    }
+
+    /// SIGUSR2 while a prompt's setup waits enters the debugger there. One
+    /// that breaks a runaway timer meanwhile, whose debugger could not read,
+    /// goes on to the prompt too, with `debug-on-quit` on as an earlier
+    /// signal leaves it.
+    #[test]
+    fn a_debug_event_enters_the_debugger_in_the_blocked_prompt() {
+        const NAME: &str = "a_debug_event_enters_the_debugger_in_the_blocked_prompt";
+        if !own_test::alone(module_path!(), NAME) { return; }
+        romacs_vm::host::catch_user_signals().unwrap();
+        for runaway in [false, true] {
+            let (mut vm, keys, _) = prompt_host("minibuffer-setup-hook", "30", "");
+            text(&mut vm, "(progn (setq t-debug nil timer-list nil timer-idle-list nil debug-on-event 'sigusr2 debug-on-quit t top-level '(push 'top t-debug)
+                debugger (lambda (&rest _) (setq debug-on-quit nil)
+                           (push (condition-case err (list (minibuffer-depth) (read-event)) (error (cadr err))) t-debug)
+                           (top-level))))");
+            keys.press(CommandEvent::Named("f11".into()));
+            let (send, rescue) = rescue_prompt(&keys);
+            let step = vm.run_command_turn(TurnId(2)).unwrap();
+            assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "{step:?}");
+            assert!(vm.blocked_prompt().is_some());
+            if runaway {
+                text(&mut vm, "(run-with-timer 0 nil (lambda () (let ((end (+ (float-time) 10))) (while (< (float-time) end)) (setq t-debug 'ran-on))))");
+                let sender = std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(100));
+                    rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR2).unwrap();
+                });
+                vm.enter_non_command_busy();
+                let ended = vm.run_timer_turn(TurnId(9));
+                vm.leave_busy();
+                sender.join().unwrap();
+                assert!(ended.is_err(), "the timer quits: {ended:?}");
+                vm.take_quit_key();
+                assert!(vm.debug_event_waiting(), "and the signal waits for the prompt");
+            } else {
+                debug_signal(&vm);
+            }
+            debugged(&mut vm, &keys);
+            send.send(()).unwrap();
+            rescue.join().unwrap();
+        }
     }
 
     /// The ordinary hand-off to a ready peer is not a blocked prompt.

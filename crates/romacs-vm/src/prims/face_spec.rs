@@ -739,7 +739,7 @@ fn attrs_match(cx: &mut Leaf<'_>, keys: &FaceKeys, face: Value, attrs: Value, fr
 // ATTRS gives, each it omits unspecified, else nil.  An old :bold or :italic in ATTRS stands
 // for the bold weight or italic slant when ATTRS gives no :weight or :slant.  Signals an
 // error when FACE is not a face there.
-defsubr! { name = "romacs--face-attr-match-p", gnu = "romacs:faces", effect = Reads,
+defsubr! { name = "romacs--face-attr-match-p", gnu = "romacs:faces", effect = Global,
 fn romacs_face_attr_match_p(cx, face: Value, attrs: Value; optional frame: Value) {
     let keys = cx.face_keys();
     let frame = cx.face_frame(frame, true)?;

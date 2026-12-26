@@ -70,7 +70,7 @@ impl WgpuGlyphAtlas {
             entry.material_kind() == material && entry.entry().page() == evicted
         };
         self.atlas_cache.retain(|_, v| !on_page(v.handle.entry));
-        self.films.retain(|_, block| !on_page(block.entry));
+        super::films::forget(&mut self.films, on_page);
         self.atlas_composed_cache.retain(|_, v| {
             !on_page(v.handle.entry) && !v.preedit.as_ref().is_some_and(|p| p.rest.iter().copied().any(on_page))
         });

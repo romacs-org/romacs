@@ -2,7 +2,7 @@ use crate::Value;
 // GNU buffer.c leaves; metadata lines stay stable for the recorded specs.
 use crate::prim::leaf::Kind;
 
-defsubr! { name = "overlayp", gnu = "buffer.c:3640", effect = Reads,
+defsubr! { name = "overlayp", gnu = "buffer.c:3640", effect = Pure,
 fn overlayp(cx, object: Value) -> Value {
     if cx.kind(object) == Kind::Overlay { Value::TRUE } else { Value::NIL }
 }}

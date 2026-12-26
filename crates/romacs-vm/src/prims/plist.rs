@@ -3,7 +3,7 @@
 use super::{Fault, Leaf, Next, Step, Value};
 use super::fns_equal::{for_each_tail_step, next_tail};
 
-defsubr! { name = "plist-put", gnu = "fns.c:2667", effect = Global,
+defsubr! { name = "plist-put", gnu = "fns.c:2667", effect = MutatesCalls,
 fn plist_put(cx, plist: Value, prop: Value, val: Value; optional predicate: Value) -> Next {
     scan(cx, &[plist, prop, val, predicate, plist, Value::NIL, plist, Value::expect_fixnum(0)])
 }}
@@ -61,7 +61,7 @@ fn tested(cx: &mut Leaf<'_>, matched: Value, saved: &[Value]) -> Next {
     scan(cx, &state)
 }
 
-defsubr! { name = "plist-get", gnu = "fns.c:2609", effect = Global,
+defsubr! { name = "plist-get", gnu = "fns.c:2609", effect = Calls,
 fn plist_get(cx, plist: Value, prop: Value; optional predicate: Value) -> Step {
     get_scan(cx, prop, predicate, plist, plist, 0)
 }}

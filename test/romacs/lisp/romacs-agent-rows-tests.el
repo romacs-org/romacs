@@ -105,7 +105,7 @@
                             (funcall T "changes" (vector (funcall T "path" "/w/a.el") (funcall T "path" "/w/b.el"))))
                    "✎ a.el  /w  +1 more"))
     (should (equal (funcall draw "Write" :row (funcall T "file_path" "/w/n.el" "content" "1\n2\n3\n"))
-                   "✎ n.el  /w  written · 3 lines"))
+                   "✎ n.el  /w · written, 3 lines"))
     (should (equal (funcall draw "Grep" :row (funcall T "pattern" "defun x" "path" "/w/lisp"))
                    "⌕ defun x in /w/lisp"))
     (should (equal (funcall draw "Grep" :ended (funcall T "pattern" "defun x") "a.el:1\nb.el:2\n")
@@ -259,6 +259,10 @@
                   (romacs-agent-rows-tests--draw "Bash" :ended (romacs-agent-rows-tests--table "command" "git commit -S -m x")
                                                  "[fix/a 8d19aa448] agents: Do it\n 2 files changed"))
                  "$ git commit -S -m x · ✓ committed 8d19aa448 agents: Do it"))
+  ;; Its words, a green string or not, have one colour: green is what it came to.
+  (let ((row (funcall (plist-get (romacs-agent-rows-get "Bash") :row)
+                      (romacs-agent-rows-tests--table "command" "git commit -am 'Split 2'"))))
+    (should-not (text-property-not-all 2 (length row) 'face nil row)))
   ;; A command longer than a row holds says its description; RET, itself.
   (should (equal (romacs-agent-rows-tests--draw "Bash" :row (romacs-agent-rows-tests--table
                                                             "command" (make-string 80 ?x) "description" "List the worktrees"))

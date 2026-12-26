@@ -6,14 +6,22 @@
 //! reporting with pidfds and retirement, the kill reaching a reported
 //! child's group, and the project consumer's results being those of the
 //! synchronous definitions.
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
+#[cfg(target_os = "linux")]
+#[path = "support/stopped_worker.rs"]
+mod stopped_worker;
+use disk_tempdir::disk_tempdir;
+#[cfg(target_os = "linux")]
+use stopped_worker::StoppedWorker;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn batch(script: &str, cwd: &Path) -> (bool, String, String) {
-    let scratch = std::env::temp_dir().join(format!("romacs-isolates-gnu-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch).unwrap();
+    let temp = disk_tempdir("isolates-gnu-");
+    let scratch = temp.path().to_path_buf();
     let output = Command::new(installed::romacs())
         .args(["--batch", "-Q", "--eval", script])
         .current_dir(cwd)
@@ -30,11 +38,10 @@ fn batch(script: &str, cwd: &Path) -> (bool, String, String) {
 /// with a fixed author and date, in a repository of its own. The tests then
 /// hold their project wherever the tree they run from lives: the gate tests
 /// a frozen copy of the tree that is no git checkout.
-fn fixture_project(name: &str) -> (PathBuf, PathBuf) {
+fn fixture_project(name: &str) -> (tempfile::TempDir, PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    // By its true name: a session's directory is (macOS's /var is a symlink).
-    let scratch = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-isolates-gnu-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let temp = disk_tempdir(&format!("isolates-gnu-{name}-"));
+    let scratch = temp.path().to_path_buf();
     let project = scratch.join("project");
     copy_tree(&root.join("lisp"), &project);
     let git = |args: &[&str]| {
@@ -50,7 +57,7 @@ fn fixture_project(name: &str) -> (PathBuf, PathBuf) {
     git(&["init", "-q", "-b", "main"]);
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "The lisp tree"]);
-    (scratch, project)
+    (temp, project)
 }
 
 /// FROM's files and directories copied under TO.
@@ -151,10 +158,30 @@ fn a_worker_killed_from_outside_has_its_reported_child_reached() {
     panic!("orphan {child} survived the worker's death: {out}");
 }
 
+// SIGSTOP and /proc.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_retired_worker_that_does_not_run_ends_with_its_session() {
+    let scratch = std::env::temp_dir().join(format!("romacs-isolates-gnu-{}-stopped", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let worker = StoppedWorker::guard(&scratch);
+    // No pipe: a worker left behind would hold its end open.
+    let status = Command::new(installed::romacs()).args(["--batch", "-Q", "-l"]).arg(stopped_worker::fixture())
+        .args(["--eval", "(kill-emacs 7)"])
+        .current_dir(&scratch).env("HOME", &scratch)
+        .env("XDG_CACHE_HOME", scratch.join("cache")).env("XDG_CONFIG_HOME", scratch.join("config"))
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+        .status().expect("batch session");
+    assert_eq!(status.code(), Some(7));
+    worker.assert_ended();
+    std::fs::remove_dir_all(&scratch).unwrap();
+}
+
 #[test]
 fn the_project_commands_give_the_synchronous_results() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let (scratch, project) = fixture_project("sync");
+    let (_temp, project) = fixture_project("sync");
     let script = format!("(progn {PREAMBLE} (require 'project) (load {module:?}) (setq romacs-project-isolate 'source)
       (let* ((pr (project-current nil {dir:?}))
              ;; No worker is ready until one is warmed and has prepared.
@@ -184,7 +211,6 @@ fn the_project_commands_give_the_synchronous_results() {
     assert!(out.starts_with("(files ") && out.contains(" t matches ") && out.ends_with(" t ready (nil nil nil t) boot source)"), "{out}\n{err}");
     let files: usize = out.split_whitespace().nth(1).unwrap().parse().unwrap();
     assert!(files > 1000, "{out}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -192,7 +218,7 @@ fn a_ready_worker_that_will_not_take_the_job_gives_way_to_the_original() {
     // Sol r6: readiness is checked before submission; a full queue or a
     // process gone since the check runs GNU's definition, not an error.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let (scratch, project) = fixture_project("ready");
+    let (_temp, project) = fixture_project("ready");
     // The commands remember the project; the list stays in the private HOME.
     let script = format!("(progn {PREAMBLE} (require 'project) (load {module:?}) (setq romacs-project-isolate 'source)
       ;; The worker path, whatever the fixture's size.
@@ -217,7 +243,6 @@ fn a_ready_worker_that_will_not_take_the_job_gives_way_to_the_original() {
     let (ok, out, err) = batch(&script, &project);
     assert!(ok, "batch failed: {err}");
     assert_eq!(out.trim(), "(ready t full ((original-file nil) (original-regexp \"x\")) still-ready t dead ((original-file nil) (original-regexp \"x\")) live nil)", "{err}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -228,7 +253,7 @@ fn a_small_project_enumerates_in_the_session_and_its_time_is_recorded() {
     // `project-files' call is timed for the next decision. (The threshold
     // is set, not let-bound: it is special only once the module loads.)
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let (scratch, project) = fixture_project("inline");
+    let (_temp, project) = fixture_project("inline");
     let script = format!("(progn {PREAMBLE} (require 'project) (load {module:?}) (setq romacs-project-isolate 'source)
       (setq project-list-file (expand-file-name \"projects.eld\" (getenv \"HOME\")))
       (let* ((pr (project-current nil {dir:?}))
@@ -248,7 +273,6 @@ fn a_small_project_enumerates_in_the_session_and_its_time_is_recorded() {
     let (ok, out, err) = batch(&script, &project);
     assert!(ok, "batch failed: {err}");
     assert_eq!(out.trim(), "(index t small t none nil unrecorded nil inline original recorded t slow nil live nil)", "{err}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -258,7 +282,7 @@ fn a_worker_search_leaves_its_xref_window_selected_as_gnus_does() {
     // the buffer searched from, and *xref* is current, so the keys read
     // next are its. The worker's continuation ends the same way.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let (scratch, project) = fixture_project("xref");
+    let (_temp, project) = fixture_project("xref");
     let script = format!("(progn {PREAMBLE} (require 'project) (load {module:?}) (setq romacs-project-isolate 'source)
       (setq project-list-file (expand-file-name \"projects.eld\" (getenv \"HOME\")))
       (let* ((pr (project-current nil {dir:?}))
@@ -281,7 +305,6 @@ fn a_worker_search_leaves_its_xref_window_selected_as_gnus_does() {
     let (ok, out, err) = batch(&script, &project);
     assert!(ok, "batch failed: {err}");
     assert_eq!(out.trim(), "(returned nil)(selected t t moved t order t t)", "{err}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -467,8 +490,9 @@ fn a_worker_handed_the_batch_world_refuses_it_and_the_next_boots_from_source() {
     let exe = Path::new(installed::romacs());
     let installed = exe.with_file_name("romacs-vm-gui.worlds");
     // Beside the installation: a hard link stays on its filesystem.
-    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("isolates-gnu-{}-batch-world", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let beside = Path::new(env!("CARGO_TARGET_TMPDIR")).canonicalize().unwrap();
+    let temp = tempfile::Builder::new().prefix("isolates-gnu-batch-world-").tempdir_in(beside).unwrap();
+    let scratch = temp.path().to_path_buf();
     std::fs::create_dir_all(scratch.join("home")).unwrap();
     // This build's batch world, by the key its preparation reports: the
     // installation may keep an earlier build's beside it.
@@ -499,7 +523,6 @@ fn a_worker_handed_the_batch_world_refuses_it_and_the_next_boots_from_source() {
         // The next job runs from source, and its future says so (romacs#362).
         assert_eq!(out.trim(), format!("({first} nil t (3 t))"), "zygotes {zygotes}: {err}");
     }
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// A worker exec'd after its executable was replaced by another build's
@@ -514,8 +537,8 @@ fn a_worker_handed_the_batch_world_refuses_it_and_the_next_boots_from_source() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_worker_whose_executable_was_replaced_refuses_its_spawners_world() {
-    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("isolates-gnu-{}-replaced", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let temp = disk_tempdir("isolates-gnu-replaced-");
+    let scratch = temp.path().to_path_buf();
     std::fs::create_dir_all(scratch.join("home")).unwrap();
     std::fs::create_dir_all(scratch.join("bin")).unwrap();
     std::fs::create_dir_all(scratch.join("share")).unwrap();
@@ -551,7 +574,6 @@ fn a_worker_whose_executable_was_replaced_refuses_its_spawners_world() {
     let (ok, out, err) = spawn(&want);
     assert!(ok, "batch failed: {err}");
     assert_eq!(out.trim(), "(isolate-world-unavailable t)", "{err}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]

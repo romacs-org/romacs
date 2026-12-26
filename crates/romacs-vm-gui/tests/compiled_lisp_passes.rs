@@ -5,10 +5,13 @@
 //! refused.  Folding keeps a value the store cannot hold out of it.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
 #[path = "support/compiled_uses.rs"]
 mod compiled_uses;
+use disk_tempdir::disk_tempdir;
 use compiled_uses::uses;
 use std::path::Path;
 use std::process::Command;
@@ -50,8 +53,8 @@ fn session(root: &Path, compiled: bool) -> String {
 
 #[test]
 fn a_file_compiled_with_the_passes_answers_as_its_source() {
-    let root = std::env::temp_dir().join(format!("romacs-compiled-passes-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compiled-passes-");
+    let root = temp.path().to_path_buf();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-pass.el"), PASSES).unwrap();
@@ -62,5 +65,4 @@ fn a_file_compiled_with_the_passes_answers_as_its_source() {
     assert_eq!(session(&root, true), source);
     // The file was compiled into the store, not refused and read as source.
     assert!(uses(&root.join("store"), "/lib/t-pass.el") > 0, "t-pass.el was not run compiled");
-    let _ = std::fs::remove_dir_all(&root);
 }

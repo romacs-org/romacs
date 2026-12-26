@@ -24,6 +24,9 @@ Keep the root free of .el files. Keep library names stable when moving files.
   `(put 'FUNCTION 'romacs-lint-cost '(wait . "waits for the helper"))`. For a
   hook of yours that runs often, `(put 'HOOK 'romacs-lint-hot "on every event")`.
   Lint then warns callers in other files. Kinds: `lisp/elisp/tools/romacs-lint-reach.el`.
+- Mark a file of pure functions `;; Purity: core` in its header. Lint then holds
+  it to values in, values out: no state read or changed, no signal. The rule
+  and what it cannot see: `lisp/elisp/tools/romacs-lint-pure.el`.
 - Use named faces inheriting theme faces for status and mode-line text.
   Name commands in hints, messages and popups. Resolve keys live from the
   showing buffer's maps in `help-key-binding`. Use `romacs-key-hints` from

@@ -84,3 +84,23 @@ fn circular_window_lists_are_recorded_and_return() {
     let printed = received.recv_timeout(std::time::Duration::from_mins(1)).expect("a circular window list hangs the record's walk");
     assert_eq!(printed, "(t t t t t)");
 }
+
+/// `window-discard-buffer-from-window` splices the window's lists in place,
+/// as a kill does: a list Lisp holds stays the window's. It refuses a
+/// circular one, which has no end to splice to.
+#[test]
+fn discarding_a_buffer_keeps_the_windows_own_lists() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    assert_eq!(printed(&mut vm, r#"(let* ((w (selected-window)) (a (get-buffer-create "wd-a")) (b (get-buffer-create "wd-b"))
+             (next (list a b a)) (prev (list (list a 1 1) (list b 1 1))))
+        (set-window-next-buffers w next)
+        (set-window-prev-buffers w prev)
+        (window-discard-buffer-from-window b w)
+        (list (eq next (window-next-buffers w)) (equal next (list a a))
+              (eq prev (window-prev-buffers w)) (equal prev (list (list a 1 1)))
+              (progn (setcdr (cdr next) next)
+                     (condition-case nil (window-discard-buffer-from-window b w) (error 'refused)))))"#),
+        "(t t t t refused)");
+}

@@ -30,14 +30,12 @@ flate2.workspace = true
 libc.workspace = true
 resvg.workspace = true
 kurbo.workspace = true
-lyon.workspace = true
 romacs-display-protocol.workspace = true
 romacs-model.workspace = true
 romacs-imaging.workspace = true
 romacs-logo.workspace = true
 romacs-motion.workspace = true
 romacs-font.workspace = true
-romacs-scene.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 romacs-dmabuf.workspace = true
@@ -50,6 +48,7 @@ romacs-test-fonts.workspace = true
 tracing-test.workspace = true
 image.workspace = true
 rustix.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

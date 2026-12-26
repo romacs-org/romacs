@@ -1,6 +1,7 @@
 //! Bounded-horizon regex search and match directly over `romacs_store::Text`
 //! chunks, eliminating the duplicate `SearchView`/`GapText` buffer copy.
 use crate::{line_events::Registers, regexp::SEARCH_MARGIN, text_access::TextRef};
+use romacs_core::bidi;
 use romacs_regex::{self as regex, Answer, CompiledPattern, Facts, Found, Quit, Stop};
 use romacs_store::{Cursor, Slice, Text};
 use std::cell::RefCell;
@@ -471,7 +472,7 @@ impl<'a> ChunkSearch<'a> {
     }
 }
 
-/// Zero-copy `romacs_core::bidi::BidiText` adapter over a `romacs_store::Text`.
+/// Zero-copy `bidi::BidiText` adapter over a `romacs_store::Text`.
 struct StoreBidiText<'a> {
     replacement: &'a dyn Fn(usize) -> Option<usize>,
     quit: &'a dyn Fn() -> bool,
@@ -486,7 +487,7 @@ impl ChunkSearch<'_> {
     /// Bidi probes use offsets relative to the accessible text. Keep a
     /// separate cursor for the reader while the matcher visits chunks.
     pub(super) fn with_bidi<T>(&mut self, queries: &[Query<'_>], replacement: &dyn Fn(usize) -> Option<usize>,
-        body: impl FnOnce(&dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> T {
+        body: impl FnOnce(&dyn bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> T {
         let Accessible { text, low, high, point, .. } = self.of;
         self.of.point = point.clamp(low, high);
         let mut cursor = text.cursor();
@@ -505,7 +506,16 @@ impl ChunkSearch<'_> {
     }
 }
 
-impl romacs_core::bidi::BidiText for StoreBidiText<'_> {
+impl StoreBidiText<'_> {
+    /// A place FOUND in the accessible text. Without one it was stopped, or
+    /// else the text knows none.
+    fn answer(&self, found: Option<usize>) -> Result<Option<usize>, bidi::Quit> {
+        let Some(at) = found else { return bidi::BidiText::poll(self).map(|()| None) };
+        Ok(Some(at - self.low))
+    }
+}
+
+impl bidi::BidiText for StoreBidiText<'_> {
     fn len(&self) -> usize { self.high - self.low }
     fn byte_at(&self, at: usize) -> Option<u8> {
         let abs = self.low + at;
@@ -535,7 +545,17 @@ impl romacs_core::bidi::BidiText for StoreBidiText<'_> {
     fn chars_in(&self, start: usize, end: usize) -> usize {
         if start >= end { 0 } else { self.text.char_of_byte(self.low + end) - self.text.char_of_byte(self.low + start) }
     }
-    fn opens_ltr(&self, lines: Range<usize>) -> bool {
-        self.text.opens_ltr(self.low + lines.start..self.low + lines.end, |_| !(self.quit)())
+    fn last_blank(&self, range: Range<usize>) -> Result<Option<usize>, bidi::Quit> {
+        self.answer(self.text.last_blank(self.low + range.start..self.low + range.end, |_| !(self.quit)()))
     }
+    fn last_letter(&self, at: usize) -> Result<Option<usize>, bidi::Quit> {
+        self.answer(self.text.last_letter(self.low..self.low + at, |_| !(self.quit)()))
+    }
+    fn letterless(&self, at: usize, chars: usize) -> Result<usize, bidi::Quit> {
+        let from = self.low + at;
+        let to = self.text.byte_of_char(self.text.char_of_byte(from).saturating_add(chars));
+        let end = self.text.letterless(from..to.min(self.high), |_| !(self.quit)());
+        Ok(self.answer(end)?.unwrap_or(at))
+    }
+    fn poll(&self) -> Result<(), bidi::Quit> { if (self.quit)() { Err(bidi::Quit) } else { Ok(()) } }
 }

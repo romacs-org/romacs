@@ -273,17 +273,33 @@ def _worktree_touches_vm_lisp(root: Path) -> bool:
         return False
 
 
-def resolve_nix_mesa(tools_dir: Path, env: dict[str, str]) -> Path | None:
-    """Locate Nix Mesa for a Nix-packaged labwc so WLR_RENDERER=gles2 initializes EGL."""
+def resolve_nix_mesa(tools_dir: Path, env: dict[str, str], store: Path = Path('/nix/store')) -> Path | None:
+    """Locate Nix Mesa for a Nix-packaged labwc so WLR_RENDERER=gles2 initializes EGL.
+
+    The store may hold several: labwc loads only one built against its own glibc.
+    """
     if env.get('ROMACS_DISPLAY_MESA'):
         path = Path(env['ROMACS_DISPLAY_MESA']).expanduser().resolve()
         if (path / 'share/glvnd/egl_vendor.d/50_mesa.json').is_file():
             return path
     labwc = (tools_dir / 'labwc').resolve()
-    if not str(labwc).startswith('/nix/store/'):
+    if not labwc.is_relative_to(store):
         return None
-    matches = sorted(Path('/nix/store').glob('*-mesa-*/share/glvnd/egl_vendor.d/50_mesa.json'))
-    return matches[-1].parents[3] if matches else None
+    glibc = _nix_glibc(labwc)
+    found = [vendor.parents[3] for vendor in store.glob('*-mesa-*/share/glvnd/egl_vendor.d/50_mesa.json')]
+    # Newest first: a store name is a hash, then the package and its version.
+    found.sort(key=lambda mesa: mesa.name.partition('-')[2], reverse=True)
+    return next((mesa for mesa in found
+                 if glibc and _nix_glibc(mesa / 'lib/libEGL_mesa.so.0') == glibc), None)
+
+
+def _nix_glibc(binary: Path) -> bytes | None:
+    """The store path of the glibc BINARY is linked against, or None."""
+    try:
+        found = re.search(rb'/nix/store/[a-z0-9]{32}-glibc-[0-9][0-9.-]*', binary.read_bytes())
+    except OSError:
+        return None
+    return found and found[0]
 
 
 def _apply_renderer_env(env: dict[str, str], gpu: bool, wlr_env: tuple[tuple[str, str], ...],

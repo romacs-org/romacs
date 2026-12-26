@@ -30,8 +30,7 @@
       ;; It stopped there.
       (should-not romacs-init-load-tests--b))
     (should (string-match-p "romacs-init-load-tests--broken()" romacs-init--backtrace))
-    (when (fboundp 'romacs--loads-in-progress)
-      (should (string-prefix-p (format "In %s, line 4 (form 3)" init) romacs-init--backtrace)))))
+    (should (string-prefix-p (format "In %s, line 4 (form 3)" init) romacs-init--backtrace))))
 
 (ert-deftest romacs-init-load-a-syntax-error-and-a-missing-package-stop-it ()
   (romacs-init-load-tests--with "(setq romacs-init-load-tests--a 1)\n(setq romacs-init-load-tests--b (\n"

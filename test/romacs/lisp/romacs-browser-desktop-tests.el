@@ -278,21 +278,28 @@
   (romacs-browser-desktop-tests--reopen nil)
   (romacs-browser-desktop-tests--reopen t))
 
-(ert-deftest romacs-browser-desktop-helper-failure ()
-  "A helper startup failure leaves the restored address retryable in place."
+(defun romacs-browser-desktop-tests--helper-failure (early)
+  "A helper startup failure leaves the restored address retryable in place.
+With EARLY, the start has failed before the page's buffer is set up."
   (romacs-browser-tests--with-stub
     (save-window-excursion
       (let* ((warm-restart-activate-functions nil)
              (url "http://[::1]:8000/retry")
              (record (plist-put (romacs-browser-desktop-tests--saved url)
                                 :misc (list :url url :zoom 0.5)))
-             (buffer (romacs-browser-desktop-tests--restore record)))
+             (buffer (romacs-browser-desktop-tests--restore record))
+             failed)
         (unwind-protect
             (progn
               (romacs-browser-shutdown)
               (switch-to-buffer buffer)
-              (let ((romacs-browser-cef-path (list (expand-file-name "missing" dir))))
+              (let ((romacs-browser-cef-path (list (expand-file-name "missing" dir)))
+                    (romacs-browser-opened-functions
+                     (if early
+                         (list (lambda (page) (setq failed (plist-get (romacs-browser-wait-load page 10) :dead))))
+                       romacs-browser-opened-functions)))
                 (should-not (warm-restart--activate))
+                (should (eq failed early))
                 (should (romacs-browser-tests--until
                          (lambda () (string-match-p "g opens it again" (buffer-string))))))
               (should (equal (plist-get (romacs-browser-desktop-tests--record buffer) :misc)
@@ -303,6 +310,11 @@
                 (should (eq (romacs-browser-page-buffer romacs-browser-page) buffer))
                 (should (equal (plist-get (romacs-browser-wait-load romacs-browser-page 10) :url) url))))
           (kill-buffer buffer))))))
+
+(ert-deftest romacs-browser-desktop-helper-failure ()
+  "The start fails after the page's buffer is set up, or before."
+  (romacs-browser-desktop-tests--helper-failure nil)
+  (romacs-browser-desktop-tests--helper-failure t))
 
 (provide 'romacs-browser-desktop-tests)
 ;;; romacs-browser-desktop-tests.el ends here
