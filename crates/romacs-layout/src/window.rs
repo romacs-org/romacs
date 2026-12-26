@@ -297,6 +297,7 @@ fn validate_prefixes(snapshot: &WindowSnapshot) -> Result<(), String> {
 /// Line numbers take each row's first glyphs, its line's label or as many
 /// blanks, in cells of their face: the gutter's width at BYTE, the label
 /// when a row starting there starts its line, whether it is point's line.
+#[inline]
 pub(crate) fn gutter(line_numbers: Option<&LineNumbers>, cell: f32, byte: usize) -> (f32, Option<&str>, bool) {
     let Some(numbers) = line_numbers else { return (0.0, None, false) };
     let at = numbers.labels.partition_point(|(b, ..)| *b <= byte);
