@@ -38,6 +38,8 @@ pub(super) struct HeaderKey {
     faces: (u64, u64),
     columns: usize,
     stamp: u64,
+    /// `HostLisp::ended`: what a quit cut short is not kept.
+    ended: u64,
     buffer: (u64, u64, [bool; 3]),
     mode: (Content, Content, (u64, u64, Content)),
     vars: Vec<Content>,
@@ -187,7 +189,7 @@ impl Vm {
         }
         Ok(HeaderKey {
             look, spec: state.spec_epoch, icons: state.icon_epoch, faces: (self.display_state.face_revision, table.id()), columns,
-            stamp: self.mode_line_stamp(buf), buffer: self.header_buffer_facts(buf)?,
+            stamp: self.mode_line_stamp(buf), ended: self.mutator.host_lisp.ended, buffer: self.header_buffer_facts(buf)?,
             mode: (self.bar_known(Known::ModeName, buf).map(|v| self.content_key(v))?, self.bar_known(Known::VcMode, buf).map(|v| self.content_key(v))?, self.buffer_process_key(buf)),
             vars, frame_wide, motion, header_line: (placement, format),
         })

@@ -121,9 +121,39 @@ F7 then says whether the session is usable.  No quit enters the debugger."
     (set-window-start nil start))
   (funcall turn t))
 
+(defun quit-test-early (turn)
+  "As `quit-test-shown' of TURN, with no call long enough to be stuck."
+  (setq romacs--set-aside-after 3600)
+  (quit-test-shown turn))
+
 (defun quit-test-header-line (on)
   "Have a header line that runs away, if ON."
   (setq header-line-format (and on '((:eval (quit-test-run-away))))))
+
+(defvar romacs--set-aside-after)
+
+(defun quit-test-pane-header (on)
+  "Have the default pane header show a form that runs away, if ON."
+  (unless (bound-and-true-p romacs-pane-header-mode) (quit-test-say "no pane header"))
+  (setq-local mode-line-misc-info (and on '((:eval (quit-test-run-away))))))
+
+(defun quit-test-command ()
+  "Expand a mode line that runs away, inside a command.
+A C-g left over would be the next key."
+  (interactive)
+  (keymap-global-set "C-g" (lambda () (interactive) (quit-test-say "another C-g")))
+  (let ((how "command quit"))
+    (unwind-protect
+        (progn (format-mode-line '((:eval (quit-test-run-away))))
+               (setq how "command went on"))
+      (quit-test-say how))))
+
+(defun quit-test-in-command (on)
+  "Have `quit-test-command' run by a key, if ON."
+  (when on
+    (setq debug-on-quit nil)
+    (keymap-global-set "<f8>" #'quit-test-command)
+    (setq unread-command-events '(f8))))
 
 (defun quit-test-fontify (start)
   "Run away at START, and signal a quit again as `jit-lock-function' does."
@@ -156,8 +186,13 @@ F7 then says whether the session is usable.  No quit enters the debugger."
     ("waiting"
      (add-hook 'pre-redisplay-functions #'quit-test-wait)
      (run-with-timer 2 nil #'quit-test-count))
-    ("header-line" (quit-test-shown #'quit-test-header-line))
-    ("fontification" (quit-test-shown #'quit-test-fontification))
+    ("command" (quit-test-shown #'quit-test-in-command))
+    ("header-line" (quit-test-early #'quit-test-header-line))
+    ("pane-header" (quit-test-early #'quit-test-pane-header))
+    ("fontification" (quit-test-early #'quit-test-fontification))
+    ("stuck-pane-header"
+     (setq quit-test-silence 1.2)
+     (quit-test-shown #'quit-test-pane-header))
     ("stuck-header-line"
      (setq quit-test-silence 1.2)
      (quit-test-shown #'quit-test-header-line))
