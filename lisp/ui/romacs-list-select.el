@@ -34,6 +34,16 @@
   "The rows at point of the other windows showing the buffer, those that
 have one, each shown in its window alone: ((WINDOW . OVERLAY) ...).")
 
+;; As the selection moves, and as the buffer is shown in or taken from the
+;; selected window.  `romacs-list--closed' sees to a window that is deleted.
+(defconst romacs-list--selection-hooks
+  '((post-command-hook . romacs-list--sync-selection)
+    (window-selection-change-functions . romacs-list--focus)
+    (window-buffer-change-functions . romacs-list--focus)
+    (window-scroll-functions . romacs-list--scrolled)
+    (change-major-mode-hook . romacs-list--clear-selection))
+  "What shows the row at point of a buffer: (HOOK . FUNCTION), local to it.")
+
 (defun romacs-list-select-setup (function)
   "Show the row at point of this buffer as a box, in each window showing it.
 FUNCTION says which: it is called with point where a window's is, and with
@@ -42,16 +52,13 @@ bounds and its `romacs-block', whose `:id' is the row's own, and may add a
 face for what it covers.  It returns nil where there is no row.  It runs
 after each command, so there it should be quick: nothing else is done.
 A view that draws itself anew without a command then calls
-`romacs-list-highlight'.  Leaving the major mode ends it."
+`romacs-list-highlight'.  Leaving the major mode ends it, and so does a
+FUNCTION of nil."
   (require 'romacs-ui-card)
   (setq romacs-list--at-point function)
-  (add-hook 'post-command-hook #'romacs-list--sync-selection nil t)
-  ;; As the selection moves, and as the buffer is shown in or taken from
-  ;; the selected window.
-  (add-hook 'window-selection-change-functions #'romacs-list--focus nil t)
-  (add-hook 'window-buffer-change-functions #'romacs-list--focus nil t)
-  (add-hook 'window-scroll-functions #'romacs-list--scrolled nil t)
-  (add-hook 'change-major-mode-hook #'romacs-list--clear-selection nil t))
+  (pcase-dolist (`(,hook . ,shows) romacs-list--selection-hooks)
+    (if function (add-hook hook shows nil t) (remove-hook hook shows t)))
+  (unless function (romacs-list--clear-selection)))
 
 (defun romacs-list--clear-selection ()
   "Take the row at point of each window off."
@@ -67,9 +74,9 @@ changed is: the rest of its rows need no new look."
 
 (defun romacs-list--show (overlay window focused)
   "Show the row at point in WINDOW alone, FOCUSED or not, by OVERLAY or a new
-one, and return that.  Off a row, and where it is still to come, OVERLAY
-goes, and nothing is returned."
-  (if-let* (((not (romacs-list-pending-p window))) (row (funcall romacs-list--at-point focused)))
+one, and return that.  Off a row, where it is still to come, and without a
+WINDOW, OVERLAY goes, and nothing is returned."
+  (if-let* ((window) ((not (romacs-list-pending-p window))) (row (funcall romacs-list--at-point focused)))
       (pcase-let ((`(,start ,end ,block ,face) row))
         (cond ((null overlay) (setq overlay (make-overlay start end nil t nil)))
               ((not (and (eql start (overlay-start overlay)) (eql end (overlay-end overlay))))
@@ -80,10 +87,11 @@ goes, and nothing is returned."
     (when overlay (delete-overlay overlay))))
 
 (defun romacs-list--sync-selection ()
-  "Show the row at point, the only one its window shows: a command may run
-in a window selected for it alone, as a drawer's, and no window change
-function then says that it is."
-  (let ((overlay (romacs-list--show romacs-list--selection-ov (selected-window) t)))
+  "Show the row at point, the only one its window shows, or none when the
+selected window does not show this buffer.  A command may run in a window
+selected for it alone, as a drawer's, and no window change function then
+says that it is."
+  (let ((overlay (romacs-list--show romacs-list--selection-ov (and (eq (window-buffer) (current-buffer)) (selected-window)) t)))
     (unless (eq overlay romacs-list--selection-ov) (setq romacs-list--selection-ov overlay)))
   (when romacs-list--inactive-ovs (romacs-list--unfocus (romacs-list--other-windows))))
 
@@ -107,9 +115,17 @@ function then says that it is."
   "Show the row at point of the selected window, when that shows the buffer,
 as no command may have moved it there, and those of its other windows.  A
 window change function, which runs in the buffer."
-  (if (eq (window-buffer (selected-window)) (current-buffer)) (romacs-list--sync-selection)
-    (when romacs-list--selection-ov (overlay-put romacs-list--selection-ov 'window (selected-window))))
+  (romacs-list--sync-selection)
   (romacs-list--unfocus (romacs-list--other-windows)))
+
+(defun romacs-list--closed (&rest _)
+  "Leave no row at point of a window that was deleted: the hooks local to a
+buffer say nothing of its last one.  A global window change function."
+  (dolist (buffer (buffer-list))
+    (when (or (buffer-local-value 'romacs-list--selection-ov buffer) (buffer-local-value 'romacs-list--inactive-ovs buffer))
+      (with-current-buffer buffer (romacs-list--focus)))))
+
+(add-hook 'window-buffer-change-functions #'romacs-list--closed)
 
 (defun romacs-list--scrolled (window _start)
   "Move the row at point of WINDOW, unfocused, with its point: scrolling
@@ -251,12 +267,9 @@ row at point itself marks it again here, as a draw replaced its text.")
 
 (defun romacs-list-highlight ()
   "Show the row at point now, in each window: after a draw that no command
-made, none does.  Not from a buffer the selected window does not show, as
-`hl-line-mode's highlight follows that window: it would take it from there,
-but for a multi-line list's own, as its first window shows it.  Then run
+made, none does.  `hl-line-mode's highlight follows the selected window,
+and is not taken from there by a list it does not show.  Then run
 `romacs-list-highlight-hook'."
-  (when (and romacs-list-multiline (not (eq (window-buffer) (current-buffer))))
-    (romacs-list--sync-selection))
   (when (derived-mode-p 'romacs-list-mode) (romacs-list--focus-line))
   (when romacs-list--at-point (romacs-list--focus))
   (run-hooks 'romacs-list-highlight-hook))
