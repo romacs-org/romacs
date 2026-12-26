@@ -307,4 +307,27 @@
             (if (buffer-live-p text) (kill-buffer text)))
           (should (equal (with-current-buffer other (buffer-string)) "aaaaaa")))))))
 
+;; The body of `combine-change-calls' too is for the buffer it began in.
+(ert-deftest change-native-combine-change-calls-stays-in-its-buffer ()
+  (dolist (kill '(nil t))
+    (with-temp-buffer
+      (insert "other")
+      (let ((other (current-buffer)) (text (generate-new-buffer " *change-native-combine-calls*" t)) (after nil))
+        (unwind-protect
+            (with-current-buffer text
+              (insert "abcdef")
+              (add-hook 'before-change-functions
+                        (lambda (&rest _) (set-buffer other) (if kill (kill-buffer text))) nil t)
+              (add-hook 'after-change-functions
+                        (lambda (&rest args) (push args after) (set-buffer other)) nil t)
+              (let ((change (lambda () (combine-change-calls 2 5 (delete-region 2 4)))))
+                (if kill
+                    (should-error (funcall change))
+                  (funcall change)
+                  (should (eq (current-buffer) text))
+                  (should (equal (buffer-string) "adef"))
+                  (should (equal after '((2 3 3)))))))
+          (if (buffer-live-p text) (kill-buffer text)))
+        (should (equal (with-current-buffer other (buffer-string)) "other"))))))
+
 ;;; change-native-tests.el ends here
