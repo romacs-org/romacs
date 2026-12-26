@@ -6,7 +6,9 @@
 ;; What was last selected, in any program, a middle click pastes.  Romacs
 ;; offers its own once the selecting ends: `romacs-primary-delay' after the
 ;; region last moved, or as it is deactivated, whichever comes first, and
-;; once only, so another program's later selection is not taken back.
+;; once only, so another program's later selection is not taken back.  A
+;; change copies nothing: a region selected and changed within the delay is
+;; not offered.
 ;;
 ;; A paste waits for the program that owns the text and holds nothing up:
 ;; it marks its place, asks, and inserts when the answer comes.  What is
@@ -31,105 +33,69 @@ character takes up to four bytes.")
 (defvar romacs-primary--timer nil
   "The idle timer that offers the region, while one may be active.")
 
-(defvar romacs-primary--offered nil
-  "What was offered of each region still active: a list of (BUFFER TEXT REGION).
-REGION is (START END TICK), TICK being the buffer's when it was offered.")
+(defvar-local romacs-primary--tick nil
+  "The buffer's change count as its active region was last looked at, or nil.")
 
-(defvar romacs-primary--size nil
-  "How many characters the region held when the command that runs began.")
+(defvar-local romacs-primary--offered nil
+  "What was offered of the active region: ((START END TICK) . TEXT), or nil.")
 
-(defun romacs-primary--region ()
-  "The region that may be offered, as (START END TICK), or nil."
+(defun romacs-primary-offer ()
+  "Offer the region to other programs, unless what it holds was offered."
   (when (and (region-active-p)
              (if (eq select-active-regions 'only) (eq (car-safe transient-mark-mode) 'only) select-active-regions)
              (<= 1 (- (region-end) (region-beginning)) romacs-primary-limit))
-    (list (region-beginning) (region-end) (buffer-chars-modified-tick))))
+    (let ((region (list (region-beginning) (region-end) (buffer-chars-modified-tick))))
+      (unless (equal region (car romacs-primary--offered))
+        (let ((text (funcall region-extract-function nil)) (last (cdr romacs-primary--offered)))
+          (setq romacs-primary--offered (cons region text))
+          (unless (or (equal text last) (not (<= 1 (length text) romacs-primary-limit)))
+            (gui-set-selection 'PRIMARY text)
+            (with-demoted-errors "Error in post-select-region-hook: %S"
+              (run-hook-with-args 'post-select-region-hook text))))))))
 
-(defun romacs-primary--due ()
-  "The region that is still to be offered, as (START END TICK), or nil."
-  (when-let* ((region (romacs-primary--region))
-              ((not (equal region (nth 2 (assq (current-buffer) romacs-primary--offered))))))
-    region))
-
-(defun romacs-primary-offer (&optional before)
-  "Offer the region to other programs, unless what it holds was offered.
-BEFORE is what `saved-region-selection' held, if a change saved it.  It is
-the region only if the command had not moved point before its first change."
-  (when-let* ((region (if before (and (stringp before) (eql (length before) romacs-primary--size)) (romacs-primary--due)))
-              (text (or before (funcall region-extract-function nil)))
-              ((<= 1 (length text) romacs-primary-limit))
-              (last (or (nth 1 (assq (current-buffer) romacs-primary--offered)) t)))
-    (setf (alist-get (current-buffer) romacs-primary--offered) (list text (unless before region)))
-    (unless (equal text last)
-      (gui-set-selection 'PRIMARY text)
-      (run-hook-with-args 'post-select-region-hook text))))
-
-(defun romacs-primary--forget ()
-  "Forget what was offered of the regions that are no more.
-The next region there is then offered whatever it holds."
-  (setq romacs-primary--offered
-        (seq-filter (lambda (offered) (and (buffer-live-p (car offered)) (buffer-local-value 'mark-active (car offered))))
-                    romacs-primary--offered)))
+(defun romacs-primary-offer-last ()
+  "Offer the region as it ends, unless its buffer changed since it was looked at."
+  (when (eql romacs-primary--tick (buffer-chars-modified-tick)) (romacs-primary-offer)))
 
 (defun romacs-primary--idle ()
   "Offer the selected window's region; without one, stop looking."
   (with-current-buffer (window-buffer)
     (cond (track-mouse nil)             ; still dragging
-          ((region-active-p) (romacs-primary-offer) (romacs-primary--spare))
-          (t (cancel-timer romacs-primary--timer)
-             (setq romacs-primary--timer nil)
-             (romacs-primary--forget)))))
-
-(defun romacs-primary--spare ()
-  "Have the next change save the region only if it is still to be offered.
-A change copies it while `saved-region-selection' is nil."
-  (setq saved-region-selection (not (romacs-primary--due))))
-
-(defun romacs-primary--command ()
-  "A command begins: what was saved before is not its region."
-  (romacs-primary--spare)
-  (setq romacs-primary--size (and mark-active (mark t) (abs (- (point) (mark t))))))
+          ((region-active-p)
+           (setq romacs-primary--tick (buffer-chars-modified-tick))
+           (romacs-primary-offer))
+          (romacs-primary--timer
+           (cancel-timer romacs-primary--timer)
+           (setq romacs-primary--timer nil)))))
 
 (defun romacs-primary--watch ()
-  "Look for the end of the selecting that began."
-  (add-hook 'pre-command-hook #'romacs-primary--command)
+  "Look for the end of the selecting that began.
+Coming back to a buffer whose region is still active gets here too."
+  (unless romacs-primary--tick (setq romacs-primary--tick (buffer-chars-modified-tick)))
   (unless (or romacs-primary--timer (not (display-selections-p)))
     (setq romacs-primary--timer (run-with-idle-timer romacs-primary-delay t #'romacs-primary--idle))))
 
 (defun romacs-primary--ended ()
-  "The region is active no more, or not until its command sets it again, as
-`mouse-set-region' does: what was offered of it still was."
-  (remove-hook 'pre-command-hook #'romacs-primary--command))
+  "The region is active no more: the next one is offered whatever it holds."
+  (setq romacs-primary--tick nil romacs-primary--offered nil))
 
 (add-hook 'activate-mark-hook #'romacs-primary--watch)
 (add-hook 'deactivate-mark-hook #'romacs-primary--ended)
 
-(defvar romacs-primary--asked nil
-  "What waits for the primary selection's text: `romacs-primary-ask''s USEs.")
-
 (defun romacs-primary-ask (use)
   "Call USE with the primary selection's text once its owner gives it.
-Return at once.  With no text, or an error in USE, say so.  A \`C-g' typed
-meanwhile drops it."
-  (push use romacs-primary--asked)
-  (add-hook 'pre-command-hook #'romacs-primary--drop)
+Return at once.  With no text, or an error in USE, say so."
   (run-at-time 0 nil #'romacs-primary--deliver use))
-
-(defun romacs-primary--drop ()
-  "Drop what waits for the primary selection's text if the command is a quit."
-  (when (eq last-input-event ?\C-g) (setq romacs-primary--asked nil))
-  (unless romacs-primary--asked (remove-hook 'pre-command-hook #'romacs-primary--drop)))
 
 (defun romacs-primary--deliver (use)
   "Wait for the primary selection's text and call USE with it.
 Wait in a buffer of its own: a buffer some turn waits in cannot be killed."
   (condition-case error
       (let ((text (with-temp-buffer (romacs-pgtk-primary))))
-        (cond ((not (memq use romacs-primary--asked)))
-              ((member text '(nil "")) (message "Nothing pasted: nothing is selected"))
-              (t (funcall use text))))
-    ((error quit) (message "Nothing pasted: %s" (error-message-string error))))
-  (setq romacs-primary--asked (delq use romacs-primary--asked)))
+        (if (member text '(nil ""))
+            (message "Nothing pasted: nothing is selected")
+          (funcall use text)))
+    ((error quit) (message "Nothing pasted: %s" (error-message-string error)))))
 
 (defun romacs-primary-yank ()
   "Paste the primary selection at point once its owner gives it.
@@ -144,7 +110,6 @@ If point is still there, it moves past it and the mark is set before it."
   (with-current-buffer (marker-buffer place)
     (romacs--claim-text)                ; a `yank' may be waiting in it for its text
     (unless (<= (point-min) place (point-max)) (user-error "Its place is outside the narrowing"))
-    (setq last-command nil)             ; what \[yank-pop] would replace is no more the last
     (let ((there (= (point) place))
           (windows (seq-filter (lambda (window) (= (window-point window) place)) (get-buffer-window-list nil nil t))))
       (undo-boundary)
@@ -152,6 +117,7 @@ If point is still there, it moves past it and the mark is set before it."
         (goto-char place)
         (when there (push-mark nil t))
         (insert-for-yank text)
+        (setq last-command nil)         ; what \[yank-pop] would replace is no more the last
         (setq place (point)))
       (undo-boundary)
       (when there (goto-char place))

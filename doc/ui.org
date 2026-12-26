@@ -411,16 +411,16 @@ A middle click pastes what was last selected in any program (the desktop's
 primary selection), and what is selected in Romacs is offered to the others
 once the selecting ends: when the region rests for 0.1 s or its mark is
 deactivated.  Each selection is offered once, so it never takes back what
-another program selected since.  A region over 4 million characters is not
-offered.  =lisp/ui/romacs-primary.el= holds both sides.
+another program selected since.  A change copies nothing: a region selected
+and changed within that time is not offered, nor is one over 4 million
+characters.  =lisp/ui/romacs-primary.el= holds both sides.
 
 No paste may hold up the keys.  A middle click marks its place and asks; the
 text goes in there when its owner answers, before anything typed meanwhile.
 An owner that says nothing for a second, or a place that is gone or read-only
 by then or outside the narrowing, gets nothing pasted, and the echo area says
-why; =C-g= drops the paste.  In a terminal the text goes to the terminal
-clicked on.  =yank= waits for the clipboard's owner for a second at most, and
-=C-g= ends that wait at once.
+why.  In a terminal the text goes to the terminal clicked on.  =yank= waits for
+the clipboard's owner for a second at most, and =C-g= ends that wait at once.
 
 * Shared floating input primitive (=romacs-input=)
 

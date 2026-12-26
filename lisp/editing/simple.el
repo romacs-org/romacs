@@ -7286,7 +7286,7 @@ a mistake; see the documentation of `set-mark'."
 
 ;; Behind display-selections-p.
 
-(declare-function romacs-primary-offer "romacs-primary" (&optional before))
+(declare-function romacs-primary-offer-last "romacs-primary" ())
 
 (defun deactivate-mark (&optional force)
   "Deactivate the mark.
@@ -7303,15 +7303,8 @@ of the variable `transient-mark-mode'; if this causes Transient
 Mark mode to be disabled, don't change `mark-active' to nil or
 run `deactivate-mark-hook'."
   (when (or (region-active-p) force)
-    (when (and (if (eq select-active-regions 'only)
-		   (eq (car-safe transient-mark-mode) 'only)
-		 select-active-regions)
-               (not (eq deactivate-mark 'dont-save))
-	       (region-active-p)
-	       (display-selections-p))
-      ;; The var `saved-region-selection', if non-nil, is the text in
-      ;; the region prior to the last command modifying the buffer.
-      (romacs-primary-offer (prog1 saved-region-selection (setq saved-region-selection nil))))
+    (when (and (not (eq deactivate-mark 'dont-save)) (display-selections-p))
+      (romacs-primary-offer-last))
     (when mark-active (force-mode-line-update)) ;Refresh toolbar (bug#16382).
     (cond
      ((eq (car-safe transient-mark-mode) 'only)
@@ -9566,7 +9559,6 @@ During execution of Lisp code, this character causes a quit directly.
 At top-level, as an editor command, this simply beeps."
   (interactive)
   ;; Avoid adding the region to the window selection.
-  (setq saved-region-selection nil)
   (let (select-active-regions)
     (deactivate-mark))
   (if (fboundp 'kmacro-keyboard-quit)

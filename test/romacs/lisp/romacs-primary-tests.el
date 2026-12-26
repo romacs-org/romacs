@@ -14,7 +14,7 @@
 `offered' is what other programs were offered, newest first."
   (declare (indent 1))
   `(let ((offered nil) (asked nil) (given nil) (romacs-primary-tests--said nil)
-         (romacs-primary--offered nil) (romacs-primary--timer nil) (select-active-regions t) (transient-mark-mode t))
+         (romacs-primary--timer nil) (post-select-region-hook nil) (select-active-regions t) (transient-mark-mode t))
      (with-temp-buffer
        (save-window-excursion
          (set-window-buffer nil (current-buffer))
@@ -29,7 +29,7 @@
            (cl-flet ((answer (text) (setq given text) (apply (pop asked)))
                      (select (start end) (goto-char end) (push-mark start t t)))
              (ignore #'answer #'select)
-             (unwind-protect (progn ,@body) (romacs-primary--ended))))))))
+             ,@body))))))
 
 (ert-deftest romacs-primary-text-typed-meanwhile-stays-after-the-paste ()
   (romacs-primary-tests--with "one two"
@@ -62,7 +62,9 @@
   (romacs-primary-tests--with "text"
     (romacs-primary-yank)
     (setq buffer-read-only t)
-    (answer "new ")
+    (let ((last-command 'yank))
+      (answer "new ")
+      (should (eq last-command 'yank)))
     (setq buffer-read-only nil)
     (should (string-match-p "Nothing pasted.*read-only" (pop romacs-primary-tests--said)))
     (with-current-buffer (generate-new-buffer "gone")
@@ -96,7 +98,6 @@
     (let ((last-command 'yank))
       (answer "late ")
       (should (equal (buffer-substring (mark t) (point)) " yanked"))
-      (while asked (apply (pop asked)))
       (should-not last-command))
     (should (equal (buffer-string) "one late two three yanked"))))
 
@@ -120,45 +121,75 @@
     (should-not offered)
     (romacs-primary--idle)
     (should (equal offered '("one")))
-    ;; Another program selects now: no pause here and no end takes it back.
+    ;; Another program selects now: no pause here, no output put in its
+    ;; buffer and no end takes it back.
     (romacs-primary--idle)
-    ;; Nor does output put in its buffer, before a command or by one.
-    (dolist (began '(ignore romacs-primary--command))
-      (funcall began)
-      (save-excursion (goto-char (point-max)) (let (deactivate-mark) (insert " four")))
-      (romacs-primary--idle))
-    (should saved-region-selection)
-    ;; `mouse-set-region' ends the region and sets it again.
-    (deactivate-mark)
-    (select 1 4)
+    (save-excursion (goto-char (point-max)) (let (deactivate-mark) (insert " four")))
     (romacs-primary--idle)
     (should (equal offered '("one")))
-    ;; Selected anew after a while, the same text is this session's again.
-    (deactivate-mark)
-    (romacs-primary--idle)
-    (select 1 4)
-    (romacs-primary--idle)
     (goto-char 8)
     (romacs-primary--idle)
-    (should (equal offered '("one two" "one" "one")))
     (deactivate-mark)
+    (should (equal offered '("one two" "one")))
     (romacs-primary--idle)
     (should-not romacs-primary--timer)))
 
-(ert-deftest romacs-primary-a-selection-ended-at-once-is-offered-too ()
+(ert-deftest romacs-primary-the-same-text-selected-again-is-offered-again ()
+  (romacs-primary-tests--with "one two three"
+    (dotimes (_ 2)
+      (select 1 4)
+      (romacs-primary--idle)
+      (deactivate-mark))
+    (should (equal offered '("one" "one")))))
+
+(ert-deftest romacs-primary-a-selection-ended-at-once-is-offered-unless-changed ()
   (romacs-primary-tests--with "one two three"
     (select 5 8)
     (deactivate-mark)
     (should (equal offered '("two")))
-    (romacs-primary--idle)
-    ;; A command that changed the region first: what it held.
     (select 5 8)
-    (run-hooks 'pre-command-hook)
-    (delete-region 5 8)
-    (should (equal saved-region-selection "two"))
+    (upcase-region 5 8)
     (deactivate-mark)
-    (should (equal offered '("two" "two")))
-    (should-not saved-region-selection)))
+    (should (equal offered '("two")))
+    ;; Looked at since its buffer changed, one that grew is.
+    (select 1 4)
+    (upcase-region 9 14)
+    (romacs-primary--idle)
+    (goto-char 8)
+    (deactivate-mark)
+    (should (equal offered '("one TWO" "one" "two")))))
+
+(ert-deftest romacs-primary-a-change-in-a-region-copies-nothing ()
+  (romacs-primary-tests--with "one two three"
+    (let ((region-extract-function (lambda (_) (error "Copied"))) (buffer (current-buffer)))
+      (select 1 4)
+      (save-excursion (goto-char 2) (insert "x"))
+      (with-temp-buffer
+        (with-current-buffer buffer (save-excursion (goto-char 2) (insert "x"))))
+      (should (equal (buffer-string) "oxxne two three")))))
+
+(ert-deftest romacs-primary-a-killed-buffer-keeps-nothing ()
+  (romacs-primary-tests--with ""
+    (let* ((kept (make-hash-table :weakness 'key))
+           (region-extract-function (lambda (_) (let ((text (buffer-substring 1 4))) (puthash text t kept) text)))
+           (held (lambda () (garbage-collect) (hash-table-count kept))))
+      (with-current-buffer (generate-new-buffer "gone")
+        (insert "one two")
+        (select 1 4)
+        (romacs-primary-offer)
+        (should (= (funcall held) 1))
+        (kill-buffer))
+      (should (= (funcall held) 0)))))
+
+(ert-deftest romacs-primary-an-error-in-the-hook-stops-no-later-offer ()
+  (romacs-primary-tests--with "one two three"
+    (add-hook 'post-select-region-hook (lambda (_) (error "Broken")))
+    (select 1 4)
+    (romacs-primary--idle)
+    (goto-char 8)
+    (deactivate-mark)
+    (should-not mark-active)
+    (should (equal offered '("one two" "one")))))
 
 (ert-deftest romacs-primary-a-region-past-the-limit-is-not-copied ()
   (romacs-primary-tests--with "one two three"
@@ -166,8 +197,6 @@
       (cl-letf (((symbol-function 'region-end) (lambda () (+ 2 romacs-primary-limit))))
         (select 1 4)
         (romacs-primary--idle)))
-    (setq saved-region-selection (make-string (1+ romacs-primary-limit) ?x) romacs-primary--size (length saved-region-selection))
-    (deactivate-mark)
     (should-not offered)))
 
 (ert-deftest romacs-primary-own-text-keeps-its-properties ()

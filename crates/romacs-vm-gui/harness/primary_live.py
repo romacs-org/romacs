@@ -10,7 +10,6 @@ its text to itself, and `wl-paste' reads what Romacs offers.
   meanwhile what is typed while the owner is slow stays after the paste
   popped    M-y after a C-y that a late paste followed deletes nothing
   queued    nor after one whose own text came later than the paste's
-  dropped   C-g drops a paste whose owner has not answered yet
   silent    an owner that never answers pastes nothing, says so, and holds
             up neither the keys nor the next read
   gone      a paste whose buffer was killed goes nowhere
@@ -195,18 +194,6 @@ def queued(desk):
     return desk.text() == 'alpha slow clipbeta gamma\nsecond line\n'
 
 
-def dropped(desk):
-    desk.fresh()
-    owner = desk.own('late', '--primary')
-    owner.send_signal(signal.SIGSTOP)
-    desk.click(MIDDLE, 7)
-    desk.server.keys('-M', 'ctrl', '-k', 'g', '-m', 'ctrl')
-    time.sleep(.2)
-    owner.send_signal(signal.SIGCONT)
-    time.sleep(1)
-    return desk.text() == 'alpha beta gamma\nsecond line\n'
-
-
 def silent(desk):
     desk.fresh()
     desk.server.eval('(with-current-buffer "*Messages*" (let ((inhibit-read-only t)) (erase-buffer)))')
@@ -277,7 +264,7 @@ def journey(args, out):
         server.client('-n', str(server.file('a.txt')))
         server.keyboard_ready()
         desk = Desk(server)
-        steps = (offers, keeps, pastes, meanwhile, popped, queued, dropped, silent, gone, typed, yank)
+        steps = (offers, keeps, pastes, meanwhile, popped, queued, silent, gone, typed, yank)
         results = {}
         for step in steps:
             if args.only and step.__name__ not in args.only:
