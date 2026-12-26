@@ -34,7 +34,7 @@ pub(crate) enum Resume {
     Nil, Saved,
     InsertEdit, InsertNext, DeleteEdit,
     TranslateStart, TranslateNext, TranslateReplace,
-    TransposeSwap, PropertyEdit, CasifyEdit, CasifyWord, CasifyInterrupted, SubstEdit, DecompressModify, RowsEdit, ReplaceEdit, Overlays,
+    TransposeSwap, PropertyEdit, CasifyEdit, CasifyWord, CasifyInterrupted, SubstEdit, DecompressModify, RowsEdit, ReplaceEdit, Overlays, ReadPrepared, ReadSignalled,
 }
 
 /// An entry's outcome: done at once, with the before entry's PRESERVE and
@@ -44,11 +44,11 @@ pub(crate) enum Entered { Done(Value, Value), Called(Step) }
 
 impl Resume {
     /// Every continuation, each at its code.
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 20] = [
         Self::Nil, Self::Saved,
         Self::InsertEdit, Self::InsertNext, Self::DeleteEdit,
         Self::TranslateStart, Self::TranslateNext, Self::TranslateReplace,
-        Self::TransposeSwap, Self::PropertyEdit, Self::CasifyEdit, Self::CasifyWord, Self::CasifyInterrupted, Self::SubstEdit, Self::DecompressModify, Self::RowsEdit, Self::ReplaceEdit, Self::Overlays,
+        Self::TransposeSwap, Self::PropertyEdit, Self::CasifyEdit, Self::CasifyWord, Self::CasifyInterrupted, Self::SubstEdit, Self::DecompressModify, Self::RowsEdit, Self::ReplaceEdit, Self::Overlays, Self::ReadPrepared, Self::ReadSignalled,
     ];
     fn code(self) -> Value { Value::expect_fixnum(self as i64) }
     fn of(code: Value) -> Self { Self::ALL[code.saved_index()] }
@@ -72,6 +72,8 @@ impl Resume {
             Self::RowsEdit => super::insert_rows::hooked,
             Self::ReplaceEdit => super::insdel::replace_edit,
             Self::Overlays => super::insdel::overlays_found,
+            Self::ReadPrepared => super::insert_coding::prepared_read,
+            Self::ReadSignalled => super::insert_coding::signalled,
         }
     }
     /// The caller reads its text, where a quit can land, before the change

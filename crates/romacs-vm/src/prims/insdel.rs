@@ -52,11 +52,6 @@ fn lisp_operation(cx: &mut Leaf<'_>, name: &str, args: &[Value], then: Then) -> 
 // insert hooks prepare met. The registers are traced across the Lisp calls.
 const ARGS: usize = 5;
 
-/// The overlay hooks in `romacs--before-change`'s value (PRESERVE . OVERLAYS).
-pub(crate) fn found_overlays(cx: &Leaf<'_>, before: Value) -> Value {
-    cx.pair(before).map_or(Value::NIL, |(_, overlays)| overlays)
-}
-
 fn insert_family(cx: &mut Leaf<'_>, kind: i64, args: &[Value]) -> Next {
     let mut saved = cx.step_vec(&[Value::expect_fixnum(kind), Value::expect_fixnum(0), Value::NIL, Value::NIL, Value::NIL]);
     saved.extend_from_slice(args);
