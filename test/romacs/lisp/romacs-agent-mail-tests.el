@@ -238,13 +238,16 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
       (romacs-agent-mail-tests--error "mail_read" "message" reply "show" t "mode" "tree")
       (romacs-agent-mail-tests--error "mail_read" "message" "gone@example.org" "show" t)
       (should (one-window-p))
-      (let ((read (romacs-agent-mail--read (romacs-mcp--object "message" reply "show" t))))
-        (unwind-protect
-            (save-window-excursion
-              (let ((other (split-window-below)))
-                (should (romacs-mail-e2e--wait (nth 1 read)))
-                (should (eq original (window-buffer other)))))
-          (funcall (nth 3 read))))
+      (dolist (change '(split switch))
+        (save-window-excursion
+          (let* ((other (and (eq change 'switch) (split-window-below)))
+                 (read (romacs-agent-mail--read (romacs-mcp--object "message" reply "show" t))))
+            (unwind-protect
+                (progn
+                  (if other (select-window other) (split-window-below))
+                  (should (romacs-mail-e2e--wait (nth 1 read)))
+                  (should (equal (mapcar #'window-buffer (window-list)) (list original original))))
+              (funcall (nth 3 read))))))
       (dolist (field '("message" "thread" "message"))
         (let* ((one (equal field "message"))
                (data (romacs-agent-mail-tests--ok "mail_read" field (if one "<reply@example.org>" reply) "show" t))

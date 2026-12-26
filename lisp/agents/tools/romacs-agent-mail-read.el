@@ -19,6 +19,7 @@
 (require 'romacs-agent-mail-ops)
 
 (declare-function romacs-agent-rpc-object "romacs-agent-rpc" (&rest pairs))
+(declare-function romacs-layer-workspace-window "romacs-layer" (&optional frame))
 (declare-function romacs-mail-name-rows "romacs-mail" (result))
 (declare-function romacs-mail-find-view-buffer "romacs-mail-bridge" (thread &optional message))
 (declare-function romacs-mail-decode-body "romacs-mail-bridge" (msg &optional no-decrypt))
@@ -184,12 +185,18 @@ ROWS, and call ON-READY."
      "next_offset" (if (< (+ offset (length slice)) total) (+ offset (length slice)) :null)
      "messages" messages)))
 
+(defun romacs-agent-mail--workspace ()
+  "The window `romacs-display-buffer-beside' uses and the buffers on its frame."
+  (require 'romacs-layer)
+  (let ((anchor (romacs-layer-workspace-window)))
+    (cons anchor (mapcar #'window-buffer (window-list (window-frame anchor) 'nomini anchor)))))
+
 (defun romacs-agent-mail--read-messages (tid mid opts resolve reject waiting-p)
   "Read TID or MID with OPTS, showing MID only while WAITING-P holds."
   (let ((params (if mid
                     (romacs-agent-rpc-object "message" mid)
                   (romacs-agent-rpc-object "thread" tid)))
-        (windows (and mid (plist-get opts :show) (mapcar #'window-buffer (window-list))))
+        (workspace (and mid (plist-get opts :show) (romacs-agent-mail--workspace)))
         (words (plist-get opts :words)))
     (romacs-agent-mail--rpc
      "show" params
@@ -197,11 +204,11 @@ ROWS, and call ON-READY."
        (let ((msgs (append (or (gethash "messages" res) []) nil)))
          (cl-labels ((show-p ()
                        ;; A late reply must not replace a newer view.
-                       (and (funcall waiting-p) (equal windows (mapcar #'window-buffer (window-list)))))
+                       (and (funcall waiting-p) (equal workspace (romacs-agent-mail--workspace))))
                      (answer (matches)
                        (when (funcall waiting-p)
                          (funcall resolve (romacs-agent-mail--message-reply
-                                           tid msgs matches opts (and windows #'show-p))))))
+                                           tid msgs matches opts (and workspace #'show-p))))))
            (if (and words tid)
                (romacs-agent-mail--rpc
                 "filter" (romacs-agent-rpc-object "thread" tid "words" (vconcat words))
