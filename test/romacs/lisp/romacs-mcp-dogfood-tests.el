@@ -73,21 +73,25 @@
 
 (ert-deftest romacs-mcp-dogfood-observe-buffers ()
   (let* ((view (generate-new-buffer "*Message: Private subject*"))
-         (plain (get-buffer-create "plain-notes"))
-         (conversations (list view (get-buffer-create "*agent: a private chat*")
+         (html (generate-new-buffer "*Mail HTML: Private subject*"))
+         (plain (generate-new-buffer "plain-notes"))
+         (conversations (list view html (get-buffer-create "*agent: a private chat*")
                               (get-buffer-create "*-jabber-chat-someone@example.org*")
                               (get-buffer-create "*notmuch-search-inbox*"))))
     (unwind-protect
         (cl-flet ((names (&rest args)
                     (append (romacs-mcp-session--buffers (apply #'romacs-mcp--object args)) nil)))
           (with-current-buffer view (setq-local major-mode 'romacs-mail-show-mode))
+          (with-current-buffer plain (setq-local major-mode 'romacs-browser-mode))
+          (with-current-buffer html
+            (setq-local major-mode 'romacs-browser-mode romacs-mail-html-view-mode t))
           ;; By default only how many of each kind.
           (let* ((summary (romacs-mcp-session--buffers (romacs-mcp--object)))
                  (kinds (gethash "byKind" summary)))
             (should (hash-table-p summary))
             (should (>= (gethash "agent" kinds 0) 1))
             (should (>= (gethash "chat" kinds 0) 1))
-            (should (>= (gethash "mail" kinds 0) 2))
+            (should (>= (gethash "mail" kinds 0) 3))
             (should-not (string-search "someone@example.org" (json-serialize summary)))
             (should-not (string-search "Private subject" (json-serialize summary))))
           ;; Names when asked; conversations only when asked for.
@@ -99,8 +103,10 @@
               (should (member (buffer-name buffer) private))))
           (should (member (buffer-name view) (names "bufferKind" "mail")))
           (with-current-buffer view (rename-buffer "plain-reply"))
+          (with-current-buffer html (rename-buffer "plain-html"))
           (should (equal (names "bufferRegexp" "\\`plain-") '("plain-notes")))
           (should (member "plain-reply" (names "bufferKind" "mail")))
+          (should (member "plain-html" (names "bufferKind" "mail")))
           ;; A user-chosen title can also match another kind's naming convention.
           (with-current-buffer view (rename-buffer "*agent: a private reply*"))
           (should (equal (names "bufferKind" "agent") '("*agent: a private chat*")))
