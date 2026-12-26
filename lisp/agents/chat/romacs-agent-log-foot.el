@@ -35,11 +35,12 @@ pixels, (WINDOW . PIXELS); nil when it covers none.")
           (delete-overlay romacs-agent-log-foot--overlay)
         (move-overlay romacs-agent-log-foot--overlay (1- end) end (current-buffer))))))
 
-(defun romacs-agent-log-foot--below (window)
-  "The pixels WINDOW shows below the chat's end, 0 where it goes on."
-  (let ((room (+ (window-body-height window t) (window-vscroll window t))))
+(defun romacs-agent-log-foot--below (window &optional height)
+  "The pixels WINDOW, or one HEIGHT pixels high in its place, shows below
+the chat's end, negative where it goes on."
+  (let ((room (+ (or height (window-body-height window t)) (window-vscroll window t))))
     ;; Measured no further than the window shows.
-    (- room (min room (cdr (window-text-pixel-size window (window-start window) (point-max) nil room))))))
+    (- room (cdr (window-text-pixel-size window (window-start window) (point-max) nil (1+ room))))))
 
 (defun romacs-agent-log-foot-settle (window &optional _start)
   "Move the chat's end, where WINDOW's point is, down to WINDOW's bottom.
@@ -50,11 +51,27 @@ it."
     (let ((below (romacs-agent-log-foot--below window)))
       (when (> below 0) (romacs-scroll-pixels (- below) window t)))))
 
+(defun romacs-agent-log-foot--ended-p (window)
+  "Whether the chat's end was at WINDOW's bottom before its size changed:
+where point is there, or the text ended there.  Rows of another width say
+only whether the end showed."
+  (or (= (window-point window) (point-max))
+      (and (eq (window-old-buffer window) (current-buffer))
+           (if (= (window-old-body-pixel-width window) (window-body-width window t))
+               (= 0 (romacs-agent-log-foot--below window (window-old-body-pixel-height window)))
+             (= (window-end window) (point-max))))))
+
+(defun romacs-agent-log-foot-resized (window)
+  "Keep the chat's end at the bottom of WINDOW, which has a new size.
+A `window-size-change-functions' hook."
+  (when (and romacs-agent-log--floating (romacs-agent-log-foot--ended-p window))
+    (romacs-agent-log-foot--put-end window)))
+
 (defun romacs-agent-log-foot-setup ()
   "Keep the end of the current chat down as it grows and its windows do."
   (add-hook 'window-scroll-functions #'romacs-agent-log-foot-settle nil t)
   ;; Once `romacs-agent-log-fit' gave the text its new width.
-  (add-hook 'window-size-change-functions #'romacs-agent-log-foot-settle t t))
+  (add-hook 'window-size-change-functions #'romacs-agent-log-foot-resized t t))
 
 (defun romacs-agent-log-foot-show-end (window)
   "WINDOW at the chat's end, its composer, at its bottom."
@@ -65,6 +82,12 @@ it."
     (set-window-vscroll nil 0 t)
     (romacs-scroll-pixels (- (cdr (window-text-pixel-size nil (pos-bol) (point-max))) (window-body-height nil t))
                           nil t)))
+
+(defun romacs-agent-log-foot--put-end (window)
+  "Put the chat's end at WINDOW's bottom and leave point where it is."
+  (let ((at (window-point window)))
+    (romacs-agent-log-foot-show-end window)
+    (set-window-point window at)))
 
 (defun romacs-agent-log-foot--at-end (windows)
   "Those of WINDOWS that show this chat's end."
@@ -92,10 +115,7 @@ end if they are there, point where it is; no other is touched."
               (overlay-put romacs-agent-log-foot--overlay 'display
                            `(space :width (1) :height ,(+ 0.5 (/ (float pixels) (frame-char-height))))))
             (romacs-agent-log-foot-place)
-            (dolist (window ended)
-              (let ((at (window-point window)))
-                (romacs-agent-log-foot-show-end window)
-                (set-window-point window at)))))))))
+            (mapc #'romacs-agent-log-foot--put-end ended)))))))
 
 (provide 'romacs-agent-log-foot)
 ;;; romacs-agent-log-foot.el ends here
