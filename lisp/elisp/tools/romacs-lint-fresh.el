@@ -17,6 +17,9 @@
 ;;
 ;; Not seen: that two variables hold one value, when each took it from a place
 ;; of its own.  What is stored through one is not known to be in the other.
+;;
+;; After a change here, run test/romacs/lisp/romacs-lint-pure-random.el: it
+;; looks for programs that change what they are given and pass.
 
 ;;; Code:
 
