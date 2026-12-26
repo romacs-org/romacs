@@ -857,7 +857,7 @@ Served: =send=, =answer=, =interrupt=, =start=, =select=,
 | =message-end= | =message parent= (the message's deltas are all of it) |
 | =tool= | =id name state input output parent subagent= (=state=: =started=, =completed=, =failed=; =subagent=: ={title, type}= when the tool spawns a harness subagent) |
 | =tool-output= | =id text= (streamed command output, live only) |
-| =task= | =id task state background activity summary title subagent= (=subagent= is true for work delegated by the harness) |
+| =task= | =id task state background activity summary title subagent sent= (=subagent= is true for work delegated by the harness; =sent= is true for a message sent to it, which says nothing of what it does) |
 | =status= | =text full parent= (=full=: the whole of what =text= excerpts, else =null=) |
 | =steps= | =steps note parent= (the turn's step list as it is now, in place of the one before: =steps=, each ={text, status}=, =status= one of =done=, =doing=, =todo=; =note=: what the harness says of it) |
 | =error= | =text parent= |
