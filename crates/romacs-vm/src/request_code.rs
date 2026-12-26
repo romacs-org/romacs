@@ -247,7 +247,7 @@ impl Vm {
     /// Expander Lisp reads the source dialect, even if a different buffer
     /// or a dynamically bound caller caused this body to be compiled.
     fn with_source_dialect<T>(&mut self, build: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        let lexical = !self.mutator.dynamic_scope;
+        let lexical = !self.mutator.regime.dynamic_scope;
         if lexical && self.buffer_cell() == Value::NIL {
             return build(self);
         }

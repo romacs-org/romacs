@@ -119,8 +119,8 @@ impl Vm {
     /// under dynamic scope, unlike a real uninterned symbol.
     pub(crate) fn binds_dynamically(&self, name: &Name, locals: Option<&LocalSpecials>) -> bool {
         match name {
-            Name::Generated(id) => self.mutator.dynamic_scope && self.slots.generated_slot(*id).is_some(),
-            Name::Source(n) => self.mutator.dynamic_scope || self.special_name(n)
+            Name::Generated(id) => self.mutator.regime.dynamic_scope && self.slots.generated_slot(*id).is_some(),
+            Name::Source(n) => self.mutator.regime.dynamic_scope || self.special_name(n)
                 || self.mutator.pending_specials.contains(n.as_str())
                 || locals.is_some_and(|specials| specials.contains(n.as_str())),
         }
@@ -131,7 +131,7 @@ impl Vm {
         let (macros, late) = self.macro_record.function_record();
         // A forced body already has its source and fixed capture layout.
         let live = !self.mutator.compiling_unit && (!macros.is_empty() || !late.is_empty());
-        let retained = if live && !self.mutator.lazy_regime && !b.loader_order {
+        let retained = if live && !self.mutator.regime.lazy && !b.loader_order {
             Some(Arc::new(self.lambda_source(args, body, &names, outer, local_specials)?))
         } else {
             None
@@ -140,14 +140,14 @@ impl Vm {
         let environment = self.capture_layout(&names, outer, local_specials, Some(&b.code));
         let kept = self.kept_specials(local_specials);
         let key = source.map(|source| {
-            closure_key::of_source(self, &closure_key::Context { dynamic: self.mutator.dynamic_scope, names: &names, specials: &kept }, &source)
+            closure_key::of_source(self, &closure_key::Context { dynamic: self.mutator.regime.dynamic_scope, names: &names, specials: &kept }, &source)
         });
         let id = self.request_code.install_compiled(&mut self.functions, Function {
             capture_mutations, environment: Some(environment),
             code: optimize(b.code, &b.sites, b.next), regs: b.next,
             captures: names.len(), arity, required, rest, sites: b.sites,
             source: retained, late, current: None,
-            lazy: None, pending: None, dynamic: Some(self.mutator.dynamic_scope),
+            lazy: None, pending: None, dynamic: Some(self.mutator.regime.dynamic_scope),
             params: Some(args.to_vec()), key, macros, artifact: false,
         });
         Ok((id, names))
@@ -168,7 +168,7 @@ impl Vm {
             code: vec![], next: 0, env: NameMap::default(), sites: vec![],
             local_specials: local_specials.clone(), loader_order, file_level,
         };
-        let names = b.capture_env(outer, keep_captures && self.mutator.lazy_regime);
+        let names = b.capture_env(outer, keep_captures && self.mutator.regime.lazy);
         let mut parameters = Vec::with_capacity(args.len());
         let (arity, required, rest) = crate::ir::lambda_parameters(args, |name| {
             parameters.push(name);
@@ -206,7 +206,7 @@ impl Vm {
         // call: GNU's interpreter decides whether each `let' binds
         // dynamically when it runs, after the files loaded since have
         // declared their variables special (VM2-LATE-SPECIAL1).
-        if self.mutator.lazy_regime || ((self.mutator.lambda_depth > 0 || self.mutator.evaluating) && b.env.is_empty()) {
+        if self.mutator.regime.lazy || ((self.mutator.lambda_depth > 0 || self.mutator.regime.evaluating) && b.env.is_empty()) {
             return self.lazy_lambda(b, args, body, request.key_extra, false);
         }
         self.mutator.lambda_depth += 1;
@@ -254,10 +254,10 @@ impl Vm {
             self.mutator.reached_head = saved;
             return result;
         }
-        if self.mutator.evaluating && self.mutator.defer_expansion_errors {
+        if self.mutator.regime.evaluating && self.mutator.regime.defer_errors {
             return self.expr_evaluated(b, f);
         }
-        if !self.mutator.defer_expansion_errors || !matches!(f, Form::List(a) if !a.is_empty()) {
+        if !self.mutator.regime.defer_errors || !matches!(f, Form::List(a) if !a.is_empty()) {
             return self.expr_now(b, f);
         }
         let (code, next, sites) = (b.code.len(), b.next, b.sites.len());

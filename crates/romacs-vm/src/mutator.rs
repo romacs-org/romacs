@@ -7,6 +7,27 @@
 //! a world image as it was on `Vm`.
 use crate::{Let, NameSet, Value, backtrace, gap_probe, quit, regexp, registers, threaded, watchers};
 
+/// How forms compile now, as GNU would evaluate them: what a load, an
+/// `eval` or a lazy body's first call sets for its forms, and puts back whole.
+#[derive(Clone, Copy, Default, romacs_snapshot::Snapshot)]
+pub(crate) struct Regime {
+    /// R215: compile `lambda` bodies lazily (GNU's non-eager load regime).
+    pub(crate) lazy: bool,
+    /// R215: compile a failing form as a deferred reach-time expansion.
+    pub(crate) defer_errors: bool,
+    /// Compiling for `eval`, which GNU interprets: a macro call whose
+    /// expansion escapes, or a call whose function a form run before it may
+    /// still define, defers to its reach (`defer_errors`), and a `lambda`
+    /// with nothing to capture compiles at its first call.
+    pub(crate) evaluating: bool,
+    /// When `Vm::gnu_interprets` selects source interpretation, GNU's
+    /// readevalloop binds `let` late, as `eval` does (`Op::BindLate`).
+    pub(crate) interpreting: bool,
+    /// GNU `eval` with a nil LEXICAL argument: every binding the form makes
+    /// is dynamic (src/eval.c Feval, `internal-interpreter-environment` nil).
+    pub(crate) dynamic_scope: bool,
+}
+
 /// What one mutator is in the middle of. Reached by field path
 /// (`vm.mutator.FIELD`), never through an accessor, so a borrow of one
 /// field leaves the rest of `Vm` free.
@@ -62,22 +83,11 @@ pub(crate) struct Mutator {
     /// top-level compile.
     // GC_CLASS(Free)
     pub(crate) file_level_request: bool,
-    /// When `Vm::gnu_interprets` selects source interpretation, GNU's
-    /// readevalloop binds `let` late, as `eval` does (`Op::BindLate`).
     // GC_CLASS(Free)
-    pub(crate) interpreting_source: bool,
+    pub(crate) regime: Regime,
     /// Building a compiled Lisp unit, whose call sites have fixed expansions.
     // GC_CLASS(Free)
     pub(crate) compiling_unit: bool,
-    /// R215: compile a failing form as a deferred reach-time expansion.
-    // GC_CLASS(Free)
-    pub(crate) defer_expansion_errors: bool,
-    /// Compiling for `eval`, which GNU interprets: a macro call whose
-    /// expansion escapes, or a call whose function a form run before it may
-    /// still define, defers to its reach (`defer_expansion_errors`), and a
-    /// `lambda` with nothing to capture compiles at its first call.
-    // GC_CLASS(Free)
-    pub(crate) evaluating: bool,
     /// The next form compiled is a deferred call reached (`force_lazy`): its
     /// own expansion signals there, the forms inside it defer as ever.
     // GC_CLASS(Free)
@@ -99,10 +109,6 @@ pub(crate) struct Mutator {
     // handler list).
     // GC_CLASS(Free)
     pub(crate) expanding: Vec<usize>,
-    /// GNU `eval` with a nil LEXICAL argument: every binding the form makes
-    /// is dynamic (src/eval.c Feval, `internal-interpreter-environment` nil).
-    // GC_CLASS(Free)
-    pub(crate) dynamic_scope: bool,
     /// An escape leaving a reentrant `eval`'s engine, re-raised by the caller's
     /// engine. Traced by the collector while present.
     // GC_CLASS(Root)
@@ -115,9 +121,6 @@ pub(crate) struct Mutator {
     /// (`Vm::notify_watchers_at`), or as a panic is caught (`Vm::catching`).
     // GC_CLASS(Free)
     pub(crate) retrap: Vec<usize>,
-    /// R215: compile `lambda` bodies lazily (GNU's non-eager load regime).
-    // GC_CLASS(Free)
-    pub(crate) lazy_regime: bool,
     /// The error objects (CONDITION . DATA) of the `no-catch`es throws that
     /// found no live catch made, while those errors escape, the newest last:
     /// an error with one of these very objects, made afresh for each signal,
@@ -261,21 +264,17 @@ impl Mutator {
             pending_specials: NameSet::default(),
             file_specials: crate::LocalSpecials::default(),
             file_level_request: false,
-            interpreting_source: false,
+            regime: Regime::default(),
             compiling_unit: false,
-            defer_expansion_errors: false,
-            evaluating: false,
             strict_root: false,
             reached_head: None,
             lambda_depth: 0,
             expanded_symbols: None,
             expanding: Vec::new(),
-            dynamic_scope: false,
             propagated_escape: None,
             signal_handlers: Vec::new(),
             backtrace: backtrace::Backtrace::default(),
             retrap: Vec::new(),
-            lazy_regime: false,
             thrown_no_catch: Vec::new(),
             gc_holds: 0,
             external_roots: Vec::new(),

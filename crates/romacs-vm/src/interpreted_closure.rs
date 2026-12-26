@@ -3,7 +3,7 @@
 mod tests {
     use super::*;
     fn check(vm: &mut Vm, source: &str, expected: &str) {
-        vm.mutator.lazy_regime = true;
+        vm.mutator.regime.lazy = true;
         let value = vm.eval_source_raw(source).unwrap();
         assert_eq!(vm.display(value).unwrap(), expected, "{source}");
     }
@@ -11,7 +11,7 @@ mod tests {
     fn ordinary_document_is_traced_without_exposing_metadata() {
         for lazy in [false, true] {
             let mut vm = Vm::new();
-            vm.mutator.lazy_regime = lazy;
+            vm.mutator.regime.lazy = lazy;
             vm.eval_source_raw("(make-vector 20 nil) (defalias 'private-document (lambda () (:documentation (copy-sequence \"κείμενο\")) 7))").unwrap();
             vm.collect(&mut []);
             let value = vm.slots[vm.names["private-document"]].function;
@@ -130,12 +130,12 @@ mod tests {
         check(&mut vm, "(call-interactively (make-interpreted-closure '(a) '(a) (list (cons 'q 7)) nil '(interactive (list q))))", "7");
         // A spec that does not compile leaves the caller's scope as it was.
         for scope in [false, true] {
-            vm.mutator.dynamic_scope = scope;
+            vm.mutator.regime.dynamic_scope = scope;
             let env = vm.eval_source_raw(if scope { "'(t)" } else { "nil" }).unwrap();
-            vm.mutator.dynamic_scope = scope;
+            vm.mutator.regime.dynamic_scope = scope;
             let (slot, _) = vm.read_source_raw("(push 1)").unwrap().unwrap();
             assert!(vm.interactive_thunk(slot, env, &InterpretedEnvironment::default()).is_err());
-            assert_eq!(vm.mutator.dynamic_scope, scope);
+            assert_eq!(vm.mutator.regime.dynamic_scope, scope);
         }
     }
     #[test]
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn explicit_interpreted_body_is_compiled_only_when_called() {
         let mut vm = Vm::new();
-        vm.mutator.lazy_regime = true;
+        vm.mutator.regime.lazy = true;
         check(&mut vm, "(progn (setq deferred-constant (make-interpreted-closure nil '((let ((t nil)) 7)) '(t) nil nil)) t)", "t");
         let error = vm.eval_source_raw("(condition-case e (funcall deferred-constant) (error e))").unwrap();
         assert!(vm.display(error).unwrap().contains("constant"));
@@ -177,7 +177,7 @@ mod tests {
                 ("(make-interpreted-closure nil '(7) '(t) nil nil)", false),
             ] {
                 let mut vm = Vm::new();
-                vm.mutator.lazy_regime = lazy;
+                vm.mutator.regime.lazy = lazy;
                 vm.eval_source_raw(&format!("(setq diagnostic-function {factory})"))
                     .unwrap();
                 vm.collect(&mut []);
@@ -214,7 +214,7 @@ mod tests {
     fn ordinary_closure_slots_in_both_regimes() {
         for lazy in [false, true] {
             let mut vm = Vm::new();
-            vm.mutator.lazy_regime = lazy;
+            vm.mutator.regime.lazy = lazy;
             let value = vm.eval_source_raw(r#"
                 (setq slot-test (let ((y 5))
                   (lambda (x) "doc" (interactive (list y)) (+ x y))))"#).unwrap();
@@ -239,7 +239,7 @@ mod tests {
     fn ordinary_closure_environment_pair_shares_its_cell_across_collection() {
         for lazy in [false, true] {
             let mut vm = Vm::new();
-            vm.mutator.lazy_regime = lazy;
+            vm.mutator.regime.lazy = lazy;
             vm.set_gc_verify(true);
             vm.allocation.compact = true;
             let created = vm.eval_source_raw("
@@ -292,7 +292,7 @@ mod tests {
     fn ordinary_closures_answer_their_lambda_list() {
         for lazy in [false, true] {
             let mut vm = Vm::new();
-            vm.mutator.lazy_regime = lazy;
+            vm.mutator.regime.lazy = lazy;
             check(
                 &mut vm,
                 "(progn (defalias 'listed (lambda (a &optional b &rest c) (list a b c))) (list (aref (symbol-function 'listed) 0) (aref (let ((y 1)) (lambda (x) (+ x y))) 0) (aref (lambda () 1) 0) (listed 1)))",
@@ -698,14 +698,14 @@ impl Vm {
         let forms = self.list_values(body)?;
         let outer = self.interpreted_environment(env)?;
         let dynamic = env == Value::NIL;
-        let (function, names) = if self.mutator.lazy_regime || self.source_load_active() {
+        let (function, names) = if self.mutator.regime.lazy || self.source_load_active() {
             self.install_interpreted_lazy(body, args.clone(), &outer.bindings, &outer.specials, dynamic)?
         } else {
             let forms = forms.into_iter().map(|v| self.expansion_form(v, 0)).collect::<Result<Vec<_>>>()?;
-            let saved_scope = std::mem::replace(&mut self.mutator.dynamic_scope, dynamic);
+            let saved_scope = std::mem::replace(&mut self.mutator.regime.dynamic_scope, dynamic);
             let request = FunctionRequest { keep_captures: true, ..FunctionRequest::default() };
             let result = self.function(&args, &crate::node::form_nodes(&forms), &outer.bindings, &outer.specials, request);
-            self.mutator.dynamic_scope = saved_scope;
+            self.mutator.regime.dynamic_scope = saved_scope;
             result?
         };
         // fns.c internal_equal compares the interactive spec with the body
@@ -750,10 +750,10 @@ impl Vm {
             return Ok(Value::NIL);
         }
         let form = self.expansion_form(spec, 0)?;
-        let saved_scope = std::mem::replace(&mut self.mutator.dynamic_scope, env == Value::NIL);
+        let saved_scope = std::mem::replace(&mut self.mutator.regime.dynamic_scope, env == Value::NIL);
         let request = FunctionRequest { keep_captures: true, ..FunctionRequest::default() };
         let compiled = self.function(&[], &[crate::node::Node::F(&form)], &outer.bindings, &outer.specials, request);
-        self.mutator.dynamic_scope = saved_scope;
+        self.mutator.regime.dynamic_scope = saved_scope;
         let (function, names) = compiled?;
         let body = self.list_value(&[spec]);
         Ok(self.alloc_closure(Closure {

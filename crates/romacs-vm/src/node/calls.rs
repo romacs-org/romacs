@@ -180,7 +180,7 @@ impl Vm {
         let guard = if let Some(slot) = slot.filter(|&slot| self.function_void(slot)) {
             // Source lambdas may encounter a definition mid-call. A plain
             // load keeps its guard, and artifacts keep byte-code order.
-            if !self.mutator.compiling_unit && (!b.loader_order || self.mutator.defer_expansion_errors) {
+            if !self.mutator.compiling_unit && (!b.loader_order || self.mutator.regime.defer_errors) {
                 return self.late_call(b, whole, slot);
             }
             b.loader_order.then(|| b.void_cell_guard(slot, self.slot("symbol-function")))

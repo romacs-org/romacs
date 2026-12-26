@@ -1,7 +1,7 @@
 //! Walk source forms in the compile process and publish one artifact per file.
 
 use super::{Config, Configured, Json, Path, PathBuf, codec, compile_report, configured, host, json, store, unit};
-use crate::{Form, NameMap, NameSet, Result, Value, Vm};
+use crate::{Form, NameMap, NameSet, Regime, Result, Value, Vm};
 
 type Unit = (usize, usize, usize, usize, Vec<u8>);
 
@@ -157,12 +157,11 @@ impl Vm {
 
     /// Compile FORM with the file's SPECIALS. Artifacts keep byte-code call order.
     pub(super) fn compile_unit(&mut self, form: &Form, specials: NameSet<String>, names: &mut unit::Names) -> Result<Vec<u8>> {
-        let saved = (std::mem::replace(&mut self.mutator.file_specials, specials.into()),
-                     std::mem::replace(&mut self.mutator.lazy_regime, false),
-                     std::mem::replace(&mut self.mutator.defer_expansion_errors, false));
+        let saved = (std::mem::replace(&mut self.mutator.file_specials, specials.into()), self.mutator.regime);
+        self.mutator.regime = Regime { lazy: false, defer_errors: false, ..saved.1 };
         // REENTRY(compile_request_in, clean): FORM is Rust data; the result is a function id the encoder reads afterwards
         let compiled = self.compile_request_in(form, &NameMap::default(), self.mutator.file_specials.clone());
-        (self.mutator.file_specials, self.mutator.lazy_regime, self.mutator.defer_expansion_errors) = saved;
+        (self.mutator.file_specials, self.mutator.regime) = saved;
         let (entry, _) = compiled?;
         let mut out = codec::Writer::default();
         let encoded = unit::Encoder::new(self, names).unit(entry, &mut out);

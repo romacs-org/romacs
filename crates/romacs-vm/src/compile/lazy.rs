@@ -1,5 +1,5 @@
 //! Creation and first-call compilation of unexpanded function bodies.
-use crate::{Binding, Builder, Form, Function, FunctionRequest, LazyBody, LocalSpecials, Name, NameMap, Node, Result, Vm,
+use crate::{Binding, Builder, Form, Function, FunctionRequest, LazyBody, LocalSpecials, Name, NameMap, Node, Regime, Result, Vm,
     closure_key, lambda_arity, macro_record, names::Names, slots::Slots};
 use crate::ir::LazyOrigin;
 use std::sync::Arc;
@@ -59,9 +59,9 @@ impl Vm {
             names: names.to_vec(),
             local_specials: specials.clone(),
             pending_specials: self.mutator.pending_specials.clone(),
-            dynamic_scope: self.mutator.dynamic_scope,
-            evaluated: self.mutator.evaluating,
-            interpreting: self.mutator.interpreting_source,
+            dynamic_scope: self.mutator.regime.dynamic_scope,
+            evaluated: self.mutator.regime.evaluating,
+            interpreting: self.mutator.regime.interpreting,
             origin: LazyOrigin::Lambda,
         })
     }
@@ -81,7 +81,7 @@ impl Vm {
         let macros = self.macro_record.lazy_record();
         let environment = self.capture_layout(&names, &b.env, &b.local_specials, None);
         let kept = self.kept_specials(&b.local_specials);
-        let key = closure_key::of_nodes(self, &closure_key::Context { dynamic: self.mutator.dynamic_scope, names: &names, specials: &kept }, args, body, key_extra);
+        let key = closure_key::of_nodes(self, &closure_key::Context { dynamic: self.mutator.regime.dynamic_scope, names: &names, specials: &kept }, args, body, key_extra);
         let id = self.request_code.install_compiled(&mut self.functions, Function {
             capture_mutations: vec![true; names.len()],
             code: vec![],
@@ -89,7 +89,7 @@ impl Vm {
             captures: names.len(),
             arity, required, rest,
             sites: vec![],
-            dynamic: Some(self.mutator.dynamic_scope),
+            dynamic: Some(self.mutator.regime.dynamic_scope),
             environment: Some(environment),
             lazy: Some(Arc::new(lazy)), source: None, late: Box::default(), current: None,
             pending: None,
@@ -136,13 +136,13 @@ impl Vm {
             _ => return Err("invalid lazy body".into()),
         };
         let outer = lazy.outer();
-        let saved_regime = std::mem::replace(&mut self.mutator.lazy_regime, true);
-        let saved_defer = std::mem::replace(&mut self.mutator.defer_expansion_errors, true);
+        let regime = Regime {
+            lazy: true, defer_errors: true, dynamic_scope: lazy.dynamic_scope,
+            evaluating: lazy.evaluated, interpreting: lazy.interpreting,
+        };
+        let saved_regime = std::mem::replace(&mut self.mutator.regime, regime);
         let saved_strict = std::mem::replace(&mut self.mutator.strict_root, lazy.origin.deferred());
-        let saved_scope = std::mem::replace(&mut self.mutator.dynamic_scope, lazy.dynamic_scope);
         let saved_pending = std::mem::replace(&mut self.mutator.pending_specials, lazy.pending_specials.clone());
-        let saved_evaluating = std::mem::replace(&mut self.mutator.evaluating, lazy.evaluated);
-        let saved_interpreting = std::mem::replace(&mut self.mutator.interpreting_source, lazy.interpreting);
         self.begin_compile();
         let scope = self.macro_record.open_detached();
         // A deferred form is evaluated at its reach, as GNU's interpreter
@@ -155,13 +155,9 @@ impl Vm {
         let result = self.compile_lazy_request(&lazy.args, &crate::node::form_nodes(&body), &outer, &lazy.local_specials, request);
         self.macro_record.close(scope);
         self.mutator.compile_depth -= 1;
-        self.mutator.lazy_regime = saved_regime;
-        self.mutator.defer_expansion_errors = saved_defer;
+        self.mutator.regime = saved_regime;
         self.mutator.strict_root = saved_strict;
-        self.mutator.dynamic_scope = saved_scope;
         self.mutator.pending_specials = saved_pending;
-        self.mutator.interpreting_source = saved_interpreting;
-        self.mutator.evaluating = saved_evaluating;
         result
     }
 }

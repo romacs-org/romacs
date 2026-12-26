@@ -250,7 +250,7 @@ pub(crate) struct LazyBody {
     /// Compiled for `eval` (`evaluating`): its quoted objects are the very
     /// structure `eval` was handed, as GNU's interpreter evaluates it.
     pub(crate) evaluated: bool,
-    /// Made while interpreting a source file (`Mutator::interpreting_source`).
+    /// Made while interpreting a source file (`Regime::interpreting`).
     pub(crate) interpreting: bool,
 }
 
