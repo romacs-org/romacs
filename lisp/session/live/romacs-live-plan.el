@@ -1,6 +1,7 @@
 ;;; romacs-live-plan.el --- Decide what a live update does  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+;; Purity: core
 
 ;;; Commentary:
 ;; The decisions of `romacs-live-update', made before anything loads.
@@ -119,9 +120,9 @@ ledger entry when that is one) and `:users' (`romacs-live--users')."
 (defun romacs-live--users (record session)
   "The paths of SESSION's files made with a macro or struct that loading
 RECORD's file changes: each owes a load after it."
-  (when-let* ((features (and (romacs-live--loads-p record) (plist-get record :macros) (plist-get record :provides))))
+  (when-let* ((provides (and (romacs-live--loads-p record) (plist-get record :macros) (plist-get record :provides))))
     (cl-loop for file in (plist-get session :files)
-             when (cl-intersection features (plist-get file :requires) :test #'eq)
+             when (cl-intersection provides (plist-get file :requires) :test #'eq)
              collect (plist-get file :path))))
 
 (defun romacs-live--dependents (records owed session)
@@ -147,12 +148,12 @@ SESSION's OWED a load requires, or whose changed text another would stage:
 a `require' of a feature the session has never loads it."
   (cl-loop with wanted = (cl-loop for file in (plist-get session :files)
                                   when (member (plist-get file :path) owed) append (plist-get file :requires))
-           for record in records for features = (plist-get record :provides)
+           for record in records for provides = (plist-get record :provides)
            when (and (eq (plist-get record :action) 'deleted)
-                     (or (cl-intersection wanted features :test #'eq)
+                     (or (cl-intersection wanted provides :test #'eq)
                          (cl-loop for other in records
                                   thereis (and (eq (plist-get other :action) 'stage)
-                                               (cl-intersection features (plist-get other :provides) :test #'eq)
+                                               (cl-intersection provides (plist-get other :provides) :test #'eq)
                                                (not (equal (plist-get other :forms) (plist-get record :old-forms)))))))
            collect (format "%s is gone, and what the session needs in its place would not load: restart to finish"
                            (plist-get record :path))))
