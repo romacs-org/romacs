@@ -35,22 +35,31 @@ pixels, (WINDOW . PIXELS); nil when it covers none.")
           (delete-overlay romacs-agent-log-foot--overlay)
         (move-overlay romacs-agent-log-foot--overlay (1- end) end (current-buffer))))))
 
+(defun romacs-agent-log-foot--below (window)
+  "The pixels WINDOW shows below the chat's end, 0 where it goes on."
+  (let ((room (+ (window-body-height window t) (window-vscroll window t))))
+    ;; Measured no further than the window shows.
+    (- room (min room (cdr (window-text-pixel-size window (window-start window) (point-max) nil room))))))
+
 (defun romacs-agent-log-foot-settle (window &optional _start)
   "Move the chat's end, where WINDOW's point is, down to WINDOW's bottom.
 A window that starts at a whole row leaves up to a row there, more or less
 as the composer's height is, and the last words stood as much further from
-it.  A `window-scroll-functions' hook, so that it holds as the chat grows."
+it.  A `window-scroll-functions' hook, so that it holds as the chat grows,
+and a `window-size-change-functions' one, as a window gets taller."
   (when (and romacs-agent-log--floating (= (window-point window) (point-max)))
-    (let ((left (- (+ (window-body-height window t) (window-vscroll window t))
-                   (cdr (window-text-pixel-size window (window-start window) (point-max))))))
-      (when (> left 0) (romacs-scroll-pixels (- left) window t)))))
+    (let ((below (romacs-agent-log-foot--below window)))
+      (when (> below 0) (romacs-scroll-pixels (- below) window t)))))
 
 (defun romacs-agent-log-foot-show-end (window)
   "WINDOW at the chat's end, its composer, at its bottom."
   (with-selected-window window
     (goto-char (point-max))
-    (recenter -1)
-    (romacs-agent-log-foot-settle (selected-window))))
+    ;; From its last row, which can be as tall as the window or taller.
+    (set-window-start nil (pos-bol) t)
+    (set-window-vscroll nil 0 t)
+    (romacs-scroll-pixels (- (cdr (window-text-pixel-size nil (pos-bol) (point-max))) (window-body-height nil t))
+                          nil t)))
 
 (defun romacs-agent-log-foot--at-end (windows)
   "Those of WINDOWS that show this chat's end."
@@ -61,8 +70,9 @@ it.  A `window-scroll-functions' hook, so that it holds as the chat grows."
 
 (defun romacs-agent-log-foot-cover (window pixels)
   "The composer covers PIXELS at the foot of WINDOW from now on, of no
-window when nil.  WINDOW and the one it covered stay at the chat's end if
-they are there, point where it is; no other is touched."
+window when nil.  The last words stand half a line clear of it, which is
+more in a larger font.  WINDOW and the one it covered stay at the chat's
+end if they are there, point where it is; no other is touched."
   (let ((covered (and window (cons window pixels))) (before romacs-agent-log-foot--covered))
     (unless (equal covered before)
       (setq romacs-agent-log-foot--covered covered)
@@ -74,7 +84,6 @@ they are there, point where it is; no other is touched."
               (unless romacs-agent-log-foot--overlay
                 (setq romacs-agent-log-foot--overlay (make-overlay 1 1 nil t)))
               (overlay-put romacs-agent-log-foot--overlay 'window window)
-              ;; Half a line clear of it.
               (overlay-put romacs-agent-log-foot--overlay 'display
                            `(space :width (1) :height ,(+ 0.5 (/ (float pixels) (frame-char-height))))))
             (romacs-agent-log-foot-place)
