@@ -684,6 +684,21 @@ Record each chat shown in `shown' as (SESSION ACTION)."
             (romacs--run-window-change-functions)
             (should (equal (box) "Beta"))))))))
 
+;; Defect: the box of a frame's window left on the board as that frame goes.
+(ert-deftest romacs-agent-board-leaves-no-box-of-a-frame-that-went ()
+  (romacs-agent-board-tests--with
+    (mk "a" "Alpha" 'idle 10)
+    (save-window-excursion
+      (romacs-agent-board-tests--board
+        (let* ((frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 40) (height . 10)))) (boxes (lambda () (seq-filter (lambda (overlay) (overlay-get overlay 'window)) (overlays-in (point-min) (point-max))))))
+          (romacs-list-goto "a")
+          (set-window-buffer (frame-root-window frame) (current-buffer))
+          (set-window-point (frame-root-window frame) (point))
+          (romacs--run-window-change-functions)
+          (should (funcall boxes))
+          (delete-frame frame t)
+          (should-not (funcall boxes)))))))
+
 ;; Defects: a box lost as a live cell is asked again each second, which
 ;; cuts it in two; a selection that hides what waits for the user.
 (ert-deftest romacs-agent-board-boxes-what-needs-you-while-it-works ()

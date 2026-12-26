@@ -120,14 +120,15 @@ window change function, which runs in the buffer."
   (romacs-list--unfocus (romacs-list--other-windows)))
 
 (defun romacs-list--closed (frame)
-  "Leave no row at point of a window of FRAME that was deleted: the hooks
-local to a buffer say nothing of its last one."
+  "Leave no row at point of a window of FRAME that was deleted, or that was
+with it: the hooks local to a buffer say nothing of its last one."
   (dolist (buffer (seq-uniq (romacs-window-old-buffers frame)))
     (when (and (buffer-live-p buffer)
                (or (buffer-local-value 'romacs-list--selection-ov buffer) (buffer-local-value 'romacs-list--inactive-ovs buffer)))
       (with-current-buffer buffer (romacs-list--focus)))))
 
 (add-hook 'window-buffer-change-functions #'romacs-list--closed)
+(add-hook 'after-delete-frame-functions #'romacs-list--closed)
 
 (defun romacs-list--scrolled (window _start)
   "Move the row at point of WINDOW, unfocused, with its point: scrolling
