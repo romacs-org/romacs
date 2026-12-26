@@ -1,6 +1,7 @@
 ;;; vc-worktree-rows.el --- What a worktree's row says, whichever view lists it  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+;; Purity: core
 
 ;;; Commentary:
 ;; The rows `vc-review' and `vc-status' list are plists, a worktree or a
