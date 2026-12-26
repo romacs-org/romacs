@@ -837,11 +837,14 @@ Mail's home is one.  A mode turns on =romacs-page-mode=, sets
 - An item is known by its section's key and its own ID.  Opening it calls the
   function with its =:action=, by default the ID.  One with an action of nil is
   only to read, and motion passes it by.
-- =:empty= is what a section says without items, and t that they are not known
-  yet: it has an ellipsis then, in the shape of an item.
+- =:empty= is what a section says without items, by default "None", and t that
+  they are not known yet: it has an ellipsis then, in the shape of an item.  A
+  section is always drawn, so that it can be replaced.
 - =romacs-page-replace= shows one section anew.  It writes what differs alone,
   and each window stays on its item and at its place.  A quit or an error leaves
-  the page as it was, so note what is shown once it is.
+  the page as it was, so note what is shown once it is.  Where another text took
+  the page's place, as why it cannot be read, it does nothing: the whole page is
+  shown again first.
 - The text is the same whatever windows show it, so a page never asks how wide
   one is: the display wraps and aligns it in each.  =romacs-measure= says how
   wide it gets.

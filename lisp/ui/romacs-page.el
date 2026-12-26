@@ -54,8 +54,8 @@ dash is in the place of NOTE, the last that was known, then."
   "ITEMS under TITLE, or none if nil, drawn as KIND: `field', `chips' or `rows'.
 KEY, a symbol, names it on its page.  Of COUNT items, more than there are
 here, a last one says how many are left, and its action is MORE.  EMPTY is
-what it says without items, or t when they are not known yet: else it is not
-drawn then."
+what it says without items, by default that there are none, or t when they are
+not known yet: it is always drawn, so that it has a place to be written in."
   key title kind items count more empty)
 
 ;;;; How it is drawn
@@ -226,14 +226,14 @@ there is none, or that it is not known."
   (pcase-let (((cl-struct romacs-page-section items count more empty) section))
     (let ((left (- (or count 0) (length items))))
       (cond ((null items)
-             (and empty (list (romacs-page-item '(empty) (romacs-page--styled (if (eq empty t) "…" empty) 'romacs-ui-muted)
-                                                :action nil :state (and (eq empty t) 'pending)))))
+             (list (romacs-page-item '(empty) (romacs-page--styled (if (eq empty t) "…" (or empty "None")) 'romacs-ui-muted)
+                                     :action nil :state (and (eq empty t) 'pending))))
             ((and more (> left 0)) (append items (list (romacs-page-item '(more) (format "+%d more" left) :action more))))
             (t items)))))
 
 (defun romacs-page--drawn (section)
   "SECTION as texts, its heading's and one of each item, named by the property
-`romacs-page-item': (KEY) and (KEY ID).  Nil when it is not drawn."
+`romacs-page-item': (KEY) and (KEY ID)."
   (let* ((key (romacs-page-section-key section)) (items (romacs-page--items section)) (seen (make-hash-table :test #'equal))
          (draw (pcase (romacs-page-section-kind section)
                  ('field #'romacs-page--field) ('chips #'romacs-page--chips) ('rows #'romacs-page--rows)
@@ -242,12 +242,11 @@ there is none, or that it is not known."
       (let ((id (romacs-page-item-id item)))
         (when (gethash id seen) (error "Two items of the section %S are %S" key id))
         (puthash id t seen)))
-    (when items
-      (nconc (mapcar (lambda (text) (propertize text 'romacs-page-section key 'romacs-page-item (list key)))
-                     (romacs-page--heading section))
-             (cl-mapcar (lambda (item text)
-                          (propertize text 'romacs-page-section key 'romacs-page-item (list key (romacs-page-item-id item))))
-                        items (funcall draw items key))))))
+    (nconc (mapcar (lambda (text) (propertize text 'romacs-page-section key 'romacs-page-item (list key)))
+                   (romacs-page--heading section))
+           (cl-mapcar (lambda (item text)
+                        (propertize text 'romacs-page-section key 'romacs-page-item (list key (romacs-page-item-id item))))
+                      items (funcall draw items key)))))
 
 ;;;; Writing what changed
 
@@ -394,25 +393,33 @@ their items.  Those that are outside of BEG to END move as text does."
             (when start (set-window-start window (romacs-page--back start (window-start window) beg end) t)))
           (set-buffer-modified-p nil))))))
 
+(defun romacs-page--shown-p ()
+  "Whether the text is a page's.  Who writes something else in its place, as
+why it cannot be read, leaves none of it."
+  (and (< (point-min) (point-max)) (get-text-property (point-min) 'romacs-page-section) t))
+
 (defun romacs-page--mend ()
-  "Put back what a second quit left torn."
+  "Put back what a second quit left torn, unless that is gone since."
   (pcase romacs-page--torn
     (`(,beg ,end . ,text)
-     (romacs-page--change-at (marker-position beg) (marker-position end) (romacs-page--items-of text))
+     (when (romacs-page--shown-p)
+       (romacs-page--change-at (marker-position beg) (marker-position end) (romacs-page--items-of text)))
      (set-marker beg nil)
      (set-marker end nil)
      (setq romacs-page--torn nil))))
 
 (defun romacs-page--change (texts &optional key)
   "Have the section KEY, or the whole page without one, say TEXTS.
-A page that is narrowed is written all the same, and stays so."
+Where no page is shown a section waits for all of it.  A page that is narrowed
+is written all the same, and stays so."
   (unwind-protect
       (save-restriction
         (widen)
         (romacs-page--mend)
-        (if-let* ((at (if key (romacs-page--section key) (cons (point-min) (point-max)))))
-            (romacs-page--change-at (car at) (cdr at) texts)
-          (when texts (error "The page has no section %S" key))))
+        (when (or (not key) (romacs-page--shown-p))
+          (let ((at (if key (romacs-page--section key) (cons (point-min) (point-max)))))
+            (unless at (error "The page has no section %S" key))
+            (romacs-page--change-at (car at) (cdr at) texts))))
     (romacs-list-highlight)))
 
 (defun romacs-page-show (sections)
@@ -430,7 +437,8 @@ A page shown for the first time has its first item selected."
 
 (defun romacs-page-replace (section)
   "Have the page show SECTION in place of its section of that key, alone.
-Where that is not drawn there is no place for it: show the whole page."
+Nothing happens before `romacs-page-show', or once another text took the
+page's place: show the whole page then."
   (romacs-page--change (romacs-page--drawn section) (romacs-page-section-key section)))
 
 ;;;; What is selected

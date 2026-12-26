@@ -611,6 +611,27 @@ the shown file's, by Message-ID and digest."
           (should (equal (romacs-page-selected-name there) '(tags "tag:travel")))
           (should (equal (romacs-page-selected-name) here)))))))
 
+(ert-deftest romacs-mail-desktop-home-that-was-stopped-waits-for-a-retry ()
+  "Repeated quits stop it as it is drawn, and as that is undone: what is said
+of it then stays, whatever is heard, until it is asked for again."
+  (romacs-mail-desktop-tests--with
+    (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
+    (let* ((buffer (romacs-mail-desktop-tests--restart (current-buffer))) (writes 0) (undo (symbol-function 'primitive-undo))
+           (stops (lambda (&rest _) (when (= (cl-incf writes) 4) (signal 'quit nil)))))
+      (with-current-buffer buffer (add-hook 'after-change-functions stops nil t))
+      (cl-letf (((symbol-function 'primitive-undo) (lambda (n list) (funcall undo n (take 1 list)) (signal 'quit nil))))
+        (condition-case nil (romacs-mail-desktop-tests--show buffer) (quit nil)))
+      (remove-hook 'after-change-functions stops t)
+      (let ((said (buffer-string)))
+        (should (string-prefix-p "Reading was stopped.\n" said))
+        (romacs-mail--take-status (romacs-agent-rpc-object "accounts" [] "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
+        (run-hooks 'romacs-chrome-faces-functions)
+        (should (equal-including-properties (buffer-string) said)))
+      (call-interactively (key-binding "g"))
+      (romacs-mail-desktop-tests--settled buffer)
+      (should (equal (romacs-page-selected-name) '(tags "tag:travel")))
+      (should (equal (mapcar #'car (romacs-page-items)) '(search search saved saved tags tags tags accounts))))))
+
 (ert-deftest romacs-mail-desktop-opening-an-unseen-home-asks-once ()
   (romacs-mail-desktop-tests--with
     (romacs-mail)

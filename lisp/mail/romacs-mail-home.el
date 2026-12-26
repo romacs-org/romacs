@@ -113,9 +113,15 @@ on, else `built', or nil when it is unknown."
                       :icon (romacs-mail-icon (or (plist-get entry :icon) 'mail) (or (plist-get entry :face) 'romacs-icons-blue))
                       :note (if count (romacs-grouped count) "–") :tone (and count (> count 0) 'strong))))
 
+(defun romacs-mail-home--no-searches ()
+  "What is said without saved searches: the key that saves one."
+  (require 'romacs-mail-search)
+  (substitute-command-keys "No saved searches: \\<romacs-mail-search-mode-map>\\[romacs-mail-search-save] in a search saves it"))
+
 (defun romacs-mail-home--searches ()
   "The saved searches: a count that arrives writes this section anew."
-  (romacs-page-section 'saved "Saved searches" 'rows (mapcar #'romacs-mail-home--search (seq-uniq romacs-mail-saved-searches))))
+  (romacs-page-section 'saved "Saved searches" 'rows (mapcar #'romacs-mail-home--search (seq-uniq romacs-mail-saved-searches))
+                       :empty (unless romacs-mail-saved-searches (romacs-mail-home--no-searches))))
 
 (defun romacs-mail-home--short-count (n)
   "Return N in at most four columns: `987', `5.9k', `54k'."

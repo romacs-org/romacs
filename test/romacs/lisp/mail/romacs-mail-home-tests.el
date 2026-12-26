@@ -255,6 +255,29 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
         (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-awaiting-p "count")))))
         (should (equal '(30 40) (mapcar (lambda (query) (gethash query romacs-mail-home--counts)) '("tag:a" "tag:b"))))))))
 
+(ert-deftest romacs-mail-home-counts-the-first-search-that-is-saved ()
+  "By the commands of its keys.  Home was drawn without any."
+  (let ((romacs-mail-saved-searches nil))
+    (cl-letf (((get 'romacs-mail-saved-searches 'saved-value) nil))
+      (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
+        (save-window-excursion
+          (delete-other-windows)
+          (romacs-mail)
+          (let ((home (current-buffer)) (answers '("Trips" "t")))
+            (cl-flet ((press (key) (call-interactively (key-binding (kbd key)))))
+              (should (string-search "No saved searches: S in a search saves it" (buffer-string)))
+              (cl-letf (((symbol-function 'romacs-mail-search-read) (lambda (&rest _) "tag:inbox")))
+                (press "s"))
+              (should (romacs-mail-tests--wait (lambda () (equal (bound-and-true-p romacs-mail-search--query) "tag:inbox"))))
+              (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+                (press "S"))
+              (press "q")
+              (should (eq (window-buffer) home))
+              (set-buffer home)
+              (press "g")
+              (should (romacs-mail-tests--wait
+                       (lambda () (equal (alist-get 'saved (romacs-page-items)) '((:name "Trips" :query "tag:inbox" :key "t") "Trips" "2"))))))))))))
+
 (defun romacs-mail-home-tests--show (buffer)
   "Show BUFFER in the selected window, as redisplay notices it."
   (set-window-buffer (selected-window) buffer)
