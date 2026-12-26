@@ -88,6 +88,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (syntax replace-regexp-in-string "(x) (replace-regexp-in-string trial-word \"\" x)")
             (syntax string-match-p "(x) (string-match-p (concat \"^\" trial-word) x)")
             (syntax string-match-p "(x) (string-match-p trial-verb x)")
+            (syntax string-match-p "(x) (string-match-p trial-line x)")
             (syntax split-string "(x) (let ((by \"[]a]\\\\\\\\\\\\S-\")) (split-string x by))")
             (argument nconc "(x) (nconc x (list 1))")
             (argument puthash "(x) (let ((y (or x (make-hash-table)))) (puthash 1 2 y) y)")
@@ -144,7 +145,9 @@ fix: pass what it gives in as an argument, or return what to do and let the call
          (found (apply #'romacs-lint-pure-tests--core
                        "(defvar trial-width 3)" "(defcustom trial-option \"-\" \"Glyph.\")" "(defvar trial--table (make-hash-table))"
                        "(defconst trial-words '(1 2))" "(defconst trial-kinds '((a . car)))"
-                       "(defconst trial-word (rx (+ word)))" "(defconst trial-verb (regexp-opt '(\"do\") 'words))" "(cl-defstruct trial-item width)" "(cl-defgeneric trial-kind (x))"
+                       "(defconst trial-word (rx (+ word)))" "(defconst trial-verb (regexp-opt '(\"do\") 'words))"
+                       "(defconst trial-line (let ((type \"\\\\w+\")) (concat \"^\" type \"$\")))"
+                       "(cl-defstruct trial-item width)" "(cl-defgeneric trial-kind (x))"
                        ;; Of two methods the first is judged too.
                        "(cl-defmethod trial-kind ((x integer)) (- x (float-time)))" "(cl-defmethod trial-kind ((x string)) x)"
                        (cl-loop for (_ _ code) in planted for i from 0

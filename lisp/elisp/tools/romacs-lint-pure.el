@@ -478,7 +478,10 @@ A library that is not followed says so by the names of its parameters."
                (puthash name (list nil) parts)
                (pcase (romacs-lint-pure--defined name 'defvar run)
                  (`(,_ ,_ ,_ defconst ,_ ,value . ,_)
-                  (puthash name (list (romacs-lint-pure--table-part (macroexpand-all value) nil run)) parts))))))))
+                  (let ((value (macroexpand-all value)))
+                    ;; Its variables have to be known before they are followed.
+                    (romacs-lint-pure--walk value nil (romacs-lint-pure--make-function) run)
+                    (puthash name (list (romacs-lint-pure--table-part value nil run)) parts)))))))))
 
 (defun romacs-lint-pure--table-part (form scope run &optional seen)
   "The first part of the regexp FORM in SCOPE that a table decides, or nil.
