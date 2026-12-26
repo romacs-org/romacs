@@ -23,6 +23,9 @@
 ;;   purity-marker      a marker lost since the base, or one that is not read
 ;;
 ;; What a primitive does is in its Rust definition (`romacs--subr-effect').
+;; Most functions of a file name are effects, since a handler for the name may
+;; run any Lisp: `file-name-nondirectory' too.  `file-name-concat',
+;; `directory-name-p' and `file-name-absolute-p' ask no handler.
 ;; Changing a value the function made is no finding, nor is calling a function
 ;; it was given: that is as pure as what the caller passes.  An invariant of
 ;; the program may signal through `cl-assert', or by hand under the comment

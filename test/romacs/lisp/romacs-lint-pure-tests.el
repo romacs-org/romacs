@@ -116,7 +116,9 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect trial--table "(x) (gethash x trial--table)")
             (effect intern "(x) (intern (concat \"trial-\" x))")
             (effect prin1-to-string "(x) (prin1-to-string x)")
+            ;; A handler for the name may run any Lisp.
             (effect file-name-nondirectory "(x) (file-name-nondirectory x)")
+            (effect expand-file-name "(x) (expand-file-name x \"/a\")")
             (effect make-hash-table "(x) (make-hash-table :test x)")
             (effect float-time "(x) (mapcar #'float-time x)")
             (effect get-buffer "(x) (funcall (car (list #'get-buffer)) x)")
@@ -174,6 +176,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     ;; A backslash and a w, sets of characters that look like more, and a class of its own.
     "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
     "(defun trial-parsed (x) (list (json-parse-string x :null-object nil) (json-parse-string x :object-type 'hash-table)))"
+    "(defun trial-path (x) (if (directory-name-p x) x (file-name-concat x \"a\")))"
     "(defun trial-dashed (x) (subst-char-in-string ?_ ?- x))"
     "(defun trial-digest (x) (secure-hash 'sha256 (concat \"a\" x) 0 8))"
     "(defun trial-address (x) (format-network-address x t))"
