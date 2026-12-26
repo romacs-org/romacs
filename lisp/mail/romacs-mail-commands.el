@@ -271,13 +271,19 @@ headers a view has are not all of them."
     (if (and (stringp path) (file-regular-p path)) path
       (user-error "The file of this message cannot be read"))))
 
+(defvar-local romacs-mail-raw-view nil
+  "Non-nil in a buffer opened by `romacs-mail-view-raw' for a message file.")
+(put 'romacs-mail-raw-view 'permanent-local t)
+
 (defun romacs-mail-view-raw ()
   "Show the message's file as it is, read-only."
   (interactive)
   (romacs-mail--with-message
    (lambda (msg)
      (let ((buf (find-file-noselect (romacs-mail--message-file msg) nil t)))
-       (with-current-buffer buf (view-mode 1))
+       (with-current-buffer buf
+         (setq-local romacs-mail-raw-view t)
+         (view-mode 1))
        (pop-to-buffer buf)))))
 
 (defun romacs-mail-pipe-message (command &optional target)

@@ -12,8 +12,8 @@
 // parameters (geometry, handles, callbacks); folding them into structs is a
 // separate refactor, so this bulk category is allowed crate-wide.
 #![allow(clippy::too_many_arguments)]
-// Unsafe code lives in `wayland_guest` and `macos_app` alone, behind safe
-// functions.
+// Unsafe code lives in `wayland_guest`, `macos_app`, the AppKit pasteboard
+// and `PaintHost::x11_connection` alone, behind safe functions.
 #![deny(unsafe_code)]
 
 #[cfg(any(target_os = "macos", test))]
