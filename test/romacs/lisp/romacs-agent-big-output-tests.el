@@ -95,7 +95,7 @@
         (draw :type 'tool :state 'completed :id "a" :output output)
         (let ((text (string-trim (buffer-substring-no-properties (point-min) (point-max)))))
           (should-not (string-search "\n" text))
-          (should (string-match-p (if (romacs-agent-rows-readable-p output) "· [0-9]+ lines\\'" "characters\\'") text)))))))
+          (should (string-match-p (if (romacs-agent-rows-readable-p output) "· 20,002 lines\\'" "characters\\'") text)))))))
 
 (ert-deftest romacs-agent-big-output-a-failure-past-the-bound-says-its-size ()
   (let ((romacs-agent-rows-read-limit 1000)
