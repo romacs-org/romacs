@@ -1,51 +1,46 @@
 //! GNU editfns.c subst-char-in-region: `modify_text`'s bracket from the
 //! first character to change to END, then the rewrite after its hooks,
 //! rescanned as GNU restarts, and one after-change over what changed.
+use super::change::{self, Entered, Resume, position};
 use super::{Leaf, Next, Step, Value};
 
 // Registers between the steps:
-//   [START, END, FROMCHAR, TOCHAR, NOUNDO, POS, STOP, INHIBITED]
+//   [START, END, FROMCHAR, TOCHAR, NOUNDO, POS, STOP]
 // POS..STOP is the region modify_text prepared, as positions before its
-// hooks; the overlay hooks are those `romacs--before-change' returns.
+// hooks.
 defsubr! { name = "subst-char-in-region", gnu = "editfns.c:2294", effect = Global,
 fn subst_char_in_region(cx, start: Value, end: Value, fromchar: Value, tochar: Value; optional noundo: Value) -> Next {
     // Quittable before the change starts, as the rescan after the hooks is.
-    let (hits, stop) = cx.quittable(|cx| cx.subst_char_hits(start, end, fromchar, tochar))?;
+    let (hits, limit) = cx.quittable(|cx| cx.subst_char_hits(start, end, fromchar, tochar))?;
     let Some(&pos) = hits.first() else { return Ok(Step::Done(Value::NIL)) };
-    let prepared = cx.prepare_change(pos, stop)?;
-    if (prepared.runs_before() || cx.after_change_runs(false, false)?) && super::insdel::half_missing(cx)? {
-        return super::insdel::install_half(cx, restart, vec![start, end, fromchar, tochar, noundo]);
-    }
-    let saved = vec![start, end, fromchar, tochar, noundo, Value::expect_fixnum(pos), Value::expect_fixnum(stop), Value::from_bool(prepared.inhibited)];
-    if !prepared.runs_before() { return substitute(cx, Value::NIL, &saved); }
-    let buffer = cx.current_buffer()?;
-    let hooks = prepared.modification_hooks.iter().rev().fold(Value::NIL, |tail, &h| cx.cons(h, tail));
+    let mut prepared = cx.prepare_change(pos, limit)?;
     // NOUNDO turns undo off around the change: no undo-auto call.
-    let undoable = Value::from_bool(prepared.undo_notice_due() && noundo == Value::NIL);
-    let args = vec![buffer, Value::expect_fixnum(pos), Value::expect_fixnum(stop), hooks, undoable];
-    Ok(Step::Call { f: cx.intern("romacs--before-change"), args, then: substitute, saved })
+    if noundo != Value::NIL { prepared.drop_undo_notice(); }
+    let caller = [start, end, fromchar, tochar, noundo, Value::expect_fixnum(pos), Value::expect_fixnum(limit)];
+    match change::before(cx, pos, limit, None, &prepared, Resume::SubstEdit, &caller)? {
+        Entered::Called(step) => Ok(step),
+        Entered::Done(_, overlays) => substitute(cx, &caller, &hits, overlays),
+    }
 }}
 
-fn restart(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    subst_char_in_region(cx, saved[0], saved[1], saved[2], saved[3], saved[4])
+/// The before entry's continuation, [PRESERVE, OVERLAYS, REGISTERS..]:
+/// scanned again, as GNU restarts, before the change is counted, so a quit
+/// in the scan leaves the buffer, and `deactivate-mark`, as they were.
+pub(super) fn rescan(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
+    let caller = &resumed[2..];
+    let (hits, _) = cx.quittable(|cx| cx.subst_char_hits(caller[0], caller[1], caller[2], caller[3]))?;
+    substitute(cx, caller, &hits, resumed[1])
 }
 
-fn substitute(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
-    let overlays = super::insdel::found_overlays(cx, before);
-    let noundo = saved[4] != Value::NIL;
-    let (pos, stop) = (saved[5].integer_value().expect("pos"), saved[6].integer_value().expect("stop"));
-    // Rescanned, as GNU restarts, before the change is counted: a quit in
-    // the scan leaves the buffer, and `deactivate-mark', as they were.
-    let (hits, _) = cx.quittable(|cx| cx.subst_char_hits(saved[0], saved[1], saved[2], saved[3]))?;
-    cx.change_deactivates_mark(saved[7] != Value::NIL)?;
-    cx.modify_text_tail(pos, stop, noundo)?;
-    let (Some(&changed), Some(&last)) = (hits.first(), hits.last()) else { return Ok(Step::Done(Value::NIL)) };
-    cx.subst_char_write(&hits, saved[3], noundo)?;
-    let last = last + 1;
-    if !cx.after_change_runs(overlays != Value::NIL, false)? { return Ok(Step::Done(Value::NIL)); }
-    let buffer = cx.current_buffer()?;
-    let args = vec![buffer, Value::expect_fixnum(changed), Value::expect_fixnum(last), Value::expect_fixnum(last - changed), Value::NIL, Value::NIL, overlays];
-    Ok(Step::Call { f: cx.intern("romacs--after-change"), args, then: super::RETURN_NIL, saved: vec![] })
+fn substitute(cx: &mut Leaf<'_>, caller: &[Value], hits: &[i64], overlays: Value) -> Next {
+    let noundo = caller[4] != Value::NIL;
+    let inhibited = cx.change_inhibited()?;
+    cx.change_deactivates_mark(inhibited)?;
+    cx.modify_text_tail(position(caller[5])?, position(caller[6])?, noundo)?;
+    let (Some(&first), Some(&last)) = (hits.first(), hits.last()) else { return Ok(Step::Done(Value::NIL)) };
+    cx.subst_char_write(hits, caller[3], noundo)?;
+    let end = last + 1;
+    change::after_then(cx, first, end, end - first, overlays, Resume::Nil, &[])
 }
 
 #[cfg(test)]
@@ -63,9 +58,9 @@ mod tests {
         vm.enter_busy();
         let end = vm.eval_source_raw("(progn (insert (make-string 50000 ?a)) (set-buffer-modified-p nil) (setq buffer-undo-list t deactivate-mark nil) (point-max))").unwrap();
         let character = |c: char| Value::integer(c as i64).unwrap();
-        let saved = [Value::expect_fixnum(1), end, character('a'), character('b'), Value::NIL, Value::expect_fixnum(1), end, Value::NIL];
+        let resumed = [Value::NIL, Value::NIL, Value::expect_fixnum(1), end, character('a'), character('b'), Value::NIL, Value::expect_fixnum(1), end];
         assert!(signal.interrupt(), "a busy evaluator takes the press");
-        assert!(substitute(&mut Leaf::new(&mut vm), Value::NIL, &saved).is_err(), "no quit in the rescan");
+        assert!(rescan(&mut Leaf::new(&mut vm), Value::NIL, &resumed).is_err(), "no quit in the rescan");
         vm.mutator.propagated_escape = None;
         vm.mutator.quit_unwinding = false;
         let state = vm.eval_source_raw("(and (string= (buffer-string) (make-string 50000 ?a)) (not deactivate-mark) (not (buffer-modified-p)))");

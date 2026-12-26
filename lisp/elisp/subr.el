@@ -5561,8 +5561,12 @@ the function `undo--wrap-and-run-primitive-undo'."
             (error "Modifications outside the announced region"))
           (set-marker beg-marker nil))
       (let ((undo--combining-change-calls t))
-	(if (not inhibit-modification-hooks)
+	;; BODY is for this buffer, whichever a hook leaves current.
+	(when (not inhibit-modification-hooks)
+	  (save-current-buffer
 	    (run-hook-with-args 'before-change-functions beg end))
+	  (unless (marker-buffer beg-marker)
+	    (error "Marker does not point anywhere")))
 	(let ((bcf before-change-functions)
 	      (acf after-change-functions)
 	      (local-bcf (local-variable-p 'before-change-functions))
@@ -5622,9 +5626,10 @@ the function `undo--wrap-and-run-primitive-undo'."
 	    ;; buffer-undo-list before body was funcalled.
 	    (setcdr buffer-undo-list old-bul)))
 	(if (not inhibit-modification-hooks)
-	    (run-hook-with-args 'after-change-functions
-				beg (marker-position end-marker)
-				(- end beg)))))
+	    (save-current-buffer
+	      (run-hook-with-args 'after-change-functions
+				  beg (marker-position end-marker)
+				  (- end beg))))))
     (set-marker end-marker nil)
     result))
 

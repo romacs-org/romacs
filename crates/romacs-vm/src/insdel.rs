@@ -2,10 +2,9 @@
 //! `prepare_to_modify_buffer`'s checks and the hooks they find
 //! (`verify_interval_modification` in textprop.c, `report_overlay_modification`
 //! in buffer.c), the storage edit with its undo records (undo.c), and whether
-//! `signal_after_change` has anything to run. The hooks themselves run in Lisp
-//! (`romacs--before-change` and `romacs--after-change` in lisp/vm/insdel.el)
-//! and only when one can run: an edit with no hook and no undo-auto Lisp runs
-//! no Lisp at all.
+//! `signal_after_change` has anything to run. Its hooks run from
+//! prims/change.rs, and only when one can run: an edit with no hook and no
+//! undo-auto Lisp runs no Lisp at all.
 mod edit;
 
 use super::{Value, Vm, data::{Conses, Object}};
@@ -58,6 +57,11 @@ impl Prepared {
 
     pub(crate) fn undo_notice_due(&self) -> bool {
         matches!(self.undo, Undo::Notify)
+    }
+
+    /// The change keeps no undo after all, so undo-auto is not told of it.
+    pub(crate) fn drop_undo_notice(&mut self) {
+        if self.undo_notice_due() { self.undo = Undo::Recording; }
     }
 
     pub(crate) fn runs_before(&self) -> bool {

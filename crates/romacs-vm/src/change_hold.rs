@@ -108,7 +108,7 @@ impl Vm {
     }
 
     /// Whether the buffer of the position held at AT is still live.
-    pub(crate) fn hold_is_live(&self, at: usize) -> bool {
+    fn hold_is_live(&self, at: usize) -> bool {
         // HOST(dynamic:saved): a hold's owner, no variable's saved value
         self.live_buffer_value(self.mutator.dynamic[at].2)
     }

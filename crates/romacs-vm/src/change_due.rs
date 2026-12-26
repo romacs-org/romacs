@@ -43,14 +43,18 @@ impl Vm {
             && matches!(self.default_value(slot).map_err(Fault::Error)?, Value::NIL | Value::UNBOUND))
     }
 
-    /// Changes deferred under `combine-after-change-calls` wait to be run
-    /// (the Lisp half's queue, void before it is installed).
+    /// Changes of the current buffer deferred under
+    /// `combine-after-change-calls` wait to be run, before the hooks of the
+    /// next one. Another buffer's stay queued: were one of their hooks to
+    /// escape, the change just made here would never be heard.
     pub(crate) fn after_changes_pending(&mut self) -> Faulty<bool> {
         let slot = self.known_slot(Known::RomacsCombinedChanges);
-        self.changes_pending_in(slot)
+        if !self.changes_pending_in(slot)? { return Ok(false); }
+        let buffer = self.slot("romacs--combined-changes-buffer");
+        Ok(self.change_value(buffer)? == self.buffer_cell())
     }
 
-    /// `after_changes_pending`, SLOT the queue's.
+    /// Any buffer's deferred changes wait in SLOT, the Lisp half's queue.
     pub(crate) fn changes_pending_in(&mut self, slot: usize) -> Faulty<bool> {
         // The Lisp half's own plain variable, void until it is installed:
         // never buffer-local, its value cell is its value.
