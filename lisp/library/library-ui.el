@@ -548,13 +548,10 @@ which are the search's while that is typed."
         (concat " " search "  " hints)
       hints)))
 
-(defun library-ui--unselect (&rest _)
-  "Show no result as selected in the window a search is typed over, whose keys
-are the search's.  It is run after all that shows one, in each window."
-  (when-let* ((window (car library-ui-search-reading)) ((window-live-p window)))
-    (dolist (overlay (overlays-at (window-point window)))
-      (when (and (eq (overlay-get overlay 'window) window) (overlay-get overlay 'romacs-block))
-        (overlay-put overlay 'romacs-block nil)))))
+(defun library-ui--selection-box (row window)
+  "The box of ROW when selected in WINDOW, nil where a search is typed over
+that: its keys are the search's."
+  (unless (eq window (car library-ui-search-reading)) (library-ui-results-box row)))
 
 (defun library-ui--none ()
   "What the list says when it has no row, and no search is typed: its keys."
@@ -595,7 +592,7 @@ closed."
   (setq-local line-spacing library-ui--spacing buffer-invisibility-spec '(t))
   (setq library-ui--now (library-ui--screen))
   (setq-local romacs-list-multiline t
-              romacs-list-selection-box #'library-ui-results-box
+              romacs-list-selection-box #'library-ui--selection-box
               romacs-list-rows-columns '(("Item" 1 nil))
               romacs-list-rows-limit library-ui-filter-limit
               romacs-list-rows-slice 10
@@ -607,9 +604,6 @@ closed."
               header-line-format '((:eval (library-ui--header))))
   (add-hook 'romacs-list-rows-held-hook #'library-ui--held nil t)
   (add-hook 'romacs-list-highlight-hook #'library-ui--sync nil t)
-  (dolist (hook '(romacs-list-highlight-hook window-selection-change-functions
-                                             window-buffer-change-functions window-scroll-functions))
-    (add-hook hook #'library-ui--unselect 90 t))
   (add-hook 'post-command-hook #'library-ui--sync nil t)
   (add-hook 'text-scale-mode-hook #'library-ui--redraw nil t)
   (add-hook 'window-size-change-functions #'library-ui--resized 10 t)
