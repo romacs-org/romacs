@@ -405,13 +405,13 @@ impl Vm {
             let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY].map(store_key);
             if b.store().props().summary_mask() & romacs_store::props::keys_mask(&shows) != 0 { return Ok(false); }
         }
-        if !self.overlays_only_face(buffer) || !self.prefixes_clear(window, buffer, scope)? { return Ok(false); }
+        if !self.overlays_only_face(buffer) || self.display_table_shows(buffer)? || !self.prefixes_clear(window, buffer, scope)? { return Ok(false); }
         if let Some(tb) = self.terminal_binding_for_buffer(buffer)
             && (tb.styles.has_layout_change() || (!tb.styles.is_empty() && (annotated || spelling)))
         {
             return Ok(false);
         }
-        for k in [Known::DisplayLineNumbers, Known::SelectiveDisplay, Known::BufferDisplayTable, Known::StandardDisplayTable] {
+        for k in [Known::DisplayLineNumbers, Known::SelectiveDisplay] {
             if !matches!(self.buffer_known(buffer, k)?, Value::NIL | Value::UNBOUND) { return Ok(false); }
         }
         if !matches!(self.buffer_known(buffer, Known::MarkActive)?, Value::NIL | Value::UNBOUND)

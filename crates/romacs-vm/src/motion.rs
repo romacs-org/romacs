@@ -632,9 +632,7 @@ impl Vm {
 
     fn rows_are_lines(&mut self, window: Value, buffer: Value, at: std::ops::Range<usize>) -> Result<bool> {
         if self.window_line_wrap(window, buffer)? != LineWrap::Truncate || self.window(window)?.display_table != Value::NIL { return Ok(false); }
-        for k in [Known::SelectiveDisplay, Known::BufferDisplayTable, Known::StandardDisplayTable] {
-            if !matches!(self.buffer_known(buffer, k)?, Value::NIL | Value::UNBOUND) { return Ok(false); }
-        }
+        if self.display_table_shows(buffer)? || !matches!(self.buffer_known(buffer, Known::SelectiveDisplay)?, Value::NIL | Value::UNBOUND) { return Ok(false); }
         let around = {
             let b = self.shown_text(buffer)?;
             let r = b.accessible();

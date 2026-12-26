@@ -83,6 +83,19 @@ impl Vm {
                                                fringe_face: fringe_background, border, indicators })
     }
 
+    /// Whether BUFFER's display table or the standard one may change how its
+    /// text shows. An empty table counts as none: loading disp-table.el, as
+    /// the first Org buffer does, sets one for every buffer.
+    pub(crate) fn display_table_shows(&mut self, buffer: Value) -> Result<bool> {
+        for k in [crate::known::Known::BufferDisplayTable, crate::known::Known::StandardDisplayTable] {
+            let table = self.buffer_known(buffer, k)?;
+            let none = matches!(table, Value::NIL | Value::UNBOUND)
+                || matches!(self.object_if(table), Some(crate::data::Object::CharTable(t)) if t.shows_nothing());
+            if !none { return Ok(true); }
+        }
+        Ok(false)
+    }
+
     /// The truncation and continuation glyphs (slots 0 and 1) of BUFFER's
     /// display table, its `buffer-display-table` else `standard-display-table`
     /// (`window_display_table`), that are characters without a face.
@@ -214,5 +227,38 @@ impl Vm {
     fn property(&mut self, symbol: Value, name: &str) -> Value {
         let key = self.intern(name);
         self.symbol_property(symbol, key).unwrap_or(Value::NIL)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Text stays on its fast path under an empty display table, and leaves
+    /// it at the table's first write of any kind.
+    #[test]
+    fn only_a_display_table_that_shows_something_takes_text_off_its_fast_path() {
+        let mut vm = Vm::new();
+        vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+        vm.eval_source("(progn (put 'display-table 'char-table-extra-slots 18) (insert \"hello\"))").unwrap();
+        let window = vm.selected_window_value().unwrap();
+        for table in ["standard-display-table", "buffer-display-table"] {
+            for write in [
+                "(aset table ?h [?Q])",
+                "(aset table ?λ [?Q])",
+                "(set-char-table-range table nil [?Q])",
+                "(set-char-table-extra-slot table 3 ?!)",
+                "(set-char-table-parent table (let ((parent (make-char-table 'display-table))) (aset parent ?h [?Q]) parent))",
+            ] {
+                let mut plain = |form: &str| {
+                    vm.eval_source(form).unwrap();
+                    let buffer = vm.window(window).unwrap().buffer;
+                    vm.is_plain_for_query(window, buffer).unwrap()
+                };
+                assert!(plain(&format!("(setq {table} (make-char-table 'display-table))")), "{table}: empty");
+                assert!(!plain(&format!("(let ((table {table})) {write})")), "{table}: {write}");
+                assert!(plain(&format!("(setq {table} nil)")), "{table}: none");
+            }
+        }
     }
 }

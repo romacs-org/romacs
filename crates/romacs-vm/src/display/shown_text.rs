@@ -629,10 +629,7 @@ impl Vm {
             let plain = b.store_text().chunks(shown.clone()).is_ok_and(|mut it| {
                 it.all(|(slice, _)| plain_bytes(slice.as_bytes()))
             });
-            let tables = [Known::BufferDisplayTable, Known::StandardDisplayTable].into_iter()
-                .map(|k| { let slot = self.known_slot(k); self.value_in_buffer(slot, buffer) })
-                .any(|v| v.is_ok_and(|v| v != Value::NIL && v != Value::UNBOUND));
-            if !plain || tables { found = crate::prim::Leaf::new(self).window_text_shows_glyphs(window, shown.start, shown.end).unwrap_or(false); }
+            if !plain || self.display_table_shows(buffer)? { found = crate::prim::Leaf::new(self).window_text_shows_glyphs(window, shown.start, shown.end).unwrap_or(false); }
         }
         Ok(found)
     }
