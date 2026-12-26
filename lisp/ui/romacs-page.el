@@ -108,9 +108,10 @@ Its columns are the frame's: a zoomed text has others, in pixels.")
   (setq romacs-page--unit (if (bound-and-true-p text-scale-mode) (list (default-font-width)) 1)))
 
 (defun romacs-page--with-note (title note)
-  "TITLE, and NOTE, which ends the line, at the right edge."
+  "TITLE, and NOTE, which ends the line, at the right edge.
+One that is too long comes a space after it, and wraps."
   (if (equal note "\n") (concat title note)
-    (concat title (propertize " · " 'display `(space :align-to (- right (,(string-width note) . romacs-page--unit)))) note)))
+    (concat title " " (propertize "· " 'display `(space :align-to (- right (,(string-width note) . romacs-page--unit)))) note)))
 
 (defun romacs-page--live (text item)
   "TEXT, what of ITEM can be opened, with what the mouse is told."
