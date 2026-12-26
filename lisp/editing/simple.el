@@ -7600,10 +7600,10 @@ is set to the buffer displayed in that window.")
   (with-demoted-errors "redisplay--pre-redisplay-functions: %S"
     (if (null windows)
         (with-current-buffer (window-buffer (selected-window))
-          (run-hook-with-args 'pre-redisplay-functions (selected-window)))
+          (run-hook-wrapped 'pre-redisplay-functions #'romacs--pre-redisplay-call (selected-window)))
       (dolist (win (if (listp windows) windows (window-list-1 nil nil t)))
         (with-current-buffer (window-buffer win)
-          (run-hook-with-args 'pre-redisplay-functions win))))))
+          (run-hook-wrapped 'pre-redisplay-functions #'romacs--pre-redisplay-call win))))))
 
 (when (eq pre-redisplay-function #'ignore)
   ;; Override the default set in the C code.

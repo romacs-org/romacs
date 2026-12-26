@@ -280,6 +280,20 @@ the current buffer's major mode."
         (funcall function)))
     nil))
 
+(defun romacs--pre-redisplay-stock-p ()
+  "Whether `pre-redisplay-function' is simple.el's own, unadvised, which
+calls each hook function through `romacs--pre-redisplay-call'."
+  (and (eq pre-redisplay-function 'redisplay--pre-redisplay-functions)
+       (not (advice--p (symbol-function pre-redisplay-function)))))
+
+(defun romacs--pre-redisplay-call (function window)
+  "Call FUNCTION of `pre-redisplay-functions' with WINDOW.
+A quit ends FUNCTION alone.  Value: nil, so that `run-hook-wrapped' goes on."
+  (condition-case nil
+      (romacs--host-lisp function window)
+    (quit (message "Quit during redisplay in %S" function)))
+  nil)
+
 (defvar romacs--pre-redisplay-said nil
   "`num-nonmacro-input-events' as `romacs--pre-redisplay' last left a message.")
 
@@ -297,9 +311,11 @@ input event."
          (inhibit-redisplay t)
          (inhibit-quit t))
     (condition-case err
-        (funcall pre-redisplay-function windows)
+        (if (romacs--pre-redisplay-stock-p)
+            (funcall pre-redisplay-function windows)
+          (romacs--host-lisp pre-redisplay-function windows))
       (error (message "Error during redisplay: %S" err))
-      (quit (message "Quit during redisplay")))
+      (quit (message "Quit during redisplay in %S" pre-redisplay-function)))
     (unless (or said (eq shown (current-message)))
       (setq romacs--pre-redisplay-said num-nonmacro-input-events))))
 
@@ -309,8 +325,9 @@ and `inhibit-quit' bound to t, messaging any error instead of signaling."
   (let ((inhibit-redisplay t)
         (inhibit-quit t))
     (condition-case err
-        (run-window-scroll-functions window)
-      (error (message "Error during redisplay: %S" err)))))
+        (romacs--host-lisp #'run-window-scroll-functions window)
+      (error (message "Error during redisplay: %S" err))
+      (quit (message "Quit in window-scroll-functions")))))
 
 (defun romacs--native-region (_start _end _window overlay)
   "`redisplay-highlight-region-function' while Romacs draws the region itself.

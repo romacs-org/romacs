@@ -19,9 +19,9 @@
   "Call FUNCTION of `kill-emacs-hook'.  Its quit cancels the exit the user
 asked for, but ends only FUNCTION when a signal shuts the session down."
   (if romacs--shutdown-signal
-      (condition-case nil (funcall function)
+      (condition-case nil (romacs--host-lisp function)
         (quit (message "Quit in %S on kill-emacs-hook" function)))
-    (funcall function)))
+    (romacs--host-lisp function)))
 
 (defun romacs--safe-run-hooks (hook)
   "keyboard.c safe_run_hooks: run HOOK, each function under a handler that
@@ -33,7 +33,7 @@ reports an error and removes that function from HOOK."
 (defun romacs--safe-run-hook-function (function hook)
   "keyboard.c safe_run_hook_funcall and safe_run_hooks_error."
   (condition-case err
-      (funcall function)
+      (romacs--host-lisp function)
     (t (message "Error in %s (%S): %S" hook function err)
        (let ((without (lambda (list)
                         (let ((kept nil))

@@ -24,9 +24,10 @@ fn walk_failure(fault: crate::prim::Fault) -> String {
 impl Vm {
     /// Run `fontification-functions` over the text WINDOW shows of the
     /// current buffer from FIRST, the walk's first position, to END. A
-    /// signal from a function is logged and the walk goes on; any other
-    /// failure ends it. The walk ends where `fontification-functions` is
-    /// nil, at `memory-full`, or once the buffer or WINDOW is dead.
+    /// signal from a function is logged and the walk goes on, a user's quit
+    /// is logged and ends it, as any other failure does. The walk ends where
+    /// `fontification-functions` is nil, at `memory-full`, or once the buffer
+    /// or WINDOW is dead.
     pub(crate) fn fontify_walk(&mut self, window: Value, first: i64, end: i64) -> Result<()> {
         let buffer = self.buffer_cell();
         let frame = self.root_frame(&[window, buffer]);
@@ -122,14 +123,15 @@ impl Vm {
         Ok(())
     }
 
-    /// xdisp.c `dsafe_call1` of FRAME's function (2) at POS: a signal, a
-    /// quit included, is logged and the walk goes on; any other exit ends
-    /// it. An escape already pending survives, as `safe_call` keeps it.
+    /// xdisp.c `dsafe_call1` of FRAME's function (2) at POS: a signal is
+    /// logged and the walk goes on; any other exit ends it, and a user's
+    /// quit does too, once logged: the next call would run away like this
+    /// one. An escape already pending survives, as `safe_call` keeps it.
     fn fontify_call(&mut self, frame: &RootFrame, pos: i64) -> Result<()> {
         let position = Value::integer(pos)?;
         let pending = (self.mutator.propagated_escape.take(), std::mem::take(&mut self.mutator.propagated_escape_hooked), self.mutator.propagated_eval_depth.take());
         // REENTRY(reader_call, rooted): the function stays in FRAME, read back to log a signal
-        let result = self.reader_call(self.rooted(frame, 2), &[position]);
+        let (result, quit) = self.host_lisp(|vm| vm.reader_call(vm.rooted(frame, 2), &[position]));
         let escape = std::mem::replace(&mut self.mutator.propagated_escape, pending.0);
         (self.mutator.propagated_escape_hooked, self.mutator.propagated_eval_depth) = (pending.1, pending.2);
         let Err(error) = result else { return Ok(()) };
@@ -141,6 +143,7 @@ impl Vm {
         let function = self.rooted(frame, 2);
         // REENTRY(call_prepared_source_raw, rooted): its arguments are passed on; FRAME holds the walk's own
         let _ = self.call_prepared_source_raw(LOG, &[function, position, condition, data]);
+        if quit { return Err("Quit".into()); }
         Ok(())
     }
 }

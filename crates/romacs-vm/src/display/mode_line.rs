@@ -348,7 +348,9 @@ impl Vm {
                 }
                 self.display_state.mode_line_evals += 1;
                 // REENTRY(eval_datum_raw, rooted): forms hold rooted objects; window and buffer are #: slots (display.rs)
-                let spec = match self.eval_datum_raw(&expr) {
+                let (value, quit) = self.host_lisp(|vm| vm.eval_datum_raw(&expr));
+                if quit { self.log_eval_quit(&expr); }
+                let spec = match value {
                     Ok(v) => self.mode_line_form(v),
                     Err(e) => { self.display_diagnostic(format!(":eval: {e}")); Form::Sym("nil".into()) }
                 };
@@ -438,7 +440,7 @@ impl Vm {
                 ]);
                 self.display_state.mode_line_evals += 1;
                 // REENTRY(eval_datum_raw, clean): constant form (%@); window and buffer are #: slots (display.rs)
-                if self.eval_datum_raw(&form).is_ok_and(|v| v != Value::NIL) { "@" } else { "-" }.into()
+                if self.host_lisp(|vm| vm.eval_datum_raw(&form)).0.is_ok_and(|v| v != Value::NIL) { "@" } else { "-" }.into()
             }
             'l' => format!("{:>w$}", state.line), 'c' => format!("{:>w$}", state.column), 'C' => format!("{:>w$}", state.column + 1),
             'o' | 'p' | 'P' | 'q' => mode_spec_percent(c, state),

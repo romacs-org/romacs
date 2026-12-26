@@ -212,6 +212,28 @@ fn turn_left(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
     Ok(Step::Done(Value::TRUE))
 }
 
+// FUNCTION called with ARGS as xdisp.c's safe_calln calls a hook's function or
+// a redisplay's, but for the catch, which is the caller's: where the host makes
+// the call between commands, a second C-g while it runs quits (`host_lisp.rs').
+defsubr! { name = "romacs--host-lisp", gnu = "romacs:keyboard", effect = Global,
+fn host_lisp(cx, function: Value; rest args) -> Step {
+    let args = args.to_vec();
+    if cx.vm_mut().runs_host_lisp() { Step::Protected { f: function, args, protect: &HOST_LISP, saved: vec![Value::NIL; 2] } }
+    else { Step::Call { f: function, args, then: super::RETURNED, saved: Vec::new() } }
+}}
+const HOST_LISP_ENDS: Then = |cx, value, saved| {
+    cx.vm_mut().host_lisp_ends([saved[0], saved[1]]);
+    Ok(Step::Done(value))
+};
+const HOST_LISP: Protect = Protect {
+    guard: Guard::NONE,
+    then: HOST_LISP_ENDS,
+    caught: HOST_LISP_ENDS,
+    thrown: HOST_LISP_ENDS,
+    unwound: Some(HOST_LISP_ENDS),
+    frame: crate::step_call::CallFrame::Host,
+};
+
 // keyboard.c handle_user_signal's debugger entry, for a host whose loop found the signal
 // (`Vm::run_debug_event'): taken here, inside the catch, as at any safepoint.
 defsubr! { name = "romacs--debug-event", gnu = "romacs:keyboard", effect = Global,

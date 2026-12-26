@@ -6,7 +6,8 @@
 
 ;; Loaded by quit_in_host_lisp.rs into a windowed session, which QUIT_CASE
 ;; tells what to do: a function on that hook signals `quit' once, or fails
-;; at every call, and the session says in quit-result what it did afterwards.
+;; at every call, or runs away until a key ends it, and the session says in
+;; quit-result what it did afterwards.
 
 ;;; Code:
 
@@ -48,6 +49,58 @@
                             (quit-test-say (if (< (- quit-test-runs runs) 20) "idle" "again and again"))
                             (kill-emacs 0)))))
 
+(defvar quit-test-ran nil "Whether `quit-test-run-away' ran.")
+
+(defun quit-test-run-away (&optional start)
+  "Run for ten seconds at the first call, and say how that ended.
+Say so at the second.  START, a position, is text to call fontified."
+  (cond ((not quit-test-ran)
+         (setq quit-test-ran t)
+         (quit-test-say "runs away")
+         (let ((end (+ (float-time) 10))
+               (how "ended early"))
+           (unwind-protect
+               (progn (while (< (float-time) end))
+                      (setq how "ran on"))
+             (quit-test-say how))))
+        ((eq quit-test-ran t)
+         (setq quit-test-ran 'twice)
+         (quit-test-say "runs again")))
+  (when start (put-text-property start (point-max) 'fontified t))
+  "")
+
+(defun quit-test-usable (turn start)
+  "Say that the session is usable, its window still at START.
+Then TURN the case's mode off and on, and leave."
+  (quit-test-say (if (= (window-start) start) "usable" "start lost, usable"))
+  (funcall turn nil)
+  (run-with-timer 0.5 nil turn t)
+  (run-with-timer 1 nil #'kill-emacs 0))
+
+(defun quit-test-shown (turn)
+  "Call TURN with t in a buffer on screen: it turns the case's mode on.
+F7 then says whether the session is usable.  No quit enters the debugger."
+  (setq debug-on-quit t
+        debugger (lambda (&rest _) (quit-test-say "debugger")))
+  (switch-to-buffer (get-buffer-create "quit-shown"))
+  (dotimes (_ 200) (insert "Some text\n"))
+  (goto-char (point-min))
+  (let ((start (pos-bol 100)))
+    (keymap-global-set "<f7>" (lambda ()
+                                (interactive)
+                                (run-with-timer 0.5 nil #'quit-test-usable turn start)))
+    (set-window-start nil start))
+  (funcall turn t))
+
+(defun quit-test-header-line (on)
+  "Have a header line that runs away, if ON."
+  (setq header-line-format (and on '((:eval (quit-test-run-away))))))
+
+(defun quit-test-fontification (on)
+  "Have a fontification function that runs away, if ON."
+  (setq-local fontification-functions (and on '(quit-test-run-away)))
+  (when on (put-text-property (point-min) (point-max) 'fontified nil)))
+
 (defun quit-test-start ()
   "Run the case QUIT_CASE names."
   (pcase (getenv "QUIT_CASE")
@@ -62,6 +115,8 @@
      (display-buffer (messages-buffer))
      (add-hook 'pre-redisplay-functions #'quit-test-fail)
      (run-with-timer 1 nil #'quit-test-count))
+    ("header-line" (quit-test-shown #'quit-test-header-line))
+    ("fontification" (quit-test-shown #'quit-test-fontification))
     ("shutdown"
      (setq quit-test-hook 'kill-emacs-hook)
      (add-hook 'kill-emacs-hook (lambda () (quit-test-say "next function")) t)
