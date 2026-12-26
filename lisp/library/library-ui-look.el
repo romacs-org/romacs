@@ -130,15 +130,23 @@ The innermost box of a row has it, and so do those that are round it."
 
 ;;;; Texts
 
+(defun library-ui-zoom ()
+  "The steps this buffer's text is larger than the frame's (`text-scale-set')."
+  (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
+
 (defun library-ui-scale ()
   "How large the screen's text is, 1 being the frame's own."
-  (if (bound-and-true-p text-scale-mode) (expt text-scale-mode-step text-scale-mode-amount) 1))
+  (let ((zoom (library-ui-zoom))) (if (= zoom 0) 1 (expt text-scale-mode-step zoom))))
 
 (defun library-ui-width ()
   "The columns the screen has: its narrowest window's, of its own size of text."
   (let* ((windows (romacs-list-windows (current-buffer)))
          (columns (if windows (apply #'min (mapcar #'window-body-width windows)) (frame-width))))
     (max 16 (floor columns (library-ui-scale)))))
+
+(defun library-ui-uneven-p ()
+  "Whether the screen's windows are not all as wide."
+  (cdr (seq-uniq (mapcar #'window-body-width (romacs-list-windows (current-buffer))))))
 
 (defun library-ui-height ()
   "The rows the screen has: its tallest window's, 24 at least."

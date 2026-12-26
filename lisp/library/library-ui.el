@@ -51,7 +51,7 @@
   :group 'library-ui)
 
 (defcustom library-ui-preview t
-  "Whether a screen tells of the selected item under a few results at first.
+  "Whether results tell of the selected item, while they are few, at first.
 \\<library-ui-mode-map>\\[library-ui-toggle-preview] hides that.
 Over many results it shows it."
   :type 'boolean
@@ -99,7 +99,8 @@ selected item, `few' under a few results alone, or nil."
   (library-ui--tell nil)
   (romacs-list-rows-show (romacs-rows-sequence []))
   (romacs-list-rows-frame
-   'head (library-ui-home-text (library-ui--facts) (library-ui-width) (library-ui-height)))
+   'head (library-ui-home-text (library-ui--facts) (library-ui-width) (library-ui-height)
+                               (library-ui-uneven-p)))
   (library-ui-home-index)
   (library-ui-home-first-card)
   (dolist (window (romacs-list-windows (current-buffer))) (set-window-point window (point)))
@@ -187,27 +188,45 @@ selected item, `few' under a few results alone, or nil."
     ;; It moved point: the selection goes along, and this is not run again.
     (when (and (eq window (selected-window)) (/= at (window-point window)))
       (let ((romacs-list-highlight-hook nil)) (romacs-list-highlight))))
-  (library-ui--tell (and (library-ui--screen-preview library-ui--now) (library-ui--item))))
+  ;; Home's cards say what they are themselves.
+  (library-ui--tell (and (library-ui--screen-preview library-ui--now) (library-ui--results-p)
+                         (library-ui--item))))
+
+(defconst library-ui--air 80
+  "The pixels no line has over and under a few results and their preview: the
+room in the search line and round it, and in the card.")
+
+(defun library-ui--leave-room-p (rows lines window)
+  "Whether WINDOW shows ROWS results whole, and a card of LINES after them."
+  (or (null window)
+      (<= (+ (* (+ rows lines 3 (count-lines (point-min) (+ (point-min) (or (car library-ui--headed) 0))))
+                (window-default-line-height window))
+             (if (display-graphic-p) library-ui--air 0))
+          (window-body-height window t))))
 
 (defun library-ui--tell (item)
-  "Tell of ITEM: under the rows when they are a few, all there and leave room,
-else over the last rows if the screen is to tell of any.  Of nil, not at all."
+  "Tell of ITEM where a few rows, all there, leave room, else over the last
+rows if the screen is to tell of any.  Of nil, not at all.
+What is under the rows is text, the same in each window: only a window alone
+has the card there, and among several it is over the one whose item it tells."
   (let* ((held (romacs-list-rows-held)) (window (get-buffer-window))
-         (height (and window (floor (window-body-height window) (library-ui-scale))))
+         (alone (length< (get-buffer-window-list nil nil t) 2))
+         (size (and window (cons (window-body-height window t) (window-default-line-height window))))
          (few (and (library-ui--results-p) (cdr held)
                    (<= (car held) library-ui-inline-preview-max)))
          (fits (and window (display-graphic-p) (library-ui-preview-fits-p window)))
-         (told (and item (list item few (car held) (library-ui-width) height fits))))
+         (told (and item (list item few alone (car held) (library-ui-width) size fits))))
     ;; Moving over what it tells already costs no more than this.
     (unless (and told (equal told library-ui--told))
       (setq library-ui--told told)
       (let* ((asked (eq (library-ui--screen-preview library-ui--now) t))
-             (under (and few (library-ui--lines item (library-ui-width))))
-             (under (and under (or (null height) (<= (+ 7 (car held) (length under)) height))
-                         under))
-             (over (and item asked fits (not under)
-                        ;; Its text is the frame's size, whatever the screen's.
-                        (library-ui--lines item (window-body-width window) t))))
+             (lines (and few (library-ui--lines item (library-ui-width))))
+             (room (and lines (library-ui--leave-room-p
+                               (car held) (if alone (length lines) library-ui-preview-whole) window)))
+             (under (and alone room lines))
+             (over (and item fits (not under) (or asked room)
+                        (library-ui--lines
+                         item (floor (window-body-width window) (library-ui-scale)) t))))
         (romacs-list-rows-frame
          'foot (and under (concat "\n\n" (library-ui-preview-card under) "\n")))
         (if over (library-ui-preview-float over window) (library-ui-preview-hide))
@@ -323,6 +342,7 @@ in the Library since."
     ('(search) (library-ui-filter))
     ('(type) (library-ui--show t))
     ('(tags) (library-ui-filter "tag:"))
+    ('(sources) (library-ui-filter "in:"))
     (`(card . ,id) (library-open id))
     ('(manual . "Tutorial") (romacs-tutorial))
     (`(manual . ,title) (romacs-manual title))
@@ -350,6 +370,7 @@ in the Library since."
 (defun library-ui-toggle-preview ()
   "Tell of the item selected, also over many results, or tell of it no more."
   (interactive nil library-ui-mode)
+  (unless (library-ui--results-p) (user-error "Results have a preview, Home has none"))
   (setf (library-ui--screen-preview library-ui--now) (not library-ui--telling))
   (setq library-ui--told nil)
   (library-ui--sync)
@@ -503,8 +524,16 @@ line: the name's icon, lock and box, and the gaps between them.")
                      " or \\[library-ui-home] for Home.")
              'library-ui-muted))))
 
-(defun library-ui--unshown (&rest _)
-  "Leave nothing of a screen that its window, or any, shows no more."
+(defun library-ui--windows-changed (frame)
+  "Leave nothing of a screen in FRAME's windows that show it no more, or are
+closed."
+  (dolist (buffer (seq-uniq (romacs-window-old-buffers frame)))
+    (when (and (buffer-live-p buffer)
+               (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'library-ui-mode))
+      (with-current-buffer buffer (library-ui--unshown)))))
+
+(defun library-ui--unshown ()
+  "Leave nothing of this screen that its window, or any, shows no more."
   (library-ui-home-highlight)
   (cond ((not (get-buffer-window nil t)) (library-ui--tell nil))
         ((when-let* ((window (library-ui-preview-over))) (not (and (window-live-p window) (eq (window-buffer window) (current-buffer)))))
@@ -532,11 +561,12 @@ line: the name's icon, lock and box, and the gaps between them.")
   (add-hook 'romacs-list-highlight-hook #'library-ui--sync nil t)
   (add-hook 'post-command-hook #'library-ui--sync nil t)
   (add-hook 'text-scale-mode-hook #'library-ui--redraw nil t)
-  (add-hook 'window-buffer-change-functions #'library-ui--unshown nil t)
   (add-hook 'kill-buffer-hook #'library-ui-preview-hide nil t)
   (add-hook 'change-major-mode-hook #'library-ui-preview-hide nil t))
 
 (add-hook 'library-refresh-hook #'library-ui--changed)
+;; Not each screen's own: no such hook runs for a window that is closed.
+(add-hook 'window-buffer-change-functions #'library-ui--windows-changed)
 
 (defvar library-ui--looked nil "Whether a Library with sources was opened in this session.")
 
