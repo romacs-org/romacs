@@ -393,7 +393,7 @@ failed says so: the card itself has no look of its own."
   (cond ((and (consp value) (keywordp (car value)))
          (let ((table (make-hash-table :test #'equal)))
            (cl-loop for (key item) on value by #'cddr
-                    unless (memq key '(:forms :old-forms :bytes :text :old))
+                    unless (memq key '(:forms :old-forms :bytes :text :old :names-its-file))
                     do (puthash (substring (symbol-name key) 1) (romacs-live--json item) table))
            table))
         ((and (consp value) (symbolp (car value)) (rassq (car value) romacs-live-forms--kinds))

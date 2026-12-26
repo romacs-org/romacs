@@ -158,5 +158,17 @@
                            (list (list "lisp/a.el" blob-a))))))
       (delete-directory tree t))))
 
+;; In a buffer of SQL a hyphen ends a symbol, and matches fold case.
+(ert-deftest romacs-live-source-finds-load-file-name-whatever-buffer-is-current ()
+  (with-temp-buffer
+    (set-syntax-table (make-syntax-table))
+    (modify-syntax-entry ?- ".")
+    (let ((case-fold-search t))
+      (cl-flet ((warnings (text)
+                  (plist-get (romacs-live--plan-now (list :files (list (list :path "a.el" :new "blob" :text text)))) :warnings)))
+        (should-not (warnings "(setq dir ert-load-file-name)"))
+        (should-not (warnings "(setq dir LOAD-FILE-NAME)"))
+        (should (string-prefix-p "a.el reads load-file-name" (car (warnings "(setq dir load-true-file-name)"))))))))
+
 (provide 'romacs-live-source-tests)
 ;;; romacs-live-source-tests.el ends here

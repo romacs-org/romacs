@@ -1,37 +1,20 @@
 ;;; romacs-live-forms.el --- A Lisp file as definitions, for live updates  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+;; Purity: core
 
 ;;; Commentary:
-;; The pure half of `romacs-live-update' (romacs-live.el): a file's text
-;; read as top-level forms, each keyed by what it defines, and two texts
+;; The pure half of `romacs-live-update' (romacs-live.el): a file's
+;; top-level forms, each keyed by what it defines, and two texts' forms
 ;; compared definition by definition.  What the update does about each
 ;; changed definition (a keymap replaced in place, an option given its new
 ;; default, a struct whose layout changed refused) is decided from these
-;; values; nothing here touches the session.  A worker VM loads this file
-;; too, to flatten a keymap it computed (`romacs-live-forms-keymap-flat').
+;; values.  romacs-live-source.el reads the forms.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'seq)
-
-(define-error 'romacs-live-unreadable "Live update: a file does not read")
-
-(defun romacs-live-forms-read (text &optional name)
-  "The top-level forms of TEXT, Lisp source, in order.
-Signal `romacs-live-unreadable' with NAME and the position when a form
-does not read."
-  (with-temp-buffer
-    (set-syntax-table emacs-lisp-mode-syntax-table)
-    (insert text)
-    (goto-char (point-min))
-    (let ((forms nil))
-      (condition-case err
-          (while (progn (forward-comment (buffer-size)) (not (eobp)))
-            (push (read (current-buffer)) forms))
-        (error (signal 'romacs-live-unreadable (list name (point) (error-message-string err)))))
-      (nreverse forms))))
 
 (defconst romacs-live-forms--kinds
   '((defun . function) (defmacro . macro) (defsubst . macro) (define-inline . macro)
@@ -249,37 +232,6 @@ written out for another file to run) is no call."
                               (t (cl-loop for tail on x
                                           thereis (if (consp tail) (walk (car tail)) nil))))))
     (cl-some #'walk forms)))
-
-(defun romacs-live-forms-keymap-flat (map &optional raw)
-  "MAP's own bindings as an alist of key vectors to bindings, each as
-`romacs-live-forms--binding' makes it, or with RAW the binding itself.
-Prefix keymaps are followed and their keys listed whole; the parent is
-not."
-  (let ((flat nil) (seen nil))
-    (cl-labels ((walk (map prefix)
-                  (unless (memq map seen)
-                    (push map seen)
-                    (map-keymap-internal
-                     (lambda (event value)
-                       (let ((key (vconcat prefix (vector event))))
-                         (if (and (keymapp value) (not (symbolp value)))
-                             (walk value key)
-                           (push (cons key (if raw value (romacs-live-forms--binding value))) flat))))
-                     map))))
-      (walk map []))
-    (nreverse flat)))
-
-(defun romacs-live-forms-library-keymaps (files library variables)
-  "Load FILES, then LIBRARY, and return what it alone binds in the keymap
-VARIABLES it defines, as an alist of variable to its flattened keymap.
-Each is unbound first: a world may hold the library already, its keymaps
-filled by the files that build on it."
-  (dolist (file files) (load file nil t))
-  (mapc #'makunbound variables)
-  (load library nil t)
-  (mapcar (lambda (var)
-            (cons var (and (boundp var) (keymapp (symbol-value var)) (romacs-live-forms-keymap-flat (symbol-value var)))))
-          variables))
 
 (defun romacs-live-forms-user-bindings (current defaults)
   "The bindings of CURRENT, a keymap flattened RAW, that DEFAULTS (the same
