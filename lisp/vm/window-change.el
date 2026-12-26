@@ -174,7 +174,7 @@ or went; non-nil when `window-state-change-hook' is due."
          (state (assq window (nth 2 (assq (window-frame window) romacs--window-change-record)))))
     (and state (nth index state))))
 
-(defun romacs--window-old-buffers (frame)
+(defun romacs-window-old-buffers (frame)
   "The buffers FRAME's windows showed as the last change was recorded, its
 windows deleted since among them."
   (mapcar #'cadr (nth 2 (assq frame romacs--window-change-record))))
