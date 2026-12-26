@@ -280,10 +280,11 @@ Then call DONE, if given, with the error or nil."
 
 (defun romacs-mail-home-refresh ()
   "Refresh saved-search counts, the tags and daemon sync status.
-Where no page is shown, whatever became of it, draw it first."
+Where no page is shown, whatever became of it, draw it first; a restored view
+that no window shows waits for one."
   (interactive nil romacs-mail-home-mode)
-  ;; Who asks for it does not wait for a window.
-  (romacs-desktop-view-claim)
+  ;; What tells it that a window does may have been stopped.
+  (when (get-buffer-window nil t) (romacs-desktop-view-claim))
   (unless (romacs-desktop-view-refill)
     (unless (romacs-page-shown-p) (romacs-mail-home--draw))
     (romacs-mail-home--fetch)))
