@@ -33,7 +33,7 @@
   "Commands the home view's hint line names, in order.")
 
 (defconst romacs-mail-home--working-cols 4
-  "The columns of a working mark: with a space, an idle account's glyph.")
+  "The columns of a working mark.")
 
 (defvar-local romacs-mail-home--counts nil
   "Hash table mapping saved-search query strings to integer counts or nil.")
@@ -240,7 +240,7 @@ show a steady check or error glyph."
     (cond
      ((equal state "syncing")
       (insert (romacs-mail-home--working-mark name)
-              " "
+              "  "
               (propertize (format "%-16s" name) 'face 'romacs-mail-header-value)
               " "
               (propertize (romacs-mail-home--format-account-state acc)

@@ -38,7 +38,8 @@ Its colour is derived from the theme (`romacs-working--derive').")
   "The running mark for the moment something was heard of its work.
 Its colour is the running one's, further from the background.")
 (defface romacs-working-waiting '((t :inherit romacs-ui-warning))
-  "Work that waits on its user: every view's mark of it, in the colour that tints the card it is on.")
+  "Work that waits on its user: every view's mark of it.
+It is the colour that tints the card it is on.")
 (defface romacs-working-failed '((t :inherit romacs-ui-error)) "Work that failed: every view's mark of it.")
 
 (declare-function romacs-theme-color "romacs-theme" (slot &optional theme))
