@@ -594,11 +594,11 @@ impl Leaf<'_> {
         start: i64,
         end: i64,
         case: RegionCase,
-        inhibited: bool,
     ) -> std::result::Result<CasifyOutcome, Fault> {
         let (_, begv, zv) = self.point_extent()?;
         let (start, end) = (start.max(begv), end.min(zv).max(start.max(begv)));
         let plan = self.quittable(|cx| cx.region_case_plan(start, end, case))?;
+        let inhibited = self.change_inhibited()?;
         self.change_deactivates_mark(inhibited)?;
         self.modify_text_tail(start, end, false)?;
         let index = self.vm.buffer_index().map_err(Fault::Error)?;

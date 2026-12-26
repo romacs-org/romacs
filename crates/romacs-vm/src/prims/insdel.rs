@@ -28,7 +28,7 @@ pub(crate) fn install_half(cx: &mut Leaf<'_>, then: Then, saved: Vec<Value>) -> 
 
 /// Enter a Lisp operation now or resume it with its arguments after
 /// installation. Resolve its symbol only once the Lisp half is present.
-fn with_half(cx: &mut Leaf<'_>, args: &[Value], operation: Then) -> Next {
+pub(super) fn with_half(cx: &mut Leaf<'_>, args: &[Value], operation: Then) -> Next {
     if half_missing(cx)? {
         let saved = cx.step_vec(args);
         install_half(cx, operation, saved)

@@ -34,7 +34,7 @@ pub(crate) enum Resume {
     Nil, Saved,
     InsertEdit, InsertNext, DeleteEdit,
     TranslateStart, TranslateNext, TranslateReplace,
-    TransposeSwap, PropertyEdit,
+    TransposeSwap, PropertyEdit, CasifyEdit, CasifyWord, CasifyInterrupted,
 }
 
 /// An entry's outcome: done at once, with the before entry's PRESERVE and
@@ -44,11 +44,11 @@ pub(crate) enum Entered { Done(Value, Value), Called(Step) }
 
 impl Resume {
     /// Every continuation, each at its code.
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 13] = [
         Self::Nil, Self::Saved,
         Self::InsertEdit, Self::InsertNext, Self::DeleteEdit,
         Self::TranslateStart, Self::TranslateNext, Self::TranslateReplace,
-        Self::TransposeSwap, Self::PropertyEdit,
+        Self::TransposeSwap, Self::PropertyEdit, Self::CasifyEdit, Self::CasifyWord, Self::CasifyInterrupted,
     ];
     fn code(self) -> Value { Value::expect_fixnum(self as i64) }
     fn of(code: Value) -> Self { Self::ALL[code.saved_index()] }
@@ -64,11 +64,14 @@ impl Resume {
             Self::TranslateReplace => super::translate_region::replace_translation,
             Self::TransposeSwap => super::transpose_regions::swap,
             Self::PropertyEdit => super::text_properties::changed,
+            Self::CasifyEdit => super::casefiddle::casify_edit,
+            Self::CasifyWord => super::casefiddle::casified_word,
+            Self::CasifyInterrupted => super::casefiddle::casified_interrupted,
         }
     }
     /// The caller reads its text, where a quit can land, before the change
     /// starts, and sets `deactivate-mark` itself once it does.
-    fn scans_first(self) -> bool { matches!(self, Self::PropertyEdit) }
+    fn scans_first(self) -> bool { matches!(self, Self::PropertyEdit | Self::CasifyEdit) }
     /// The value the primitive returns after this change, when it returns next.
     fn returns(self, caller: &[Value]) -> Option<Value> {
         match self {
