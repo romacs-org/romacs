@@ -13,6 +13,8 @@ The standard library is rustup's (`rustup target add aarch64-apple-darwin'),
 else the release archive for rust-toolchain.toml's version, verified against
 STD_SHA256 and kept in ROMACS_MACOS_STD_DIR or ~/.cache/romacs-macos-std.
 
+tools/lib/build_scope.py caps its memory and compiler jobs.
+
 Usage: tools/check-macos [PACKAGE...]    (default: the workspace)
 Exits 0 when it type-checks, 1 when it does not, 2 when it could not run.
 """
@@ -29,6 +31,9 @@ import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools/lib'))
+import build_scope  # noqa: E402
+
 TARGET = 'aarch64-apple-darwin'
 # A toolchain bump adds its line: https://static.rust-lang.org/dist/rust-std-VERSION-TARGET.tar.xz.sha256
 STD_SHA256 = {'1.96.1': '0d433a74c303febc915f8fa1091ef166445706461d0c96984ecb7303aa8208f5'}
@@ -143,11 +148,16 @@ def main(packages):
     try:
         library = None if installed() else standard_library(pinned_version((ROOT / 'rust-toolchain.toml').read_text()), cache)
         env = environment(os.environ, library, stand_in(cache), target_dir)
+        checked, env = build_scope.scoped(command(packages), env)
         fetch_dependencies(env)
-    except (Unavailable, OSError, tarfile.TarError) as error:
+    except (Unavailable, OSError, ValueError, tarfile.TarError) as error:
         print(f'check-macos: {error}', file=sys.stderr)
         return 2
-    return 1 if subprocess.run(command(packages), cwd=ROOT, env=env).returncode else 0
+    code = subprocess.run(checked, cwd=ROOT, env=env).returncode
+    if code < 0 or code >= 128:    # no type error: the check never finished
+        print(f'check-macos: cargo check was killed ({code}), perhaps at its memory cap: ROMACS_CLIPPY_MEM raises it', file=sys.stderr)
+        return 2
+    return 1 if code else 0
 
 
 if __name__ == '__main__':
