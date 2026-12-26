@@ -9,8 +9,6 @@
 
 ;;; Code:
 
-(require 'romacs-truncate)
-
 (declare-function romacs-agent--driver-sender-fields "romacs-agent-drivers" ())
 
 (defconst romacs-agent--legacy-sender-fields '((:claude-session . "claudeSession"))
@@ -23,24 +21,6 @@
 (defun romacs-agent--time (value)
   "VALUE, read from a file, when it is a time, else nil: it can be anything."
   (and (numberp value) value))
-
-(defconst romacs-agent--failure-reason-limit 200
-  "Maximum display columns kept for a turn's failure reason.")
-
-(defun romacs-agent--failure-reason (text)
-  "Return TEXT collapsed to one short line for a turn failure, or nil.
-It is stored and sent, so it is plain and ends one way on every display."
-  (when (stringp text)
-    (let* ((truncate-string-ellipsis "…")
-           ;; Twice the limit is enough to cut at a word within it.
-           (line (substring-no-properties (romacs-one-line text (* 2 romacs-agent--failure-reason-limit)))))
-      (unless (string-empty-p line)
-        (romacs-truncate-words line romacs-agent--failure-reason-limit)))))
-
-(defun romacs-agent--host-failure-reason (value)
-  "Provider failure reason from host status VALUE, ignoring interruptions."
-  (when-let* ((reason (romacs-agent--failure-reason value)))
-    (unless (member (downcase reason) '("interrupted" "cancelled")) reason)))
 
 (defun romacs-agent--message-sender-of (from)
   "Decode a journal message's FROM object into a plist.

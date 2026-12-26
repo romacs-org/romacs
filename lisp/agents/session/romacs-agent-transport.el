@@ -14,6 +14,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
+(require 'romacs-truncate)
 
 (defconst romacs-agent--runtime-note
   "You are running inside Romacs, a programmable computing environment with Emacs Lisp as its glue.
@@ -64,6 +65,24 @@ captions left out."
                  (let ((text (and (hash-table-p block) (gethash "text" block))))
                    (if (and text (not (string-match-p romacs-agent--image-caption-regexp text))) text "")))
                content "")))
+
+(defconst romacs-agent--failure-reason-limit 200
+  "Maximum display columns kept for a turn's failure reason.")
+
+(defun romacs-agent--failure-reason (text)
+  "Return TEXT collapsed to one short line for a turn failure, or nil.
+It is stored and sent, so it is plain and ends one way on every display."
+  (when (stringp text)
+    (let* ((truncate-string-ellipsis "…")
+           ;; Twice the limit is enough to cut at a word within it.
+           (line (substring-no-properties (romacs-one-line text (* 2 romacs-agent--failure-reason-limit)))))
+      (unless (string-empty-p line)
+        (romacs-truncate-words line romacs-agent--failure-reason-limit)))))
+
+(defun romacs-agent--host-failure-reason (value)
+  "Provider failure reason from host status VALUE, ignoring interruptions."
+  (when-let* ((reason (romacs-agent--failure-reason value)))
+    (unless (member (downcase reason) '("interrupted" "cancelled")) reason)))
 
 (defun romacs-agent-image-file-p (file)
   "Whether FILE is a regular file with an image's name, of a size to send."
