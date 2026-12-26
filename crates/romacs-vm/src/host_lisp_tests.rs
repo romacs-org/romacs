@@ -4,7 +4,7 @@ use crate::{Value, Vm, quit::QuitSignal};
 use std::sync::Arc;
 
 /// A VM whose host waits for a key, any call long enough to be stuck. Its
-/// `run-away' runs until a quit ends it, and makes a directory first.
+/// `run-away` runs until a quit ends it, and makes a directory first.
 struct Host { vm: Vm, room: tempfile::TempDir }
 
 impl Host {
@@ -17,7 +17,7 @@ impl Host {
         Self { vm, room }
     }
 
-    /// RUN, with C-g pressed PRESSES times once `run-away' runs in it.
+    /// RUN, with C-g pressed PRESSES times once `run-away` runs in it.
     fn pressed<T>(&mut self, presses: u32, run: impl FnOnce(&mut Vm) -> T) -> T {
         let (signal, away) = (self.vm.quit_signal(), self.room.path().join("away"));
         let user = (presses > 0).then(|| std::thread::spawn(move || {
