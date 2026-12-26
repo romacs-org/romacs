@@ -79,8 +79,11 @@ fn pointer_finger_steps_follow_the_same_binding_as_wheel_detents() {
         modifiers: SHIFT,
     };
     let expected = translate(at(72.0, 33.0, wheel(-2.0, SHIFT)));
-    assert!(expected.is_some());
-    assert_eq!(translate(at(72.0, 33.0, finger)), expected);
+    let pixels = |event| match event {
+        Some(CommandEvent::Pointer(romacs_vm::PointerEvent { action: romacs_vm::PointerAction::Wheel { direction: "down", lines: 2, pixels }, ref modifiers, .. })) if modifiers == "S-" => pixels,
+        event => panic!("{event:?}"),
+    };
+    assert_eq!((pixels(expected), pixels(translate(at(72.0, 33.0, finger)))), (0, -90));
 }
 
 #[test]
@@ -102,7 +105,7 @@ fn pointer_empty_scrolls_are_ignored() {
     for action in [
         wheel(0.0, 0),
         PointerAction::Scroll {
-            delta: ScrollDelta::Pixels { x: 0.0, y: -12.0, lines: [0.0; 2] },
+            delta: ScrollDelta::Pixels { x: -12.0, y: 3.0, lines: [0.0; 2] },
             modifiers: 0,
         },
     ] {
@@ -134,12 +137,11 @@ impl HostInput for PointerInput {
 
 fn with_display(check: impl FnOnce(&mut Vm, &crate::measure::Host) + Send + 'static) {
     crate::evaluator::on_evaluator(move || {
-        let mut vm = Vm::new();
+        let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         vm.set_frame_geometry(960, 800, 20, 10).unwrap();
         vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
         crate::test_home::private_home(&mut vm, "wheel");
-        crate::startup::initialize_loadup(&mut vm, None)
-            .unwrap();
+        crate::startup::resume_loadup(&mut vm, loadup).unwrap();
         let engine = std::rc::Rc::new(std::cell::RefCell::new(
             romacs_layout::LayoutEngine::new().unwrap(),
         ));
@@ -185,7 +187,7 @@ fn setup(vm: &mut Vm, host: &crate::measure::Host, layout: &str) {
     );
 }
 
-fn send(vm: &mut Vm, site: &str, actions: &[PointerAction]) {
+fn events(vm: &mut Vm, site: &str, actions: &[PointerAction]) -> VecDeque<CommandEvent> {
     let coordinates = printed(vm, &format!("(wheel-fixture-coordinates '{site})"));
     let mut pixels = coordinates
         .trim_matches(['(', ')'])
@@ -196,10 +198,14 @@ fn send(vm: &mut Vm, site: &str, actions: &[PointerAction]) {
         .unwrap()
         .unwrap_or_else(|_| panic!("{site} coordinates: {coordinates}"));
     let y = pixels.next().unwrap().unwrap();
-    let events: VecDeque<_> = actions
+    actions
         .iter()
         .filter_map(|&action| translate(at(x, y, action)))
-        .collect();
+        .collect()
+}
+
+fn send(vm: &mut Vm, site: &str, actions: &[PointerAction]) {
+    let events = events(vm, site, actions);
     let count = events.len();
     vm.set_host_input(Some(Box::new(PointerInput(events))));
     for _ in 0..count {
@@ -738,5 +744,52 @@ fn pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not() {
         // The button wraps: its second row starts at 72.
         assert_eq!([press("40", 30, 80), press("40", -30, 80), press("40", 300, 80)], ["(72 nil 1)", "(111 nil 1)", "(74 nil 2)"], "beside a wrapped button and on it");
         assert_eq!([press("40", 30, 124), press("40", -30, 124), press("40", 300, 124)], ["(123 nil 2)", "(128 nil 2)", "(125 nil 12)"], "beside a row's own keymap and on it");
+    });
+}
+
+/// A finger scrolls by its pixels, once, where the command under it takes
+/// them; elsewhere by the whole lines it crossed, and less than one is no
+/// input: not to another command, nor within a key sequence.
+#[test]
+fn pointer_finger_scrolls_by_pixels_or_by_whole_lines() {
+    let finger = |y, line| PointerAction::Scroll { delta: ScrollDelta::Pixels { x: 0.0, y, lines: [0.0, line] }, modifiers: 0 };
+    with_display(move |vm, host| {
+        const PLACE: &str = "(list (window-start) (window-vscroll nil t) (length wheel-fixture-commands))";
+        let go = |vm: &mut Vm, prepare: &str, site: &str, actions: &[PointerAction]| {
+            setup(vm, host, "single");
+            vm.eval_source(prepare).unwrap();
+            // An event that is no input ends no read: a last key does.
+            let mut input = events(vm, site, actions);
+            input.push_back(CommandEvent::Named("f12".into()));
+            vm.set_host_input(Some(Box::new(PointerInput(input))));
+            while vm.host_command().unwrap().command.as_deref() != Some("ignore") {}
+            vm.set_host_input(None);
+            paint(vm, host);
+            printed(vm, PLACE)
+        };
+        vm.eval_source("(global-set-key [f12] #'ignore)").unwrap();
+        // The first row's seven letters are above once the text is up by its height.
+        let row: i32 = printed(vm, "(default-line-height)").parse().unwrap();
+        for site in ["plain", "fringe"] {
+            assert_eq!(go(vm, "nil", site, &[finger(-12.0, 0.0)]), "(1 12 1)", "{site}");
+            assert_eq!(go(vm, "nil", site, &[finger(-15.0, 0.0), finger(-22.0, -1.0), finger(3.0, 0.0)]), format!("(8 {} 3)", 34 - row), "{site}");
+        }
+        assert_eq!(go(vm, "nil", "plain", &[finger(9.0, 0.0)]), "(1 0 1)");
+        assert_eq!(go(vm, "(pixel-scroll-precision-mode 1)", "plain", &[finger(-12.0, 0.0)]), "(1 12 0)", "its own command");
+        vm.eval_source("(pixel-scroll-precision-mode -1)").unwrap();
+        for lines in ["(setq mouse-wheel-scroll-pixels nil)", "(setq-local mwheel-scroll-up-function (lambda (n) (scroll-up n)))"] {
+            assert_eq!(go(vm, lines, "plain", &[finger(-15.0, 0.0)]), "(1 0 0)", "{lines}");
+            assert_eq!(go(vm, lines, "plain", &[finger(-15.0, 0.0), finger(-12.0, -1.0)]), "(8 0 1)", "{lines}");
+            vm.eval_source("(progn (setq mouse-wheel-scroll-pixels t) (kill-local-variable 'mwheel-scroll-up-function))").unwrap();
+        }
+        setup(vm, host, "single");
+        let mut keys = events(vm, "plain", &[finger(-15.0, 0.0)]);
+        keys.push_front(CommandEvent::Character(24));
+        keys.push_back(CommandEvent::Character(i64::from(b'=')));
+        vm.set_host_input(Some(Box::new(PointerInput(keys))));
+        assert_eq!(vm.host_command().unwrap().command.as_deref(), Some("what-cursor-position"));
+        vm.set_host_input(None);
+        go(vm, "(wheel-fixture-bind-log)", "plain", &[finger(-15.0, 0.0), finger(-40.0, -1.0)]);
+        assert_eq!(printed(vm, "(mapcar (lambda (event) (list (car event) (nth 3 event) (nth 4 event))) wheel-fixture-events)"), "((wheel-down 1 1))");
     });
 }

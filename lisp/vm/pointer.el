@@ -13,8 +13,8 @@
 ;;; Code:
 
 ;; keyboard.c make_lispy_event's buttons and wheel: the host reads
-;; (romacs-pointer PREFIX BASE X Y AMOUNT AGE PANEL REPLACED) from the
-;; pointer (command.rs `PointerEvent'), and these make it GNU's event.
+;; (romacs-pointer PREFIX BASE X Y AMOUNT AGE PANEL REPLACED PIXELS) from
+;; the pointer (command.rs `PointerEvent'), and these make it GNU's event.
 
 (defun internal--track-mouse (bodyfun)
   "Call BODYFUN with mouse movement events enabled."
@@ -207,12 +207,15 @@ line (`romacs--band-string-at')."
 
 (defun romacs--pointer-event (pointer)
   "The mouse event of host event POINTER, (romacs-pointer PREFIX BASE X Y
-AMOUNT AGE PANEL REPLACED), as (NAME POSITION [COUNT [LINES]]).
+AMOUNT AGE PANEL REPLACED PIXELS), as (NAME POSITION [COUNT [LINES
+\[(0 . PIXELS)]]]).
 Outside a window a matching release ends what tracks the button: a
 synchronous mouse read by a drag, a command's transient map by
 `mouse-cancel', which runs no drag command.
 A release where its press was is a click.  A wheel counts its turns
-in the same time as clicks.
+in the same time as clicks.  A finger's pixels go to a command that takes
+them \(`romacs--pointer-takes-pixels-p'), its whole lines to any other and
+to a panel.
 X and Y are PANEL's when it is on a floating panel.  To a button pressed
 on a panel all else is outside, and a panel is to one pressed elsewhere.
 An event nobody on PANEL takes (`romacs--pointer-reads-as') is none, nor is
@@ -271,11 +274,31 @@ ends the click under way (`romacs--gesture')."
               (list (romacs--pointer-name prefix 1 text) position)
             (list (romacs--pointer-name prefix count text) position count))))
        ((string-prefix-p "wheel-" text)
-        (let ((count (romacs--pointer-count base frame x y time)))
-          (append (list (romacs--pointer-name prefix count text) position)
-                  (and (or (> count 1) (> amount 1)) (list count))
-                  (and (> amount 1) (list amount)))))
+        (let ((pixels (or (nth 9 pointer) 0)))
+          (cond
+           ((and (not prefix) (not panel) (/= pixels 0) (romacs--pointer-takes-pixels-p base position))
+            (list (romacs--pointer-name nil 1 text) position 1 amount (cons 0 pixels)))
+           ((> amount 0)
+            (let ((count (romacs--pointer-count base frame x y time)))
+              (append (list (romacs--pointer-name prefix count text) position)
+                      (and (or (> count 1) (> amount 1)) (list count))
+                      (and (> amount 1) (list amount))))))))
        (press (romacs--pointer-release prefix text press position x y amount))))))
+
+(defun romacs--pointer-takes-pixels-p (base position)
+  "Non-nil if a wheel event BASE at POSITION runs a command that scrolls
+by pixels: one whose `romacs-takes-pixels' property is a function that
+says so, called in the buffer under the pointer."
+  (and romacs--reading-command-keys
+       ;; Past a prefix a sequence takes whole turns.
+       (equal (this-single-command-keys) [])
+       (let* ((event (list (romacs--pointer-name nil 1 (symbol-name base)) position))
+              (area (nth 1 position))
+              (command (key-binding (if (symbolp area) (vector area event) (vector event))))
+              (takes (and (symbolp command) (get command 'romacs-takes-pixels)))
+              (window (nth 0 position)))
+         (and takes (windowp window)
+              (with-current-buffer (window-buffer window) (funcall takes))))))
 
 (defun romacs--pointer-release (prefix text press position x y travel)
   "Finish PRESS of button TEXT at POSITION (X, Y), with modifiers PREFIX.

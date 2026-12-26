@@ -2,6 +2,7 @@ mod bidi_geometry;
 mod cells;
 mod directions;
 mod forced_start;
+mod scrolled;
 mod visual;
 
 use super::*;

@@ -142,8 +142,11 @@ fn pointer(input: &PositionedPointerInput, over: Over) -> Option<CommandEvent> {
         PointerAction::Button { button, pressed: true, modifiers, .. } => (modifiers, Action::Press(lisp_button(button))),
         PointerAction::Button { button, pressed: false, travel, modifiers } => (modifiers, Action::Release { button: lisp_button(button), travel }),
         PointerAction::Scroll { delta, modifiers } => {
-            let (ScrollDelta::Lines { x, y } | ScrollDelta::Pixels { lines: [x, y], .. }) = delta;
-            (modifiers, wheel(x, y)?)
+            let (lines, pixels) = match delta {
+                ScrollDelta::Lines { x, y } => ([x, y], [0.0; 2]),
+                ScrollDelta::Pixels { x, y, lines } => (lines, [x, y]),
+            };
+            (modifiers, wheel(lines, pixels)?)
         }
     };
     Some(CommandEvent::Pointer(PointerEvent {
@@ -152,17 +155,18 @@ fn pointer(input: &PositionedPointerInput, over: Over) -> Option<CommandEvent> {
     }))
 }
 
-/// A whole-line turn of the wheel: a positive Y turns it up, away from the
-/// user. A turn along Y hides one along X.
-fn wheel(x: f32, y: f32) -> Option<Action> {
+/// A turn of the wheel by whole lines, and a finger's by pixels: a positive
+/// Y turns it up, away from the user, on the axis `finger::vertical` says.
+fn wheel([x, y]: [f32; 2], [across, along]: [f32; 2]) -> Option<Action> {
+    let vertical = crate::finger::vertical([x, y], [across, along]);
     let (direction, lines) = match (x, y) {
-        (_, y) if y > 0.0 => ("up", y),
-        (_, y) if y < 0.0 => ("down", -y),
+        _ if vertical => (if y + along > 0.0 { "up" } else { "down" }, y),
         (x, _) if x > 0.0 => ("right", x),
-        (x, _) if x < 0.0 => ("left", -x),
+        (x, _) if x < 0.0 => ("left", x),
         _ => return None,
     };
-    Some(Action::Wheel { direction, lines: px::extent(lines) })
+    let pixels = if vertical { px::whole(along) } else { 0 };
+    Some(Action::Wheel { direction, lines: px::extent(lines.abs()), pixels })
 }
 
 /// Whether EVENT is a pointer's on the windows of PAINTED, the top-level
@@ -391,7 +395,7 @@ mod tests {
             delta: ScrollDelta::Lines { x: 0.0, y: -1.75 }, modifiers: 0,
         });
         assert_eq!(translate(event), Some(CommandEvent::Pointer(PointerEvent {
-            panel: None, x: -3, y: 4, modifiers: String::new(), action: Action::Wheel { direction: "down", lines: 1 },
+            panel: None, x: -3, y: 4, modifiers: String::new(), action: Action::Wheel { direction: "down", lines: 1, pixels: 0 },
         })));
     }
 
@@ -476,7 +480,7 @@ mod tests {
         );
         assert_eq!(
             translate_pointer(&wheel(2), Some(&frame2)),
-            Some(CommandEvent::Pointer(PointerEvent { panel: None, x: 40, y: 50, modifiers: String::new(), action: Action::Wheel { direction: "down", lines: 1 } })),
+            Some(CommandEvent::Pointer(PointerEvent { panel: None, x: 40, y: 50, modifiers: String::new(), action: Action::Wheel { direction: "down", lines: 1, pixels: 0 } })),
         );
         assert_eq!(translate_pointer(&press(3, 50.0), Some(&frame2)), None);
         assert_eq!(
