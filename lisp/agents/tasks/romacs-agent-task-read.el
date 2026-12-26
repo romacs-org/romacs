@@ -147,7 +147,8 @@ harness.  A run note first names it; one inside SQLite, its last run
 note there before it (one row, indexed), else the one it began in.  Past SQLite
 with GAP, records unread before them, run notes were unseen: those up to
 a run note in RECORDS ran under one unknown and are left out, the note
-naming the rest's; with none in them, all ran under its harness now."
+naming the rest's; with none in them, all are of its last run
+\(`romacs-agent--run-harness')."
   (if-let* ((start (romacs-agent--switched-from session)))
       (let* ((first (seq-find #'hash-table-p records))
              (seq (and first (gethash "seq" first)))
@@ -156,7 +157,7 @@ naming the rest's; with none in them, all ran under its harness now."
              (switch (and unseen (cl-position-if #'romacs-agent-task-read--run-harness records))))
         (cond ((romacs-agent-task-read--run-harness first) (cons (romacs-agent-task-read--run-harness first) records))
               (switch (let ((rest (nthcdr switch records))) (cons (romacs-agent-task-read--run-harness (car rest)) rest)))
-              (unseen (cons (romacs-agent-harness session) records))
+              (unseen (cons (romacs-agent--run-harness session) records))
               (t (let ((note (and end (romacs-agent-events-last-note session "run" (min seq end)))))
                    (cons (or (and (hash-table-p note) (stringp (gethash "harness" note)) (intern (gethash "harness" note)))
                              (intern start))
