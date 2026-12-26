@@ -313,6 +313,7 @@ chrome's bottom layers end and `window' has no placement."
         (should (= asked 1))
         ;; What ends a read has it asked again.  There all have no room.
         (romacs-complete--prompt-clear-metrics)
+        (should (= (romacs-complete--rows) (if romacs-layer-glass 3 4)))
         (pcase-let ((`(,left ,top ,width ,height) (romacs-complete-placement-tests--placed 12)))
           (should (equal (list left top width) '(34 450 900)))
           (should (<= 100 height 150)))
