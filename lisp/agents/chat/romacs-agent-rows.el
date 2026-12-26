@@ -275,14 +275,14 @@ and its usage after it).  RET still shows all of it."
    :ended #'romacs-agent-rows--agent-ended))
 
 (defconst romacs-agent-rows--id-regexp
-  "\\`\\(?:\\|[0-9a-fA-F]\\{8\\}-[0-9a-fA-F]\\{4\\}-.*\\|a[0-9a-f]\\{16\\}\\)\\'"
+  "\\`\\(?:[[:space:]]*\\|[0-9a-fA-F]\\{8\\}-[0-9a-fA-F]\\{4\\}-.*\\|a[0-9a-f]\\{16\\}\\)\\'"
   "A recipient with no name to show: empty, a UUID or Claude Code's own id.")
 
 (defun romacs-agent-rows--subagent-target (input)
   "Recipient label for a harness subagent message INPUT."
-  (or (romacs-agent-rows--field input "recipient_title")
-      (when-let* ((id (or (romacs-agent-rows--field input "recipient")
-                          (romacs-agent-rows--field input "to")
+  (or (romacs-agent-rows--said input "recipient_title")
+      (when-let* ((id (or (romacs-agent-rows--said input "recipient")
+                          (romacs-agent-rows--said input "to")
                           (when-let* ((recs (romacs-agent-rows--get input "receivers"))
                                       ((vectorp recs)) ((> (length recs) 0))
                                       ((stringp (aref recs 0))))
@@ -293,7 +293,7 @@ and its usage after it).  RET still shows all of it."
 
 (defun romacs-agent-rows--subagent-to (input)
   "Whom a harness's message INPUT goes to and, where it says so, what of."
-  (let ((summary (romacs-agent-rows--field input "summary")))
+  (let ((summary (romacs-agent-rows--said input "summary")))
     (concat (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input))
             (and summary (concat (romacs-agent-rows--dim " · ") (romacs-first-line summary 80))))))
 
@@ -310,7 +310,7 @@ and its usage after it).  RET still shows all of it."
    :row #'romacs-agent-rows--subagent-to
    :ended #'romacs-agent-rows--subagent-messaged
    ;; Its row says what a message with a summary is about: the words, RET.
-   :sent (lambda (input) (unless (romacs-agent-rows--field input "summary") (romacs-agent-rows--message-words input)))
+   :sent (lambda (input) (unless (romacs-agent-rows--said input "summary") (romacs-agent-rows--message-words input)))
    :body #'romacs-agent-rows--message-body))
 
 (defun romacs-agent-rows--manage-subagents (input past)
@@ -429,7 +429,7 @@ and its usage after it).  RET still shows all of it."
 (defun romacs-agent-rows--eval (input columns)
   "What Lisp called with INPUT is for, in its words, else its code in COLUMNS."
   (concat (romacs-agent-glyph-styled 'eval) " "
-          (if-let* ((purpose (romacs-agent-rows--field input "description"))) (romacs-first-line purpose romacs-agent-rows--widest)
+          (if-let* ((purpose (romacs-agent-rows--said input "description"))) (romacs-first-line purpose romacs-agent-rows--widest)
             (romacs-agent-rows-lisp (romacs-one-line (romacs-agent-rows--field input "code") columns)))))
 
 (romacs-agent-rows-define
@@ -438,7 +438,7 @@ and its usage after it).  RET still shows all of it."
  :ended (lambda (input output)
           (romacs-agent-rows--romacs
            (concat (romacs-agent-rows--eval input 60)
-                   (unless (romacs-agent-rows--field input "description")
+                   (unless (romacs-agent-rows--said input "description")
                      (concat (romacs-agent-rows--dim (concat " " (romacs-agent-glyph 'result) " ")) (romacs-first-line output 60))))))
  :body (lambda (input _output) (romacs-agent-rows-lisp (string-trim (or (romacs-agent-rows--field input "code") "")))))
 

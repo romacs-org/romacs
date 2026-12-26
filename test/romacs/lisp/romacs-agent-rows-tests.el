@@ -215,9 +215,15 @@
                         "\nRecord: /r.json")))
       (should (equal (read (verdict :verdict "verified")) '("Romacs" "restarted" "The new build is running, up in 9.5 s.")))
       (should (equal (seq-take (read (verdict :verdict "rolled-back" :failed "no frame")) 2) '("Romacs" "failed"))))
-    (should (equal (read "Romacs restarted into beta 4a2d (/opt/r)") '("Romacs" "restarted" "Running beta 4a2d.")))
+    (should (equal (read "Romacs restarted into 4a2d2e20 (/opt/r)") '("Romacs" "restarted" "Running 4a2d2e20.")))
     (should-not (romacs-agent-incoming-of "Romacs restarted into the old build, why?"))
-    (should-not (romacs-agent-incoming-of "Unit tests ended: badly"))))
+    (should-not (romacs-agent-incoming-of "Unit tests ended: badly"))
+    (should-not (romacs-agent-incoming-of "Romacs restart 2026-04: can we check why it was slow?"))
+    (should-not (romacs-agent-incoming-of "Romacs restarted into beta (/opt/a) instead of my branch (/opt/b)"))
+    ;; The watched file's name may hold the words around it; RET still has it all.
+    (let ((text "New under \"To decide\" in /n/tasks in queue.md (romacs_task_watch):\n- A1"))
+      (should (equal (read text) '("tasks in queue.md" "changed" "- A1")))
+      (should (equal (plist-get (car (romacs-agent-incoming-of text)) :full) text)))))
 
 (ert-deftest romacs-agent-rows-tables-line-up ()
   (romacs-agent-rows-tests--plain
@@ -330,6 +336,10 @@
     (let ((msg (funcall T "to" "ac6b5784481eed621" "summary" "Carry on" "message" "Your work is untouched")))
       (should (equal (funcall draw "SendMessage" :ended msg "{\"success\":true}") "✉\uFE0E subagent · Carry on · sent"))
       (should-not (romacs-agent-rows-sent "SendMessage" msg)))
+    ;; A blank summary says nothing: the words are shown.
+    (let ((msg (funcall T "to" "ac6b5784481eed621" "summary" " " "message" "Go on")))
+      (should (equal (funcall draw "SendMessage" :ended msg "{\"success\":true}") "✉\uFE0E subagent · sent"))
+      (should (equal (romacs-agent-rows-sent "SendMessage" msg) "Go on")))
     ;; Manage subagents: list, kill singular/plural, kill_all.
     (should (equal (funcall draw "Manage subagents" :row (funcall T "action" "list")) "◷ list subagents"))
     (should (equal (funcall draw "Manage subagents" :row (funcall T "action" "kill" "conversation_ids" ["a"]))

@@ -98,31 +98,31 @@ order; nil otherwise."
     (and ok found (nreverse found))))
 
 (defconst romacs-agent--notices
-  `((,(concat "\\`Unit \\(\\S-+?\\)\\(?:\\.service\\)? ended: \\(.*\\) (romacs_task_watch)\\."
-              "\\(?:\\'\\|\nLast lines of .*:\n\\)")
+  `((,(concat "\\`Unit \\([^ \t\n]+?\\)\\(?:\\.service\\)? ended: \\([^\n]*\\) (romacs_task_watch)\\."
+              "\\(?:\\'\\|\nLast lines of [^\n]*:\n\\)")
      ,(lambda (text) (list :from (match-string 1 text) :state "ended"
                            :text (string-trim (concat (match-string 2 text) "\n" (substring text (match-end 0)))))))
-    ("\\`New under .* in \\(.+\\) (romacs_task_watch):\n"
+    ("\\`New under \\(?:its lines\\|\"[^\n]*?\"\\) in \\(/[^\n]+\\) (romacs_task_watch):\n"
      ,(lambda (text) (list :from (file-name-nondirectory (match-string 1 text)) :state "changed"
                            :text (substring text (match-end 0)))))
-    ("\\`Romacs restart [0-9T]+-[0-9]+ verified: .*, up in \\([0-9.]+\\) s\nRecord: .*\\'"
-     ,(lambda (text) (list :from "Romacs" :state "restarted" :full text
+    ("\\`Romacs restart [0-9]\\{8\\}T[0-9]+-[0-9]+ verified: [^\n]*, up in \\([0-9.]+\\) s\nRecord: [^\n]*\\'"
+     ,(lambda (text) (list :from "Romacs" :state "restarted"
                            :text (format "The new build is running, up in %s s." (match-string 1 text)))))
-    ("\\`Romacs restart \\(?:[0-9T]+-[0-9]+\\(?: rolled back to .*?\\)?\\|did not start, this session goes on\\): "
-     ,(lambda (text) (list :from "Romacs" :state "failed" :full text
-                           :text (concat "The restart failed: " (substring text (match-end 0))))))
-    ("\\`Romacs restarted into \\(?:\\(?1:the build at /.+\\)\\|\\(?1:.+\\) (/.+)\\)\\'"
-     ,(lambda (text) (list :from "Romacs" :state "restarted" :full text
-                           :text (format "Running %s." (match-string 1 text))))))
-  "What Romacs itself tells an agent as a turn: how each notice begins,
-and a function reading it, matched, as `romacs-agent-incoming-of' says
-\(:full, all of it, where :text says less).  A session's journal keeps
-only the words, so they are known by them.")
+    ("\\`Romacs restart [0-9]\\{8\\}T[0-9]+-[0-9]+\\(?: rolled back to [^\n]*?\\)?: \\(\\(?:.\\|\n\\)*\\)\nRecord: [^\n]*\\'"
+     ,(lambda (text) (list :from "Romacs" :state "failed" :text (concat "The restart failed: " (match-string 1 text)))))
+    ("\\`Romacs restart did not start, this session goes on: "
+     ,(lambda (text) (list :from "Romacs" :state "failed" :text (concat "It did not restart: " (substring text (match-end 0))))))
+    ("\\`Romacs restarted into \\(?:the build at \\(?1:/[^\n,;?]+\\)\\|\\(?1:[0-9a-f]\\{1,8\\}\\) (/[^\n()]+)\\)\\'"
+     ,(lambda (text) (list :from "Romacs" :state "restarted" :text (format "Running %s." (match-string 1 text))))))
+  "What Romacs itself tells an agent as a turn: each notice, whole, and a
+function reading it, matched, as `romacs-agent-incoming-of' says.  A
+session's journal keeps only the words, so they are known by them.")
 
 (defun romacs-agent--notice-of (text)
-  "TEXT as one of `romacs-agent--notices', or nil."
-  (cl-loop for (begins read) in romacs-agent--notices
-           when (string-match begins text) return (funcall read text)))
+  "TEXT as one of `romacs-agent--notices', all of it as :full, or nil."
+  (let ((case-fold-search nil))
+    (cl-loop for (form read) in romacs-agent--notices
+             when (string-match form text) return (append (funcall read text) (list :full text)))))
 
 (defun romacs-agent-incoming-of (text)
   "TEXT, written to an agent as a user's turn, read as what came from

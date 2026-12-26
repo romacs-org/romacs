@@ -615,7 +615,7 @@ heading, as \"restarting\" or \"mail\"): that section of the Romacs manual, with
 (unless (assoc "romacs_eval" romacs-mcp-tools)
   (romacs-mcp-register-tool
    "romacs_eval" "Evaluate unrestricted owner Lisp. No rollback or CPU preemption."
-   (romacs-mcp--schema '(("instance" . "string") ("code" . "string")) '("code"))
+   (romacs-mcp--schema '(("instance" . "string") ("code" . "string") ("description" . "string")) '("code"))
    #'romacs-mcp--eval))
 
 (provide 'romacs-mcp)
