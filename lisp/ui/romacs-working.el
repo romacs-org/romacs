@@ -18,9 +18,9 @@
 ;; The faces of every view's marks and words of work are here too.  Waiting
 ;; and failed are the kit's warning and error (lisp/ui/romacs-ui-faces.el),
 ;; which keep apart on any theme.  Running is a colour of the theme's own
-;; that cannot read as an error: its accent, else its blue or cyan, else what links are drawn in, the first far from
-;; what `error' is drawn in and from the background
-;; (`romacs-working--derive', on every theme change).
+;; that cannot read as an error: its accent, else its blue or cyan, else what
+;; links are drawn in, the first far from what `error' is drawn in and from the
+;; background (`romacs-working--derive', on every theme change).
 
 ;;; Code:
 
