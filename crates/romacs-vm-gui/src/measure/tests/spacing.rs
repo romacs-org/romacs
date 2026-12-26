@@ -196,8 +196,8 @@ fn the_left_truncation_mark_stands_with_its_text() {
     assert_eq!(place('$'), place('e'));
 }
 
-/// Scrolling by pixels moves the text by as many, although a row's glyphs
-/// stand below its top by their room.
+/// The commands packages page by pixels with go the way their names say,
+/// although a row's glyphs stand below its top by their room.
 #[test]
 fn precision_scrolling_moves_by_the_pixels_asked_for() {
     let mut h = windowed();
@@ -206,10 +206,10 @@ fn precision_scrolling_moves_by_the_pixels_asked_for() {
         h.eval(&format!(r#"(progn (erase-buffer) (setq line-spacing {spacing}) (dotimes (_ 60) (insert "plain\n")) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t))"#));
         h.paint();
         let mut moved = 0;
-        for delta in [5, 40, 3, 71, 20] {
-            h.eval(&format!("(pixel-scroll-precision-scroll-down-page {delta})"));
+        for (way, delta) in [("down", 5), ("down", 40), ("down", 71), ("up", 33), ("down", 20)] {
+            h.eval(&format!("(pixel-scroll-precision-scroll-{way}-page {delta})"));
             h.paint();
-            moved += delta;
+            moved += if way == "down" { delta } else { -delta };
             assert_eq!(h.eval("(+ (window-vscroll nil t) (* (1- (line-number-at-pos (window-start))) (default-line-height)))"), moved.to_string(), "{spacing}");
         }
     }
@@ -390,6 +390,10 @@ fn a_zoomed_row_counts_before_it_is_painted() {
     assert_eq!(h.eval("(/ (1- (window-start)) 4)"), (2.min(fit / 4) - 1).to_string());
 }
 
+/// A window gets shorter, taller, narrower and wider.
+const SIZES: [&str; 5] = ["(setq below (split-window nil -200 nil t))", "(window-resize nil 37 nil nil t)", "(delete-window below)",
+    "(setq beside (split-window nil -200 t t))", "(delete-window beside)"];
+
 /// A chat ends in a row as high as what its composer covers: at its end the
 /// last words stay clear of it as it grows, shrinks and goes, and a reader
 /// further up, who sees only the top of that row or none, stays where they
@@ -397,31 +401,96 @@ fn a_zoomed_row_counts_before_it_is_painted() {
 #[test]
 fn a_chat_s_last_words_stay_clear_of_its_composer() {
     let mut h = hosted_with(Some((900, 900)));
-    let (line, _) = h.vm.canonical_cell();
-    h.eval(r#"(progn (require 'romacs-agent-log-foot) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
-        (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
-        (insert romacs-agent-log-foot-row) (romacs-agent-log-foot-show-end nil))"#);
-    let body: i64 = h.eval("(window-body-height nil t)").parse().unwrap();
-    for covered in [70, 260, 100, 0] {
-        h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
-        h.paint();
-        // Half a line, or the empty row that is left, stands between them, and
-        // what is over of a window that scrolls by lines.
-        let top: i64 = h.eval("(nth 1 (pos-visible-in-window-p (- (point-max) 2) nil t))").parse().unwrap();
-        let line = i64::from(line);
-        let (free, own) = (body - covered - top - line, if covered == 0 { line } else { line / 2 });
-        assert!((own - 1..=own + line + 1).contains(&free), "{covered}: {free} free of a line of {line}");
-    }
-    h.eval("(romacs-agent-log-foot-cover (selected-window) 70)");
-    for up in [2, 40] {
-        h.eval(&format!("(progn (romacs-agent-log-foot-show-end nil) (goto-char (window-start)) (forward-line -{up}) (set-window-start nil (point)))"));
-        h.paint();
-        let place = h.eval("(list (window-start) (point))");
-        for covered in [260, 70] {
-            h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
+    let line = i64::from(h.vm.canonical_cell().0);
+    // The spacing chats have, and none.
+    for spacing in ["line-spacing", "nil"] {
+        h.eval(&format!(r#"(progn (require 'romacs-agent-log) (romacs-agent-log-mode) (setq inhibit-read-only t line-spacing {spacing} header-line-format nil)
+            (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
+            (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
+            (insert romacs-agent-log-foot-row) (romacs-agent-log-foot-cover nil 0) (romacs-agent-log-foot-show-end nil))"#));
+        let row: i64 = h.eval("(default-line-height)").parse().unwrap();
+        // What is free between the last words' row and what the composer covers.
+        let free = |h: &mut Hosted, covered: i64| {
             h.paint();
-            assert_eq!(h.eval("(list (window-start) (point))"), place, "{up} lines up, {covered} covered");
+            let below: i64 = h.eval("(- (window-body-height nil t) (nth 1 (pos-visible-in-window-p (- (point-max) 2) nil t)))").parse().unwrap();
+            below - covered - row
+        };
+        let half = line / 2 - 1..=line / 2 + row - line + 1;
+        for covered in [70, 260, 100, 0] {
+            h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
+            // Half a line, or the empty row that is left, stands between them,
+            // and as much once the chat grew, by rows of any height.
+            let own = if covered == 0 { row - 1..=row + 1 } else { half.clone() };
+            for grown in ["", "(list 1.0)", "(list 1.0 1.0)", "(list 1.7)", "(list 0.3)", "(list 0.3 0.3)"] {
+                h.eval(&format!(r#"(save-excursion (goto-char (- (point-max) 5)) (dolist (height {}) (insert (propertize "row\n" 'face (list :height height)))))"#, if grown.is_empty() { "nil" } else { grown }));
+                let free = free(&mut h, covered);
+                assert!(own.contains(&free), "{spacing}, {covered}, {grown}: {free} free of a line of {line}");
+            }
         }
+        // As much in a window that got taller, or shorter, and nothing else.
+        h.eval("(romacs-agent-log-foot-cover (selected-window) 70)");
+        for size in SIZES {
+            h.eval(size);
+            let free = free(&mut h, 70);
+            assert!(half.contains(&free), "{spacing}, {size}: {free} free of a line of {line}");
+        }
+        // Point among the last words, where the reader left it.
+        for covered in [260, 100] {
+            h.eval(&format!("(progn (goto-char (point-max)) (forward-line -4) (romacs-agent-log-foot-cover (selected-window) {covered}))"));
+            let free = free(&mut h, covered);
+            assert!(half.contains(&free), "{covered}, point above: {free} free");
+        }
+        // And it is the end that stays down as the window's size changes.
+        let place = "(list (window-start) (window-vscroll nil t))";
+        for size in SIZES {
+            h.eval(&format!("(progn (romacs-agent-log-foot-show-end nil) (forward-line -4) {size})"));
+            let free = free(&mut h, 100);
+            assert!(half.contains(&free), "{spacing}, {size}, point above: {free} free");
+            assert_eq!(h.eval("(count-lines (point) (point-max))"), "5", "{size}");
+            // A little further up it was not at the bottom.
+            h.eval("(progn (romacs-agent-log-foot-show-end nil) (forward-line -4) (romacs-scroll-pixels -7))");
+            h.paint();
+            let up = h.eval(place);
+            h.eval("(set-window-parameter nil 'below (split-window nil -60 nil t))");
+            h.paint();
+            assert_eq!(h.eval(place), up, "{size}, 7 pixels up");
+            h.eval("(delete-window (window-parameter nil 'below))");
+            h.paint();
+            assert_eq!(h.eval(place), up, "{size}, 7 pixels up");
+        }
+        h.eval("(progn (goto-char (point-max)) (romacs-agent-log-foot-cover (selected-window) 70))");
+        for up in [2, 40] {
+            h.eval(&format!("(progn (romacs-agent-log-foot-show-end nil) (goto-char (window-start)) (forward-line -{up}) (set-window-start nil (point)))"));
+            h.paint();
+            let place = h.eval("(list (window-start) (point))");
+            for covered in [260, 70] {
+                h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
+                h.paint();
+                assert_eq!(h.eval("(list (window-start) (point))"), place, "{up} lines up, {covered} covered");
+            }
+        }
+    }
+}
+
+/// A composer as tall as its chat's window or taller: the end is still at
+/// the window's foot, and no more of a long chat is measured than shows.
+#[test]
+fn a_composer_can_cover_all_of_its_chat() {
+    let mut h = hosted_with(Some((900, 900)));
+    h.eval(r#"(progn (require 'romacs-agent-log) (romacs-agent-log-mode) (setq inhibit-read-only t header-line-format nil romacs-display-check nil)
+        (erase-buffer) (dotimes (i 20000) (insert (format "%05d\n" i)))
+        (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
+        (insert romacs-agent-log-foot-row))"#);
+    let bytes = |h: &mut Hosted| h.eval("(or (nth 2 (assq 'layout.shown-bytes (romacs--host-calls))) 0)").parse::<i64>().unwrap();
+    for more in [-9, 0, 45] {
+        let before = bytes(&mut h);
+        h.eval(&format!(r"(progn (goto-char 1) (romacs-agent-log-foot-cover (selected-window) (+ (window-body-height nil t) {more}))
+            (set-window-start nil 1) (set-window-vscroll nil 0 t) (goto-char (point-max))
+            (romacs-agent-log-foot-settle (selected-window)) (romacs-agent-log-foot-show-end (selected-window)))"));
+        let laid = bytes(&mut h) - before;
+        assert!(laid < 12_000, "{more}: {laid} bytes of 120000 laid out");
+        h.paint();
+        assert_eq!(h.eval("(progn (setq shown (window-text-pixel-size nil (window-start) (point-max))) (- (cdr shown) (window-vscroll nil t) (window-body-height nil t)))"), "0", "{more}");
     }
 }
 

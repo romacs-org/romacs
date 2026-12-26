@@ -66,12 +66,9 @@
     (when (and (window-live-p win) (eq (window-buffer win) (current-buffer)))
       (let ((pt (romacs-agent-log--resolve-anchor pt-anchor)))
         (if (eq ws-anchor 'bottom)
-            (with-selected-window win
-              (goto-char (point-max))
-              (recenter -1)
-              (goto-char pt))
-          (set-window-start win (romacs-agent-log--resolve-anchor ws-anchor) t)
-          (set-window-point win pt))))))
+            (romacs-agent-log-foot-show-end win)
+          (set-window-start win (romacs-agent-log--resolve-anchor ws-anchor) t))
+        (set-window-point win pt)))))
 
 ;;; A live host's ring
 
