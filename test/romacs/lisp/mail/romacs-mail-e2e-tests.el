@@ -18,6 +18,8 @@
 (require 'romacs-mail-tree)
 (require 'romacs-mail-send)
 (require 'romacs-desktop-view)
+(require 'romacs-test-socket
+         (expand-file-name "../romacs-test-socket" (file-name-directory (or load-file-name buffer-file-name))))
 
 (defvar desktop-buffer-major-mode)
 
@@ -103,7 +105,7 @@ Sets `ROMACS_MAIL_ALLOW_RCPT' to ALLOW-RCPT and isolates XDG dirs.
 Binds `e2e-toasts' and `e2e-changed-events'."
   (declare (indent 2) (debug t))
   `(let* ((prog (romacs-mail-e2e--program))
-          (tmp (make-temp-file "rmail-e2e-" t))
+          (tmp (romacs-test-socket-directory "rmail-e2e-"))
           (run-dir (expand-file-name "run" tmp))
           (data-dir (expand-file-name "data" tmp))
           (sock (expand-file-name "romacs/services/mail.sock" run-dir))
@@ -117,9 +119,8 @@ Binds `e2e-toasts' and `e2e-changed-events'."
           (romacs-mail-ignore '(".notmuch" "bin" "git"))
           (romacs-mail-readonly nil)
           (romacs-mail-accounts
-           '(("Work" :address "me@example.org" :name "Me"
-              :maildir "Work"
-              :smtp "nonexistent.invalid:587")))
+           (list (list "Work" :address "me@example.org" :name "Me"
+                       :maildir "Work" :smtp "nonexistent.invalid:587")))
           (romacs-mail--conn nil)
           (e2e-toasts nil)
           (e2e-changed-events nil)
@@ -339,30 +340,30 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
         (delete-directory mail-root t)))))
 
 (ert-deftest romacs-mail-e2e-refused-send-does-not-connect ()
-  (let ((mail-root (make-temp-file "rmail-e2e-refuse-" t)))
+  (let ((mail-root (make-temp-file "rmail-e2e-refuse-" t)) (smtp nil) (connection nil))
     (unwind-protect
         (romacs-mail-e2e--with-daemon mail-root "allowed@example.org"
           (save-window-excursion
+            (setq smtp (make-network-process
+                        :name "mail-e2e-smtp" :server t :family 'ipv4 :host "127.0.0.1" :service t
+                        :noquery t :filter #'ignore
+                        :log (lambda (_server peer event)
+                               (setq connection event)
+                               (when peer (delete-process peer)))))
+            (setf (plist-get (cdar romacs-mail-accounts) :smtp)
+                  (format "127.0.0.1:%d" (process-contact smtp :service)))
             (romacs-mail-connect)
             (should (romacs-mail-e2e--wait #'romacs-mail-connected-p 5.0))
             (romacs-mail-compose "blocked@example.invalid" "Refused E2E Test")
             (message-goto-body)
             (insert "This send must be refused before connecting.")
-            (let ((message-confirm-send nil)
-                  (message-bogus-addresses nil)
-                  (send-it-elapsed nil)
-                  (orig-send (symbol-function 'romacs-mail-send-it)))
-              (cl-letf (((symbol-function 'romacs-mail-send-it)
-                         (lambda ()
-                           (let ((t0 (float-time)))
-                             (prog1 (funcall orig-send)
-                               (setq send-it-elapsed (- (float-time) t0)))))))
-                (message-send-and-exit))
-              (should (numberp send-it-elapsed))
-              (should (< send-it-elapsed 0.05)))
+            (should (eq message-send-mail-function #'romacs-mail-send-it))
+            (let ((message-confirm-send nil) (message-bogus-addresses nil))
+              (message-send-and-exit))
             (should (cl-some (lambda (x) (equal (car x) "Sending...")) e2e-toasts))
             (should (romacs-mail-e2e--wait
                      (lambda ()
+                       (should-not connection)
                        (and (cl-some (lambda (x)
                                        (and (eq (cdr x) 'error)
                                             (equal (car x) "Send failed · draft kept")))
@@ -374,6 +375,7 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
                                              (or (buffer-local-value 'header-line-format b) ""))))
                                      (buffer-list))))
                      5.0))))
+      (when smtp (delete-process smtp))
       (delete-directory mail-root t))))
 
 (ert-deftest romacs-mail-e2e-html-open-and-toggle ()
