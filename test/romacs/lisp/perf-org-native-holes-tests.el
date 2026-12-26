@@ -141,7 +141,7 @@ Look at a random part of it if NARROW."
                            (cdr (romacs-org--parse-region (point-min) (point-max) 'object
                                                           (org-romacs-engine--config))))
                    '((paragraph "odd $1 $2\n") (table-cell "$1 $2")
-                     (section "CLOCK: x\n") (paragraph "odd $1 $2\n") (item "$1 $2"))))))
+                     (section "CLOCK: x\n") (item "$1 $2") (paragraph "odd $1 $2\n"))))))
 
 (provide 'perf-org-native-holes-tests)
 ;;; perf-org-native-holes-tests.el ends here
