@@ -527,9 +527,10 @@ and retry after a pause unless a new launch has retired it."
            (start ()
              (when (current)
                (condition-case nil
-                   (setcar job (make-process :name "romacs-agent-stop" :noquery t :connection-type 'pipe
-                                             :command (list "systemctl" "--user" "stop" unit)
-                                             :sentinel #'sentinel))
+                   (let ((default-directory temporary-file-directory)) ; the current buffer's may be deleted
+                     (setcar job (make-process :name "romacs-agent-stop" :noquery t :connection-type 'pipe
+                                               :command (list "systemctl" "--user" "stop" unit)
+                                               :sentinel #'sentinel)))
                  ((error quit) (when (current) (romacs-agent--end-unit-stop unit nil)))))))
         (start)))))
 

@@ -250,4 +250,25 @@
       (when (process-live-p (romacs-agent-connection session))
         (delete-process (romacs-agent-connection session))))))
 
+(ert-deftest romacs-agent-reap-race-stops-a-unit-from-a-deleted-folder ()
+  ;; A chat's worktree is often deleted before its session is stopped: a
+  ;; stop systemctl is never asked for leaves the harness running.
+  (let* ((bin (file-name-as-directory (make-temp-file "reap-stop" t)))
+         (asked (expand-file-name "asked" bin)) (systemctl (expand-file-name "systemctl" bin))
+         (exec-path (cons bin exec-path)) (answer nil)
+         (romacs-agent--unit-stops (make-hash-table :test #'equal)))
+    (unwind-protect
+        (progn
+          (write-region (format "#!/bin/sh\necho \"$*\" > '%s'\n" asked) nil systemctl nil 'silent)
+          (set-file-modes systemctl #o700)
+          (with-temp-buffer
+            (setq default-directory (expand-file-name "gone/" bin))
+            (romacs-agent--systemctl-stop "romacs-agent-x.service" (lambda (ok) (setq answer (list ok)))))
+          (with-timeout (10 (ert-fail "The stop was not answered"))
+            (while (not answer) (accept-process-output nil 0.05)))
+          (should (equal answer '(t)))
+          (should (equal (with-temp-buffer (insert-file-contents asked) (buffer-string))
+                         "--user stop romacs-agent-x.service\n")))
+      (delete-directory bin t))))
+
 (provide 'romacs-agent-reap-race-tests)
