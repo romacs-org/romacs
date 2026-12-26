@@ -108,6 +108,14 @@ new mode 100755
         (should (string-match-p "^\\+keep.txt" (buffer-substring (car link) (cdr link)))))
       (should (= (cddr (car (last spans))) (point-max))))))
 
+(ert-deftest vc-git-change-binary-patch-header ()
+  "A binary patch has no hunk: its header ends before the contents, its span after."
+  (with-temp-buffer
+    (let ((header "diff --git a/b.bin b/b.bin\nindex 1111111..2222222 100644\n"))
+      (insert header "GIT binary patch\nliteral 3\nKcmZQzWMT#Y01f~L\n\nliteral 0\nHcmV?d00001\n\n")
+      (should (equal (vc-git--patch-header (point-min) (point-max)) header))
+      (should (equal (vc-git--patch-spans) `(("b.bin" ,(point-min) . ,(point-max))))))))
+
 (ert-deftest vc-git-change-reads-a-quoted-name ()
   (should (equal (vc-git--patch-file "diff --git \"a/x\\r\\\"\\\\n\\001\" \"b/x\\r\\\"\\\\n\\001\"\nold mode 100644\n")
                  "x\r\"\\n\1")))

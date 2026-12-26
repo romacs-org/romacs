@@ -104,7 +104,7 @@ HEADER is a patch's; its own first line is not looked at."
     (substring header from (string-search "\n" header from))))
 
 (defun vc-git--patch-file (header)
-  "The file that a patch is of, from HEADER, its lines before the first hunk."
+  "The file that a patch is of, from HEADER, its lines before the contents."
   (let ((moved (or (vc-git--patch-field "rename to " header) (vc-git--patch-field "copy to " header)))
         (new (vc-git--patch-field "+++ " header))
         (old (vc-git--patch-field "--- " header)))

@@ -210,9 +210,10 @@ error.  Untracked files are not in it.  Return a function that stops git."
                    (funcall callback out (and out (with-current-buffer out (vc-git--patch-spans))) error))))
 
 (defun vc-git--patch-header (start end)
-  "The lines before the first hunk of the patch from START to END."
+  "The lines of the patch from START to END before its hunks or binary contents."
   (goto-char start)
-  (buffer-substring-no-properties start (if (re-search-forward "^@@" end t) (match-beginning 0) end)))
+  (buffer-substring-no-properties
+   start (if (re-search-forward "^\\(?:@@\\|GIT binary patch$\\)" end t) (match-beginning 0) end)))
 
 (defun vc-git--patch-spans ()
   "Each file's patch in this buffer of `git diff' output: (FILE START . END).
