@@ -116,6 +116,7 @@ F7 then says whether the session is usable.  No quit enters the debugger."
   (let ((start (pos-bol 100)))
     (keymap-global-set "<f7>" (lambda ()
                                 (interactive)
+                                (keymap-global-set "<f7>" #'ignore)
                                 (run-with-timer 0.5 nil #'quit-test-usable turn start)))
     (set-window-start nil start))
   (funcall turn t))
