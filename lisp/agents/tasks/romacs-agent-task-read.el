@@ -377,7 +377,7 @@ view, so is the end, failed or interrupted as it says."
               (when (plist-get event :text) (romacs-agent-task-read--input fold event)))
       ('arrival (when top
                   (romacs-agent-task-read--push
-                   fold "message" event :status "completed" :text (plist-get event :text)
+                   fold "message" event :status "completed" :text (or (plist-get event :full) (plist-get event :text))
                    :title (concat "From " (romacs-agent-task-read--from (plist-get event :from))))))
       ('delta (when (and top (stringp (plist-get event :text)))
                 (unless (romacs-agent-task-read--fold-stream fold) (setf (romacs-agent-task-read--fold-start fold) event))

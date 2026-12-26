@@ -85,6 +85,11 @@ past the bound COUNT is nil."
   (let ((value (romacs-agent-rows--get table key)))
     (and (stringp value) value)))
 
+(defun romacs-agent-rows--said (table key)
+  "TABLE's KEY when it says something: a string, not a blank one."
+  (let ((value (romacs-agent-rows--field table key)))
+    (and value (not (string-blank-p value)) value)))
+
 (defun romacs-agent-rows--json-value (output)
   "Decode OUTPUT when it fits the read limit, treating false and null as nil."
   (when (and (stringp output) (romacs-agent-rows-readable-p output))
