@@ -77,6 +77,8 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect time-less-p "(x) (time-less-p x nil)")
             (effect format-time-string "(x) (format-time-string \"%H:%M\" x)")
             (effect json-parse-string "(x) (json-parse-string x :object-type 'alist)")
+            (effect json-parse-string "(x y) (json-parse-string x :null-object nil :object-type y)")
+            (effect json-parse-string "(x y) (apply #'json-parse-string x y)")
             (match string-match "(x) (string-match \"a\" x)")
             (syntax string-match-p "(x) (string-match-p \"\\\\_<a\" x)")
             (syntax string-match-p "(x) (string-match-p (if x \"a\" (concat x \"[^][:space:]]\")) x)")
@@ -163,6 +165,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     "(defun trial-matched (x) (save-match-data (and (string-match \"a\\\\(b\\\\)\" x) (match-string 1 x))))"
     ;; A backslash and a w, sets of characters that look like more, and a class of its own.
     "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
+    "(defun trial-parsed (x) (list (json-parse-string x :null-object nil) (json-parse-string x :object-type 'hash-table)))"
     "(defun trial-exactly (x) (let ((case-fold-search nil)) (string-match-p \"a\" x)))"
     "(defun trial-replaced (x) (replace-regexp-in-string \"a\" \"b\" (string-trim x)))"
     "(defun trial-kind (x) (or (plist-get x :kind) (alist-get x trial-kinds)))"

@@ -125,6 +125,10 @@ Without a time that is the clock's, and without a zone this machine's.  When
 NAME is only named, ARGUMENTS is nil: a function of two times gets both."
   (pcase name
     ('make-hash-table (member (plist-get arguments :test) '(nil 'eq #'eq 'eql #'eql 'equal #'equal)))
+    ;; The keys of an alist or a plist are interned, a table's are strings.
+    ('json-parse-string
+     (and arguments (cl-loop for (key value) on (cdr arguments) by #'cddr
+                             always (if (eq key :object-type) (equal value ''hash-table) (keywordp key)))))
     ((or 'float-time 'time-to-seconds 'time-convert) (car arguments))
     ((or 'time-less-p 'time-equal-p 'time-add 'time-subtract) (not (memq nil arguments)))
     ('decode-time (and (car arguments) (cadr arguments)))
