@@ -411,7 +411,8 @@ impl RenderApp {
                 || Self::window_max_rate(window),
             );
             let motion = window.render.motion(plays_move);
-            let paced = self.frame_coordinator.pace_motion(id, motion, || Self::window_max_rate(window), now);
+            let holds = window.lifecycle.native().is_some_and(|native| native.holds_redraws);
+            let paced = self.frame_coordinator.pace_motion(id, motion, holds, || Self::window_max_rate(window), now);
             if [action, paced].contains(&PacingAction::RequestRedraw) {
                 window.request_redraw();
             }

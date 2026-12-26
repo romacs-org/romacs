@@ -1,9 +1,9 @@
 //! Pure frame scheduling: typed frame demand, per-window coalescing, and
 //! pacing decisions.
 //!
-//! The producers: a scene from the evaluator (`Redisplay`), the busy logo,
-//! a child frame's reveal (`FiniteEffect`), animated shader surfaces at the
-//! display's rate, text motion on the window's own clock (`motion_clock`),
+//! The producers: a scene from the evaluator (`Redisplay`), animated shader
+//! surfaces at the display's rate, what moves on the window's own clock
+//! (`motion_clock`: text, films, popups, the busy mark's bursts),
 //! and external surfaces another process writes (a browser page, a game).
 //! Mailbox presentation paces nothing, so a standing demand runs on a
 //! display-period timer of its own.
@@ -38,21 +38,16 @@ use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use super::motion_clock::{Motion, MotionClock};
 use romacs_motion::Grid;
 
-/// The least expensive category of work capable of producing correct pixels,
-/// ordered by strength: merging two keeps the stronger, because every
-/// presented frame composes everything anyway.
+/// Whether a frame draws. One that does composes everything: what may be reused
+/// is for the pass to find, not for a demand to promise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) enum Invalidation {
     #[default]
     None,
-    /// Recompose over unchanged content; sample dynamic state only.
-    CompositeOnly,
-    /// Repaint the scene, then compose.
     Repaint,
 }
 
 impl Invalidation {
-    /// Strongest-wins merge.
     pub(crate) fn combine(self, other: Invalidation) -> Invalidation {
         self.max(other)
     }
@@ -61,7 +56,6 @@ impl Invalidation {
     pub(crate) fn class(self) -> &'static str {
         match self {
             Invalidation::None => "none",
-            Invalidation::CompositeOnly => "composite",
             Invalidation::Repaint => "repaint",
         }
     }
@@ -98,7 +92,6 @@ pub(crate) enum Cadence {
 #[enumset(no_super_impls, no_ops)]
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum DemandReason {
-    FiniteEffect,
     /// A shader or model surface waiting to render.
     ShaderSurface,
     Expose,
@@ -108,17 +101,14 @@ pub(crate) enum DemandReason {
     /// attributes the coordinator's own re-queue of work a present failed to
     /// deliver.
     PlatformRedraw,
-    /// Dirty content needing a repaint: a scene the evaluator sent, and
-    /// also a frame the render pass asked to follow, which marks the frame
-    /// dirty while an animation it draws goes on. The scenes alone are
-    /// `frame_stats::SCENE_COMMITS`.
+    /// Dirty content needing a repaint: a scene the evaluator sent, and also
+    /// what the render thread changed itself, as the busy mark's seconds. The
+    /// scenes alone are `frame_stats::SCENE_COMMITS`.
     Redisplay,
-    /// Showing, pulsing or clearing the evaluator's busy mark.
-    BusyLogo,
     /// A surface another process writes (`external_frames`) changed under a
     /// window that shows it.
     ExternalSurface,
-    /// Text animations and face transitions, on the window's motion clock.
+    /// What moves (`frame_compositor::Mover`), on the window's motion clock.
     Motion,
 }
 
@@ -191,8 +181,7 @@ pub(crate) struct FramePlan {
     pub tick: FrameTick,
     /// The work this tick performs.
     pub work: Invalidation,
-    /// Which demands this frame satisfies. Attribution only — the work class
-    /// already encodes what must be drawn.
+    /// Which demands this frame satisfies. Attribution only.
     pub reasons: DemandReasonSet,
 }
 
@@ -541,18 +530,20 @@ impl FrameCoordinator {
     }
 
     /// Keep the one standing deadline of all the motion in window ID, on an
-    /// HZ display. A frame already asked for, or the recovery of a draw that
-    /// failed, carries it: until that is drawn there is no wake, so none for
-    /// a window the platform draws no more.
+    /// HZ display, and whether the window HOLDS its redraws to that display
+    /// (`GuiFrameNativeWindowState::holds_redraws`). A frame already asked
+    /// for, or the recovery of a draw that failed, carries it: until that is
+    /// drawn there is no wake, so none for a window the platform draws no more.
     pub(crate) fn pace_motion(
         &mut self,
         id: NativeWindowId,
         motion: Motion,
+        holds: bool,
         hz: impl FnOnce() -> NonZeroU16,
         now: EventTime,
     ) -> PacingAction {
         let ws = self.window(id);
-        let due = if ws.request_pending || motion == Motion::default() { None } else { ws.motion.due(motion, hz().into()) };
+        let due = if ws.request_pending || motion == Motion::default() { None } else { ws.motion.due(motion, holds, hz().into()) };
         let Some(at) = due else {
             self.retract(id, DemandReason::Motion);
             return PacingAction::Sleep;
@@ -575,6 +566,7 @@ impl FrameCoordinator {
         ws.anchors[reason] = None;
     }
 
+    #[cfg(test)]
     pub(crate) fn has_deadline(&self, id: NativeWindowId, reason: DemandReason) -> bool {
         self.windows.get(&id).is_some_and(|window| window.scheduled[reason].is_some())
     }
@@ -615,7 +607,7 @@ impl FrameCoordinator {
     ///
     /// Nothing is retained across a surface invalidation, hence a full repaint.
     /// Callers reach this only after [`begin_frame`](Self::begin_frame) planned
-    /// no work, so it can never downgrade a real demand's work class.
+    /// no work, so it never hides what a real demand would be named for.
     ///
     /// The exception is the tick of a redraw whose work a scene already did
     /// drawing ahead of it (`tick_served_ahead`): unless the window is DIRTY

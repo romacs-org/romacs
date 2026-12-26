@@ -172,7 +172,7 @@ fn redraws_are_owed_until_one_draws_every_transition_settled() {
 }
 
 #[test]
-fn off_reduced_or_unfocused_nothing_eases() {
+fn off_or_settled_nothing_eases() {
     let t0 = Instant::now();
     let mut transitions = FaceTransitions::default();
     transitions.observe(&frame(1, &[("ab", 1)]), t0, Duration::ZERO);
@@ -182,18 +182,8 @@ fn off_reduced_or_unfocused_nothing_eases() {
     transitions.settle();
     assert!(!transitions.is_active() && transitions.cells.is_empty(), "turned off, it settles at once");
     assert_eq!(transitions.motion(), Motion::one_shot(), "and the settled colour is drawn");
-    let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
-    transitions.focus(false);
-    assert!(!transitions.is_active());
-    assert_eq!(transitions.motion(), Motion::one_shot(), "the settled colour is still drawn");
     transitions.paint(&mut frame(1, &[("ab", 2)]), t0 + FRAME);
     assert_eq!(transitions.motion(), Motion::default());
-    transitions.observe(&frame(1, &[("ab", 5)]), t0 + FRAME, DURATION);
-    assert!(!transitions.is_active());
-    transitions.focus(true);
-    transitions.observe(&frame(1, &[("ab", 5)]), t0 + FRAME, DURATION);
-    transitions.observe(&frame(1, &[("ab", 1)]), t0 + FRAME, DURATION);
-    assert!(transitions.is_active(), "focused again, it eases again");
 }
 
 #[test]

@@ -54,6 +54,18 @@ fn a_presented_frame_counts_under_each_of_its_reasons() {
     assert_eq!(said["unattributed_present_attempts"], after.unattributed_present_attempts);
 }
 
+/// Defect: a mover counted, or named, as another.
+#[test]
+fn a_frame_counts_under_each_mover_it_moved() {
+    // No test draws a surface, so only this one counts movers.
+    let before = snapshot();
+    count_moved(Mover::Layers | Mover::Busy);
+    count_moved(enumset::EnumSet::only(Mover::Layers));
+    let (after, moved) = (snapshot(), |snap: &FrameSchedSnapshot| line(snap, 0)["moved"].clone());
+    assert_eq!(moved(&before), serde_json::json!({}));
+    assert_eq!(moved(&after), serde_json::json!({ "layers": 2, "busy": 1 }));
+}
+
 #[test]
 fn a_frame_that_did_not_reach_the_surface_is_not_presented() {
     // No other test presents a shader-surface frame, so its count is this
