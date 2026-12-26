@@ -47,8 +47,8 @@
 ;; - a regexp that no string in the code spells, as `rx-to-string' makes;
 ;; - a marker lost as its file is renamed, moved or split;
 ;; - a parameter that holds a buffer, given to a function that takes a string too;
+;; - a value stored in what another function returns, where that is its argument;
 ;; - an object given to JSON as `:null-object' or `:false-object', in its value;
-;; - a value that `plist-put' stores in a local plist, changed through the plist;
 ;; - a string or a table in what `copy-tree' copies, which stays shared.
 
 ;;; Code:
@@ -225,7 +225,8 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
   "When FORM stores a value in another, (TARGET . ITEM): TARGET has ITEM's too."
   (pcase form
     (`(setcdr ,target ,tail) (cons target `(cons nil ,tail)))
-    (`(nconc ,target . ,tails) (cons target `(cons nil (nconc ,@tails))))
+    (`(nconc ,target . ,tails) (cons `(last ,target) `(cons nil (nconc ,@tails))))
+    (`(plist-put ,target ,_ ,item . ,_) (cons `(last ,target) `(list nil ,item)))
     ((or `(setcar ,target ,item) `(aset ,target ,_ ,item) `(puthash ,_ ,item ,target)) (cons target `(list ,item)))))
 
 (defun romacs-lint-pure--walk (form scope function run)
@@ -253,8 +254,6 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
       (`(,(and head (or 'interactive 'defvar 'defconst)) . ,_)
        (romacs-lint-pure--note function head "belongs at the top of a shell file"))
       (`(,(and head (pred symbolp)) . ,arguments)
-       (pcase (romacs-lint-pure--stored form)
-         (`(,target . ,item) (romacs-lint-fresh-store target (cons item scope) scope (romacs-lint-pure--run-code run))))
        (cond ((not (special-form-p head)) (push (list head arguments scope) (romacs-lint-pure--function-calls function)))
              ((memq head '(save-excursion save-restriction save-current-buffer))
               (romacs-lint-pure--note function head "works on the current buffer")))
@@ -262,7 +261,9 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
          (`(maphash ,(and lambda `(function (lambda (,_ ,_) . ,_))) ,table)
           (romacs-lint-pure--walk-lambda lambda scope function run `(nil (gethash nil ,table)))
           (walk (list table)))
-         (_ (walk arguments)))))))
+         (_ (walk arguments)))
+       (pcase (romacs-lint-pure--stored form)
+         (`(,target . ,item) (romacs-lint-fresh-origins target scope 0 (romacs-lint-pure--run-code run) (cons item scope))))))))
 
 ;;;; The functions there are
 
@@ -483,7 +484,7 @@ A library that is not followed says so by the names of its parameters."
   "The first part of the regexp FORM in SCOPE that a table decides, or nil.
 RUN has the constants it names.  SEEN are the variables it was looked for in."
   (cl-loop with seen = (or seen (make-hash-table :test #'eq))
-           for (form . scope) in (romacs-lint-fresh--values form scope (romacs-lint-pure--run-code run) nil seen)
+           for (form . scope) in (romacs-lint-fresh--values form scope (romacs-lint-pure--run-code run) seen)
            thereis (pcase form
                      ((pred stringp) (romacs-lint-pure--by-table form))
                      ((pred symbolp) (unless (assq form scope) (romacs-lint-pure--constant-part form run)))

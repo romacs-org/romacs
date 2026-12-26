@@ -111,6 +111,11 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (shared setcar "(x) (dolist (group (seq-group-by #'car x)) (setcar (cadr group) 1))")
             (argument setcar "(x) (let ((y (make-hash-table))) (puthash 1 x y) (maphash (lambda (_ z) (setcar z 1)) y))")
             (argument setcar "(x) (let ((y (make-hash-table))) (setcar (puthash 1 x y) 1) y)")
+            ;; What is stored in a value, all that hold the value hold too.
+            (argument nreverse "(x) (let ((y (make-hash-table)) (z (list 1))) (puthash 1 z y) (setcdr (gethash 1 y) x) (nreverse z))")
+            (argument nreverse "(x) (let ((y (make-hash-table))) (setcdr (puthash 1 (list 1) y) x) (maphash (lambda (_ z) (nreverse (cdr z))) y))")
+            (argument nreverse "(x) (let* ((y (make-hash-table)) (z (list 1))) (setcdr (gethash 1 y z) x) (nreverse (cdr z)))")
+            (argument nreverse "(x) (let ((y (list 1 2))) (plist-put y 1 x) (nreverse (plist-get y 1)))")
             (shared setcar "(x) (let ((y (make-hash-table))) (puthash x 1 y) (setcar (car (hash-table-keys y)) 1))")
             (argument match-data "(x) (save-match-data (match-data t x))")
             (argument romacs--timer-delete "(x) (romacs--timer-delete 1 x nil)")
