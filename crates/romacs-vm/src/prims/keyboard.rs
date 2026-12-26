@@ -223,18 +223,18 @@ fn host_lisp(cx, function: Value; rest args) -> Step {
     if vm.is_set_aside(function) { return Step::Done(Value::NIL); }
     let args = args.to_vec();
     if !vm.runs_host_lisp() { return Step::Call { f: function, args, then: super::RETURNED, saved: Vec::new() }; }
-    Step::Protected { f: function, args, protect: &HOST_LISP, saved: vec![Value::NIL, Value::NIL, Value::NIL, function] }
+    Step::Protected { f: function, args, protect: &HOST_LISP, saved: vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL, function] }
 }}
-fn host_lisp_ends(cx: &mut Leaf<'_>, saved: &[Value]) -> bool {
-    cx.vm_mut().host_lisp_ends([saved[0], saved[1], saved[2]]).stuck
+fn host_lisp_ends(cx: &mut Leaf<'_>, saved: &[Value], failed: bool) -> bool {
+    cx.vm_mut().host_lisp_ends([saved[0], saved[1], saved[2], saved[3]], failed).stuck
 }
 const HOST_LISP_RETURNS: Then = |cx, value, saved| {
-    host_lisp_ends(cx, saved);
+    host_lisp_ends(cx, saved, false);
     Ok(Step::Done(value))
 };
 const HOST_LISP_UNWINDS: Then = |cx, _, saved| {
-    if !host_lisp_ends(cx, saved) { return Ok(Step::Done(Value::NIL)); }
-    Ok(Step::Call { f: cx.intern("romacs--set-aside"), args: vec![saved[3]], then: super::RETURNED, saved: Vec::new() })
+    if !host_lisp_ends(cx, saved, true) { return Ok(Step::Done(Value::NIL)); }
+    Ok(Step::Call { f: cx.intern("romacs--set-aside"), args: vec![saved[4]], then: super::RETURNED, saved: Vec::new() })
 };
 const HOST_LISP: Protect = Protect {
     guard: Guard::NONE,

@@ -19,12 +19,13 @@ const QUIT: &str = "(lambda (form) (let ((inhibit-message t)) (message \"Quit du
 /// again at the next frame.
 const STUCK: Duration = Duration::from_secs(1);
 
-/// What the call's end puts back, and when it began: for one that found the
-/// evaluator idle (`inhibit-quit` . `Mutator::host_lisp`) and `quit-flag` as
-/// they were, and nil for one inside another. A quit asked for before it is
+/// What the call's end needs: when it began and `Mutator::user_quits` then,
+/// and what it puts back. That is, for a call that found the evaluator idle,
+/// (`inhibit-quit` . `Mutator::host_lisp`) and `quit-flag` as they were, and
+/// nil for one inside another. A quit asked for before it is
 /// not the call's, and an `inhibit-quit` of the host's own (`safe_run_hooks`)
 /// is not meant for the function.
-pub(crate) type Held = [Value; 3];
+pub(crate) type Held = [Value; 4];
 
 /// How a call ended: by the user's C-g, and stuck by then.
 #[derive(Clone, Copy)]
@@ -43,18 +44,21 @@ impl Vm {
     pub(crate) fn host_lisp_begins(&mut self) -> Held {
         // HOST(quit::clock): when the call began, to know a stuck one by
         let began = Value::integer(crate::quit::clock()).unwrap_or(Value::NIL);
-        if self.in_host_lisp() { return [Value::NIL, Value::NIL, began]; }
+        let quits = Value::integer(self.mutator.user_quits).unwrap_or(Value::NIL);
+        if self.in_host_lisp() { return [began, quits, Value::NIL, Value::NIL]; }
         let [flag, inhibit, _] = self.quit_variables();
         self.set_quit_variables([Value::NIL; 2]);
         self.enter_non_command_busy();
         let outer = if std::mem::replace(&mut self.mutator.host_lisp, true) { Value::TRUE } else { Value::NIL };
-        [self.alloc_cons(inhibit, outer), flag, began]
+        [began, quits, self.alloc_cons(inhibit, outer), flag]
     }
 
-    /// The call ended, however it did. A press it did not take is the next
-    /// key, as is a `quit-flag` it left behind.
-    pub(crate) fn host_lisp_ends(&mut self, [held, flag, began]: Held) -> Ended {
-        let quit = self.mutator.quit_unwinding;
+    /// The call ended, FAILED or not. A press it did not take is the next
+    /// key, as is a `quit-flag` it left behind. It failed by the user's C-g
+    /// if one quit in it: Lisp that cleans up after a quit signals it again
+    /// (`jit-lock-function`), which `quit_unwinding` does not tell from its own.
+    pub(crate) fn host_lisp_ends(&mut self, [began, quits, held, flag]: Held, failed: bool) -> Ended {
+        let quit = failed && Value::integer(self.mutator.user_quits).is_ok_and(|now| now != quits);
         // HOST(quit::clock): how long the call ran
         let ran = began.integer_value().and_then(|began| u64::try_from(began).ok()).map_or(0, |began| crate::quit::clock().saturating_sub(began));
         if let Some((inhibit, outer)) = self.cons_pair_if(held) {
@@ -80,14 +84,14 @@ impl Vm {
             return (outcome, Ended { quit, stuck: false });
         }
         let held = self.host_lisp_begins();
-        let frame = self.root_frame(&[held[0], held[1], held[2], Value::NIL]);
+        let frame = self.root_frame(&[held[0], held[1], held[2], held[3], Value::NIL]);
         let outer = std::mem::replace(&mut self.mutator.quit_unwinding, false);
         let outcome = run(self);
-        if let Ok(value) = outcome { self.mutator.quit_unwinding = false; self.set_rooted(&frame, 3, value); }
-        let ended = self.host_lisp_ends([0, 1, 2].map(|i| self.rooted(&frame, i)));
+        if let Ok(value) = outcome { self.mutator.quit_unwinding = false; self.set_rooted(&frame, 4, value); }
+        let ended = self.host_lisp_ends([0, 1, 2, 3].map(|i| self.rooted(&frame, i)), outcome.is_err());
         if ended.quit { self.mutator.host_quits += 1; }
         self.mutator.quit_unwinding = outer;
-        let outcome = outcome.map(|_| self.rooted(&frame, 3));
+        let outcome = outcome.map(|_| self.rooted(&frame, 4));
         self.drop_frame(frame);
         (outcome, ended)
     }

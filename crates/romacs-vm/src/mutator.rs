@@ -189,7 +189,10 @@ pub(crate) struct Mutator {
     /// A call the host made between commands has not ended (`Vm::in_host_lisp`).
     // GC_CLASS(Free)
     pub(crate) host_lisp: bool,
-    /// How many such calls a C-g ended.
+    /// How many quits a C-g raised, whatever became of them.
+    // GC_CLASS(Free)
+    pub(crate) user_quits: u64,
+    /// How many of the host's calls a C-g ended.
     // GC_CLASS(Free)
     pub(crate) host_quits: u64,
     /// What leaves is a cleanup's own escape, not the quit `quit_unwinding`
@@ -312,6 +315,7 @@ impl Mutator {
             quit: gap_probe::as_hosted(std::sync::Arc::default()),
             quit_unwinding: false,
             host_lisp: false,
+            user_quits: 0,
             host_quits: 0,
             quit_replaced: false,
             rooted_write: false,

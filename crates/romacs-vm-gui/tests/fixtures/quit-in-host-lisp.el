@@ -125,9 +125,15 @@ F7 then says whether the session is usable.  No quit enters the debugger."
   "Have a header line that runs away, if ON."
   (setq header-line-format (and on '((:eval (quit-test-run-away))))))
 
+(defun quit-test-fontify (start)
+  "Run away at START, and signal a quit again as `jit-lock-function' does."
+  (condition-case err
+      (quit-test-run-away start)
+    (quit (signal (car err) (cdr err)))))
+
 (defun quit-test-fontification (on)
   "Have a fontification function that runs away, if ON."
-  (setq-local fontification-functions (and on '(quit-test-run-away)))
+  (setq-local fontification-functions (and on '(quit-test-fontify)))
   (when on (put-text-property (point-min) (point-max) 'fontified nil)))
 
 (defun quit-test-start ()

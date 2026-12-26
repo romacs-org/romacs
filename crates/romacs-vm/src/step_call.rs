@@ -15,7 +15,7 @@ pub(crate) enum CallFrame {
     /// busy state in this register once the cleanup is installed.
     Quittable { register: usize },
     /// An ordinary call the host makes into user Lisp (`host_lisp.rs`). What
-    /// its end puts back is saved in the first three registers, likewise.
+    /// its end needs (`Held`) is saved in the first registers, likewise.
     Host,
     Eval,
     Internal,
