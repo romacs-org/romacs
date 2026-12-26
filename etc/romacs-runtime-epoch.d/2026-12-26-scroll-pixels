@@ -1,0 +1,1 @@
+mwheel.el and pixel-scroll.el scroll by romacs-scroll-pixels, and a wheel's host event carries its pixels.

@@ -224,6 +224,7 @@ fn runs(positions: &[usize]) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::known::Known;
 
     #[test]
     fn cancellation_interrupts_both_the_spine_walk_and_decoding() {
@@ -332,6 +333,114 @@ mod tests {
         check(&mut cx, third, 3, false);
         vm.clear_collection_caches();
         assert!(vm.take_fzf(None).is_none());
+    }
+
+    /// The minibuffer of depth LEVEL is the innermost, MADE made so far.
+    fn prompt(vm: &mut crate::Vm, level: i64, made: i64) {
+        for (known, n) in [(Known::RomacsMinibufLevel, level), (Known::RomacsMinibuffersMade, made)] {
+            let slot = vm.known_slot(known);
+            vm.set_var(slot, Value::integer(n).expect("a small number"));
+        }
+    }
+
+    fn matches(vm: &mut crate::Vm, list: Value, query: &str) -> usize {
+        hits(&mut Leaf::new(vm), list, Value::NIL, query).len()
+    }
+
+    const COLLECT: [fn(&mut crate::Vm, &mut [Value]); 3] = [
+        |vm, roots| vm.collect(roots),
+        |vm, roots| assert!(vm.collect_minor(roots)),
+        |vm, roots| { vm.allocation.compact = true; vm.collect(roots); },
+    ];
+
+    /// What Lisp does to a list of "AAA", "bbb" and "aaa", and how many of its names
+    /// have an "a" then.
+    type Change = (fn(&mut Leaf<'_>, Value), usize);
+    const CHANGES: [Change; 4] = [
+        (|_, _| {}, 2),
+        (|cx, list| {
+            let (_, rest) = cx.pair(list).expect("a cell");
+            let (b, _) = cx.pair(rest).expect("a cell");
+            assert!(cx.fill_string(b, u32::from(b'a')).is_ok());
+        }, 3),
+        (|cx, list| assert!(cx.setcdr(list, Value::NIL).is_ok()), 1),
+        (|cx, _| {
+            let canon = cx.completion_case_canon().ok().expect("canon table");
+            assert!(cx.set_char_table_range(canon, Value::expect_fixnum(65), Value::expect_fixnum(98)).is_ok());
+        }, 1),
+    ];
+
+    #[test]
+    fn a_prompt_keeps_its_list_over_a_collection_and_sees_every_change() {
+        for (kind, collect) in COLLECT.iter().enumerate() {
+            for (n, (change, expected)) in CHANGES.iter().enumerate() {
+                for early in [true, false] {
+                    let mut vm = crate::Vm::new();
+                    prompt(&mut vm, 1, 1);
+                    let mut cx = Leaf::new(&mut vm);
+                    let names = [cx.string("AAA"), cx.string("bbb"), cx.string("aaa")];
+                    let mut roots = [cx.list(&names)];
+                    assert_eq!(matches(&mut vm, roots[0], "a"), 2);
+                    if early { change(&mut Leaf::new(&mut vm), roots[0]); }
+                    collect(&mut vm, &mut roots);
+                    assert_eq!(vm.fzf_roots().count() > 0, kind != 2 && (n == 0 || !early), "collection {kind}, change {n}");
+                    if !early { change(&mut Leaf::new(&mut vm), roots[0]); }
+                    assert_eq!(matches(&mut vm, roots[0], "a"), *expected, "collection {kind}, change {n}, before it: {early}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dropped_list_s_place_is_no_other_list_s() {
+        for collect in COLLECT {
+            let mut vm = crate::Vm::new();
+            prompt(&mut vm, 1, 1);
+            let make = |vm: &mut crate::Vm, name| {
+                let mut cx = Leaf::new(vm);
+                let name = cx.string(name);
+                cx.list(&[name])
+            };
+            collect(&mut vm, &mut []);
+            let list = make(&mut vm, "aaa");
+            assert_eq!(matches(&mut vm, list, "a"), 1);
+            collect(&mut vm, &mut []);
+            let list = make(&mut vm, "bbb");
+            assert_eq!(matches(&mut vm, list, "a"), 0);
+        }
+    }
+
+    type PromptCase = (&'static [[i64; 2]], [i64; 2], bool);
+
+    #[test]
+    fn a_list_is_kept_for_the_prompt_that_used_it_last_alone() {
+        // The innermost prompt at each use of the list and as the collection starts.
+        let cases: [PromptCase; 9] = [
+            (&[[1, 1]], [1, 1], true),
+            (&[[1, 1]], [0, 1], false),
+            (&[[1, 1]], [1, 2], false),
+            (&[[1, 1]], [2, 2], false),
+            (&[[2, 2]], [1, 2], false),
+            (&[[0, 1]], [1, 2], false),
+            (&[[0, 1]], [0, 1], false),
+            (&[[1, 1], [2, 2]], [2, 2], true),
+            (&[[2, 2], [1, 2]], [1, 2], true),
+        ];
+        for (used, then, kept) in cases {
+            for collect in &COLLECT[..2] {
+                let mut vm = crate::Vm::new();
+                let mut cx = Leaf::new(&mut vm);
+                let name = cx.string("aaa");
+                let mut roots = [cx.list(&[name])];
+                for &[level, made] in used {
+                    prompt(&mut vm, level, made);
+                    assert_eq!(matches(&mut vm, roots[0], "a"), 1);
+                }
+                prompt(&mut vm, then[0], then[1]);
+                collect(&mut vm, &mut roots);
+                assert_eq!(vm.fzf_roots().count() > 0, kept, "used in {used:?}, collected in {then:?}");
+            }
+        }
     }
 
     fn minor_after_completion(n: usize) -> u64 {

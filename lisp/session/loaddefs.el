@@ -19628,18 +19628,18 @@ The mode's hook is called both when the mode is enabled and when it is
 disabled.
 
 (fn &optional ARG)" t)
-(autoload 'pixel-scroll-precision-scroll-down-page "pixel-scroll"
+(autoload 'pixel-scroll-precision-scroll-down "pixel-scroll"
 "Scroll the current window down by DELTA pixels.
-Note that this function doesn't work if DELTA is larger than or
-equal to the text height of the current window in pixels.
+Signal `end-of-buffer' where its text ends.
 
 (fn DELTA)")
-(autoload 'pixel-scroll-precision-scroll-up-page "pixel-scroll"
+(defalias 'pixel-scroll-precision-scroll-down-page #'pixel-scroll-precision-scroll-down)
+(autoload 'pixel-scroll-precision-scroll-up "pixel-scroll"
 "Scroll the current window up by DELTA pixels.
-Note that this function doesn't work if DELTA is larger than
-the height of the current window.
+Signal `beginning-of-buffer' where its text starts.
 
 (fn DELTA)")
+(defalias 'pixel-scroll-precision-scroll-up-page #'pixel-scroll-precision-scroll-up)
 (autoload 'pixel-scroll-interpolate-down "pixel-scroll"
 "Interpolate a scroll downwards by one page." t)
 (autoload 'pixel-scroll-interpolate-up "pixel-scroll"

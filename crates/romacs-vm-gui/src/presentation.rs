@@ -18,7 +18,7 @@ pub fn admit(
     incoming: impl Iterator<Item = InputEvent>,
     available: usize,
 ) {
-    queue.extend(incoming.take(available));
+    incoming.take(available).for_each(|event| crate::finger::enqueue(queue, event));
 }
 
 /// Maximum Lisp unread-queue turns run in one inner input pass before
@@ -181,6 +181,10 @@ impl Presentation {
     /// A frame is due, drawn now or once the one in flight is.
     #[must_use]
     pub fn pending(&self) -> bool { self.dirty }
+
+    /// A frame is due and will be drawn: no paint before it is stalled.
+    #[must_use]
+    pub fn due(&self) -> bool { self.pending() && !self.stalled(render_stall()) }
 
     /// A frame left work for the next (`Vm::deferred_parse_done`): ask for
     /// it, and whether it can be built at once, none being in flight, as

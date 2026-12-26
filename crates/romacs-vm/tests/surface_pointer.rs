@@ -111,7 +111,7 @@ fn a_pointer_over_a_surface_glyph_says_where_in_the_surface() {
     let events = vec![
         at(x, y, PointerAction::Press(1)),
         at(x, y, PointerAction::Release { button: 1, travel: 0 }),
-        at(x + 5, y + 7, PointerAction::Wheel { direction: "down", lines: 1 }),
+        at(x + 5, y + 7, PointerAction::Wheel { direction: "down", lines: 1, pixels: 0 }),
         at(x, y, PointerAction::Press(1)),
         at(x + 30, y + 20, PointerAction::Release { button: 1, travel: 0 }),
         at(left + 64 + 15, y, PointerAction::Press(3)),

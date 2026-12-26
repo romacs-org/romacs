@@ -181,6 +181,20 @@ fn unibyte_buffer_queries_mirror_before_reading() {
 
 /// `window-text-pixel-size` clamps its width cap at 0 when a zero-width
 /// window has no right fringe.
+/// A height limit takes the rows that fill it whole: lines joined into one
+/// row, their newlines shown as something else, are not cut at one of them.
+#[test]
+fn a_height_limit_measures_all_of_a_row_of_joined_lines() {
+    let mut h = hosted();
+    for joined in [1, 2, 3, 5, 9, 20] {
+        h.eval(&format!(r#"(progn (erase-buffer) (dotimes (_ {joined}) (insert "a" (propertize "\n" 'display " "))) (insert "bbbb"))"#));
+        let row = h.eval("(car (window-text-pixel-size nil 1 (point-max)))");
+        assert_eq!(h.eval("(car (window-text-pixel-size nil 1 (point-max) nil 10))"), row, "{joined} joined");
+        h.eval(r#"(dotimes (_ 99) (insert "\nb"))"#);
+        assert_eq!(h.eval("(car (window-text-pixel-size nil 1 (point-max) nil 10))"), row, "{joined} joined, and more below");
+    }
+}
+
 #[test]
 fn window_text_pixel_size_clamps_negative_width_at_zero() {
     let mut h = hosted();

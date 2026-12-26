@@ -124,6 +124,17 @@ is chosen, neither what is under the pointer nor what is selected."
       (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
       (should-not (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 2 '(rows))))))
 
+(ert-deftest romacs-panel-click-a-finger-scrolls-by-lines ()
+  "A panel counts a wheel's rows: a finger's pixels, less than a line of
+them, are none there, as they are to a window's own wheel."
+  (romacs-panel-click-tests--on 'passive (define-keymap "<wheel-down>" #'mwheel-scroll)
+    (cl-flet ((finger (lines on)
+                (let ((romacs--reading-command-keys t))
+                  (cdr (cdr (romacs--pointer-event (list 'romacs-pointer nil 'wheel-down 5 5 lines 0 on nil -15)))))))
+      (should (equal (finger 0 nil) '(1 0 (0 . -15))))
+      (should-not (finger 0 panel))
+      (should (equal (finger 2 panel) '(1 2))))))
+
 (ert-deftest romacs-panel-click-on-rows-that-are-gone-is-none ()
   "A press read after the panel's rows were replaced, nor its release."
   (romacs-panel-click-tests--on 'transient nil

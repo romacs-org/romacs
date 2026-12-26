@@ -87,7 +87,6 @@ impl SavedWindow {
         w.left_margin = self.left_margin;
         w.right_margin = self.right_margin;
         w.fringes = self.fringes;
-        w.vscroll_px = self.vscroll_px;
         (w.viewport.hscroll, w.viewport.min_hscroll, w.viewport.suspended) = (self.hscroll, self.min_hscroll, self.suspended);
         w.combination_limit = self.combination_limit;
         // A nil persistent parameter resets an existing value only.
@@ -335,6 +334,8 @@ impl Vm {
         let buffer = saved.buffer;
         if !(keep_mini && mini) && self.config_buffer_live(buffer) {
             self.config_show(window, buffer, saved.start, saved.point, previous)?;
+            // The pixels are that buffer's: another keeps its own.
+            self.set_window_vscroll_px(window, saved.vscroll_px)?;
             let marker = if saved.old_point == Value::NIL { saved.point } else { saved.old_point };
             let old_point = self.config_restricted(buffer, marker)?;
             self.set_window_old_point(window, old_point, buffer)?;
@@ -349,6 +350,7 @@ impl Vm {
             let other = self.create_named_buffer("*scratch*", false)?;
             let one = Value::expect_fixnum(1);
             self.config_show(window, other, one, one, Value::NIL)?;
+            self.set_window_vscroll_px(window, 0)?;
             self.window_mut(window)?.dedicated = Value::NIL;
         }
         Ok(())
