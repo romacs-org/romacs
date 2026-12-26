@@ -88,15 +88,6 @@ pub(crate) struct Mutator {
     /// Building a compiled Lisp unit, whose call sites have fixed expansions.
     // GC_CLASS(Free)
     pub(crate) compiling_unit: bool,
-    /// The next form compiled is a deferred call reached (`force_lazy`): its
-    /// own expansion signals there, the forms inside it defer as ever.
-    // GC_CLASS(Free)
-    pub(crate) strict_root: bool,
-    /// The head of the deferred call being reached, while it compiles: with
-    /// no function, that call compiles to signal void-function at once, not
-    /// to defer again. Consumed by the call's own compilation.
-    // GC_CLASS(Free)
-    pub(crate) reached_head: Option<usize>,
     /// Eager `lambda` bodies being compiled around the current form.
     // GC_CLASS(Free)
     pub(crate) lambda_depth: usize,
@@ -266,8 +257,6 @@ impl Mutator {
             file_level_request: false,
             regime: Regime::default(),
             compiling_unit: false,
-            strict_root: false,
-            reached_head: None,
             lambda_depth: 0,
             expanded_symbols: None,
             expanding: Vec::new(),

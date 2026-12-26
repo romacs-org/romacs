@@ -161,12 +161,12 @@ impl Vm {
         local_specials: &LocalSpecials,
         request: FunctionRequest<'_>,
     ) -> Result<(usize, Vec<Name>)> {
-        let FunctionRequest { keep_captures, key_extra, loader_order, file_level } = request;
+        let FunctionRequest { keep_captures, key_extra, loader_order, file_level, mut reached } = request;
         // Before the body compiles: its macros may edit the datum in place.
         let source = closure_key::Source::of(self, args, body, key_extra);
         let mut b = Builder {
             code: vec![], next: 0, env: NameMap::default(), sites: vec![],
-            local_specials: local_specials.clone(), loader_order, file_level,
+            local_specials: local_specials.clone(), loader_order, file_level, reached_head: None,
         };
         let names = b.capture_env(outer, keep_captures && self.mutator.regime.lazy);
         let mut parameters = Vec::with_capacity(args.len());
@@ -183,7 +183,10 @@ impl Vm {
             code = &code[1..];
         }
         let deferred = self.deferred_escapes;
-        let r = b.sequence(code, |b, &node| self.expr_node(b, node))?;
+        let r = b.sequence(code, |b, &node| match node {
+            Node::F(form) if std::mem::take(&mut reached) => self.expr_reached(b, form),
+            _ => self.expr_node(b, node),
+        })?;
         // An escape deferred while this body compiled belongs to the
         // evaluation that compiled it. A reach it passed over has not taken
         // it, so the body's end does, inside that same evaluation; every
@@ -241,19 +244,20 @@ impl Vm {
         self.expr_inner(b, f)
     }
 
+    /// F, a deferred call reached: its expansion signals here, the forms
+    /// inside it defer as ever. If the head is still void, only the failing
+    /// call compiles (`late_call`).
+    fn expr_reached(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
+        b.reached_head = match f {
+            Form::List(items) => items.first().and_then(|item| item.name().ok()).map(|name| self.name_slot(&name)),
+            _ => None,
+        };
+        let result = self.expr_now(b, f);
+        b.reached_head = None;
+        result
+    }
+
     fn expr_inner(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
-        // A deferred call reached: its expansion signals here. If the
-        // head is still void, only the failing call compiles (`late_call`).
-        if std::mem::take(&mut self.mutator.strict_root) {
-            let head = match f {
-                Form::List(items) => items.first().and_then(|item| item.name().ok()).map(|name| self.name_slot(&name)),
-                _ => None,
-            };
-            let saved = std::mem::replace(&mut self.mutator.reached_head, head);
-            let result = self.expr_now(b, f);
-            self.mutator.reached_head = saved;
-            return result;
-        }
         if self.mutator.regime.evaluating && self.mutator.regime.defer_errors {
             return self.expr_evaluated(b, f);
         }
@@ -301,7 +305,7 @@ impl Vm {
         }
         if self.head_slot(head).is_none_or(|slot| self.function_void(slot)) {
             let slot = self.name_slot(&head.name()?);
-            let reached = (self.mutator.reached_head == Some(slot)).then(|| self.slots[slot].version);
+            let reached = (b.reached_head == Some(slot)).then(|| self.slots[slot].version);
             self.macro_record.record_late(slot, reached);
             return self.reach_thunk(b, Node::F(f));
         }

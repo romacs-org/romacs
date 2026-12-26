@@ -141,7 +141,6 @@ impl Vm {
             evaluating: lazy.evaluated, interpreting: lazy.interpreting,
         };
         let saved_regime = std::mem::replace(&mut self.mutator.regime, regime);
-        let saved_strict = std::mem::replace(&mut self.mutator.strict_root, lazy.origin.deferred());
         let saved_pending = std::mem::replace(&mut self.mutator.pending_specials, lazy.pending_specials.clone());
         self.begin_compile();
         let scope = self.macro_record.open_detached();
@@ -150,13 +149,13 @@ impl Vm {
         let request = FunctionRequest {
             keep_captures: true, key_extra: &[],
             loader_order: lazy.origin.deferred(), file_level: lazy.origin.file_level(),
+            reached: lazy.origin.deferred(),
         };
         // REENTRY(compile_lazy_request, held): an open compiler builder holds collection
         let result = self.compile_lazy_request(&lazy.args, &crate::node::form_nodes(&body), &outer, &lazy.local_specials, request);
         self.macro_record.close(scope);
         self.mutator.compile_depth -= 1;
         self.mutator.regime = saved_regime;
-        self.mutator.strict_root = saved_strict;
         self.mutator.pending_specials = saved_pending;
         result
     }

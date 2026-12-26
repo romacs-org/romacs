@@ -317,6 +317,8 @@ pub(crate) struct FunctionRequest<'a> {
     pub(crate) loader_order: bool,
     /// `Builder::file_level`.
     pub(crate) file_level: bool,
+    /// The first form is a deferred call reached (`Vm::expr_reached`).
+    pub(crate) reached: bool,
 }
 
 pub(crate) struct Builder {
@@ -332,6 +334,10 @@ pub(crate) struct Builder {
     /// A loading file's form itself (`compile` seeded with the file's
     /// specials), whose value-less defvars declare for the file's rest.
     pub(crate) file_level: bool,
+    /// The head of the deferred call being reached, while it compiles: with
+    /// no function, that call compiles to signal void-function at once, not
+    /// to defer again. Consumed by the call's own compilation.
+    pub(crate) reached_head: Option<usize>,
 }
 
 impl Builder {

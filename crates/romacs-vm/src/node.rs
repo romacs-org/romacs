@@ -188,7 +188,7 @@ impl Vm {
         if !eval_depth::native_stack_room() {
             return Err("native stack exhausted while compiling Lisp".into());
         }
-        if self.mutator.strict_root || self.mutator.regime.defer_errors {
+        if self.mutator.regime.defer_errors {
             return self.expr_converted(b, Node::V(value));
         }
         let Some((head, args)) = self.cons_pair_if(value) else {

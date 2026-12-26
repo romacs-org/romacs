@@ -155,7 +155,7 @@ impl Vm {
     }
 
     fn late_call(&mut self, b: &mut Builder, whole: Node<'_>, slot: usize) -> Result<usize> {
-        let reached = self.mutator.reached_head.take_if(|head| *head == slot).map(|_| self.slots[slot].version);
+        let reached = b.reached_head.take_if(|head| *head == slot).map(|_| self.slots[slot].version);
         self.macro_record.record_late(slot, reached);
         if reached.is_none() {
             return self.reach_thunk(b, whole);
