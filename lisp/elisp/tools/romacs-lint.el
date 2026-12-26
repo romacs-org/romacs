@@ -316,14 +316,12 @@ A draft FORM still has the macros that expand to `defvar'."
 (defun romacs-lint--effect (function)
   "The effect class of primitive FUNCTION (`pure', `reads', ...), or nil."
   (let ((definition (indirect-function function)))
-    (and (subrp definition) (fboundp 'romacs--subr-effect)
-         (funcall 'romacs--subr-effect definition))))
+    (and (subrp definition) (romacs--subr-effect definition))))
 
 (defun romacs-lint--rust-file (function)
   "The Rust file that defines primitive FUNCTION, or nil."
   (let ((definition (indirect-function function)))
-    (and (subrp definition) (fboundp 'romacs--rust-definition)
-         (car (funcall 'romacs--rust-definition definition nil)))))
+    (and (subrp definition) (car (romacs--rust-definition definition nil)))))
 
 ;;;; declare-function
 

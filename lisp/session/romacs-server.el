@@ -103,7 +103,7 @@ In shared temporary space check each private directory from romacsUID
 down.  Resolve only the temporary directory's own links for those
 checks so that sockets keep their short /tmp names on macOS."
   (let ((directory (romacs-server-directory name)))
-    (if (getenv "XDG_RUNTIME_DIR")
+    (if (xdg-runtime-dir)
         (progn (make-directory directory t)
                (set-file-modes directory #o700))
       (let* ((temporary (file-truename (expand-file-name "../../.." directory)))

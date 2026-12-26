@@ -118,6 +118,8 @@ None for advised NAME, which may keep the match data around it."
                 ((not (romacs-lint-match--restores-p body))))
       (romacs-lint-match--always-p body))))
 
+;; SMELL(impure-predicate): romacs-lint-match--known, a memo of the answers.
+;; SMELL(impure-predicate): romacs-lint-match--cut, the memo's answers to take back.
 (defun romacs-lint-match--always-call-p (name)
   "Does calling NAME, when it returns, always match?
 A call to a function being judged is taken to: it returns only by a way that
