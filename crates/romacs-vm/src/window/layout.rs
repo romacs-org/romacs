@@ -443,7 +443,7 @@ impl Vm {
         let (key, none) = (Value::reference(slot + 1, 7), self.known_symbol(Known::None));
         let w = self.window(window)?;
         let (mini, buffer) = (w.mini, w.buffer);
-        let parameter = w.parameters.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |(_, v)| *v);
+        let parameter = w.parameter(key).unwrap_or(Value::NIL);
         if mini || parameter == none { return Ok(Value::NIL); }
         let format = if parameter == Value::NIL { self.value_in_buffer(slot, buffer)? } else { parameter };
         Ok(if format == Value::UNBOUND { Value::NIL } else { format })
@@ -461,7 +461,7 @@ impl Vm {
         let (key, none) = (Value::reference(slot + 1, 7), self.known_symbol(Known::None));
         let w = self.window(window)?;
         if w.mini || !w.live() { return Ok(None); }
-        let parameter = w.parameters.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |(_, v)| *v);
+        let parameter = w.parameter(key).unwrap_or(Value::NIL);
         if parameter == none { return Ok(None); }
         if parameter != Value::NIL { return Ok(Some(parameter)); }
         let format = self.value_in_buffer(slot, w.buffer)?;

@@ -275,7 +275,7 @@ impl Vm {
         let mut work = false;
         for window in self.displayed_windows() {
             let w = self.window(window)?;
-            let (buffer, shown) = (w.buffer, w.parameters.iter().any(|&(k, v)| k == overlay && v != Value::NIL && v != token));
+            let (buffer, shown) = (w.buffer, w.parameter(overlay).is_some_and(|v| v != Value::NIL && v != token));
             self.set_buffer_cell(buffer);
             let (value, marked) = (self.variable_value(hook), self.variable_value(mark));
             self.set_buffer_cell(saved);

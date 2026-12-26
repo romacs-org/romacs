@@ -102,7 +102,7 @@ impl Vm {
             Primitive::WindowPixelHeight => Value::integer(self.window(window)?.height),
             Primitive::WindowPixelWidth => Value::integer(self.window(window)?.width),
             Primitive::WindowTotalHeight | Primitive::WindowTotalWidth => self.prim_window_total_size(window, arg, op == Primitive::WindowTotalHeight),
-            Primitive::WindowParameter => Ok(self.window(window)?.parameters.iter().find(|(k, _)| *k == arg).map_or(Value::NIL, |(_, value)| *value)),
+            Primitive::WindowParameter => Ok(self.window(window)?.parameter(arg).unwrap_or(Value::NIL)),
             Primitive::SetWindowParameter => self.prim_set_window_parameter(window, arg, extra),
             Primitive::WindowParameters => self.prim_window_parameters(window),
             Primitive::WindowMargins => self.prim_window_margins(window),
@@ -161,12 +161,7 @@ impl Vm {
 
     fn prim_set_window_parameter(&mut self, v: Value, key: Value, value: Value) -> Result<Value> {
         self.note_window_parameter(key, value);
-        let w = self.window_mut(v)?;
-        if let Some((_, slot)) = w.parameters.iter_mut().find(|(k, _)| *k == key) {
-            *slot = value;
-        } else {
-            w.parameters.insert(0, (key, value));
-        }
+        self.window_mut(v)?.set_parameter(key, value);
         Ok(value)
     }
 
