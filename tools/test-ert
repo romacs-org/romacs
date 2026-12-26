@@ -27,11 +27,14 @@ it files load source: a fresh store compiles inside the suites' own time.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import errno
 import json
 import math
 import os
 from pathlib import Path
+import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -41,6 +44,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 from ert_report import PREFIX, EmptySelection, ReportError, parse_report
+from built_host import HOST, PROFILES
 import impact
 import lisp_layout
 
@@ -58,6 +62,16 @@ WHY_LENGTH = 8000  # Of a host's last words, past any path in them.
 # The library each file's world holds beside the batch chain (`--world-preload').
 PRELOADED = ('--world-preload', 'ert')
 SLOW_CPU = 1.0  # Seconds of CPU over which the summary names a test.
+# The program of romacs-mcp the agents' Lisp starts, the suites that fail without it rather
+# than skip, and those of them that fail with one of before CLEAR_SOCKETS.
+COMPANION = 'romacs-agent-host'
+CLEAR_SOCKETS = '--clear-sockets'
+CLEARING_SUITES = frozenset(('romacs-agent-marks-reap-tests.el',))
+COMPANION_SUITES = CLEARING_SUITES | {f'romacs-agent-{name}-tests.el'
+                                      for name in ('dead-host', 'index', 'launch', 'notes-host',
+                                                   'refusals', 'relay', 'results')}
+STORAGE_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
+STORAGE_SAID = re.compile(r'^.*(?:no space left on device|disk quota exceeded).*$', re.IGNORECASE | re.MULTILINE)
 
 
 def directories(root):
@@ -275,6 +289,62 @@ def prepared_store(files, binary, persistent, directory, runtime_dir, timeout, c
         yield (own / 'worlds', world, None) if world else (None, [], f'{why}; and in a store of its own, {own_why}')
 
 
+def clears_sockets(companion):
+    """Whether COMPANION takes CLEAR_SOCKETS. Alone it does nothing, and an older program
+    refuses it. One too slow to answer is not known to be old."""
+    try:
+        return subprocess.run([companion, CLEAR_SOCKETS], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=30).returncode == 0
+    except subprocess.TimeoutExpired:
+        return True
+    except OSError:
+        return False
+
+
+def companion_rebuild(binary):
+    built = binary.parent.name
+    profile = {'debug': 'dev'}.get(built, built) if built in PROFILES else 'PROFILE'
+    return f'in the tree that built the host, cargo build --locked --profile {profile} -p romacs-mcp --bins'
+
+
+def companion_fault(files, binary):
+    """Why FILES cannot run on the Romacs BINARY for want of COMPANION, which building the
+    editor alone does not build, or None. Found as `romacs-agent--found-program' finds it."""
+    names = {p.name for p in files}
+    needing = names & COMPANION_SUITES
+    if binary.name != HOST or not needing:
+        return None
+    beside = binary.parent / COMPANION
+    found = beside if os.access(beside, os.X_OK) else shutil.which(COMPANION)
+    if not found:
+        fault = f'{COMPANION} is neither beside {binary} nor on PATH'
+    elif (needing := names & CLEARING_SUITES) and not clears_sockets(found):
+        fault = f'{found} does not take {CLEAR_SOCKETS}: it is older than this Lisp'
+    else:
+        return None
+    return f'{fault}; needed by {", ".join(sorted(needing))}; fix: {companion_rebuild(binary)}'
+
+
+def storage_reason(said, directories):
+    return (f'storage ran out, so its results say nothing of the Lisp: {said}; fix: free space in '
+            f'{" or ".join(map(str, directories))}, or keep the run off a /tmp in memory with TMPDIR=/var/tmp')
+
+
+def storage_fault(path, output, home):
+    """What shows that the suite at PATH ran out of storage, or None: its HOME takes no
+    more, or its host's OUTPUT says so. A suite that has those words itself stages the
+    error, so there they show nothing."""
+    try:
+        (home / 'space').write_bytes(bytes(1 << 16))
+    except OSError as error:
+        if error.errno in STORAGE_ERRNOS:
+            return error.strerror
+    said = STORAGE_SAID.search(output)
+    if said and not STORAGE_SAID.search(path.read_text(encoding='utf-8', errors='replace')):
+        return said[0].strip()[:300]
+    return None
+
+
 def wait_host(process, timeout, interrupted):
     deadline = time.monotonic() + timeout
     while not interrupted() and (remaining := deadline - time.monotonic()) > 0:
@@ -328,8 +398,21 @@ def verdict(output, status):
                 failed=counts['failed'], skipped=counts['skipped'])
 
 
-def run_suite(path, selector, inventory, binary, timeout, load_paths, store, world, runtime_dir, compiled,
-              interrupted):
+def run_suite(path, *run):
+    """`host_suite', a file the runner itself has no storage for being incomplete."""
+    started = time.monotonic()
+    try:
+        return host_suite(path, *run)
+    except OSError as error:
+        if error.errno not in STORAGE_ERRNOS:
+            raise
+        reason = storage_reason(error.strerror, [tempfile.gettempdir()])
+        return dict(NOTHING, status='incomplete', reason=reason, path=path, output='',
+                    elapsed=time.monotonic() - started)
+
+
+def host_suite(path, selector, inventory, binary, timeout, load_paths, store, world, runtime_dir, compiled,
+               interrupted):
     """PATH's result on the host started with the switches WORLD, which name its world in STORE."""
     if interrupted():
         return None
@@ -345,12 +428,16 @@ def run_suite(path, selector, inventory, binary, timeout, load_paths, store, wor
         if status is NOT_STARTED:
             return None
         output = (home / 'output').read_text(encoding='utf-8', errors='replace')
-    if status is not None:
-        result = verdict(output, status)
-    elif interrupted():
-        result = dict(NOTHING, status='incomplete', reason='interrupted')
-    else:
-        result = dict(NOTHING, status='timeout', reason=f'no result within {timeout:g}s')
+        if status is not None:
+            result = verdict(output, status)
+        elif interrupted():
+            result = dict(NOTHING, status='incomplete', reason='interrupted')
+        else:
+            result = dict(NOTHING, status='timeout', reason=f'no result within {timeout:g}s')
+        finished = result['status'] in ('pass', 'skip', 'empty') or result['reason'] == 'interrupted'
+        if not finished and (said := storage_fault(path, output, home)):
+            places = [home.parent, runtime_dir, *([store] if store else [])]
+            result = dict(NOTHING, status='incomplete', reason=storage_reason(said, places))
     return dict(result, path=path, output=output, elapsed=time.monotonic() - started)
 
 
@@ -522,6 +609,9 @@ def main(interrupted):
     binary = Path(args.binary or target / 'gate/romacs-vm-gui').expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         parser.error('Prebuilt host missing; set ROMACS_TEST_BINARY to its executable')
+    if fault := companion_fault(files, binary):
+        print(f'ERT incomplete: {fault}', file=sys.stderr)
+        return 2
     # The CLI tests this checkout even when launched inside a different Romacs.
     # compat_ert calls run_files directly to exercise an installed runtime.
     os.environ.update(ROMACS_LISP_DIR=str(ROOT / 'lisp'), ROMACS_RUNTIME_ROOT=str(ROOT))
@@ -530,7 +620,14 @@ def main(interrupted):
     scope = 'focused' if args.related or args.changed else args.module or 'all'
     print(f'ERT module={scope} files={len(files)} selector={args.selector} '
           f'jobs={args.jobs} timeout={args.timeout:g}s host={binary}', flush=True)
-    results = run_files(args, files, binary, bases, interrupted)
+    try:
+        results = run_files(args, files, binary, bases, interrupted)
+    except OSError as error:
+        if error.errno not in STORAGE_ERRNOS:
+            raise
+        place = error.filename or f'{tempfile.gettempdir()} or {args.store}'
+        print(f'ERT incomplete: {storage_reason(error.strerror, [place])}', file=sys.stderr)
+        return 2
     if interrupted():
         return 1
     return summarize(results, coverage, started)
