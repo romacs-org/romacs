@@ -394,6 +394,41 @@
          (romacs-agent-log-draw session event))))
     (should (romacs-agent-log-work-tests--says "Fix it\n\n.*\n\nFirst\\.\n+.*peer.*\n\\(?:.*\n\\)*▸ Work .*1.*9s\n\nSecond\\."))))
 
+;; Defect: of an answer that two pages have only the later half shows.
+(ert-deftest romacs-agent-log-work-shows-a-message-cut-by-a-page-whole ()
+  (dolist (ends '(t nil))
+    (romacs-agent-log-work-tests--with
+      (setq romacs-agent-log--from 'transcript)
+      (draw :type 'delta :message "m" :text "Tests finished.")
+      (draw :type 'message-end :message "m")
+      (when ends (draw :type 'done :duration 9))
+      (romacs-agent-log--draw-above
+       session nil
+       (lambda ()
+         (dolist (event `((:type input :text "Fix it")
+                          (:type delta :message "l" :text "I look.") (:type message-end :message "l")
+                          (:type tool :state started :id "1" :name "Bash" :input ,(romacs-agent-log-tests--input "command" "ls"))
+                          (:type delta :message "m" :text "Do not deploy. ")))
+           (romacs-agent-log-draw session event))))
+      (unless ends (draw :type 'done :duration 9))
+      (should (romacs-agent-log-work-tests--says "Fix it\n\n▸ Work .*1.*9s\n\nDo not deploy\\. ?\nTests finished\\.")))))
+
+;; Defect: a call that says its input again as it ends is counted twice when
+;; a page ends in it.
+(ert-deftest romacs-agent-log-work-counts-a-call-cut-by-a-page-once ()
+  (romacs-agent-log-work-tests--with
+    (let ((input (romacs-agent-log-tests--input "file_path" "/work/a.el" "old_string" "a\nb" "new_string" "c")))
+      (setq romacs-agent-log--from 'transcript)
+      (draw :type 'tool :state 'completed :id "1" :name "Edit" :input input :output "ok")
+      (call "2" "a.el")
+      (draw :type 'done :duration 9)
+      (romacs-agent-log--draw-above
+       session nil
+       (lambda ()
+         (dolist (event `((:type input :text "Fix it") (:type tool :state started :id "1" :name "Edit" :input ,input)))
+           (romacs-agent-log-draw session event)))))
+    (should (romacs-agent-log-work-tests--says "Fix it\n\n▸ Work .*2.*9s\n\nM a\\.el .*\\+2 −4.*"))))
+
 ;; Defect: a chat opened while a turn goes on shows all its work until the
 ;; next event.
 (ert-deftest romacs-agent-log-work-drawn-at-once-shows-its-last-rows ()

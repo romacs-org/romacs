@@ -478,8 +478,9 @@ on RET."
   (save-restriction
     (widen)
     (romacs-agent-log-work-comes event)
-    (romacs-agent-log--draw-event session event)
-    (romacs-agent-log-work-came event)))
+    (let ((call (romacs-agent-log--block (plist-get event :id))))
+      (romacs-agent-log--draw-event session event)
+      (romacs-agent-log-work-came event call))))
 
 (defun romacs-agent-log--draw-event (session event)
   "Draw SESSION's EVENT in the current chat, all of it in reach."

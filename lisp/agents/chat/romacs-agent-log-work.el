@@ -60,6 +60,7 @@
   (waits nil :documentation "Whether it is a question or a plan, the user's to answer.")
   (ask nil :documentation "The id of the request it is, or nil.")
   (commentary nil :documentation "Whether its harness marks it as said between calls.")
+  (message nil :documentation "The id of the message it is words of, if its harness says one.")
   (calls 0 :documentation "How many calls were made since the one before it of `talk'.")
   (text nil :documentation "Its first words, once it is over."))
 
@@ -454,14 +455,17 @@ before, until something says otherwise."
              ((or 'done 'steps 'plan 'approval 'answered 'attributed 'error) midway))
            (romacs-agent-log-work--begin)))))
 
-(defun romacs-agent-log-work-came (event)
-  "Take in EVENT, just drawn: what it did to its turn."
+(defun romacs-agent-log-work-came (event call)
+  "Take in EVENT, just drawn: what it did to its turn.  CALL is the open
+call it is of, as before it was drawn, or nil."
   (let ((type (plist-get event :type)))
-    (when (eq type 'tool) (romacs-agent-log-work--call event))
+    (when (eq type 'tool) (romacs-agent-log-work--call event call))
     (when (and (eq type 'exit) (not romacs-agent-log-work--now))
       ;; Whatever went on is over.
       (setq romacs-agent-log-work--led t romacs-agent-log-work--loose nil))
     (when-let* ((work romacs-agent-log-work--now) (type))
+      (when (and (eq type 'delta) (romacs-agent-log-work-items work))
+        (setf (romacs-agent-log-item-message (car (romacs-agent-log-work-items work))) (plist-get event :message)))
       (when (and (eq type 'message-end) (plist-get event :commentary)) (romacs-agent-log-work--mark-commentary work))
       (cond ((eq type 'done) (romacs-agent-log-work--done work event))
             ((eq type 'exit) (romacs-agent-log-work--close))
@@ -492,22 +496,19 @@ those since the last were noted SAYS are enough, nil for all."
                               (cons romacs-agent-log-work--now romacs-agent-log-work--over))))
     (and (< pos (or (romacs-agent-log-work-end work) (1+ romacs-agent-log--end))) work)))
 
-(defun romacs-agent-log-work--caller (event)
-  "The turn the call of EVENT was made in: a subagent's in that of its own
-call, whichever turn goes on."
-  (let ((id (plist-get event :id)) (now romacs-agent-log-work--now))
-    (cond ((and now (assoc id (romacs-agent-log-work-inputs now))) now)
-          ((when-let* ((parent (romacs-agent-log--block (plist-get event :parent))))
-             (romacs-agent-log-work--of (romacs-agent-log-call-start parent))))
-          ((eq (plist-get event :state) 'started) now)
-          ((seq-find (lambda (work) (assoc id (romacs-agent-log-work-inputs work))) romacs-agent-log-work--over))
-          (now))))
+(defun romacs-agent-log-work--caller (event call)
+  "The turn the call of EVENT was made in, CALL its block if it began: a
+subagent's in that of its own call, whichever turn goes on."
+  (let ((parent (romacs-agent-log--block (plist-get event :parent))))
+    (or (and call (romacs-agent-log-call-turn call)) (and parent (romacs-agent-log-call-turn parent)) romacs-agent-log-work--now)))
 
-(defun romacs-agent-log-work--call (event)
-  "Count EVENT, a call that began or ended, in its turn."
-  (when-let* ((work (romacs-agent-log-work--caller event)) (id (plist-get event :id)))
+(defun romacs-agent-log-work--call (event call)
+  "Count EVENT, a call that began or ended, CALL its block before, in its turn."
+  (when-let* ((work (romacs-agent-log-work--caller event call)) (id (plist-get event :id)))
     (let ((given (assoc id (romacs-agent-log-work-inputs work))) (input (plist-get event :input)) (output (plist-get event :output)))
-      (if (eq (plist-get event :state) 'started) (push (cons id input) (romacs-agent-log-work-inputs work))
+      (if (eq (plist-get event :state) 'started)
+          (progn (push (cons id input) (romacs-agent-log-work-inputs work))
+                 (when-let* ((block (romacs-agent-log--block id))) (setf (romacs-agent-log-call-turn block) work)))
         (setf (romacs-agent-log-work-inputs work) (delq given (romacs-agent-log-work-inputs work)))
         (when (and (not given) (romacs-agent-log-work-cut work) (not (plist-get event :parent)))
           (push (list id (car (romacs-agent-log-work-items work)) event) (romacs-agent-log-work-unseen work)))
@@ -695,7 +696,9 @@ the chat's first turn or nil, and what is before any."
 
 (defun romacs-agent-log-work--join (above under)
   "Have UNDER, the end of a turn, begin where ABOVE, its beginning, does."
-  (romacs-agent-log-work--join-text above under)
+  (let ((halved (romacs-agent-log-work--halved above under)))
+    (romacs-agent-log-work--join-text above under halved)
+    (when halved (romacs-agent-log-work--join-words above under halved)))
   (romacs-agent-log-work--join-calls above under)
   (let ((tally (romacs-agent-log-work-tally under))
         (items (append (romacs-agent-log-work-items under) (romacs-agent-log-work-leads under) (romacs-agent-log-work-items above))))
@@ -713,16 +716,35 @@ the chat's first turn or nil, and what is before any."
                (romacs-agent-log-work--keep under)))))
   (romacs-agent-log-work--lay-out under))
 
-(defun romacs-agent-log-work--join-text (above under)
-  "Take the line of UNDER off, and have what is under it follow ABOVE."
+(defun romacs-agent-log-work--halved (above under)
+  "The first item of UNDER, when its words go on a message that ABOVE ends in."
+  (let ((last (car (romacs-agent-log-work-items above))) (first (car (last (romacs-agent-log-work-items under)))))
+    (and last first (not (romacs-agent-log-work-leads under))
+         (eq (romacs-agent-log-item-kind last) 'text) (eq (romacs-agent-log-item-kind first) 'text)
+         (romacs-agent-log-item-message last) (equal (romacs-agent-log-item-message last) (romacs-agent-log-item-message first))
+         first)))
+
+(defun romacs-agent-log-work--join-words (above under first)
+  "Have the last item of ABOVE be all of its message, of which FIRST, of
+UNDER, is the rest."
+  (let ((last (car (romacs-agent-log-work-items above))))
+    (cl-callf2 delq first (romacs-agent-log-work-items under))
+    ;; Its words are read anew, whole.
+    (setf (romacs-agent-log-item-text last) nil
+          (romacs-agent-log-item-commentary last) (romacs-agent-log-item-commentary first))))
+
+(defun romacs-agent-log-work--join-text (above under halved)
+  "Take the line of UNDER off, and have what is under it follow ABOVE, which
+it goes on in the middle of a message when HALVED."
   (romacs-agent-log--writing
     (save-excursion
       (goto-char (romacs-agent-log-work-head under))
       (delete-region (save-excursion (skip-chars-backward "\n") (1+ (point))) (pos-bol 3))
       ;; Two rows stand close, all else apart.
       (let ((last (car (or (romacs-agent-log-work-leads under) (romacs-agent-log-work-items above)))))
-        (unless (and last (romacs-agent-log-work--row-p last)
-                     (memq (get-text-property (point) 'romacs-agent-log-entry) romacs-agent-log-work--rows))
+        (unless (or halved
+                    (and last (romacs-agent-log-work--row-p last)
+                         (memq (get-text-property (point) 'romacs-agent-log-entry) romacs-agent-log-work--rows)))
           (insert (romacs-agent-log--sealed "\n")))))))
 
 (defun romacs-agent-log-work--join-calls (above under)
@@ -733,8 +755,9 @@ which each has in both; those that go on are UNDER's."
       (when item (setf (romacs-agent-log-item-kind item) 'note))
       (cl-callf2 delq given (romacs-agent-log-work-inputs above))
       (cl-callf2 assoc-delete-all id (romacs-agent-log-work-unseen under))
-      (when (eq (plist-get event :state) 'completed)
-        (romacs-agent-log-tally-call (romacs-agent-log-work-tally above) (or (plist-get event :input) (cdr given)) (plist-get event :output)))))
+      ;; One that said its input is counted.
+      (when (and (eq (plist-get event :state) 'completed) (not (plist-get event :input)))
+        (romacs-agent-log-tally-call (romacs-agent-log-work-tally above) (cdr given) (plist-get event :output)))))
   (cl-callf append (romacs-agent-log-work-inputs under) (romacs-agent-log-work-inputs above))
   (cl-callf append (romacs-agent-log-work-unseen under) (romacs-agent-log-work-unseen above)))
 
