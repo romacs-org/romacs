@@ -25,8 +25,9 @@ impl Query {
         let mut sets = self.sets.clone();
         for set in &mut sets {
             for term in &mut *set {
-                let typed = std::mem::take(&mut term.text);
-                typed.into_iter().for_each(|code| strip_code(code, &mut |code| term.text.push(code)));
+                for code in std::mem::take(&mut term.text) {
+                    strip_code(code, &mut |code| term.text.push(code));
+                }
             }
             set.retain(|term| !term.text.is_empty());
         }
@@ -80,7 +81,9 @@ impl Corpus {
         let written = &self.original[start..];
         let texts = self.accentless.texts.get_or_insert_default();
         let from = texts.original.len();
-        written.iter().for_each(|&code| strip_code(code, &mut |code| texts.original.push(code)));
+        for &code in written {
+            strip_code(code, &mut |code| texts.original.push(code));
+        }
         if texts.original[from..] == *written {
             texts.original.truncate(from);
             return None;
