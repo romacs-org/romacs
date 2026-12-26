@@ -7,6 +7,7 @@
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 /// A job's stop: true once its asker gave it up.
 pub(crate) type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
@@ -62,12 +63,43 @@ struct WorkerJob<T> {
     ready: std::fs::File,
 }
 
+impl<T> WorkerJob<T> {
+    fn new() -> std::io::Result<Arc<Self>> {
+        // HOST(via eventfd): the descriptor a parked turn waits on
+        let ready = std::fs::File::from(crate::host::eventfd()?);
+        Ok(Arc::new(WorkerJob { cancelled: AtomicBool::new(false), progress: Mutex::new(Progress::Queued), ready }))
+    }
+}
+
 /// A job as its asker holds it: its descriptor to wait on and its answer
 /// to take. Dropping it gives the job up.
 pub(crate) struct Ticket<T> {
     // CELL(Generic)
     job: Arc<WorkerJob<T>>,
     abort: Option<Box<dyn Fn() + Send>>,
+    /// When its asker waits no longer, and the answer it then takes.
+    late: Option<(Instant, fn() -> T)>,
+}
+
+/// An answer owed by something that is no pool's worker, as a ticket's
+/// other half: the ticket is ready once it is kept, or dropped unkept.
+pub(crate) struct Promise<T: Send> {
+    // CELL(Generic)
+    job: Arc<WorkerJob<T>>,
+    broken: Option<fn() -> T>,
+}
+
+impl<T: Send> Promise<T> {
+    pub(crate) fn keep(mut self, answer: T) {
+        self.broken = None;
+        leave(&self.job, answer);
+    }
+}
+
+impl<T: Send> Drop for Promise<T> {
+    fn drop(&mut self) {
+        if let Some(broken) = self.broken { leave(&self.job, broken()); }
+    }
 }
 
 impl<T> Ticket<T> {
@@ -78,19 +110,36 @@ impl<T> Ticket<T> {
         self
     }
 
+    /// A ticket for an answer promised by DEADLINE: LATE's when it is not
+    /// in by then, BROKEN's when none will come.
+    ///
+    /// # Errors
+    /// Returns the host error if the ticket could not get a descriptor.
+    pub(crate) fn promised(deadline: Instant, late: fn() -> T, broken: fn() -> T) -> std::io::Result<(Self, Promise<T>)>
+    where T: Send {
+        let job = WorkerJob::new()?;
+        let promise = Promise { job: Arc::clone(&job), broken: Some(broken) };
+        Ok((Ticket { job, abort: None, late: Some((deadline, late)) }, promise))
+    }
+
+    /// How long its asker still waits: None, until the answer is in.
+    pub(crate) fn left(&self) -> Option<std::time::Duration> {
+        self.late.map(|(deadline, _)| deadline.saturating_duration_since(crate::host::monotonic()))
+    }
+
     /// Readable once the answer is in.
     pub(crate) fn fd(&self) -> RawFd {
         self.job.ready.as_raw_fd()
     }
 
-    /// The answer, once its worker has left it.
+    /// The answer, once it was left or its deadline passed.
     pub(crate) fn take(&self) -> Option<T> {
         let mut progress = self.job.progress.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*progress, Progress::Ready(_))
             && let Progress::Ready(answer) = std::mem::replace(&mut *progress, Progress::Running) {
             return Some(answer);
         }
-        None
+        self.late.filter(|_| self.left().is_some_and(|left| left.is_zero())).map(|(_, late)| late())
     }
 
     /// The quit check and the worker's decision to start must agree.
@@ -134,12 +183,10 @@ impl Pool {
     /// Returns the host error if the ticket could not get a descriptor.
     pub(crate) fn start<T: Send + 'static>(&self, work: impl FnOnce(Stop<'_>) -> T + Send + 'static, panicked: fn() -> T)
                                            -> std::io::Result<Ticket<T>> {
-        // HOST(via eventfd): the descriptor a parked turn waits on
-        let ready = std::fs::File::from(crate::host::eventfd()?);
-        let job = Arc::new(WorkerJob { cancelled: AtomicBool::new(false), progress: Mutex::new(Progress::Queued), ready });
+        let job = WorkerJob::new()?;
         let mine = Arc::clone(&job);
         self.threads.spawn_fifo(move || run(&mine, work, panicked));
-        Ok(Ticket { job, abort: None })
+        Ok(Ticket { job, abort: None, late: None })
     }
 }
 
@@ -153,6 +200,11 @@ fn run<T: Send>(job: &WorkerJob<T>, work: impl FnOnce(Stop<'_>) -> T, panicked: 
         *progress = Progress::Running;
     }
     let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&cancelled))).unwrap_or_else(|_| panicked());
+    leave(job, answer);
+}
+
+/// ANSWER left for JOB's asker, then its descriptor made readable.
+fn leave<T>(job: &WorkerJob<T>, answer: T) {
     *job.progress.lock().unwrap_or_else(PoisonError::into_inner) = Progress::Ready(answer);
     let _ = std::io::Write::write(&mut &job.ready, &1u64.to_ne_bytes());
 }

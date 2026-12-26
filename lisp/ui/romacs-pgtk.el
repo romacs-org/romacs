@@ -8,10 +8,10 @@
 ;; and frame.el and browse-url.el dispatch to pgtk's C primitives.  These
 ;; are those primitives over Romacs's display (VM2-WINSYS1): this session's
 ;; own selections are kept here and converted through
-;; `selection-converter-alist' as GNU converts them; CLIPBOARD is also the
-;; desktop's, through Romacs's clipboard, and another program copying ends
+;; `selection-converter-alist' as GNU converts them; CLIPBOARD and PRIMARY
+;; are also the desktop's, and another program copying or selecting ends
 ;; this session's ownership as GDK's selection-clear does; a foreign
-;; PRIMARY or SECONDARY is not read.  Romacs's window reads text through
+;; SECONDARY is not read.  Romacs's window reads text through
 ;; its own input method, so there is no GtkIMContext to switch.  The frame
 ;; is one undecorated Wayland surface: no title bar, external menu or tool
 ;; bar, no border, and no position on the display, as pinned GNU pgtk
@@ -28,23 +28,39 @@ function.")
 (defvar romacs-pgtk--selections nil
   "Alist of (SELECTION . VALUE) for each selection this session owns.")
 
-(defvar romacs-pgtk--clipboard nil
-  "The text this session last put on the desktop's CLIPBOARD.")
+(defvar romacs-pgtk--offered nil
+  "Alist of (SELECTION . TEXT) this session last put on the desktop.")
+
+(defun romacs-pgtk--offered (selection)
+  "The text this session last put on the desktop as SELECTION, or nil."
+  (cdr (assq selection romacs-pgtk--offered)))
+
+(defun romacs-pgtk--desktop (selection)
+  "The text of the desktop's SELECTION, nil for none.
+If it is anything but the text this session put there (other text, no
+text, or something not text), another program owns it, and this session's
+entry goes.  A selection this session made while its owner was asked stays."
+  (let* ((offered (romacs-pgtk--offered selection))
+         (text (romacs--clipboard-text (eq selection 'PRIMARY))))
+    (when (and offered (not (equal text offered)) (eq offered (romacs-pgtk--offered selection)))
+      (setq romacs-pgtk--selections (assq-delete-all selection romacs-pgtk--selections)
+            romacs-pgtk--offered (assq-delete-all selection romacs-pgtk--offered)))
+    text))
 
 (defun romacs-pgtk--owned (selection)
   "SELECTION's (SELECTION . VALUE) entry while this session owns it.
-Once the desktop's CLIPBOARD holds anything but the text this session
-put there (other text, no text, or something not text), another
-program owns it, and this session's entry goes; a clipboard that cannot
-be read changes nothing."
-  (let ((entry (assq selection romacs-pgtk--selections)))
-    (when (and entry (eq selection 'CLIPBOARD) romacs-pgtk--clipboard)
-      (let ((desktop (condition-case nil (romacs--clipboard-text) (error 'unread))))
-        (unless (or (eq desktop 'unread) (equal desktop romacs-pgtk--clipboard))
-          (setq romacs-pgtk--selections (assq-delete-all 'CLIPBOARD romacs-pgtk--selections)
-                romacs-pgtk--clipboard nil
-                entry nil))))
-    entry))
+A desktop's that cannot be read changes nothing."
+  (when (and (assq selection romacs-pgtk--selections) (romacs-pgtk--offered selection))
+    (ignore-errors (romacs-pgtk--desktop selection)))
+  (assq selection romacs-pgtk--selections))
+
+(defun romacs-pgtk-primary ()
+  "The text of the desktop's primary selection, nil for none.
+This session's own keeps its text properties.  Signal when the program
+that owns it does not answer."
+  (let ((text (romacs-pgtk--desktop 'PRIMARY))
+        (own (cdr (assq 'PRIMARY romacs-pgtk--selections))))
+    (if (and text (stringp own) (string= own text)) own text)))
 
 (defun romacs-pgtk--frame (frame)
   "Signal unless FRAME (nil for the selected one) is a live pgtk frame."
@@ -82,14 +98,16 @@ FRAME should be a frame that should own the selection."
   (unless (symbolp selection) (signal 'wrong-type-argument (list 'symbolp selection)))
   (unless value (error "VALUE may not be nil"))
   (setf (alist-get selection romacs-pgtk--selections) value)
-  (when (eq selection 'CLIPBOARD)
-    (let ((text (romacs-pgtk--local 'CLIPBOARD 'UTF8_STRING)))
+  (when (memq selection '(CLIPBOARD PRIMARY))
+    (let ((text (romacs-pgtk--local selection 'UTF8_STRING)))
       (when (stringp text)
-        (setq text (substring-no-properties text)
-              romacs-pgtk--clipboard text)
-        (if (fboundp 'romacs-clipboard-select-text)
-            (romacs-clipboard-select-text text)
-          (romacs--clipboard-set text)))))
+        (setf text (substring-no-properties text)
+              (alist-get selection romacs-pgtk--offered) text)
+        (cond ((eq selection 'PRIMARY)
+               ;; Selecting works on without the desktop.
+               (ignore-errors (romacs--primary-offer text)))
+              ((fboundp 'romacs-clipboard-select-text) (romacs-clipboard-select-text text))
+              (t (romacs--clipboard-set text))))))
   value)
 
 (defun pgtk-disown-selection-internal (selection &optional _time-object _terminal)
@@ -107,8 +125,8 @@ FRAME should be a frame that should own the selection."
   "Whether there is an owner for the given selection."
   (let ((selection (romacs-pgtk--name selection)))
     (or (and (romacs-pgtk--owned selection) t)
-        (and (eq selection 'CLIPBOARD)
-             (stringp (ignore-errors (romacs--clipboard-text)))))))
+        (and (memq selection '(CLIPBOARD PRIMARY))
+             (stringp (ignore-errors (romacs-pgtk--desktop selection)))))))
 
 (defun pgtk-get-selection-internal (selection-symbol target-type &optional _time-stamp _terminal)
   "Return text selected from some window.
@@ -121,13 +139,14 @@ TARGET-TYPE is the type of data desired, typically `STRING'."
   (romacs-pgtk--frame nil)
   (if (romacs-pgtk--owned selection-symbol)
       (romacs-pgtk--local selection-symbol target-type)
-    ;; The desktop's CLIPBOARD, as text; TARGETS a vector, as pgtkselect.c
-    ;; answers it for a foreign owner.
-    (let ((text (and (eq selection-symbol 'CLIPBOARD) (ignore-errors (romacs--clipboard-text)))))
+    ;; The desktop's, as text; TARGETS a vector, as pgtkselect.c answers it
+    ;; for a foreign owner.  An owner that does not answer is not asked again
+    ;; for each type the caller would take.
+    (when (memq selection-symbol '(CLIPBOARD PRIMARY))
       (cond ((eq target-type 'TARGETS)
-             (if (stringp text) [UTF8_STRING STRING TEXT] []))
+             (if (ignore-errors (romacs-pgtk--desktop selection-symbol)) [UTF8_STRING STRING TEXT] []))
             ((memq target-type '(UTF8_STRING STRING TEXT COMPOUND_TEXT text/plain\;charset=utf-8))
-             text)))))
+             (romacs-pgtk--desktop selection-symbol))))))
 
 (defun pgtk-use-im-context (_use-p &optional terminal)
   "Set whether to use GtkIMContext.

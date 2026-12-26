@@ -76,6 +76,17 @@ fn turn_claim_throughs(cx) {
     site_counts(cx, counts)
 }}
 
+// (romacs--claim-text): the current buffer is the running turn's to write
+// from here on, once the turn that holds it is done: what is then found out
+// about the buffer still holds as the turn writes.
+defsubr! { name = "romacs--claim-text", gnu = "romacs:turns", effect = Global,
+fn claim_text(cx) -> Next {
+    let vm = cx.vm_mut();
+    let index = vm.buffer_index().map_err(crate::prim::Fault::Error)?;
+    vm.claim_write(index, "text")?;
+    Ok(Step::Done(Value::NIL))
+}}
+
 // (romacs--release-claim BUFFER): the running turn's claim on BUFFER ends
 // here, handed to the turn queued first for it. A minibuffer's, as its read
 // exits (lisp/vm/minibuf.el): the next read reuses that buffer, and a turn

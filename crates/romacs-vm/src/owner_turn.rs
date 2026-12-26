@@ -89,6 +89,9 @@ pub(super) struct Turns {
     /// given up with the VM.
     // CELL(Plain)
     pub(super) documents: crate::document_host::DocumentWaits,
+    /// Reads of the desktop's clipboard parked turns wait for.
+    // CELL(Plain): another program's text, no Lisp value
+    pub(super) clipboard: crate::worker_jobs::JobTickets<crate::prim::ClipboardRead>,
 }
 
 impl Vm {
