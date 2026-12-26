@@ -44,7 +44,8 @@
               newest build; without one the stage cannot run.
   tests       the Rust tests the change can reach, by tools/lib/impact.py (the
               packages and test files it selects, and the structural rules when
-              any Rust test is reached), run on this tree into CARGO_TARGET_DIR.
+              any Rust test is reached, less those the source-rules stage ran),
+              run on this tree into CARGO_TARGET_DIR.
               The gate profile is non-incremental. Only an explicit incremental
               build needs a sibling target for codegen-sensitive tests.
               Python tools with dedicated suites run those files directly.
@@ -331,10 +332,11 @@ def loaddefs(root, names, binary):
 
 # The tests a change can reach.
 
-def plan(answer, root, structural=None):
+def plan(answer, root, structural=None, covered=()):
     """IMPACT's runs for ANSWER, one a package, less the rules that run the
-    compiler, which only the gate runs. None when the change reaches everything."""
-    return impact.runs(answer, root, leave=impact.SLOW_RULES, structural=structural)
+    compiler, which only the gate runs, and those another stage COVERED. None
+    when the change reaches everything."""
+    return impact.runs(answer, root, leave=(*impact.SLOW_RULES, *covered), structural=structural)
 
 
 def left(answer):
@@ -359,25 +361,29 @@ def toolchain_path(env):
 
 NO_CARGO = ('SKIP', 'incomplete: no cargo (neither tools/agent-env, PATH nor ROMACS_TOOLCHAIN_BIN and ROMACS_NEXTEST_BIN has cargo and cargo-nextest)',
             ['fix: run tools/agent-env --wait to see why it has none, or put the pinned toolchain on PATH'])
-RULE_THREADS = 4
+RULE_THREADS = 4    # at most, for the source rules
 
 
 @contextlib.contextmanager
-def toolchain():
-    """Whether there is a toolchain, on PATH for what a stage runs; its caller's PATH is put back."""
+def toolchain(trunk):
+    """Whether there is a toolchain. What a stage runs finds it on PATH and compares with
+    TRUNK, as resolved here: its own default may name nothing in this clone. The caller's
+    settings are put back."""
     path = toolchain_path(os.environ)
     if path is None:
         yield False
         return
-    before = os.environ.get('PATH')
-    os.environ['PATH'] = path
+    settings = {'PATH': path, 'ROMACS_BASE': trunk}
+    before = {name: os.environ.get(name) for name in settings}
+    os.environ.update(settings)
     try:
         yield True
     finally:
-        if before is None:
-            del os.environ['PATH']
-        else:
-            os.environ['PATH'] = before
+        for name, value in before.items():
+            if value is None:
+                del os.environ[name]
+            else:
+                os.environ[name] = value
 
 
 def failures(log):
@@ -418,24 +424,24 @@ def log_path(root, name='tests'):
     return cache / (re.sub(r'[^A-Za-z0-9_.-]', '-', str(root).strip('/')) + f'-{name}.log')
 
 
-def tests(root, names, threads, *, focused=False):
-    """(STATUS, SUMMARY, FINDINGS) of the tests the change can reach."""
+def tests(root, names, threads, trunk, *, focused=False):
+    """(STATUS, SUMMARY, FINDINGS) of the tests the change can reach since TRUNK."""
     if not impact.rust_needed(names):
         return 'ok', 'no Rust test reached', []
-    with toolchain() as found:
+    with toolchain(trunk) as found:
         return (quick_rust if focused else run_tests)(root, names, threads) if found else NO_CARGO
 
 
-def source_rules(root, names):
+def source_rules(root, names, trunk, threads):
     """(STATUS, SUMMARY, FINDINGS) of the rules that read the Rust sources, for a change
     to a crate they read: a lint, though Cargo runs it as tests."""
     if not impact.source_rules_needed(names):
         return 'ok', 'no source the VM rules read changed', []
-    with toolchain() as found:
+    with toolchain(trunk) as found:
         if not found:
             return NO_CARGO
         try:
-            command, env = build_scope.scoped(source_rules_command(), os.environ)
+            command, env = build_scope.scoped(source_rules_command(min(threads, RULE_THREADS)), os.environ)
         except ValueError as exc:
             return 'SKIP', 'the source rules did not run', [str(exc)]
         failed, log, spent = run_builds(root, [([command], {'CARGO_BUILD_JOBS': env['CARGO_BUILD_JOBS']})], 'source-rules')
@@ -444,11 +450,11 @@ def source_rules(root, names):
     return 'ok', f'{len(impact.SOURCE_RULES)} source rule file(s) hold ({spent})', []
 
 
-def source_rules_command():
-    """The run of every source rule, in the gate profile the tests stage builds too."""
+def source_rules_command(threads):
+    """The run of every source rule on THREADS workers, in the gate profile the tests stage builds too."""
     package = impact.SOURCE_RULES[0].partition('::')[0]
     flags = [flag for rule in impact.SOURCE_RULES for flag in ('--test', rule.partition('::')[2])]
-    return commands([(package, flags, 'all()')], RULE_THREADS)[0]
+    return commands([(package, flags, 'all()')], threads)[0]
 
 
 @functools.cache
@@ -526,9 +532,10 @@ def run_tests(root, names, threads):
         entries = impact.selected_nonincremental(impact.nonincremental_tests(root), answer)
     except (OSError, ValueError) as exc:
         return 'FAIL', 'could not read the non-incremental test list', [f'{exc}; fix: check the listed test identities']
-    runs = plan(answer, root)
+    covered = impact.SOURCE_RULES if impact.source_rules_needed(names) else ()    # by the source-rules stage
+    runs = plan(answer, root, covered=covered)
     if runs is None:
-        runs = plan({**answer, 'everything': False, 'packages': {}, 'files': {}, 'leave': []}, root, structural=True)
+        runs = plan({**answer, 'everything': False, 'packages': {}, 'files': {}, 'leave': []}, root, structural=True, covered=covered)
     normal, separate = split_runs(runs, entries)
     if not normal and not separate:
         harnesses = ', '.join(sorted(answer['harnesses']))
@@ -724,7 +731,7 @@ def quick(root, names, trunk, binary, threads):
         stages.extend(quick_hosted(root, ert, hosted, trunk, binary, native))
     other = set(names) - (ert - impact.quick_rust_lisp(ert)) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
-        stages.append(('tests', *tests(root, other, threads, focused=True)))
+        stages.append(('tests', *tests(root, other, threads, trunk, focused=True)))
     if not stages and deleted and not names:
         print('quick: ok (only deletions, nothing left to check)')
         return 0
@@ -823,13 +830,13 @@ def main():
               ('git-tests', *gate_git_roots(ROOT)),
               ('functions', *functions(ROOT, trunk)), ('epoch', *epoch(ROOT)),
               ('lint', *lint(ROOT, names, trunk, args.binary)),
-              ('source-rules', *source_rules(ROOT, names)), ('loaddefs', *loaddefs(ROOT, names, args.binary)),
+              ('source-rules', *source_rules(ROOT, names, trunk, args.threads)), ('loaddefs', *loaddefs(ROOT, names, args.binary)),
               ('macos', *macos(ROOT, names))]
     if not args.no_tests:
         files = impact.python_files(names)
         if files:
             stages.append(('python', *python_stage(ROOT, files)))
-        result = receipt_tests(ROOT, names, args, head) if args.gate_run else tests(ROOT, names, args.threads)
+        result = receipt_tests(ROOT, names, args, head) if args.gate_run else tests(ROOT, names, args.threads, trunk)
         stages.append(('tests', *result))
     lines, status = report(stages)
     print('\n'.join(lines))

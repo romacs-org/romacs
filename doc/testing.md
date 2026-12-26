@@ -175,6 +175,14 @@ Display packages run one test at a time, but `--quick` runs the unit tests of
 `--threads 1` to serialize every package. The batch scaling test always
 runs four sessions side by side and takes four Nextest threads.
 
+Its source-rules stage runs the rules of `tools/check-source-rules` when a crate
+they read changes, even with `--no-tests`: they read Rust sources and build one
+small crate without dependencies, so they count as a lint. The tests stage does
+not repeat them. On Linux the stage and the workspace Clippy of
+`tools/check-derived` run in `romacs-build.slice` under a 14 GiB cap with 4 GiB
+of swap, unless a cap already holds, and with four compiler jobs.
+`ROMACS_CLIPPY_MEM` and `ROMACS_CLIPPY_JOBS` change that.
+
 Its macos stage runs `tools/check-macos`, which type-checks the macOS side from
 Linux when a change touches Rust or its build. It downloads Rust's macOS
 library once, by the digest pinned in the script: a toolchain bump adds one.

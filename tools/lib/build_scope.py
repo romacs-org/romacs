@@ -11,6 +11,7 @@ count holds everywhere, the cap only where systemd can give a scope.
 from pathlib import Path
 import re
 import shutil
+import socket
 import sys
 
 MEMORY, SWAP, JOBS = '14G', '4G', '4'
@@ -35,13 +36,24 @@ def memory_capped(proc=Path('/proc/self/cgroup'), cgroups=Path('/sys/fs/cgroup')
     return False
 
 
+def answers(path):
+    """Whether something accepts connections at the socket PATH: a manager that died leaves its file."""
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(1)
+        try:
+            probe.connect(str(path))
+        except OSError:
+            return False
+    return True
+
+
 def scope_available(env, platform=sys.platform, **where):
     """Whether a build should get a scope of its own: on Linux with a user
     manager to ask, unless a cap holds already, which a new scope would leave."""
     runtime = env.get('XDG_RUNTIME_DIR')    # systemd-run finds the manager by it
-    return (platform == 'linux' and bool(runtime) and (Path(runtime) / 'systemd/private').exists()
+    return (platform == 'linux' and bool(runtime)
             and shutil.which('systemd-run', path=env.get('PATH')) is not None
-            and not memory_capped(**where))
+            and not memory_capped(**where) and answers(Path(runtime) / 'systemd/private'))
 
 
 def scoped(command, env, available=None):

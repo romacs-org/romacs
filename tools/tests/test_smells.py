@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -500,6 +501,14 @@ class ClippyTreeTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'failed with 101'):
             smells.run_clippy(self.home)
 
+    def test_a_scope_that_fails_after_its_launch_is_not_run_again(self):
+        done = subprocess.CompletedProcess([], 1, stdout='')
+        with mock.patch.object(build_scope, 'scope_available', return_value=True), \
+                mock.patch.object(smells.subprocess, 'run', return_value=done) as run, \
+                self.assertRaisesRegex(ValueError, 'failed with 1;'):
+            smells.run_clippy(self.home)
+        run.assert_called_once()
+
     def test_a_killed_build_names_its_memory_cap(self):
         for code in (-9, 137):
             done = subprocess.CompletedProcess([], code, stdout='')
@@ -531,7 +540,10 @@ class BuildScopeTest(unittest.TestCase):
         self.limits(**{'user.slice': 'max', 'user.slice/job.scope': 'max', 'user.slice/job.scope/inner': 'max'})
         self.runtime = self.root / 'run'
         (self.runtime / 'systemd').mkdir(parents=True)
-        (self.runtime / 'systemd/private').touch()
+        self.manager = socket.socket(socket.AF_UNIX)
+        self.addCleanup(self.manager.close)
+        self.manager.bind(str(self.runtime / 'systemd/private'))
+        self.manager.listen()
 
     def limits(self, **held):
         for name, limit in held.items():
@@ -569,6 +581,12 @@ class BuildScopeTest(unittest.TestCase):
             self.assertFalse(build_scope.scope_available({}, platform='linux', proc=self.proc, cgroups=self.cgroups))
         self.assertEqual(build_scope.scoped(('cargo', 'x'), {}, available=False),
                          (['cargo', 'x'], {'CARGO_BUILD_JOBS': '4'}))
+
+    def test_a_socket_no_manager_answers_gives_no_scope(self):
+        self.assertTrue(self.available())
+        self.manager.close()
+        self.assertTrue((self.runtime / 'systemd/private').is_socket())
+        self.assertFalse(self.available())
 
     def test_the_callers_settings_win(self):
         command, env = build_scope.scoped(['cargo'], {'ROMACS_CLIPPY_MEM': '9G', 'CARGO_BUILD_JOBS': '2'}, available=True)
