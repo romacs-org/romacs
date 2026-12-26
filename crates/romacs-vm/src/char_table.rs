@@ -492,7 +492,12 @@ impl CharTable {
     /// walking any subdivision, which a table with values has.
     pub(crate) fn is_empty(&self) -> bool {
         let nil = |slot: &CharTableSlot| slot.get() == Some(Value::NIL);
-        self.default == Value::NIL && self.parent == Value::NIL && self.root.slots.iter().all(nil)
+        self.default == Value::NIL && self.parent == Value::NIL && nil(&self.ascii) && self.root.slots.iter().all(nil)
+    }
+    /// Whether this display table changes nothing on the screen, as the one
+    /// disp-table.el makes: no character has glyphs, no extra slot a value.
+    pub(crate) fn shows_nothing(&self) -> bool {
+        self.extras.iter().all(|&slot| slot == Value::NIL) && self.is_empty()
     }
 }
 

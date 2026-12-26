@@ -360,6 +360,22 @@ fn an_empty_standard_display_table_leaves_motion_to_the_host() {
     assert_eq!(h.eval("(let ((standard-display-table (make-char-table 'display-table))) (list (vertical-motion 1) (point)))"), "(1 4)");
 }
 
+/// One entry in a table that was empty when the window last painted shows
+/// at once, and motion counts its glyphs.
+#[test]
+fn an_entry_in_the_standard_display_table_shows_once_it_is_set() {
+    let mut h = hosted();
+    h.eval("(progn (put 'display-table 'char-table-extra-slots 18) (setq standard-display-table (make-char-table 'display-table) truncate-lines nil truncate-partial-width-windows nil))");
+    let columns: usize = h.eval("(window-max-chars-per-line)").parse().unwrap();
+    h.eval(&format!("(progn (erase-buffer) (insert (make-string {} ?a) \"z\\nnext\\n\") (goto-char 1) (set-window-start nil 1))", columns - 1));
+    let shown = |h: &mut Hosted| h.paint().glyphs.iter().filter(|g| g.5 == GlyphRowRole::Text && "zQ".contains(g.0)).map(|g| g.0).collect::<String>();
+    assert_eq!(shown(&mut h), "z");
+    assert_eq!(h.eval("(save-excursion (vertical-motion 1) (char-after))"), "110", "one row, then the next line");
+    h.eval("(aset standard-display-table ?z [?Q ?Q ?Q])");
+    assert_eq!(shown(&mut h), "QQQ");
+    assert_eq!(h.eval("(save-excursion (vertical-motion 2) (char-after))"), "110", "its glyphs take a second row");
+}
+
 /// What the host does not lay out as GNU displays it answers as the
 /// host paints it, as its plain twin does.
 #[test]
