@@ -319,7 +319,7 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     if let Some(phases) = &mut phases { phases.mark("window"); }
     let (result_tx, result_rx) = crossbeam_channel::bounded(1);
     #[cfg(target_os = "linux")]
-    if live && display.wayland_socket().is_none() { display_loss::watch_x11(result_rx.clone())?; }
+    if live && display.wayland_socket().is_none() { display_loss::watch_x11(result_rx.clone(), host.x11_connection())?; }
     let start = phases.as_ref().map(startup::Phases::start);
     let early_window = if serving && session.server.frame {
         Some(sender.realize(romacs_display_runtime::paint_host::INITIAL_FRAME, width, height, "romacs".into())?)
@@ -335,6 +335,8 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
 /// blocked in stdin; an ended one, WORKER, is joined, as its VM's drop
 /// kills its children.
 fn end_session(host: exit::LoopEnd, result_rx: &crossbeam_channel::Receiver<Ended>, worker: std::thread::JoinHandle<()>) -> std::convert::Infallible {
+    // Before either branch reads `result_rx`, which a lost X11 connection reads too.
+    display_loss::claim_ending();
     if exit::display_failed(&host) {
         let end = exit::session(host, exit::Verdict::Running);
         display_loss::wait(result_rx);

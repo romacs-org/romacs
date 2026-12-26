@@ -317,6 +317,34 @@ fn x11_editor_saves_on_display_loss() {
     }
 }
 
+/// An ordinary end closes the window with its X11 socket still watched,
+/// and must not pass for a lost display.
+#[test]
+fn x11_editor_exits_cleanly_with_its_socket_watched() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    let mut child = launch(root, &display, false).args(["--eval", r#"(progn
+      (write-region (number-to-string (emacs-pid)) nil "pid" nil 'silent)
+      (run-at-time 0.1 0.1 (lambda () (when (file-exists-p "leave") (kill-emacs 0)))))"#]).spawn().unwrap();
+    let read = |name| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+    let painted = until_ready(&mut child, || !read("pid").is_empty() && read("editor.log").contains("\"diagnostic\":\"paint\""));
+    let watched = painted && has_thread(&read("pid"), "romacs-x11-loss");
+    std::fs::write(root.join("leave"), "").unwrap();
+    let status = child.wait().unwrap();
+    let log = read("editor.log");
+    assert!(watched, "painted: {painted}\n{log}");
+    assert_eq!(status.code(), Some(0), "{log}");
+    let exits: Vec<_> = log.lines().filter(|line| line.starts_with("romacs-exit: ")).collect();
+    assert!(exits.len() == 1 && exits[0].contains("\"reason\":\"kill-emacs\""), "{log}");
+}
+
+/// Whether process PID has a thread called NAME (at most 15 bytes).
+fn has_thread(pid: &str, name: &str) -> bool {
+    std::fs::read_dir(format!("/proc/{pid}/task")).is_ok_and(|tasks| tasks.flatten()
+        .any(|task| std::fs::read_to_string(task.path().join("comm")).is_ok_and(|comm| comm.trim_end() == name)))
+}
+
 /// The public client can visit and modify a file before the server
 /// ever realizes a native window.
 #[test]
