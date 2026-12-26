@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import struct
 import sys
@@ -163,6 +164,8 @@ def main():
     failures = [f"{case}: expected GNU {row['gnu']}, got {row['romacs']}"
                 for case, row in results.items() if row["gnu"] != row["romacs"]]
     assert not failures, "\n".join(failures)
+    # A failed run's stay to be looked at.
+    shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":

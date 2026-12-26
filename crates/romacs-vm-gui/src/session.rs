@@ -44,6 +44,7 @@ struct CommandLoop<'a> {
     trigger: trigger::Trigger,
     waits: TurnWaits,
     hover: crate::hover::Hover,
+    finger: romacs_vm_gui::finger::Finger,
     paint_timings: Option<latency::Paint>,
 }
 
@@ -167,7 +168,8 @@ impl<'a> Session<'a> {
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.
         if live { vm.set_host_parking(true); }
-        Ok(CommandLoop { session: self, view, previous, trigger, waits: TurnWaits::default(), hover: crate::hover::Hover::default(), paint_timings })
+        Ok(CommandLoop { session: self, view, previous, trigger, waits: TurnWaits::default(), hover: crate::hover::Hover::default(),
+            finger: romacs_vm_gui::finger::Finger::default(), paint_timings })
     }
 }
 

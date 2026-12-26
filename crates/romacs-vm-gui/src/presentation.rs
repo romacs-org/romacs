@@ -182,6 +182,10 @@ impl Presentation {
     #[must_use]
     pub fn pending(&self) -> bool { self.dirty }
 
+    /// A frame is due and will be drawn: no paint before it is stalled.
+    #[must_use]
+    pub fn due(&self) -> bool { self.pending() && !self.stalled(render_stall()) }
+
     /// A frame left work for the next (`Vm::deferred_parse_done`): ask for
     /// it, and whether it can be built at once, none being in flight, as
     /// when the frame that left it matched the one on screen. The loop then

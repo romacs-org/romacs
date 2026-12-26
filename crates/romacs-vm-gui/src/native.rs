@@ -156,10 +156,9 @@ fn pointer(input: &PositionedPointerInput, over: Over) -> Option<CommandEvent> {
 }
 
 /// A turn of the wheel by whole lines, and a finger's by pixels: a positive
-/// Y turns it up, away from the user. A whole line along Y hides one along
-/// X, and pixels turn it the way they go furthest.
+/// Y turns it up, away from the user, on the axis `finger::vertical` says.
 fn wheel([x, y]: [f32; 2], [across, along]: [f32; 2]) -> Option<Action> {
-    let vertical = y != 0.0 || (along != 0.0 && x == 0.0 && along.abs() >= across.abs());
+    let vertical = crate::finger::vertical([x, y], [across, along]);
     let (direction, lines) = match (x, y) {
         _ if vertical => (if y + along > 0.0 { "up" } else { "down" }, y),
         (x, _) if x > 0.0 => ("right", x),

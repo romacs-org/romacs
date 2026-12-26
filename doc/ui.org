@@ -407,8 +407,8 @@ Every Romacs UI surface holds to seven invariants:
 * Scrolling with a touchpad
 
 Text follows the fingers on a touchpad pixel by pixel, in files, chats and
-lists alike.  A mouse's wheel goes by whole lines, as before.  Steps that
-arrive while Romacs is busy become one.
+lists alike.  A mouse's wheel goes by whole lines, as before.  Each frame
+shows one step, all that the fingers moved since the last.
 
 - =mouse-wheel-scroll-pixels= nil makes a touchpad scroll by whole lines too,
   one for each 50 pixels.
