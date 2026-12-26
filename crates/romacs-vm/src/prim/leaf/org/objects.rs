@@ -533,7 +533,23 @@ fn ends_with_ignore_ascii_case(text: &[u8], end: &[u8]) -> bool {
     text.len().checked_sub(end.len()).is_some_and(|at| text[at..].eq_ignore_ascii_case(end))
 }
 
-/// Whether `text` holds two dollars, a diary timestamp, or a link and an escaped bracket.
+/// Whether `text` holds a form feed or a wide or thin blank.  Lisp takes these
+/// for blanks around markup, the native scanner for letters.
+fn has_rare_blank(text: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {
+    for at in memchr::memchr3_iter(0xC2, 0xE2, 0xE3, text) {
+        poll.tick()?;
+        if matches!(
+            &text[at..],
+            [0xC2, 0xA0, ..] | [0xE2, 0x80, 0x80..=0x8B | 0xAF, ..] | [0xE2, 0x81, 0x9F, ..] | [0xE3, 0x80, 0x80, ..]
+        ) {
+            return Ok(true);
+        }
+    }
+    Ok(memchr::memchr(b'\x0c', text).is_some())
+}
+
+/// Whether `text` holds a rare blank, two dollars, a diary timestamp, or a link
+/// and an escaped bracket.
 fn is_for_lisp(text: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {
     let (mut dollars, mut escape) = (0, false);
     for at in memchr::memchr3_iter(b'$', b'\\', b'<', text) {
@@ -544,7 +560,7 @@ fn is_for_lisp(text: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupt
             return Ok(true);
         }
     }
-    Ok(escape && memchr::memmem::find(text, b"[[").is_some())
+    Ok(escape && memchr::memmem::find(text, b"[[").is_some() || has_rare_blank(text, poll)?)
 }
 
 /// Tells whether the native scanner surely ends a link where Lisp does.

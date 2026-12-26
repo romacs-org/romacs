@@ -494,11 +494,11 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
     }
 
     fn try_timestamp(&mut self, i: usize, active: bool) -> Option<(Object, usize)> {
-        let (open, close) = if active { (b'<', b'>') } else { (b'[', b']') };
+        let open = if active { b'<' } else { b'[' };
         let slot = usize::from(active);
-        let end1 = self.scan_single_timestamp(i, open, close, slot)?;
+        let end1 = self.scan_single_timestamp(i, open, slot)?;
         if self.bytes.get(end1..end1 + 2) == Some(b"--")
-            && let Some(end2) = self.scan_single_timestamp(end1 + 2, open, close, slot)
+            && let Some(end2) = self.scan_single_timestamp(end1 + 2, open, slot)
         {
             let kind = if active { TimestampKind::ActiveRange } else { TimestampKind::InactiveRange };
             return Some((Object { kind: ObjectKind::Timestamp { kind, active }, begin: self.base + i, end: self.base + end2 }, end2));
@@ -507,7 +507,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         Some((Object { kind: ObjectKind::Timestamp { kind, active }, begin: self.base + i, end: self.base + end1 }, end1))
     }
 
-    fn scan_single_timestamp(&mut self, i: usize, open: u8, close: u8, slot: usize) -> Option<usize> {
+    fn scan_single_timestamp(&mut self, i: usize, open: u8, slot: usize) -> Option<usize> {
         let rest = self.bytes.get(i..)?;
         if rest.len() < 12 || rest[0] != open || i < self.ts_dead[slot] {
             return None;
@@ -520,8 +520,9 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         if !valid_date {
             return None;
         }
-        match memchr::memchr2(close, b'\n', &self.bytes[i + 11..]) {
-            Some(rel) if self.bytes[i + 11 + rel] == close => Some(i + 12 + rel),
+        // Lisp lets either bracket close it.
+        match memchr::memchr3(b'>', b']', b'\n', &self.bytes[i + 11..]) {
+            Some(rel) if self.bytes[i + 11 + rel] != b'\n' => Some(i + 12 + rel),
             Some(rel) => {
                 self.ts_dead[slot] = i + 11 + rel;
                 None

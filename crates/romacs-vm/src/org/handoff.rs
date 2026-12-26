@@ -8,14 +8,24 @@ use super::elements::{is_clock_line, line_bounds, skip_indent, starts_with_ignor
 use super::{OrgInterrupted, OrgPoll};
 
 /// Whether only the Lisp parser reads `line` right: a border of a `table.el`
-/// table or a clock line out of the usual form.
+/// table, a clock line out of the usual form or a block whose name has a colon,
+/// a keyword too.
 pub(super) fn needs_lisp(line: &[u8]) -> bool {
     let rest = trim_end_ws(&line[skip_indent(line)..]);
     match rest.first() {
         Some(b'+') => is_table_el_border(rest),
         Some(b'c' | b'C') => starts_with_ignore_ascii_case(rest, b"clock:") && !(is_clock_line(line) && is_plain_clock(rest)),
+        Some(b'#') if starts_with_ignore_ascii_case(rest, b"#+begin_") => {
+            rest.iter().take_while(|b| !b.is_ascii_whitespace()).any(|&b| b == b':')
+        }
         _ => false,
     }
+}
+
+/// Whether the text after a table that ends its item, block or drawer goes on
+/// with a formula line.  Lisp takes that for the table's, past the end.
+pub(super) fn has_formula_outside(rest: &[u8]) -> bool {
+    starts_with_ignore_ascii_case(&rest[skip_indent(rest)..], b"#+tblfm:")
 }
 
 /// Whether `bytes` has an `#+end` without its colon, which closes a dynamic

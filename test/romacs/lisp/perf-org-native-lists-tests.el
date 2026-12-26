@@ -97,7 +97,9 @@
                   "- a\n  #+begin_export\n  x\n  #+end_export\n" "#+begin_export html x\ny\n#+end_export\n"
                   "#+begin_export htmlé\ny\n#+end_export\n" "- [cite/a/b:@k] :: [cite/:@k] [cite/a[b:@k]]\n"
                   "- a\n  #+begin_quote\rx\n- b\n  #+end_quote\n" "- a\n  #+é: value\n"
-                  "- HTTPS://example.org :: x\n"))
+                  "- HTTPS://example.org :: x\n"
+                  "- a\n  | b |\n#+tblfm: $1=2\n" "- a\n  #+begin_x:\n" "- a\n  #+begin_example \n  #+end_example\n"
+                  "- +s+\u00a0 =v=\u200b\f~c~\n" "- <2024-01-01]\n"))
     (with-temp-buffer
       (insert text)
       (let ((inhibit-message t)) (org-mode))
