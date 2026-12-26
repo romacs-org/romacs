@@ -676,6 +676,9 @@ back what it had once the ruler goes, unless it chose since."
 (defconst romacs-pane-header--compat-vars
   '(global-mode-string mode-line-misc-info mode-line-modes mode-line-process minor-mode-alist)
   "Mode line variables segments show, watched so a change shows.")
+(defconst romacs-pane-header--shown-vars (cons 'mode-name romacs-pane-header--compat-vars)
+  "Every variable whose mode line construct a segment expands.
+A header's key follows `mode-name' without a watcher.")
 (defconst romacs-pane-header--icon-vars '(romacs-icons-source romacs-icons-ascii romacs-icons--font)
   "Variables the glyphs follow.")
 (defvar romacs-pane-header--gnu-modes
@@ -709,6 +712,7 @@ restore the bindings it replaced; a press starts no drag."
 
 (defun romacs-pane-header--watch (on)
   "Watch the variables segments show when ON, else stop."
+  (romacs-display-shows romacs-pane-header--shown-vars on)
   (let ((watch (if on #'add-variable-watcher #'remove-variable-watcher)))
     (dolist (v romacs-pane-header--compat-vars) (funcall watch v #'romacs-pane-header--on-var))
     (dolist (v romacs-pane-header--icon-vars) (funcall watch v #'romacs-pane-header--on-icon-var))))

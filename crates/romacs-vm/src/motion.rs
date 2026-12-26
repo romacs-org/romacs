@@ -687,7 +687,8 @@ impl Vm {
 /// Map display byte AT in SHOWN back to its buffer row start.
 pub(crate) fn shown_row_start(shown: &ShownText, b: &crate::text::Text, from: usize, at: usize) -> usize {
     let bytes = shown.text.utf8.as_bytes();
-    let own = |newline: usize| !shown.has_segments() || b.newline_at(newline);
+    // A string's newline can stand at one of the buffer's.
+    let own = |newline: usize| !shown.has_segments() || at.checked_sub(1).is_some_and(|i| !shown.of_string(i)) && b.newline_at(newline);
     match at.checked_sub(1).filter(|&i| bytes.get(i) == Some(&b'\n')).map(|i| shown.buffer_byte(i)) {
         Some(newline) if own(newline) => newline + 1,
         None if at == 0 => from,

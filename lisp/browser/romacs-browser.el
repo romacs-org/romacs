@@ -26,6 +26,8 @@
 
 ;;; Code:
 
+(require 'xdg)
+
 (declare-function romacs-browser--open "prims/browser.rs" (url width height scale hidden plist))
 (declare-function romacs-browser--navigate "prims/browser.rs" (id url))
 (declare-function romacs-browser--close "prims/browser.rs" (id))
@@ -49,12 +51,7 @@
   (list "/usr/lib/cef"
         "/usr/lib64/cef"
         "/usr/local/lib/cef"
-        (expand-file-name "romacs/cef"
-                          (let ((data (getenv "XDG_DATA_HOME")))
-                            ;; XDG: a relative value is invalid and ignored.
-                            (if (and data (string-prefix-p "/" data))
-                                data
-                              "~/.local/share"))))
+        (expand-file-name "romacs/cef" (xdg-data-home)))
   "Directories to look for a CEF runtime in, in order.
 On macOS, point to `Chromium Embedded Framework.framework', its parent,
 or a distribution containing it under `Release/'.  On Linux, use a

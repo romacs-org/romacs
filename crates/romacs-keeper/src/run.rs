@@ -21,12 +21,13 @@ use crate::table::Table;
 
 /// The directory a session's sockets live under, as romacs-server.el
 /// names it: RUNTIME (`$XDG_RUNTIME_DIR`), else `romacsUID` under
-/// TEMPORARY (`$TMPDIR`) or /tmp. macOS uses /tmp because its long
+/// TEMPORARY (`$TMPDIR`) or /tmp. An empty or relative RUNTIME is none, as
+/// to `xdg-runtime-dir` in Lisp. macOS uses /tmp because its long
 /// `$TMPDIR` leaves too little room for the socket name.
 #[must_use]
 pub fn runtime_base(runtime: Option<PathBuf>, temporary: Option<PathBuf>, uid: u32) -> PathBuf {
     let temporary = temporary.filter(|_| !cfg!(target_os = "macos"));
-    runtime.unwrap_or_else(|| temporary.unwrap_or_else(|| PathBuf::from("/tmp")).join(format!("romacs{uid}")))
+    runtime.filter(|dir| dir.is_absolute()).unwrap_or_else(|| temporary.unwrap_or_else(|| PathBuf::from("/tmp")).join(format!("romacs{uid}")))
 }
 
 /// Whether DIR is there, refusing one another user could have made or
@@ -162,5 +163,6 @@ mod tests {
         let fallback = if cfg!(target_os = "macos") { "/tmp/romacs501" } else { "/var/t/romacs501" };
         assert_eq!(base(None, Some("/var/t/")), PathBuf::from(fallback));
         assert_eq!(base(None, None), PathBuf::from("/tmp/romacs501"));
+        for unset in ["", "run", "~/run"] { assert_eq!(base(Some(unset), None), PathBuf::from("/tmp/romacs501"), "{unset:?}"); }
     }
 }

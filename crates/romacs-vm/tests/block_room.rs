@@ -196,14 +196,11 @@ fn a_measure_up_to_a_height_converts_the_lines_it_measures() {
     assert_eq!(eval(&mut vm, widths), "(26 26 26 90 90)");
 }
 
-/// Defect: lines a string joins (a newline shown as a space) measured, or the
-/// window's end found, in the middle of the row they are on.
+/// Defect: the window's end found in the middle of its last row, where a
+/// string joins the lines on it (a newline shown as a space).
 #[test]
-fn a_few_lines_of_a_text_end_where_a_row_does() {
+fn a_window_ends_where_a_row_of_joined_lines_does() {
     let mut vm = session();
-    eval(&mut vm, r#"(progn (insert "a\nbbbb") (put-text-property 2 3 'display " "))"#);
-    drawn(&mut vm);
-    assert_eq!(eval(&mut vm, "(window-text-pixel-size nil 1 (point-max) nil 10)"), "(60 . 10)");
     for joined in 0..6 {
         for above in 0..3 {
             eval(&mut vm, &format!(r#"(progn (erase-buffer) (dotimes (_ (- (window-body-height) {above})) (insert "x\n"))

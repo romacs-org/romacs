@@ -280,37 +280,15 @@ the current buffer's major mode."
         (funcall function)))
     nil))
 
-(defvar romacs--pre-redisplay-said nil
-  "`num-nonmacro-input-events' as `romacs--pre-redisplay' last left a message.")
-
-(defun romacs--pre-redisplay (windows)
-  "xdisp.c prepare_menu_bars's call of `pre-redisplay-function' on WINDOWS,
-as safe_call makes it: an error or a quit ends here, with a message.
-A message is itself a change to display, so one left at every call would
-ask for redisplays without end.  Once the call has left one, its own or a
-hook function's, later ones are neither shown nor logged until the next
-input event."
-  (let* ((said (eql romacs--pre-redisplay-said num-nonmacro-input-events))
-         (shown (current-message))
-         (inhibit-message (or said inhibit-message))
-         (message-log-max (and (not said) message-log-max))
-         (inhibit-redisplay t)
-         (inhibit-quit t))
-    (condition-case err
-        (funcall pre-redisplay-function windows)
-      (error (message "Error during redisplay: %S" err))
-      (quit (message "Quit during redisplay")))
-    (unless (or said (eq shown (current-message)))
-      (setq romacs--pre-redisplay-said num-nonmacro-input-events))))
-
 (defun romacs--redisplay-scroll-functions (window)
   "Call `run-window-scroll-functions' on WINDOW with `inhibit-redisplay'
 and `inhibit-quit' bound to t, messaging any error instead of signaling."
   (let ((inhibit-redisplay t)
         (inhibit-quit t))
     (condition-case err
-        (run-window-scroll-functions window)
-      (error (message "Error during redisplay: %S" err)))))
+        (romacs--host-lisp #'run-window-scroll-functions window)
+      (error (message "Error during redisplay: %S" err))
+      (quit (message "Quit in window-scroll-functions")))))
 
 (defun romacs--native-region (_start _end _window overlay)
   "`redisplay-highlight-region-function' while Romacs draws the region itself.

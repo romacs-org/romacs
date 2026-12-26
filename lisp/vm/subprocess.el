@@ -419,6 +419,9 @@ with no bound inside it.  An error is reported with CONTEXT
   (let ((match-data (match-data)))
     (unwind-protect
         (let ((inhibit-quit t)
+              (inhibit-message (if romacs--message-hold (car romacs--message-hold) inhibit-message))
+              (message-log-max (if romacs--message-hold (cdr romacs--message-hold) message-log-max))
+              (romacs--message-hold nil)
               (last-nonmenu-event t)
               (romacs--process-dispatches nil)
               (romacs--filtering proc))
@@ -526,7 +529,10 @@ it, with quits held and `deactivate-mark' kept."
   (let ((buffer (current-buffer)) (old-deactivate-mark deactivate-mark))
     (romacs--timer-aset timer 0 t)
     (unwind-protect
-        (let ((inhibit-quit t))
+        (let ((inhibit-quit t)
+              (inhibit-message (if romacs--message-hold (car romacs--message-hold) inhibit-message))
+              (message-log-max (if romacs--message-hold (cdr romacs--message-hold) message-log-max))
+              (romacs--message-hold nil))
           (funcall 'timer-event-handler timer))
       (romacs--keep-deactivate-mark buffer old-deactivate-mark))
     (setq romacs--timers-run (1+ romacs--timers-run))))

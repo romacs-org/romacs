@@ -413,9 +413,10 @@ struct Root {
 }
 
 impl Root {
-    /// The user's runtime directory RUNTIME, else user UID's own under
-    /// TEMPORARY.
+    /// The user's runtime directory RUNTIME, when absolute, else user UID's
+    /// own under TEMPORARY.
     fn new(runtime: Option<PathBuf>, temporary: Option<PathBuf>, uid: u32) -> Self {
+        let runtime = runtime.filter(|dir| dir.is_absolute());
         Self { shared: runtime.is_none(), base: romacs_keeper::run::runtime_base(runtime, temporary, uid) }
     }
 

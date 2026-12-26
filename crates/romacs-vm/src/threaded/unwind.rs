@@ -29,16 +29,20 @@ impl Engine<'_> {
 }
 
 impl Escape {
+    fn is_quit(&self, quit: Value) -> bool {
+        matches!(*self, Self::Signal(condition, _) | Self::Error { condition, .. } if condition == quit)
+    }
+
     /// The outcome passed to `romacs-turn-end`. An uncaught throw has
     /// already become a `no-catch` error by this point.
     pub(crate) fn outcome(&self, cx: &mut prim::Leaf<'_>) -> Value {
         let quit = cx.known_symbol(crate::known::Known::Quit);
+        if self.is_quit(quit) { return cx.list(&[quit]); }
         let error = match *self {
             Self::Throw(tag, value) => {
                 let head = cx.known_symbol(crate::known::Known::Throw);
                 return cx.list(&[head, tag, value]);
             }
-            Self::Signal(condition, _) | Self::Error { condition, .. } if condition == quit => return cx.list(&[quit]),
             Self::Signal(condition, data) => cx.cons(condition, data),
             Self::Error { object, .. } => object,
             Self::Normal(_) => Value::NIL,
@@ -338,6 +342,7 @@ fn leave_frame(e: &mut Engine<'_>, original: Option<&str>) -> bool {
         return true;
     }
     let escape = e.escape.take().expect("a routed escape");
+    e.vm.mutator.host_lisp.left_by_quit = escape.is_quit(e.vm.known_symbol(crate::known::Known::Quit));
     let mut original = original.map(str::to_owned);
     if let Escape::Error { condition, object, .. } = &escape {
         let (_, data) = e.vm.cons_pair(*object).unwrap();

@@ -13,6 +13,7 @@ use crate::data::Object;
 use crate::coordinates::{ByteOffset, CharOffset, text_count};
 use romacs_display_protocol::px;
 use crate::layout_view::QueryOpts;
+use crate::text::Newlines;
 use crate::window::TextArea;
 use romacs_layout_input::{Query, Reply};
 
@@ -168,7 +169,8 @@ impl Leaf<'_> {
     }
 
     /// Lay out BUFFER's bytes FROM..TO in WINDOW via `Query::RowsBetween`,
-    /// polling quit across chunks on plain buffers. None without a layout host.
+    /// polling quit across chunks. No more of them than fills `Y_LIMIT` is
+    /// converted. None without a layout host.
     fn measure_span_rows(
         &mut self,
         window: Value,
@@ -253,6 +255,9 @@ impl Leaf<'_> {
     pub(crate) fn scroll_window(&mut self, whole: bool, n: i64) -> super::super::Out {
         self.vm.scroll_window(whole, n)?;
         Ok(Value::NIL)
+    }
+    pub(crate) fn scroll_window_pixels(&mut self, window: Value, pixels: i64, noforce: bool) -> std::result::Result<i64, Fault> {
+        self.vm.scroll_window_pixels(window, pixels, noforce)
     }
     pub(crate) fn move_to_window_line(&mut self, target: Option<i64>) -> super::super::Out {
         let moved = self.vm.move_to_window_line(target).map_err(|e| self.vm.rows_fault(e))?;
@@ -605,7 +610,7 @@ fn measure_shown_span(vm: &mut Vm, window: Value, buffer: Value, span: std::ops:
         vm.native_poll_text()?;
         if to >= span.end || y_limit.is_some_and(|limit| found.reach(&shown.text.utf8[..end], limit)) {
             let rows = found.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
-            return Ok(Some((rows, found.widest, shown.has_line_prefix(end))));
+            return Ok(Some((rows, found.widest, to >= span.end && shown.has_line_prefix(end))));
         }
         lines = lines.saturating_mul(2);
     }

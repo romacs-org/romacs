@@ -251,7 +251,7 @@ it, and mark the host's redisplay for it."
     (aset settling 2 (* 1000 (- (float-time) (aref settling 2))))
     (setq romacs-usage-log--redisplayed settling
           romacs-usage-log--idle-since (float-time))
-    (when (fboundp 'romacs--redisplay-since-mark) (romacs--redisplay-since-mark t))))
+    (romacs--redisplay-since-mark t)))
 
 (defun romacs-usage-log--charge (&optional waiting)
   "Count the last command whose loop ended when its loop and its
@@ -260,10 +260,8 @@ first, input pending) were slow together.  WAITING non-nil (a write
 between commands): one whose redisplay has not run yet stays to be
 charged."
   (let* ((done romacs-usage-log--redisplayed)
-         (timed (fboundp 'romacs--redisplay-since-mark))
-         (micros (and done timed (romacs--redisplay-since-mark))))
-    ;; A host that times no redisplay has none to wait for.
-    (when (and done (or micros (not waiting) (not timed)))
+         (micros (and done (romacs--redisplay-since-mark))))
+    (when (and done (or micros (not waiting)))
       (setq romacs-usage-log--redisplayed nil)
       (let* ((redisplay (if micros (/ micros 1000.0) 0))
              (loop (aref done 2)) (both (+ loop redisplay)))
@@ -282,11 +280,10 @@ charged."
 
 (defun romacs-usage-log--blocked ()
   "Charge the running turn's blocks since the last take to the command ending."
-  (when (fboundp 'romacs-turn-blocks)
-    (dolist (site (romacs-turn-blocks t))
-      (let ((key (list (romacs-usage-log--name real-this-command)
-                       (romacs-usage-log--name major-mode) (car site))))
-        (puthash key (+ (cdr site) (gethash key romacs-usage-log--blocks 0)) romacs-usage-log--blocks)))))
+  (dolist (site (romacs-turn-blocks t))
+    (let ((key (list (romacs-usage-log--name real-this-command)
+                     (romacs-usage-log--name major-mode) (car site))))
+      (puthash key (+ (cdr site) (gethash key romacs-usage-log--blocks 0)) romacs-usage-log--blocks))))
 
 (defun romacs-usage-log--blocks-line (block n &optional command mode)
   "The `blocks' line of N blocks at BLOCK, (SITE . WHY), in COMMAND's MODE."
@@ -303,13 +300,12 @@ charged."
                (push (romacs-usage-log--blocks-line (nth 2 key) n (nth 0 key) (nth 1 key)) lines))
              romacs-usage-log--blocks)
     (clrhash romacs-usage-log--blocks)
-    (when (fboundp 'romacs-turn-blocks)
-      (let ((now (romacs-turn-blocks)))
-        (dolist (site now)
-          (let ((n (- (cdr site) (or (cdr (assoc (car site) romacs-usage-log--blocks-seen)) 0))))
-            (when (> n 0)
-              (push (romacs-usage-log--blocks-line (car site) n) lines))))
-        (setq romacs-usage-log--blocks-seen now)))
+    (let ((now (romacs-turn-blocks)))
+      (dolist (site now)
+        (let ((n (- (cdr site) (or (cdr (assoc (car site) romacs-usage-log--blocks-seen)) 0))))
+          (when (> n 0)
+            (push (romacs-usage-log--blocks-line (car site) n) lines))))
+      (setq romacs-usage-log--blocks-seen now))
     lines))
 
 (defun romacs-usage-log--post-command ()
@@ -404,18 +400,17 @@ The first of its kind carries the backtrace its signal left, if one was taken."
 
 (defun romacs-usage-log--collections ()
   "The lines of the collections since the last call, oldest first."
-  (when (fboundp 'romacs--take-collections)
-    (let ((taken (romacs--take-collections)))
-      (nconc
-       (mapcar (lambda (record)
-                 (let ((met (nth 2 record)) (command (nth 3 record)))
-                   (json-serialize (append (list :kind "collection" :collection (symbol-name (nth 0 record)) :pause_ms (nth 1 record)
-                                                 :t (nth 4 record) :live_objects (nth 5 record) :live_bytes_est (nth 6 record))
-                                           (and (nth 7 record) (list :late_objects (nth 7 record)))
-                                           (and met (list :met (symbol-name met)))
-                                           (and command (list :command command))))))
-               (cdr taken))
-       (and (> (car taken) 0) (list (json-serialize (list :kind "collection" :dropped (car taken)))))))))
+  (let ((taken (romacs--take-collections)))
+    (nconc
+     (mapcar (lambda (record)
+               (let ((met (nth 2 record)) (command (nth 3 record)))
+                 (json-serialize (append (list :kind "collection" :collection (symbol-name (nth 0 record)) :pause_ms (nth 1 record)
+                                               :t (nth 4 record) :live_objects (nth 5 record) :live_bytes_est (nth 6 record))
+                                         (and (nth 7 record) (list :late_objects (nth 7 record)))
+                                         (and met (list :met (symbol-name met)))
+                                         (and command (list :command command))))))
+             (cdr taken))
+     (and (> (car taken) 0) (list (json-serialize (list :kind "collection" :dropped (car taken))))))))
 
 (defvar romacs-usage-log--ending nil
   "Non-nil while the session's last flush runs (`romacs-usage-log--kill').")
@@ -425,20 +420,18 @@ The first of its kind carries the backtrace its signal left, if one was taken."
 \(romacs-vm-gui watchdog.rs: each already a `stall' record); the one
 still going too when the session ends inside it; then the `main' record
 of what the main VM's thread did since the last call."
-  (when (fboundp 'romacs--take-stalls)
-    (let ((taken (romacs--take-stalls romacs-usage-log--ending)))
-      (nconc (copy-sequence (cdr taken))
-             (and (> (car taken) 0) (list (json-serialize (list :kind "stall" :dropped (car taken)))))))))
+  (let ((taken (romacs--take-stalls romacs-usage-log--ending)))
+    (nconc (copy-sequence (cdr taken))
+           (and (> (car taken) 0) (list (json-serialize (list :kind "stall" :dropped (car taken))))))))
 
 (defun romacs-usage-log--key-repeats ()
   "The `repeat' line for what the display saw of native key repeat since
 the last write (`romacs--take-key-repeats'), or nil when it saw no key held
 or repeated, or there is no display."
-  (when (fboundp 'romacs--take-key-repeats)
-    (let ((taken (romacs--take-key-repeats)))
-      (when (and taken (or (> (nth 0 taken) 0) (> (nth 2 taken) 0)))
-        (json-serialize (list :kind "repeat" :n (nth 0 taken) :bounds_ms romacs-usage-log--gap-bounds
-                              :after_press_ms (nth 1 taken) :longest_hold_ms (nth 2 taken)))))))
+  (let ((taken (romacs--take-key-repeats)))
+    (when (and taken (or (> (nth 0 taken) 0) (> (nth 2 taken) 0)))
+      (json-serialize (list :kind "repeat" :n (nth 0 taken) :bounds_ms romacs-usage-log--gap-bounds
+                            :after_press_ms (nth 1 taken) :longest_hold_ms (nth 2 taken))))))
 
 (defun romacs-usage-log-flush ()
   "Append the queued lines and the counts since the last write to the log."

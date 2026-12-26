@@ -352,9 +352,11 @@ impl Vm {
     /// `host::USER_SIGNAL_NAMES`: what a native probe stops for. Those
     /// `debug-on-event` names, but none for a mutator that is not its
     /// process's own (`Mutator::process_signals`), nor once the one waiting
-    /// is the parked prompt's ([`Self::run_debug_event`]).
+    /// is the parked prompt's ([`Self::run_debug_event`]), nor in the display's
+    /// own Lisp: a debugger entered there could not show itself, so the signal
+    /// waits for the host's loop.
     pub(crate) fn debug_event_mask(&self) -> u8 {
-        let mask = self.debug_event_names();
+        let mask = if self.in_host_lisp() { 0 } else { self.debug_event_names() };
         let prompts = self.parked_prompt().is_some() && !crate::host::user_signal_arrived()
             && crate::host::user_signal_waiting(mask);
         if prompts { 0 } else { mask }
@@ -396,6 +398,7 @@ impl Vm {
     /// keyboard.c `handle_interrupt` for a graphical frame: `quit-flag` set,
     /// and the third `C-g` in a row that found it set clears `inhibit-quit`.
     pub(crate) fn handle_interrupt(&mut self) {
+        self.mutator.host_lisp.presses += 1;
         let pending = self.quit_variables()[0] != Value::NIL;
         self.mutator.force_quit_count = if pending { self.mutator.force_quit_count.saturating_add(1) } else { 1 };
         if self.mutator.force_quit_count == 3 {

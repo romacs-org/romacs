@@ -399,6 +399,15 @@ class Select(unittest.TestCase):
         self.assertEqual(impact.python_files(['tools/lib/romacs-real-ert-reporter.el'], quick=True),
                          ['tools/tests/test_module_ert.py'])
 
+    def test_the_source_rules_are_reached_by_every_crate_they_read(self):
+        lint = (ROOT / 'crates/romacs-vm-test-build/tests/host_boundary_lint.rs').read_text()
+        crates = re.findall(r'"(crates/[^"]+)"', lint.partition('const CRATES')[2].partition('];')[0])
+        self.assertIn('crates/romacs-vm', crates)
+        for crate in [*crates, 'crates/romacs-vm-test-build']:
+            self.assertTrue(impact.source_rules_needed([f'{crate}/src/lib.rs']), crate)
+        self.assertFalse(impact.source_rules_needed(['crates/romacs-vm/AGENTS.md', 'crates/romacs-vm-gui/src/main.rs',
+                                                     'lisp/vm/x.el', 'doc/testing.md']))
+
     def test_every_mapped_suite_exists(self):
         named = {f'tools/tests/{name}.py' for names in impact.QUICK_TOOLS.values() for name in names}
         named.update(f'tools/tests/{name}.py' for _, name in impact.QUICK_LAYOUT)

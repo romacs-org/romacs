@@ -76,7 +76,7 @@ impl Pass<'_, '_> {
         Ok(line.row_starting(at, kept)?.is_none().then_some(at))
     }
 
-    fn first_line_rows(&mut self, kept: &mut Kept, start: usize) -> Result<(LineHandle, usize), String> {
+    pub(super) fn first_line_rows(&mut self, kept: &mut Kept, start: usize) -> Result<(LineHandle, usize), String> {
         let zv = self.view.bounds().end;
         if self.geom.truncate {
             let on_pt = self.point_line.is_some_and(|pl| pl == start || (pl < start && line_start(self.view, start) == pl));
@@ -169,7 +169,7 @@ impl Pass<'_, '_> {
             if p_h > body { return false; }
             let eff = margin.min(((body - p_h) / 2.0).max(0.0));
             above + h + p_h <= body - eff && (!at_top || above < eff)
-        })
+        }).map(|(top, _)| top)
     }
 
     fn within_height(&mut self, kept: &mut Kept, from: usize, target: usize, rem: f32, include_target: bool) -> Result<bool, String> {
@@ -211,6 +211,16 @@ impl Pass<'_, '_> {
             ControlFlow::Continue(())
         })?;
         Ok(scan)
+    }
+
+    pub(super) fn within(&mut self, kept: &mut Kept, start: usize, pos: usize, margin: f32) -> Result<usize, String> {
+        let body = self.ctx.body_height;
+        if self.ctx.width == 0 || body <= 0.0 { return Ok(pos); }
+        let scan = self.scan_screen(kept, start, pos, margin.clamp(0.0, body / 4.0))?;
+        if scan.hit == Some((true, true)) { return Ok(pos); }
+        let (first, last) = scan.edges.into_iter().find(|edge| edge.0.is_some()).unwrap_or_default();
+        let first = first.unwrap_or(start);
+        Ok(if pos < first { first } else { last.unwrap_or(first) })
     }
 
     pub(super) fn just_visible(&mut self, kept: &mut Kept, start: usize, pos: usize, margin: f32, force_start: bool, never_centre: bool) -> Result<Visibility, String> {

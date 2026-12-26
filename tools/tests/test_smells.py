@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import build_scope  # noqa: E402
 import smells  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -480,22 +482,123 @@ class ClippyTreeTest(unittest.TestCase):
         checkout.mkdir()
         done = subprocess.CompletedProcess([], 0, stdout='')
         with mock.patch.dict(os.environ, {'ROMACS_CLIPPY_TARGET_DIR': str(self.base)}), \
+                mock.patch.object(build_scope, 'scope_available', return_value=False), \
                 mock.patch.object(smells.subprocess, 'run', return_value=done) as run:
             smells.run_clippy(checkout)
         tree = smells.clippy_tree(self.base, checkout)
         self.assertEqual((tree / smells.OWNER).read_text(), str(checkout.resolve()))
         run.assert_called_once()
-        self.assertEqual(run.call_args.args[0], ('cargo', 'clippy', '--locked', '--offline', '--workspace',
+        self.assertEqual(run.call_args.args[0], ['cargo', 'clippy', '--locked', '--offline', '--workspace',
                                                  '--all-targets', '--message-format=json', '--',
-                                                 '--cap-lints', 'warn'))
+                                                 '--cap-lints', 'warn'])
         self.assertEqual(run.call_args.kwargs['env']['CARGO_TARGET_DIR'], str(tree))
 
     def test_a_failed_command_never_supplies_counts(self):
         done = subprocess.CompletedProcess([], 101, stdout=FINISHED)
         with mock.patch.dict(os.environ, {'ROMACS_CLIPPY_TARGET_DIR': ''}), \
+                mock.patch.object(build_scope, 'scope_available', return_value=False), \
                 mock.patch.object(smells.subprocess, 'run', return_value=done), \
                 self.assertRaisesRegex(ValueError, 'failed with 101'):
             smells.run_clippy(self.home)
+
+    def test_a_scope_that_fails_after_its_launch_is_not_run_again(self):
+        done = subprocess.CompletedProcess([], 1, stdout='')
+        with mock.patch.object(build_scope, 'scope_available', return_value=True), \
+                mock.patch.object(smells.subprocess, 'run', return_value=done) as run, \
+                self.assertRaisesRegex(ValueError, 'failed with 1;'):
+            smells.run_clippy(self.home)
+        run.assert_called_once()
+
+    def test_a_killed_build_names_its_memory_cap(self):
+        for code in (-9, 137):
+            done = subprocess.CompletedProcess([], code, stdout='')
+            with self.subTest(code), mock.patch.object(build_scope, 'scope_available', return_value=True), \
+                    mock.patch.object(smells.subprocess, 'run', return_value=done), \
+                    self.assertRaisesRegex(ValueError, 'ROMACS_CLIPPY_MEM'):
+                smells.run_clippy(self.home)
+
+    def test_clippy_runs_in_a_capped_scope(self):
+        done = subprocess.CompletedProcess([], 0, stdout='')
+        with mock.patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True), \
+                mock.patch.object(build_scope, 'scope_available', return_value=True), \
+                mock.patch.object(smells.subprocess, 'run', return_value=done) as run:
+            smells.run_clippy(self.home)
+        command = run.call_args.args[0]
+        self.assertEqual(command[:3], ['systemd-run', '--user', '--scope'])
+        self.assertEqual(command[command.index('--') + 1:], list(smells.CLIPPY))
+        self.assertEqual(run.call_args.kwargs['env']['CARGO_BUILD_JOBS'], '4')
+
+
+class BuildScopeTest(unittest.TestCase):
+    """The memory cap and compiler jobs of the Cargo runs no gate caps."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.proc, self.cgroups = self.root / 'cgroup', self.root / 'fs'
+        self.proc.write_text('0::/user.slice/job.scope/inner\n')
+        self.limits(**{'user.slice': 'max', 'user.slice/job.scope': 'max', 'user.slice/job.scope/inner': 'max'})
+        self.runtime = self.root / 'run'
+        (self.runtime / 'systemd').mkdir(parents=True)
+        self.manager = socket.socket(socket.AF_UNIX)
+        self.addCleanup(self.manager.close)
+        self.manager.bind(str(self.runtime / 'systemd/private'))
+        self.manager.listen()
+
+    def limits(self, **held):
+        for name, limit in held.items():
+            (self.cgroups / name).mkdir(parents=True, exist_ok=True)
+            (self.cgroups / name / 'memory.max').write_text(f'{limit}\n')
+
+    def available(self, platform='linux', found='/usr/bin/systemd-run', runtime=None):
+        with mock.patch.object(build_scope.shutil, 'which', return_value=found):
+            return build_scope.scope_available({'XDG_RUNTIME_DIR': str(runtime or self.runtime)}, platform=platform,
+                                               proc=self.proc, cgroups=self.cgroups)
+
+    def test_an_uncapped_linux_build_gets_the_default_cap_and_jobs(self):
+        self.assertTrue(self.available())
+        command, env = build_scope.scoped(['cargo', 'x'], {}, available=True)
+        self.assertEqual(command, ['systemd-run', '--user', '--scope', '--quiet', '--slice=romacs-build.slice',
+                                   '-p', 'MemoryMax=14G', '-p', 'MemorySwapMax=4G', '-p', 'OOMPolicy=stop',
+                                   '--', 'cargo', 'x'])
+        self.assertEqual(env, {'CARGO_BUILD_JOBS': '4'})
+
+    def test_a_cap_on_the_job_or_any_group_holding_it_is_kept(self):
+        # A second scope would move the build out from under the cap it has.
+        for name in ('user.slice/job.scope/inner', 'user.slice/job.scope', 'user.slice'):
+            with self.subTest(name):
+                self.limits(**{name: 21474836480})
+                self.assertFalse(self.available())
+                self.limits(**{name: 'max'})
+        self.assertTrue(self.available())
+
+    def test_no_scope_without_linux_systemd_run_or_a_user_manager(self):
+        self.assertFalse(self.available(platform='darwin'))
+        self.assertFalse(self.available(found=None))
+        self.assertFalse(self.available(runtime=self.root / 'none'))
+        # systemd-run finds the manager through this variable alone.
+        with mock.patch.object(build_scope.shutil, 'which', return_value='/usr/bin/systemd-run'):
+            self.assertFalse(build_scope.scope_available({}, platform='linux', proc=self.proc, cgroups=self.cgroups))
+        self.assertEqual(build_scope.scoped(('cargo', 'x'), {}, available=False),
+                         (['cargo', 'x'], {'CARGO_BUILD_JOBS': '4'}))
+
+    def test_a_socket_no_manager_answers_gives_no_scope(self):
+        self.assertTrue(self.available())
+        self.manager.close()
+        self.assertTrue((self.runtime / 'systemd/private').is_socket())
+        self.assertFalse(self.available())
+
+    def test_the_callers_settings_win(self):
+        command, env = build_scope.scoped(['cargo'], {'ROMACS_CLIPPY_MEM': '9G', 'CARGO_BUILD_JOBS': '2'}, available=True)
+        self.assertIn('MemoryMax=9G', command)
+        self.assertEqual(env['CARGO_BUILD_JOBS'], '2')
+        env = build_scope.scoped(['cargo'], {'ROMACS_CLIPPY_JOBS': '6', 'CARGO_BUILD_JOBS': '2'}, available=True)[1]
+        self.assertEqual(env['CARGO_BUILD_JOBS'], '6')
+
+    def test_a_mistyped_cap_is_refused(self):
+        for value in ('lots', '0', '14GB'):
+            with self.subTest(value), self.assertRaisesRegex(ValueError, 'ROMACS_CLIPPY_MEM'):
+                build_scope.scoped(['cargo'], {'ROMACS_CLIPPY_MEM': value}, available=True)
 
 
 class BaseCountsTest(unittest.TestCase):

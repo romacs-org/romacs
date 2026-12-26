@@ -79,7 +79,6 @@ Signals the first failed call's error."
 With FORCE non-nil, sends the CDP calls even if the page took the same
 state.  When they fail, the page's next state tries again."
   (when-let* ((page romacs-browser-page)
-              ((fboundp 'romacs-browser-status))
               ((plist-get (romacs-browser-status) :running))
               ;; A page closed meanwhile has no state.
               (state (ignore-errors (romacs-browser-page-state page)))

@@ -26,12 +26,16 @@ pub(crate) struct Laid {
 
 /// Which of the rows laid out from a window's start show whole: how many
 /// stand CUT above the first, how many do, and where the last row ends.
-/// In a window smaller than its row, that row counts as one.
+/// In a window smaller than its row, that row counts as one. HEAD is
+/// whether the first is taller than the window and begins above it, FOOT
+/// which row is taller and goes on below it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, romacs_snapshot::Snapshot)]
 pub(crate) struct Filled {
     pub cut: usize,
     pub whole: usize,
     pub bottom: f32,
+    pub head: bool,
+    pub foot: Option<usize>,
 }
 
 impl Filled {
@@ -39,7 +43,9 @@ impl Filled {
         let cut = rows.iter().take_while(|row| row.y < 0.0).count();
         let whole = rows[cut..].iter().take_while(|row| row.y + row.height <= body).count();
         let bottom = rows.last().map_or(0.0, |row| row.y + row.height);
-        if whole > 0 { Self { cut, whole, bottom } } else { Self { cut: cut.min(rows.len().saturating_sub(1)), whole: 1, bottom } }
+        let head = rows.first().is_some_and(|row| row.y < 0.0 && row.height > body);
+        let foot = rows.iter().position(|row| row.y + row.height > body).filter(|&i| rows[i].height > body);
+        if whole > 0 { Self { cut, whole, bottom, head, foot } } else { Self { cut: cut.min(rows.len().saturating_sub(1)), whole: 1, bottom, head, foot } }
     }
 }
 
@@ -121,6 +127,10 @@ impl ShownText {
     pub(crate) fn line_numbers(&self) -> Option<&romacs_layout_input::LineNumbers> { self.line_numbers.as_ref() }
     pub(crate) fn published_faces(&self, vm: &Vm) -> romacs_layout_input::Faces { self.faces.published(vm.face_table(&self.table)) }
     pub(crate) fn has_segments(&self) -> bool { self.segments.is_some() }
+    /// Whether display byte DISPLAY is a string's, not the buffer's own.
+    pub(crate) fn of_string(&self, display: usize) -> bool {
+        self.segments.as_deref().is_some_and(|segs| segs.get(segs.partition_point(|s| s.display + s.len <= display)).is_some_and(|s| s.string))
+    }
 }
 
 /// The display byte SEGMENTS show buffer byte BUFFER at, a string shown

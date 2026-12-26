@@ -49,7 +49,7 @@ pub(crate) fn shown_bytes(text: &TextBody, accessible: std::ops::Range<usize>, s
 }
 
 /// The byte for a window marker or point, clipped to the accessible region.
-fn byte_at(buffer: &AnnotatedBuffer, pos: i64) -> Result<usize> {
+pub(super) fn byte_at(buffer: &AnnotatedBuffer, pos: i64) -> Result<usize> {
     let at = CharOffset::from_position(pos.max(1)).ok_or("index out of range")?;
     let range = buffer.accessible();
     Ok(buffer.byte_of_char(at)?.0.clamp(range.start.0, range.end.0))
@@ -126,12 +126,12 @@ impl Vm {
         ((text_height / line) as usize, text_height.div_ceil(line) as usize)
     }
 
-    fn scroll_margin_pixels(&mut self, window: Value, height: u32) -> Result<f32> {
+    pub(super) fn scroll_margin_pixels(&mut self, window: Value, height: u32) -> Result<f32> {
         let rows = self.scroll_margin_rows(window, height)?;
         Ok(px::signed(rows * i64::from(self.window_row_height(window)?)))
     }
 
-    fn pos_at(&self, buffer: Value, byte: usize) -> Result<Value> {
+    pub(super) fn pos_at(&self, buffer: Value, byte: usize) -> Result<Value> {
         let b = self.shown_text(buffer)?;
         let r = b.accessible();
         Value::integer(b.char_of_byte(ByteOffset(byte.clamp(r.start.0, r.end.0)))?.position())
@@ -150,6 +150,7 @@ impl Vm {
         let old_start = self.marker_position_value(start_marker)?.integer_value().unwrap_or(1);
         let text = self.shown_text(buffer)?;
         let (start_byte, point_byte) = (byte_at(text, old_start)?, byte_at(text, old_point)?);
+        let start_byte = self.settle_window_start(window, buffer, start_byte, text_height)?;
         let never_centre = self.buffer_known(buffer, Known::ScrollConservatively)?.integer_value().unwrap_or(0) > 100;
         let margin_px = self.scroll_margin_pixels(window, text_height)?;
         let Some(vis) = self.window_just_visible(window, start_byte, point_byte, text_height, margin_px, forced, never_centre)? else {
@@ -282,13 +283,16 @@ impl Vm {
             || self.point_on_visible_rows(window, start_byte, point_byte)?
             || (point_byte >= start_byte && self.window_just_visible(window, start_byte, point_byte, body_px, 0.0, false, true)?.is_some_and(|v| !v.clear_vscroll));
         if !visible && let Some(b) = self.window_centre(window, point_byte, None, body_px, 0.0)? {
+            // What is in the way is told by the rows the window shows.
             start_byte = b;
-            // A page is of the rows the window shows.
-            if whole {
-                let pos = self.pos_at(buffer, b)?;
-                self.set_window_start(window, pos, false)?;
-                self.set_window_vscroll_px(window, 0)?;
-            }
+            let pos = self.pos_at(buffer, b)?;
+            self.set_window_start(window, pos, false)?;
+            self.set_window_vscroll_px(window, 0)?;
+        }
+        if let Some(travel) = self.past_tall_row(window, buffer, start_byte, (n, whole, body_px, context))?
+            && let Some(moved) = self.travel(window, buffer, travel, false)?
+        {
+            return Ok((moved == 0).then_some(if n < 0 { Known::BeginningOfBuffer } else { Known::EndOfBuffer }));
         }
         if n < 0 && start_byte <= range.start.0 { return Ok(Some(Known::BeginningOfBuffer)); }
         let new_start = if whole { self.page_start(window, start_byte, body_px, context, n > 0)? }
@@ -341,7 +345,7 @@ impl Vm {
     /// Where WINDOW, scrolled as it is, shows its first whole row, counted
     /// from its start, and how many it shows, the empty ones below the text
     /// as tall as a plain row.
-    fn whole_rows(&mut self, window: Value, body_px: u32) -> Result<(i64, i64)> {
+    pub(super) fn whole_rows(&mut self, window: Value, body_px: u32) -> Result<(i64, i64)> {
         let unit = i64::from(self.window_row_height(window)?);
         let Some(laid) = self.window_layout(window)? else { return Ok((0, (i64::from(body_px) / unit).max(1))) };
         let empty = px::truncate((laid.body_height - laid.filled.bottom).max(0.0)) / unit;
@@ -471,7 +475,7 @@ impl Vm {
         Ok(())
     }
 
-    fn set_window_point_position(&mut self, window: Value, position: Value) -> Result<()> {
+    pub(super) fn set_window_point_position(&mut self, window: Value, position: Value) -> Result<()> {
         if window == self.selected_window_value()? {
             self.set_buffer_point_for_window(window, position)
         } else {

@@ -28,15 +28,17 @@ pub(super) struct ScrollInput {
     context: Option<(ScrollTarget, Units)>,
     remainder: [f64; 2],
     wheel_pixels: [f64; 2],
+    /// The device that last turned by part of an increment: a touchpad.
+    smooth: Option<DeviceId>,
 }
 
-/// DELTA's units and amounts, pixels in logical ones at SCALE.
-fn units_of(delta: MouseScrollDelta, scale: f64) -> Option<(Units, f64, f64)> {
+/// DELTA's units and amounts, pixels in logical ones at SCALE. XI2 gives no
+/// word on the device: a wheel turns whole increments, and one that is not
+/// SMOOTH, known to turn parts of them, is taken for a wheel.
+fn units_of(delta: MouseScrollDelta, scale: f64, smooth: bool) -> Option<(Units, f64, f64)> {
     Some(match delta {
         MouseScrollDelta::LineDelta(x, y) => (Units::Lines, f64::from(x), f64::from(y)),
-        // XI2 gives no word on the device: a wheel turns whole
-        // increments, a touchpad parts of them.
-        MouseScrollDelta::ContinuousLineDelta(x, y) if x.fract() == 0.0 && y.fract() == 0.0 => (Units::Lines, f64::from(x), f64::from(y)),
+        MouseScrollDelta::ContinuousLineDelta(x, y) if !smooth && x.fract() == 0.0 && y.fract() == 0.0 => (Units::Lines, f64::from(x), f64::from(y)),
         MouseScrollDelta::ContinuousLineDelta(x, y) => (Units::Continuous, f64::from(x), f64::from(y)),
         MouseScrollDelta::PixelDelta(p) => (Units::Pixels, p.x / scale, p.y / scale),
         _ => return None,
@@ -45,7 +47,7 @@ fn units_of(delta: MouseScrollDelta, scale: f64) -> Option<(Units, f64, f64)> {
 
 impl ScrollInput {
     pub(super) fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self { smooth: self.smooth, ..Self::default() };
     }
 
     pub(super) fn convert(
@@ -57,7 +59,7 @@ impl ScrollInput {
         if phase == TouchPhase::Started {
             self.reset();
         }
-        let Some((units, mut x, mut y)) = units_of(delta, target.scale) else {
+        let Some((units, mut x, mut y)) = units_of(delta, target.scale, self.smooth.is_some() && self.smooth == target.device) else {
             self.reset();
             return None;
         };
@@ -76,6 +78,7 @@ impl ScrollInput {
             x *= distance;
             y *= distance;
         }
+        if units == Units::Continuous { self.smooth = target.device; }
         if self.context != Some((target, units)) {
             self.reset();
             self.context = Some((target, units));

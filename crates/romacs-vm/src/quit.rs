@@ -209,7 +209,7 @@ enum Interrupt {
 
 /// Nanoseconds of the host's monotonic clock since this process first
 /// asked: a busy span's start, kept as one atomic word.
-pub(super) fn clock() -> u64 {
+pub(crate) fn clock() -> u64 {
     clock_at(EventTime::from_observed_instant(crate::host::monotonic()))
 }
 
@@ -610,7 +610,7 @@ impl Vm {
 
     /// Store NAME, a quit or debugger variable, as GNU's C does: no
     /// watcher runs.
-    fn set_quit_variable(&mut self, name: &str, value: Value) {
+    pub(crate) fn set_quit_variable(&mut self, name: &str, value: Value) {
         let slot = self.slot(name);
         // A forwarded object variable always takes a store.
         let _ = self.assign_variable(slot, value);

@@ -100,13 +100,16 @@ type ProcessKey = (u64, u64, u64, ProcKey, u64, u64);
 /// Foreground and background, as RGB.
 type ColorPair = ([u8; 3], [u8; 3]);
 
+/// A band kept under its key and `HostLisp::ended` (`Vm::cached_band`).
+type Kept<K> = Option<((u64, K), Band)>;
+
 #[derive(Default)]
 pub(super) struct SlowCache {
-    global_mode: Option<(SlowKey, Band)>, minor_modes: Option<(SlowKey, Band)>,
-    major_mode: Option<(MajorKey, Band)>,
-    process: Option<(ProcessKey, Band)>,
+    global_mode: Kept<SlowKey>, minor_modes: Kept<SlowKey>,
+    major_mode: Kept<MajorKey>,
+    process: Kept<ProcessKey>,
     pub(super) line_cycle: u64,
-    header_line: Option<(LineDependency<embed::LineKey>, Band)>,
+    header_line: Kept<LineDependency<embed::LineKey>>,
 }
 impl SlowCache {
     /// Its bands by the index a click piece names (`ClickPiece::Band`): 0
@@ -378,9 +381,11 @@ impl Vm {
         Ok(end - start)
     }
 
-    fn cached_band<'a, K: PartialEq>(&mut self, slot: &'a mut Option<(K, Band)>, key: K, owner: &mut Value, buf: &mut Value, columns: usize,
+    /// SLOT's band, expanded again when KEY moved, or when a quit cut an
+    /// expansion short since: its band is not kept.
+    fn cached_band<'a, K: PartialEq>(&mut self, slot: &'a mut Kept<K>, key: K, owner: &mut Value, buf: &mut Value, columns: usize,
                                      form: impl FnOnce(&mut Vm, Value) -> Result<Option<Form>>) -> Result<&'a mut Band> {
-        let (band, built) = super::refresh_band(slot, key, || {
+        let (band, built) = super::refresh_band(slot, (self.mutator.host_lisp.ended, key), || {
             let stack = self.slot("#:vm2-pane-header-root-stack");
             let pair = self.alloc_cons(*owner, *buf);
             let prev = match self.var(stack) { Value::UNBOUND => Value::NIL, v => v };
