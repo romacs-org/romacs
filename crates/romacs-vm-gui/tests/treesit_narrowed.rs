@@ -95,7 +95,7 @@ fn a_parser_of_ranges_takes_no_view() {
     });
 }
 
-/// `c-ts-mode-emacs-sources-support' asks a second parser of C for its tree
+/// `c-ts-mode-emacs-sources-support` asks a second parser of C for its tree
 /// while the first screen takes its faces, and makes that parser if there is
 /// none. It does not keep the tree lent to the first for the screen's rows,
 /// nor hand it back: each has one of the whole text once that landed.
