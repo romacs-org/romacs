@@ -300,8 +300,9 @@ these it stays beside the text it is at."
         (apply #'library-ui-search--overlay beg end 'after-string blank (text-properties-at 1 box))))))
 
 (defvar-local library-ui-search--count nil
-  "How many the input finds: (COUNT WIDTH END), COUNT a text or nil, WIDTH the
-columns of the search line and END the column here its text ends at.")
+  "How many this screen's search finds, and so the input that is typed over it:
+\(COUNT WIDTH END), COUNT a text or nil, WIDTH the columns of the search line and
+END the column of the input its text ends at.")
 
 (defvar-local library-ui-search--drawn-as nil
   "The columns the input takes as it is drawn, and its words that are ignored:
@@ -329,7 +330,7 @@ is not near that and has nothing else after it, as a message."
     (when (and width (not (library-ui-search--told-p)))
       (let* ((note (library-ui-search--notes ignored count width))
              (gap (- end columns (string-width note))))
-        (when (>= gap 3)
+        (when (and (>= gap 3) (not (string-empty-p note)))
           (setq library-ui-search--note (make-overlay (point-max) (point-max)))
           ;; After the blank of a box that ends there.
           (overlay-put library-ui-search--note 'priority -1)
@@ -339,12 +340,13 @@ is not near that and has nothing else after it, as a message."
                        (concat (propertize " " 'cursor t) (make-string (1- gap) ?\s) note)))))))
 
 (defun library-ui-search-counted (count width)
-  "Say COUNT, a text or nil, in the search typed over this screen, if one is,
-at its right as the search line does, WIDTH columns wide."
-  (when-let* ((minibuffer (cdr library-ui-search-reading)) ((buffer-live-p minibuffer)))
-    (let ((end (floor (* (library-ui-search--inner width) (library-ui-scale)))))
+  "Say COUNT, a text or nil, at the right of the search typed over this screen,
+now or once one is, as the search line does, WIDTH columns wide."
+  (let ((counted (list count width (floor (* (library-ui-search--inner width) (library-ui-scale))))))
+    (setq library-ui-search--count counted)
+    (when-let* ((minibuffer (cdr library-ui-search-reading)) ((buffer-live-p minibuffer)))
       (with-current-buffer minibuffer
-        (setq library-ui-search--count (list count width end))
+        (setq library-ui-search--count counted)
         (library-ui-search--draw-note)))))
 
 (defun library-ui-search--draw-hint (hint)
@@ -425,7 +427,9 @@ HINT returns what the line says while there is none."
               (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
                            'face '(:inherit romacs-ui-accent :weight normal))
               (library-ui-search--read-at screen (cons window (current-buffer)))
-              (setq end (library-ui-search--follow show hint)))
+              (setq end (library-ui-search--follow show hint)
+                    ;; Said once this prompt has its place, whose width it needs.
+                    library-ui-search--count (buffer-local-value 'library-ui-search--count screen)))
           (completing-read (library-ui-search--mark) #'library-ui-search--table nil nil text
                            'library-ui-search-history))
       (remove-hook 'window-buffer-change-functions prompted)
