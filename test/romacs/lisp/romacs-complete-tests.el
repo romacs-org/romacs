@@ -425,14 +425,14 @@ it leaves that be, and none comes once the picker is over."
 
 (ert-deftest romacs-layer-toast-names-every-file-of-a-message-from-a-lisp-buffer ()
   "The buffer a message comes from does not say where a file name ends."
-  (let* ((home (directory-file-name (expand-file-name "~"))) (text (format "%s/a.el\n%s/b.el" home home))
+  (let* ((home (directory-file-name (expand-file-name "~"))) (text (format "%s/a.el\n%s/b.el\N{NO-BREAK SPACE}%s/c.el" home home home))
          (romacs-layer--toasts nil) (romacs-layer--toast-lasting nil))
     (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame) ((symbol-function 'current-message) (lambda () text)))
       (with-temp-buffer
         (emacs-lisp-mode)
         (romacs-complete--message text))
       (let ((toast (car romacs-layer--toasts)))
-        (unwind-protect (should (equal (nth 1 toast) "~/a.el\n~/b.el"))
+        (unwind-protect (should (equal (nth 1 toast) "~/a.el\n~/b.el\N{NO-BREAK SPACE}~/c.el"))
           (cancel-timer (nth 2 toast))
           (romacs-layer-hide (car toast))
           (kill-buffer (car toast)))))))
