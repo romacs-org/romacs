@@ -698,6 +698,21 @@ over the results that come after it."
       (cl-letf (((symbol-function 'library-ui--leave-room-p) #'ignore)) (funcall resized 1))
       (should-not (funcall shown)))))
 
+(ert-deftest library-ui-preview-tells-of-its-own-windows-item ()
+  "Not of the one selected in the window left last."
+  (library-ui-tests--with (library-ui-tests--books 6)
+    (library-ui-tests--keys "/ type:book RET")
+    (let* ((screen (current-buffer)) (two (split-window-right)) (three (split-window-below nil two)) (told nil))
+      (set-window-buffer three (get-buffer-create "*scratch*"))
+      (select-window two)
+      (library-ui-tests--keys "n" "n")
+      (select-window three)
+      (set-buffer screen)
+      (cl-letf (((symbol-function 'library-ui--tell) (lambda (item) (setq told (plist-get item :title)))))
+        (library-ui--sync))
+      (should (equal told (plist-get (library-ui--item-in (library-ui--window)) :title)))
+      (should-not (equal told (plist-get (library-ui--item-in two) :title))))))
+
 (ert-deftest library-ui-preview-that-moves-point-takes-the-selection-along ()
   "Scrolling may leave point under the layer, from where it is moved."
   (library-ui-tests--with (library-ui-tests--books 9)

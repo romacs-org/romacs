@@ -210,24 +210,19 @@ zoomed text has more of the frame's columns than the card has of its own."
   "Build the `romacs-block' descriptors for one horizontal row of CARDS.
 When SCALE is a cons (CHAR-PX . BODY-PX), emit pixel `:left' and
 `:inset-right' so cards stay aligned under `text-scale-mode'."
-  (let* ((n (length cards))
-         (span (+ left (* n col-w) (* (max 0 (1- n)) gap)))
-         (flush-right (<= (abs (- (- available left) span)) n)))
-    (cl-loop for card in cards for i from 0
-             for c-left = (+ left (* i (+ col-w gap)))
-             for c-right = (if (and flush-right (= i (1- n)))
-                               (- available left)
-                             (+ c-left col-w))
-             for face = (if (plist-get card :selected)
-                            (romacs-ui-selected-face)
-                          (romacs-ui-surface-face (or (plist-get card :look) default-look)))
-             for cid = (or (plist-get card :id) (list (or default-id 'romacs-ui-cards) row-idx i))
-             for b-left = (if scale (list (* c-left (car scale))) c-left)
-             for b-right = (if scale (list (max 0 (- (cdr scale) (* c-right (car scale)))))
-                             (max 0 (- available c-right)))
-             collect (list 'romacs-block :id cid :face face :edge t :radius 10
-                           :left b-left :inset-right b-right
-                           :bleed (cons 0 romacs-ui-card--bleed)))))
+  (cl-loop for card in cards for i from 0
+           for c-left = (+ left (* i (+ col-w gap)))
+           for c-right = (+ c-left col-w)
+           for face = (if (plist-get card :selected)
+                          (romacs-ui-selected-face)
+                        (romacs-ui-surface-face (or (plist-get card :look) default-look)))
+           for cid = (or (plist-get card :id) (list (or default-id 'romacs-ui-cards) row-idx i))
+           for b-left = (if scale (list (round (* c-left (car scale)))) c-left)
+           for b-right = (if scale (list (max 0 (round (- (cdr scale) (* c-right (car scale))))))
+                           (max 0 (- available c-right)))
+           collect (list 'romacs-block :id cid :face face :edge t :radius 10
+                         :left b-left :inset-right b-right
+                         :bleed (cons 0 romacs-ui-card--bleed))))
 
 (defun romacs-ui-cards--row (cards row-idx col-w available left gap default-look default-id
                                    &optional scale)
@@ -236,13 +231,13 @@ When SCALE is a cons (CHAR-PX . BODY-PX), emit pixel `:left' and
                                             default-look default-id scale))
          (vecs (mapcar (lambda (c) (vconcat (plist-get c :lines))) cards))
          (height (apply #'max 1 (mapcar #'length vecs)))
-         (inner-w (max 4 (- col-w 4)))
+         (inner-w (max 4 (- (floor col-w) 4)))
          (lines nil))
     (dotimes (r height)
       (push (concat (cl-loop for card in cards for vec in vecs for i from 0
                              for c-left = (+ left (* i (+ col-w gap)))
                              for align = (if scale
-                                             (list (* (+ c-left 2) (car scale)))
+                                             (list (round (* (+ c-left 2) (car scale))))
                                            (+ c-left 2))
                              for raw = (and (< r (length vec)) (aref vec r))
                              concat (concat
@@ -271,6 +266,15 @@ When SCALE is a cons (CHAR-PX . BODY-PX), emit pixel `:left' and
         (when (and fw px (> fw 0))
           (cons (max 1 (round (* fw factor))) px))))))
 
+(defun romacs-ui-cards--box-width (layout available left gap max-width scale)
+  "The columns of a card of LAYOUT, none left over: all are as wide.
+In text of SCALE the columns are its window's, where AVAILABLE is all it has.
+The rest is `romacs-ui-cards-layout''s."
+  (let* ((window (if scale (/ (cdr scale) (float (car scale))) available))
+         (columns (if (= (floor window) available) window available)))
+    (if max-width (cdr layout)
+      (max 8 (/ (- columns (* 2 left) (* gap (1- (car layout)))) (float (car layout)))))))
+
 (cl-defun romacs-ui-cards (cards &key width (gap 2) (left 2) (min-width 28)
                                  max-width (max-columns 3) look id)
   "CARDS side by side on rounded boxes, stacking into rows when narrow.
@@ -298,7 +302,7 @@ line above and below the returned text."
            (layout (romacs-ui-cards-layout (length norm) available left gap
                                            min-width max-width cap))
            (cols (car layout))
-           (col-w (cdr layout))
+           (col-w (romacs-ui-cards--box-width layout available left gap max-width scale))
            (rows nil)
            (row-idx 0))
       (while norm

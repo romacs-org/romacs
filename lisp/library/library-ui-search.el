@@ -179,7 +179,7 @@ IGNORED and COUNT, a text."
                       (list (and ignored (concat (string-join ignored ", ") " ignored")) count)))
          (right (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) ""))
          ;; Two columns at each side of the box, and its own room.
-         (inner (- width 4 (ceiling (* 2 library-ui-search--side) (frame-char-width))))
+         (inner (- width 4 (ceiling (* 2 library-ui-search--side) (* (library-ui-scale) (frame-char-width)))))
          (room (- inner (if (string-empty-p right) 0 (+ 3 (string-width right)))))
          (left (romacs-truncate (concat icon "  " drawn) (max 10 room)))
          ;; Plain spaces, as in the rows (`library-ui-results--joined').
@@ -190,7 +190,7 @@ IGNORED and COUNT, a text."
                         (concat "  " left (if (string-empty-p right) "" (concat gap right)) "\n")
                         '(search) "Search the Library")
                        :id 'library-search :face 'romacs-ui-surface :edge t :radius 14
-                       :left 2 :inset-right 2 :pad (cons library-ui-search--side 12))
+                       :left (library-ui-margin) :inset-right (library-ui-margin) :pad (cons library-ui-search--side 12))
       :id 'library-search-margin :pad '(0 16 0 16))
      'keymap library-ui-search-line-map)))
 

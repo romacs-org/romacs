@@ -132,6 +132,10 @@ The innermost box of a row has it, and so do those that are round it."
 As its font has them, in whole pixels, and not as it was asked for."
   (if (= (library-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width)))))
 
+(defun library-ui-margin ()
+  "The frame's columns at each side of what the screen shows, 2 of its own."
+  (* 2 (library-ui-scale)))
+
 (defun library-ui-drawn-width (columns)
   "COLUMNS of the screen's text as the frame's, which a bar and a rule take."
   (floor (* columns (library-ui-scale))))

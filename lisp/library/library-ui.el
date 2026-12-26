@@ -178,6 +178,18 @@ selected item, `few' under a few results alone, or nil."
              ((romacs-list-pending-p) "Still looking for this window's item: none is selected yet")
              ("No item selected")))))
 
+(defun library-ui--window ()
+  "The window whose item is told of, or nil: the selected one, that a search
+is typed from, or the first there is."
+  (let ((from (minibuffer-selected-window)))
+    (if (and from (eq (window-buffer from) (current-buffer))) from (get-buffer-window))))
+
+(defun library-ui--item-in (window)
+  "The result selected in WINDOW, or in none where point is."
+  (save-excursion
+    (when window (goto-char (window-point window)))
+    (library-ui--item)))
+
 (defun library-ui--sync ()
   "Show what is selected in each window, and the preview of the item at point."
   (cond ((not (library-ui--results-p))
@@ -185,14 +197,14 @@ selected item, `few' under a few results alone, or nil."
          (library-ui-home-highlight))
         ((romacs-list-rows-dim-p) (library-ui--draw-head nil)))
   ;; Whatever moved, the text or its size.
-  (when-let* ((window (get-buffer-window)) (at (window-point window)))
+  (when-let* ((window (library-ui--window)) (at (window-point window)))
     (library-ui-preview-keep-clear window)
     ;; It moved point: the selection goes along, and this is not run again.
     (when (and (eq window (selected-window)) (/= at (window-point window)))
       (let ((romacs-list-highlight-hook nil)) (romacs-list-highlight))))
   ;; Home's cards say what they are themselves.
   (library-ui--tell (and (library-ui--screen-preview library-ui--now) (library-ui--results-p)
-                         (library-ui--item))))
+                         (library-ui--item-in (library-ui--window)))))
 
 (defconst library-ui--air 80
   "The pixels no line has over and under a few results and their preview: the
@@ -211,7 +223,7 @@ room in the search line and round it, and in the card.")
 rows if the screen is to tell of any.  Of nil, not at all.
 What is under the rows is text, the same in each window: only a window alone
 has the card there, and among several it is over the one whose item it tells."
-  (let* ((held (romacs-list-rows-held)) (window (get-buffer-window))
+  (let* ((held (romacs-list-rows-held)) (window (library-ui--window))
          (alone (length< (get-buffer-window-list nil nil t) 2))
          (columns (and window (floor (window-body-width window) (library-ui-scale))))
          (size (and window (list columns (window-body-height window t) (window-default-line-height window))))
