@@ -16,6 +16,18 @@ fn displayed() -> Vm {
                                (internal-set-lisp-face-attribute 'default :height 140 (selected-frame)))").unwrap();
     vm
 }
+/// `--loadup` on such a display in a private HOME, from the shared world, up
+/// to the user's init: the VM, its HOME and what `finish_loadup` takes. The
+/// default face is the session's, not `displayed`'s.
+fn displayed_loadup(name: &str) -> (Vm, std::path::PathBuf, crate::startup::Started) {
+    assert!(romacs_font::register_font_file(romacs_test_fonts::plemol_jp_console_nf_regular()));
+    let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
+    vm.set_frame_geometry(1200, 800, 24, 10).unwrap();
+    vm.set_display_host(Some(Box::new(Display::new().unwrap())));
+    let home = crate::test_home::private_home(&mut vm, name);
+    let started = crate::startup::resume_loadup(&mut vm, loadup).unwrap();
+    (vm, home, started)
+}
 fn printed(vm: &mut Vm, source: &str) -> String {
     vm.eval_source(source).unwrap_or_else(|e| panic!("{source}: {e}")).display().unwrap()
 }
@@ -189,9 +201,7 @@ fn every_face_names_the_font_it_draws() {
 fn startup_applies_the_inits_frame_alists_once() {
     for screen in ["nil", "t"] {
         let answer = crate::evaluator::on_evaluator(move || {
-            let mut vm = displayed();
-            let home = crate::test_home::private_home(&mut vm, &format!("fonts-alists-{screen}"));
-            let started = crate::startup::initialize_loadup(&mut vm, None).unwrap();
+            let (mut vm, home, started) = displayed_loadup(&format!("fonts-alists-{screen}"));
             printed(&mut vm, &format!("(progn (setq inhibit-startup-screen {screen})
                     (setf (alist-get 'alpha-background default-frame-alist) 80)
                     (setq initial-frame-alist '((alpha . 90)))
@@ -227,9 +237,7 @@ fn startup_applies_the_inits_frame_alists_once() {
 #[test]
 fn loadup_on_the_display_finishes_startup_with_the_prettify_init() {
     let answer = crate::evaluator::on_evaluator(|| {
-        let mut vm = displayed();
-        let home = crate::test_home::private_home(&mut vm, "fonts-prettify");
-        let started = crate::startup::initialize_loadup(&mut vm, None).unwrap();
+        let (mut vm, home, started) = displayed_loadup("fonts-prettify");
         printed(&mut vm, "(progn (add-hook 'emacs-lisp-mode-hook #'prettify-symbols-mode)
                 (add-hook 'emacs-startup-hook (lambda () (setq prettify-startup-ran t))) t)");
         crate::startup::finish_loadup(&mut vm, &started).unwrap();

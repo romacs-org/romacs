@@ -96,7 +96,7 @@ impl Vm {
     /// Give SHOWN, text that a question asks about, its blocks that keep room:
     /// the others move nothing.
     pub(super) fn row_rooms(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<()> {
-        if !self.keeps_room(window, buffer, &seen(shown))? { return Ok(()); }
+        if self.boxless(buffer) || !self.keeps_room(window, buffer, &seen(shown))? { return Ok(()); }
         let mut reader = self.block_reader(window, buffer)?;
         reader.part = Part::Room;
         let found = self.pieces(&mut reader, shown)?;

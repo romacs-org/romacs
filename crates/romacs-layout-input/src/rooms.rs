@@ -13,6 +13,7 @@ pub struct Sides {
 
 impl Sides {
     #[must_use]
+    #[inline]
     pub const fn is_none(self) -> bool { self.left | self.top | self.right | self.bottom == 0 }
 
     /// What a row of a line with these sides has over its glyphs and under
@@ -23,10 +24,16 @@ impl Sides {
     }
 
     /// These sides in a row FREE pixels wide but for a cell of its text, so
-    /// that the cell is left: the left side has its part first.
+    /// that the cell is left: the left side has its part first. Every line laid
+    /// out asks, and most have none.
     #[must_use]
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a float is cut to a side's range, as a side is to what is free")]
+    #[inline]
     pub fn within(self, free: f32) -> Self {
+        if self.left | self.right == 0 { self } else { self.cut(free) }
+    }
+
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a float is cut to a side's range, as a side is to what is free")]
+    fn cut(self, free: f32) -> Self {
         let left = self.left.min(free as u16);
         Self { left, right: self.right.min((free - f32::from(left)) as u16), ..self }
     }
@@ -117,7 +124,10 @@ impl Rooms {
 
     /// The room beside, over and under the line that holds BYTE.
     #[must_use]
-    pub fn at(&self, byte: usize) -> Sides {
+    #[inline]
+    pub fn at(&self, byte: usize) -> Sides { if self.is_empty() { Sides::default() } else { self.found(byte) } }
+
+    fn found(&self, byte: usize) -> Sides {
         let at = self.lines.partition_point(|&(line, _)| line <= byte);
         at.checked_sub(1).map_or_else(Sides::default, |at| self.lines[at].1)
     }
@@ -128,6 +138,7 @@ impl Rooms {
     pub fn outside(&self, at: usize) -> Sides { self.outside.get(at).copied().unwrap_or_default() }
 
     #[must_use]
+    #[inline]
     pub fn is_empty(&self) -> bool { self.lines.is_empty() }
 }
 

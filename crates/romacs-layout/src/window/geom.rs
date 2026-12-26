@@ -41,6 +41,7 @@ impl WrapGeom {
 
     /// Each missing fringe costs space on its own physical side. A
     /// continuation takes the left fringe in a right-to-left paragraph.
+    #[inline]
     pub(crate) fn directed(&self, mut context: Context, rtl: bool) -> Context {
         let leading = usize::from(rtl);
         context.glyphs_mark = self.glyphs_mark[1 - leading];
@@ -51,6 +52,7 @@ impl WrapGeom {
 
     /// What is beside the text of the line at `LINE_START`: its number's
     /// width, and SIDES as far as they fit.
+    #[inline]
     pub(crate) fn beside(&self, line_numbers: Option<&LineNumbers>, line_start: usize, sides: Sides) -> (f32, Sides) {
         let gutter = gutter(line_numbers, self.numbers_cell, line_start).0;
         (gutter, sides.within(self.width - gutter - self.cell))
@@ -58,6 +60,7 @@ impl WrapGeom {
 
     /// The context of the line at `LINE_START`, with SIDES free around it, as
     /// far as they fit: as in a window that much narrower.
+    #[inline]
     pub(crate) fn context(&self, line_numbers: Option<&LineNumbers>, (line_start, sides): (usize, Sides), shift: f32, ghosts: Option<std::rc::Rc<[u64]>>) -> Context {
         let (gutter, sides) = self.beside(line_numbers, line_start, sides);
         let (x0, width) = (gutter + f32::from(sides.left), self.width - f32::from(sides.right));
