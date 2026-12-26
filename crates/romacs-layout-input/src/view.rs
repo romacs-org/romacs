@@ -343,8 +343,9 @@ pub struct Visibility {
     pub start: usize,
     /// New point byte (only differs from input `pos` under `force_start`).
     pub point: usize,
-    /// True when the window's vertical scroll should be zeroed.
-    pub clear_vscroll: bool,
+    /// The vertical scroll the window takes at a start chosen anew, in
+    /// pixels; `None` where it stays as it is.
+    pub vscroll: Option<u32>,
 }
 
 /// Result of `Query::Rows`: the row reached after stepping `n` screen rows.

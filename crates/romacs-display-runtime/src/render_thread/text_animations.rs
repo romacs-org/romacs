@@ -92,7 +92,7 @@ impl Running {
     fn motion(&self) -> Motion {
         let kind = &self.animation.kind;
         let moving = match self.animation.fps {
-            _ if self.gpu() && kind.settles_after().is_some() => Motion::one_shot(),
+            _ if self.gpu() && kind.settles_after().is_some() => Motion::every_refresh(),
             0 if self.gpu() => Motion::looping(LOOP_RATE),
             fps => Motion::looping(fps),
         };

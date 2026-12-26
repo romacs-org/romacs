@@ -52,10 +52,10 @@ impl RenderApp {
     /// Replay its title and fullscreen state without requesting a resize.
     fn replay_pending_primary(&self, frame: FrameRef) {
         if self.frame_windows.is_primary_frame_id(frame.raw_id())
-            && let Some(pending) = &self.gpu_startup
+            && let Some(startup) = &self.gpu_startup
             && let Some(primary) = self.frame_windows.primary_window()
         {
-            primary.replay_pending_native_state(self.comms.pixel_policy, pending.window());
+            primary.replay_pending_native_state(self.comms.pixel_policy, startup.pending.window());
         }
     }
 
@@ -119,13 +119,6 @@ impl RenderApp {
         self.frame_windows.adopt_primary_frame_id(emacs_frame_id);
         // The window's monitor now lists its frame.
         self.want_monitors();
-        // A mapped X11 window may already be focused before the staged
-        // adoption runs. Publish that gain using its Lisp frame id.
-        if let Some(window) = self.frame_windows.get(emacs_frame_id).and_then(|state| state.window())
-            && window.has_focus()
-        {
-            self.handle_native_focus(window.id(), true);
-        }
         // The window's scheduling identity moves from the pending id
         // (0) to the adopted Emacs frame id; retire the old entry so
         // its deadlines and request token cannot go stale.

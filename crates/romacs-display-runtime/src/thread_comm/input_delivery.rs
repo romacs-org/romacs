@@ -2,7 +2,35 @@
 //! whether `discard-input` drops it and by which generation
 //! ([`InputCutoff`]), and when a pointer action was delivered.
 
-use super::{InputEvent, PointerAction, PositionedPointerInput};
+use super::{InputEvent, PointerAction, PositionedPointerInput, RenderComms};
+use romacs_display_protocol::frame_time::EventTime;
+use romacs_display_protocol::input_progress::InputDelivery;
+
+/// When the platform delivered an event, and in which discard generation:
+/// what `discard-input` goes by, however late the event is handled.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Arrival {
+    pub at: EventTime,
+    pub generation: u64,
+}
+
+impl RenderComms {
+    /// An event the platform delivers now.
+    pub(crate) fn arrival(&self) -> Arrival {
+        Arrival { at: romacs_display_protocol::frame_time::observe_platform_now(), generation: self.discard_generation() }
+    }
+
+    /// The current discard generation, 0 without an embedder that discards.
+    pub(super) fn discard_generation(&self) -> u64 {
+        self.input_interrupt.as_ref().map_or(0, |hook| hook.input_generation())
+    }
+}
+
+/// DELIVERY of EVENT, tagged with its GENERATION if a discard can drop it.
+pub(super) fn stamp_delivery(event: &InputEvent, delivery: Option<InputDelivery>, generation: u64) -> Option<InputDelivery> {
+    let delivery = delivery?;
+    Some(if generation != 0 && is_discardable_user_input(event) { delivery.with_generation(generation) } else { delivery })
+}
 
 /// Whether EVENT may be dropped when its queue is full: pointer motion,
 /// whose next motion replaces it.  Every other input event is lossless.

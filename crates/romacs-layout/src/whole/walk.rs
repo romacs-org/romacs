@@ -331,7 +331,7 @@ impl<'a> Walk<'a> {
         let (pen, ink, chrome) = (&mut self.pen, &mut self.ink, self.chrome);
         let area = chrome.area;
         let under = if kind == Break::Wrap { 0.0 } else { f32::from(self.sides.bottom) };
-        if self.end.visible_end == pen.start && top >= 0.0 && pen.y + pen.height + under <= area.height {
+        if self.end.visible_end == pen.start && pen.y + pen.height + under <= area.height {
             self.end.visible_end = next;
         }
         if kind == Break::End && top >= area.height { return; }

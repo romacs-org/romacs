@@ -71,5 +71,99 @@
         (apply #'draw event)
         (should (equal (cons what (blank-rows)) (cons what 1)))))))
 
+;; A reader who scrolled up and types is back at the end; a draft a program
+;; puts there while they read is not theirs.
+(ert-deftest romacs-agent-log-foot-typing-goes-back-to-the-end ()
+  (let ((config (current-window-configuration))
+        (chat (generate-new-buffer " *foot-typed*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-composer-active-p) (lambda () t))
+                  ((symbol-function 'romacs-agent-composer-fit) #'ignore))
+          (delete-other-windows)
+          (switch-to-buffer chat)
+          (romacs-agent-log-mode)
+          (let ((inhibit-read-only t)) (dotimes (_ 200) (insert "said\n")))
+          (setq romacs-agent-log--session (romacs-agent--make :id "typed" :harness 'claude :state 'idle)
+                romacs-agent-log--floating t
+                romacs-agent-log--end (copy-marker (point)) romacs-agent-log--input (copy-marker (point)))
+          (romacs-agent-log--separator t)
+          (let ((window (selected-window)) (composer (romacs-agent-composer-buffer chat)))
+            (goto-char 1)
+            (with-current-buffer composer (insert "put"))
+            (should (= (window-point window) 1))
+            (select-window (split-window))
+            (switch-to-buffer composer)
+            (insert "x")
+            (should (= (window-point window) (with-current-buffer chat (point-max))))))
+      (set-window-configuration config)
+      (kill-buffer chat))))
+
+;; What a scroll does, all of it.  Neither a region nor a search loses its
+;; point, up is never back, and a window nobody scrolled is left alone.
+(ert-deftest romacs-agent-log-foot-after-a-scroll ()
+  (dolist (row '(;; following moved shows used -> answer
+                 (t nil nil nil follow) (t nil t nil follow) (t down nil nil follow) (t down t t follow)
+                 (t t nil nil nil) (t t t nil nil) (t up t nil follow) (t up nil nil leave) (t up nil t leave)
+                 (nil nil nil nil nil) (nil nil t nil nil)
+                 (nil up nil nil leave) (nil down nil nil leave) (nil t nil nil nil)
+                 (nil down t nil return) (nil down t t nil)
+                 (nil up t nil nil) (nil t t nil nil)))
+    (should (equal (cons row (apply #'romacs-agent-log-foot--after-scroll (butlast row)))
+                   (cons row (car (last row)))))))
+
+;; The way a window went is told from where it was: not from there once that
+;; text is erased, nor from where it was in another buffer.
+(ert-deftest romacs-agent-log-foot-erased-text-tells-no-way ()
+  (let ((config (current-window-configuration)) (this-command 'mwheel-scroll))
+    (unwind-protect
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (let ((window (selected-window)))
+            (cl-flet ((draw () (dotimes (_ 90) (insert "said\n")))
+                      (way (start) (set-window-start window start) (romacs-agent-log-foot--moved window)))
+              (draw)
+              (romacs-agent-log-foot-start window 101 t)
+              (should (equal (mapcar #'way '(96 106 101)) '(up down nil)))
+              (erase-buffer)
+              (draw)
+              (should (eq (way 96) t))
+              (romacs-agent-log-foot-start window 101 t)
+              (should (eq (way 96) 'up))
+              (with-temp-buffer
+                (insert "elsewhere")
+                (set-window-buffer window (current-buffer))
+                (should (eq (romacs-agent-log-foot--moved window) t))))))
+      (set-window-configuration config))))
+
+;; Narrowed to an earlier turn, a chat shows no end of its own: a composer
+;; that grows and a key in it leave the window.
+(ert-deftest romacs-agent-log-foot-a-narrowed-chat-has-no-end ()
+  (let ((config (current-window-configuration))
+        (chat (generate-new-buffer " *foot-narrowed*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-composer--window-for) (lambda (_) (selected-window))))
+          (delete-other-windows)
+          (switch-to-buffer chat)
+          (romacs-agent-log-mode)
+          (let ((inhibit-read-only t)) (dotimes (_ 200) (insert "said\n")))
+          (setq romacs-agent-log--session (romacs-agent--make :id "narrowed" :harness 'claude :state 'idle)
+                romacs-agent-log--floating t
+                romacs-agent-log--end (copy-marker (point)) romacs-agent-log--input (copy-marker (point)))
+          (romacs-agent-log--separator t)
+          (narrow-to-region 1 21)
+          (goto-char 6)
+          (set-window-start nil 1)
+          (cl-flet ((stays () (should (equal (list (window-start) (point)) '(1 6)))))
+            (romacs-agent-log-foot-cover (selected-window) 40)
+            (stays)
+            (should (= (overlay-end romacs-agent-log-foot--overlay) (1+ (buffer-size))))
+            (romacs-agent-composer--to-end chat)
+            (stays)
+            (widen)
+            (romacs-agent-composer--to-end chat)
+            (should (= (point) (point-max)))))
+      (set-window-configuration config)
+      (kill-buffer chat))))
+
 (provide 'romacs-agent-log-foot-tests)
 ;;; romacs-agent-log-foot-tests.el ends here

@@ -165,7 +165,7 @@ fn redraws_are_owed_until_one_draws_every_transition_settled() {
     for (at, active) in [(FRAME, 2), (DURATION, 1)] {
         transitions.paint(&mut frame(1, &[("a", 2), ("b", 2)]), t0 + at);
         assert_eq!(transitions.active.len(), active);
-        assert_eq!(transitions.motion(), Motion::one_shot());
+        assert_eq!(transitions.motion(), Motion::every_refresh());
     }
     transitions.paint(&mut frame(1, &[("a", 2), ("b", 2)]), t0 + DURATION + MS);
     assert_eq!(transitions.motion(), Motion::default(), "no idle wakeups");
@@ -181,7 +181,7 @@ fn off_or_settled_nothing_eases() {
     let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
     transitions.settle();
     assert!(!transitions.is_active() && transitions.cells.is_empty(), "turned off, it settles at once");
-    assert_eq!(transitions.motion(), Motion::one_shot(), "and the settled colour is drawn");
+    assert_eq!(transitions.motion(), Motion::every_refresh(), "and the settled colour is drawn");
     transitions.paint(&mut frame(1, &[("ab", 2)]), t0 + FRAME);
     assert_eq!(transitions.motion(), Motion::default());
 }

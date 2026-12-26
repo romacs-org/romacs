@@ -32,7 +32,7 @@
                  (const :tag "Emoji" emoji))
   :group 'library-ui)
 
-(defface library-ui-heading '((t :inherit romacs-ui-section-heading))
+(defface library-ui-heading '((t :inherit romacs-ui-section-heading :height 1.2))
   "Face for Library section headings."
   :group 'library-ui)
 
@@ -56,20 +56,13 @@
   "The text of a tag in a result's row, quieter than its title."
   :group 'library-ui)
 
-(defface library-ui-row-selected '((t :inherit romacs-list-row))
-  "Full-row calm highlight surface for the selected result row."
-  :group 'library-ui)
-
 (defun library-ui--refresh-faces (&rest _)
-  "Derive Library chip, tag, and selected-row surfaces from the active theme."
+  "Derive Library chip and tag surfaces from the active theme."
   (when-let* ((bg (romacs-color-hex (face-background 'default nil t)))
               (fg (romacs-color-hex (face-foreground 'default nil t))))
     (let* ((light (romacs-ui-faces-light-p bg))
-           (active (or (romacs-color-hex (face-background 'romacs-list-row nil t))
-                       (romacs-color-band bg fg 1.25)))
            (fill (or (romacs-color-band bg fg (if light 1.28 1.18))
                      (romacs-color-mix bg fg (if light 0.16 0.12)))))
-      (romacs-faces-derive 'library-ui-row-selected (list :background active))
       (romacs-faces-derive 'library-ui-tag-surface
                            (list :background fill :foreground (romacs-color-mix fill fg 0.24)))
       (romacs-faces-derive 'library-ui-tag
@@ -103,11 +96,49 @@
           ;; A type the user made has a file's.
           (t (or (and res (romacs-icon res face)) (romacs-icon sym face) (romacs-icon 'document face) "")))))
 
+;;;; Room
+
+(defconst library-ui--spacing 0.35 "What a row has more than its text, in rows (`line-spacing').")
+
+(defconst library-ui--room 12 "The pixels over the text of a card, and under it.")
+
+(defun library-ui--boxes (at &optional text)
+  "The boxes at AT in TEXT or the buffer, the outermost first."
+  (let ((boxes (get-text-property at 'romacs-block text)))
+    (if (eq (car boxes) 'romacs-block) (list boxes) boxes)))
+
+(defun library-ui--roomy (cards)
+  "CARDS, or rows of them, each with room over and under its text.
+The innermost box of a row has it, and so do those that are round it."
+  (let ((at 0) (end (length cards)))
+    (while (setq at (text-property-not-all at end 'romacs-block nil cards))
+      (let* ((next (next-single-property-change at 'romacs-block cards end))
+             (boxes (mapcar (lambda (box) (cons (car box) (plist-put (copy-sequence (cdr box)) :bleed '(0 . 0))))
+                            (library-ui--boxes at cards)))
+             (inner (car (last boxes))))
+        (setcdr inner (plist-put (cdr inner) :pad (cons 0 library-ui--room)))
+        (put-text-property at next 'romacs-block boxes cards)
+        (setq at next)))
+    cards))
+
 ;;;; Texts
 
+(defun library-ui-zoom ()
+  "The steps this buffer's text is larger than the frame's (`text-scale-set')."
+  (if (bound-and-true-p text-scale-mode) text-scale-mode-amount 0))
+
 (defun library-ui-scale ()
-  "How large the screen's text is, 1 being the frame's own."
-  (if (bound-and-true-p text-scale-mode) (expt text-scale-mode-step text-scale-mode-amount) 1))
+  "How wide the screen's characters are, 1 being the frame's own.
+As its font has them, in whole pixels, and not as it was asked for."
+  (if (= (library-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width)))))
+
+(defun library-ui-margin ()
+  "The frame's columns at each side of what the screen shows, 2 of its own."
+  (* 2 (library-ui-scale)))
+
+(defun library-ui-drawn-width (columns)
+  "COLUMNS of the screen's text as the frame's, which a bar and a rule take."
+  (floor (* columns (library-ui-scale))))
 
 (defun library-ui-width ()
   "The columns the screen has: its narrowest window's, of its own size of text."
@@ -115,9 +146,14 @@
          (columns (if windows (apply #'min (mapcar #'window-body-width windows)) (frame-width))))
     (max 16 (floor columns (library-ui-scale)))))
 
+(defun library-ui-uneven-p ()
+  "Whether the screen's windows are not all as wide."
+  (cdr (seq-uniq (mapcar #'window-body-width (romacs-list-windows (current-buffer))))))
+
 (defun library-ui-height ()
-  "The lines the screen has: its tallest window's, 24 at least."
-  (seq-max (cons 24 (mapcar #'window-body-height (romacs-list-windows (current-buffer))))))
+  "The rows the screen has: its tallest window's, 24 at least."
+  (seq-max (cons 24 (mapcar (lambda (window) (/ (window-body-height window t) (default-line-height)))
+                            (romacs-list-windows (current-buffer))))))
 
 (defun library-ui--muted (text)
   "TEXT, muted."

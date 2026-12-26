@@ -167,7 +167,7 @@ impl RenderApp {
             // A retired primary can still send Destroyed after its replacement
             // has requested a grab. During startup the GPU owns the native id.
             None => self.frame_windows.is_primary_winit(window_id)
-                || self.gpu_startup.as_ref().is_some_and(|pending| pending.window_id() == window_id),
+                || self.gpu_startup.as_ref().is_some_and(|startup| startup.pending.window_id() == window_id),
         }
     }
 

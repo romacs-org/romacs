@@ -187,6 +187,7 @@ KEPT is `library-parts-kept''s and CURRENT the part the item was left in."
   "The episodes, lessons or chapters of an item of the Library.
 \\{library-ui-parts-mode-map}"
   :interactive nil
+  (setq-local line-spacing library-ui--spacing)
   (setq-local romacs-list-line-function #'library-ui-parts--line
               romacs-list-group-kind 'group
               romacs-list-stop-function (lambda (row) (eq (plist-get row :kind) 'part))

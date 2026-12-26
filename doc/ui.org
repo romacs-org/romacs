@@ -428,6 +428,12 @@ Text follows the fingers on a touchpad pixel by pixel, in files, chats and
 lists alike.  A mouse's wheel goes by whole lines, as before.  Each frame
 shows one step, all that the fingers moved since the last.
 
+A key that moves point among the rows that show leaves the text where the
+fingers left it.  A chat scrolled up, by however little, holds still while the
+agent goes on.  Scrolling back down to its end, typing in the composer or a
+command that goes there makes it follow again.  A region or a search under way
+keeps its point as the end comes into view.
+
 - =mouse-wheel-scroll-pixels= nil makes a touchpad scroll by whole lines too,
   one for each 50 pixels.
 - =(romacs-scroll-pixels PIXELS &optional WINDOW NOFORCE)= moves the text of a window
