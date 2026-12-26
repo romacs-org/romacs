@@ -122,13 +122,19 @@ backslash is text, not a link."
 COLUMNS: a column stays free, as a row as wide as its window wraps."
   (max 1 (- (* (1- columns) (frame-char-width)) (* 2 romacs-agent-log-message-pad))))
 
-(defun romacs-agent-log-images--image (file width lines)
-  "FILE's image within WIDTH pixels by LINES lines, never enlarged, in
-whole lines: (W ROWS FILE), W its width in pixels and ROWS its height in
-lines; nil when images cannot be shown or FILE's header gives no size."
+(defun romacs-agent-log-images--measured (file)
+  "FILE and the size of its image, (FILE . (W . H)), as its header gives it;
+nil when it gives none or images cannot be shown."
   (when-let* (((display-images-p))
               ((not (romacs-media-preview-file-p file)))
               (pixels (romacs-image-header-size file)))
+    (cons file pixels)))
+
+(defun romacs-agent-log-images--image (measured width lines)
+  "The image MEASURED, (FILE . (W . H)), within WIDTH pixels by LINES lines,
+never enlarged, in whole lines: (W ROWS FILE), W its width in pixels and
+ROWS its height in lines."
+  (pcase-let ((`(,file . ,pixels) measured))
     (let* ((line (default-line-height))
            ;; Whole lines, rounded down: a last row shorter than a line
            ;; would stand apart from the rest.
@@ -189,29 +195,28 @@ its row taller, which would cut through a taller image beside it."
      (romacs-agent-log-images--pack images width)
      "\n\n")))
 
-(defun romacs-agent-log-images--rows (files columns)
-  "The rows of the images FILES in a chat of COLUMNS, one piece that fits
-itself to another width; nil when none can be shown."
+(defun romacs-agent-log-images--rows (measured columns)
+  "The rows of the images MEASURED, (FILE . (W . H)) each, in a chat of
+COLUMNS: one piece that fits itself to another width, reading no file."
   (let ((width (romacs-agent-log-images--width columns)))
-    (when-let* ((images (delq nil (mapcar (lambda (file) (romacs-agent-log-images--image file width romacs-agent-log-image-lines))
-                                          files))))
-      (propertize (romacs-agent-log-images--stack images width)
-                  'romacs-agent-log-images (cons files columns) 'romacs-agent-log-fit #'romacs-agent-log-images--fit))))
+    (propertize (romacs-agent-log-images--stack
+                 (mapcar (lambda (one) (romacs-agent-log-images--image one width romacs-agent-log-image-lines)) measured)
+                 width)
+                'romacs-agent-log-images (cons measured columns) 'romacs-agent-log-fit #'romacs-agent-log-images--fit)))
 
 (defun romacs-agent-log-images--fit (at columns)
   "Lay the images around AT out again if COLUMNS ask for it; return their end."
   (let* ((laid (get-text-property at 'romacs-agent-log-images))
          (end (next-single-property-change at 'romacs-agent-log-images nil romacs-agent-log--end))
          (beg (previous-single-property-change end 'romacs-agent-log-images nil (point-min))))
-    (if-let* (((/= (cdr laid) columns)) (rows (romacs-agent-log-images--rows (car laid) columns)))
-        (progn
-          ;; What the transcript marks there: its box, its turn.
-          (cl-loop for (key value) on (text-properties-at beg) by #'cddr
-                   unless (memq key '(display romacs-agent-log-images romacs-agent-log-fit romacs-markdown-link-target))
-                   do (put-text-property 0 (length rows) key value rows))
-          (romacs-agent-log-quote--replace beg end rows)
-          (+ beg (length rows)))
-      end)))
+    (if (= (cdr laid) columns) end
+      (let ((rows (romacs-agent-log-images--rows (car laid) columns)))
+        ;; What the transcript marks there: its box, its turn.
+        (cl-loop for (key value) on (text-properties-at beg) by #'cddr
+                 unless (memq key '(display romacs-agent-log-images romacs-agent-log-fit romacs-markdown-link-target))
+                 do (put-text-property 0 (length rows) key value rows))
+        (romacs-agent-log-quote--replace beg end rows)
+        (+ beg (length rows))))))
 
 ;;; A sent message
 
@@ -220,15 +225,16 @@ itself to another width; nil when none can be shown."
 image links shown as their files' names, and ROWS their images' rows to
 draw under it, nil when it links none that can be shown.  The text is
 the message's still, for a copy or a search."
-  (let ((links (romacs-agent-log-images-links text)) (text (copy-sequence text)))
+  (let ((links (romacs-agent-log-images-links text)) (text (copy-sequence text)) (measured nil))
     (pcase-dolist (`(,beg ,end ,file) links)
       (add-text-properties beg end
                            (list 'romacs-markdown-link-target (cons (file-name-nondirectory file) file)
                                  'help-echo file) text)
-      (when (or (romacs-agent-log-images--image file 1 1) (romacs-media-preview-file-p file))
+      (when-let* ((image (romacs-agent-log-images--measured file))) (push image measured))
+      (when (or (assoc file measured) (romacs-media-preview-file-p file))
         (put-text-property beg end 'display (romacs-agent-log-images--label (file-name-nondirectory file)) text)))
     ;; The width is read only for a message that links an image.
-    (cons text (and links (romacs-agent-log-images--rows (mapcar #'cl-third links) (romacs-agent-log-fit-width))))))
+    (cons text (and measured (romacs-agent-log-images--rows (nreverse measured) (romacs-agent-log-fit-width))))))
 
 ;;; The composer
 

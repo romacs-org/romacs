@@ -66,7 +66,7 @@ reads none)."
   (romacs-agent-log-images-tests--with
     (romacs-agent-log-tests--with
       (let ((columns 100))
-        (cl-letf (((symbol-function 'romacs-image-header-size) (lambda (_) '(4000 . 400)))
+        (cl-letf (((symbol-function 'romacs-image-header-size) (lambda (file) (and (file-exists-p file) '(4000 . 400))))
                   ((symbol-function 'romacs-agent-log-fit-width) (lambda () columns)))
           (cl-flet ((widths ()
                       ;; Each row's, and that the message's box is under it.
@@ -82,6 +82,8 @@ reads none)."
             (draw :type 'delta :text "Seen.")
             (let ((wide (widths)) (text (buffer-string)))
               (should wide)
+              ;; Its size is kept: the file may be gone since.
+              (delete-file shot)
               (setq columns 40)
               (romacs-agent-log-fit-again)
               (should (<= (apply #'max (widths)) (romacs-agent-log-images--width 40)))
