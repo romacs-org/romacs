@@ -48,10 +48,11 @@ have one, each shown in its window alone: ((WINDOW . OVERLAY) ...).")
 (defun romacs-list-select-setup (function)
   "Show the row at point of this buffer as a box, in each window showing it.
 FUNCTION says which: it is called with point where a window's is, with
-non-nil for the selected window's, and with the window.  It returns (START END BLOCK), the row's
-bounds and its `romacs-block', whose `:id' is the row's own, and may add a
-face for what it covers.  It returns nil where there is no row.  It runs
-after each command, so there it should be quick: nothing else is done.
+non-nil for the selected window's, and with the window.  It returns
+\(START END BLOCK), the row's bounds and its `romacs-block', whose `:id' is
+the row's own, and may add a face for what it covers.  It returns nil where
+there is no row.  It runs after each command, so there it should be quick:
+nothing else is done.
 A view that draws itself anew without a command then calls
 `romacs-list-highlight'.  Leaving the major mode ends it, and so does a
 FUNCTION of nil."
