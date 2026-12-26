@@ -113,7 +113,7 @@ fn insert_one(cx: &mut Leaf<'_>, saved: &mut [Value], overlays: Value) -> std::r
     };
     // The last argument of an insertion that runs nothing after it.
     let last = ARGS + next + 1 == saved.len() && kind & SELF_INSERT == 0;
-    let resume = if last { Resume::InsertReturn } else { Resume::InsertNext };
+    let resume = if last { Resume::Nil } else { Resume::InsertNext };
     change::after(cx, start, point, 0, saved[3], saved[4], overlays, resume, saved)
 }
 
@@ -184,7 +184,7 @@ fn delete_one(cx: &mut Leaf<'_>, caller: &[Value], preserve: Value, overlays: Va
     let to = zv.min(from + position(caller[1])?);
     let text = cx.delete_change(from, to, extract)?;
     let result = if extract { text } else { Value::NIL };
-    match change::after(cx, from, from, to - from, Value::NIL, Value::NIL, overlays, Resume::DeleteDone, &[result])? {
+    match change::after(cx, from, from, to - from, Value::NIL, Value::NIL, overlays, Resume::Saved, &[result])? {
         Entered::Called(step) => Ok(step),
         Entered::Done(..) => Ok(Step::Done(result)),
     }

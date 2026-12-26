@@ -22,6 +22,13 @@ impl Leaf<'_> {
     }
     /// Hold the current buffer for the next `Step::Call`'s activation.
     pub(crate) fn hold_current_buffer(&mut self) { self.vm.hold_current_buffer() }
+    /// Make BUFFER, a change's own, current again after a hook that may have
+    /// left another; an error when the hook killed it.
+    pub(crate) fn return_to_buffer(&mut self, buffer: Value) -> std::result::Result<(), Fault> {
+        if !self.vm.live_buffer_value(buffer) { return Err(Fault::Error("Marker does not point anywhere".into())); }
+        if self.vm.buffer_cell() != buffer { self.vm.set_buffer_cell(buffer); }
+        Ok(())
+    }
     pub(crate) fn hold_is_live(&self, at: usize) -> bool { self.vm.hold_is_live(at) }
     pub(crate) fn held_position(&self, at: usize) -> std::result::Result<i64, Fault> {
         self.vm.held_position(at).map_err(Fault::Error)
@@ -37,6 +44,8 @@ impl Leaf<'_> {
         };
         // HOST(dynamic:saved): pops the hold read above; its release frees an anchor, no saved value
         self.vm.mutator.dynamic.pop();
+        // Made by this very step, it opens no activation with it.
+        self.vm.mutator.step_bound = self.vm.mutator.step_bound.saturating_sub(1);
         self.vm.release_hold(hold, payload, owner).map_err(Fault::Error)
     }
     /// Unbind what this body bound for an activation it opens no more.
