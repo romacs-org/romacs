@@ -6,6 +6,8 @@ import compat_ert
 from ert_report import ReportError, parse_report
 import impact
 
+CRASHED = 'abnormal ERT process exit'  # What parse_report says of a host that ended by a signal or an error.
+
 
 def every(root):
     """Every ERT file under ROOT."""
@@ -29,13 +31,15 @@ def unexpected(output, status):
 
 
 def outcome(root, result):
-    """(tests run, failed ones) of a file's RESULT. A crash or a hang is a failure of the test it was in."""
-    path, status = result['path'], result['status']
+    """(tests run, failed ones, those without a verdict) of a file's RESULT. A crash or a hang is a failure of the
+    test it was in. A hang, a report that is not whole and a full disk leave the others unjudged."""
+    path, status, reason = result['path'], result['status'], result['reason']
     name = path.relative_to(root) if path.is_relative_to(root) else path
-    if status in ('incomplete', 'timeout'):
-        return 0, [f"{name} {' '.join(unexpected(result['output'], None))}: {result['reason']}"]
+    if status in ('timeout', 'incomplete'):
+        why = [f"{name} {' '.join(unexpected(result['output'], None))}: {reason}"]
+        return 0, why if status == 'timeout' or reason == CRASHED else [], [] if reason == CRASHED else why
     failed = unexpected(result['output'], 1) if status == 'fail' else []
-    return result['selected'] - result['skipped'], [f'{name} {test}' for test in failed]
+    return result['selected'] - result['skipped'], [f'{name} {test}' for test in failed], []
 
 
 def run(root, files, binary, store, logs, jobs, interrupted):
@@ -51,4 +55,5 @@ def run(root, files, binary, store, logs, jobs, interrupted):
         for name in tree:
             del os.environ[name]
     outcomes = [outcome(root, result) for result in results]
-    return sum(ran for ran, _ in outcomes), [name for _, failed in outcomes for name in failed]
+    failed, unjudged = ([name for each in outcomes for name in each[column]] for column in (1, 2))
+    return sum(each[0] for each in outcomes), failed, unjudged

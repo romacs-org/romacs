@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / 'tools/lib'))
 import python_tests  # noqa: E402
 
 PACKAGES = {'romacs-vm': [], 'romacs-vm-gui': ['romacs-vm'], 'romacs-vm-test-build': [], 'romacs-json': []}
+LISP_TEST = 'test/romacs/lisp/thing-tests.el'
 GREEN = [['romacs-vm', 'works', None]]
 # Every command of a run comes here by the name of the program it asked for.
 STUB = '''#!%s
@@ -31,12 +33,15 @@ if name == 'romacs-vm-gui':
         store.mkdir(parents=True, exist_ok=True)
         (store / 'w.rwi').touch()
         sys.exit()
-    if plant.get('ert') == 'crash':
-        os.abort()
-    good = plant.get('ert') != 'fail'
+    ert = plant.get('ert')
+    good = ert != 'fail'
+    if ert in ('silent', 'full'):
+        sys.exit('No space left on device' if ert == 'full' else 0)
     for row in (dict(event='selected', names=['t']), dict(event='started', test='t'),
                 dict(event='result', test='t', outcome='passed' if good else 'failed', as_expected=good, vacuous_void_function=[])):
-        print('ERT-SCOREBOARD', json.dumps(row))
+        print('ERT-SCOREBOARD', json.dumps(row), flush=True)
+        if ert == 'crash' and row['event'] == 'started':
+            os.abort()
     print(f'Ran 1 tests, {int(good)} results as expected, {int(not good)} unexpected (now, 0.1 sec)')
     print('ERT-SCOREBOARD', json.dumps(dict(event='done')))
     sys.exit(not good)
@@ -139,7 +144,7 @@ class Runner(unittest.TestCase):
         self.env = dict(
             PATH=os.environ['PATH'], HOME=str(self.root / 'cache'), XDG_CACHE_HOME=str(self.root / 'cache'),
             XDG_CONFIG_HOME=str(self.root / 'config'), DISPLAY=':99', WAYLAND_DISPLAY='none', DBUS_SESSION_BUS_ADDRESS='none',
-            ROMACS_RUNTIME_ROOT='/none', LD_LIBRARY_PATH='/caller/lib', ROMACS_CEF_SEARCH_PATH='/caller/cef',
+            ROMACS_RUNTIME_ROOT='/none', LD_LIBRARY_PATH='/nix/lib', LIBRARY_PATH='/caller/lib', ROMACS_CEF_SEARCH_PATH='/caller/cef',
             **{name: str(self.root / 'bin') for name in ('ROMACS_TOOLCHAIN_BIN', 'ROMACS_NEXTEST_BIN', 'ROMACS_DISPLAY_TOOLS')},
             ROMACS_TEST_LABWC=str(tools['labwc']), ROMACS_TEST_WTYPE=str(tools['wtype']), ROMACS_SCCACHE=str(tools['sccache']),
             ROMACS_GATE_FONTCONFIG=str(self.root / 'bin/fonts.conf'))
@@ -183,13 +188,13 @@ class Runner(unittest.TestCase):
                           ('clippy', 'passed', 0)])
         self.assertRegex(result['commit'] + result['tree'], '^[0-9a-f]{80}$')
         self.assertFalse(result['dirty'])
-        self.assertEqual(self.expression(), 'all()')
+        self.assertEqual(self.expression(), 'all() - package(romacs-gui-oracle)')
         call, = self.calls('nextest')
         self.assertIn('--test=all', call['args'])
         self.assertIn('--bins', self.calls('build')[1]['args'])  # The programs beside the editor.
         env = call['env']
-        self.assertFalse({'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'ROMACS_RUNTIME_ROOT'} & env.keys())
-        self.assertEqual([env[name] for name in ('ROMACS_NO_OWN_PAGES', 'ROMACS_BASE', 'LD_LIBRARY_PATH', 'ROMACS_CEF_SEARCH_PATH')],
+        self.assertFalse({'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'ROMACS_RUNTIME_ROOT', 'LD_LIBRARY_PATH'} & env.keys())
+        self.assertEqual([env[name] for name in ('ROMACS_NO_OWN_PAGES', 'ROMACS_BASE', 'LIBRARY_PATH', 'ROMACS_CEF_SEARCH_PATH')],
                          ['1', 'beta', '/caller/lib', '/caller/cef'])
         for name in ('HOME', 'XDG_RUNTIME_DIR', 'TMPDIR'):
             self.assertTrue(env[name].startswith(f'{self.root}/cache/rt-'), name)
@@ -197,6 +202,7 @@ class Runner(unittest.TestCase):
     def test_a_failing_test_of_each_suite_fails_the_run_by_name(self):
         """A failure in one suite that another's success, or a later stage, hides."""
         write(self.root, 'tools/tests/test_plant.py', PYTHON_TEST % False)
+        git(self.root, 'commit', '-am', 'plant')
         self.plant(rust=[*GREEN, ['romacs-vm', 'fails', 'test failure with exit code 101']], ert='fail', clippy=101)
         failed = {stage['stage']: stage['failed'] for stage in self.run_test(1, 'full')['stages']}
         self.assertEqual(failed['rust'], ['romacs-vm fails: test failure with exit code 101'])
@@ -204,14 +210,57 @@ class Runner(unittest.TestCase):
         self.assertEqual(failed['python'], ['tools/tests/test_plant.py'])
         self.assertEqual(len(failed['clippy']), 1)
 
-    def test_a_crash_and_a_hang_are_failed_tests_beside_the_others(self):
+    def test_a_crash_is_a_failed_test_beside_the_others(self):
         """A test that ends its process read as a broken run, which would hide the ordinary failures."""
-        self.plant(rust=[['romacs-vm', 'fails', 'test failure with exit code 101'], ['romacs-vm', 'crashes', 'test abort'],
-                         ['romacs-vm', 'hangs', 'test timeout']], ert='crash')
-        _, rust, ert = self.run_test(1, 'only', 'all()', 'test/romacs/lisp/thing-tests.el')['stages']
-        self.assertEqual([name.split(':')[0] for name in rust['failed']], ['romacs-vm fails', 'romacs-vm crashes', 'romacs-vm hangs'])
-        self.assertEqual(len(ert['failed']), 1)
-        self.assertIn('thing-tests.el', ert['failed'][0])
+        self.plant(rust=[['romacs-vm', 'fails', 'test failure with exit code 101'], ['romacs-vm', 'crashes', 'test abort']], ert='crash')
+        _, rust, ert = self.run_test(1, 'only', 'all()', LISP_TEST)['stages']
+        self.assertEqual([name.split(':')[0] for name in rust['failed']], ['romacs-vm fails', 'romacs-vm crashes'])
+        self.assertEqual([name.split(':')[0] for name in ert['failed']], [f'{LISP_TEST} t'])
+
+    def test_a_time_limit_is_a_failed_test_of_an_incomplete_run(self):
+        """A hang that hides the other failures or the suites after it, or that reads as a judged run."""
+        self.plant(rust=[['romacs-vm', 'fails', 'test failure with exit code 101'], ['romacs-vm', 'hangs', 'test timeout']])
+        result = self.run_test(2, 'only', 'all()', LISP_TEST)
+        self.assertEqual(len(result['stages'][1]['failed']), 2)
+        self.assertEqual(result['reason'], 'rust: romacs-vm hangs: test timeout')
+        self.assertEqual(result['stages'][2]['verdict'], 'passed')
+
+    def test_an_ert_file_without_a_report_or_room_for_one_is_incomplete(self):
+        """A host that says nothing, or whose disk is full, blamed on the Lisp."""
+        for plant, why in (('silent', 'incomplete ERT report'), ('full', 'storage ran out')):
+            with self.subTest(plant=plant):
+                self.plant(rust=GREEN, ert=plant)
+                result = self.run_test(2, 'only', LISP_TEST)
+                self.assertIn(why, result['reason'])
+                self.assertEqual(result['stages'][1]['failed'], [])
+
+    def test_a_python_file_without_a_test_is_incomplete(self):
+        for text in ('import unittest\n', "import unittest\nclass T(unittest.TestCase):\n    @unittest.skip('')\n    def test_it(self): 0\n"):
+            write(self.root, 'tools/tests/test_plant.py', text)
+            result = self.run_test(2, 'only', 'tools/tests/test_plant.py')
+            self.assertIn('test_plant.py: no test ran', result['reason'])
+            self.assertEqual(result['stages'][0]['failed'], [])
+
+    def test_a_changed_package_without_a_matching_test_is_incomplete(self):
+        write(self.root, 'crates/romacs-json/src/lib.rs', '// changed\n')
+        self.plant(rust=[])
+        self.assertIn('no Rust test matches', self.run_test(2, 'quick')['reason'])
+
+    def test_a_changed_python_test_that_a_rust_test_runs_runs_there(self):
+        """An edited test that neither suite takes."""
+        path = 'tools/tests/test_module_ert.py'
+        term = '((binary_id(romacs-vm-gui::all)) & test(/^module_ert::/))'
+        write(self.root, path, 'import unittest  # changed\n')
+        self.run_test(0, 'quick')
+        self.assertTrue(self.expression().endswith(f')) + {term}'), self.expression())
+        (self.root / 'calls.jsonl').unlink()
+        self.assertEqual([stage['stage'] for stage in self.run_test(0, 'only', path)['stages']], ['build', 'rust'])
+        self.assertEqual(self.expression(), term)
+
+    def test_a_stop_while_the_run_cleans_up_is_never_green(self):
+        write(self.root, 'bin/chmod', '#!/bin/sh\nkill -TERM $PPID\n')
+        (self.root / 'bin/chmod').chmod(0o755)
+        self.assertEqual(self.run_test(2, 'only', 'all()')['reason'], 'stopped by SIGTERM')
 
     def test_a_run_without_results_is_incomplete(self):
         """A mistyped name, a killed Nextest, a missing report or a failure without a name that ends green."""
@@ -230,6 +279,7 @@ class Runner(unittest.TestCase):
 
     def test_everything_missing_is_named_at_once(self):
         write(self.root, 'tools/fetch-test-fixtures', 'raise SystemExit(1)')
+        git(self.root, 'commit', '-am', 'plant')
         result = self.run_test(2, 'full', ROMACS_SCCACHE='/none', ROMACS_TEST_LABWC='/none')
         for name in ('sccache', 'labwc', 'fixtures'):
             self.assertIn(name, result['reason'])
@@ -248,8 +298,14 @@ class Runner(unittest.TestCase):
         write(self.root, 'crates/romacs-vm/src/lib.rs', '// changed\n')
         write(self.root, 'lisp/thing.el', "(provide 'thing) ; changed\n")
         write(self.root, 'doc/a.org', '')
-        result = self.run_test(0, 'changed')  # Before a commit, which the result says.
-        self.assertTrue(result['dirty'])
+        result = self.run_test(2, 'changed')
+        self.assertIn('commit the changes', result['reason'])
+        self.assertEqual((result['dirty'], result['stages']), (True, []))
+        git(self.root, 'checkout', '-b', 'lane')
+        git(self.root, 'add', '.')
+        git(self.root, 'commit', '-m', 'change')
+        result = self.run_test(0, 'changed')
+        self.assertFalse(result['dirty'])
         self.assertEqual(self.expression(), 'rdeps(/^(romacs-vm|romacs-vm-test-build)$/)')
         self.assertEqual([stage['stage'] for stage in result['stages']], ['build', 'rust', 'ert', 'python', 'clippy', 'romacs-lint'])
         clippy, = self.calls('clippy')
@@ -258,7 +314,7 @@ class Runner(unittest.TestCase):
     def test_quick_leaves_out_the_display_and_slow_tests_and_says_so(self):
         write(self.root, 'crates/romacs-json/src/lib.rs', '// changed\n')
         result = self.run_test(0, 'quick', 'HEAD')
-        self.assertTrue(self.expression().startswith('(rdeps(/^(romacs-json)$/)) - group(graphics) - ('))
+        self.assertTrue(self.expression().startswith('((rdeps(/^(romacs-json)$/)) - group(graphics) - ('))
         self.assertIn('batch_probes_scale_within_their_budgets', self.expression())
         self.assertEqual([stage['stage'] for stage in result['stages']], ['build', 'rust', 'clippy'])
         self.assertIn('not run', result['notes'][-1])
@@ -272,7 +328,7 @@ class InProcess(unittest.TestCase):
         self.run = self.tool.Run('only', Path(self.enterContext(tempfile.TemporaryDirectory())), 'none')
 
     def judged(self, reason=None):
-        return self.tool.judge('only', self.run.result['stages'], reason, self.run.cancelled)
+        return self.tool.judge(self.run.result['stages'], reason, self.run.cancelled)
 
     def test_a_cancel_while_a_command_starts_is_never_green(self):
         spawn = subprocess.Popen
@@ -288,29 +344,70 @@ class InProcess(unittest.TestCase):
         self.assertEqual(self.judged()[:2], ('incomplete', 2))
 
     def test_a_cancel_after_the_last_stage_is_never_green(self):
-        self.run.stage('rust', lambda: (1, []))
+        self.run.stage('rust', lambda: (1, [], []))
         self.assertEqual(self.judged(), ('passed', 0, None))
         self.run.stop(signal.SIGINT, None)
         self.assertEqual(self.judged(), ('incomplete', 2, 'stopped by SIGINT'))
 
     def test_a_kill_for_memory_is_incomplete_though_the_tests_passed(self):
-        with mock.patch.object(self.tool, 'counter', side_effect=[0, 1]), self.assertRaisesRegex(RuntimeError, 'out of memory'):
-            self.run.stage('rust', lambda: (1, []))
+        with mock.patch.object(self.tool, 'oom_kills', side_effect=[0, 1]), self.assertRaisesRegex(RuntimeError, 'out of memory'):
+            self.run.stage('rust', lambda: (1, [], []))
 
     def test_a_failed_measurement_is_never_green_and_hides_no_failure(self):
         """An unread count of kills taken for none, or put in the place of a failure or of a stage's own reason."""
-        with mock.patch.object(self.tool.stage_usage, 'counter', return_value=None), \
-             mock.patch.object(self.tool.Path, 'exists', return_value=True):
-            with self.assertRaisesRegex(RuntimeError, 'does not say'):
-                self.run.stage('rust', lambda: (1, []))
+        with mock.patch.object(self.tool, 'oom_kills', return_value=None):
             with self.assertRaisesRegex(RuntimeError, 'its own reason'):
                 self.run.stage('ert', mock.Mock(side_effect=RuntimeError('its own reason')))
-            self.run.stage('python', lambda: (2, ['one']))
-        self.assertEqual(self.judged(), ('failed', 1, None))
+            self.run.stage('rust', lambda: (2, ['one'], []))
+        self.assertEqual(self.run.result['stages'][1]['failed'], ['one'])
+        self.assertEqual(self.judged()[:2], ('incomplete', 2))
+        self.assertIn('its cgroup does not say', self.judged()[2])
+
+    def test_kills_are_unknown_only_where_something_counts_them(self):
+        """A failed read taken for no kill, or a host without the accounting for a failed read."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with mock.patch.object(self.tool.stage_usage, 'CGROUPS', root), \
+             mock.patch.object(self.tool.stage_usage, 'cgroup_path', return_value=root / 'job') as path:
+            self.assertEqual(self.tool.oom_kills(), 0)  # No cgroup v2.
+            write(root, 'cgroup.controllers', 'cpu memory\n')
+            self.assertIsNone(self.tool.oom_kills())
+            write(root, 'job/cgroup.controllers', 'cpu\n')
+            self.assertEqual(self.tool.oom_kills(), 0)
+            write(root, 'job/cgroup.controllers', 'cpu memory\n')
+            self.assertIsNone(self.tool.oom_kills())
+            for text, count in (('oom 1\noom_kill 3\n', 3), ('oom_kill x\n', None)):
+                write(root, 'job/memory.events', text)
+                self.assertEqual(self.tool.oom_kills(), count)
+            path.return_value = None
+            self.assertIsNone(self.tool.oom_kills())
+            path.return_value = root  # The host's own root counts none.
+            self.assertEqual(self.tool.oom_kills(), 0)
+
+    def test_the_report_has_one_run_at_a_time(self):
+        """A run that reads the report of another in its checkout."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        other, order = self.tool.Run('only', self.run.out, 'none'), []
+
+        def second():
+            with other.report() as report:
+                order.append(('second', report.exists()))
+        with mock.patch.object(self.tool, 'ROOT', root):
+            with self.run.report() as report:
+                thread = threading.Thread(target=second)
+                thread.start()
+                report.write_text('first')
+                thread.join(0.5)
+                order.append(('first', report.read_text()))
+            thread.join(30)
+            self.assertEqual(order, [('first', 'first'), ('second', False)])
+            with self.run.report():
+                other.stop(signal.SIGTERM, None)
+                second()  # A stopped run waits for nothing.
 
     def test_nothing_run_is_incomplete(self):
-        self.run.stage('ert', lambda: (0, []))
-        self.assertEqual(self.judged(), ('incomplete', 2, 'no test ran'))
+        self.assertEqual(self.judged(), ('incomplete', 2, 'nothing to run'))
+        self.run.stage('ert', lambda: (0, [], []))
+        self.assertEqual(self.judged(), ('incomplete', 2, 'ert: no test ran'))
 
     def test_a_scope_is_started_once_and_only_without_a_limit(self):
         """A second scope, which would leave the limit the caller set."""
@@ -331,7 +428,7 @@ class InProcess(unittest.TestCase):
 
     def test_what_no_rule_places_reaches_everything(self):
         """A build or data file whose change selects no test."""
-        for path in ('Cargo.lock', '.config/nextest.toml', 'crates/vendor/mupdf/build.rs', 'etc/a', 'lisp/bundled.json', 'tools/test',
+        for path in ('Cargo.lock', '.config/nextest.toml', 'crates/romacs-json/Cargo.toml', 'crates/vendor/mupdf/build.rs', 'etc/a', 'lisp/bundled.json', 'tools/test',
                      'test/romacs/lisp/romacs-browser-resources/stub-helper.py'):
             self.assertIsNone(self.tool.reached([path, 'doc/testing.md'], False)[0], path)
         self.assertEqual(self.tool.reached(['doc/testing.md', 'tools/tests/gate_test.py'], False)[:2], (set(), []))
