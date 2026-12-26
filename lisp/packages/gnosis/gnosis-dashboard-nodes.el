@@ -206,18 +206,23 @@ Isolated nodes have no backlinks, no forward links, and no themata links."
 				collect id)))
     (gnosis-dashboard-nodes--show-results isolated-ids "No isolated nodes found")))
 
+(defun gnosis-dashboard-nodes--titled (query nodes)
+  "The ids of NODES, (ID TITLE) rows, whose title has QUERY in it.
+Case and accents do not count."
+  (cl-loop with query = (romacs-search-fold query)
+           for (id title) in nodes
+           when (string-search query (romacs-search-fold title))
+           collect id))
+
 (defun gnosis-dashboard-nodes-search-by-title (query)
   "Search ALL nodes by title for QUERY.
-Searches the database for nodes whose titles contain the search term."
+Searches the database for nodes whose titles contain the search term,
+whatever its case and accents."
   (interactive "sSearch all nodes by title: ")
   (when (string-empty-p query)
     (user-error "Search query cannot be empty"))
   (let* ((all-nodes (gnosis-select '[id title] 'nodes))
-         (matching-ids (cl-loop for node in all-nodes
-				for id = (nth 0 node)
-				for title = (nth 1 node)
-				when (string-match-p (regexp-quote query) title)
-				collect id)))
+         (matching-ids (gnosis-dashboard-nodes--titled query all-nodes)))
     (gnosis-dashboard-nodes--show-results
      matching-ids (format "No nodes found with title matching '%s'" query))))
 
@@ -237,11 +242,7 @@ Only searches within currently displayed nodes."
              '[id title] 'nodes
              `(in id ,(vconcat
                        gnosis-dashboard-nodes-current-ids))))
-           (matching-ids (cl-loop for node in current-nodes
-				  for id = (nth 0 node)
-				  for title = (nth 1 node)
-				  when (string-match-p (regexp-quote query) title)
-				  collect id)))
+           (matching-ids (gnosis-dashboard-nodes--titled query current-nodes)))
       (gnosis-dashboard-nodes--show-results
        matching-ids (format "No nodes in current view match '%s'" query)))))
 

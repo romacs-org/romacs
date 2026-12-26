@@ -15,12 +15,22 @@
 
 ;;;; Keymaps, in place
 
-(defun romacs-live--keymap-variables (entry)
-  "The variables a load-history ENTRY defines whose value is a keymap list."
-  (delete-dups
-   (cl-loop for item in (cdr entry)
-            when (and (symbolp item) (boundp item) (keymapp (default-value item)) (consp (default-value item)))
-            collect item)))
+(defun romacs-live--keymap-variables (entry forms)
+  "The variables whose value is a keymap list that ENTRY's file makes.
+ENTRY is the file's in `load-history'.  `define-derived-mode' says its
+mode's map there too, whoever made it: a map another file's entry has is
+this file's only when its forms, which the function FORMS returns, give it
+a value."
+  (let ((maps (delete-dups
+               (cl-loop for item in (cdr entry)
+                        when (and (symbolp item) (boundp item) (keymapp (default-value item)) (consp (default-value item)))
+                        collect item)))
+        (valued :unread))
+    (cl-remove-if (lambda (var)
+                    (and (cl-some (lambda (other) (and (not (eq other entry)) (memq var (cdr other)))) load-history)
+                         (progn (when (eq valued :unread) (setq valued (romacs-live-forms-valued (funcall forms))))
+                                (not (memq var valued)))))
+                  maps)))
 
 (defun romacs-live--substitute-in (map pairs seen)
   "Make every NEW of PAIRS ((NEW . OLD) ...) held in MAP's cells OLD."
@@ -57,12 +67,12 @@ minor modes' map lists and the function cells of the file's prefix commands."
     (dolist (cell alist)
       (when-let* ((old (and (consp cell) (cdr (assq (cdr cell) pairs))))) (setcdr cell old)))))
 
-(defun romacs-live--before-keymaps (entry defaults)
-  "The keymap variables ENTRY's file defines, each (VARIABLE OLD USER KNOWN):
+(defun romacs-live--before-keymaps (variables defaults)
+  "The keymap VARIABLES a file makes, each as (VARIABLE OLD USER KNOWN):
 its map, the user's bindings in it (from DEFAULTS, an alist of variable to
 its library's bindings, or :unknown: then all it has) and whether those are
 known."
-  (cl-loop for var in (romacs-live--keymap-variables entry)
+  (cl-loop for var in variables
            collect (let* ((old (default-value var))
                           (default (and (listp defaults) (assq var defaults))))
                      (list var old (romacs-live-forms-user-bindings (romacs-live-forms-keymap-flat old t) (cdr default))

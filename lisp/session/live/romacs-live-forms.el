@@ -107,6 +107,12 @@ forms that define nothing, in order."
               (t (push (puthash key (cons key form) cells) definitions)))))
     (cons (nreverse definitions) (nreverse others))))
 
+(defun romacs-live-forms-valued (forms)
+  "The variables FORMS give a value: a bare (defvar VAR) gives none."
+  (cl-loop for form in forms
+           when (or (eq (car-safe form) 'defvar-keymap) (romacs-live-forms-initial form))
+           collect (cadr form)))
+
 (defun romacs-live-forms--table (alist)
   "ALIST as a table of its keys, compared with `equal'."
   (let ((table (make-hash-table :test #'equal :size (length alist))))
