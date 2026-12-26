@@ -43,7 +43,7 @@ impl ApplicationHandler for RenderApp {
         if self
             .gpu_startup
             .as_ref()
-            .is_some_and(|pending| pending.window_id() == window_id)
+            .is_some_and(|startup| startup.pending.window_id() == window_id)
         {
             if let WindowEvent::SurfaceResized(size) = &event {
                 self.observe_pending_content(*size);
@@ -59,8 +59,10 @@ impl ApplicationHandler for RenderApp {
                     .request_shutdown(super::state::RenderShutdownReason::StartupCancelled);
                 self.handle_exiting();
                 event_loop.exit();
+                return;
             }
             // Read current size/scale from the native window upon completion.
+            if let Some(startup) = &mut self.gpu_startup { startup.input.hold(event); }
             return;
         }
         self.handle_window_event(event_loop, window_id, event);

@@ -1,7 +1,7 @@
 use super::RenderApp;
 use super::frame_sched::{FrameCoordinator, NativeWindowId, PacingAction};
 use super::frame_windows::{FrameLifecycle, enable_text_input};
-use super::gpu_startup::PendingGpu;
+use super::gpu_startup::{GpuStartup, PendingGpu};
 use super::state::RenderGpuContext;
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_renderer_wgpu::shader_surface_cache::ShaderRate;
@@ -94,7 +94,7 @@ impl RenderApp {
         let proxy = event_loop.create_proxy();
         match PendingGpu::start(Arc::clone(window), descriptor, proxy, &mut self.gpu_workers) {
             Ok(pending) => {
-                self.gpu_startup = Some(pending);
+                self.gpu_startup = Some(pending.into());
                 self.observe_pending_content(phys);
             }
             Err(error) => self.startup_error = Some(error),
@@ -212,17 +212,16 @@ impl RenderApp {
     /// False if startup failed and this pass must stop. A pending result
     /// still lets the loop service CPU commands.
     fn poll_gpu_startup(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
-        if let Some(pending) = self.gpu_startup.take() {
+        if let Some(GpuStartup { pending, input }) = self.gpu_startup.take() {
             match pending.poll(&event_loop.create_proxy(), &mut self.gpu_workers) {
                 Ok(super::gpu_startup::GpuPoll::Pending(pending)) => {
-                    self.gpu_startup = Some(pending);
+                    self.gpu_startup = Some(GpuStartup { pending, input });
                 }
                 Ok(super::gpu_startup::GpuPoll::Ready(prepared)) => {
-                    // X11 may already have focused the mapped window while the
-                    // pending handler was withholding keyboard input.
-                    let focused = prepared.window.has_focus().then(|| prepared.window.id());
+                    let (window, focused) = (prepared.window.id(), prepared.window.has_focus());
                     self.install_wgpu(prepared);
-                    if let Some(window) = focused { self.handle_native_focus(window, true); }
+                    // Before the loop dispatches anything newer.
+                    self.replay_startup_input(window, input.into_events(focused));
                 }
                 Err(error) => {
                     self.startup_error = Some(error);
@@ -450,8 +449,8 @@ impl RenderApp {
     }
 
     pub(super) fn observe_pending_content(&mut self, surface: winit::dpi::PhysicalSize<u32>) {
-        if let Some(pending) = &self.gpu_startup {
-            let window = pending.window();
+        if let Some(startup) = &self.gpu_startup {
+            let window = startup.pending.window();
             let (width, height) = super::state::emacs_pixels_from_window_size(
                 surface.width,
                 surface.height,

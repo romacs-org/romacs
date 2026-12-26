@@ -52,10 +52,10 @@ impl RenderApp {
     /// Replay its title and fullscreen state without requesting a resize.
     fn replay_pending_primary(&self, frame: FrameRef) {
         if self.frame_windows.is_primary_frame_id(frame.raw_id())
-            && let Some(pending) = &self.gpu_startup
+            && let Some(startup) = &self.gpu_startup
             && let Some(primary) = self.frame_windows.primary_window()
         {
-            primary.replay_pending_native_state(self.comms.pixel_policy, pending.window());
+            primary.replay_pending_native_state(self.comms.pixel_policy, startup.pending.window());
         }
     }
 

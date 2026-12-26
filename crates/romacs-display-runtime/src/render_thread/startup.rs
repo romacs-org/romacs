@@ -122,7 +122,7 @@ impl ApplicationHandler for StartingApp {
             if app
                 .gpu_startup
                 .as_ref()
-                .is_some_and(|pending| pending.window_id() == id)
+                .is_some_and(|startup| startup.pending.window_id() == id)
                 && matches!(event, WindowEvent::CloseRequested | WindowEvent::Destroyed)
             {
                 // A user close follows the ordinary WindowClose/evaluator exit

@@ -245,14 +245,12 @@ impl RenderApp {
                 tracing::info!("WindowEvent::SurfaceResized: {}x{}", size.width, size.height);
                 self.apply_native_surface_resize(window_id, size);
             }
-            WindowEvent::Focused(focused) => self.handle_native_focus(window_id, focused),
             WindowEvent::Occluded(occluded) => {
                 tracing::info!("WindowEvent::Occluded: {occluded}");
                 if let Some(id) = self.frame_windows.event_frame_for_winit(window_id) {
                     self.handle_window_occluded(id, occluded);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => self.keyboard_input(window_id, &event),
             WindowEvent::PointerButton { state, button, position, primary: true, .. } => {
                 self.handle_cursor_moved(window_id, position);
                 if let Some(button) = button.mouse_button() {
@@ -268,10 +266,30 @@ impl RenderApp {
                 self.handle_mouse_wheel(window_id, device_id, delta, phase);
             }
             WindowEvent::RedrawRequested => self.draw_window(window_id),
-            WindowEvent::ModifiersChanged(mods) => self.modifiers_changed(mods),
-            WindowEvent::Ime(event) => self.ime_event(window_id, event),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.scale_changed(window_id, scale_factor),
+            event => self.keyboard_event(window_id, event),
+        }
+    }
+
+    /// An admitted EVENT of the keyboard: focus, modifiers, a key or the
+    /// input method.
+    fn keyboard_event(&mut self, window_id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::Focused(focused) => self.handle_native_focus(window_id, focused),
+            WindowEvent::ModifiersChanged(mods) => self.modifiers_changed(mods),
+            WindowEvent::KeyboardInput { event, .. } => self.keyboard_input(window_id, &event),
+            WindowEvent::Ime(event) => self.ime_event(window_id, event),
             _ => {}
+        }
+    }
+
+    /// WINDOW's GPU is up: what was typed at it meanwhile goes the way of
+    /// any other input. `pointer_window_event` saw these EVENTS as they came.
+    pub(super) fn replay_startup_input(&mut self, window: WindowId, events: Vec<WindowEvent>) {
+        for event in events {
+            if self.admit_window_event(window, &event) {
+                self.keyboard_event(window, event);
+            }
         }
     }
 
