@@ -94,12 +94,11 @@ waited this long since the last one went quiet.")
 (defun romacs--batch-live-p ()
   "Non-nil while a file watch or a live process could still queue input."
   (or (and (fboundp 'romacs--file-notify-watching-p) (romacs--file-notify-watching-p))
-      (and (fboundp 'process-list)
-           (catch 'found
-             (dolist (process (process-list))
-               ;; `process-live-p' is subr.el's: a bare VM has not loaded it.
-               (when (memq (process-status process) '(run stop open listen connect))
-                 (throw 'found t)))))))
+      (catch 'found
+        (dolist (process (process-list))
+          ;; `process-live-p' is subr.el's: a bare VM has not loaded it.
+          (when (memq (process-status process) '(run stop open listen connect))
+            (throw 'found t))))))
 
 (defun romacs--batch-input-soon-p ()
   "Non-nil while something could queue input for a batch read soon.
@@ -117,8 +116,7 @@ soon: none queued within `romacs-batch-read-horizon' of the last live
 process or watch, and no timer due within it.  Return a user signal
 that wakes the wait, or nil.  Without SECONDS it idles for the wait,
 as read_char does before it blocks."
-  (let* ((pump (fboundp 'romacs--wait-reading-process-output))
-         (start (float-time))
+  (let* ((start (float-time))
          (end (and seconds (+ start seconds)))
          (deadline (+ start romacs-batch-read-horizon))
          (waiting t)
@@ -129,15 +127,13 @@ as read_char does before it blocks."
           (while (and waiting (not (setq event (romacs--take-user-signal))))
             (when (fboundp 'romacs--file-notify-dispatch) (romacs--file-notify-dispatch))
             (let ((now (float-time)))
-              (when (and pump (romacs--batch-live-p))
+              (when (romacs--batch-live-p)
                 (setq deadline (+ now romacs-batch-read-horizon)))
               (if (or (romacs--unread-p)
                       (if end (>= now end)
                         (or (> now deadline) (not (romacs--batch-input-soon-p)))))
                   (setq waiting nil)
-                (let ((slice (if end (min 0.1 (- end now)) 0.1)))
-                  (if pump (romacs--wait-reading-process-output slice nil 0 t)
-                    (romacs--proc-select nil nil slice t))))))
+                (romacs--wait-reading-process-output (if end (min 0.1 (- end now)) 0.1) nil 0 t))))
           ;; A slice may oversleep past the deadline: what fell due runs once
           ;; more before the read gives up.
           (unless (or event seconds (romacs--unread-p)) (romacs--timer-check)))
@@ -172,12 +168,9 @@ saw outside the minibuffer, which slows idle auto-saves.")
 
 (defun romacs--auto-save ()
   "read_char's auto-save: `do-auto-save', quietly with
-`auto-save-no-message', then record_auto_save.  The subr is fileio.c's.
-Value: whether it ran."
-  (prog1 (when (fboundp 'do-auto-save)
-           (do-auto-save auto-save-no-message nil)
-           t)
-    (setq romacs--last-auto-save num-nonmacro-input-events)))
+`auto-save-no-message', then record_auto_save.  The subr is fileio.c's."
+  (do-auto-save auto-save-no-message nil)
+  (setq romacs--last-auto-save num-nonmacro-input-events))
 
 (defvar romacs-gc-idle-delay 2
   "Seconds of idleness after which the command loop collects garbage,
@@ -227,12 +220,10 @@ nil when SECONDS passed."
   (let ((c (romacs--take-user-signal)))
     (cond (c (if (romacs--special-event c) t c))
           (romacs--queue-transport (unless seconds (romacs--batch-end-of-input)))
-          ((or seconds (fboundp 'romacs--wait-reading-process-output))
-           (let ((event (romacs--read-batch-wait seconds)))
-             (cond (event (if (romacs--special-event event) t event))
-                   ((romacs--unread-p) t)
-                   ((null seconds) (romacs--batch-end-of-input)))))
-          (t (romacs--batch-end-of-input)))))
+          (t (let ((event (romacs--read-batch-wait seconds)))
+               (cond (event (if (romacs--special-event event) t event))
+                     ((romacs--unread-p) t)
+                     ((null seconds) (romacs--batch-end-of-input))))))))
 
 (defun romacs--clear-echo ()
   "read_char's wipe of the echo area, `echo-area-clear-hook' first."
