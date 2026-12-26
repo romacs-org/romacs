@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Build and test this checkout as it stands.
+
+    tools/test full             every Rust, ERT and Python test
+    tools/test changed [BASE]   what the changes since the merge base with BASE (beta) reach
+    tools/test quick [BASE]     the same without the display and slow tests, for the edit loop
+    tools/test only EXPR...     a Nextest filter expression, ERT files (.el), Python test files (.py)
+    tools/test compile          build every test and program, run nothing
+
+--result DIR (target/test) gets the logs, Nextest's report (rust.xml) and result.json: the verdict, each
+stage's time and failures and what the job's cgroup used. Exit 0: passed. 1: a test, a linter or the build
+failed. 2: incomplete, for the reason it gives: it was stopped or ran out of memory, a stage could not run
+or no test ran. Uncommitted changes are tested too, and result.json then has `dirty'. `full' lints all
+Rust, `changed' and `quick' the crates the changes reach and the Lisp they touch.
+"""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import traceback
+import xml.etree.ElementTree as ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / 'tools/lib'))
+import build_scope  # noqa: E402
+import cached_cc  # noqa: E402
+import ert_files  # noqa: E402
+import git_changes  # noqa: E402
+import impact  # noqa: E402
+import python_tests  # noqa: E402
+import stage_usage  # noqa: E402
+import test_modules  # noqa: E402
+import tool_env  # noqa: E402
+
+LINUX = sys.platform == 'linux'
+HOME = Path.home()
+CACHE = Path(os.environ.get('XDG_CACHE_HOME') or HOME / '.cache')
+SLOTS = max(1, min(12, (os.cpu_count() or 1) * 3 // 8))
+MEMORY = '14G'  # Clippy of the workspace alone takes 8.7 GiB.
+# The programs a run needs, each with the setting of tools/lib/tool_env.py that names it or its directory.
+BUILDERS = {'cargo': 'ROMACS_TOOLCHAIN_BIN', 'cargo-clippy': 'ROMACS_TOOLCHAIN_BIN',
+            'cargo-nextest': 'ROMACS_NEXTEST_BIN', 'sccache': 'ROMACS_SCCACHE'}
+DISPLAYS = {**dict.fromkeys(('weston', 'Xvfb', 'xauth', 'xdpyinfo'), 'ROMACS_DISPLAY_TOOLS'),
+            'labwc': 'ROMACS_TEST_LABWC', 'wtype': 'ROMACS_TEST_WTYPE'}
+# All a run sees of the caller's environment beside what `prepared' sets: no display, bus or session.
+KEPT = re.compile(r'LANG|LC_\w+|TZ|USER|LOGNAME|SHELL|CARGO_TARGET_DIR|(LD_)?LIBRARY_PATH|PKG_CONFIG_PATH|LIBCLANG_PATH'
+                  r'|ROMACS_TEST_CEF|ROMACS_CEF_SEARCH_PATH')
+# Paths no Rust test reads. Another path outside crates/ and lisp/ reaches every test.
+QUIET = re.compile(r'test/(romacs/lisp|packages)/.*\.el$|tools/tests/|doc/|\.github/|(?!ledger/).*\.(md|org)$')
+
+
+def reached(paths, quick):
+    """(the packages whose own and dependents' tests PATHS reach, None for all; ERT files; what to say)."""
+    present = impact.settle_deleted(paths, ROOT)[0]  # What still uses a deleted path stands for it.
+    lisp = ert_files.related(ROOT, present)
+    notes = [f'no ERT file tests {path.relative_to(ROOT)}' for path, tests in sorted(lisp.items()) if not tests]
+    # No crate depends on the one with the source rules.
+    packages = {'romacs-vm-test-build'} if impact.source_rules_needed(paths) else set()
+    for path in sorted(present.union(paths)):
+        top, package = (path.split('/') + [''])[:2]
+        if top == 'crates' and (ROOT / top / package / 'Cargo.toml').is_file():
+            packages.add(package)
+        elif top == 'lisp' and path.endswith('.el'):
+            packages |= set() if quick else {'romacs-vm'}  # Its tests and its dependents' boot this Lisp.
+        elif not QUIET.match(path):
+            return None, ert_files.every(ROOT), [f'{path} can reach every test']
+    return packages, sorted(set().union(*lisp.values())), notes
+
+
+def programs(wanted, missing):
+    """{setting: path} of the programs WANTED, by the setting or on PATH."""
+    env = {}
+    for name, setting in wanted.items():
+        path = Path(os.environ.get(setting) or shutil.which(name) or '/nowhere').absolute()
+        path = path / name if path.is_dir() else path
+        if not os.access(path, os.X_OK):
+            missing.append(f'{name} (install it or set {setting})')
+        env[setting] = str(path.parent if setting.endswith(('_BIN', '_TOOLS')) else path)
+    return env
+
+
+def prepared(scratch, compile_only):
+    """The environment of every stage, private to this run. RuntimeError names all that is missing."""
+    missing = []
+    env = {name: value for name, value in os.environ.items() if KEPT.fullmatch(name)} | programs(BUILDERS, missing)
+    if not compile_only:
+        env['ROMACS_TEST_FONTS_DIR'] = os.environ.get('ROMACS_TEST_FONTS_DIR') or f'{HOME}/.cache/romacs-test-fonts'
+        if subprocess.run([sys.executable, ROOT / 'tools/fetch-test-fixtures', '--check'], capture_output=True,
+                          env={**os.environ, **env}).returncode:
+            missing.append('the pinned fixtures (run tools/fetch-test-fixtures)')
+        if LINUX:
+            env |= programs(DISPLAYS, missing)
+            env['FONTCONFIG_FILE'] = os.environ.get('ROMACS_GATE_FONTCONFIG', '/etc/fonts/fonts.conf')
+    if missing:
+        raise RuntimeError('missing: ' + '; '.join(missing))
+    for directory in ('home', 'run', 'tmp'):
+        (scratch / directory).mkdir(mode=0o700)
+    (scratch / 'home/mail').touch()
+    path = [*tool_env.chosen_directories(env), env.get('ROMACS_DISPLAY_TOOLS', '/bin'), '/usr/bin', '/bin',
+            '/usr/bin/core_perl']  # Arch keeps shasum there.
+    env.update(HOME=f'{scratch}/home', MAIL=f'{scratch}/home/mail', XDG_RUNTIME_DIR=f'{scratch}/run', TMPDIR=f'{scratch}/tmp',
+               CARGO_HOME=os.environ.get('CARGO_HOME') or f'{HOME}/.cargo',
+               RUSTUP_HOME=os.environ.get('RUSTUP_HOME') or f'{HOME}/.rustup',
+               CARGO_NET_OFFLINE='true', CARGO_INCREMENTAL='0', CARGO_BUILD_JOBS=str(SLOTS), ROMACS_NO_OWN_PAGES='1',
+               RUSTC_WRAPPER=env['ROMACS_SCCACHE'], SCCACHE_CLIENT_SIDE='1',
+               SCCACHE_DIR=os.environ.get('SCCACHE_DIR') or f'{CACHE}/sccache',
+               SCCACHE_MAX_FRAME_LENGTH=str(1 << 30),  # The default loses the largest crates.
+               SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null', SCCACHE_SERVER_UDS=f'{scratch}/sccache')
+    env['PATH'] = tool_env.with_cargo_home(':'.join(path if LINUX else [*path, os.environ['PATH']]), env)
+    return cached_cc.through_sccache(env, env['ROMACS_SCCACHE'], scratch / 'cc')
+
+
+def counter(file, name=None):
+    """The counter NAME, or the only number, in FILE of this process's cgroup: 0 where it has no such file,
+    None when it cannot be read."""
+    path = (stage_usage.cgroup_path(stage_usage.read(Path('/proc/self/cgroup'))) or Path('/nowhere')) / file
+    if not path.exists():
+        return 0
+    text = stage_usage.read(path)
+    return stage_usage.counter(text, name) if name else stage_usage.attempt(int, text)
+
+
+def limit_memory(memory):
+    """The memory limit in force, as text. Without one, start again in a scope with MEMORY and no swap."""
+    if build_scope.memory_capped():
+        return os.environ.get('ROMACS_TEST_SCOPE') or "the caller's"
+    scope = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=romacs-build.slice',
+             '-p', f'MemoryMax={memory}', '-p', 'MemorySwapMax=0', '-p', 'OOMPolicy=continue', '--']
+    if ('ROMACS_TEST_SCOPE' not in os.environ and build_scope.scope_available(os.environ)
+            and not subprocess.run([*scope, 'true'], capture_output=True).returncode):
+        os.environ['ROMACS_TEST_SCOPE'] = memory
+        os.execvp(scope[0], [*scope, sys.executable, *sys.argv])
+    return 'none, for want of a systemd user session'
+
+
+def judge(mode, stages, reason, cancelled):
+    """(verdict, exit, reason) of a run with these STAGES, which REASON or CANCELLED, a signal, ended early."""
+    failed = any(stage['failed'] for stage in stages)
+    reason = reason or cancelled and f'stopped by {cancelled}'
+    if not reason and not failed and mode != 'compile' and not any(stage['tests'] for stage in stages):
+        reason = 'no test ran'
+    return ('incomplete', 2, reason) if reason else ('failed', 1, None) if failed else ('passed', 0, None)
+
+
+def checkout():
+    """What is tested: HEAD, its tree, and whether the checkout has changes beside them."""
+    commit, tree = subprocess.check_output(['git', 'rev-parse', 'HEAD', 'HEAD^{tree}'], cwd=ROOT, text=True).split()
+    return dict(commit=commit, tree=tree, dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT)))
+
+
+class Run:
+    """One run. Its result.json says `incomplete' until the last stage ended."""
+
+    def __init__(self, mode, out, memory):
+        self.mode, self.out, self.memory, self.process, self.cancelled = mode, out, memory, None, None
+        self.result = dict(mode=mode, verdict='incomplete', exit=2, reason='killed', memory_limit=memory, notes=[], stages=[])
+        self.write()
+
+    def write(self):
+        (self.out / 'result.tmp').write_text(json.dumps(self.result, indent=1) + '\n')
+        (self.out / 'result.tmp').replace(self.out / 'result.json')
+
+    def stop(self, number, _frame):
+        self.cancelled = signal.Signals(number).name
+        if self.process:
+            self.process.terminate()
+
+    def call(self, command, log=None):
+        """COMMAND's exit, or None after a stop. On Linux its reaper kills whatever it started and left."""
+        if self.cancelled:
+            return None
+        reaper = [sys.executable, '-I', ROOT / 'tools/lib/reaper.py'] if LINUX else []
+        with open(log, 'wb') if log else contextlib.nullcontext() as sink:
+            self.process = subprocess.Popen([*reaper, *command], cwd=ROOT, env=dict(os.environ, REAPER_PARENT=str(os.getpid())),
+                                            stdin=subprocess.DEVNULL, stdout=sink, stderr=sink)
+        if self.cancelled:  # During the spawn, when `stop' did not know the process.
+            self.process.terminate()
+        return self.process.wait()
+
+    def stage(self, name, action, *args):
+        """Record what ACTION gives, (tests run, failed ones), and its time."""
+        began, killed = time.monotonic(), counter('memory.events', 'oom_kill')
+        record = dict(stage=name, verdict='incomplete', tests=0, failed=[])
+        self.result['stages'].append(record)
+        try:
+            record['tests'], record['failed'] = action(*args)
+        finally:
+            record['seconds'], now = round(time.monotonic() - began, 1), counter('memory.events', 'oom_kill')
+            if self.cancelled:
+                raise RuntimeError(f'{name} was stopped by {self.cancelled}')
+            if None not in (killed, now) and now > killed:
+                raise RuntimeError(f'{name} ran out of memory (limit {self.memory})')
+        if None in (killed, now) and not record['failed']:  # A failure stands, whatever was killed.
+            raise RuntimeError(f'{name} may have run out of memory: its cgroup does not say')
+        record['verdict'] = 'failed' if record['failed'] else 'passed'
+        print('test:', json.dumps(dict(record, failed=len(record['failed']))), flush=True)
+        self.write()
+
+    def cargo(self):
+        """Find the editor Cargo builds and Nextest's arguments: the gate profile, each test file once."""
+        metadata = json.loads(subprocess.check_output(
+            ['cargo', 'metadata', '--no-deps', '--format-version=1', '--locked', '--offline'], cwd=ROOT))
+        self.host, self.packages = Path(metadata['target_directory']) / 'gate/romacs-vm-gui', metadata['packages']
+        # A folded file runs as a module of its package's shared target, not as a target of its own too.
+        folded = {(name, file) for name in test_modules.folding(ROOT) for file in test_modules.package(ROOT, name)[0]}
+        names = {t['name'] for p in self.packages for t in p['targets']
+                 if 'test' in t['kind'] and (p['name'], t['name']) not in folded}
+        self.nextest = ['cargo', 'nextest', 'run', '--user-config-file=none', '--cargo-profile=gate', '--locked', '--offline',
+                        '--workspace', '--lib', '--bins', *(f'--test={name}' for name in sorted(names))]
+
+    def clippy(self, crates):
+        """The Clippy stage of CRATES and all that depend on them, as a list, empty for no crate."""
+        for _ in self.packages:  # The longest chain of dependents.
+            crates = crates | {p['name'] for p in self.packages if any(d['name'] in crates for d in p['dependencies'])}
+        command = f"cargo clippy --locked --no-deps --package={' --package='.join(sorted(crates))} --all-targets --keep-going --"
+        return [('clippy', [*command.split(), '-D', 'warnings'])] if crates else []
+
+    def check(self, name, *commands):
+        """COMMANDS as one check. Each prints what it finds and then exits with 1, or Cargo with 101."""
+        for command in commands:
+            code = self.call(command)
+            if code not in (0, 1, 101):
+                raise RuntimeError(f'{name} ended with exit {code}')
+            if code:
+                return 0, [f'{name}, for the reasons it printed']
+        return 0, []
+
+    def rust(self, expression):
+        report = ROOT / 'target/nextest/default/junit.xml'  # Whatever Cargo's target directory is.
+        report.unlink(missing_ok=True)
+        code = self.call([*self.nextest, f'--test-threads={SLOTS}', '--retries=0', '--no-fail-fast', '--no-tests=fail',
+                          '--status-level=fail', '--final-status-level=fail', '-E', expression])
+        if code == 4 and self.mode in ('changed', 'quick'):  # The crates that changed may have no test.
+            return 0, []
+        if code not in (0, 100) or not report.is_file():
+            raise RuntimeError(f'no Rust test matches {expression}' if code == 4 else
+                               f'nextest ended with exit {code}, report: {report.is_file()}')
+        shutil.copy(report, self.out / 'rust.xml')
+        cases = list(ElementTree.parse(report).iter('testcase'))
+        failed = [f"{case.get('classname')} {case.get('name')}: {bad.get('type')}"
+                  for case in cases for bad in (*case.findall('failure'), *case.findall('error'))]
+        if code and not failed:
+            raise RuntimeError(f'nextest ended with exit {code} and names no test')
+        return len(cases), failed
+
+    def ert(self, files):
+        return ert_files.run(ROOT, files, self.host, self.host.parent.parent / 'ert-worlds', self.out, SLOTS,
+                             lambda: self.cancelled)
+
+    def python(self, files):
+        """The outcome of the unittest FILES, a file at a time, each in a process and HOME of its own."""
+        log = self.out / 'python.log'
+        code = self.call([sys.executable, '-B', 'tools/lib/python_tests.py', f'--jobs={SLOTS}', *files], log=log)
+        text = log.read_text(errors='replace') if log.is_file() else ''
+        print(text, end='', flush=True)
+        failed = re.findall(r'^python-tests: (?:FAIL|NOT RUN) (\S+)', text, re.M)
+        if code not in (0, 1) or bool(code) != bool(failed):
+            raise RuntimeError(f"the Python tests ended with exit {code}: {' '.join(failed) or 'no result'}")
+        return len(files), failed
+
+
+def slow_tests():
+    """The Nextest expression of the tests its configuration gives a time limit of their own."""
+    rules = tomllib.loads((ROOT / '.config/nextest.toml').read_text())['profile']['default'].get('overrides', ())
+    return ' + '.join(['none()', *(f"({rule['filter']})" for rule in rules if 'slow-timeout' in rule)])
+
+
+def plan(run, what):
+    """(the Nextest expression, the ERT files, the Python files, the linters as `check' takes them) RUN runs."""
+    every = {package['name'] for package in run.packages}
+    python = python_tests.unowned(ROOT, python_tests.test_files(ROOT))
+    if run.mode == 'full':
+        return 'all()', ert_files.every(ROOT), python, run.clippy(every)
+    if run.mode == 'only':
+        files = [Path(name).resolve(strict=True) for name in what if name.endswith(('.el', '.py'))]
+        return (' + '.join(f'({name})' for name in what if not name.endswith(('.el', '.py'))),
+                [path for path in files if path.suffix == '.el'],
+                [str(path.relative_to(ROOT)) for path in files if path.suffix == '.py'], [])
+    paths = git_changes.changed(ROOT, os.environ['ROMACS_BASE'])
+    packages, lisp, notes = reached(paths, run.mode == 'quick')
+    rust = 'all()' if packages is None else packages and f"rdeps(/^({'|'.join(sorted(packages))})$/)"
+    if run.mode == 'quick':
+        rust = rust and f'({rust}) - group(graphics) - ({slow_tests()})'
+        if (rust or lisp) and not any(path.endswith('.py') or path.startswith('tools/') for path in paths):
+            python = []
+        notes += ['not run: the display and slow Rust tests, and those that boot the Lisp that changed'
+                  + ('' if python else ', the Python tests')]
+    touched = every & {path.split('/')[1] for path in paths if path.startswith('crates/')}
+    lint = run.clippy(every if any(re.match(r'(Cargo|\.cargo|clippy|rust-toolchain)\b', path) for path in paths) else touched)
+    sources = [path for path in paths if re.match(r'lisp/(?!packages/).*\.el$', path) and (ROOT / path).is_file()]
+    if sources:
+        lint += [('romacs-lint', [sys.executable, ROOT / 'tools/romacs-lint', '--binary', run.host, *sources])]
+    run.result['notes'] = notes
+    print(*(f'test: {note}' for note in notes), sep='\n', flush=True)
+    return rust, lisp, python, lint
+
+
+def execute(run, scratch, what):
+    """Run the stages. One that could not run, or a build that failed, ends the run."""
+    run.result.update(checkout())
+    base = what[0] if what and run.mode != 'only' else os.environ.get('ROMACS_BASE') or 'beta'
+    environment = prepared(scratch, run.mode == 'compile')
+    os.environ.clear()  # So no stage, nor what it starts, can see the caller's.
+    os.environ.update(environment, ROMACS_BASE=git_changes.trunk(ROOT, base))
+    tempfile.tempdir = None  # Read TMPDIR again.
+    run.cargo()
+    rust, lisp, python, lint = (None, [], [], []) if run.mode == 'compile' else plan(run, what)
+    if rust or lisp or lint or run.mode == 'compile':
+        # The second puts the programs the editor starts, of other packages, beside it.
+        run.stage('build', run.check, 'the build', [*run.nextest, '--no-run'],
+                  ['cargo', 'build', '--profile=gate', '--locked', '--offline', '--workspace', '--bins'])
+        if run.result['stages'][0]['failed']:
+            return
+    for name, action, wanted in (('rust', run.rust, rust), ('ert', run.ert, lisp), ('python', run.python, python)):
+        if wanted:
+            run.stage(name, action, wanted)
+    for name, command in lint:  # Last, so that none keeps a test from running.
+        run.stage(name, run.check, name, command)
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('mode', choices=('full', 'changed', 'quick', 'only', 'compile'))
+    parser.add_argument('what', nargs='*', help="BASE, or what `only' runs")
+    parser.add_argument('--result', type=Path, metavar='DIR', default=ROOT / 'target/test')
+    parser.add_argument('--mem', default=MEMORY, help=f"memory limit where the caller's cgroup has none ({MEMORY})")
+    args = parser.parse_args()
+    if not (args.what if args.mode == 'only' else len(args.what) <= (args.mode in ('changed', 'quick'))):
+        parser.error(f'wrong arguments for {args.mode}')
+    if not re.fullmatch(r'[1-9][0-9]*[KMGT]?', args.mem):
+        parser.error('--mem takes a count of bytes, or of K, M, G or T')
+    return args
+
+
+def main():
+    args = arguments()
+    out = args.result.absolute()
+    out.mkdir(parents=True, exist_ok=True)
+    (out / 'result.json').unlink(missing_ok=True)  # An earlier run's.
+    run, reason, scratch = Run(args.mode, out, limit_memory(args.mem)), None, None
+    print(f'test: {args.mode}, {SLOTS} tests at once, memory limit {run.memory}', flush=True)
+    try:
+        tool_env.prepare_shell(ROOT)
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, run.stop)
+        CACHE.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix='rt-', dir=CACHE))  # On disk, and short: a socket's path has at most 108 bytes.
+        execute(run, scratch, args.what)
+    except (Exception, SystemExit) as error:
+        reason = f'{type(error).__name__}: {error}'.removeprefix('RuntimeError: ')
+    run.result['verdict'], run.result['exit'], run.result['reason'] = judge(args.mode, run.result['stages'], reason, run.cancelled)
+    run.result.update(cgroup_cpu_seconds=stage_usage.attempt(lambda: counter('cpu.stat', 'usage_usec') // 10 ** 6),
+                      cgroup_peak_memory_bytes=counter('memory.peak'))  # The page cache counts.
+    run.write()
+    print(*(f'test: FAIL {name}' for stage in run.result['stages'] for name in stage['failed']),
+          f"test: {run.result['verdict']}" + (f": {run.result['reason']}" if run.result['reason'] else ''), sep='\n', flush=True)
+    if scratch:
+        subprocess.run(['chmod', '-R', 'u+rwx', scratch], stderr=subprocess.DEVNULL)  # A test may lock a directory.
+        shutil.rmtree(scratch, ignore_errors=True)
+    return run.result['exit']
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except Exception:  # Python's own exit would be 1, a failed test's.
+        traceback.print_exc()
+        sys.exit(2)

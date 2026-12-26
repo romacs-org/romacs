@@ -1,0 +1,54 @@
+"""Run ERT files for tools/test with the file runner of tools/test-ert, until that command goes."""
+import os
+from types import SimpleNamespace
+
+import compat_ert
+from ert_report import ReportError, parse_report
+import impact
+
+
+def every(root):
+    """Every ERT file under ROOT."""
+    return compat_ert.test_ert(root).all_suites()
+
+
+def related(root, paths):
+    """{the Lisp and mapped sources among PATHS that exist: the ERT files that test each}."""
+    named = {root / path for path in impact.quick_ert(paths)}
+    return impact.ert_suites({path for path in named if path.is_file()}, root / 'lisp',
+                             [root / tests for tests in impact.ERT_ROOTS])
+
+
+def unexpected(output, status):
+    """The tests in a file's OUTPUT that did not end as expected, or the one its host died in."""
+    try:
+        results = parse_report(output, status)['results']
+    except ReportError as error:
+        return sorted(set(error.evidence['started']) - set(error.evidence['results']))
+    return [name for name, row in results.items() if row['outcome'] != 'skipped' and not row['as_expected']]
+
+
+def outcome(root, result):
+    """(tests run, failed ones) of a file's RESULT. A crash or a hang is a failure of the test it was in."""
+    path, status = result['path'], result['status']
+    name = path.relative_to(root) if path.is_relative_to(root) else path
+    if status in ('incomplete', 'timeout'):
+        return 0, [f"{name} {' '.join(unexpected(result['output'], None))}: {result['reason']}"]
+    failed = unexpected(result['output'], 1) if status == 'fail' else []
+    return result['selected'] - result['skipped'], [f'{name} {test}' for test in failed]
+
+
+def run(root, files, binary, store, logs, jobs, interrupted):
+    """The sum of the `outcome' of each of FILES on BINARY, with this tree's Lisp and worlds kept in STORE."""
+    runner = compat_ert.test_ert(root)
+    options = SimpleNamespace(store=store, logs=logs, jobs=jobs, timeout=runner.TIMEOUT_DEFAULT,
+                              selector=runner.SELECTOR_DEFAULT, compiled=False)
+    tree = dict(ROMACS_LISP_DIR=str(root / 'lisp'), ROMACS_RUNTIME_ROOT=str(root))
+    os.environ.update(tree)
+    try:
+        results = runner.run_files(options, files, binary, runner.directories(root), interrupted)
+    finally:
+        for name in tree:
+            del os.environ[name]
+    outcomes = [outcome(root, result) for result in results]
+    return sum(ran for ran, _ in outcomes), [name for _, failed in outcomes for name in failed]
