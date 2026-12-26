@@ -238,6 +238,13 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
       (romacs-agent-mail-tests--error "mail_read" "message" reply "show" t "mode" "tree")
       (romacs-agent-mail-tests--error "mail_read" "message" "gone@example.org" "show" t)
       (should (one-window-p))
+      (let ((read (romacs-agent-mail--read (romacs-mcp--object "message" reply "show" t))))
+        (unwind-protect
+            (save-window-excursion
+              (let ((other (split-window-below)))
+                (should (romacs-mail-e2e--wait (nth 1 read)))
+                (should (eq original (window-buffer other)))))
+          (funcall (nth 3 read))))
       (dolist (field '("message" "thread" "message"))
         (let* ((one (equal field "message"))
                (data (romacs-agent-mail-tests--ok "mail_read" field (if one "<reply@example.org>" reply) "show" t))
@@ -254,14 +261,24 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
           (should (equal '("reply") (romacs-mail-identity-tests--tagged "unread"))))))))
 
 (ert-deftest romacs-agent-mail-show-without-decrypt-keeps-private-bodies-folded ()
-  "An earlier open and a refresh cannot expose a decoded body."
+  "Share one decode per read, even after a failed attempt.  Keep sealed mail folded."
   (romacs-mail-identity-tests--with '(("101" "cipher" "Private" "Content-Type: application/pgp-encrypted"))
-    (let ((name (romacs-mail-identity-tests--name "cipher")) decoded)
+    (let ((name (romacs-mail-identity-tests--name "cipher")) (calls 0) decoded)
       (cl-letf (((symbol-function 'romacs-mail-show--decode-crypto)
-                 (lambda (_) (setq decoded t) (list :text "Secret"))))
-        (romacs-agent-mail-tests--ok "mail_read" "message" name "show" t)
-        (should (with-current-buffer (window-buffer (next-window)) (string-search "Secret" (buffer-string))))
-        (setq decoded nil)
+                 (lambda (_) (cl-incf calls) decoded)))
+        (dolist (result '(nil (:text "Secret" :html "<p>Secret</p>")))
+          (setq calls 0 decoded result)
+          (let* ((data (romacs-agent-mail-tests--ok "mail_read" "message" name "show" t "max_body_chars" 3))
+                 (body (gethash "body" (aref (gethash "messages" data) 0))))
+            (should (= calls 1))
+            (should (equal body (if result "Sec" "")))
+            (with-current-buffer (window-buffer (next-window))
+              (if result
+                  (progn
+                    (should (string-search "Secret" (buffer-string)))
+                    (should (text-property-any (point-min) (point-max) 'romacs-mail-html t)))
+                (should-not (string-search "Secret" (buffer-string)))))))
+        (setq calls 0)
         (romacs-agent-mail-tests--ok "mail_read" "message" name "show" t "decrypt" :false)
         (with-current-buffer (window-buffer (next-window))
           (should (equal name romacs-mail-show--message-id))
@@ -269,7 +286,7 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
           (romacs-mail-show-refresh)
           (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "show")))))
           (should-not (string-search "Secret" (buffer-string))))
-        (should-not decoded)))))
+        (should (zerop calls))))))
 
 (ert-deftest romacs-agent-mail-names-held-over-a-new-index-are-the-same-mail ()
   "What a search gave is used after the numbers went to other mail."

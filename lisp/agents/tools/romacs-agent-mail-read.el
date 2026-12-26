@@ -21,7 +21,8 @@
 (declare-function romacs-agent-rpc-object "romacs-agent-rpc" (&rest pairs))
 (declare-function romacs-mail-name-rows "romacs-mail" (result))
 (declare-function romacs-mail-find-view-buffer "romacs-mail-bridge" (thread &optional message))
-(declare-function romacs-mail-open-message-buffer "romacs-mail-bridge" (msg decrypt wanted-p))
+(declare-function romacs-mail-decode-body "romacs-mail-bridge" (msg &optional no-decrypt))
+(declare-function romacs-mail-open-message-buffer "romacs-mail-bridge" (msg data wanted-p))
 (declare-function romacs-mail-open-thread-buffer "romacs-mail-bridge" (thread &optional query keep-unread))
 
 (declare-function romacs-mail-attachment-file "romacs-mail-commands" (name dest))
@@ -74,13 +75,18 @@
          (tail (if (< offset total) (nthcdr offset filtered) nil)))
     (cons (take limit tail) total)))
 
-(defun romacs-agent-mail--format-message-slice (slice max-body decrypt)
-  "Format message SLICE within per-message MAX-BODY and total output budget."
+(defun romacs-agent-mail--read-slice (slice max-body decrypt show-p)
+  "Decode SLICE according to DECRYPT, capping each reply at MAX-BODY.
+For a single message SHOW-P requests a view of the same full body."
+  (require 'romacs-mail-bridge)
   (let ((budget romacs-agent-mail--total-body-budget)
         (out nil))
     (dolist (m slice)
       (let* ((cap (max 1 (min max-body budget)))
-             (formatted (romacs-agent-mail--format-message m cap decrypt)))
+             (data (romacs-mail-decode-body m (not decrypt)))
+             (formatted (romacs-agent-mail--format-message m cap data)))
+        (when-let* (show-p (buf (romacs-mail-open-message-buffer m data show-p)))
+          (romacs-display-buffer-beside buf))
         (setq budget (max 0 (- budget (length (gethash "body" formatted)))))
         (push formatted out)))
     (vconcat (nreverse out))))
@@ -171,11 +177,7 @@ ROWS, and call ON-READY."
                                    msgs (plist-get opts :unread-only) matches offset limit))
                (cap (max 1 (or (plist-get opts :max-body) (if (= (length slice) 1) 32000 8000))))
                (decrypt (plist-get opts :decrypt))
-               (messages (romacs-agent-mail--format-message-slice slice cap decrypt)))
-    (when (and show-p slice (null (cdr msgs)))
-      (require 'romacs-mail-bridge)
-      (when-let* ((buf (romacs-mail-open-message-buffer (car slice) decrypt show-p)))
-        (romacs-display-buffer-beside buf)))
+               (messages (romacs-agent-mail--read-slice slice cap decrypt (and (null (cdr msgs)) show-p))))
     (romacs-mcp--object
      "mode" "messages" "thread" (or tid :null)
      "total" total "offset" offset "limit" limit
