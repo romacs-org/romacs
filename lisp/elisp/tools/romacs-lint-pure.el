@@ -36,9 +36,11 @@
 ;; - what a function changes that is applied to another, (apply #'mapcar ...);
 ;; - an error that a macro makes, as `pcase-exhaustive' does: it is an assertion;
 ;; - a time that is nil when the program runs, which is the clock's;
-;; - `case-fold-search', which every match reads;
+;; - `case-fold-search', which every match reads, and the session's preferred
+;;   coding, by which `secure-hash' takes the characters outside ASCII;
 ;; - a regexp that no string in the code spells, as `regexp-opt' makes for words;
 ;; - a marker lost as its file is renamed, moved or split;
+;; - a parameter that holds a buffer, given to a function that takes a string too;
 ;; - an object given to JSON as `:null-object' or `:false-object', in its value;
 ;; - a value that `plist-put' stores in a local plist, changed through the plist;
 ;; - a string or a table in what `copy-tree' copies, which stays shared.
@@ -129,6 +131,8 @@ NAME is only named, ARGUMENTS is nil: a function of two times gets both."
     ('json-parse-string
      (and arguments (cl-loop for (key value) on (cdr arguments) by #'cddr
                              always (if (eq key :object-type) (equal value ''hash-table) (keywordp key)))))
+    ;; Of a symbol it is random data, of a buffer what gives the buffer is reported.
+    ('secure-hash (and (nth 1 arguments) (not (eq (car-safe (nth 1 arguments)) 'quote))))
     ((or 'float-time 'time-to-seconds 'time-convert) (car arguments))
     ((or 'time-less-p 'time-equal-p 'time-add 'time-subtract) (not (memq nil arguments)))
     ('decode-time (and (car arguments) (cadr arguments)))
@@ -473,7 +477,7 @@ A library that is not followed says so by the names of its parameters."
          (list (list 'purity-match words name))))
       (`(purity-match . ,_) (list (list 'purity-effect "works on the current buffer" name)))
       (`(,kind . ,words)
-       (unless (or object (romacs-lint-pure--told-p name arguments scope)) (list (list kind words name)))))))
+       (unless object (list (list kind words name)))))))
 
 (defun romacs-lint-pure--syntax-causes (name arguments scope run)
   "The cause in that NAME matches a regexp of ARGUMENTS by a table of the buffer.
@@ -536,17 +540,19 @@ NAMES are the functions it is told to call.  FUNCTION, of RUN, calls it."
                                                                    scope function run)))))
 
 (defun romacs-lint-pure--call-facts (call function run)
-  "What CALL, one of FUNCTION's, does in RUN, as (CAUSES . NAMES)."
-  (pcase-let* ((`(,name ,arguments ,scope) call)
-               (called (mapcar (lambda (value) (romacs-lint-pure--called-causes name value scope function run))
-                               (romacs-lint-pure--called name arguments run)))
-               (names (mapcan #'cdr called)))
-    (cons (append (romacs-lint-pure--name-cause name arguments scope run)
-                  (romacs-lint-pure--syntax-causes name arguments scope run)
-                  (mapcan #'car called)
-                  (cl-loop for named in names append (romacs-lint-pure--name-cause named nil scope run))
-                  (romacs-lint-pure--change-causes name names arguments scope function run))
-          (cons name names))))
+  "What CALL, one of FUNCTION's, does in RUN, as (CAUSES . NAMES).
+NAMES are the functions it calls, without one that is told all it asks for."
+  (pcase-let ((`(,name ,arguments ,scope) call))
+    (unless (romacs-lint-pure--told-p name arguments scope)
+      (let* ((called (mapcar (lambda (value) (romacs-lint-pure--called-causes name value scope function run))
+                             (romacs-lint-pure--called name arguments run)))
+             (names (cl-remove-if (lambda (named) (romacs-lint-pure--told-p named nil scope)) (mapcan #'cdr called))))
+        (cons (append (romacs-lint-pure--name-cause name arguments scope run)
+                      (romacs-lint-pure--syntax-causes name arguments scope run)
+                      (mapcan #'car called)
+                      (cl-loop for named in names append (romacs-lint-pure--name-cause named nil scope run))
+                      (romacs-lint-pure--change-causes name names arguments scope function run))
+              (cons name names))))))
 
 (defun romacs-lint-pure--gather (function run)
   "The facts of FUNCTION in RUN, as `romacs-lint-pure--facts' gives them."

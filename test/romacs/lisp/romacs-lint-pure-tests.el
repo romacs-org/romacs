@@ -79,6 +79,9 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect json-parse-string "(x) (json-parse-string x :object-type 'alist)")
             (effect json-parse-string "(x y) (json-parse-string x :null-object nil :object-type y)")
             (effect json-parse-string "(x y) (apply #'json-parse-string x y)")
+            (effect current-buffer "(x) (secure-hash x (current-buffer))")
+            (effect last-coding-system-used "(x) (secure-hash 'sha256 'iv-auto x)")
+            (effect last-coding-system-used "(x) (apply #'secure-hash x)")
             (match string-match "(x) (string-match \"a\" x)")
             (syntax string-match-p "(x) (string-match-p \"\\\\_<a\" x)")
             (syntax string-match-p "(x) (string-match-p (if x \"a\" (concat x \"[^][:space:]]\")) x)")
@@ -168,6 +171,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     ;; A backslash and a w, sets of characters that look like more, and a class of its own.
     "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
     "(defun trial-parsed (x) (list (json-parse-string x :null-object nil) (json-parse-string x :object-type 'hash-table)))"
+    "(defun trial-digest (x) (secure-hash 'sha256 (concat \"a\" x) 0 8))"
     "(defun trial-address (x) (format-network-address x t))"
     "(defun trial-exactly (x) (let ((case-fold-search nil)) (string-match-p \"a\" x)))"
     "(defun trial-replaced (x) (replace-regexp-in-string \"a\" \"b\" (string-trim x)))"
