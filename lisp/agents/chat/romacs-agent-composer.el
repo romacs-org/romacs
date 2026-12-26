@@ -220,10 +220,12 @@ what is typed after it is no part of it."
       (eobp))))
 
 (defun romacs-agent-composer--to-end (chat)
-  "Put the window CHAT's composer is over at the chat's end if it left it."
+  "Put the window CHAT's composer is over at the chat's end if it left it.
+Where a narrowing hides that the window stays."
   (when-let* ((window (romacs-agent-composer--window-for chat)))
     (with-current-buffer chat
-      (unless (= (window-point window) (point-max))
+      (when-let* ((end (romacs-agent-log-foot-end))
+                  ((/= (window-point window) end)))
         (romacs-agent-log-foot-show-end window)))))
 
 (defun romacs-agent-composer--on-change (beg end length)

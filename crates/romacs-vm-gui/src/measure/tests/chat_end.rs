@@ -150,14 +150,20 @@ fn a_scroll_up_never_goes_back_to_the_end() {
     assert_eq!(h.eval(PLACE), place);
 }
 
-/// The last a narrowed chat shows is not its end.
+/// The last a narrowed chat shows is not its end: not for a scroll, not for
+/// who asks whether the end shows, and not for a composer that grows.
 #[test]
 fn the_last_a_narrowed_chat_shows_is_not_its_end() {
     let mut h = chat(90);
     h.eval("(progn (goto-char 1) (narrow-to-region 1 401) (set-window-start nil 1) (setq this-command 'narrow-to-region))");
     h.paint();
     scrolls(&mut h, "(scroll-up 70)");
-    assert_eq!(h.eval("(pos-visible-in-window-p (point-max))"), "t");
-    assert_eq!(h.eval("(= (point) (point-max))"), "nil");
+    assert_eq!(h.eval("(list (pos-visible-in-window-p (point-max)) (= (point) (point-max)))"), "(t nil)");
     assert_eq!(h.eval("(romacs-agent-log-foot-at-end-p nil)"), "nil");
+    // The end would show here, were it not hidden.
+    h.eval("(progn (widen) (goto-char 761) (narrow-to-region 601 781) (set-window-start nil 741))");
+    h.paint();
+    h.eval("(romacs-agent-log-foot-cover (selected-window) 120)");
+    h.paint();
+    assert_eq!(h.eval("(list (window-start) (window-vscroll nil t) (point))"), "(741 0 761)");
 }
