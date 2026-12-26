@@ -7,30 +7,25 @@
 //!
 //! The caller catches what leaves it. Lisp callers use
 //! `romacs--host-lisp` (prims/keyboard.rs), which can park.
-use crate::{Result, Value, Vm};
-use std::time::Duration;
+use crate::{Result, Value, Vm, known::Known};
 
 /// What a quit in an `:eval` logs, to *Messages* only (GNU `add_to_log`).
 const QUIT: &str = "(lambda (form) (let ((inhibit-message t)) (message \"Quit during redisplay in %S\" form)))";
-
-/// How long a call must have run when the user's C-g ends it for that to say
-/// it is stuck, so that the display does without it (lisp/vm/set-aside.el). A
-/// C-g typed for something else can end a healthy call, which then only runs
-/// again at the next frame.
-const STUCK: Duration = Duration::from_secs(1);
 
 /// What a mutator knows of these calls.
 #[derive(Default, romacs_snapshot::Snapshot)]
 pub(crate) struct HostLisp {
     /// One has not ended (`Vm::in_host_lisp`).
     running: bool,
-    /// How many quits a C-g raised, in one or not, whatever became of them.
-    pub(crate) user_quits: u64,
-    /// How many of the native ones (`Vm::host_lisp`) a C-g ended.
+    /// How many C-g the evaluator took (`Vm::handle_interrupt`), in one or not.
+    pub(crate) presses: u64,
+    /// Whether the last escape to leave an engine was a quit.
+    pub(crate) left_by_quit: bool,
+    /// How many of the native ones (`Vm::host_lisp`) a quit cut short.
     pub(crate) ended: u64,
 }
 
-/// What the call's end needs: when it began and `HostLisp::user_quits` then,
+/// What the call's end needs: when it began and `HostLisp::presses` then,
 /// and what it puts back. That is, for a call that found the evaluator idle,
 /// (`inhibit-quit` . `HostLisp::running`) and `quit-flag` as they were, and
 /// nil for one inside another. A quit asked for before it is
@@ -38,7 +33,8 @@ pub(crate) struct HostLisp {
 /// is not meant for the function.
 pub(crate) type Held = [Value; 4];
 
-/// How a call ended: by the user's C-g, and stuck by then.
+/// How a call ended: by the user's C-g, and stuck by then, as one that had
+/// run for `romacs--set-aside-after` was (lisp/vm/set-aside.el).
 #[derive(Clone, Copy)]
 pub(crate) struct Ended { pub(crate) quit: bool, pub(crate) stuck: bool }
 
@@ -55,21 +51,21 @@ impl Vm {
     pub(crate) fn host_lisp_begins(&mut self) -> Held {
         // HOST(quit::clock, pure): when the call began, to know a stuck one by
         let began = Value::integer(crate::quit::clock()).unwrap_or(Value::NIL);
-        let quits = Value::integer(self.mutator.host_lisp.user_quits).unwrap_or(Value::NIL);
-        if self.in_host_lisp() { return [began, quits, Value::NIL, Value::NIL]; }
+        let presses = Value::integer(self.mutator.host_lisp.presses).unwrap_or(Value::NIL);
+        if self.in_host_lisp() { return [began, presses, Value::NIL, Value::NIL]; }
         let [flag, inhibit, _] = self.quit_variables();
         self.set_quit_variables([Value::NIL; 2]);
         self.enter_non_command_busy();
         let outer = if std::mem::replace(&mut self.mutator.host_lisp.running, true) { Value::TRUE } else { Value::NIL };
-        [began, quits, self.alloc_cons(inhibit, outer), flag]
+        [began, presses, self.alloc_cons(inhibit, outer), flag]
     }
 
-    /// The call ended, FAILED or not. A press it did not take is the next
-    /// key, as is a `quit-flag` it left behind. It failed by the user's C-g
-    /// if one quit in it: Lisp that cleans up after a quit signals it again
+    /// The call ended, by a quit if QUIT. A press it did not take is the next
+    /// key, as is a `quit-flag` it left behind. The quit is the user's if the
+    /// call took a C-g: Lisp that cleans up after a quit signals it again
     /// (`jit-lock-function`), which `quit_unwinding` does not tell from its own.
-    pub(crate) fn host_lisp_ends(&mut self, [began, quits, held, flag]: Held, failed: bool) -> Ended {
-        let quit = failed && Value::integer(self.mutator.host_lisp.user_quits).is_ok_and(|now| now != quits);
+    pub(crate) fn host_lisp_ends(&mut self, [began, presses, held, flag]: Held, quit: bool) -> Ended {
+        let quit = quit && Value::integer(self.mutator.host_lisp.presses).is_ok_and(|now| now != presses);
         // HOST(quit::clock, pure): how long the call ran
         let ran = began.integer_value().and_then(|began| u64::try_from(began).ok()).map_or(0, |began| crate::quit::clock().saturating_sub(began));
         if let Some((inhibit, outer)) = self.cons_pair_if(held) {
@@ -78,7 +74,13 @@ impl Vm {
             self.mutator.host_lisp.running = outer != Value::NIL;
             self.leave_busy();
         }
-        Ended { quit, stuck: quit && Duration::from_nanos(ran) >= STUCK }
+        Ended { quit, stuck: quit && self.set_aside_after().is_some_and(|after| ran / 1_000_000_000 >= after) }
+    }
+
+    /// `romacs--set-aside-after`; None for a value that sets nothing aside.
+    fn set_aside_after(&mut self) -> Option<u64> {
+        let slot = self.known_slot(Known::RomacsSetAsideAfter);
+        self.variable_value(slot).ok()?.integer_value().and_then(|seconds| u64::try_from(seconds).ok())
     }
 
     fn set_quit_variables(&mut self, [inhibit, flag]: [Value; 2]) {
@@ -90,16 +92,15 @@ impl Vm {
     /// RUN as such a call, for native code: its value, or its failure, and
     /// how it ended.
     pub(crate) fn host_lisp(&mut self, run: impl FnOnce(&mut Self) -> Result<Value>) -> (Result<Value>, Ended) {
-        if !self.runs_host_lisp() {
-            let (outcome, quit) = self.quit_watched(run);
-            return (outcome, Ended { quit, stuck: false });
-        }
+        if !self.runs_host_lisp() { return self.command_lisp(run); }
         let held = self.host_lisp_begins();
         let frame = self.root_frame(&[held[0], held[1], held[2], held[3], Value::NIL]);
         let outer = std::mem::replace(&mut self.mutator.quit_unwinding, false);
+        self.mutator.host_lisp.left_by_quit = false;
         let outcome = run(self);
-        if let Ok(value) = outcome { self.mutator.quit_unwinding = false; self.set_rooted(&frame, 4, value); }
-        let ended = self.host_lisp_ends([0, 1, 2, 3].map(|i| self.rooted(&frame, i)), outcome.is_err());
+        if let Ok(value) = outcome { self.set_rooted(&frame, 4, value); }
+        let quit = std::mem::take(&mut self.mutator.host_lisp.left_by_quit) && outcome.is_err();
+        let ended = self.host_lisp_ends([0, 1, 2, 3].map(|i| self.rooted(&frame, i)), quit);
         if ended.quit { self.mutator.host_lisp.ended += 1; }
         self.mutator.quit_unwinding = outer;
         let outcome = outcome.map(|_| self.rooted(&frame, 4));
@@ -107,9 +108,32 @@ impl Vm {
         (outcome, ended)
     }
 
+    /// RUN inside a command or a timer, whose own mark says what a C-g does.
+    /// The caller catches its quit, which is theirs, or its throw to a
+    /// `throw-on-input` of theirs: either waits in `quit-flag` for their next
+    /// safepoint (`quit_waits`).
+    fn command_lisp(&mut self, run: impl FnOnce(&mut Self) -> Result<Value>) -> (Result<Value>, Ended) {
+        let presses = self.mutator.host_lisp.presses;
+        self.mutator.host_lisp.left_by_quit = false;
+        let (outer, (outcome, unwinding)) = (self.mutator.quit_unwinding, self.quit_watched(run));
+        self.mutator.quit_unwinding = outer;
+        let left = std::mem::take(&mut self.mutator.host_lisp.left_by_quit) && outcome.is_err();
+        let quit = unwinding || left && self.mutator.host_lisp.presses != presses;
+        if quit {
+            self.mutator.host_lisp.ended += 1;
+            let tag = self.quit_variables()[2];
+            self.set_quit_variable("quit-flag", if left || tag == Value::NIL { Value::TRUE } else { tag });
+        }
+        (outcome, Ended { quit, stuck: false })
+    }
+
+    /// Whether a quit waits for the command that runs. Lisp run now would
+    /// take it, and the command says it itself.
+    pub(crate) fn quit_waits(&self) -> bool { self.quit_variables()[0] != Value::NIL }
+
     /// Whether this buffer does without FUNCTION, or a form equal to it.
     pub(crate) fn is_set_aside(&mut self, function: Value) -> bool {
-        let slot = self.known_slot(crate::known::Known::RomacsSetAside);
+        let slot = self.known_slot(Known::RomacsSetAside);
         match self.variable_value(slot) {
             Ok(list) if !matches!(list, Value::NIL | Value::UNBOUND) => self.list_values(list)
                 .is_ok_and(|list| list.into_iter().any(|v| self.equal_text(v, function).unwrap_or(false))),
@@ -119,7 +143,7 @@ impl Vm {
 
     /// Whether this buffer sets anything aside, for a caller that would have to make its form first.
     pub(crate) fn sets_aside(&mut self) -> bool {
-        let slot = self.known_slot(crate::known::Known::RomacsSetAside);
+        let slot = self.known_slot(Known::RomacsSetAside);
         self.variable_value(slot).is_ok_and(|list| !matches!(list, Value::NIL | Value::UNBOUND))
     }
 
@@ -132,7 +156,7 @@ impl Vm {
     /// What was set aside and is gone from its hook or format since is
     /// forgotten: a mode turned on again gets it back.
     pub(crate) fn recall_set_aside(&mut self) {
-        let slot = self.known_slot(crate::known::Known::RomacsSetAsideBuffers);
+        let slot = self.known_slot(Known::RomacsSetAsideBuffers);
         if self.variable_value(slot).is_ok_and(|list| !matches!(list, Value::NIL | Value::UNBOUND)) {
             // REENTRY(call_prepared_source_raw, clean): no arguments, and its value is not kept
             let _ = self.call_prepared_source_raw("(lambda () (romacs--set-aside-recall))", &[]);
@@ -147,6 +171,7 @@ impl Vm {
     /// A quit ended the evaluation of FORM in a mode line: it is logged, and
     /// the form set aside where it was STUCK.
     pub(crate) fn eval_quit(&mut self, form: &crate::Form, stuck: bool) {
+        if self.quit_waits() { return; }
         let Ok(element) = self.eval_element(form) else { return };
         let frame = self.root_frame(&[element]);
         // REENTRY(call_prepared_source_raw, rooted): the element is read back from FRAME

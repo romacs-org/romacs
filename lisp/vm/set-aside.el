@@ -15,8 +15,9 @@
 ;;
 ;; Some Lisp is only ended, by a second C-g each time it runs: a function
 ;; that handles the quit itself, `window-scroll-functions', which is called
-;; as a whole, `window-state-change-hook', the tab bar's row, and an (:eval
-;; FORM) that another one's value holds.
+;; as a whole, `window-state-change-hook', the tab bar's row, a mode line's
+;; %@, which asks `file-remote-p', and an (:eval FORM) that another one's
+;; value holds.
 
 ;;; Code:
 
@@ -29,17 +30,23 @@ line or title.  Turning its mode off and on brings it back.")
 (defvar romacs--set-aside-buffers nil
   "The buffers whose `romacs-set-aside' is not nil.")
 
+(defvar romacs--set-aside-after 1
+  "How many seconds a call must have run for the C-g that ends it to say it
+is stuck.  A C-g typed for something else can end a healthy call, which
+then only runs again at the next frame.")
+
 (defconst romacs--display-hooks
   '(fontification-functions pre-redisplay-function pre-redisplay-functions
-    window-scroll-functions window-size-change-functions
+    window-size-change-functions
     window-buffer-change-functions window-selection-change-functions
     window-state-change-functions window-configuration-change-hook
     romacs-echo-area-functions)
   "The hooks and function variables a redisplay calls functions of.")
 
-(defconst romacs--display-formats
+(defvar romacs--display-formats
   '(mode-line-format header-line-format tab-line-format frame-title-format)
-  "The mode line constructs a redisplay expands.")
+  "The variables whose mode line constructs a redisplay expands.
+`romacs-pane-header-mode' adds those its segments show.")
 
 (defun romacs--hook-has-p (hook function)
   "Whether HOOK calls FUNCTION in the current buffer."

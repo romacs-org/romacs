@@ -1,1 +1,1 @@
-The primitive romacs--host-lisp: hooks.el, prelude.el and window-change.el call the functions of the host's hooks through it. It calls romacs--set-aside, and the display romacs--set-aside-recall (set-aside.el).
+The primitive romacs--host-lisp: hooks.el, prelude.el and window-change.el call the functions of the host's hooks through it. It calls romacs--set-aside, and the display romacs--set-aside-recall (set-aside.el). A C-g sets aside only what ran for romacs--set-aside-after seconds, which the primitive reads.

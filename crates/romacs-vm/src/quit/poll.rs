@@ -259,7 +259,6 @@ impl Vm {
         if flag == throw_on_input {
             return (Some(Escape::Throw(flag, Value::TRUE)), expired);
         }
-        self.mutator.host_lisp.user_quits += 1;
         let quit = self.intern("quit");
         (Some(Escape::Signal(quit, Value::NIL)), expired)
     }
@@ -399,6 +398,7 @@ impl Vm {
     /// keyboard.c `handle_interrupt` for a graphical frame: `quit-flag` set,
     /// and the third `C-g` in a row that found it set clears `inhibit-quit`.
     pub(crate) fn handle_interrupt(&mut self) {
+        self.mutator.host_lisp.presses += 1;
         let pending = self.quit_variables()[0] != Value::NIL;
         self.mutator.force_quit_count = if pending { self.mutator.force_quit_count.saturating_add(1) } else { 1 };
         if self.mutator.force_quit_count == 3 {

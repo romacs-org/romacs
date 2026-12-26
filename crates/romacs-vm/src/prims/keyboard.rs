@@ -225,15 +225,17 @@ fn host_lisp(cx, function: Value; rest args) -> Step {
     if !vm.runs_host_lisp() { return Step::Call { f: function, args, then: super::RETURNED, saved: Vec::new() }; }
     Step::Protected { f: function, args, protect: &HOST_LISP, saved: vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL, function] }
 }}
-fn host_lisp_ends(cx: &mut Leaf<'_>, saved: &[Value], failed: bool) -> bool {
-    cx.vm_mut().host_lisp_ends([saved[0], saved[1], saved[2], saved[3]], failed).stuck
+fn host_lisp_ends(cx: &mut Leaf<'_>, saved: &[Value], quit: bool) -> bool {
+    cx.vm_mut().host_lisp_ends([saved[0], saved[1], saved[2], saved[3]], quit).stuck
 }
 const HOST_LISP_RETURNS: Then = |cx, value, saved| {
     host_lisp_ends(cx, saved, false);
     Ok(Step::Done(value))
 };
-const HOST_LISP_UNWINDS: Then = |cx, _, saved| {
-    if !host_lisp_ends(cx, saved, true) { return Ok(Step::Done(Value::NIL)); }
+const HOST_LISP_UNWINDS: Then = |cx, outcome, saved| {
+    let quit = cx.known_symbol(crate::known::Known::Quit);
+    let quit = cx.vm_mut().cons_pair_if(outcome).is_some_and(|(exit, _)| exit == quit);
+    if !host_lisp_ends(cx, saved, quit) { return Ok(Step::Done(Value::NIL)); }
     Ok(Step::Call { f: cx.intern("romacs--set-aside"), args: vec![saved[4]], then: super::RETURNED, saved: Vec::new() })
 };
 const HOST_LISP: Protect = Protect {

@@ -18,6 +18,7 @@
 #[cfg(test)] mod plist_tests;
 #[cfg(test)] mod rest_tests;
 #[cfg(test)] mod window_tests;
+#[cfg(test)] mod host_lisp_tests;
 mod repr;
 mod ir;
 mod compile;

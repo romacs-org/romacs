@@ -30,7 +30,7 @@ impl Vm {
     /// or WINDOW is dead.
     pub(crate) fn fontify_walk(&mut self, window: Value, first: i64, end: i64) -> Result<()> {
         let buffer = self.buffer_cell();
-        let frame = self.root_frame(&[window, buffer]);
+        let frame = self.root_frame(&[window, buffer, Value::NIL]);
         let outcome = self.fontify_from(&frame, first, end);
         self.drop_frame(frame);
         outcome
@@ -43,14 +43,17 @@ impl Vm {
             if self.variable_value(functions)? == Value::NIL || self.variable_value(memory_full)? != Value::NIL {
                 return Ok(());
             }
-            self.fontify_at(functions, pos)?;
+            let called = self.fontify_at(frame, functions, pos);
             let (window, buffer) = (self.rooted(frame, 0), self.rooted(frame, 1));
-            if !self.buffer_state(buffer)?.live || !self.window(window)?.live() {
-                return Ok(());
-            }
+            if !self.buffer_state(buffer)?.live || !self.window(window)?.live() { return called; }
             // GNU's fig leaf: back to the displayed buffer, whose text the
             // functions may have shortened.
             self.set_buffer_cell(buffer);
+            if called.is_err() {
+                let stuck = self.rooted(frame, 2);
+                if stuck != Value::NIL { self.set_aside(stuck); }
+                return called;
+            }
             let mut cx = prim::Leaf::new(self);
             end = end.min(cx.buffer_shape().map_err(walk_failure)?.zv);
             match cx.fontify_next(window, pos, end, true).map_err(walk_failure)? {
@@ -63,15 +66,14 @@ impl Vm {
     /// The calls at POS: SLOT (`fontification-functions`) bound to nil and
     /// `inhibit-redisplay` to t around them. A lone function or lambda is
     /// called; a list's members are, and its `t` calls the default value's,
-    /// read under the binding as GNU reads it. One a C-g found stuck is set
-    /// aside once SLOT names the functions again.
-    fn fontify_at(&mut self, slot: usize, pos: i64) -> Result<()> {
+    /// read under the binding as GNU reads it. One a C-g found stuck is left
+    /// in WALK (2), to be set aside where SLOT names the functions again.
+    fn fontify_at(&mut self, walk: &RootFrame, slot: usize, pos: i64) -> Result<()> {
         let functions = self.variable_value(slot)?;
         let inhibit = self.slot("inhibit-redisplay");
         let frame = self.root_frame(&[functions, Value::NIL, Value::NIL, Value::NIL]);
         let outcome = self.fontify_bound(&frame, slot, inhibit, pos);
-        let stuck = self.rooted(&frame, 3);
-        if stuck != Value::NIL { self.set_aside(stuck); }
+        self.set_rooted(walk, 2, self.rooted(&frame, 3));
         self.drop_frame(frame);
         outcome
     }
@@ -147,7 +149,7 @@ impl Vm {
         };
         let function = self.rooted(frame, 2);
         // REENTRY(call_prepared_source_raw, rooted): its arguments are passed on; FRAME holds the walk's own
-        let _ = self.call_prepared_source_raw(LOG, &[function, position, condition, data]);
+        if !self.quit_waits() { let _ = self.call_prepared_source_raw(LOG, &[function, position, condition, data]); }
         if ended.stuck { self.set_rooted(frame, 3, self.rooted(frame, 2)); }
         if ended.quit { return Err("Quit".into()); }
         Ok(())
