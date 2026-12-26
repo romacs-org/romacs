@@ -79,6 +79,31 @@
     (should-not (text-properties-at 3 (romacs-truncate-words "abcdef" 4)))
     (should (eq (get-text-property 3 'face (romacs-truncate-words (concat "a" (propertize "bcdef" 'face 'bold)) 4)) 'bold))))
 
+(ert-deftest romacs-truncate-words-ends-one-alike-in-every-buffer ()
+  "A newline is no whitespace to the syntax table of a program."
+  (let ((truncate-string-ellipsis "…") (text "wonderful day\nsomething"))
+    (dolist (table (list (standard-syntax-table) emacs-lisp-mode-syntax-table))
+      (with-syntax-table table
+        (should (equal (romacs-truncate-words text 20) "wonderful day…"))))))
+
+(ert-deftest romacs-truncate-counts-the-columns-of-the-current-buffer ()
+  "A tab, a control, a raw byte and a character shown as others have those
+`string-width' counts, from either end."
+  (with-temp-buffer
+    (let ((truncate-string-ellipsis "…"))
+      (setq tab-width 3)
+      (dolist (case '(("ab\tcdef" 8 "ab\tcd…" "…\tcdef") ("ab\0cdef" 5 "ab\0…" "…cdef")
+                      ("ab\200\377ef" 8 "ab\200\377…" "…\200\377ef")
+                      ("αβ\x3fff80\x3fffff\ ef" 8 "αβ\x3fff80…" "…\x3fffff\ ef")))
+        (should (equal (romacs-truncate (car case) (nth 1 case)) (nth 2 case)))
+        (should (equal (romacs-truncate-start (car case) (nth 1 case)) (nth 3 case))))
+      ;; Which is drawn as its characters are.
+      (should (equal (romacs-truncate (propertize "abcdef" 'composition '((2))) 4) "abc…"))
+      (setq buffer-display-table (make-display-table))
+      (aset buffer-display-table ?x [?- ?>])
+      (should (equal (romacs-truncate "axxxx" 6) "axx…"))
+      (should (equal (romacs-truncate-start "xxxxa" 6) "…xxa")))))
+
 (ert-deftest romacs-truncate-a-line-of-a-longer-text ()
   (let ((truncate-string-ellipsis "…"))
     (should (equal (romacs-first-line nil) ""))
@@ -98,12 +123,14 @@
                 (lambda (string &rest rest) (cl-incf read (length string)) (apply width string rest)))
                ((symbol-function 'split-string)
                 (lambda (string &rest rest) (cl-incf read (length string)) (apply split string rest))))
-      (dolist (character '("x" "漢"))
-        (let ((text (concat "start " (apply #'concat (make-list 50000 character)) " end")))
-          (dolist (cut '(romacs-truncate romacs-truncate-start romacs-truncate-words romacs-one-line romacs-first-line))
-            (setq read 0)
-            (funcall cut text 60)
-            (ert-info ((format "%s" cut)) (should (<= read 600)))))))))
+      (dolist (text (list (concat "start " (make-string 50000 ?x) " end")
+                          (concat "start " (make-string 50000 ?漢) " end")
+                          ;; A newline takes no column.
+                          (concat "(list " (apply #'concat (make-list 50 "1\n")) (make-string 50000 ?\n) ")")))
+        (dolist (cut '(romacs-truncate romacs-truncate-start romacs-truncate-words romacs-one-line romacs-first-line))
+          (setq read 0)
+          (funcall cut text 60)
+          (ert-info ((format "%s of %S" cut (substring text 0 9))) (should (<= read 600))))))))
 
 (ert-deftest romacs-truncate-a-chip-s-name-fits-its-width ()
   (let ((truncate-string-ellipsis "..."))

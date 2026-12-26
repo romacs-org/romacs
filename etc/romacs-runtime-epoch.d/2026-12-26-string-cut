@@ -1,0 +1,1 @@
+romacs--string-cut says where a width cuts a string between graphemes; romacs-truncate.el cuts by it.
