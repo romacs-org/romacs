@@ -227,7 +227,9 @@ impl Vm {
         Ok((entry?, compiled))
     }
 
-    pub(super) fn compile_eval_request(
+    /// `compile_request` of FORM in the lexical environment OUTER, where
+    /// SPECIALS are locally special, and the captures its entry closes over.
+    pub(super) fn compile_request_in(
         &mut self, form: &Form, outer: &NameMap<Name, Binding>, specials: LocalSpecials,
     ) -> Result<(usize, Vec<Name>)> {
         self.request_compilation(|vm| vm.compile_entry(Node::F(form), outer, specials)).0

@@ -82,14 +82,11 @@ impl Vm {
         }
         let _phase = crate::stall_sample::Phase::Compile.enter();
         self.begin_compile();
-        if std::mem::take(&mut self.mutator.seed_file_specials) {
+        let file_level = std::mem::take(&mut self.mutator.file_level_request);
+        if file_level {
             specials.union(&self.mutator.file_specials);
         }
-        let request = FunctionRequest {
-            loader_order: true,
-            file_level: std::mem::take(&mut self.mutator.file_level_request),
-            ..FunctionRequest::default()
-        };
+        let request = FunctionRequest { loader_order: true, file_level, ..FunctionRequest::default() };
         let scope = self.macro_record.open_request(self.mutator.expanding.len());
         let result = self.function(&[], &[node], outer, &specials, request);
         self.macro_record.close(scope);

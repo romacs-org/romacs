@@ -1,7 +1,7 @@
 //! Walk source forms in the compile process and publish one artifact per file.
 
 use super::{Config, Configured, Json, Path, PathBuf, codec, compile_report, configured, host, json, store, unit};
-use crate::{Form, NameSet, Result, Value, Vm};
+use crate::{Form, NameMap, NameSet, Result, Value, Vm};
 
 type Unit = (usize, usize, usize, usize, Vec<u8>);
 
@@ -160,10 +160,8 @@ impl Vm {
         let saved = (std::mem::replace(&mut self.mutator.file_specials, specials.into()),
                      std::mem::replace(&mut self.mutator.lazy_regime, false),
                      std::mem::replace(&mut self.mutator.defer_expansion_errors, false));
-        self.mutator.seed_file_specials = true;
-        // REENTRY(compile_request, clean): FORM is Rust data; the result is a function id the encoder reads afterwards
-        let compiled = self.compile_request(form);
-        self.mutator.seed_file_specials = false;
+        // REENTRY(compile_request_in, clean): FORM is Rust data; the result is a function id the encoder reads afterwards
+        let compiled = self.compile_request_in(form, &NameMap::default(), self.mutator.file_specials.clone());
         (self.mutator.file_specials, self.mutator.lazy_regime, self.mutator.defer_expansion_errors) = saved;
         let (entry, _) = compiled?;
         let mut out = codec::Writer::default();

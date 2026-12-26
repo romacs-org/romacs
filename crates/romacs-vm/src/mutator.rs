@@ -56,13 +56,10 @@ pub(crate) struct Mutator {
     /// that readevalloop binds once per file). Saved and restored per load.
     // GC_CLASS(Free)
     pub(crate) file_specials: crate::LocalSpecials,
-    /// Set by the loader for exactly one root compilation of a file's form,
-    /// so that compilation (and nothing nested in it) starts from
-    /// `file_specials`.
-    // GC_CLASS(Free)
-    pub(crate) seed_file_specials: bool,
-    /// The next request's form is a loading file's (`Builder::file_level`):
-    /// set by the loader around its top-level compile.
+    /// The next request's form is a loading file's: that compilation, and
+    /// nothing nested in it, starts from `file_specials` and declares for the
+    /// file's rest (`Builder::file_level`). Set by the loader around its
+    /// top-level compile.
     // GC_CLASS(Free)
     pub(crate) file_level_request: bool,
     /// When `Vm::gnu_interprets` selects source interpretation, GNU's
@@ -263,7 +260,6 @@ impl Mutator {
             compile_depth: 0,
             pending_specials: NameSet::default(),
             file_specials: crate::LocalSpecials::default(),
-            seed_file_specials: false,
             file_level_request: false,
             interpreting_source: false,
             compiling_unit: false,
