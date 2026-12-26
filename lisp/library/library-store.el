@@ -107,7 +107,8 @@ Of an item with files to play `parts' keeps each: library-parts.el.")
   "The open database."
   (unless (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection)))
     (make-directory (file-name-directory (expand-file-name library-database)) t)
-    (let ((database (sqlite-open library-database)))
+    (let ((database (or (sqlite-open library-database)
+                        (error "Cannot open the Library's database %s" (abbreviate-file-name library-database)))))
       ;; No `busy_timeout': who waits for another's lock here is the session.
       (sqlite-pragma database "journal_mode = WAL")
       (sqlite-pragma database "synchronous = NORMAL")

@@ -231,9 +231,26 @@ and unseen."
             (ignore-errors (library-ui-tests--keys keys))
             (ert-info (keys) (should (equal (funcall desktop-save-buffer nil) settled))))
           ;; It was locked a moment: the search opens, over what is not read.
+          (setq screen (library-ui-tests--restart (cons "type:" (cdr settled))))
+          (library-ui-tests--show screen)
           (setq down 'once)
           (library-ui-tests--keys "/ C-a C-k x C-g")
           (should (equal (library-ui-tests--selected) "Book 003"))
+          (should (string-search "type: ignored" (buffer-string)))
+          ;; An item marked elsewhere once it can be read, while there are no rows
+          ;; of what is typed.
+          (library-ui "tag:tide")
+          (rename-buffer "*Shelf*")
+          (split-window-below)
+          (library-ui)
+          (setq down t screen (library-ui-tests--restart (cons "book" (cdr settled))))
+          (library-ui-tests--show screen)
+          (minibuffer-with-setup-hook
+              (lambda () (add-hook 'post-command-hook (lambda () (when (equal (minibuffer-contents) "x") (setq down nil))) 95 t))
+            (library-ui-tests--keys "/ C-a C-k x C-x o C-x o d C-x o C-g"))
+          (delete-other-windows)
+          (should (equal (library-ui-tests--selected) "Book 003"))
+          (library-ui-tests--keys "/ C-a C-k tag:tide RET" "n n")
           (setq down t screen (library-ui-tests--restart))
           (library-ui-tests--show screen)
           (setq down 'once)

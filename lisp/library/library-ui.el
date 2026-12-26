@@ -124,7 +124,9 @@ What a restart brought back is kept until then, and while a search is typed."
   (library-ui-home-leave)
   (cl-symbol-macrolet ((query (library-ui--screen-query library-ui--now))
                        (source (library-ui--screen-source library-ui--now)))
-    (setf query (library-query (library-ui--screen-text library-ui--now))
+    ;; None while it fails: what the query says is not what the rows before are of.
+    (setf source nil
+          query (library-query (library-ui--screen-text library-ui--now))
           source (library-ui-results-source query)
           (library-ui--screen-stored library-ui--now) (library-count-stored query))
     (setq library-ui--headed nil)
@@ -167,7 +169,7 @@ What a restart brought back is kept until then, and while a search is typed."
   (unless (library-ui--refill)
     (pcase-let (((cl-struct library-ui--screen results text query source) library-ui--now))
       (setf (library-ui--screen-facts library-ui--now) nil)
-      (if (not (and id results (equal query (library-query text))))
+      (if (not (and id results source (equal query (library-query text))))
           (library-ui--draw (library-ui--places))
         (setf (library-ui--screen-stored library-ui--now) (library-count-stored query))
         (romacs-rows-changed source (list id))))))
@@ -660,6 +662,7 @@ item ID, or on the first when that is not there any more."
   (let ((results (stringp search)) (id (and (stringp id) id)) (inhibit-read-only t))
     (setf (library-ui--screen-results library-ui--now) results
           (library-ui--screen-text library-ui--now) (if results search "")
+          (library-ui--screen-at library-ui--now) nil
           (library-ui--screen-facts library-ui--now) nil)
     (with-silent-modifications (erase-buffer))
     (library-ui--draw
