@@ -4,8 +4,9 @@
 
 ;;; Commentary:
 ;; Prose wraps where a window ends.  A table, a tool's row and a thought are
-;; drawn for the columns there are: those of the narrowest window that shows
-;; the chat, at most the page's (`romacs-agent-log-width').  Each such piece
+;; drawn for the columns there are: those the narrowest window that shows the
+;; chat gives its text, a page's (`romacs-agent-log-width') in one as wide as
+;; its frame.  Each such piece
 ;; holds in `romacs-agent-log-fit' the function that fits it: called with a
 ;; place in it and the width, it returns where the piece ends then.
 ;;
@@ -33,10 +34,11 @@ too: a shown one is fitted now, another when a window shows it."
         (setq-local romacs-measure columns)
         (when (get-buffer-window buffer 'visible) (romacs-agent-log-fit))))))
 
-(defcustom romacs-agent-log-width 80
+(defcustom romacs-agent-log-width 100
   "The columns of a chat's page: its prose, tables, cards and composer
 take no more, and what a chat cuts, a tool's row or a thought, is cut to
-them.  A narrower window leaves fewer."
+them.  A narrower window leaves fewer, and one beside another takes what
+it has (`romacs-measure')."
   :type 'natnum :group 'romacs-agent :set #'romacs-agent-log-fit--set-page)
 
 (defun romacs-agent-log--page-width ()

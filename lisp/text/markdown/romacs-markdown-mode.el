@@ -234,12 +234,12 @@ Markdown faces come from `romacs-markdown-faces'.
 ;;;###autoload
 (define-derived-mode romacs-markdown-view-mode romacs-markdown-mode "Markdown View"
   "Show Markdown read-only, faced as `romacs-markdown-mode' faces it.
-Its lines stay within 80 columns (`romacs-measure'), which source filled
+Its lines stay within 100 columns (`romacs-measure'), which source filled
 by hand mostly keeps to.
 
 \\{romacs-markdown-view-mode-map}"
   (setq-local buffer-read-only t
-              romacs-measure 80))
+              romacs-measure 100))
 
 ;;;###autoload
 (dolist (pattern '("\\.md\\'" "\\.markdown\\'" "\\.mdx\\'" "\\.mkd\\'" "\\.mdown\\'"))

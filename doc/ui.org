@@ -734,17 +734,19 @@ mini-window, terminals and batch have no room.
 ** Reading width (=romacs-measure=)
 
 A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
-with more room keeps its lines within that many columns and centres them, to
-the pixel.  A click in the room left over at either side places point or
-selects on the row beside it and does nothing else: the row's links, buttons
-and keymaps do not reach there.  =window-margins= still answers the widths the
-window was given.
+as wide as its frame, alone or in a stack, keeps its lines within that many
+columns and centres them, to the pixel.  With another window beside it, a side
+window too, its text takes all the room it has.  This holds for every mode:
+=window-full-width-p= tells which windows centre.  A click in the room left
+over at either side places point or selects on the row beside it and does
+nothing else: the row's links, buttons and keymaps do not reach there.
+=window-margins= still answers the widths the window was given.
 =window-width= counts the text's columns, =window-total-width= the whole
 window's.  Code that divides or resizes windows adds =window-measure-room=,
 the pixels left over, to the text's width.  Mode line and pane header span
 the window.  Splits and resizes need no code: each window works its place out
 from its own width.  Batch has no reader and no measure.
-=romacs-markdown-view-mode= reads in 80 columns.
+=romacs-markdown-view-mode= and an agent's chat read in 100 columns.
 
 ** Rules
 

@@ -119,7 +119,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((drawn (lambda ()
                    (let ((start (text-property-not-all (point-min) (point-max) 'romacs-agent-log-table nil)))
                      (cdr (nth 1 (get-text-property start 'romacs-agent-log-table)))))))
-      (should (= (funcall drawn) 80))
+      (should (= (funcall drawn) romacs-agent-log-width))
       (save-window-excursion
         (delete-other-windows)
         (let ((window (split-window-right)))
@@ -625,7 +625,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
                     (reply source))
                   (should (equal (cdr (romacs-agent-log-tables-tests--grid-near "hidden-grid"))
                                  (substring-no-properties
-                                  (romacs-agent-log-tables--grid source (if drained 110 80)))))
+                                  (romacs-agent-log-tables--grid source (if drained 110 romacs-agent-log-width)))))
                   (set-window-buffer (selected-window) chat)
                   (dolist (width '(110 95))
                     (setq body-width width)

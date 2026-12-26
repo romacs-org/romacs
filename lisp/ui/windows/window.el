@@ -481,9 +481,10 @@ Anything less might crash Romacs.")
      (frame-char-size (window-normalize-window window) t)))
 
 (defcustom romacs-measure nil
-  "The most columns a window showing this buffer gives its lines.
-A wider window centres the text and leaves the rest empty beside its
-margins, which keep the widths they were given.  `window-width' and
+  "The most columns a window as wide as its frame gives this buffer's lines.
+A wider one centres the text and leaves the rest empty beside its
+margins, which keep the widths they were given.  A window with another
+beside it gives its lines all the room it has.  `window-width' and
 `window-body-width' count the text's columns, `window-total-width' the
 whole window's.  Nil gives lines the whole window.  A mode sets it in
 its buffer, `(setq-local romacs-measure 72)'."
@@ -495,7 +496,8 @@ its buffer, `(setq-local romacs-measure 72)'."
 (defun window-measure-room (&optional window)
   "Return the pixels `romacs-measure' leaves empty beside WINDOW's text.
 WINDOW must be a live window and defaults to the selected one.  Zero
-when its buffer has no measure or the window is no wider than that.
+when its buffer has no measure, or the window is no wider than that or
+has another beside it.
 Code that divides or resizes windows adds it to `window-body-width',
 which counts only the text."
   (setq window (window-normalize-window window t))

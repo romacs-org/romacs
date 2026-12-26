@@ -146,7 +146,8 @@ impl Leaf<'_> {
         // TO t may end before FROM: nothing between.
         let end = self.measure_to(args.to, start, zv)?.max(start);
         let (max_x, max_y) = limits(args);
-        let measure = self.vm.measure_showing(area.window, buffer).map_err(Fault::Error)?.map_or(INT_MAX, i64::from);
+        let window_width = self.vm.window(area.window).map_err(Fault::Error)?.width;
+        let measure = self.vm.measure_showing(area.window, buffer, window_width).map_err(Fault::Error)?.map_or(INT_MAX, i64::from);
         let max_x = max_x.map(|x| x.min(measure));
         let (begv_byte, from, to) = (self.byte_of(buffer, begv)?, self.byte_of(buffer, start)?, self.byte_of(buffer, end)?);
         let glyph = if area.sides.fringes[1] == 0 { area.column } else { 0 };
