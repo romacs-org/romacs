@@ -79,6 +79,24 @@
     (should-not (text-properties-at 3 (romacs-truncate-words "abcdef" 4)))
     (should (eq (get-text-property 3 'face (romacs-truncate-words (concat "a" (propertize "bcdef" 'face 'bold)) 4)) 'bold))))
 
+(ert-deftest romacs-truncate-counts-the-columns-of-the-current-buffer ()
+  "A tab, a control, a raw byte and a character shown as others have those
+`string-width' counts, from either end."
+  (with-temp-buffer
+    (let ((truncate-string-ellipsis "…"))
+      (setq tab-width 3)
+      (dolist (case '(("ab\tcdef" 8 "ab\tcd…" "…\tcdef") ("ab\0cdef" 5 "ab\0…" "…cdef")
+                      ("ab\200\377ef" 8 "ab\200\377…" "…\200\377ef")
+                      ("αβ\x3fff80\x3fffff\ ef" 8 "αβ\x3fff80…" "…\x3fffff\ ef")))
+        (should (equal (romacs-truncate (car case) (nth 1 case)) (nth 2 case)))
+        (should (equal (romacs-truncate-start (car case) (nth 1 case)) (nth 3 case))))
+      ;; Which is drawn as its characters are.
+      (should (equal (romacs-truncate (propertize "abcdef" 'composition '((2))) 4) "abc…"))
+      (setq buffer-display-table (make-display-table))
+      (aset buffer-display-table ?x [?- ?>])
+      (should (equal (romacs-truncate "axxxx" 6) "axx…"))
+      (should (equal (romacs-truncate-start "xxxxa" 6) "…xxa")))))
+
 (ert-deftest romacs-truncate-a-line-of-a-longer-text ()
   (let ((truncate-string-ellipsis "…"))
     (should (equal (romacs-first-line nil) ""))
