@@ -14,6 +14,7 @@
 (require 'subr-x)
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-foot)
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-ring)
 (require 'romacs-agent-log-ring)
@@ -64,7 +65,7 @@
       (let ((pt (romacs-agent-log--resolve-anchor pt-anchor)))
         (if (eq ws-anchor 'bottom)
             (romacs-agent-log-foot-show-end win)
-          (set-window-start win (romacs-agent-log--resolve-anchor ws-anchor) t))
+          (romacs-agent-log-foot-start win (romacs-agent-log--resolve-anchor ws-anchor) t))
         (set-window-point win pt)))))
 
 ;;; A live host's ring

@@ -103,13 +103,37 @@
 (ert-deftest romacs-agent-log-foot-after-a-scroll ()
   (dolist (row '(;; following moved shows used -> answer
                  (t nil nil nil follow) (t nil t nil follow) (t down nil nil follow) (t down t t follow)
-                 (t t nil nil follow) (t up t nil follow) (t up nil nil leave) (t up nil t leave)
+                 (t t nil nil nil) (t t t nil nil) (t up t nil follow) (t up nil nil leave) (t up nil t leave)
                  (nil nil nil nil nil) (nil nil t nil nil)
-                 (nil up nil nil leave) (nil down nil nil leave) (nil t nil t leave)
+                 (nil up nil nil leave) (nil down nil nil leave) (nil t nil nil nil)
                  (nil down t nil return) (nil down t t nil)
                  (nil up t nil nil) (nil t t nil nil)))
     (should (equal (cons row (apply #'romacs-agent-log-foot--after-scroll (butlast row)))
                    (cons row (car (last row)))))))
+
+;; The way a window went is told from where it was: not from there once that
+;; text is erased, nor from where it was in another buffer.
+(ert-deftest romacs-agent-log-foot-erased-text-tells-no-way ()
+  (let ((config (current-window-configuration)) (this-command 'mwheel-scroll))
+    (unwind-protect
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (let ((window (selected-window)))
+            (cl-flet ((draw () (dotimes (_ 90) (insert "said\n")))
+                      (way (start) (set-window-start window start) (romacs-agent-log-foot--moved window)))
+              (draw)
+              (romacs-agent-log-foot-start window 101 t)
+              (should (equal (mapcar #'way '(96 106 101)) '(up down nil)))
+              (erase-buffer)
+              (draw)
+              (should (eq (way 96) t))
+              (romacs-agent-log-foot-start window 101 t)
+              (should (eq (way 96) 'up))
+              (with-temp-buffer
+                (insert "elsewhere")
+                (set-window-buffer window (current-buffer))
+                (should (eq (romacs-agent-log-foot--moved window) t))))))
+      (set-window-configuration config))))
 
 ;; Narrowed to an earlier turn, a chat shows no end of its own: a composer
 ;; that grows and a key in it leave the window.

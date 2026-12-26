@@ -167,3 +167,51 @@ fn the_last_a_narrowed_chat_shows_is_not_its_end() {
     h.paint();
     assert_eq!(h.eval("(list (window-start) (window-vscroll nil t) (point))"), "(741 0 761)");
 }
+
+/// How a reader who had scrolled up is back at the end: typing in the
+/// composer, or the chat drawn afresh with its end showing.
+const TYPED: &str = "(progn (setq this-command 'self-insert-command) (romacs-agent-log-foot-show-end (selected-window)))";
+const REFILLED: &str = r"(let* ((_ (progn (setq this-command 'self-insert-command) (romacs-agent-log-foot-show-end (selected-window))))
+    (saved (romacs-agent-log--save-windows)) (end (- romacs-agent-log--end 1)) (input (- romacs-agent-log--input 1)) (text (buffer-string)))
+    (erase-buffer) (insert text)
+    (set-marker romacs-agent-log--end (1+ end)) (set-marker romacs-agent-log--input (1+ input))
+    (romacs-agent-log-foot-place) (romacs-agent-log--restore-windows saved))";
+
+/// The chat put its window at the end, and up from there is up, though the
+/// reader last scrolled far above. A composer taller than the window has
+/// its row hold point as that leaves the bottom.
+#[test]
+fn a_scroll_up_from_an_end_taller_than_the_window_leaves_it() {
+    for back in [TYPED, REFILLED] {
+        let mut h = chat(900);
+        scrolls(&mut h, "(romacs-scroll-pixels -9000)");
+        h.eval(back);
+        h.paint();
+        assert_eq!(h.eval("(= (point) (point-max))"), "t", "{back}");
+        scrolls(&mut h, "(romacs-scroll-pixels -200)");
+        let up = h.eval(PLACE);
+        says(&mut h, &"more\n".repeat(60));
+        assert_eq!(h.eval(PLACE), up, "{back}");
+    }
+}
+
+/// The same where the end still shows after the scroll, less being said
+/// above it: point stays where the reader put it.
+#[test]
+fn a_scroll_up_after_the_chat_went_to_its_end_leaves_point() {
+    for back in [TYPED, REFILLED] {
+        let mut h = chat(90);
+        scrolls(&mut h, "(romacs-scroll-pixels -9000)");
+        h.eval(back);
+        h.paint();
+        h.eval("(progn (setq this-command 'previous-line) (goto-char romacs-agent-log--end) (forward-line -4))");
+        h.paint();
+        let start = h.eval("(window-start)");
+        h.eval("(save-excursion (forward-line -12) (delete-region (point) (progn (forward-line 8) (point))))");
+        h.paint();
+        assert_eq!(h.eval("(window-start)"), start, "{back}");
+        let point = h.eval("(point)");
+        scrolls(&mut h, "(scroll-down 2)");
+        assert_eq!(h.eval("(list (point) (pos-visible-in-window-p (point-max)))"), format!("({point} t)"), "{back}");
+    }
+}

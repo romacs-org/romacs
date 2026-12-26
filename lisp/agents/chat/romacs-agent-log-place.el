@@ -72,7 +72,7 @@ they were there or that is not drawn."
       (let* ((place (pop places))
              (start (and place (romacs-agent-log-place--find (car place)))))
         (if (null start) (romacs-agent-log-foot-show-end window)
-          (set-window-start window start)
+          (romacs-agent-log-foot-start window start)
           (set-window-point window (or (romacs-agent-log-place--find (cdr place)) start)))))))
 
 (provide 'romacs-agent-log-place)

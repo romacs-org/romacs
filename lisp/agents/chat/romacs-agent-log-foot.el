@@ -87,31 +87,46 @@ A `window-size-change-functions' hook."
   "What a window does whose reader scrolled it, or that starts elsewhere.
 FOLLOWING is whether its point is at the chat's end, MOVED the way the
 reader took the window, `up', `down', t where that is not known and nil
-where nobody scrolled it; SHOWS whether it shows the whole end, USED
+where they took it nowhere; SHOWS whether it shows the whole end, USED
 whether point marks a region or a search.  The answer is `follow', to
 keep the end down, `leave', `return' or nil, to stay."
-  (cond (following (if (and (eq moved 'up) (not shows)) 'leave 'follow))
+  (cond ((eq moved t) nil)
+        (following (if (and (eq moved 'up) (not shows)) 'leave 'follow))
         ((null moved) nil)
         ((not shows) 'leave)
         ((and (eq moved 'down) (not used)) 'return)))
 
+(defun romacs-agent-log-foot--remember (window)
+  "Remember where WINDOW is, for the way its reader takes it next."
+  (let ((place (or (window-parameter window 'romacs-agent-log-foot-place) (list (make-marker) (make-marker) 0)))
+        (start (window-start window)) (chat (window-buffer window)))
+    ;; Two markers, a character apart until that is erased.
+    (set-marker (nth 0 place) start chat)
+    (set-marker (nth 1 place) (1+ start) chat)
+    (setf (nth 2 place) (window-vscroll window t))
+    (set-window-parameter window 'romacs-agent-log-foot-place place)))
+
+(defun romacs-agent-log-foot-start (window start &optional noforce pixels)
+  "Start WINDOW at START in its chat, PIXELS further down where given.
+NOFORCE is as for `set-window-start'.  All that moves a chat's window but
+its reader does it here: the next scroll goes from where this puts it."
+  (set-window-start window start noforce)
+  (when pixels
+    (set-window-vscroll window 0 t)
+    (romacs-scroll-pixels pixels window noforce))
+  (romacs-agent-log-foot--remember window))
+
 (defun romacs-agent-log-foot--moved (window)
   "The way WINDOW's reader took it since it was last remembered, as
 `romacs-agent-log-foot--after-scroll' has it.  The command says only that
-it scrolls: one that finds point its place, as \\[recenter-top-bottom], does not."
+it scrolls: one that finds point its place, as \\[recenter-top-bottom], does not.
+Where it was is not known once that text is erased."
   (when (and (symbolp this-command) (get this-command 'scroll-command))
-    (pcase (window-parameter window 'romacs-agent-log-foot-place)
-      (`(,(and start (guard (eq (marker-buffer start) (current-buffer)))) . ,vscroll)
-       (let ((by (- (window-start window) start)))
-         (when (= by 0) (setq by (- (window-vscroll window t) vscroll)))
-         (cond ((< by 0) 'up) ((> by 0) 'down) (t))))
-      (_ t))))
-
-(defun romacs-agent-log-foot--remember (window)
-  "Remember where WINDOW is, for the way it goes next."
-  (let ((start (or (car (window-parameter window 'romacs-agent-log-foot-place)) (make-marker))))
-    (set-window-parameter window 'romacs-agent-log-foot-place
-                          (cons (set-marker start (window-start window)) (window-vscroll window t)))))
+    (pcase-let ((`(,start ,next ,vscroll) (window-parameter window 'romacs-agent-log-foot-place)))
+      (or (null start) (not (eq (marker-buffer start) (current-buffer))) (= start next)
+          (let ((by (- (window-start window) start)))
+            (when (= by 0) (setq by (- (window-vscroll window t) vscroll)))
+            (cond ((< by 0) 'up) ((> by 0) 'down)))))))
 
 (defun romacs-agent-log-foot--leave (window)
   "Take WINDOW's point off the rows that end the page.
@@ -151,10 +166,9 @@ A `window-scroll-functions' hook."
   (with-selected-window window
     (goto-char (point-max))
     ;; From its last row, which can be as tall as the window or taller.
-    (set-window-start nil (pos-bol) t)
-    (set-window-vscroll nil 0 t)
-    (romacs-scroll-pixels (- (cdr (window-text-pixel-size nil (pos-bol) (point-max))) (window-body-height nil t))
-                          nil t)))
+    (romacs-agent-log-foot-start
+     window (pos-bol) t
+     (- (cdr (window-text-pixel-size nil (pos-bol) (point-max))) (window-body-height nil t)))))
 
 (defun romacs-agent-log-foot--put-end (window)
   "Put the chat's end at WINDOW's bottom and leave point where it is."
