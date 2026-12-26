@@ -94,7 +94,7 @@ selected item, `few' under a few results alone, or nil."
   (if (library-ui--results-p) (library-ui--draw-results places) (library-ui--draw-home places))
   (force-mode-line-update))
 
-(defvar-local library-ui--uneven nil "Whether Home was drawn for uneven windows.")
+(defvar-local library-ui--uneven nil "Whether what is shown was drawn for uneven windows.")
 
 (defun library-ui--draw-home (places)
   "Draw Home, its windows at PLACES."
@@ -128,7 +128,8 @@ selected item, `few' under a few results alone, or nil."
   (pcase-let* (((cl-struct library-ui--screen text query stored at) library-ui--now)
                (head (list text query (library-ui-width) at
                            (if (romacs-list-rows-dim-p) "searching…"
-                             (library-ui-results-count stored held)))))
+                             (library-ui-results-count stored held))
+                           (setq library-ui--uneven (and (library-ui-uneven-p) t)))))
     (unless (equal head (cdr library-ui--headed))
       (let ((drawn (apply #'library-ui-search-head head)))
         (setq library-ui--headed (cons (length drawn) head))
@@ -519,7 +520,7 @@ line: the name's icon, lock and box, and the gaps between them.")
   "What is searched, once the window is scrolled past it, or nil: before HINTS."
   (pcase library-ui--headed
     ;; The blank line that ends the head is no more of it to see.
-    ((and `(,long ,text ,_ ,_ ,_ ,count)
+    ((and `(,long ,text ,_ ,_ ,_ ,count ,_)
           (guard (and (>= (window-start) long) (library-ui--results-p))))
      (library-ui-search-brief text count (- (window-width) (string-width hints)
                                             (string-width (buffer-name))
@@ -567,7 +568,7 @@ are the search's.  It is run after all that shows one, in each window."
   "See to what the size of WINDOW, showing the screen, changes without its
 width in columns, for which the list is drawn anew (`romacs-list--resized')."
   (when (eq (window-buffer window) (current-buffer))
-    (if (or (library-ui--results-p) (eq (not library-ui--uneven) (not (library-ui-uneven-p))))
+    (if (eq (not library-ui--uneven) (not (library-ui-uneven-p)))
         (library-ui--sync)
       (library-ui--redraw))))
 

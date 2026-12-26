@@ -244,7 +244,7 @@ types are."
 UNEVEN is `library-ui-home-text''s."
   (let ((items (plist-get facts :items)))
     (concat (library-ui-search-line width (library-ui-home--example facts) nil
-                                    (and (library-refreshing-p) "looking at your folders…"))
+                                    (and (library-refreshing-p) "looking at your folders…") uneven)
             (string-join (library-ui-home--types facts width) "\n") "\n"
             (if items
                 (library-ui-home--section

@@ -222,29 +222,36 @@ of its box, the frame's columns."
         (unit (if (= (library-ui-zoom) 0) 1 (list (default-font-width)))))
     (concat (propertize " " 'display `(space :align-to (- right (,columns . ,unit) (,(or margin 0) . 1)))) note)))
 
-(defun library-ui-search-line (width drawn &optional ignored count)
+(defun library-ui-search-line (width drawn &optional ignored count uneven)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
-IGNORED and COUNT, a text."
+IGNORED and COUNT, a text.  UNEVEN says that wider windows show it as well
+\(`library-ui-uneven-p')."
   (let* ((right (library-ui-search--notes ignored count width))
          (inner (library-ui-search--inner width))
          (room (- inner (if (string-empty-p right) 0 (+ 3 (string-width right)))))
-         (left (romacs-truncate (concat (library-ui-search--mark) drawn) (max 10 room))))
+         (left (romacs-truncate (concat (library-ui-search--mark) drawn) (max 10 room)))
+         ;; Plain spaces where they do, as in the rows (`library-ui-results--joined'):
+         ;; a display property makes each paint of the page several times slower.
+         (end (cond ((string-empty-p right) "")
+                    (uneven (library-ui-search--at-right right (library-ui-margin)))
+                    (t (concat (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s) right)))))
     (propertize
      (romacs-ui-block
       (romacs-ui-block (library-ui--stop
-                        (concat "  " left (if (string-empty-p right) "" (library-ui-search--at-right right (library-ui-margin))) "\n")
+                        (concat "  " left end "\n")
                         '(search) "Search the Library")
                        :id 'library-search :face 'romacs-ui-surface :edge t :radius 14
                        :left (library-ui-margin) :inset-right (library-ui-margin) :pad (cons library-ui-search--side 12))
       :id 'library-search-margin :pad '(0 16 0 16))
      'keymap library-ui-search-line-map)))
 
-(defun library-ui-search-head (text query width &optional at count)
+(defun library-ui-search-head (text query width &optional at count uneven)
   "The search TEXT, whose QUERY is parsed, over what it finds, COUNT of them.
-AT is where the cursor is in it while it is typed."
+AT is where the cursor is in it while it is typed.  WIDTH and UNEVEN are
+`library-ui-search-line''s."
   (pcase-let ((`(,drawn . ,ignored) (library-ui-search--drawn text query at)))
     (library-ui-search-line width (if (string-empty-p text) (library-ui--muted "All") drawn)
-                            ignored count)))
+                            ignored count uneven)))
 
 ;; For a header line, which reads a % as the start of a construct, and which
 ;; is made for each redisplay.
@@ -441,7 +448,7 @@ stands there while that is nothing."
   "Draw what is typed over SCREEN, and HINT as `library-ui-search--draw' does,
 now and as it changes.  Then call SHOW with it and where its cursor is, once
 it is painted.  Returns a function that ends this."
-  (let ((shown nil) (timer nil) (refit (library-ui-search--refit-note)))
+  (let ((shown nil) (keys nil) (timer nil) (refit (library-ui-search--refit-note)))
     (library-ui-search--draw hint)
     (add-hook 'post-command-hook
               (lambda ()
@@ -453,7 +460,9 @@ it is painted.  Returns a function that ends this."
                   (unless (equal input shown)
                     (when timer (cancel-timer timer))
                     (library-ui-search--draw hint)
-                    (library-ui-search--new-keys screen)
+                    ;; A header line made anew has the whole page painted.
+                    (unless (equal keys (setq keys (library-ui-search--typed-keys)))
+                      (library-ui-search--new-keys screen))
                     (setq shown input
                           ;; One of no time at all runs before the paint.
                           timer (run-with-idle-timer 0.001 nil #'library-ui-search--tell

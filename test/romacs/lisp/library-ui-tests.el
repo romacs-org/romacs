@@ -323,8 +323,7 @@ Idle timers run in no batch session by themselves."
         (should (<= (string-width line) 100))))))
 
 (ert-deftest library-ui-results-are-plain-text ()
-  "Without a display property but the one that has the count at the right of
-each window, and with titles that all end at one column."
+  "Without a display property, and with titles that all end at one column."
   (let ((library-ui-preview nil))
     (library-ui-tests--with
         (cl-loop for i from 1 to 4
@@ -338,10 +337,20 @@ each window, and with titles that all end at one column."
         (let ((ends (cl-loop while (re-search-forward "w…" nil t) collect (current-column))))
           (should (= 4 (length ends)))
           (should (= 1 (length (seq-uniq ends)))))
-        (goto-char (point-min))
-        (should (equal (get-text-property (- (search-forward "4 results") 10) 'display)
-                       '(space :align-to (- right (10 . 1) (2 . 1)))))
-        (should-not (text-property-not-all (point) (point-max) 'display nil))))))
+        (should-not (text-property-not-all (point-min) (point-max) 'display nil))))))
+
+;; Defect: the count is in the middle of the wider of two windows, or still there
+;; once they are not as wide; or every paint pays for what only those need.
+(ert-deftest library-ui-count-is-at-the-right-of-each-window ()
+  (library-ui-tests--with (library-ui-tests--books 4)
+    (library-ui-tests--keys "/ book RET")
+    (cl-flet ((before-count () (goto-char (point-min))
+                            (get-text-property (- (search-forward "4 results") 10) 'display)))
+      (should-not (before-count))
+      (cl-letf (((symbol-function 'library-ui-uneven-p) #'always)) (library-ui--resized (selected-window)))
+      (should (equal (before-count) '(space :align-to (- right (10 . 1) (2 . 1)))))
+      (library-ui--resized (selected-window))
+      (should-not (before-count)))))
 
 (ert-deftest library-ui-count-of-a-part-says-there-are-more ()
   (let ((library-ui-filter-limit 100))
@@ -569,7 +578,7 @@ cursor is on."
             (local-set-key [f5] (lambda () (interactive) (push (library-ui-tests--input) seen))))
         (library-ui-tests--keys "/ some SPC type:book SPC tag:topic <f5> C-a M-f <f5> C-f <f5> M-f M-f <f5> RET"))
       (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic   1 result"))
-        (should (string-search " some  type:book   tag:topic  1 result\n" (buffer-string)))
+        (should (string-search " some  type:book   tag:topic      1 result\n" (buffer-string)))
         (should-not (text-property-not-all 0 (length hint) 'face 'library-ui-muted hint))
         (should (equal (list end before start after)
                        (list (list (substring line 1) 27) (list (substring line 1) 4) (list (substring line 1) 6) (list (substring line 1) 15))))
