@@ -927,6 +927,7 @@ square, for text right at the window's side, and round as a picker's once
 =romacs-list-inset= has its text stand in from there.  Any other view of
 rows calls =romacs-list-select-setup= once in its buffer, with a function that
 gives the bounds and the box of the row at point, or nil where there is none.
+It is told whether the window is the selected one, and which window it is.
 In place of the function, nil ends it.  The box then follows point in each window showing the view, and costs next to
 nothing off a row.  =romacs-ui-selection= is the box itself, for an overlay of
 the view's own, as of a tile (=:extent inline=), with an =:id= of its own for
