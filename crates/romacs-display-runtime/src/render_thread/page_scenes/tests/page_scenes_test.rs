@@ -141,38 +141,6 @@ fn a_secondary_root_draws_and_frees_its_own_placements() {
     assert!(!app.renderer.as_ref().unwrap().has_shader_surfaces(), "running scene and its inputs freed");
 }
 
-/// Motion draws from the layout solved for the block; a block of another
-/// size, or a new start in it, is solved again.
-#[test]
-fn a_scene_is_laid_out_when_its_block_changes_not_as_it_moves() {
-    let mut gpu = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();
-    let mut scene = PageScene::new();
-    let fresh = |scene: &PageScene| {
-        let size = scene.built.unwrap().geometry.placement.size();
-        layout::solve(&scene.scene, size, &BTreeMap::new(), &mut NoImages)
-    };
-    let mut at = |scene: &mut PageScene, (cols, rows), epoch, moved: f64| {
-        let kind = TextAnimationKind::Logo { cell_aspect: 0.4, epoch, colours: LogoColours::default() };
-        let animation = TextAnimation { cols, rows, kind, ..logo(7, 0) };
-        scene.prepare(&frame(7, 36, 110), &animation, moved, None, 1.0, &mut gpu);
-        assert!(!scene.failed && scene.shown.is_some());
-    };
-    at(&mut scene, (110, 36), 0, 0.1);
-    let first = scene.solved.clone();
-    assert_eq!(first, fresh(&scene));
-    // A layout no scene has stays: nothing was solved over it.
-    scene.solved.size = Size::new(1.0, 1.0);
-    for step in 2..6 {
-        at(&mut scene, (110, 36), 0, f64::from(step) / 10.0);
-    }
-    assert_eq!(scene.solved.size, Size::new(1.0, 1.0));
-    at(&mut scene, (80, 18), 0, 2.0);
-    assert_eq!(scene.solved, fresh(&scene), "refitted");
-    assert_ne!(scene.solved, first, "a smaller block");
-    at(&mut scene, (110, 36), 1, 2.1);
-    assert_eq!(scene.solved, first, "a new start");
-}
-
 #[test]
 fn scene_inputs_survive_peer_rescaling_and_rebuild_after_device_loss() {
     let renderer = || romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();
@@ -180,14 +148,12 @@ fn scene_inputs_survive_peer_rescaling_and_rebuild_after_device_loss() {
     let mut scene = PageScene::new();
     let animation = TextAnimation { cols: 110, rows: 36, ..logo(7, 0) };
     let frame = frame(7, 36, 110);
-    let Surfaces { field, mark, placement } = scene.surfaces;
+    let Surfaces { field, mark } = scene.surfaces;
     let draw = |scene: &mut PageScene, gpu: &mut WgpuRenderer| {
-        let mut atlas = WgpuGlyphAtlas::new(gpu.device());
         scene.prepare(&frame, &animation, 0.1, None, 1.5, gpu);
         gpu.process_shader_surfaces();
-        scene.draw(gpu, &mut atlas);
     };
-    let sizes = |gpu: &WgpuRenderer| [field, mark, placement].map(|id| gpu.surface_geometry(id).unwrap().1);
+    let sizes = |gpu: &WgpuRenderer| [field, mark].map(|id| gpu.surface_geometry(id).unwrap().1);
     draw(&mut scene, &mut gpu);
     let expected = sizes(&gpu);
     assert_eq!(expected[0].1, landing::field_size().1 * 3 / 2);
@@ -199,4 +165,48 @@ fn scene_inputs_survive_peer_rescaling_and_rebuild_after_device_loss() {
     assert_eq!(sizes(&rebuilt), expected);
     scene.free(&mut rebuilt);
     assert!(!rebuilt.has_shader_surfaces());
+}
+
+/// A GPU that makes the field and refuses the mark leaves the block to its
+/// cells, and the field goes with the scene that will not draw it.
+#[test]
+fn a_refused_mark_holds_no_surface_and_shows_no_scene() {
+    let mut gpu = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();
+    let mut scene = PageScene::new();
+    let sources = (landing::field_wgsl(), "not a shader");
+    assert!(!scene.ensure_surfaces(sources, (400, 400), 1.0, &mut gpu));
+    assert!(scene.failed && !gpu.has_shader_surfaces());
+    let (frame, animation) = (frame(7, 36, 110), TextAnimation { cols: 110, rows: 36, ..logo(7, 0) });
+    assert!(scene.picture(&frame, &animation, 0.1, &block(&frame, &animation).unwrap()).is_none());
+}
+
+/// The wordmark is drawn after the panes' dims, which the mark is under: it
+/// takes the unselected pane's dim into its own colour.
+#[test]
+fn the_wordmark_in_an_unselected_pane_is_as_dim_as_the_pane() {
+    use romacs_display_protocol::frame_glyphs::Pane;
+    let pane = |x, dim| Pane { bounds: romacs_display_protocol::Rect::new(x, 0.0, 500.0, 800.0), radius: 0.0, edge: None, dim };
+    let mut frame = FrameGlyphBuffer::new();
+    frame.background = Color::BLACK;
+    frame.panes = vec![pane(0.0, 0.0), pane(500.0, 0.5)];
+    let word = |x| dimmed(&frame, romacs_display_protocol::Rect::new(x, 100.0, 100.0, 40.0), [255, 255, 255]);
+    assert_eq!(word(100.0), [255; 3], "the selected pane is not dimmed");
+    assert_eq!(word(600.0), [188; 3], "half the light, as sRGB");
+}
+
+/// The loading screen starts after the landing's entrance: its letters are
+/// in while its mark turns, and do not rise again.
+#[test]
+fn the_loading_screens_word_is_whole_from_its_first_frame() {
+    let frame = frame(7, 36, 110);
+    let word = |kind| {
+        let animation = TextAnimation { cols: 110, rows: 36, kind, ..logo(7, 0) };
+        let at = block(&frame, &animation).unwrap();
+        let mut scene = PageScene::new();
+        scene.shown = landing::geometry(romacs_logo::View { cols: 110, rows: 36, cell_aspect: 0.45 }, at.cell, false);
+        scene.picture(&frame, &animation, 0.0, &at).unwrap().word
+    };
+    let colours = LogoColours::default();
+    assert!(word(TextAnimationKind::LaunchLogo { colours }).still);
+    assert!(!word(TextAnimationKind::Logo { cell_aspect: 0.45, epoch: 0, colours }).still, "the page's letters rise");
 }
