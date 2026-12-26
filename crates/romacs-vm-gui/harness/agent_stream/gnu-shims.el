@@ -74,8 +74,8 @@
     process))
 
 ;; No windows are deleted by the batch harness.
-(unless (fboundp 'romacs--window-old-buffers)
-  (defun romacs--window-old-buffers (frame)
+(unless (fboundp 'romacs-window-old-buffers)
+  (defun romacs-window-old-buffers (frame)
     (mapcar #'window-old-buffer (window-list frame))))
 
 ;;; gnu-shims.el ends here
