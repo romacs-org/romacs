@@ -49,9 +49,6 @@ in it escaped by a backslash, so `a[0 [image](x.png)' links `image' only.")
 angle brackets, or else in group 2.  Its label is as
 `romacs-agent-log-images-label-regexp' reads it.")
 
-(defconst romacs-agent-log-images--indent "  "
-  "What an image's rows start with: under the text after the prompt's mark.")
-
 (defconst romacs-agent-log-images--gap 12
   "Pixels between two images side by side.")
 
@@ -118,11 +115,11 @@ backslash is text, not a link."
     (nreverse links)))
 
 (defun romacs-agent-log-images--width ()
-  "The width images are laid out in, in the current chat, in pixels; nil
-while no window shows it."
+  "The width images are laid out in, inside a message's box in the current
+chat, in pixels; nil while no window shows it."
   (when-let* ((window (get-buffer-window nil t)))
-    (max 1 (- (window-body-width window t) (* (1+ (length romacs-agent-log-images--indent))
-                                              (frame-char-width (window-frame window)))))))
+    (max 1 (- (window-body-width window t) (* 2 romacs-agent-log-message-pad)
+              (frame-char-width (window-frame window))))))
 
 (defun romacs-agent-log-images--image (file width lines)
   "FILE's image within WIDTH pixels by LINES lines, never enlarged, in
@@ -190,11 +187,10 @@ its row taller, which would cut through a taller image beside it."
               (slices (mapcar (lambda (image) (cons (car image) (romacs-agent-log-images--slices image margin))) group)))
          (mapconcat
           (lambda (row)
-            (concat romacs-agent-log-images--indent
-                    (mapconcat (lambda (image)
-                                 (or (nth row (cdr image))
-                                     (propertize " " 'display `(space :width (,(car image))))))
-                               slices gap)))
+            (mapconcat (lambda (image)
+                         (or (nth row (cdr image))
+                             (propertize " " 'display `(space :width (,(car image))))))
+                       slices gap))
           (number-sequence 0 (1- (apply #'max rows)))
           "\n")))
      (romacs-agent-log-images--pack images width)

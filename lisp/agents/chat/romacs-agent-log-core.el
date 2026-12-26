@@ -42,6 +42,9 @@ blocks completely."
   "How many lines of a reasoning block show in `summary' display."
   :type 'natnum :group 'romacs-agent)
 
+(defconst romacs-agent-log-message-pad 20
+  "The pixels free beside the user's message in its box.")
+
 ;;; Faces
 
 (defface romacs-agent-log-prompt '((t :inherit romacs-layer-glow))

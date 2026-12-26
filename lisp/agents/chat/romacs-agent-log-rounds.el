@@ -35,7 +35,8 @@
   "The tone of the pill saying a state: any other word is only said.")
 
 (defconst romacs-agent-log-rounds--you-box
-  (romacs-ui-box :face 'romacs-input-surface :rail 'romacs-layer-glow :radius 8 :pad '(20 . 9))
+  (romacs-ui-box :face 'romacs-input-surface :rail 'romacs-layer-glow :radius 8
+                :pad (cons romacs-agent-log-message-pad 9))
   "The box of what the user said: the composer's surface, with a rail.")
 
 (defun romacs-agent-log-rounds-you (text)
