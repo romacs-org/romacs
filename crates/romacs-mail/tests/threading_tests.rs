@@ -248,13 +248,13 @@ fn tag_counts_agree_with_count() {
     index_maildir(&mut conn, &config(&root), |_, _| {}).expect("index");
     let mut tag = |query: &str, add: &[&str]| {
         let add: Vec<String> = add.iter().map(|t| (*t).to_owned()).collect();
-        crate::apply_tags(&mut conn, query, &add, &[], 0, 0, true).expect("tag");
+        crate::tagging::apply_tags(&mut conn, query, &add, &[], 0, 0, true).expect("tag");
     };
     tag("subject:alpha", &["project", "spam"]);
     tag("subject:beta", &["project"]);
     tag("subject:gamma", &["deleted", "spam"]);
 
-    let index = crate::loaded(&conn);
+    let index = crate::tagging::loaded(&conn);
     let counts = romacs_mail::db::tags::tag_counts(&conn, &index, 0, 0).expect("tags");
     assert!(counts.iter().any(|c| c.tag == "project"));
     for c in &counts {
