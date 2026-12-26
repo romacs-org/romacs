@@ -4,8 +4,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Prepare instructions and options for a harness. Encode messages,
-;; check their images and extract text. Write editor events to romacs.jsonl.
+;; Prepare instructions and options for a harness. Encode messages, check
+;; and read their images. Write editor events to romacs.jsonl.
 
 ;;; Code:
 (require 'cl-lib)
@@ -14,6 +14,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
+(require 'romacs-agent-record)
 (require 'romacs-truncate)
 
 (defconst romacs-agent--runtime-note
@@ -47,24 +48,6 @@ its brief."
   (let ((options (romacs-agent-options session)))
     (append (when-let* ((model (plist-get options :model))) (list model-flag model))
             (when-let* ((effort (plist-get options :effort))) (list effort-flag effort)))))
-
-(defun romacs-agent--image-caption (file)
-  "The line telling a model where an attached image FILE is saved."
-  (format "[Attached image saved at: %s]" file))
-
-(defconst romacs-agent--image-caption-regexp
-  "\\`\\[Attached image saved at: [^\n]*\\]\\'"
-  "A text block that is an image's caption (`romacs-agent--image-caption'):
-the image's, not the message's text.")
-
-(defun romacs-agent--text-of (content)
-  "The text of a message CONTENT: a string or a vector of blocks, images'
-captions left out."
-  (if (stringp content) content
-    (mapconcat (lambda (block)
-                 (let ((text (and (hash-table-p block) (gethash "text" block))))
-                   (if (and text (not (string-match-p romacs-agent--image-caption-regexp text))) text "")))
-               content "")))
 
 (defconst romacs-agent--failure-reason-limit 200
   "Maximum display columns kept for a turn's failure reason.")

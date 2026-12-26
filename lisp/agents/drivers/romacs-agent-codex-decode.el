@@ -14,7 +14,6 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
-(require 'romacs-agent-transport)
 (require 'romacs-agent-usage)
 (require 'romacs-agent-codex-tools)
 

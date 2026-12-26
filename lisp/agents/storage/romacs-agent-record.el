@@ -22,6 +22,24 @@
   "VALUE, read from a file, when it is a time, else nil: it can be anything."
   (and (numberp value) value))
 
+(defun romacs-agent--image-caption (file)
+  "The line telling a model where an attached image FILE is saved."
+  (format "[Attached image saved at: %s]" file))
+
+(defconst romacs-agent--image-caption-regexp
+  "\\`\\[Attached image saved at: [^\n]*\\]\\'"
+  "A text block that is an image's caption (`romacs-agent--image-caption'):
+the image's, not the message's text.")
+
+(defun romacs-agent--text-of (content)
+  "The text of a message CONTENT: a string or a vector of blocks, images'
+captions left out."
+  (if (stringp content) content
+    (mapconcat (lambda (block)
+                 (let ((text (and (hash-table-p block) (gethash "text" block))))
+                   (if (and text (not (string-match-p romacs-agent--image-caption-regexp text))) text "")))
+               content "")))
+
 (defun romacs-agent--message-sender-of (from sender-fields)
   "Decode a journal message's FROM object into a plist.
 SENDER-FIELDS are the drivers' (`romacs-agent--driver-sender-fields'),
