@@ -13,7 +13,6 @@
 (require 'subr-x)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
-(require 'romacs-agent-pools)
 (require 'romacs-agent-record)
 (require 'romacs-agent-usage)
 (require 'romacs-agent-claude-messages)
