@@ -302,8 +302,7 @@ impl Vm {
             let from = vm.visible_line_start(window, buffer, top)?;
             let mut lines = vm.rows_held(window, body)?.saturating_add(1);
             loop {
-                let to = { let b = vm.shown_text(buffer)?; let f = b.newlines_after(top, zv, lines); f.last.filter(|_| f.count == lines).map_or(zv, |nl| nl + 1) };
-                let to = vm.visible_line_end(window, buffer, to, zv)?;
+                let to = vm.visible_lines_end(window, buffer, top..zv, lines)?;
                 let shown = vm.window_text_down(window, from..to, None, top, lines)?;
                 let to = shown.range.end;
                 let q = Query::RowsBetween { row_start: true, from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
@@ -320,6 +319,14 @@ impl Vm {
                 lines = lines.saturating_mul(2);
             }
         })
+    }
+
+    /// Where the first LINES lines of SPAN end, the last of them where the
+    /// line it shows on does; SPAN's end when it has fewer.
+    pub(crate) fn visible_lines_end(&mut self, window: Value, buffer: Value, span: std::ops::Range<usize>, lines: usize) -> Result<usize> {
+        let found = self.shown_text(buffer)?.newlines_after(span.start, span.end, lines);
+        let Some(newline) = found.last.filter(|_| found.count == lines) else { return Ok(span.end) };
+        self.visible_line_end(window, buffer, newline + 1, span.end)
     }
 
     pub(crate) fn rows_held(&mut self, window: Value, body: u32) -> Result<usize> {

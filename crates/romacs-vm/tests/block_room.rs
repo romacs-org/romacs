@@ -145,6 +145,14 @@ fn a_selection_on_the_text_keeps_no_room() {
     assert_eq!(rows("(romacs-block :motion selection :pad 10)").2, 0);
 }
 
+/// The bytes converted for the questions asked while FORM runs.
+fn converted(vm: &mut Vm, form: &str) -> usize {
+    let bytes = "(or (nth 2 (assq 'layout.shown-bytes (romacs--host-calls))) 0)";
+    let before: usize = eval(vm, bytes).parse().unwrap();
+    eval(vm, form);
+    eval(vm, bytes).parse::<usize>().unwrap() - before
+}
+
 /// Defect: a pad on a long truncated line converting all of it for a frame.
 #[test]
 fn a_long_truncated_line_with_a_pad_is_converted_where_it_shows() {
@@ -160,6 +168,30 @@ fn a_long_truncated_line_with_a_pad_is_converted_where_it_shows() {
     let (window, end) = drawn(&mut vm);
     assert!(window.hscroll.point_row > 0 && window.text.utf8.len() < 20_000, "{:?} {}", window.hscroll, window.text.utf8.len());
     assert_eq!(end.rows[0].height, end.rows[1].height + 6.0);
+}
+
+/// Defect: a pad on one line making a measure of a few lines of a long text
+/// convert all of it.
+#[test]
+fn a_measure_up_to_a_height_converts_the_lines_it_measures() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn (dotimes (i 4000) (insert (if (= (% i 4) 3) "wide line\n" "x\n")))
+        (dolist (at '(1 201)) (put-text-property at (+ at 2) 'romacs-block '(romacs-block :face room-card :pad (8 . 4))))
+        ;; Lines that a fold hides are no rows.
+        (setq buffer-invisibility-spec '(folded)) (put-text-property 300 9000 'invisible 'folded))"#);
+    drawn(&mut vm);
+    for limit in [0, 10, 33, 50, 60, 125, 1000, 2000, 3000] {
+        for from in [1, 2, 199, 290] {
+            let bounded = format!("(prin1-to-string (window-text-pixel-size nil {from} (point-max) nil {limit}))");
+            let taken = converted(&mut vm, &bounded);
+            assert!(taken < 2_000, "{taken} bytes for {limit} pixels from {from}");
+            // As all of it measures, but for the width of what is below.
+            let height = eval(&mut vm, &format!("(cdr (window-text-pixel-size nil {from} (point-max) nil {limit}))"));
+            assert_eq!(height, eval(&mut vm, &format!("(min {limit} (cdr (window-text-pixel-size nil {from} (point-max))))")), "{limit} from {from}");
+        }
+    }
+    let widths = "(mapcar (lambda (limit) (car (window-text-pixel-size nil 1 (point-max) nil limit))) '(33 58 83 108 133))";
+    assert_eq!(eval(&mut vm, widths), "(26 26 26 90 90)");
 }
 
 /// Lines in boxes, nested and side by side, of a text and of overlays.

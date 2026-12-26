@@ -183,13 +183,7 @@ impl Leaf<'_> {
             let opts = QueryOpts { width, body_height: Some(y_limit.unwrap_or(16_777_216.0)), vscroll_px: Some(0), point_byte: None };
             if vm.plain_measurement(window, buffer, from..to)?
                 && let Some(measure) = measure_plain_span(vm, window, buffer, from, to, opts, y_limit)? { return Ok(Some(measure)); }
-            let shown = vm.shown_query_width(window, buffer, from..to, None, width)?;
-            let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
-            let q = Query::RowsBetween { row_start: false, from: shown.display_byte(from), to: end, y_limit };
-            let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
-            vm.native_poll_text()?;
-            let rows = span.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
-            Ok(Some((rows, span.widest, shown.has_line_prefix(end))))
+            measure_shown_span(vm, window, buffer, from..to, opts, y_limit)
         }).map_err(|e| self.vm.rows_fault(e))
     }
 
@@ -595,6 +589,30 @@ impl Leaf<'_> {
 }
 
 type SpanMeasure = (Vec<(usize, f32, f32)>, f32, bool);
+
+/// Measure SPAN as shown: the lines that reach `Y_LIMIT`, or all of it. Where
+/// they fall short, as lines in a fold do, more are taken after them.
+fn measure_shown_span(vm: &mut Vm, window: Value, buffer: Value, span: std::ops::Range<usize>, opts: QueryOpts, y_limit: Option<f32>)
+    -> crate::Result<Option<SpanMeasure>> {
+    let mut lines = match y_limit { Some(limit) => vm.rows_held(window, px::extent(limit))?.saturating_add(1), None => usize::MAX };
+    let mut to = span.start;
+    loop {
+        to = vm.visible_lines_end(window, buffer, to..span.end, lines)?;
+        let shown = vm.shown_query_width(window, buffer, span.start..to, None, opts.width)?;
+        let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
+        let q = Query::RowsBetween { row_start: false, from: shown.display_byte(span.start), to: end, y_limit };
+        let Some(Reply::RowsBetween(found)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
+        vm.native_poll_text()?;
+        // The empty row after the last line converted stands for the next one,
+        // whose own may be taller.
+        let reached = y_limit.is_some_and(|limit| found.height >= limit) && found.rows.last().is_none_or(|row| row.start < end);
+        if to >= span.end || reached {
+            let rows = found.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
+            return Ok(Some((rows, found.widest, shown.has_line_prefix(end))));
+        }
+        lines = lines.saturating_mul(2);
+    }
+}
 
 /// Measure plain-buffer bytes FROM..TO in bounded chunks, polling quit
 /// between chunks so C-g interrupts large spans.
