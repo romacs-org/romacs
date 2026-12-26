@@ -560,7 +560,9 @@ polling only the buffer it cannot watch."
 
 (ert-deftest autorevert-notify-tests-live-image-adoption-clears-watches ()
   "Live-image adoption clears inherited file-notify state and buffer descriptors."
-  (skip-unless (and file-notify--library
+  ;; Adopting drops the watches and auto-save files of every buffer there is.
+  (skip-unless (and noninteractive
+                    file-notify--library
                     (fboundp 'romacs--file-watch-add)
                     (require 'live-image nil t)))
   (let* ((root (make-temp-file "autorevert-adopt" t))
@@ -608,6 +610,8 @@ polling only the buffer it cannot watch."
 
 (ert-deftest autorevert-notify-tests-live-image-adoption-forgets-the-session ()
   "A worker of a live image keeps nothing its libraries held for the session."
+  ;; Adopting drops the watches and auto-save files of every buffer there is.
+  (skip-unless noninteractive)
   (require 'romacs-agent-service)
   (let ((timer-list nil) (timer-idle-list nil) (kill-emacs-hook nil) (romacs--special-events nil)
         (romacs--isolate-zygotes (make-hash-table))
