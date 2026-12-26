@@ -197,4 +197,38 @@
             (if (buffer-live-p text) (kill-buffer text)))
           (should (equal-including-properties (with-current-buffer other (buffer-string)) "other")))))))
 
+;; Under `combine-after-change-calls' a deferred change in another buffer
+;; first runs the hooks of those waiting.  One that signals, or kills the
+;; buffer of the change just made, takes no notice from it or to another:
+;; here deferred, or made known at once with an overlay in its buffer.
+(ert-deftest change-native-combined-changes-survive-another-buffers-hook ()
+  (dolist (case '((nil signal ((a 2 3 0) (b 3 5 0))) (t signal ((a 2 3 0) (b 3 5 0)))
+                  (nil kill ((a 2 3 0))) (t kill ((a 2 3 0) (b 3 5 0)))))
+    (pcase-let* ((`(,overlay ,action ,expected) case)
+                 (heard nil)
+                 (a (generate-new-buffer " *change-native-a*" t))
+                 (b (generate-new-buffer " *change-native-b*" t)))
+      (unwind-protect
+          (progn
+            (with-current-buffer a
+              (insert "abcdef")
+              (add-hook 'after-change-functions
+                        (lambda (beg end length)
+                          (push (list 'a beg end length) heard)
+                          (if (eq action 'kill) (kill-buffer b) (error "A's hook")))
+                        nil t))
+            (with-current-buffer b
+              (insert "abcdef")
+              (if overlay (make-overlay 1 1))
+              (add-hook 'after-change-functions
+                        (lambda (beg end length) (push (list 'b beg end length) heard)) nil t))
+            (condition-case nil
+                (combine-after-change-calls
+                  (with-current-buffer a (goto-char 2) (insert "X"))
+                  (with-current-buffer b (goto-char 3) (insert "YZ")))
+              (error (should (eq action 'signal))))
+            (should (equal (sort heard (lambda (x _) (eq (car x) 'a))) expected)))
+        (kill-buffer a)
+        (if (buffer-live-p b) (kill-buffer b))))))
+
 ;;; change-native-tests.el ends here

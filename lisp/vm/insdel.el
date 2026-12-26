@@ -87,39 +87,46 @@ the after hooks exit.  The value is RESULT."
 
 (defun romacs--defer-after-change (beg end length)
   "Record the current buffer's change of BEG..END, which replaced LENGTH
-characters, as signal_after_change does, after running the changes
-deferred in another buffer.  The end count is the buffer's size past
-END less LENGTH, so a deletion's combined end falls before its start."
-  (if (and romacs--combined-changes
-           (not (eq (current-buffer) romacs--combined-changes-buffer)))
-      (romacs--combine-after-change-execute))
-  (setq romacs--combined-changes
-        (cons (list (1- beg) (- (1+ (buffer-size)) (- end length))
-                    (- end beg length))
-              romacs--combined-changes))
-  (setq romacs--combined-changes-buffer (current-buffer)))
+characters, as signal_after_change does.  The changes deferred in another
+buffer run then: this one is queued first, so that it is still heard when
+one of their hooks exits non-locally.  The end count is the buffer's size
+past END less LENGTH, so a deletion's combined end falls before its start."
+  (let* ((changes romacs--combined-changes)
+         (buffer romacs--combined-changes-buffer)
+         (same (eq (current-buffer) buffer)))
+    (setq romacs--combined-changes
+          (cons (list (1- beg) (- (1+ (buffer-size)) (- end length))
+                      (- end beg length))
+                (if same changes)))
+    (setq romacs--combined-changes-buffer (current-buffer))
+    (unless same (romacs--run-combined-changes changes buffer))))
 
 (defun romacs--combine-after-change-execute ()
-  "Fcombine_after_change_execute: run the after-change hooks once over the
-deferred changes' combined region, in their buffer, and forget them."
-  (let ((changes romacs--combined-changes)
-        (buffer romacs--combined-changes-buffer))
+  "Fcombine_after_change_execute: run the deferred changes' hooks, and
+forget the changes."
+  (let ((changes romacs--combined-changes))
     (setq romacs--combined-changes nil)
-    (when (and changes (buffer-live-p buffer))
-      (save-current-buffer
-        (set-buffer buffer)
-        (let* ((z (1+ (buffer-size))) (beg (1- z)) (end beg) (growth 0))
-          (while changes
-            (let ((change (car changes)))
-              (setq growth (+ growth (nth 2 change)))
-              (setq beg (min beg (nth 0 change)))
-              (setq end (min end (nth 1 change))))
-            (setq changes (cdr changes)))
-          ;; Run now, not deferred again among the next buffer's.
-          (let ((combine-after-change-calls nil)
-                (start (1+ beg)) (stop (- z end)))
-            (romacs--signal-change start stop (- stop start growth))))))
-    nil))
+    (romacs--run-combined-changes changes romacs--combined-changes-buffer)))
+
+(defun romacs--run-combined-changes (changes buffer)
+  "Run the after-change hooks once over the combined region of CHANGES,
+deferred in BUFFER.  They run whatever is queued now: neither deferred
+again nor after it."
+  (when (and changes (buffer-live-p buffer))
+    (save-current-buffer
+      (set-buffer buffer)
+      (let* ((z (1+ (buffer-size))) (beg (1- z)) (end beg) (growth 0))
+        (while changes
+          (let ((change (car changes)))
+            (setq growth (+ growth (nth 2 change)))
+            (setq beg (min beg (nth 0 change)))
+            (setq end (min end (nth 1 change))))
+          (setq changes (cdr changes)))
+        (unless inhibit-modification-hooks
+          (let ((start (1+ beg)) (stop (- z end)))
+            (romacs--signal-after-change start stop (- stop start growth)
+                                         nil nil nil nil))))))
+  nil)
 
 (defun romacs--self-insert (n c)
   "The rest of cmds.c `self-insert-command' once N and C are checked:
