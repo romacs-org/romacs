@@ -1,5 +1,6 @@
-//! A prefix outside the lines touched by redisplay has no effect on row
-//! breaks. Validate the union of those reads with the property index.
+//! A prefix, or a box that keeps room, outside the lines touched by redisplay
+//! has no effect on their rows. Validate the union of those reads with the
+//! property index.
 use super::{Key, Query, QueryOpts, Range, Reply, Result, Text, Value, Vm, store_key};
 use romacs_layout_input::LineWrap;
 use std::cell::Cell;
@@ -75,14 +76,21 @@ pub(super) struct Reads {
     first: Cell<usize>,
     // CELL(Plain)
     last: Cell<usize>,
-    wrapped: bool,
+    kinds: Kinds,
 }
 
+/// What the text has that the reads are kept for: line prefixes, wrap
+/// prefixes where lines wrap, and boxes.
+#[derive(Clone, Copy)]
+struct Kinds { line: bool, wrap: bool, boxes: bool }
+
 impl Reads {
-    pub(super) fn new(text: &Text, wrap: LineWrap) -> Option<Self> {
-        let wrapped = wrap != LineWrap::Truncate;
-        (present(text, Key::LINE_PREFIX) || wrapped && present(text, Key::WRAP_PREFIX))
-            .then(|| Self { first: Cell::new(usize::MAX), last: Cell::new(0), wrapped })
+    /// The reads of a view of TEXT whose rows WRAP, when something can make
+    /// them differ: PREFIXES on some of its lines, or BOXES.
+    pub(super) fn new(text: &Text, wrap: LineWrap, prefixes: bool, boxes: bool) -> Option<Self> {
+        let line = prefixes && present(text, Key::LINE_PREFIX);
+        let wrap = prefixes && wrap != LineWrap::Truncate && present(text, Key::WRAP_PREFIX);
+        (line || wrap || boxes).then(|| Self { first: Cell::new(usize::MAX), last: Cell::new(0), kinds: Kinds { line, wrap, boxes } })
     }
 
     pub(super) fn include(&self, range: &Range<usize>) {
@@ -90,12 +98,19 @@ impl Reads {
         self.last.set(self.last.get().max(range.end));
     }
 
-    pub(super) fn intersects(self, vm: &Vm, text: &Text) -> bool {
+    /// The bytes of TEXT's lines read, the newline after them too.
+    fn lines(&self, text: &Text) -> Option<Range<usize>> {
         let first = self.first.get();
         let bounds = text.accessible();
-        if first == usize::MAX { return false; }
-        let head = crate::window::line_start(text, bounds.start.0, first);
-        let end = self.last.get().saturating_add(1).min(bounds.end.0);
-        !absent(vm, text, Key::LINE_PREFIX, head..end) || self.wrapped && !absent(vm, text, Key::WRAP_PREFIX, head..end)
+        (first != usize::MAX).then(|| crate::window::line_start(text, bounds.start.0, first)..self.last.get().saturating_add(1).min(bounds.end.0))
+    }
+
+    /// The lines read, where a box on one may keep room.
+    pub(super) fn boxed(&self, text: &Text) -> Option<Range<usize>> { self.kinds.boxes.then(|| self.lines(text)).flatten() }
+
+    /// Whether a line read has a prefix.
+    pub(super) fn prefixed(&self, vm: &Vm, text: &Text) -> bool {
+        self.lines(text).is_some_and(|lines| self.kinds.line && !absent(vm, text, Key::LINE_PREFIX, lines.clone())
+            || self.kinds.wrap && !absent(vm, text, Key::WRAP_PREFIX, lines))
     }
 }

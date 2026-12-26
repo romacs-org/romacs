@@ -605,6 +605,8 @@ known! {
     ChangeMajorModeHook = "change-major-mode-hook",
     // Where escapes deferred to a reach wait (`Vm::defer_escape`).
     DeferredEscapes = "romacs--deferred-escapes",
+    // The room of a box (display/blocks/room.rs).
+    KeyPad = ":pad",
     // JSON's default null and false objects (prim/leaf/json.rs), resolved as
     // the VM starts, so an `unintern' leaves them the original symbols.
     KeyNull = ":null",

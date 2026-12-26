@@ -16,7 +16,7 @@ use super::{Method, Origin, Shape, Source, R};
 use crate::prim::Kind;
 use romacs_display_protocol::px;
 use crate::Value;
-use romacs_layout_input::{FaceHandle, StretchWidth, TreeConnector, TreeNodeKind};
+use romacs_layout_input::{AlignEdge, FaceHandle, StretchWidth, TreeConnector, TreeNodeKind};
 
 /// A width never counts the line-number gutter. An alignment counts it
 /// once, before the first number or when anchored to the left or center.
@@ -24,7 +24,7 @@ enum Alignment {
     Width,
     Left,
     AfterGutter,
-    Anchored(i64),
+    Anchored(i64, AlignEdge),
 }
 
 impl Alignment {
@@ -88,11 +88,11 @@ impl Source<'_, '_> {
         if align != Value::NIL {
             let mut alignment = Alignment::Left;
             if let Some(offset) = self.pixels(align, &mut alignment)? {
-                let base = match alignment {
-                    Alignment::Anchored(x) => x - self.view.left_margin,
-                    _ => 0,
+                let (base, edge) = match alignment {
+                    Alignment::Anchored(x, edge) => (x - self.view.left_margin, edge),
+                    _ => (0, AlignEdge::Left),
                 };
-                return Ok(Shape::Stretch { width: StretchWidth::AlignTo(px::truncate64(offset).saturating_add(base)), rule });
+                return Ok(Shape::Stretch { width: StretchWidth::AlignTo(px::truncate64(offset).saturating_add(base), edge), rule });
             }
         }
         // FRAME_COLUMN_WIDTH: one column.
@@ -194,14 +194,14 @@ impl Source<'_, '_> {
             let once = if matches!(alignment, Alignment::Left) { v.lnum } else { 0 };
             let right = v.left_margin + v.box_width;
             let elements = [
-                (s.left, v.left_margin + once), (s.right, right),
-                (s.center, v.left_margin + i64::midpoint(once, v.box_width)),
-                (s.left_fringe, v.left_margin), (s.right_fringe, right),
-                (s.left_margin, 0), (s.right_margin, right),
-                (s.scroll_bar, right + v.right_margin),
+                (s.left, v.left_margin + once, AlignEdge::Left), (s.right, right, AlignEdge::Right),
+                (s.center, v.left_margin + i64::midpoint(once, v.box_width), AlignEdge::Center),
+                (s.left_fringe, v.left_margin, AlignEdge::Left), (s.right_fringe, right, AlignEdge::Right),
+                (s.left_margin, 0, AlignEdge::Left), (s.right_margin, right, AlignEdge::Right),
+                (s.scroll_bar, right + v.right_margin, AlignEdge::Right),
             ];
-            let &(_, x) = elements.iter().find(|(k, _)| *k == prop)?;
-            *alignment = Alignment::Anchored(x);
+            let &(_, x, edge) = elements.iter().find(|(k, ..)| *k == prop)?;
+            *alignment = Alignment::Anchored(x, edge);
             return Some(0.0);
         }
         let widths = [(s.left_fringe, 0), (s.right_fringe, 0), (s.left_margin, v.left_margin),

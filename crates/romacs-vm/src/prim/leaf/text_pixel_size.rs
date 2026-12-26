@@ -13,7 +13,6 @@ use crate::data::Object;
 use crate::coordinates::{ByteOffset, CharOffset, text_count};
 use romacs_display_protocol::px;
 use crate::layout_view::QueryOpts;
-use crate::text::Newlines;
 use crate::window::TextArea;
 use romacs_layout_input::{Query, Reply};
 
@@ -183,34 +182,9 @@ impl Leaf<'_> {
         self.vm.showing(window, buffer, |vm| {
             if !vm.ui.has_layout() { return Ok(None); }
             let opts = QueryOpts { width, body_height: Some(y_limit.unwrap_or(16_777_216.0)), vscroll_px: Some(0), point_byte: None };
-            if vm.plain_measurement(window, buffer, from..to)? {
-                return measure_plain_span(vm, window, buffer, from, to, opts, y_limit);
-            }
-            let mut lines = y_limit.map(|limit| vm.rows_held(window, px::extent(limit))).transpose()?.map(|rows| rows.saturating_add(2));
-            loop {
-                let cut = match lines {
-                    None => to,
-                    Some(lines) => {
-                        let found = vm.shown_text(buffer)?.newlines_after(from, to, lines);
-                        found.last.filter(|_| found.count == lines).map_or(to, |newline| newline + 1)
-                    }
-                };
-                let cut = vm.visible_line_end(window, buffer, cut, to)?;
-                let shown = vm.shown_query_width(window, buffer, from..cut, None, width)?;
-                let end = if cut == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(cut) };
-                let q = Query::RowsBetween { row_start: false, from: shown.display_byte(from), to: end, y_limit };
-                let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
-                vm.native_poll_text()?;
-                let filled = span.rows.iter().take_while(|row| row.start < end).last().map_or(0.0, |row| row.y + row.height);
-                // A row goes on past a newline shown as something else.
-                let whole = shown.text.utf8[..end].ends_with('\n');
-                if cut < to && (!whole || y_limit.is_some_and(|limit| filled < limit)) {
-                    lines = lines.map(|lines| lines.saturating_mul(2));
-                    continue;
-                }
-                let rows = span.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
-                return Ok(Some((rows, span.widest, cut == to && shown.has_line_prefix(end))));
-            }
+            if vm.plain_measurement(window, buffer, from..to)?
+                && let Some(measure) = measure_plain_span(vm, window, buffer, from, to, opts, y_limit)? { return Ok(Some(measure)); }
+            measure_shown_span(vm, window, buffer, from..to, opts, y_limit)
         }).map_err(|e| self.vm.rows_fault(e))
     }
 
@@ -619,6 +593,27 @@ impl Leaf<'_> {
 }
 
 type SpanMeasure = (Vec<(usize, f32, f32)>, f32, bool);
+
+/// Measure SPAN as shown: the lines that reach `Y_LIMIT`, or all of it. Where
+/// they fall short, as lines in a fold do, more are taken after them.
+fn measure_shown_span(vm: &mut Vm, window: Value, buffer: Value, span: std::ops::Range<usize>, opts: QueryOpts, y_limit: Option<f32>)
+    -> crate::Result<Option<SpanMeasure>> {
+    let mut lines = match y_limit { Some(limit) => vm.rows_held(window, px::extent(limit))?.saturating_add(1), None => usize::MAX };
+    let mut to = span.start;
+    loop {
+        to = vm.visible_lines_end(window, buffer, to..span.end, lines)?;
+        let shown = vm.shown_query_width(window, buffer, span.start..to, None, opts.width)?;
+        let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
+        let q = Query::RowsBetween { row_start: false, from: shown.display_byte(span.start), to: end, y_limit };
+        let Some(Reply::RowsBetween(found)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
+        vm.native_poll_text()?;
+        if to >= span.end || y_limit.is_some_and(|limit| found.reach(&shown.text.utf8[..end], limit)) {
+            let rows = found.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
+            return Ok(Some((rows, found.widest, to >= span.end && shown.has_line_prefix(end))));
+        }
+        lines = lines.saturating_mul(2);
+    }
+}
 
 /// Measure plain-buffer bytes FROM..TO in bounded chunks, polling quit
 /// between chunks so C-g interrupts large spans.

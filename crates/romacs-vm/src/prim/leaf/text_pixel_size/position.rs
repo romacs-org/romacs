@@ -114,7 +114,7 @@ impl Leaf<'_> {
     /// `BufferView` or fallback `ShownText`.
     fn query_window_placed(
         &mut self, w: Value, buffer: Value, body: f32, point: i64, at: Option<usize>,
-        make_query: impl FnOnce(usize, Option<usize>) -> Query,
+        make_query: impl Fn(usize, Option<usize>) -> Query,
     ) -> std::result::Result<Option<(PlacedPos, Option<crate::display::ShownText>)>, Fault> {
         let extract = |reply: Option<Reply>| match reply {
             Some(Reply::Visible(p) | Reply::PositionAtXy(p)) => p,
@@ -124,8 +124,8 @@ impl Leaf<'_> {
             let start_pos = self.vm.marker_position_value(self.vm.window(w).map_err(Fault::Error)?.start).map_err(Fault::Error)?.integer_value().unwrap_or(1).max(1);
             let (start, pt) = (self.byte_of(buffer, start_pos)?, self.byte_of(buffer, point)?);
             let opts = QueryOpts { body_height: Some(body), point_byte: Some(pt), ..QueryOpts::default() };
-            let p = extract(self.vm.query_plain(w, buffer, opts, make_query(start, at)).map_err(|e| self.vm.rows_fault(e))?);
-            return Ok(p.map(|p| (p, None)));
+            let reply = self.vm.query_plain(w, buffer, opts, make_query(start, at)).map_err(|e| self.vm.rows_fault(e))?;
+            if reply.is_some() { return Ok(extract(reply).map(|p| (p, None))); }
         }
         let (_, height) = self.vm.window_body_size(w).map_err(Fault::Error)?;
         let shown = self.vm.window_text_kept(w, height, None, true, at).map_err(|e| self.vm.rows_fault(e))?;

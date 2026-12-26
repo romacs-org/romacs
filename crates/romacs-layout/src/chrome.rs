@@ -8,10 +8,11 @@ use crate::{CursorRect, Glyphless, Metrics, add_cursor, advance, bars, box_step,
 use romacs_display_protocol::frame_glyphs::{GlyphRowRole, StretchLook};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, Color, DisplayWindowId, FaceId, FrameGlyph,
                               FrameGlyphBuilder, Rect};
-use romacs_layout_input::{Decor, FaceHandle, Row, Stretch, StretchWidth, TextSlice, WindowSnapshot, stretch_advance};
+use romacs_layout_input::{Decor, FaceHandle, Rooms, Row, Sides, Stretch, StretchWidth, TextSlice, WindowSnapshot, stretch_advance};
 
 pub(crate) struct Chrome<'a> {
     pub snapshot: &'a WindowSnapshot,
+    pub rooms: &'a Rooms,
     pub window: DisplayWindowId,
     pub area: Rect,
     pub face_base: u32,
@@ -59,6 +60,12 @@ impl Chrome<'_> {
         crate::window::gutter(numbers, cell, byte)
     }
 
+    /// The room around BYTE's line, as far as it fits.
+    pub(crate) fn sides(&self, byte: usize) -> Sides { self.rooms.at(byte).within(self.area.width - self.gutter(byte).0 - self.metrics[0].2) }
+
+    /// Where the text of a row of BYTE's line starts.
+    pub(crate) fn text_left(&self, byte: usize) -> f32 { self.gutter(byte).0 + f32::from(self.sides(byte).left) }
+
     /// A continuation row keeps its line number's face and width, in blanks.
     fn line_numbers(&self, frame: &mut FrameGlyphBuilder<'_>, rows: &[Row]) {
         let Some(numbers) = &self.snapshot.line_numbers else { return };
@@ -69,11 +76,13 @@ impl Chrome<'_> {
             let id = FaceId::new(self.face_base + index);
             let (ascent, height, cell, _) = spaced(self.snapshot.spacing, self.metrics[index as usize]);
             let blanks = if label.is_none() { px::cells(gutter / cell) } else { 0 };
+            // A label stands with the text its line's first row starts with.
+            let top = row.y + if label.is_some() { f32::from(self.rooms.at(row.start).top) } else { 0.0 };
             let mut at = 0.0;
             for ch in label.unwrap_or_default().chars().chain(std::iter::repeat_n(' ', blanks)) {
                 if at >= self.area.width { break; }
                 let width = advance(frame, id, ch, cell);
-                glyph_of(frame, ch, self.area.x + at, self.area.y + row.y, width, (ascent, height), id);
+                glyph_of(frame, ch, self.area.x + at, self.area.y + top, width, (ascent, height), id);
                 at += width;
             }
         }
@@ -161,7 +170,7 @@ impl Chrome<'_> {
 /// A band's :align-to is measured from the left edge of the text area.
 fn band_advance(width: StretchWidth, x: f32, text_left: f32) -> f32 {
     let width = match width {
-        StretchWidth::AlignTo(target) => StretchWidth::AlignTo(target.saturating_add(px::truncate(text_left))),
+        StretchWidth::AlignTo(target, edge) => StretchWidth::AlignTo(target.saturating_add(px::truncate(text_left)), edge),
         StretchWidth::Width { .. } | StretchWidth::Sized { .. } => width,
     };
     px::narrow(stretch_advance(width, f64::from(x), f64::from(x), None))
@@ -194,7 +203,7 @@ mod tests {
             columns: 3, face: FaceHandle(0), current: FaceHandle(1), labels: vec![(0, " 8 ".into(), true)],
         });
         let chrome = Chrome {
-            snapshot: &snapshot, window: DisplayWindowId::new(1), area: Rect::new(2.0, 3.0, 21.0, 20.0), face_base: 4,
+            snapshot: &snapshot, rooms: &romacs_layout_input::NO_ROOMS, window: DisplayWindowId::new(1), area: Rect::new(2.0, 3.0, 21.0, 20.0), face_base: 4,
             metrics: &[(8.0, 10.0, 10.0, 10.0), (8.0, 10.0, 5.0, 5.0)], glyphless: &Glyphless::default(),
         };
         let rows = [Row { start: 0, y: 0.0, height: 10.0 }, Row { start: 1, y: 10.0, height: 10.0 }];
@@ -212,7 +221,7 @@ mod tests {
 
     #[test]
     fn band_alignment_keeps_integer_precision_and_saturates_at_the_limit() {
-        let width = |target, x| Px(band_advance(StretchWidth::AlignTo(target), x, 2.0));
+        let width = |target, x| Px(band_advance(StretchWidth::AlignTo(target, romacs_layout_input::AlignEdge::Left), x, 2.0));
         assert_eq!(width(16_777_217, 16_777_216.0), Px(3.0));
         assert_eq!(width(i64::MAX, 0.0), Px(px::signed(i64::MAX)));
     }

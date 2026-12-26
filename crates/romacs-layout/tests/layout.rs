@@ -141,8 +141,8 @@ fn stretches_paint_as_gnus_window_system_stretches() {
     snapshot.text = support::slice("a b\nc d\n \nz");
     snapshot.stretches = vec![
         Stretch { byte: 1, width: StretchWidth::Width { width: 30, zero_ok: true }, tree: None, rule: None },
-        Stretch { byte: 5, width: StretchWidth::AlignTo(200), tree: None, rule: None },
-        Stretch { byte: 8, width: StretchWidth::AlignTo(10_000), tree: None, rule: None },
+        Stretch { byte: 5, width: StretchWidth::AlignTo(200, romacs_layout_input::AlignEdge::Left), tree: None, rule: None },
+        Stretch { byte: 8, width: StretchWidth::AlignTo(10_000, romacs_layout_input::AlignEdge::Left), tree: None, rule: None },
     ];
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
     let stretches: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
@@ -164,7 +164,7 @@ fn stretches_paint_as_gnus_window_system_stretches() {
     assert_eq!((z.0, z.1, z.2 > stretches[2].1), ('z', 0.0, true));
     assert_eq!(chars.len(), 5, "no continuation glyph: {chars:?}");
     // Not on its placeholder, or out of order: refused.
-    snapshot.stretches = vec![Stretch { byte: 0, width: StretchWidth::AlignTo(10), tree: None, rule: None }];
+    snapshot.stretches = vec![Stretch { byte: 0, width: StretchWidth::AlignTo(10, romacs_layout_input::AlignEdge::Left), tree: None, rule: None }];
     assert!(romacs_layout::layout(&snapshot, 1).is_err());
 }
 
@@ -700,7 +700,7 @@ fn a_ruled_stretch_carries_its_rule_into_the_frame() {
     s.text = TextSlice { face_runs: vec![FaceRun { bytes: 0..6, face: FaceHandle(0) }], ..support::slice("a b c\n") };
     s.stretches = vec![
         Stretch { byte: 1, width: StretchWidth::Width { width: 30, zero_ok: false }, tree: None, rule: Some(RuleStyle::Double) },
-        Stretch { byte: 3, width: StretchWidth::AlignTo(200), tree: None, rule: Some(RuleStyle::Dashed) },
+        Stretch { byte: 3, width: StretchWidth::AlignTo(200, romacs_layout_input::AlignEdge::Left), tree: None, rule: Some(RuleStyle::Dashed) },
     ];
     let frame = romacs_layout::layout(&s, 1).unwrap();
     let rules: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {

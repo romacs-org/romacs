@@ -29,6 +29,9 @@ struct ScreenScan {
 }
 
 impl LineHandle {
+    /// Where the glyphs of ROW at Y are in a text area BODY tall.
+    fn clip(&self, row: &Wrapped, y: f32, body: f32) -> Clip { Clip { y: y + self.context.ends(row).0, body } }
+
     fn row_starting(&mut self, at: usize, kept: &mut Kept) -> Result<Option<usize>, String> {
         let i = self.row_holding(at, kept)?;
         Ok(self.row(i, kept)?.is_some_and(|row| row.restart.at == at).then_some(i))
@@ -106,7 +109,8 @@ impl Pass<'_, '_> {
             first_idx = 0;
             while let Some(row) = handle.row(i, kept)? {
                 if y >= body { return Ok(None); }
-                let row = if y < 0.0 { handle.probe(&row.restart, 0, Some(Clip { y, body }), kept)?.0 } else { row };
+                let clip = handle.clip(&row, y, body);
+                let row = if clip.keeps(&row) { row } else { handle.probe(&row.restart, 0, Some(clip), kept)?.0 };
                 let row_h = row.height;
                 let continued = row.continued;
                 if let ControlFlow::Break(done) = visit(&handle, VisRow { row, y, vpos }, kept) {
@@ -277,12 +281,12 @@ fn place_on_row(
     let row_start = handle.start + vis.row.restart.at;
     let cut_past = matches!(handle.after, After::Prefix(_)) && target > handle.end;
     let probe_local = if cut_past { handle.end - handle.start } else { target - handle.start };
-    let clip = (vis.y < 0.0).then_some(Clip { y: vis.y, body });
+    let clip = Some(handle.clip(&vis.row, vis.y, body)).filter(|clip| !clip.keeps(&vis.row));
     let (probed_row, pointed) = handle.probe(&vis.row.restart, probe_local, clip, kept)?;
     let shift = f64::from(handle.shift(kept)) + f64::from(vis.row.restart.continued);
     let (mut rect, text_x, left_hidden, right_hidden) = match pointed {
         Some(p) => {
-            let (dy, h) = p.cursor(&probed_row);
+            let (dy, h) = p.cursor(&probed_row, &handle.context);
             let left = place_truncated_left(p.place, shift);
             let right = cut_past || place_truncated_right(p.place, shift);
             let rx = if left { px::narrow(f64::from(p.place.line_x) - shift) } else { p.rect.0 };
