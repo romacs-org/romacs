@@ -30,6 +30,10 @@
               what it adds since the merge-base, as the Lisp tier holds it.
               It runs a Romacs: --binary, else $ROMACS_TEST_BINARY, else with
               --quick this tree's own build and without it the gate build.
+  source-rules  the rules that read the Rust sources (tools/lib/impact.py
+              SOURCE_RULES), when a crate they read changed. They are a lint
+              kept as the tests of one small crate with no dependencies, so
+              --no-tests keeps them. It runs capped (tools/lib/build_scope.py).
   epoch       etc/romacs-runtime-epoch.d holds well-formed fragment names.
   macos       the macOS side of the workspace type-checks from this host
               (tools/check-macos), when the change touches Rust or its build.
@@ -62,6 +66,7 @@ cargo, cargo-nextest and the display tools are found as tools/gate finds them
 environment.d/40-romacs-pins.conf, then those on PATH.
 """
 import argparse
+import contextlib
 import json
 from collections import Counter
 import functools
@@ -77,6 +82,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 import agents_md  # noqa: E402
+import build_scope  # noqa: E402
 from gate_loader import load_gate
 import git_changes  # noqa: E402
 import lisp_layout  # noqa: E402
@@ -351,6 +357,29 @@ def toolchain_path(env):
     return tool_env.with_cargo_home(path, env)
 
 
+NO_CARGO = ('SKIP', 'incomplete: no cargo (neither tools/agent-env, PATH nor ROMACS_TOOLCHAIN_BIN and ROMACS_NEXTEST_BIN has cargo and cargo-nextest)',
+            ['fix: run tools/agent-env --wait to see why it has none, or put the pinned toolchain on PATH'])
+RULE_THREADS = 4
+
+
+@contextlib.contextmanager
+def toolchain():
+    """Whether there is a toolchain, on PATH for what a stage runs; its caller's PATH is put back."""
+    path = toolchain_path(os.environ)
+    if path is None:
+        yield False
+        return
+    before = os.environ.get('PATH')
+    os.environ['PATH'] = path
+    try:
+        yield True
+    finally:
+        if before is None:
+            del os.environ['PATH']
+        else:
+            os.environ['PATH'] = before
+
+
 def failures(log):
     """The failing tests of a nextest LOG as ((BINARY_ID, TEST), panic lines) pairs."""
     found, lines = {}, log.splitlines()
@@ -393,20 +422,33 @@ def tests(root, names, threads, *, focused=False):
     """(STATUS, SUMMARY, FINDINGS) of the tests the change can reach."""
     if not impact.rust_needed(names):
         return 'ok', 'no Rust test reached', []
-    path = toolchain_path(os.environ)
-    if path is None:
-        return 'SKIP', 'incomplete: no cargo (neither tools/agent-env, PATH nor ROMACS_TOOLCHAIN_BIN and ROMACS_NEXTEST_BIN has cargo and cargo-nextest)', [
-            'fix: run tools/agent-env --wait to see why it has none, or put the pinned toolchain on PATH']
-    # What the stage runs finds the toolchain on PATH; its caller's PATH is put back.
-    before = os.environ.get('PATH')
-    os.environ['PATH'] = path
-    try:
-        return (quick_rust if focused else run_tests)(root, names, threads)
-    finally:
-        if before is None:
-            del os.environ['PATH']
-        else:
-            os.environ['PATH'] = before
+    with toolchain() as found:
+        return (quick_rust if focused else run_tests)(root, names, threads) if found else NO_CARGO
+
+
+def source_rules(root, names):
+    """(STATUS, SUMMARY, FINDINGS) of the rules that read the Rust sources, for a change
+    to a crate they read: a lint, though Cargo runs it as tests."""
+    if not impact.source_rules_needed(names):
+        return 'ok', 'no source the VM rules read changed', []
+    with toolchain() as found:
+        if not found:
+            return NO_CARGO
+        try:
+            command, env = build_scope.scoped(source_rules_command(), os.environ)
+        except ValueError as exc:
+            return 'SKIP', 'the source rules did not run', [str(exc)]
+        failed, log, spent = run_builds(root, [([command], {'CARGO_BUILD_JOBS': env['CARGO_BUILD_JOBS']})], 'source-rules')
+    if failed:
+        return failed_runs(log.read_text(errors='replace'), spent)
+    return 'ok', f'{len(impact.SOURCE_RULES)} source rule file(s) hold ({spent})', []
+
+
+def source_rules_command():
+    """The run of every source rule, in the gate profile the tests stage builds too."""
+    package = impact.SOURCE_RULES[0].partition('::')[0]
+    flags = [flag for rule in impact.SOURCE_RULES for flag in ('--test', rule.partition('::')[2])]
+    return commands([(package, flags, 'all()')], RULE_THREADS)[0]
 
 
 @functools.cache
@@ -757,7 +799,7 @@ def main():
     parser.add_argument('--trunk', default=os.environ.get('ROMACS_BASE', 'beta'), help='the branch this one lands on (default beta)')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--quick', action='store_true', help='run focused checks only')
-    mode.add_argument('--no-tests', action='store_true', help='leave the tests out; the macos stage still type-checks')
+    mode.add_argument('--no-tests', action='store_true', help='leave the tests out; the source rules still run and the macos stage still type-checks')
     parser.add_argument('--threads', type=positive, default=8, help="test workers of the tests stage; one for a display package, but not for the editor's unit tests with --quick")
     mode.add_argument('--gate-run', type=Path, metavar='DIR', help='reuse a complete full gate on clean HEAD')
     parser.add_argument('--gate-group', help='group used by --gate-run (default: current branch)')
@@ -780,7 +822,8 @@ def main():
     stages = [('forecast', *forecast(ROOT, trunk)), ('generated', *generated(ROOT)), ('agents', *agents(ROOT)),
               ('git-tests', *gate_git_roots(ROOT)),
               ('functions', *functions(ROOT, trunk)), ('epoch', *epoch(ROOT)),
-              ('lint', *lint(ROOT, names, trunk, args.binary)), ('loaddefs', *loaddefs(ROOT, names, args.binary)),
+              ('lint', *lint(ROOT, names, trunk, args.binary)),
+              ('source-rules', *source_rules(ROOT, names)), ('loaddefs', *loaddefs(ROOT, names, args.binary)),
               ('macos', *macos(ROOT, names))]
     if not args.no_tests:
         files = impact.python_files(names)
