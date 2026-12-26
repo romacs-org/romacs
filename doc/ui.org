@@ -317,7 +317,8 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
 ** The mouse on layers
 
 - A click in a layer runs only what the layer binds: its own keys and the
-  text's, never the global map.  With no binding it does nothing.  Text one
+  text's, never the global map, a second or third press too.  With no
+  binding it does nothing.  Text one
   types in, a composer's, an input line's or a prompt's, has
   =romacs-floater-text-mouse-map= in its own: the left button places the
   cursor and selects, and the wheel scrolls.
@@ -329,7 +330,10 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   layer hiding.  A layer keeps no press of its own: it calls
   =romacs-gesture-hold= at the press and =romacs-gesture-choose-p= at the
   release, with the row and what its rows are drawn from.
-- A press made on rows that were replaced before Romacs read it does nothing.
+  Neither is a press made while another button is down a click.
+- A press made on rows that were replaced or moved before Romacs read it does
+  nothing: a click is on what the screen showed.  A click that is none runs no
+  command, so what waits for one catches up by itself.
 - The wheel scrolls the rows under the pointer.
 - While a menu takes keys, a click outside closes it and is used up
   (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker

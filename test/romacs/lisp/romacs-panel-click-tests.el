@@ -136,7 +136,7 @@ scrolls.  Pasting, or a menu of the windows, is not for it."
     (should (eq (car (pointer 'mouse-1 25 5)) 'drag-mouse-1))
     (should (pointer 'down-mouse-1 25 5))
     (pointer 'mouse-1 25 5)
-    (should (eq (car (pointer 'down-mouse-1 25 5)) 'double-down-mouse-1))
+    (pointer 'down-mouse-1 25 5)
     (pointer 'mouse-1 25 5)
     (should (pointer 'wheel-down 5 5 1))
     (dolist (button '(mouse-2 mouse-3))
@@ -152,6 +152,32 @@ scrolls.  Pasting, or a menu of the windows, is not for it."
   (dolist (map (list romacs-agent-composer-mode-map romacs-input-mode-map minibuffer-local-map romacs-complete-map))
     (should (eq (lookup-key map [down-mouse-1]) #'mouse-drag-region))
     (should (eq (lookup-key map [mouse-1]) #'mouse-set-point))))
+
+(ert-deftest romacs-panel-click-a-double-click-is-read-by-the-panel-s-name ()
+  "The reader looks a second or third press up under its own name first, in
+the global map too: the panel's map has only the one."
+  (romacs-panel-click-tests--on 'focusable (define-keymap :parent romacs-floater-text-mouse-map "<down-mouse-9>" #'ignore "<double-mouse-9>" #'ignore "<mouse-9>" #'ignore)
+    (dolist (count '(1 2 3))
+      (let ((down (pointer 'down-mouse-1 5 5)) (up (pointer 'mouse-1 (if (= count 3) 25 5) 5)))
+        (should (equal (list (car down) (event-click-count down)) (list 'down-mouse-1 count)))
+        ;; A drag has its count behind its two ends.
+        (should (equal (if (= count 3) (list (car up) (nth 3 up)) (list (car up) (event-click-count up)))
+                       (list (if (= count 3) 'drag-mouse-1 'mouse-1) count)))))
+    ;; A panel that tells them apart does; a third is then a second.
+    (setq romacs--pointer-last nil)
+    (dolist (name '(mouse-9 double-mouse-9 double-mouse-9))
+      (pointer 'down-mouse-9 5 5)
+      (should (eq (car (pointer 'mouse-9 5 5)) name)))))
+
+(ert-deftest romacs-panel-click-with-another-button-down-is-none ()
+  (romacs-panel-click-tests--on 'passive (define-keymap "<down-mouse-1>" #'ignore "<mouse-1>" #'ignore)
+    (cl-flet ((chosen ()
+                (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
+                (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 1 '(rows))))
+      (pointer 'down-mouse-3 5 25)
+      (should-not (chosen))
+      (pointer 'mouse-3 5 25)
+      (should (chosen)))))
 
 ;;;; A press used up
 
