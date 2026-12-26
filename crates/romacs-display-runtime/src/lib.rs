@@ -5,7 +5,7 @@
 //! # Architecture
 //!
 //! ```text
-//! Editor Runtime (Rust) ──► Scene Graph ──► wgpu ──► GPU
+//! Editor Runtime (Rust) ──► Frame Glyphs ──► wgpu ──► GPU
 //! ```
 
 // Backend/window entry points and GPU-plumbing helpers take many positional

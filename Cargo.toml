@@ -226,7 +226,6 @@ smithay-clipboard = "0.7.3"
 smallvec = "1.13"
 
 # Dev / test
-proptest = "1.6"
 tempfile = "3.27.0"
 
 [profile.release]
