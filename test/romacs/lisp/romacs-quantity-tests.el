@@ -17,7 +17,9 @@
 
 (ert-deftest romacs-quantity-one-is-singular ()
   (should (equal (mapcar (lambda (n) (romacs-counted n "file")) '(nil 0 1 2)) '("0 files" "0 files" "1 file" "2 files")))
-  (should (equal (romacs-counted 2 "branch" "branches") "2 branches")))
+  (should (equal (romacs-counted 2 "branch" "branches") "2 branches"))
+  (should (equal (mapcar #'romacs-grouped '(0 999 1000 21034 1234567 -1234)) '("0" "999" "1,000" "21,034" "1,234,567" "-1,234")))
+  (should (equal (romacs-counted 48210 "message") "48,210 messages")))
 
 (provide 'romacs-quantity-tests)
 ;;; romacs-quantity-tests.el ends here
