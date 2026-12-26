@@ -465,19 +465,36 @@ passed over, unparsed."
            (cdr seam) nil skip)))
     (romacs-agent--read-journal-file session function from end skip)))
 
+(defun romacs-agent--ring-only-p (session seq)
+  "Whether SESSION's record SEQ is in its ring host's memory alone: past
+all that its journal and SQLite hold."
+  (and (romacs-agent--ring-host-p session)
+       (> seq (or (romacs-agent-store--last-seq (expand-file-name "journal.jsonl" (romacs-agent-dir session))) 0))
+       (or (not (romacs-agent-events-p session)) (>= seq (romacs-agent-events-end session)))))
+
+(defun romacs-agent--run-harness (session)
+  "The harness SESSION's last run is of, as its manifest says: one just
+restored from it still has the harness its records began in."
+  (if-let* ((manifest (romacs-agent--manifest-of session)) (name (gethash "harness" manifest)) ((stringp name)))
+      (intern name)
+    (romacs-agent-harness session)))
+
 (defun romacs-agent--harness-at (session seq)
   "The harness SESSION's record SEQ ran under: the one its last run note
 up to SEQ names, else the one its records began in; for a session that
-never switched harness (`romacs-agent-switch-harness'), its own."
-  (if-let* ((start (romacs-agent--switched-from session)))
-      (or (when-let* ((record (romacs-agent--journal-last
-                               session '("\"type\":\"run\"")
-                               (lambda (record)
-                                 (and (<= (gethash "seq" record 0) seq) (romacs-agent--note-p record "run")
-                                      (stringp (gethash "harness" (gethash "note" record))))))))
-            (intern (gethash "harness" (gethash "note" record))))
-          (intern start))
-    (romacs-agent-harness session)))
+never switched harness (`romacs-agent-switch-harness'), its own.  A
+ring's (`romacs-agent--ring-only-p'), whose run note no store holds, is
+of its last run."
+  (let ((start (romacs-agent--switched-from session)))
+    (cond ((null start) (romacs-agent-harness session))
+          ((romacs-agent--ring-only-p session seq) (romacs-agent--run-harness session))
+          ((when-let* ((record (romacs-agent--journal-last
+                                session '("\"type\":\"run\"")
+                                (lambda (record)
+                                  (and (<= (gethash "seq" record 0) seq) (romacs-agent--note-p record "run")
+                                       (stringp (gethash "harness" (gethash "note" record))))))))
+             (intern (gethash "harness" (gethash "note" record)))))
+          (t (intern start)))))
 
 (defun romacs-agent--recorded-p (session)
   "Whether SESSION has any record: a supervisor ran it."
