@@ -88,4 +88,34 @@
             (romacs-agent-watch-tests--due "child")
             (should (string-suffix-p "new" (cdar told)))))))))
 
+(ert-deftest romacs-agent-watch-delivery-from-a-deleted-folder ()
+  ;; The buffer current as the tool or its timer runs may be in a folder
+  ;; since deleted: systemd is asked all the same.
+  (let ((ask (symbol-function 'romacs-agent-watch--output)))
+    (romacs-agent-watch-tests--with
+      (let* ((gone (file-name-as-directory (expand-file-name "gone" root)))
+             (systemctl (expand-file-name "systemctl" root))
+             (exec-path (cons root exec-path))
+             (says (lambda (state)
+                     (write-region (format "#!/bin/sh\nprintf 'Id=check.service\\nActiveState=%s\\n'\n" state)
+                                   nil systemctl nil 'silent)
+                     (set-file-modes systemctl #o700)))
+             (settle (lambda (done)
+                       (with-timeout (10 (ert-fail "systemctl was not heard"))
+                         (while (not (funcall done)) (accept-process-output nil 0.05))))))
+        (make-directory gone)
+        (with-temp-buffer
+          (setq default-directory gone)
+          (delete-directory gone)
+          (cl-letf (((symbol-function 'romacs-agent-watch--output) ask))
+            (funcall says "active")
+            (let ((poll (nth 1 (romacs-agent-watch--watch
+                                (romacs-mcp--object "taskId" "child" "unit" "check")))))
+              (funcall settle (lambda () (funcall poll))))
+            (should (gethash "child" romacs-agent-watch--watches))
+            (funcall says "inactive")
+            (romacs-agent-watch--tick)
+            (funcall settle (lambda () told))
+            (should (string-search "Unit check.service ended" (cdar told)))))))))
+
 (provide 'romacs-agent-watch-delivery-tests)

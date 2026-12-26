@@ -297,7 +297,8 @@ interval watches retired, its others kept."
 (defun romacs-agent-watch--output (program args then)
   "Run PROGRAM with ARGS off the command loop; call THEN with its output
 and its exit status."
-  (let ((buffer (generate-new-buffer " *romacs-agent-watch*")))
+  (let* ((default-directory temporary-file-directory) ; the current buffer's may be deleted
+         (buffer (generate-new-buffer " *romacs-agent-watch*")))
     (make-process :name "romacs-agent-watch" :buffer buffer :command (cons program args)
                   :connection-type 'pipe :noquery t :stderr null-device
                   :sentinel (lambda (process _event)
