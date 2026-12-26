@@ -323,7 +323,8 @@ Idle timers run in no batch session by themselves."
         (should (<= (string-width line) 100))))))
 
 (ert-deftest library-ui-results-are-plain-text ()
-  "Without a display property, and with titles that all end at one column."
+  "Without a display property but the one that has the count at the right of
+each window, and with titles that all end at one column."
   (let ((library-ui-preview nil))
     (library-ui-tests--with
         (cl-loop for i from 1 to 4
@@ -337,7 +338,10 @@ Idle timers run in no batch session by themselves."
         (let ((ends (cl-loop while (re-search-forward "w…" nil t) collect (current-column))))
           (should (= 4 (length ends)))
           (should (= 1 (length (seq-uniq ends)))))
-        (should-not (text-property-not-all (point-min) (point-max) 'display nil))))))
+        (goto-char (point-min))
+        (should (equal (get-text-property (- (search-forward "4 results") 10) 'display)
+                       '(space :align-to (- right (10 . 1) (2 . 1)))))
+        (should-not (text-property-not-all (point) (point-max) 'display nil))))))
 
 (ert-deftest library-ui-count-of-a-part-says-there-are-more ()
   (let ((library-ui-filter-limit 100))
@@ -550,43 +554,60 @@ cursor is on."
              (setq shown (concat shown (buffer-substring-no-properties at (min (point-max) (1+ at))))))
     (list (substring-no-properties shown) cursor)))
 
-;; Defect: the words or the count at the right move as the field is opened, or the cursor is beside the
-;; blank that ends a box, and not the letter that was typed.
+;; Defect: the words move as the field is opened, or the count, which a minibuffer
+;; without a display property of its own has beside them; or the cursor is beside
+;; the blank that ends a box, and not the letter that was typed; or the example of
+;; an empty one reads as typed.
 (ert-deftest library-ui-a-search-is-drawn-in-its-input-as-at-rest ()
   (library-ui-tests--with '(("demo:one" "Some One" :type book :tags ("topic")))
-    (let ((seen nil))
+    (let ((seen nil) (hint nil))
       (minibuffer-with-setup-hook
           (lambda ()
+            (setq hint (overlay-get (car library-ui-search--overlays) 'after-string))
+            (should (text-property-not-all (point-min) (point) 'display nil))
             (push (library-ui-tests--input) seen)
             (local-set-key [f5] (lambda () (interactive) (push (library-ui-tests--input) seen))))
         (library-ui-tests--keys "/ some SPC type:book SPC tag:topic <f5> C-a M-f <f5> C-f <f5> M-f M-f <f5> RET"))
-      (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic      1 result"))
-        (should (string-search (car end) (buffer-string)))
+      (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic   1 result"))
+        (should (string-search " some  type:book   tag:topic  1 result\n" (buffer-string)))
+        (should-not (text-property-not-all 0 (length hint) 'face 'library-ui-muted hint))
         (should (equal (list end before start after)
                        (list (list (substring line 1) 27) (list (substring line 1) 4) (list (substring line 1) 6) (list (substring line 1) 15))))
         (should (equal empty "type:book tag:topic …"))))))
 
-;; Defect: the count is an old one, or over what is typed, or has that or a message
-;; after it wrap.
+;; Defect: the count is an old one, if only until the search is done, or over what
+;; is typed, or has that or a message after it wrap, or does not come back after one.
 (ert-deftest library-ui-a-search-says-how-many-as-it-is-typed ()
   (library-ui-tests--with (library-ui-tests--books 3)
-    (let ((seen nil) (told nil) (room (library-ui-search--inner (library-ui-width))))
+    (let ((seen nil) (told nil) (before nil) (after nil))
       (minibuffer-with-setup-hook
           (lambda ()
+            ;; What is painted before the search looks.
+            (add-hook 'post-command-hook (lambda () (push (car (library-ui-tests--input)) before)) 80 t)
+            (local-set-key [f7] (lambda () (interactive) (minibuffer--delete-message-overlay)
+                                  (dolist (timer timer-list)
+                                    (when (eq (timer--function timer) 'library-ui-search--draw-note-in) (timer-event-handler timer)))
+                                  (setq after (car (library-ui-tests--input)))))
             (local-set-key [f5] (lambda () (interactive) (library-ui-tests--painted)
                                   (push (car (library-ui-tests--input)) seen)))
             (local-set-key [f6] (lambda () (interactive) (minibuffer-message "Told")
                                   (add-hook 'post-command-hook (lambda () (push (car (library-ui-tests--input)) told)) 90 t))))
         (library-ui-tests--keys
-         (concat "/ type:book <f5> C-a C-k <f5> type:book <f5> <f6> C-b C-f SPC 002 <f5> x <f5> "
-                 (mapconcat #'char-to-string (make-string 30 ?z) " ") " <f5> C-g")))
+         (concat "/ type:book <f5> C-a C-k <f5> type:book <f5> <f6> <f7> C-b C-f SPC 002 <f5> x <f5> "
+                 (mapconcat #'char-to-string (make-string 130 ?z) " ") " <f5> C-g")))
       (pcase-let ((`(,long ,none ,one ,all ,empty . ,_) seen))
         (should-not (string-search "result" empty))
         (should (string-suffix-p " 3 results" all))
         (should (string-suffix-p " 1 result" one))
         (should (string-suffix-p " no results" none))
-        ;; Three columns are the magnifier's, and one the first box's blank.
-        (dolist (line (list all one none)) (should (= (+ 4 (string-width line)) room)))
+        (should (string-suffix-p " 3 results" after))
+        ;; The input emptied: the example alone.
+        (should (seq-some (lambda (line) (string-match-p "\\`type:book[^ ]* .*…\\'" line)) before))
+        (dolist (line before)
+          (should (or (not (string-search " result" line))
+                      (string-match-p (rx bos (or (seq "type:book " (+ " ") "3 results") (seq "type:book  002 " (+ " ") "1 result")
+                                                  (seq "type:book  002x " (+ " ") "no results")) eos)
+                                      line))))
         (should (string-suffix-p "z" long))
         (should (string-search " [Told]" (car (last told))))
         (should-not (string-search "result" (car (last told))))
@@ -628,6 +649,25 @@ cursor is on."
         (library-ui-tests--keys "/ C-g"))
       (should (equal seen '((nil t) (nil t))))
       (should (library-ui-tests--boxed-p one)))))
+
+;; Defect: the header names keys that do nothing, as TAB with nothing to complete;
+;; or the page such as are now typed, or no more once the search is closed.
+(ert-deftest library-ui-a-search-says-what-can-be-pressed ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let ((screen (current-buffer)) (seen nil) (text nil))
+      (cl-flet ((said () (with-current-buffer screen
+                           (cl-loop for at from (point-min) below (point-max)
+                                    unless (invisible-p at) concat (string (char-after at))))))
+        (minibuffer-with-setup-hook
+            (:append (lambda ()
+                       (local-set-key [f5] (lambda () (interactive)
+                                             (push (mapcar #'cdr (library-ui-search--typed-keys)) seen)
+                                             (setq text (said))))))
+          (library-ui-tests--keys "/ <f5> type:bo <f5> C-a C-k zzz <f5> RET"))
+        (should (equal (nreverse seen) '(("complete" "keep" "cancel" "cancel" "next" "previous")
+                                         ("complete" "keep" "cancel" "cancel") ("keep" "cancel" "cancel"))))
+        (should (string-search "No matching items.\n" text))
+        (should (string-search "No matching items. Press / to edit" (said)))))))
 
 ;; Defect: the header says RET opens the row that seems selected, while it ends
 ;; the search; or neither comes back when that ends as it began.

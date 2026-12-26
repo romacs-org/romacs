@@ -69,6 +69,10 @@ in the theme's accent.")
 (defface romacs-complete-current '((t :inherit romacs-layer-selection :extend t))
   "Face used to highlight the currently selected candidate.")
 
+(defface romacs-complete-offered '((t :extend t))
+  "Face of the candidate a key takes while none is selected: its ground is
+between the panel's and the selected one's.")
+
 (defface romacs-complete-match '((t :inherit romacs-layer-glow))
   "Face of the characters a completion style matched in a candidate,
 in place of the style's own (`romacs-fzf-match', `completions-common-part',

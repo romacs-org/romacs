@@ -126,6 +126,13 @@ what is after it muted."
   "What the search line begins with, and the input in its place."
   (concat (or (romacs-icon 'search 'romacs-ui-accent) "/") "  "))
 
+(defun library-ui-search--prompt ()
+  "The mark as a prompt: a minibuffer shows what `display' says in the strings
+after its text only where its own text has some."
+  (let ((mark (library-ui-search--mark)))
+    (put-text-property (1- (length mark)) (length mark) 'display '(space :width 1) mark)
+    mark))
+
 (defvar-keymap library-ui-search-line-map
   :doc "Keys of the mouse on the search line, which library-ui.el adds to."
   "<down-mouse-1>" #'ignore)
@@ -208,19 +215,24 @@ IGNORED and COUNT, a text."
   (let ((notes (delq nil (list (and ignored (concat (string-join ignored ", ") " ignored")) count))))
     (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) "")))
 
+(defun library-ui-search--at-right (note &optional margin)
+  "NOTE, a text, as it ends a line a column from the right, and from the MARGIN
+of its box, the frame's columns."
+  (let ((columns (1+ (string-width note)))
+        (unit (if (= (library-ui-zoom) 0) 1 (list (default-font-width)))))
+    (concat (propertize " " 'display `(space :align-to (- right (,columns . ,unit) (,(or margin 0) . 1)))) note)))
+
 (defun library-ui-search-line (width drawn &optional ignored count)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
 IGNORED and COUNT, a text."
   (let* ((right (library-ui-search--notes ignored count width))
          (inner (library-ui-search--inner width))
          (room (- inner (if (string-empty-p right) 0 (+ 3 (string-width right)))))
-         (left (romacs-truncate (concat (library-ui-search--mark) drawn) (max 10 room)))
-         ;; Plain spaces, as in the rows (`library-ui-results--joined').
-         (gap (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s)))
+         (left (romacs-truncate (concat (library-ui-search--mark) drawn) (max 10 room))))
     (propertize
      (romacs-ui-block
       (romacs-ui-block (library-ui--stop
-                        (concat "  " left (if (string-empty-p right) "" (concat gap right)) "\n")
+                        (concat "  " left (if (string-empty-p right) "" (library-ui-search--at-right right (library-ui-margin))) "\n")
                         '(search) "Search the Library")
                        :id 'library-search :face 'romacs-ui-surface :edge t :radius 14
                        :left (library-ui-margin) :inset-right (library-ui-margin) :pad (cons library-ui-search--side 12))
@@ -256,9 +268,20 @@ the one whose search line that is over; or nil.")
   "Have SCREEN, a buffer, show that its search is typed at READING, or no more."
   (when (buffer-live-p screen)
     (with-current-buffer screen
-      (setq library-ui-search-reading reading)
+      (setq library-ui-search-reading reading
+            ;; What only a search that has ended says (`library-ui--none').
+            buffer-invisibility-spec (if reading '(t library-ui-search) '(t)))
       (romacs-list-highlight)
       (force-mode-line-update))))
+
+(defun library-ui-search--typed-keys ()
+  "The commands of this minibuffer to know where the cursor is, each with what
+it does."
+  (let ((offered (length (nth 2 (library-ui-search--ask (minibuffer-contents-no-properties)
+                                                        (- (point) (minibuffer-prompt-end)))))))
+    `(,@(and (> offered 0) '((romacs-complete-insert . "complete")))
+      (exit-minibuffer . "keep") (abort-minibuffers . "cancel") (minibuffer-keyboard-quit . "cancel")
+      ,@(and (> offered 1) '((next-line . "next") (previous-line . "previous"))))))
 
 (defun library-ui-search-keys ()
   "The keys of the search typed over the selected window, for its header line;
@@ -267,10 +290,7 @@ nil without one, and while another prompt is over that."
     ((and `(,(pred (eq (selected-window))) . ,minibuffer)
           (guard (when-let* ((active (active-minibuffer-window))) (eq minibuffer (window-buffer active)))))
      (with-current-buffer minibuffer
-       (romacs-key-hints-after " " '((romacs-complete-insert . "complete") (exit-minibuffer . "keep")
-                                     (abort-minibuffers . "cancel") (minibuffer-keyboard-quit . "cancel")
-                                     (next-line . "next") (previous-line . "previous"))
-                               'library-ui-muted)))))
+       (romacs-key-hints-after " " (library-ui-search--typed-keys) 'library-ui-muted)))))
 
 (defun library-ui-search-place (window)
   "Where the search line of the screen in WINDOW is, or nil if out of sight."
@@ -301,8 +321,8 @@ these it stays beside the text it is at."
 
 (defvar-local library-ui-search--count nil
   "How many this screen's search finds, and so the input that is typed over it:
-\(COUNT WIDTH END), COUNT a text or nil, WIDTH the columns of the search line and
-END the column of the input its text ends at.")
+\(COUNT WIDTH TEXT), COUNT a text or nil, WIDTH the columns of the search line
+and TEXT what was searched.")
 
 (defvar-local library-ui-search--drawn-as nil
   "The columns the input takes as it is drawn, and its words that are ignored:
@@ -324,25 +344,57 @@ END the column of the input its text ends at.")
 
 (defun library-ui-search--draw-note ()
   "Say at the input's right what the search line says there, while the input
-is not near that and has nothing else after it, as a message."
+is not near that and has nothing else after it, as a message.  How many are
+found is only said of what was searched for."
   (library-ui-search--clear-note)
-  (pcase-let ((`(,count ,width ,end) library-ui-search--count) (`(,columns . ,ignored) library-ui-search--drawn-as))
+  (pcase-let ((`(,count ,width ,text) library-ui-search--count) (`(,columns . ,ignored) library-ui-search--drawn-as))
     (when (and width (not (library-ui-search--told-p)))
-      (let* ((note (library-ui-search--notes ignored count width))
-             (gap (- end columns (string-width note))))
-        (when (and (>= gap 3) (not (string-empty-p note)))
+      (let ((note (library-ui-search--notes
+                   ignored (and (equal (string-trim text) (string-trim (minibuffer-contents-no-properties))) count)
+                   width)))
+        (when (and (not (string-empty-p note))
+                   (> (- (window-body-width (minibuffer-window)) columns (string-width note)) 3))
           (setq library-ui-search--note (make-overlay (point-max) (point-max)))
           ;; After the blank of a box that ends there.
           (overlay-put library-ui-search--note 'priority -1)
           (overlay-put library-ui-search--note 'after-string
-                       ;; The cursor stays at the input's end.  Plain spaces, as at
-                       ;; rest: a minibuffer shows no other in such a string.
-                       (concat (propertize " " 'cursor t) (make-string (1- gap) ?\s) note)))))))
+                       ;; The cursor stays at the input's end.
+                       (concat (propertize " " 'cursor t) (library-ui-search--at-right note))))))))
 
-(defun library-ui-search-counted (count width)
-  "Say COUNT, a text or nil, at the right of the search typed over this screen,
-now or once one is, as the search line does, WIDTH columns wide."
-  (let ((counted (list count width (floor (* (library-ui-search--inner width) (library-ui-scale))))))
+(defvar-local library-ui-search--again nil "The timer that draws the note again.")
+
+(defun library-ui-search--draw-note-later ()
+  "Draw the note once a message after the input is gone, which nothing tells of."
+  (when library-ui-search--again (cancel-timer library-ui-search--again))
+  (setq library-ui-search--again
+        (when (library-ui-search--told-p)
+          (run-with-timer (+ 0.1 (or minibuffer-message-timeout 0)) nil #'library-ui-search--draw-note-in
+                          (current-buffer)))))
+
+(defun library-ui-search--draw-note-in (minibuffer)
+  "Draw the note in MINIBUFFER, a buffer, if that still is."
+  (when (buffer-live-p minibuffer)
+    (with-current-buffer minibuffer (library-ui-search--draw-note))))
+
+(defun library-ui-search--refit-note ()
+  "Have the note out of the way as this minibuffer gets another width, for
+which it may be too long.  Returns a function that ends this."
+  (let* ((minibuffer (current-buffer))
+         (clear (lambda (_frame)
+                  (when (buffer-live-p minibuffer)
+                    (with-current-buffer minibuffer (library-ui-search--clear-note)))))
+         (draw (lambda (_frame) (library-ui-search--draw-note-in minibuffer))))
+    (add-hook 'window-size-change-functions clear -90)
+    (add-hook 'window-size-change-functions draw 90)
+    (lambda ()
+      (remove-hook 'window-size-change-functions clear)
+      (remove-hook 'window-size-change-functions draw))))
+
+(defun library-ui-search-counted (count width text)
+  "Say COUNT, a text or nil, how many TEXT finds, at the right of the search
+typed over this screen, now or once one is, as the search line does, WIDTH
+columns wide."
+  (let ((counted (list count width text)))
     (setq library-ui-search--count counted)
     (when-let* ((minibuffer (cdr library-ui-search-reading)) ((buffer-live-p minibuffer)))
       (with-current-buffer minibuffer
@@ -350,8 +402,8 @@ now or once one is, as the search line does, WIDTH columns wide."
         (library-ui-search--draw-note)))))
 
 (defun library-ui-search--draw-hint (hint)
-  "Draw HINT, a text, where nothing is typed."
-  (let ((hint (copy-sequence hint)) (start (minibuffer-prompt-end)))
+  "Draw HINT, a text, where nothing is typed, all of it muted: it is not typed."
+  (let ((hint (library-ui--muted (substring-no-properties hint))) (start (minibuffer-prompt-end)))
     (put-text-property 0 (min 1 (length hint)) 'cursor t hint)
     (library-ui-search--overlay start start 'after-string hint)
     (setq library-ui-search--drawn-as (list (+ (string-width (minibuffer-prompt)) (string-width hint))))))
@@ -381,11 +433,15 @@ stands there while that is nothing."
       (library-ui-search--draw-text text)))
   (library-ui-search--draw-note))
 
-(defun library-ui-search--follow (show hint)
-  "Draw what is typed, and HINT as `library-ui-search--draw' does, now and as
-it changes.  Then call SHOW with it and where its cursor is, once it is
-painted.  Returns a function that ends this."
-  (let ((shown nil) (timer nil))
+(defun library-ui-search--new-keys (screen)
+  "Have the header line of SCREEN, a buffer, say the keys of the search now."
+  (when (buffer-live-p screen) (with-current-buffer screen (force-mode-line-update))))
+
+(defun library-ui-search--follow (show hint screen)
+  "Draw what is typed over SCREEN, and HINT as `library-ui-search--draw' does,
+now and as it changes.  Then call SHOW with it and where its cursor is, once
+it is painted.  Returns a function that ends this."
+  (let ((shown nil) (timer nil) (refit (library-ui-search--refit-note)))
     (library-ui-search--draw hint)
     (add-hook 'post-command-hook
               (lambda ()
@@ -393,15 +449,19 @@ painted.  Returns a function that ends this."
                                    (- (point) (minibuffer-prompt-end)))))
                   (when (or (not library-ui-search--note) (library-ui-search--told-p))
                     (library-ui-search--draw-note))
+                  (library-ui-search--draw-note-later)
                   (unless (equal input shown)
                     (when timer (cancel-timer timer))
                     (library-ui-search--draw hint)
+                    (library-ui-search--new-keys screen)
                     (setq shown input
                           ;; One of no time at all runs before the paint.
                           timer (run-with-idle-timer 0.001 nil #'library-ui-search--tell
                                                      show input)))))
               nil t)
-    (lambda () (when timer (cancel-timer timer)))))
+    (lambda ()
+      (when timer (cancel-timer timer))
+      (funcall refit))))
 
 (defun library-ui-search--tell (show input)
   "Call SHOW with INPUT; an error is told of and ends nothing."
@@ -414,8 +474,7 @@ HINT returns what the line says while there is none."
   (setq library-ui-search--asked nil library-ui-search--sources nil)
   (let* ((end #'ignore) (window (selected-window)) (screen (current-buffer)) (romacs-complete-count-format nil)
          ;; Another prompt over this one has its own keys.
-         (prompted (lambda (_frame)
-                     (when (buffer-live-p screen) (with-current-buffer screen (force-mode-line-update))))))
+         (prompted (lambda (_frame) (library-ui-search--new-keys screen))))
     (add-hook 'window-buffer-change-functions prompted)
     (unwind-protect
         (minibuffer-with-setup-hook
@@ -427,10 +486,10 @@ HINT returns what the line says while there is none."
               (overlay-put (make-overlay (point-min) (minibuffer-prompt-end))
                            'face '(:inherit romacs-ui-accent :weight normal))
               (library-ui-search--read-at screen (cons window (current-buffer)))
-              (setq end (library-ui-search--follow show hint)
+              (setq end (library-ui-search--follow show hint screen)
                     ;; Said once this prompt has its place, whose width it needs.
                     library-ui-search--count (buffer-local-value 'library-ui-search--count screen)))
-          (completing-read (library-ui-search--mark) #'library-ui-search--table nil nil text
+          (completing-read (library-ui-search--prompt) #'library-ui-search--table nil nil text
                            'library-ui-search-history))
       (remove-hook 'window-buffer-change-functions prompted)
       (funcall end)

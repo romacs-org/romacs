@@ -236,14 +236,34 @@ is a field, where such text would look marked."
         (add-face-text-property (minibuffer-prompt-end) (point-max) 'romacs-complete-current 'append)
       (romacs-complete--remove-face (minibuffer-prompt-end) (point-max) 'romacs-complete-current))))
 
+(defun romacs-complete--derive-offered (&rest _)
+  "Derive the ground of `romacs-complete-offered' from those it is between."
+  (when-let* ((panel (romacs-color-hex (face-background 'romacs-layer-glass nil t)))
+              (selected (romacs-color-hex (face-background 'romacs-complete-current nil t))))
+    (romacs-faces-derive 'romacs-complete-offered
+                         (list :background (romacs-color-mix panel selected 0.5) :extend t))))
+
+(add-hook 'romacs-chrome-faces-functions #'romacs-complete--derive-offered)
+(romacs-complete--derive-offered)
+
 (defun romacs-complete--key-mark (row width)
-  "The key that takes the candidate shown as ROW, at the right of WIDTH
-columns, or nothing if there is none or no room."
+  "The key that takes the candidate shown as ROW, for after that, or nothing
+if there is none or it has no room in WIDTH columns."
   (let* ((key (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
          (columns (string-width key)))
-    (if (or (string-empty-p key) (> (+ (string-width row) 2 columns) width)) ""
-      (concat (propertize " " 'display `(space :align-to (- right ,(1+ columns))))
-              (propertize key 'face 'shadow)))))
+    (if (or (string-empty-p key) (> (+ (string-width row) 3 columns) width)) ""
+      (concat "   " (propertize key 'face 'shadow)))))
+
+(defun romacs-complete--offered-p ()
+  "Whether a key takes the first candidate, none being selected: in a field."
+  (and (< romacs-complete--index 0) (romacs-complete--given)))
+
+(defun romacs-complete--marked-line ()
+  "The row that has the bar: the current one, or the one that is offered."
+  (or romacs-complete--current-line
+      (and (romacs-complete--offered-p)
+           (cl-position 0 romacs-complete--lines
+                        :key (lambda (line) (get-text-property 0 'romacs-complete-index line))))))
 
 (defun romacs-complete--format-candidate (cand prefix suffix index width)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH."
@@ -256,8 +276,9 @@ columns, or nothing if there is none or no room."
   (when (and (= index (max 0 romacs-complete--index)) (romacs-complete--given))
     (setq cand (concat cand (romacs-complete--key-mark cand width))))
   (setq cand (concat cand "\n"))
-  (when (= index romacs-complete--index)
-    (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand))
+  (when-let* ((face (cond ((= index romacs-complete--index) 'romacs-complete-current)
+                          ((and (= index 0) (romacs-complete--offered-p)) 'romacs-complete-offered))))
+    (add-face-text-property 0 (length cand) face 'append cand))
   ;; The row a click is on (`romacs-complete-mouse-press').
   (put-text-property 0 (length cand) 'romacs-complete-index index cand)
   cand)
@@ -308,7 +329,7 @@ While a button is down on a row no row moves."
         (apply #'insert lines)
         (when lines (delete-char -1))
         (goto-char (point-min))))
-    (romacs-complete--show buffer (length lines) romacs-complete--current-line)))
+    (romacs-complete--show buffer (length lines) (romacs-complete--marked-line))))
 
 (defun romacs-complete--lay-out ()
   "Show as many candidates as the panel has room for, the current one of them."
@@ -753,6 +774,8 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
                 (window-pixel-height (minibuffer-window frame)))))
        ((or romacs-complete--file-preview
             (not (memq romacs-complete-position '(top center))))
+        ;; The rows are cut to its width, and to what its input leaves them.
+        (romacs-complete--refit-panel panel (min (length romacs-complete--lines) (romacs-complete--rows)))
         (romacs-complete--lay-out)
         (when romacs-complete--file-preview
           (romacs-complete--preview)))))))

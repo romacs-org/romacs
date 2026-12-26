@@ -99,7 +99,7 @@ selected item, `few' under a few results alone, or nil."
 (defun library-ui--draw-home (places)
   "Draw Home, its windows at PLACES."
   (library-ui--tell nil)
-  (library-ui-search-counted nil (library-ui-width))
+  (library-ui-search-counted nil (library-ui-width) "")
   (romacs-list-rows-show (romacs-rows-sequence []))
   (romacs-list-rows-frame
    'head (library-ui-home-text (library-ui--facts) (library-ui-width) (library-ui-height)
@@ -133,7 +133,7 @@ selected item, `few' under a few results alone, or nil."
       (let ((drawn (apply #'library-ui-search-head head)))
         (setq library-ui--headed (cons (length drawn) head))
         (romacs-list-rows-frame 'head drawn)
-        (library-ui-search-counted (nth 4 head) (nth 2 head))))))
+        (library-ui-search-counted (nth 4 head) (nth 2 head) text)))))
 
 (defun library-ui--held ()
   "Count the results anew: the list has more of them, or others."
@@ -556,13 +556,12 @@ are the search's.  It is run after all that shows one, in each window."
         (overlay-put overlay 'romacs-block nil)))))
 
 (defun library-ui--none ()
-  "What the list says when it has no row."
+  "What the list says when it has no row, and no search is typed: its keys."
   (if (not (library-ui--results-p)) ""
-    (concat "   "
-            (romacs-key-hint
-             (concat "No matching items. Press \\[library-ui-filter] to edit"
-                     " or \\[library-ui-home] for Home.")
-             'library-ui-muted))))
+    (concat "   " (library-ui--muted "No matching items.")
+            (propertize (romacs-key-hint " Press \\[library-ui-filter] to edit or \\[library-ui-home] for Home."
+                                         'library-ui-muted)
+                        'invisible 'library-ui-search))))
 
 (defun library-ui--resized (window)
   "See to what the size of WINDOW, showing the screen, changes without its
@@ -592,7 +591,7 @@ closed."
   "What there is to read, watch and hear, found and opened where it was left.
 \\{library-ui-mode-map}"
   :interactive nil
-  (setq-local line-spacing library-ui--spacing)
+  (setq-local line-spacing library-ui--spacing buffer-invisibility-spec '(t))
   (setq library-ui--now (library-ui--screen))
   (setq-local romacs-list-multiline t
               romacs-list-selection-box #'library-ui-results-box
