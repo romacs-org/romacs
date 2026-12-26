@@ -8,10 +8,11 @@ use crate::glyph_atlas::{
     AnyAtlasEntry, GlyphKey, GlyphPixelKind, RasterContent, SubpixelRequest, WgpuGlyphAtlas,
     mix_foreground, outline,
 };
-use romacs_display_protocol::face::Face;
+use romacs_display_protocol::face::{Face, FrameFaceMap};
 use romacs_display_protocol::font::{
-    FontBackendKind, FontMemoryAsset, FontOutlineAsset, FontVariationCoord, ResolvedFont,
-    ResolvedFontId, ResolvedFontIdentity,
+    CharFontTable, FontBackendKind, FontMemoryAsset, FontOutlineAsset, FontVariationCoord,
+    ResolvedCharGlyph, ResolvedFont, ResolvedFontId, ResolvedFontIdentity, ResolvedFontTable,
+    ShapedClusterTable,
 };
 use romacs_display_protocol::types::FaceId;
 use std::sync::Arc;
@@ -33,10 +34,18 @@ fn install_color_face(
     (id, font)
 }
 
-/// Install the reporter's `COLRv1` face as an exact memory font.
+/// Install the reporter's `COLRv1` face as an exact memory font, its paint
+/// graphs the only color source: its `SVG ` documents, which would paint in
+/// their place, are hidden under another tag.
 fn install_colrv1_memory_face(atlas: &mut WgpuGlyphAtlas) -> (ResolvedFontId, ResolvedFont) {
-    let bytes = std::fs::read(romacs_test_fonts::noto_color_emoji_colrv1())
+    let mut bytes = std::fs::read(romacs_test_fonts::noto_color_emoji_colrv1())
         .expect("downloaded COLRv1 fixture");
+    let tables = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+    let svg = bytes[12..12 + 16 * tables]
+        .chunks_exact_mut(16)
+        .find(|record| record.starts_with(b"SVG "))
+        .expect("the fixture has SVG documents");
+    svg[..4].copy_from_slice(b"SVGx");
     let identity = ResolvedFontIdentity::from_memory(
         FontBackendKind::Fontconfig,
         "freeTypeFontconfig:test:Noto Color Emoji".to_owned(),
@@ -171,18 +180,35 @@ fn colrv1_memory_asset_paints_through_the_color_stage() {
     assert!(painted > 0, "the emoji raster has no visible pixels");
 }
 
-/// A cluster layout left for the renderer to shape is shaped in its exact
-/// face, and a `COLRv1` face's glyphs then paint through the color stage, not
-/// the Swash chain that would leave them blank.
+/// A cluster layout left for the renderer to shape is shaped in the font
+/// layout bound its character to, never one the host has, and a `COLRv1`
+/// face's glyphs then paint through the color stage, not the Swash chain that
+/// would leave them blank.
 #[test]
 fn colrv1_cluster_shaped_by_the_renderer_paints_in_color() {
     let Some(mut atlas) = try_test_atlas() else {
         return;
     };
-    let (id, _font) = install_colrv1_memory_face(&mut atlas);
+    let (id, font) = install_colrv1_memory_face(&mut atlas);
     let mut face = Face::new(FaceId::new(11));
     face.font_size = 16.0;
     face.default_resolved_font_id = Some(id);
+    let glyph = ResolvedCharGlyph {
+        resolved_font_id: id,
+        glyph_id: first_exact_glyph(&mut atlas, &font, "\u{1F347}").into(),
+        advance_px: 16.0,
+    };
+    let mut char_fonts = CharFontTable::default();
+    char_fonts
+        .entry(face.id)
+        .or_default()
+        .insert('\u{1F347}', glyph);
+    atlas.install_frame_fonts(
+        &FrameFaceMap::default(),
+        &ResolvedFontTable::default(),
+        &char_fonts,
+        &ShapedClusterTable::default(),
+    );
     let raster = atlas
         .rasterize_unpublished_text("\u{1F347}", Some(&face), false)
         .expect("the renderer shapes and paints the emoji");
@@ -192,6 +218,10 @@ fn colrv1_cluster_shaped_by_the_renderer_paints_in_color() {
         atlas.unresolved_face_text_total(),
         0,
         "exact text is no emergency"
+    );
+    assert!(
+        !atlas.fallback.is_open(),
+        "no host font may stand in for the one layout bound"
     );
 }
 
