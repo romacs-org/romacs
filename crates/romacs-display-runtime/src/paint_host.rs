@@ -153,6 +153,7 @@ impl PaintHost {
         let socket = unsafe {
             std::os::fd::BorrowedFd::borrow_raw((xlib.XConnectionNumber)(display.as_ptr().cast()))
         };
+        // HOST(acquisition): the caller owns the copy and closes it.
         Ok(Some(rustix::io::fcntl_dupfd_cloexec(socket, 0)?))
     }
 

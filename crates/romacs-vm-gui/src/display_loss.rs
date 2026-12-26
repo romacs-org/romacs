@@ -168,15 +168,21 @@ fn unwatched(why: &dyn std::fmt::Display) {
     romacs_vm_gui::stderr::diagnostic(format!("romacs: X11 socket not watched for display loss: {why}\n").as_bytes());
 }
 
+/// What a watch asks poll for: the peer's close, never its data. Poll adds
+/// a hangup or an error unasked.
+#[cfg(target_os = "linux")]
+const PEER_CLOSE: rustix::event::PollFlags = rustix::event::PollFlags::RDHUP;
+
 /// Wait until SOCKET's peer closes it, reading nothing and sleeping through
 /// its traffic. False if SOCKET is no open descriptor.
 #[cfg(target_os = "linux")]
 fn wait_for_peer_close(socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<bool> {
     use rustix::event::{PollFd, PollFlags, poll};
-    let mut fds = [PollFd::new(&socket, PollFlags::RDHUP)];
+    let mut fds = [PollFd::new(&socket, PEER_CLOSE)];
     loop {
+        // HOST(block): waits for the X server on the watcher's own thread.
         match poll(&mut fds, None) {
-            Ok(_) => return Ok(fds[0].revents().intersects(PollFlags::RDHUP | PollFlags::HUP | PollFlags::ERR)),
+            Ok(_) => return Ok(fds[0].revents().intersects(PEER_CLOSE | PollFlags::HUP | PollFlags::ERR)),
             Err(rustix::io::Errno::INTR) => {}
             Err(error) => return Err(error.into()),
         }
@@ -270,11 +276,13 @@ mod tests {
         server.write_all(b"event").unwrap();
         let timeout = Timespec::try_from(limit).unwrap();
         assert_eq!(poll(&mut [PollFd::new(&client, PollFlags::IN)], Some(&timeout)), Ok(1));
+        let now = Timespec { tv_sec: 0, tv_nsec: 0 };
+        assert_eq!(poll(&mut [PollFd::new(&client, PEER_CLOSE)], Some(&now)), Ok(0), "unread events are no loss");
         let watched = client.as_fd().try_clone_to_owned().unwrap();
         let (closed_tx, closed) = crossbeam_channel::bounded(1);
         // Detached, so that a watch that never ends fails the test.
         std::thread::spawn(move || closed_tx.send(wait_for_peer_close(watched.as_fd()).unwrap()));
-        assert!(closed.recv_timeout(Duration::from_millis(200)).is_err(), "unread events are no loss");
+        assert!(closed.recv_timeout(Duration::from_millis(200)).is_err(), "the watch waits for the close");
         drop(server);
         assert_eq!(closed.recv_timeout(limit), Ok(true));
         let mut unread = Vec::new();
