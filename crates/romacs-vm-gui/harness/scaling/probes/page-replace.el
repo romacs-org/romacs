@@ -6,7 +6,7 @@
 ;; laid out where the window is, however many tags there are.  A redisplay reads
 ;; as many lines of the buffer as the window has rows, of 64 chips each: more
 ;; than those follow the middle at both sizes, which is as far into its line,
-;; and the names are as long.  What a step still grows by, 220 to 270
+;; and the names are as long.  What a step still grows by, 220 to 300
 ;; instructions a tag as measured, is the display's reading of the properties
 ;; of a long text: Lisp here has no part in it.  To walk the tags once costs
 ;; thousands.
