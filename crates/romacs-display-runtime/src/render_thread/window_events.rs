@@ -381,7 +381,7 @@ impl RenderApp {
         if pressed && !self.key_repeats.admit(window, physical, event.repeat) { return; }
         let mut ingress = pressed.then(|| self.key_press(window, physical, event.repeat));
         let composing = self.frame_windows.get_by_winit(window).is_some_and(|ws| ws.render.has_ime_preedit());
-        let latin = if pressed { latin_letter(event) } else { None };
+        let latin = if pressed && !composing { latin_letter(event) } else { None };
         let change = KeyChange { logical: &event.logical_key, text: event.text.as_deref(), pressed, latin };
         let held = Held { ordinary: self.modifiers_for(EventKind::Ordinary), function: self.modifiers_for(EventKind::Function) };
         let action = key_action(change, held, composing);

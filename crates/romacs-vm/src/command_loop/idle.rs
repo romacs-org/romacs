@@ -639,6 +639,7 @@ mod tests {
         let wait = super::next_wait;
         assert_eq!(wait([None; 3], None, true), (None, false), "nothing due: until an event");
         assert_eq!(wait([Some(3.0), Some(2.0), Some(1.0)], Some(4.0), true), (Some(1.0), false));
+        assert_eq!(wait([Some(3.0), Some(2.0), None], None, true), (Some(2.0), false), "the auto-save before the timer");
         assert_eq!(wait([Some(3.0), None, None], Some(0.5), true), (Some(0.5), false));
         assert_eq!(wait([Some(3.0), None, None], Some(0.0), false), (Some(0.0), false), "the screen first");
         assert_eq!(wait([Some(3.0), None, None], Some(0.0), true), (Some(3.0), true));

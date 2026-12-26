@@ -45,14 +45,9 @@ fn named_keysym(key: NamedKey) -> u32 {
         NamedKey::Cut => 0x1008_ff58,
         NamedKey::Paste => 0x1008_ff6d,
         // Modifier keys are handled via ModifiersChanged, not as key
-        // events.  They are listed explicitly so that "a modifier" and
-        // "a key this table does not know" stay different answers.
-        //
-        // `Hyper` is legacy in the W3C spec (Meta is the modern key
-        // value) but winit's xkb keymap still emits it for Hyper_L/R
-        // (winit-common/src/xkb/keymap.rs:664-666), so it stays in
-        // this arm rather than falling through to the "unmapped" log
-        // below, which would fire on every Hyper keypress.
+        // events. `Hyper` is legacy in the W3C spec (Meta is the modern
+        // key value) but winit's xkb keymap still emits it for Hyper_L/R
+        // (winit-common/src/xkb/keymap.rs:664-666).
         #[allow(deprecated)]
         NamedKey::Shift
         | NamedKey::Control
@@ -220,13 +215,10 @@ fn media_keysym(key: NamedKey) -> u32 {
         NamedKey::ZoomIn => 0x1008_ff8b,      // XF86ZoomIn
         NamedKey::ZoomOut => 0x1008_ff8c,     // XF86ZoomOut
         // A NamedKey winit adds later that this table does not spell
-        // yet.  Logged rather than silently zeroed: GNU would see it
+        // yet, which `keyboard_input` logs as unknown: GNU would see it
         // as a keysym and bind it, so one landing here is a gap to
         // close, not "unsupported".
-        other => {
-            tracing::debug!("key has no keysym mapping yet: {:?}", other);
-            0
-        }
+        _ => 0,
     }
 }
 
@@ -246,9 +238,8 @@ impl RenderApp {
     /// Named keys get an identity here, the way GNU's backends hand
     /// `keyboard.c` whatever the toolkit reported and let `modify_event_symbol`
     /// name it.  Only a modifier is not a keystroke at all — those arrive
-    /// through `ModifiersChanged` — and a key this table does not spell yet is
-    /// logged rather than dropped in silence, so the gap is visible instead of
-    /// looking like "unsupported".
+    /// through `ModifiersChanged`. The caller logs a key this table does not
+    /// spell yet, so the gap is visible instead of looking like "unsupported".
     pub(super) fn translate_keysym(key: &Key) -> u32 {
         match key {
             Key::Named(named) => named_keysym(*named),
@@ -257,17 +248,8 @@ impl RenderApp {
             // A key winit could not name at all.  X11 and Wayland hand over
             // the raw keysym, which is already this port's identity, so the
             // key stays bindable instead of being dropped.
-            Key::Unidentified(native) => match native {
-                NativeKey::Xkb(keysym) => *keysym,
-                NativeKey::Unidentified => {
-                    tracing::debug!("unidentified native key carries no identity");
-                    0
-                }
-                other => {
-                    tracing::debug!("native key kind has no identity yet: {:?}", other);
-                    0
-                }
-            },
+            Key::Unidentified(NativeKey::Xkb(keysym)) => *keysym,
+            Key::Unidentified(_) => 0,
         }
     }
 
