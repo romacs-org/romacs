@@ -603,7 +603,6 @@ fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, origin
 /// returns. The definitions and closures it made stay while reachable; only those
 /// count toward a code collection.
 fn run_form<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, entry: usize, out: Out<'_>) -> Result<()> {
-    m.leaf((), |vm, ()| vm.mutator.propagate_next |= vm.loader.active.propagate != 0);
     crate::threaded::run_function(m, gc, entry, (entry, out), |vm, (entry, out), outcome| {
         vm.release_request_entry(entry);
         stored(vm, out, outcome)

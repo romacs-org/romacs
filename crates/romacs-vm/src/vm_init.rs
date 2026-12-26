@@ -338,8 +338,8 @@ impl Vm {
             return Err("entry function needs arguments or captures".into());
         }
         let frame = self.root_frame(roots);
-        // REENTRY(execute, rooted): ROOTS are a frame, written back after
-        let outcome = threaded::execute(self, function);
+        // REENTRY(execute_args, rooted): ROOTS are a frame, written back after
+        let outcome = threaded::execute_args(self, function, &[], false);
         for (i, root) in roots.iter_mut().enumerate() {
             *root = self.rooted(&frame, i);
         }

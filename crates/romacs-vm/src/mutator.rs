@@ -77,12 +77,6 @@ pub(crate) struct Mutator {
     /// that readevalloop binds once per file). Saved and restored per load.
     // GC_CLASS(Free)
     pub(crate) file_specials: crate::LocalSpecials,
-    /// The next request's form is a loading file's: that compilation, and
-    /// nothing nested in it, starts from `file_specials` and declares for the
-    /// file's rest (`Builder::file_level`). Set by the loader around its
-    /// top-level compile.
-    // GC_CLASS(Free)
-    pub(crate) file_level_request: bool,
     // GC_CLASS(Free)
     pub(crate) regime: Regime,
     /// Building a compiled Lisp unit, whose call sites have fixed expansions.
@@ -148,9 +142,6 @@ pub(crate) struct Mutator {
     /// below it (`Vm::outside_quit_scope`).
     // GC_CLASS(Free)
     pub(crate) native_quit: bool,
-    /// Set immediately before executing an `eval` form; consumed by the engine.
-    // GC_CLASS(Free)
-    pub(crate) propagate_next: bool,
     /// The host's `C-g`, shared with its input thread (quit.rs).
     // GC_CLASS(Free)
     pub(crate) quit: std::sync::Arc<quit::QuitSignal>,
@@ -243,7 +234,6 @@ impl Mutator {
             compile_depth: 0,
             pending_specials: NameSet::default(),
             file_specials: crate::LocalSpecials::default(),
-            file_level_request: false,
             regime: Regime::default(),
             compiling_unit: false,
             lambda_depth: 0,
@@ -258,7 +248,6 @@ impl Mutator {
             external_roots: Vec::new(),
             dynamic: Vec::new(),
             native_quit: false,
-            propagate_next: false,
             quit: gap_probe::as_hosted(std::sync::Arc::default()),
             quit_marks: QuitMarks::default(),
             host_lisp: crate::host_lisp::HostLisp::default(),

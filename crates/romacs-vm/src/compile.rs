@@ -61,7 +61,7 @@ impl Vm {
     }
 
     pub(crate) fn compile_node(&mut self, node: Node<'_>) -> Result<usize> {
-        self.compile_entry(node, &NameMap::default(), LocalSpecials::default()).map(|(id, _)| id)
+        self.compile_entry(node, &NameMap::default(), LocalSpecials::default(), false).map(|(id, _)| id)
     }
 
     fn begin_compile(&mut self) {
@@ -75,14 +75,13 @@ impl Vm {
     }
 
     pub(crate) fn compile_entry(
-        &mut self, node: Node<'_>, outer: &NameMap<Name, Binding>, mut specials: LocalSpecials,
+        &mut self, node: Node<'_>, outer: &NameMap<Name, Binding>, mut specials: LocalSpecials, file_level: bool,
     ) -> Result<(usize, Vec<Name>)> {
         if self.mutator.compile_depth == 0 {
             self.mutator.pending_specials.clear();
         }
         let _phase = crate::stall_sample::Phase::Compile.enter();
         self.begin_compile();
-        let file_level = std::mem::take(&mut self.mutator.file_level_request);
         if file_level {
             specials.union(&self.mutator.file_specials);
         }

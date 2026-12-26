@@ -46,10 +46,8 @@ impl Vm {
             Evaluation::Value(value) => return Ok(value),
             Evaluation::Request(function, captures) => (function, captures),
         };
-        self.mutator.propagate_next = true;
         // REENTRY(execute_args, clean): the captures are the call's arguments, cells made before it; only its result is used after
-        let result = threaded::execute_args(self, function, &captures);
-        self.mutator.propagate_next = false;
+        let result = threaded::execute_args(self, function, &captures, true);
         self.release_request_entry(function);
         result
     }

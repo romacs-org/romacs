@@ -58,11 +58,12 @@ impl Vm {
         // watchers: it sees the leaf's frame, whichever way it came.
         // REENTRY(leaf_lisp, rooted): FUNCTION and ARGS, on the native stack, become the trampoline's registers at its entry, before anything can collect
         self.leaf_lisp(|vm| {
-            vm.mutator.propagate_next = true;
-            // REENTRY(execute_args_once, suspended): the caller set its engine aside; ARGS become the callee's registers before it can collect
-            let result = execute_args_once(vm, trampoline, registers);
-            vm.mutator.propagate_next = false;
-            result
+            // A spare it runs on goes straight back to the spares, as
+            // `end_nested_execution` follows. Any other run on a spare leaves
+            // it the current program, as the next run of a nesting (a load's
+            // next form) takes it, and a collection keeps its code.
+            // REENTRY(execute_entry, suspended): the caller set its engine aside; ARGS become the callee's registers before it can collect
+            execute_entry(vm, Entry::Call(trampoline, registers, true), true)
         })
     }
     /// RUN, which runs Lisp for the leaf a site is running: the caller's
@@ -113,10 +114,8 @@ impl Vm {
     pub(crate) fn run_aftermath(&mut self, runner: Value, propagate: bool) -> Result<Value> {
         let trampoline = self.reader_trampoline(0)?;
         self.mutator.aftermath_runs += 1;
-        self.mutator.propagate_next = propagate;
         // REENTRY(execute_args, clean): the runner is an interned symbol and nothing else is held
-        let outcome = execute_args(self, trampoline, &[runner]);
-        self.mutator.propagate_next = false;
+        let outcome = execute_args(self, trampoline, &[runner], propagate);
         self.mutator.aftermath_runs -= 1;
         outcome
     }
@@ -184,27 +183,16 @@ impl Vm {
     }
 }
 
-pub(crate) fn execute(vm: &mut Vm, function: usize) -> Result<Value> {
-    // REENTRY(execute_args, clean): a tail call
-    execute_args(vm, function, &[])
-}
-pub(crate) fn execute_args(vm: &mut Vm, function: usize, args: &[Value]) -> Result<Value> {
-    execute_args_as(vm, function, args, false)
-}
-/// `execute_args` for a run its caller ends the nesting of at once
-/// (`Vm::reader_call`, whose `end_nested_execution` follows): a spare it runs
-/// on goes straight back to the spares. Any other run on a spare leaves it
-/// the current program, as the next run of a nesting (a load's next form)
-/// takes it, and a collection keeps its code.
-fn execute_args_once(vm: &mut Vm, function: usize, args: &[Value]) -> Result<Value> {
-    execute_args_as(vm, function, args, true)
-}
-fn execute_args_as(vm: &mut Vm, function: usize, args: &[Value], once: bool) -> Result<Value> {
-    execute_entry(vm, Entry::Call(function, args), once)
+/// FUNCTION run on ARGS. With PROPAGATE an escape it leaves uncaught waits in
+/// `propagated_escape` for the caller, else it is only the error's text.
+pub(crate) fn execute_args(vm: &mut Vm, function: usize, args: &[Value], propagate: bool) -> Result<Value> {
+    // REENTRY(execute_entry, clean): a tail call
+    execute_entry(vm, Entry::Call(function, args, propagate), false)
 }
 /// Resume PARKED on what woke its wait (`park.rs`): `Value::UNBOUND` when
 /// it parked again (`MutatorRest::parked_engine`).
 pub(crate) fn resume_parked(vm: &mut Vm, parked: Box<ParkedEngine>, woke: std::result::Result<Vec<i16>, i32>) -> Result<Value> {
+    // REENTRY(execute_entry, clean): a tail call
     execute_entry(vm, Entry::Resume(parked, woke), false)
 }
 fn execute_entry(vm: &mut Vm, entry: Entry<'_>, once: bool) -> Result<Value> {
@@ -272,10 +260,11 @@ fn lower_entry_program(vm: &mut Vm, function: usize) -> Result<(Program, bool)> 
     Ok((program, spare))
 }
 
-/// What an engine run starts from: FUNCTION called on ARGS, or an engine
+/// What an engine run starts from: FUNCTION called on ARGS, its escape the
+/// caller's when PROPAGATE (`execute_args`), or an engine
 /// parked at a `Step::Park` resumed on what woke its wait (`park.rs`).
 pub(super) enum Entry<'x> {
-    Call(usize, &'x [Value]),
+    Call(usize, &'x [Value], bool),
     Resume(Box<ParkedEngine>, std::result::Result<Vec<i16>, i32>),
 }
 /// What the driver marks at an engine's entry and gives back as it ends.
@@ -393,7 +382,6 @@ pub(super) fn start(engine: &mut Engine<'_>, function: usize, args: &[Value], on
     };
     let depth_base = vm.mutator.eval_depth;
     engine.set_depth(marks.frames_base, depth_base, 0);
-    engine.propagate = std::mem::take(&mut engine.vm.mutator.propagate_next);
     engine.stack_used = stack_used;
     engine.used_limit = used_limit;
     engine.code = program.code;

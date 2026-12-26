@@ -16,7 +16,7 @@
 use super::{
     CF_NATIVE, CallKind, Code, Continue, Engine, EntryCache, Escape, Form, Imm, Inst, K_CODE, K_F,
     K_FUNCTION, K_PRIM, K_RES, K_SAVED, K_SAVED_N, NO_MARK, Op, Primitive, Program, Result, RootFrame,
-    Suspended, TRAMPOLINE_ARITY, UNLISTED, Value, Vm, depth_room, fail, native_stack_failure, prim,
+    Suspended, TRAMPOLINE_ARITY, UNLISTED, Value, Vm, depth_room, execute_args, fail, native_stack_failure, prim,
     raise, release_requests, take_step,
 };
 use crate::brand::{Gc, Key, Mx, Plain};
@@ -280,18 +280,19 @@ pub(crate) fn eval_text<'b, B: Plain, R: Plain>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'
     // REENTRY(eval_source_raw, clean): the source is text; the requester holds no Value and THEN consumes the value at once
     m.request(&EngineKey, gc, |vm| vm.eval_source_raw(source), b, then)
 }
-/// Run the code of FUNCTION as a request, THEN consuming its value at once.
+/// Run the code of FUNCTION, a loaded form's, as a request, THEN consuming its
+/// value at once. Its escape is the caller's of a load that propagates.
 pub(crate) fn run_function<'b, B: Plain, R: Plain>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, function: usize, b: B,
     then: impl FnOnce(&mut Vm, B, Result<Value>) -> R + Copy + 'static) -> R {
-    // REENTRY(execute_raw, clean): the function is an index; the requester holds no Value and THEN consumes the value at once
-    m.request(&EngineKey, gc, |vm| vm.execute_raw(function), b, then)
+    // REENTRY(execute_args, clean): the function is an index; the requester holds no Value and THEN consumes the value at once
+    m.request(&EngineKey, gc, |vm| execute_args(vm, function, &[], vm.loader.active.propagate != 0), b, then)
 }
-/// Compile the form rooted at FRAME's slot I as it is, a datum.
+/// Compile the loading file's form rooted at FRAME's slot I as it is, a datum.
 pub(crate) fn compile_rooted<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, (frame, i): (&RootFrame, usize)) -> Result<usize> {
     m.request(&EngineKey, gc, |vm| {
         let form = vm.rooted(frame, i);
-        // REENTRY(compile_request, held): an open compiler builder holds collection; the form is FRAME's
-        vm.compile_request(crate::node::Node::V(form)).map(|(function, _)| function)
+        // REENTRY(compile_file_form, held): an open compiler builder holds collection; the form is FRAME's
+        vm.compile_file_form(form)
     }, (), |_, (), compiled| compiled)
 }
 /// Return only plain data from the request. The frame, if any, roots the
@@ -450,10 +451,8 @@ impl Nested<'_> {
                 // signal's data), where code compiled outright would stay.
                 // REENTRY(compile_request, suspended): FORM is Rust data whose objects are rooted
                 let (function, _) = vm.compile_request(form)?;
-                vm.mutator.propagate_next = true;
-                // REENTRY(execute_raw, suspended): the function is an index; its value is the caller's to consume
-                let result = vm.execute_raw(function);
-                vm.mutator.propagate_next = false;
+                // REENTRY(execute_args, suspended): the function is an index; its value is the caller's to consume
+                let result = execute_args(vm, function, &[], true);
                 vm.release_request_entry(function);
                 result
             }
@@ -504,18 +503,13 @@ pub(super) fn nested<'a, 'b, B: Plain, R: Plain>(m: &mut Orch<'_, 'b, 'a>, gc: G
 }
 
 /// Resolve an engine entry's FUNCTION to its live execution version: cheap
-/// lookup when fresh, else `Vm::resolve_live` without consuming `propagate_next`.
+/// lookup when fresh, else `Vm::resolve_live`.
 pub(super) fn entry_code(vm: &mut Vm, function: usize) -> Result<usize> {
     if !vm.needs_compile(function) {
         return Ok(vm.current_code(function));
     }
-    // Nested macro calls get their own engines and must not consume this
-    // execution's propagation request. The open builder holds collection.
-    let propagate = std::mem::take(&mut vm.mutator.propagate_next);
     // REENTRY(resolve_live, held): an open compiler builder holds collection; ARGS are kept across it and copied to the registers after
-    let resolved = vm.resolve_live(function);
-    vm.mutator.propagate_next = propagate;
-    resolved
+    vm.resolve_live(function)
 }
 
 /// Compile a lazy or stale function version before frame entry (`deferred`).

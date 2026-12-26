@@ -520,10 +520,8 @@ impl Vm {
         // sees. Keep it structured instead of flattening it to text.
         // Eager expansion can also run inside `eval`: its Lisp condition
         // must cross back to the calling engine, not become plain text.
-        self.mutator.propagate_next = true;
         // REENTRY(call_macro_expander, clean): FUNCTION and the arguments are the call's own, rooted by it
         let value = self.call_macro_expander(function, arguments);
-        self.mutator.propagate_next = false;
         self.mutator.expanding.pop();
         value.map_err(|error| match self.pending_escape() {
             Some(&threaded::Escape::Signal(condition, data)) => self.condition_text(condition, data),
