@@ -303,17 +303,12 @@ impl Vm {
         Ok(self.treesit_cores(buffer)?.iter().any(|(_, core)| core.borrow().whole().is_some()))
     }
     /// Whether BUFFER's text has no tree yet and a parser's first one is on
-    /// a thread, or waits for one: the frame shows the text without it
+    /// a thread, or waits for one while BUFFER is shown
+    /// (`treesit_ahead_running`): the frame shows the text without it
     /// meanwhile. A text with a tree keeps the faces it has while a parser
     /// added since parses.
     pub(crate) fn treesit_first_running(&mut self, buffer: Value) -> crate::Result<bool> {
-        if self.treesit_shared(buffer)? || self.treesit_has_tree(buffer)? {
-            return Ok(false);
-        }
-        Ok(self.treesit_cores(buffer)?.iter().any(|(_, core)| {
-            let mut c = core.borrow_mut();
-            c.waiting_slot || c.ahead.as_mut().is_some_and(|ahead| !ahead.ready())
-        }))
+        Ok(!self.treesit_shared(buffer)? && !self.treesit_has_tree(buffer)? && self.treesit_ahead_running(buffer)?)
     }
     /// Bring the reparses of BUFFER's text up to the frame about to be
     /// built: with START, one begins for each parser an edit left to
