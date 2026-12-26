@@ -113,7 +113,7 @@ impl Walk<'_> {
         let tab = snapshot.text.utf8[byte..].starts_with('\t');
         self.ink.baseline.begin_row();
         let pen = &mut self.pen;
-        if pen.x > pen.x0 { pen.continued += if tab { self.ends.last_x } else { pen.x }; }
+        if pen.x > pen.x0 { pen.continued += (if tab { self.ends.last_x } else { pen.x }) - f32::from(self.sides.left); }
         let top = if pen.drawing { pen.y + pen.height } else { -px::of(snapshot.vscroll_px) };
         pen.reset(self.chrome.text_left(byte), top, self.metrics[0].1);
         pen.continuation = true;
@@ -197,7 +197,7 @@ impl Walk<'_> {
             }
         }
         self.end.point = Some(PointPlace {
-            x, line_x: raw + pen.continued, gutter: pen.x0, at_eol, coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: rtl.then_some(width + f32::from(self.sides.right)),
+            x, line_x: raw + pen.continued, gutter: pen.x0, at_eol, coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: rtl.then_some(width), right: self.sides.right.into(),
             truncated_left: if rtl { cut } else { scrolled },
             truncated_right: if rtl { scrolled } else { cut },
         });

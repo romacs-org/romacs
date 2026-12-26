@@ -49,11 +49,18 @@ impl WrapGeom {
         context
     }
 
-    /// The context of the line at `LINE_START`, with SIDES free around it: as
-    /// in a window that much narrower, a cell wide at least.
+    /// What is beside the text of the line at `LINE_START`: its number's
+    /// width, and SIDES as far as they fit.
+    pub(crate) fn beside(&self, line_numbers: Option<&LineNumbers>, line_start: usize, sides: Sides) -> (f32, Sides) {
+        let gutter = gutter(line_numbers, self.numbers_cell, line_start).0;
+        (gutter, sides.within(self.width - gutter - self.cell))
+    }
+
+    /// The context of the line at `LINE_START`, with SIDES free around it, as
+    /// far as they fit: as in a window that much narrower.
     pub(crate) fn context(&self, line_numbers: Option<&LineNumbers>, (line_start, sides): (usize, Sides), shift: f32, ghosts: Option<std::rc::Rc<[u64]>>) -> Context {
-        let x0 = gutter(line_numbers, self.numbers_cell, line_start).0 + f32::from(sides.left);
-        let width = if sides.is_none() { self.width } else { (self.width - f32::from(sides.right)).max(x0 + self.cell) };
+        let (gutter, sides) = self.beside(line_numbers, line_start, sides);
+        let (x0, width) = (gutter + f32::from(sides.left), self.width - f32::from(sides.right));
         self.directed(Context {
             width,
             mode: if self.truncate { Mode::Truncate } else if self.word { Mode::Word } else { Mode::Window },

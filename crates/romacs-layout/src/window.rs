@@ -193,7 +193,7 @@ impl Placed {
         crate::blocks::Line {
             bytes: seen.start + row.restart.at..text_end + usize::from(!row.continued && seen.newline), text_end,
             top: area.y + self.top, bottom: area.y + self.top + row.height,
-            room: crate::blocks::Around { left: sides.left.into(), over, right: sides.right.into(), under },
+            room: crate::blocks::Around { sides, over, under },
             origin, left: bare.then_some(origin + row.x0), right: origin + row.pen, rtl: seen.rtl,
             row: row.ops.clone(), reordered: row.spans.is_some(),
         }
@@ -406,9 +406,9 @@ pub(crate) fn spaced(spacing: Spacing, (ascent, height, cell, space): Metrics) -
 /// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, on the rows PLACED
 /// there. Only a byte inside a row is looked for by walking it.
 fn blocks(snapshot: &WindowSnapshot, frame: &Frame, (window, area): (DisplayWindowId, Rect), placed: &[Placed], pass: &mut Pass, kept: &mut Kept) -> Result<Vec<TextBlock>, String> {
-    let sides = |placed: &Placed| pass.rooms.at(placed.seen.start);
-    let Some(gutter) = placed.first().map(|first| first.row.x0 - f32::from(sides(first).left)) else { return Ok(vec![]) };
-    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), sides(placed))).collect();
+    let room = |placed: &Placed| frame.geom.beside(snapshot.line_numbers.as_ref(), placed.seen.start, pass.rooms.at(placed.seen.start));
+    let Some(gutter) = placed.first().map(|first| room(first).0) else { return Ok(vec![]) };
+    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty(), room(placed).1)).collect();
     let outside: Vec<_> = (0..snapshot.blocks.len()).map(|at| pass.rooms.outside(at)).collect();
     crate::blocks::boxes(snapshot, &outside, (window, area, gutter), &lines, &mut |at, byte| {
         let Placed { seen, row, .. } = &placed[at];

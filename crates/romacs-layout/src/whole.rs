@@ -159,7 +159,7 @@ impl WordBreaks {
     fn row_break(&mut self, chrome: &Chrome<'_>, frame: &FrameGlyphBuffer, last_x: f32, prefixes: &script::Prefixes) -> Option<usize> {
         let snapshot = chrome.snapshot;
         let text = &snapshot.text.utf8;
-        let stretch_at = |byte: usize| snapshot.stretches.binary_search_by_key(&byte, |s| s.byte).ok().map(|i| snapshot.stretches[i].width.inside(chrome.rooms.at(byte)));
+        let stretch_at = |byte: usize| snapshot.stretches.binary_search_by_key(&byte, |s| s.byte).ok().map(|i| snapshot.stretches[i].width.inside(chrome.sides(byte)));
         let image_at = |byte: usize| snapshot.images.binary_search_by_key(&byte, |i| i.byte).ok().map(|i| snapshot.images[i]);
         let (row, x0) = (self.row, chrome.text_left(self.row));
         let (mut x, mut hpos, mut may_wrap, mut wrap_at) = (x0, 0usize, false, None::<(usize, f32, bool)>);
@@ -190,7 +190,7 @@ impl WordBreaks {
                 let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { last_x } else { x }, before));
                 self.box_open = open;
                 self.row = at;
-                self.continued = Some(self.continued.unwrap_or_default() + x);
+                self.continued = Some(self.continued.unwrap_or_default() + x - f32::from(chrome.sides(self.row).left));
                 return Some(at);
             }
             if !matches!(shown, Shown::Stretch(_)) || advance > 0.0 { hpos += 1; }

@@ -22,6 +22,15 @@ impl Sides {
         (if first { f32::from(self.top) } else { 0.0 }, if last { f32::from(self.bottom) } else { 0.0 })
     }
 
+    /// These sides in a row FREE pixels wide but for a cell of its text, so
+    /// that the cell is left: the left side has its part first.
+    #[must_use]
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a float is cut to a side's range, as a side is to what is free")]
+    pub fn within(self, free: f32) -> Self {
+        let left = self.left.min(free as u16);
+        Self { left, right: self.right.min((free - f32::from(left)) as u16), ..self }
+    }
+
     fn with(self, other: Self, join: impl Fn(u16, u16) -> u16) -> Self {
         Self {
             left: join(self.left, other.left), top: join(self.top, other.top),

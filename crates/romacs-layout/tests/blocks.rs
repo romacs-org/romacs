@@ -110,6 +110,52 @@ fn a_padded_box_holds_its_room_and_the_box_in_it_stands_in_that() {
     assert_eq!(of(Extent::Fit)[1], rect(10.0, 13.0 + 2.0 * column + 1.0, ef, ef + line + 7.0));
 }
 
+/// Defect: a tab after a wrapped row stopping short of its column, once more
+/// by the pad for each row above it.
+#[test]
+fn a_padded_line_is_laid_out_as_in_a_window_that_much_narrower() {
+    let column = cell().1;
+    let pad = Sides { left: 11, top: 0, right: 7, bottom: 0 };
+    let shown = |text: &str, wrap, wider: u32, blocks| {
+        let mut shown = WindowSnapshot { wrap, blocks, ..window(text, 12, vec![]) };
+        shown.width = romacs_layout::frame_metrics(&faces()[0]).unwrap().1 * 6 + wider;
+        shown.chrome.right_fringe = 8;
+        let (frame, end) = lay_out(&mut LayoutEngine::new().unwrap(), &shown);
+        let letters: Vec<_> = frame.glyphs().filter_map(|glyph| match glyph { FrameGlyph::Char { char, x, y, .. } => Some((char, x, Px(y))), _ => None }).collect();
+        (letters, end.rows.iter().map(|row| row.start).collect::<Vec<_>>())
+    };
+    for text in ["abcdefg\tZ", "abcdefabcdefabcdefg\tZ", "ab cd ef\tgh ij\tk lm\tZ", "אבגדהוז\tש", "אב גד הו\tזח טי\tכ ל"] {
+        for wrap in [LineWrap::default(), LineWrap::Word] {
+            let narrow = shown(text, wrap, 0, vec![]);
+            let padded = Block { room: BoxRoom { pad, ..BoxRoom::default() }, ..block(0..text.len(), Extent::Full) };
+            let (letters, rows) = shown(text, wrap, 18, vec![padded]);
+            assert!(rows.len() > 1, "{text:?} is wrapped");
+            let moved: Vec<_> = letters.into_iter().map(|(char, x, y)| (char, Px(x - 11.0), y)).collect();
+            assert_eq!((moved, rows), (narrow.0.into_iter().map(|(char, x, y)| (char, Px(x), y)).collect(), narrow.1), "{text:?} {wrap:?} in columns of {column}");
+        }
+    }
+}
+
+/// Defect: a box whose pad is wider than the window showing none of its text.
+#[test]
+fn a_pad_wider_than_the_window_leaves_the_text_a_cell() {
+    let (line, column) = cell();
+    let width = 20.0 * column;
+    for [left, right] in [[400u16, 0], [400, 400], [0, 400], [120, 400]] {
+        let padded = |depth, extent| Block { depth, room: BoxRoom { pad: Sides { left, top: 0, right, bottom: 0 }, ..BoxRoom::default() }, ..block(0..3, extent) };
+        for extent in [Extent::Full, Extent::Fit] {
+            let (frame, end) = lay_out(&mut LayoutEngine::new().unwrap(), &window("abc", 4, vec![padded(0, extent), padded(1, extent)]));
+            let letters: Vec<_> = frame.glyphs().filter_map(|glyph| match glyph { FrameGlyph::Char { char, x, .. } if char.is_alphabetic() => Some((char, x)), _ => None }).collect();
+            assert_eq!((letters.iter().map(|&(char, _)| char).collect::<String>().as_str(), end.rows.len()), ("abc", 3), "{left} {right}");
+            assert!(letters.iter().all(|&(_, x)| x >= 0.0 && x + column <= width), "{letters:?} in {width}");
+            // Each box is round its text, the inner one too.
+            for made in frame.blocks.iter() {
+                assert!(made.bounds.x <= letters[0].1 && letters[0].1 + column <= made.bounds.right() + 0.5 && Px(made.bounds.height) == Px(3.0 * line), "{:?} round {letters:?}", made.bounds);
+            }
+        }
+    }
+}
+
 /// The number is beside its line's text, not at the top of the room over it.
 #[test]
 fn a_line_s_number_stands_beside_its_first_row_of_text() {

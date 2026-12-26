@@ -522,15 +522,18 @@ impl Vm {
     }
 
     /// REPLY of VIEW, a plain one of TEXT; none where a line it read has a
-    /// prefix, which it did not see.
+    /// prefix, which it did not see. A box's room is for the caller to look
+    /// for, on the lines the answer names.
     fn plain_answer(&self, mut view: BufferView, text: &Text, reply: Option<Reply>) -> Answer {
         let reads = view.decorations.take();
         // Clipped rows still publish each hard-line head and resolve its
-        // prefix. The undecorated width is an upper bound on text needed.
-        if !matches!(reply, Some(Reply::Clipped(_))) && reads.as_ref().is_some_and(|reads| reads.prefixed(self, text)) {
+        // prefix. The undecorated width is an upper bound on text needed, and
+        // room for a box only takes from it.
+        let clipped = matches!(reply, Some(Reply::Clipped(_)));
+        if !clipped && reads.as_ref().is_some_and(|reads| reads.prefixed(self, text)) {
             return Answer::default();
         }
-        Answer { reply, prefixes: view.prefixes.take(), faces: view.face_queries(), lines: reads.and_then(|reads| reads.boxed(text)) }
+        Answer { reply, prefixes: view.prefixes.take(), faces: view.face_queries(), lines: reads.filter(|_| !clipped).and_then(|reads| reads.boxed(text)) }
     }
 
     fn checked_reply(&mut self, window: Value, reply: Option<Reply>, prefixes: Option<RefCell<Vec<Range<usize>>>>,

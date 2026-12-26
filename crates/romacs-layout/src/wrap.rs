@@ -68,6 +68,9 @@ impl Context {
         if shown.own_height() { Spacing::default() } else { self.room.spacing }
     }
 
+    /// What a row that ends at X takes of its line: all but the room before it.
+    fn taken(&self, x: f32) -> f32 { x - f32::from(self.room.sides.left) }
+
     /// How much of ROW's height is over its glyphs, and how much under them:
     /// the line's room, on its first row and on its last.
     pub(crate) fn ends(&self, row: &Row) -> (f32, f32) { self.room.sides.ends(row.restart.at == 0, !row.continued) }
@@ -531,7 +534,7 @@ impl Walk<'_> {
             if has_glyph && x + advance > context.last_x && !matches!(shown, Shown::Inside) {
                 let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { context.last_x } else { x }, before));
                 ahead.box_open = open;
-                (ahead.row, ahead.continued) = (at, ahead.continued + x);
+                (ahead.row, ahead.continued) = (at, ahead.continued + context.taken(x));
                 return Some(at);
             }
             has_glyph |= !matches!(shown, Shown::Stretch(_)) || advance > 0.0;

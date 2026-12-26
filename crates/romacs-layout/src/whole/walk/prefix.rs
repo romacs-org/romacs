@@ -38,7 +38,7 @@ pub(super) fn items<'a>(scripts: &'a Prefixes, chrome: &Chrome<'_>, frame: &Fram
     match if wrap { run.wrap.as_deref() } else { run.line.as_deref() } {
         Some(Prefix::Text(chars)) => PrefixScript::cells(scripts[first][usize::from(wrap)].as_deref(), chars, rtl,
             |(ch, face), shape| append(ch, face.0, crate::shown(ch, false), shape)),
-        Some(Prefix::Space(width)) => { append(' ', 0, Shown::Stretch(width.inside(chrome.rooms.at(at))), None); }
+        Some(Prefix::Space(width)) => { append(' ', 0, Shown::Stretch(width.inside(chrome.sides(at))), None); }
         None => {}
     }
     result

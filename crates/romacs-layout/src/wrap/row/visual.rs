@@ -72,7 +72,7 @@ impl Walk<'_> {
 
     fn continuation(&self, pen: &Standing) -> Restart {
         let tab = self.line.text[pen.state.at..].starts_with('\t');
-        let continued = pen.state.continued + if tab { self.context.last_x } else { pen.x };
+        let continued = pen.state.continued + self.context.taken(if tab { self.context.last_x } else { pen.x });
         Restart { continued, continuation: true, ..pen.state }
     }
 

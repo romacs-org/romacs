@@ -134,7 +134,7 @@ impl Walk<'_> {
         if !breaking && row.started != Started::Never { return ControlFlow::Continue(width); }
         // A TAB that does not fit continues from the text area's edge.
         let tab = breaking && matches!(item.shown, Shown::Tab);
-        let continued = pen.state.continued + if tab { context.last_x } else { pen.x };
+        let continued = pen.state.continued + context.taken(if tab { context.last_x } else { pen.x });
         let start = Restart { continued, continuation: true, ..pen.state };
         if row.started != Started::Never { return ControlFlow::Break(start); }
         let how = if breaking { Started::Broke } else { Started::Forced };
@@ -221,7 +221,7 @@ impl Walk<'_> {
         let pen = &row.pen;
         if ask.point == Some(line.len()) {
             let empty = line.newline.is_none() && row.restart.at == line.len();
-            let mut place = pen.place(context.shift, pen.x);
+            let mut place = pen.place(context, pen.x);
             place.at_eol = true;
             place.truncated_left &= !empty;
             row.point = Some(Pointed { rtl: false, rect: (place.x, cell, pen.row_height, ascent), cell: None, place, room: context.room.spacing });
@@ -265,10 +265,11 @@ impl Restart {
 }
 
 impl Standing {
-    fn place(&self, shift: f32, x: f32) -> PointPlace {
+    fn place(&self, context: &Context, x: f32) -> PointPlace {
+        let shift = context.shift;
         let at = if let Some(cut) = self.cut { cut - shift }
             else if x < self.x0 + shift { self.x0 } else { x - shift };
-        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: at, line_x: x + self.state.continued, gutter: self.x0,
+        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: at, line_x: x + self.state.continued, gutter: self.x0, right: context.room.sides.right.into(),
                      truncated_left: shift > 0.0, truncated_right: self.cut.is_some(), at_eol: false }
     }
 }
@@ -287,7 +288,7 @@ impl Progress {
     }
 
     fn truncated_point(&mut self, context: &Context, width: f32, ascent: f32) {
-        let place = self.pen.place(context.shift, self.pen.x);
+        let place = self.pen.place(context, self.pen.x);
         let cell = CharCell { x: place.x, width, byte: None };
         self.point = Some(Pointed { rtl: false, rect: (place.x, cell.width, self.pen.row_height, ascent), cell: Some(cell), place, room: context.room.spacing });
     }
@@ -300,7 +301,7 @@ impl Progress {
             let (x, advance) = pen.state.composed;
             (x, advance, advance, pen.composed_at)
         } else { (pen.x, cursor, width, byte) };
-        let place = pen.place(context.shift, x);
+        let place = pen.place(context, x);
         let in_view = context.in_from_left(pen.x0, x, width);
         let mark = context.left_mark();
         let (rect, cell, room) = if !in_view && mark > 0.0 {

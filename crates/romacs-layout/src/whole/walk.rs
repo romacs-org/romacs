@@ -50,8 +50,8 @@ impl Pen {
         else { x - self.shift }
     }
 
-    fn place(&self, x: f32, left: bool, eol: bool) -> PointPlace {
-        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: self.cursor_x(x), line_x: x + self.continued, gutter: self.x0,
+    fn place(&self, x: f32, right: u16, (left, eol): (bool, bool)) -> PointPlace {
+        PointPlace { coverage: romacs_layout_input::RowCoverage::Sides, rtl_width: None, x: self.cursor_x(x), line_x: x + self.continued, gutter: self.x0, right: right.into(),
                      truncated_left: left, truncated_right: self.cut.is_some(), at_eol: eol }
     }
 }
@@ -135,7 +135,7 @@ pub(super) fn layout(chrome: &Chrome<'_>, frame: &mut FrameGlyphBuilder<'_>, res
     for line in text[start..].split('\n') {
         if walk.pen.drawing && walk.top() >= chrome.area.height && start < text.len() { break; }
         let script = scripts.window(snapshot, start, line, resolver)?;
-        walk.direct(frame, start, script.as_ref().map(|s| s.levels.rtl()));
+        walk.direct(frame, script.as_ref().map(|s| s.levels.rtl()));
         walk.prefix(frame, start, false);
         if let Some(script) = script {
             if !walk.visual(frame, resolver, line, &script)? { break; }
@@ -226,7 +226,7 @@ impl<'a> Walk<'a> {
         let dollar = if snapshot.chrome.left_fringe == 0 { width(left_glyph) } else { 0.0 };
         let boxes = shows_box(&snapshot.faces, &snapshot.text);
         let x0 = chrome.text_left(start);
-        let sides = chrome.rooms.at(start);
+        let sides = chrome.sides(start);
         let drawing = start == snapshot.start_byte;
         Self {
             prefixes: vec![], chrome, metrics, room: ink::Room::of(&snapshot.chrome, padding), mode, direction: None, point_line, special, left_glyph,
@@ -242,16 +242,12 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The line that starts at START. The reading end reserves its mark on
-    /// the left in RTL paragraphs.
-    fn direct(&mut self, frame: &FrameGlyphBuffer, start: usize, direction: Option<bool>) {
+    /// The line the pen is on reads in DIRECTION. The reading end reserves
+    /// its mark on the left in RTL paragraphs.
+    fn direct(&mut self, frame: &FrameGlyphBuffer, direction: Option<bool>) {
         let rtl = direction == Some(true);
         self.direction = direction;
-        let area = self.chrome.area.width;
-        // A cell is left of a window its boxes take whole.
-        let inner = if self.sides.is_none() { area } else {
-            (area - f32::from(self.sides.right)).max(self.chrome.text_left(start) + self.metrics[0].2)
-        };
+        let inner = self.chrome.area.width - f32::from(self.sides.right);
         let chrome = &self.chrome.snapshot.chrome;
         let width = |ch| advance(frame, FaceId::new(self.chrome.face_base), ch, self.metrics[0].2);
         let (start, end) = if rtl { (chrome.right_fringe, chrome.left_fringe) } else { (chrome.left_fringe, chrome.right_fringe) };
@@ -289,7 +285,7 @@ impl<'a> Walk<'a> {
         self.ink.box_open = false;
         let pen = &mut self.pen;
         pen.continuation = false;
-        let above = std::mem::replace(&mut self.sides, self.chrome.rooms.at(byte + 1));
+        let above = std::mem::replace(&mut self.sides, self.chrome.sides(byte + 1));
         let between = f32::from(above.bottom) + f32::from(self.sides.top);
         pen.reset(self.chrome.text_left(byte + 1), pen.y + pen.height + between, self.metrics[0].1);
         pen.shift = shift(snapshot, self.point_line, byte + 1);
@@ -476,7 +472,7 @@ impl Walk<'_> {
         self.ink.baseline.begin_row();
         let pen = &mut self.pen;
         pen.continuation = true;
-        pen.continued += if breaking && matches!(item.shown, Shown::Tab) { self.ends.last_x } else { pen.x };
+        pen.continued += (if breaking && matches!(item.shown, Shown::Tab) { self.ends.last_x } else { pen.x }) - f32::from(self.sides.left);
         let top = if starting { -px::of(chrome.snapshot.vscroll_px) } else { pen.y + pen.height };
         pen.reset(chrome.text_left(item.byte), top, self.metrics[0].1);
         pen.drawing |= starting;
@@ -502,7 +498,7 @@ impl Walk<'_> {
 
     fn end_of_line(&mut self, empty: bool) {
         let pen = &self.pen;
-        let place = pen.place(pen.x, pen.shift > 0.0 && !empty, true);
+        let place = pen.place(pen.x, self.sides.right, (pen.shift > 0.0 && !empty, true));
         let (ascent, _, cell, _) = self.metrics[0];
         self.cursor.own = false;
         self.cursor.rect = Some((place.x, pen.y, cell, pen.height, ascent, None, false));
@@ -511,7 +507,7 @@ impl Walk<'_> {
 
     fn truncated_point(&mut self, ascent: f32) {
         let pen = &self.pen;
-        let place = pen.place(pen.x, pen.shift > 0.0, false);
+        let place = pen.place(pen.x, self.sides.right, (pen.shift > 0.0, false));
         let cell = CharCell { x: place.x, width: self.metrics[0].2, byte: None };
         self.cursor.own = false;
         // The row of a window that starts past the cut begins at its top.
@@ -526,7 +522,7 @@ impl Walk<'_> {
         let pen = &self.pen;
         let inside = matches!(item.shown, Shown::Inside);
         let (x, cursor, byte) = if inside { self.cursor.composed } else { (pen.x, cursor, byte) };
-        let place = pen.place(x, pen.shift > 0.0, false);
+        let place = pen.place(x, self.sides.right, (pen.shift > 0.0, false));
         let in_view = self.in_from_left(x, if inside { cursor } else { width });
         let mark = self.left_mark();
         let (_, height, cell, _) = self.metrics[0];

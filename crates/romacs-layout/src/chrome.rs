@@ -8,7 +8,7 @@ use crate::{CursorRect, Glyphless, Metrics, add_cursor, advance, bars, box_step,
 use romacs_display_protocol::frame_glyphs::{GlyphRowRole, StretchLook};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, Color, DisplayWindowId, FaceId, FrameGlyph,
                               FrameGlyphBuilder, Rect};
-use romacs_layout_input::{Decor, FaceHandle, Rooms, Row, Stretch, StretchWidth, TextSlice, WindowSnapshot, stretch_advance};
+use romacs_layout_input::{Decor, FaceHandle, Rooms, Row, Sides, Stretch, StretchWidth, TextSlice, WindowSnapshot, stretch_advance};
 
 pub(crate) struct Chrome<'a> {
     pub snapshot: &'a WindowSnapshot,
@@ -60,8 +60,11 @@ impl Chrome<'_> {
         crate::window::gutter(numbers, cell, byte)
     }
 
+    /// The room around BYTE's line, as far as it fits.
+    pub(crate) fn sides(&self, byte: usize) -> Sides { self.rooms.at(byte).within(self.area.width - self.gutter(byte).0 - self.metrics[0].2) }
+
     /// Where the text of a row of BYTE's line starts.
-    pub(crate) fn text_left(&self, byte: usize) -> f32 { self.gutter(byte).0 + f32::from(self.rooms.at(byte).left) }
+    pub(crate) fn text_left(&self, byte: usize) -> f32 { self.gutter(byte).0 + f32::from(self.sides(byte).left) }
 
     /// A continuation row keeps its line number's face and width, in blanks.
     fn line_numbers(&self, frame: &mut FrameGlyphBuilder<'_>, rows: &[Row]) {

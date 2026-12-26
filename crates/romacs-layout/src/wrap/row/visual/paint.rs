@@ -115,7 +115,7 @@ impl Visual {
             x: at, line_x: x + pen.state.continued, gutter: pen.x0, at_eol,
             truncated_left: if self.rtl { cut } else { scrolled },
             truncated_right: if self.rtl { scrolled } else { cut },
-            coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: self.rtl.then_some(width + f32::from(context.room.sides.right)),
+            coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: self.rtl.then_some(width), right: context.room.sides.right.into(),
         };
         Pointed { rtl: self.rtl, rect: (at, width, pen.row_height, ascent), cell: cell.filter(|_| in_view), place, room: context.room.spacing }
     }

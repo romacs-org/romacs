@@ -91,6 +91,77 @@ fn point_stays_in_view_in_cards_after_a_fold() {
     assert!(window.start_byte + row.start > 0 && row.y + row.height <= end.body_height, "{row:?} of {}", end.body_height);
 }
 
+/// Defect: point under a box's right pad, or past it, taken for in view.
+#[test]
+fn a_truncated_line_scrolls_to_show_point_beside_its_pad() {
+    let mut vm = session();
+    // Without a pad too, a line read from the right does not scroll at no margin.
+    for (letter, margins) in [("?a", [0, 5, 1]), ("?ש", [1, 5, 1])] {
+        for (mode, margin) in ["t", "t", "'current-line"].into_iter().zip(margins) {
+            eval(&mut vm, &format!("(progn (switch-to-buffer (generate-new-buffer \"wide\")) (setq truncate-lines t hscroll-margin {margin} auto-hscroll-mode {mode})
+                (insert (room (concat (make-string 400 {letter}) \"\n\") :face 'room-card :pad '(30 0 400 0)) \"end\n\"))"));
+            for at in [1, 40, 74, 75, 78, 90, 110, 118, 119, 122, 200, 400, 401, 119, 80, 2] {
+                eval(&mut vm, &format!("(goto-char {at})"));
+                drawn(&mut vm);
+                let (window, end) = drawn(&mut vm);
+                let (place, scrolled) = (end.point.unwrap(), window.hscroll.point_row as f32);
+                // Where its cell would be drawn, were there no edge to stop it.
+                let x = if place.rtl_width.is_some() { place.line_x + scrolled } else { place.line_x - scrolled };
+                assert!(x >= 30.0 && x + 10.0 <= (window.width - 400) as f32, "{letter} {mode} margin {margin}: point {at} at {x} of {}, scrolled {scrolled}", window.width);
+            }
+        }
+    }
+}
+
+/// Defect: the next line's column off by what stands left of the text, more
+/// with every line.
+#[test]
+fn the_next_line_keeps_the_column_of_a_truncated_one() {
+    let mut vm = session();
+    for (pad, numbers) in [("nil", "t"), ("'(20 0 0 0)", "nil"), ("'(20 0 0 0)", "t")] {
+        eval(&mut vm, &format!("(progn (switch-to-buffer (generate-new-buffer \"lines\")) (setq truncate-lines t display-line-numbers {numbers})
+            (dotimes (i 4) (insert (room (concat (make-string 400 ?a) \"\n\") :face 'room-card :id i :pad {pad}))) (goto-char 4))"));
+        drawn(&mut vm);
+        let columns = eval(&mut vm, "(prin1-to-string (mapcar (lambda (_) (let ((noninteractive nil) (this-command 'next-line) (last-command 'other)) (line-move 1)) (current-column)) '(1 2 3)))");
+        assert_eq!(columns, "\"(3 3 3)\"", "pad {pad}, numbers {numbers}");
+    }
+}
+
+/// Defect: a row moving as it is selected, where the selection is the text's.
+#[test]
+fn a_selection_on_the_text_keeps_no_room() {
+    let mut vm = session();
+    let mut rows = |value: &str| {
+        eval(&mut vm, &format!("(progn (erase-buffer) (insert \"a\n\" (propertize \"one\ntwo\n\" 'romacs-block '{value}) \"b\n\"))"));
+        let (window, end) = drawn(&mut vm);
+        let asked = eval(&mut vm, "(prin1-to-string (posn-x-y (posn-at-point 3)))");
+        (end.rows, asked, window.blocks.len())
+    };
+    let selection = "(romacs-block :id 1 :face highlight :motion selection)";
+    let padded = "(romacs-block :id 1 :face highlight :motion selection :pad 10)";
+    assert_eq!(rows(padded), rows(selection));
+    let card = "(romacs-block :face room-card :pad (12 . 6))";
+    assert_eq!(rows(&format!("({card} {padded})")), rows(&format!("({card} {selection})")));
+    assert_eq!(rows("(romacs-block :motion selection :pad 10)").2, 0);
+}
+
+/// Defect: a pad on a long truncated line converting all of it for a frame.
+#[test]
+fn a_long_truncated_line_with_a_pad_is_converted_where_it_shows() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn (setq truncate-lines t) (insert (room (concat (make-string 200000 ?a) "\n") :face 'room-card :pad '(40 6 0 0)) "end\n") (goto-char 1))"#);
+    let (window, end) = drawn(&mut vm);
+    assert!(window.text.utf8.len() < 20_000, "{}", window.text.utf8.len());
+    assert_eq!((end.point.unwrap().x, sides(&mut vm).len()), (40.0, 1));
+    // The line after it shows, under the room over the first.
+    assert_eq!(end.rows[1].y, end.rows[0].height);
+    eval(&mut vm, "(goto-char 300)");
+    drawn(&mut vm);
+    let (window, end) = drawn(&mut vm);
+    assert!(window.hscroll.point_row > 0 && window.text.utf8.len() < 20_000, "{:?} {}", window.hscroll, window.text.utf8.len());
+    assert_eq!(end.rows[0].height, end.rows[1].height + 6.0);
+}
+
 /// Lines in boxes, nested and side by side, of a text and of overlays.
 const TEXTS: &str = r#"(progn
   (defun room-below (n) (setq room-dice (% (+ (* room-dice 1103515245) 12345) 2147483648)) (% (/ room-dice 65536) n))

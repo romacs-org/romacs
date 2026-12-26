@@ -32,9 +32,16 @@ pub(crate) struct Line {
 
 /// Pixels free beside a row's glyphs, over them and under them.
 #[derive(Clone, Copy)]
-pub(crate) struct Around { pub(crate) left: f32, pub(crate) over: f32, pub(crate) right: f32, pub(crate) under: f32 }
+pub(crate) struct Around { pub(crate) sides: Sides, pub(crate) over: f32, pub(crate) under: f32 }
 
 impl Line {
+    /// How far a box that stands OUTSIDE inside its rows is from the sides of
+    /// this one, whose room may have had to give way to its text.
+    fn outside(&self, outside: Sides) -> Sides {
+        let Sides { left, right, .. } = self.room.sides;
+        Sides { left: outside.left.min(left), right: outside.right.min(right), ..outside }
+    }
+
     /// Where the glyph that starts at BYTE is; none when no glyph does.
     fn glyph_at(&self, byte: usize) -> Option<f32> {
         let at = u32::try_from(byte.checked_sub(self.bytes.start)?).ok()?;
@@ -72,6 +79,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
             }
             continue;
         }
+        let outside = lines[first].outside(outside);
         let rows = tall((block, outside), lines, first..end);
         let width = match block.extent {
             Extent::Fit => fitted((block, outside), area, (gutter, first..end), lines, edge)?,
@@ -85,7 +93,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area,
         // A row's line alone paints no box.
         if whole.shown().is_some() && (whole.fill.is_some() || whole.edge.is_some() || whole.rail.is_some()) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
-        out.extend(columns(snapshot, block, start + gutter + lines[first].room.left, &whole));
+        out.extend(columns(snapshot, block, start + gutter + f32::from(lines[first].room.sides.left), &whole));
     }
     join_tiles(&mut out);
     Ok(out)
@@ -152,15 +160,15 @@ fn fitted((block, outside): (&Block, Sides), area: Rect, (gutter, covered): (f32
     let mut reach: Option<(f32, f32)> = None;
     let (left_of, right_of) = (f32::from(outside.left), f32::from(outside.right));
     for at in covered.clone() {
-        let room = lines[at].room;
+        let room = lines[at].room.sides;
         // Where its text starts is no matter to a line read from the left.
         if let Some(right) = reading_end(&lines[at], at, &block.bytes, edge)? {
-            let right = right + room.right - right_of;
+            let right = right + f32::from(room.right) - right_of;
             reach = Some(reach.map_or((right, right), |(l, r)| (l.min(right), r.max(right))));
             continue;
         }
         for (left, right) in runs(&lines[at], at, &block.bytes, edge)? {
-            let (left, right) = (left - room.left + left_of, right + room.right - right_of);
+            let (left, right) = (left - f32::from(room.left) + left_of, right + f32::from(room.right) - right_of);
             reach = Some(reach.map_or((left, right), |(l, r)| (l.min(left), r.max(right))));
         }
     }

@@ -512,6 +512,8 @@ impl Step {
     /// cursor, except at end of line where it leaves four columns clear.
     fn position(self, scroll: Viewport, place: PointPlace, current_line: bool,
                 width: u32, column: u32, margin: i64) -> i64 {
+        // The room a box keeps on the right is no place for point.
+        let width = width.saturating_sub(px::extent(place.right));
         let place = from_leading_edge(place, width);
         let column = i64::from(column);
         let width = i64::from(width);

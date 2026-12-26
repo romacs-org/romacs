@@ -209,8 +209,7 @@ impl Vm {
     /// The value the character at AT has for the part READER reads, but for a
     /// selection over it (`selections`).
     fn block_value(&self, reader: &Reader, at: usize) -> Result<Value> {
-        let room = reader.part == Part::Room;
-        let counts = |value| !self.selects(value) && (!room || self.asks_room(value));
+        let counts = |value| if reader.part == Part::Room { self.asks_room(value) } else { !self.selects(value) };
         Ok(self.char_property_at_byte_from(reader.buffer, at, Key::ROMACS_BLOCK.symbol(), Some(reader.window), Some(reader.mask), counts)?.0)
     }
 
@@ -242,7 +241,11 @@ impl Vm {
         let plist = self.cons_pair_if(spec).filter(|(car, _)| *car == Key::ROMACS_BLOCK.symbol()).and_then(|(_, plist)| self.list_values(plist).ok());
         let members = self.block_members(plist.as_deref().unwrap_or_default());
         let mut look = plist.filter(|plist| plist.len().is_multiple_of(2)).and_then(|_| self.block_look(&members, shown));
-        if let Some(look) = &mut look { look.selected = self.selected_row(&members); }
+        if let Some(block) = &mut look {
+            block.selected = self.selected_row(&members);
+            // A selection keeps no room: a row must not move as it is selected.
+            if block.selected.is_some() { look = Part::Paint.of(block); }
+        }
         Level { value: spec, id: members[0].unwrap_or(Value::NIL), look }
     }
 

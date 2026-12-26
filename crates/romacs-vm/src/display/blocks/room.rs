@@ -32,7 +32,7 @@ impl Vm {
         if mask != 0 {
             for span in spans {
                 let on = self.overlay_values_in(buffer, span.clone(), key, window, mask)?;
-                if on.into_iter().any(|(value, _)| !self.selects(value) && self.asks_room(value)) { return Ok(true); }
+                if on.into_iter().any(|(value, _)| self.asks_room(value)) { return Ok(true); }
             }
         }
         let runs = text.prop_store().props();
@@ -46,15 +46,16 @@ impl Vm {
         Ok(asked || self.asks_room(self.conses().find_plist_value(self.textget_variables_in(buffer).1, |name| name == key)?))
     }
 
-    /// Whether a box VALUE lists gives a `:pad`. Nothing is copied: a
-    /// question asks this of every box in its text.
+    /// Whether a box VALUE lists gives a `:pad`, and is no selection's, which
+    /// keeps none. Nothing is copied but a selection's: a question asks this
+    /// of every box in its text.
     pub(super) fn asks_room(&self, value: Value) -> bool {
         let gives = |spec| {
             let mut plist = self.cons_pair_if(spec).map_or(Value::NIL, |(_, plist)| plist);
             for _ in 0..2 * MEMBERS.len() {
                 let Some((name, rest)) = self.cons_pair_if(plist) else { return false };
                 let Some((value, rest)) = self.cons_pair_if(rest) else { return false };
-                if value != Value::NIL && self.block_symbol(name) == Some(":pad") { return true; }
+                if value != Value::NIL && self.block_symbol(name) == Some(":pad") { return !self.selects(spec); }
                 plist = rest;
             }
             false
