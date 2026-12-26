@@ -129,7 +129,7 @@ impl Vm {
         };
         self.mutator.propagated_escape = None;
         // Caught: a quit from C-g unwinding to here ends here.
-        self.mutator.quit_unwinding = false;
+        self.mutator.quit_ends();
         Ok(taken)
     }
 }

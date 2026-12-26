@@ -465,7 +465,7 @@ impl Vm {
                 // caller to defer to the form's reach (`expansion_failed`)
                 // or carry on, not to be dropped for a retry that loads the
                 // file again behind it.
-                if self.mutator.quit_unwinding {
+                if self.mutator.quit_marks.unwinding {
                     return Err(error);
                 }
                 // Any other: compilation fails here with the load's condition as text;

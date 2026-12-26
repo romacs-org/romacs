@@ -791,6 +791,8 @@ fn a_quit_ending_a_wait_is_the_next_key() {
 #[test]
 fn a_cleanup_error_replacing_a_quit_is_the_waits_error() {
     let (mut vm, signal) = busy_vm();
+    eval(&mut vm, r"(defmacro rt-caught ()
+      (condition-case nil (let ((i 0)) (while t (when (> (setq i (1+ i)) 1000) (setq quit-flag t)))) (quit nil)))");
     let wait = |vm: &mut Vm, source: &str| {
         let presser = press(&signal, Duration::from_millis(100), 1);
         let outcome = vm.eval_as_wait(source).map(|value| value.map(|value| value.display().unwrap()));
@@ -799,7 +801,9 @@ fn a_cleanup_error_replacing_a_quit_is_the_waits_error() {
     };
     for replaced in ["(unwind-protect (while t) (error \"cleanup\"))",
                      "(unwind-protect (unwind-protect (while t) (error \"cleanup\")) (ignore))",
-                     "(unwind-protect (unwind-protect (while t) (error \"cleanup\")) (condition-case nil (error \"caught\") (error nil)))"] {
+                     "(unwind-protect (unwind-protect (while t) (error \"cleanup\")) (condition-case nil (error \"caught\") (error nil)))",
+                     // An expansion's own quit, caught in it, is none of the cleanup's.
+                     "(unwind-protect (while t) (eval '(rt-caught) t) (error \"cleanup\"))"] {
         let (outcome, quit) = wait(&mut vm, replaced);
         assert!(outcome.as_ref().is_err_and(|e| e.contains("cleanup")), "{replaced}: {outcome:?}");
         assert!(!quit, "{replaced}: no quit pending");

@@ -440,7 +440,7 @@ impl Vm {
 
     pub(crate) fn session_stopping_at_wait(&self) -> bool {
         (self.owner_turns.closed || self.terminal_stopping())
-            && !self.mutator.quit_unwinding && !self.aftermath_held()
+            && !self.mutator.quit_marks.unwinding && !self.aftermath_held()
     }
 
     /// Stop at a host wait even if the close event has not been admitted yet.

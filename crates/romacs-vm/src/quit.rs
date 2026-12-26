@@ -568,14 +568,14 @@ impl Vm {
     }
 
     /// RUN as `eval_as_wait` runs its source: a quit that ends it is the next
-    /// read's quit character, and the value None (`quit_replaced`: not one a cleanup replaced).
+    /// read's quit character, and the value None (not one a cleanup replaced).
     pub(crate) fn as_wait<T>(&mut self, run: impl FnOnce(&mut Self) -> crate::Result<T>) -> crate::Result<Option<T>> {
         let (result, quit) = self.quit_watched(run);
         // A quit ends here: nothing further unwinds from it.
-        if quit { self.mutator.quit_unwinding = false; }
+        let replaced = quit && std::mem::take(&mut self.mutator.quit_marks).replaced;
         match result {
             Ok(value) => Ok(Some(value)),
-            Err(error) if !quit || self.mutator.quit_replaced => Err(error),
+            Err(error) if !quit || replaced => Err(error),
             Err(_) => {
                 self.set_quit_variable("quit-flag", Value::TRUE);
                 Ok(None)
@@ -662,7 +662,7 @@ impl Vm {
         let wake = self.wait_wake(shared);
         let set: Vec<_> = fds.iter().copied().chain(wake.as_ref().map(|wake| (wake.fd(), libc::POLLIN))).collect();
         let turn_quit = self.mutator.quit.clone();
-        let may_stop = !self.mutator.quit_unwinding && !self.aftermath_held();
+        let may_stop = !self.mutator.quit_marks.unwinding && !self.aftermath_held();
         let mut stop = || pending() || (may_stop && turn_quit.terminal_closed())
             || crate::host::user_signal_waiting(debug) || crate::host::interrupt_pending();
         // FDS's events and what woke it (drained, so an interrupt

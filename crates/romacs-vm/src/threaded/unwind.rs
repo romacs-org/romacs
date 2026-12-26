@@ -282,7 +282,7 @@ fn land(e: &mut Engine<'_>, original: Option<&str>) -> Option<usize> {
         ControlKind::Catch(_) | ControlKind::Condition(_) => {
             // Caught: a quit from C-g unwinding to here ends here,
             // and a throw's no-catch caught here retires its mark.
-            e.vm.mutator.quit_unwinding = false;
+            e.vm.mutator.quit_ends();
             if let Escape::Error { object, .. } = &escape {
                 e.vm.retire_thrown_no_catch(*object);
             }

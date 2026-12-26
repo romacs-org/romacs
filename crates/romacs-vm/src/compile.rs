@@ -329,12 +329,12 @@ impl Vm {
     }
 
     /// RUN's result, and whether it failed with a quit from C-g still
-    /// unwinding out of it (`quit_unwinding`), which then still unwinds.
+    /// unwinding out of it (`QuitMarks`), which then still unwinds.
     pub(crate) fn quit_watched<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T>) -> (Result<T>, bool) {
-        let saved = std::mem::replace(&mut self.mutator.quit_unwinding, false);
+        let saved = std::mem::take(&mut self.mutator.quit_marks);
         let result = run(self);
-        let quit = result.is_err() && self.mutator.quit_unwinding;
-        self.mutator.quit_unwinding = saved || quit;
+        let quit = result.is_err() && self.mutator.quit_marks.unwinding;
+        if !quit { self.mutator.quit_marks = saved; }
         (result, quit)
     }
 

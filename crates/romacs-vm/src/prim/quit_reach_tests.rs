@@ -113,7 +113,7 @@ fn reaches(name: &str, setup: &str, args: &str, check: &str) {
     };
     assert!(quit_signalled(&mut vm, &outcome), "{name} on {args}: no quit at its poll, but {ended}");
     assert!(!signal.due(), "{name}: the press was taken");
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     assert_eq!(vm.eval_source(check).unwrap().display().unwrap(), "t", "{name}: {check} after the quit");
 
     eval(&mut vm, "(setq inhibit-quit t)");
@@ -336,7 +336,7 @@ fn tree_sitter_walks_quit_midway_and_go_on_from_their_place() {
         let call = prepare(&mut vm, name, args);
         let (outcome, _) = crate::quit::query_polls::press(&signal, 2, || invoke(&mut vm, call));
         assert!(quit_signalled(&mut vm, &outcome), "{name} on {args}: no quit at its second poll");
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
     }
 }
 
@@ -449,7 +449,7 @@ fn kernels_the_engine_runs_quit_per_chunk() {
         let quit = vm.intern("quit");
         assert!(matches!(vm.pending_escape(), Some(crate::threaded::Escape::Signal(c, _)) if *c == quit), "{p:?}: the quit is pending");
         vm.mutator.propagated_escape = None;
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         eval(&mut vm, "(setq inhibit-quit t)");
         assert!(signal.interrupt());
         assert!(call(&mut vm, p, &values, true).is_ok(), "{p:?}: under inhibit-quit the call ends with a value");
@@ -471,7 +471,7 @@ fn a_native_poll_quits_inside_a_compiling_macro_expansion() {
     assert!(signal.interrupt(), "a busy evaluator takes the press");
     let outcome = invoke(&mut vm, call);
     assert!(quit_signalled(&mut vm, &outcome), "the printer's poll did not quit inside the expansion");
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     let inhibit = vm.slot("inhibit-quit");
     vm.set_var(inhibit, Value::TRUE);
     let call = prepare(&mut vm, "prin1-to-string", "(list l)");
@@ -502,12 +502,12 @@ fn a_native_poll_quits_for_a_latched_quit_flag() {
     assert_eq!(append(&mut vm).err().as_deref(), Some(crate::quit::ESCAPED), "append did not quit for quit-flag");
     assert_eq!(vm.var(flag), Value::NIL, "the quit took the flag");
     vm.mutator.propagated_escape = None;
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     let call = prepare(&mut vm, "base64-decode-string", "(list (base64-encode-string (make-string 100000 ?a) t))");
     vm.set_var(flag, Value::TRUE);
     let outcome = invoke(&mut vm, call);
     assert!(quit_signalled(&mut vm, &outcome), "base64's probe did not stop for quit-flag");
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     vm.set_var(inhibit, Value::TRUE);
     vm.set_var(flag, Value::TRUE);
     assert!(append(&mut vm).is_ok(), "under inhibit-quit append ends with a value");
@@ -654,7 +654,7 @@ fn rows_insertion_quits_at_each_poll() {
         assert!(quit_signalled(&mut vm, &outcome), "no quit at poll {at}");
         assert_eq!(asked, at, "it printed on past the press");
         assert!(!signal.due(), "the press was taken");
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         assert_eq!(state(&mut vm), before, "after a quit at poll {at}");
         let call = prepare(&mut vm, "romacs-insert-rows", args);
         assert_eq!(invoke(&mut vm, call).ok().and_then(Value::integer_value), Some(500));
