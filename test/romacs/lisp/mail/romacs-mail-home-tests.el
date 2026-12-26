@@ -112,6 +112,7 @@ is asked for once; and not when the daemon left in the meantime."
         (should-not asked)
         (romacs-mail-home-tests--says nil)
         (should-not asked)
+        (should (equal (tags) '("…")))
         (romacs-mail-home-tests--says indexing)
         (romacs-mail-home-tests--says built)
         (should (equal (mapcar #'car asked) '("count" "count")))

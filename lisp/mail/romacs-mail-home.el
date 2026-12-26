@@ -131,7 +131,8 @@ on, else `built', or nil when it is unknown."
                        (cl-loop for (tag . threads) in romacs-mail--tag-counts
                                 when (and (integerp threads) (> threads 0))
                                 collect (romacs-mail-home--tag (cons tag threads)))
-                       :empty (if (romacs-mail-indexing-p (romacs-mail-status)) "…" "No tags")))
+                       ;; None is known before the daemon said anything.
+                       :empty (if (eq (romacs-mail-home--index-of (romacs-mail-status)) 'built) "No tags" "…")))
 
 (defun romacs-mail-home--account (account)
   "The item of ACCOUNT, which is only to read."

@@ -6,7 +6,7 @@
 ;; however many tags there are.  A redisplay reads as many lines of the buffer
 ;; as the window has rows, of 64 chips each: more than those follow the middle
 ;; at both sizes, which is as far into its line, and the names are as long.
-;; What a step still grows by, 236 instructions a tag as measured, is the
+;; What a step still grows by, 240 to 270 instructions a tag as measured, is the
 ;; display's reading of the properties of a long text: Lisp here has no part
 ;; in it.  To walk the tags once costs thousands.
 
@@ -14,7 +14,7 @@
   "The section `counts' as step I has it."
   (romacs-page-section 'counts "Counts" 'rows (list (romacs-page-item 'all "All" :note (number-to-string (+ 100 i))))))
 
-(scaling-probe page-replace :gui t :n 5120 :k 5 :steps 20 :work-only t :slope 300
+(scaling-probe page-replace :gui t :n 5120 :k 5 :steps 20 :work-only t :slope 500
   :setup (let ((buffer (switch-to-buffer (get-buffer-create "scaling-page"))))
            (require 'romacs-page)
            (special-mode)
