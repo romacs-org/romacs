@@ -567,7 +567,11 @@ pub(super) fn reconcile_window_demands(
         (DemandReason::ShaderSurface, surface),
     ] {
         let Some(rate) = rate else {
-            coordinator.retract(id, reason);
+            if reason == DemandReason::ShaderSurface {
+                coordinator.pause(id, reason);
+            } else {
+                coordinator.retract(id, reason);
+            }
             continue;
         };
         let demand = FrameDemand {
@@ -672,6 +676,24 @@ mod tests {
             assert_eq!(coordinator.service_deadlines(now).wake, LoopWake::Idle);
         }
         assert_eq!(reads, 3 * 64);
+    }
+
+    /// The display itself holds a repaint to its refresh: a timer that woke
+    /// late would miss it.
+    #[test]
+    fn a_window_dirty_again_within_a_period_asks_at_once() {
+        use super::{FrameCoordinator, reconcile_window_demands};
+        use crate::render_thread::frame_sched::{FrameTick, PacingAction};
+        let now = romacs_display_protocol::frame_time::observe_platform_now();
+        let (id, mut coordinator) = (NativeWindowId(1), FrameCoordinator::new());
+        let pass = |coordinator: &mut FrameCoordinator, ms, dirty| {
+            let monitor = || super::RenderApp::display_rate_limit(Some(60_000));
+            reconcile_window_demands(coordinator, id, now.plus(Duration::from_millis(ms)), dirty, None, monitor)
+        };
+        assert_eq!(pass(&mut coordinator, 0, true), PacingAction::RequestRedraw);
+        coordinator.begin_frame(id, FrameTick { frame_time: now, estimated_interval: Duration::from_millis(16) });
+        assert_eq!(pass(&mut coordinator, 1, false), PacingAction::Sleep);
+        assert_eq!(pass(&mut coordinator, 2, true), PacingAction::RequestRedraw);
     }
 
     #[test]
