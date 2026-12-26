@@ -2059,7 +2059,7 @@ clean Cc, and point on a dedicated blank reply line."
       (romacs-mail-home-mode)
       (romacs-mail-home--draw)
       (should (eq (key-binding "s") #'romacs-mail-search))
-      (should (string-match-p "^s new search · j saved search · m compose"
+      (should (string-match-p "^s new search · [?] help · j saved search · m compose"
                               (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
       (should (string-search "Sent  j s" (buffer-string)))))
   (let* ((opened nil)

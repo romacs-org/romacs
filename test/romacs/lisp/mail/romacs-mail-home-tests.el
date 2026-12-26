@@ -139,11 +139,12 @@ is asked for once; and not when the daemon left in the meantime."
 (ert-deftest romacs-mail-home-says-why-it-has-no-status-until-one-comes ()
   "The daemon leaves as its status is waited for.  That there are no accounts
 is said once it is known, too."
-  (let ((romacs-mail-accounts nil) (answers nil))
+  (let ((answers nil))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (if (equal method "status") (and answers (romacs-agent-rpc-result id (romacs-agent-rpc-object "accounts" [] "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null))))
             (romacs-mail-tests--default-handler method params id)))
+      (setq romacs-mail-accounts nil)
       (save-window-excursion
         (romacs-mail)
         (should (romacs-mail-tests--wait (lambda () (assoc "status" fake-requests))))
