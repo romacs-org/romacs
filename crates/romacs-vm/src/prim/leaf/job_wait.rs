@@ -63,14 +63,14 @@ impl Leaf<'_> {
         if let Some(answer) = ticket.take() {
             return answer.finish(self, args);
         }
-        let fd = ticket.fd();
+        let (fd, left) = (ticket.fd(), ticket.left());
         let id = T::waits(self.vm).keep(ticket);
         let lost = || Fault::Error(format!("{}: lost its ticket", T::WAITING));
         let quit = if active { Quit::Due } else { Quit::Never };
         let id_value = i64::try_from(id).ok().and_then(|id| Value::integer(id).ok()).ok_or_else(lost)?;
         let mut saved = self.step_vec(&[id_value]);
         saved.extend_from_slice(args);
-        let wait = WaitRecord::child(vec![(fd, libc::POLLIN)], None, quit, active).at(T::SITE);
+        let wait = WaitRecord::child(vec![(fd, libc::POLLIN)], left, quit, active).at(T::SITE);
         Ok(Step::Park { wait: Box::new(wait), then: job_polled::<T>, saved })
     }
 

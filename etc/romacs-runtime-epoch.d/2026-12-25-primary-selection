@@ -1,0 +1,1 @@
+romacs--clipboard-text takes an optional PRIMARY and parks its turn; romacs--primary-offer offers the PRIMARY selection; romacs--claim-text takes the current buffer's text for the turn.

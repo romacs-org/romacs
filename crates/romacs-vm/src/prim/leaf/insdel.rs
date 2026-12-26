@@ -59,9 +59,6 @@ impl Leaf<'_> {
         let buffer = self.vm.buffer_cell();
         self.vm.change_lock_due(buffer)
     }
-    pub(crate) fn selection_due(&mut self) -> std::result::Result<bool, Fault> {
-        self.vm.selection_due()
-    }
     pub(crate) fn after_change_deferred(&mut self) -> std::result::Result<bool, Fault> {
         self.vm.after_change_deferred()
     }

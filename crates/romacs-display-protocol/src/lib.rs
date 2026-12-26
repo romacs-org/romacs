@@ -29,6 +29,7 @@ pub mod present_trace;
 pub mod presentation_point;
 pub(crate) mod presented_frame;
 pub mod px;
+mod selection;
 pub mod shared;
 pub mod submission;
 pub mod surface_fit;
@@ -48,6 +49,7 @@ pub use present_mapping::*;
 pub use presentation_point::PresentationFramePoint;
 pub use fullscreen::FrameFullscreen;
 pub use monitor::Monitor;
+pub use selection::Selection;
 pub use surface_fit::{SurfaceFilter, SurfaceFit, SurfacePlacement, SurfacePresentation};
 pub use surface_stream::SurfaceStreamEnd;
 

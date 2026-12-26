@@ -4,8 +4,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Prepare instructions and options for a harness. Encode messages,
-;; check their images and extract text. Write editor events to romacs.jsonl.
+;; Prepare instructions and options for a harness. Encode messages, check
+;; and read their images. Write editor events to romacs.jsonl.
 
 ;;; Code:
 (require 'cl-lib)
@@ -14,6 +14,8 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
+(require 'romacs-agent-record)
+(require 'romacs-truncate)
 
 (defconst romacs-agent--runtime-note
   "You are running inside Romacs, a programmable computing environment with Emacs Lisp as its glue.
@@ -47,23 +49,58 @@ its brief."
     (append (when-let* ((model (plist-get options :model))) (list model-flag model))
             (when-let* ((effort (plist-get options :effort))) (list effort-flag effort)))))
 
-(defun romacs-agent--image-caption (file)
-  "The line telling a model where an attached image FILE is saved."
-  (format "[Attached image saved at: %s]" file))
+(defconst romacs-agent--failure-reason-limit 200
+  "Maximum display columns kept for a turn's failure reason.")
 
-(defconst romacs-agent--image-caption-regexp
-  "\\`\\[Attached image saved at: [^\n]*\\]\\'"
-  "A text block that is an image's caption (`romacs-agent--image-caption'):
-the image's, not the message's text.")
+(defun romacs-agent--failure-reason (text)
+  "Return TEXT collapsed to one short line for a turn failure, or nil.
+It is stored and sent, so it is plain and ends one way on every display."
+  (when (stringp text)
+    (let* ((truncate-string-ellipsis "…")
+           ;; Twice the limit is enough to cut at a word within it.
+           (line (substring-no-properties (romacs-one-line text (* 2 romacs-agent--failure-reason-limit)))))
+      (unless (string-empty-p line)
+        (romacs-truncate-words line romacs-agent--failure-reason-limit)))))
 
-(defun romacs-agent--text-of (content)
-  "The text of a message CONTENT: a string or a vector of blocks, images'
-captions left out."
-  (if (stringp content) content
-    (mapconcat (lambda (block)
-                 (let ((text (and (hash-table-p block) (gethash "text" block))))
-                   (if (and text (not (string-match-p romacs-agent--image-caption-regexp text))) text "")))
-               content "")))
+(defun romacs-agent--host-failure-reason (value)
+  "Provider failure reason from host status VALUE, ignoring interruptions."
+  (when-let* ((reason (romacs-agent--failure-reason value)))
+    (unless (member (downcase reason) '("interrupted" "cancelled")) reason)))
+
+(defun romacs-agent-driver--sniff-image-mime (file)
+  "Sniff image MIME type from FILE's leading magic bytes, or nil."
+  (when (and (stringp file) (file-readable-p file) (not (file-directory-p file)))
+    (ignore-errors
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert-file-contents-literally file nil 0 12)
+        (let ((bytes (buffer-string)))
+          (cond
+           ((string-prefix-p "\x89PNG\r\n\x1a\n" bytes) "image/png")
+           ((string-prefix-p "\xff\xd8\xff" bytes) "image/jpeg")
+           ((or (string-prefix-p "GIF87a" bytes) (string-prefix-p "GIF89a" bytes)) "image/gif")
+           ((and (>= (length bytes) 12)
+                 (string-prefix-p "RIFF" bytes)
+                 (equal (substring bytes 8 12) "WEBP"))
+            "image/webp")))))))
+
+(defun romacs-agent-driver-image-mime (file)
+  "Return the MIME media type for image FILE.
+Sniffs leading magic bytes when FILE is readable, falling back to extension."
+  (or (romacs-agent-driver--sniff-image-mime file)
+      (pcase (downcase (or (file-name-extension file) ""))
+        ((or "jpg" "jpeg") "image/jpeg")
+        ("gif" "image/gif")
+        ("webp" "image/webp")
+        (_ "image/png"))))
+
+(defun romacs-agent-driver-image-base64 (file)
+  "Read image FILE literally and return its base64 encoding without line breaks."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (base64-encode-region (point-min) (point-max) t)
+    (buffer-string)))
 
 (defun romacs-agent-image-file-p (file)
   "Whether FILE is a regular file with an image's name, of a size to send."

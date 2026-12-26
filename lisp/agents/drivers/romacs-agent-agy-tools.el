@@ -11,7 +11,7 @@
 (require 'cl-lib)
 (require 'json)
 (require 'subr-x)
-(require 'romacs-agent-agy-brain)
+(require 'romacs-agent-agy-subagents)
 (require 'romacs-agent-core)
 (require 'romacs-agent-record)
 (require 'romacs-agent-shell)
@@ -294,35 +294,6 @@ A candidate is (ID . TITLE), TITLE what its row says once in the background."
 
 ;;; Subagent tasks
 
-(defun romacs-agent--agy-end-subagents (state end-state &optional prompt-id existing-ids)
-  "Task and state events ending active subagents in STATE with END-STATE.
-When PROMPT-ID is non-nil, only entries launched in PROMPT-ID (or with no
-recorded prompt id) are ended.  EXISTING-IDS are recorded into
-`:seen-subagents' when no active entries remain."
-  (when-let* ((subagents (plist-get state :subagents)))
-    (let ((ending nil)
-          (remaining nil))
-      (dolist (entry subagents)
-        (if (or (null prompt-id) (null (nth 3 entry)) (equal (nth 3 entry) prompt-id))
-            (push entry ending)
-          (push entry remaining)))
-      (when ending
-        (let* ((ending (nreverse ending))
-               (remaining (nreverse remaining))
-               (ended-ids (delq nil (mapcar #'cadr ending)))
-               (seen (romacs-agent--agy-keep-seen
-                      (plist-get state :seen-subagents)
-                      (if remaining ended-ids (append existing-ids ended-ids))))
-               (retired (if (eq end-state 'completed)
-                            (romacs-agent--agy-keep-retired (plist-get state :retired-subagents) ending)
-                          (plist-get state :retired-subagents))))
-          (cons (list :type 'handshake
-                      :state (list :subagents remaining :seen-subagents seen
-                                   :retired-subagents retired :brain-stamp nil))
-                (mapcar (lambda (entry)
-                          (list :type 'task :id (car entry) :state end-state :subagent t))
-                        ending)))))))
-
 (defun romacs-agent--agy-subagent-start (raw-name id input update shown failed state)
   "Task and state events starting a subagent for RAW-NAME call ID."
   (when (and (equal raw-name "invoke_subagent") (not shown) (not failed))
@@ -337,53 +308,6 @@ recorded prompt id) are ended.  EXISTING-IDS are recorded into
                             (list :seen-subagents (remove conv-id seen))))))
       (list (list :type 'handshake :state patch)
             (list :type 'task :id id :task id :state 'started :subagent t :background t :title title)))))
-
-(defun romacs-agent--agy-subagent-kill (subagents ids &optional seen retired)
-  "Task and state events stopping SUBAGENTS or dropping RETIRED matched by IDS."
-  (when (vectorp ids)
-    (let* ((targets (append ids nil))
-           (stopped nil) (remaining nil)
-           (next-retired (cl-remove-if (lambda (e)
-                                         (or (member (car e) targets)
-                                             (and (nth 1 e) (member (nth 1 e) targets))))
-                                       retired)))
-      (dolist (entry subagents)
-        (if (or (member (car entry) targets) (and (nth 1 entry) (member (nth 1 entry) targets)))
-            (push entry stopped)
-          (push entry remaining)))
-      (cond
-       (stopped
-        (let* ((stopped (nreverse stopped))
-               (next-seen (romacs-agent--agy-keep-seen seen (delq nil (mapcar #'cadr stopped)))))
-          (cons (list :type 'handshake
-                      :state (list :subagents (nreverse remaining) :seen-subagents next-seen
-                                   :retired-subagents next-retired :brain-stamp nil))
-                (mapcar (lambda (entry) (list :type 'task :id (car entry) :state 'stopped :subagent t))
-                        stopped))))
-       ((not (equal next-retired retired))
-        (list (list :type 'handshake :state (list :retired-subagents next-retired))))))))
-
-(defun romacs-agent--agy-subagent-send-message (state input)
-  "Task and state events after `send_message' with INPUT under STATE.
-Updates an active subagent's activity, or revives a previously completed
-subagent back into `:subagents'."
-  (let* ((subagents (plist-get state :subagents))
-         (retired (plist-get state :retired-subagents))
-         (recipient (and (hash-table-p input) (romacs-agent--agy-non-blank (gethash "recipient" input))))
-         (active (romacs-agent--agy-subagent-entry subagents recipient))
-         (old (unless active (romacs-agent--agy-subagent-entry retired recipient))))
-    (cond
-     (active
-      (list (list :type 'handshake :state '(:brain-stamp nil))
-            (list :type 'task :id (car active) :state 'progress :subagent t :sent t :activity "Message sent")))
-     (old
-      (let* ((tid (car old)) (cid (nth 1 old)) (title (nth 2 old))
-             (entry (list tid cid title (plist-get state :prompt)))
-             (next (append subagents (list entry)))
-             (seen (remove cid (plist-get state :seen-subagents))))
-        (list (list :type 'handshake :state (list :subagents next :seen-subagents seen :brain-stamp nil))
-              (list :type 'task :id tid :task tid :state 'started :subagent t :background t :title title)
-              (list :type 'task :id tid :state 'progress :subagent t :sent t :activity "Message sent")))))))
 
 (defun romacs-agent--agy-subagent-ended (raw-name id input update shown ended failed state)
   "Task and state events after RAW-NAME call ID ends with ENDED and FAILED."

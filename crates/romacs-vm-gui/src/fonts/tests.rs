@@ -242,7 +242,7 @@ fn loadup_on_the_display_finishes_startup_with_the_prettify_init() {
         // dispatch on an undecorated Wayland frame.
         let pgtk = printed(&mut vm, "(let ((desktop nil))
                 (cl-letf (((symbol-function 'romacs--clipboard-set) (lambda (text) (setq desktop text)))
-                          ((symbol-function 'romacs--clipboard-text) (lambda () desktop)))
+                          ((symbol-function 'romacs--clipboard-text) (lambda (&optional _primary) desktop)))
                   (gui-set-selection 'CLIPBOARD \"A\")
                   (let ((mine (list desktop (gui-get-selection 'CLIPBOARD) (gui-backend-selection-owner-p 'CLIPBOARD))))
                     (setq desktop \"B\")

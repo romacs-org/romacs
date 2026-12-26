@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-agent-core)
+(require 'romacs-agent-record)
 (require 'vc-git-environment)
 
 (defun romacs-agent-mode-kind-of (harness mode &optional plan)
@@ -331,6 +332,13 @@ DRIVER, when given, is the driver whose records a probe of SESSION reads."
     (funcall decode direction object
              (when-let* ((context (plist-get driver :decode-context)))
                (funcall context session direction object)))))
+
+(defun romacs-agent--decode-note (note)
+  "Decode the journal's NOTE: its events, a harness it names as a symbol."
+  (let ((events (romacs-agent--record-note-events note (romacs-agent--driver-sender-fields))))
+    (dolist (event events events)
+      (when-let* ((harness (plist-get event :harness)))
+        (plist-put event :harness (intern harness))))))
 
 (defun romacs-agent--compaction-events (active &optional notice)
   "Report whether compaction is ACTIVE, followed by any transcript NOTICE."
