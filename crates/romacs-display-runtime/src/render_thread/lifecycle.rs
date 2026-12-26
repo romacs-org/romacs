@@ -136,12 +136,14 @@ impl RenderApp {
             cadence: Cadence::NextPresentation,
             reason: DemandReason::ExternalSurface,
         };
-        for (key, window_state) in &self.frame_windows.windows {
-            if drawing != Some(window_state.render.emacs_frame_id) && window_state.render.compositor.shows_any(&written) {
-                self.frame_coordinator.submit_demand(key.native_id(), demand, now);
+        for (key, window) in &mut self.frame_windows.windows {
+            if drawing == Some(window.render.emacs_frame_id) || !window.render.compositor.shows_any(&written) { continue; }
+            window.render.mark_dirty();
+            // Nothing for one asked already. A covered one draws once shown.
+            if self.frame_coordinator.submit_demand(key.native_id(), demand, now) == PacingAction::RequestRedraw {
+                window.request_redraw();
             }
         }
-        self.frame_windows.redraw_windows_showing(&written, drawing);
     }
 
     pub(super) fn handle_about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {

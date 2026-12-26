@@ -175,17 +175,19 @@ impl Desk {
 fn refreshes(hz: u16) -> usize { usize::from(hz) * 438 / 1000 }
 
 /// A frame at each refresh until one shows the end, and then none: the frame
-/// that drew the document asks for no other. Its window's alone, and its end
+/// that drew the document asks for no other, and the loop wakes for no more. Its window's alone, and its end
 /// told once. Defects: the frame's own write asks for the next; every window
-/// is on the clock of a scroll it does not show.
+/// is on the clock of a scroll it does not show; the loop polls beside it.
 #[test]
 fn a_scroll_draws_each_refresh_once_in_its_own_window() {
     for (hz, holds) in [(60, true), (60, false), (165, true), (165, false)] {
         let Some(mut desk) = Desk::new(&[(hz, DOCUMENT), (165, OTHER)], holds) else { return };
         desk.scroll();
-        desk.run(SECOND);
+        let passes = desk.run(SECOND);
         let (case, drawn) = (format!("{hz} Hz, held {holds}"), &desk.windows[0].drawn);
         assert!((refreshes(hz) + 1..=refreshes(hz) + 2).contains(&drawn.len()), "{case}: {} frames", drawn.len());
+        // The display brings each held redraw. A wake asks for the others.
+        assert!(passes <= drawn.len() * if holds { 1 } else { 2 } + 3, "{case}: {passes} passes, {} frames", drawn.len());
         assert_eq!((desk.ended.as_ref(), desk.places()), (drawn.last(), 1), "{case}");
         assert_eq!(desk.windows[1].drawn, [], "{case}: the other window");
         assert!(desk.run(SECOND * 60) < 3, "{case}: at rest");
@@ -212,6 +214,23 @@ fn two_windows_showing_a_scroll_keep_to_their_displays_and_both_end() {
         assert_eq!(desk.places(), 1);
         assert!(desk.run(SECOND * 60) < 3, "held {holds}: at rest");
     }
+}
+
+/// A document changes under a covered window: nothing is asked until the
+/// window is shown again, and then one frame has the change. Defects: the
+/// covered window's change is dropped, or drawn twice.
+#[test]
+fn a_change_under_a_covered_window_is_drawn_once_when_it_is_shown() {
+    let Some(mut desk) = Desk::new(&[(60, DOCUMENT)], true) else { return };
+    desk.app.handle_window_occluded(1, true);
+    for shade in [0.1, 0.2] {
+        desk.app.handle_document_update(DOCUMENT, DocumentChange::Background([shade; 3]));
+        assert!(desk.run(SECOND) < 3);
+    }
+    assert_eq!(desk.windows[0].drawn, []);
+    desk.app.handle_window_occluded(1, false);
+    desk.run(SECOND);
+    assert_eq!(desk.windows[0].drawn.len(), 1);
 }
 
 /// Its window covered midway, a scroll has no frame to move it. It ends all

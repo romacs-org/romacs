@@ -20,6 +20,10 @@ use super::{DocumentDraw, DocumentGpuHost, PageKey, PlacedPage, Tint};
 
 /// How long a scroll takes to settle (its time constant).
 const SCROLL_EASE: Duration = Duration::from_millis(55);
+/// A frame this long ago is the last one before now: a refresh at 60 Hz, and a
+/// little. A scroll sent elsewhere goes on from it. An older one means frames
+/// stopped coming.
+const LAST_FRAME: Duration = Duration::from_millis(20);
 /// How long after a scroll's end the loop ends it itself, where no frame has:
 /// its windows are covered or gone.
 const UNDRAWN: Duration = Duration::from_millis(100);
@@ -103,21 +107,14 @@ struct Drag {
     to: (f32, f32),
 }
 
-/// A scroll under way: where it started and when, and the time of the last
-/// frame that moved it.
+/// A scroll under way: where it started and when.
 #[derive(Debug, Clone, Copy)]
 struct Glide {
     from: f32,
     since: Instant,
-    at: Instant,
 }
 
 impl Glide {
-    /// The scroll going on from TOP, where it last moved to.
-    fn onward(self, top: f32) -> Self {
-        Self { from: top, since: self.at, at: self.at }
-    }
-
     /// How far it still has to go to TARGET at NOW: a function of the time
     /// since it started alone, however many frames of however many windows
     /// moved it. None once it is there.
@@ -143,8 +140,11 @@ struct Doc {
     column: Column,
     top: f32,
     target: f32,
-    /// The scroll from `top` to `target`, once the loop took it up.
+    /// The scroll to `target`, once the loop took it up (`pass`). A new
+    /// target drops it.
     glide: Option<Glide>,
+    /// When a frame last moved a scroll.
+    moved: Option<Instant>,
     invert: bool,
     background: [f32; 3],
     marks: Vec<DocumentMark>,
@@ -185,7 +185,7 @@ impl Doc {
     fn new(logical: (u32, u32)) -> Self {
         Self {
             source: None, sizes: Vec::new(), sizes_from: Sizes::Estimated, logical, fit: DocumentFit::Width, column: layout::column(&[], 1.0, px::of(logical.0)),
-            top: 0.0, target: 0.0, glide: None, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
+            top: 0.0, target: 0.0, glide: None, moved: None, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
             drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, answer: Some(0), told: None, sized: false, dirty: true, failed: false,
         }
     }
@@ -203,9 +203,7 @@ impl Doc {
         let scale = layout::fit_scale(self.fit, &self.sizes, self.surface());
         self.column = layout::column(&self.sizes, scale, self.surface().0);
         if let Some(anchor) = anchor {
-            let glide = self.glide;
             self.jump(self.column.height_at(anchor));
-            self.glide = glide.map(|glide| glide.onward(self.top));
             self.target = (self.top + ahead).clamp(0.0, self.column.most(self.surface().1));
         }
         self.drag = None;
@@ -228,13 +226,16 @@ impl Doc {
         self.goal = None;
         self.answer = None;
         self.target = target;
-        self.glide = self.glide.map(|glide| glide.onward(self.top));
+        self.glide = None;
     }
 
-    /// Take up at NOW a scroll asked for, and end one that is overdue.
+    /// Take up at NOW a scroll asked for, and end one that is overdue. One
+    /// sent elsewhere midway goes on from its last frame, so that it does not
+    /// stand still until now.
     fn pass(&mut self, now: Instant) {
         if self.glide.is_none() && self.target - self.top != 0.0 {
-            self.glide = Some(Glide { from: self.top, since: now, at: now });
+            let since = self.moved.filter(|&at| now.saturating_duration_since(at) < LAST_FRAME).unwrap_or(now);
+            self.glide = Some(Glide { from: self.top, since });
         }
         if self.glide.is_some_and(|glide| glide.overdue(self.target) <= now) {
             self.jump(self.target);
@@ -244,17 +245,11 @@ impl Doc {
     /// Move the scroll under way to its place in a frame at NOW. The frame
     /// that comes to its end ends it.
     fn ease(&mut self, now: Instant) {
-        let Some(glide) = self.glide.as_mut() else { return };
-        let moved = now > glide.at;
-        glide.at = glide.at.max(now);
-        match glide.left(self.target, glide.at) {
-            None => self.jump(self.target),
-            Some(left) if moved => {
-                self.top = self.target - left;
-                self.dirty = true;
-            }
-            Some(_) => {}
-        }
+        let Some(glide) = self.glide else { return };
+        self.moved = Some(now);
+        let Some(left) = glide.left(self.target, now) else { return self.jump(self.target) };
+        self.dirty |= self.target - left - self.top != 0.0;
+        self.top = self.target - left;
     }
 
     fn goto(&mut self, page: u32, y: Option<f32>, center: bool) {

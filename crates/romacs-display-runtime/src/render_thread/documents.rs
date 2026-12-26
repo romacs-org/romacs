@@ -6,7 +6,6 @@
 //! back through the store's channel and are taken at each loop wake. A scroll
 //! is on the clock of each window showing it: its frames alone move it.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -158,13 +157,6 @@ impl RenderApp {
     pub(super) fn redraw_updated_documents(&mut self) {
         self.serve_documents(romacs_display_protocol::frame_time::observe_platform_now());
         self.redraw_written_surfaces(None);
-    }
-
-    /// Scroll view ID by PIXELS and redraw the windows showing it; the
-    /// others keep their picture.
-    pub(super) fn wheel_over_document(&mut self, id: u32, pixels: f32) {
-        self.documents.wheel(id, pixels);
-        self.frame_windows.redraw_windows_showing(&HashSet::from([id]), None);
     }
 }
 

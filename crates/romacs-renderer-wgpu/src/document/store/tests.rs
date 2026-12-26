@@ -361,6 +361,28 @@ fn a_new_goal_midway_goes_on_from_the_last_frame() {
     assert!((doc.top - before - step).abs() < 1.0, "{} on, not {step}", doc.top - before);
 }
 
+/// Frames stop for a while midway, and then a key sends the scroll elsewhere,
+/// or the pages are laid out anew: it goes there from where it is, from about
+/// now on. Defect: the new way starts at the last frame's time, so its first
+/// frame shows nearly all of it, or the loop ends it at once as overdue.
+#[test]
+fn a_new_goal_after_a_stall_starts_about_now() {
+    let page = |pages| DocumentChange::Scroll { lines: 0.0, pages };
+    for change in [page(2.0), page(-1.0), DocumentChange::Zoom(1.1)] {
+        let (mut store, _, mut host, now) = opened(10);
+        let at = |ms| now + Duration::from_millis(ms);
+        store.update(1, page(2.0));
+        for ms in [0, 16] { store.tick(at(ms), &mut host); }
+        store.update(1, change.clone());
+        let before = store.docs[&1].top;
+        let way = store.docs[&1].target - before;
+        store.serve(at(500), &mut host);
+        store.draw(at(508), |_| true, &mut host);
+        let gone = (store.docs[&1].top - before) / way;
+        assert!((0.1..0.2).contains(&gone), "{change:?}: {gone} of its way in one frame");
+    }
+}
+
 /// The frame of a window that does not show a view that scrolls leaves it
 /// alone, even past the scroll's end: it would take the last step from the
 /// window that shows it.
@@ -391,6 +413,10 @@ fn a_page_made_ahead_draws_nothing() {
     store.tick(now, &mut host);
     assert!(store.docs[&1].held.iter().any(|key| key.page == 3), "it is kept for later");
     assert_eq!(host.draws.len(), draws);
+    store.update(1, DocumentChange::Goto { page: 3, y: None, center: false, sequence: 1 });
+    store.tick(now, &mut host);
+    assert_eq!(host.draws.last().unwrap().pages.first().map(|page| page.key.page), Some(3), "it is there once scrolled to");
+    assert_eq!(source.asked.lock().unwrap().iter().filter(|(key, _)| key.page == 3).count(), 1);
 }
 
 /// A loop held up past the whole scroll still tells where the view is.
