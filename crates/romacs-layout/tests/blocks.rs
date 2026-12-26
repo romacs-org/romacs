@@ -3,9 +3,9 @@
 //! a row or a glyph.
 
 use crate::support;
-use romacs_display_protocol::{Color, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
+use romacs_display_protocol::{Color, FrameGlyph, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::{Block, Extent, Face, FaceHandle, Hscroll, LineWrap, Prefix, PrefixRun, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Extent, Face, FaceHandle, Hscroll, InlineImage, LineNumbers, LineWrap, Prefix, PrefixRun, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], selected: None }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], selected: None }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -90,6 +90,108 @@ fn a_box_stands_inside_its_rows_and_its_corners_stay_out_of_sight() {
     let inside = Block { bleed: (0.0, [-9.0; 2]), ..block(3..9, Extent::Full) };
     let made = boxes(&window("ab\ncd\nef\ngh\n", 2, vec![inside]));
     assert!(made[0].bounds.bottom() >= 2.0 * cell().0 + made[0].radius);
+}
+
+/// The box of a pad is around the room, and one within it inside that.
+#[test]
+fn a_padded_box_holds_its_room_and_the_box_in_it_stands_in_that() {
+    let (line, column) = cell();
+    let padded = |bytes, [left, top, right, bottom]: [u16; 4], extent| Block { room: BoxRoom { pad: Sides { left, top, right, bottom }, ..BoxRoom::default() }, ..block(bytes, extent) };
+    let inner = |extent| Block { depth: 1, ..padded(6..9, [3, 2, 1, 5], extent) };
+    let of = |extent| {
+        let made = boxes(&window("ab\ncd\nef\ngh\n", 9, vec![padded(3..9, [10, 4, 20, 6], Extent::Full), inner(extent)]));
+        [made[0].bounds, made[1].bounds]
+    };
+    let width = 20.0 * column;
+    let rect = |left, right, top, bottom| Rect::new(left, top, right - left, bottom - top);
+    // Rows: ab, 4 and cd, 2 and ef and 5 and 6, gh.
+    let ef = 2.0 * line + 4.0;
+    assert_eq!(of(Extent::Full), [rect(0.0, width, line, ef + line + 13.0), rect(10.0, width - 20.0, ef, ef + line + 7.0)]);
+    assert_eq!(of(Extent::Fit)[1], rect(10.0, 13.0 + 2.0 * column + 1.0, ef, ef + line + 7.0));
+}
+
+/// Defect: a tab after a wrapped row stopping short of its column, once more
+/// by the pad for each row above it.
+#[test]
+fn a_padded_line_is_laid_out_as_in_a_window_that_much_narrower() {
+    let column = cell().1;
+    let pad = Sides { left: 11, top: 0, right: 7, bottom: 0 };
+    let shown = |text: &str, wrap, wider: u32, blocks| {
+        let mut shown = WindowSnapshot { wrap, blocks, ..window(text, 12, vec![]) };
+        shown.width = romacs_layout::frame_metrics(&faces()[0]).unwrap().1 * 6 + wider;
+        shown.chrome.right_fringe = 8;
+        let (frame, end) = lay_out(&mut LayoutEngine::new().unwrap(), &shown);
+        let letters: Vec<_> = frame.glyphs().filter_map(|glyph| match glyph { FrameGlyph::Char { char, x, y, .. } => Some((char, x, Px(y))), _ => None }).collect();
+        (letters, end.rows.iter().map(|row| row.start).collect::<Vec<_>>())
+    };
+    for text in ["abcdefg\tZ", "abcdefabcdefabcdefg\tZ", "ab cd ef\tgh ij\tk lm\tZ", "אבגדהוז\tש", "אב גד הו\tזח טי\tכ ל"] {
+        for wrap in [LineWrap::default(), LineWrap::Word] {
+            let narrow = shown(text, wrap, 0, vec![]);
+            let padded = Block { room: BoxRoom { pad, ..BoxRoom::default() }, ..block(0..text.len(), Extent::Full) };
+            let (letters, rows) = shown(text, wrap, 18, vec![padded]);
+            assert!(rows.len() > 1, "{text:?} is wrapped");
+            let moved: Vec<_> = letters.into_iter().map(|(char, x, y)| (char, Px(x - 11.0), y)).collect();
+            assert_eq!((moved, rows), (narrow.0.into_iter().map(|(char, x, y)| (char, Px(x), y)).collect(), narrow.1), "{text:?} {wrap:?} in columns of {column}");
+        }
+    }
+}
+
+/// Defect: a box whose pad is wider than the window showing none of its text.
+#[test]
+fn a_pad_wider_than_the_window_leaves_the_text_a_cell() {
+    let (line, column) = cell();
+    let width = 20.0 * column;
+    for [left, right] in [[400u16, 0], [400, 400], [0, 400], [120, 400]] {
+        let padded = |depth, extent| Block { depth, room: BoxRoom { pad: Sides { left, top: 0, right, bottom: 0 }, ..BoxRoom::default() }, ..block(0..3, extent) };
+        for extent in [Extent::Full, Extent::Fit] {
+            let (frame, end) = lay_out(&mut LayoutEngine::new().unwrap(), &window("abc", 4, vec![padded(0, extent), padded(1, extent)]));
+            let letters: Vec<_> = frame.glyphs().filter_map(|glyph| match glyph { FrameGlyph::Char { char, x, .. } if char.is_alphabetic() => Some((char, x)), _ => None }).collect();
+            assert_eq!((letters.iter().map(|&(char, _)| char).collect::<String>().as_str(), end.rows.len()), ("abc", 3), "{left} {right}");
+            assert!(letters.iter().all(|&(_, x)| x >= 0.0 && x + column <= width), "{letters:?} in {width}");
+            // Each box is round its text, the inner one too.
+            for made in frame.blocks.iter() {
+                assert!(made.bounds.x <= letters[0].1 && letters[0].1 + column <= made.bounds.right() + 0.5 && Px(made.bounds.height) == Px(3.0 * line), "{:?} round {letters:?}", made.bounds);
+            }
+        }
+    }
+}
+
+/// Defect: a picture wider than its room painting over the pad
+/// beside it, up to the window's edge.
+#[test]
+fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
+    let (line, _) = cell();
+    let image = InlineImage { byte: 0, image: 7, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 90, ascent: 12, descent: 0,
+        body_x: 2, body_y: 2, source: (0, 0, 86, 8), full: (86, 8), relief: 2, relief_background: None };
+    for (text, wrap, shift, whole) in [(" \n", LineWrap::Truncate, 0, 90.0), (" \n", LineWrap::Truncate, 5, 85.0), (" ab\n", LineWrap::default(), 0, 90.0), (" \u{5d0}\u{5d1}\n", LineWrap::default(), 0, 100.0)] {
+        let paints = |right| {
+            let padded = Block { room: BoxRoom { pad: Sides { left: 0, top: 0, right, bottom: 0 }, ..BoxRoom::default() }, face: None, ..block(0..text.len(), Extent::Full) };
+            let shown = WindowSnapshot { width: 100, wrap, images: vec![image], hscroll: Hscroll::uniform(shift), ..window(text, 6, vec![padded]) };
+            let (frame, end) = lay_out(&mut LayoutEngine::new().unwrap(), &shown);
+            let ends: Vec<_> = frame.glyphs().filter_map(|glyph| match glyph {
+                FrameGlyph::Image { x, width, slot_rect, .. } => Some((x + width).max(slot_rect.right())),
+                FrameGlyph::Stretch { x, y, width, .. } if y < line => Some(x + width),
+                _ => None,
+            }).collect();
+            (ends.into_iter().fold(0.0f32, f32::max), end.rows)
+        };
+        let ((free, rows), (cut, padded)) = (paints(0), paints(30));
+        assert_eq!([Px(free), Px(cut)], [Px(whole), Px(70.0)], "{text:?} by {shift}");
+        assert_eq!(rows, padded, "its advance is its own");
+    }
+}
+
+/// The number is beside its line's text, not at the top of the room over it.
+#[test]
+fn a_line_s_number_stands_beside_its_first_row_of_text() {
+    let numbers = LineNumbers { columns: 1, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, "7".into(), false), (3, "8".into(), false)] };
+    let pad = Sides { left: 5, top: 9, right: 0, bottom: 4 };
+    let padded = Block { room: BoxRoom { pad, ..BoxRoom::default() }, ..block(0..3, Extent::Full) };
+    let shown = WindowSnapshot { line_numbers: Some(numbers), ..window("ab\ncd\n", 4, vec![padded]) };
+    let (frame, _) = lay_out(&mut LayoutEngine::new().unwrap(), &shown);
+    let top = |wanted: char| frame.glyphs().find_map(|glyph| match glyph { FrameGlyph::Char { char, y, .. } if char == wanted => Some(Px(y)), _ => None });
+    let line = cell().0;
+    assert_eq!([top('7'), top('a'), top('8'), top('c')], [9.0, 9.0, line + 13.0, line + 13.0].map(|y| Some(Px(y))));
 }
 
 #[test]

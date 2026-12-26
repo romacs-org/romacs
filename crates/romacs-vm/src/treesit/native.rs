@@ -137,6 +137,49 @@ impl Language {
     }
 }
 
+/// The text (bytes) from which a tree's last holder may free enough nodes to
+/// be felt at a key: dense text has about one for each byte or two.
+const LARGE: usize = 16 << 10;
+
+/// A runtime tree. Copies share its nodes, and the last to go frees them,
+/// one by one: a large tree's go on another thread, whoever held it.
+struct Owned {
+    tree: tree_sitter::Tree,
+    /// Dropped after `tree`, as fields go in their order: the copy it is
+    /// given then is the later to go.
+    last: Last,
+}
+/// A tree's copy as it is dropped, for another thread to drop.
+struct Last(Option<tree_sitter::Tree>);
+
+impl Owned {
+    fn new(tree: tree_sitter::Tree) -> Self {
+        Self { tree, last: Last(None) }
+    }
+}
+impl Clone for Owned {
+    fn clone(&self) -> Self {
+        Self::new(self.tree.clone())
+    }
+}
+impl std::ops::Deref for Owned {
+    type Target = tree_sitter::Tree;
+    fn deref(&self) -> &tree_sitter::Tree { &self.tree }
+}
+impl std::ops::DerefMut for Owned {
+    fn deref_mut(&mut self) -> &mut tree_sitter::Tree { &mut self.tree }
+}
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if self.tree.root_node().end_byte() >= LARGE { self.last.0 = Some(self.tree.clone()); }
+    }
+}
+impl Drop for Last {
+    fn drop(&mut self) {
+        if let Some(tree) = self.0.take() { crate::gc_mark::drop_elsewhere(tree); }
+    }
+}
+
 /// A parser's parse tree, the one text edits change: owned by its core,
 /// never shared. What nodes read is a [`Generation`] of it, frozen at the
 /// first node asked of a publication (`generation`) and kept by every node,
@@ -144,7 +187,7 @@ impl Language {
 /// tree only, copying the subtrees the generation shares, so a node sees its
 /// generation as it was made (as GNU's nodes keep their offsets).
 pub(crate) struct Tree {
-    inner: tree_sitter::Tree,
+    inner: Owned,
     revision: Revision,
     comparison: Option<Arc<Comparison>>,
     parsed_from_scratch: bool,
@@ -159,7 +202,7 @@ pub(crate) struct Tree {
 /// `ts_node_eq`, which compares the tree pointer, is stable for its nodes
 /// (§2.1), and each publication's nodes are a tree of their own.
 pub(crate) struct Generation {
-    tree: tree_sitter::Tree,
+    tree: Owned,
 }
 
 /// Copies of a parse share an origin when the parsers belong to the same
@@ -188,7 +231,7 @@ impl Revision {
 
 /// A tree no thread holds yet, on its way to or from the one that parses.
 pub(crate) struct Loose {
-    tree: tree_sitter::Tree,
+    tree: Owned,
     parsed_from_scratch: bool,
 }
 
@@ -199,7 +242,7 @@ impl Loose {
 }
 
 impl Tree {
-    fn new(tree: tree_sitter::Tree, parsed_from_scratch: bool, reparse_checks: u32) -> Self {
+    fn new(tree: Owned, parsed_from_scratch: bool, reparse_checks: u32) -> Self {
         Self { inner: tree, revision: Revision::new(), comparison: None, parsed_from_scratch, reparse_checks, generation: None }
     }
 
@@ -459,9 +502,9 @@ impl Parser {
             if stopped || !within { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) }
         };
         let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
-        let tree = parser.parse_with_options(&mut read, old.map(|old| &old.inner), Some(options));
+        let tree = parser.parse_with_options(&mut read, old.map(|old| &*old.inner), Some(options));
         if !stopped && within && !over.get() {
-            return Ok(tree.map(|tree| Tree::new(tree, old.is_none(), if old.is_some() { run.checks() } else { 0 })));
+            return Ok(tree.map(|tree| Tree::new(Owned::new(tree), old.is_none(), if old.is_some() { run.checks() } else { 0 })));
         }
         parser.reset();
         Err(if stopped { Halt::Stopped } else { Halt::Refused(run.refused()) })

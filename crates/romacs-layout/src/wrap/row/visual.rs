@@ -62,7 +62,7 @@ impl Walk<'_> {
         }
         let keep_stops = ask.keep_stops;
         let coverage = self.paint_visual(&visual, &mut row, &mut ask, next.is_some())?;
-        let mut result = row.finish((self.line, self.context.spacing), next, ask);
+        let mut result = row.finish((self.line, self.context.room), next, ask);
         if let Walked::Row { row, unsettled: false, .. } = &mut result {
             row.spans = Some(coverage.spans().into());
             if keep_stops { row.stops = Some(Rc::new(visual.stops(row.continued)?)); }
@@ -72,7 +72,7 @@ impl Walk<'_> {
 
     fn continuation(&self, pen: &Standing) -> Restart {
         let tab = self.line.text[pen.state.at..].starts_with('\t');
-        let continued = pen.state.continued + if tab { self.context.last_x } else { pen.x };
+        let continued = pen.state.continued + self.context.taken(if tab { self.context.last_x } else { pen.x });
         Restart { continued, continuation: true, ..pen.state }
     }
 
