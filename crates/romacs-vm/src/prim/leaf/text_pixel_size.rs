@@ -202,7 +202,9 @@ impl Leaf<'_> {
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
                 vm.native_poll_text()?;
                 let filled = span.rows.iter().take_while(|row| row.start < end).last().map_or(0.0, |row| row.y + row.height);
-                if cut < to && y_limit.is_some_and(|limit| filled < limit) {
+                // A row goes on past a newline shown as something else.
+                let whole = shown.text.utf8[..end].ends_with('\n');
+                if cut < to && (!whole || y_limit.is_some_and(|limit| filled < limit)) {
                     lines = lines.map(|lines| lines.saturating_mul(2));
                     continue;
                 }
