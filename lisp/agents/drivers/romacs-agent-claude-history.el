@@ -56,7 +56,7 @@ or nil."
     (let ((text (romacs-agent--text-of content))
           (extra (and (stringp uuid) (list :uuid uuid))))
       (if-let* ((incoming (romacs-agent--claude-incoming text)))
-          (mapcar (lambda (note) (append (list :type 'arrival) note extra)) incoming)
+          (mapcar (lambda (note) (append (list :type 'arrival :time (romacs-agent-transcript-time stamp)) note extra)) incoming)
         (when (and (or (stringp content) (vectorp content)) (romacs-agent-transcript-title text))
           (list (list :type 'meta :permission-mode mode)
                 (append (list :type 'input :text text :time (romacs-agent-transcript-time stamp)) extra)))))))

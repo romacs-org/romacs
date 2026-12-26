@@ -140,7 +140,7 @@ there."
   "Events beginning a turn from PAYLOAD at STAMP, or nil."
   (when-let* ((prompt (romacs-agent-codex-history--prompt payload)))
     (if-let* ((incoming (romacs-agent-incoming-of prompt)))
-        (mapcar (lambda (note) (append (list :type 'arrival) note)) incoming)
+        (mapcar (lambda (note) (append (list :type 'arrival :time (romacs-agent-transcript-time stamp)) note)) incoming)
       (when (romacs-agent-transcript-title prompt)
         (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp)))))))
 
