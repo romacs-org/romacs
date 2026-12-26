@@ -12,7 +12,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-agent-agy-approvals)
-(require 'romacs-agent-agy-brain)
+(require 'romacs-agent-agy-subagents)
 (require 'romacs-agent-agy-tools)
 (require 'romacs-agent-agy-usage)
 (require 'romacs-agent-driver)
