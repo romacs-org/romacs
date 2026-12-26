@@ -275,14 +275,12 @@ impl Vm {
 
 fn compile_form<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, form: TopForm<'_>) -> Result<usize> {
     let mark = m.leaf((), |vm, ()| {
-        vm.mutator.seed_file_specials = true;
         vm.mutator.file_level_request = true;
         vm.enter_load_expansion()
     });
     let compiled = crate::threaded::compile_rooted(m, gc.by_ref(), form);
     m.leaf(mark, |vm, mark| {
         vm.leave_load_expansion(mark);
-        vm.mutator.seed_file_specials = false;
         vm.mutator.file_level_request = false;
     });
     compiled.map_err(|error| m.leaf(error, Vm::eager_expansion_failure))

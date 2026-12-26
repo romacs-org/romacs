@@ -3,7 +3,7 @@
 use crate::ir::optimize;
 use crate::repr::{call, quote, sym};
 use crate::{
-    Binding, Builder, Form, Function, LocalSpecials, Name, NameMap, Node, Op,
+    Binding, Builder, Form, Function, FunctionRequest, LocalSpecials, Name, NameMap, Node, Op,
     Result, Value, Vm, closure_key, eval_depth, expand, node, prim,
     threaded,
 };
@@ -82,12 +82,13 @@ impl Vm {
         }
         let _phase = crate::stall_sample::Phase::Compile.enter();
         self.begin_compile();
-        if std::mem::take(&mut self.mutator.seed_file_specials) {
+        let file_level = std::mem::take(&mut self.mutator.file_level_request);
+        if file_level {
             specials.union(&self.mutator.file_specials);
         }
-        self.mutator.loader_order_request = true;
+        let request = FunctionRequest { loader_order: true, file_level, ..FunctionRequest::default() };
         let scope = self.macro_record.open_request(self.mutator.expanding.len());
-        let result = self.function(&[], &[node], outer, &specials);
+        let result = self.function(&[], &[node], outer, &specials, request);
         self.macro_record.close(scope);
         self.mutator.compile_depth -= 1;
         if self.mutator.compile_depth == 0 {
@@ -104,10 +105,11 @@ impl Vm {
         body: &[Node<'_>],
         outer: &NameMap<Name, Binding>,
         local_specials: &LocalSpecials,
+        request: FunctionRequest<'_>,
     ) -> Result<(usize, Vec<Name>)> {
         self.mutator.gc_holds += 1;
         let scope = self.macro_record.open_function();
-        let result = self.build_function(args, body, outer, local_specials);
+        let result = self.build_function(args, body, outer, local_specials, request);
         self.macro_record.close(scope);
         self.mutator.gc_holds -= 1;
         result
@@ -117,8 +119,8 @@ impl Vm {
     /// under dynamic scope, unlike a real uninterned symbol.
     pub(crate) fn binds_dynamically(&self, name: &Name, locals: Option<&LocalSpecials>) -> bool {
         match name {
-            Name::Generated(id) => self.mutator.dynamic_scope && self.slots.generated_slot(*id).is_some(),
-            Name::Source(n) => self.mutator.dynamic_scope || self.special_name(n)
+            Name::Generated(id) => self.mutator.regime.dynamic_scope && self.slots.generated_slot(*id).is_some(),
+            Name::Source(n) => self.mutator.regime.dynamic_scope || self.special_name(n)
                 || self.mutator.pending_specials.contains(n.as_str())
                 || locals.is_some_and(|specials| specials.contains(n.as_str())),
         }
@@ -129,7 +131,7 @@ impl Vm {
         let (macros, late) = self.macro_record.function_record();
         // A forced body already has its source and fixed capture layout.
         let live = !self.mutator.compiling_unit && (!macros.is_empty() || !late.is_empty());
-        let retained = if live && !self.mutator.lazy_regime && !b.loader_order {
+        let retained = if live && !self.mutator.regime.lazy && !b.loader_order {
             Some(Arc::new(self.lambda_source(args, body, &names, outer, local_specials)?))
         } else {
             None
@@ -138,14 +140,14 @@ impl Vm {
         let environment = self.capture_layout(&names, outer, local_specials, Some(&b.code));
         let kept = self.kept_specials(local_specials);
         let key = source.map(|source| {
-            closure_key::of_source(self, &closure_key::Context { dynamic: self.mutator.dynamic_scope, names: &names, specials: &kept }, &source)
+            closure_key::of_source(self, &closure_key::Context { dynamic: self.mutator.regime.dynamic_scope, names: &names, specials: &kept }, &source)
         });
         let id = self.request_code.install_compiled(&mut self.functions, Function {
             capture_mutations, environment: Some(environment),
             code: optimize(b.code, &b.sites, b.next), regs: b.next,
             captures: names.len(), arity, required, rest, sites: b.sites,
             source: retained, late, current: None,
-            lazy: None, pending: None, dynamic: Some(self.mutator.dynamic_scope),
+            lazy: None, pending: None, dynamic: Some(self.mutator.regime.dynamic_scope),
             params: Some(args.to_vec()), key, macros, artifact: false,
         });
         Ok((id, names))
@@ -157,18 +159,16 @@ impl Vm {
         body: &[Node<'_>],
         outer: &NameMap<Name, Binding>,
         local_specials: &LocalSpecials,
+        request: FunctionRequest<'_>,
     ) -> Result<(usize, Vec<Name>)> {
-        let keep_captures = std::mem::take(&mut self.mutator.keep_captures);
-        let key_extra = std::mem::take(&mut self.mutator.closure_key_extra);
+        let FunctionRequest { keep_captures, key_extra, loader_order, file_level, mut reached } = request;
         // Before the body compiles: its macros may edit the datum in place.
-        let source = closure_key::Source::of(self, args, body, &key_extra);
+        let source = closure_key::Source::of(self, args, body, key_extra);
         let mut b = Builder {
             code: vec![], next: 0, env: NameMap::default(), sites: vec![],
-            local_specials: local_specials.clone(),
-            loader_order: std::mem::take(&mut self.mutator.loader_order_request),
-            file_level: std::mem::take(&mut self.mutator.file_level_request),
+            local_specials: local_specials.clone(), loader_order, file_level, reached_head: None,
         };
-        let names = b.capture_env(outer, keep_captures && self.mutator.lazy_regime);
+        let names = b.capture_env(outer, keep_captures && self.mutator.regime.lazy);
         let mut parameters = Vec::with_capacity(args.len());
         let (arity, required, rest) = crate::ir::lambda_parameters(args, |name| {
             parameters.push(name);
@@ -183,7 +183,10 @@ impl Vm {
             code = &code[1..];
         }
         let deferred = self.deferred_escapes;
-        let r = b.sequence(code, |b, &node| self.expr_node(b, node))?;
+        let r = b.sequence(code, |b, &node| match node {
+            Node::F(form) if std::mem::take(&mut reached) => self.expr_reached(b, form),
+            _ => self.expr_node(b, node),
+        })?;
         // An escape deferred while this body compiled belongs to the
         // evaluation that compiled it. A reach it passed over has not taken
         // it, so the body's end does, inside that same evaluation; every
@@ -200,17 +203,17 @@ impl Vm {
         self.finish_function(b, meta)
     }
 
-    pub(crate) fn lambda(&mut self, b: &mut Builder, args: &[Form], body: &[Node<'_>]) -> Result<usize> {
+    pub(crate) fn lambda(&mut self, b: &mut Builder, args: &[Form], body: &[Node<'_>], request: FunctionRequest<'_>) -> Result<usize> {
         // A lambda inside another's body that sees no lexical binding, as
         // `with-eval-after-load' wraps a `defun', compiles at its first
         // call: GNU's interpreter decides whether each `let' binds
         // dynamically when it runs, after the files loaded since have
         // declared their variables special (VM2-LATE-SPECIAL1).
-        if self.mutator.lazy_regime || ((self.mutator.lambda_depth > 0 || self.mutator.evaluating) && b.env.is_empty()) {
-            return self.lazy_lambda(b, args, body, false);
+        if self.mutator.regime.lazy || ((self.mutator.lambda_depth > 0 || self.mutator.regime.evaluating) && b.env.is_empty()) {
+            return self.lazy_lambda(b, args, body, request.key_extra, false);
         }
         self.mutator.lambda_depth += 1;
-        let compiled = self.function(args, body, &b.env, &b.local_specials);
+        let compiled = self.function(args, body, &b.env, &b.local_specials, request);
         self.mutator.lambda_depth -= 1;
         let (id, names) = match compiled {
             Ok(function) => function,
@@ -218,7 +221,7 @@ impl Vm {
             // constant-binding rejection at call time, without aborting all
             // later declarations in an otherwise valid GNU source file.
             Err(error) if self.source_load_active() && error.contains("constant") => {
-                return self.lazy_lambda(b, args, body, true);
+                return self.lazy_lambda(b, args, body, request.key_extra, true);
             }
             Err(error) => return Err(error),
         };
@@ -241,23 +244,24 @@ impl Vm {
         self.expr_inner(b, f)
     }
 
+    /// F, a deferred call reached: its expansion signals here, the forms
+    /// inside it defer as ever. If the head is still void, only the failing
+    /// call compiles (`late_call`).
+    fn expr_reached(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
+        b.reached_head = match f {
+            Form::List(items) => items.first().and_then(|item| item.name().ok()).map(|name| self.name_slot(&name)),
+            _ => None,
+        };
+        let result = self.expr_now(b, f);
+        b.reached_head = None;
+        result
+    }
+
     fn expr_inner(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
-        // A deferred call reached: its expansion signals here. If the
-        // head is still void, only the failing call compiles (`late_call`).
-        if std::mem::take(&mut self.mutator.strict_root) {
-            let head = match f {
-                Form::List(items) => items.first().and_then(|item| item.name().ok()).map(|name| self.name_slot(&name)),
-                _ => None,
-            };
-            let saved = std::mem::replace(&mut self.mutator.reached_head, head);
-            let result = self.expr_now(b, f);
-            self.mutator.reached_head = saved;
-            return result;
-        }
-        if self.mutator.evaluating && self.mutator.defer_expansion_errors {
+        if self.mutator.regime.evaluating && self.mutator.regime.defer_errors {
             return self.expr_evaluated(b, f);
         }
-        if !self.mutator.defer_expansion_errors || !matches!(f, Form::List(a) if !a.is_empty()) {
+        if !self.mutator.regime.defer_errors || !matches!(f, Form::List(a) if !a.is_empty()) {
             return self.expr_now(b, f);
         }
         let (code, next, sites) = (b.code.len(), b.next, b.sites.len());
@@ -301,7 +305,7 @@ impl Vm {
         }
         if self.head_slot(head).is_none_or(|slot| self.function_void(slot)) {
             let slot = self.name_slot(&head.name()?);
-            let reached = (self.mutator.reached_head == Some(slot)).then(|| self.slots[slot].version);
+            let reached = (b.reached_head == Some(slot)).then(|| self.slots[slot].version);
             self.macro_record.record_late(slot, reached);
             return self.reach_thunk(b, Node::F(f));
         }
@@ -337,7 +341,7 @@ impl Vm {
     /// A call of a closure, made here, whose body is F, compiled when the
     /// call is reached (GNU expands F then, eval.c `eval_sub`).
     pub(super) fn reach_thunk(&mut self, b: &mut Builder, f: Node<'_>) -> Result<usize> {
-        let thunk = self.lazy_lambda(b, &[], &[f], true)?;
+        let thunk = self.lazy_lambda(b, &[], &[f], &[], true)?;
         Ok(b.call_thunk(thunk))
     }
 

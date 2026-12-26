@@ -351,19 +351,7 @@ impl Vm {
         Ok(Some(function))
     }
     pub(super) fn cached_source_form(&mut self, source: &str, form: &Form) -> Result<usize> {
-        // A loading file's form declares its value-less defvars for the
-        // file's rest (`Builder::file_level'); the same text evaluated
-        // elsewhere does not: they compile apart, under keys apart.
-        let file_level = self.mutator.file_level_request;
-        let namespaced;
-        let source = if file_level {
-            namespaced = format!("\0file\0{source}");
-            namespaced.as_str()
-        } else {
-            source
-        };
         if let Some(f) = self.cached_submission(source) {
-            self.mutator.file_level_request = false;
             return Ok(f);
         }
         // REENTRY(compile_guarded, held): an open compiler builder holds collection

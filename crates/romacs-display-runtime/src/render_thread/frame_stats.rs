@@ -244,6 +244,11 @@ pub(crate) const DEMAND_REASON_NAMES: [&str; super::frame_sched::DemandReason::C
     names
 };
 
+/// The frames each mover moved in, by its name.
+pub(crate) fn moved_frames() -> Vec<(&'static str, u64)> {
+    Mover::VARIANTS.iter().copied().zip(snapshot().moved).collect()
+}
+
 pub fn snapshot() -> FrameSchedSnapshot {
     FrameSchedSnapshot {
         wakeups: EVENT_LOOP_WAKEUPS.load(Ordering::Relaxed),

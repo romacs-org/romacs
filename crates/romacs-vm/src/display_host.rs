@@ -181,6 +181,9 @@ pub trait DisplayHost {
     /// from its header alone (`romacs-image-header-size`); None when the
     /// header does not give it.
     fn image_header_size(&mut self, _path: &str) -> Option<(u32, u32)> { None }
+    /// The frames each thing that moves moved in, by its name, in all
+    /// windows since the start (`romacs--moved-frames`).
+    fn moved_frames(&self) -> Vec<(&'static str, u64)> { vec![] }
     /// Whether a GPU renderer is live now to draw native models
     /// (`romacs-model-available-p`).
     fn model_available(&self) -> bool { false }

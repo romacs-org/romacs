@@ -178,6 +178,7 @@ enum Next {
 enum Completion {
     Binding,
     PrefixHelp,
+    ClickMenu,
     MacroEnd,
 }
 
@@ -199,6 +200,7 @@ fn body<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, depth: usize, out: &RootFrame
         }
         while m.leaf(depth, reading) {
             if m.leaf(depth, |vm, depth| vm.reads.sequence(depth).drop_unbound()) { continue 'replay; }
+            if m.leaf(depth, opens_menu) { return finish(m, gc, depth, out, Completion::ClickMenu); }
             match event(m, gc.by_ref(), depth)? {
                 Next::Read => {}
                 Next::Replay => continue 'replay,
@@ -252,6 +254,20 @@ fn reading(vm: &mut Vm, depth: usize) -> bool {
     if c.binding == Value::NIL { return c.scans[KEYTRAN].start < c.n; }
     let binding = c.binding;
     Leaf::new(vm).keymapp(binding)
+}
+
+/// A command's click bound to a keymap: no key follows a click, so its
+/// keys end there and `romacs-click-menu` asks for the rest. Read again
+/// with the choice waiting behind it, the click is a prefix as any other,
+/// as the name of its area (`mode-line`) is before it.
+fn opens_menu(vm: &mut Vm, depth: usize) -> bool {
+    let f = vm.reads.sequence(depth);
+    let c = &f.cursor;
+    if !f.options.command || c.n < c.mock || c.binding == Value::NIL { return false; }
+    let Some(&last) = c.n.checked_sub(1).and_then(|at| f.keybuf.get(at)) else { return false };
+    mouse::position(&mut Leaf::new(vm), last, Value::NIL) != Value::NIL
+        && var(vm, Known::ExecutingKbdMacro) == Value::NIL
+        && !read_char::unread_p(vm)
 }
 
 enum Arrival {
@@ -562,6 +578,7 @@ fn complete(vm: &mut Vm, depth: usize, reason: Completion) -> Done<Value> {
     let command = match reason {
         Completion::Binding => vm.reads.sequence(depth).cursor.binding,
         Completion::PrefixHelp => var(vm, Known::PrefixHelpCommand),
+        Completion::ClickMenu => vm.known_symbol(Known::RomacsClickMenu),
         Completion::MacroEnd => Value::NIL,
     };
     if reason != Completion::MacroEnd {

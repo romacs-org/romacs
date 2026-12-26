@@ -1820,6 +1820,7 @@ Frame parameters are taken from `keymap-popup-child-frame-parameters'."
 (declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
 (declare-function romacs-popup-room "romacs-popup" (kind))
 (defvar romacs-popup-hints-inhibit)
+(defvar romacs-floater-own-keys)
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
 
 (defun keymap-popup--margins (buf)
@@ -1867,7 +1868,7 @@ size (a resized frame): its room is the frame's."
 (defun keymap-popup--show-layer (buf)
   "Show BUF in a `panel' layer and own its window.  Its lines never
 wrap: a page is laid out to fit, so a row is a line."
-  (with-current-buffer buf (setq-local mode-line-format nil truncate-lines t))
+  (with-current-buffer buf (setq-local mode-line-format nil truncate-lines t romacs-floater-own-keys t))
   (let ((frame (keymap-popup--place-layer buf)))
     (keymap-popup--set-session buf :frame frame)
     (keymap-popup--set-session buf :window (frame-root-window frame))
@@ -2220,6 +2221,24 @@ Like keyboard input, dispatch remains subject to later command hooks."
     (add-hook 'pre-command-hook guard -90)
     (setq unread-command-events (append events unread-command-events))))
 
+(defun keymap-popup--mouse-press (buf event entry)
+  "Note that EVENT pressed the button on BUF's ENTRY, or on none.
+Romacs keeps the press itself, and ends it at whatever is read next."
+  (let ((shown (list (keymap-popup--active-get buf :wrapper-map)
+                     (keymap-popup--session-get buf :mouse-epoch))))
+    (if (fboundp 'romacs-gesture-hold) (romacs-gesture-hold event entry shown)
+      (keymap-popup--set-session buf :mouse-press (cons entry shown)))))
+
+(defun keymap-popup--mouse-released-p (buf event entry)
+  "Whether EVENT releases the button on the ENTRY of BUF it pressed."
+  (let ((shown (list (keymap-popup--active-get buf :wrapper-map)
+                     (keymap-popup--session-get buf :mouse-epoch)))
+        (press (keymap-popup--session-get buf :mouse-press)))
+    (keymap-popup--set-session buf :mouse-press nil)
+    (and entry
+         (if (fboundp 'romacs-gesture-choose-p) (romacs-gesture-choose-p event entry entry shown)
+           (equal press (cons entry shown))))))
+
 (defun keymap-popup--mouse (event)
   "Handle owned popup EVENT without selecting its display window.
 Only a matched left-button press and release activates an entry.
@@ -2231,17 +2250,13 @@ popup policy apply."
     (let* ((entry (keymap-popup--mouse-entry buf (event-start event)))
            (wrapper (keymap-popup--active-get buf :wrapper-map))
            (epoch (keymap-popup--session-get buf :mouse-epoch))
-           (window (keymap-popup--session-get buf :source-window))
-           (press (keymap-popup--session-get buf :mouse-press)))
-      (keymap-popup--set-session buf :mouse-press nil)
+           (window (keymap-popup--session-get buf :source-window)))
       (pcase (car event)
         ('down-mouse-1
          (unless (active-minibuffer-window)
-           (keymap-popup--set-session buf :mouse-press (cons wrapper entry))))
+           (keymap-popup--mouse-press buf event entry)))
         ('mouse-1
-         (when (and press
-                    (eq wrapper (car press))
-                    (equal entry (cdr press))
+         (when (and (keymap-popup--mouse-released-p buf event entry)
                     (not (active-minibuffer-window))
                     (window-live-p window)
                     (eq (window-buffer window)
@@ -2250,7 +2265,8 @@ popup policy apply."
                       (keymap-popup--mouse-current-p buf wrapper entry))
                     (eq epoch (keymap-popup--session-get buf :mouse-epoch)))
            (select-window window)
-           (keymap-popup--mouse-replay buf wrapper entry)))))))
+           (keymap-popup--mouse-replay buf wrapper entry)))
+        (_ (keymap-popup--set-session buf :mouse-press nil))))))
 
 (defun keymap-popup--failure-command (condition)
   "Return a native command that signals the captured CONDITION.
@@ -2306,12 +2322,10 @@ recursive edit it opens (a minibuffer) sees none."
          (key-str (key-description (this-command-keys-vector))))
     (keymap-popup--note-press session key-str)
     (cond
-     ((and (symbolp this-command)
-           (get this-command 'keymap-popup--failure)) t)
+     ((and (symbolp this-command) (get this-command 'keymap-popup--failure)) t)
      ((and (mouse-event-p last-input-event)
            (let ((window (posn-window (event-start last-input-event))))
-             (and (window-live-p window)
-                  (eq (window-buffer window) buf))))
+             (and (window-live-p window) (eq (window-buffer window) buf))))
       ;; Consume the position before any suffix retires its window.
       ;; This hook stays active while maps are suspended for a reader.
       (setq this-command #'keymap-popup--mouse)
@@ -2342,8 +2356,9 @@ recursive edit it opens (a minibuffer) sees none."
       ;; Settle presentation before native dispatch, even on failure.
       (keymap-popup--consume-prefix buf)
       t)
-     ((keymap-popup--keep-popup-p
-       (keymap-popup--active-descriptions buf) key-str)
+     ((and (fboundp 'romacs-floater-spend-click) (romacs-floater-spend-click last-input-event))
+      (setq this-command #'ignore real-this-command this-command) nil)
+     ((keymap-popup--keep-popup-p (keymap-popup--active-descriptions buf) key-str)
       (keymap-popup--consume-prefix buf)
       t))))
 

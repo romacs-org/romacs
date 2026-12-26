@@ -140,11 +140,10 @@ impl Vm {
         let params: Vec<Form> = (0..if spread { 2 } else { index + 1 }).map(|_| parameter()).collect();
         let head = if spread { "apply" } else { "funcall" };
         let body = Form::List(std::iter::once(Form::Sym(head.into())).chain(params.iter().cloned()).collect());
-        let scope = std::mem::replace(&mut self.mutator.dynamic_scope, false);
-        let regime = std::mem::replace(&mut self.mutator.lazy_regime, false);
-        let compiled = self.compile_permanent(|vm| vm.function(&params, &[crate::node::Node::F(&body)], &NameMap::default(), &crate::LocalSpecials::default()));
-        self.mutator.lazy_regime = regime;
-        self.mutator.dynamic_scope = scope;
+        let regime = self.mutator.regime;
+        self.mutator.regime = crate::Regime { dynamic_scope: false, lazy: false, ..regime };
+        let compiled = self.compile_permanent(|vm| vm.function(&params, &[crate::node::Node::F(&body)], &NameMap::default(), &crate::LocalSpecials::default(), crate::FunctionRequest::default()));
+        self.mutator.regime = regime;
         let (id, _) = compiled?;
         if self.reader_trampolines.len() <= index {
             self.reader_trampolines.resize(index + 1, None);

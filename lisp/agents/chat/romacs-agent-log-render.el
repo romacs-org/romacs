@@ -14,7 +14,6 @@
 (require 'seq)
 (require 'romacs-agent-glyphs)
 (require 'romacs-working)
-(require 'romacs-animate)
 (require 'romacs-truncate)
 (require 'romacs-agent-log-images)
 (require 'romacs-agent-composer)
@@ -607,6 +606,27 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
   "Columns of moving light before DOING's label, or nil at rest."
   (and (memq (car doing) '(working background)) romacs-agent-log--label-column))
 
+(defun romacs-agent-log--sweep-picture (front)
+  "The divider's line with the light on it, its FRONT so many columns along.
+The light falls off fast before its front and slowly behind it."
+  (cons 0 (cl-loop for i to (* 4 romacs-agent-log--label-column)
+                   for x = (/ i 4.0)
+                   for light = (exp (* -0.5 (expt (* (if (> x front) 6.0 1.3) (- x front)) 2)))
+                   ;; Half a pixel up, where the line of most fonts falls on whole ones.
+                   collect (list x -0.05 (+ 0.1 (* 0.2 light)) (+ 0.4 (* 0.6 light))))))
+
+(defun romacs-agent-log--sweep ()
+  "The film of a light that goes along the divider's line, over and over.
+Drawn when first asked for.  At rest it is the line alone."
+  (let ((film 'romacs-agent-log-sweep) (cols romacs-agent-log--label-column))
+    (unless (get film 'romacs-film)
+      ;; Held as a working mark's pictures are, so both move in the same frames;
+      ;; the light has gone from one end before it comes in at the other.
+      (define-film film :columns cols
+        :frames (cl-loop for i below 20 collect
+                         (list 66 (romacs-agent-log--sweep-picture (- (/ (* i (+ cols 3)) 20.0) 0.5))))))
+    film))
+
 (defun romacs-agent-log--divider-text (doing)
   "Hairline for DOING.  A steady label keeps activity clear without motion.
 The line itself has the state's colour only where light moves on it."
@@ -614,8 +634,7 @@ The line itself has the state's colour only where light moves on it."
         (label (or (cdr doing) (and (eq (car doing) 'working) "Working")))
         (line 'romacs-agent-log-rule-line))
     (concat (if-let* ((cols (romacs-agent-log--track-width doing)))
-                ;; The sweep paints its own line at the row's midpoint.
-                (propertize (make-string cols ?\s) 'face 'romacs-ui-rule)
+                (propertize (make-string cols ?\s) 'face accent 'romacs-film (romacs-agent-log--sweep))
               (when label
                 ;; A stretch, as what a window extends is: text would take
                 ;; its line's height from a label's icon.
@@ -627,28 +646,6 @@ The line itself has the state's colour only where light moves on it."
                             (_ (or accent 'romacs-agent-log-rule)))))
                 (concat " " (propertize label 'face (list face 'bold)) " ")))
             (propertize "\n" 'face line))))
-
-(defun romacs-agent-log--sweep (_window)
-  "Draw light only before the label, while its marker is live."
-  (when-let* ((cols (romacs-agent-log--track-width romacs-agent-log--state))
-              (start romacs-agent-log--divider)
-              ((marker-position start)))
-    (list :start start :cols cols :rows 1
-          :kind (list 'rule-sweep 0 'romacs-ui-rule
-                      (romacs-agent-log--accent romacs-agent-log--state) t))))
-
-(defun romacs-agent-log--stop-sweep ()
-  "Release this chat's animation before its local markers disappear."
-  (romacs-animate-stop (current-buffer)))
-
-(defun romacs-agent-log--sync-sweep ()
-  "Keep a single sweep through changes to the label or queue."
-  (let ((id (current-buffer)))
-    (cond ((not (romacs-agent-log--track-width romacs-agent-log--state))
-           (romacs-animate-stop id))
-          ((romacs-animate-buffer id) (romacs-animate-refresh id))
-          (t (add-hook 'change-major-mode-hook #'romacs-agent-log--stop-sweep nil t)
-             (romacs-animate-start id id romacs-working-fps #'ignore #'romacs-agent-log--sweep)))))
 
 (defun romacs-agent-log--write-separator (divider rows)
   "Write DIVIDER and ROWS below the live activity, preserving the composer."
@@ -715,8 +712,7 @@ more (`romacs-agent-log--offer-moved')."
               ;; composer stays there, one at the transcript's end stays there.
               (romacs-agent-log--write-separator (romacs-agent-log--divider-text doing) rows)))
           (romacs-agent-log-attach-place))
-        (when on (romacs-agent-log-queue--goto on)))
-      (romacs-agent-log--sync-sweep))))
+        (when on (romacs-agent-log-queue--goto on))))))
 
 (defun romacs-agent-log--marks-changed ()
   "A mark of `romacs-agent-glyph-alist' changed: every chat's separator,

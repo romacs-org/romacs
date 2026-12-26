@@ -58,6 +58,8 @@ pub(crate) const PRELUDES: &[&str] = &[
     "vm/dired.el",
     "vm/treesit.el",
     "vm/keyboard.el",
+    // The mouse events the reader makes of the pointer.
+    "vm/pointer.el",
     // The special events a surface's buffer reads: key edges, the pointer
     // over surfaces, a surface stream's end.
     "vm/surface-events.el",

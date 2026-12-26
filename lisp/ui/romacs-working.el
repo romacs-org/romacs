@@ -1,52 +1,26 @@
-;;; romacs-working.el --- A thread that says how work goes  -*- lexical-binding: t -*-
+;;; romacs-working.el --- A thread that says work goes on  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A row at work, in a list or a chat, is marked by a text of its own:
+;; What is at work, in a list, a chat or under a title, is marked by a text of
+;; its own:
 ;;
 ;;   (insert (romacs-working-mark COLS))   ; a thread in an eight, 2 or 4 columns
 ;;
-;; It is a film (romacs-film.el), so any number of rows cost what one does
-;; and none is registered.  Work that told of itself and then fell silent
-;; takes the same mark with SILENT, one loose strand with a slow wave along
-;; it.  `romacs-working-turn' shows a mark just written unwind or wind to what
-;; it is, and `romacs-working-heard' that something was heard of its work.
+;; It is a film (romacs-film.el), so any number of marks cost what one does,
+;; none is registered or stopped, and it moves while the evaluator is busy: it
+;; tells "alive, working" from "frozen".  Work that told of itself and then fell
+;; silent takes the same mark with SILENT, one loose strand with a slow wave
+;; along it.  `romacs-working-turn' shows a mark just written unwind or wind to
+;; what it is, and `romacs-working-heard' that something was heard of its work.
 ;;
-;; The working thread: a row of cells in a buffer's text that the render
-;; thread animates by itself (romacs-animate.el), so it moves while the
-;; evaluator is busy, and tells "alive, working" from "frozen".  It says
-;; how a piece of work goes:
-;;
-;;   idle     slack and still: a line sagging in its middle
-;;   running  a wave travels along it; a knot, thicker and in the
-;;            text's colour, rides it a step for each piece of progress
-;;   waiting  a taut, solid bar, still (no clock runs while the user is
-;;            asked): the work waits on its user
-;;   failed   cut, still
-;;
-;; Any module shows one over COLS characters of its own text (a long
-;; command, a mail send, a build, an agent's turn):
-;;
-;;   (romacs-working-show ID BUFFER START COLS &optional WORK)
-;;   (romacs-working-set ID WORK)
-;;   (romacs-working-advance ID &optional N)  ; N pieces of progress
-;;   (romacs-working-stop ID)
-;;
-;; START is where a line of BUFFER begins: a position, or a marker of the
-;; caller's that the thread follows as text before it changes.  The
-;; caller puts `romacs-working-still' there, COLS braille characters; the
-;; thread then owns their look: it rewrites its still frame in place (no
-;; marker moves, nothing is recorded to undo), and the display draws its
-;; motion over them.  Each state's colour is a
-;; face's.  At rest (idle, failed) the display draws nothing for it.
-;;
-;; Waiting and failed are the kit's warning and error
-;; (lisp/ui/romacs-ui-faces.el), which keep apart on any theme.  Running is
-;; a colour of the theme's own that cannot read as an error: its accent,
-;; else its blue or cyan, else what links are drawn in, the first far from
-;; what `error' is drawn in and from the background
-;; (`romacs-working--derive', on every theme change).
+;; The faces of every view's marks and words of work are here too.  Waiting
+;; and failed are the kit's warning and error (lisp/ui/romacs-ui-faces.el),
+;; which keep apart on any theme.  Running is a colour of the theme's own
+;; that cannot read as an error: its accent, else its blue or cyan, else what
+;; links are drawn in, the first far from what `error' is drawn in and from the
+;; background (`romacs-working--derive', on every theme change).
 
 ;;; Code:
 
@@ -57,19 +31,16 @@
 (require 'romacs-chrome)
 (require 'romacs-ui-faces)
 
-(defface romacs-working-idle '((t :inherit shadow)) "The working thread, idle.")
 (defface romacs-working-running '((t :inherit link :underline nil))
-  "Work that runs: the working thread, and every view's running mark.
+  "Work that runs: every view's mark of it.
 Its colour is derived from the theme (`romacs-working--derive').")
 (defface romacs-working-news '((t :inherit romacs-working-running))
   "The running mark for the moment something was heard of its work.
 Its colour is the running one's, further from the background.")
 (defface romacs-working-waiting '((t :inherit romacs-ui-warning))
-  "Work that waits on its user: the working thread, and every view's
-mark of it, in the colour that tints the card it is on.")
-(defface romacs-working-failed '((t :inherit romacs-ui-error)) "The working thread, failed.")
-
-(defconst romacs-working-fps 30 "Frames a second of a moving thread.")
+  "Work that waits on its user: every view's mark of it.
+It is the colour that tints the card it is on.")
+(defface romacs-working-failed '((t :inherit romacs-ui-error)) "Work that failed: every view's mark of it.")
 
 (declare-function romacs-theme-color "romacs-theme" (slot &optional theme))
 (declare-function color-name-to-rgb "color" (color &optional frame))
@@ -157,33 +128,6 @@ wins."
 (add-hook 'romacs-chrome-faces-functions #'romacs-working--derive)
 (romacs-working--derive)
 
-(defvar romacs-working--threads (make-hash-table :test #'equal)
-  "Each thread shown, by id: a plist of :buffer, :start (a marker), :own
-\(whether the thread made the marker), :cols, :work, :beats,
-:kill (its cleanup hook) and :animated (whether the display draws its motion).")
-
-(defun romacs-working--face (work)
-  "The face of WORK."
-  (intern (format "romacs-working-%s" work)))
-
-(defun romacs-working--moving-p (work)
-  (eq work 'running))
-
-(defun romacs-working-still (cols work)
-  "COLS characters of the thread for WORK at rest, in its face: idle a
-line sagging in its middle, waiting a taut solid bar, failed cut in
-two, running a line the display sets moving."
-  (propertize (pcase work
-                ('idle (if (< cols 3) (make-string cols ?⠤)
-                         (concat "⠤" (make-string (- cols 2) ?⣀) "⠤")))
-                ('waiting (make-string cols ?⠿))
-                ('failed (if (< cols 3) (make-string cols ?⠤)
-                           (let* ((gap (max 1 (/ cols 6))) (left (- (/ cols 2) gap)))
-                             (concat (make-string left ?⠤) (make-string gap ?⠀)
-                                     (make-string (- cols left gap) ?⠤)))))
-                (_ (if (= cols 1) "⣶" (make-string cols ?⠤))))
-              'face (romacs-working--face work)))
-
 ;;; The thread of rows at work
 ;;
 ;; At work it lies in an eight, whole and still, and a light goes round it:
@@ -258,7 +202,7 @@ asked for: much that loads this shows none."
 A thread in an eight with a light going round it, or with SILENT one that
 lies loose, for work that told of itself and has not lately.  It is its text:
 nothing is registered, and any number cost what one does."
-  (propertize (if silent (make-string cols ?⠤) (romacs-working-still cols 'running))
+  (propertize (make-string cols ?⠤)
               'face (or face 'romacs-working-running)
               'romacs-film (romacs-working--film cols (if silent 0 romacs-working--at-work))))
 
@@ -359,94 +303,6 @@ that nobody sees is left as it is."
       (with-silent-modifications (put-text-property start (+ start cols) 'face 'romacs-working-news))
       (unless romacs-working--heard (run-at-time romacs-working--news-time nil #'romacs-working--unhear))
       (push (list (copy-marker start t) (copy-marker (+ start cols)) face due) romacs-working--heard))))
-
-;;; Threads the display draws from a registration
-
-(defun romacs-working--paint (thread)
-  "Write THREAD's still frame over its cells, in place: every braille
-character replaced where it stands, so no marker moves and the text
-keeps its other properties.  A character that is no braille is not
-the thread's, and is left."
-  (let* ((buffer (plist-get thread :buffer))
-         (start (marker-position (plist-get thread :start)))
-         (still (romacs-working-still (plist-get thread :cols) (plist-get thread :work))))
-    (when (and start (buffer-live-p buffer))
-      (with-current-buffer buffer
-        (with-silent-modifications
-          (let ((inhibit-read-only t))
-            (dotimes (i (min (length still) (- (save-excursion (goto-char start) (line-end-position)) start)))
-              (let* ((at (+ start i)) (old (char-after at)) (new (aref still i)))
-                (when (and old (<= #x2800 old #x28ff))
-                  (unless (eq old new) (subst-char-in-region at (1+ at) old new t))
-                  (put-text-property at (1+ at) 'face (get-text-property i 'face still)))))))))))
-
-(defun romacs-working--element (id)
-  "What the display draws of thread ID: its cells from its marker, which
-the display reads as it freezes each frame, its state, colour and beats."
-  (when-let* ((thread (gethash id romacs-working--threads))
-              ((marker-position (plist-get thread :start))))
-    (list :start (plist-get thread :start) :cols (plist-get thread :cols) :rows 1
-          :kind (list 'working (plist-get thread :work) 0
-                      (romacs-working--face (plist-get thread :work))
-                      (plist-get thread :beats)))))
-
-(defun romacs-working--animate (id thread)
-  "Let the display draw THREAD's motion while its work moves, its motion
-going on from one moving state to the other; at rest, nothing is
-registered for it."
-  (cond ((not (romacs-working--moving-p (plist-get thread :work)))
-         (plist-put thread :animated nil)
-         (romacs-animate-stop id))
-        ((plist-get thread :animated) (romacs-animate-refresh id))
-        (t (plist-put thread :animated t)
-           (romacs-animate-start id (plist-get thread :buffer) romacs-working-fps
-                                 (lambda (_dt) (romacs-working--paint thread))
-                                 (lambda (_window) (romacs-working--element id))))))
-
-(defun romacs-working-show (id buffer start cols &optional work)
-  "Show thread ID over the COLS characters from START, a line's start in
-BUFFER (a marker, followed as it moves), its work WORK (`idle' by
-default).  A thread ID shown already moves there."
-  (romacs-working-stop id)
-  (let ((thread (list :buffer buffer
-                      :start (if (markerp start) start (with-current-buffer buffer (copy-marker start)))
-                      :own (not (markerp start)) :cols cols :work (or work 'idle)
-                      :beats 0 :kill nil)))
-    (puthash id thread romacs-working--threads)
-    (with-current-buffer buffer
-      (let ((kill (lambda () (when (eq (gethash id romacs-working--threads) thread) (romacs-working-stop id)))))
-        (plist-put thread :kill kill)
-        (add-hook 'kill-buffer-hook kill nil t)))
-    (romacs-working--paint thread)
-    (romacs-working--animate id thread))
-  id)
-
-(defun romacs-working-set (id work)
-  "Thread ID's work goes as WORK now: `idle', `running', `waiting' or `failed'."
-  (when-let* ((thread (gethash id romacs-working--threads))
-              ((not (eq (plist-get thread :work) work))))
-    (plist-put thread :work work)
-    (romacs-working--paint thread)
-    (romacs-working--animate id thread)))
-
-(defun romacs-working-advance (id &optional n)
-  "Thread ID's work made N pieces of progress (one by default): its bead
-steps on as many cells."
-  (when-let* ((thread (gethash id romacs-working--threads))
-              ((eq (plist-get thread :work) 'running))
-              ((> (or n 1) 0)))
-    (plist-put thread :beats (+ (plist-get thread :beats) (or n 1)))
-    (romacs-animate-refresh id)))
-
-(defun romacs-working-stop (id)
-  "Show thread ID no more."
-  (when-let* ((thread (gethash id romacs-working--threads)))
-    (when (plist-get thread :own) (set-marker (plist-get thread :start) nil))
-    (when-let* ((kill (plist-get thread :kill)) ((buffer-live-p (plist-get thread :buffer))))
-      (with-current-buffer (plist-get thread :buffer)
-        (remove-hook 'kill-buffer-hook kill t)))
-    (remhash id romacs-working--threads)
-    (romacs-animate-stop id)))
 
 (provide 'romacs-working)
 ;;; romacs-working.el ends here

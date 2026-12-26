@@ -39,6 +39,16 @@ fn stays(c: char) -> bool {
         | '\u{1100}'..='\u{1112}' | '\u{1161}'..='\u{1175}' | '\u{11a8}'..='\u{11c2}')
 }
 
+/// Give EMIT `c` without its accents, in the case it has.
+#[inline]
+pub fn strip_char(c: char, emit: &mut impl FnMut(char)) {
+    if c.is_ascii() {
+        emit(c);
+    } else {
+        decompose(c, emit);
+    }
+}
+
 fn decompose(c: char, emit: &mut impl FnMut(char)) {
     if stays(c) {
         return emit(c);
@@ -62,12 +72,16 @@ fn undecomposed(c: char, emit: &mut impl FnMut(char)) {
     match c {
         // Letters typed without a stroke or dot that Unicode calls no accent.
         'ø' => emit('o'),
+        'Ø' => emit('O'),
         'ł' => emit('l'),
+        'Ł' => emit('L'),
         'đ' => emit('d'),
+        'Đ' => emit('D'),
         'ı' => emit('i'),
         // One letter or sign written two ways.
         'ς' => emit('σ'),
         'ß' => "ss".chars().for_each(emit),
+        'ẞ' => "SS".chars().for_each(emit),
         '’' => emit('\''),
         // Variation selectors: the same character, drawn otherwise.
         '\u{180b}'..='\u{180d}'
@@ -218,6 +232,17 @@ mod tests {
             let once = folded(&text);
             assert_eq!(folded(&nfd.normalize(&text)), once, "{c:?} decomposed");
             assert_eq!(folded(&once), once, "{c:?} twice");
+        }
+    }
+
+    /// So one table serves a search that ignores case and one that does not.
+    #[test]
+    fn every_character_without_accents_is_its_fold_but_for_case() {
+        for c in '\0'..'\u{30000}' {
+            let mut stripped = String::new();
+            strip_char(c, &mut |c| stripped.push(c));
+            let lower: String = stripped.chars().flat_map(char::to_lowercase).collect();
+            assert_eq!(lower, folded(&c.to_string()), "{c:?} without accents is {stripped:?}");
         }
     }
 

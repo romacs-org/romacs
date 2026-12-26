@@ -25,3 +25,10 @@ defsubr! { name = "romacs--display-stats", gnu = "romacs:display", effect = Glob
 fn display_stats(cx; optional reset: Value) {
     cx.display_stats(reset != Value::NIL)
 }}
+
+// ((MOVER . FRAMES)...): the frames, in all windows since the start, in which
+// each thing that moves moved: `text' animations, `films', `faces' easing into
+// another, the `glow' a selection left, `layers' fading and the `busy' mark.
+// Nil without a display.
+defsubr! { name = "romacs--moved-frames", gnu = "romacs:display", effect = Reads,
+fn moved_frames(cx) { cx.moved_frames() }}

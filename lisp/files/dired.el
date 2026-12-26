@@ -5501,12 +5501,12 @@ Any other value means to ask for each directory."
   (let ((action (x-popup-menu
 		 t
 		 (list "What action?"
-		       (cons ""
-			     '(("Copy here" . copy)
-			       ("Move here" . move)
-			       ("Link here" . link)
-			       "--"
-			       ("Cancel" . nil)))))))
+		       (list ""
+			     (romacs-menu-answer ?c "Copy here" 'copy)
+			     (romacs-menu-answer ?m "Move here" 'move)
+			     (romacs-menu-answer ?l "Link here" 'link)
+			     "--"
+			     '("Cancel" . nil))))))
     (if action
 	(dired-dnd-handle-local-file uri action)
       nil)))
