@@ -472,16 +472,21 @@ scroll, which no key holds."
           ('late (show-paren--ask-again))
           (_ (show-paren--show data key)))))))
 
+(defun show-paren--again-delay ()
+  "Seconds until `show-paren-function' asks again.
+None when each run reads some text itself.  Else the catch-up for redisplay
+does, or the text's first parse runs: a while, whatever `show-paren-delay'."
+  (if (or (jit-lock--waiting-p) (romacs--treesit-first-parse-p))
+      (max show-paren-delay 0.05)
+    0))
+
 (defun show-paren--ask-again ()
-  "Run `show-paren-function' once more, after `show-paren-delay' at most.
-Each run reads some text itself, unless the catch-up for redisplay does or
-the text's first parse still runs."
+  "Run `show-paren-function' once more, after `show-paren--again-delay'."
   (when show-paren--again-timer
     (cancel-timer show-paren--again-timer))
   (jit-lock--carry-state)
   (setq show-paren--again-timer
-        (run-with-timer (if (or (jit-lock--waiting-p) (jit-lock--parsing-p (point))) show-paren-delay 0)
-                        nil #'show-paren-function)))
+        (run-with-timer (show-paren--again-delay) nil #'show-paren-function)))
 
 (defun show-paren--show (data key)
   "Highlight DATA, from `show-paren-data-function', for the run KEY."

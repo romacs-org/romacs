@@ -89,6 +89,9 @@ impl Leaf<'_> {
     pub(crate) fn ts_first_parse_p(&mut self) -> Out {
         let buffer = self.current_buffer()?;
         let Some(data::Object::Buffer(_)) = self.vm.object_if(buffer) else { return Ok(Value::NIL) };
+        // Asked after each key, in any buffer: most have no parser at all.
+        let registry = self.ts_registry(self.ts_base(buffer))?;
+        if registry.parsers.is_empty() && registry.early.is_none() { return Ok(Value::NIL); }
         let running = self.vm.treesit_early_pending(buffer).map_err(Fault::Error)?
             || self.vm.treesit_first_running(buffer).map_err(Fault::Error)?;
         Ok(Value::from_bool(running))

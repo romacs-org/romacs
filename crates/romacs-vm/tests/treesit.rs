@@ -723,6 +723,10 @@ fn a_first_parse_waits_for_a_free_thread() {
     deferred_frame(&mut vm);
     let waiting = vm.eval_source("(with-current-buffer \"ts-wait\" (romacs--treesit-parsing-p))").unwrap().display().unwrap();
     assert_eq!(waiting, "t", "the buffer waits for a thread");
+    // Hidden, no frame retries the wait: its first parse is not on its way.
+    let mut first = |shown: &str| vm.eval_source(&format!("(progn (set-window-buffer nil (get-buffer-create \"{shown}\")) \
+        (with-current-buffer \"ts-wait\" (romacs--treesit-first-parse-p)))")).unwrap().display().unwrap();
+    assert_eq!((first("ts-wait"), first("ts-other"), first("ts-wait")), ("t".into(), "nil".into(), "t".into()));
     for _ in 0..40_000 {
         if vm.eval_source("(with-current-buffer \"ts-hold-3\" (romacs--treesit-parsing-p))").unwrap().display().unwrap() == "nil" { break; }
         std::thread::sleep(std::time::Duration::from_micros(500));

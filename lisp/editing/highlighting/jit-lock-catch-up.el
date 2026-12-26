@@ -67,17 +67,15 @@ The timer clears it, set along with it.")
   "Whether reading the text before END may take longer than a slice does."
   (> (jit-lock--unread end) syntax-propertize-slice-size))
 
-(defun jit-lock--parsing-p (end)
-  "Whether reading the text before END may wait for its first tree.
-A mode can ask the tree for its syntax, however near END is."
-  (and (> (jit-lock--unread end) 0) (romacs--treesit-first-parse-p)))
-
 (defun jit-lock--deadline (end)
   "When to give up reading the text before END, or nil for never.
-That is at once while the timer reads on or the text's first parse runs."
-  (cond ((jit-lock--parsing-p end) 0)
-        ((jit-lock--far-p end)
-         (if (jit-lock--waiting-p) 0 (+ (float-time) jit-lock-budget)))))
+That is at once while the timer reads on, and while the text's first parse
+runs: a mode may ask the tree for its syntax, however near END is."
+  (let ((unread (jit-lock--unread end)))
+    (cond ((and (> unread 0) (romacs--treesit-first-parse-p)) 0)
+          ((<= unread syntax-propertize-slice-size) nil)
+          ((jit-lock--waiting-p) 0)
+          (t (+ (float-time) jit-lock-budget)))))
 
 (defun jit-lock--redisplay-deadline (end)
   "When redisplay gives up reading the text before END, or nil for never."
