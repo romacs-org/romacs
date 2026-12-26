@@ -515,6 +515,9 @@ fn a_press_on_rows_changed_since_the_redisplay_says_so() {
     };
     let (press, release) = (PointerAction::Press(1), PointerAction::Release { button: 1, travel: 0 });
     assert_eq!(replaced("(set-window-point (frame-root-window panel) 5)", press), "nil");
+    // Scrolled by part of a row and not painted since.
+    assert_eq!(replaced("(set-window-vscroll (frame-root-window panel) 15 t)", press), "t");
+    assert_eq!(replaced("(set-window-vscroll (frame-root-window panel) 0 t)", press), "nil");
     assert_eq!(replaced("(with-current-buffer rows (goto-char 1) (insert \"new\n\"))", press), "t");
     assert_eq!(replaced("nil", release), "nil");
 }

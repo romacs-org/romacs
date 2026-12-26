@@ -146,7 +146,8 @@ impl Vm {
         }
     }
     /// Whether a window of FRAME would show other text than its last
-    /// redisplay did: another buffer, an edited one, or from another place.
+    /// redisplay did: another buffer, an edited one, or from another place
+    /// or height.
     /// Its minibuffer's text is no row of a panel.
     pub(crate) fn shows_other_text(&mut self, frame: Value) -> Result<bool> {
         for id in self.leaf_ids(self.frame(frame)?.root)? {
@@ -155,7 +156,7 @@ impl Vm {
             let w = self.window(window)?;
             if w.mini { continue; }
             let start = self.marker_position_value(w.start)?.integer_value();
-            if (shown.view_generation, shown.text_revision, Some(shown.key.start)) != (w.shows, self.text_revision(w.buffer), start) { return Ok(true); }
+            if (shown.view_generation, shown.text_revision, Some(shown.key.start), shown.key.geometry.4) != (w.shows, self.text_revision(w.buffer), start, w.vscroll_px) { return Ok(true); }
         }
         Ok(false)
     }
