@@ -53,7 +53,7 @@ impl Vm {
 
     /// The call begins, where `runs_host_lisp`: what its end puts back.
     pub(crate) fn host_lisp_begins(&mut self) -> Held {
-        // HOST(quit::clock): when the call began, to know a stuck one by
+        // HOST(quit::clock, pure): when the call began, to know a stuck one by
         let began = Value::integer(crate::quit::clock()).unwrap_or(Value::NIL);
         let quits = Value::integer(self.mutator.host_lisp.user_quits).unwrap_or(Value::NIL);
         if self.in_host_lisp() { return [began, quits, Value::NIL, Value::NIL]; }
@@ -70,7 +70,7 @@ impl Vm {
     /// (`jit-lock-function`), which `quit_unwinding` does not tell from its own.
     pub(crate) fn host_lisp_ends(&mut self, [began, quits, held, flag]: Held, failed: bool) -> Ended {
         let quit = failed && Value::integer(self.mutator.host_lisp.user_quits).is_ok_and(|now| now != quits);
-        // HOST(quit::clock): how long the call ran
+        // HOST(quit::clock, pure): how long the call ran
         let ran = began.integer_value().and_then(|began| u64::try_from(began).ok()).map_or(0, |began| crate::quit::clock().saturating_sub(began));
         if let Some((inhibit, outer)) = self.cons_pair_if(held) {
             let left = self.quit_variables()[0];
