@@ -84,6 +84,15 @@ impl Leaf<'_> {
             || self.vm.treesit_refused(buffer).map_err(Fault::Error)?;
         Ok(Value::from_bool(pending))
     }
+    /// `romacs--treesit-first-parse-p`: whether the current buffer's first
+    /// tree is still being made.
+    pub(crate) fn ts_first_parse_p(&mut self) -> Out {
+        let buffer = self.current_buffer()?;
+        let Some(data::Object::Buffer(_)) = self.vm.object_if(buffer) else { return Ok(Value::NIL) };
+        let running = self.vm.treesit_early_pending(buffer).map_err(Fault::Error)?
+            || self.vm.treesit_first_running(buffer).map_err(Fault::Error)?;
+        Ok(Value::from_bool(running))
+    }
     /// The tree of the early parse of PARSER's buffer, which only a first
     /// parse uses: a parser that sees what that parse saw waits for it, and
     /// any other leaves it unused, its tree released. Second, whether the

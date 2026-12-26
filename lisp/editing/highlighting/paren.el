@@ -474,12 +474,13 @@ scroll, which no key holds."
 
 (defun show-paren--ask-again ()
   "Run `show-paren-function' once more, after `show-paren-delay' at most.
-Each run reads some text itself, unless the catch-up for redisplay does."
+Each run reads some text itself, unless the catch-up for redisplay does or
+the text's first parse still runs."
   (when show-paren--again-timer
     (cancel-timer show-paren--again-timer))
   (jit-lock--carry-state)
   (setq show-paren--again-timer
-        (run-with-timer (if (jit-lock--waiting-p) show-paren-delay 0)
+        (run-with-timer (if (or (jit-lock--waiting-p) (jit-lock--parsing-p (point))) show-paren-delay 0)
                         nil #'show-paren-function)))
 
 (defun show-paren--show (data key)

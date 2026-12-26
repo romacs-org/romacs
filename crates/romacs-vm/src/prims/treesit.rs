@@ -211,6 +211,14 @@ fn romacs_treesit_parsing_p(cx) {
     cx.ts_parsing_p()
 }}
 
+// Whether the current buffer has no tree yet and its first parse runs, or waits for a
+// thread, so that asking for a node would wait for it.  Nil once its text was refused a tree,
+// unlike `romacs--treesit-parsing-p`, and while a text that has a tree is parsed again.
+defsubr! { name = "romacs--treesit-first-parse-p", gnu = "romacs:treesit", effect = Reads,
+fn romacs_treesit_first_parse_p(cx) {
+    cx.ts_first_parse_p()
+}}
+
 defsubr! { name = "treesit-parser-delete", gnu = "treesit.c:2491", effect = Global,
 fn treesit_parser_delete(cx, parser: Value) {
     cx.ts_parser_delete(parser)

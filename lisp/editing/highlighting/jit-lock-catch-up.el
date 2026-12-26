@@ -56,17 +56,28 @@ The timer clears it, set along with it.")
   "This buffer's element of `jit-lock--waiting', if the timer reads on here."
   (assq (current-buffer) jit-lock--waiting))
 
+(defun jit-lock--unread (end)
+  "How much text before END is still to be read, 0 if reading it is free."
+  (if (and jit-lock-budget (not noninteractive)
+           (not (memq syntax-propertize-function '(nil ignore))))
+      (max 0 (- end syntax-propertize--done))
+    0))
+
 (defun jit-lock--far-p (end)
   "Whether reading the text before END may take longer than a slice does."
-  (and jit-lock-budget (not noninteractive)
-       (not (memq syntax-propertize-function '(nil ignore)))
-       (> (- end syntax-propertize--done) syntax-propertize-slice-size)))
+  (> (jit-lock--unread end) syntax-propertize-slice-size))
+
+(defun jit-lock--parsing-p (end)
+  "Whether reading the text before END may wait for its first tree.
+A mode can ask the tree for its syntax, however near END is."
+  (and (> (jit-lock--unread end) 0) (romacs--treesit-first-parse-p)))
 
 (defun jit-lock--deadline (end)
   "When to give up reading the text before END, or nil for never.
-While the timer reads on, that is at once."
-  (and (jit-lock--far-p end)
-       (if (jit-lock--waiting-p) 0 (+ (float-time) jit-lock-budget))))
+That is at once while the timer reads on or the text's first parse runs."
+  (cond ((jit-lock--parsing-p end) 0)
+        ((jit-lock--far-p end)
+         (if (jit-lock--waiting-p) 0 (+ (float-time) jit-lock-budget)))))
 
 (defun jit-lock--redisplay-deadline (end)
   "When redisplay gives up reading the text before END, or nil for never."

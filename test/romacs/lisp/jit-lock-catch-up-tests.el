@@ -274,5 +274,36 @@ The round behind each redisplay then has nothing to look for."
         (delete-overlay show-paren--overlay)
         (delete-overlay show-paren--overlay-1)))))
 
+;; A mode's syntax may ask the tree, and so wait for a parse of all the text.
+(ert-deftest jit-lock-catch-up-first-parse-is-not-waited-for ()
+  "Near and far, the antiblink and Show Paren read nothing while it runs.
+Both answer once it is over; Show Paren asks again, but not at once."
+  (dolist (pos '(101 90001))
+    (jit-lock-catch-up-tests--in 100000
+      (let ((show-paren-mode t) (parsing t) (jit-lock-budget jit-lock-budget) (show-paren--again-timer nil) (jit-lock--antiblink-grace-timer nil)
+            (jit-lock--antiblink-string-or-comment nil) (jit-lock--antiblink-line-beginning-position (make-marker)))
+        (cl-letf (((symbol-function 'romacs--treesit-first-parse-p) (lambda () parsing)))
+          (goto-char pos)
+          (insert "(a)")
+          (unwind-protect
+              (progn
+                (jit-lock--antiblink-note)
+                (insert "\"")
+                (jit-lock--antiblink-note)
+                (should-not jit-lock--antiblink-grace-timer)
+                (backward-char)
+                (show-paren-function)
+                (should (<= syntax-propertize--done 0))
+                (should (> (float-time (time-subtract (timer--time show-paren--again-timer) nil)) 0))
+                (setq parsing nil jit-lock-budget nil)
+                (jit-lock--antiblink-note)
+                (should jit-lock--antiblink-grace-timer)
+                (show-paren-function)
+                (should (equal (overlay-start show-paren--overlay) pos)))
+            (dolist (timer (list show-paren--again-timer jit-lock--antiblink-grace-timer))
+              (when timer (cancel-timer timer)))
+            (delete-overlay show-paren--overlay)
+            (delete-overlay show-paren--overlay-1)))))))
+
 (provide 'jit-lock-catch-up-tests)
 ;;; jit-lock-catch-up-tests.el ends here
