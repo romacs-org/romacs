@@ -72,7 +72,7 @@ impl Vm {
         let frame = self.frame_arg(a)?;
         let root = self.frame(frame)?.root;
         let horizontal = b != Value::NIL;
-        let size = if horizontal { self.window(root)?.width } else { self.window(root)?.height };
+        let size = self.window(root)?.extent(horizontal);
         if !self.apply_prepared_size(root, horizontal, size, 0)? {
             return Ok(Value::NIL);
         }
