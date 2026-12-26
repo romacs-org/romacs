@@ -37,6 +37,11 @@ Killed buffers and those woken on demand drop out at the front.")
 (defvar warm-restart--deferred-tail nil
   "Last cons of `warm-restart--deferred-buffers', or nil when empty.")
 
+(defvar warm-restart--cut-short nil
+  "Buffers whose wake a quit ended.  Their record waits for the next time
+one is shown, saved or visited: at an idle moment what ran away once would
+run away again, with no one there who asked for it.")
+
 (defvar warm-restart--wake-timer nil
   "The idle timer that gives the next unseen buffer its modes, or nil.")
 
@@ -493,10 +498,12 @@ FILE's own first when it visits one (`warm-restart--deferred')."
   "Discard finished entries up to the oldest buffer still waiting."
   (while (when-let* ((buffer (car warm-restart--deferred-buffers)))
            (or (not (buffer-live-p buffer))
+               (memq buffer warm-restart--cut-short)
                (not (buffer-local-value 'warm-restart--deferred buffer))))
     (pop warm-restart--deferred-buffers))
-  (unless warm-restart--deferred-buffers
-    (setq warm-restart--deferred-tail nil)
+  (setq warm-restart--cut-short (cl-delete-if-not #'buffer-live-p warm-restart--cut-short))
+  (unless warm-restart--deferred-buffers (setq warm-restart--deferred-tail nil))
+  (unless (or warm-restart--deferred-buffers warm-restart--cut-short)
     (remove-hook 'window-buffer-change-functions #'warm-restart--wake-shown)
     (remove-hook 'before-save-hook #'warm-restart--wake-current)
     (advice-remove 'find-file-noselect #'warm-restart--wake-found)))
@@ -507,27 +514,42 @@ mode, local variables and `find-file-hook' when it visits one, else the
 record's major mode, then its package's data.
 It asks nothing, as it often runs on an idle timer with no one to answer:
 a question signals, and a link into version control stays the file its
-image names unless `vc-follow-symlinks' says to follow."
+image names unless `vc-follow-symlinks' says to follow.  A quit is passed
+on, and leaves the rest to another wake (`warm-restart--cut-short')."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (when-let* ((deferred warm-restart--deferred))
-        (setq warm-restart--deferred nil)
-        (let ((record (car deferred)) (modified (buffer-modified-p)) (inhibit-read-only t)
-              (inhibit-interaction t) (vc-follow-symlinks (warm-restart--follow-symlinks))
-              (recentf-inhibit-tracking t))
-          (warm-restart--preserve-edits
-           (and (plist-get record :blob) (save-restriction (widen) (buffer-string))) nil
-           (lambda ()
-             (when (cdr deferred)
-               (warm-restart--on-whole-text buffer (lambda ()
-                                                     (let ((enable-local-variables :safe)) (normal-mode t))
-                                                     (run-hooks 'find-file-hook))))
+        (setq warm-restart--deferred nil
+              warm-restart--cut-short (delq buffer warm-restart--cut-short))
+        (condition-case err (warm-restart--run-deferred buffer deferred)
+          (quit
+           (when (buffer-live-p buffer)
+             (with-current-buffer buffer (setq warm-restart--deferred deferred))
+             (push buffer warm-restart--cut-short))
+           (warm-restart--trim-deferred)
+           (signal (car err) (cdr err)))))))
+  (when (or warm-restart--deferred-buffers warm-restart--cut-short) (warm-restart--trim-deferred)))
+
+(defun warm-restart--run-deferred (buffer deferred)
+  "Run what DEFERRED (`warm-restart--deferred') names in BUFFER, the current
+one.  Its text, once the user or the image changed it, and whether it is
+modified stay, however that ends."
+  (let ((record (car deferred)) (modified (buffer-modified-p)) (inhibit-read-only t)
+        (inhibit-interaction t) (vc-follow-symlinks (warm-restart--follow-symlinks))
+        (recentf-inhibit-tracking t))
+    (unwind-protect
+        (warm-restart--preserve-edits
+         (and (or modified (plist-get record :blob)) (save-restriction (widen) (buffer-string))) nil
+         (lambda ()
+           (when (cdr deferred)
              (warm-restart--on-whole-text buffer (lambda ()
-                                                   (warm-restart--set-mode record)
-                                                   (warm-restart--apply-package-state record)))))
-          (when (buffer-live-p buffer)
-            (with-current-buffer buffer (set-buffer-modified-p modified)))))))
-  (when warm-restart--deferred-buffers (warm-restart--trim-deferred)))
+                                                   (let ((enable-local-variables :safe)) (normal-mode t))
+                                                   (run-hooks 'find-file-hook))))
+           (warm-restart--on-whole-text buffer (lambda ()
+                                                 (warm-restart--set-mode record)
+                                                 (warm-restart--apply-package-state record)))))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (set-buffer-modified-p modified))))))
 
 (defun warm-restart--on-whole-text (buffer function)
   "Call FUNCTION in BUFFER, when it is live, on its whole text, as at a
@@ -545,9 +567,24 @@ visit, its errors demoted; its point and narrowing stay."
   buffer)
 
 (defun warm-restart--wake-shown (frame)
-  "Wake each buffer FRAME's windows show (`window-buffer-change-functions')."
-  (dolist (window (window-list frame 'never))
-    (warm-restart--wake (window-buffer window))))
+  "Wake each buffer FRAME's windows show (`window-buffer-change-functions').
+One whose wake a quit ended is woken only by a window that did not show it
+before.  A quit leaves with this off its hook until the display is done, or
+the display would set it aside (`romacs--set-aside') and not call it again."
+  (condition-case err
+      (dolist (window (window-list frame 'never))
+        (let ((buffer (window-buffer window)))
+          (unless (and (memq buffer warm-restart--cut-short) (eq buffer (window-old-buffer window)))
+            (warm-restart--wake buffer))))
+    (quit
+     (remove-hook 'window-buffer-change-functions #'warm-restart--wake-shown)
+     (run-with-timer 0 nil #'warm-restart--watch-shown)
+     (signal (car err) (cdr err)))))
+
+(defun warm-restart--watch-shown ()
+  "Have the display wake what it shows, while a buffer waits for that."
+  (when (or warm-restart--deferred-buffers warm-restart--cut-short)
+    (add-hook 'window-buffer-change-functions #'warm-restart--wake-shown)))
 
 (defun warm-restart--wake-current ()
   "Wake the buffer about to be saved (`before-save-hook')."
@@ -565,8 +602,8 @@ agenda reading its files) finds its mode soon."
 (defun warm-restart--wake-idle ()
   (setq warm-restart--wake-timer nil)
   (when-let* ((buffer (car warm-restart--deferred-buffers)))
-    (unless (input-pending-p) (warm-restart--wake buffer))
-    (warm-restart--wake-soon)))
+    (unwind-protect (unless (input-pending-p) (warm-restart--wake buffer))
+      (warm-restart--wake-soon))))
 
 (provide 'warm-restart-buffer)
 ;;; warm-restart-buffer.el ends here

@@ -45,6 +45,100 @@
           (should-not (advice-member-p #'warm-restart--wake-found 'find-file-noselect)))
       (warm-restart-deferred-tests--cleanup buffers))))
 
+;; The display wakes a shown buffer outside any command, where a C-g can end it.
+
+(defmacro warm-restart-deferred-tests--with (buffers function &rest body)
+  "Run BODY with BUFFERS, new ones, deferred, and FUNCTION as what a wake runs
+in them.  An idle timer is only the function it would call."
+  (declare (indent 2))
+  `(let* ((warm-restart--wake-timer nil)
+          ,@(mapcar (lambda (b) `(,b (generate-new-buffer " *wr-cut*"))) buffers))
+     (unwind-protect
+         (cl-letf (((symbol-function 'run-with-idle-timer) (lambda (_ _ fn) fn))
+                   ((symbol-function 'warm-restart--apply-package-state) ,function))
+           (dolist (buffer (list ,@buffers))
+             (with-current-buffer buffer (warm-restart--defer-modes '(:mode text-mode) nil)))
+           ,@body)
+       (warm-restart-deferred-tests--cleanup (list ,@buffers)))))
+
+(defun warm-restart-deferred-tests--quits-p (function &rest arguments)
+  "Whether FUNCTION, called with ARGUMENTS, quits."
+  (condition-case nil (progn (apply function arguments) nil) (quit t)))
+
+(ert-deftest warm-restart-deferred-a-quit-is-not-tried-again-at-idle ()
+  (let (runs)
+    (warm-restart-deferred-tests--with (hangs second third)
+        (lambda (_) (push (current-buffer) runs) (when (eq (current-buffer) hangs) (signal 'quit nil)))
+      (should (warm-restart-deferred-tests--quits-p #'warm-restart--wake-idle))
+      (dotimes (_ 2)
+        (should (eq warm-restart--wake-timer #'warm-restart--wake-idle))
+        (warm-restart--wake-idle))
+      (should (equal runs (list third second hangs)))
+      (should-not warm-restart--wake-timer)
+      ;; A save, a visit and a showing still try it.
+      (with-current-buffer hangs
+        (should (warm-restart-deferred-tests--quits-p #'run-hooks 'before-save-hook)))
+      (should (warm-restart-deferred-tests--quits-p #'warm-restart--wake-found hangs))
+      (should (advice-member-p #'warm-restart--wake-found 'find-file-noselect))
+      (should (memq #'warm-restart--wake-shown (default-value 'window-buffer-change-functions)))
+      (should (= (length runs) 5)))
+    (should-not warm-restart--cut-short)
+    (should-not (memq #'warm-restart--wake-shown (default-value 'window-buffer-change-functions)))))
+
+(ert-deftest warm-restart-deferred-a-quit-is-tried-again-by-a-new-showing-alone ()
+  (let ((runs 0) (quits t) old timers)
+    (warm-restart-deferred-tests--with (hangs)
+        (lambda (_) (cl-incf runs) (when quits (signal 'quit nil)))
+      (save-window-excursion
+        (set-window-buffer nil hangs)
+        (cl-letf (((symbol-function 'window-old-buffer) (lambda (&rest _) old))
+                  ((symbol-function 'run-with-timer) (lambda (_ _ fn &rest _) (push fn timers))))
+          (should (warm-restart-deferred-tests--quits-p #'warm-restart--wake-shown (selected-frame)))
+          (should (= runs 1))
+          ;; What the display does with a function a C-g ended after a second.
+          (with-current-buffer hangs
+            (romacs--set-aside #'warm-restart--wake-shown)
+            (should-not romacs-set-aside))
+          (should (= (length timers) 1))
+          (funcall (pop timers))
+          (should (memq #'warm-restart--wake-shown (default-value 'window-buffer-change-functions)))
+          ;; Another window of the frame changed.
+          (setq old hangs)
+          (warm-restart--wake-shown (selected-frame))
+          (should (= runs 1))
+          (setq old (get-buffer-create "*scratch*") quits nil)
+          (warm-restart--wake-shown (selected-frame))
+          (should (= runs 2))
+          (should-not (buffer-local-value 'warm-restart--deferred hangs))
+          (warm-restart--wake-shown (selected-frame))
+          (should (= runs 2)))))))
+
+(ert-deftest warm-restart-deferred-edits-after-a-quit-stay ()
+  (pcase-dolist (`(,blob ,modified) '((nil t) ("hash" t) ("hash" nil)))
+    (let ((quits t))
+      (warm-restart-deferred-tests--with (hangs)
+          (lambda (_) (erase-buffer) (insert "the mode's") (set-buffer-modified-p nil) (when quits (signal 'quit nil)))
+        (with-current-buffer hangs
+          (setq warm-restart--deferred (list (list :mode 'text-mode :blob blob)))
+          (insert "old") (set-buffer-modified-p modified)
+          (should (warm-restart-deferred-tests--quits-p #'warm-restart--wake hangs))
+          (should (equal (list (buffer-string) (buffer-modified-p)) (list "old" modified)))
+          (goto-char (point-max)) (insert " typed")
+          (setq quits nil)
+          (warm-restart--wake hangs)
+          (should-not warm-restart--deferred)
+          (should (equal (list (buffer-string) (buffer-modified-p)) '("old typed" t))))))))
+
+(ert-deftest warm-restart-deferred-only-a-quit-is-tried-again ()
+  (let ((runs 0) (inhibit-message t))
+    (warm-restart-deferred-tests--with (fails)
+        (lambda (_) (cl-incf runs) (error "Failed"))
+      (should-not (warm-restart-deferred-tests--quits-p #'warm-restart--wake fails))
+      (should-not (buffer-local-value 'warm-restart--deferred fails))
+      (should-not warm-restart--cut-short)
+      (warm-restart--wake fails)
+      (should (= runs 1)))))
+
 (ert-deftest warm-restart-deferred-wakes-inspect-only-the-queue-front ()
   (let ((buffers (cl-loop repeat 16 collect (generate-new-buffer " *wr-demand*")))
         (reads 0) (installs 0))
