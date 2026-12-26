@@ -105,10 +105,10 @@ to say as well what there is not, so that every item takes as many lines."
                                      :look 'accent :icon (unless (string-empty-p icon) icon))
                 fields
                 (and place (romacs-truncate place width))
-                (if progress (romacs-ui-progress progress (library-ui-drawn-width width))
-                  ;; A bar of nothing read would be one more rule.
-                  (and whole ""))
+                (and progress (romacs-ui-progress progress (library-ui-drawn-width width)))
                 links
+                ;; A bar of nothing read would be one more rule: its room is here.
+                (and whole (not progress) "")
                 ;; The bar parts the keys from the rest as well.
                 (and (or links (not progress)) (romacs-ui-rule :width (library-ui-drawn-width width)))
                 (romacs-key-hints commands 'romacs-ui-card-note (max 20 width))))))

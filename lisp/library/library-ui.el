@@ -242,7 +242,7 @@ has the card there, and among several it is over the one whose item it tells."
              (over (and item fits (not under) (or asked room)
                         (library-ui--lines item columns t))))
         (romacs-list-rows-frame
-         'foot (and under (concat "\n\n" (library-ui-preview-card under) "\n")))
+         'foot (and under (concat "\n" (library-ui-preview-card under) "\n")))
         (if over (library-ui-preview-float over window) (library-ui-preview-hide))
         (setq library-ui--telling (and (or under over) t))))))
 
