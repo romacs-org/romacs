@@ -2,11 +2,12 @@
 //! pages, its scroll, zoom, marks, selection), the page pictures asked of
 //! the document engine and those the GPU holds. Requests come from Lisp,
 //! wheel and pointer input from the render thread; pictures and answers come
-//! back from engine threads through one channel. Each tick takes what came,
-//! moves the scroll animation, and redraws what changed through
+//! back from engine threads through one channel. The loop takes what came
+//! ([`DocumentStore::serve`]); a window's frame moves the scrolls it shows
+//! ([`DocumentStore::draw`]). Both redraw what changed through
 //! [`DocumentGpuHost`]. Nothing here waits.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -19,6 +20,15 @@ use super::{DocumentDraw, DocumentGpuHost, PageKey, PlacedPage, Tint};
 
 /// How long a scroll takes to settle (its time constant).
 const SCROLL_EASE: Duration = Duration::from_millis(55);
+/// A frame this long ago is the last one before now: a refresh at 60 Hz, and a
+/// little. A scroll sent elsewhere goes on from it. An older one means frames
+/// stopped coming.
+const LAST_FRAME: Duration = Duration::from_millis(20);
+/// How long after a scroll's end the loop ends it itself, where no frame has:
+/// its windows are covered or gone.
+const UNDRAWN: Duration = Duration::from_millis(100);
+/// A scroll this close to its target, in logical pixels, is there.
+const THERE: f32 = 0.5;
 /// Logical pixels a line of scrolling moves.
 const LINE: f32 = 40.0;
 /// Page pictures a surface keeps beyond those it shows.
@@ -97,18 +107,27 @@ struct Drag {
     to: (f32, f32),
 }
 
-/// A scroll under way: where it started and when, and when it last moved.
+/// A scroll under way: where it started and when.
 #[derive(Debug, Clone, Copy)]
 struct Glide {
     from: f32,
     since: Instant,
-    at: Instant,
 }
 
 impl Glide {
-    /// The scroll going on from TOP, where it last moved to.
-    fn onward(self, top: f32) -> Self {
-        Self { from: top, since: self.at, at: self.at }
+    /// How far it still has to go to TARGET at NOW: a function of the time
+    /// since it started alone, however many frames of however many windows
+    /// moved it. None once it is there.
+    fn left(self, target: f32, now: Instant) -> Option<f32> {
+        let elapsed = now.saturating_duration_since(self.since).as_secs_f32();
+        let left = (target - self.from) * (-elapsed / SCROLL_EASE.as_secs_f32()).exp();
+        (left.abs() >= THERE).then_some(left)
+    }
+
+    /// When the loop is to end it, no frame having shown it at TARGET.
+    fn overdue(self, target: f32) -> Instant {
+        let eases = ((target - self.from).abs() / THERE).max(1.0).ln();
+        self.since + SCROLL_EASE.mul_f32(eases) + UNDRAWN
     }
 }
 
@@ -121,8 +140,11 @@ struct Doc {
     column: Column,
     top: f32,
     target: f32,
-    /// The scroll from `top` to `target`, from its first tick on.
+    /// The scroll to `target`, once the loop took it up (`pass`). A new
+    /// target drops it.
     glide: Option<Glide>,
+    /// When a frame last moved a scroll.
+    moved: Option<Instant>,
     invert: bool,
     background: [f32; 3],
     marks: Vec<DocumentMark>,
@@ -159,19 +181,11 @@ impl Default for DocumentStore {
     }
 }
 
-/// What a tick did: whether a surface was redrawn, and whether a scroll is
-/// still moving (the loop draws again next frame).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Ticked {
-    pub redrawn: bool,
-    pub moving: bool,
-}
-
 impl Doc {
     fn new(logical: (u32, u32)) -> Self {
         Self {
             source: None, sizes: Vec::new(), sizes_from: Sizes::Estimated, logical, fit: DocumentFit::Width, column: layout::column(&[], 1.0, px::of(logical.0)),
-            top: 0.0, target: 0.0, glide: None, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
+            top: 0.0, target: 0.0, glide: None, moved: None, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
             drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, answer: Some(0), told: None, sized: false, dirty: true, failed: false,
         }
     }
@@ -189,9 +203,7 @@ impl Doc {
         let scale = layout::fit_scale(self.fit, &self.sizes, self.surface());
         self.column = layout::column(&self.sizes, scale, self.surface().0);
         if let Some(anchor) = anchor {
-            let glide = self.glide;
             self.jump(self.column.height_at(anchor));
-            self.glide = glide.map(|glide| glide.onward(self.top));
             self.target = (self.top + ahead).clamp(0.0, self.column.most(self.surface().1));
         }
         self.drag = None;
@@ -214,7 +226,30 @@ impl Doc {
         self.goal = None;
         self.answer = None;
         self.target = target;
-        self.glide = self.glide.map(|glide| glide.onward(self.top));
+        self.glide = None;
+    }
+
+    /// Take up at NOW a scroll asked for, and end one that is overdue. One
+    /// sent elsewhere midway goes on from its last frame, so that it does not
+    /// stand still until now.
+    fn pass(&mut self, now: Instant) {
+        if self.glide.is_none() && self.target - self.top != 0.0 {
+            let since = self.moved.filter(|&at| now.saturating_duration_since(at) < LAST_FRAME).unwrap_or(now);
+            self.glide = Some(Glide { from: self.top, since });
+        }
+        if self.glide.is_some_and(|glide| glide.overdue(self.target) <= now) {
+            self.jump(self.target);
+        }
+    }
+
+    /// Move the scroll under way to its place in a frame at NOW. The frame
+    /// that comes to its end ends it.
+    fn ease(&mut self, now: Instant) {
+        let Some(glide) = self.glide else { return };
+        self.moved = Some(now);
+        let Some(left) = glide.left(self.target, now) else { return self.jump(self.target) };
+        self.dirty |= self.target - left - self.top != 0.0;
+        self.top = self.target - left;
     }
 
     fn goto(&mut self, page: u32, y: Option<f32>, center: bool) {
@@ -266,14 +301,27 @@ impl DocumentStore {
         self.docs.contains_key(&id)
     }
 
-    /// Whether the loop must come back soon: a scroll moving, or a view
-    /// waiting on the engine (an open, pages, an answer).
+    /// Whether the loop must come back soon: a view waits on the engine (an
+    /// open, pages, an answer).
     #[must_use]
     pub fn busy(&self) -> bool {
         self.answers.load(std::sync::atomic::Ordering::Relaxed) > 0
             || self.docs.values().any(|doc| {
-                doc.glide.is_some() || !doc.asked.is_empty() || doc.sizes_from == Sizes::Asked || (doc.source.is_none() && !doc.failed)
+                !doc.asked.is_empty() || doc.sizes_from == Sizes::Asked || (doc.source.is_none() && !doc.failed)
             })
+    }
+
+    /// The views with a scroll under way: the frames of the windows showing
+    /// them move it.
+    #[must_use]
+    pub fn gliding(&self) -> HashSet<u32> {
+        self.docs.iter().filter(|(_, doc)| doc.glide.is_some()).map(|(id, _)| *id).collect()
+    }
+
+    /// When the loop is to end the first scroll no frame ends.
+    #[must_use]
+    pub fn overdue(&self) -> Option<Instant> {
+        self.docs.values().filter_map(|doc| doc.glide.map(|glide| glide.overdue(doc.target))).min()
     }
 
     pub fn take_events(&mut self) -> Vec<(u32, DocumentEvent)> {
@@ -396,24 +444,34 @@ impl DocumentStore {
         });
     }
 
-    /// Take what engine threads sent, move scrolls, and redraw what changed.
-    pub fn tick(&mut self, now: Instant, host: &mut dyn DocumentGpuHost) -> Ticked {
+    /// The loop's part, at NOW: take what engine threads sent, take up the
+    /// scrolls asked for, and redraw the views that changed. One that scrolls
+    /// is left to the next frame of a window showing it.
+    pub fn serve(&mut self, now: Instant, host: &mut dyn DocumentGpuHost) {
         self.receive(host);
-        let mut ticked = Ticked::default();
-        let scale = self.scale;
-        let ids: Vec<u32> = self.docs.keys().copied().collect();
-        for id in ids {
-            let Some(doc) = self.docs.get_mut(&id) else { continue };
-            ease(doc, now);
-            ticked.moving |= doc.glide.is_some();
-            if doc.dirty {
-                ticked.redrawn |= redraw(id, doc, scale, &self.sender, host);
-                if doc.glide.is_none() {
-                    tell_place(id, doc, &mut self.events);
-                }
+        for doc in self.docs.values_mut() { doc.pass(now); }
+        self.redraw(|_, doc| doc.glide.is_none(), host);
+    }
+
+    /// The part of a frame at NOW, before it composites: move the scrolls of
+    /// the views its window SHOWS, and redraw what changed.
+    pub fn draw(&mut self, now: Instant, shows: impl Fn(u32) -> bool, host: &mut dyn DocumentGpuHost) {
+        for (&id, doc) in &mut self.docs {
+            if shows(id) { doc.ease(now); }
+        }
+        self.redraw(|id, doc| doc.glide.is_none() || shows(id), host);
+    }
+
+    /// Redraw the views that changed, of those WANTED, and tell the place of
+    /// each that stands still.
+    fn redraw(&mut self, wanted: impl Fn(u32, &Doc) -> bool, host: &mut dyn DocumentGpuHost) {
+        for (&id, doc) in &mut self.docs {
+            if !doc.dirty || !wanted(id, doc) { continue; }
+            redraw(id, doc, self.scale, &self.sender, host);
+            if doc.glide.is_none() {
+                tell_place(id, doc, &mut self.events);
             }
         }
-        ticked
     }
 
     fn receive(&mut self, host: &mut dyn DocumentGpuHost) {
@@ -456,16 +514,17 @@ impl DocumentStore {
             ensure_target(id, doc, scale, host)?;
             host.document_page_upload(id, key, p.width, p.height, &p.rgba)
         });
+        let shown = doc.column.visible(doc.top, doc.top + doc.surface().1).contains(&(key.page as usize - 1));
         match uploaded {
             Ok(()) => {
                 doc.held.retain(|k| *k != key);
                 doc.held.push(key);
-                doc.dirty = true;
+                // One made ahead changes nothing on the screen.
+                doc.dirty |= shown;
             }
             Err(error) => {
                 tracing::warn!("document {id} page {}: {error}", key.page);
-                let index = key.page as usize - 1;
-                if doc.column.visible(doc.top, doc.top + doc.surface().1).contains(&index) {
+                if shown {
                     doc.ask_sizes(id, &self.sender);
                 }
             }
@@ -509,26 +568,6 @@ fn point_on(column: &Column, at: (f32, f32)) -> Option<(usize, (f32, f32))> {
     Some((i, ((at.0 - column.left(i)) / column.scale, y)))
 }
 
-/// Move DOC's scroll to its place at NOW, a function of the time since it
-/// started alone: however often it is ticked, it goes as far. One that is
-/// there ends, and is drawn as its place is told.
-fn ease(doc: &mut Doc, now: Instant) {
-    if doc.glide.is_none() && doc.target - doc.top == 0.0 {
-        return;
-    }
-    let glide = doc.glide.get_or_insert(Glide { from: doc.top, since: now, at: now });
-    let moved = now > glide.at;
-    glide.at = glide.at.max(now);
-    let elapsed = glide.at.duration_since(glide.since);
-    let left = (doc.target - glide.from) * (-elapsed.as_secs_f32() / SCROLL_EASE.as_secs_f32()).exp();
-    if left.abs() < 0.5 {
-        doc.jump(doc.target);
-    } else if moved {
-        doc.top = doc.target - left;
-        doc.dirty = true;
-    }
-}
-
 fn tell_place(id: u32, doc: &mut Doc, events: &mut Vec<(u32, DocumentEvent)>) {
     if let Some(place) = doc.place() {
         let goto = doc.answer.replace(0);
@@ -557,12 +596,11 @@ fn ensure_target(id: u32, doc: &mut Doc, scale: f32, host: &mut dyn DocumentGpuH
 }
 
 /// Redraw DOC's surface: its target, the pages it shows (or their nearest
-/// pictures meanwhile), and ask for what is missing. Whether it drew.
-fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &Sender<Message>, host: &mut dyn DocumentGpuHost) -> bool {
+/// pictures meanwhile), and ask for what is missing.
+fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &Sender<Message>, host: &mut dyn DocumentGpuHost) {
     doc.dirty = false;
     if let Err(error) = ensure_target(id, doc, scale, host) {
-        tracing::warn!("document {id}: {error}");
-        return false;
+        return tracing::warn!("document {id}: {error}");
     }
     let shown = doc.column.visible(doc.top, doc.top + doc.surface().1);
     ask(id, doc, &shown, scale, sender);
@@ -572,12 +610,8 @@ fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &Sender<Message>, host: &m
     if !draw.pages.is_empty() {
         doc.ask_sizes(id, sender);
     }
-    match result {
-        Ok(()) => true,
-        Err(error) => {
-            tracing::warn!("document {id}: {error}");
-            false
-        }
+    if let Err(error) = result {
+        tracing::warn!("document {id}: {error}");
     }
 }
 

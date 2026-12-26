@@ -2306,10 +2306,14 @@ parser."
       ;; until it changes: its error would otherwise come again at every
       ;; frame, and keep the hooks after this one from running.
       (condition-case nil
-          (let ((affected-ranges (treesit-parser-changed-regions
-                                  treesit-primary-parser)))
-            (when affected-ranges
-              (treesit--font-lock-mark-ranges-to-fontify affected-ranges)))
+          (save-restriction
+            ;; The region Font Lock asks for next: a parser that sees now
+            ;; one and now the other parses the text again each time.
+            (when (and font-lock-mode (not font-lock-dont-widen)) (widen))
+            (let ((affected-ranges (treesit-parser-changed-regions
+                                    treesit-primary-parser)))
+              (when affected-ranges
+                (treesit--font-lock-mark-ranges-to-fontify affected-ranges))))
         (treesit-parse-error nil)))
 
     (setq treesit--pre-redisplay-tick (buffer-chars-modified-tick))))

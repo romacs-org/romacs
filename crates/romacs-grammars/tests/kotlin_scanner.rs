@@ -94,6 +94,15 @@ fn bytes_read(lines: usize) -> usize {
 /// text.
 #[test]
 fn a_reading_with_an_error_does_not_scan_the_rest_of_the_text() {
+    let tree = kotlin()
+        .parse("val a = \"\"\"b $c d\"\"\"\n", None)
+        .expect("a tree");
+    let sexp = tree.root_node().to_sexp();
+    assert_eq!(
+        sexp.matches("string_content").count(),
+        2,
+        "an open string has its content: {sexp}"
+    );
     let (short, long) = (bytes_read(200), bytes_read(800));
     assert!(long < 5 * short, "{short} bytes read, then {long}");
 }

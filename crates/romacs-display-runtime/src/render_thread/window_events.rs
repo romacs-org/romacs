@@ -157,7 +157,7 @@ impl RenderApp {
         let mut movers = enumset::EnumSet::empty();
         if let Some(window) = self.frame_windows.get_mut(frame) {
             // Before the draw, which ends what it shows the end of.
-            movers = window.render.movers(plan.tick.frame_time, self.render_policy.plays_move());
+            movers = window.render.movers(plan.tick.frame_time, self.render_policy.plays_move(), &self.documents.gliding());
             window.render.set_dirty(false);
             window.render.compositor.text_animations.advance(plan.tick.sample());
         }

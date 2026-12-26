@@ -215,7 +215,7 @@ fn a_page_painting_asks_frames_only_of_the_window_showing_it() {
     let gpu = crate::external_frames::Gpu { device, queue, generation: 1 };
     let watched = crate::external_frames::helper_tests::watch_an_animated_page(gpu, &shared, SPAN, || {
         app.service_external_frames();
-        app.redraw_written_surfaces();
+        app.redraw_written_surfaces(None);
         asked_a += u32::from(take_dirty(&mut app, 1));
         asked_b += u32::from(take_dirty(&mut app, 2));
         std::thread::sleep(Duration::from_micros(500));

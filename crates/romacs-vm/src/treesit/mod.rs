@@ -68,6 +68,9 @@ pub(crate) const EMPTY_LINECOL: Linecol = Linecol { line: 0, col: 0, bytepos: 0 
 /// as GNU's insdel calls do.
 pub(crate) struct Core {
     pub tree: Option<Tree>,
+    /// Whether `tree` is a view tree, lent for a frame (`view`), and not the
+    /// parser's own.
+    pub lent: bool,
     pub need_reparse: bool,
     /// The text as it stands has no tree of this region (as `visible`):
     /// nothing parses that again until it or the parser's ranges change.
@@ -178,11 +181,22 @@ fn edit(start: i64, old_end: i64, new_end: i64, points: [Point; 3]) -> InputEdit
 
 impl Core {
     pub(crate) fn can_parse_ahead(&self, shared: bool) -> bool {
-        !shared || self.tree.is_some()
+        !shared || self.whole().is_some()
+    }
+    /// The parser's own tree, of all the text it sees: none while the one it
+    /// has is lent, which covers a screen's rows.
+    pub(crate) fn whole(&self) -> Option<&Tree> {
+        self.tree.as_ref().filter(|_| !self.lent)
+    }
+    /// Give up the tree lent, if there is one: whether there was.
+    pub(crate) fn drop_lent(&mut self) -> bool {
+        let lent = std::mem::take(&mut self.lent);
+        if lent { self.tree = None; }
+        lent
     }
 
     pub(crate) fn new(visible: (i64, i64), linecols: Option<(Linecol, Linecol)>) -> Self {
-        Self { tree: None, need_reparse: true, refused: None, visible, linecols, ahead: None, waiting_slot: false }
+        Self { tree: None, lent: false, need_reparse: true, refused: None, visible, linecols, ahead: None, waiting_slot: false }
     }
     /// Whether a parse is due and may have a tree.
     pub(crate) fn due(&self) -> bool {

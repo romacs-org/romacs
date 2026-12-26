@@ -2,6 +2,7 @@
 //! compositor, and the input and overlay state drawn with it.
 
 use romacs_display_protocol::px;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::render_thread::cursor::CursorState;
@@ -386,17 +387,24 @@ impl GuiFrameRenderState {
     }
 
     /// What it draws moving, and what it plays where `PLAYS_MOVE`, asks of its
-    /// window's clock; nothing before it has a frame to draw.
-    pub(in crate::render_thread) fn motion(&mut self, plays_move: bool) -> Motion {
+    /// window's clock, with the documents GLIDING; nothing before it has a
+    /// frame to draw.
+    pub(in crate::render_thread) fn motion(&mut self, plays_move: bool, gliding: &HashSet<u32>) -> Motion {
         let pointer = self.pointer();
         if self.present_mapping().is_none() { return Motion::default(); }
-        self.compositor.motion(pointer, plays_move).and(self.overlays.busy_asks())
+        self.beside(gliding).into_iter().fold(self.compositor.motion(pointer, plays_move), |all, (_, motion)| all.and(motion))
+    }
+
+    /// What the movers the compositor does not hold ask: the busy mark, and
+    /// the documents GLIDING that it shows, at every refresh.
+    fn beside(&self, gliding: &HashSet<u32>) -> [(Mover, Motion); 2] {
+        let glide = if self.compositor.shows_any(gliding) { Motion::every_refresh() } else { Motion::default() };
+        [(Mover::Busy, self.overlays.busy_asks()), (Mover::Documents, glide)]
     }
 
     /// What of that a frame drawn AT moves.
-    pub(in crate::render_thread) fn movers(&self, at: romacs_display_protocol::frame_time::EventTime, plays_move: bool) -> enumset::EnumSet<Mover> {
-        let busy = (Mover::Busy, self.overlays.busy_asks());
-        self.compositor.motions(plays_move).into_iter().chain([busy]).filter(|(_, motion)| motion.moves_by(at)).map(|(mover, _)| mover).collect()
+    pub(in crate::render_thread) fn movers(&self, at: romacs_display_protocol::frame_time::EventTime, plays_move: bool, gliding: &HashSet<u32>) -> enumset::EnumSet<Mover> {
+        self.compositor.motions(plays_move).into_iter().chain(self.beside(gliding)).filter(|(_, motion)| motion.moves_by(at)).map(|(mover, _)| mover).collect()
     }
 
     pub(in crate::render_thread) fn begin_presentable_render(&mut self) {

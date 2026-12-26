@@ -157,13 +157,16 @@ mod tests {
     use super::*;
 
     /// A tree so dense that balancing it takes longer than a parse may
-    /// stand still is no endless parse, and no parse may hold any amount.
+    /// stand still is no endless parse, and no parse may hold any amount:
+    /// its own, whatever its thread's count stood at, which only grows where
+    /// the trees it makes are freed on another.
     #[test]
     fn a_parse_that_balances_may_stand_still() {
         let (bound, reads) = (Bound::of(100_000), Reads::default());
-        let mut progress = Progress::new(bound, 0);
-        assert!((0..bound.standing * 9).all(|_| progress.check(9, true, &reads, bound.held)));
-        assert!(!progress.check(9, true, &reads, bound.held + 1), "too much memory");
+        let before = bound.held * 3;
+        let mut progress = Progress::new(bound, before);
+        assert!((0..bound.standing * 9).all(|_| progress.check(9, true, &reads, before + bound.held)));
+        assert!(!progress.check(9, true, &reads, before + bound.held + 1), "too much memory");
         assert_eq!(progress.refused(), Refused { byte: 9, too_large: true });
         let mut progress = Progress::new(bound, 0);
         assert!((0..bound.standing).all(|_| progress.check(9, false, &reads, 0)));
