@@ -243,13 +243,12 @@ impl RenderApp {
     pub(super) fn translate_keysym(key: &Key) -> u32 {
         match key {
             Key::Named(named) => named_keysym(*named),
-            // Text and composition are delivered as committed text.
-            Key::Character(_) | Key::Dead(_) => 0,
             // A key winit could not name at all.  X11 and Wayland hand over
             // the raw keysym, which is already this port's identity, so the
             // key stays bindable instead of being dropped.
             Key::Unidentified(NativeKey::Xkb(keysym)) => *keysym,
-            Key::Unidentified(_) => 0,
+            // Text and composition are delivered as committed text.
+            Key::Character(_) | Key::Dead(_) | Key::Unidentified(_) => 0,
         }
     }
 
