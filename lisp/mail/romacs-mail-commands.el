@@ -273,6 +273,7 @@ headers a view has are not all of them."
 
 (defvar-local romacs-mail-raw-view nil
   "Non-nil in a buffer opened by `romacs-mail-view-raw' for a message file.")
+(put 'romacs-mail-raw-view 'permanent-local t)
 
 (defun romacs-mail-view-raw ()
   "Show the message's file as it is, read-only."
