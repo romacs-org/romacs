@@ -348,7 +348,7 @@ Idle timers run in no batch session by themselves."
                             (get-text-property (- (search-forward "4 results") 10) 'display)))
       (should-not (before-count))
       (cl-letf (((symbol-function 'library-ui-uneven-p) #'always)) (library-ui--resized (selected-window)))
-      (should (equal (before-count) '(space :align-to (- right (10 . 1) (2 . 1)))))
+      (should (equal (before-count) '(space :align-to (- right (10 . 1) (2)))))
       (library-ui--resized (selected-window))
       (should-not (before-count)))))
 
@@ -569,16 +569,21 @@ cursor is on."
 ;; an empty one reads as typed.
 (ert-deftest library-ui-a-search-is-drawn-in-its-input-as-at-rest ()
   (library-ui-tests--with '(("demo:one" "Some One" :type book :tags ("topic")))
-    (let ((seen nil) (hint nil))
+    (let ((seen nil) (hint nil) (margin nil))
       (minibuffer-with-setup-hook
           (lambda ()
             (setq hint (overlay-get (car library-ui-search--overlays) 'after-string))
             (should (text-property-not-all (point-min) (point) 'display nil))
             (push (library-ui-tests--input) seen)
-            (local-set-key [f5] (lambda () (interactive) (push (library-ui-tests--input) seen))))
+            (local-set-key [f5] (lambda () (interactive) (push (library-ui-tests--input) seen)
+                                  (pcase (get-text-property 1 'display (overlay-get library-ui-search--note 'after-string))
+                                    (`(space :align-to (- right ,_ (,columns))) (setq margin columns))))))
         (library-ui-tests--keys "/ some SPC type:book SPC tag:topic <f5> C-a M-f <f5> C-f <f5> M-f M-f <f5> RET"))
       (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic   1 result"))
         (should (string-search " some  type:book   tag:topic      1 result\n" (buffer-string)))
+        ;; Two columns are before the line at rest, and one after the note.
+        (goto-char (point-min))
+        (should (= (- (pos-eol) (pos-bol) 2) (- (window-body-width (minibuffer-window)) 1 margin)))
         (should-not (text-property-not-all 0 (length hint) 'face 'library-ui-muted hint))
         (should (equal (list end before start after)
                        (list (list (substring line 1) 27) (list (substring line 1) 4) (list (substring line 1) 6) (list (substring line 1) 15))))

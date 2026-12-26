@@ -216,11 +216,10 @@ IGNORED and COUNT, a text."
     (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) "")))
 
 (defun library-ui-search--at-right (note &optional margin)
-  "NOTE, a text, as it ends a line a column from the right, and from the MARGIN
-of its box, the frame's columns."
+  "NOTE, a text, as it ends a line a column and MARGIN pixels from the right."
   (let ((columns (1+ (string-width note)))
         (unit (if (= (library-ui-zoom) 0) 1 (list (default-font-width)))))
-    (concat (propertize " " 'display `(space :align-to (- right (,columns . ,unit) (,(or margin 0) . 1)))) note)))
+    (concat (propertize " " 'display `(space :align-to (- right (,columns . ,unit) (,(or margin 0))))) note)))
 
 (defun library-ui-search-line (width drawn &optional ignored count uneven)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
@@ -233,7 +232,7 @@ IGNORED and COUNT, a text.  UNEVEN says that wider windows show it as well
          ;; Plain spaces where they do, as in the rows (`library-ui-results--joined'):
          ;; a display property makes each paint of the page several times slower.
          (end (cond ((string-empty-p right) "")
-                    (uneven (library-ui-search--at-right right (library-ui-margin)))
+                    (uneven (library-ui-search--at-right right (round (* (library-ui-margin) (frame-char-width)))))
                     (t (concat (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s) right)))))
     (propertize
      (romacs-ui-block
@@ -328,8 +327,9 @@ these it stays beside the text it is at."
 
 (defvar-local library-ui-search--count nil
   "How many this screen's search finds, and so the input that is typed over it:
-\(COUNT WIDTH TEXT), COUNT a text or nil, WIDTH the columns of the search line
-and TEXT what was searched.")
+\(COUNT WIDTH TEXT END), COUNT a text or nil, WIDTH the columns of the search
+line, TEXT what was searched and END the column of the input it all ends at, or
+nil for the last in each window.")
 
 (defvar-local library-ui-search--drawn-as nil
   "The columns the input takes as it is drawn, and its words that are ignored:
@@ -349,12 +349,18 @@ and TEXT what was searched.")
                    (not (memq overlay (cons library-ui-search--note library-ui-search--overlays)))))
             (overlays-in (point-max) (point-max))))
 
+(defun library-ui-search--note-margin (end)
+  "The pixels after the column END in the minibuffer's window but for a column,
+if there are any."
+  (if (not end) 0
+    (max 0 (- (window-body-width (minibuffer-window) t) (* (1+ end) (frame-char-width))))))
+
 (defun library-ui-search--draw-note ()
   "Say at the input's right what the search line says there, while the input
 is not near that and has nothing else after it, as a message.  How many are
 found is only said of what was searched for."
   (library-ui-search--clear-note)
-  (pcase-let ((`(,count ,width ,text) library-ui-search--count) (`(,columns . ,ignored) library-ui-search--drawn-as))
+  (pcase-let ((`(,count ,width ,text ,end) library-ui-search--count) (`(,columns . ,ignored) library-ui-search--drawn-as))
     (when (and width (not (library-ui-search--told-p)))
       (let ((note (library-ui-search--notes
                    ignored (and (equal (string-trim text) (string-trim (minibuffer-contents-no-properties))) count)
@@ -366,7 +372,8 @@ found is only said of what was searched for."
           (overlay-put library-ui-search--note 'priority -1)
           (overlay-put library-ui-search--note 'after-string
                        ;; The cursor stays at the input's end.
-                       (concat (propertize " " 'cursor t) (library-ui-search--at-right note))))))))
+                       (concat (propertize " " 'cursor t) (library-ui-search--at-right
+                                                           note (library-ui-search--note-margin end)))))))))
 
 (defvar-local library-ui-search--again nil "The timer that draws the note again.")
 
@@ -401,7 +408,10 @@ which it may be too long.  Returns a function that ends this."
   "Say COUNT, a text or nil, how many TEXT finds, at the right of the search
 typed over this screen, now or once one is, as the search line does, WIDTH
 columns wide."
-  (let ((counted (list count width text)))
+  (let ((counted (list count width text
+                       ;; Where plain spaces have it at rest.
+                       (unless (library-ui-uneven-p)
+                         (floor (* (library-ui-search--inner width) (library-ui-scale)))))))
     (setq library-ui-search--count counted)
     (when-let* ((minibuffer (cdr library-ui-search-reading)) ((buffer-live-p minibuffer)))
       (with-current-buffer minibuffer
