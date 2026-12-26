@@ -399,6 +399,27 @@ Idle timers run in no batch session by themselves."
             (should (= (car (nth 1 seen)) 1))
             (should (equal (places) before))))))))
 
+;; Defect: every row before those there is text of is read first, and C-g then
+;; leaves the screen where that got to.
+(ert-deftest library-ui-a-search-from-far-down-reads-one-page ()
+  (library-ui-tests--with (library-ui-tests--books 400)
+    (library-ui-tests--keys "/ type:book RET" "C-u 350 n")
+    (library-ui--redraw)
+    (let ((mark (mark t)) (seen nil) (before nil)
+          (places (lambda () (mapcar (lambda (at) (goto-char at) (buffer-substring (pos-bol) (pos-eol)))
+                                     (list (window-start) (window-point))))))
+      (should (< (car (romacs-list-rows-held)) 200))
+      (minibuffer-with-setup-hook
+          (lambda () (with-current-buffer "*Library*" (setq seen (list (car (romacs-list-rows-held)) (mark t) (string-search "Book 001" (buffer-string))))))
+        (execute-kbd-macro (kbd "/ RET")))
+      (should (< (nth 0 seen) 200))
+      (should (equal (nth 1 seen) mark))
+      (should (nth 2 seen))
+      (setq before (funcall places))
+      (cl-letf (((symbol-function 'romacs-list-rows-show-first) (lambda () (goto-char (point-min)) (signal 'quit nil))))
+        (library-ui-tests--keys "/"))
+      (should (equal (funcall places) before)))))
+
 (ert-deftest library-ui-a-search-that-was-quit-stays-so ()
   "Also when its last key was not painted yet, and so not looked for."
   (library-ui-tests--with (library-ui-tests--books 4)
@@ -499,6 +520,79 @@ Idle timers run in no batch session by themselves."
       (should asked)
       ;; One after another the same is one input asked for twice.
       (should-not (cl-loop for (one two) on asked thereis (equal one two))))))
+
+;; Defect: a search opened again lists what it already says, or, as other styles
+;; are asked where its own has nothing, all there is.
+(ert-deftest library-ui-a-known-value-is-offered-nothing ()
+  (library-ui-tests--with '(("demo:one" "One" :type book) ("demo:two" "Two" :type audiobook))
+    (cl-flet ((offered (text at)
+                (let ((all (completion-all-completions text #'library-ui-search--table nil at '(metadata (category . library-query)))))
+                  (when (consp all) (setcdr (last all) nil) (mapcar #'substring-no-properties all)))))
+      (should (equal (sort (offered "type:boo" 8)) '("audiobook" "book")))
+      (dolist (at '(7 9)) (should-not (offered "type:book" at)))
+      (should-not (offered "type:Book x" 9)))))
+
+(defun library-ui-tests--input ()
+  "The input as it shows, with the strings drawn round it, and what of it the
+cursor is on."
+  (let ((shown "") (cursor nil))
+    (cl-loop for at from (minibuffer-prompt-end) to (point-max)
+             for strings = (append (mapcar (lambda (o) (and (= (overlay-end o) at) (overlay-get o 'after-string))) (overlays-in (1- at) at))
+                                   (mapcar (lambda (o) (and (= (overlay-start o) at) (overlay-get o 'before-string))) (overlays-in at (1+ at))))
+             do (dolist (string (delq nil strings))
+                  (when (and (= at (point)) (not cursor) (get-text-property 0 'cursor string)) (setq cursor (length shown)))
+                  (setq shown (concat shown string)))
+             (when (and (= at (point)) (not cursor)) (setq cursor (length shown)))
+             (setq shown (concat shown (buffer-substring-no-properties at (min (point-max) (1+ at))))))
+    (list (substring-no-properties shown) cursor)))
+
+;; Defect: the words move as the field is opened, or the cursor is beside the
+;; blank that ends a box, and not the letter that was typed.
+(ert-deftest library-ui-a-search-is-drawn-in-its-input-as-at-rest ()
+  (library-ui-tests--with '(("demo:one" "Some One" :type book :tags ("topic")))
+    (let ((seen nil))
+      (minibuffer-with-setup-hook
+          (lambda ()
+            (push (library-ui-tests--input) seen)
+            (local-set-key [f5] (lambda () (interactive) (push (library-ui-tests--input) seen))))
+        (library-ui-tests--keys "/ some SPC type:book SPC tag:topic <f5> C-a M-f <f5> C-f <f5> M-f M-f <f5> RET"))
+      (pcase-let ((`(,after ,start ,before ,end (,empty 0)) seen) (line " some  type:book   tag:topic "))
+        (should (string-search (car end) (buffer-string)))
+        (should (equal (list end before start after)
+                       (list (list (substring line 1) 27) (list (substring line 1) 4) (list (substring line 1) 6) (list (substring line 1) 15))))
+        (should (equal empty "type:book tag:topic …"))))))
+
+;; Defect: a prompt from a search opens over the Library's field too, and so does
+;; every prompt after it.
+(ert-deftest library-ui-a-prompt-from-a-search-has-a-place-of-its-own ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let* ((enable-recursive-minibuffers t) (places nil)
+           (note (lambda () (push (functionp (bound-and-true-p romacs-complete-position)) places)))
+           (minibuffer-setup-hook (append minibuffer-setup-hook (list note))))
+      (minibuffer-with-setup-hook
+          (lambda ()
+            (local-set-key [f5] (lambda () (interactive) (read-string "Another: ") (funcall note))))
+        (library-ui-tests--keys "/ <f5> RET RET"))
+      (library-ui-tests--keys "M-: 1 RET")
+      (should (equal (nreverse places) '(t nil t nil))))))
+
+;; Defect: the header says RET opens the row that seems selected, while it ends
+;; the search; or neither comes back when that ends as it began.
+(ert-deftest library-ui-a-search-has-the-keys-while-it-is-typed ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let ((window (selected-window)) (seen nil))
+      (cl-flet ((shown () (with-selected-window window
+                            (list (substring-no-properties (library-ui--header)) (and (library-ui-tests--boxed-p window) t)))))
+        (dolist (keys '("M-<" "/ type:book RET"))
+          (library-ui-tests--keys keys)
+          (dolist (end '("RET" "C-g"))
+            (let ((before (shown)))
+              (should (nth 1 before))
+              (minibuffer-with-setup-hook (:append (lambda () (setq seen (shown))))
+                (library-ui-tests--keys (concat "/ " end)))
+              (should (string-search " keep · C-g cancel" (car seen)))
+              (should-not (cadr seen))
+              (should (equal (shown) before)))))))))
 
 ;; Defect: the input opens near the top of the frame, or over another window's
 ;; search line.  Batch draws no box, so where one is has its own test.

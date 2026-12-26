@@ -274,9 +274,12 @@ WHOLE is `library-ui-preview-lines''s."
 (defun library-ui--reach-search ()
   "Bring the selected window to its start if its search line is out of sight."
   (unless (library-ui-search-place (selected-window))
-    (library-ui-first)
-    (set-window-start nil (point-min))
-    (romacs-list-highlight)))
+    (if (library-ui--results-p) (romacs-list-rows-show-first) (library-ui-first))))
+
+(defun library-ui--placeholder ()
+  "What the search line says while nothing is searched."
+  (if (and (library-ui--results-p) (string-empty-p (library-ui--screen-text library-ui--now))) "All"
+    (library-ui-home--example (library-ui--facts))))
 
 (defun library-ui-filter (&optional text)
   "Search the Library, from TEXT or what is searched now: what is found
@@ -286,21 +289,24 @@ where it was, with what changed in the Library since."
   (interactive nil library-ui-mode)
   (let ((screen (current-buffer)) (before (library-ui--copy library-ui--now))
         (places (library-ui--places)) (done nil))
-    (library-ui--reach-search)
-    (unwind-protect
-        (let ((text (library-ui-search-read
-                     (or text (library-ui--screen-text before))
-                     (lambda (text at)
-                       (when (buffer-live-p screen)
-                         (with-current-buffer screen (library-ui--typed text at)))))))
-          (setq done (not (equal (string-trim text) (string-trim (library-ui--screen-text before)))))
-          (when (and done (buffer-live-p screen))
-            (with-current-buffer screen (library-ui--typed (string-trim text) nil))))
-      (unless (or done (not (buffer-live-p screen)))
-        (with-current-buffer screen
-          (setf (library-ui--screen-facts before) (library-ui--screen-facts library-ui--now)
-                library-ui--now before)
-          (library-ui--draw places))))))
+    (cl-flet ((there (function)
+                (lambda (&rest arguments)
+                  (when (buffer-live-p screen) (with-current-buffer screen (apply function arguments))))))
+      (unwind-protect
+          (progn
+            (library-ui--reach-search)
+            (let ((text (string-trim
+                         (library-ui-search-read (or text (library-ui--screen-text before))
+                                                 (there #'library-ui--typed) (there #'library-ui--placeholder)))))
+              (setq done (not (equal text (string-trim (library-ui--screen-text before)))))
+              (when done (funcall (there #'library-ui--typed) text nil))))
+        (unless done (funcall (there #'library-ui--back) before places))))))
+
+(defun library-ui--back (before places)
+  "Show BEFORE, a `library-ui--screen', again, the windows at PLACES."
+  (setf (library-ui--screen-facts before) (library-ui--screen-facts library-ui--now)
+        library-ui--now before)
+  (library-ui--draw places))
 
 (defun library-ui-home ()
   "Show the Library's Home."
@@ -517,25 +523,34 @@ line: the name's icon, lock and box, and the gaps between them.")
                                             (string-width (buffer-name))
                                             library-ui--header-taken)))))
 
+(defun library-ui--keys ()
+  "The commands the header line gives the keys of, as `romacs-key-hints' has them."
+  (cond ((library-ui--results-p)
+         `((library-ui-open . "open") (library-ui-filter . "search")
+           (library-ui-home . "home") (library-ui-toggle-preview . ,(if library-ui--telling "hide preview" "preview"))
+           (quit-window . "quit")))
+        ((library-ui--empty-p)
+         `((library-ui-open . "open") (library-ui-add . "add")
+           ,@(unless (library-refreshing-p) '((library-ui-refresh . "refresh")))
+           (quit-window . "quit")))
+        (t '((library-ui-open . "open") (library-ui-filter . "search")
+             (library-ui-refresh . "refresh") (quit-window . "quit")))))
+
 (defun library-ui--header ()
-  "The header line: the search once it is out of sight, and the keys to know."
-  (let ((hints
-         (romacs-key-hints-after
-          " "
-          (cond ((library-ui--results-p)
-                 `((library-ui-open . "open") (library-ui-filter . "search")
-                   (library-ui-home . "home") (library-ui-toggle-preview . ,(if library-ui--telling "hide preview" "preview"))
-                   (quit-window . "quit")))
-                ((library-ui--empty-p)
-                 `((library-ui-open . "open") (library-ui-add . "add")
-                   ,@(unless (library-refreshing-p) '((library-ui-refresh . "refresh")))
-                   (quit-window . "quit")))
-                (t '((library-ui-open . "open") (library-ui-filter . "search")
-                     (library-ui-refresh . "refresh") (quit-window . "quit"))))
-          'library-ui-muted)))
+  "The header line: the search once it is out of sight, and the keys to know,
+which are the search's while that is typed."
+  (let ((hints (or (library-ui-search-keys)
+                   (romacs-key-hints-after " " (library-ui--keys) 'library-ui-muted))))
     (if-let* ((search (library-ui--header-search hints)))
         (concat " " search "  " hints)
       hints)))
+
+(defun library-ui--selection (row)
+  "The box of ROW, the result at point; none in the window a search is typed
+over, whose keys are the search's."
+  (let ((window (car library-ui-search-reading)))
+    (unless (and (window-live-p window) (= (point) (window-point window)))
+      (library-ui-results-box row))))
 
 (defun library-ui--none ()
   "What the list says when it has no row."
@@ -577,7 +592,7 @@ closed."
   (setq-local line-spacing library-ui--spacing)
   (setq library-ui--now (library-ui--screen))
   (setq-local romacs-list-multiline t
-              romacs-list-selection-box #'library-ui-results-box
+              romacs-list-selection-box #'library-ui--selection
               romacs-list-rows-columns '(("Item" 1 nil))
               romacs-list-rows-limit library-ui-filter-limit
               romacs-list-rows-slice 10

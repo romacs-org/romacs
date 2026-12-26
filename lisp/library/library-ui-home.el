@@ -409,12 +409,13 @@ A stop that is no more is taken for the one where it was."
     overlay))
 
 (defun library-ui-home-highlight ()
-  "Show in each window on Home the stop it is at, and nothing in any other."
+  "Show in each window on Home the stop it is at, and nothing in any other,
+nor in one a search is typed over."
   (let ((before library-ui-home--shown))
     (setq library-ui-home--shown
           (cl-loop for window in (and library-ui-home--grid (get-buffer-window-list nil nil t))
                    for at = (if (eq window (selected-window)) (point) (window-point window))
-                   when (library-ui-home-stop at)
+                   when (and (library-ui-home-stop at) (not (eq window (car library-ui-search-reading))))
                    collect (cons window (library-ui-home--show window at (alist-get window before)))))
     (pcase-dolist (`(,window . ,overlay) before)
       (unless (assq window library-ui-home--shown) (delete-overlay overlay)))))

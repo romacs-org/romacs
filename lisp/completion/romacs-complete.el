@@ -629,9 +629,11 @@ Restore the outer panel before its minibuffer becomes current again."
       (pcase (romacs-complete--outer-panel depth)
         (`(,mini . ,candidates)
          (with-current-buffer mini
+           ;; Its place too: the frame may have another size since.
+           (romacs-complete--prompt-clear-metrics)
            (when (romacs-complete--prompt-only-p mini)
              (romacs-complete--prompt-record romacs-complete--layer mini))
-           (romacs-complete--show candidates (length romacs-complete--lines)
+           (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
                                   romacs-complete--current-line)
            (romacs-complete--preview)))
         (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
