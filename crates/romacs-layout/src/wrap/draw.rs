@@ -35,7 +35,8 @@ impl Walk<'_> {
 
     /// The width the cursor takes on this character. OPS is present
     /// only when the character is in view and the caller wants its ink.
-    pub(super) fn draw(&mut self, item: &Character, (x, cut): (f32, f32), width: f32, byte: Option<u32>,
+    /// CUT and OVER are what is left and right of the room for its line.
+    pub(super) fn draw(&mut self, item: &Character, (x, (cut, over)): (f32, (f32, f32)), width: f32, byte: Option<u32>,
                        mut ops: Option<&mut Vec<Op>>, images: &mut Vec<(usize, f32)>) -> f32 {
         let (slot, height, lead) = (item.slot, item.height, item.step.lead);
         let (fill, ink) = (Fill::Background(slot), Ink::Face(slot));
@@ -63,8 +64,8 @@ impl Walk<'_> {
             }
             Shown::Image(image) => {
                 if let Some(ops) = ops {
-                    let image = crate::ink::crop_image(*image, cut);
-                    self.image(&image, item, x + cut, width - cut, ops, images);
+                    let image = crate::ink::crop_image(*image, (cut, over));
+                    self.image(&image, item, x + cut, width - cut - over, ops, images);
                 }
                 width
             }

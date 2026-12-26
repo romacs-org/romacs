@@ -74,7 +74,7 @@ pub(crate) struct ShownText {
     /// The characters shown as images, in byte order.
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
     pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
-    pub(super) blocks: Vec<romacs_layout_input::Block>,
+    pub(crate) blocks: Vec<romacs_layout_input::Block>,
     pub(super) films: Vec<romacs_layout_input::FilmRun>,
     pub(super) wrap_flips: Vec<usize>,
     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
@@ -475,9 +475,11 @@ impl Vm {
         let labels = question.labels;
         let mut shown = self.shown_from(window, &walk, question)?;
         self.row_prefixes(window, buffer, labels, width, &mut shown)?;
-        // A span asks where text is, and blocks move none.
-        if asked.is_none() { self.row_blocks(window, buffer, &mut shown)?; }
-        if asked.is_none() { self.display_state.faces.note_shown(self.window(window)?.id, &shown); }
+        // A span asks where text is, and only a box with room moves any.
+        if asked.is_some() { self.row_rooms(window, buffer, &mut shown)?; } else {
+            self.row_blocks(window, buffer, &mut shown)?;
+            self.display_state.faces.note_shown(self.window(window)?.id, &shown);
+        }
         self.keep_walk(window, walk)?;
         if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), at, width, &shown)?; }
         Ok(shown)

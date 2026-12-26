@@ -1,6 +1,7 @@
 //! Boxes behind stretches of a window's text (the `romacs-block`
-//! property). They paint and measure nothing: no row knows of them.
-use crate::FaceHandle;
+//! property). The room they keep free (`rooms.rs`) is all that a row knows
+//! of them.
+use crate::{BoxRoom, FaceHandle};
 use std::ops::Range;
 
 /// How wide a block's box is.
@@ -38,6 +39,8 @@ pub struct Block {
     /// down, over a blank row shown. Negative, how far it stands inside
     /// them.
     pub bleed: (f32, [f32; 2]),
+    /// What it keeps free inside its box and around it.
+    pub room: BoxRoom,
     /// Where hairlines in the edge's colour go down the whole box, over the
     /// boxes nested in it: from where `left` is measured.
     pub columns: Vec<f32>,

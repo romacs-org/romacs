@@ -113,7 +113,7 @@ impl Screen {
     /// cells put it up to half a cell left of the wordmark's.
     fn centre(&mut self, width: usize) {
         let space = i64::from(self.cols) - i64::try_from(width).unwrap_or(i64::MAX);
-        let width = StretchWidth::AlignTo(space.max(0) * i64::from(self.char_width) / 2);
+        let width = StretchWidth::AlignTo(space.max(0) * i64::from(self.char_width) / 2, romacs_layout_input::AlignEdge::Left);
         self.stretches.push(Stretch { byte: self.text.len(), width, tree: None, rule: None });
         self.text.push(' ');
     }
