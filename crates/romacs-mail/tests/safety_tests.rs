@@ -4,7 +4,7 @@
 use romacs_mail::client::MailClient;
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::schema::open_writer;
-use crate::apply_tags;
+use crate::tagging::apply_tags;
 use romacs_mail::maildir::{list_message_files, stage_delivery};
 use romacs_mail::model::MailConfig;
 use romacs_mail::server::{ServerPaths, start_server};

@@ -131,7 +131,8 @@ impl Vm {
         if !self.quit_poll_due() && !crate::host::user_signal_waiting(self.debug_event_mask()) {
             return (None, false);
         }
-        let (escape, expired) = self.maybe_quit_taking(QuitSignal::take_one);
+        self.take_debug_event();
+        let (escape, expired) = self.pending_quit_taking(QuitSignal::take_one);
         (escape.map(|e| self.quit_as_fault(e)), expired)
     }
 
@@ -213,14 +214,19 @@ impl Vm {
     /// GNU's would, inside the handlers around the form's reach or around
     /// the load, and its escape propagates to them.
     pub(crate) fn maybe_quit(&mut self) -> Option<Escape> {
-        self.maybe_quit_taking(QuitSignal::take).0
+        if self.mutator.quit.busy() { self.take_debug_event(); }
+        self.pending_quit()
     }
 
-    fn maybe_quit_taking(&mut self, take: fn(&QuitSignal) -> u32) -> (Option<Escape>, bool) {
+    /// [`Self::maybe_quit`], but for a debug event, which stays waiting.
+    pub(crate) fn pending_quit(&mut self) -> Option<Escape> {
+        self.pending_quit_taking(QuitSignal::take).0
+    }
+
+    fn pending_quit_taking(&mut self, take: fn(&QuitSignal) -> u32) -> (Option<Escape>, bool) {
         if !self.mutator.quit.busy() {
             return (None, false);
         }
-        self.take_debug_event();
         if self.mutator.quit.take_force_quit() {
             self.set_quit_variable("inhibit-quit", Value::NIL);
         }
@@ -241,7 +247,7 @@ impl Vm {
         let [flag, inhibit, throw_on_input] = self.quit_variables();
         if flag == Value::NIL && throw_on_input != Value::NIL && self.ui.input_pending() {
             self.set_quit_variable("quit-flag", throw_on_input);
-            let (escape, next_expired) = self.maybe_quit_taking(take);
+            let (escape, next_expired) = self.pending_quit_taking(take);
             return (escape, expired || next_expired);
         }
         if flag == Value::NIL || inhibit != Value::NIL {
@@ -299,12 +305,20 @@ impl Vm {
     /// last look, from a busy evaluator's safepoint or a read's wait: one
     /// whose event `debug-on-event` names is taken and quits into the
     /// debugger ([`Self::debug_event`]); any other stays an input event for
-    /// the next read. Whether one was taken.
+    /// the next read. Whether one was taken. While a parked prompt owns the
+    /// input a debugger here could not read: the signal only quits, and
+    /// waits on for the prompt ([`Self::run_debug_event`]).
     pub(crate) fn take_debug_event(&mut self) -> bool {
         // A second mutator leaves the process's signals to its own one.
         if !self.mutator.process_signals { return false; }
+        let mask = self.debug_event_mask();
         crate::host::clear_user_signal_arrival();
-        let taken = crate::host::take_user_signals(self.debug_event_mask());
+        if self.parked_prompt().is_some() {
+            let quits = crate::host::user_signal_waiting(mask);
+            if quits { self.force_quit_flag(); }
+            return quits;
+        }
+        let taken = crate::host::take_user_signals(mask);
         if taken {
             self.debug_event();
         }
@@ -312,27 +326,41 @@ impl Vm {
     }
 
     /// Whether a user signal `debug-on-event` names waits, for a host's own
-    /// loop, which then runs it ([`Self::run_debug_event`]) before any other
-    /// Lisp: an engine takes it as it is entered, outside what its form catches.
+    /// loop, which then runs it ([`Self::run_debug_event`]).
     pub fn debug_event_waiting(&self) -> bool {
-        crate::host::user_signal_waiting(self.debug_event_mask())
+        crate::host::user_signal_waiting(self.debug_event_names())
     }
 
-    /// Enter the debugger for the user signal that waits, if one does, as
-    /// `read_char`'s wait would, where a throw to `top-level` is caught.
+    /// The user signal that waits enters the debugger, as `read_char`'s wait
+    /// would. While a prompt's turn waits the input is its own, and so is
+    /// the debugger's: its wait ends in the quit that enters it.
     ///
     /// # Errors
     /// Any signal but its quit, which is the next key (`Vm::eval_as_wait`).
     pub fn run_debug_event(&mut self) -> crate::Result<()> {
-        crate::host::clear_user_signal_arrival();
-        if !crate::host::take_user_signals(self.debug_event_mask()) { return Ok(()); }
+        if self.parked_prompt().is_some() {
+            crate::host::clear_user_signal_arrival();
+            if let Some((_, root)) = self.blocked_prompt() { self.quit_prompt_wait(root); }
+            return Ok(());
+        }
+        // GNU's `quit-flag' holds one quit: a C-g before it is this one.
+        self.take_quit_key();
         self.eval_as_wait("(romacs--host-turn 'romacs--debug-event)").map(drop)
     }
 
-    /// The user signals `debug-on-event` names, as a mask of
-    /// `host::USER_SIGNAL_NAMES`: what a native probe stops for. None for a
-    /// mutator that is not its process's own (`Mutator::process_signals`).
+    /// The user signals that quit here, as a mask of
+    /// `host::USER_SIGNAL_NAMES`: what a native probe stops for. Those
+    /// `debug-on-event` names, but none for a mutator that is not its
+    /// process's own (`Mutator::process_signals`), nor once the one waiting
+    /// is the parked prompt's ([`Self::run_debug_event`]).
     pub(crate) fn debug_event_mask(&self) -> u8 {
+        let mask = self.debug_event_names();
+        let prompts = self.parked_prompt().is_some() && !crate::host::user_signal_arrived()
+            && crate::host::user_signal_waiting(mask);
+        if prompts { 0 } else { mask }
+    }
+
+    fn debug_event_names(&self) -> u8 {
         if !self.mutator.process_signals { return 0; }
         let [variable, events @ ..] = [Known::DebugOnEvent, Known::Sigusr2, Known::Sigusr1].map(|k| self.known_captured(k));
         let value = self.var(variable);
@@ -342,7 +370,7 @@ impl Vm {
     /// Whether `debug-on-event` names EVENT.
     pub(crate) fn debugs_on(&self, event: &str) -> bool {
         crate::host::USER_SIGNAL_NAMES.iter().position(|&name| name == event)
-            .is_some_and(|i| self.debug_event_mask() & 1 << i != 0)
+            .is_some_and(|i| self.debug_event_names() & 1 << i != 0)
     }
 
     /// keyboard.c `handle_user_signal`'s "enter the debugger in many ways":
@@ -351,6 +379,11 @@ impl Vm {
     pub(crate) fn debug_event(&mut self) {
         self.set_quit_variable("debug-on-next-call", Value::TRUE);
         self.set_quit_variable("debug-on-quit", Value::TRUE);
+        self.force_quit_flag();
+    }
+
+    /// A quit pending at once, `inhibit-quit` or not.
+    fn force_quit_flag(&mut self) {
         self.set_quit_variable("inhibit-quit", Value::NIL);
         self.set_quit_variable("quit-flag", Value::TRUE);
     }

@@ -372,9 +372,7 @@ impl Vm {
             return false;
         }
         let Ok(message) = self.current_message() else { return false };
-        let level = self.slot("romacs--minibuf-level");
-        message == shown || self.variable_value(level).ok()
-            .and_then(Value::integer_value).is_some_and(|depth| depth > 0)
+        message == shown || self.minibuffer_level() > 0
     }
 
     fn echo_functions_original(&self) -> bool {
