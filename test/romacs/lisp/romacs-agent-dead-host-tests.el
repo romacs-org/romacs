@@ -482,24 +482,24 @@ done
           (unless (eql pid old) (signal-process pid 'SIGTERM)))))))
 
 (ert-deftest romacs-agent-dead-host-exit-before-resumed-message ()
-  (romacs-agent-dead-host-tests--with
-   'claude (format "while read -r line; do case $line in *'\"go\"'*) echo '%s';; esac; done"
-                   (cdar romacs-agent-dead-host-tests--done))
+  (romacs-agent-dead-host-tests--with 'claude
+   (format "while read -r line; do case $line in *'\"go\"'*) echo '%s';; esac; done" (cdar romacs-agent-dead-host-tests--done))
    (lambda (run)
-     (romacs-agent-dead-host-tests--resuming
-      run
+     (romacs-agent-dead-host-tests--resuming run
       (lambda (session)
-        (with-temp-file romacs-agent-claude-program (insert "#!/bin/sh\nexit 1\n"))
+        (with-temp-file romacs-agent-claude-program (insert "#!/bin/sh\ngrep -q '\"type\":\"finish\"'\nexit 1\n"))
         (romacs-agent-dead-host-tests--prompt run 'claude)
         (romacs-agent-dead-host-tests--wait "answer" (lambda () (romacs-agent-dead-host-tests--wakes run)))
         (setf (romacs-agent-dead-host-tests--wakes run) nil)
         (romacs-agent-stop session 'reaped)
         (delete-process (romacs-agent-dead-host-tests--host run))
         (romacs-agent-dead-host-tests--settle)
-        (let ((parent (romacs-agent-get (plist-get (romacs-agent-options session) :parent))))
-          (romacs-agent-tools--message-to parent session "one more" "auto"))
+        (romacs-agent-tools--message-to (romacs-agent-get (plist-get (romacs-agent-options session) :parent)) session "one more" "auto")
+        (romacs-agent-dead-host-tests--wait "initialize" (lambda () (plist-get (romacs-agent-driver-state session) :initialize)))
+        (romacs-agent--line session (romacs-mcp--object "type" "finish"))
         (romacs-agent-dead-host-tests--wait "exit" (lambda () (eq (romacs-agent-state session) 'ended)))
         (romacs-agent-dead-host-tests--settle)
+        (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("one more")))
         (should (romacs-agent-failed session))
         (should (= (romacs-agent-dead-host-tests--told run) 1))
         (should (string-search "harness exited" (car (romacs-agent-dead-host-tests--wakes run)))))))))
