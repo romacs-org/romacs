@@ -944,5 +944,176 @@ time.sleep(30)
                 os.kill(pid, signal.SIGCONT)
 
 
+class StubbedERT(unittest.TestCase):
+    """What the runner says of a run its machine cannot do, on stub hosts alone."""
+    FULL = ('No space left on device', 'Disk quota exceeded')
+    REPORT = """ERT-SCOREBOARD {"event":"selected","names":["a"]}
+ERT-SCOREBOARD {"event":"started","test":"a"}
+ERT-SCOREBOARD {"event":"result","test":"a","outcome":"failed","as_expected":false,"vacuous_void_function":[]}
+Ran 1 tests, 0 results as expected, 1 unexpected (date, 0.001 sec)
+ERT-SCOREBOARD {"event":"done"}
+"""
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='romacs-ert-stub-')))
+        self.bin = self.home / 'gate'
+        self.bin.mkdir()
+        self.ran = self.home / 'ran'
+        # The machine's own PATH may have an installed Romacs on it.
+        self.path = self.home / 'path'
+        self.path.mkdir()
+        (self.path / 'cat').symlink_to(shutil.which('cat'))
+
+    def script(self, path, body):
+        path.write_text(f'#!/bin/sh\n{body}\n')
+        path.chmod(0o700)
+        return path
+
+    def host(self, said='', name='romacs-vm-gui'):
+        """A host that builds no world, and for a file says SAID after a failed test's report."""
+        (self.home / 'said').write_text(f'{said}\n{self.REPORT}')
+        return self.script(self.bin / name, f"""case "$*" in *--world-build*) exit 1;; esac
+echo ran >> '{self.ran}'
+cat '{self.home / 'said'}'
+exit 1""")
+
+    def suite(self, name='stub-tests.el', text=''):
+        path = self.home / name
+        path.write_text(f'(ert-deftest a () (should nil)) {text}\n')
+        return path
+
+    def companions(self, directory):
+        """Both programs of romacs-mcp in DIRECTORY, as new as the Lisp."""
+        for name in ('romacs-agent-host', 'romacs-mcp'):
+            self.script(directory / name, '[ "$*" = --clear-sockets ]')
+
+    def invoke(self, binary, suite, *args):
+        command = [sys.executable, str(ROOT / 'tools/test-ert'), '--binary', str(binary), '--file', str(suite),
+                   '--store', str(self.home / 'store'), *args]
+        env = {k: v for k, v in os.environ.items() if k not in ('MODULE', 'TEST_FILES', 'SELECTOR')}
+        env['PATH'] = str(self.path)
+        return subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+
+    def assert_refused(self, result, why):
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(why, result.stderr)
+        self.assertIn('cargo build --locked --profile gate -p romacs-mcp --bins', result.stderr)
+        self.assertFalse(self.ran.exists(), 'a suite ran without its companion')
+
+    def assert_ran(self, result):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('failing-files=1', result.stdout)
+
+    def test_a_companion_a_suite_starts_is_beside_the_host_and_as_new(self):
+        host, suite = self.host(), self.suite('romacs-agent-marks-reap-tests.el')
+        self.assert_refused(self.invoke(host, suite), 'romacs-agent-host is neither beside')
+        self.companions(self.bin)
+        # As the program of before --clear-sockets answered it.
+        self.script(self.bin / 'romacs-agent-host', 'echo "usage: romacs-agent-host --dir DIR" >&2; exit 1')
+        self.assert_refused(self.invoke(host, suite), 'does not take --clear-sockets')
+        self.assert_ran(self.invoke(host, self.suite('romacs-agent-relay-tests.el')))
+        self.ran.unlink()
+        self.companions(self.bin)
+        self.assert_ran(self.invoke(host, suite))
+
+    def test_a_suite_that_starts_sessions_needs_the_relay_too(self):
+        host, suite = self.host(), self.suite('romacs-agent-launch-tests.el')
+        self.assert_refused(self.invoke(host, suite), 'romacs-agent-host and romacs-mcp are neither beside')
+        self.companions(self.bin)
+        (self.bin / 'romacs-mcp').unlink()
+        self.assert_refused(self.invoke(host, suite), 'romacs-mcp is neither beside')
+        self.assert_ran(self.invoke(host, self.suite('romacs-agent-marks-reap-tests.el')))
+
+    def test_a_companion_on_path_serves_as_it_does_the_lisp(self):
+        self.companions(self.path)
+        self.assert_ran(self.invoke(self.host(), self.suite('romacs-agent-marks-reap-tests.el')))
+
+    def test_tests_named_by_a_selector_run_without_a_companion(self):
+        # One of them is of a build that lacks it.
+        host, suite = self.host(), self.suite('romacs-agent-launch-tests.el')
+        for whole in ('t', '(not (tag :unstable))'):
+            self.assert_refused(self.invoke(host, suite, '--selector', whole), 'romacs-agent-host')
+        self.assert_ran(self.invoke(host, suite, '--selector', 'romacs-agent-launch-a-missing-companion-is-an-error'))
+
+    def test_the_rebuild_names_the_profile_the_host_was_built_with(self):
+        rebuild = runpy.run_path(str(ROOT / 'tools/test-ert'))['companion_rebuild']
+        for built, profile in (('debug', 'dev'), ('gate', 'gate'), ('release-dist', 'release-dist'),
+                               ('release-pgo', 'release-pgo'), ('profiling', 'profiling'), ('bin', 'PROFILE')):
+            self.assertIn(f'--profile {profile} ', rebuild(Path('/target', built, 'romacs-vm-gui')))
+
+    def test_no_companion_is_asked_of_other_suites_or_hosts(self):
+        self.assert_ran(self.invoke(self.host(), self.suite()))
+        self.assert_ran(self.invoke(self.host(name='emacs'), self.suite('romacs-agent-marks-reap-tests.el')))
+
+    def test_a_host_out_of_storage_is_incomplete_and_says_where(self):
+        for words in self.FULL:
+            with self.subTest(words=words):
+                result = self.invoke(self.host(f'(file-error "Write error" "{words}")'), self.suite())
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('failing-files=0 timeouts=0 incomplete=1', result.stdout)
+                self.assertRegex(result.stderr, f'ERT incomplete: .*{words}.*TMPDIR=/var/tmp')
+
+    def test_a_suite_that_stages_a_full_disk_still_fails(self):
+        words = self.FULL[0]
+        suite = self.suite(text=f'(signal (quote file-error) (list "Writing" "{words}"))')
+        self.assert_ran(self.invoke(self.host(f'(file-error "Writing" "{words}")'), suite))
+        # Staging one shows nothing of the other.
+        result = self.invoke(self.host(f'(file-error "Writing" "{words}")\n(file-error "Writing" "{self.FULL[1]}")'), suite)
+        self.assertRegex(result.stderr, f'ERT incomplete: .*{self.FULL[1]}')
+
+    def test_a_home_that_takes_no_more_is_incomplete_whatever_the_host_said(self):
+        # Its output is in that HOME too: cut short, it need not say why.
+        fault = runpy.run_path(str(ROOT / 'tools/test-ert'))['storage_fault']
+        suite = self.suite(text=self.FULL[0])
+        self.assertIsNone(fault(suite, '', self.home))
+        for number, caught in ((errno.ENOSPC, True), (errno.EDQUOT, True), (errno.EACCES, False)):
+            with self.subTest(number=number), patch.object(
+                    tempfile, 'TemporaryFile', side_effect=OSError(number, os.strerror(number))):
+                self.assertEqual(fault(suite, '', self.home), os.strerror(number) if caught else None)
+
+    def test_asking_a_home_for_space_writes_through_no_link_in_it(self):
+        fault = runpy.run_path(str(ROOT / 'tools/test-ert'))['storage_fault']
+        home, kept = self.home / 'suite-home', self.home / 'kept'
+        home.mkdir()
+        kept.write_text('kept')
+        (home / 'space').symlink_to(kept)
+        self.assertIsNone(fault(self.suite(), '', home))
+        self.assertEqual(kept.read_text(), 'kept')
+        self.assertEqual([p.name for p in home.iterdir()], ['space'])
+
+    def test_no_storage_for_the_logs_is_incomplete(self):
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        logs, mkdir = self.home / 'logs', Path.mkdir
+
+        def full(path, *args, **kwargs):
+            if path == logs:
+                raise OSError(errno.EDQUOT, os.strerror(errno.EDQUOT), str(path))
+            mkdir(path, *args, **kwargs)
+
+        argv = ['test-ert', '--binary', str(self.host()), '--file', str(self.suite()), '--logs', str(logs)]
+        with (patch.object(sys, 'argv', argv), patch.dict(os.environ), patch.object(Path, 'mkdir', full),
+              patch('sys.stdout', io.StringIO()), patch('sys.stderr', new_callable=io.StringIO) as said):
+            self.assertEqual(runner['main'](lambda: None), 2)
+        self.assertRegex(said.getvalue(), f'ERT incomplete: .*Disk quota exceeded.*free space in {logs}')
+
+    def test_a_runner_out_of_storage_is_incomplete(self):
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        suite, host = self.suite(), self.host()
+        run = (suite, "'t", self.home / 'suites.eld', host, 60, [], None, [], str(self.home), False, lambda: None)
+        argv = ['test-ert', '--binary', str(host), '--file', str(suite), '--store', str(self.home / 'store')]
+        for number in (errno.ENOSPC, errno.EDQUOT):
+            full = OSError(number, os.strerror(number))
+            with self.subTest(number=number), patch.object(tempfile, 'TemporaryDirectory', side_effect=full):
+                result = runner['run_suite'](*run)
+                self.assertEqual((result['status'], result['path']), ('incomplete', suite))
+                self.assertRegex(result['reason'], f'{os.strerror(number)}.*TMPDIR=/var/tmp')
+                with (patch.object(sys, 'argv', argv), patch.dict(os.environ), patch('sys.stdout', io.StringIO()),
+                      patch('sys.stderr', new_callable=io.StringIO) as said):
+                    self.assertEqual(runner['main'](lambda: None), 2)
+                self.assertRegex(said.getvalue(), f'ERT incomplete: .*{os.strerror(number)}.*TMPDIR=/var/tmp')
+        with patch.object(tempfile, 'TemporaryDirectory', side_effect=PermissionError(errno.EACCES, 'no')):
+            self.assertRaises(PermissionError, runner['run_suite'], *run)
+
+
 if __name__ == '__main__':
     unittest.main()
