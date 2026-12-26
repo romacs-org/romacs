@@ -13,7 +13,8 @@
 ;; `documents-open-study-sources' opens one of them at its first page, and
 ;; while `documents-study-mode' is on its pages are a set the view steps
 ;; through (`documents-page-set-next').  A source is a document link (file:,
-;; docview:, pdfview:) or an id: link to a heading that links to one.
+;; docview:, pdfview:), a library: link to one the Library has, wherever it
+;; is now, or an id: link to a heading that links to a document.
 ;; In Org, opening a link of the property (a click, or `org-open-at-point')
 ;; opens that source at its pages.
 
@@ -22,6 +23,7 @@
 (require 'cl-lib)
 (require 'documents)
 
+(declare-function library-link-target "library" (link))
 (declare-function org-entry-get "org" (epom property &optional inherit literal-nil))
 (declare-function org-id-find "org-id" (id &optional markerp))
 (declare-function org-end-of-subtree "org" (&optional invisible-ok to-heading element))
@@ -87,11 +89,34 @@ PAGES keep the order their source lists them in, as do the steps."
            (let ((default-directory (file-name-directory file)))
              (documents-study--linked-document (save-excursion (org-end-of-subtree t t))))))))))
 
+(defun documents-study--field (name fields regexp)
+  "The number NAME has in FIELDS, a Library link's, or nil if it is not there.
+Unless it is there once and matches REGEXP it is a user error."
+  (pcase (seq-filter (lambda (field) (equal (car field) name)) fields)
+    ('nil nil)
+    ((and `((,_ . ,text)) (guard (string-match-p regexp text))) (string-to-number text))
+    (_ (user-error "Not one %s: %s" name (mapconcat (lambda (field) (concat (car field) "=" (cdr field))) fields "&")))))
+
+(defun documents-study--library-place (link)
+  "Where LINK, the part of a link after library:, leads: (FILE PAGE Y), or nil.
+Nil if the Library has no such item or it is no document.  One that cannot be
+read is a user error: what else was once at its path is not what LINK cites."
+  (require 'library)
+  (pcase-let* ((`(,(map :path :title) . ,fields) (library-link-target link)))
+    (when (and path (file-name-absolute-p path)
+               (member (downcase (or (file-name-extension path) "")) documents-extensions))
+      (let ((page (documents-study--field "page" fields "\\`0*[1-9][0-9]*\\'"))
+            (top (documents-study--field "top" fields "\\`-?[0-9]+\\(?:\\.[0-9]+\\)?\\(?:e[-+]?[0-9]+\\)?\\'")))
+        (when (and top (not page)) (user-error "A link down a page names no page: %s" link))
+        (unless (documents-viewable-p path) (user-error "Cannot read %s at %s" title (abbreviate-file-name path)))
+        (list path page (and top (> top 0) top))))))
+
 (defun documents-study-link-place (link)
   "Where the Org link target LINK leads: (FILE PAGE Y), or nil.
 PAGE and Y are the link's own, as docview:FILE::PAGE++Y names them, or nil."
   (cond ((string-match "\\`id:\\(.+\\)\\'" link)
          (when-let* ((file (documents-study--id-file (match-string 1 link)))) (list file nil nil)))
+        ((string-prefix-p "library:" link) (documents-study--library-place (string-remove-prefix "library:" link)))
         ((string-match "\\`\\(?:file\\|docview\\|pdfview\\):\\(.+\\)\\'" link)
          (pcase-let ((`(,file ,page ,y) (documents-link-target (match-string 1 link))))
            (list (expand-file-name file) page y)))
