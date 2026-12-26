@@ -82,6 +82,8 @@ impl Resume {
     /// The caller reads its text, where a quit can land, before the change
     /// starts, and sets `deactivate-mark` itself once it does.
     fn scans_first(self) -> bool { matches!(self, Self::PropertyEdit | Self::CasifyEdit | Self::SubstEdit) }
+    /// The primitive has more to do in its buffer after this change's hooks.
+    fn edits_on(self) -> bool { !matches!(self, Self::Nil | Self::Saved | Self::CasifyInterrupted) }
     /// The value the primitive returns after this change, when it returns next.
     fn returns(self, caller: &[Value]) -> Option<Value> {
         match self {
@@ -517,11 +519,14 @@ fn overlay_next(cx: &mut Leaf<'_>, saved: &mut [Value], at: usize) -> Answer<Opt
 // After: signal_after_change.
 //
 // Registers, then the caller's own:
-//   [A-PHASE, A-RESUME, A-BEG, A-END, LENGTH, BEHIND, IN-FRONT, A-OVERLAYS]
+//   [A-PHASE, A-RESUME, A-BEG, A-END, LENGTH, BEHIND, IN-FRONT, A-OVERLAYS,
+//    A-BUFFER]
+// A-BUFFER is the change's: what is left to do after a hook is done there.
 const A_PHASE: usize = 0;
 const A_RESUME: usize = 1;
 const A_BEG: usize = 2;
-const A_WIDTH: usize = 8;
+const A_BUFFER: usize = 8;
+const A_WIDTH: usize = 9;
 
 const DEFER: i64 = 0;
 const DRAIN: i64 = 1;
@@ -541,8 +546,9 @@ pub(crate) fn after(cx: &mut Leaf<'_>, beg: i64, end: i64, length: i64, behind: 
     if !deferred && !cx.after_changes_pending()? && !after_has_lisp(cx, length == 0, behind, in_front, overlays)? {
         return Ok(Entered::Done(Value::NIL, Value::NIL));
     }
+    let buffer = cx.current_buffer()?;
     let mut saved = cx.step_vec(&[Value::expect_fixnum(if deferred { DEFER } else { DRAIN }), resume.code(),
-                                  Value::expect_fixnum(beg), Value::expect_fixnum(end), Value::expect_fixnum(length), behind, in_front, overlays]);
+                                  Value::expect_fixnum(beg), Value::expect_fixnum(end), Value::expect_fixnum(length), behind, in_front, overlays, buffer]);
     saved.extend_from_slice(caller);
     let entered = match after_run(cx, &mut saved)? {
         Some(step) => Entered::Called(step),
@@ -621,9 +627,12 @@ fn after_has_lisp(cx: &mut Leaf<'_>, insertion: bool, behind: Value, in_front: V
 
 fn after_called(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let mut saved = saved.to_vec();
+    let resume = Resume::of(saved[A_RESUME]);
+    // Not on in the next buffer when a hook killed this one.
+    if resume.edits_on() || saved[A_PHASE].integer_value() != Some(AFTER_DONE) { cx.return_to_buffer(saved[A_BUFFER])?; }
     match after_run(cx, &mut saved)? {
         Some(step) => Ok(step),
-        None => Resume::of(saved[A_RESUME]).then()(cx, Value::NIL, &saved[A_WIDTH..]),
+        None => resume.then()(cx, Value::NIL, &saved[A_WIDTH..]),
     }
 }
 

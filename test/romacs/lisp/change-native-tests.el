@@ -277,4 +277,34 @@
         (combine-after-change-calls (funcall (car case)))
         (should (equal heard (cdr case)))))))
 
+;; The parts left of an insertion or a translation are for its own buffer:
+;; they go there when an after-change hook leaves another current, and
+;; nowhere when it kills theirs.
+(ert-deftest change-native-later-parts-stay-in-their-buffer ()
+  (dolist (change (list (lambda () (insert "x" "y" ?z))
+                        (lambda () (translate-region 1 4 (concat (number-sequence 0 96) "ABC")))))
+    (dolist (kill '(nil t))
+      (with-temp-buffer
+        (insert "aaaaaa")
+        (let ((other (current-buffer)) (text (generate-new-buffer " *change-native-parts*" t)) (calls 0))
+          (unwind-protect
+              (with-current-buffer text
+                (insert "abc")
+                (goto-char 1)
+                (add-hook 'after-change-functions
+                          (lambda (&rest _)
+                            (setq calls (1+ calls))
+                            (set-buffer other)
+                            (if kill (kill-buffer text)))
+                          nil t)
+                (if kill
+                    (progn
+                      (should (equal (should-error (funcall change)) '(error "Marker does not point anywhere")))
+                      (should (= calls 1)))
+                  (funcall change)
+                  (should (= calls 3))
+                  (should (member (buffer-string) '("xyzabc" "ABC")))))
+            (if (buffer-live-p text) (kill-buffer text)))
+          (should (equal (with-current-buffer other (buffer-string)) "aaaaaa")))))))
+
 ;;; change-native-tests.el ends here
