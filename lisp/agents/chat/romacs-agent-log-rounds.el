@@ -79,7 +79,7 @@ call it is that call's, in its lines; else it opens a round, the one
 before it ended."
   (pcase-let* ((`(,parent . ,depth) (romacs-agent-log--where event))
                ;; One blank line before it: an arrival before ends in its own.
-               (said (concat (romacs-agent-log-rounds--head incoming (plist-get event :at)) "\n"
+               (said (concat (romacs-agent-log-rounds--head incoming (plist-get event :time)) "\n"
                              (romacs-agent-log-quote (or (plist-get incoming :text) "") depth) "\n"))
                (text (concat (if (and (not parent) (> romacs-agent-log--end (1+ (point-min))) (romacs-agent-log--blank-p)) "" "\n")
                              (if parent said (romacs-ui-on-block said (romacs-agent-log-rounds--report-box)))

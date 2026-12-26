@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
+(require 'romacs-agent-claude-history)
 (require 'cl-lib)
 (require 'romacs-agent-handoff)
 
@@ -69,6 +70,15 @@
     (should (equal (mapcar (lambda (i) (plist-get i :role)) items) '(user tool)))
     ;; The last request is the user's, not the wake.
     (should (string-match-p "User: do it" (romacs-agent-handoff-brief items "x" "Go." 40)))))
+
+(ert-deftest romacs-agent-handoff-a-notice-read-back-is-context ()
+  "One in Claude Code's transcript keeps its time and, handed on, all its words."
+  (let* ((text "Unit build.service ended: exit 0 (romacs_task_watch).\nLast lines of /tmp/log:\nok")
+         (line (json-parse-string (json-serialize `(:type "user" :timestamp "2026-12-26T12:00:00.000Z"
+                                                          :message (:role "user" :content ,text)))))
+         (events (romacs-agent-claude-history--events (list (cons '(0 . 0) line)))))
+    (should (equal (format-time-string "%F %T" (plist-get (car events) :time) t) "2026-12-26 12:00:00"))
+    (should (equal (romacs-agent-handoff-items events) `((:role tool :text ,text))))))
 
 (ert-deftest romacs-agent-handoff-messages-in-one-turn-keep-their-senders ()
   ;; romacs#405: a turn may take several sessions' messages; each is its

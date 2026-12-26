@@ -338,8 +338,9 @@ Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, n
 A failure answers its message, then a JSON diagnosis (failingForm, frames, likelyCause, nextStep, devGuideQuery). \
 failingForm can show fn(evaluated-args), a call preview that cannot be replayed as Lisp. \
 instance (from romacs_identity) is optional: across a Romacs restart a call is held, sent again if it never ran, or \
-answered what it did; never repeat blind after `outcome unknown' or `Romacs instance mismatch': call romacs_call_outcome."
- (romacs-mcp--schema '(("instance" . "string") ("code" . "string") ("budgetMs" . "integer")) '("code"))
+answered what it did; never repeat blind after `outcome unknown' or `Romacs instance mismatch': call romacs_call_outcome. \
+description: what it is for, in a few plain words; the user reads it in place of the code."
+ (romacs-mcp--schema '(("instance" . "string") ("code" . "string") ("description" . "string") ("budgetMs" . "integer")) '("code"))
  #'romacs-agent-tools--eval)
 
 (romacs-mcp-register-tool
