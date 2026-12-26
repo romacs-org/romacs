@@ -98,6 +98,49 @@
     (should-error (romacs-page-replace (romacs-page-section 'days "Days" 'wall nil)))
     (should-error (romacs-page-replace (romacs-page-section 'other "Other" 'rows (list (romacs-page-item 1 "One")))))))
 
+;; Defects: half a page after a quit, or after an error in what watches the
+;; text; one whose places are lost then; what follows it moved.
+(ert-deftest romacs-page-is-whole-after-a-write-that-stops ()
+  (let ((page (romacs-page-tests--page (romacs-page-tests--rows '(1 . "17") '(2 . "3") '(3)) (romacs-page-tests--chips "ash" "elm" "oak")))
+        (next (list (romacs-page-tests--rows '(3 . "8") '(4) '(1 . "19")) (romacs-page-tests--chips "fir" "oak"))))
+    (dolist (stop '(quit error))
+      (romacs-page-tests--with page
+        (let* ((before (buffer-string)) (there (split-window)) (deleted nil)
+               (stops (lambda (beg end gone) (when (and (= beg end) (> gone 0)) (setq deleted t) (signal stop nil)))))
+          (romacs-page-goto 'days 3)
+          (set-window-point there (romacs-page--find '(trees "elm")))
+          (set-window-start there (romacs-page--find '(trees)) t)
+          (dolist (write (cons (lambda () (romacs-page-show next)) (mapcar (lambda (section) (lambda () (romacs-page-replace section))) next)))
+            (setq deleted nil)
+            (add-hook 'after-change-functions stops nil t)
+            (should (eq stop (car (condition-case err (funcall write) ((quit error) err)))))
+            (remove-hook 'after-change-functions stops t)
+            (should deleted)
+            (should (equal-including-properties before (buffer-string)))
+            (should (equal (list (romacs-page-selected-name) (romacs-page-selected-name there)) '((days 3) (trees "elm"))))
+            (should (= (window-start there) (romacs-page--find '(trees)))))
+          (mapc #'romacs-page-replace next)
+          (should (equal (romacs-page-selected-name) '(days 3))))))))
+
+;; Defects: the part in view taken for all of a section, which is then there
+;; twice; an item out of view that cannot be written.
+(ert-deftest romacs-page-is-written-whole-while-narrowed ()
+  (let ((next (romacs-page-tests--page (romacs-page-tests--rows '(1 . "19") '(4) '(3)) (romacs-page-tests--chips "ash" "fir"))))
+    (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1 . "17") '(2 . "3") '(3)) (romacs-page-tests--chips "ash" "elm"))
+      (dolist (write (list (lambda () (mapc #'romacs-page-replace (cdr next))) (lambda () (romacs-page-show next))))
+        (romacs-page-goto 'days 3)
+        (narrow-to-region (romacs-page--find '(days 2)) (point-max))
+        (narrow-to-region (point-min) (romacs-page--end (romacs-page--find '(days 3))))
+        (funcall write)
+        (should (buffer-narrowed-p))
+        (should (equal (romacs-page-selected-name) '(days 3)))
+        (widen)
+        (let ((text (buffer-string)))
+          (with-temp-buffer
+            (romacs-page-show next)
+            (should (equal-including-properties text (buffer-string)))))
+        (romacs-page-replace (romacs-page-tests--rows '(1 . "17") '(2 . "3") '(3)))))))
+
 ;; Defect: keys right after names of different lengths.
 (ert-deftest romacs-page-has-the-keys-of-rows-in-one-column ()
   (romacs-page-tests--with
@@ -105,19 +148,35 @@
                                                           (romacs-page-item 3 "September" :key "j s"))))
     (should (equal (buffer-string) "Days\nMay        j m · 3\nJune\nSeptember  j s\n"))))
 
-;; Defect: a key that costs all of a long line.
+;; Defects: a key that costs all of a long line, of many chips, or of long
+;; ones, whose notes, signs and the spaces around them are in it too.
 (ert-deftest romacs-page-ends-a-line-of-many-chips ()
-  (romacs-page-tests--with (list (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "%05d" n)) (number-sequence 1 200))))
-    (goto-char (point-min))
-    (forward-line 1)
-    (while (not (eobp))
-      (should (<= (- (pos-eol) (pos-bol)) 4096))
-      (should (<= (cl-loop for at = (pos-bol) then (romacs-page--end at) while (< at (pos-eol)) count t) 64))
-      (forward-line 1))
+  (dolist (long '(0 40 45 50 55 60))
+    (romacs-page-tests--with (list (apply #'romacs-page-tests--chips (mapcar (lambda (n) (format "%05d%s" n (make-string long ?ω))) (number-sequence 1 150))))
+      (goto-char (point-min))
+      (forward-line 1)
+      (let ((most 0))
+        (while (not (eobp))
+          (setq most (max most (string-bytes (buffer-substring (pos-bol) (1+ (pos-eol))))))
+          (should (<= (cl-loop for at = (pos-bol) then (romacs-page--end at) while (< at (pos-eol)) count t) 64))
+          (forward-line 1))
+        (should (<= (if (> long 0) 3900 700) most 4096)))))
+  (romacs-page-tests--with (list (romacs-page-tests--chips "ash"))
     (romacs-page-replace (romacs-page-tests--chips (make-string 3000 ?a) (make-string 3000 ?b) "c"))
     (should (= (count-lines (point-min) (point-max)) 3))))
 
 ;;;; Places and what is selected
+
+;; Defect: the box of a frame's window left in the page as that frame goes.
+(ert-deftest romacs-page-leaves-no-box-of-a-frame-that-went ()
+  (romacs-page-tests--with (romacs-page-tests--page (romacs-page-tests--rows '(1) '(2)))
+    (let* ((page (current-buffer)) (frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 40) (height . 10)))) (window (frame-root-window frame)))
+      (switch-to-buffer "*scratch*")
+      (set-window-buffer window page)
+      (romacs--run-window-change-functions)
+      (with-current-buffer page (should (equal (romacs-page-tests--boxes) `((,window (days 1) nil)))))
+      (delete-frame frame t)
+      (with-current-buffer page (should-not (romacs-page-tests--boxes))))))
 
 ;; Defects: a window that leaves keeps its box; one is moved by what another's
 ;; page or an item elsewhere does.

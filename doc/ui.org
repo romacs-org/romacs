@@ -831,15 +831,20 @@ Mail's home is one.  A mode turns on =romacs-page-mode=, sets
 - An item is known by its section's key and its own ID.  Opening it calls the
   function with its =:action=, by default the ID.  One with an action of nil is
   only to read, and motion passes it by.
+- =:empty= is what a section says without items, and t that they are not known
+  yet: it has an ellipsis then, in the shape of an item.
 - =romacs-page-replace= shows one section anew.  It writes what differs alone,
-  and each window stays on its item and at its place.
+  and each window stays on its item and at its place.  A quit or an error leaves
+  the page as it was, so note what is shown once it is.
 - The text is the same whatever windows show it, so a page never asks how wide
   one is: the display wraps and aligns it in each.  =romacs-measure= says how
   wide it gets.
 - What is selected is the item at point, else the next.  Nothing stores it.
+  It is outlined, and calmer in a window without the focus.
   Up and down go by the rows a window has.
 - =romacs-page-items= reads a page as =(KEY ID TEXT NOTE)=, and
-  =romacs-page-goto= and =romacs-page-open= take a key and an ID.
+  =romacs-page-goto= and =romacs-page-open= take a key and an ID.  For an item
+  that comes late, =romacs-page-goto-from= moves what was not moved since.
 
 Its spaces are =romacs-ui-spaces=, by name, and its headings and quiet lines
 are in =romacs-ui-heading= and =romacs-ui-caption=.
