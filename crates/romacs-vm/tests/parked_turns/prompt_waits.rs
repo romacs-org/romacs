@@ -100,6 +100,28 @@ fn a_sleep_in_a_prompt_s_post_command_hook_parks_with_its_input() {
     sleeping_prompt_parks_and_resumes("post-command-hook", "q");
 }
 
+/// The completion list a prompt used outlives a collection made while it is
+/// parked. One used beside it, by a peer, does not.
+#[test]
+fn a_parked_prompt_keeps_its_own_completion_list_and_no_peer_s() {
+    let (mut vm, keys, _) = prompt_host("post-command-hook", "0.3", "q");
+    text(&mut vm, r#"(progn (setq t-mine (make-hash-table :test 'eq :weakness 'key) t-theirs (copy-hash-table t-mine))
+        (defun t-filter (table)
+          (let ((names (list (format "a%d" 1) (format "a%d" 2))))
+            (dolist (name names) (puthash name t table))
+            (romacs--fzf-filter names "a" nil nil))
+          nil)
+        (add-hook 'minibuffer-setup-hook (lambda () (t-filter t-mine))))"#);
+    keys.press(CommandEvent::Named("f11".into()));
+    for key in typed("q\r") { keys.press(key); }
+    let step = vm.run_command_turn(TurnId(2)).unwrap();
+    assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "{step:?}");
+    assert_eq!(text(&mut vm, "(progn (garbage-collect) (hash-table-count t-mine))"), "2");
+    text(&mut vm, "(t-filter t-theirs)");
+    assert_eq!(text(&mut vm, "(progn (garbage-collect) (hash-table-count t-theirs))"), "0");
+    assert_eq!(step_of(polled_until(&mut vm, 2, step, |_| false)), Err(None));
+}
+
 /// A prompt that parked and resumed leaves its command in the window it
 /// began in: a wait after the prompt parks too, with that window selected.
 #[test]

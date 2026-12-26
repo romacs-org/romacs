@@ -702,7 +702,7 @@ impl Vm {
     pub(crate) fn clear_collection_caches(&mut self) {
         // Buffers move (`Places`).
         self.forwarded.collection_epoch = self.forwarded.collection_epoch.wrapping_add(1);
-        self.forget_fzf();
+        self.settle_fzf();
         self.mutator.resolved_buffer = None;
         // A completion pattern names its case table by a Value this may move.
         self.forget_completion_patterns();
