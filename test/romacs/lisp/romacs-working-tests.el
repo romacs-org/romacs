@@ -101,17 +101,16 @@ mark written over meanwhile is left as it is."
                                       (should (>= (next-single-property-change (car mark) 'romacs-film) (+ (car mark) (cdr mark))))
                                       (get (get-text-property (car mark) 'romacs-film) 'romacs-working-stage))
                                     marks)))
-          (should (equal (wound) '(5 0 0)))
+          (should (equal (wound) '(4 0 0)))
           (pcase-dolist (`(,start . ,cols) marks) (romacs-working-turn start cols))
           (setq ends (mapcar #'car romacs-working--turning))
-          (should (equal (wound) '(0 5 5)))
-          (romacs-working--turn-all)
-          (should (equal (wound) '(1 4 4)))
+          ;; The first step is there with what is written beside the mark.
+          (should (equal (wound) '(1 3 3)))
           ;; The line above it is written anew, as a list does.
           (with-silent-modifications
             (let ((text (delete-and-extract-region 1 7))) (goto-char 1) (insert text)))
           (let ((inhibit-read-only t)) (with-silent-modifications (put-text-property 11 15 'romacs-film 'other)))
-          (dotimes (_ 3) (romacs-working--turn-all))
+          (dotimes (_ 2) (romacs-working--turn-all))
           (should (timerp romacs-working--turner))
           (romacs-working--turn-all)
           (should (equal (wound) '(1 0 nil)))
@@ -138,7 +137,7 @@ narrowing left; one that signals an error is given up, and the timer ends."
             (cl-letf (((symbol-function 'romacs-working--film)
                        (lambda (cols stage) (if (= cols 4) (error "Bad film") (funcall film cols stage)))))
               (dotimes (_ 5) (romacs-working--turn-all)))
-            (should (equal (wound) '(0 0 5 0)))
+            (should (equal (wound) '(0 0 3 0)))
             (should-not (or romacs-working--turner romacs-working--turning))
             (should (equal (with-current-buffer " before" (list (point-min) (point-max))) '(1 2)))
             (should (equal (with-current-buffer " after" (list (point-min) (point-max))) '(7 8))))
@@ -171,8 +170,8 @@ focus is what it is, with no timer and no change."
 
 ;; A chat writes a worker's line anew at any time, and closes.
 (ert-deftest romacs-working-heard-gives-each-mark-its-own-face-back ()
-  (let ((romacs-working--heard nil) (gone (generate-new-buffer " gone")) (markers nil))
-    (cl-letf (((symbol-function 'romacs-animate-motion-p) #'always) ((symbol-function 'romacs-animate-seen-p) #'always))
+  (let ((romacs-working--heard nil) (romacs-working--news-time 0) (gone (generate-new-buffer " gone")) (markers nil))
+    (cl-letf (((symbol-function 'run-at-time) #'ignore) ((symbol-function 'romacs-animate-motion-p) #'always) ((symbol-function 'romacs-animate-seen-p) #'always))
       (with-current-buffer gone (insert (romacs-working-mark 2)) (romacs-working-heard 1 2))
       (kill-buffer gone)
       (with-temp-buffer
@@ -191,6 +190,28 @@ focus is what it is, with no timer and no change."
           (delete-region 1 3)
           (should (equal (faces) '(bold bold nil italic italic romacs-working-running)))
           (should-not (or romacs-working--heard (seq-some #'marker-buffer markers))))))))
+
+;; One timer serves them all.
+(ert-deftest romacs-working-heard-gives-each-mark-its-whole-time ()
+  (let ((romacs-working--heard nil) (now 0.0) (timers nil))
+    (cl-letf (((symbol-function 'romacs-animate-motion-p) #'always) ((symbol-function 'romacs-animate-seen-p) #'always)
+              ((symbol-function 'float-time) (lambda (&rest _) now))
+              ((symbol-function 'run-at-time) (lambda (after _repeat fn) (push (cons (+ now after) fn) timers))))
+      (with-temp-buffer
+        (dotimes (_ 3) (insert (romacs-working-mark 2) "\n"))
+        (let ((time romacs-working--news-time) (bright nil))
+          (dotimes (i 3)
+            (setq now (* i 0.3 time))
+            (romacs-working-heard (1+ (* 3 i)) 2)
+            (should (= (length timers) 1)))
+          (while timers
+            (pcase-let ((`(,due . ,fn) (pop timers)))
+              (setq now due)
+              (funcall fn)
+              (should-not (cdr timers))
+              (push (cl-loop for i below 3 collect (eq (get-text-property (1+ (* 3 i)) 'face) 'romacs-working-news)) bright)))
+          (should (equal (nreverse bright) '((nil t t) (nil nil t) (nil nil nil))))
+          (should-not romacs-working--heard))))))
 
 (ert-deftest romacs-working-draws-no-film-until-a-mark-asks ()
   "Loading it, as mail does, draws none; a mark draws its own, once."

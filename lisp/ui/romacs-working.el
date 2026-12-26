@@ -136,12 +136,13 @@ error's, so a warm theme keeps its amber for waiting."
    #'null))
 
 (defun romacs-working--news-colour ()
-  "The running face's colour, further from the background.
-Half way to white on a dark one, or a third of the way to black on a
-light one, where that shows as much."
-  (when-let* ((rgb (romacs-working--rgb (face-foreground 'romacs-working-running nil t))))
-    (pcase-let ((`(,far ,share) (if (eq (frame-parameter nil 'background-mode) 'light) '(0.0 0.35) '(1.0 0.5))))
-      (apply #'color-rgb-to-hex (append (mapcar (lambda (part) (+ part (* share (- far part)))) rgb) '(2))))))
+  "The running face's colour, its lightness 0.1 further from the background's.
+Its hue stays, so that it is the same mark on a dark theme and a light one."
+  (when-let* ((rgb (romacs-working--rgb (face-foreground 'romacs-working-running nil t)))
+              (back (romacs-working--rgb (face-background 'default nil t))))
+    (pcase-let* ((`(,hue ,saturation ,light) (apply #'color-rgb-to-hsl rgb))
+                 (step (if (> light (nth 2 (apply #'color-rgb-to-hsl back))) 0.1 -0.1)))
+      (apply #'color-rgb-to-hex (append (color-hsl-to-rgb hue saturation (max 0.0 (min 1.0 (+ light step)))) '(2))))))
 
 (defun romacs-working--derive ()
   "Make the running face the theme's colour for it, readable on its
@@ -228,9 +229,10 @@ Its light goes round in two and its wave along it in four."
         (when (< brighter 0) (cl-rotatef one other))
         (list (cons 0 other) (cons (* 0.12 wound (min 1 (/ (abs brighter) 0.3))) one))))))
 
-(defconst romacs-working--stages [0.0 0.15 0.4 0.7 0.9 1.0]
-  "How far a thread is wound in what it goes through, from quiet to at work.")
-(defconst romacs-working--at-work 5 "The stage of a thread at work.")
+(defconst romacs-working--stages [0.0 0.15 0.4 0.75 1.0]
+  "How far a thread is wound in what it goes through, from quiet to at work.
+The last step is one to be seen: it is there with the word that says so.")
+(defconst romacs-working--at-work 4 "The stage of a thread at work.")
 
 (defun romacs-working--frames (cols wound)
   "The frames of a thread COLS columns long and WOUND.
@@ -312,39 +314,51 @@ All threads turn in step, so one at another stage is the same thread."
 
 (defun romacs-working-turn (start cols)
   "Show the mark of COLS columns at START of this buffer come to what it is.
-A silent one unwinds and another is wound, in a few steps.  One that nobody
-sees is what it is at once."
+A silent one unwinds and another is wound, in a few steps.  The first is
+taken now, with what is written beside the mark.  One that nobody sees is
+what it is at once."
   (when (and (romacs-animate-motion-p) (romacs-animate-seen-p start))
-    (let ((stages (number-sequence 0 romacs-working--at-work)))
-      (romacs-working--go start cols (if (eql (romacs-working--stage-at start) 0) (reverse stages) stages)))))
+    (romacs-working--go start cols
+                        (if (eql (romacs-working--stage-at start) 0) (number-sequence (1- romacs-working--at-work) 0 -1)
+                          (number-sequence 1 romacs-working--at-work)))))
 
+(defconst romacs-working--news-time 0.1
+  "How long, in seconds, a mark is in the face of news.
+The display takes as long to ease it there, and then eases it back.")
 (defvar romacs-working--heard nil
-  "The marks shown in the face of news: each its start, end and own face.
+  "The marks shown in the face of news, the last heard first.
+Each is its start, its end, its own face and when it takes that again.
 Text put before a mark goes before its start, and none is left between the
 two when it is written anew, in its own face.")
 
 (defun romacs-working--unhear ()
-  "Give the marks of `romacs-working--heard' their own faces back."
-  (pcase-dolist (`(,start ,end ,face) (prog1 romacs-working--heard (setq romacs-working--heard nil)))
-    (when-let* ((buffer (marker-buffer end)) ((< start end)))
-      (with-current-buffer buffer
-        (save-restriction
-          (widen)
-          (with-silent-modifications (put-text-property start end 'face face)))))
-    (set-marker start nil)
-    (set-marker end nil)))
+  "Give the marks heard long enough ago their own faces back.
+While others are left the timer runs again, when the next is due."
+  (let ((now (float-time)) (left nil))
+    (pcase-dolist ((and mark `(,start ,end ,face ,due)) (prog1 romacs-working--heard (setq romacs-working--heard nil)))
+      (if (> due now) (push mark left)
+        (when-let* ((buffer (marker-buffer end)) ((< start end)))
+          (with-current-buffer buffer
+            (save-restriction
+              (widen)
+              (with-silent-modifications (put-text-property start end 'face face)))))
+        (set-marker start nil)
+        (set-marker end nil)))
+    (when left
+      (run-at-time (- (nth 3 (car left)) now) nil #'romacs-working--unhear)
+      (setq romacs-working--heard (nreverse left)))))
 
 (defun romacs-working-heard (start cols)
   "Show that something was heard of the work the mark at START tells of.
 The mark, of COLS columns, is brighter for a moment; the display eases it
 there and back.  Return non-nil if so: one that is quiet, on its way or
 that nobody sees is left as it is."
-  (let ((face (get-text-property start 'face)))
+  (let ((face (get-text-property start 'face)) (due (+ (float-time) romacs-working--news-time)))
     (when (and (romacs-animate-motion-p) (eql (romacs-working--stage-at start) romacs-working--at-work)
                (not (eq face 'romacs-working-news)) (romacs-animate-seen-p start))
       (with-silent-modifications (put-text-property start (+ start cols) 'face 'romacs-working-news))
-      (unless romacs-working--heard (run-at-time 0.4 nil #'romacs-working--unhear))
-      (push (list (copy-marker start t) (copy-marker (+ start cols)) face) romacs-working--heard))))
+      (unless romacs-working--heard (run-at-time romacs-working--news-time nil #'romacs-working--unhear))
+      (push (list (copy-marker start t) (copy-marker (+ start cols)) face due) romacs-working--heard))))
 
 ;;; Threads the display draws from a registration
 
