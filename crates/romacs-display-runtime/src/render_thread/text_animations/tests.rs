@@ -195,7 +195,9 @@ fn loops_share_one_grid_however_they_start() {
 #[test]
 fn one_shots_carry_the_loops_and_then_settle() {
     let flash = overlaid(1, TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 1000 });
-    for (hz, expected) in [(165, 55), (120, 60), (60, 60), (240, 60)] {
+    for hz in [60_u16, 120, 165, 240] {
+        // One at every refresh of 990 ms.
+        let expected = usize::from(hz) * 99 / 100;
         let mut display = Display::new(hz);
         display.show(vec![(1, flash.clone())]);
         let alone = display.run(MS * 990);
@@ -222,8 +224,8 @@ fn ease(display: &mut Display, span: Duration) {
     }
 }
 
-/// Text easing into a new colour shares the loops' frames, at the one-shots'
-/// rate, and wakes nothing once it has settled.
+/// Text easing into a new colour shares the loops' frames, one at every
+/// refresh, and wakes nothing once it has settled.
 #[test]
 fn a_face_transition_runs_on_the_same_clock() {
     for loops in [vec![], vec![(1, sweep(true))]] {
@@ -231,7 +233,7 @@ fn a_face_transition_runs_on_the_same_clock() {
         ease(&mut display, MS * 1000);
         display.show(loops.clone());
         let easing = display.run(MS * 990);
-        assert!(easing.abs_diff(55) <= 1, "{easing}");
+        assert!(easing.abs_diff(163) <= 1, "{easing}");
         display.run(MS * 50);
         assert_eq!(display.pass().1.is_some(), !loops.is_empty());
     }
@@ -437,7 +439,7 @@ fn failed_draws_hold_motion_until_one_is_seen() {
         assert!(display.moved(1) - moved <= 0.04, "{result:?} lost {} s", display.moved(1) - moved);
         display.run(MS * 400);
         let played = display.root().drawn.len() - seen;
-        assert!((10..=14).contains(&played), "{result:?}: {played} frames of what was left");
+        assert!((30..=42).contains(&played), "{result:?}: {played} frames of what was left");
         assert_eq!(display.pass(), (false, None), "{result:?}: settled");
     }
 }
@@ -503,10 +505,10 @@ fn each_root_keeps_its_own_clock_on_its_own_monitor() {
     };
     let near = |(a, b): (usize, usize), (x, y)| a.abs_diff(x) <= 1 && b.abs_diff(y) <= 1;
     let frames = second(&mut display);
-    assert!(near(frames, (60, 30)), "{frames:?} at 120 and 240 Hz");
+    assert!(near(frames, (120, 30)), "{frames:?} at 120 and 240 Hz");
     display.roots[1].hz = NonZeroU16::new(75).unwrap();
     let frames = second(&mut display);
-    assert!(near(frames, (60, 25)), "{frames:?}: the beacon's window moved to 75 Hz");
+    assert!(near(frames, (120, 25)), "{frames:?}: the beacon's window moved to 75 Hz");
 
     // Focus and exposure: no frame while it is lost, and no catching up.
     for lost in ["focus", "sight"] {
@@ -517,13 +519,13 @@ fn each_root_keeps_its_own_clock_on_its_own_monitor() {
         let moved = display.roots[1].moved(1);
         halt(&mut display, true);
         let frames = second(&mut display);
-        assert!(near(frames, (60, 0)), "{frames:?} without {lost}");
+        assert!(near(frames, (120, 0)), "{frames:?} without {lost}");
         halt(&mut display, false);
         let start = display.roots[1].drawn.len();
         display.run(MS * 1);
         assert_eq!(display.roots[1].drawn.len(), start + 1, "at once with {lost} back");
         assert!((display.roots[1].moved(1) - moved).abs() < 1e-9, "where it stopped");
-        assert!(near(second(&mut display), (60, 25)), "and on");
+        assert!(near(second(&mut display), (120, 25)), "and on");
     }
     // Its child gone from the scene, it asks for no more.
     display.roots[1].shown = Some((window_text(2), None));
