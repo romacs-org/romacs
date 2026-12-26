@@ -226,6 +226,59 @@
         (romacs-complete--update)
         (should (equal (romacs-complete--candidate) "apple"))))))
 
+;; Accents: "καφές" is written with one character for its accented letter
+;; or, as some systems name files, with two.
+(ert-deftest romacs-complete-an-accent-never-hides-a-match ()
+  (let* ((completion-styles '(fzf))
+         (completion-category-defaults nil)
+         (completion-lazy-hilit nil)
+         (apart "καφε\u0301ς")
+         (found (lambda (query names)
+                  (let ((all (completion-all-completions query names nil (length query))))
+                    (when all (setcdr (last all) nil))
+                    all)))
+         (marked (lambda (name)
+                   (cl-loop for i below (length name) when (get-text-property i 'face name) collect i))))
+    (pcase-dolist (`(,query ,names ,expected)
+                   `(("Αντωνης" ("ΑΝΤΩΝΗΣ" "Αντώνης") ("Αντώνης"))
+                     ("αντώνης" ("ΑΝΤΩΝΗΣ" "Αντώνης") ("Αντώνης" "ΑΝΤΩΝΗΣ"))
+                     ;; As typed first, but only among equally good ones.
+                     ("καφες" ("καφές" "καφες.org") ("καφες.org" "καφές"))
+                     ("καφές" ("καφες" "καφές.org") ("καφές.org" "καφες"))
+                     ("αντω" ("ανα-τονος-ωμος" "Αντώνης") ("Αντώνης" "ανα-τονος-ωμος"))
+                     ("φες" (,apart "νερό") (,apart))
+                     ("!καφε" ("καφές" ,apart "νερό") ("νερό"))
+                     ;; An accent alone, as a dead key can leave.
+                     ("\u0301" ("καφές" "νερό") ("καφές" "νερό"))
+                     ("\u0301 νε" ("καφές" "νερό") ("νερό"))))
+      (should (equal (mapcar #'substring-no-properties (funcall found query names)) expected)))
+    (should (equal (funcall marked (car (funcall found "φες" '("ο καφές")))) '(4 5 6)))
+    (should (equal (funcall marked (car (funcall found "φες" (list apart)))) '(2 3 4 5)))))
+
+(defun romacs-complete-tests--type (keys read)
+  "What READ, a minibuffer read, returns once KEYS are typed."
+  (let ((executing-kbd-macro t)
+        (unread-command-events (listify-key-sequence keys)))
+    (funcall read)))
+
+(ert-deftest romacs-complete-a-new-name-beside-one-with-accents ()
+  (let* ((dir (file-name-as-directory (make-temp-file "romacs-complete-accents" t)))
+         (default-directory dir)
+         (file-name-history nil)
+         (completion-styles '(fzf))
+         (completion-category-defaults nil)
+         (read (lambda () (file-name-nondirectory (read-file-name "File: " dir)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (write-region "" nil "καφές.org" nil 'quiet)
+          (should (equal (romacs-complete-tests--type "Αντωνης\r" (lambda () (completing-read "Who: " '("ΑΝΤΩΝΗΣ" "Αντώνης") nil t)))
+                         "Αντώνης"))
+          (should (equal (romacs-complete-tests--type "καφες.org\r" read) "καφές.org"))
+          (should (equal (romacs-complete-tests--type (vconcat "καφες.org" [?\M-\r]) read) "καφες.org")))
+      (romacs-complete-mode -1)
+      (delete-directory dir t))))
+
 (defun romacs-complete-tests--nested-read (setup)
   "Run SETUP at each depth and return from the inner and outer prompts."
   (let ((executing-kbd-macro t)

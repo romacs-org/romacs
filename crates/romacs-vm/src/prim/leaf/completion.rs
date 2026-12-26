@@ -210,8 +210,14 @@ pub(crate) struct CaseFold {
     /// entries it leaves to the standard folding.
     native: bool,
     pub(super) ascii: [u32; 128],
+    /// The characters of two bytes, Greek and Cyrillic among them, by code:
+    /// `UNREAD` until one is asked for.
+    two_bytes: Vec<u32>,
     other: std::collections::HashMap<u32, u32>,
 }
+
+/// No character's code.
+const UNREAD: u32 = u32::MAX;
 
 impl CaseFold {
     /// Whether ASCII folds as `u8::to_ascii_lowercase` has it.
@@ -268,7 +274,7 @@ impl Leaf<'_> {
         let canon = self.completion_case_canon()?;
         let native = self.native_case_mapping(canon, 2);
         let mut fold = CaseFold { canon, native, ascii: [0; 128],
-                                  other: std::collections::HashMap::new() };
+                                  two_bytes: vec![UNREAD; 0x800], other: std::collections::HashMap::new() };
         for c in 0_u32..128 { fold.ascii[c as usize] = self.canon_code(&fold, c)?; }
         Ok(fold)
     }
@@ -283,9 +289,12 @@ impl Leaf<'_> {
     pub(crate) fn fold_code(&self, fold: Option<&mut CaseFold>, code: u32) -> std::result::Result<u32, Fault> {
         let Some(fold) = fold else { return Ok(code) };
         if let Some(&folded) = fold.ascii.get(code as usize) { return Ok(folded); }
-        if let Some(&folded) = fold.other.get(&code) { return Ok(folded); }
+        let near = code as usize;
+        let kept = if near < fold.two_bytes.len() { Some(fold.two_bytes[near]).filter(|&c| c != UNREAD) }
+            else { fold.other.get(&code).copied() };
+        if let Some(folded) = kept { return Ok(folded); }
         let folded = self.canon_code(fold, code)?;
-        fold.other.insert(code, folded);
+        if near < fold.two_bytes.len() { fold.two_bytes[near] = folded; } else { fold.other.insert(code, folded); }
         Ok(folded)
     }
 
@@ -357,27 +366,56 @@ impl Leaf<'_> {
     /// candidates with.
     pub(crate) fn fzf_query(&mut self, query: Value, case: Value, mode: fzf::Mode)
         -> std::result::Result<(fzf::Query, Option<CaseFold>), Fault> {
+        let mut query = self.fzf_terms(query, case, mode)?;
+        let mut fold = None;
+        self.fzf_fold(&mut query, &mut fold)?;
+        Ok((query, fold))
+    }
+
+    /// `fzf_query` for candidates decoded without their accents.
+    pub(crate) fn fzf_accentless_query(&mut self, query: Value, case: Value)
+        -> std::result::Result<(fzf::Query, Option<CaseFold>), Fault> {
+        let mut typed = self.fzf_terms(query, case, fzf::Mode::Fuzzy)?;
+        let (mut query, mut fold) = (typed.accentless(), None);
+        self.fzf_fold(&mut typed, &mut fold)?;
+        self.fzf_fold(&mut query, &mut fold)?;
+        Ok((query.typed_as(typed), fold))
+    }
+
+    fn fzf_terms(&mut self, query: Value, case: Value, mode: fzf::Mode) -> std::result::Result<fzf::Query, Fault> {
         let codes: Vec<u32> = self.string_view(query)?.chars().collect();
         let smart = case == self.intern("smart");
         let has_upper = |t: &[u32]| t.iter().any(|&c| char::from_u32(c).is_some_and(|ch| !ch.to_lowercase().eq([ch])));
         let sensitive = |t: &[u32]| if smart { has_upper(t) } else { case == Value::NIL };
-        let mut query = fzf::parse(&codes, mode, &sensitive);
-        let mut fold = None;
+        Ok(fzf::parse(&codes, mode, &sensitive))
+    }
+
+    /// Fold the terms of QUERY that ignore case, by FOLD once there is one.
+    fn fzf_fold(&mut self, query: &mut fzf::Query, fold: &mut Option<CaseFold>) -> std::result::Result<(), Fault> {
         for code in query.folding_codes() {
-            if fold.is_none() { fold = Some(self.case_fold()?); }
+            if fold.is_none() { *fold = Some(self.case_fold()?); }
             *code = self.fold_code(fold.as_mut(), *code)?;
         }
-        Ok((query, fold))
+        Ok(())
     }
 
     pub(crate) fn fzf_case_key(fold: Option<&CaseFold>) -> Option<(Value, bool)> {
         fold.map(|case| (case.canon, case.native))
     }
 
-    /// Add STRING's characters to CORPUS, folded too when FOLD.
+    /// Add STRING's characters to CORPUS, folded too when FOLD, and without
+    /// their accents where it has any.
     pub(crate) fn fzf_decode(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
         -> std::result::Result<(), Fault> {
         self.fzf_extend(corpus, fold, string)?;
+        // More bytes than characters: neither ASCII nor raw bytes.
+        let letters = self.vm.str_view(string).is_some_and(|view| view.bytes().len() > view.chars);
+        if letters && let Some(texts) = corpus.strip() && fold.is_some() {
+            for i in texts.folded.len()..texts.original.len() {
+                let folded = self.fold_code(fold.as_mut(), texts.original[i])?;
+                texts.folded.push(folded);
+            }
+        }
         corpus.end();
         Ok(())
     }

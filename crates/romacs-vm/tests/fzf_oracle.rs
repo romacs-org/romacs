@@ -66,3 +66,23 @@ fn fzf_style_ranks_and_highlights() {
         r#"(("fuzzy-finder" "fuzzyfinder" "fuzzy-blurry-finder" "xff") "#,
         r#"((0 4 5 6)) ((0 4 5 6)) ("zab" "yab" "xab") ("b" "a") (((2 3 4)) ("sub/" "xsub/")))"#));
 }
+
+/// A folder's name is shown with its `$` doubled and a slash, and a name can
+/// be written with its accent apart: the marks are on the letters shown, the
+/// accent with its own.  ASCII folds by the buffer's own case table.
+#[test]
+fn accents_are_marked_where_they_are_shown_and_case_is_the_buffers() {
+    let program = r#"
+(prin1-to-string
+ (let* ((marked (lambda (name shown query)
+                  (let ((s (car (romacs--fzf-highlight (list shown) query 'smart 'face t (list name)))) at)
+                    (dotimes (i (length s) (nreverse at)) (when (get-text-property i 'face s) (push i at))))))
+        (table (copy-case-table (standard-case-table))))
+   (set-case-syntax-pair ?Q ?z table)
+   (list (funcall marked "$ω\u0301μος" "$$ω\u0301μος/" "ωμ")
+         (funcall marked "Straße" "Straße" "strass")
+         (romacs--fzf-filter '("Øre" "øre" "Ǿre" "O\u0338re") "Ore" 'smart nil)
+         (with-temp-buffer (set-case-table table) (romacs--fzf-filter '("Q" "q" "ż") "z" 'smart nil)))))"#;
+    assert_eq!(run_romacs(program.to_string()), concat!(
+        r#"((2 3 4) (0 1 2 3 4) ("Øre" "Ǿre" "#, "\"O\u{338}re\"", r#") ("Q" "q" "ż"))"#));
+}
