@@ -59,13 +59,17 @@ class Runner(unittest.TestCase):
         """A count read from what a test printed, or a hang, a crash or an empty file taken for another end."""
         case = 'import os, sys, time, unittest\nclass T(unittest.TestCase):\n    def test_x(self): %s\n    def test_y(self): pass\n'
         skipped = 'import unittest\n@unittest.skip("")\nclass T(unittest.TestCase):\n    def test_x(self): pass\n'
+        subtests = 'import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        for n in 1, 2:\n            with self.subTest(n=n): %s\n'
+        set_up = 'import unittest\nclass T(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls): %s\n    def test_x(self): pass\n'
         path = 'tools/test_it.py'
         for text, ok, tests, failed, why in (
                 (case % 'pass', True, 2, [], None), (case % 'self.fail()', False, 2, [path], None),
                 (case % 'self.skipTest("")', True, 1, [], None),
                 (case % 'print("Ran 9 tests in 1s\\n\\nOK (skipped=9)")', True, 2, [], None),
                 (case % 'os._exit(0)', False, 0, [path], None), (case % 'os.abort()', False, 0, [path], None),
-                ('import unittest, absent\n', False, 1, [path], None),
+                ('import unittest, absent\n', False, 0, [path], None),
+                (subtests % 'self.skipTest("")', True, 1, [], None), (subtests % 'self.fail()', False, 1, [path], None),
+                (set_up % 'raise unittest.SkipTest("")', False, 0, [], python_tests.EMPTY), (set_up % '0 / 0', False, 0, [path], None),
                 ('import unittest\n', False, 0, [], python_tests.EMPTY), (skipped, False, 0, [], python_tests.EMPTY),
                 (case % 'time.sleep(60)', False, 0, [path], python_tests.LATE)):
             with self.subTest(text=text):

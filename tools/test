@@ -154,6 +154,12 @@ def usage():
                 cgroup_peak_swap_bytes=stage_usage.attempt(int, stage_usage.read(cgroup / 'memory.swap.peak')))
 
 
+def readable(count):
+    """COUNT bytes in the largest unit that leaves at least one."""
+    power = min((count.bit_length() - 1) // 10, 3)
+    return f"{count / 1024 ** power:.{min(power, 1)}f} {('B', 'KiB', 'MiB', 'GiB')[power]}"
+
+
 def limit_memory(memory):
     """The memory limit in force, as text. Without one, start again in a scope with MEMORY and no swap."""
     if build_scope.memory_capped():
@@ -248,7 +254,7 @@ class Run:
         """Write and print the verdict and what the run used. Its exit code."""
         self.result.update(usage())
         if swap := self.result['cgroup_peak_swap_bytes']:
-            self.result['notes'].append(f"warning: the cgroup used up to {swap / 1024 ** 3:.1f} GiB of swap, in this run or before it")
+            self.result['notes'].append(f"warning: the cgroup used up to {readable(swap)} of swap, in this run or before it")
             print('test:', self.result['notes'][-1])
         self.result['verdict'], self.result['exit'], self.result['reason'] = judge(self.result['stages'], reason, self.cancelled)
         self.write()
@@ -372,7 +378,10 @@ def plan(run, args, paths):
         python = [str(path.relative_to(ROOT)) for path in files if path.suffix == '.py']
         runners = owned(python)
         run.choose(args.package and {*args.package, *runners.values()})
-        return (' + '.join([*(f'({name})' for name in filters(args.what)), *runners]),
+        rust = ' + '.join(f'({name})' for name in filters(args.what))
+        if args.package:  # The build also has the packages of RUNNERS, which the filters do not ask for.
+            rust = f"({' + '.join(f'package(={name})' for name in args.package)}) & ({rust})"
+        return (' + '.join([*[rust] * bool(rust), *runners]),
                 [path for path in files if path.suffix == '.el'],
                 [path for path in python if path not in python_tests.ELSEWHERE], [])
     packages, lisp, notes = reached(paths, run.mode == 'quick')

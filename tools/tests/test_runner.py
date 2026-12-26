@@ -252,6 +252,20 @@ class Runner(unittest.TestCase):
                     self.assertEqual((packages, own, workspace), rust)  # Cargo refuses a target no package has,
                     self.assertEqual('--lib' in args, bool(own))  # and `--lib' where none has a library.
 
+    def test_a_package_limits_the_filters_and_not_the_tests_of_named_python_files(self):
+        """A filter that also runs the tests of the package a named Python file brings in."""
+        path, term = 'tools/tests/test_module_ert.py', '((binary_id(romacs-vm-gui::all)) & test(/^module_ert::/))'
+        write(self.root, path, 'import unittest\n')
+        for what, expression in (
+                (['-p', 'romacs-json', 'all()', path], f'(package(=romacs-json)) & ((all())) + {term}'),
+                (['-p', 'romacs-json', '-p', 'romacs-mcp', 'test(a)', 'test(b)'],
+                 '(package(=romacs-json) + package(=romacs-mcp)) & ((test(a)) + (test(b)))'),
+                (['all()', path], f'(all()) + {term}')):
+            with self.subTest(what=what):
+                (self.root / 'calls.jsonl').write_text('')
+                self.run_test(0, 'only', *what)
+                self.assertEqual(self.expression(), expression)
+
     def test_a_package_that_selects_nothing_is_refused(self):
         """A mistyped package, or one given where no Rust test is asked for, that ends green."""
         self.assertIn('romacs-typo', self.run_test(2, 'only', 'test(it)', '-p', 'romacs-typo')['reason'])
@@ -471,7 +485,8 @@ class InProcess(unittest.TestCase):
     def test_swap_is_reported_and_never_hidden(self):
         """A run whose caller's limit allows swap that ran out of memory onto the disk and says nothing."""
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for text, peak, said in ((None, None, False), ('0\n', 0, False), (f'{3 << 29}\n', 3 << 29, True)):
+        for text, peak, said in ((None, None, None), ('0\n', 0, None), ('4096\n', 4096, '4.0 KiB'), ('1\n', 1, '1 B'),
+                                 (f'{5 << 19}\n', 5 << 19, '2.5 MiB'), (f'{3 << 29}\n', 3 << 29, '1.5 GiB'), (f'{1 << 41}\n', 1 << 41, '2048.0 GiB')):
             with self.subTest(text=text), mock.patch.object(self.tool.stage_usage, 'cgroup_path', return_value=root):
                 if text:
                     write(root, 'memory.swap.peak', text)
@@ -480,7 +495,7 @@ class InProcess(unittest.TestCase):
                 result = json.loads((self.run.out / 'result.json').read_text())
                 self.assertEqual(result['cgroup_peak_swap_bytes'], peak)
                 self.assertEqual([note for note in result['notes'] if 'swap' in note],
-                                 ["warning: the cgroup used up to 1.5 GiB of swap, in this run or before it"] if said else [])
+                                 [f"warning: the cgroup used up to {said} of swap, in this run or before it"] if said else [])
                 self.assertIn('another', result['notes'])
 
     def test_the_python_stage_takes_only_whole_results_that_fit_the_exit(self):

@@ -38,14 +38,33 @@ ELSEWHERE = {
     'crates/romacs-vm-gui/harness/test_scaling_live.py': 'crates/romacs-vm-gui/tests/scaling.rs',
     'tools/tests/test_module_ert.py': 'crates/romacs-vm-gui/tests/module_ert.rs',
 }
-# Runs the tests of the file argv[2] as `python -m unittest' does, and writes their counts to argv[1].
+# Runs the tests of the file argv[2] as `python -m unittest' does, and writes to argv[1] how many
+# ran and whether any failed. A skipped test did not run, one with a skipped subtest did, and a file that
+# cannot be loaded has a failure but no test.
 CHILD = '''
 import json, os, sys, unittest
 report, name = sys.argv[1:]
 sys.argv[1:], sys.path[0] = [name], os.getcwd()
-result = unittest.main(None, argv=['python -m unittest', name], exit=False).result
+
+class Result(unittest.TextTestResult):
+    ran, current = 0, None
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.current = None if isinstance(test, unittest.loader._FailedTest) else test
+        self.ran += self.current is not None
+
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        if test is self.current:
+            self.ran, self.current = self.ran - 1, None
+
+class Runner(unittest.TextTestRunner):
+    resultclass = Result
+
+result = unittest.main(None, argv=['python -m unittest', name], testRunner=Runner, exit=False).result
 with open(report, 'w') as file:
-    json.dump(dict(tests=result.testsRun, skipped=len(result.skipped), failed=not result.wasSuccessful()), file)
+    json.dump(dict(tests=result.ran, failed=not result.wasSuccessful()), file)
 sys.exit(not result.wasSuccessful())
 '''
 EMPTY, LATE, UNSTARTED = 'no test ran', 'its time ran out', 'it could not run'
@@ -112,7 +131,7 @@ def measure(root, path, timeout=HANG):
     except OSError as error:
         if code is None:  # the file never ran; a failure to clean up after it changes nothing
             return Row(path, None, time.monotonic() - started, f'could not run it: {error}', why=UNSTARTED)
-    tests = max(0, counts.get('tests', 0) - counts.get('skipped', 0))
+    tests = counts.get('tests', 0)
     # A file that ended without its counts crashed, which is a failure.
     why = LATE if code == LATE else EMPTY if counts and not tests and not counts['failed'] else None
     return Row(path, code == 0 and tests > 0, time.monotonic() - started, '\n'.join(output.splitlines()[-15:]), tests, why)
