@@ -376,7 +376,7 @@ impl Windows<'_> {
         if let Some(at) = windows.iter().position(|&w| w == selected) {
             windows.rotate_left(at);
         }
-        let active = self.minibuffer_active();
+        let active = self.vm.minibuffer_level() > 0;
         Ok(windows.into_iter().find(|&w| self.counted_buffer(w, active) == Some(buffer)).unwrap_or(Value::NIL))
     }
 
@@ -388,12 +388,8 @@ impl Windows<'_> {
         for frame in self.vm.frames() {
             if self.vm.frame(frame).map_err(internal)?.visible { self.frame_windows(frame, &mut windows)?; }
         }
-        let active = self.minibuffer_active();
+        let active = self.vm.minibuffer_level() > 0;
         Ok(windows.into_iter().filter_map(|w| self.counted_buffer(w, active)).collect())
-    }
-
-    fn minibuffer_active(&self) -> bool {
-        self.vm.names.get("romacs--minibuf-level").is_some_and(|&i| self.vm.var(i).integer_value().is_some_and(|depth| depth > 0))
     }
 
     fn counted_buffer(&self, w: Value, active: bool) -> Option<Value> {
@@ -435,11 +431,6 @@ impl Windows<'_> {
         Ok(result)
     }
 
-    pub(super) fn minibuf_level(&mut self) -> i64 {
-        let slot = self.vm.known_slot(Known::RomacsMinibufLevel);
-        self.vm.variable_value(slot).ok().and_then(Value::integer_value).unwrap_or(0)
-    }
-
     fn minibuffer_list(&mut self) -> Value {
         let slot = self.vm.slot("romacs--minibuffer-list");
         self.vm.variable_value(slot).unwrap_or(Value::NIL)
@@ -448,7 +439,7 @@ impl Windows<'_> {
     /// GNU `this_minibuffer_depth`: switching frames does not transfer a
     /// prompt. The displayed buffer must belong to an active depth.
     fn shows_active_prompt(&mut self, mini: Value) -> std::result::Result<bool, Fault> {
-        let depth = self.minibuf_level();
+        let depth = self.vm.minibuffer_level_here();
         if depth <= 0 || !self.get(mini)?.live() { return Ok(false); }
         let buffer = self.get(mini)?.buffer;
         let mut tail = self.minibuffer_list();
@@ -465,7 +456,7 @@ impl Windows<'_> {
     /// minibuf.c:215: find the window showing the innermost prompt's buffer.
     pub(crate) fn active_minibuffer_window(&mut self) -> Out {
         self.vm.ensure_windows().map_err(internal)?;
-        let depth = self.minibuf_level();
+        let depth = self.vm.minibuffer_level_here();
         if depth <= 0 {
             return Ok(Value::NIL);
         }
