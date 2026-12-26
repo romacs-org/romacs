@@ -317,6 +317,26 @@ Both answer once it is over."
            (should-not (jit-lock-catch-up-tests--again))
            (should (equal (overlay-start show-paren--overlay) pos))))))))
 
+(ert-deftest jit-lock-catch-up-first-parse-is-not-waited-for-past-point ()
+  "The text up to the bracket at point may be read already, its match far on.
+A mode whose syntax takes no reading has its answer, and nobody asks again."
+  (jit-lock-catch-up-tests--in 50000
+    (jit-lock-catch-up-tests--asking
+     (cl-letf (((symbol-function 'romacs--treesit-first-parse-p) #'always))
+       (goto-char (point-max))
+       (insert ")")
+       (goto-char (point-min))
+       (insert "(")
+       (syntax-propertize (point))
+       (backward-char)
+       (let ((done syntax-propertize--done))
+         (should (< (point) done (point-max)))
+         (should (jit-lock-catch-up-tests--again))
+         (should (= syntax-propertize--done done)))
+       (setq-local syntax-propertize-function nil)
+       (should-not (jit-lock-catch-up-tests--again))
+       (should (equal (overlay-end show-paren--overlay) (point-max)))))))
+
 (ert-deftest jit-lock-catch-up-show-paren-asks-seldom-while-the-timer-reads ()
   "Even with no `show-paren-delay': the timer needs the time."
   (jit-lock-catch-up-tests--in 100000

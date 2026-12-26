@@ -101,15 +101,14 @@ fn a_parser_of_ranges_takes_no_view() {
 #[test]
 fn a_letter_waits_for_no_first_parse() {
     on_evaluator(|| {
-        for end in ["(point-min)", "(point-max)"] {
-            let mut vm = showing(&format!("(goto-char {end})"));
-            frame(&mut vm);
-            assert_eq!(printed(&mut vm, "(romacs--treesit-first-parse-p)"), "t");
-            let letter = "(let ((noninteractive nil)) (jit-lock--antiblink-note) (insert \"y\") (jit-lock--antiblink-note) (> syntax-propertize--done 0))";
-            assert_eq!(printed(&mut vm, letter), "nil", "read at {end}");
-            settled(&mut vm);
-            assert_eq!((printed(&mut vm, "(romacs--treesit-first-parse-p)"), printed(&mut vm, letter)), ("nil".into(), "t".into()), "at {end}");
-        }
+        let mut vm = showing("");
+        frame(&mut vm);
+        let ends = ["(point-min)", "(point-max)"];
+        let reads = |vm: &mut Vm, end: &str| printed(vm, &format!("(let ((noninteractive nil)) (goto-char {end}) \
+            (jit-lock--antiblink-note) (insert \"y\") (jit-lock--antiblink-note) (list (romacs--treesit-first-parse-p) (> syntax-propertize--done 0)))"));
+        assert_eq!(ends.map(|end| reads(&mut vm, end)), ["(t nil)", "(t nil)"]);
+        settled(&mut vm);
+        assert_eq!(ends.map(|end| reads(&mut vm, end)), ["(nil t)", "(nil t)"]);
     });
 }
 
