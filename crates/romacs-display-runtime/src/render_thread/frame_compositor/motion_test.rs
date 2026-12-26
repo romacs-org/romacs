@@ -19,7 +19,7 @@ const POPUP: u64 = 43;
 const ID: NativeWindowId = NativeWindowId(ROOT);
 const MS: Duration = Duration::from_millis(1);
 const SECOND: Duration = Duration::from_secs(1);
-/// How late a wake is.
+/// How late a wake is, on a machine at rest.
 const LATE: Duration = Duration::from_micros(300);
 
 /// What a frame showed.
@@ -37,6 +37,10 @@ struct Window {
     render: GuiFrameRenderState,
     hz: NonZeroU16,
     now: EventTime,
+    /// How late a wake is.
+    late: Duration,
+    /// A refresh of the display, where it holds each redraw to its next one.
+    refresh: Option<EventTime>,
     /// How the next draw fails, if it does.
     failing: Option<SubmissionResult>,
     drawn: Vec<Shown>,
@@ -60,7 +64,7 @@ impl Window {
         render.set_current_frame(Some(picture(ROOT, 0)));
         render.compositor.child_frames.set_motion(true);
         let mut window = Self { coordinator: FrameCoordinator::new(), render, hz: NonZeroU16::new(hz).unwrap(),
-                                now: observe_platform_now(), failing: None, drawn: vec![] };
+                                now: observe_platform_now(), late: LATE, refresh: None, failing: None, drawn: vec![] };
         window.draw();
         window
     }
@@ -99,13 +103,25 @@ impl Window {
             asked |= self.coordinator.pace_motion(ID, motion, || self.hz, self.now) == PacingAction::RequestRedraw;
             let service = self.coordinator.service_deadlines(self.now);
             match service.wake {
-                _ if asked || !service.redraw.is_empty() => self.draw(),
-                LoopWake::At(at) if at.event_time() < end => self.now = at.event_time().plus(LATE),
+                _ if asked || !service.redraw.is_empty() => {
+                    self.now = self.delivery();
+                    self.draw();
+                }
+                LoopWake::At(at) if at.event_time() < end => self.now = at.event_time().plus(self.late),
                 _ => break,
             }
         }
         self.now = self.now.max(end);
         self.drawn[before..].to_vec()
+    }
+
+    /// When the display delivers a redraw asked for now: at its first refresh
+    /// after the last frame, or now if that has passed.
+    fn delivery(&self) -> EventTime {
+        let (Some(refresh), Some(last)) = (self.refresh, self.drawn.last()) else { return self.now };
+        let period = frame_interval(self.hz);
+        let passed = last.at.saturating_since(refresh).as_nanos() / period.as_nanos();
+        self.now.max(refresh.plus(Duration::from_nanos_u128((passed + 1) * period.as_nanos())))
     }
 
     fn popup(&mut self) { assert!(self.render.update_child_frame(picture(POPUP, ROOT))); }
@@ -123,11 +139,11 @@ fn popups(frames: &[Shown]) -> Vec<Option<(f32, f32)>> { frames.iter().map(|show
 const WHOLE: Option<(f32, f32)> = Some((1.0, 0.0));
 
 /// A popup has a frame at every refresh, each another look, until one shows
-/// it whole, and then none; so has its ghost, until one is without it.
-/// The second is asked for at once: a display that holds a redraw to its next
-/// refresh then draws it there, and here, where none is held, it looks the same.
-/// Defects: a rate below the display's; a frame more once all is shown; the
-/// second frame asked for only at the clock's tick, past that refresh.
+/// it whole, and then none; so has its ghost, until one is without it. Here
+/// nothing holds a redraw: each of the two begins with frames asked for at
+/// once, which show the same, and then keeps to the clock. Defects: a rate
+/// below the display's; a frame more once all is shown; asking at once for
+/// ever.
 #[test]
 fn a_popup_draws_at_every_refresh_until_a_frame_shows_its_end() {
     for hz in [60_u16, 75, 120, 165] {
@@ -135,18 +151,40 @@ fn a_popup_draws_at_every_refresh_until_a_frame_shows_its_end() {
         window.run(SECOND + MS * 5);
         window.popup();
         let frames = window.run(SECOND);
-        let looks = popups(&frames);
-        assert_eq!(frames[1].at, frames[0].at, "{hz} Hz: asked for at once");
-        let looks = &looks[1..];
         let refreshes = usize::from(hz) * 120 / 1000;
-        assert!((refreshes + 1..=refreshes + 3).contains(&frames.len()), "{hz} Hz: {} frames", frames.len());
+        assert!(frames[..3].iter().all(|shown| shown.at == frames[0].at) && frames[3].at > frames[0].at, "{hz} Hz: {frames:?}");
+        let looks = &popups(&frames)[2..];
+        assert!((refreshes..=refreshes + 2).contains(&looks.len()), "{hz} Hz: {} frames", looks.len());
         assert!(looks.windows(2).all(|two| two[0] < two[1]) && looks.last() == Some(&WHOLE), "{hz} Hz: {looks:?}");
         window.render.remove_child_frame(POPUP);
         let looks = popups(&window.run(SECOND));
         let refreshes = usize::from(hz) * 90 / 1000;
-        assert!((refreshes + 1..=refreshes + 3).contains(&looks.len()), "{hz} Hz: {} frames out", looks.len());
+        assert!((refreshes + 2..=refreshes + 4).contains(&looks.len()), "{hz} Hz: {} frames out", looks.len());
         assert!(looks.iter().rev().skip(1).all(Option::is_some) && looks.last() == Some(&None), "{hz} Hz: {looks:?}");
         assert_eq!(window.run(SECOND * 60), [], "{hz} Hz: at rest");
+    }
+}
+
+/// Where the display holds each redraw to its next refresh, no refresh goes
+/// without a frame, however late the loop's own wakes are. Defect: a timer
+/// asks for each frame, and one that wakes past the refresh loses it.
+#[test]
+fn a_popup_on_a_paced_display_misses_no_refresh_when_wakes_are_late() {
+    for (hz, phase) in [60_u16, 120, 165].into_iter().flat_map(|hz| (0..8).map(move |phase| (hz, phase))) {
+        let mut window = Window::new(hz);
+        let period = frame_interval(window.hz);
+        (window.late, window.refresh) = (period, Some(window.now.plus(period * phase / 8)));
+        window.run(SECOND);
+        window.popup();
+        window.draw();
+        let shown = window.run(SECOND);
+        window.render.remove_child_frame(POPUP);
+        window.draw();
+        for frames in [shown, window.run(SECOND)] {
+            let gaps: Vec<_> = frames.windows(2).map(|two| two[1].at.saturating_since(two[0].at)).collect();
+            assert!(gaps.len() >= 4 && gaps.iter().all(|gap| *gap < period + MS), "{hz} Hz, {phase}/8: {gaps:?}");
+        }
+        assert_eq!(window.run(SECOND * 60), [], "{hz} Hz, {phase}/8: at rest");
     }
 }
 
