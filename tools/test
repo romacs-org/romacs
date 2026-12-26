@@ -5,7 +5,7 @@
     tools/test changed [BASE]   what the changes since the merge base with BASE (beta) reach
     tools/test quick [BASE]     the same without the display and slow tests, for the edit loop
     tools/test only EXPR...     a Nextest filter expression, ERT files (.el), Python test files (.py).
-                                -p PACKAGE, once for each, builds that package's Rust tests, not all
+                                -p PACKAGE, once for each, builds that package's Rust tests, not all, and every program
     tools/test compile          build every test and program, run nothing
 
 --result DIR (target/test) gets the logs, Nextest's report (rust.xml) and result.json: the verdict, each
@@ -409,10 +409,9 @@ def execute(run, scratch, args, found):
     run.cargo()
     rust, lisp, python, lint = (None, [], [], []) if run.mode == 'compile' else plan(run, args, paths)
     if rust or lisp or lint or run.mode == 'compile':
-        # Beside the editor go the programs it starts, of other packages.
-        programs = ['--package=romacs-vm-gui', '--package=romacs-mcp'] if run.mode == 'only' else ['--workspace']
+        # Always every program: a test skips, or takes an old one, where a helper of another package is not built.
         run.stage('build', run.check, 'the build', *[[*run.nextest, '--no-run']] * bool(rust or run.mode != 'only'),
-                  *[['cargo', 'build', '--profile=gate', '--locked', '--offline', *programs, '--bins']] * bool(lisp or run.mode != 'only'))
+                  ['cargo', 'build', '--profile=gate', '--locked', '--offline', '--workspace', '--bins'])
         if run.result['stages'][0]['failed']:
             return
     for name, action, wanted in (('rust', run.rust, rust), ('ert', run.ert, lisp), ('python', run.python, python)):

@@ -221,28 +221,28 @@ class Runner(unittest.TestCase):
         return named['package'], named['test'], '--workspace' in args
 
     def test_only_builds_what_it_is_asked_for(self):
-        """A named test that waits for the whole workspace, or one that runs beside programs nobody built."""
+        """A named test that waits for every test of the workspace, or one that skips, or runs an old program, for want of a helper."""
         write(self.root, 'tools/tests/test_module_ert.py', 'import unittest\n')
-        editor, rules, json_ = ['romacs-mcp', 'romacs-vm-gui'], 'romacs-vm-test-build', 'romacs-json'
+        rules, json_ = 'romacs-vm-test-build', 'romacs-json'
         everything = ([], [json_, rules], True)
-        for what, rust, programs in (  # RUST: the packages, those of them with a test target of their own, the workspace.
-                ([LISP_TEST], None, editor),
-                (['test(=foo)', '-p', rules], ([rules], [rules], False), None),
-                (['-p', rules, 'test(=foo)', LISP_TEST], ([rules], [rules], False), editor),
-                (['test(=foo)', '-p', json_, f'--package={rules}', LISP_TEST], ([json_, rules], [json_, rules], False), editor),
-                (['test(=foo)', '-p', 'romacs-mcp'], (['romacs-mcp'], [], False), None),
+        for what, rust in (  # RUST: the packages, those of them with a test target of their own, the workspace.
+                ([LISP_TEST], None),
+                (['test(=foo)', '-p', rules], ([rules], [rules], False)),
+                (['-p', rules, 'test(=foo)', LISP_TEST], ([rules], [rules], False)),
+                (['test(=foo)', '-p', json_, f'--package={rules}', LISP_TEST], ([json_, rules], [json_, rules], False)),
+                (['test(=foo)', '-p', 'romacs-mcp'], (['romacs-mcp'], [], False)),
                 # The Rust test that runs a named Python file is asked for as well.
-                (['test(=foo)', '-p', 'romacs-mcp', 'tools/tests/test_module_ert.py'], (editor, [], False), None),
-                (['test(=foo)'], everything, None),
-                (['package(romacs-json) | test(=foo)', LISP_TEST], everything, editor),
-                (['tools/tests/test_plant.py'], None, None)):
+                (['test(=foo)', '-p', 'romacs-mcp', 'tools/tests/test_module_ert.py'], (['romacs-mcp', 'romacs-vm-gui'], [], False)),
+                (['test(=foo)'], everything),
+                (['package(romacs-json) | test(=foo)', LISP_TEST], everything),
+                (['tools/tests/test_plant.py'], None)):
             with self.subTest(what=what):
                 (self.root / 'calls.jsonl').write_text('')
                 self.run_test(0, 'only', *what)
                 builds = [call['args'] for call in self.calls('build')]
                 cargo = [args for args in builds if args[0] == 'build']
-                self.assertEqual([self.scope(args) for args in cargo], [(programs, [], False)] if programs else [])
-                self.assertTrue(all('--bins' in args and '--profile=gate' in args for args in cargo))
+                self.assertEqual(cargo, [] if what == ['tools/tests/test_plant.py'] else [
+                    ['build', '--profile=gate', '--locked', '--offline', '--workspace', '--bins']])
                 # The run itself, too: with other arguments than its build it would build again.
                 nextest = [args for args in builds if args[0] != 'build'] + [call['args'] for call in self.calls('nextest')]
                 self.assertEqual(len(nextest), 2 if rust else 0)
