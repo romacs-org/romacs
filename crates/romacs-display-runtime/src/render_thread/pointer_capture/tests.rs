@@ -574,7 +574,7 @@ fn a_key_on_a_full_queue_waits_behind_the_motion_before_it() {
     app.pointer_window_event(WINDOW, &a);
     app.send_key_edge(PhysicalKey::Code(KeyCode::KeyA), true, false);
     let pressed = InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed: true, emacs_frame_id: 0x42 };
-    app.send_native_key(WINDOW, PhysicalKey::Code(KeyCode::KeyA), pressed, None);
+    app.send_native_key(WINDOW, PhysicalKey::Code(KeyCode::KeyA), pressed, None, 0);
     let held = start.elapsed();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {

@@ -13,8 +13,8 @@ pub(crate) use command_channel::{CommandReceiver, CommandSender, command_channel
 mod frame_opacity;
 pub(crate) use frame_opacity::FrameOpacityState;
 mod input_delivery;
-use input_delivery::pointer_delivery;
-pub(crate) use input_delivery::is_lossy_input_event;
+use input_delivery::{pointer_delivery, stamp_delivery};
+pub(crate) use input_delivery::{Arrival, is_lossy_input_event};
 pub use input_delivery::{InputCutoff, input_generation, is_discardable_user_input, user_input_root};
 use romacs_display_protocol::{ImageId, Selection};
 pub use romacs_display_protocol::VisualConfig;
@@ -660,13 +660,14 @@ impl RenderComms {
     /// that queues it itself without waiting on a full queue.
     pub(crate) fn prepared_input(&self, event: InputEvent) -> InputEvent {
         let delivery = pointer_delivery(&event);
-        self.stamped(event, delivery)
+        Self::stamped(event, delivery, self.discard_generation())
     }
 
-    /// EVENT traced, and with DELIVERY, stamped as the queue takes it.
-    fn stamped(&self, event: InputEvent, delivery: Option<romacs_display_protocol::input_progress::InputDelivery>) -> InputEvent {
+    /// EVENT traced, and with DELIVERY, stamped as the queue takes it. It
+    /// reached the display in GENERATION.
+    fn stamped(event: InputEvent, delivery: Option<romacs_display_protocol::input_progress::InputDelivery>, generation: u64) -> InputEvent {
         Self::trace_input_received(&event);
-        match self.stamp_delivery(&event, delivery) {
+        match stamp_delivery(&event, delivery, generation) {
             Some(delivery) => InputEvent::Tracked { delivery, event: Box::new(event) },
             None => event,
         }
@@ -684,36 +685,27 @@ impl RenderComms {
         event: InputEvent,
         ingress: Option<romacs_display_protocol::frame_time::EventTime>,
     ) -> Option<romacs_display_protocol::input_progress::InputReceipt> {
-        let (event, receipt) = self.prepared_key_input(event, ingress)?;
+        let (event, receipt) = self.prepared_key_input(event, ingress, self.discard_generation())?;
         self.send_prepared(event);
         receipt
     }
 
-    /// Key EVENT, which the platform delivered at INGRESS, ready to queue,
-    /// with the receipt of a press: none when the quit hook took it.
+    /// Key EVENT, which the platform delivered at INGRESS in GENERATION,
+    /// ready to queue, with the receipt of a press: none when the quit hook
+    /// took it. A key discarded since quits nothing.
     pub(super) fn prepared_key_input(
         &self,
         event: InputEvent,
         ingress: Option<romacs_display_protocol::frame_time::EventTime>,
+        generation: u64,
     ) -> Option<(InputEvent, Option<romacs_display_protocol::input_progress::InputReceipt>)> {
-        if self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event)) {
+        if generation == self.discard_generation() && self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event)) {
             return None;
         }
         let delivery = matches!(&event, InputEvent::Key { pressed: true, .. })
             .then(|| romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress));
         let receipt = delivery.as_ref().map(romacs_display_protocol::input_progress::InputDelivery::receipt);
-        Some((self.stamped(event, delivery), receipt))
-    }
-
-    fn stamp_delivery(
-        &self,
-        event: &InputEvent,
-        delivery: Option<romacs_display_protocol::input_progress::InputDelivery>,
-    ) -> Option<romacs_display_protocol::input_progress::InputDelivery> {
-        let delivery = delivery?;
-        if !is_discardable_user_input(event) { return Some(delivery); }
-        let generation = self.input_interrupt.as_ref().map_or(0, |hook| hook.input_generation());
-        Some(if generation != 0 { delivery.with_generation(generation) } else { delivery })
+        Some((Self::stamped(event, delivery, generation), receipt))
     }
 
     fn queue_input(
@@ -722,7 +714,7 @@ impl RenderComms {
         delivery: Option<romacs_display_protocol::input_progress::InputDelivery>,
         terminal: bool,
     ) {
-        let event = self.stamped(event, delivery);
+        let event = Self::stamped(event, delivery, self.discard_generation());
         let log_delivery = Self::should_log_delivery(&event);
         let event_name = Self::event_name(&event);
         if is_lossy_input_event(&event) {

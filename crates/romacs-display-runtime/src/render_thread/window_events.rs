@@ -3,8 +3,9 @@ use super::key_action::{Held, KeyAction, KeyChange, key_action, typed_keys};
 use super::latin_letter::latin_letter;
 use super::frame_sched::{FramePlan, FrameTick, NativeWindowId, PacingAction, SubmissionResult, frame_interval};
 use super::frame_stats;
+use super::startup_input::StartupInput;
 use super::state::SceneDraw;
-use crate::thread_comm::InputEvent;
+use crate::thread_comm::{Arrival, InputEvent};
 use crate::host_types::FrontendKey;
 #[cfg(any(target_os = "linux", test))]
 use romacs_display_protocol::TransportModifierBit;
@@ -29,10 +30,11 @@ impl RenderApp {
         window: WindowId,
         key: PhysicalKey,
         event: InputEvent,
-        ingress: Option<romacs_display_protocol::frame_time::EventTime>,
+        ingress: Option<EventTime>,
+        generation: u64,
     ) {
         let pressed = matches!(&event, InputEvent::Key { pressed: true, .. });
-        let read = self.comms.prepared_key_input(event, ingress).and_then(|(event, receipt)| {
+        let read = self.comms.prepared_key_input(event, ingress, generation).and_then(|(event, receipt)| {
             self.send_after_pointer(event);
             receipt
         });
@@ -45,10 +47,9 @@ impl RenderApp {
         }
     }
 
-    /// A key press the platform delivers now: its repeat timing told, and
+    /// A key press the platform delivered AT: its repeat timing told, and
     /// the instant returned, the key's ingress (`InputDelivery::ingress`).
-    fn key_press(&mut self, window: WindowId, key: PhysicalKey, repeat: bool) -> romacs_display_protocol::frame_time::EventTime {
-        let at = romacs_display_protocol::frame_time::observe_platform_now();
+    fn key_press(&mut self, window: WindowId, key: PhysicalKey, repeat: bool, at: EventTime) -> EventTime {
         if let Some(after) = self.key_repeats.pressed(window, key, repeat, at) {
             self.comms.tell(crate::thread_comm::Fact::KeyRepeatTiming(crate::input_bridge::RepeatTiming::Repeat(after)));
         }
@@ -233,7 +234,8 @@ impl RenderApp {
         window_id: WindowId,
         event: WindowEvent,
     ) {
-        if !self.admit_window_event(window_id, &event) { return; }
+        let arrival = self.comms.arrival();
+        if !self.admit_window_event(window_id, &event, arrival.at) { return; }
         match event {
             WindowEvent::CloseRequested => {
                 tracing::info!("Window close requested");
@@ -267,33 +269,46 @@ impl RenderApp {
             }
             WindowEvent::RedrawRequested => self.draw_window(window_id),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.scale_changed(window_id, scale_factor),
-            event => self.keyboard_event(window_id, event),
+            event => self.keyboard_event(window_id, event, arrival),
         }
     }
 
     /// An admitted EVENT of the keyboard: focus, modifiers, a key or the
     /// input method.
-    fn keyboard_event(&mut self, window_id: WindowId, event: WindowEvent) {
+    fn keyboard_event(&mut self, window_id: WindowId, event: WindowEvent, arrival: Arrival) {
         match event {
             WindowEvent::Focused(focused) => self.handle_native_focus(window_id, focused),
             WindowEvent::ModifiersChanged(mods) => self.modifiers_changed(mods),
-            WindowEvent::KeyboardInput { event, .. } => self.keyboard_input(window_id, &event),
-            WindowEvent::Ime(event) => self.ime_event(window_id, event),
+            WindowEvent::KeyboardInput { event, .. } => self.keyboard_input(window_id, &event, arrival),
+            WindowEvent::Ime(event) => self.ime_event(window_id, event, arrival),
             _ => {}
         }
     }
 
-    /// WINDOW's GPU is up: what was typed at it meanwhile goes the way of
-    /// any other input. `pointer_window_event` saw these EVENTS as they came.
-    pub(super) fn replay_startup_input(&mut self, window: WindowId, events: Vec<WindowEvent>) {
-        for event in events {
-            if self.admit_window_event(window, &event) {
-                self.keyboard_event(window, event);
+    /// WINDOW's GPU is up, and the window FOCUSED or not. INPUT goes the
+    /// way of any other, but behind what the evaluator asked meanwhile: the
+    /// window has its frame's name by then, and one whose frame is deleted
+    /// hears nothing. `pointer_window_event` saw these events as they came.
+    /// True if the evaluator asked to shut down.
+    pub(super) fn finish_startup(
+        &mut self,
+        window: WindowId,
+        focused: bool,
+        input: StartupInput,
+        waker: Option<&winit::event_loop::EventLoopProxy>,
+    ) -> bool {
+        if self.process_commands_with_waker(waker) { return true; }
+        if focused && !input.tells_gain() { self.handle_native_focus(window, true); }
+        for (event, arrival) in input.into_events() {
+            if self.admit_window_event(window, &event, arrival.at) {
+                self.keyboard_event(window, event, arrival);
             }
         }
+        false
     }
 
-    fn admit_window_event(&mut self, window_id: WindowId, event: &WindowEvent) -> bool {
+    /// Whether EVENT, delivered AT, is WINDOW's to handle.
+    fn admit_window_event(&mut self, window_id: WindowId, event: &WindowEvent, at: EventTime) -> bool {
         // On X11 and Windows, winit replays keys already held when a window
         // gains focus. That is state synchronization, not another editor or
         // menu command (GNU xterm.c handles focus separately from KeyPress).
@@ -317,7 +332,7 @@ impl RenderApp {
         // release/focus loss cannot leave repeat authority behind there.
         match event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
-                if let Some(held) = self.key_repeats.release(window_id, event.physical_key, romacs_display_protocol::frame_time::observe_platform_now()) {
+                if let Some(held) = self.key_repeats.release(window_id, event.physical_key, at) {
                     self.comms.tell(crate::thread_comm::Fact::KeyRepeatTiming(crate::input_bridge::RepeatTiming::Held(held)));
                 }
             }
@@ -397,13 +412,13 @@ impl RenderApp {
         );
     }
 
-    fn keyboard_input(&mut self, window: WindowId, event: &KeyEvent) {
+    fn keyboard_input(&mut self, window: WindowId, event: &KeyEvent, arrival: Arrival) {
         let pressed = event.state == ElementState::Pressed;
         let physical = event.physical_key;
         self.send_key_edge(physical, pressed, event.repeat);
         if self.key_is_the_systems(&event.logical_key) { return; }
         if pressed && !self.key_repeats.admit(window, physical, event.repeat) { return; }
-        let mut ingress = pressed.then(|| self.key_press(window, physical, event.repeat));
+        let mut ingress = pressed.then(|| self.key_press(window, physical, event.repeat, arrival.at));
         let composing = self.frame_windows.get_by_winit(window).is_some_and(|ws| ws.render.has_ime_preedit());
         let latin = if pressed && !composing { latin_letter(event) } else { None };
         let change = KeyChange { logical: &event.logical_key, text: event.text.as_deref(), pressed, latin };
@@ -414,7 +429,7 @@ impl RenderApp {
         // key carries the time the platform delivered them.
         let emacs_frame_id = self.emacs_frame_for_window_event(window);
         let mut send = |app: &mut Self, key, modifiers| {
-            app.send_native_key(window, physical, InputEvent::Key { key, modifiers, pressed, emacs_frame_id }, ingress.take());
+            app.send_native_key(window, physical, InputEvent::Key { key, modifiers, pressed, emacs_frame_id }, ingress.take(), arrival.generation);
         };
         match action {
             KeyAction::Composing | KeyAction::Unknown => {}
@@ -429,7 +444,7 @@ impl RenderApp {
         }
     }
 
-    fn ime_event(&mut self, window: WindowId, event: Ime) {
+    fn ime_event(&mut self, window: WindowId, event: Ime, arrival: Arrival) {
         let Some(ws) = self.frame_windows.get_by_winit_mut(window) else { return };
         match event {
             // Surrounding-text support is not advertised by our IME policy.
@@ -444,12 +459,11 @@ impl RenderApp {
                 tracing::debug!("IME Commit: '{text}'");
                 ws.render.clear_ime_preedit();
                 ws.sync_ime_cursor_area();
-                // Typed now, as a native key is, whenever it is read.
-                let at = romacs_display_protocol::frame_time::observe_platform_now();
+                // Typed on arrival, as a native key is, whenever it is read.
                 let emacs_frame_id = self.emacs_frame_for_window_event(window);
                 for ch in text.chars().filter(|ch| *ch != '\0') {
                     let event = InputEvent::Key { key: FrontendKey::Character(ch), modifiers: 0, pressed: true, emacs_frame_id };
-                    if let Some((event, _)) = self.comms.prepared_key_input(event, Some(at)) {
+                    if let Some((event, _)) = self.comms.prepared_key_input(event, Some(arrival.at), arrival.generation) {
                         self.send_after_pointer(event);
                     }
                 }
@@ -503,9 +517,9 @@ mod tests {
         let (mut app, _emacs) = app_with_surface();
         let target = CursorTarget::new(1, (14.0, 43.0, 10.0, 25.0), 0x42);
         app.frame_windows.primary_window_mut().unwrap().render.cursor.set_target(target);
-        app.ime_event(WINDOW, Ime::Enabled);
+        app.ime_event(WINDOW, Ime::Enabled, app.comms.arrival());
         for (byte, previous, painted, expected) in [(0, 14, 35.0, 35), (8, 35, 2.0, 2)] {
-            app.ime_event(WINDOW, Ime::Preedit("سلام".into(), Some((byte, byte))));
+            app.ime_event(WINDOW, Ime::Preedit("سلام".into(), Some((byte, byte))), app.comms.arrival());
             let window = app.frame_windows.primary_window_mut().unwrap();
             assert_eq!(window.last_ime_cursor_area().unwrap().x, previous);
             window.render.input_method.painted_caret_x = Some(painted);
@@ -515,7 +529,7 @@ mod tests {
             let overlay = ime_preedit_overlay(&window.render).unwrap();
             assert_eq!((overlay.x, overlay.y), (14.0, 43.0));
         }
-        app.ime_event(WINDOW, Ime::Preedit(String::new(), None));
+        app.ime_event(WINDOW, Ime::Preedit(String::new(), None), app.comms.arrival());
         assert_eq!(app.frame_windows.primary_window().unwrap().last_ime_cursor_area().unwrap().x, 14);
     }
 
@@ -524,22 +538,22 @@ mod tests {
         let (mut app, _emacs) = app_with_surface();
         let target = CursorTarget::new(1, (90.0, 20.0, 8.0, 16.0), 0x42);
         app.frame_windows.primary_window_mut().unwrap().render.cursor.set_target(target);
-        app.ime_event(WINDOW, Ime::Enabled);
+        app.ime_event(WINDOW, Ime::Enabled, app.comms.arrival());
         let buffer = app.frame_windows.primary_window().unwrap().last_ime_cursor_area();
         for end in [Ime::Commit("שלום".into()), Ime::Disabled] {
-            app.ime_event(WINDOW, Ime::Preedit("שלום".into(), Some((8, 8))));
+            app.ime_event(WINDOW, Ime::Preedit("שלום".into(), Some((8, 8))), app.comms.arrival());
             let window = app.frame_windows.primary_window_mut().unwrap();
             for x in [Some(49.0), None, Some(49.0)] {
                 window.render.input_method.painted_caret_x = x;
                 window.sync_ime_cursor_area();
                 assert_eq!(window.last_ime_cursor_area() == buffer, x.is_none());
             }
-            app.ime_event(WINDOW, end);
+            app.ime_event(WINDOW, end, app.comms.arrival());
             let window = app.frame_windows.primary_window().unwrap();
             assert!(!window.render.has_ime_preedit());
             if !window.ime_enabled() {
                 assert_eq!(window.last_ime_cursor_area(), None);
-                app.ime_event(WINDOW, Ime::Enabled);
+                app.ime_event(WINDOW, Ime::Enabled, app.comms.arrival());
             }
             assert_eq!(app.frame_windows.primary_window().unwrap().last_ime_cursor_area(), buffer);
         }
@@ -549,7 +563,7 @@ mod tests {
     fn an_ime_commit_is_dated_as_it_arrives() {
         let (mut app, emacs) = app_with_surface();
         let before = romacs_display_protocol::frame_time::observe_platform_now();
-        app.ime_event(WINDOW, Ime::Commit("שלום".into()));
+        app.ime_event(WINDOW, Ime::Commit("שלום".into()), app.comms.arrival());
         let after = romacs_display_protocol::frame_time::observe_platform_now();
         let keys: Vec<_> = emacs.input_rx.try_iter().collect();
         assert_eq!(keys.len(), 4);
@@ -584,14 +598,14 @@ mod tests {
             text_with_all_modifiers: None,
             key_without_modifiers: Key::Character("a".into()),
         };
-        app.keyboard_input(WINDOW, &event);
+        app.keyboard_input(WINDOW, &event, app.comms.arrival());
         assert_eq!(keys(&emacs), [(FrontendKey::Character('´'), true, true), (FrontendKey::Character('a'), true, false)]);
-        app.ime_event(WINDOW, Ime::Preedit("x".into(), None));
+        app.ime_event(WINDOW, Ime::Preedit("x".into(), None), app.comms.arrival());
         event.state = ElementState::Released;
-        app.keyboard_input(WINDOW, &event);
+        app.keyboard_input(WINDOW, &event, app.comms.arrival());
         assert_eq!(keys(&emacs), []);
-        app.ime_event(WINDOW, Ime::Preedit(String::new(), None));
-        app.keyboard_input(WINDOW, &event);
+        app.ime_event(WINDOW, Ime::Preedit(String::new(), None), app.comms.arrival());
+        app.keyboard_input(WINDOW, &event, app.comms.arrival());
         assert_eq!(keys(&emacs), [(FrontendKey::Character('a'), false, false)]);
     }
 

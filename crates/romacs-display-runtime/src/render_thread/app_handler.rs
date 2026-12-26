@@ -62,7 +62,7 @@ impl ApplicationHandler for RenderApp {
                 return;
             }
             // Read current size/scale from the native window upon completion.
-            if let Some(startup) = &mut self.gpu_startup { startup.input.hold(event); }
+            if let Some(startup) = &mut self.gpu_startup { startup.input.hold(event, self.comms.arrival()); }
             return;
         }
         self.handle_window_event(event_loop, window_id, event);

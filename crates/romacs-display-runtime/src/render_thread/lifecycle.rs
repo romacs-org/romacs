@@ -209,7 +209,8 @@ impl RenderApp {
         event_loop.exit();
     }
 
-    /// False if startup failed and this pass must stop. A pending result
+    /// False if startup failed or the evaluator shut down, and this pass
+    /// must stop. A pending result
     /// still lets the loop service CPU commands.
     fn poll_gpu_startup(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
         if let Some(GpuStartup { pending, input }) = self.gpu_startup.take() {
@@ -221,7 +222,10 @@ impl RenderApp {
                     let (window, focused) = (prepared.window.id(), prepared.window.has_focus());
                     self.install_wgpu(prepared);
                     // Before the loop dispatches anything newer.
-                    self.replay_startup_input(window, input.into_events(focused));
+                    if self.finish_startup(window, focused, input, Some(&event_loop.create_proxy())) {
+                        self.exit_render_loop(event_loop);
+                        return false;
+                    }
                 }
                 Err(error) => {
                     self.startup_error = Some(error);
