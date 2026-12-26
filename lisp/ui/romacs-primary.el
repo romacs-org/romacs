@@ -8,7 +8,8 @@
 ;; region last moved, or as it is deactivated, whichever comes first, and
 ;; once only, so another program's later selection is not taken back.  A
 ;; change copies nothing: a region selected and changed within the delay is
-;; not offered.
+;; not offered.  `mouse-set-region' ends the region and sets it again, so a
+;; drag may offer its text twice, 0.1 s apart, which is harmless.
 ;;
 ;; A paste waits for the program that owns the text and holds nothing up:
 ;; it marks its place, asks, and inserts when the answer comes.  What is
@@ -37,14 +38,16 @@ character takes up to four bytes.")
   "The buffer's change count as its active region was last looked at, or nil.")
 
 (defvar-local romacs-primary--offered nil
-  "What was offered of the active region: ((START END TICK) . TEXT), or nil.")
+  "What was offered of the active region, or nil.
+It is ((START END TICK RECTANGLE) . TEXT).")
 
 (defun romacs-primary-offer ()
   "Offer the region to other programs, unless what it holds was offered."
   (when (and (region-active-p)
              (if (eq select-active-regions 'only) (eq (car-safe transient-mark-mode) 'only) select-active-regions)
              (<= 1 (- (region-end) (region-beginning)) romacs-primary-limit))
-    (let ((region (list (region-beginning) (region-end) (buffer-chars-modified-tick))))
+    (let ((region (list (region-beginning) (region-end) (buffer-chars-modified-tick)
+                        (bound-and-true-p rectangle-mark-mode))))
       (unless (equal region (car romacs-primary--offered))
         (let ((text (funcall region-extract-function nil)) (last (cdr romacs-primary--offered)))
           (setq romacs-primary--offered (cons region text))
@@ -64,7 +67,8 @@ character takes up to four bytes.")
           ((region-active-p)
            (setq romacs-primary--tick (buffer-chars-modified-tick))
            (romacs-primary-offer))
-          (romacs-primary--timer
+          ;; A prompt may go back to a buffer whose region is still active.
+          ((and romacs-primary--timer (not (active-minibuffer-window)))
            (cancel-timer romacs-primary--timer)
            (setq romacs-primary--timer nil)))))
 

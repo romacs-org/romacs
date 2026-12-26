@@ -7792,7 +7792,9 @@ temporarily."
           ((xor arg (if exchange-point-and-mark-highlight-region
                         (not (region-active-p))
                       (not region-was-active)))
-	   (deactivate-mark))
+           ;; A region active only here is not for other programs.
+	   (let ((select-active-regions (and region-was-active select-active-regions)))
+	     (deactivate-mark)))
 	  (t (activate-mark)))
     nil))
 

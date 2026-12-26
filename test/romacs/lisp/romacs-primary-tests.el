@@ -168,6 +168,31 @@
         (with-current-buffer buffer (save-excursion (goto-char 2) (insert "x"))))
       (should (equal (buffer-string) "oxxne two three")))))
 
+(ert-deftest romacs-primary-a-pause-in-the-minibuffer-keeps-looking ()
+  (romacs-primary-tests--with "one two three"
+    (select 1 4)
+    (romacs-primary--idle)
+    (with-temp-buffer
+      (set-window-buffer nil (current-buffer))
+      (cl-letf (((symbol-function 'active-minibuffer-window) #'selected-window)) (romacs-primary--idle))
+      (should romacs-primary--timer)
+      (romacs-primary--idle)
+      (should-not romacs-primary--timer))))
+
+(ert-deftest romacs-primary-a-region-made-a-rectangle-is-offered-anew ()
+  (romacs-primary-tests--with "ab\ncd"
+    (select 1 5)
+    (romacs-primary--idle)
+    (rectangle-mark-mode)
+    (romacs-primary--idle)
+    (should (equal offered '("a\nc" "ab\nc")))))
+
+(ert-deftest romacs-primary-a-mark-active-for-a-moment-offers-nothing ()
+  (romacs-primary-tests--with "one two three"
+    (push-mark 4 t)
+    (exchange-point-and-mark t)
+    (should (equal (list (point) (mark t) mark-active offered) '(4 1 nil nil)))))
+
 (ert-deftest romacs-primary-a-killed-buffer-keeps-nothing ()
   (romacs-primary-tests--with ""
     (let* ((kept (make-hash-table :weakness 'key))
