@@ -19,7 +19,9 @@ fn the_property_read_length_reaches_one_byte_past_the_limit() {
         let words = usize::try_from(limit_words(limit)).unwrap();
         assert!(words * 4 > limit, "{limit}: {words} words cannot show an oversized value");
     }
-    assert_eq!(limit_words(usize::MAX), u32::MAX);
+    for limit in [u32::MAX as usize, usize::MAX] {
+        assert!(limit_words(limit).checked_mul(4).is_some_and(|bytes| bytes > 1 << 31), "{limit}: the server would read none");
+    }
 }
 
 /// How the test owner serves `image/png`.

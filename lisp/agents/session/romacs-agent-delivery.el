@@ -232,7 +232,7 @@ An unconfirmed write clears the old permission without granting another."
                   ((equal (cadr draft) (romacs-agent-id session)))
                   ((not (romacs-agent-item-messages item)))
                   ((not (plist-get (romacs-agent-options session) :parent)))
-                  ((string-match "^/contact \\([^[:space:]]+\\)[[:space:]]*\\'" text))
+                  ((string-match "^/contact \\([^ \t\n\r]+\\)[ \t\n\r]*\\'" text))
                   (id (match-string 1 text))
                   ((romacs-agent--uuid-p id))
                   ((not (equal id (romacs-agent-id session)))))

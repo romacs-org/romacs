@@ -208,8 +208,6 @@ impl Vm {
         let after_slot = self.known_slot(Known::AfterChangeFunctions);
         let first_slot = self.known_slot(Known::FirstChangeHook);
         let lock_pending_slot = self.known_slot(Known::WarmRestartLockPending);
-        let mark_active_slot = self.known_slot(Known::MarkActive);
-        let select_regions_slot = self.known_slot(Known::SelectActiveRegions);
         let before_slot = self.known_slot(Known::BeforeChangeFunctions);
         let index = buffer.index(0).map_err(Fault::Error)? - 1;
         // Before anything of the change runs: a refused claim calls the
@@ -239,10 +237,7 @@ impl Vm {
             || (unmodified && self.change_value(first_slot)? != Value::NIL)
             // lock_file for a visited file's first change, or its
             // warm-restart retry.
-            || self.lock_due(buffer, unmodified, lock_pending_slot)?
-            // select-active-regions saves the region before it changes.
-            || (self.change_value(mark_active_slot)? != Value::NIL
-                && self.change_value(select_regions_slot)? != Value::NIL);
+            || self.lock_due(buffer, unmodified, lock_pending_slot)?;
         let hooks = self.change_value(before_slot)?;
         if other {
             prepared.before = Before::General;

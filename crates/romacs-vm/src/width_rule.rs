@@ -104,6 +104,7 @@ impl WidthRule {
     }
 
     /// C's columns, a tab `tab-width` of them (`char_width`'s count).
+    #[inline]
     pub(crate) fn width(&self, c: u32) -> usize {
         match c {
             0x20..=0x7e => 1,

@@ -176,15 +176,17 @@ fn yank_sends_the_kill_as_a_paste() {
 }
 
 /// A middle click in a terminal, from another window, selects it and pastes
-/// the primary selection as its shell asks; a program that takes the mouse
-/// gets the click.
+/// the primary selection as its shell asks, once its owner gives it, unless
+/// the window shows something else by then; a program that takes the mouse gets
+/// the click.
 #[test]
 fn a_middle_click_pastes_the_primary_selection_to_the_shell() {
     let (mut vm, state) = setup();
     open(&mut vm);
     state.borrow_mut().input.bracketed_paste = true;
     vm.eval_source(r#"
-        (defalias 'gui-get-primary-selection (lambda () "one\ntwo"))
+        (defalias 'romacs-pgtk-primary (lambda () "one\ntwo"))
+        (defalias 'run-at-time (lambda (_time _repeat &rest call) (setq due call)))
         (put 'mouse-2 'event-kind 'mouse-click)
         (setq term-window (selected-window))
         (select-window (split-window))
@@ -194,8 +196,12 @@ fn a_middle_click_pastes_the_primary_selection_to_the_shell() {
             (call-interactively (key-binding click) nil click)))
         (middle-click)
     "#).unwrap();
-    assert_eq!(sent(&state), vec![b"\x1b[200~one\ntwo\x1b[201~".to_vec()]);
+    assert!(sent(&state).is_empty(), "nothing until the owner answers");
     assert_eq!(printed(&mut vm, "(eq (selected-window) term-window)"), "t");
+    vm.eval_source("(select-window (next-window)) (apply due)").unwrap();
+    assert_eq!(sent(&state), vec![b"\x1b[200~one\ntwo\x1b[201~".to_vec()]);
+    vm.eval_source(r#"(middle-click) (save-window-excursion (switch-to-buffer "elsewhere") (apply due))"#).unwrap();
+    assert!(sent(&state).is_empty(), "pasted out of sight");
     state.borrow_mut().input.mouse_mode = MOUSE_REPORT_CLICK | MOUSE_SGR;
     vm.eval_source("(romacs-term--sequence-start)").unwrap();
     assert_eq!(printed(&mut vm, "(list (key-binding [down-mouse-2]) (key-binding [mouse-2]))"),

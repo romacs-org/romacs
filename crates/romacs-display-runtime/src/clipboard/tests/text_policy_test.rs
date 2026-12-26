@@ -7,7 +7,6 @@
 //! reads through, are pinned in `clipboard_test.rs`.
 
 use super::*;
-use std::cell::Cell;
 use std::io;
 
 fn offered(mimes: &[&str]) -> Vec<String> {
@@ -33,15 +32,16 @@ fn utf8_types_win_in_offer_order_and_plain_text_is_a_fallback() {
             "UTF8_STRING",
             "text/plain;charset=utf-8"
         ])),
-        Some(TextMime::Utf8String)
+        Some((TextMime::Utf8String, "UTF8_STRING"))
     );
+    // Asked for by the name it was offered under.
     assert_eq!(
-        TextMime::choose(&offered(&["TEXT", "text/plain;charset=utf-8"])),
-        Some(TextMime::TextPlainUtf8)
+        TextMime::choose(&offered(&["TEXT", "text/plain;charset=UTF-8"])),
+        Some((TextMime::TextPlainUtf8, "text/plain;charset=UTF-8"))
     );
     assert_eq!(
         TextMime::choose(&offered(&["image/png", "text/plain"])),
-        Some(TextMime::TextPlain)
+        Some((TextMime::TextPlain, "text/plain"))
     );
 }
 
@@ -100,81 +100,11 @@ fn smithay_failures_are_not_absences() {
 }
 
 #[test]
-fn smithay_text_is_returned_without_consulting_data_control() {
-    let consulted = Cell::new(false);
-    let result = text_or_fallback(Ok("native".to_owned()), || {
-        consulted.set(true);
-        Ok(Some(TextRead::Text("data-control".to_owned())))
-    });
-    assert_eq!(result, Ok(TextRead::Text("native".to_owned())));
-    assert!(!consulted.get());
-}
-
-#[test]
-fn missing_selection_offer_reads_through_data_control() {
-    // Hyprland delivers the selection only to winit's data device, so
-    // smithay-clipboard's device never holds an offer.
-    let result = text_or_fallback(no_offer(), || {
-        Ok(Some(TextRead::Text("foreign".to_owned())))
-    });
-    assert_eq!(result, Ok(TextRead::Text("foreign".to_owned())));
-}
-
-#[test]
-fn missing_text_mime_reads_through_data_control() {
-    let result = text_or_fallback(no_text_mime(), || {
-        Ok(Some(TextRead::Text("text from data-control".to_owned())))
-    });
-    assert_eq!(
-        result,
-        Ok(TextRead::Text("text from data-control".to_owned()))
-    );
-}
-
-#[test]
-fn empty_transfer_is_text_not_a_missing_selection() {
-    let result = text_or_fallback(Ok(String::new()), || {
-        panic!("an empty transfer must not consult data-control")
-    });
-    assert_eq!(result, Ok(TextRead::Text(String::new())));
-}
-
-#[test]
-fn seat_and_focus_errors_are_not_masked_by_data_control() {
-    for message in [
-        "client doesn't have focus",
-        "no events received on any seat",
-    ] {
-        let result = text_or_fallback(Err(io::Error::other(message)), || {
-            panic!("{message} must not consult data-control")
-        });
-        assert_eq!(result, Err(message.to_owned()));
-    }
-}
-
-#[test]
-fn a_failed_fallback_keeps_smithays_absence() {
-    let result = text_or_fallback(no_offer(), || {
-        Err("data-control transfer timed out".to_owned())
-    });
-    assert_eq!(result, Ok(TextRead::NoSelection));
-}
-
-#[test]
-fn a_compositor_without_data_control_keeps_smithays_absence() {
-    let result = text_or_fallback(no_text_mime(), || Ok(None));
-    assert_eq!(result, Ok(TextRead::TargetUnavailable));
-}
-
-#[test]
-fn a_clipboard_absence_may_be_answered_by_data_control() {
-    let consulted = Cell::new(false);
-    let result = text_or_fallback(no_offer(), || {
-        consulted.set(true);
-        Ok(Some(TextRead::Text("foreign".to_owned())))
-    });
-    assert!(consulted.get(), "CLIPBOARD must consult the fallback");
-    assert_eq!(result, Ok(TextRead::Text("foreign".to_owned())));
+fn a_smithay_read_is_text_an_absence_or_a_failure() {
+    assert_eq!(smithay_text(Ok(String::new())), Ok(TextRead::Text(String::new())), "empty text is text");
+    assert_eq!(smithay_text(no_offer()), Ok(TextRead::NoSelection));
+    assert_eq!(smithay_text(no_text_mime()), Ok(TextRead::TargetUnavailable));
+    assert_eq!(smithay_text(Err(io::Error::other("active seat lost"))), Err("active seat lost".to_owned()));
 }
 
 #[test]
@@ -201,7 +131,7 @@ fn text_mime_spellings_round_trip_exactly() {
     ] {
         assert_eq!(mime.as_str(), spelling);
         assert_eq!(spelling.parse::<TextMime>(), Ok(mime));
-        assert_eq!(TextMime::choose(&offered(&[spelling])), Some(mime));
+        assert_eq!(TextMime::choose(&offered(&[spelling])), Some((mime, spelling)));
     }
 }
 
@@ -213,7 +143,6 @@ fn text_mime_recognition_does_not_accept_aliases_or_normalize_names() {
         "TextPlain",
         "utf8_string",
         "TEXT/PLAIN",
-        "text/plain;charset=UTF-8",
         " text/plain",
         "text/plain ",
         "text/plain; charset=utf-8",

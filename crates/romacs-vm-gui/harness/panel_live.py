@@ -294,7 +294,7 @@ def line(p):
     text = f'(with-current-buffer (window-buffer {window}) (list (buffer-string) (point)))'
     until(lambda: p.server.eval(text) == '("brave new" 10)', 10, 'the text typed')
     place = p.at(name, 'new')
-    p.untouched((RIGHT, place), (MIDDLE, place))
+    p.untouched((RIGHT, place), (RIGHT, place))
     p.drag(place)
     until(lambda: p.server.eval(text) == '("brave new" 7)', 10, 'point where the line was clicked')
     if (chosen := p.selected(p.at(name, 'rave'), place, window)) != '"rave "':

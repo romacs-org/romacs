@@ -103,7 +103,7 @@ mod casing;
 mod category;
 mod character_tables;
 mod charset;
-mod clipboard;
+pub(super) mod clipboard;
 mod coding;
 mod coding_mule;
 mod coding_safe;

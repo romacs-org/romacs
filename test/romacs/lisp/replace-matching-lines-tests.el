@@ -256,11 +256,11 @@
           (interprogram-cut-function #'gui-select-text))
       (should-not (replace--batch-kill-p t))
       (should-not (replace--batch-kill-p nil))))
-  ;; Watching `saved-region-selection' under `gui-select-text' observes every match.
+  ;; Watching `gui--last-selected-text-clipboard' under `gui-select-text' observes every match.
   (when (fboundp 'add-variable-watcher)
     (let* ((watched 0)
            (watcher (lambda (&rest _) (setq watched (1+ watched)))))
-      (add-variable-watcher 'saved-region-selection watcher)
+      (add-variable-watcher 'gui--last-selected-text-clipboard watcher)
       (unwind-protect
           (with-temp-buffer
             (insert "hit1\nhit2\n")
@@ -272,7 +272,7 @@
                   (interprogram-paste-function nil))
               (should (= 2 (copy-matching-lines "^hit")))
               (should (= watched 2))))
-        (remove-variable-watcher 'saved-region-selection watcher)))))
+        (remove-variable-watcher 'gui--last-selected-text-clipboard watcher)))))
 
 (ert-deftest replace-matching-lines-filters-and-kill-hooks ()
   "Custom substring filters, dynamic filter installs, transforms, and merge-undo hold."

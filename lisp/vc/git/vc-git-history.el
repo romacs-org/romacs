@@ -13,6 +13,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'vc-git)
+(require 'vc-git-change-parse)
 
 (defconst vc-git--history-record-sep "\x1e\x00"
   "Unambiguous record separator starting each commit in `git log -L'.")

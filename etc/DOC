@@ -10356,9 +10356,7 @@ selection.
 If this variable causes the region to be set as the primary selection,
 `post-select-region-hook' is then run afterwards.Vsaved-region-selection
 Contents of active region prior to buffer modification.
-If `select-active-regions' is non-nil, Romacs sets this to the
-text in the region before modifying the buffer.  The next call to
-the function `deactivate-mark' uses this to set the window selection.Vselection-inhibit-update-commands
+Kept for packages that bind it: Romacs neither sets nor reads it.Vselection-inhibit-update-commands
 List of commands which should not update the selection.
 Normally, if `select-active-regions' is non-nil and the mark remains
 active after a command (i.e. the mark was not deactivated), the Romacs

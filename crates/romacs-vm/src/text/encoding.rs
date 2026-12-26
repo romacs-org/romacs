@@ -68,7 +68,7 @@ pub(super) fn internal_to_placeholders(bytes: &[u8]) -> (String, Vec<usize>) {
 
 /// Convert GNU-internal bytes into valid UTF-8, substituting non-Unicode
 /// characters with same-width stand-ins from `STAND_INS`.
-pub(super) fn internal_with_stand_ins(bytes: &[u8], stand_ins: &[&str; 3]) -> String {
+pub(crate) fn internal_with_stand_ins(bytes: &[u8], stand_ins: &[&str; 3]) -> String {
     if let Ok(s) = std::str::from_utf8(bytes) {
         return s.to_owned();
     }

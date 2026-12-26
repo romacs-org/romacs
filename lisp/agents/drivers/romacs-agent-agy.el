@@ -11,7 +11,8 @@
 ;; A message is a `session/prompt'; an interrupt is `session/cancel'.
 ;; `romacs-agent-agy-approvals' handles permission requests and elicitation
 ;; forms.  `romacs-agent-agy-decode' translates the journal into events,
-;; using `romacs-agent-agy-tools' for tool calls and background tasks.
+;; using `romacs-agent-agy-tools' for tool calls and background tasks and
+;; `romacs-agent-agy-subagents' for which subagents run.
 ;;
 ;; A request's id names its method ("session/prompt:12"): an answer says
 ;; what it answers with no table kept.
@@ -24,6 +25,7 @@
 (require 'subr-x)
 (require 'romacs-agent-state)
 (require 'romacs-agent-agy-brain)
+(require 'romacs-agent-agy-subagents)
 (require 'romacs-agent-agy-usage)
 (require 'romacs-agent-agy-tools)
 (require 'romacs-agent-agy-approvals)
@@ -375,7 +377,7 @@ Further mentions remain ordinary text."
       (let* ((live (romacs-agent--live-p session))
              (new-turn (and live (equal method "session/prompt") (null (plist-get state :prompt))))
              (fresh-prompt (and new-turn (null (plist-get state :subagents)))))
-        (append (list :state state
+        (append (list :state state :sender-fields (romacs-agent--driver-sender-fields)
                       :request (unless method
                                  (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
                                           (romacs-agent-approvals session))))

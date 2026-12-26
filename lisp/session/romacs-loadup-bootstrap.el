@@ -261,6 +261,7 @@ and load nothing when none is."
 (load "common-win.el" nil t t)
 (load "pgtk-win.el" nil t t)
 (load "romacs-pgtk.el" nil t t)
+(load "romacs-primary.el" nil t t)
 ;; menu.c's popup menus and dialogs, as GNU's text menus (VM2-MENU1).
 (load "romacs-menu.el" nil t t)
 ;; loadup.el:363, after the window system's file.
