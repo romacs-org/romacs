@@ -81,13 +81,6 @@ by, and the end that killing the buffer brings."
    (lambda (buffer) (with-current-buffer buffer (romacs-landing)))
    (lambda (_) (romacs-animate-stop 'romacs-landing))))
 
-(ert-deftest romacs-animate-holds-no-hook-for-a-hidden-working-chat ()
-  (romacs-animate-tests--hidden-then-shown
-   (lambda (buffer)
-     (with-current-buffer buffer (insert (make-string 10 ?\s)))
-     (romacs-working-show buffer buffer (with-current-buffer buffer (copy-marker 1)) 10 'running))
-   (lambda (buffer) (romacs-working-stop buffer))))
-
 ;; A command that hides a buffer and one that shows it again before the
 ;; redisplay that would tell of either: no window change is recorded.
 (ert-deftest romacs-animate-keeps-the-hooks-until-a-hidden-buffer-is-recorded ()

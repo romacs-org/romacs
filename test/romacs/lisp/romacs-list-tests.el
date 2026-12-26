@@ -58,9 +58,8 @@ level, that colour's alone."
   `(let ((romacs-list-tests--fruit ,fruit) (romacs-list-tests--drawn 0))
      (with-temp-buffer
        (romacs-list-tests-mode)
-       (unwind-protect
-           (progn (funcall romacs-list-redraw-function) ,@body)
-         (romacs-working-stop (romacs-list--banner-id))))))
+       (funcall romacs-list-redraw-function)
+       ,@body)))
 
 (defun romacs-list-tests--lines ()
   (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n"))
@@ -174,15 +173,18 @@ level, that colour's alone."
       (romacs-list--tick (current-buffer))
       (should-not romacs-list--ticker))))
 
-(ert-deftest romacs-list-banner-is-the-working-thread-moving-only-while-live ()
+(ert-deftest romacs-list-banner-has-a-working-mark-only-while-live ()
   (romacs-list-tests--with '((apple red nil))
-    (should-not (romacs-animate--get (romacs-list--banner-id)))
-    (setq romacs-list-tests--fruit '((apple red now)))
-    (funcall romacs-list-redraw-function)
-    (should (eq (car (plist-get (romacs-working--element (romacs-list--banner-id)) :kind)) 'working))
-    (setq romacs-list-tests--fruit '((apple red nil)))
-    (funcall romacs-list-redraw-function)
-    (should-not (romacs-animate--get (romacs-list--banner-id)))))
+    (let ((rule (car (romacs-list-tests--lines))))
+      (should-not (get-text-property 1 'romacs-film))
+      (setq romacs-list-tests--fruit '((apple red now)))
+      (funcall romacs-list-redraw-function)
+      (should (get-text-property 1 'romacs-film))
+      ;; As wide as the rule alone.
+      (should (= (string-width (car (romacs-list-tests--lines))) (string-width rule)))
+      (setq romacs-list-tests--fruit '((apple red nil)))
+      (funcall romacs-list-redraw-function)
+      (should-not (get-text-property 1 'romacs-film)))))
 
 (ert-deftest romacs-list-window-hooks-draw-only-lists ()
   (save-window-excursion
@@ -215,14 +217,12 @@ level, that colour's alone."
       (romacs-list-enter 'green)
       (should (eq (romacs-list-tests--at) 'green)))))
 
-(ert-deftest romacs-list-stops-its-clock-and-banner-when-it-leaves-its-mode ()
+(ert-deftest romacs-list-stops-its-clock-when-it-leaves-its-mode ()
   (romacs-list-tests--with '((apple red now))
-    (let ((timer (run-at-time 3600 1 #'ignore)) (id (romacs-list--banner-id)))
+    (let ((timer (run-at-time 3600 1 #'ignore)))
       (setq romacs-list--ticker timer)
-      (should (romacs-animate--get id))
       (fundamental-mode)
-      (should-not (memq timer timer-list))
-      (should-not (romacs-animate--get id)))))
+      (should-not (memq timer timer-list)))))
 
 (ert-deftest romacs-list-shown-first-puts-each-window-on-its-first-row ()
   (save-window-excursion
@@ -231,8 +231,7 @@ level, that colour's alone."
         (romacs-list-tests-mode)
         (set-window-buffer (selected-window) (current-buffer))
         (funcall romacs-list-redraw-function)
-        (should (eq (plist-get (save-excursion (goto-char (window-point)) (romacs-list-row)) :id) 'red))
-        (romacs-working-stop (romacs-list--banner-id))))))
+        (should (eq (plist-get (save-excursion (goto-char (window-point)) (romacs-list-row)) :id) 'red))))))
 
 (ert-deftest romacs-list-a-window-switching-lists-draws-the-one-it-shows-once ()
   (save-window-excursion
@@ -426,8 +425,7 @@ nothing, after a command, another window's selection, a scroll or a draw."
                 (should (equal (cl-loop for overlay in (overlays-in (point-min) (point-max))
                                         when (and (eq (overlay-get overlay 'window) window) (overlay-get overlay 'romacs-block))
                                         collect it)
-                               '((romacs-block :id two :motion selection))))))))
-      (romacs-working-stop (romacs-list--banner-id)))))
+                               '((romacs-block :id two :motion selection)))))))))))
 
 (ert-deftest romacs-list-reuses-unchanged-multiline-rows-across-inserts-and-removals ()
   (with-temp-buffer
