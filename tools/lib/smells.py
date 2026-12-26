@@ -401,7 +401,9 @@ def run_clippy(root):
     else:
         done = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, text=True, env=env)
     if done.returncode:
-        raise ValueError(f'`{" ".join(CLIPPY)}` failed with {done.returncode}; a failed build counts nothing')
+        killed = done.returncode < 0 or done.returncode > 128
+        why = '; it was killed, perhaps at its memory cap: ROMACS_CLIPPY_MEM raises it' if killed else ''
+        raise ValueError(f'`{" ".join(CLIPPY)}` failed with {done.returncode}; a failed build counts nothing{why}')
     return done.stdout.splitlines()
 
 

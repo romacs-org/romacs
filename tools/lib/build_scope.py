@@ -8,7 +8,6 @@ ROMACS_CLIPPY_MEM is the cap (a count with K, M, G or T; default 14G).
 ROMACS_CLIPPY_JOBS, else CARGO_BUILD_JOBS, is the job count (default 4). The
 count holds everywhere, the cap only where systemd can give a scope.
 """
-import os
 from pathlib import Path
 import re
 import shutil
@@ -39,9 +38,10 @@ def memory_capped(proc=Path('/proc/self/cgroup'), cgroups=Path('/sys/fs/cgroup')
 def scope_available(env, platform=sys.platform, **where):
     """Whether a build should get a scope of its own: on Linux with a user
     manager to ask, unless a cap holds already, which a new scope would leave."""
-    manager = Path(env.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') / 'systemd/private'
-    return (platform == 'linux' and shutil.which('systemd-run', path=env.get('PATH')) is not None
-            and manager.exists() and not memory_capped(**where))
+    runtime = env.get('XDG_RUNTIME_DIR')    # systemd-run finds the manager by it
+    return (platform == 'linux' and bool(runtime) and (Path(runtime) / 'systemd/private').exists()
+            and shutil.which('systemd-run', path=env.get('PATH')) is not None
+            and not memory_capped(**where))
 
 
 def scoped(command, env, available=None):

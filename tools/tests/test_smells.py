@@ -500,6 +500,14 @@ class ClippyTreeTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'failed with 101'):
             smells.run_clippy(self.home)
 
+    def test_a_killed_build_names_its_memory_cap(self):
+        for code in (-9, 137):
+            done = subprocess.CompletedProcess([], code, stdout='')
+            with self.subTest(code), mock.patch.object(build_scope, 'scope_available', return_value=True), \
+                    mock.patch.object(smells.subprocess, 'run', return_value=done), \
+                    self.assertRaisesRegex(ValueError, 'ROMACS_CLIPPY_MEM'):
+                smells.run_clippy(self.home)
+
     def test_clippy_runs_in_a_capped_scope(self):
         done = subprocess.CompletedProcess([], 0, stdout='')
         with mock.patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True), \
@@ -556,6 +564,9 @@ class BuildScopeTest(unittest.TestCase):
         self.assertFalse(self.available(platform='darwin'))
         self.assertFalse(self.available(found=None))
         self.assertFalse(self.available(runtime=self.root / 'none'))
+        # systemd-run finds the manager through this variable alone.
+        with mock.patch.object(build_scope.shutil, 'which', return_value='/usr/bin/systemd-run'):
+            self.assertFalse(build_scope.scope_available({}, platform='linux', proc=self.proc, cgroups=self.cgroups))
         self.assertEqual(build_scope.scoped(('cargo', 'x'), {}, available=False),
                          (['cargo', 'x'], {'CARGO_BUILD_JOBS': '4'}))
 
