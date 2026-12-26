@@ -17,7 +17,7 @@
 ;; author, subject and own lines as they are typed and gives the line a
 ;; word is in, shown in place of the row's snippet.  Opened from a search,
 ;; every row shows, those the query does not match dim, point on the
-;; first match.  Opened messages mark the words of both.  Keys follow
+;; newest match.  Opened messages mark the words of both.  Keys follow
 ;; notmuch-tree's (lisp/mail/AGENTS.md).
 
 ;;; Code:
@@ -151,7 +151,7 @@ tree has not read it, or found it gone."
     (if (cdr names) (vconcat names) (car names))))
 
 (defun romacs-mail-tree--fetch (&optional first)
-  "Fetch this tree's rows; FIRST places point on the first unread row."
+  "Fetch this tree's rows; FIRST selects the opening row."
   (let ((query romacs-mail-tree--query))
     (romacs-mail-view-request
      "tree" (apply #'romacs-agent-rpc-object
@@ -174,7 +174,7 @@ tree has not read it, or found it gone."
      (t (romacs-mail-tree--take-reply result first query)))))
 
 (defun romacs-mail-tree--take-reply (result first query)
-  "Show the `tree' RESULT for QUERY; FIRST places point on the first unread row."
+  "Show the `tree' RESULT for QUERY; FIRST selects the opening row."
   (romacs-mail-name-rows result)
   (setq romacs-mail-tree--number (gethash "thread" result)
         romacs-mail-tree--truncated (eq (gethash "truncated" result) t))
@@ -199,7 +199,7 @@ tree has not read it, or found it gone."
        (cl-every (lambda (a b) (equal (gethash "id" a) (gethash "id" b))) old new)))
 
 (defun romacs-mail-tree--apply (rows first)
-  "Take ROWS (a vector) as this tree's; FIRST places point on the first unread row."
+  "Take ROWS (a vector) as this tree's; FIRST selects the opening row."
   (let ((rows (if (vectorp rows) rows []))
         (by-id (make-hash-table :test #'equal)))
     (seq-doseq (row rows) (puthash (gethash "id" row) row by-id))

@@ -245,16 +245,15 @@ Unless QUIET, report when the row is not shown, as under a filter."
                           step #'romacs-mail-tree--matching-p))
 
 (defun romacs-mail-tree--first-row (visible)
-  "Index in VISIBLE of the row a tree opens on: the first unread match,
-else the first match (rows that show as context do not match), else the
-first unread row, else the first."
-  (or (and romacs-mail-tree--query-matches
-           (or (romacs-mail-tree--find visible -1 1
-                                       (lambda (row) (and (romacs-mail-tree--matching-p row)
-                                                          (romacs-mail-tree--unread-p row))))
-               (romacs-mail-tree--find visible -1 1 #'romacs-mail-tree--matching-p)))
-      (romacs-mail-tree--find-unread visible -1 1)
-      0))
+  "Index in VISIBLE of the newest search match, keeping reply order on ties.
+Without a match, open on the first unread row or the first row."
+  (let (best newest)
+    (when romacs-mail-tree--query-matches
+      (dotimes (i (length visible))
+        (let* ((row (aref visible i)) (date (gethash "date" row)))
+          (when (and (romacs-mail-tree--matching-p row) (or (null best) (> date newest)))
+            (setq best i newest date)))))
+    (or best (romacs-mail-tree--find-unread visible -1 1) 0)))
 
 (defun romacs-mail-tree--move-to-index (index)
   "Move to the shown row at INDEX, or say there is none."
