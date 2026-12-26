@@ -34,6 +34,7 @@ pub(crate) enum Resume {
     Nil, Saved,
     InsertEdit, InsertNext, DeleteEdit,
     TranslateStart, TranslateNext, TranslateReplace,
+    TransposeSwap,
 }
 
 /// An entry's outcome: done at once, with the before entry's PRESERVE and
@@ -43,10 +44,11 @@ pub(crate) enum Entered { Done(Value, Value), Called(Step) }
 
 impl Resume {
     /// Every continuation, each at its code.
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Nil, Self::Saved,
         Self::InsertEdit, Self::InsertNext, Self::DeleteEdit,
         Self::TranslateStart, Self::TranslateNext, Self::TranslateReplace,
+        Self::TransposeSwap,
     ];
     fn code(self) -> Value { Value::expect_fixnum(self as i64) }
     fn of(code: Value) -> Self { Self::ALL[code.saved_index()] }
@@ -60,6 +62,7 @@ impl Resume {
             Self::TranslateStart => super::translate_region::start_translation,
             Self::TranslateNext => super::translate_region::next_translation,
             Self::TranslateReplace => super::translate_region::replace_translation,
+            Self::TransposeSwap => super::transpose_regions::swap,
         }
     }
     /// The value the primitive returns after this change, when it returns next.
@@ -132,6 +135,15 @@ pub(crate) fn before(cx: &mut Leaf<'_>, beg: i64, end: i64, preserve: Option<i64
         Some(step) => Entered::Called(step),
         None => Entered::Done(saved[PRESERVE], saved[OVERLAYS]),
     })
+}
+
+/// The before entry, then RESUME's continuation, whether Lisp ran or not.
+pub(crate) fn before_then(cx: &mut Leaf<'_>, beg: i64, end: i64, preserve: Option<i64>, prepared: &Prepared,
+                          resume: Resume, caller: &[Value]) -> Next {
+    match before(cx, beg, end, preserve, prepared, resume, caller)? {
+        Entered::Called(step) => Ok(step),
+        Entered::Done(preserve, overlays) => resume.then()(cx, Value::NIL, &[&[preserve, overlays], caller].concat()),
+    }
 }
 
 /// The before entry of an insertion at AT with HOOKS, when it
@@ -511,6 +523,16 @@ pub(crate) fn after(cx: &mut Leaf<'_>, beg: i64, end: i64, length: i64, behind: 
     // Emptied when a Call took it; still ours when the hooks ran in place.
     cx.give_step_vec(saved);
     Ok(entered)
+}
+
+/// The after entry, with no insert hooks, then RESUME's continuation,
+/// whether Lisp ran or not.
+pub(crate) fn after_then(cx: &mut Leaf<'_>, beg: i64, end: i64, length: i64, overlays: Value,
+                         resume: Resume, caller: &[Value]) -> Next {
+    match after(cx, beg, end, length, Value::NIL, Value::NIL, overlays, resume, caller)? {
+        Entered::Called(step) => Ok(step),
+        Entered::Done(..) => resume.then()(cx, Value::NIL, caller),
+    }
 }
 
 /// The after entry's phases from SAVED's on: a Lisp call to make, or None
