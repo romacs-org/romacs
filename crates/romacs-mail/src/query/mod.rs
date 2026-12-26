@@ -1,4 +1,4 @@
-//! Query language parser and `SQLite` compiler.
+//! Query language parser, and what a query is in SQL.
 
 pub mod compiler;
 pub mod date;

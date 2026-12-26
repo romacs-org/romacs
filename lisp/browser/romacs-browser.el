@@ -191,11 +191,6 @@ wait."
 says it) has ended, else nil, at once."
   (condition-case nil (romacs-browser--wait page 0) (error nil)))
 
-(defun romacs-browser-asking-error-p (err)
-  "Whether ERR, a call's error, says its page waits for the answer to a
-question it asks the user (a `prompt' event's)."
-  (string-match-p "waiting for an answer to its question" (error-message-string err)))
-
 (defun romacs-browser-answer (prompt ok &optional values)
   "Answer PROMPT, a `prompt' event's :prompt: when OK, with VALUES, a list
 of strings (a script prompt's text, the files chosen, a user and a
@@ -235,7 +230,9 @@ what the user is in (an agent clicks there), composes nothing."
   "Call the DevTools METHOD on PAGE with PARAMS and return its result.
 PARAMS is a plist with keyword keys, or nil; the result is one too.
 Waits at most TIMEOUT seconds when non-nil; C-g quits the wait.  Signals
-an error with the browser's message when the call fails."
+an error with the browser's message when the call fails, and
+`romacs-browser-asking' while the page waits for the answer to a question
+it asks the user (a `prompt' event's)."
   (let ((json (romacs-browser--call page method
                                     (if params (romacs-browser-json params) "{}")
                                     timeout)))

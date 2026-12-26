@@ -10,8 +10,8 @@
 ;; name given to a download stays taken until it ends, so two at once
 ;; never share a file.  `romacs-browser-downloads' holds the session's
 ;; downloads, newest first; the echo area says when one starts and ends,
-;; and a browser buffer's mode line shows the active ones' progress, its
-;; text kept as downloads change, so a long history costs it nothing.
+;; and a browser buffer's mode line shows the running ones' progress,
+;; which are a table of their own: a long history costs it nothing.
 ;; Commands cancel one, visit a finished one, or show one in Dired.
 
 ;;; Code:
@@ -58,20 +58,21 @@ update its plist in place.")
 (defvar romacs-browser-downloads--by-id (make-hash-table)
   "The plists of `romacs-browser-downloads' by their :download.")
 
-(defvar romacs-browser-downloads--active (make-hash-table)
-  "The downloads that have not ended, by their :download.")
+(defvar romacs-browser-downloads--live (make-hash-table)
+  "What is known of each download that has not ended, by its :download: a
+plist of :file, the file given to it, :quiet, whether the echo area does
+not tell it, and :record, its plist once it has started.")
 
-(defvar romacs-browser-downloads--badge ""
-  "The mode line's word of the active downloads, as they last changed.")
+(defun romacs-browser-downloads--note (id key value)
+  "Note VALUE as KEY of the live download ID."
+  (puthash id (plist-put (gethash id romacs-browser-downloads--live) key value)
+           romacs-browser-downloads--live))
 
-(defvar romacs-browser-downloads--taken (make-hash-table :test #'equal)
-  "The files given to downloads that have not ended, as keys.")
-
-(defvar romacs-browser-downloads--taken-by-id (make-hash-table)
-  "Each running download's reserved file path, keyed by its :download id.")
-
-(defvar romacs-browser-downloads--quiet (make-hash-table)
-  "The running downloads the echo area does not tell, by their :download.")
+(defun romacs-browser-downloads--taken-p (file)
+  "Whether FILE exists or is given to a live download."
+  (or (file-exists-p file)
+      (cl-loop for live being the hash-values of romacs-browser-downloads--live
+               thereis (equal (plist-get live :file) file))))
 
 (defun romacs-browser-downloads--fresh-name (dir name)
   "A file named NAME in DIR that neither exists nor is given to a download
@@ -82,7 +83,7 @@ from 1."
          (ext (file-name-extension name t))
          (file (expand-file-name name dir))
          (n 0))
-    (while (or (file-exists-p file) (gethash file romacs-browser-downloads--taken))
+    (while (romacs-browser-downloads--taken-p file)
       (setq n (1+ n)
             file (expand-file-name (format "%s (%d)%s" base n ext) dir)))
     file))
@@ -94,7 +95,7 @@ replace it."
   (let ((file nil))
     (while (not file)
       (let ((chosen (expand-file-name (read-file-name (format "Save %s as: " (plist-get plist :name)) dir nil nil default))))
-        (when (or (not (or (file-exists-p chosen) (gethash chosen romacs-browser-downloads--taken)))
+        (when (or (not (romacs-browser-downloads--taken-p chosen))
                   (y-or-n-p (format "%s exists; replace it? " (abbreviate-file-name chosen))))
           (setq file chosen))))
     file))
@@ -102,17 +103,11 @@ replace it."
 (defun romacs-browser-downloads-quietly (id)
   "Have download ID's start and end not said in the echo area: one a
 program asked for, which tells it itself."
-  (when id (puthash id t romacs-browser-downloads--quiet)))
+  (romacs-browser-downloads--note id :quiet t))
 
-(defun romacs-browser-downloads-release (id &optional path)
-  "Release the files download ID holds, PATH too when it is ID's, and
-forget that it is quiet.  A file the user gave to a later download stays
-that one's."
-  (when id (remhash id romacs-browser-downloads--quiet))
-  (dolist (file (list (and id (gethash id romacs-browser-downloads--taken-by-id)) path))
-    (when (memql (gethash file romacs-browser-downloads--taken) (list id t))
-      (remhash file romacs-browser-downloads--taken)))
-  (when id (remhash id romacs-browser-downloads--taken-by-id)))
+(defun romacs-browser-downloads-release (id)
+  "Download ID has ended, or never starts: its file is free for others."
+  (remhash id romacs-browser-downloads--live))
 
 ;;;###autoload
 (defun romacs-browser-downloads-destination (plist)
@@ -122,13 +117,11 @@ when missing, or the file the user names when
 `romacs-browser-download-prompt' is set."
   (let* ((dir (file-name-as-directory (expand-file-name romacs-browser-download-directory)))
          (fresh (romacs-browser-downloads--fresh-name dir (plist-get plist :name)))
-         (id (plist-get plist :download))
          (file (if romacs-browser-download-prompt
                    (romacs-browser-downloads--read-file plist dir (file-name-nondirectory fresh))
                  (make-directory dir t)
                  fresh)))
-    (puthash file (or id t) romacs-browser-downloads--taken)
-    (when id (puthash id file romacs-browser-downloads--taken-by-id))
+    (romacs-browser-downloads--note (plist-get plist :download) :file file)
     file))
 
 (defun romacs-browser-downloads--ended-p (download)
@@ -159,13 +152,11 @@ when missing, or the file the user names when
   (let* ((id (plist-get plist :download))
          (known (gethash id romacs-browser-downloads--by-id))
          (was-ended (and known (romacs-browser-downloads--ended-p known)))
-         (quiet (gethash id romacs-browser-downloads--quiet))
+         (quiet (plist-get (gethash id romacs-browser-downloads--live) :quiet))
          (download (romacs-browser-downloads--record id known (append plist (list :page page)))))
     (if (romacs-browser-downloads--ended-p download)
-        (progn (remhash id romacs-browser-downloads--active)
-               (romacs-browser-downloads-release id (plist-get download :path)))
-      (puthash id download romacs-browser-downloads--active))
-    (setq romacs-browser-downloads--badge (romacs-browser-downloads--count))
+        (romacs-browser-downloads-release id)
+      (romacs-browser-downloads--note id :record download))
     (when (and (or (not known) (and (romacs-browser-downloads--ended-p download) (not was-ended)))
                (not quiet))
       (message "Download: %s" (romacs-browser-downloads--describe download)))
@@ -180,24 +171,21 @@ PLIST made a new one, newest."
     (cl-loop for (key value) on plist by #'cddr do (plist-put known key value))
     known))
 
-(defun romacs-browser-downloads--count ()
-  "The word of the active downloads: their count and the newest one's
-progress, or the empty string when none runs."
+(defun romacs-browser-downloads-badge ()
+  "The mode line's word of the running downloads: their count and the
+newest one's progress, or the empty string when none runs."
   (let ((newest nil) (count 0))
-    (maphash (lambda (id download)
-               (setq count (1+ count))
-               (when (or (null newest) (> id (plist-get newest :download))) (setq newest download)))
-             romacs-browser-downloads--active)
+    (cl-loop for live being the hash-values of romacs-browser-downloads--live
+             for download = (plist-get live :record)
+             when download
+             do (setq count (1+ count))
+             (when (or (null newest) (> (plist-get download :download) (plist-get newest :download)))
+               (setq newest download)))
     (if (null newest)
         ""
       (let ((percent (romacs-browser-downloads--percent newest)))
         (propertize (format " ↓%d%s" count (if percent (format " %d%%" percent) ""))
                     'face 'romacs-browser-downloads-progress)))))
-
-(defun romacs-browser-downloads-badge ()
-  "The mode line's word of the active downloads: their count and the
-newest one's progress, or the empty string when none runs."
-  romacs-browser-downloads--badge)
 
 (defun romacs-browser-downloads--read (prompt keep)
   "Read with PROMPT one of the downloads KEEP accepts, by its description;

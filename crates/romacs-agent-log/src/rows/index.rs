@@ -3,7 +3,7 @@
 //! A session is read again only when its files changed (`feed.rs`); the
 //! whole store is read on a worker (`scan.rs`), never on the asking thread
 //! (`store.rs`).
-use super::{Host, IdQuery, SessionRow, Stamp};
+use super::{Host, IdQuery, SessionRow, SessionState, Stamp};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[cfg_attr(target_os = "linux", path = "index/feed.rs")]
@@ -187,7 +187,7 @@ impl Index {
     pub(super) fn end(&mut self, id: &str) {
         let Some(entry) = self.entries.get(id) else { return };
         let Read { stamps, row: Some(row), status, watched, .. } = &entry.read else { return };
-        let row = SessionRow { state: "ended".to_owned(), ..row.clone() };
+        let row = SessionRow { state: SessionState::Ended, ..row.clone() };
         let read = Read { stamps: stamps.clone(), row: Some(row), host: None, status: *status, watched: *watched };
         self.put(id.to_owned(), read);
     }

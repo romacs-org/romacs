@@ -115,22 +115,22 @@ fn modulo(cx, x: Value, y: Value) {
     Ok(cx.float(remainder))
 }}
 
-defsubr! { name = "<=", gnu = "data.c:2894", effect = Pure,
+defsubr! { name = "<=", gnu = "data.c:2894", effect = Reads,
 fn leq(cx, first: Value; rest rest) {
     driver(cx, first, rest, LT | EQ)
 }}
 
-defsubr! { name = ">", gnu = "data.c:2883", effect = Pure,
+defsubr! { name = ">", gnu = "data.c:2883", effect = Reads,
 fn gtr(cx, first: Value; rest rest) {
     driver(cx, first, rest, GT)
 }}
 
-defsubr! { name = ">=", gnu = "data.c:2905", effect = Pure,
+defsubr! { name = ">=", gnu = "data.c:2905", effect = Reads,
 fn geq(cx, first: Value; rest rest) {
     driver(cx, first, rest, GT | EQ)
 }}
 
-defsubr! { name = "/=", gnu = "data.c:2916", effect = Pure,
+defsubr! { name = "/=", gnu = "data.c:2916", effect = Reads,
 fn neq(cx, num1: Value, num2: Value) {
     Ok(if arithcompare(cx, num1, num2)? & EQ != 0 { Value::NIL } else { Value::TRUE })
 }}

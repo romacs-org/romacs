@@ -27,7 +27,7 @@ fn sort_elements(n: usize) -> usize {
     REGISTERS + TimSort::stack(n)
 }
 
-defsubr! { name = "sort", gnu = "fns.c:2447", effect = Global,
+defsubr! { name = "sort", gnu = "fns.c:2447", effect = MutatesCalls,
 fn sort(cx, sequence: Value; rest options) -> Next {
     let (mut lessp, mut key, mut reverse, mut inplace) = (Value::NIL, Value::NIL, Value::NIL, Value::NIL);
     if options.len() == 1 {

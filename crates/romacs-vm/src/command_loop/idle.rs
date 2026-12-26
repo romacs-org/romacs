@@ -703,7 +703,7 @@ mod tests {
         fn page_state(&mut self, _: u64) -> Result<crate::BrowserPageState, String> { Err("none".into()) }
         fn settled(&mut self, _: u64) -> Result<bool, String> { Err("none".into()) }
         fn call(&mut self, _: u64, _: &str, _: &str) -> Result<crate::BrowserTicket, String> { Err("none".into()) }
-        fn take_reply(&mut self, _: u64) -> Option<Result<String, String>> { None }
+        fn take_reply(&mut self, _: u64) -> Option<Result<String, crate::BrowserCallError>> { None }
         fn cancel(&mut self, _: u64) {}
         fn answer(&mut self, _: u64, _: bool, _: &[String]) -> Result<(), String> { Err("none".into()) }
         fn download(&mut self, _: u64, _: crate::BrowserDownloadAction) -> Result<(), String> { Err("none".into()) }
