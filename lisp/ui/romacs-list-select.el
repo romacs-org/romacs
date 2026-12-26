@@ -47,11 +47,12 @@ have one, each shown in its window alone: ((WINDOW . OVERLAY) ...).")
 
 (defun romacs-list-select-setup (function)
   "Show the row at point of this buffer as a box, in each window showing it.
-FUNCTION says which: it is called with point where a window's is, and with
-non-nil for the selected window's.  It returns (START END BLOCK), the row's
-bounds and its `romacs-block', whose `:id' is the row's own, and may add a
-face for what it covers.  It returns nil where there is no row.  It runs
-after each command, so there it should be quick: nothing else is done.
+FUNCTION says which: it is called with point where a window's is, with
+non-nil for the selected window's, and with the window.  It returns
+\(START END BLOCK), the row's bounds and its `romacs-block', whose `:id' is
+the row's own, and may add a face for what it covers.  It returns nil where
+there is no row.  It runs after each command, so there it should be quick:
+nothing else is done.
 A view that draws itself anew without a command then calls
 `romacs-list-highlight'.  Leaving the major mode ends it, and so does a
 FUNCTION of nil."
@@ -77,7 +78,7 @@ changed is: the rest of its rows need no new look."
   "Show the row at point in WINDOW alone, FOCUSED or not, by OVERLAY or a new
 one, and return that.  Off a row, where it is still to come, and without a
 WINDOW, OVERLAY goes, and nothing is returned."
-  (if-let* ((window) ((not (romacs-list-pending-p window))) (row (funcall romacs-list--at-point focused)))
+  (if-let* ((window) ((not (romacs-list-pending-p window))) (row (funcall romacs-list--at-point focused window)))
       (pcase-let ((`(,start ,end ,block ,face) row))
         (cond ((null overlay) (setq overlay (make-overlay start end nil t nil)))
               ((not (and (eql start (overlay-start overlay)) (eql end (overlay-end overlay))))
@@ -162,8 +163,9 @@ focus does not shout; the focused row's until the theme derives it."
 Uses a whole-row selection overlay instead of single-line `hl-line-mode'.")
 
 (defvar-local romacs-list-selection-box nil
-  "A function of the row at point giving the `romacs-block' drawn behind
-it in a multi-line list, or nil for `hl-line-face' across its lines.")
+  "A function of the row at point and the window it is shown in, giving the
+`romacs-block' drawn behind it in a multi-line list, nil for none there; or
+nil for `hl-line-face' across its lines.")
 
 (defvar-local romacs-list--inset nil
   "The pixels a list's text stands in from the window's side, or nil.
@@ -230,8 +232,8 @@ There is none while the list's rows are still to come."
 box shows in its place, under the row's tags.  Nil off a row."
   (when row (romacs-ui-band (plist-get row :id) face romacs-list--inset)))
 
-(defun romacs-list--selected-row (focused)
-  "The list's row at point, as `romacs-list-select-setup' asks for it.
+(defun romacs-list--selected-row (focused window)
+  "The list's row at point in WINDOW, as `romacs-list-select-setup' asks for it.
 FOCUSED, one of a single line is `hl-line-mode's to show, and a list that
 turns that off draws its own (as mail's do) and gets none of ours."
   (when-let* (((or romacs-list-multiline (and (not focused) (bound-and-true-p hl-line-mode))))
@@ -240,7 +242,7 @@ turns that off draws its own (as mail's do) and gets none of ours."
               (bounds (if romacs-list-multiline (romacs-list--bounds at) (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
     (let ((row (and (integerp at) (romacs-list--row-at at)))
           (face (if (or focused (not (eq hl-line-face 'romacs-list-row))) hl-line-face 'romacs-list-row-inactive)))
-      (if romacs-list-selection-box (list (car bounds) (cdr bounds) (and row (funcall romacs-list-selection-box row)))
+      (if romacs-list-selection-box (list (car bounds) (cdr bounds) (and row (funcall romacs-list-selection-box row window)))
         (list (car bounds) (cdr bounds) (romacs-list--band row face) face)))))
 
 (defun romacs-list--sync-cursor-face ()

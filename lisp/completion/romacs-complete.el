@@ -248,8 +248,7 @@ The stack trace of an error is shown in the *Messages* buffer."
        ;; Romacs: as many rows as the panel has room for, below the
        ;; input as it wraps at the panel's width.
        (romacs--resize-mini-window)
-       (let ((romacs-complete-count (romacs-complete--rows)))
-         (romacs-complete--display-candidates (romacs-complete--arrange-candidates)))
+       (romacs-complete--lay-out)
        (romacs-complete--preview)))))
 
 (defun romacs-complete-refresh (minibuffer)
@@ -385,25 +384,6 @@ When the prefix argument is 0, the group order is reset."
   (if (or (use-region-p) (not transient-mark-mode))
       (call-interactively #'kill-ring-save)
     (kill-new (substring-no-properties (romacs-complete--candidate)))))
-
-(defun romacs-complete-insert ()
-  "Insert current candidate in minibuffer.
-It takes the place of the field at point, as the completion table's
-boundaries end it; the input after that field stays."
-  (interactive)
-  (when (> romacs-complete--total 0)
-    (let* ((romacs-complete--index (max 0 romacs-complete--index))
-           (cand (romacs-complete--candidate))
-           (at (max (point) (minibuffer-prompt-end)))
-           (before (buffer-substring-no-properties (minibuffer-prompt-end) at))
-           (after (buffer-substring-no-properties at (point-max)))
-           (end (cdr (completion-boundaries before minibuffer-completion-table
-                                            minibuffer-completion-predicate after))))
-      (delete-minibuffer-contents)
-      (insert cand)
-      ;; "~/a/li|/calc" to "~/a/lisp/" keeps "calc", as `completion-basic' does.
-      (save-excursion
-        (insert (completion--merge-suffix cand (length before) (substring after end)))))))
 
 ;;;; Sorting (vertico-sort.el)
 
@@ -629,10 +609,12 @@ Restore the outer panel before its minibuffer becomes current again."
       (pcase (romacs-complete--outer-panel depth)
         (`(,mini . ,candidates)
          (with-current-buffer mini
+           ;; Its place too: the frame may have another size since.
+           (romacs-complete--prompt-clear-metrics)
            (when (romacs-complete--prompt-only-p mini)
              (romacs-complete--prompt-record romacs-complete--layer mini))
-           (romacs-complete--show candidates (length romacs-complete--lines)
-                                  romacs-complete--current-line)
+           (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
+                                  (romacs-complete--marked-line))
            (romacs-complete--preview)))
         (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
 

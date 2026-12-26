@@ -234,16 +234,17 @@ types are."
   "A search to type, of a type and a short tag that FACTS has."
   (let ((type (caar (plist-get facts :types)))
         (tag (seq-find (lambda (tag) (<= (string-width tag) library-ui--short-tag)) (mapcar #'car (plist-get facts :tags)))))
-    (string-join (delq nil (list (and type (library-query-term "type" (symbol-name type)))
-                                 (and tag (library-query-term "tag" tag)) "…"))
-                 " ")))
+    (mapconcat #'library-ui-search-field
+               (delq nil (list (and type (library-query-term "type" (symbol-name type)))
+                               (and tag (library-query-term "tag" tag)) "…"))
+               " ")))
 
 (defun library-ui-home--top (facts width uneven)
   "The search line of Home, the types in FACTS and what was read last.
 UNEVEN is `library-ui-home-text''s."
   (let ((items (plist-get facts :items)))
-    (concat (library-ui-search-line width (library-ui--muted (library-ui-home--example facts)) nil
-                                    (and (library-refreshing-p) "looking at your folders…"))
+    (concat (library-ui-search-line width (library-ui-home--example facts) nil
+                                    (and (library-refreshing-p) "looking at your folders…") uneven)
             (string-join (library-ui-home--types facts width) "\n") "\n"
             (if items
                 (library-ui-home--section
@@ -409,12 +410,13 @@ A stop that is no more is taken for the one where it was."
     overlay))
 
 (defun library-ui-home-highlight ()
-  "Show in each window on Home the stop it is at, and nothing in any other."
+  "Show in each window on Home the stop it is at, and nothing in any other,
+nor in one a search is typed over."
   (let ((before library-ui-home--shown))
     (setq library-ui-home--shown
           (cl-loop for window in (and library-ui-home--grid (get-buffer-window-list nil nil t))
                    for at = (if (eq window (selected-window)) (point) (window-point window))
-                   when (library-ui-home-stop at)
+                   when (and (library-ui-home-stop at) (not (eq window (car library-ui-search-reading))))
                    collect (cons window (library-ui-home--show window at (alist-get window before)))))
     (pcase-dolist (`(,window . ,overlay) before)
       (unless (assq window library-ui-home--shown) (delete-overlay overlay)))))

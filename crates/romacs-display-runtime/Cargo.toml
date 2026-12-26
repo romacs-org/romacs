@@ -70,6 +70,8 @@ wayland-backend = { workspace = true, features = ["log"] }
 wayland-client.workspace = true
 wayland-protocols.workspace = true
 romacs-dmabuf.workspace = true
+# The connection number of winit's Xlib display (`PaintHost::x11_connection`).
+x11-dl = "2.21"
 x11rb = { version = "0.13.2", features = ["xinput"] }
 
 [lints]
