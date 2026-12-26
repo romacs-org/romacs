@@ -64,8 +64,8 @@ The raw records come first, then the numstat ones in the same order."
                         :old-oid (vc-git--change-oid (nth 2 fields)) :new-oid (vc-git--change-oid (nth 3 fields)))
                   raws)))
          (t
-          (pcase-let ((`(,added ,deleted ,path) (split-string token "\t")))
-            (when (string-empty-p path) (pop tokens) (pop tokens))
+          (pcase-let ((`(,added ,deleted . ,path) (split-string token "\t"))) ; A path may hold tabs.
+            (when (equal path '("")) (pop tokens) (pop tokens)) ; A rename's two follow.
             (push (if (equal added "-") (list :added 0 :deleted 0 :binary t)
                     (list :added (string-to-number added) :deleted (string-to-number deleted) :binary nil))
                   stats))))))

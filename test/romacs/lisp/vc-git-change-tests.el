@@ -223,6 +223,19 @@ new mode 100755
         (should (equal (car names) "HEAD"))
         (should (member "v1" names))))))
 
+(ert-deftest vc-git-change-counts-beside-a-name-that-begins-with-a-tab ()
+  (vc-git-change-tests--with-repo
+    (let ((files '("\tb" "c" "d" "e")))
+      (dolist (file files) (vc-git-change-tests--write root file ""))
+      (vc-git-change-tests--git root "add" ".")
+      (vc-git-change-tests--git root "commit" "-q" "-m" "one")
+      (seq-do-indexed (lambda (file i) (vc-git-change-tests--write root file (make-string (1+ i) ?\n))) files)
+      (pcase-let ((`(,changed ,error) (vc-git-change-tests--await
+                                       (lambda (k) (vc-git-change-files root "HEAD" :worktree k)))))
+        (should-not error)
+        (should (equal (mapcar (lambda (f) (cons (plist-get f :file) (plist-get f :added))) changed)
+                       '(("\tb" . 1) ("c" . 2) ("d" . 3) ("e" . 4))))))))
+
 ;;;; Running git
 
 (ert-deftest vc-git-commands-use-the-file-s-repository-whatever-is-inherited ()
