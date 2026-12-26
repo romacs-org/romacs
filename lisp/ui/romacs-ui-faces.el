@@ -99,6 +99,12 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-section-heading '((t :inherit bold))
   "A section heading's title.")
 
+(defface romacs-ui-heading '((t :inherit (variable-pitch romacs-ui-section-heading) :height 1.2))
+  "The heading of a section of a page.")
+
+(defface romacs-ui-caption '((t :inherit romacs-ui-muted :height 0.9))
+  "A quiet line of a page, and the keys beside an item.")
+
 (defface romacs-ui-note '((t :inherit romacs-layer-glow))
   "Text in the note tone: an aside's, legible on its card.")
 

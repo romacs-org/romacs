@@ -329,6 +329,40 @@ ID is as `romacs-ui-card's.  Ends in a newline."
              ;; Its left edge on the text's, as a card's is.
              :left ,(or column '(14)) :bleed (14 . ,(if column 0 romacs-ui-card--bleed))))))
 
+;;;; A page's
+
+(defconst romacs-ui-spaces '((xs . 4) (s . 8) (m . 12) (l . 16) (xl . 24))
+  "The pixels of each space a page has between and inside its boxes.")
+
+(defun romacs-ui-space (name)
+  "The pixels of the space NAME, of `romacs-ui-spaces'."
+  (or (cdr (assq name romacs-ui-spaces)) (error "No space is called %S" name)))
+
+(defun romacs-ui-field (line id around &optional columns)
+  "LINE, a whole one, as a field to type in, a box that ID names.
+AROUND is the room round it, as `:pad' in `romacs-ui-box', and COLUMNS what
+the box stands in from the sides besides."
+  (romacs-ui-block
+   (apply #'romacs-ui-block line :id id :face 'romacs-ui-surface :edge t :radius 14
+          :pad (cons (romacs-ui-space 'l) (romacs-ui-space 'm))
+          (and columns (list :left columns :inset-right columns)))
+   :id (list 'around id) :pad around))
+
+(defun romacs-ui-rows-card (id)
+  "The `romacs-block' of a card, which ID names, of rows (`romacs-ui-inner-row')."
+  (romacs-ui-box :id id :face 'romacs-ui-surface :edge t :radius 10
+                 :pad (cons (romacs-ui-space 'l) (romacs-ui-space 'm))))
+
+(defun romacs-ui-inner-row (id face &optional edge)
+  "The `romacs-block' of the row ID of a `romacs-ui-rows-card', in FACE and
+outlined with EDGE: it reaches half of the card's room beside its text."
+  (romacs-ui-box :id id :face face :edge edge :radius 8 :bleed (cons (romacs-ui-space 's) 0)))
+
+(defun romacs-ui-item-chip (id face &optional edge)
+  "The `romacs-block' of the chip ID, something to open, in FACE and outlined
+with EDGE."
+  (romacs-ui-box :id id :face face :edge edge :radius 9 :extent 'inline :bleed '(0 . -3)))
+
 ;;;; Rows
 
 (cl-defun romacs-ui-table-box (columns &key (face 'romacs-ui-table-surface) left filled)
