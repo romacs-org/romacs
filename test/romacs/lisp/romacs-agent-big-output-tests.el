@@ -9,6 +9,7 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-log)
+  (require 'romacs-agent-log-test-page)
   (require 'romacs-agent-ui))
 
 (defmacro romacs-agent-big-output-tests--with (&rest body)
@@ -93,7 +94,7 @@
                             "\n\nShell cwd was reset to /x\n")))
         (draw :type 'tool :state 'started :id "a" :name "Bash" :input (romacs-agent-big-output-tests--input "command" "make"))
         (draw :type 'tool :state 'completed :id "a" :output output)
-        (let ((text (string-trim (buffer-substring-no-properties (point-min) (point-max)))))
+        (let ((text (string-trim (romacs-agent-log-test-page))))
           (should-not (string-search "\n" text))
           (should (string-match-p (if (romacs-agent-rows-readable-p output) "· 20,002 lines\\'" "characters\\'") text)))))))
 

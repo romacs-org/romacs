@@ -44,7 +44,7 @@
     ("{\"out\":{\"type\":\"stream_event\",\"parent_tool_use_id\":null,\"api_message_id\":\"msg_B\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" command printed `remote-ok`.\"}}},\"seq\":10,\"t\":1795099338.0}"
      . "[{\"type\":\"delta\",\"seq\":10,\"time\":1795099338.0,\"message\":\"msg_B\",\"text\":\" command printed `remote-ok`.\",\"parent\":null}]")
     ("{\"out\":{\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{\"id\":\"msg_B\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The command printed `remote-ok`.\"}],\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":115,\"cache_read_input_tokens\":31134}}},\"seq\":11,\"t\":1795099338.04}"
-     . "[{\"type\":\"usage\",\"seq\":11,\"time\":1795099338.04,\"context_used\":31251},{\"type\":\"message-end\",\"seq\":11,\"time\":1795099338.04,\"message\":\"msg_B\",\"parent\":null}]")
+     . "[{\"type\":\"usage\",\"seq\":11,\"time\":1795099338.04,\"context_used\":31251},{\"type\":\"message-end\",\"seq\":11,\"time\":1795099338.04,\"message\":\"msg_B\",\"commentary\":null,\"parent\":null}]")
     ("{\"out\":{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"The command printed `remote-ok`.\",\"duration_ms\":2908,\"total_cost_usd\":0.00715835,\"modelUsage\":{\"claude-haiku-5-5\":{\"contextWindow\":1000000}}},\"seq\":12,\"t\":1795099338.1}"
      . "[{\"type\":\"done\",\"seq\":12,\"time\":1795099338.1,\"text\":\"The command printed `remote-ok`.\",\"error\":null,\"limit\":null,\"interrupted\":null,\"duration\":2.908,\"cost\":0.00715835,\"reason\":null}]")
     ("{\"exit\":0,\"seq\":13,\"t\":1795099340.0}"
@@ -69,7 +69,7 @@ run's exit: each record with what is sent for it.")
     ("{\"out\":{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"th\",\"turnId\":\"t1\",\"itemId\":\"m1\",\"delta\":\" file.\"}},\"seq\":7,\"t\":1795100000.6}"
      . "[{\"type\":\"delta\",\"seq\":7,\"time\":1795100000.6,\"message\":\"m1\",\"text\":\" file.\",\"parent\":null}]")
     ("{\"out\":{\"method\":\"item/completed\",\"params\":{\"threadId\":\"th\",\"turnId\":\"t1\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m1\",\"text\":\"One file.\"}}},\"seq\":8,\"t\":1795100000.7}"
-     . "[{\"type\":\"delta\",\"seq\":8,\"time\":1795100000.7,\"message\":\"m1\",\"text\":\"\\n\",\"parent\":null},{\"type\":\"message-end\",\"seq\":8,\"time\":1795100000.7,\"message\":\"m1\",\"parent\":null}]")
+     . "[{\"type\":\"delta\",\"seq\":8,\"time\":1795100000.7,\"message\":\"m1\",\"text\":\"\\n\",\"parent\":null},{\"type\":\"message-end\",\"seq\":8,\"time\":1795100000.7,\"message\":\"m1\",\"commentary\":null,\"parent\":null}]")
     ("{\"out\":{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"th\",\"tokenUsage\":{\"last\":{\"totalTokens\":1200},\"total\":{\"totalTokens\":5000},\"modelContextWindow\":258000}}},\"seq\":9,\"t\":1795100000.8}"
      . "[{\"type\":\"usage\",\"seq\":9,\"time\":1795100000.8,\"context_used\":1200}]")
     ("{\"out\":{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"th\",\"turn\":{\"id\":\"t1\",\"status\":\"completed\",\"durationMs\":1500}}},\"seq\":10,\"t\":1795100000.9}"
@@ -325,6 +325,8 @@ raised: each sent field as it held it, the last of them marked :last."
               :subagent '(:title "audit" :type "explore"))
         (list :type 'arrival :from "background task" :state "completed" :text "Build done"
               :full "<task-notification>done</task-notification>" :parent nil)
+        (list :type 'delta :message "m1" :text "I look.")
+        (list :type 'message-end :message "m1" :commentary t)
         (list :type 'tool-output :id "t1" :text "a\n")
         (list :type 'tool :id "t1" :state 'failed :output "no")
         (list :type 'task :id "k" :task "k1" :state 'progress :background t :activity "reading" :summary "s" :title "T")

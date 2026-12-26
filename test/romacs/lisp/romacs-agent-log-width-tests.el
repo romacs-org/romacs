@@ -90,6 +90,7 @@
       (draw :type 'tool :state 'started :name "Bash" :id "c" :input (romacs-agent-log-tests--input "command" long))
       (draw :type 'delta :text (format "| A | B |\n|---|---|\n| b | %s |\n" long))
       (draw :type 'message-end)
+      (romacs-agent-log-test-unfold)
       (let ((texts (list (buffer-substring (search-forward "\n") romacs-agent-log--end)
                          (romacs-agent-log--output long 'romacs-agent-log-denied (cons nil long))
                          (romacs-agent-log--live-text (list (romacs-agent-log--live-line long)) 1 0))))

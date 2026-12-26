@@ -10,6 +10,8 @@
   (require 'romacs-agent)
   (require 'romacs-agent-log))
 
+(require 'romacs-agent-log-test-page)
+
 (defmacro romacs-agent-log-cards-tests--with (&rest body)
   "Run BODY in an empty chat of a claude session, `draw' drawing an event there."
   `(let ((session (romacs-agent--make :id "C" :harness 'claude :state 'running
@@ -23,7 +25,7 @@
              romacs-agent-log--input (point-min-marker))
        (set-marker-insertion-type romacs-agent-log--end t)
        (cl-flet ((draw (&rest event) (romacs-agent-log-draw session event))
-                 (shown () (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
+                 (shown () (romacs-agent-log-test-page)))
          ,@body))))
 
 (ert-deftest romacs-agent-log-cards-an-approval-is-one-card-until-settled ()
@@ -199,9 +201,9 @@
       (draw :type 'tool :state 'started :id "t" :name tool :input #s(hash-table test equal data ("message" "Are **you** on it?" "to" "b")))
       (should-not (string-search "Are you on it?" (shown)))
       (draw :type 'tool :state 'completed :id "t" :output "{}")
-      (goto-char (point-min))
+      (romacs-agent-log-test-unfold)
       (search-forward "Are you on it?")
-      (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
+      (should-not (text-property-not-all (pos-bol) romacs-agent-log--end 'romacs-block nil))
       (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
       (goto-char (match-beginning 0))
       (let ((column (current-column)))
@@ -249,7 +251,7 @@
               ((symbol-function 'romacs-agent-log--draft) (lambda () "followup")))
       (romacs-agent-log--draw-sent '(:draft-id "d1") nil nil))
     (should (= (buffer-size) (- (progn (widen) (point-max)) (point-min))))
-    (should (string-match-p "9s\n\n\n?.*followup\n\n" (shown)))))
+    (should (string-match-p "I look\\.\n\n.*followup\n\n" (shown)))))
 
 ;; Defect: a quote reads the start of a long message, and what a link there
 ;; led to was looked up by name in the rest: in an example, or in half a URL.
@@ -330,7 +332,7 @@
   (romacs-agent-log-cards-tests--with
     (draw :type 'tool :state 'started :id "a" :name "Bash" :input #s(hash-table test equal data ("command" "ls")))
     (draw :type 'tool :state 'completed :id "a" :output "one\ntwo")
-    (goto-char (point-min))
+    (romacs-agent-log-test-unfold)
     (dolist (at (list (point) (pos-eol)))
       (should (equal (cdr (get-text-property at 'romacs-agent-log-full)) "one\ntwo")))))
 
@@ -339,9 +341,9 @@
     (draw :type 'delta :text "First.")
     (draw :type 'tool :state 'started :id "a" :name "Bash" :input #s(hash-table test equal data ("command" "ls")))
     (goto-char (point-min))
-    (romacs-agent-log-next 1)
+    (romacs-agent-log-next 2)
     (should (looking-at-p ".* ls"))
-    (romacs-agent-log-previous 1)
+    (romacs-agent-log-previous 2)
     (should (bobp))))
 
 (ert-deftest romacs-agent-log-cards-what-was-sent-stands-apart-from-what-follows ()
@@ -353,21 +355,18 @@
                    `(((,(sent "one") ,(ends "one") ,(ran "ls")) . "one\n\n[^\n]+ ls\n")
                      ((,(sent "one") ,(ran "ls") ,(ends "one")) . "one\n\n[^\n]+ ls\n")
                      ((,(sent "one") ,(sent "two") ,(ends "one") ,(ends "two") (:type delta :text "Sent.")) . "  one\n\n[^\n]+\n  two\n\nSent\\.")
-                     ((,(sent "one") ,(ends "one") (:type done :duration 9) (:type input :text "Next")) . "  one\n\n[^\n]+ 9s\n\n\n[^\n]*Next")))
+                     ((,(sent "one") ,(ends "one") (:type done :duration 9) (:type input :text "Next")) . "  one\n\n[^\n]*Next")))
       (romacs-agent-log-cards-tests--with
         (dolist (event events) (apply #'draw event))
         (should (string-match-p want (shown)))))))
 
 (ert-deftest romacs-agent-log-cards-an-end-with-nothing-to-say-draws-no-mark ()
-  ;; It is known to the rounds all the same: words before it are not the
-  ;; answer's.
   (romacs-agent-log-cards-tests--with
     (draw :type 'input :text "Go")
     (draw :type 'delta :text "Done.")
     (draw :type 'done)
     (draw :type 'input :text "Next")
-    (should (string-suffix-p "Done.\n\n\n❯ Next\n\n" (shown)))
-    (should (text-property-any (point-min) (point-max) 'romacs-agent-log-entry 'turn))))
+    (should (string-suffix-p "Done.\n\n❯ Next\n\n" (shown)))))
 
 ;; Defect: a presented plan showed its Markdown as written, and what wrapped
 ;; of a step went back under its number.

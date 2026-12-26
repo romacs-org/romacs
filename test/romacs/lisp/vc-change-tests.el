@@ -22,9 +22,9 @@
                  "0123456")))
 
 (ert-deftest vc-change-bars-and-totals ()
-  (should (equal (substring-no-properties (vc-change--bar 3 1 4)) "■■■■"))
-  (should (eq (get-text-property 2 'face (vc-change--bar 3 1 4)) 'vc-change-added))
-  (should (eq (get-text-property 3 'face (vc-change--bar 3 1 4)) 'vc-change-removed))
+  (should (equal (substring-no-properties (vc-file-row-bar 3 1 4)) "■■■■"))
+  (should (eq (get-text-property 2 'face (vc-file-row-bar 3 1 4)) 'vc-change-added))
+  (should (eq (get-text-property 3 'face (vc-file-row-bar 3 1 4)) 'vc-change-removed))
   (should (equal (vc-change--totals '((:added 2 :deleted 1) (:added nil :deleted nil) (:added 3 :deleted 0)))
                  '(5 . 1))))
 

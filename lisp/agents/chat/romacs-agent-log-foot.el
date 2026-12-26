@@ -104,7 +104,31 @@ keep the end down, `leave', `return' or nil, to stay."
     (set-marker (nth 0 place) start chat)
     (set-marker (nth 1 place) (1+ start) chat)
     (setf (nth 2 place) (window-vscroll window t))
-    (set-window-parameter window 'romacs-agent-log-foot-place place)))
+    (set-window-parameter window 'romacs-agent-log-foot-place place))
+  (romacs-agent-log-foot--note-reader window))
+
+(defvar-local romacs-agent-log-foot--readers nil
+  "The windows seen away from this chat's end: known without a search of
+all windows, for what is asked as the chat streams.")
+
+(defun romacs-agent-log-foot--away-p (window)
+  "Whether WINDOW shows this chat with its point before what it says last."
+  (and (window-live-p window) (eq (window-buffer window) (current-buffer))
+       romacs-agent-log--end (< (window-point window) romacs-agent-log--end)))
+
+(defun romacs-agent-log-foot--note-reader (window)
+  "Remember WINDOW as a reader's if it is away from the chat's end."
+  (when (and (not (memq window romacs-agent-log-foot--readers)) (romacs-agent-log-foot--away-p window))
+    (push window romacs-agent-log-foot--readers)))
+
+(defun romacs-agent-log-foot--moved-point ()
+  "Note where a command left the reader.  A `post-command-hook'."
+  (when (eq (window-buffer) (current-buffer)) (romacs-agent-log-foot--note-reader (selected-window))))
+
+(defun romacs-agent-log-foot-readers ()
+  "The windows on this chat whose reader is away from its end."
+  (when romacs-agent-log-foot--readers
+    (setq romacs-agent-log-foot--readers (seq-filter #'romacs-agent-log-foot--away-p romacs-agent-log-foot--readers))))
 
 (defun romacs-agent-log-foot-start (window start &optional noforce pixels)
   "Start WINDOW at START in its chat, PIXELS further down where given.
@@ -158,6 +182,7 @@ A `window-scroll-functions' hook."
 (defun romacs-agent-log-foot-setup ()
   "Keep the end of the current chat down as it grows and its windows do."
   (add-hook 'window-scroll-functions #'romacs-agent-log-foot-scrolled nil t)
+  (add-hook 'post-command-hook #'romacs-agent-log-foot--moved-point nil t)
   ;; Once `romacs-agent-log-fit' gave the text its new width.
   (add-hook 'window-size-change-functions #'romacs-agent-log-foot-resized t t))
 
@@ -175,6 +200,14 @@ A `window-scroll-functions' hook."
   (let ((at (window-point window)))
     (romacs-agent-log-foot-show-end window)
     (set-window-point window at)))
+
+(defun romacs-agent-log-foot-shrank (at)
+  "What shows of the chat before AT became less: keep the end down in the
+windows that follow it and begin before that."
+  (when romacs-agent-log--floating
+    (dolist (window (get-buffer-window-list nil nil t))
+      (when (and (< (window-start window) at) (eql (window-point window) (romacs-agent-log-foot-end)))
+        (romacs-agent-log-foot--put-end window)))))
 
 (defun romacs-agent-log-foot--at-end (windows)
   "Those of WINDOWS that show this chat's end."

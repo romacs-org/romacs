@@ -40,8 +40,8 @@ Agent sessions, chat, the board and the MCP bridge.
   `romacs-agent-composer-tray.el` the card of their attachments. Use `romacs-agent-log--draft-raw` and `romacs-agent-log--edit-draft` in `romacs-agent-log-draft.el`
   for either view, and `romacs-agent-log--draft-saved` for what reaches a disk.
 - A chat opens for what it shows, not its ring (`romacs-agent-ring-page`) or the session list.
-- Preserve reasoning bodies. `romacs-agent-log-faces.el` fits short bold headings
-  on one line. `romacs-agent-log-blocks.el` folds text with `buffer-invisibility-spec`.
+- A chat is a list of turns (`romacs-agent-log-work.el`): their work is hidden by overlays, never moved or erased.
+  Preserve reasoning bodies: `romacs-agent-log-blocks.el` folds them with `buffer-invisibility-spec`.
 - Read harness logs through their drivers. Keep the old SQLite store read-only.
   Romacs owns the answers, messages, queue, titles and objectives.
 

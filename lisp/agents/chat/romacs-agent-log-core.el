@@ -189,6 +189,7 @@ Each entry holds an undo list cell, the old composer start and the delta.")
   (row nil :documentation "What its row said of that input as it started, nil once another came.")
   (depth 0 :documentation "How deep under subagents' calls it is.")
   (parent nil :documentation "The id of the call it is under, or nil.")
+  (turn nil :documentation "The `romacs-agent-log-work' it was made in, or nil.")
   (start nil :documentation "A marker where its row begins.")
   (under nil :documentation "A marker where what comes under it goes.")
   (kind nil :documentation "The kind of a subagent's text it holds.")
@@ -560,6 +561,10 @@ line break there shows none where the transcript ends in one of its own."
     (when (and (< at (point-max)) (not (eq blank (get-text-property at 'invisible))))
       (put-text-property at (1+ at) 'invisible blank))))
 
+(defvar romacs-agent-log--entry-function #'ignore
+  "Function told of each entry put at the transcript's end, its kind and
+where it begins (`romacs-agent-log-work').")
+
 (defun romacs-agent-log--put (text &optional block)
   "Insert TEXT, sealed, at the transcript's end, or at the end of BLOCK, an
 open call (`romacs-agent-log--blocks'): it ends after TEXT then, and so do
@@ -569,12 +574,13 @@ end before TEXT."
     (save-excursion
       (let ((at (if block (marker-position (romacs-agent-log-call-under block)) romacs-agent-log--end)))
         (goto-char at)
+        (insert (romacs-agent-log--sealed text))
         ;; What the agent's next words stand apart from: an entry drawn
         ;; at the top level.
         (unless block
           (when-let* ((kind (and (> (length text) 0) (get-text-property 0 'romacs-agent-log-entry text))))
-            (romacs-agent-log--ended-in kind)))
-        (insert (romacs-agent-log--sealed text))
+            (romacs-agent-log--ended-in kind)
+            (funcall romacs-agent-log--entry-function kind (- (point) (length text)))))
         (while block
           (let ((under (romacs-agent-log-call-under block)))
             (when (= under at) (set-marker under (point))))
