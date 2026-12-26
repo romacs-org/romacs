@@ -18,6 +18,7 @@
 (require 'cl-lib)
 
 (declare-function hl-line-highlight "hl-line" ())
+(declare-function romacs-window-old-buffers "window-change" (frame))
 (declare-function romacs-ui-band "romacs-ui-card" (id face &optional round))
 (declare-function romacs-ui-selection "romacs-ui-card" (block))
 (defvar hl-line-overlay)
@@ -118,11 +119,12 @@ window change function, which runs in the buffer."
   (romacs-list--sync-selection)
   (romacs-list--unfocus (romacs-list--other-windows)))
 
-(defun romacs-list--closed (&rest _)
-  "Leave no row at point of a window that was deleted: the hooks local to a
-buffer say nothing of its last one.  A global window change function."
-  (dolist (buffer (buffer-list))
-    (when (or (buffer-local-value 'romacs-list--selection-ov buffer) (buffer-local-value 'romacs-list--inactive-ovs buffer))
+(defun romacs-list--closed (frame)
+  "Leave no row at point of a window of FRAME that was deleted: the hooks
+local to a buffer say nothing of its last one."
+  (dolist (buffer (seq-uniq (romacs-window-old-buffers frame)))
+    (when (and (buffer-live-p buffer)
+               (or (buffer-local-value 'romacs-list--selection-ov buffer) (buffer-local-value 'romacs-list--inactive-ovs buffer)))
       (with-current-buffer buffer (romacs-list--focus)))))
 
 (add-hook 'window-buffer-change-functions #'romacs-list--closed)
