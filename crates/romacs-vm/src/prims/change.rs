@@ -34,7 +34,7 @@ pub(crate) enum Resume {
     Nil, Saved,
     InsertEdit, InsertNext, DeleteEdit,
     TranslateStart, TranslateNext, TranslateReplace,
-    TransposeSwap, PropertyEdit, CasifyEdit, CasifyWord, CasifyInterrupted, SubstEdit,
+    TransposeSwap, PropertyEdit, CasifyEdit, CasifyWord, CasifyInterrupted, SubstEdit, DecompressModify,
 }
 
 /// An entry's outcome: done at once, with the before entry's PRESERVE and
@@ -44,11 +44,11 @@ pub(crate) enum Entered { Done(Value, Value), Called(Step) }
 
 impl Resume {
     /// Every continuation, each at its code.
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Nil, Self::Saved,
         Self::InsertEdit, Self::InsertNext, Self::DeleteEdit,
         Self::TranslateStart, Self::TranslateNext, Self::TranslateReplace,
-        Self::TransposeSwap, Self::PropertyEdit, Self::CasifyEdit, Self::CasifyWord, Self::CasifyInterrupted, Self::SubstEdit,
+        Self::TransposeSwap, Self::PropertyEdit, Self::CasifyEdit, Self::CasifyWord, Self::CasifyInterrupted, Self::SubstEdit, Self::DecompressModify,
     ];
     fn code(self) -> Value { Value::expect_fixnum(self as i64) }
     fn of(code: Value) -> Self { Self::ALL[code.saved_index()] }
@@ -68,6 +68,7 @@ impl Resume {
             Self::CasifyWord => super::casefiddle::casified_word,
             Self::CasifyInterrupted => super::casefiddle::casified_interrupted,
             Self::SubstEdit => super::subst_char::rescan,
+            Self::DecompressModify => super::decompress::modified,
         }
     }
     /// The caller reads its text, where a quit can land, before the change

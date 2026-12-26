@@ -212,9 +212,9 @@ place of the region, or the region kept when TEXT is nil, one change for
 the hooks (`romacs--decompress-prepare', `romacs--decompress-change').
 Point returns where the before hooks left it, clipped to the end, however
 the after hooks exit.  The value is RESULT."
-  (let* ((prepared (romacs--decompress-prepare beg end))
+  (let* ((overlays (romacs--decompress-prepare beg end))
          (opoint (point)))
-    (unwind-protect (romacs--decompress-change beg end text prepared)
+    (unwind-protect (romacs--decompress-change beg end text overlays)
       (goto-char (min opoint (point-max))))
     result))
 

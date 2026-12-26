@@ -1,0 +1,1 @@
+`romacs--decompress-prepare' returns the overlay hooks it found alone, and `romacs--decompress-change' takes them.
