@@ -407,10 +407,8 @@ impl Leaf<'_> {
     /// their accents where it has any.
     pub(crate) fn fzf_decode(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
         -> std::result::Result<(), Fault> {
-        self.fzf_extend(corpus, fold, string)?;
-        // More bytes than characters: neither ASCII nor raw bytes.
-        let letters = self.vm.str_view(string).is_some_and(|view| view.bytes().len() > view.chars);
-        if letters && let Some(texts) = corpus.strip() && fold.is_some() {
+        let ascii = self.fzf_extend(corpus, fold, string)?;
+        if !ascii && let Some(texts) = corpus.strip() && fold.is_some() {
             for i in texts.folded.len()..texts.original.len() {
                 let folded = self.fold_code(fold.as_mut(), texts.original[i])?;
                 texts.folded.push(folded);
@@ -420,12 +418,14 @@ impl Leaf<'_> {
         Ok(())
     }
 
-    /// `fzf_decode` of STRING as more of the candidate CORPUS is at.
+    /// `fzf_decode` of STRING as more of the candidate CORPUS is at, accents
+    /// and all; whether it is ASCII.
     pub(super) fn fzf_extend(&mut self, corpus: &mut fzf::Corpus, fold: &mut Option<CaseFold>, string: Value)
-        -> std::result::Result<(), Fault> {
+        -> std::result::Result<bool, Fault> {
         let start = corpus.original.len();
         let view = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
-        if view.bytes().is_ascii() {
+        let ascii = view.bytes().is_ascii();
+        if ascii {
             corpus.original.extend(view.bytes().iter().map(|&b| u32::from(b)));
         } else {
             corpus.original.extend(view.chars());
@@ -437,7 +437,7 @@ impl Leaf<'_> {
                 corpus.folded.push(folded);
             }
         }
-        Ok(())
+        Ok(ascii)
     }
     /// A completion walk's INPUT, read once for the walk: what each
     /// candidate's prefix is compared with.

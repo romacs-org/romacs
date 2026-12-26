@@ -352,6 +352,7 @@ When the prefix argument is 0, the group order is reset."
   "Exit minibuffer with input."
   (interactive)
   (romacs-complete-exit t))
+(put 'romacs-complete-exit-input :advertised-binding (kbd "M-RET"))
 
 (defun romacs-complete-save ()
   "Save current candidate to kill ring."
