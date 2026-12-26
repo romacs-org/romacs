@@ -94,7 +94,7 @@ or after a field, in the accent, what it takes."
   (let* ((found (mapcar (lambda (value) (cdr (assoc value (nth 3 library-ui-search--asked))))
                         values))
          (counts (mapcar (lambda (candidate)
-                           (if (car candidate) (library-ui--count (car candidate)) ""))
+                           (if (car candidate) (romacs-grouped (car candidate)) ""))
                          found))
          (width (seq-max (cons 0 (mapcar #'string-width values))))
          (room (seq-max (cons 0 (mapcar #'length counts)))))
@@ -122,14 +122,10 @@ what is after it muted."
     (concat (propertize (substring text 0 name) 'face 'romacs-ui-accent)
             (library-ui--muted (substring text name)))))
 
-(defun library-ui-search--mark ()
-  "What the search line begins with, and the input in its place."
-  (concat (or (romacs-icon 'search 'romacs-ui-accent) "/") "  "))
-
 (defun library-ui-search--prompt ()
   "The mark as a prompt: a minibuffer shows what `display' says in the strings
 after its text only where its own text has some."
-  (let ((mark (library-ui-search--mark)))
+  (let ((mark (romacs-ui-field-mark)))
     (put-text-property (1- (length mark)) (length mark) 'display '(space :width 1) mark)
     mark))
 
@@ -201,13 +197,10 @@ IGNORED is what nothing is known by, unless it is still typed AT it."
     (cons (mapconcat (lambda (part) (library-ui-search--part text part ignored)) parts " ")
           (library-ui-search--words text ignored))))
 
-(defconst library-ui-search--side 16
-  "The pixels between the search line's text and the sides of its box.")
-
 (defun library-ui-search--inner (width)
   "The columns the search line has for text, WIDTH columns wide: without two
 at each side of its box, and the box's own room."
-  (- width 4 (ceiling (* 2 library-ui-search--side) (* (library-ui-scale) (frame-char-width)))))
+  (- width 4 (ceiling (* 2 (romacs-ui-space 'l)) (* (library-ui-scale) (frame-char-width)))))
 
 (defun library-ui-search--notes (ignored count width)
   "What stands at the right of the search line, WIDTH columns wide: the words
@@ -215,11 +208,10 @@ IGNORED and COUNT, a text."
   (let ((notes (delq nil (list (and ignored (concat (string-join ignored ", ") " ignored")) count))))
     (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) "")))
 
-(defun library-ui-search--at-right (note &optional margin)
+(defun library-ui-search--at-right (note margin)
   "NOTE, a text, as it ends a line a column and MARGIN pixels from the right."
-  (let ((columns (1+ (string-width note)))
-        (unit (if (= (library-ui-zoom) 0) 1 (list (default-font-width)))))
-    (concat (propertize " " 'display `(space :align-to (- right (,columns . ,unit) (,(or margin 0))))) note)))
+  (let ((unit (if (= (library-ui-zoom) 0) 1 (list (default-font-width)))))
+    (romacs-ui-at-right note unit (cons 1 unit) (list margin))))
 
 (defun library-ui-search-line (width drawn &optional ignored count uneven)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
@@ -228,20 +220,15 @@ IGNORED and COUNT, a text.  UNEVEN says that wider windows show it as well
   (let* ((right (library-ui-search--notes ignored count width))
          (inner (library-ui-search--inner width))
          (room (- inner (if (string-empty-p right) 0 (+ 3 (string-width right)))))
-         (left (romacs-truncate (concat (library-ui-search--mark) drawn) (max 10 room)))
+         (left (romacs-truncate (concat (romacs-ui-field-mark) drawn) (max 10 room)))
          ;; Plain spaces where they do, as in the rows (`library-ui-results--joined'):
          ;; a display property makes each paint of the page several times slower.
          (end (cond ((string-empty-p right) "")
                     (uneven (library-ui-search--at-right right (round (* (library-ui-margin) (frame-char-width)))))
                     (t (concat (make-string (max 1 (- inner (string-width right) (string-width left))) ?\s) right)))))
     (propertize
-     (romacs-ui-block
-      (romacs-ui-block (library-ui--stop
-                        (concat "  " left end "\n")
-                        '(search) "Search the Library")
-                       :id 'library-search :face 'romacs-ui-surface :edge t :radius 14
-                       :left (library-ui-margin) :inset-right (library-ui-margin) :pad (cons library-ui-search--side 12))
-      :id 'library-search-margin :pad '(0 16 0 16))
+     (romacs-ui-field (library-ui--stop (concat "  " left end "\n") '(search) "Search the Library")
+                      'library-search '(0 16 0 16) (library-ui-margin))
      'keymap library-ui-search-line-map)))
 
 (defun library-ui-search-head (text query width &optional at count uneven)

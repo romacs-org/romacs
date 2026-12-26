@@ -47,8 +47,7 @@
 (declare-function vc-dir-next-line "vc-dir" (arg))
 (declare-function vc-dir-previous-line "vc-dir" (arg))
 (declare-function vc-annotate-revision-at-line "vc-annotate" ())
-(declare-function romacs-mail-home-next "romacs-mail-home" ())
-(declare-function romacs-mail-home-previous "romacs-mail-home" ())
+(declare-function romacs-mail-sync "romacs-mail-commands" ())
 (declare-function romacs-mail-jump "romacs-mail-commands" ())
 (declare-function romacs-mail-tag-jump "romacs-mail-commands" ())
 (declare-function romacs-agent-board-stop "romacs-agent-board" ())
@@ -99,13 +98,18 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
   "<remap> <romacs-mail-show-mode-map-popup>" #'romacs-mode-menu
   "<remap> <romacs-mail-show-help>" #'romacs-mode-menu)
 
+(defvar-keymap romacs-evil-views-page-map
+  :doc "Navigation over what is on a page (`h'/`j'/`k'/`l' and `G')."
+  :parent romacs-evil-views-bottom-map
+  "h" #'backward-char
+  "l" #'forward-char)
+
 (defvar-keymap romacs-evil-views-mail-home-map
-  :doc "Mail home dashboard with item motion on `j'/`k' and saved search on `J'.
+  :doc "Mail's home, a page with saved search on `J'.
 Preserves `g' (refresh) and `G' (sync) and routes help popups through
 `romacs-mode-menu'."
-  :parent romacs-evil-views-map
-  "j" #'romacs-mail-home-next
-  "k" #'romacs-mail-home-previous
+  :parent romacs-evil-views-page-map
+  "G" #'romacs-mail-sync
   "J" #'romacs-mail-jump
   "<remap> <romacs-mail-home-mode-map-popup>" #'romacs-mode-menu
   "<remap> <romacs-mail-home-help>" #'romacs-mode-menu)
@@ -171,12 +175,6 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
   :parent romacs-evil-views-bottom-map
   "J" #'ert-results-jump-between-summary-and-result)
 
-(defvar-keymap romacs-evil-views-library-map
-  :doc "2D navigation in the Romacs Library (`h'/`j'/`k'/`l' and `G')."
-  :parent romacs-evil-views-bottom-map
-  "h" #'backward-char
-  "l" #'forward-char)
-
 (defvar romacs-evil-view-maps
   '((occur-edit-mode . nil)
     (vc-status-mode . romacs-evil-views-status-map)
@@ -214,7 +212,7 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
     (romacs-remote-mode . romacs-evil-views-bottom-map)
     (romacs-authenticator-mode . romacs-evil-views-bottom-map)
     (romacs-pass-menu-mode . romacs-evil-views-bottom-map)
-    (library-ui-mode . romacs-evil-views-library-map)
+    (library-ui-mode . romacs-evil-views-page-map)
     (library-ui-parts-mode . romacs-evil-views-bottom-map)
     (romacs-term-attention-mode . romacs-evil-views-term-attention-map)
     (messages-buffer-mode . romacs-evil-views-top-bottom-map))

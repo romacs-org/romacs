@@ -337,7 +337,20 @@ and a list handed out stays as it was.  None is made for who does not ask."
         (run-hooks 'post-command-hook)
         (title a "first")
         (romacs-agent-ui--children-flush)
-        (should (equal (boxes) `((,one "first" t) (,two "second" nil))))))))
+        (should (equal (boxes) `((,one "first" t) (,two "second" nil))))
+        ;; A drawer takes the keys, a line is written anew, and it is left.
+        (let ((chat (current-buffer)))
+          (set-window-buffer two "*scratch*")
+          (select-window two)
+          (romacs--run-window-change-functions)
+          (with-current-buffer chat
+            (should (equal (boxes) `((,one "first" nil))))
+            (title a "third")
+            (romacs-agent-ui--children-flush)
+            (should (equal (boxes) `((,one "third" nil)))))
+          (select-window one)
+          (romacs--run-window-change-functions)
+          (should (equal (boxes) `((,one "third" t)))))))))
 
 (ert-deftest romacs-agent-log-activity-rests-point-on-a-title-by-any-key ()
   "Not after a click or in a search, and there it stays when the mark changes."
