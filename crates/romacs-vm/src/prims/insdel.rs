@@ -6,8 +6,7 @@
 //!
 //! The Lisp half (lisp/vm/insdel.el) is installed by one `Step::Call` of
 //! `eval` the first time a change needs it, as minibuf.rs installs its own:
-//! a bare `Vm::new()` stays bare. Its `romacs--before-change` and
-//! `romacs--after-change` bridge the changes not yet on the native entries.
+//! a bare `Vm::new()` stays bare.
 use super::{Fault, Kind, Leaf, Next, Step, Then, Value};
 use crate::coordinates::text_count;
 use crate::known::Known;
@@ -16,7 +15,7 @@ use super::compareseq;
 
 /// Whether the Lisp half must be installed before a change runs Lisp.
 pub(crate) fn half_missing(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
-    let helper = cx.intern("romacs--after-change");
+    let helper = cx.known_symbol(Known::ChangeLock);
     Ok(cx.symbol_function(helper)? == Value::NIL)
 }
 
@@ -426,17 +425,6 @@ fn insert_finished(cx: &mut Leaf<'_>, kind: i64) -> Next {
     }
     Ok(Step::Done(Value::NIL))
 }
-
-// report_overlay_modification's scan for `romacs--before-change', which
-// runs it after the hooks before it, as signal_before_change does.
-defsubr! { name = "romacs--overlay-change-hooks", gnu = "buffer.c:4164", effect = Reads,
-fn overlay_change_hooks(cx, beg: Value, end: Value) {
-    let beg = beg.integer_value().ok_or_else(|| Fault::Wrong("fixnump", beg))?;
-    let end = end.integer_value().ok_or_else(|| Fault::Wrong("fixnump", end))?;
-    let hooks = cx.overlay_change_hooks(beg, end)?;
-    let pairs: Vec<Value> = hooks.iter().map(|&(prop, overlay)| cx.cons(prop, overlay)).collect();
-    Ok(cx.list(&pairs))
-}}
 
 // Freplace_region_contents's region check; the rest is the Lisp half's
 // `romacs--replace-region-contents', over the substrate below: GNU's

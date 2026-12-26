@@ -6,32 +6,16 @@
 ;;; Commentary:
 
 ;; Evaluated with the prelude, or by prims/insdel.rs the first time a change
-;; needs it.  The changes themselves are native (insdel.c), and so are the
-;; protocols around insertion and deletion (prims/change.rs), which call
-;; here only for the file lock, a watched `inhibit-modification-hooks'
-;; binding and the deferred-change queue.  `romacs--before-change' and
-;; `romacs--after-change' run the hooks GNU runs around the changes not yet
-;; on the native protocol, called only when one can run, with the change's
-;; region in BUFFER; and cmds.c's self-insertion calls Lisp per character.
+;; needs it.  The changes themselves are native (insdel.c), and so is the
+;; protocol around them (prims/change.rs), which calls here only for the
+;; file lock, a watched `inhibit-modification-hooks' binding and the
+;; deferred-change queue.  A change that Lisp makes calls that protocol by
+;; `romacs--prepare-change' and `romacs--signal-change'; and cmds.c's
+;; self-insertion calls Lisp per character.
 
 ;;; Code:
 
 (progn
-
-(defun romacs--overlay-hooks (overlays after beg end &optional length)
-  "Run report_overlay_modification's hooks OVERLAYS, (PROP . OVERLAY)
-pairs, for the overlays still in the current buffer: each function of
-PROP with the overlay, AFTER, BEG and END, and after a change LENGTH."
-  (while overlays
-    (let ((overlay (cdr (car overlays)))
-          (functions (car (car overlays))))
-      (if (eq (overlay-buffer overlay) (current-buffer))
-          (while (consp functions)
-            (if after
-                (funcall (car functions) overlay t beg end length)
-              (funcall (car functions) overlay nil beg end))
-            (setq functions (cdr functions)))))
-    (setq overlays (cdr overlays))))
 
 (defun romacs--unvisited (function &rest args)
   "Apply FUNCTION to ARGS with `buffer-file-name' bound to nil: fileio.c's
@@ -40,26 +24,6 @@ neither locks the file nor asks about a supersession threat; it makes the
 buffer more like the file, not less."
   (let ((buffer-file-name nil))
     (apply function args)))
-
-(defun romacs--relocated (positions function)
-  "Call FUNCTION, then return POSITIONS where markers at them moved.
-A nil position stays nil.  These are preserve and start/end markers
-\(PRESERVE_VALUE, PRESERVE_START_END): not insertion types, unchained
-after the hooks and left to the collector after a non-local exit."
-  ;; Loops, not `mapcar': this runs around every change that has a hook.
-  (let ((markers nil) (moved nil))
-    (while positions
-      (setq markers (cons (if (car positions) (copy-marker (car positions))) markers)
-            positions (cdr positions)))
-    (funcall function)
-    ;; MARKERS is in reverse, so MOVED comes out in order.
-    (while markers
-      (setq moved (cons (if (car markers)
-                            (prog1 (marker-position (car markers))
-                              (set-marker (car markers) nil)))
-                        moved)
-            markers (cdr markers)))
-    moved))
 
 (defun romacs--change-lock ()
   "Lock the current buffer's visited file before a change, as
@@ -83,79 +47,6 @@ a refusal refuses this edit and the next one asks again."
   (let ((inhibit-modification-hooks t))
     (apply function args)))
 
-(defun romacs--run-change-functions (hook beg end &optional length)
-  "Run HOOK for BEG..END, clearing it on a non-local exit.
-Only `after-change-functions' receives the old LENGTH."
-  (let ((done nil))
-    (unwind-protect
-        (progn
-          (if (eq hook 'before-change-functions)
-              (run-hook-with-args hook beg end)
-            (run-hook-with-args hook beg end length))
-          (setq done t))
-      (unless done (set hook nil)))))
-
-(defun romacs--before-change-hooks (beg end preserve)
-  "Run signal_before_change, relocating BEG, END and PRESERVE between hooks.
-Look up overlays only after the buffer hooks have moved the bounds.
-Signal an error when a hook killed the buffer whose text held them, so
-that the change cannot reach the buffer that is current instead."
-  (let ((inhibit-modification-hooks t))
-    (when (and first-change-hook (not (buffer-modified-p)))
-      (let ((moved (romacs--relocated
-                    (list beg end preserve)
-                    (lambda () (run-hooks 'first-change-hook)))))
-        (setq beg (car moved) end (nth 1 moved) preserve (nth 2 moved))))
-    (when before-change-functions
-      (let ((moved (romacs--relocated
-                    (list beg end preserve)
-                    (lambda ()
-                      (romacs--run-change-functions 'before-change-functions beg end)))))
-        (setq beg (car moved) end (nth 1 moved) preserve (nth 2 moved))))
-    (unless beg (error "Marker does not point anywhere"))
-    (let ((overlays (romacs--overlay-change-hooks beg end)))
-      (when overlays
-        (setq preserve
-              (car (romacs--relocated
-                    (list preserve)
-                    (lambda () (romacs--overlay-hooks overlays nil beg end))))))
-      (cons preserve overlays))))
-
-(defun romacs--before-change (buffer beg end modification-hooks
-                                     &optional undoable preserve)
-  "Run what comes before changing BEG..END of BUFFER.
-prepare_to_modify_buffer first calls `undo-auto--undoable-change' when
-UNDOABLE.  Then, unless `inhibit-modification-hooks':
-verify_interval_modification calls each function of each
-MODIFICATION-HOOKS value (the characters' `modification-hooks', in
-order) with BEG and END; a visited file is locked on its first change; and
-signal_before_change runs `first-change-hook' if BUFFER is unmodified and
-`before-change-functions' with BEG and END where the first-change hook
-moved them, then finds the hooks of the overlays at BEG..END where those
-moved them and calls them, all with `inhibit-modification-hooks' bound to
-t.  A non-local exit from `before-change-functions' resets it to nil, as
-reset_var_on_error does.
-
-The value is (PRESERVE . OVERLAYS): the position PRESERVE (nil for none)
-where the modification, first-change, before-change and overlay hooks
-moved it, as preserve_ptr, and the overlays' hooks found, as
-\(PROP . OVERLAY) pairs, which signal_after_change runs again."
-  (with-current-buffer buffer
-    (when undoable (undo-auto--undoable-change))
-    (if inhibit-modification-hooks
-        (list preserve)
-      (when modification-hooks
-        (let ((moved (car (romacs--relocated
-                           (list preserve)
-                           (lambda ()
-                             (dolist (hooks modification-hooks)
-                               (dolist (fn hooks) (funcall fn beg end))))))))
-          ;; The hooks below would be those of whichever buffer is current.
-          (if (and preserve (not moved)) (error "Marker does not point anywhere"))
-          (setq preserve moved)))
-      (romacs--change-lock)
-      (romacs--before-change-hooks beg end preserve))))
-
 (defun romacs--print-insert (stream text insert)
   "Insert TEXT printed to STREAM, a buffer or marker, as print_finish does.
 INSERT, the `romacs--insert-printed' subr, prepares, inserts and signals
@@ -175,30 +66,6 @@ text if it was at or after the marker."
         (set-marker stream (point))
         (goto-char (if (>= old start) (+ old (- (point) start)) old))))))
 
-(defun romacs--after-change (buffer beg end length
-                                    &optional behind in-front overlays)
-  "Run signal_after_change for BUFFER: `after-change-functions' with BEG,
-END and LENGTH, the length of the text the change replaced, then the
-OVERLAYS' hooks and, after an insertion, the text's insert hooks BEHIND
-and IN-FRONT with BEG and END, all with `inhibit-modification-hooks'
-bound to t.  A non-local exit from `after-change-functions' resets it to nil.
-Under `combine-after-change-calls' the change is recorded for
-`combine-after-change-execute' instead, when it is deferred."
-  (with-current-buffer buffer
-    (cond
-     (inhibit-modification-hooks nil)
-     ((romacs--after-change-deferred-p) (romacs--defer-after-change beg end length))
-     (t
-      (if romacs--combined-changes (romacs--combine-after-change-execute))
-      (let ((inhibit-modification-hooks t))
-        (when after-change-functions
-          (romacs--run-change-functions 'after-change-functions beg end length))
-        (romacs--overlay-hooks overlays t beg end length)
-        (when (= length 0)
-          (dolist (fn behind) (funcall fn beg end))
-          (unless (eq in-front behind)
-            (dolist (fn in-front) (funcall fn beg end)))))))))
-
 (defvar romacs--combined-changes nil
   "insdel.c combine_after_change_list: the deferred changes, newest first,
 each (UNCHANGED-AT-BEGINNING UNCHANGED-AT-END GROWTH) in characters.")
@@ -217,19 +84,6 @@ the after hooks exit.  The value is RESULT."
     (unwind-protect (romacs--decompress-change beg end text overlays)
       (goto-char (min opoint (point-max))))
     result))
-
-(defun romacs--after-change-deferred-p ()
-  "Whether signal_after_change defers the current buffer's change:
-`combine-after-change-calls' is on, `before-change-functions' is nil or
-only a local `syntax-ppss-flush-cache', and the buffer is unibyte
-or has no overlays."
-  (and combine-after-change-calls
-       (or (null before-change-functions)
-           (and (eq (car-safe before-change-functions) t)
-                (null (default-value 'before-change-functions))
-                (equal (cdr before-change-functions) '(syntax-ppss-flush-cache))))
-       (or (not enable-multibyte-characters)
-           (null (save-restriction (widen) (overlays-in (point-min) (point-max)))))))
 
 (defun romacs--defer-after-change (beg end length)
   "Record the current buffer's change of BEG..END, which replaced LENGTH

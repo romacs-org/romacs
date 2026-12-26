@@ -2,10 +2,9 @@
 //! `prepare_to_modify_buffer`'s checks and the hooks they find
 //! (`verify_interval_modification` in textprop.c, `report_overlay_modification`
 //! in buffer.c), the storage edit with its undo records (undo.c), and whether
-//! `signal_after_change` has anything to run. The hooks themselves run in Lisp
-//! (`romacs--before-change` and `romacs--after-change` in lisp/vm/insdel.el)
-//! and only when one can run: an edit with no hook and no undo-auto Lisp runs
-//! no Lisp at all.
+//! `signal_after_change` has anything to run. Its hooks run from
+//! prims/change.rs, and only when one can run: an edit with no hook and no
+//! undo-auto Lisp runs no Lisp at all.
 mod edit;
 
 use super::{Value, Vm, data::{Conses, Object}};

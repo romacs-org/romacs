@@ -34,7 +34,8 @@ pub(crate) enum Resume {
     Nil, Saved,
     InsertEdit, InsertNext, DeleteEdit,
     TranslateStart, TranslateNext, TranslateReplace,
-    TransposeSwap, PropertyEdit, CasifyEdit, CasifyWord, CasifyInterrupted, SubstEdit, DecompressModify, RowsEdit, ReplaceEdit, Overlays, ReadPrepared, ReadSignalled, Base64Inserted,
+    TransposeSwap, PropertyEdit, CasifyEdit, CasifyWord, CasifyInterrupted, SubstEdit,
+    DecompressModify, RowsEdit, ReplaceEdit, Overlays, ReadPrepared, ReadSignalled, Base64Inserted,
 }
 
 /// An entry's outcome: done at once, with the before entry's PRESERVE and
@@ -48,7 +49,8 @@ impl Resume {
         Self::Nil, Self::Saved,
         Self::InsertEdit, Self::InsertNext, Self::DeleteEdit,
         Self::TranslateStart, Self::TranslateNext, Self::TranslateReplace,
-        Self::TransposeSwap, Self::PropertyEdit, Self::CasifyEdit, Self::CasifyWord, Self::CasifyInterrupted, Self::SubstEdit, Self::DecompressModify, Self::RowsEdit, Self::ReplaceEdit, Self::Overlays, Self::ReadPrepared, Self::ReadSignalled, Self::Base64Inserted,
+        Self::TransposeSwap, Self::PropertyEdit, Self::CasifyEdit, Self::CasifyWord, Self::CasifyInterrupted, Self::SubstEdit,
+        Self::DecompressModify, Self::RowsEdit, Self::ReplaceEdit, Self::Overlays, Self::ReadPrepared, Self::ReadSignalled, Self::Base64Inserted,
     ];
     fn code(self) -> Value { Value::expect_fixnum(self as i64) }
     fn of(code: Value) -> Self { Self::ALL[code.saved_index()] }
