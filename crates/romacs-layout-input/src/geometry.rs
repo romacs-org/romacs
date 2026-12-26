@@ -9,8 +9,9 @@ pub struct WindowEnd {
     pub id: u64,
     /// The byte after the last displayed character.
     pub end: usize,
-    /// Every position before this byte is on a fully visible row: one past
-    /// the text's length when its end position is on one too.
+    /// Every position before this byte is on a fully visible row or one
+    /// that starts above the text area: one past the text's length when its
+    /// end position is on one too.
     pub visible_end: usize,
     /// The text area's height: the window's less its mode and header lines'.
     pub body_height: f32,

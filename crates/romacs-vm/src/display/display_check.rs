@@ -280,7 +280,7 @@ mod tests {
         }
         fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply> {
             match query {
-                romacs_layout_input::Query::JustVisible { start, pos, .. } => Ok(romacs_layout_input::Reply::JustVisible(romacs_layout_input::Visibility { start, point: pos, clear_vscroll: false })),
+                romacs_layout_input::Query::JustVisible { start, pos, .. } => Ok(romacs_layout_input::Reply::JustVisible(romacs_layout_input::Visibility { start, point: pos, vscroll: None })),
                 romacs_layout_input::Query::Project { .. } => Ok(romacs_layout_input::Reply::Projection(None)),
                 _ => Err("unused".into()),
             }

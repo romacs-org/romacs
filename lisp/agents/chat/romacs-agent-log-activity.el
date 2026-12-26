@@ -16,6 +16,7 @@
 (require 'seq)
 (require 'ewoc)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-foot)
 (require 'romacs-agent-selection)
 (require 'romacs-agent-status)
 (require 'romacs-agent-workers)
@@ -667,7 +668,7 @@ when EWOC deletes and reinserts that row."
     (let ((win (car entry))
           (start (romacs-agent-log-activity--resolve (nth 1 entry)))
           (pos (romacs-agent-log-activity--resolve (nth 2 entry))))
-      (when (and start (/= start (window-start win))) (set-window-start win start t))
+      (when (and start (/= start (window-start win))) (romacs-agent-log-foot-start win start t))
       (when (and pos (/= pos (window-point win))) (set-window-point win pos))))
   (romacs-list-highlight))
 

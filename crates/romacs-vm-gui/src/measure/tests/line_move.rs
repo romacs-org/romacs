@@ -245,3 +245,93 @@ fn motion_down_from_a_string_stays_on_the_row_that_shows_other_text() {
     let mut h = with_text(r#"(insert "abcXdef\nnext") (put-text-property 4 5 'display "long\nz")"#, 4);
     assert_eq!(h.eval("(list (vertical-motion '(3 . 1)) (point))"), "(1 7)", "to f on the row of zdef");
 }
+
+/// Where a finger left the text, keys leave it: motion inside the window
+/// moves point alone, and past an edge the text goes by the pixels that
+/// show point's row whole, not by a row and what was hidden of one.
+#[test]
+fn keys_keep_the_text_where_a_finger_left_it() {
+    let mut h = with_text(r#"(dotimes (i 90) (insert (format "%d " i) (if (= (% i 7) 3) (propertize "BIG" 'face 'hosted-big) "") "\n"))"#, 1);
+    let body: i64 = h.eval("(window-body-height nil t)").parse().unwrap();
+    // How far down the text the window begins, and where point's row does and ends.
+    let place = |h: &mut Hosted| -> [i64; 3] {
+        let depth = |at: &str| format!("(cdr (window-text-pixel-size nil 1 {at}))");
+        ["(+ (window-vscroll nil t) DEPTH)".replace("DEPTH", &depth("(window-start)")), depth("(pos-bol)"), depth("(pos-bol 2)")]
+            .map(|form| h.eval(&form).parse().unwrap())
+    };
+    for conservative in [0, 101] {
+        for finger in [7, 13, 312] {
+            h.eval(&format!("(progn (setq scroll-conservatively {conservative}) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t) (romacs-scroll-pixels {finger}))"));
+            h.paint();
+            let ([mut top, ..], mut kept, mut moved) = (place(&mut h), 0, 0);
+            assert_eq!(top, finger);
+            for arg in [1; 40].into_iter().chain([-1; 60]) {
+                line_move(&mut h, arg, "next-line", true);
+                h.paint();
+                let [now, begins, ends] = place(&mut h);
+                let want = if begins < top { begins } else { top.max(ends - body) };
+                assert_eq!(now, want, "scroll-conservatively {conservative}, {finger} px, {arg}: from {top}, point's row {begins} to {ends}");
+                if now == top { kept += 1 } else { moved += 1 }
+                top = now;
+            }
+            assert!(kept > 30 && moved > 20, "kept {kept}, moved {moved}");
+        }
+    }
+}
+
+/// A picture taller than the window, scrolled so that its end shows with
+/// text below: C-p from there moves point, not the picture.
+#[test]
+fn motion_up_below_a_tall_row_moves_point() {
+    let mut h = with_text(TALL, 5);
+    h.eval("(progn (goto-char (point-max)) (insert \"more\\nand more\\n\") (goto-char 5) (romacs-scroll-pixels (- (* 3 (window-body-height nil t)) 90)) (goto-char 15))");
+    h.paint();
+    let vscroll = h.eval("(window-vscroll nil t)");
+    assert_eq!(line_move(&mut h, -1, "next-line", true), "(t 9)");
+    h.paint();
+    assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), format!("(5 {vscroll})"));
+}
+
+/// A first row taller than the window has nothing above it to move to:
+/// C-p shows the last of it that a key or a finger hid.
+#[test]
+fn motion_up_shows_the_top_of_a_tall_first_row() {
+    for hide in ["(romacs--line-move 1 t)", "(romacs-scroll-pixels 1)", "(romacs-scroll-pixels 7)"] {
+        let mut h = with_text(r#"(insert (propertize "X" 'display '(space :width 9 :height 200)) "\nmore\n")"#, 1);
+        h.eval(hide);
+        h.paint();
+        assert_ne!(h.eval("(window-vscroll nil t)"), "0", "{hide}");
+        assert_eq!(line_move(&mut h, -1, "next-line", true), "(t 1)", "{hide}");
+        h.paint();
+        assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), "(1 0)", "{hide}");
+    }
+}
+
+/// Point goes back up to a character shown as several rows, whose first
+/// are above the window's edge: they are shown again.
+#[test]
+fn a_string_cut_at_the_edge_shows_point_on_its_first_row() {
+    let mut h = with_text(r#"(insert "X\nb\nc\n") (dotimes (_ 90) (insert "more\n")) (put-text-property 1 2 'display "r1\nr2\nr3")"#, 1);
+    h.eval("(progn (goto-char 3) (romacs-scroll-pixels 30))");
+    h.paint();
+    assert_eq!(h.eval("(list (point) (window-start))"), "(3 1)");
+    assert_ne!(h.eval("(window-vscroll nil t)"), "0");
+    h.eval("(goto-char 1)");
+    h.paint();
+    assert_eq!(h.eval("(list (point) (window-start) (window-vscroll nil t))"), "(1 1 0)");
+}
+
+/// However much of a row above the edge was hidden, point sent a long way
+/// down is on a row the window shows.
+#[test]
+fn a_long_way_down_from_a_tall_row_shows_point() {
+    for finger in [80, 200] {
+        let mut h = with_text(r#"(insert (propertize "X" 'display '(space :width 9 :height 60)) "\n") (dotimes (i 200) (insert (propertize (format "%d\n" i) 'face 'bold)))"#, 1);
+        h.eval(&format!("(progn (setq scroll-conservatively 101) (romacs-scroll-pixels {finger}))"));
+        h.paint();
+        assert_eq!(h.eval("(window-vscroll nil t)"), finger.to_string());
+        h.eval("(progn (goto-char (point-min)) (forward-line 150))");
+        h.paint();
+        assert_eq!(h.eval("(pos-visible-in-window-p)"), "t", "{finger} px");
+    }
+}
