@@ -258,8 +258,10 @@ node its objects.  Resolve deferred properties unless KEEP-DEFERRED."
                    'planning
                  'top-comment)
                nil granularity nil node)
-            (org-element--parse-objects
-             beg end (unless (eq type 'item) node) (org-element-restriction type) node))))
+            ;; Lisp reads a tag while it reads the item, whatever the case.
+            (let ((case-fold-search (or (eq type 'item) case-fold-search)))
+              (org-element--parse-objects
+               beg end (unless (eq type 'item) node) (org-element-restriction type) node)))))
     (when (eq type 'item)
       (org-element-put-property node :tag filled))
     (unless keep-deferred

@@ -173,6 +173,8 @@ struct ObjState<'a, 'p, 's> {
     /// Positions before which no `src_` or `call_` opener can reach `[`/`{` or `[`/`(`.
     src_no_delim_before: usize,
     call_no_delim_before: usize,
+    /// The first `@` from the last place asked about, or the end.
+    next_key: usize,
     brackets: Option<Vec<u32>>,
     braces: Option<Vec<u32>>,
     parens: Option<Vec<u32>>,
@@ -192,6 +194,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
             ts_dead: [0; 2],
             src_no_delim_before: 0,
             call_no_delim_before: 0,
+            next_key: 0,
             brackets: None,
             braces: None,
             parens: None,
@@ -335,7 +338,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
 
     fn try_bracket_object(&mut self, i: usize) -> Result<Option<(Object, usize)>, OrgInterrupted> {
         if self.in_link {
-            return Ok(try_statistics_cookie(self.bytes, i, self.base));
+            return try_statistics_cookie(self.bytes, i, self.base, self.poll);
         }
         let rest = &self.bytes[i..];
         if rest.starts_with(b"[[") {
@@ -347,7 +350,10 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         if rest.starts_with(b"[cite:") || rest.starts_with(b"[cite/") {
             return self.try_citation(i);
         }
-        Ok(self.try_timestamp(i, false).or_else(|| try_statistics_cookie(self.bytes, i, self.base)))
+        match self.try_timestamp(i, false) {
+            None => try_statistics_cookie(self.bytes, i, self.base, self.poll),
+            stamp => Ok(stamp),
+        }
     }
 
     fn try_bracket_link(&mut self, i: usize) -> Result<Option<(Object, usize)>, OrgInterrupted> {
@@ -430,12 +436,19 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         let Some(colon) = memchr::memchr3(b':', b'[', b']', rest).filter(|&at| at != 1 && rest[at] == b':') else {
             return Ok(None);
         };
+        if !rest[..colon].iter().all(|b| b.is_ascii_alphanumeric() || b"/_-".contains(b) || !b.is_ascii()) {
+            return Ok(None);
+        }
         let Some(close) = self.match_bracket(i)? else {
             return Ok(None);
         };
         let style = (colon > 0).then(|| (self.base + i + 6)..(self.base + i + 5 + colon));
         let body = (self.base + i + 5 + colon + 1)..(self.base + close);
-        if !self.bytes[(body.start - self.base)..(body.end - self.base)].contains(&b'@') {
+        let from = body.start - self.base;
+        if self.next_key < from {
+            self.next_key = memchr::memchr(b'@', &self.bytes[from..]).map_or(self.bytes.len(), |at| from + at);
+        }
+        if self.next_key >= close {
             return Ok(None);
         }
         Ok(Some((

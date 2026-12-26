@@ -18,23 +18,6 @@ pub(super) fn needs_lisp(line: &[u8]) -> bool {
     }
 }
 
-/// Whether a line of `bytes` ends in a carriage return, blanks after it aside.
-/// That is text to Lisp, so such a line is not blank, a rule or the end of a
-/// block there.
-pub(super) fn has_returned_line(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {
-    let mut pos = 0;
-    while let Some(found) = memchr::memchr(b'\r', &bytes[pos..]) {
-        poll.tick()?;
-        let rest = &bytes[pos + found..];
-        let blanks = rest.iter().take_while(|b| matches!(b, b' ' | b'\t' | b'\r')).count();
-        if matches!(rest.get(blanks), None | Some(b'\n')) {
-            return Ok(true);
-        }
-        pos += found + blanks;
-    }
-    Ok(false)
-}
-
 /// Whether `bytes` has an `#+end` without its colon, which closes a dynamic
 /// block in Lisp.
 pub(super) fn has_colonless_end(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {

@@ -7,6 +7,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'org)
 (require 'org-element)
 (require 'org-romacs-engine)
@@ -128,7 +129,7 @@ the very string in its row, as it is in a tree of GRANULARITY `element'."
                (row (assq (org-element-begin node) structure)))
           (unless (memq structure seen)
             (setq seen (append seen (list structure))))
-          (list (length (memq structure seen))
+          (list (cl-position structure seen :test #'eq)
                 (or (not (eq granularity 'element))
                     (eq (org-element-type node) 'plain-list)
                     (eq (org-element-property :tag node) (nth 5 row)))))))))

@@ -80,40 +80,36 @@ pub(super) fn is_emphasis_border(b: u8) -> bool {
     !matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
-pub(super) fn try_statistics_cookie(bytes: &[u8], i: usize, base: usize) -> Option<(Object, usize)> {
-    let digits = |from: usize| bytes[from..].iter().take_while(|b| b.is_ascii_digit()).count();
-    let sign = i + 1 + digits(i + 1);
-    let close = match bytes.get(sign)? {
-        b'%' => sign - i,
-        b'/' => sign - i + digits(sign + 1),
-        _ => return None,
+/// Where the digits from `at` on end.
+fn digits_end(bytes: &[u8], mut at: usize, poll: &mut OrgPoll<'_>) -> Result<usize, OrgInterrupted> {
+    while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+        poll.tick()?;
+        at += 1;
+    }
+    Ok(at)
+}
+
+/// Match `[N%]` or `[N/M]`, whose numbers may be absent or of any length.
+pub(super) fn try_statistics_cookie(
+    bytes: &[u8],
+    i: usize,
+    base: usize,
+    poll: &mut OrgPoll<'_>,
+) -> Result<Option<(Object, usize)>, OrgInterrupted> {
+    let sign = digits_end(bytes, i + 1, poll)?;
+    let done_items = &bytes[i + 1..sign];
+    let (close, is_percent, done) = match bytes.get(sign) {
+        Some(b'%') => (sign + 1, true, done_items == b"100"),
+        Some(b'/') => {
+            let close = digits_end(bytes, sign + 1, poll)?;
+            let items = &bytes[sign + 1..close];
+            (close, false, !items.is_empty() && done_items == items && items != b"0")
+        }
+        _ => return Ok(None),
     };
-    if bytes.get(i + 1 + close) != Some(&b']') {
-        return None;
-    }
-    let inner = &bytes[i + 1..i + 1 + close];
-    let end = i + close + 2;
-    if let Some(pct) = inner.strip_suffix(b"%") {
-        return Some((
-            Object {
-                kind: ObjectKind::StatisticsCookie { is_percent: true, done: pct == b"100" },
-                begin: base + i,
-                end: base + end,
-            },
-            end,
-        ));
-    }
-    let slash = memchr::memchr(b'/', inner)?;
-    let (lhs, rhs) = (&inner[..slash], &inner[slash + 1..]);
-    let done = !lhs.is_empty() && lhs == rhs && rhs != b"0";
-    Some((
-        Object {
-            kind: ObjectKind::StatisticsCookie { is_percent: false, done },
-            begin: base + i,
-            end: base + end,
-        },
-        end,
-    ))
+    let kind = ObjectKind::StatisticsCookie { is_percent, done };
+    let end = close + 1;
+    Ok((bytes.get(close) == Some(&b']')).then_some((Object { kind, begin: base + i, end: base + end }, end)))
 }
 
 pub(super) fn try_plain_link(

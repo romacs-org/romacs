@@ -95,12 +95,16 @@
                   "- a\n  #+begin_é\n- b\n  #+end_É\n" "- a ::\r\n" "- a\n  -----\r\n"
                   "- <%%(diary-float t 2 1)> :: x\n" "- [100000/200000] :: [1234567890123456%]\n"
                   "- a\n  #+begin_export\n  x\n  #+end_export\n" "#+begin_export html x\ny\n#+end_export\n"
-                  "#+begin_export htmlé\ny\n#+end_export\n" "- [cite/a/b:@k] :: [cite/:@k] [cite/a[b:@k]]\n"))
+                  "#+begin_export htmlé\ny\n#+end_export\n" "- [cite/a/b:@k] :: [cite/:@k] [cite/a[b:@k]]\n"
+                  "- a\n  #+begin_quote\rx\n- b\n  #+end_quote\n" "- a\n  #+é: value\n"
+                  "- HTTPS://example.org :: x\n"))
     (with-temp-buffer
       (insert text)
       (let ((inhibit-message t)) (org-mode))
       (dolist (granularity '(object element))
-        (should-not (perf-org-native--parse-difference granularity nil))))))
+        (dolist (case-fold-search '(nil t))
+          (ert-info (text)
+            (should-not (perf-org-native--parse-difference granularity nil))))))))
 
 (ert-deftest perf-org-native-huge-counter-is-lisps ()
   "Lisp reads the counter that no fixnum holds."
@@ -146,16 +150,17 @@
 
 (ert-deftest perf-org-native-open-citations-cost-what-they-hold ()
   "Twice the citation openers in a tag cost about twice as much to parse."
-  (let ((cost (lambda (n)
+  (let ((cost (lambda (opener n)
                 (with-temp-buffer
-                  (insert "- " (apply #'concat (make-list n "[cite/")) (make-string n ?\]) " :: x\n")
+                  (insert "- " (apply #'concat (make-list n opener)) (make-string n ?\]) " :: x\n")
                   (let ((inhibit-message t) (org-element-use-cache nil) (least most-positive-fixnum))
                     (org-mode)
                     (dotimes (_ 3 least)
                       (let ((start (romacs-instructions)))
                         (org-element-parse-buffer)
                         (setq least (min least (- (romacs-instructions) start))))))))))
-    (should (< (funcall cost 8000) (* 3 (funcall cost 4000))))))
+    (dolist (opener '("[cite/" "[cite/!:" "[cite/a:"))
+      (should (< (funcall cost opener 8000) (* 3 (funcall cost opener 4000)))))))
 
 (ert-deftest perf-org-native-uneven-tabs-count-as-in-lisp ()
   "A blank before a tab puts an item one column below the tab alone."

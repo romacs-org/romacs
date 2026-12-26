@@ -147,6 +147,8 @@ impl Leaf<'_> {
                 self.org_make_node(syms, syms.node_property, p, &[(syms.k_key, k), (syms.k_value, v)], Value::NIL)
             }
             ElementKind::Drawer { name } => self.org_build_drawer(view, mapper, syms, elem, name, p)?,
+            // Lisp upcases all letters.
+            ElementKind::Keyword { key, .. } if !view.sub(key).is_ascii() => return Ok(None),
             ElementKind::Keyword { key, value } => {
                 let k_up: Vec<u8> = view.sub(key).iter().map(u8::to_ascii_uppercase).collect();
                 let k = self.make_string(k_up, true);

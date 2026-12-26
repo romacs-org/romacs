@@ -16,7 +16,7 @@ use super::elements::{
     parse_property_line, parse_src_header, skip_indent, split_first_word, trim_end_ws, trimmed_range,
 };
 use super::headline::{headline_level, parse_headline};
-use super::handoff::{has_returned_line, needs_lisp};
+use super::handoff::needs_lisp;
 use super::list_rows::{descend_list, parse_plain_list};
 use super::scanner_cache::{ScanCache, find_block_close, find_drawer_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_table};
@@ -172,7 +172,8 @@ pub(crate) fn parse_section_elements(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Element>, OrgInterrupted> {
-    if has_returned_line(bytes, poll)? {
+    // The scanner takes a carriage return for a blank or the end of a line, Lisp for text.
+    if memchr::memchr(b'\r', bytes).is_some() {
         cache.hand_over();
         return Ok(Vec::new());
     }

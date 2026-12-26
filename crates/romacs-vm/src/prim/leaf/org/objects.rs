@@ -14,7 +14,7 @@ use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::elements::line_bounds;
 use crate::org::headline::parse_headline;
 use crate::org::objects::{EmphasisKind, LinkKind, Object, ObjectKind, parse_objects_in_polled};
-use crate::org::{self, OrgPoll};
+use crate::org::{self, OrgInterrupted, OrgPoll};
 use crate::prim::{Fault, Leaf};
 use crate::{Value, data};
 
@@ -224,10 +224,12 @@ impl Leaf<'_> {
         in_link: bool,
         poll: &mut OrgPoll<'_>,
     ) -> R<Option<Vec<Object>>> {
-        if is_for_lisp(view.bytes) {
-            return Ok(None);
-        }
-        let Ok(mut objs) = parse_objects_in_polled(view.bytes, view.base, org_cfg, in_link, poll) else {
+        let scanned = match is_for_lisp(view.bytes, poll) {
+            Ok(true) => return Ok(None),
+            Ok(false) => parse_objects_in_polled(view.bytes, view.base, org_cfg, in_link, poll),
+            Err(interrupted) => Err(interrupted),
+        };
+        let Ok(mut objs) = scanned else {
             return Err(self.org_handle_interrupted());
         };
         if let Some((holder, _)) = self.pair(parent) {
@@ -532,16 +534,17 @@ fn ends_with_ignore_ascii_case(text: &[u8], end: &[u8]) -> bool {
 }
 
 /// Whether `text` holds two dollars, a diary timestamp, or a link and an escaped bracket.
-fn is_for_lisp(text: &[u8]) -> bool {
+fn is_for_lisp(text: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {
     let (mut dollars, mut escape) = (0, false);
     for at in memchr::memchr3_iter(b'$', b'\\', b'<', text) {
+        poll.tick()?;
         dollars += usize::from(text[at] == b'$');
         escape |= text[at..].starts_with(b"\\]");
         if dollars > 1 || text[at..].starts_with(b"<%%(") {
-            return true;
+            return Ok(true);
         }
     }
-    escape && memchr::memmem::find(text, b"[[").is_some()
+    Ok(escape && memchr::memmem::find(text, b"[[").is_some())
 }
 
 /// Tells whether the native scanner surely ends a link where Lisp does.
