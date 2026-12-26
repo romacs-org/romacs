@@ -183,7 +183,7 @@ impl Vm {
     pub(crate) fn treesit_view_end(view: View) {
         for core in view.cores {
             let mut c = core.borrow_mut();
-            if std::mem::take(&mut c.lent) { (c.tree, c.need_reparse) = (None, true); }
+            if c.drop_lent() { c.need_reparse = true; }
         }
     }
 

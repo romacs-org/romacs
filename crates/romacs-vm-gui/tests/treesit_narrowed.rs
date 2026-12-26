@@ -18,6 +18,11 @@ const FUNCTIONS: usize = 40_000;
 /// A VM on Romacs's loadup chain showing FUNCTIONS in `rust-ts-mode`,
 /// SETUP evaluated before its first frame.
 fn showing(setup: &str) -> Vm {
+    showing_text("rust-ts-mode", &"fn one(a: i32) -> i32 {\n    a + 1\n}\n\n".repeat(FUNCTIONS), setup)
+}
+
+/// The same, of TEXT in MODE.
+fn showing_text(mode: &str, text: &str, setup: &str) -> Vm {
     romacs_vm_gui::grammars::register();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut vm = Vm::new();
@@ -26,11 +31,10 @@ fn showing(setup: &str) -> Vm {
     vm.set_load_path(&load_path(&root)).unwrap();
     vm.install_lisp_prelude().unwrap();
     vm.load_file(&library(&root, "romacs-loadup-bootstrap.el")).unwrap();
-    vm.eval_source("(progn (setq treesit-extra-load-path nil) (require 'treesit) (load \"romacs-treesit\") (require 'rust-ts-mode))").unwrap();
+    vm.eval_source("(progn (setq treesit-extra-load-path nil) (require 'treesit) (load \"romacs-treesit\") (require 'rust-ts-mode) (require 'c-ts-mode))").unwrap();
     vm.set_background_wake(std::sync::Arc::new(|| {}));
-    let text = "fn one(a: i32) -> i32 {\n    a + 1\n}\n\n".repeat(FUNCTIONS);
     vm.eval_source(&format!("(progn (set-window-buffer nil (get-buffer-create \"narrow\")) (set-buffer \"narrow\") (insert {text:?}) \
-        (rust-ts-mode) (let ((noninteractive nil)) (font-lock-mode 1)) \
+        ({mode}) (let ((noninteractive nil)) (font-lock-mode 1)) \
         (setq-local fontification-functions '(jit-lock-function)) (goto-char 4001) {setup})")).unwrap();
     vm
 }
@@ -90,3 +94,27 @@ fn a_parser_of_ranges_takes_no_view() {
         assert_eq!(printed(&mut vm, "(treesit-parser-included-ranges treesit-primary-parser)"), "((1 . 5000))");
     });
 }
+
+/// `c-ts-mode-emacs-sources-support' asks a second parser of C for its tree
+/// while the first screen takes its faces, and makes that parser if there is
+/// none. It does not keep the tree lent to the first for the screen's rows,
+/// nor hand it back: each has one of the whole text once that landed.
+#[test]
+fn a_parser_made_during_a_view_takes_none_of_it() {
+    on_evaluator(|| {
+        let mut vm = showing_text("progn (setq c-ts-mode-emacs-sources-support t) (c-ts-mode)",
+            &"int one (int a)\n{\n  return a + 1;\n}\n\n".repeat(FUNCTIONS),
+            "(progn (treesit-parser-delete treesit-primary-parser) (setq treesit-primary-parser (car (treesit-parser-list))))");
+        frame(&mut vm);
+        assert_eq!(printed(&mut vm, "(length (treesit-parser-list nil 'c t))"), "2", "the frame made the second parser");
+        for _ in 0..40_000 {
+            vm.land_treesit();
+            if !frame(&mut vm) && printed(&mut vm, PARSING) == "nil" { break; }
+            std::thread::sleep(std::time::Duration::from_micros(500));
+        }
+        assert_eq!(printed(&mut vm, ROOTS), "(t t)");
+    });
+}
+
+/// Whether each C parser's tree reaches the end of the text.
+const ROOTS: &str = "(mapcar (lambda (p) (>= (treesit-node-end (treesit-parser-root-node p)) (1- (point-max)))) (treesit-parser-list nil 'c t))";
