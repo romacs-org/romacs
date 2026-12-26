@@ -357,6 +357,33 @@ fn a_pass_superseded_in_its_last_chunk_returns_no_results() {
     }
 }
 
+/// Every string of up to MOST of LETTERS.
+fn words(letters: &str, most: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..most {
+        let to = all.len();
+        let longer: Vec<String> = all[from..to].iter().flat_map(|w| letters.chars().map(move |c| format!("{w}{c}"))).collect();
+        all.extend(longer);
+        from = to;
+    }
+    all
+}
+
+#[test]
+fn finding_without_a_score_agrees_with_matching() {
+    let texts = words("abA", 3);
+    let corpus = corpus(&texts.iter().map(String::as_str).collect::<Vec<_>>(), true);
+    let mut s = Scratch::default();
+    for q in words("aAb '!|", 5) {
+        let query = query(&q);
+        for (i, text) in texts.iter().enumerate() {
+            let item = corpus.item(i);
+            assert_eq!(query.finds(&mut s, item), match_item(&mut s, &query, item, false).is_some(), "{q:?} in {text:?}");
+        }
+    }
+}
+
 #[test]
 fn an_empty_pass_can_be_stale() {
     assert_eq!(rank(&query("co"), &Corpus::default(), None, &|| true), None);
