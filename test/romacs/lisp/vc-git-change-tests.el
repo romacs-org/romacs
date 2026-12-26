@@ -43,8 +43,8 @@ against the working tree.")
   (should (equal (vc-git--change-args "HEAD" :index) '("--cached" "HEAD")))
   (should (equal (vc-git--change-args :index :worktree) nil))
   (should (equal (vc-git--change-args nil "B") (list vc-git--empty-tree "B")))
-  (should (equal (vc-git--change-args :worktree "HEAD") '("-R" "HEAD")))
-  (should (equal (vc-git--change-args :index "HEAD") '("-R" "--cached" "HEAD"))))
+  (should (equal (vc-git--change-args :worktree "HEAD") '("-R" "--src-prefix=b/" "--dst-prefix=a/" "HEAD")))
+  (should (equal (vc-git--change-args :index "HEAD") '("-R" "--src-prefix=b/" "--dst-prefix=a/" "--cached" "HEAD"))))
 
 (defconst vc-git-change-tests--patches
   "diff --git a/bin.dat b/bin.dat
@@ -107,6 +107,18 @@ new mode 100755
         (should (string-match-p "deleted file mode" (buffer-substring (car link) (cdr link))))
         (should (string-match-p "^\\+keep.txt" (buffer-substring (car link) (cdr link)))))
       (should (= (cddr (car (last spans))) (point-max))))))
+
+(ert-deftest vc-git-change-binary-patch-header ()
+  "A binary patch has no hunk: its header ends before the contents, its span after."
+  (with-temp-buffer
+    (let ((header "diff --git a/b.bin b/b.bin\nindex 1111111..2222222 100644\n"))
+      (insert header "GIT binary patch\nliteral 3\nKcmZQzWMT#Y01f~L\n\nliteral 0\nHcmV?d00001\n\n")
+      (should (equal (vc-git--patch-header (point-min) (point-max)) header))
+      (should (equal (vc-git--patch-spans) `(("b.bin" ,(point-min) . ,(point-max))))))))
+
+(ert-deftest vc-git-change-reads-a-quoted-name ()
+  (should (equal (vc-git--patch-file "diff --git \"a/x\\r\\\"\\\\n\\001\" \"b/x\\r\\\"\\\\n\\001\"\nold mode 100644\n")
+                 "x\r\"\\n\1")))
 
 (ert-deftest vc-git-change-only-its-own-patch ()
   (let ((out (generate-new-buffer " *patch*")) got)
@@ -185,6 +197,16 @@ new mode 100755
                                           (lambda (out error) (setq patch (and out (with-current-buffer out (buffer-string))))
                                             (funcall k error)))))
         (should (string-match-p "^\\+fresh$" patch))))
+    ;; From the files back to a revision, git's -R names them no other way.
+    (pcase-let ((`((,patch . ,files) ,error)
+                 (vc-git-change-tests--await
+                  (lambda (k) (vc-git-change-patches
+                               root :worktree "HEAD"
+                               (lambda (out spans error)
+                                 (funcall k (cons (with-current-buffer out (buffer-string)) (mapcar #'car spans)) error)))))))
+      (should-not error)
+      (should (equal files '("a.txt")))
+      (should (string-match-p "^\\+\\+\\+ b/a.txt\n.*\n one\n-two$" patch)))
     (pcase-let ((`(,ids ,error) (vc-git-change-tests--await
                                  (lambda (k) (vc-git-change-parent root "HEAD" k)))))
       (should-not error)
@@ -200,6 +222,19 @@ new mode 100755
         (should-not error)
         (should (equal (car names) "HEAD"))
         (should (member "v1" names))))))
+
+(ert-deftest vc-git-change-counts-beside-a-name-that-begins-with-a-tab ()
+  (vc-git-change-tests--with-repo
+    (let ((files '("\tb" "c" "d" "e")))
+      (dolist (file files) (vc-git-change-tests--write root file ""))
+      (vc-git-change-tests--git root "add" ".")
+      (vc-git-change-tests--git root "commit" "-q" "-m" "one")
+      (seq-do-indexed (lambda (file i) (vc-git-change-tests--write root file (make-string (1+ i) ?\n))) files)
+      (pcase-let ((`(,changed ,error) (vc-git-change-tests--await
+                                       (lambda (k) (vc-git-change-files root "HEAD" :worktree k)))))
+        (should-not error)
+        (should (equal (mapcar (lambda (f) (cons (plist-get f :file) (plist-get f :added))) changed)
+                       '(("\tb" . 1) ("c" . 2) ("d" . 3) ("e" . 4))))))))
 
 ;;;; Running git
 

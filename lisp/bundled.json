@@ -140,6 +140,7 @@
     "lisp/org/org-table-fast.el",
     "lisp/vc/git/vc-git-bisect.el",
     "lisp/vc/git/vc-git-blame.el",
+    "lisp/vc/git/vc-git-change-parse.el",
     "lisp/vc/git/vc-git-change.el",
     "lisp/vc/git/vc-git-environment.el",
     "lisp/vc/git/vc-git-history.el",
