@@ -117,7 +117,7 @@ that extend alone: the rule's colour is inherited, not merged.")
 (defface romacs-agent-log-denied '((t :inherit error))
   "An answer that denied, and an error.")
 
-;;; Keymaps (populated in place by `romacs-agent-log')
+;;; Text-property keymaps (populated in place by `romacs-agent-log')
 
 (defvar romacs-agent-log-transcript-map (make-sparse-keymap)
   "Keys of a chat's transcript: a `keymap' text property, as a view's.
@@ -134,11 +134,6 @@ A character typed on it goes to the composer.")
     (set-keymap-parent map romacs-agent-log-transcript-map)
     map)
   "Keys of an approval waiting on the user.")
-
-(defvar romacs-agent-log-mode-map (make-sparse-keymap)
-  "Keys of an agent chat; the composer edits as any buffer does.
-The session's commands are the menu's (romacs-agent-menu.el), here
-under C-c as well.")
 
 ;;; State
 

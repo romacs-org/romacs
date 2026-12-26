@@ -277,6 +277,60 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (setq features (delq 'rlt-uk features))
       (delete-directory directory t))))
 
+(ert-deftest romacs-live-a-map-another-file-defines-stays ()
+  ;; `define-derived-mode' says its mode's map again in the file it is in: a
+  ;; chat's map is made and filled by the file below it, and the mode's own
+  ;; binds more keys in it.  Unbound with that file's, the load found none
+  ;; and stopped, or the mode made an empty one.
+  (let ((core (romacs-live-tests--file "rlt-own-core"
+                  "(defvar rlt-own-mode-map (let ((m (make-sparse-keymap))) (define-key m \"a\" #'ignore) m))"))
+        (mode (lambda (key)
+                (romacs-live-tests--file "rlt-own" "(require 'rlt-own-core)" "(defvar rlt-own-mode-map)"
+                    (format "(define-key rlt-own-mode-map %S #'forward-char)" key)
+                    "(define-derived-mode rlt-own-mode fundamental-mode \"O\")"))))
+    (romacs-live-tests--with fx `(("lisp/rlt-own-core.el" . ,core) ("lisp/rlt-own.el" . ,(funcall mode "b")))
+      (require 'rlt-own)
+      (let ((map (symbol-value 'rlt-own-mode-map)))
+        (romacs-live-tests--edit fx "lisp/rlt-own.el" (funcall mode "c"))
+        (let ((report (romacs-live-tests--update fx)))
+          (should-not (plist-get report :failed))
+          (should (eq (symbol-value 'rlt-own-mode-map) map))
+          (should (eq (lookup-key map "a") #'ignore))
+          (should (eq (lookup-key map "c") #'forward-char)))
+        ;; The file that makes it still replaces its keys, and no other's.
+        (romacs-live-tests--edit fx "lisp/rlt-own-core.el" (string-replace "\"a\"" "\"d\"" core))
+        (let ((romacs-live-keymap-defaults-function
+               (lambda (_files _library variables callback)
+                 (should (equal variables '(rlt-own-mode-map)))
+                 (funcall callback (list (list 'rlt-own-mode-map (cons [?a] 'ignore)))))))
+          (should-not (plist-get (romacs-live-tests--update fx) :failed)))
+        (should (eq (symbol-value 'rlt-own-mode-map) map))
+        (should (eq (lookup-key map "d") #'ignore))
+        (should (eq (lookup-key map "c") #'forward-char))
+        (should-not (lookup-key map "a"))))))
+
+(ert-deftest romacs-live-a-dependent-keeps-the-users-keys-in-a-shared-map ()
+  ;; A file that loads again for a macro is planned without its forms: its
+  ;; map, which another file's mode names too, was not known for its own
+  ;; when the library's keys were asked for, and the user's key was lost.
+  (let ((macro "(defmacro rlt-dk-key () %S)"))
+    (romacs-live-tests--with fx
+        `(("lisp/rlt-dk-macs.el" . ,(romacs-live-tests--file "rlt-dk-macs" (format macro "a")))
+          ("lisp/rlt-dk-core.el" . ,(romacs-live-tests--file "rlt-dk-core" "(require 'rlt-dk-macs)"
+                                        "(defvar rlt-dk-mode-map (let ((m (make-sparse-keymap))) (define-key m (rlt-dk-key) #'ignore) (define-key m \"t\" #'ignore) m))"))
+          ("lisp/rlt-dk.el" . ,(romacs-live-tests--file "rlt-dk" "(require 'rlt-dk-core)"
+                                   "(define-derived-mode rlt-dk-mode fundamental-mode \"K\")")))
+      (require 'rlt-dk)
+      (let ((map (symbol-value 'rlt-dk-mode-map)))
+        (define-key map "t" #'undo)
+        (romacs-live-tests--edit fx "lisp/rlt-dk-macs.el" (romacs-live-tests--file "rlt-dk-macs" (format macro "b")))
+        (let ((romacs-live-keymap-defaults-function
+               (lambda (_files _library variables callback)
+                 (funcall callback (mapcar (lambda (var) (list var (cons [?a] 'ignore) (cons [?t] 'ignore))) variables)))))
+          (should-not (plist-get (romacs-live-tests--update fx) :failed)))
+        (should (eq (lookup-key map "b") #'ignore))
+        (should (eq (lookup-key map "t") #'undo))))))
+
 ;;;; Options, variables, faces
 
 (ert-deftest romacs-live-an-untouched-option-takes-its-new-default ()
