@@ -6,6 +6,11 @@
 (require 'romacs-agent-log-images)
 (require 'romacs-attach)
 
+;; Import the chat fixture without selecting the other file's tests.
+(let ((load-path (cons (file-name-directory load-file-name) load-path)))
+  (cl-letf (((symbol-function 'ert-set-test) #'ignore))
+    (require 'romacs-agent-log-tests)))
+
 (defconst romacs-agent-log-images-tests--png
   (base64-decode-string
    "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwEAIAAAB+uTcLAAAAy0lEQVR42u3awQ2DMBAFUXv9j3YPlEIp1JbcQ4eBA0XMgXkVIFk7XgR92/b9OJogqdXO60M/xnulVj//HgAmtboTAEqt5gSAnACYBwDzEoalpmsoyQTBTBDMN2HYMwFf+jHeyzsAZoJgXsIwEwQzQbAME4QyQTATBHMLgpkgmJ8kYanZf04AxwTBvIRhrqEwEwQzQTATBHMCYN4BMBMEM0EwEwR7EuR/QRgTBMswQSi3IFhqmiCSWxDMT5IwJwDmAcB8D4C5hsJMEOwGbYVxvuYzGUwAAAAASUVORK5CYII=")
@@ -54,6 +59,38 @@ reads none)."
         (should (cl-every (lambda (slice) (eq (car (car slice)) 'slice)) slices))
         (should (equal (plist-get (cdr (cadr (car slices))) :file) shot))))
     (should-not (cdr (romacs-agent-log-images-message "no image here")))))
+
+;; Defect: a picture kept the size it was first drawn at, so that a split
+;; window cut it.
+(ert-deftest romacs-agent-log-images-a-message-s-images-fit-the-window-as-it-is-resized ()
+  (romacs-agent-log-images-tests--with
+    (romacs-agent-log-tests--with
+      (let ((columns 100))
+        (cl-letf (((symbol-function 'romacs-image-header-size) (lambda (file) (and (file-exists-p file) '(4000 . 400))))
+                  ((symbol-function 'romacs-agent-log-fit-width) (lambda () columns)))
+          (cl-flet ((widths ()
+                      ;; Each row's, and that the message's box is under it.
+                      (let ((at (point-min)) (found nil))
+                        (while (setq at (text-property-not-all at (point-max) 'romacs-agent-log-images nil))
+                          (when-let* ((slice (car-safe (car-safe (get-text-property at 'display)))) ((eq slice 'slice)))
+                            (should (plist-get (cdr (get-text-property at 'romacs-block)) :pad))
+                            (should (eql (get-text-property at 'romacs-agent-log-turn) 1))
+                            (push (nth 3 (car (get-text-property at 'display))) found))
+                          (setq at (next-single-char-property-change at 'display)))
+                        (delete-dups found))))
+            (draw :type 'input :text (format "look [image](%s)" shot) :request 1)
+            (draw :type 'delta :text "Seen.")
+            (let ((wide (widths)) (text (buffer-string)))
+              (should wide)
+              ;; Its size is kept: the file may be gone since.
+              (delete-file shot)
+              (setq columns 40)
+              (romacs-agent-log-fit-again)
+              (should (<= (apply #'max (widths)) (romacs-agent-log-images--width 40)))
+              (setq columns 100)
+              (romacs-agent-log-fit-again)
+              (should (equal (widths) wide))
+              (should (equal (buffer-string) text)))))))))
 
 (ert-deftest romacs-agent-log-images-go-side-by-side-while-they-fit ()
   ;; Images go side by side within the width, the next group under them.
