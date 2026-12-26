@@ -37,6 +37,7 @@
     (set-window-buffer wheel-fixture-target (wheel-fixture-buffer "wheel-target")))
   (set-window-start wheel-fixture-origin 1)
   (set-window-start wheel-fixture-target 1)
+  (set-window-vscroll wheel-fixture-target 0 t)
   (set-window-point wheel-fixture-origin 1)
   (set-window-point wheel-fixture-target 1)
   (setq wheel-fixture-events nil
@@ -110,6 +111,11 @@
         (window-point wheel-fixture-target)
         (window-start wheel-fixture-target)
         (window-start wheel-fixture-origin)))
+
+(defun wheel-fixture-depth ()
+  "The pixels of the target's text above its window."
+  (+ (window-vscroll wheel-fixture-target t)
+     (cdr (window-text-pixel-size wheel-fixture-target 1 (window-start wheel-fixture-target)))))
 
 (defun wheel-fixture-note-command ()
   (when (memq this-command '(mouse-drag-region mouse-set-point mwheel-scroll))

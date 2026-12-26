@@ -308,6 +308,13 @@ impl Vm {
         self.known_slot_peek(Known::RomacsMinibufLevel).and_then(|slot| self.var(slot).integer_value()).unwrap_or(0)
     }
 
+    /// Which minibuffer is the innermost one being read: its depth, and how
+    /// many had been made when it, or the last one inside it, was.
+    pub(crate) fn open_prompt(&self) -> Option<[i64; 2]> {
+        let made = self.known_slot_peek(Known::RomacsMinibuffersMade).and_then(|slot| self.var(slot).integer_value());
+        Some([self.minibuffer_level(), made.unwrap_or(0)]).filter(|[level, _]| *level > 0)
+    }
+
     /// `minibuffer_level` as Lisp reads it in the current buffer, whose own
     /// value or an alias's it would be.
     pub(crate) fn minibuffer_level_here(&mut self) -> i64 {

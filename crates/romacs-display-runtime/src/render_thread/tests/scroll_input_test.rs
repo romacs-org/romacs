@@ -204,3 +204,20 @@ fn finger_motion_accumulates_wheel_steps_only_within_the_gesture() {
     assert_eq!(scroll(90.0, TouchPhase::Ended), Px(0.0));
     assert_eq!(scroll(12.0, TouchPhase::Moved), Px(0.0));
 }
+
+/// A touchpad's sample can be a whole increment: it is one among its
+/// others, and no wheel's. A wheel beside it stays one.
+#[test]
+fn a_whole_increment_of_a_touchpad_is_no_wheel_turn() {
+    let mut input = ScrollInput::default();
+    let wheel = ScrollTarget { device: Some(DeviceId::from_raw(9)), ..target() };
+    let pixels = |y, line| Some(ScrollDelta::Pixels { x: 0.0, y, lines: [0.0, line] });
+    let turn = Some(ScrollDelta::Lines { x: 0.0, y: -1.0 });
+    for (n, (from, amount, want)) in [
+        (target(), -0.25, pixels(-4.0, 0.0)), (target(), -1.0, pixels(-16.0, 0.0)), (target(), -2.0, pixels(-32.0, -1.0)),
+        (wheel, -1.0, turn), (target(), -1.0, pixels(-16.0, 0.0)), (wheel, -1.0, turn),
+        (ScrollTarget { frame: 2, ..target() }, -1.0, pixels(-16.0, 0.0)),
+    ].into_iter().enumerate() {
+        assert_eq!(input.convert(MouseScrollDelta::ContinuousLineDelta(0.0, amount), from, TouchPhase::Moved), want, "sample {n}");
+    }
+}

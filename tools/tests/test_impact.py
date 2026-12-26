@@ -376,6 +376,10 @@ class Select(unittest.TestCase):
         self.assertEqual(impact.python_files(['tools/romacs-lint'], quick=True), ['tools/tests/test_romacs_lint.py'])
         self.assertTrue(self.select('tools/romacs-lint')['everything'])
 
+    def test_a_change_to_the_build_cap_runs_the_suites_of_its_callers(self):
+        self.assertEqual(impact.python_files(['tools/lib/build_scope.py'], quick=True), [
+            'tools/tests/test_check_macos.py', 'tools/tests/test_dev_check.py', 'tools/tests/test_smells.py'])
+
     def test_a_change_to_git_queries_runs_their_callers_in_the_edit_loop(self):
         paths = ['tools/lib/git_changes.py']
         self.assertEqual(impact.python_files(paths, quick=True), [
