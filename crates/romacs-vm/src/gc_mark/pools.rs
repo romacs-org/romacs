@@ -22,15 +22,19 @@ pub fn forbid_threads() {
     FORBIDDEN.store(true, Ordering::Release);
 }
 
-/// The threads a collection uses, ASKED being a test mode's (0: none): one in
-/// a build, in a process that may fork, and in a builder, whose pool would
-/// land in the heap that becomes its image. An idle collection's look for a
+/// Whether this process, as it stands, must do its own releasing and
+/// marking: a build, one that may fork, and a builder, whose pool would land
+/// in the heap that becomes its image.
+fn single() -> bool {
+    crate::host::mode() != crate::host::Mode::Off || FORBIDDEN.load(Ordering::Acquire) || crate::world::arena::heap_is_image()
+}
+
+/// The threads a collection uses, ASKED being a test mode's (0: none): one
+/// where the process is `single`. An idle collection's look for a
 /// key stays on the calling thread, which holds the host; the others stop
 /// when it finds one.
 pub(crate) fn threads(asked: usize) -> usize {
-    if crate::host::mode() != crate::host::Mode::Off || FORBIDDEN.load(Ordering::Acquire) || crate::world::arena::heap_is_image() {
-        return 1;
-    }
+    if single() { return 1; }
     match asked {
         0 => WORKERS.load(Ordering::Relaxed),
         n => n,
@@ -72,6 +76,13 @@ pub(super) fn on_dropper(job: impl FnOnce() + Send + 'static) {
         Some(pool) => pool.spawn(job),
         None => job(),
     }
+}
+
+/// Drop VALUE, whose parts take long to free one by one, on the thread that
+/// drops graves; here where the process is `single`.
+pub(crate) fn drop_elsewhere(value: impl Send + 'static) {
+    if single() { return drop(value); }
+    on_dropper(move || drop(value));
 }
 
 /// Give back what an idle collection freed: behind its graves on the thread

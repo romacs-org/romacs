@@ -242,7 +242,7 @@ has the card there, and among several it is over the one whose item it tells."
              (over (and item fits (not under) (or asked room)
                         (library-ui--lines item columns t))))
         (romacs-list-rows-frame
-         'foot (and under (concat "\n\n" (library-ui-preview-card under) "\n")))
+         'foot (and under (concat "\n" (library-ui-preview-card under) "\n")))
         (if over (library-ui-preview-float over window) (library-ui-preview-hide))
         (setq library-ui--telling (and (or under over) t))))))
 
@@ -515,14 +515,14 @@ line: the name's icon, lock and box, and the gaps between them.")
          (romacs-key-hints-after
           " "
           (cond ((library-ui--results-p)
-                 '((library-ui-open . "open") (library-ui-filter . "filter")
-                   (library-ui-home . "home") (library-ui-toggle-preview . "preview")
+                 `((library-ui-open . "open") (library-ui-filter . "search")
+                   (library-ui-home . "home") (library-ui-toggle-preview . ,(if library-ui--telling "hide preview" "preview"))
                    (quit-window . "quit")))
                 ((library-ui--empty-p)
                  `((library-ui-open . "open") (library-ui-add . "add")
                    ,@(unless (library-refreshing-p) '((library-ui-refresh . "refresh")))
                    (quit-window . "quit")))
-                (t '((library-ui-open . "open") (library-ui-filter . "filter")
+                (t '((library-ui-open . "open") (library-ui-filter . "search")
                      (library-ui-refresh . "refresh") (quit-window . "quit"))))
           'library-ui-muted)))
     (if-let* ((search (library-ui--header-search hints)))

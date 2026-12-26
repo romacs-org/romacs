@@ -247,7 +247,7 @@ impl Vm {
         for (_, core) in &text.treesit.parsers {
             let mut c = core.borrow_mut();
             if c.can_parse_ahead(shared) {
-                waiting |= c.tree.is_none() && c.waiting_slot;
+                waiting |= c.whole().is_none() && c.waiting_slot;
                 running |= c.ahead.as_mut().is_some_and(|ahead| !ahead.ready());
             }
         }
@@ -298,9 +298,9 @@ impl Vm {
         let mut c = core.borrow_mut();
         Ok(c.refusal(region).or_else(|| c.refusal(whole)).is_some())
     }
-    /// Whether a parser of BUFFER's text has a tree.
+    /// Whether a parser of BUFFER's text has a tree of its own.
     pub(crate) fn treesit_has_tree(&mut self, buffer: Value) -> crate::Result<bool> {
-        Ok(self.treesit_cores(buffer)?.iter().any(|(_, core)| core.borrow().tree.is_some()))
+        Ok(self.treesit_cores(buffer)?.iter().any(|(_, core)| core.borrow().whole().is_some()))
     }
     /// Whether BUFFER's text has no tree yet and a parser's first one is on
     /// a thread, or waits for one: the frame shows the text without it
@@ -345,7 +345,7 @@ impl Vm {
                 core.borrow_mut().waiting_slot = false;
                 continue;
             }
-            let treeless = core.borrow().tree.is_none() && core.borrow().ahead.is_none();
+            let treeless = core.borrow().whole().is_none() && core.borrow().ahead.is_none();
             // A treeless parser whose twin has a tree copies it, or parses
             // after it, when asked: no thread parses for it, and none waits
             // for a slot. A parser
@@ -456,7 +456,7 @@ impl Vm {
     fn treesit_parse_base(&mut self, buffer: Value, core: &Rc<RefCell<Core>>, within: bool, budget: u32) -> crate::Result<Option<native::Tree>> {
         {
             let mut c = core.borrow_mut();
-            let costly = c.tree.as_ref().is_none_or(|tree| tree.reparse_checks() > budget);
+            let costly = c.whole().is_none_or(|tree| tree.reparse_checks() > budget);
             if within || costly || c.linecols.is_some() || c.ahead.as_mut().is_some_and(|ahead| !ahead.ready()) {
                 return Ok(None);
             }
@@ -466,19 +466,28 @@ impl Vm {
         let Some(text) = self.treesit_text_of(buffer)? else { return Ok(None) };
         let behind = behind.and_then(|ahead| ahead.finish(text.body()))
             .filter(|(_, region, _)| *region == visible).map(|(tree, _, _)| tree);
-        Ok(behind.or_else(|| core.borrow().tree.as_ref().map(native::Tree::duplicate)))
+        Ok(behind.or_else(|| core.borrow().whole().map(native::Tree::duplicate)))
     }
     /// BUFFER's accessible region now, as a parser's view: 1-based bytes.
-    fn treesit_view(&mut self, buffer: Value) -> crate::Result<Option<(i64, i64)>> {
+    pub(super) fn treesit_view(&mut self, buffer: Value) -> crate::Result<Option<(i64, i64)>> {
         Ok(match self.object(buffer)? {
             data::Object::Buffer(b) => Some(super::visible_bytes(b)),
             _ => None,
         })
     }
+    /// The region of BUFFER its frames ask a parser's tree of: Font Lock
+    /// widens before it asks, unless told not to, and any other asker takes
+    /// what is accessible.
+    pub(super) fn treesit_frame_view(&mut self, buffer: Value) -> crate::Result<Option<(i64, i64)>> {
+        let (mode, narrow) = (self.slot("font-lock-mode"), self.slot("font-lock-dont-widen"));
+        if self.value_in_buffer_or_nil(mode, buffer)? == Value::NIL || self.value_in_buffer_or_nil(narrow, buffer)? != Value::NIL {
+            return self.treesit_view(buffer);
+        }
+        Ok(self.treesit_text_of(buffer)?.map(|text| (1, i64::try_from(text.len_bytes()).unwrap_or(i64::MAX).saturating_add(1))))
+    }
     /// For a treeless PARSER of BUFFER's text: whether PARSER is BUFFER's own,
     /// and whether a twin among CORES has a tree, by `ts_twin_tree`'s match
-    /// against the region PARSER's query parses, its buffer's accessible
-    /// region now. PARSER's query copies a fresh one, or parses as it always
+    /// against the region a frame's query parses (`treesit_frame_view`). PARSER's query copies a fresh one, or parses as it always
     /// has after an edit left it behind: neither is worth a thread before
     /// that query.
     fn treesit_first_state(&mut self, buffer: Value, parser: Value,
@@ -490,7 +499,7 @@ impl Vm {
             },
             _ => return Ok((false, false)),
         };
-        let Some(visible) = self.treesit_view(own)? else { return Ok((false, false)) };
+        let Some(visible) = self.treesit_frame_view(own)? else { return Ok((false, false)) };
         let owned = own == buffer;
         let length = u32::try_from(visible.1 - visible.0).unwrap_or(u32::MAX);
         let language = { let n = native.borrow(); n.sees_all(length).then(|| n.language()).flatten() };
@@ -498,7 +507,7 @@ impl Vm {
         for (other, other_core) in cores {
             let twin = *other != parser && {
                 let c = other_core.borrow();
-                c.tree.is_some() && c.visible == visible && c.linecols.is_some() == linecols
+                c.whole().is_some() && c.visible == visible && c.linecols.is_some() == linecols
             };
             if !twin {
                 continue;
@@ -531,16 +540,16 @@ impl Vm {
             },
             _ => return Ok(false),
         };
-        // A parser without a tree follows no edit: its view is its buffer's
-        // accessible region now (treesit_sync_visible_region).
-        let Some(region) = self.treesit_view(own)? else { return Ok(false) };
+        // A parser without a tree follows no edit: its view is what a frame
+        // asks for now.
+        let Some(region) = self.treesit_frame_view(own)? else { return Ok(false) };
         let Some(text) = self.treesit_text_of(buffer)? else { return Ok(false) };
         let behind = core.borrow_mut().ahead.take();
         let mut c = core.borrow_mut();
         if !c.need_reparse || c.linecols.is_some() {
             return Ok(false);
         }
-        if c.tree.is_none() {
+        if c.whole().is_none() {
             c.visible = region;
         }
         let view = View { owner: own, language, ranges, visible: c.visible };
@@ -553,7 +562,7 @@ impl Vm {
         core: &mut Core, view: View, text: &TextBody, behind: Option<Ahead>,
         wake: crate::process_jobs::Wake, started: Option<&mut Vec<Started>>,
     ) -> bool {
-        let started = started.filter(|_| core.tree.is_some() && view.sees_all());
+        let started = started.filter(|_| core.whole().is_some() && view.sees_all());
         if let Some(first) = started.as_ref().and_then(|jobs| jobs.iter().find(|job| job.view == view)) {
             let (sender, receiver) = mpsc::channel();
             // A thread gone (it panicked) takes no subscriber: parse alone.
@@ -567,10 +576,10 @@ impl Vm {
 
         let behind = behind.and_then(|ahead| ahead.finish(text))
             .filter(|(_, region, _)| *region == view.visible).map(|(tree, _, _)| tree.loose());
-        let (old, revision) = core.tree.as_ref()
+        let (old, revision) = core.whole()
             .map_or((None, None), |tree| (Some(tree.share()), Some(tree.revision())));
         let Some(slot) = EarlySlot::take() else {
-            core.waiting_slot = core.tree.is_none();
+            core.waiting_slot = core.whole().is_none();
             return false;
         };
         let sharing = started.filter(|started| started.len() < super::early::EARLY_LIMIT)
