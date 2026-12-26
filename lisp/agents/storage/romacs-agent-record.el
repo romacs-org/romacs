@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;; Purity: core
+
 ;;; Commentary:
 ;; The supervisor's journal format and Romacs's notes.  This library
 ;; translates records to values independently of the running session
