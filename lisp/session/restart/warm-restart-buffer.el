@@ -39,8 +39,9 @@ Killed buffers and those woken on demand drop out at the front.")
 
 (defvar warm-restart--cut-short nil
   "Buffers whose wake a quit ended.  Their record waits for the next time
-one is shown, saved or visited: at an idle moment what ran away once would
-run away again, with no one there who asked for it.")
+one is shown or visited: at an idle moment what ran away once would run
+away again, with no one there who asked for it, and at a save it would keep
+the user from saving.")
 
 (defvar warm-restart--wake-timer nil
   "The idle timer that gives the next unseen buffer its modes, or nil.")
@@ -587,8 +588,10 @@ the display would set it aside (`romacs--set-aside') and not call it again."
     (add-hook 'window-buffer-change-functions #'warm-restart--wake-shown)))
 
 (defun warm-restart--wake-current ()
-  "Wake the buffer about to be saved (`before-save-hook')."
-  (warm-restart--wake (current-buffer)))
+  "Wake the buffer about to be saved (`before-save-hook'), unless a quit
+ended its wake: it can be saved without its modes."
+  (unless (memq (current-buffer) warm-restart--cut-short)
+    (warm-restart--wake (current-buffer))))
 
 (defun warm-restart--wake-soon ()
   "Wake the unseen buffers when the editor is idle, the oldest first, one

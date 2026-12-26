@@ -75,13 +75,14 @@ in them.  An idle timer is only the function it would call."
         (warm-restart--wake-idle))
       (should (equal runs (list third second hangs)))
       (should-not warm-restart--wake-timer)
-      ;; A save, a visit and a showing still try it.
+      ;; A save goes on without it; a visit and a showing still try it.
       (with-current-buffer hangs
-        (should (warm-restart-deferred-tests--quits-p #'run-hooks 'before-save-hook)))
+        (should-not (warm-restart-deferred-tests--quits-p #'run-hooks 'before-save-hook)))
+      (should (= (length runs) 3))
       (should (warm-restart-deferred-tests--quits-p #'warm-restart--wake-found hangs))
       (should (advice-member-p #'warm-restart--wake-found 'find-file-noselect))
       (should (memq #'warm-restart--wake-shown (default-value 'window-buffer-change-functions)))
-      (should (= (length runs) 5)))
+      (should (= (length runs) 4)))
     (should-not warm-restart--cut-short)
     (should-not (memq #'warm-restart--wake-shown (default-value 'window-buffer-change-functions)))))
 
