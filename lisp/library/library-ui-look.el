@@ -13,6 +13,7 @@
 (require 'romacs-faces)
 (require 'romacs-icons-roles)
 (require 'romacs-list)
+(require 'romacs-quantity)
 (require 'romacs-theme)
 (require 'romacs-ui-card)
 (require 'romacs-ui-faces)
@@ -158,10 +159,6 @@ As its font has them, in whole pixels, and not as it was asked for."
 (defun library-ui--muted (text)
   "TEXT, muted."
   (propertize text 'face 'library-ui-muted))
-
-(defun library-ui--count (n)
-  "Format integer N with thousands commas."
-  (replace-regexp-in-string "\\B\\(?:[0-9]\\{3\\}\\)+\\'" ",\\&" (number-to-string n)))
 
 (defconst library-ui--short-tag 16 "The columns a short tag has at most.")
 

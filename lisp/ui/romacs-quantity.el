@@ -39,11 +39,19 @@ The empty string when TIME is not a number."
           (t (romacs-quantity--two (/ s 86400) "d" (/ (% s 86400) 3600) "%dh")))))
 
 ;;;###autoload
+(defun romacs-grouped (count)
+  "The whole number COUNT with a comma between thousands: 21,034."
+  (let ((text (number-to-string count)))
+    (while (string-match "\\`\\(-?[0-9]+\\)\\([0-9]\\{3\\}\\)" text)
+      (setq text (replace-match "\\1,\\2" t nil text)))
+    text))
+
+;;;###autoload
 (defun romacs-counted (count one &optional many)
-  "COUNT, nil for none, and what it counts: \"1 file\", \"3 files\".
+  "COUNT, nil for none, and what it counts: \"1 file\", \"3,000 files\".
 ONE names a single one, MANY several, by default ONE and an s."
   (let ((count (or count 0)))
-    (format "%d %s" count (ngettext one (or many (concat one "s")) count))))
+    (format "%s %s" (romacs-grouped count) (ngettext one (or many (concat one "s")) count))))
 
 (provide 'romacs-quantity)
 ;;; romacs-quantity.el ends here
