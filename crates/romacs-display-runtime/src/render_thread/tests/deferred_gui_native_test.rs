@@ -33,7 +33,7 @@ impl ApplicationHandler for Probe {
         ordinary.gpu_startup = Some(PendingGpu::Adapters {
             window,
             reply: receive,
-        });
+        }.into());
         ordinary.window_event(owner, id, WindowEvent::CloseRequested);
         assert!(ordinary.lifecycle_flags.is_shutting_down());
         assert!(
@@ -64,7 +64,7 @@ fn close_and_recreate(owner: &dyn ActiveEventLoop, close: WindowEvent) {
     app.gpu_startup = Some(PendingGpu::Adapters {
         window,
         reply: receive,
-    });
+    }.into());
     app.window_event(owner, stale, close);
     assert!(
         weak.upgrade().is_none(),
@@ -105,10 +105,10 @@ fn recreate(owner: &dyn ActiveEventLoop, app: &mut super::RenderApp, stale: wini
     app.gpu_startup = Some(PendingGpu::Adapters {
         window: replacement,
         reply: receive,
-    });
+    }.into());
     app.window_event(owner, stale, WindowEvent::Destroyed);
     assert_eq!(
-        app.gpu_startup.as_ref().unwrap().window_id(),
+        app.gpu_startup.as_ref().unwrap().pending.window_id(),
         replacement_id
     );
     assert_eq!(app.frame_windows.primary_event_frame_id(), 0x43);

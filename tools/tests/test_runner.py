@@ -19,7 +19,9 @@ sys.path.insert(0, str(ROOT / 'tools/lib'))
 import ert_files  # noqa: E402
 import python_tests  # noqa: E402
 
-PACKAGES = {'romacs-vm': [], 'romacs-vm-gui': ['romacs-vm'], 'romacs-vm-test-build': [], 'romacs-json': []}
+PACKAGES = {'romacs-vm': [], 'romacs-vm-gui': ['romacs-vm'], 'romacs-vm-test-build': [], 'romacs-json': [],
+            'romacs-mcp': [], 'romacs-mail': []}
+PROGRAMS = ('romacs-vm', 'romacs-vm-gui', 'romacs-mcp', 'romacs-mail')
 LISP_TEST = 'test/romacs/lisp/thing-tests.el'
 GREEN = [['romacs-vm', 'works', None]]
 # Every command of a run comes here by the name of the program it asked for.
@@ -125,7 +127,8 @@ def populate(root):
     (root / 'tools/lib').symlink_to(ROOT / 'tools/lib')
     write(root, 'metadata.json', json.dumps(dict(target_directory=str(root / 'target'), packages=[
         dict(name=name, dependencies=[dict(name=use) for use in uses],
-             targets=[dict(name=target, kind=['test']) for target in ('all', 'folded')])
+             targets=[*(dict(name=target, kind=['test']) for target in ('all', 'folded')),
+                      *([dict(name=name, kind=['bin'])] if name in PROGRAMS else [dict(name=name, kind=['lib']), dict(name=f'{name}-own', kind=['test'])])])
         for name, uses in PACKAGES.items()])))
 
 
@@ -211,6 +214,65 @@ class Runner(unittest.TestCase):
         self.assertEqual(failed['ert'], ['test/romacs/lisp/thing-tests.el t'])
         self.assertEqual(failed['python'], ['tools/tests/test_plant.py'])
         self.assertEqual(len(failed['clippy']), 1)
+
+    def scope(self, args):
+        """The packages and named test targets of Cargo's ARGS, and whether they take the workspace."""
+        named = {kind: sorted(arg.split('=')[1] for arg in args if arg.startswith(f'--{kind}=')) for kind in ('package', 'test')}
+        return named['package'], named['test'], '--workspace' in args
+
+    def test_only_builds_what_it_is_asked_for(self):
+        """A named test that waits for every test of the workspace, or one that skips, or runs an old program, for want of a helper."""
+        write(self.root, 'tools/tests/test_module_ert.py', 'import unittest\n')
+        rules, json_ = 'romacs-vm-test-build', 'romacs-json'
+        everything = ([], [json_, rules], True)
+        for what, rust in (  # RUST: the packages, those of them with a test target of their own, the workspace.
+                ([LISP_TEST], None),
+                (['test(=foo)', '-p', rules], ([rules], [rules], False)),
+                (['-p', rules, 'test(=foo)', LISP_TEST], ([rules], [rules], False)),
+                (['test(=foo)', '-p', json_, f'--package={rules}', LISP_TEST], ([json_, rules], [json_, rules], False)),
+                (['test(=foo)', '-p', 'romacs-mcp'], (['romacs-mcp'], [], False)),
+                # The Rust test that runs a named Python file is asked for as well.
+                (['test(=foo)', '-p', 'romacs-mcp', 'tools/tests/test_module_ert.py'], (['romacs-mcp', 'romacs-vm-gui'], [], False)),
+                (['test(=foo)'], everything),
+                (['package(romacs-json) | test(=foo)', LISP_TEST], everything),
+                (['tools/tests/test_plant.py'], None)):
+            with self.subTest(what=what):
+                (self.root / 'calls.jsonl').write_text('')
+                self.run_test(0, 'only', *what)
+                builds = [call['args'] for call in self.calls('build')]
+                cargo = [args for args in builds if args[0] == 'build']
+                self.assertEqual(cargo, [] if what == ['tools/tests/test_plant.py'] else [
+                    ['build', '--profile=gate', '--locked', '--offline', '--workspace', '--bins']])
+                # The run itself, too: with other arguments than its build it would build again.
+                nextest = [args for args in builds if args[0] != 'build'] + [call['args'] for call in self.calls('nextest')]
+                self.assertEqual(len(nextest), 2 if rust else 0)
+                for args in nextest:
+                    packages, names, workspace = self.scope(args)
+                    own = [name.removesuffix('-own') for name in names if name.endswith('-own')]
+                    self.assertEqual((packages, own, workspace), rust)  # Cargo refuses a target no package has,
+                    self.assertEqual('--lib' in args, bool(own))  # and `--lib' where none has a library.
+
+    def test_a_package_limits_the_filters_and_not_the_tests_of_named_python_files(self):
+        """A filter that also runs the tests of the package a named Python file brings in."""
+        path, term = 'tools/tests/test_module_ert.py', '((binary_id(romacs-vm-gui::all)) & test(/^module_ert::/))'
+        write(self.root, path, 'import unittest\n')
+        for what, expression in (
+                (['-p', 'romacs-json', 'all()', path], f'(package(=romacs-json)) & ((all())) + {term}'),
+                (['-p', 'romacs-json', '-p', 'romacs-mcp', 'test(a)', 'test(b)'],
+                 '(package(=romacs-json) + package(=romacs-mcp)) & ((test(a)) + (test(b)))'),
+                (['all()', path], f'(all()) + {term}')):
+            with self.subTest(what=what):
+                (self.root / 'calls.jsonl').write_text('')
+                self.run_test(0, 'only', *what)
+                self.assertEqual(self.expression(), expression)
+
+    def test_a_package_that_selects_nothing_is_refused(self):
+        """A mistyped package, or one given where no Rust test is asked for, that ends green."""
+        self.assertIn('romacs-typo', self.run_test(2, 'only', 'test(it)', '-p', 'romacs-typo')['reason'])
+        for arguments in (['full', '-p', 'romacs-json'], ['only', LISP_TEST, '-p', 'romacs-json'], ['only', '-p', 'romacs-json']):
+            process = self.start(*arguments)
+            self.assertIn('--package', process.communicate(timeout=60)[0])
+            self.assertEqual(process.returncode, 2)
 
     def test_a_crash_is_a_failed_test_beside_the_others(self):
         """A test that ends its process read as a broken run, which would hide the ordinary failures."""
@@ -338,7 +400,7 @@ class Runner(unittest.TestCase):
         self.assertTrue(self.expression().startswith('((rdeps(/^(romacs-json)$/)) - group(graphics) - ('))
         self.assertIn('batch_probes_scale_within_their_budgets', self.expression())
         self.assertEqual([stage['stage'] for stage in result['stages']], ['build', 'rust', 'clippy'])
-        self.assertIn('not run', result['notes'][-1])
+        self.assertIn('not run', ' '.join(result['notes']))
 
 
 class ErtOutcome(unittest.TestCase):
@@ -419,6 +481,45 @@ class InProcess(unittest.TestCase):
             self.assertIsNone(self.tool.oom_kills())
             path.return_value = root  # The host's own root counts none.
             self.assertEqual(self.tool.oom_kills(), 0)
+
+    def test_swap_is_reported_and_never_hidden(self):
+        """A run whose caller's limit allows swap that ran out of memory onto the disk and says nothing."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for text, peak, said in ((None, None, None), ('0\n', 0, None), ('4096\n', 4096, '4.0 KiB'), ('1\n', 1, '1 B'),
+                                 (f'{5 << 19}\n', 5 << 19, '2.5 MiB'), (f'{3 << 29}\n', 3 << 29, '1.5 GiB'), (f'{1 << 41}\n', 1 << 41, '2048.0 GiB')):
+            with self.subTest(text=text), mock.patch.object(self.tool.stage_usage, 'cgroup_path', return_value=root):
+                if text:
+                    write(root, 'memory.swap.peak', text)
+                self.run.result['notes'] = ['another']
+                self.run.end(None)
+                result = json.loads((self.run.out / 'result.json').read_text())
+                self.assertEqual(result['cgroup_peak_swap_bytes'], peak)
+                self.assertEqual([note for note in result['notes'] if 'swap' in note],
+                                 [f"warning: the cgroup used up to {said} of swap, in this run or before it"] if said else [])
+                self.assertIn('another', result['notes'])
+
+    def test_the_python_stage_takes_only_whole_results_that_fit_the_exit(self):
+        """A hang, an empty file or a lost report that ends green, or a hang that no longer counts as a failure."""
+        def rows(*ends):
+            return [python_tests.Row(f'{number}.py', ok, 0.0, '', tests, why) for number, (ok, tests, why) in enumerate(ends)]
+        late, empty = python_tests.LATE, python_tests.EMPTY
+        for code, given, expected in (
+                (0, rows((True, 3, None)), (3, [], [])), (1, rows((True, 3, None), (False, 2, None)), (5, ['1.py'], [])),
+                (1, rows((False, 0, empty)), (0, [], [f'0.py: {empty}'])),
+                (1, rows((True, 3, None), (False, 0, late)), (3, ['1.py'], [f'1.py: {late}'])),
+                (2, rows((None, 0, python_tests.UNSTARTED)), (0, [], [f'0.py: {python_tests.UNSTARTED}'])),
+                (0, rows((False, 2, None)), None), (-9, rows((True, 3, None)), None), (0, rows(), None), (0, None, None)):
+            def call(command, log):
+                log.write_text('')
+                if given is not None:
+                    (self.run.out / 'python.json').write_text(json.dumps([row._asdict() for row in given]))
+                return code
+            files = [row.path for row in given or ()] or ['0.py']
+            with self.subTest(code=code, given=given), mock.patch.object(self.run, 'call', call):
+                if expected:
+                    self.assertEqual(self.run.python(files), expected)
+                else:
+                    self.assertRaisesRegex(RuntimeError, 'ended with exit', self.run.python, files)
 
     def test_the_report_has_one_run_at_a_time(self):
         """A run that reads the report of another in its checkout."""

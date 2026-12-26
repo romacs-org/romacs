@@ -4,7 +4,8 @@
     tools/test full             every Rust, ERT and Python test
     tools/test changed [BASE]   what the changes since the merge base with BASE (beta) reach
     tools/test quick [BASE]     the same without the display and slow tests, for the edit loop
-    tools/test only EXPR...     a Nextest filter expression, ERT files (.el), Python test files (.py)
+    tools/test only EXPR...     a Nextest filter expression, ERT files (.el), Python test files (.py).
+                                -p PACKAGE, once for each, builds that package's Rust tests, not all, and every program
     tools/test compile          build every test and program, run nothing
 
 --result DIR (target/test) gets the logs, Nextest's report (rust.xml) and result.json: the verdict, each
@@ -149,7 +150,14 @@ def usage():
     cgroup = stage_usage.cgroup_path(stage_usage.read(Path('/proc/self/cgroup'))) or Path('/nowhere')
     cpu = stage_usage.counter(stage_usage.read(cgroup / 'cpu.stat'), 'usage_usec')
     return dict(cgroup_cpu_seconds=None if cpu is None else cpu // 10 ** 6,
-                cgroup_peak_memory_bytes=stage_usage.attempt(int, stage_usage.read(cgroup / 'memory.peak')))
+                cgroup_peak_memory_bytes=stage_usage.attempt(int, stage_usage.read(cgroup / 'memory.peak')),
+                cgroup_peak_swap_bytes=stage_usage.attempt(int, stage_usage.read(cgroup / 'memory.swap.peak')))
+
+
+def readable(count):
+    """COUNT bytes in the largest unit that leaves at least one."""
+    power = min((count.bit_length() - 1) // 10, 3)
+    return f"{count / 1024 ** power:.{min(power, 1)}f} {('B', 'KiB', 'MiB', 'GiB')[power]}"
 
 
 def limit_memory(memory):
@@ -242,17 +250,39 @@ class Run:
         print('test:', json.dumps(dict(record, failed=len(record['failed']))), flush=True)
         self.write()
 
+    def end(self, reason):
+        """Write and print the verdict and what the run used. Its exit code."""
+        self.result.update(usage())
+        if swap := self.result['cgroup_peak_swap_bytes']:
+            self.result['notes'].append(f"warning: the cgroup used up to {readable(swap)} of swap, in this run or before it")
+            print('test:', self.result['notes'][-1])
+        self.result['verdict'], self.result['exit'], self.result['reason'] = judge(self.result['stages'], reason, self.cancelled)
+        self.write()
+        print(*(f'test: FAIL {name}' for stage in self.result['stages'] for name in stage['failed']),
+              f"test: {self.result['verdict']}" + (f": {self.result['reason']}" if self.result['reason'] else ''), sep='\n', flush=True)
+        return self.result['exit']
+
     def cargo(self):
-        """Find the editor Cargo builds and Nextest's arguments: the gate profile, each test file once."""
+        """Find the packages and the editor Cargo builds."""
         metadata = json.loads(subprocess.check_output(
             ['cargo', 'metadata', '--no-deps', '--format-version=1', '--locked', '--offline'], cwd=ROOT))
         self.host, self.packages = Path(metadata['target_directory']) / 'gate/romacs-vm-gui', metadata['packages']
+        self.choose(())
+
+    def choose(self, packages):
+        """Set Nextest's arguments: the gate profile, each test file of PACKAGES, or of all where it is empty, once."""
         # A folded file runs as a module of its package's shared target, not as a target of its own too.
         folded = {(name, file) for name in test_modules.folding(ROOT) for file in test_modules.package(ROOT, name)[0]}
-        names = {t['name'] for p in self.packages for t in p['targets']
-                 if 'test' in t['kind'] and (p['name'], t['name']) not in folded}
+        packages = set(packages)
+        chosen = [p for p in self.packages if not packages or p['name'] in packages]
+        if unknown := packages - {p['name'] for p in chosen}:
+            raise RuntimeError(f"no such package: {', '.join(sorted(unknown))}")
+        names = {t['name'] for p in chosen for t in p['targets'] if 'test' in t['kind'] and (p['name'], t['name']) not in folded}
+        # Cargo refuses --lib where no package has one.
+        library = any(not {'bin', 'test', 'bench', 'example', 'custom-build'}.intersection(t['kind']) for p in chosen for t in p['targets'])
         self.nextest = ['cargo', 'nextest', 'run', '--user-config-file=none', '--cargo-profile=gate', '--locked', '--offline',
-                        '--workspace', '--lib', '--bins', *(f'--test={name}' for name in sorted(names))]
+                        *([f'--package={name}' for name in sorted(packages)] or ['--workspace']), *['--lib'] * library, '--bins',
+                        *(f'--test={name}' for name in sorted(names))]
 
     def clippy(self, crates):
         """The Clippy stage of CRATES and all that depend on them, as a list, empty for no crate."""
@@ -308,26 +338,20 @@ class Run:
 
     def python(self, files):
         """The outcome of the unittest FILES, a file at a time, each in a process and HOME of its own."""
-        log = self.out / 'python.log'
-        code = self.call([sys.executable, '-B', 'tools/lib/python_tests.py', f'--jobs={SLOTS}', *files], log=log)
-        text = log.read_text(errors='replace') if log.is_file() else ''
-        print(text, end='', flush=True)
-        failed, unjudged = [], []
-        for how, name, tail in re.findall(r'^python-tests: (FAIL|NOT RUN) (\S+)(.*?)(?=^python-tests: |\Z)', text, re.M | re.S):
-            ran = sum(map(int, python_tests.RAN.findall(tail))) - sum(map(int, python_tests.SKIPPED.findall(tail)))
-            late = tail.rstrip().endswith(f'timed out after {python_tests.HANG}s')
-            empty = python_tests.RAN.search(tail) and ran <= 0 and not re.search(r'^FAILED', tail, re.M)
-            failed += [] if how == 'NOT RUN' or empty else [name]
-            unjudged += [f"{name}: {'its time ran out' if late else 'no test ran'}"] if how == 'NOT RUN' or empty or late else []
-        if code not in (0, 1, 2) or bool(code) != bool(failed or unjudged):
-            raise RuntimeError(f'the Python tests ended with exit {code}')
-        return len(files) - len(unjudged), failed, unjudged
+        log, report = self.out / 'python.log', self.out / 'python.json'
+        report.unlink(missing_ok=True)
+        code = self.call([sys.executable, '-B', 'tools/lib/python_tests.py', f'--jobs={SLOTS}', f'--report={report}', *files], log=log)
+        print(log.read_text(errors='replace'), end='', flush=True)
+        rows = [python_tests.Row(**row) for row in json.loads(report.read_text())] if report.is_file() else []
+        if [row.path for row in rows] != files or code != python_tests.verdict(rows):
+            raise RuntimeError(f'the Python tests ended with exit {code}, reports: {len(rows)} of {len(files)}')
+        return python_tests.totals(rows)
 
 
 def owned(paths):
-    """The Nextest expressions of the Rust tests that run those of PATHS that are Python tests of theirs."""
+    """{the Nextest expression of each Rust test that runs some of PATHS, Python tests of its own: its package}."""
     runners = {python_tests.ELSEWHERE[path] for path in paths if path in python_tests.ELSEWHERE}
-    return [impact.test_file(f"{runner.split('/')[1]}::{Path(runner).stem}", ROOT) for runner in sorted(runners)]
+    return {impact.test_file(f"{runner.split('/')[1]}::{Path(runner).stem}", ROOT): runner.split('/')[1] for runner in sorted(runners)}
 
 
 def slow_tests():
@@ -336,7 +360,12 @@ def slow_tests():
     return ' + '.join(['none()', *(f"({rule['filter']})" for rule in rules if 'slow-timeout' in rule)])
 
 
-def plan(run, what, paths):
+def filters(what):
+    """The Nextest expressions among WHAT `only' runs."""
+    return [name for name in what if not name.endswith(('.el', '.py'))]
+
+
+def plan(run, args, paths):
     """(the Nextest expression, the ERT files, the Python files, the linters as `check' takes them) RUN runs, for PATHS that changed."""
     every = {package['name'] for package in run.packages}
     new = {path for path in paths if python_tests.NAME.search(path) and not path.startswith(python_tests.OUTSIDE)
@@ -345,9 +374,14 @@ def plan(run, what, paths):
     if run.mode == 'full':  # Without what only its own change runs, as in tools/gate (ON_DEMAND).
         return 'all() - package(romacs-gui-oracle)', ert_files.every(ROOT), python, run.clippy(every)
     if run.mode == 'only':
-        files = [Path(name).resolve(strict=True) for name in what if name.endswith(('.el', '.py'))]
+        files = [Path(name).resolve(strict=True) for name in args.what if name.endswith(('.el', '.py'))]
         python = [str(path.relative_to(ROOT)) for path in files if path.suffix == '.py']
-        return (' + '.join([*(f'({name})' for name in what if not name.endswith(('.el', '.py'))), *owned(python)]),
+        runners = owned(python)
+        run.choose(args.package and {*args.package, *runners.values()})
+        rust = ' + '.join(f'({name})' for name in filters(args.what))
+        if args.package:  # The build also has the packages of RUNNERS, which the filters do not ask for.
+            rust = f"({' + '.join(f'package(={name})' for name in args.package)}) & ({rust})"
+        return (' + '.join([*[rust] * bool(rust), *runners]),
                 [path for path in files if path.suffix == '.el'],
                 [path for path in python if path not in python_tests.ELSEWHERE], [])
     packages, lisp, notes = reached(paths, run.mode == 'quick')
@@ -368,8 +402,8 @@ def plan(run, what, paths):
     return rust, lisp, python, lint
 
 
-def execute(run, scratch, what, found):
-    """Run the stages for what `checkout' FOUND, or raise the error it had. One that could not run, or
+def execute(run, scratch, args, found):
+    """Run the stages of ARGS for what `checkout' FOUND, or raise the error it had. One that could not run, or
     a build that failed, ends the run."""
     if isinstance(found, Exception):
         raise found
@@ -382,10 +416,10 @@ def execute(run, scratch, what, found):
     os.environ.update(environment, ROMACS_BASE=trunk)
     tempfile.tempdir = None  # Read TMPDIR again.
     run.cargo()
-    rust, lisp, python, lint = (None, [], [], []) if run.mode == 'compile' else plan(run, what, paths)
+    rust, lisp, python, lint = (None, [], [], []) if run.mode == 'compile' else plan(run, args, paths)
     if rust or lisp or lint or run.mode == 'compile':
-        # The second puts the programs the editor starts, of other packages, beside it.
-        run.stage('build', run.check, 'the build', [*run.nextest, '--no-run'],
+        # Always every program: a test skips, or takes an old one, where a helper of another package is not built.
+        run.stage('build', run.check, 'the build', *[[*run.nextest, '--no-run']] * bool(rust or run.mode != 'only'),
                   ['cargo', 'build', '--profile=gate', '--locked', '--offline', '--workspace', '--bins'])
         if run.result['stages'][0]['failed']:
             return
@@ -400,9 +434,12 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('mode', choices=('full', 'changed', 'quick', 'only', 'compile'))
     parser.add_argument('what', nargs='*', help="BASE, or what `only' runs")
+    parser.add_argument('-p', '--package', action='append', default=[], help="build and run only its Rust tests, with `only'")
     parser.add_argument('--result', type=Path, metavar='DIR', default=ROOT / 'target/test')
     parser.add_argument('--mem', default=MEMORY, help=f"memory limit where the caller's cgroup has none ({MEMORY})")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()  # An option may stand between two of `what'.
+    if args.package and not (args.mode == 'only' and filters(args.what)):
+        parser.error("--package narrows the filter expressions of `only', and there is none")
     if not (args.what if args.mode == 'only' else len(args.what) <= (args.mode in ('changed', 'quick'))):
         parser.error(f'wrong arguments for {args.mode}')
     if not re.fullmatch(r'[1-9][0-9]*[KMGT]?', args.mem):
@@ -431,20 +468,15 @@ def main():
             signal.signal(number, run.stop)
         CACHE.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix='rt-', dir=CACHE))  # On disk, and short: a socket's path has at most 108 bytes.
-        execute(run, scratch, args.what, found)
+        execute(run, scratch, args, found)
     except (Exception, SystemExit) as error:
         reason = f'{type(error).__name__}: {error}'.removeprefix('RuntimeError: ')
     if scratch:
         subprocess.run(['chmod', '-R', 'u+rwx', scratch], stderr=subprocess.DEVNULL)  # A test may lock a directory.
         shutil.rmtree(scratch, ignore_errors=True)
-    run.result.update(usage())
     for number in STOPS:
         signal.signal(number, signal.SIG_IGN)  # A stop before here changes the verdict. After it the run is over.
-    run.result['verdict'], run.result['exit'], run.result['reason'] = judge(run.result['stages'], reason, run.cancelled)
-    run.write()
-    print(*(f'test: FAIL {name}' for stage in run.result['stages'] for name in stage['failed']),
-          f"test: {run.result['verdict']}" + (f": {run.result['reason']}" if run.result['reason'] else ''), sep='\n', flush=True)
-    return run.result['exit']
+    return run.end(reason)
 
 
 if __name__ == '__main__':

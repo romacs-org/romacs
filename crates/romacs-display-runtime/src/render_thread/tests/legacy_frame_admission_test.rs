@@ -35,7 +35,7 @@ fn legacy_readiness_replay_source_authority_is_exact_and_non_resizing() {
     let dispatch = include_str!("../window_commands.rs");
     assert!(dispatch.contains("if let Some(request) = request"));
     assert!(dispatch.contains("self.frame_windows.await_ready(id, request)"));
-    assert!(dispatch.contains("primary.replay_pending_native_state(self.comms.pixel_policy, pending.window())"));
+    assert!(dispatch.contains("primary.replay_pending_native_state(self.comms.pixel_policy, startup.pending.window())"));
     let manager = include_str!("../frame_windows.rs");
     let replay = manager
         .split("fn replay_pending_native_state")
