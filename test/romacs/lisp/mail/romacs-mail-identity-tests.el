@@ -118,7 +118,9 @@ a daemon with an empty index that the editor finds by itself."
   (goto-char (point-min))
   (let ((romacs-mail-thread-view (if tree 'tree 'flat))) (romacs-mail-search-show-thread))
   (set-buffer (window-buffer))
-  (should (romacs-mail-e2e--wait (lambda () (or romacs-mail-show--messages romacs-mail-tree--rows))))
+  (should (romacs-mail-e2e--wait
+           (lambda () (or romacs-mail-show--messages
+                          (and romacs-mail-tree--rows (not (romacs-mail-view-asked-p "tree")))))))
   (current-buffer))
 
 (defun romacs-mail-identity-tests--at (text)
@@ -172,6 +174,8 @@ a daemon with an empty index that the editor finds by itself."
     (romacs-mail-identity-tests--with (list start)
       (index (list reply))
       (let ((tree (romacs-mail-identity-tests--open "from:ann" t)))
+        (goto-char (point-min))
+        (romacs-mail-point-seen)
         (romacs-mail-identity-tests--interrupted 'romacs-list-rows-show
           (rebuild (list reply) (list start)))
         (set-buffer tree)
@@ -403,6 +407,7 @@ shown as the second's."
     (dolist (tree '(nil t))
       (with-current-buffer (romacs-mail-identity-tests--open "subject:plans" tree)
         (goto-char (point-min))
+        (romacs-mail-point-seen)
         (should (string-match-p "\\`<[^<>]+@example\\.org>\\'" (plist-get (plist-get (romacs-mail--target) :stash) :id)))))))
 
 (ert-deftest romacs-mail-identity-all-is-not-a-tree-that-was-cut ()
@@ -439,6 +444,7 @@ a search leaves out what it does not list."
           (with-current-buffer buffer
             (when (eq view 'message)
               (romacs-mail-tree--goto (romacs-mail-identity-tests--name "start"))
+              (romacs-mail-point-seen)
               (romacs-mail-tree-show-message)
               (set-buffer (window-buffer))
               (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages))))
@@ -619,11 +625,13 @@ a search leaves out what it does not list."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (with-current-buffer (romacs-mail-identity-tests--open "subject:plans" t)
       (romacs-mail-tree--goto (romacs-mail-identity-tests--name "start"))
+      (romacs-mail-point-seen)
       (cl-letf (((symbol-function 'romacs-mail-read-tags)
                  (lambda (&rest _) (romacs-mail-tree--goto (romacs-mail-identity-tests--name "reply")) '("held"))))
         (call-interactively #'romacs-mail-add-tag))
       (should (equal '("start") (romacs-mail-identity-tests--tagged "held")))
       (romacs-mail-tree--goto (romacs-mail-identity-tests--name "start"))
+      (romacs-mail-point-seen)
       (let ((piped nil))
         (cl-letf (((symbol-function 'read-shell-command) (lambda (&rest _) (romacs-mail-tree--goto (romacs-mail-identity-tests--name "reply")) "cat"))
                   ((symbol-function 'shell-command-on-region) (lambda (&rest _) (setq piped (buffer-string)))))

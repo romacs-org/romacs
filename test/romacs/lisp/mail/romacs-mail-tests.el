@@ -3069,14 +3069,17 @@ places the text has: an accent of its own and an ß fold to other lengths."
 words go to the daemon and its lines replace the snippets."
   (let ((rows (romacs-mail-tests--tree-rows))
         (romacs-mail-tests--capabilities ["client" "seen" "search" "tag" "status" "configure" "tree" "filter" "hits" "show"]))
-    (puthash "tags" ["inbox" "Έργα"] (seq-find (lambda (row) (eql (gethash "id" row) 3)) rows))
+    (puthash "tags" ["inbox" "unread"] (aref rows 1))
+    (puthash "tags" ["inbox"] (aref rows 2))
+    (puthash "date" 1764900006 (aref rows 2))
+    (puthash "tags" ["inbox" "Έργα"] (aref rows 3))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
             ("tree" (romacs-agent-rpc-result
-                     id (if (gethash "query" params)
-                            (romacs-agent-rpc-object "thread" 7 "rows" rows "matches" [2 5] "terms" ["reply"])
-                          (romacs-agent-rpc-object "thread" 7 "rows" rows))))
+                     id (romacs-agent-rpc-object
+                         "thread" 7 "rows" rows "terms" ["reply"]
+                         "matches" (if (equal (gethash "query" params) "deeper") [2 3 4 5] [2 5]))))
             ("filter" (romacs-agent-rpc-result
                        id (romacs-agent-rpc-object
                            "thread" 7
@@ -3090,11 +3093,11 @@ words go to the daemon and its lines replace the snippets."
         (romacs-mail-show "m1@example.org" "reply or last")
         (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--query-matches)))
         (should (equal (gethash "query" (cadr (assoc "tree" fake-requests))) "reply or last"))
-        ;; Every row shows, the unmatched dim; point on the first match; n to the next.
+        ;; The newest match wins even when an older match is unread.
         (should (= (length romacs-mail-tree--visible) 5))
         (should (equal (sort (hash-table-keys romacs-mail-tree--context) #'string<)
                        '("m1@example.org" "m3@example.org" "m4@example.org")))
-        (should (equal (romacs-mail-tree--id-at-point) "m2@example.org"))
+        (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
         (should-not romacs-mail-tree--viewer)
         ;; Pressing RET opens the message with the query's words marked.
         (let ((tree (current-buffer)))
@@ -3102,8 +3105,8 @@ words go to the daemon and its lines replace the snippets."
           (should (equal romacs-mail-show-terms '("reply")))
           (romacs-mail-show-quit)
           (should (eq (current-buffer) tree)))
-        (romacs-mail-tree-next-matching)
-        (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
+        (romacs-mail-tree-previous-matching)
+        (should (equal (romacs-mail-tree--id-at-point) "m2@example.org"))
         (should (string-match-p "reply or last · 2 marked" (romacs-mail-tree--header-line)))
         (should (string-match-p "L unmark" (substring-no-properties (romacs-mail-tree--header-line))))
         (should (equal (romacs-mail-tree--marked-terms) '("reply")))
@@ -3142,6 +3145,7 @@ words go to the daemon and its lines replace the snippets."
         (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--query-matches)))
         ;; From the opened message, n and p step over the dim rows, as in the tree.
         (romacs-mail-tree--goto "m2@example.org")
+        (romacs-mail-point-seen)
         (let ((tree (current-buffer)))
           (romacs-mail-tree-show-message)
           (romacs-mail-show-next)
@@ -3164,6 +3168,8 @@ words go to the daemon and its lines replace the snippets."
           (should (eq (current-buffer) tree))
           (should (romacs-mail-tests--wait (lambda () (assoc "tree" fake-requests))))
           (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--query-matches)))
+          ;; In reply order 1 2 4 3 5, m4 is newer than m5.
+          (should (equal (romacs-mail-tree--id-at-point) "m4@example.org"))
           (should-not romacs-mail-tree--narrowing)
           (should (equal (romacs-mail-tree--marked-terms) '("reply")))
           (should (= (length romacs-mail-tree--visible) 5)))))))
