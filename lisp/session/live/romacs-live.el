@@ -83,7 +83,7 @@ under the XDG state directory."
 (defvar romacs-live-keymap-defaults-function #'romacs-live--worker-keymap-defaults
   "Function given (FILES LIBRARY VARIABLES CALLBACK): call CALLBACK with an
 alist of each keymap variable in VARIABLES to its bindings as LIBRARY alone
-makes them, flattened (`romacs-live-forms-keymap-flat'), after loading
+makes them, flattened (`romacs-live-keymap-flat'), after loading
 FILES; or with nil when that cannot be known.  nil: never known.")
 
 (defvar romacs-live--running nil "The update in progress, or nil.")
@@ -471,7 +471,7 @@ Lisp tree, edited since, makes the session forget it: AGAIN, from source."
       (funcall callback nil)
     (condition-case nil
         (isolate-on-done
-         (isolate-spawn 'romacs-live-forms-library-keymaps files library variables :require '(romacs-live-forms) :fresh t)
+         (isolate-spawn 'romacs-live-library-keymaps files library variables :require '(romacs-live-effects) :fresh t)
          (lambda (future)
            (let* ((refused nil)
                   (defaults (condition-case nil (isolate-await future 0)

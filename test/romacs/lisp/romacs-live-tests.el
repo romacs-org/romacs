@@ -125,7 +125,7 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
                                      "(defvar rlt-km-child-map (let ((m (make-sparse-keymap))) (set-keymap-parent m rlt-km-map) m))"))
         (let* ((romacs-live-keymap-defaults-function
                 (lambda (_files _library variables callback)
-                  (funcall callback (mapcar (lambda (var) (cons var (romacs-live-forms-keymap-flat (symbol-value var)))) variables))))
+                  (funcall callback (mapcar (lambda (var) (cons var (romacs-live-keymap-flat (symbol-value var)))) variables))))
                (report (romacs-live-tests--update fx)))
           (should-not (plist-get report :refusals))
           (should (eq rlt-km-map old))
@@ -222,7 +222,7 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
            (romacs-live-keymap-defaults-function
             (lambda (_files library variables callback)
               (let ((load-history load-history)) (cl-progv variables nil (load library nil t)
-                (funcall callback (mapcar (lambda (var) (cons var (romacs-live-forms-keymap-flat (symbol-value var)))) variables))))))
+                (funcall callback (mapcar (lambda (var) (cons var (romacs-live-keymap-flat (symbol-value var)))) variables))))))
            report row)
       (funcall write "(define-key m \"a\" #'ignore) (define-key m \"r\" #'ignore)")
       (load file nil t)
@@ -271,7 +271,7 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
            library (romacs-live-tests--file "rlt-uk" "(defvar rlt-uk-map (let ((m (make-sparse-keymap))) (define-key m \"a\" #'ignore) m))"))
           (load library nil t)
           (define-key rlt-uk-map "f" #'forward-char)
-          (should (equal (mapcar #'car (alist-get 'rlt-uk-map (romacs-live-forms-library-keymaps nil library '(rlt-uk-map))))
+          (should (equal (mapcar #'car (alist-get 'rlt-uk-map (romacs-live-library-keymaps nil library '(rlt-uk-map))))
                          '([?a]))))
       (makunbound 'rlt-uk-map)
       (setq features (delq 'rlt-uk features))

@@ -422,6 +422,23 @@ those the files declare, loaded or not, before those the session has."
                    for definer = (and (symbolp head) (get head 'romacs-live-definer))
                    when definer collect (cons head definer))))
 
+(define-error 'romacs-live-unreadable "Live update: a file does not read")
+
+(defun romacs-live-forms-read (text &optional name)
+  "The top-level forms of TEXT, Lisp source, in order.
+Signal `romacs-live-unreadable' with NAME and the position when a form
+does not read."
+  (with-temp-buffer
+    (set-syntax-table emacs-lisp-mode-syntax-table)
+    (insert text)
+    (goto-char (point-min))
+    (let ((forms nil))
+      (condition-case err
+          (while (progn (forward-comment (buffer-size)) (not (eobp)))
+            (push (read (current-buffer)) forms))
+        (error (signal 'romacs-live-unreadable (list name (point) (error-message-string err)))))
+      (nreverse forms))))
+
 (defun romacs-live--parse (survey)
   "SURVEY with its files' texts read, `:text' as `:forms' and `:old', as far
 as it reads, as `:old-forms'.  A file whose text does not read is a refusal."
