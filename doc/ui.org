@@ -314,6 +314,37 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   selected one; a buffer either shows goes to the workspace window
   (=romacs-floater-outside-display-function=) and the menu hides.
 
+** The mouse on layers
+
+- A click in a layer runs only what the layer binds: its own keys and the
+  text's, never the global map, a second or third press too.  With no
+  binding it does nothing.  Text one
+  types in, a composer's, an input line's or a prompt's, has
+  =romacs-floater-text-mouse-map= in its own: the left button places the
+  cursor and selects, and the wheel scrolls.
+- A press belongs to the layer it was made on.  Released on another frame it
+  runs nothing, and a selection being dragged ends there.
+- Rows are buttons: the press selects the row, the release on that same row
+  does what =RET= does.  Anything between the two ends the click for good: a
+  key, another button, the wheel, a drag off the row and back, other rows, the
+  layer hiding.  A layer keeps no press of its own: it calls
+  =romacs-gesture-hold= at the press and =romacs-gesture-choose-p= at the
+  release, with the row and what its rows are drawn from.
+  Neither is a press made while another button is down a click.
+- A press made on rows that were replaced or moved before Romacs read it does
+  nothing: a click is on what the screen showed.  A click that is none runs no
+  command, so what waits for one catches up by itself.
+- The wheel scrolls the rows under the pointer.
+- While a menu takes keys, a click outside closes it and is used up
+  (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker
+  as it is.
+- A click bound to a keymap shows it as a menu at the click
+  (=romacs-click-menu=), and what is chosen goes on as the rest of the key
+  sequence, which is what a keyboard macro records.  =x-popup-menu= shows its
+  menus the same way, and =x-popup-dialog= asks its question in the minibuffer
+  with each answer's key beside it.  =romacs-menu-answer= gives an item of
+  either the key that chooses it.
+
 * Visual and interaction invariants
 
 Every Romacs UI surface holds to seven invariants:

@@ -378,36 +378,44 @@ impl Windows<'_> {
 
     /// `window_from_coordinates` (window.c): the window of live FRAME holding
     /// pixel `(x, y)`, and the part of it there; none between or past them.
+    /// A minibuffer FRAME hosts is found on it, where it is drawn.
     pub(crate) fn at_pixel(&mut self, frame: Value, x: i64, y: i64, caller: &str) -> std::result::Result<Option<Place>, Fault> {
         let border = self.frame_border(frame)?;
-        let (x, y) = (x - border, y - border);
         let mut leaves = vec![];
         self.frame_windows(frame, &mut leaves)?;
         for window in leaves {
-            let w = self.get(window)?;
-            let (left, top, width, height) = (i64::from(w.x), i64::from(w.y), i64::from(w.width), i64::from(w.height));
-            if !(left..left + width).contains(&x) || !(top..top + height).contains(&y) { continue; }
-            let area = self.text_area(window, caller)?;
-            let [_, bottom_divider] = self.vm.window_dividers(window).map_err(internal)?.map(i64::from);
-            let (x, y) = (x - left, y - top);
-            // An unfocused `float` pane's corner pill is its tab line.
-            if let Some((x, y)) = self.vm.float_pill_at(window, x, y).map_err(internal)? { return Ok(Some(Place { window, part: Part::TabLine, x, y })); }
-            let part = window_geometry::part_at(
-                WindowPartMetrics {
-                    width,
-                    height,
-                    body_width: area.body_width,
-                    sides: area.sides,
-                    mode_line: area.mode_line,
-                    tab_line: area.tab_line,
-                    header_line: area.header_line,
-                    bottom_divider,
-                },
-                x,
-                y,
-            );
-            return Ok(Some(Place { window, part, x, y }));
+            if let Some(place) = self.place_in(window, x - border, y - border, caller)? { return Ok(Some(place)); }
         }
-        Ok(None)
+        // Its rectangle counts from the top-level frame's origin.
+        let Some((window, (left, top))) = self.vm.minibuffer_hosted_by(frame).map_err(internal)? else { return Ok(None) };
+        self.place_in(window, x + i64::from(left), y + i64::from(top), caller)
+    }
+
+    /// The part of WINDOW at pixel `(x, y)`, counted as its own rectangle
+    /// is; none outside it.
+    fn place_in(&mut self, window: Value, x: i64, y: i64, caller: &str) -> std::result::Result<Option<Place>, Fault> {
+        let w = self.get(window)?;
+        let (left, top, width, height) = (i64::from(w.x), i64::from(w.y), i64::from(w.width), i64::from(w.height));
+        if !(left..left + width).contains(&x) || !(top..top + height).contains(&y) { return Ok(None); }
+        let area = self.text_area(window, caller)?;
+        let [_, bottom_divider] = self.vm.window_dividers(window).map_err(internal)?.map(i64::from);
+        let (x, y) = (x - left, y - top);
+        // An unfocused `float` pane's corner pill is its tab line.
+        if let Some((x, y)) = self.vm.float_pill_at(window, x, y).map_err(internal)? { return Ok(Some(Place { window, part: Part::TabLine, x, y })); }
+        let part = window_geometry::part_at(
+            WindowPartMetrics {
+                width,
+                height,
+                body_width: area.body_width,
+                sides: area.sides,
+                mode_line: area.mode_line,
+                tab_line: area.tab_line,
+                header_line: area.header_line,
+                bottom_divider,
+            },
+            x,
+            y,
+        );
+        Ok(Some(Place { window, part, x, y }))
     }
 }
