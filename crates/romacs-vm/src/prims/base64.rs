@@ -1,5 +1,6 @@
 //! GNU fns.c base64 coding of strings and buffer regions (RFC 4648, with
 //! the URL variant).
+use super::change::{self, Resume};
 use super::{Fault, Leaf, Next, Step, Value};
 
 /// `MIME_LINE_LENGTH`: base64-encode-string breaks lines at 76 characters.
@@ -254,20 +255,14 @@ fn position(v: Value) -> i64 { v.integer_value().expect("saved buffer position")
 fn replace_region(cx: &mut Leaf<'_>, from: i64, to: i64, text: Value, length: i64, signals: bool) -> Next {
     let saved = vec![Value::expect_fixnum(from), Value::expect_fixnum(to), Value::expect_fixnum(cx.point_char()?), Value::expect_fixnum(length)];
     cx.goto_char_position(from)?;
-    if length == 0 && signals && cx.after_change_runs(false, false)? {
-        if super::insdel::half_missing(cx)? { return super::insdel::install_half(cx, signal_empty, saved); }
-        return signal_empty(cx, Value::NIL, &saved);
+    if length == 0 && signals {
+        return change::after_then(cx, from, from, 0, Value::NIL, Resume::Base64Inserted, &saved);
     }
     let insert = crate::prim::subr_named("insert").expect("insert subr");
     Ok(Step::Call { f: insert, args: vec![text], then: inserted, saved })
 }
 
-fn signal_empty(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    let args = vec![cx.current_buffer()?, saved[0], saved[0], Value::expect_fixnum(0)];
-    Ok(Step::Call { f: cx.intern("romacs--after-change"), args, then: inserted, saved: saved.to_vec() })
-}
-
-fn inserted(_: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+pub(super) fn inserted(_: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let (from, to, length) = (position(saved[0]), position(saved[1]), position(saved[3]));
     let delete = crate::prim::subr_named("delete-region").expect("delete-region subr");
     let args = vec![super::checked_fixnum(from + length)?, super::checked_fixnum(to + length)?];

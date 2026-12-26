@@ -313,7 +313,7 @@ the user, `error' when it failed or never started, else nil."
   (romacs-ui-row-box (plist-get row :id) face :edge edge :card (not (romacs-agent-board--heading-p row))
                      :spaced (and (eq (plist-get row :kind) 'section) (not (plist-get row :first)))))
 
-(defun romacs-agent-board--selected-box (row)
+(defun romacs-agent-board--selected-box (row &optional _window)
   "The `romacs-block' of ROW at point: the fill still says its state, the
 outline that point is here."
   (let ((tone (romacs-agent-board--tone row)))

@@ -66,3 +66,18 @@ fn a_queued_write_runs_after_the_rest_of_its_primitive() {
         assert_eq!(eval_display(&mut vm, source).as_deref(), Ok(expected), "{source}");
     }
 }
+
+/// What a watcher's caught signal had done of its handler search went with it:
+/// `signal-hook-function` hears the next error a primitive leaves pending too.
+#[test]
+fn a_caught_watcher_signal_leaves_the_next_error_to_the_signal_hook() {
+    let mut vm = prelude();
+    let source = r#"(progn
+        (defvar wv-hooked 0) (defvar wv-heard nil)
+        (add-variable-watcher 'wv-hooked (lambda (&rest _) (error "No")))
+        (let ((signal-hook-function (lambda (condition _) (setq wv-heard (cons condition wv-heard)))))
+          (condition-case nil (setq wv-hooked 1) (error nil))
+          (condition-case nil (require 'wv-no-such-feature) (error nil)))
+        wv-heard)"#;
+    assert_eq!(eval_display(&mut vm, source).as_deref(), Ok("(file-missing error)"));
+}

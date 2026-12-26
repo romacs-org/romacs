@@ -1,0 +1,1 @@
+`romacs--signal-change' runs signal_after_change for Lisp, and `romacs--prepare-change' returns the overlay hooks it found alone.

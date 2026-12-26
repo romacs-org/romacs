@@ -1,3 +1,5 @@
+use super::change::{self, Resume, position};
+use super::insdel::with_half;
 use super::{Fault, Leaf, Next, Step, Value};
 use crate::prim::leaf::RegionCase;
 
@@ -18,34 +20,22 @@ fn region_case(code: Value) -> RegionCase {
 // casify_pnc_region and casify_region (casefiddle.c:529): validate_region,
 // modify_text's bracket over the region, each character cased in place,
 // and one after-change over what changed. Registers between the steps:
-//   [START, END, CASE, INHIBITED]
+//   [START, END, CASE, WORD]
 // CASE is the fixnum index of the command in REGION_CASES. WORD, for the
 // word commands (casify_word), leaves point at the region's end as the
 // change leaves it (SET_PT of casify_region's value).
 fn casify_region(cx: &mut Leaf<'_>, case: Value, beg: Value, end: Value, noncontiguous: Value, word: Value) -> Next {
-    if noncontiguous != Value::NIL {
-        let function = cx.intern(REGION_CASES[case.saved_index()].0);
-        if super::insdel::half_missing(cx)? {
-            return super::insdel::install_half(cx, casify_restart, vec![case, beg, end, noncontiguous, word]);
-        }
-        return Ok(Step::Call { f: cx.intern("romacs--casify-noncontiguous"), args: vec![function], then: casified, saved: vec![] });
-    }
+    if noncontiguous != Value::NIL { return with_half(cx, &[case], casify_noncontiguous); }
     let (start, end) = cx.validate_region(beg, end)?;
     if start == end { return word_done(cx, word, end); }
     let prepared = cx.prepare_change(start, end)?;
-    if (prepared.runs_before() || cx.after_change_runs(false, false)?) && super::insdel::half_missing(cx)? {
-        return super::insdel::install_half(cx, casify_restart, vec![case, Value::expect_fixnum(start), Value::expect_fixnum(end), Value::NIL, word]);
-    }
-    let saved = vec![Value::expect_fixnum(start), Value::expect_fixnum(end), case, Value::from_bool(prepared.inhibited), word];
-    if !prepared.runs_before() { return casify_edit(cx, Value::NIL, &saved); }
-    let buffer = cx.current_buffer()?;
-    let hooks = prepared.modification_hooks.iter().rev().fold(Value::NIL, |tail, &h| cx.cons(h, tail));
-    let args = vec![buffer, Value::expect_fixnum(start), Value::expect_fixnum(end), hooks, Value::from_bool(prepared.undo_notice_due())];
-    Ok(Step::Call { f: cx.intern("romacs--before-change"), args, then: casify_edit, saved })
+    let caller = [Value::expect_fixnum(start), Value::expect_fixnum(end), case, word];
+    change::before_then(cx, start, end, None, &prepared, Resume::CasifyEdit, &caller)
 }
 
-fn casify_restart(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    casify_region(cx, saved[0], saved[1], saved[2], saved[3], saved[4])
+fn casify_noncontiguous(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+    let function = cx.intern(REGION_CASES[saved[0].saved_index()].0);
+    Ok(Step::Call { f: cx.intern("romacs--casify-noncontiguous"), args: vec![function], then: super::RETURN_NIL, saved: vec![] })
 }
 
 /// Done, with point at END for a word command.
@@ -54,42 +44,31 @@ fn word_done(cx: &mut Leaf<'_>, word: Value, end: i64) -> Next {
     Ok(Step::Done(Value::NIL))
 }
 
-fn casify_edit(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
-    let overlays = super::insdel::found_overlays(cx, before);
-    let (start, end) = (saved[0].integer_value().expect("start"), saved[1].integer_value().expect("end"));
-    let word = saved[4];
-    let (change, deferred) = cx.casify_region_edit(start, end, region_case(saved[2]), saved[3] != Value::NIL)?;
+/// The before entry's continuation: [PRESERVE, OVERLAYS, REGISTERS..].
+pub(super) fn casify_edit(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
+    let (overlays, end, word) = (resumed[1], position(resumed[3])?, resumed[5]);
+    let (change, deferred) = cx.casify_region_edit(position(resumed[2])?, end, region_case(resumed[4]))?;
     let Some((first, last, added)) = change else {
         return match deferred {
             Some(fault) => Err(fault),
             None => word_done(cx, word, end),
         };
     };
-    let new_end = end + added;
-    if !cx.after_change_runs(overlays != Value::NIL, false)? {
-        return match deferred {
-            Some(fault) => Err(fault),
-            None => word_done(cx, word, new_end),
-        };
-    }
-    let buffer = cx.current_buffer()?;
-    let args = vec![buffer, Value::expect_fixnum(first), Value::expect_fixnum(last), Value::expect_fixnum(last - first - added), Value::NIL, Value::NIL, overlays];
-    if let Some(fault) = deferred {
-        let saved = cx.save_deferred_fault(fault);
-        return Ok(Step::Call { f: cx.intern("romacs--after-change"), args, then: casified_interrupted, saved });
-    }
-    Ok(Step::Call { f: cx.intern("romacs--after-change"), args, then: casified, saved: vec![word, Value::expect_fixnum(new_end)] })
+    let (resume, caller) = match deferred {
+        Some(fault) => (Resume::CasifyInterrupted, cx.save_deferred_fault(fault)),
+        None if word == Value::NIL => (Resume::Nil, vec![]),
+        None => (Resume::CasifyWord, vec![Value::expect_fixnum(end + added)]),
+    };
+    change::after_then(cx, first, last, last - first - added, overlays, resume, &caller)
 }
 
-fn casified_interrupted(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+pub(super) fn casified_interrupted(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     Err(cx.restore_deferred_fault(saved))
 }
 
-fn casified(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    match saved {
-        [word, end] => word_done(cx, *word, end.integer_value().expect("end")),
-        _ => Ok(Step::Done(Value::NIL)),
-    }
+/// Point at the end of a cased word, once the after hooks ran.
+pub(super) fn casified_word(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+    word_done(cx, Value::TRUE, position(saved[0])?)
 }
 
 // casify_word (casefiddle.c:661): from point COUNT words on, or back for a
@@ -407,7 +386,7 @@ mod tests {
         let args = [Value::expect_fixnum(1), Value::expect_fixnum(601)];
         assert!(signal.interrupt());
         let Ok(Step::Call { f, args: hook_args, then, saved }) = entry(&mut Leaf::new(vm), &args) else {
-            panic!("expected romacs--after-change Step::Call on interrupted casing");
+            panic!("expected the after hooks' Step::Call on interrupted casing");
         };
         assert!(vm.mutator.propagated_escape.is_none());
         let list = hook_args.iter().rev().fold(Value::NIL, |tail, &v| Leaf::new(vm).cons(v, tail));
@@ -443,7 +422,7 @@ mod tests {
         let resumed = interrupt_case(&mut vm, &signal, entry);
         assert!(matches!(resumed, Err(Fault::Escape)));
         assert!(matches!(
-            vm.mutator.propagated_escape.take(),
+            vm.take_escape(),
             Some(crate::threaded::Escape::Throw(tag, val)) if tag == Value::TRUE && val == Value::TRUE
         ));
         let log = vm.eval_source_raw("(prog1 case-quit-log (setq throw-on-input nil))").unwrap();

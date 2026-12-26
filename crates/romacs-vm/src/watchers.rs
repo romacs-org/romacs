@@ -290,33 +290,19 @@ impl Vm {
     /// left in `propagated_escape` for the writer; an escape already pending
     /// there survives a FUNCTION that returns, rooted across it.
     pub(crate) fn call_lisp_at_write(&mut self, watcher: Value, args: &[Value]) -> Result<()> {
-        let mut pending = self.mutator.propagated_escape.take();
-        let hooked = std::mem::take(&mut self.mutator.propagated_escape_hooked);
-        let depth = self.mutator.propagated_eval_depth.take();
-        let mut held = vec![];
-        if let Some(escape) = &mut pending { escape.visit_values(&mut |v| held.push(*v)); }
-        let frame = self.root_frame(&held);
-        // REENTRY(reader_call, rooted): a pending escape is a frame, read back
-        let result = self.reader_call(watcher, args);
-        let mut i = 0;
-        if let Some(escape) = &mut pending { escape.visit_values(&mut |v| { *v = self.rooted(&frame, i); i += 1; }); }
-        self.drop_frame(frame);
-        if result.is_ok() {
-            self.mutator.propagated_escape = pending;
-            self.mutator.propagated_escape_hooked = hooked;
-            self.mutator.propagated_eval_depth = depth;
-        }
-        result.map(|_| ())
+        self.escape_aside(|vm| {
+            // REENTRY(reader_call, rooted): a pending escape is a frame, read back
+            let result = vm.reader_call(watcher, args).map(|_| ());
+            let failed = result.is_err();
+            (result, failed)
+        })
     }
     /// xdisp.c `safe_calln`: FUNCTION's value, or nil when it exits
     /// non-locally (the exit is dropped; an escape already pending
     /// survives). Called where `call_lisp_at_write` may be; its callers are
     /// leaves, whose unsuspended engine holds collection.
     pub(crate) fn safe_call(&mut self, function: Value, args: &[Value]) -> Value {
-        let pending = (self.mutator.propagated_escape.take(), std::mem::take(&mut self.mutator.propagated_escape_hooked), self.mutator.propagated_eval_depth.take());
         // REENTRY(reader_call, held): called from leaves, whose engine is not suspended
-        let result = self.reader_call(function, args);
-        (self.mutator.propagated_escape, self.mutator.propagated_escape_hooked, self.mutator.propagated_eval_depth) = pending;
-        result.unwrap_or(Value::NIL)
+        self.escape_aside(|vm| (vm.reader_call(function, args).unwrap_or(Value::NIL), false))
     }
 }

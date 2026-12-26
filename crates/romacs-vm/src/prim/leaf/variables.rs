@@ -14,7 +14,7 @@ impl Leaf<'_> {
         })
     }
     fn watcher_fault(&mut self, text: String) -> Fault {
-        match self.vm.mutator.propagated_escape {
+        match self.vm.pending_escape() {
             Some(crate::threaded::Escape::Signal(..) | crate::threaded::Escape::Error { .. }) => Fault::Escape,
             Some(crate::threaded::Escape::Throw(..)) => {
                 self.vm.mutator.propagated_escape = None;

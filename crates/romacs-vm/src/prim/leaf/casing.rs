@@ -1,6 +1,7 @@
 //! Unicode defaults with a thin, buffer-local Lisp case-table override.
 use super::{Fault, Kind, Leaf, Value, Vm, data};
 use crate::coordinates::CharOffset;
+use crate::threaded::Escape;
 use icu_casemap::CaseMapper;
 pub(super) mod batch;
 mod prep;
@@ -538,52 +539,23 @@ impl Leaf<'_> {
         Ok(span)
     }
 
-    /// Capture a deferred fault (including `Fault::Escape` pending in
-    /// `propagated_escape`) into GC-rooted `Value`s across a `Step::Call`.
+    /// A deferred FAULT as Values its `Step::Call` keeps, first whether it is
+    /// a `throw-on-input` throw, which a poll leaves pending.
     pub(crate) fn save_deferred_fault(&mut self, fault: Fault) -> Vec<Value> {
-        match fault {
-            Fault::Signal(cond, data) => vec![Value::expect_fixnum(1), cond, data],
-            Fault::Error(msg) => vec![Value::expect_fixnum(2), self.string(&msg)],
-            Fault::Escape => {
-                let hooked = Value::from_bool(std::mem::take(&mut self.vm.mutator.propagated_escape_hooked));
-                match self.vm.mutator.propagated_escape.take() {
-                    Some(crate::threaded::Escape::Throw(t, v)) => vec![Value::expect_fixnum(3), t, v, hooked],
-                    Some(crate::threaded::Escape::Signal(c, d)) => vec![Value::expect_fixnum(1), c, d],
-                    Some(crate::threaded::Escape::Error { condition, object, conditions, .. }) => {
-                        vec![Value::expect_fixnum(4), condition, object, conditions, hooked]
-                    }
-                    Some(crate::threaded::Escape::Normal(_)) | None => vec![Value::expect_fixnum(5)],
-                }
-            }
-            other => {
-                let (cond, data) = self.vm.fault(other);
-                vec![Value::expect_fixnum(1), cond, data]
-            }
+        if let (Fault::Escape, Some(&Escape::Throw(tag, value))) = (&fault, self.vm.pending_escape()) {
+            self.vm.mutator.propagated_escape = None;
+            return vec![Value::TRUE, tag, value];
         }
+        let (condition, data) = self.vm.fault(fault);
+        vec![Value::NIL, condition, data]
     }
 
-    /// Restore a fault previously captured by [`Self::save_deferred_fault`].
+    /// Raise again what [`Self::save_deferred_fault`] kept.
     pub(crate) fn restore_deferred_fault(&mut self, saved: &[Value]) -> Fault {
-        match saved {
-            [t, cond, data] if t.integer_value() == Some(1) => Fault::Signal(*cond, *data),
-            [t, msg] if t.integer_value() == Some(2) => match self.string_text(*msg) {
-                Ok(text) => Fault::Error(text),
-                Err(fault) => fault,
-            },
-            [t, tag, val, hooked] if t.integer_value() == Some(3) => {
-                self.vm.mutator.propagated_escape = Some(crate::threaded::Escape::Throw(*tag, *val));
-                self.vm.mutator.propagated_escape_hooked = *hooked != Value::NIL;
-                Fault::Escape
-            }
-            [t, cond, obj, conds, hooked] if t.integer_value() == Some(4) => {
-                self.vm.mutator.propagated_escape = Some(crate::threaded::Escape::Error {
-                    condition: *cond, object: *obj, conditions: *conds, target: None,
-                });
-                self.vm.mutator.propagated_escape_hooked = *hooked != Value::NIL;
-                Fault::Escape
-            }
-            _ => Fault::Error("region casing interrupted".into()),
-        }
+        let &[throw, a, b] = saved else { unreachable!("a deferred fault's values") };
+        if throw == Value::NIL { return Fault::Signal(a, b); }
+        self.vm.leave_escape(Escape::Throw(a, b));
+        Fault::Escape
     }
 
     /// Committed change span `(first, last, added)` paired with any deferred
@@ -594,11 +566,11 @@ impl Leaf<'_> {
         start: i64,
         end: i64,
         case: RegionCase,
-        inhibited: bool,
     ) -> std::result::Result<CasifyOutcome, Fault> {
         let (_, begv, zv) = self.point_extent()?;
         let (start, end) = (start.max(begv), end.min(zv).max(start.max(begv)));
         let plan = self.quittable(|cx| cx.region_case_plan(start, end, case))?;
+        let inhibited = self.change_inhibited()?;
         self.change_deactivates_mark(inhibited)?;
         self.modify_text_tail(start, end, false)?;
         let index = self.vm.buffer_index().map_err(Fault::Error)?;

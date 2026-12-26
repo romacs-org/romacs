@@ -137,25 +137,31 @@ Normalizes CRLF to LF and returns (:text :html :sig-status :sig-info)."
               (when handles (mm-destroy-parts handles)))))
       (error nil))))
 
-(defun romacs-mail-show--compute-body-data (msg)
-  "Compute (:text :html :sig-status :sig-info) for message hash table MSG."
+(defun romacs-mail-show--compute-body-data (msg &optional no-decrypt)
+  "Decode MSG, or with NO-DECRYPT leave protected bodies sealed."
   (let* ((body (gethash "body" msg))
          (body-file (gethash "body_file" msg))
          (path (gethash "path" msg))
          (crypto-p (or (eq (gethash "encrypted" msg) t) (eq (gethash "signed" msg) t)))
-         (crypto (and crypto-p (romacs-mail-show--decode-crypto path)))
+         (crypto (and crypto-p (not no-decrypt) (romacs-mail-show--decode-crypto path)))
          (text (or (plist-get crypto :text)
                    (and (stringp body) body)
                    (and (stringp body-file) (file-readable-p body-file)
                         (with-temp-buffer (insert-file-contents body-file) (buffer-string)))
                    "")))
-    (list :text text :html (plist-get crypto :html)
-          :sig-status (or (plist-get crypto :sig-status) 'unknown)
-          :sig-info (plist-get crypto :sig-info))))
+    (if (and crypto-p no-decrypt)
+        (list :text text :sealed t)
+      (list :text text :html (plist-get crypto :html)
+            :sig-status (or (plist-get crypto :sig-status) 'unknown)
+            :sig-info (plist-get crypto :sig-info)))))
+
+(defun romacs-mail-show--body-key (msg)
+  "The decode cache key for MSG and its particular file."
+  (cons (romacs-mail-name msg) (gethash "digest" msg)))
 
 (defun romacs-mail-show--message-data (msg &optional decode-if-needed)
   "Return cached body plist for MSG, decoding once when DECODE-IF-NEEDED."
-  (let ((id (cons (romacs-mail-name msg) (gethash "digest" msg))))
+  (let ((id (romacs-mail-show--body-key msg)))
     (or (and romacs-mail-show--body-cache (gethash id romacs-mail-show--body-cache))
         (when decode-if-needed
           (let ((data (romacs-mail-show--compute-body-data msg)))

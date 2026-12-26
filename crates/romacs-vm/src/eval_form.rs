@@ -46,10 +46,8 @@ impl Vm {
             Evaluation::Value(value) => return Ok(value),
             Evaluation::Request(function, captures) => (function, captures),
         };
-        self.mutator.propagate_next = true;
         // REENTRY(execute_args, clean): the captures are the call's arguments, cells made before it; only its result is used after
-        let result = threaded::execute_args(self, function, &captures);
-        self.mutator.propagate_next = false;
+        let result = threaded::execute_args(self, function, &captures, true);
         self.release_request_entry(function);
         result
     }
@@ -114,7 +112,7 @@ impl Vm {
     /// Leave FAULT pending for the caller's engine: the text it returns with.
     fn eval_signal(&mut self, fault: Fault) -> String {
         let (condition, data) = self.fault(fault);
-        self.mutator.propagated_escape = Some(threaded::Escape::Signal(condition, data));
+        self.leave_escape(threaded::Escape::Signal(condition, data));
         "signal in eval".into()
     }
 
@@ -301,11 +299,11 @@ mod tests {
         let pair = vm.list_value(&[Value::integer(1).unwrap(), payload]);
         let data = vm.list_value(&[payload, pair]);
         let condition = vm.intern("arith-error");
-        vm.mutator.propagated_escape = Some(threaded::Escape::Signal(condition, data));
+        vm.leave_escape(threaded::Escape::Signal(condition, data));
         let before = vm.heap_objects();
         vm.collect(&mut []);
         assert!(vm.heap_objects() < before, "the collection must reclaim garbage and move survivors");
-        let Some(threaded::Escape::Signal(condition, data)) = vm.mutator.propagated_escape.take() else {
+        let Some(threaded::Escape::Signal(condition, data)) = vm.take_escape() else {
             panic!("escape lost")
         };
         assert_eq!(vm.display(condition).unwrap(), "arith-error");

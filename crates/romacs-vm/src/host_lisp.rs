@@ -63,7 +63,7 @@ impl Vm {
     /// The call ended, by a quit if QUIT. A press it did not take is the next
     /// key, as is a `quit-flag` it left behind. The quit is the user's if the
     /// call took a C-g: Lisp that cleans up after a quit signals it again
-    /// (`jit-lock-function`), which `quit_unwinding` does not tell from its own.
+    /// (`jit-lock-function`), which `quit_marks` does not tell from its own.
     pub(crate) fn host_lisp_ends(&mut self, [began, presses, held, flag]: Held, quit: bool) -> Ended {
         let quit = quit && Value::integer(self.mutator.host_lisp.presses).is_ok_and(|now| now != presses);
         // HOST(quit::clock, pure): how long the call ran
@@ -95,14 +95,14 @@ impl Vm {
         if !self.runs_host_lisp() { return self.command_lisp(run); }
         let held = self.host_lisp_begins();
         let frame = self.root_frame(&[held[0], held[1], held[2], held[3], Value::NIL]);
-        let outer = std::mem::replace(&mut self.mutator.quit_unwinding, false);
+        let outer = std::mem::take(&mut self.mutator.quit_marks);
         self.mutator.host_lisp.left_by_quit = false;
         let outcome = run(self);
         if let Ok(value) = outcome { self.set_rooted(&frame, 4, value); }
         let quit = std::mem::take(&mut self.mutator.host_lisp.left_by_quit) && outcome.is_err();
         let ended = self.host_lisp_ends([0, 1, 2, 3].map(|i| self.rooted(&frame, i)), quit);
         if ended.quit { self.mutator.host_lisp.ended += 1; }
-        self.mutator.quit_unwinding = outer;
+        self.mutator.quit_marks = outer;
         let outcome = outcome.map(|_| self.rooted(&frame, 4));
         self.drop_frame(frame);
         (outcome, ended)
@@ -115,8 +115,8 @@ impl Vm {
     fn command_lisp(&mut self, run: impl FnOnce(&mut Self) -> Result<Value>) -> (Result<Value>, Ended) {
         let presses = self.mutator.host_lisp.presses;
         self.mutator.host_lisp.left_by_quit = false;
-        let (outer, (outcome, unwinding)) = (self.mutator.quit_unwinding, self.quit_watched(run));
-        self.mutator.quit_unwinding = outer;
+        let (outer, (outcome, unwinding)) = (self.mutator.quit_marks, self.quit_watched(run));
+        self.mutator.quit_marks = outer;
         let left = std::mem::take(&mut self.mutator.host_lisp.left_by_quit) && outcome.is_err();
         let quit = unwinding || left && self.mutator.host_lisp.presses != presses;
         if quit {

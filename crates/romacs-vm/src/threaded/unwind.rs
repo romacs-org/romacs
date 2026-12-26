@@ -1,6 +1,6 @@
 //! Escapes, handlers and unwinding across control regions and frames.
 use super::{
-    DEBUGGER_HELPER, Eng, Engine, Form, Gc, Inst, K_CODE, K_FUNCTION, Nested, Op, Orch, Result,
+    DEBUGGER_HELPER, Eng, Engine, Form, Gc, Inst, K_CODE, K_FUNCTION, Nested, Op, Orch, Propagated, Result,
     SignalHandler, Value, Vm, handle, lend, orchestrate, prepare_signal, prim, release_control,
     speculative,
 };
@@ -16,18 +16,6 @@ pub(crate) enum Escape {
     /// Lisp's `signal`, which names it, until `prepare_signal`'s search.
     Error { condition: Value, object: Value, conditions: Value, target: Option<usize> },
 }
-impl Engine<'_> {
-    /// Carry a nested escape back with its handler-search state. Leave this
-    /// engine's own escape untouched when the nested call supplied none.
-    pub(super) fn take_propagated_escape(&mut self) -> bool {
-        let Some(escape) = self.vm.mutator.propagated_escape.take() else { return false };
-        self.escape = Some(escape);
-        self.escape_hooked = std::mem::take(&mut self.vm.mutator.propagated_escape_hooked);
-        self.failed_eval_depth = self.vm.mutator.propagated_eval_depth.take();
-        true
-    }
-}
-
 impl Escape {
     fn is_quit(&self, quit: Value) -> bool {
         matches!(*self, Self::Signal(condition, _) | Self::Error { condition, .. } if condition == quit)
@@ -101,23 +89,17 @@ pub(super) fn unbind_now(e: &mut Engine<'_>, n: usize) -> Option<bool> {
     for _ in 0..n {
         // REENTRY(unbind_one, clean): only with no watchers at all: it runs no Lisp
         if e.vm.unbind_one().is_err() {
-            let signal = e.vm.mutator.propagated_escape.take();
-            return Some(record_signal(e, signal));
+            return Some(e.take_propagated_escape());
         }
     }
     Some(false)
 }
 
-fn record_signal(e: &mut Engine<'_>, signal: Option<Escape>) -> bool {
-    let Some(signal) = signal else { return false };
-    e.escape = Some(signal);
-    true
-}
 /// `unbind_now`'s lend: the unlet watchers may collect. True when a restore
 /// signalled; its escape is then the pending one.
 pub(super) fn unbind_lent<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, n: usize) -> bool {
     // REENTRY(unbind, suspended): `lend::unbind', which takes the permission
-    lend::unbind(m, gc, n, (), |e, (), signal| record_signal(e, signal))
+    lend::unbind(m, gc, n, (), |e, (), failed| failed && e.take_propagated_escape())
 }
 /// Unbind N from orchestration: in a leaf when nothing is trapped, else lent.
 /// True when a restore signalled; its escape is then the pending one.
@@ -198,12 +180,10 @@ fn run_in_signal<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, form: &Form, room
         e.vm.mutator.eval_depth = failed_depth.unwrap_or(e.depth());
         let token = e.vm.max_ensure_room(room);
         e.vm.mutator.propagated_escape = None;
-        e.vm.mutator.propagated_eval_depth = None;
-        e.vm.mutator.propagated_escape_hooked = false;
         (saved_depth, token)
     });
     lend::nested(m, gc, Nested::Form(form), around, |e, (saved_depth, token), result| {
-        let replacement = e.vm.mutator.propagated_escape.take();
+        let replacement = e.vm.take_escape();
         if let Some(old) = token { e.vm.restore_stack_limits(old); }
         e.vm.mutator.eval_depth = saved_depth;
         match (result, replacement) {
@@ -296,7 +276,7 @@ fn land(e: &mut Engine<'_>, original: Option<&str>) -> Option<usize> {
         ControlKind::Catch(_) | ControlKind::Condition(_) => {
             // Caught: a quit from C-g unwinding to here ends here,
             // and a throw's no-catch caught here retires its mark.
-            e.vm.mutator.quit_unwinding = false;
+            e.vm.mutator.quit_ends();
             if let Escape::Error { object, .. } = &escape {
                 e.vm.retire_thrown_no_catch(*object);
             }
@@ -360,9 +340,7 @@ fn leave_frame(e: &mut Engine<'_>, original: Option<&str>) -> bool {
     }
     if e.propagate {
         e.error = Some(original.unwrap_or_else(|| "escape propagated to the eval caller".into()));
-        e.vm.mutator.propagated_escape = Some(escape);
-        e.vm.mutator.propagated_escape_hooked = true;
-        e.vm.mutator.propagated_eval_depth = None;
+        e.vm.mutator.propagated_escape = Some(Propagated::routed(escape));
         return false;
     }
     e.error = Some(original.unwrap_or_else(|| match escape {
@@ -411,12 +389,12 @@ fn begin_unwind(e: &mut Engine<'_>, (): ()) {
 fn route_escape<'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (): ()) -> Option<usize> {
     // What the native call that escaped queued came before its escape.
     drain_writes(&mut m, gc.by_ref());
-    let (mut original, failed_depth, hooked) = m.leaf((), |e, ()| {
+    let (mut original, (hooked, failed_depth)) = m.leaf((), |e, ()| {
         let original = e.error.take();
         if e.escape.is_none() {
             e.escape = Some(unrouted(e, original.as_deref()));
         }
-        (original, e.failed_eval_depth.take(), std::mem::take(&mut e.escape_hooked))
+        (original, e.take_search())
     });
     if prepare_signal(&mut m, gc.by_ref(), hooked, failed_depth) { original = None; }
     // Marked a throw only if no handler-bind or debugger replaced it.
@@ -434,7 +412,8 @@ fn route_escape<'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (): ()) -> Opti
         // a saved integer forwarding can replace the pending escape.
         while let Some(n) = m.leaf((), |e, ()| (e.controls.len() > e.controls_base).then(|| e.vm.mutator.dynamic.len() - e.controls.last().unwrap().dynamic)) {
             if unbind_from(&mut m, gc.by_ref(), n) {
-                prepare_signal(&mut m, gc.by_ref(), false, None);
+                let (hooked, failed_depth) = m.leaf((), |e, ()| e.take_search());
+                prepare_signal(&mut m, gc.by_ref(), hooked, failed_depth);
                 original = None;
                 continue;
             }
@@ -456,7 +435,8 @@ fn route_escape<'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (): ()) -> Opti
         }
         let n = m.leaf((), |e, ()| e.vm.mutator.dynamic.len() - e.dynamic);
         if unbind_from(&mut m, gc.by_ref(), n) {
-            prepare_signal(&mut m, gc.by_ref(), false, None);
+            let (hooked, failed_depth) = m.leaf((), |e, ()| e.take_search());
+            prepare_signal(&mut m, gc.by_ref(), hooked, failed_depth);
             original = None;
             continue;
         }

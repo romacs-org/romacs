@@ -629,6 +629,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (mk "a" "Alpha" 'idle 10)
     (mk "b" "Beta" 'running 20 :cwd "/p/two/" :model "claude-opus-5-6")
     (romacs-agent-board-tests--board
+      (switch-to-buffer (current-buffer))
       (romacs-list-goto "a")
       (romacs-list-highlight)
       (should (overlayp romacs-list--selection-ov))
@@ -645,6 +646,59 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (should (string-search "Beta" span))
         (should (string-search "opus-5-6" span))))))
 
+;; Defects: a box lost while a drawer over the board has the keys, or left
+;; twice as a key goes to the board alone.
+(ert-deftest romacs-agent-board-keeps-its-box-while-a-drawer-is-selected ()
+  (romacs-agent-board-tests--with
+    (mk "a" "Alpha" 'idle 10)
+    (mk "b" "Beta" 'idle 20)
+    (save-window-excursion
+      (delete-other-windows)
+      (romacs-agent-board-tests--board
+        (switch-to-buffer (current-buffer))
+        (romacs-list-goto "a")
+        (let* ((board (current-buffer)) (window (selected-window)) (drawer (split-window)))
+          (cl-flet ((box ()
+                      (with-current-buffer board
+                        (let ((boxes (seq-filter (lambda (overlay) (eq (plist-get (cdr (ensure-list (overlay-get overlay 'romacs-block))) :motion) 'selection))
+                                                 (overlays-in (point-min) (point-max)))))
+                          (should (= (length boxes) 1))
+                          (should (eq (overlay-get (car boxes) 'window) window))
+                          (car (split-string (buffer-substring-no-properties (overlay-start (car boxes)) (overlay-end (car boxes)))))))))
+            (set-window-buffer drawer (get-buffer-create "*scratch*"))
+            (romacs--run-window-change-functions)
+            (should (equal (box) "Alpha"))
+            (select-window drawer)
+            (romacs--run-window-change-functions)
+            (should (equal (box) "Alpha"))
+            (with-current-buffer board (romacs-list-highlight))
+            (should (equal (box) "Alpha"))
+            (with-selected-window window
+              (romacs-list-goto "b")
+              (run-hooks 'post-command-hook))
+            (should (equal (box) "Beta"))
+            (with-current-buffer board (romacs-list-highlight))
+            (should (equal (box) "Beta"))
+            (select-window window)
+            (delete-window drawer)
+            (romacs--run-window-change-functions)
+            (should (equal (box) "Beta"))))))))
+
+;; Defect: the box of a frame's window left on the board as that frame goes.
+(ert-deftest romacs-agent-board-leaves-no-box-of-a-frame-that-went ()
+  (romacs-agent-board-tests--with
+    (mk "a" "Alpha" 'idle 10)
+    (save-window-excursion
+      (romacs-agent-board-tests--board
+        (let* ((frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 40) (height . 10)))) (boxes (lambda () (seq-filter (lambda (overlay) (overlay-get overlay 'window)) (overlays-in (point-min) (point-max))))))
+          (romacs-list-goto "a")
+          (set-window-buffer (frame-root-window frame) (current-buffer))
+          (set-window-point (frame-root-window frame) (point))
+          (romacs--run-window-change-functions)
+          (should (funcall boxes))
+          (delete-frame frame t)
+          (should-not (funcall boxes)))))))
+
 ;; Defects: a box lost as a live cell is asked again each second, which
 ;; cuts it in two; a selection that hides what waits for the user.
 (ert-deftest romacs-agent-board-boxes-what-needs-you-while-it-works ()
@@ -653,6 +707,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (mk "w" "Worker" 'waiting-approval 5 :options '(:parent "p") :driver-state '(:asks ("r")))
       (mk "b" "Beta" 'running 20)
       (romacs-agent-board-tests--board
+        (switch-to-buffer (current-buffer))
         ;; One that waits is not said to work too.
         (should (string-search " 1 needs you · 1 working" (substring-no-properties header-line-format)))
         (setq romacs-list--ticker (run-at-time 3600 nil #'ignore))

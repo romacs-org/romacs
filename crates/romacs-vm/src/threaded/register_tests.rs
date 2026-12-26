@@ -374,7 +374,7 @@ fn reader_call_preserves_exact_signal_and_throw() {
     assert_eq!(actual, data);
     let throw = vm.intern("reader-throw");
     assert!(vm.reader_call(throw, &[data]).is_err());
-    let Some(Escape::Throw(tag, actual)) = vm.mutator.propagated_escape.as_ref() else {
+    let Some(Escape::Throw(tag, actual)) = vm.pending_escape() else {
         panic!("callback throw was flattened");
     };
     let (tag, actual) = (*tag, *actual);

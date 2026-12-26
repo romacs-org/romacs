@@ -274,5 +274,80 @@ The round behind each redisplay then has nothing to look for."
         (delete-overlay show-paren--overlay)
         (delete-overlay show-paren--overlay-1)))))
 
+(defun jit-lock-catch-up-tests--again ()
+  "Run `show-paren-function'; return the seconds until it asks again, if it does."
+  (let ((again nil))
+    (cl-letf (((symbol-function 'run-with-timer) (lambda (secs &rest _) (setq again secs) nil)))
+      (show-paren-function))
+    again))
+
+(defmacro jit-lock-catch-up-tests--asking (&rest body)
+  "Run BODY as in a session with Show Paren and the antiblink, neither having run."
+  `(let ((show-paren-mode t) (show-paren--again-timer nil) (jit-lock--antiblink-grace-timer nil)
+         (jit-lock--antiblink-string-or-comment nil) (jit-lock--antiblink-line-beginning-position (make-marker)))
+     (unwind-protect (progn ,@body)
+       (when jit-lock--antiblink-grace-timer (cancel-timer jit-lock--antiblink-grace-timer))
+       (delete-overlay show-paren--overlay)
+       (delete-overlay show-paren--overlay-1))))
+
+;; A mode's syntax may ask the tree, and so wait for a parse of all the text.
+(ert-deftest jit-lock-catch-up-first-parse-is-not-waited-for ()
+  "Near and far, the antiblink and Show Paren read nothing while it runs.
+Both answer once it is over."
+  (dolist (pos '(101 90001))
+    (jit-lock-catch-up-tests--in 100000
+      (jit-lock-catch-up-tests--asking
+       (let ((parsing t))
+         (cl-letf (((symbol-function 'romacs--treesit-first-parse-p) (lambda () parsing)))
+           (goto-char pos)
+           (insert "(a)")
+           (jit-lock--antiblink-note)
+           (insert "\"")
+           (jit-lock--antiblink-note)
+           (should-not jit-lock--antiblink-grace-timer)
+           (backward-char)
+           (dolist (show-paren-delay '(0 0.3))
+             (should (<= (max show-paren-delay 0.01) (jit-lock-catch-up-tests--again) 0.3)))
+           (should (<= syntax-propertize--done 0))
+           (setq parsing nil)
+           ;; Far text takes its own time to be read.
+           (when (> pos syntax-propertize-slice-size) (syntax-propertize (point-max)))
+           (jit-lock--antiblink-note)
+           (should jit-lock--antiblink-grace-timer)
+           (should-not (jit-lock-catch-up-tests--again))
+           (should (equal (overlay-start show-paren--overlay) pos))))))))
+
+(ert-deftest jit-lock-catch-up-first-parse-is-not-waited-for-past-point ()
+  "The text up to the bracket at point may be read already, its match far on.
+A mode whose syntax takes no reading has its answer, and nobody asks again."
+  (jit-lock-catch-up-tests--in 50000
+    (jit-lock-catch-up-tests--asking
+     (cl-letf (((symbol-function 'romacs--treesit-first-parse-p) #'always))
+       (goto-char (point-max))
+       (insert ")")
+       (goto-char (point-min))
+       (insert "(")
+       (syntax-propertize (point))
+       (backward-char)
+       (let ((done syntax-propertize--done))
+         (should (< (point) done (point-max)))
+         (should (jit-lock-catch-up-tests--again))
+         (should (= syntax-propertize--done done)))
+       (setq-local syntax-propertize-function nil)
+       (should-not (jit-lock-catch-up-tests--again))
+       (should (equal (overlay-end show-paren--overlay) (point-max)))))))
+
+(ert-deftest jit-lock-catch-up-show-paren-asks-seldom-while-the-timer-reads ()
+  "Even with no `show-paren-delay': the timer needs the time."
+  (jit-lock-catch-up-tests--in 100000
+    (jit-lock-catch-up-tests--asking
+     (goto-char 90001)
+     (insert "(a)")
+     (let ((show-paren-delay 0))
+       (should (eql (jit-lock-catch-up-tests--again) 0))
+       (jit-lock-catch-up-tests--jump (point))
+       (should (jit-lock--waiting-p))
+       (should (>= (jit-lock-catch-up-tests--again) 0.01))))))
+
 (provide 'jit-lock-catch-up-tests)
 ;;; jit-lock-catch-up-tests.el ends here

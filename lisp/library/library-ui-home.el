@@ -67,7 +67,7 @@
                    ;; An emoji is as tall as its line, and would touch the box.
                    (emoji (concat (propertize icon 'face '(:height 0.85)) " "))
                    (t (concat icon " ")))
-             name " " (library-ui--muted (library-ui--count count)))
+             name " " (library-ui--muted (romacs-grouped count)))
      (cons 'type type) (format "Show the %s" (downcase name)))))
 
 (defun library-ui-home--wrapped (chips room)
@@ -84,7 +84,7 @@
 
 (defun library-ui-home--types (facts width)
   "The lines of the types in FACTS, one where WIDTH has room for them."
-  (let* ((total (library-ui--muted (library-ui--count (plist-get facts :total))))
+  (let* ((total (library-ui--muted (romacs-grouped (plist-get facts :total))))
          (all (concat (propertize "All" 'face '(bold romacs-ui-accent)) " " total))
          (chips (cons (library-ui-home--chip all '(type) "Show all items" t)
                       (cl-loop for (type . count) in (plist-get facts :types)
@@ -161,7 +161,7 @@ Each is (TEXT ID HELP), the stop ID."
   "NAMES, (NAME . COUNT), as cells of ROOM columns, each count after its name.
 Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
   (mapcar (pcase-lambda (`(,name . ,count))
-            (let ((count (library-ui--count count)))
+            (let ((count (romacs-grouped count)))
               (list (concat (romacs-truncate name (max 8 (- room (length count) 2))) "  "
                             (library-ui--muted count))
                     (cons field name) (format help name))))
@@ -179,10 +179,10 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
 
 (defun library-ui-home--more (count shown id help)
   "COUNT, as a section's note, and the stop ID to the ones past SHOWN of it."
-  (concat (library-ui--muted (library-ui--count count))
+  (concat (library-ui--muted (romacs-grouped count))
           (if (<= count shown) ""
             (concat "  " (library-ui-home--entry
-                          (propertize (format "+%s more" (library-ui--count (- count shown)))
+                          (propertize (format "+%s more" (romacs-grouped (- count shown)))
                                       'face 'romacs-ui-accent)
                           id help)))))
 
@@ -234,16 +234,17 @@ types are."
   "A search to type, of a type and a short tag that FACTS has."
   (let ((type (caar (plist-get facts :types)))
         (tag (seq-find (lambda (tag) (<= (string-width tag) library-ui--short-tag)) (mapcar #'car (plist-get facts :tags)))))
-    (string-join (delq nil (list (and type (library-query-term "type" (symbol-name type)))
-                                 (and tag (library-query-term "tag" tag)) "…"))
-                 " ")))
+    (mapconcat #'library-ui-search-field
+               (delq nil (list (and type (library-query-term "type" (symbol-name type)))
+                               (and tag (library-query-term "tag" tag)) "…"))
+               " ")))
 
 (defun library-ui-home--top (facts width uneven)
   "The search line of Home, the types in FACTS and what was read last.
 UNEVEN is `library-ui-home-text''s."
   (let ((items (plist-get facts :items)))
-    (concat (library-ui-search-line width (library-ui--muted (library-ui-home--example facts)) nil
-                                    (and (library-refreshing-p) "looking at your folders…"))
+    (concat (library-ui-search-line width (library-ui-home--example facts) nil
+                                    (and (library-refreshing-p) "looking at your folders…") uneven)
             (string-join (library-ui-home--types facts width) "\n") "\n"
             (if items
                 (library-ui-home--section
@@ -409,12 +410,13 @@ A stop that is no more is taken for the one where it was."
     overlay))
 
 (defun library-ui-home-highlight ()
-  "Show in each window on Home the stop it is at, and nothing in any other."
+  "Show in each window on Home the stop it is at, and nothing in any other,
+nor in one a search is typed over."
   (let ((before library-ui-home--shown))
     (setq library-ui-home--shown
           (cl-loop for window in (and library-ui-home--grid (get-buffer-window-list nil nil t))
                    for at = (if (eq window (selected-window)) (point) (window-point window))
-                   when (library-ui-home-stop at)
+                   when (and (library-ui-home-stop at) (not (eq window (car library-ui-search-reading))))
                    collect (cons window (library-ui-home--show window at (alist-get window before)))))
     (pcase-dolist (`(,window . ,overlay) before)
       (unless (assq window library-ui-home--shown) (delete-overlay overlay)))))

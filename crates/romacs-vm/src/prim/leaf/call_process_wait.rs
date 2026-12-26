@@ -123,10 +123,10 @@ fn finish(cx: &mut Leaf<'_>, id: u64) -> Next {
 /// Stop a child after its quit was taken. Further interrupts reach the
 /// child cleanup and leave the quit's unwind state intact.
 fn stop_after_quit(cx: &mut Leaf<'_>, pid: i32, pidfd: Option<&OwnedFd>, grace: Option<Duration>) {
-    let unwinding = cx.vm.mutator.quit_unwinding;
+    let marks = cx.vm.mutator.quit_marks;
     let end = call_process_stop(cx, pid, pidfd, grace);
     debug_assert!(end == ChildEnd::Reaped || cx.vm.subprocesses.owns(pid), "a handed-off child has one owner");
-    cx.vm.mutator.quit_unwinding = unwinding;
+    cx.vm.mutator.quit_marks = marks;
 }
 
 /// Before parking, take a worker cancellation or one C-g. Keep any spent
@@ -234,7 +234,7 @@ impl Leaf<'_> {
         let quit_symbol = self.intern("quit");
         match quit {
             Fault::Signal(condition, _) if condition == quit_symbol && !bytes.is_empty() => {
-                self.vm.mutator.quit_unwinding = false;
+                self.vm.mutator.quit_ends();
                 self.issue_requit(token);
                 let quit = self.cons(quit_symbol, token);
                 let text = self.make_string(bytes, false);

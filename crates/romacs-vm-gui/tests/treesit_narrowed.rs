@@ -95,6 +95,23 @@ fn a_parser_of_ranges_takes_no_view() {
     });
 }
 
+/// `rust-ts-mode` asks its tree for the syntax of what is before point. What
+/// asks for that after each command waits for no first parse, at either end
+/// of the text, and gets it once the tree is there.
+#[test]
+fn a_letter_waits_for_no_first_parse() {
+    on_evaluator(|| {
+        let mut vm = showing("");
+        frame(&mut vm);
+        let ends = ["(point-min)", "(point-max)"];
+        let reads = |vm: &mut Vm, end: &str| printed(vm, &format!("(let ((noninteractive nil)) (goto-char {end}) \
+            (jit-lock--antiblink-note) (insert \"y\") (jit-lock--antiblink-note) (list (romacs--treesit-first-parse-p) (> syntax-propertize--done 0)))"));
+        assert_eq!(ends.map(|end| reads(&mut vm, end)), ["(t nil)", "(t nil)"]);
+        settled(&mut vm);
+        assert_eq!(ends.map(|end| reads(&mut vm, end)), ["(nil t)", "(nil t)"]);
+    });
+}
+
 /// `c-ts-mode-emacs-sources-support` asks a second parser of C for its tree
 /// while the first screen takes its faces, and makes that parser if there is
 /// none. It does not keep the tree lent to the first for the screen's rows,

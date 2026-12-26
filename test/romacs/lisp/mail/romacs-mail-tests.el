@@ -489,12 +489,11 @@ the one that took its number has its own.")
                         (eql (gethash "tag:inbox" romacs-mail-home--counts) 2))))))
       (with-current-buffer romacs-mail-home-buffer-name
         ;; Point starts on the first saved search (Inbox).
-        (should (equal (get-text-property (pos-bol) 'romacs-mail-search-query) "tag:inbox"))
+        (should (equal (romacs-page-selected-name) (romacs-mail-home--name "tag:inbox")))
         (should (string-match-p "3 threads" (buffer-string)))
-        ;; H2: idle account has NO working mark (steady check + relative ago).
-        (cl-flet ((mark () (car (romacs-mail-home--find-span 'romacs-mail-home-work "Work"))))
+        ;; An idle account has no working mark; one that syncs has.
+        (cl-flet ((mark () (let ((at (romacs-page--find '(accounts "Work")))) (text-property-not-all at (romacs-page--end at) 'romacs-film nil))))
           (should-not (mark))
-          ;; Push a live syncing status event: puts a mark at column 0.
           (fake-send-event
            "status"
            (romacs-agent-rpc-object
@@ -502,20 +501,16 @@ the one that took its number has its own.")
             "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
           (should (romacs-mail-tests--wait
                    (lambda () (string-match-p "syncing" (buffer-string)))))
-          (let ((m (copy-marker (mark))))
-            (should (get-text-property m 'romacs-film))
-            ;; B2: syncing indicator starts at column 0 of its line.
-            (save-excursion
-              (goto-char m)
-              (should (= (current-column) 0)))
-            ;; Second syncing status updates in place without writing the mark anew.
+          (let ((tick (buffer-modified-tick)))
+            (should (mark))
+            ;; The same status again writes nothing.
             (fake-send-event
              "status"
              (romacs-agent-rpc-object
               "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "syncing" "error" :null "last" 1764900300))
               "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
             (accept-process-output nil 0.05)
-            (should (= (mark) m))))
+            (should (= (buffer-modified-tick) tick))))
         ;; Hide home buffer and send `changed': must NOT fire count RPCs while hidden.
         (let ((other (get-buffer-create "*scratch*"))
               (before-counts (cl-count-if (lambda (r) (equal (car r) "count")) fake-requests)))
@@ -1332,7 +1327,7 @@ the one that took its number has its own.")
       (should disp-pos)
       (should (equal (get-text-property disp-pos 'display subj)
                      `(space :align-to ,romacs-mail-search--subject-col)))))
-  ;; H1/H2 + Round 3 #2/#5: fixed line-1 Mail title, "files" unit, hl-line kept after indexing ends.
+  ;; While the index is built its line says how far, with a mark; what is selected stays after.
   (let ((romacs-mail--conn
          (romacs-mail--conn-make
           :status
@@ -1342,28 +1337,18 @@ the one that took its number has its own.")
                                             "indexing" (romacs-agent-rpc-object "done" 50 "total" 200))))))
     (with-temp-buffer
       (romacs-mail-home-mode)
-      (romacs-mail-home--build)
-      (should (string-match-p "indexing 50/200 files" (buffer-string)))
-      (should (string-match-p "–" (buffer-string)))
-      (should (string-match-p "✓  Work" (buffer-string)))
-      (goto-char (point-min))
-      (should (string-match-p "Mail" (buffer-substring-no-properties (pos-bol) (pos-eol))))
-      (let ((mark (car (romacs-mail-home--find-span 'romacs-mail-home-work 'index))))
-        (should mark)
-        (save-excursion
-          (goto-char mark)
-          (should (= (line-number-at-pos) 2))
-          (should (= (current-column) 0))))
-      ;; Transition indexing -> done: hl-line stays active on the Inbox row.
+      (romacs-mail-home--draw)
+      (should (member '(search summary "indexing 50/200 files" nil) (romacs-page-items)))
+      (let ((at (romacs-page--find '(search summary))))
+        (should (get-text-property at 'romacs-film)))
       (setf (romacs-mail--conn-status romacs-mail--conn)
             (romacs-agent-rpc-object
              "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
              "index" (romacs-agent-rpc-object "messages" 10 "threads" 5 "indexing" :null)))
       (cl-letf (((symbol-function 'romacs-mail-home--fetch-counts) #'ignore))
         (romacs-mail-home--update-status))
-      (should (bound-and-true-p hl-line-overlay))
-      (should (= (overlay-start hl-line-overlay) (pos-bol)))
-      (should (> (overlay-end hl-line-overlay) (overlay-start hl-line-overlay)))))
+      (should (equal (romacs-page-selected-name) (romacs-mail-home--name "tag:inbox")))
+      (should (member '(search summary "5 threads · 10 messages" nil) (romacs-page-items)))))
   ;; T1/T2: collapsed message is 1 line with no rule line, narrow header never wraps, att count 1 omitted.
   (with-temp-buffer
     (romacs-mail-show-mode)
@@ -2072,11 +2057,11 @@ clean Cc, and point on a dedicated blank reply line."
         (romacs-mail--conn nil))
     (with-temp-buffer
       (romacs-mail-home-mode)
-      (romacs-mail-home--build)
+      (romacs-mail-home--draw)
       (should (eq (key-binding "s") #'romacs-mail-search))
-      (should (string-match-p "^s new search · j saved search · m compose"
+      (should (string-match-p "^s new search · [?] help · j saved search · m compose"
                               (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
-      (should (string-match-p "j s +.*Sent" (buffer-string)))))
+      (should (string-match-p "^Sent +j s" (buffer-string)))))
   (let* ((opened nil)
          (romacs-mail-saved-searches '((:name "Bad" :query "tag:x" :key "ab")
                                        (:name "Inbox" :query "tag:inbox" :key "i")
@@ -2086,45 +2071,6 @@ clean Cc, and point on a dedicated blank reply line."
     (call-interactively (keymap-lookup menu "s"))
     (should (equal opened "tag:sent"))
     (should (string-suffix-p "Sent" (keymap-popup-command-description menu (keymap-lookup menu "s"))))))
-
-(ert-deftest romacs-mail-home-tags-section ()
-  (let ((text (romacs-mail-home--tags-section '(("alpha" . 3) ("beta" . 12500) ("empty" . 0)) 80)))
-    (should (string-match-p "alpha +3" (substring-no-properties text)))
-    (should (string-match-p "beta +12k" (substring-no-properties text)))
-    (should-not (string-match-p "empty" text))
-    (should (equal (get-text-property (string-search "beta" text) 'romacs-mail-search-query text) "tag:beta")))
-  ;; Narrow: one chip a line.
-  (should (= (length (split-string (romacs-mail-home--tags-section '(("alpha" . 3) ("beta" . 4)) 12) "\n" t)) 2)))
-
-(ert-deftest romacs-mail-home-windows-keep-their-rows ()
-  "A count, the tags and a new layout leave each window on its own search
-or tag; one on a tag that a saved search asks for too stays on the tag."
-  (let ((romacs-mail--conn nil)
-        (romacs-mail--tag-counts '(("inbox" . 4) ("work" . 2))))
-    (save-window-excursion
-      (delete-other-windows)
-      (unwind-protect
-          (let ((there (split-window)))
-            (switch-to-buffer (get-buffer-create romacs-mail-home-buffer-name))
-            (romacs-mail-home-mode)
-            (romacs-mail-home--build)
-            (set-window-buffer there (current-buffer))
-            (cl-labels ((at (window) (seq-take (romacs-mail-home--spot (window-point window)) 2))
-                        (tag (query) (romacs-mail-home--row (list query t 1)))
-                        (check (here-at there-at)
-                          (dolist (redraw (list (lambda () (romacs-mail-home--update-count "tag:inbox" 12345))
-                                                (lambda ()
-                                                  (push (cons "added" 7) romacs-mail--tag-counts)
-                                                  (romacs-mail-home--update-tags))
-                                                (lambda () (romacs-mail-home--build "tag:inbox"))))
-                            (funcall redraw)
-                            (should (equal (list (at (selected-window)) (at there)) (list here-at there-at))))))
-              (should (equal (at (selected-window)) '("tag:inbox" nil)))
-              (set-window-point there (tag "tag:work"))
-              (check '("tag:inbox" nil) '("tag:work" t))
-              (set-window-point there (tag "tag:inbox"))
-              (check '("tag:inbox" nil) '("tag:inbox" t))))
-        (kill-buffer romacs-mail-home-buffer-name)))))
 
 (ert-deftest romacs-mail-tree-opens-on-ret-without-auto-showing ()
   (let ((rows (romacs-mail-tests--tree-rows)))
@@ -3069,14 +3015,17 @@ places the text has: an accent of its own and an ß fold to other lengths."
 words go to the daemon and its lines replace the snippets."
   (let ((rows (romacs-mail-tests--tree-rows))
         (romacs-mail-tests--capabilities ["client" "seen" "search" "tag" "status" "configure" "tree" "filter" "hits" "show"]))
-    (puthash "tags" ["inbox" "Έργα"] (seq-find (lambda (row) (eql (gethash "id" row) 3)) rows))
+    (puthash "tags" ["inbox" "unread"] (aref rows 1))
+    (puthash "tags" ["inbox"] (aref rows 2))
+    (puthash "date" 1764900006 (aref rows 2))
+    (puthash "tags" ["inbox" "Έργα"] (aref rows 3))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
             ("tree" (romacs-agent-rpc-result
-                     id (if (gethash "query" params)
-                            (romacs-agent-rpc-object "thread" 7 "rows" rows "matches" [2 5] "terms" ["reply"])
-                          (romacs-agent-rpc-object "thread" 7 "rows" rows))))
+                     id (romacs-agent-rpc-object
+                         "thread" 7 "rows" rows "terms" ["reply"]
+                         "matches" (if (equal (gethash "query" params) "deeper") [2 3 4 5] [2 5]))))
             ("filter" (romacs-agent-rpc-result
                        id (romacs-agent-rpc-object
                            "thread" 7
@@ -3090,11 +3039,11 @@ words go to the daemon and its lines replace the snippets."
         (romacs-mail-show "m1@example.org" "reply or last")
         (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--query-matches)))
         (should (equal (gethash "query" (cadr (assoc "tree" fake-requests))) "reply or last"))
-        ;; Every row shows, the unmatched dim; point on the first match; n to the next.
+        ;; The newest match wins even when an older match is unread.
         (should (= (length romacs-mail-tree--visible) 5))
         (should (equal (sort (hash-table-keys romacs-mail-tree--context) #'string<)
                        '("m1@example.org" "m3@example.org" "m4@example.org")))
-        (should (equal (romacs-mail-tree--id-at-point) "m2@example.org"))
+        (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
         (should-not romacs-mail-tree--viewer)
         ;; Pressing RET opens the message with the query's words marked.
         (let ((tree (current-buffer)))
@@ -3102,8 +3051,8 @@ words go to the daemon and its lines replace the snippets."
           (should (equal romacs-mail-show-terms '("reply")))
           (romacs-mail-show-quit)
           (should (eq (current-buffer) tree)))
-        (romacs-mail-tree-next-matching)
-        (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
+        (romacs-mail-tree-previous-matching)
+        (should (equal (romacs-mail-tree--id-at-point) "m2@example.org"))
         (should (string-match-p "reply or last · 2 marked" (romacs-mail-tree--header-line)))
         (should (string-match-p "L unmark" (substring-no-properties (romacs-mail-tree--header-line))))
         (should (equal (romacs-mail-tree--marked-terms) '("reply")))
@@ -3142,6 +3091,7 @@ words go to the daemon and its lines replace the snippets."
         (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--query-matches)))
         ;; From the opened message, n and p step over the dim rows, as in the tree.
         (romacs-mail-tree--goto "m2@example.org")
+        (romacs-mail-point-seen)
         (let ((tree (current-buffer)))
           (romacs-mail-tree-show-message)
           (romacs-mail-show-next)
@@ -3164,6 +3114,8 @@ words go to the daemon and its lines replace the snippets."
           (should (eq (current-buffer) tree))
           (should (romacs-mail-tests--wait (lambda () (assoc "tree" fake-requests))))
           (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--query-matches)))
+          ;; In reply order 1 2 4 3 5, m4 is newer than m5.
+          (should (equal (romacs-mail-tree--id-at-point) "m4@example.org"))
           (should-not romacs-mail-tree--narrowing)
           (should (equal (romacs-mail-tree--marked-terms) '("reply")))
           (should (= (length romacs-mail-tree--visible) 5)))))))
@@ -3204,23 +3156,6 @@ search again, as for changed mail, keeps the row at point."
                  (lambda () (= 2 (cl-count "search" fake-requests :key #'car :test #'equal)))))
         (romacs-mail-tests--wait (lambda () nil) 0.3)
         (should (equal (plist-get (romacs-mail-search--current-meta) :thread) "m2@example.org"))))))
-
-(ert-deftest romacs-mail-home-quiet-zeros-and-empty-tags ()
-  ;; Nothing waiting is quiet; a count of mail waiting stands out.
-  (should (eq (get-text-property 0 'face (romacs-mail-home--format-count 0 nil)) 'romacs-ui-muted))
-  (should (eq (get-text-property 0 'face (romacs-mail-home--format-count 3 nil)) 'romacs-mail-count))
-  (should (eq (get-text-property 0 'face (romacs-mail-home--format-count 3 t)) 'romacs-ui-muted))
-  ;; No tag with a thread: `No tags', or `...' while the index is built.
-  (with-temp-buffer
-    (let ((romacs-mail--tag-counts '(("inbox" . 0))) (romacs-mail--conn nil))
-      (romacs-mail-home--insert-tags)
-      (should (string-search "  No tags\n" (buffer-string)))
-      (erase-buffer)
-      (setq romacs-mail--conn
-            (romacs-mail--conn-make
-             :status (romacs-agent-rpc-object "index" (romacs-agent-rpc-object "indexing" (romacs-agent-rpc-object "done" 1)))))
-      (romacs-mail-home--insert-tags)
-      (should (string-search "  ...\n" (buffer-string))))))
 
 ;;; HTML email rendering in romacs-browser tests
 

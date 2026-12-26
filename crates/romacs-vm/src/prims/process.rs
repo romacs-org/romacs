@@ -628,7 +628,7 @@ fn call_process_run(cx, argv: Value, env: Value, dir: Value, infile: Value, outp
 
 // The quit `romacs--call-process-run' took in its wait, raised again once
 // call-process has inserted the output read before it: as C-g's quit
-// (`quit_unwinding' set), here, with no Lisp between it and the unwind, so
+// (`quit_marks' set), here, with no Lisp between it and the unwind, so
 // a macro expansion it leaves defers it to the form's reach instead of
 // expanding the macro, and running its child, again. C-g's only for TOKEN,
 // the token the wait returned and not yet raised, which it takes; any other

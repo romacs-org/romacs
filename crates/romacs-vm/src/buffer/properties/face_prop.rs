@@ -382,7 +382,7 @@ mod tests {
         let edit = PropertyEdit::Face { face, append: false };
         let res = Leaf::new(&mut vm).property_begin(&edit, start, end, Value::NIL);
         assert!(matches!(res, Err(Fault::Signal(sym, _)) if sym == quit), "expected quit signal");
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         assert_eq!(vm.eval_source_raw("(buffer-modified-p)").unwrap(), Value::NIL);
         assert_eq!(vm.eval_source_raw("buffer-undo-list").unwrap(), Value::NIL);
         assert_eq!(vm.eval_source_raw("(get-text-property 1 'face)").unwrap(), vm.intern("italic"));

@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
+(require 'cl-lib)
 (require 'romacs-ui-card)
 
 (defun romacs-ui-card-tests--blocks (text)
@@ -29,6 +30,24 @@
   (let ((look (cdr (get-text-property 0 'romacs-block (romacs-ui-card "sent" :outline t :look 'accent)))))
     (should (plist-get look :edge))
     (should-not (plist-get look :rail))))
+
+;; Defect: an input opened in place of a field lies beside it, or over text
+;; that is there while the field is scrolled away.
+(ert-deftest romacs-ui-box-is-where-its-line-shows ()
+  (let ((body '(14 43 1014 943))
+        (field (romacs-ui-box :left 2 :inset-right '(30) :radius 14 :pad '(16 . 12))))
+    (cl-flet ((place (boxes top) (romacs-ui-box--bounds boxes body (cons top 33) 10)))
+      (should (equal (place (list field) 71) '(34 59 950 57 14)))
+      ;; Beside the room of the boxes it is in, whichever way that is said.
+      (should (equal (place (list (romacs-ui-box :pad '(5 16 7 16)) field) 71) '(39 59 938 57 14)))
+      (should (equal (place (list (romacs-ui-box :pad 4) field) 71) '(38 59 942 57 14)))
+      ;; Parts of a column, as larger text has them, are whole pixels.
+      (should (equal (place (list (romacs-ui-box :left 2.87 :inset-right 2.87)) 71) '(42 71 944 33 nil)))
+      ;; All of it in view, or no place.
+      (should (place (list field) 55))
+      (should-not (place (list field) 54))
+      (should (place (list field) 898))
+      (should-not (place (list field) 899)))))
 
 (ert-deftest romacs-ui-block-keeps-the-boxes-inside ()
   ;; Outermost first, and what is inside stays the same object.

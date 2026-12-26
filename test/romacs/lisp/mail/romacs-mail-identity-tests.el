@@ -118,7 +118,9 @@ a daemon with an empty index that the editor finds by itself."
   (goto-char (point-min))
   (let ((romacs-mail-thread-view (if tree 'tree 'flat))) (romacs-mail-search-show-thread))
   (set-buffer (window-buffer))
-  (should (romacs-mail-e2e--wait (lambda () (or romacs-mail-show--messages romacs-mail-tree--rows))))
+  (should (romacs-mail-e2e--wait
+           (lambda () (or romacs-mail-show--messages
+                          (and romacs-mail-tree--rows (not (romacs-mail-view-asked-p "tree")))))))
   (current-buffer))
 
 (defun romacs-mail-identity-tests--at (text)
@@ -172,6 +174,8 @@ a daemon with an empty index that the editor finds by itself."
     (romacs-mail-identity-tests--with (list start)
       (index (list reply))
       (let ((tree (romacs-mail-identity-tests--open "from:ann" t)))
+        (goto-char (point-min))
+        (romacs-mail-point-seen)
         (romacs-mail-identity-tests--interrupted 'romacs-list-rows-show
           (rebuild (list reply) (list start)))
         (set-buffer tree)
@@ -403,6 +407,7 @@ shown as the second's."
     (dolist (tree '(nil t))
       (with-current-buffer (romacs-mail-identity-tests--open "subject:plans" tree)
         (goto-char (point-min))
+        (romacs-mail-point-seen)
         (should (string-match-p "\\`<[^<>]+@example\\.org>\\'" (plist-get (plist-get (romacs-mail--target) :stash) :id)))))))
 
 (ert-deftest romacs-mail-identity-all-is-not-a-tree-that-was-cut ()
@@ -439,6 +444,7 @@ a search leaves out what it does not list."
           (with-current-buffer buffer
             (when (eq view 'message)
               (romacs-mail-tree--goto (romacs-mail-identity-tests--name "start"))
+              (romacs-mail-point-seen)
               (romacs-mail-tree-show-message)
               (set-buffer (window-buffer))
               (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages))))
@@ -619,11 +625,13 @@ a search leaves out what it does not list."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (with-current-buffer (romacs-mail-identity-tests--open "subject:plans" t)
       (romacs-mail-tree--goto (romacs-mail-identity-tests--name "start"))
+      (romacs-mail-point-seen)
       (cl-letf (((symbol-function 'romacs-mail-read-tags)
                  (lambda (&rest _) (romacs-mail-tree--goto (romacs-mail-identity-tests--name "reply")) '("held"))))
         (call-interactively #'romacs-mail-add-tag))
       (should (equal '("start") (romacs-mail-identity-tests--tagged "held")))
       (romacs-mail-tree--goto (romacs-mail-identity-tests--name "start"))
+      (romacs-mail-point-seen)
       (let ((piped nil))
         (cl-letf (((symbol-function 'read-shell-command) (lambda (&rest _) (romacs-mail-tree--goto (romacs-mail-identity-tests--name "reply")) "cat"))
                   ((symbol-function 'shell-command-on-region) (lambda (&rest _) (setq piped (buffer-string)))))
@@ -867,10 +875,7 @@ The editor has asked for its mail, by `romacs-mail-connect'."
 (ert-deftest romacs-mail-identity-home-settles-on-its-newest-tags-alone ()
   "The tags an older fill asked for leave what the newer one goes to."
   (romacs-mail-desktop-tests--with
-    (romacs-mail)
-    (set-buffer romacs-mail-home-buffer-name)
-    (should (romacs-mail-tests--wait (lambda () (romacs-mail-home--find-span 'romacs-mail-search-query "tag:travel"))))
-    (romacs-desktop-view-goto (car (romacs-mail-home--find-span 'romacs-mail-search-query "tag:travel")))
+    (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer)))
           (tags (romacs-agent-rpc-object "tags" (vector (romacs-agent-rpc-object "tag" "travel" "threads" 2)) "folders" [])))
       (setq romacs-mail--tag-counts nil)
@@ -885,7 +890,7 @@ The editor has asked for its mail, by `romacs-mail-connect'."
             (should (romacs-desktop-view-recipe))
             (funcall new tags nil)
             (should-not (romacs-desktop-view-recipe))
-            (should (equal "tag:travel" (get-text-property (point) 'romacs-mail-search-query)))))))))
+            (should (equal '(tags "tag:travel") (romacs-page-selected-name)))))))))
 
 (ert-deftest romacs-mail-identity-an-open-thread-is-read-again-in-linear-time ()
   (let ((calls (lambda (n)

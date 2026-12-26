@@ -16,7 +16,6 @@
 (declare-function sqlite-select "sqlite.c" (db query &optional values return-type))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
 (declare-function romacs-mail-reference "romacs-mail" (text))
-(declare-function romacs-mail-decode-body "romacs-mail-bridge" (msg))
 
 (defvar romacs-mail-accounts)
 (defvar romacs-mail-root)
@@ -307,30 +306,9 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
           (puthash "match_snippet" (gethash "snippet" m) obj))))
     obj))
 
-(defun romacs-agent-mail--resolve-body (msg decrypt)
-  "Return (:text :sig-status :sig-info) for daemon `show' MSG; decrypt if DECRYPT."
-  (let* ((raw (if (and decrypt (or (eq (gethash "encrypted" msg) t) (eq (gethash "signed" msg) t)))
-                  (progn
-                    (require 'romacs-mail-bridge)
-                    (romacs-mail-decode-body msg))
-                (let* ((body (gethash "body" msg))
-                       (body-file (gethash "body_file" msg))
-                       (text (or (and (stringp body) body)
-                                 (and (stringp body-file) (file-readable-p body-file)
-                                      (with-temp-buffer
-                                        (insert-file-contents body-file)
-                                        (buffer-string)))
-                                 "")))
-                  (list :text text :sig-status nil :sig-info nil))))
-         (clean (replace-regexp-in-string "\r\n?" "\n" (or (plist-get raw :text) "") t t)))
-    (list :text clean
-          :sig-status (plist-get raw :sig-status)
-          :sig-info (plist-get raw :sig-info))))
-
-(defun romacs-agent-mail--format-message (msg max-chars decrypt)
-  "Format daemon `show' MSG as a JSON object with body capped at MAX-CHARS."
-  (let* ((data (romacs-agent-mail--resolve-body msg decrypt))
-         (full (or (plist-get data :text) ""))
+(defun romacs-agent-mail--format-message (msg max-chars data)
+  "Format daemon MSG with decoded DATA as JSON, capping its body at MAX-CHARS."
+  (let* ((full (replace-regexp-in-string "\r\n?" "\n" (plist-get data :text) t t))
          (len (length full))
          (truncated (> len max-chars))
          (body (if truncated (substring full 0 max-chars) full))
