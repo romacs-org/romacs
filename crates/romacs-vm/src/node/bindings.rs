@@ -138,11 +138,11 @@ impl Vm {
     /// environment even for a declared special. Only dynamic scope needs a
     /// slot, and then only for a real Lisp symbol, never a compiler temporary.
     pub(crate) fn argument_slot(&mut self, name: &Name) -> Option<usize> {
-        (self.mutator.dynamic_scope && self.binds_dynamically(name, None)).then(|| self.name_slot(name))
+        (self.mutator.regime.dynamic_scope && self.binds_dynamically(name, None)).then(|| self.name_slot(name))
     }
 
     fn interprets_let(&self) -> bool {
-        self.mutator.evaluating || self.mutator.interpreting_source
+        self.mutator.regime.evaluating || self.mutator.regime.interpreting
     }
 
     /// Recheck special declarations at installation, after any intervening

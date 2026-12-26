@@ -130,15 +130,15 @@ mod tests {
 
     fn compile_lazy(input: u8) -> Vec<u8> {
         let mut vm = Vm::new();
-        vm.mutator.dynamic_scope = input & 1 != 0;
-        vm.mutator.evaluating = input & 4 != 0;
-        vm.mutator.interpreting_source = input & 16 != 0;
+        vm.mutator.regime.dynamic_scope = input & 1 != 0;
+        vm.mutator.regime.evaluating = input & 4 != 0;
+        vm.mutator.regime.interpreting = input & 16 != 0;
         let mut builder = crate::Builder {
             code: vec![], next: 0, env: crate::NameMap::default(), sites: vec![],
-            local_specials: crate::LocalSpecials::default(), loader_order: true, file_level: input & 8 != 0,
+            local_specials: crate::LocalSpecials::default(), loader_order: true, file_level: input & 8 != 0, reached_head: None,
         };
         let body = [Form::Int(42)];
-        vm.lazy_lambda(&mut builder, &[], &crate::node::form_nodes(&body), input & 2 != 0).unwrap();
+        vm.lazy_lambda(&mut builder, &[], &crate::node::form_nodes(&body), &[], input & 2 != 0).unwrap();
         let [crate::Op::Closure(_, entry, _)] = builder.code[..] else { panic!("expected one closure") };
         let closure = vm.request_closure(entry, vec![]);
         encode(&vm, closure)

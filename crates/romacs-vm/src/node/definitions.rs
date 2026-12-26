@@ -2,7 +2,7 @@
 //! objects directly. Tree initializers go through ordinary macro expansion.
 use super::form_nodes;
 use crate::repr::{call, nil, quote, sym};
-use crate::{Builder, Form, Node, Op, Result, Value, Vm, let_forms};
+use crate::{Builder, Form, FunctionRequest, Node, Op, Result, Value, Vm, let_forms};
 
 fn wrong_arity(head: &str, count: usize) -> Result<Form> {
     let count = i64::try_from(count).map_err(|_| "too many arguments")?;
@@ -70,7 +70,7 @@ impl Vm {
     ) -> Result<usize> {
         let slot = self.slot(name.sym()?);
         let definition = if head == "defmacro" {
-            let closure = self.lambda(b, params.list()?, &form_nodes(self.macro_body(body)))?;
+            let closure = self.lambda(b, params.list()?, &form_nodes(self.macro_body(body)), FunctionRequest::default())?;
             Op::DefineMacro(slot, closure)
         } else {
             Op::Define(slot, self.closure(b, params, body, true, false)?)

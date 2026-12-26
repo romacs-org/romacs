@@ -1,5 +1,6 @@
 ;;; romacs-lint-writes.el --- Which variables a form writes  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Purity: core
 
 ;;; Commentary:
 ;; Read from a form as it is written, without expanding it, the variables it

@@ -109,7 +109,7 @@ when only more files are indexed; or nil."
                (if (and (stringp err) (not (string-empty-p err)))
                    (concat "  " (propertize err 'face 'error))
                  "")))
-      (_ (propertize (if (numberp last) (romacs-age last) "idle")
+      (_ (propertize (if (numberp last) (romacs-age last (float-time)) "idle")
                      'face 'romacs-mail-muted)))))
 
 (defun romacs-mail-home--format-count (count indexing-p)
