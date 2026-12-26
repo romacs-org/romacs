@@ -44,7 +44,7 @@
 ;; - a time that is nil when the program runs, which is the clock's;
 ;; - `case-fold-search', which every match reads, and the session's preferred
 ;;   coding, by which `secure-hash' takes the characters outside ASCII;
-;; - a regexp that no string in the code spells, as `regexp-opt' makes for words;
+;; - a regexp that no string in the code spells, as `rx-to-string' makes;
 ;; - a marker lost as its file is renamed, moved or split;
 ;; - a parameter that holds a buffer, given to a function that takes a string too;
 ;; - an object given to JSON as `:null-object' or `:false-object', in its value;
@@ -271,12 +271,13 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
 functions in OWN, its own variables in VARIABLES and the names it declares
 dynamic in SPECIAL.  FILES has the source of each library asked for, FUNCTIONS
 each function walked and VERDICTS what is known of each by name, FACTS what
-each does and WAYS what calling each leads to.  CODE is for
+each does and WAYS what calling each leads to.  PARTS has what a table decides
+in each constant that is a regexp, in a list.  CODE is for
 `romacs-lint-fresh-origins'.  PRELUDES are the files of this host's lisp/vm/."
   root layout lines own variables special code
   (preludes (file-expand-wildcards (expand-file-name "vm/*.el" lisp-directory)))
   (files (make-hash-table :test #'equal)) (functions (make-hash-table :test #'eq))
-  (verdicts (make-hash-table :test #'eq)) (facts (make-hash-table :test #'eq)) (ways (make-hash-table :test #'eq)))
+  (parts (make-hash-table :test #'eq)) (verdicts (make-hash-table :test #'eq)) (facts (make-hash-table :test #'eq)) (ways (make-hash-table :test #'eq)))
 
 (defun romacs-lint-pure--index (entries)
   "Index what ENTRIES, each (LINE . FORM), define by name, as (LINE . FORM).
@@ -468,13 +469,30 @@ A library that is not followed says so by the names of its parameters."
                   (string-match-p "\\[:\\(?:punct\\|space\\|word\\):]" part 1))
            return part))
 
-(defun romacs-lint-pure--spelled (form scope run)
-  "The strings in FORM in SCOPE, a regexp, or in the constant it names, for RUN."
-  (cl-remove-if-not #'stringp
-                    (flatten-tree
-                     (pcase (and (symbolp form) (not (assq form scope)) (romacs-lint-pure--defined form 'defvar run))
-                       (`(,_ ,_ ,_ defconst ,_ ,value . ,_) (macroexpand-all value))
-                       (_ form)))))
+(defun romacs-lint-pure--constant-part (name run)
+  "As `romacs-lint-pure--table-part' for the constant NAME, read once for RUN."
+  (let ((parts (romacs-lint-pure--run-parts run)))
+    (car (or (gethash name parts)
+             (progn
+               (puthash name (list nil) parts)
+               (pcase (romacs-lint-pure--defined name 'defvar run)
+                 (`(,_ ,_ ,_ defconst ,_ ,value . ,_)
+                  (puthash name (list (romacs-lint-pure--table-part (macroexpand-all value) nil run)) parts))))))))
+
+(defun romacs-lint-pure--table-part (form scope run &optional seen)
+  "The first part of the regexp FORM in SCOPE that a table decides, or nil.
+RUN has the constants it names.  SEEN are the variables it was looked for in."
+  (cl-loop with seen = (or seen (make-hash-table :test #'eq))
+           for (form . scope) in (romacs-lint-fresh--values form scope (romacs-lint-pure--run-code run) nil seen)
+           thereis (pcase form
+                     ((pred stringp) (romacs-lint-pure--by-table form))
+                     ((pred symbolp) (unless (assq form scope) (romacs-lint-pure--constant-part form run)))
+                     (`(quote ,data) (cl-some #'romacs-lint-pure--by-table (cl-remove-if-not #'stringp (flatten-tree data))))
+                     ;; What these make asks no table, whatever they are given.
+                     (`(regexp-opt ,_ . ,paren) (cdr (assoc paren '((('words) . "\\<") (('symbols) . "\\_<")))))
+                     (`(,head . ,arguments)
+                      (unless (eq head 'regexp-quote)
+                        (cl-some (lambda (argument) (romacs-lint-pure--table-part argument scope run seen)) arguments))))))
 
 ;; A cause is (KIND WORDS NAME...): what is wrong, and the calls that lead to
 ;; the function or variable WORDS says it of, which is the last.  WORDS that are
@@ -499,9 +517,8 @@ A library that is not followed says so by the names of its parameters."
   "The cause in that NAME matches a regexp of ARGUMENTS by a table of the buffer.
 SCOPE is that of the call, for RUN."
   (cl-loop for at in (alist-get name romacs-lint-pure--regexps)
-           append (cl-loop for (form . inner) in (romacs-lint-fresh--values (nth at arguments) scope (romacs-lint-pure--run-code run))
-                           for part = (cl-some #'romacs-lint-pure--by-table (romacs-lint-pure--spelled form inner run))
-                           when part collect (list 'purity-syntax (format "matches `%s' by the current buffer's table" part) name))))
+           for part = (romacs-lint-pure--table-part (nth at arguments) scope run)
+           when part collect (list 'purity-syntax (format "matches `%s' by the current buffer's table" part) name)))
 
 (defun romacs-lint-pure--value-causes (name value place scope function run)
   "The causes in that NAME changes what is at PLACE in VALUE in SCOPE.

@@ -86,6 +86,8 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (syntax string-match-p "(x) (string-match-p \"\\\\_<a\" x)")
             (syntax string-match-p "(x) (string-match-p (if x \"a\" (concat x \"[^][:space:]]\")) x)")
             (syntax replace-regexp-in-string "(x) (replace-regexp-in-string trial-word \"\" x)")
+            (syntax string-match-p "(x) (string-match-p (concat \"^\" trial-word) x)")
+            (syntax string-match-p "(x) (string-match-p trial-verb x)")
             (syntax split-string "(x) (let ((by \"[]a]\\\\\\\\\\\\S-\")) (split-string x by))")
             (argument nconc "(x) (nconc x (list 1))")
             (argument puthash "(x) (let ((y (or x (make-hash-table)))) (puthash 1 2 y) y)")
@@ -137,7 +139,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
          (found (apply #'romacs-lint-pure-tests--core
                        "(defvar trial-width 3)" "(defcustom trial-option \"-\" \"Glyph.\")" "(defvar trial--table (make-hash-table))"
                        "(defconst trial-words '(1 2))" "(defconst trial-kinds '((a . car)))"
-                       "(defconst trial-word (rx (+ word)))" "(cl-defstruct trial-item width)" "(cl-defgeneric trial-kind (x))"
+                       "(defconst trial-word (rx (+ word)))" "(defconst trial-verb (regexp-opt '(\"do\") 'words))" "(cl-defstruct trial-item width)" "(cl-defgeneric trial-kind (x))"
                        ;; Of two methods the first is judged too.
                        "(cl-defmethod trial-kind ((x integer)) (- x (float-time)))" "(cl-defmethod trial-kind ((x string)) x)"
                        (cl-loop for (_ _ code) in planted for i from 0
@@ -156,6 +158,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
   (should-not
    (romacs-lint-pure-tests--core
     "(defconst trial-kinds '((a . 1)))"
+    "(defconst trial-sign (regexp-opt '(\"\\\\b\" \"+\")))"
     "(cl-defstruct (trial-item (:copier trial-item-copy)) width name)"
     "(defun trial-seen (xs) (let ((seen (make-hash-table)) out)
        (dolist (x xs (nreverse out)) (unless (gethash x seen) (puthash x t seen) (push x out)))))"
@@ -179,6 +182,8 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     "(defun trial-matched (x) (save-match-data (and (string-match \"a\\\\(b\\\\)\" x) (match-string 1 x))))"
     ;; A backslash and a w, sets of characters that look like more, and a class of its own.
     "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
+    "(defun trial-quoted (x) (string-match-p (concat (regexp-quote \"\\\\begin\") trial-sign) x))"
+    "(defun trial-any (x) (let ((any \"a\")) (dolist (y x) (setq any (concat any \"\\\\|\" y))) (string-match-p any (car x))))"
     "(defun trial-parsed (x) (list (json-parse-string x :null-object nil) (json-parse-string x :object-type 'hash-table)))"
     "(defun trial-joined (xs) (mapcan #'cdr (seq-group-by #'car xs)))"
     "(defun trial-by-key (xs) (let ((seen (make-hash-table)) out)
