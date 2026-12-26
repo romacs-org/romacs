@@ -271,33 +271,21 @@ impl RenderApp {
         }
     }
 
-    /// Prefer committed text over logical-key fallback for printable input
-    /// when no command modifiers are active.
+    /// Whether committed TEXT is typed rather than a command's: it has a
+    /// printable character and no command modifier is active.
     ///
     /// GNU's shift-like vs control-like split (`src/nsterm.m:7318-7339`):
     /// any non-shift modifier bit makes the chord a command, which now
     /// includes the policy-cooked `A-' and `H-' bits — GNU cooks
     /// `parse_solitary_modifier("alt")` to a distinct modifier bit
     /// (`src/keyboard.c:7941`).
-    pub(super) fn translate_committed_text(text: &str, modifiers: u32) -> Option<Vec<FrontendKey>> {
-        let command_modifiers_active = modifiers
-            & (TransportModifierBit::Ctrl.mask()
-                | TransportModifierBit::Meta.mask()
-                | TransportModifierBit::Super.mask()
-                | TransportModifierBit::Alt.mask()
-                | TransportModifierBit::Hyper.mask())
-            != 0;
-        if command_modifiers_active {
-            return None;
-        }
-
-        let keys: Vec<FrontendKey> = text
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .map(FrontendKey::Character)
-            .collect();
-
-        if keys.is_empty() { None } else { Some(keys) }
+    pub(super) fn commits_text(text: &str, modifiers: u32) -> bool {
+        let command = TransportModifierBit::Ctrl.mask()
+            | TransportModifierBit::Meta.mask()
+            | TransportModifierBit::Super.mask()
+            | TransportModifierBit::Alt.mask()
+            | TransportModifierBit::Hyper.mask();
+        modifiers & command == 0 && text.chars().any(|ch| !ch.is_control())
     }
 
     /// Return whether a `KeyboardInput` event should use its committed-text

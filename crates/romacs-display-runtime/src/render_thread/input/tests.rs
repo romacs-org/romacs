@@ -480,10 +480,15 @@ fn translate_key_unidentified_returns_zero() {
     assert_eq!(RenderApp::translate_keysym(&key), 0);
 }
 
+/// The keys committed TEXT types with MODIFIERS held, if it types any.
+fn committed_text(text: &str, modifiers: u32) -> Option<Vec<FrontendKey>> {
+    RenderApp::commits_text(text, modifiers).then(|| crate::render_thread::key_action::typed_keys(text, None).collect())
+}
+
 #[test]
 fn translate_committed_text_prefers_uppercase_ascii_without_command_modifiers() {
     assert_eq!(
-        RenderApp::translate_committed_text("A", 0),
+        committed_text("A", 0),
         Some(vec![FrontendKey::Character('A')])
     );
 }
@@ -491,15 +496,15 @@ fn translate_committed_text_prefers_uppercase_ascii_without_command_modifiers() 
 #[test]
 fn translate_committed_text_prefers_shifted_punctuation_without_command_modifiers() {
     assert_eq!(
-        RenderApp::translate_committed_text("!", 0),
+        committed_text("!", 0),
         Some(vec![FrontendKey::Character('!')])
     );
 }
 
 #[test]
 fn translate_committed_text_ignores_control_only_text() {
-    assert_eq!(RenderApp::translate_committed_text("\u{8}", 0), None);
-    assert_eq!(RenderApp::translate_committed_text("\r", 0), None);
+    assert_eq!(committed_text("\u{8}", 0), None);
+    assert_eq!(committed_text("\r", 0), None);
 }
 
 #[test]
@@ -518,15 +523,15 @@ fn named_backspace_does_not_use_control_text_path() {
 #[test]
 fn translate_committed_text_skips_command_modified_input() {
     assert_eq!(
-        RenderApp::translate_committed_text("x", TransportModifierBit::Meta.mask()),
+        committed_text("x", TransportModifierBit::Meta.mask()),
         None
     );
     assert_eq!(
-        RenderApp::translate_committed_text("x", TransportModifierBit::Ctrl.mask()),
+        committed_text("x", TransportModifierBit::Ctrl.mask()),
         None
     );
     assert_eq!(
-        RenderApp::translate_committed_text("x", TransportModifierBit::Super.mask()),
+        committed_text("x", TransportModifierBit::Super.mask()),
         None
     );
 }
