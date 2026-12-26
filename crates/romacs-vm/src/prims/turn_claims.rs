@@ -129,7 +129,7 @@ defsubr! { name = "romacs-yield", gnu = "romacs:turns", effect = Global,
 fn yield_command(cx) -> Next {
     let vm = cx.vm_mut();
     if !vm.may_park() || !vm.mutator.quit.busy() || vm.owner_turns.owner.is_none() || vm.turn_blocks_at().is_some()
-        || vm.mutator.quit_unwinding || vm.aftermath_held() || vm.mutator.gc_holds != 0
+        || vm.mutator.quit_marks.unwinding || vm.aftermath_held() || vm.mutator.gc_holds != 0
         || vm.quit_variables()[1] != Value::NIL {
         return Ok(Step::Done(Value::NIL));
     }

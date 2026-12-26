@@ -61,7 +61,7 @@ impl Vm {
     }
 
     pub(crate) fn compile_node(&mut self, node: Node<'_>) -> Result<usize> {
-        self.compile_entry(node, &NameMap::default(), LocalSpecials::default()).map(|(id, _)| id)
+        self.compile_entry(node, &NameMap::default(), LocalSpecials::default(), false).map(|(id, _)| id)
     }
 
     fn begin_compile(&mut self) {
@@ -75,14 +75,13 @@ impl Vm {
     }
 
     pub(crate) fn compile_entry(
-        &mut self, node: Node<'_>, outer: &NameMap<Name, Binding>, mut specials: LocalSpecials,
+        &mut self, node: Node<'_>, outer: &NameMap<Name, Binding>, mut specials: LocalSpecials, file_level: bool,
     ) -> Result<(usize, Vec<Name>)> {
         if self.mutator.compile_depth == 0 {
             self.mutator.pending_specials.clear();
         }
         let _phase = crate::stall_sample::Phase::Compile.enter();
         self.begin_compile();
-        let file_level = std::mem::take(&mut self.mutator.file_level_request);
         if file_level {
             specials.union(&self.mutator.file_specials);
         }
@@ -271,7 +270,7 @@ impl Vm {
             Ok(r) => Ok(r),
             // A throw to a catch around the compilation is no failure of
             // this form: it leaves now, as GNU's eager expansion's would.
-            Err(error) if matches!(self.mutator.propagated_escape, Some(threaded::Escape::Throw(..))) => Err(error),
+            Err(error) if matches!(self.pending_escape(), Some(threaded::Escape::Throw(..))) => Err(error),
             Err(_) => {
                 // GNU expands this form only when evaluation reaches it, and
                 // signals then (eval.c eval_sub). Discard the partial code and
@@ -329,12 +328,12 @@ impl Vm {
     }
 
     /// RUN's result, and whether it failed with a quit from C-g still
-    /// unwinding out of it (`quit_unwinding`), which then still unwinds.
+    /// unwinding out of it (`QuitMarks`), which then still unwinds.
     pub(crate) fn quit_watched<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T>) -> (Result<T>, bool) {
-        let saved = std::mem::replace(&mut self.mutator.quit_unwinding, false);
+        let saved = std::mem::take(&mut self.mutator.quit_marks);
         let result = run(self);
-        let quit = result.is_err() && self.mutator.quit_unwinding;
-        self.mutator.quit_unwinding = saved || quit;
+        let quit = result.is_err() && self.mutator.quit_marks.unwinding;
+        if !quit { self.mutator.quit_marks = saved; }
         (result, quit)
     }
 

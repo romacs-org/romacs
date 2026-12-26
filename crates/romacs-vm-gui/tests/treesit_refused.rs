@@ -97,6 +97,8 @@ fn frames_go_on_without_a_tree() {
                 settled(&mut vm);
             }
             assert_eq!(printed(&mut vm, "(condition-case nil (treesit-buffer-root-node) (treesit-parse-error 'none))"), "none", "typed {typed}");
+            // No tree to give, but none on its way either.
+            assert_eq!(printed(&mut vm, "(list (romacs--treesit-parsing-p) (romacs--treesit-first-parse-p))"), "(t nil)", "typed {typed}");
             let parses = romacs_vm::treesit_parses_in_process();
             for _ in 0..3 {
                 vm.eval_source("(put-text-property (point-min) (point-max) 'line-prefix (number-to-string (random)))").unwrap();

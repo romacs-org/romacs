@@ -194,7 +194,7 @@ impl Vm {
         buffer.state.name_slot = Some(slot);
         buffer.case_tables = crate::prim::Leaf::new(self).standard_case_roots().map_err(|fault| {
             let (condition, data) = self.fault(fault);
-            self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+            self.leave_escape(crate::threaded::Escape::Signal(condition, data));
             "Cannot initialize buffer case tables".to_owned()
         })?;
         let indirect = buffer.base != Value::NIL;

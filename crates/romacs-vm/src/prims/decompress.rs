@@ -3,7 +3,8 @@
 //! framing parsed here around flate2's raw DEFLATE, so consumption and
 //! partial output follow zlib's: a truncated stream keeps what it decoded
 //! and leaves no input unread; a bad header stops where zlib stops.
-use super::change::position;
+use super::change::{self, Resume, position};
+use super::insdel::with_half;
 use super::{Fault, Leaf, Next, Step, Value};
 
 defsubr! { name = "zlib-available-p", gnu = "decompress.c:202", effect = Pure,
@@ -29,54 +30,36 @@ fn zlib_decompress_region(cx, start: Value, end: Value; optional allow_partial: 
         else if allow_partial != Value::NIL {
             (super::checked_fixnum(input.len() - inflated.consumed)?, cx.make_string(inflated.out, false))
         } else { (Value::NIL, Value::NIL) };
-    let args = vec![Value::expect_fixnum(from), Value::expect_fixnum(to), replacement, result];
-    if super::insdel::half_missing(cx)? {
-        return super::insdel::install_half(cx, |cx, _, saved| Ok(decompressed(cx, saved.to_vec())), args);
-    }
-    Ok(decompressed(cx, args))
+    with_half(cx, &[Value::expect_fixnum(from), Value::expect_fixnum(to), replacement, result], |cx, _, args| {
+        Ok(Step::Call { f: cx.intern("romacs--decompressed"), args: args.to_vec(), then: super::RETURNED, saved: vec![] })
+    })
 }}
 
-fn decompressed(cx: &mut Leaf<'_>, args: Vec<Value>) -> Step {
-    Step::Call { f: cx.intern("romacs--decompressed"), args, then: super::RETURNED, saved: vec![] }
-}
-
-// zlib-decompress-region's modify_text of FROM..TO: the before hooks, the
-// deactivated mark, then the modification bookkeeping, which GNU does even
-// when decompression fails. The value is (INHIBITED . OVERLAYS) for
+// zlib-decompress-region's modify_text of FROM..TO: the before entry, then
+// the modification bookkeeping, which GNU does even when decompression
+// fails. The value is the overlay hooks found, for
 // `romacs--decompress-change'.
 defsubr! { name = "romacs--decompress-prepare", gnu = "decompress.c:263", effect = Global,
 fn decompress_prepare(cx, from: Value, to: Value) -> Next {
     let (start, end) = (position(from)?, position(to)?);
     let prepared = cx.prepare_change(start, end)?;
-    let saved = vec![from, to, Value::from_bool(prepared.inhibited)];
-    if !prepared.runs_before() { return modified(cx, Value::NIL, &saved); }
-    let buffer = cx.current_buffer()?;
-    let hooks = cx.list(&prepared.modification_hooks);
-    let undoable = Value::from_bool(prepared.undo_notice_due());
-    let args = vec![buffer, from, to, hooks, undoable, from];
-    Ok(Step::Call { f: cx.intern("romacs--before-change"), args, then: hooks_ran, saved })
+    change::before_then(cx, start, end, None, &prepared, Resume::DecompressModify, &[from, to])
 }}
 
-fn hooks_ran(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
-    let (_, overlays) = super::insdel::preserved(cx, before)?;
-    modified(cx, overlays, saved)
-}
-
-fn modified(cx: &mut Leaf<'_>, overlays: Value, saved: &[Value]) -> Next {
-    cx.change_deactivates_mark(saved[2] != Value::NIL)?;
-    cx.modify_text(position(saved[0])?, position(saved[1])?)?;
-    Ok(Step::Done(cx.cons(saved[2], overlays)))
+/// The before entry's continuation: [PRESERVE, OVERLAYS, FROM, TO].
+pub(super) fn modified(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
+    cx.modify_text(position(resumed[2])?, position(resumed[3])?)?;
+    Ok(Step::Done(resumed[1]))
 }
 
 // Then, with point at TO, the bytes TEXT inserted there (markers at TO
 // stay before them unless they advance) and FROM..TO deleted, and
-// signal_after_change. A nil TEXT changes nothing, but the after hooks
-// still balance the before hooks, as GNU's unwind's do. PREPARED is
-// `romacs--decompress-prepare''s value.
+// signal_after_change with OVERLAYS, `romacs--decompress-prepare''s value.
+// A nil TEXT changes nothing, but the after hooks still balance the before
+// hooks, as GNU's unwind's do.
 defsubr! { name = "romacs--decompress-change", gnu = "decompress.c:263", effect = Global,
-fn decompress_change(cx, from: Value, to: Value, text: Value, prepared: Value) -> Next {
+fn decompress_change(cx, from: Value, to: Value, text: Value, overlays: Value) -> Next {
     let (from, to) = (position(from)?, position(to)?);
-    let overlays = cx.pair(prepared).map_or(Value::NIL, |(_, overlays)| overlays);
     cx.goto_char_position(to)?;
     let changed_end = if text == Value::NIL { to } else {
         let inserted = if cx.string_chars(text) == Some(0) { 0 } else { cx.insert_change(text, false, false)? };
@@ -84,11 +67,7 @@ fn decompress_change(cx, from: Value, to: Value, text: Value, prepared: Value) -
         cx.delete_change(from, to, false)?;
         from + inserted
     };
-    if !cx.after_change_runs(overlays != Value::NIL, false)? { return Ok(Step::Done(Value::NIL)); }
-    let buffer = cx.current_buffer()?;
-    let args = vec![buffer, Value::expect_fixnum(from), Value::expect_fixnum(changed_end),
-        Value::expect_fixnum(to - from), Value::NIL, Value::NIL, overlays];
-    Ok(Step::Call { f: cx.intern("romacs--after-change"), args, then: super::RETURNED, saved: vec![] })
+    change::after_then(cx, from, changed_end, to - from, overlays, Resume::Nil, &[])
 }}
 
 /// inflate's work on one input: the bytes it produced, the input bytes it

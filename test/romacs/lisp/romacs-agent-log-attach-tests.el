@@ -9,6 +9,8 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-log)
+
+(require 'romacs-agent-log-test-page)
   (require 'romacs-agent-menu))
 
 (defconst romacs-agent-log-attach-tests--png
@@ -371,8 +373,7 @@ PNG files in a fresh directory, and `composer' its draft's text."
       (let ((start (point)))
         (romacs-agent-log-draw session '(:type delta :text " continues"))
         (should (> romacs-agent-log--input start)))
-      (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end)
-                     "Reply continues\n"))
+      (should (equal (romacs-agent-log-test-page) "Reply continues\n"))
       (should (equal (composer) "draft"))
       (romacs-agent-log-attach-tests--del-at-start-is-quiet))))
 

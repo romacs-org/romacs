@@ -45,8 +45,6 @@ pub(super) fn read_body<'x, 'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, rea
     let (pc, target, start, argc) = *read;
     let saved_depth = m.leaf((), |e, ()| {
         e.vm.mutator.propagated_escape = None;
-        e.vm.mutator.propagated_escape_hooked = false;
-        e.vm.mutator.propagated_eval_depth = None;
         e.swap_eval_depth()
     });
     lend::read(&mut m, gc.by_ref(), (target, start, argc), (pc, target, saved_depth), |e, (pc, target, saved_depth), step| {

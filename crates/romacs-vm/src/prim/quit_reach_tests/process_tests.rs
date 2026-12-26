@@ -16,7 +16,7 @@ fn call_process_s_wait_quits_and_interrupts_the_child() {
     assert_eq!(outcome, vm.intern("quitted"), "the wait did not quit");
     assert!(started.elapsed() < std::time::Duration::from_secs(10), "the wait outlasted the press");
     // Under inhibit-quit the wait goes on, the press held, without spinning.
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     eval(&mut vm, "(setq inhibit-quit t)");
     let presser = press_after(&signal, 100);
     let outcome = eval(&mut vm, "(romacs--call-process-run '(\"sleep\" \"0.3\") nil \"/\" \"/dev/null\" nil nil t (cons nil nil))");
@@ -111,7 +111,7 @@ fn call_process_deadlines_and_debug_events_wake_their_own_waits() {
 
     // One held C-g, a debugger event while the child is silent, then a
     // second debugger event and the call budget during SIGINT cleanup.
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     eval(&mut vm, "(setq inhibit-quit t debug-on-event 'sigusr1)");
     with_call_process_child(|pid, output| {
         use std::io::BufRead;
@@ -313,7 +313,7 @@ fn call_process_quit_is_c_g_s_only_for_its_wait_s_token() {
     let outstanding = "(length (symbol-value quit-test-quits))";
     assert_eq!(vm.eval_source(outstanding).unwrap().display().unwrap(), "2", "no forged call took a token");
     assert_eq!(vm.eval_source("(condition-case nil (romacs--call-process-quit quit-test-mine) (quit 'quit))").unwrap().display().unwrap(), "quit");
-    vm.mutator.quit_unwinding = false;
+    vm.mutator.quit_ends();
     assert_eq!(vm.eval_source(outstanding).unwrap().display().unwrap(), "1", "the quit took its own token, and only it");
     eval(&mut vm, "(romacs--call-process-retire quit-test-other)");
     assert_eq!(vm.eval_source(outstanding).unwrap().display().unwrap(), "0", "a retired token is gone");

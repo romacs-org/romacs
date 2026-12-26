@@ -15,7 +15,9 @@
 //! directly with the live objects (`cached_closure_then`): `unwind-protect`
 //! around the empty-buffer decision, `save-current-buffer` around the work
 //! buffer, and `let` of the two inhibit variables around `format-decode`.
-use super::{Fault, Leaf, Next, Out, Step, Value, checked_fixnum};
+use super::change::{self, Entered, Resume};
+use super::insdel::with_half;
+use super::{Fault, Leaf, Next, Out, Step, Then, Value, checked_fixnum};
 use super::insert_coding_visit::visited;
 use super::write_coding::{need, raw_text_coding_system};
 use crate::forwarded::VisitedModtime;
@@ -195,39 +197,29 @@ fn read_undecided(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
 }
 
 /// fileio.c:4889: `prepare_to_modify_buffer` (PT, PT) for a modifying read,
-/// after a decision made first and before one made after the read. The
-/// read-only checks, then the before-change Lisp when any can run.
+/// after a decision made first and before one made after the read: its
+/// checks and its before entry.
 fn prepare(cx: &mut Leaf<'_>, mut r: Vec<Value>, resume: i64) -> Next {
     r[PREPARED] = checked_fixnum(resume)?;
     let point = cx.point_char()?;
     let prepared = cx.prepare_change(point, point)?;
     (r[BEHIND], r[IN_FRONT]) = (prepared.behind, prepared.in_front);
-    let insert_hooks = prepared.behind != Value::NIL || prepared.in_front != Value::NIL;
-    if (prepared.runs_before() || cx.after_change_runs(false, insert_hooks)?) && super::insdel::half_missing(cx)? {
-        return super::insdel::install_half(cx, reprepare, r);
+    if resume == RESUME_REPLACE && prepared.runs_before() && unvisited(cx, &r)? {
+        let call = [cx.intern("romacs--prepare-change"), checked_fixnum(point)?, checked_fixnum(point)?];
+        return unvisited_call(cx, &call, |cx, overlays, r| resume_read(cx, with_overlays(r, overlays)), &r);
     }
-    if prepared.runs_before() {
-        let undoable = if prepared.undo_notice_due() { Value::TRUE } else { Value::NIL };
-        let mut args = vec![cx.current_buffer()?, checked_fixnum(point)?, checked_fixnum(point)?, Value::NIL, undoable];
-        let mut f = cx.intern("romacs--before-change");
-        if resume == RESUME_REPLACE && unvisited(cx, &r)? {
-            args.insert(0, f);
-            f = cx.intern("romacs--unvisited");
-        }
-        return Ok(Step::Call { f, args, then: before_changed, saved: r });
-    }
-    resume_read(cx, r)
+    change::before_then(cx, point, point, None, &prepared, Resume::ReadPrepared, &r)
 }
 
-fn reprepare(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    let resume = saved[PREPARED].integer_value().expect("resume register");
-    prepare(cx, saved.to_vec(), resume)
-}
-
-fn before_changed(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
+fn with_overlays(saved: &[Value], overlays: Value) -> Vec<Value> {
     let mut r = saved.to_vec();
-    r[OVERLAYS] = super::insdel::found_overlays(cx, before);
-    resume_read(cx, r)
+    r[OVERLAYS] = overlays;
+    r
+}
+
+/// The before entry's continuation: [PRESERVE, OVERLAYS, REGISTERS..].
+pub(super) fn prepared_read(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
+    resume_read(cx, with_overlays(&resumed[2..], resumed[1]))
 }
 
 fn resume_read(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
@@ -565,32 +557,32 @@ fn replace(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     r[MIDDLE] = cx.cons(checked_fixnum(from)?, middle);
     r[CODING] = name;
     r[PREPARED] = checked_fixnum(RESUME_REPLACE)?;
-    replace_delete(cx, Value::NIL, &r)
+    if r[VISIT] == Value::NIL { replace_delete(cx, Value::NIL, &r) } else { with_half(cx, &r, replace_delete) }
 }
 
 /// fileio.c:4828-4833: a visiting REPLACE of the whole buffer deletes, and
 /// inserts, with `buffer-file-name' bound to nil (`romacs--unvisited'):
-/// around the deletion, and the insertion's before- and after-change hooks.
+/// around the deletion, and the insertion's before and after entries.
 fn unvisited(cx: &mut Leaf<'_>, r: &[Value]) -> std::result::Result<bool, Fault> {
     let shape = cx.buffer_shape()?;
     Ok(r[VISIT] != Value::NIL && shape.begv == 1 && shape.zv == shape.z)
 }
 
+/// Call FUNCTION on its arguments through `romacs--unvisited`, which a
+/// visiting REPLACE installed before its deletion, then THEN with R.
+fn unvisited_call(cx: &mut Leaf<'_>, function_and_args: &[Value], then: Then, r: &[Value]) -> Next {
+    Ok(Step::Call { f: cx.intern("romacs--unvisited"), args: function_and_args.to_vec(), then, saved: r.to_vec() })
+}
+
 /// The deletion of a REPLACE's old middle: FROM from MIDDLE's register,
 /// TO the last of POINT's (MARKER POINT TO).
-fn replace_delete(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    let r = saved.to_vec();
+fn replace_delete(cx: &mut Leaf<'_>, _: Value, r: &[Value]) -> Next {
     let (from, _) = cx.pair(r[MIDDLE]).expect("replace middle register");
     let to = cx.pair(r[POINT]).and_then(|(_, rest)| cx.pair(rest)).and_then(|(_, rest)| cx.pair(rest))
         .map(|(to, _)| to).expect("replace end register");
     let delete = cx.intern("delete-region");
-    if !unvisited(cx, &r)? {
-        return Ok(Step::Call { f: delete, args: vec![from, to], then: replace_deleted, saved: r });
-    }
-    if super::insdel::half_missing(cx)? {
-        return super::insdel::install_half(cx, replace_delete, r);
-    }
-    Ok(Step::Call { f: cx.intern("romacs--unvisited"), args: vec![delete, from, to], then: replace_deleted, saved: r })
+    if unvisited(cx, r)? { return unvisited_call(cx, &[delete, from, to], replace_deleted, r); }
+    Ok(Step::Call { f: delete, args: vec![from, to], then: replace_deleted, saved: r.to_vec() })
 }
 
 fn replace_deleted(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
@@ -709,32 +701,31 @@ fn after_inserted(cx: &mut Leaf<'_>, mut r: Vec<Value>, inserted: usize) -> Next
     // fileio.c:5132: signal_after_change (PT, 0, INSERTED), point before the
     // text; a REPLACE's insert_from_buffer (4859) signals with point after
     // it, then puts point back before it.
-    let insert_hooks = r[BEHIND] != Value::NIL || r[IN_FRONT] != Value::NIL;
     let replacing = replacing(&r);
     if replacing && inserted > 0 { let point = cx.point_char()?; cx.goto_char_position(point + count(&r))?; }
-    if (has(&r, MODIFYING) || replacing) && inserted > 0 && cx.after_change_runs(r[OVERLAYS] != Value::NIL, insert_hooks)? {
-        if super::insdel::half_missing(cx)? { return super::insdel::install_half(cx, signal_inserted, r); }
-        return signal_inserted(cx, Value::NIL, &r);
-    }
+    if (has(&r, MODIFYING) || replacing) && inserted > 0 { return signal_inserted(cx, &r); }
     signalled(cx, Value::NIL, &r)
 }
 
 fn replacing(r: &[Value]) -> bool { r[PREPARED].integer_value() == Some(RESUME_REPLACE) }
 
-fn signal_inserted(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+fn signal_inserted(cx: &mut Leaf<'_>, r: &[Value]) -> Next {
     let point = cx.point_char()?;
-    let start = if replacing(saved) { point - count(saved) } else { point };
-    let mut args = vec![cx.current_buffer()?, checked_fixnum(start)?, checked_fixnum(start + count(saved))?, Value::expect_fixnum(0),
-                        saved[BEHIND], saved[IN_FRONT], saved[OVERLAYS]];
-    let mut f = cx.intern("romacs--after-change");
-    if replacing(saved) && unvisited(cx, saved)? {
-        args.insert(0, f);
-        f = cx.intern("romacs--unvisited");
+    let start = if replacing(r) { point - count(r) } else { point };
+    let end = start + count(r);
+    if replacing(r) && cx.after_change_runs(r[OVERLAYS] != Value::NIL, r[BEHIND] != Value::NIL || r[IN_FRONT] != Value::NIL)? && unvisited(cx, r)? {
+        let signal = cx.intern("romacs--signal-change");
+        let call = [signal, checked_fixnum(start)?, checked_fixnum(end)?, Value::expect_fixnum(0), r[BEHIND], r[IN_FRONT], r[OVERLAYS]];
+        return unvisited_call(cx, &call, signalled, r);
     }
-    Ok(Step::Call { f, args, then: signalled, saved: saved.to_vec() })
+    match change::after(cx, start, end, 0, r[BEHIND], r[IN_FRONT], r[OVERLAYS], Resume::ReadSignalled, r)? {
+        Entered::Called(step) => Ok(step),
+        Entered::Done(..) => signalled(cx, Value::NIL, r),
+    }
 }
 
-fn signalled(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+/// The after entry's continuation.
+pub(super) fn signalled(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     if replacing(saved) && count(saved) > 0 && let Some((from, _)) = cx.pair(saved[MIDDLE]) {
         cx.goto_char_position(from.integer_value().expect("replace position"))?;
     }

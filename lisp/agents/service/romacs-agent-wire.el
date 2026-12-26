@@ -24,7 +24,7 @@
     (arrival from state text full parent)
     (delta message text parent)
     (thinking text parent)
-    (message-end message parent)
+    (message-end message commentary parent)
     (tool id name (state symbol) input output parent (subagent list))
     (tool-output id text)
     (task id task (state symbol) background activity summary title subagent sent)

@@ -1,5 +1,5 @@
 //! GNU eval.c Fmacroexpand: shallow, repeated expansion with an identity stop.
-use super::{Form, HashSet, Primitive, Result, Value, Vm, macro_record::MacroUse, names::Names};
+use super::{Form, HashSet, Primitive, Result, Value, Vm, macro_record::MacroUse, names::Names, threaded};
 
 enum MacroHead {
     Ordinary,
@@ -59,11 +59,9 @@ impl Vm {
             let entry = self.compile_request(&form)?.0;
             // ARGS are rooted across making the closure and read back.
             let frame = self.root_frame(args);
-            self.mutator.propagate_next = true;
-            // REENTRY(execute_raw, rooted): ARGS are a frame across making the closure, read back
-            let result = self.execute_raw(entry);
+            // REENTRY(execute_args, rooted): ARGS are a frame across making the closure, read back
+            let result = threaded::execute_args(self, entry, &[], true);
             self.release_request_entry(entry);
-            self.mutator.propagate_next = false;
             let args = self.rooted_values(&frame).to_vec();
             self.drop_frame(frame);
             // REENTRY(reader_call, clean): FUNCTION and ARGS are the call's own, rooted by it

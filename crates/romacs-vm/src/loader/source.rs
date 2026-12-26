@@ -172,7 +172,7 @@ impl Vm {
             }
             let condition = self.intern("error");
             let data = self.list_value(&data);
-            self.mutator.propagated_escape = Some(threaded::Escape::Signal(condition, data));
+            self.leave_escape(threaded::Escape::Signal(condition, data));
             return Err(format!("Recursive load: {}", path.display()));
         }
         let busy = self.loading_file(&path);
@@ -419,7 +419,7 @@ mod tests {
         let active = vm.loader.active.paths.clone();
         let file = path.to_str().unwrap();
         assert_eq!(vm.admitted_load(&alias).unwrap_err(), format!("Recursive load: {file}"));
-        let Some(crate::threaded::Escape::Signal(_, data)) = vm.mutator.propagated_escape else { panic!("no recursive load signal") };
+        let Some(crate::threaded::Escape::Signal(_, data)) = vm.take_escape() else { panic!("no recursive load signal") };
         let names = vm.list_values(data).unwrap().into_iter().map(|v| vm.source_string(v).unwrap()).collect::<Vec<_>>();
         assert_eq!(names, ["Recursive load", file, "inner", file, "outer", file, file, file]);
         assert_eq!(vm.loader.active.paths, active);

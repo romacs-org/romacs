@@ -1,0 +1,1 @@
+The Lisp change hooks `romacs--before-change' and `romacs--after-change' are gone, and `romacs--overlay-change-hooks' with them.

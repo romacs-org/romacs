@@ -34,7 +34,7 @@ impl Host {
     /// whether stuck.
     fn ends(&mut self, presses: u32, source: &str) -> (bool, bool) {
         let (_, ended) = self.pressed(presses, |vm| vm.host_lisp(|vm| vm.eval_source_raw(source)));
-        assert!(!self.vm.mutator.quit_unwinding, "{source}: nothing unwinds from it");
+        assert!(!self.vm.mutator.quit_marks.unwinding, "{source}: nothing unwinds from it");
         (ended.quit, ended.stuck)
     }
 }
@@ -92,7 +92,7 @@ fn a_quit_in_a_command_s_display_quits_the_command_once() {
         "(unwind-protect (progn (format-mode-line '((:eval (run-away)))) (setq told '(went-on)))
            (let ((n 0)) (while (< n 1000) (setq n (1+ n)))) (setq told (cons 'cleaned told)))"));
     assert!(outcome.is_err(), "the command quits");
-    host.vm.mutator.quit_unwinding = false;
+    host.vm.mutator.quit_ends();
     assert_eq!(host.vm.mutator.host_lisp.ended, ended + 1);
     host.vm.leave_busy();
     assert!(!host.vm.take_quit_key(), "and leaves no C-g to read");

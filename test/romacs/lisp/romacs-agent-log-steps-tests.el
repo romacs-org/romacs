@@ -11,6 +11,8 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-log)
+
+(require 'romacs-agent-log-test-page)
   (require 'romacs-agent-wire))
 
 (defvar romacs-agent-log-steps-tests--remote nil
@@ -47,7 +49,7 @@
                     (romacs-agent--record session (romacs-mcp--object "seq" (cl-incf seq) "out" (json-parse-string json :null-object :null :false-object :false)))
                     (with-current-buffer chat
                       (mapc #'draw (romacs-agent-log-steps-tests--read (reverse raised)))))
-                  (text () (save-restriction (widen) (buffer-substring-no-properties (point-min) romacs-agent-log--end))))
+                  (text () (save-restriction (widen) (romacs-agent-log-test-page))))
          (ignore #'draw #'out #'text)
          ,@body))))
 

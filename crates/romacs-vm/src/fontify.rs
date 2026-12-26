@@ -136,11 +136,11 @@ impl Vm {
     fn fontify_call(&mut self, frame: &RootFrame, pos: i64) -> Result<()> {
         let position = Value::integer(pos)?;
         if self.is_set_aside(self.rooted(frame, 2)) { return Ok(()); }
-        let pending = (self.mutator.propagated_escape.take(), std::mem::take(&mut self.mutator.propagated_escape_hooked), self.mutator.propagated_eval_depth.take());
-        // REENTRY(reader_call, rooted): the function stays in FRAME, read back to log a signal
-        let (result, ended) = self.host_lisp(|vm| vm.reader_call(vm.rooted(frame, 2), &[position]));
-        let escape = std::mem::replace(&mut self.mutator.propagated_escape, pending.0);
-        (self.mutator.propagated_escape_hooked, self.mutator.propagated_eval_depth) = (pending.1, pending.2);
+        let ((result, ended), escape) = self.escape_aside(|vm| {
+            // REENTRY(reader_call, rooted): the function stays in FRAME, read back to log a signal
+            let called = vm.host_lisp(|vm| vm.reader_call(vm.rooted(frame, 2), &[position]));
+            ((called, vm.take_escape()), false)
+        });
         let Err(error) = result else { return Ok(()) };
         let (condition, data) = match escape {
             Some(Escape::Signal(condition, data)) => (condition, data),

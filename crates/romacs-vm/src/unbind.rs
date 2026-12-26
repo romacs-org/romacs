@@ -15,22 +15,8 @@ impl Vm {
     /// engine's own unwinding routes it (`threaded::unbind_from`).
     pub(crate) fn unwind_with(&mut self, n: usize, replace: bool) {
         for _ in 0..n {
-            let mut escape = self.mutator.propagated_escape.take();
-            let pending = (std::mem::take(&mut self.mutator.propagated_escape_hooked), self.mutator.propagated_eval_depth.take());
-            let mut values = vec![];
-            if let Some(escape) = &mut escape { escape.visit_values(&mut |value| values.push(*value)); }
-            let frame = self.root_frame(&values);
             // REENTRY(unbind_one, rooted): with REPLACE, an escape the restore makes replaces the pending one instead; the escape in flight is a frame across the restore; `rooted_write` says whether the watchers may collect, as the caller's Values allow
-            let replaced = self.unbind_one().is_err() && replace && self.mutator.propagated_escape.is_some();
-            if replaced {
-                self.drop_frame(frame);
-                continue;
-            }
-            let mut rooted = self.rooted_values(&frame).iter();
-            if let Some(escape) = &mut escape { escape.visit_values(&mut |value| *value = *rooted.next().expect("each value was rooted")); }
-            self.drop_frame(frame);
-            self.mutator.propagated_escape = escape;
-            (self.mutator.propagated_escape_hooked, self.mutator.propagated_eval_depth) = pending;
+            self.escape_aside(|vm| ((), vm.unbind_one().is_err() && replace && vm.mutator.propagated_escape.is_some()));
         }
     }
 
@@ -131,7 +117,7 @@ impl Vm {
                 Some(forwarded::Fwd::Int(_)) if value.integer_value().is_none() => {
                     let (predicate, condition) = (self.intern("integerp"), self.intern("wrong-type-argument"));
                     let data = self.list_value(&[predicate, value]);
-                    self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+                    self.leave_escape(crate::threaded::Escape::Signal(condition, data));
                     return Err(forwarded::fault_text(crate::prim::Fault::Wrong("integerp", value)));
                 }
                 Some(forwarded::Fwd::Bool(_)) => if value == Value::NIL { Value::NIL } else { Value::TRUE },

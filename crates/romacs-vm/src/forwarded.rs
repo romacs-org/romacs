@@ -583,7 +583,7 @@ impl Vm {
                     let predicate = self.intern("integerp");
                     let condition = self.intern("wrong-type-argument");
                     let data = self.list_value(&[predicate, old]);
-                    self.mutator.propagated_escape = Some(crate::threaded::Escape::Signal(condition, data));
+                    self.leave_escape(crate::threaded::Escape::Signal(condition, data));
                     return Err("forwarded variable wrong-type-argument integerp".into());
                 };
                 self.forwarded.set_int(i as usize, n);

@@ -21,6 +21,7 @@
 (require 'romacs-agent-rows)
 (require 'romacs-agent-mail)
 (require 'romacs-agent-mail-rows)
+(require 'romacs-test-socket)
 (let ((load-path (cons (expand-file-name "mail" (file-name-directory (or load-file-name buffer-file-name))) load-path)))
   (require 'romacs-mail-identity-tests))
 
@@ -151,7 +152,7 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
   "Run BODY against a real `romacs-mail serve' daemon indexing MAIL-ROOT."
   (declare (indent 2) (debug t))
   `(let* ((prog (romacs-agent-mail-tests--program))
-          (tmp (make-temp-file "rmail-agent-e2e-" t))
+          (tmp (romacs-test-socket-directory "rmail-agent-e2e-"))
           (run-dir (expand-file-name "run" tmp))
           (data-dir (expand-file-name "data" tmp))
           (sock (expand-file-name "romacs/services/mail.sock" run-dir))

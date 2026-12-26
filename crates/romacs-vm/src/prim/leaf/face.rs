@@ -253,8 +253,8 @@ impl Leaf<'_> {
         match fault {
             Fault::Signal(condition, _) if !self.vm.condition_matches(condition, error) => Err(fault),
             Fault::Escape => {
-                let swallowed = match self.vm.mutator.propagated_escape {
-                    Some(Escape::Signal(condition, _)) => self.vm.condition_matches(condition, error),
+                let swallowed = match self.vm.pending_escape() {
+                    Some(&Escape::Signal(condition, _)) => self.vm.condition_matches(condition, error),
                     Some(Escape::Error { .. }) => true,
                     _ => false,
                 };

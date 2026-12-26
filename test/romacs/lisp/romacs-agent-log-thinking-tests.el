@@ -9,6 +9,8 @@
 (let ((romacs-mcp-call-function romacs-mcp-call-function)
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent-log)
+
+(require 'romacs-agent-log-test-page)
   (require 'romacs-agent-menu))
 
 (defmacro romacs-agent-log-thinking-tests--with-chat (&rest body)
@@ -34,6 +36,7 @@
     (draw :type 'message-end)
     (draw :type 'delta :text "Done.")
     (goto-char (point-min))
+    (romacs-agent-log-test-unfold)
     (should (search-forward "Checking → Reading\n\nDone." nil t))
     (let ((pos (search-backward "Reading")))
       (beginning-of-line)
@@ -53,6 +56,7 @@
     (draw :type 'thinking :text " path**\n\nThe index is **large**, 2**3.\n\n**Next**\n\nMore.")
     (draw :type 'message-end)
     (draw :type 'delta :text "Done.")
+    (romacs-agent-log-test-unfold)
     (let ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
       (should (string-search (string-join '("Tracing the path" "The index is **large**, 2**3." "Next" "More.")
                                           (concat "\n\n" (romacs-agent-glyph 'thinking) " "))
@@ -76,6 +80,7 @@
     (draw :type 'thinking :text "Checking the worktree.\n\nReading romacs-agent.el in detail.")
     (draw :type 'delta :text "Here is the answer.")
     (draw :type 'message-end)
+    (romacs-agent-log-test-unfold)
     ;; Full text stays in the buffer; summary mode shows line 1 and hides the tail with ellipsis.
     (let* ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end))
            (line1-pos (1+ (string-search "Checking" text)))
@@ -110,6 +115,7 @@
     (draw :type 'thinking :text "Second route.\n\nSecond details.")
     (draw :type 'delta :text "Step 2.")
     (draw :type 'message-end)
+    (romacs-agent-log-test-unfold)
     (let* ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end))
            (first-head (1+ (string-search "First route." text)))
            (first-tail (1+ (string-search "First details." text)))
@@ -164,6 +170,7 @@
     (draw :type 'message-end :parent "a1")
     (draw :type 'delta :parent "a1" :text "Found it.\n")
     (draw :type 'tool :state 'completed :id "a1" :output "done")
+    (romacs-agent-log-test-unfold)
     (let* ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end))
            (s1 (1+ (string-search "Step one" text)))
            (s2 (1+ (string-search "Step two" text)))
@@ -193,6 +200,7 @@
       (should-not romacs-agent-log--thinking-applied)
       (romacs-agent-log--draw-above romacs-agent-log--session nil
                                     (lambda () (draw :type 'thinking :text "First.\nSecond.")))
+      (romacs-agent-log-test-unfold)
       (goto-char (point-min))
       (search-forward "First")
       (should (eq (invisible-p (1- (point))) shown))

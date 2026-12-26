@@ -98,10 +98,8 @@ impl Vm {
         if args.len() != self.functions[function].arity {
             return Err("wrong number of arguments".into());
         }
-        self.mutator.propagate_next |= propagate;
         // REENTRY(execute_args, boundary): ARGS become the engine's registers before it can collect
-        let outcome = threaded::execute_args(self, function, args);
-        if propagate { self.mutator.propagate_next = false; }
+        let outcome = threaded::execute_args(self, function, args, propagate);
         // REENTRY(finish_request, collector): the request's result is its root
         self.finish_request(outcome)
     }

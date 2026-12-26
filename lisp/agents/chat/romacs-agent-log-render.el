@@ -30,6 +30,7 @@
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
 (require 'romacs-agent-log-steps)
+(require 'romacs-agent-log-work)
 (require 'romacs-agent-incoming)
 (require 'romacs-ui-card)
 
@@ -218,8 +219,9 @@ its heading."
 (defun romacs-agent-log--close-asks (session event how)
   "SESSION's turn ended or its harness exited (HOW, `turn-end' or `exit',
 at EVENT) with approvals drawn open: each it no longer waits on (then,
-in a replay) settled, and said why.  One answered was not delivered: a
-recorded answer settles its block."
+in a replay) settled, and said why, an entry of kind `stop': that stays on
+the page.  One answered was not delivered: a recorded answer settles its
+block."
   (let ((approvals (if romacs-agent-log--replaying (romacs-agent-approvals romacs-agent-log--replaying)
                      (romacs-agent-log-source-approvals romacs-agent-log--source session))))
     (dolist (ask romacs-agent-log--asks)
@@ -233,7 +235,7 @@ recorded answer settles its block."
                         (t "the turn ended with it unanswered"))))
         (cond ((and (not (gethash id approvals)) (not romacs-agent-log--closes-deferred))
                (romacs-agent-log--settle-ask id)
-               (romacs-agent-log--note event why)
+               (romacs-agent-log--note event why 'stop)
                (romacs-agent-log--drop-ended id))
               ;; Still listed by a source that says so later, or drawn
               ;; from a source's history before what it waits on now:
@@ -242,7 +244,7 @@ recorded answer settles its block."
               ((and (not romacs-agent-log--replaying) (not (romacs-agent-log--owed id)))
                (romacs-agent-log--close-stream)
                (push (romacs-agent-log-owed--make
-                      :id id :entry (romacs-agent-log--entry (propertize (concat "· " why) 'face 'romacs-agent-log-note) 'note event)
+                      :id id :entry (romacs-agent-log--entry (propertize (concat "· " why) 'face 'romacs-agent-log-note) 'stop event)
                       :at (copy-marker romacs-agent-log--end))
                      romacs-agent-log--ended-asks)))))))
 
@@ -318,7 +320,7 @@ unless a note said who gave it, that it was answered."
     (romacs-agent-log--drop-ended id)
     ;; Settled by the harness over an answer it never took.
     (when (and harness attributed)
-      (romacs-agent-log--note event "an answer not delivered: the harness settled it first"))))
+      (romacs-agent-log--note event "an answer not delivered: the harness settled it first" 'stop))))
 
 (defun romacs-agent-log--incomings (event)
   "What input EVENT brought from elsewhere, as plists of :from :state
@@ -378,8 +380,9 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
                                   line))))))
 
 (defun romacs-agent-log--done (session event)
-  "Close SESSION's turn at EVENT and draw its duration, end and failure.
-RET on the rule shows the cost."
+  "Close SESSION's turn at EVENT.  Its line says how long it took
+\(`romacs-agent-log-work'); how it failed is drawn at its end, and RET there
+shows the cost."
   (setq romacs-agent-log--current nil romacs-agent-log--early nil)
   (romacs-agent-log--close-asks session event 'turn-end)
   (romacs-agent-log--close-stream)
@@ -393,10 +396,12 @@ RET on the rule shows the cost."
                                      (propertize reason 'face 'romacs-agent-log-denied 'romacs-agent-log-failure t)))))
          (text (concat " " (string-join facts " · "))))
     (add-face-text-property 0 (length text) 'romacs-agent-log-rule t text)
-    (if facts
-        (romacs-agent-log--line event 'turn (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
-                                                        'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost)))))
-      (romacs-agent-log--mark-end 'turn event))))
+    (cond
+     ((romacs-agent-log-work-tells-end-p event) (romacs-agent-log--ended-in 'turn))
+     (facts (romacs-agent-log--line event 'turn
+                                    (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
+                                                'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost))))))
+     (t (romacs-agent-log--mark-end 'turn event)))))
 
 (defun romacs-agent-log--attributed (event)
   "Draw EVENT, who answered a request: said, its block settled once its
@@ -442,7 +447,7 @@ and an exit a per-turn driver's turn did not mean is said."
   (romacs-agent-log--close-asks session event 'exit)
   (romacs-agent-log--close-stream)
   (unless (and (romacs-agent--per-turn-p session) (eql (plist-get event :status) 0))
-    (romacs-agent-log--note event (format "harness exited (%s)" (plist-get event :status)))))
+    (romacs-agent-log--note event (format "harness exited (%s)" (plist-get event :status)) 'stop)))
 
 (defun romacs-agent-log--unknown (event)
   "Draw EVENT, what Romacs does not read of its harness: named, its whole
@@ -472,7 +477,10 @@ on RET."
   "Draw SESSION's EVENT in the current chat, wherever the user narrowed it."
   (save-restriction
     (widen)
-    (romacs-agent-log--draw-event session event)))
+    (romacs-agent-log-work-comes event)
+    (let ((call (romacs-agent-log--block (plist-get event :id))))
+      (romacs-agent-log--draw-event session event)
+      (romacs-agent-log-work-came event call))))
 
 (defun romacs-agent-log--draw-event (session event)
   "Draw SESSION's EVENT in the current chat, all of it in reach."

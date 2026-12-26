@@ -559,7 +559,9 @@ plans, MONTHLY the plans whose first is a month."
        (let ((text (gethash "text" item)))
          (list (list :type 'record-state :state (list :reply text))
                (list :type 'delta :text (if shown "\n" (concat text "\n")) :message id)
-               (list :type 'message-end :message id)))))
+               ;; Said between calls, or the answer: Codex marks which.
+               (append (list :type 'message-end :message id)
+                       (when (equal (gethash "phase" item) "commentary") '(:commentary t)))))))
     ("reasoning" (when completed (romacs-agent--codex-summary-end id item shown)))
     ("contextCompaction" (romacs-agent--compaction-events (not completed) (and completed "Context compacted")))
     ;; A plan proposed (plan mode): the completed item is the plan, no

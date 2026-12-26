@@ -1,8 +1,13 @@
 //! insdel.c's protocol around a change of the current buffer's text, ported
 //! phase by phase: `prepare_to_modify_buffer_1` before it (undo-auto's notice,
 //! the text's modification hooks, the file lock, then `signal_before_change`
-//! and `deactivate-mark`), and `signal_after_change` after it. The checks and decisions are native and Lisp is called only
-//! where GNU calls Lisp: a hook member that has no native twin.
+//! and `deactivate-mark`), and `signal_after_change` after it. The
+//! checks and decisions are native and Lisp is called only where GNU calls
+//! Lisp: a hook member that has no native twin.
+//!
+//! A change is made in the buffer it was prepared for: a hook that leaves
+//! another current leaves it so only until it returns, and one that kills
+//! the buffer ends the change.
 //!
 //! `signal_before_change`'s and `signal_after_change`'s hook calls run in an
 //! activation of their own (`romacs--signal-before-change`,
@@ -20,15 +25,17 @@ use crate::known::Known;
 type Answer<T> = std::result::Result<T, Fault>;
 
 /// Where a change's caller goes on once an entry that called Lisp is done:
-/// its continuation (prims/insdel.rs), named by a register. A before
-/// entry's gets registers [PRESERVE, OVERLAYS, CALLER..], an after
-/// entry's [CALLER..]. After the last change of an insertion that runs
-/// nothing more (`InsertReturn`) or of a deletion (`DeleteDone`), the
-/// primitive returns: its after hooks then run in its own activation.
+/// its continuation, named by a register. A before entry's gets registers
+/// [PRESERVE, OVERLAYS, CALLER..], an after entry's [CALLER..]. A primitive
+/// whose last step is its after entry returns nil (`Nil`) or the caller's
+/// first register (`Saved`): its after hooks then run in its own activation.
 #[derive(Clone, Copy)]
 pub(crate) enum Resume {
-    InsertEdit, InsertNext, DeleteEdit, DeleteDone, InsertReturn,
+    Nil, Saved,
+    InsertEdit, InsertNext, DeleteEdit,
     TranslateStart, TranslateNext, TranslateReplace,
+    TransposeSwap, PropertyEdit, CasifyEdit, CasifyWord, CasifyInterrupted, SubstEdit,
+    DecompressModify, RowsEdit, ReplaceEdit, Overlays, ReadPrepared, ReadSignalled, Base64Inserted,
 }
 
 /// An entry's outcome: done at once, with the before entry's PRESERVE and
@@ -37,29 +44,63 @@ pub(crate) enum Resume {
 pub(crate) enum Entered { Done(Value, Value), Called(Step) }
 
 impl Resume {
+    /// Every continuation, each at its code.
+    const ALL: [Self; 21] = [
+        Self::Nil, Self::Saved,
+        Self::InsertEdit, Self::InsertNext, Self::DeleteEdit,
+        Self::TranslateStart, Self::TranslateNext, Self::TranslateReplace,
+        Self::TransposeSwap, Self::PropertyEdit, Self::CasifyEdit, Self::CasifyWord, Self::CasifyInterrupted, Self::SubstEdit,
+        Self::DecompressModify, Self::RowsEdit, Self::ReplaceEdit, Self::Overlays, Self::ReadPrepared, Self::ReadSignalled, Self::Base64Inserted,
+    ];
     fn code(self) -> Value { Value::expect_fixnum(self as i64) }
-    fn then(code: Value) -> Then {
-        match code.integer_value() {
-            Some(0) => super::insdel::insert_edit,
-            Some(1) => super::insdel::insert_next,
-            Some(2) => super::insdel::delete_edit,
-            Some(3) => super::RETURN_SAVED,
-            Some(5) => super::translate_region::start_translation,
-            Some(6) => super::translate_region::next_translation,
-            Some(7) => super::translate_region::replace_translation,
-            _ => super::RETURN_NIL,
+    fn of(code: Value) -> Self { Self::ALL[code.saved_index()] }
+    fn then(self) -> Then {
+        match self {
+            Self::Nil => super::RETURN_NIL,
+            Self::Saved => super::RETURN_SAVED,
+            Self::InsertEdit => super::insdel::insert_edit,
+            Self::InsertNext => super::insdel::insert_next,
+            Self::DeleteEdit => super::insdel::delete_edit,
+            Self::TranslateStart => super::translate_region::start_translation,
+            Self::TranslateNext => super::translate_region::next_translation,
+            Self::TranslateReplace => super::translate_region::replace_translation,
+            Self::TransposeSwap => super::transpose_regions::swap,
+            Self::PropertyEdit => super::text_properties::changed,
+            Self::CasifyEdit => super::casefiddle::casify_edit,
+            Self::CasifyWord => super::casefiddle::casified_word,
+            Self::CasifyInterrupted => super::casefiddle::casified_interrupted,
+            Self::SubstEdit => super::subst_char::rescan,
+            Self::DecompressModify => super::decompress::modified,
+            Self::RowsEdit => super::insert_rows::hooked,
+            Self::ReplaceEdit => super::insdel::replace_edit,
+            Self::Overlays => super::insdel::overlays_found,
+            Self::ReadPrepared => super::insert_coding::prepared_read,
+            Self::ReadSignalled => super::insert_coding::signalled,
+            Self::Base64Inserted => super::base64::inserted,
         }
     }
-    /// The value the primitive returns after this change, when it returns
-    /// next: a deletion's result, the caller's first register.
-    fn returns(code: Value, caller: &[Value]) -> Option<Value> {
-        match code.integer_value() {
-            Some(3) => Some(caller[0]),
-            Some(4) => Some(Value::NIL),
+    /// The caller reads its text, where a quit can land, before the change
+    /// starts, and sets `deactivate-mark` itself once it does.
+    fn scans_first(self) -> bool { matches!(self, Self::PropertyEdit | Self::CasifyEdit | Self::SubstEdit) }
+    /// The primitive has more to do in its buffer after this change's hooks.
+    fn edits_on(self) -> bool { !matches!(self, Self::Nil | Self::Saved | Self::CasifyInterrupted) }
+    /// The value the primitive returns after this change, when it returns next.
+    fn returns(self, caller: &[Value]) -> Option<Value> {
+        match self {
+            Self::Nil => Some(Value::NIL),
+            Self::Saved => Some(caller[0]),
             _ => None,
         }
     }
 }
+
+const _: () = {
+    let mut code = 0;
+    while code < Resume::ALL.len() {
+        assert!(Resume::ALL[code] as usize == code, "each continuation at its code");
+        code += 1;
+    }
+};
 
 /// A change position from a register or an argument.
 pub(super) fn position(v: Value) -> Answer<i64> { v.integer_value().ok_or_else(|| Fault::Wrong("fixnump", v)) }
@@ -68,10 +109,11 @@ pub(super) fn position(v: Value) -> Answer<i64> { v.integer_value().ok_or_else(|
 // Before: prepare_to_modify_buffer_1 from its undo notice on.
 //
 // Registers, then the caller's own:
-//   [PHASE, RESUME, BEG, END, PRESERVE, HOOKS, FUNCTIONS, HELD, OVERLAYS, WALK..]
+//   [PHASE, RESUME, BEG, END, PRESERVE, HOOKS, FUNCTIONS, HELD, OVERLAYS, BUFFER]
 // HOOKS are the text's modification hook lists not yet run and FUNCTIONS
 // the rest of the one running; HELD the hold of PRESERVE across them;
-// OVERLAYS the (PROP . OVERLAY) hooks signal_before_change met.
+// OVERLAYS the (PROP . OVERLAY) hooks signal_before_change met. BUFFER, the
+// change's, is held current until the entry is done or escapes.
 const PHASE: usize = 0;
 const RESUME: usize = 1;
 const BEG: usize = 2;
@@ -81,8 +123,8 @@ const HOOKS: usize = 5;
 const FUNCTIONS: usize = 6;
 const HELD: usize = 7;
 const OVERLAYS: usize = 8;
-const WALK: usize = 9;
-const WIDTH: usize = WALK + hook_walk::WIDTH;
+const BUFFER: usize = 9;
+const WIDTH: usize = 10;
 
 const UNDO: i64 = 0;
 const MODIFY: i64 = 1;
@@ -100,18 +142,27 @@ pub(crate) fn before(cx: &mut Leaf<'_>, beg: i64, end: i64, preserve: Option<i64
                      resume: Resume, caller: &[Value]) -> Answer<Entered> {
     let preserve = preserve.map_or(Value::NIL, Value::expect_fixnum);
     if !prepared.runs_before() {
-        if !prepared.inhibited { cx.change_deactivates_mark(false)?; }
+        if !resume.scans_first() { cx.change_deactivates_mark(prepared.inhibited)?; }
         return Ok(Entered::Done(preserve, Value::NIL));
     }
+    cx.hold_current_buffer();
     let hooks = cx.list(&prepared.modification_hooks);
     let mut saved = vec![Value::expect_fixnum(if prepared.undo_notice_due() { UNDO } else { MODIFY }), resume.code(), Value::expect_fixnum(beg), Value::expect_fixnum(end),
-                         preserve, hooks, Value::NIL, Value::NIL, Value::NIL];
-    saved.extend_from_slice(&[Value::NIL; hook_walk::WIDTH]);
+                         preserve, hooks, Value::NIL, Value::NIL, Value::NIL, cx.current_buffer()?];
     saved.extend_from_slice(caller);
     Ok(match before_run(cx, &mut saved)? {
         Some(step) => Entered::Called(step),
         None => Entered::Done(saved[PRESERVE], saved[OVERLAYS]),
     })
+}
+
+/// The before entry, then RESUME's continuation, whether Lisp ran or not.
+pub(crate) fn before_then(cx: &mut Leaf<'_>, beg: i64, end: i64, preserve: Option<i64>, prepared: &Prepared,
+                          resume: Resume, caller: &[Value]) -> Next {
+    match before(cx, beg, end, preserve, prepared, resume, caller)? {
+        Entered::Called(step) => Ok(step),
+        Entered::Done(preserve, overlays) => resume.then()(cx, Value::NIL, &[&[preserve, overlays], caller].concat()),
+    }
 }
 
 /// The before entry of an insertion at AT with HOOKS, when it
@@ -130,7 +181,7 @@ pub(crate) fn quiet_before(cx: &mut Leaf<'_>, hooks: Value, at: i64) -> Answer<b
 }
 
 /// The before entry's phases from SAVED's on: a Lisp call to make, or None
-/// once done, with PRESERVE and OVERLAYS in SAVED.
+/// once done, with PRESERVE and OVERLAYS in SAVED and BUFFER held no more.
 fn before_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>> {
     loop {
         let step = match saved[PHASE].integer_value() {
@@ -145,11 +196,11 @@ fn before_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>>
                 Lock::Next => None,
             },
             Some(SIGNAL) => signal(cx, saved)?,
-            Some(DONE) => {
-                cx.change_deactivates_mark(false)?;
+            phase => {
+                if phase == Some(DONE) && !Resume::of(saved[RESUME]).scans_first() { cx.change_deactivates_mark(false)?; }
+                cx.release_hold()?;
                 return Ok(None);
             }
-            _ => return Ok(None),
         };
         if let Some((f, args)) = step {
             return Ok(Some(Step::Call { f, args, then: before_called, saved: std::mem::take(saved) }));
@@ -160,6 +211,7 @@ fn before_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>>
 /// A Lisp call of the before entry has returned VALUE.
 fn before_called(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     let mut saved = saved.to_vec();
+    cx.return_to_buffer(saved[BUFFER])?;
     if saved[PHASE].integer_value() == Some(SIGNALLED) {
         let (preserve, overlays) = cx.pair(value).unwrap_or((value, Value::NIL));
         if saved[PRESERVE] != Value::NIL { saved[PRESERVE] = preserve; }
@@ -171,7 +223,7 @@ fn before_called(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     }
     let mut resumed = vec![saved[PRESERVE], saved[OVERLAYS]];
     resumed.extend_from_slice(&saved[WIDTH..]);
-    Resume::then(saved[RESUME])(cx, Value::NIL, &resumed)
+    Resume::of(saved[RESUME]).then()(cx, Value::NIL, &resumed)
 }
 
 /// `verify_interval_modification`'s hooks: each function of each list with
@@ -252,9 +304,11 @@ fn signal(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value, Vec<V
 // bound by the caller (`romacs--bound-change', for a watched binding).
 // Registers:
 //   [S-PHASE, S-BEG, S-END, S-PRESERVE, BEG-HOLD, END-HOLD, PRESERVE-HOLD,
-//    RESET, ARGS-BEG, ARGS-END, S-OVERLAYS, PAIRS, S-FUNCTIONS, CURRENT, WALK..]
+//    RESET, ARGS-BEG, ARGS-END, S-OVERLAYS, PAIRS, S-FUNCTIONS, CURRENT,
+//    S-BUFFER, WALK..]
 // PAIRS are the overlay hooks not yet started, S-FUNCTIONS the rest of the
 // one running and CURRENT its overlay (`overlay_next' takes them after PAIRS).
+// Each hook is called in S-BUFFER, whichever the one before left current.
 const S_PHASE: usize = 0;
 const S_BEG: usize = 1;
 const BEG_HOLD: usize = 4;
@@ -262,7 +316,8 @@ const RESET: usize = 7;
 const ARGS: usize = 8;
 const S_OVERLAYS: usize = 10;
 const PAIRS: usize = 11;
-const S_WALK: usize = 14;
+const S_BUFFER: usize = 14;
+const S_WALK: usize = 15;
 const S_WIDTH: usize = S_WALK + hook_walk::WIDTH;
 
 const FIRST: i64 = 0;
@@ -281,6 +336,7 @@ fn signal_before_change(cx, beg: Value, end: Value, preserve: Value, first: Valu
     let mut saved = vec![Value::NIL; S_WIDTH];
     saved[S_PHASE] = Value::expect_fixnum(if first == Value::NIL { BEFORE } else { FIRST });
     saved[S_BEG..BEG_HOLD].copy_from_slice(&[beg, end, preserve]);
+    saved[S_BUFFER] = cx.current_buffer()?;
     if first == Value::NIL { saved[S_WALK..].copy_from_slice(walk); }
     let next = signal_run(cx, saved);
     unbound_if_done(cx, next)
@@ -288,7 +344,7 @@ fn signal_before_change(cx, beg: Value, end: Value, preserve: Value, first: Valu
 
 /// A body's step: a `Done` leaves no activation, so what the body bound for
 /// one is unbound here (no Lisp has run since it was bound).
-fn unbound_if_done(cx: &mut Leaf<'_>, next: Next) -> Next {
+pub(super) fn unbound_if_done(cx: &mut Leaf<'_>, next: Next) -> Next {
     if let Ok(Step::Done(_)) = next { cx.unbind_unused()?; }
     next
 }
@@ -359,8 +415,17 @@ fn signal_run(cx: &mut Leaf<'_>, mut saved: Vec<Value>) -> Next {
     }
 }
 
+/// Back in BUFFER after a hook that may have left another current; an error
+/// when it killed BUFFER, whose hook variable then needs no reset at RESET.
+fn back_in(cx: &mut Leaf<'_>, buffer: Value, reset: Value) -> Answer<()> {
+    let back = cx.return_to_buffer(buffer);
+    if back.is_err() && let Some(at) = reset.index_value() { cx.disarm_reset(at); }
+    back
+}
+
 fn signal_called(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let mut saved = saved.to_vec();
+    back_in(cx, saved[S_BUFFER], saved[RESET])?;
     if saved[S_PHASE].integer_value() != Some(OVERLAY) {
         hook_walk::past(cx, &mut saved[S_WALK..]);
     }
@@ -410,9 +475,7 @@ fn before_change(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value
         if let Some(at) = saved[RESET].index_value() { cx.disarm_reset(at); }
     }
     saved[S_PHASE] = Value::expect_fixnum(OVERLAY);
-    // With their buffer killed, BEG and END are no place in the current one.
-    let live = saved[BEG_HOLD].index_value().is_none_or(|at| cx.hold_is_live(at));
-    if live && cx.has_overlays()? {
+    if cx.has_overlays()? {
         let (beg, end) = (fetch(cx, saved, 0)?, fetch(cx, saved, 1)?);
         let pairs: Vec<Value> = cx.overlay_change_hooks(position(beg)?, position(end)?)?.into_iter()
             .map(|(prop, ov)| cx.cons(prop, ov)).collect();
@@ -456,11 +519,14 @@ fn overlay_next(cx: &mut Leaf<'_>, saved: &mut [Value], at: usize) -> Answer<Opt
 // After: signal_after_change.
 //
 // Registers, then the caller's own:
-//   [A-PHASE, A-RESUME, A-BEG, A-END, LENGTH, BEHIND, IN-FRONT, A-OVERLAYS]
+//   [A-PHASE, A-RESUME, A-BEG, A-END, LENGTH, BEHIND, IN-FRONT, A-OVERLAYS,
+//    A-BUFFER]
+// A-BUFFER is the change's: what is left to do after a hook is done there.
 const A_PHASE: usize = 0;
 const A_RESUME: usize = 1;
 const A_BEG: usize = 2;
-const A_WIDTH: usize = 8;
+const A_BUFFER: usize = 8;
+const A_WIDTH: usize = 9;
 
 const DEFER: i64 = 0;
 const DRAIN: i64 = 1;
@@ -480,8 +546,9 @@ pub(crate) fn after(cx: &mut Leaf<'_>, beg: i64, end: i64, length: i64, behind: 
     if !deferred && !cx.after_changes_pending()? && !after_has_lisp(cx, length == 0, behind, in_front, overlays)? {
         return Ok(Entered::Done(Value::NIL, Value::NIL));
     }
+    let buffer = cx.current_buffer()?;
     let mut saved = cx.step_vec(&[Value::expect_fixnum(if deferred { DEFER } else { DRAIN }), resume.code(),
-                                  Value::expect_fixnum(beg), Value::expect_fixnum(end), Value::expect_fixnum(length), behind, in_front, overlays]);
+                                  Value::expect_fixnum(beg), Value::expect_fixnum(end), Value::expect_fixnum(length), behind, in_front, overlays, buffer]);
     saved.extend_from_slice(caller);
     let entered = match after_run(cx, &mut saved)? {
         Some(step) => Entered::Called(step),
@@ -490,6 +557,16 @@ pub(crate) fn after(cx: &mut Leaf<'_>, beg: i64, end: i64, length: i64, behind: 
     // Emptied when a Call took it; still ours when the hooks ran in place.
     cx.give_step_vec(saved);
     Ok(entered)
+}
+
+/// The after entry, with no insert hooks, then RESUME's continuation,
+/// whether Lisp ran or not.
+pub(crate) fn after_then(cx: &mut Leaf<'_>, beg: i64, end: i64, length: i64, overlays: Value,
+                         resume: Resume, caller: &[Value]) -> Next {
+    match after(cx, beg, end, length, Value::NIL, Value::NIL, overlays, resume, caller)? {
+        Entered::Called(step) => Ok(step),
+        Entered::Done(..) => resume.then()(cx, Value::NIL, caller),
+    }
 }
 
 /// The after entry's phases from SAVED's on: a Lisp call to make, or None
@@ -509,7 +586,7 @@ fn after_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>> 
             saved[A_PHASE] = Value::expect_fixnum(AFTER_DONE);
             let Some(args) = after_signal(cx, saved)? else { return Ok(None) };
             // The primitive's last step: its own activation binds.
-            if let Some(result) = Resume::returns(saved[A_RESUME], &saved[A_WIDTH..])
+            if let Some(result) = Resume::of(saved[A_RESUME]).returns(&saved[A_WIDTH..])
                 && bind_inhibition(cx)? {
                 let next = signalled_after(cx, &args, result);
                 cx.give_step_vec(args);
@@ -550,9 +627,12 @@ fn after_has_lisp(cx: &mut Leaf<'_>, insertion: bool, behind: Value, in_front: V
 
 fn after_called(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let mut saved = saved.to_vec();
+    let resume = Resume::of(saved[A_RESUME]);
+    // Not on in the next buffer when a hook killed this one.
+    if resume.edits_on() || saved[A_PHASE].integer_value() != Some(AFTER_DONE) { cx.return_to_buffer(saved[A_BUFFER])?; }
     match after_run(cx, &mut saved)? {
         Some(step) => Ok(step),
-        None => Resume::then(saved[A_RESUME])(cx, Value::NIL, &saved[A_WIDTH..]),
+        None => resume.then()(cx, Value::NIL, &saved[A_WIDTH..]),
     }
 }
 
@@ -561,8 +641,9 @@ fn after_called(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 //
 // Arguments: (BEG END LENGTH BEHIND IN-FRONT OVERLAYS BOUND). Registers:
 //   [T-PHASE, T-BEG, T-END, T-LENGTH, T-BEHIND, T-IN-FRONT, T-RESET,
-//    T-PAIRS, T-FUNCTIONS, T-CURRENT, WALK.., RESULT]
-// RESULT is the value the activation returns once the hooks have run.
+//    T-PAIRS, T-FUNCTIONS, T-CURRENT, WALK.., RESULT, T-BUFFER]
+// RESULT is the value the activation returns once the hooks have run, each
+// in T-BUFFER while it lives.
 const T_PHASE: usize = 0;
 const T_BEG: usize = 1;
 const T_RESET: usize = 6;
@@ -570,7 +651,8 @@ const T_PAIRS: usize = 7;
 const T_FUNCTIONS: usize = 8;
 const T_WALK: usize = 10;
 const T_RESULT: usize = T_WALK + hook_walk::WIDTH;
-const T_WIDTH: usize = T_RESULT + 1;
+const T_BUFFER: usize = T_RESULT + 1;
+const T_WIDTH: usize = T_BUFFER + 1;
 
 const T_HOOK: i64 = 0;
 const T_OVERLAY: i64 = 1;
@@ -589,12 +671,13 @@ fn signal_after_change(cx, beg: Value, end: Value, length: Value, behind: Value,
 
 /// `signal_after_change`'s hooks with ARGS (BEG END LENGTH BEHIND IN-FRONT
 /// OVERLAYS), `inhibit-modification-hooks` bound for this activation,
-/// which then returns RESULT.
+/// which then returns RESULT with the buffer current that is now.
 fn signalled_after(cx: &mut Leaf<'_>, args: &[Value], result: Value) -> Next {
+    cx.hold_current_buffer();
     let mut saved = cx.step_vec(&[Value::NIL; T_WIDTH]);
     saved[T_PHASE] = Value::expect_fixnum(T_HOOK);
     saved[T_BEG..T_RESET].copy_from_slice(&args[..5]);
-    (saved[T_PAIRS], saved[T_RESULT]) = (args[5], result);
+    (saved[T_PAIRS], saved[T_RESULT], saved[T_BUFFER]) = (args[5], result, cx.current_buffer()?);
     let hook = cx.known_symbol(Known::AfterChangeFunctions);
     if let Some(w) = hook_walk::start(cx, hook)? {
         saved[T_WALK..T_RESULT].copy_from_slice(&w);
@@ -634,7 +717,9 @@ fn after_hooks(cx: &mut Leaf<'_>, mut saved: Vec<Value>) -> Next {
 
 fn hooks_called(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let mut saved = cx.step_vec(saved);
-    if saved[T_PHASE].integer_value() == Some(T_HOOK) {
+    if back_in(cx, saved[T_BUFFER], saved[T_RESET]).is_err() {
+        saved[T_PHASE] = Value::expect_fixnum(T_DONE);
+    } else if saved[T_PHASE].integer_value() == Some(T_HOOK) {
         hook_walk::past(cx, &mut saved[T_WALK..T_RESULT]);
     }
     after_hooks(cx, saved)

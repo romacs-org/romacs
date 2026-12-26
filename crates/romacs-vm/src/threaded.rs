@@ -34,6 +34,7 @@ mod frames;
 mod lend;
 mod poll;
 mod trace;
+mod propagated;
 mod unwind;
 mod signal_handlers;
 
@@ -64,9 +65,10 @@ use symbols::{SYMBOL_ENTRIES, SymbolEntry};
 use trace::{pop_fast_frame, pop_slow_frame, ret_needs_slow, ret_slow};
 use unwind::{Control, ControlKind, call_debugger, fail, native_stack_failure, raise, routed, signal_hook};
 
-pub(crate) use entry::{ParkedEngine, execute, execute_args, resume_parked};
+pub(crate) use entry::{ParkedEngine, execute_args, resume_parked};
 pub(crate) use frames::{Frame, Suspended, WINDOW, register_tops};
 pub(crate) use program::Program;
+pub(crate) use propagated::Propagated;
 pub(crate) use unwind::Escape;
 
 pub(crate) use signal_handlers::{Guarded, member as conditions_member, SignalHandler};
@@ -244,7 +246,8 @@ fn execute_args_inner(vm: &mut Vm, entry: Entry<'_>, native_floor: usize, once: 
     vm.mutator.execution_fatal = false;
     let mut engine = Engine::empty(vm, native_floor);
     let (marks, mut next_frame, mut value) = match entry {
-        Entry::Call(function, args) => {
+        Entry::Call(function, args, propagate) => {
+            engine.propagate = propagate;
             let marks = entry::start(&mut engine, function, args, once)?;
             let regs = engine.regs;
             let quit = entry::poll(&mut engine, gc.by_ref());

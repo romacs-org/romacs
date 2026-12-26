@@ -10,6 +10,8 @@
   (require 'romacs-agent)
   (require 'romacs-agent-log))
 
+(require 'romacs-agent-log-test-page)
+
 (defmacro romacs-agent-log-fit-tests--with (columns &rest body)
   "BODY in a chat whose windows leave COLUMNS (a variable `width' BODY may
 set), `draw' drawing an event and `seen' giving the transcript's lines as
@@ -68,6 +70,7 @@ they show."
 (ert-deftest romacs-agent-log-fit-a-tool-row-is-one-line-at-any-width ()
   (romacs-agent-log-fit-tests--with 42
     (romacs-agent-log-fit-tests--calls #'draw)
+    (romacs-agent-log-test-unfold)
     (cl-flet ((rows () (cl-remove-if-not (lambda (line) (string-match-p "cat\\|ls b" line)) (seen))))
       (let ((drawn (rows)) (whole (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
         (should (= (length drawn) 3))
@@ -102,10 +105,12 @@ they show."
                 (draw :type 'thinking :text (string-join (make-list 40 "word") " "))
                 (draw :type 'message-end)))
       (all)
-      (let ((live (seen)))
-        (romacs-agent-log--writing (delete-region (point-min) romacs-agent-log--end))
+      (romacs-agent-log-test-unfold)
+      (let ((live (cdr (seen))))
+        (romacs-agent-log--clear)
         (romacs-agent-log--draw-above session nil #'all)
-        (should (equal (seen) live))))))
+        (romacs-agent-log-test-unfold)
+        (should (equal (cdr (seen)) live))))))
 
 ;; Defect: a plan's steps were cut once, to the width they were drawn at.
 (ert-deftest romacs-agent-log-fit-a-plan-s-steps-follow-the-width ()
@@ -128,19 +133,19 @@ they show."
       (draw :type 'thinking :text (substring thought 50))
       (draw :type 'thinking :text "\n\nA second paragraph.")
       (draw :type 'message-end)
-      (should (string-suffix-p " a reflink…" (car (seen))))
+      (should (string-suffix-p " a reflink…" (cadr (seen))))
       (setq width 80)
       (romacs-agent-log-fit)
-      (should (string-suffix-p " on this file system…" (car (seen))))
+      (should (string-suffix-p " on this file system…" (cadr (seen))))
       ;; One opened stays open at another width.
-      (goto-char (point-min))
+      (romacs-agent-log-test-unfold)
       (romacs-agent-log-open)
       (setq width 27)
       (romacs-agent-log-fit)
-      (should (= (length (seen)) 2))
+      (should (= (length (seen)) 3))
       (romacs-agent-log-open)
-      (should (equal (length (seen)) 1))
-      (should (string-suffix-p " a reflink…" (car (seen)))))))
+      (should (equal (length (seen)) 2))
+      (should (string-suffix-p " a reflink…" (cadr (seen)))))))
 
 ;; Defect: four options had to change together for a wider page.
 (ert-deftest romacs-agent-log-fit-one-option-widens-the-page ()
@@ -152,10 +157,11 @@ they show."
               (romacs-agent-log-fit-tests--calls #'draw)
               (draw :type 'thinking :text (string-join (make-list 40 "word") " "))
               (draw :type 'message-end)
+              (romacs-agent-log-test-unfold)
               (dolist (columns '(100 60))
                 (setopt romacs-agent-log-width columns)
                 (should (= romacs-measure columns))
-                (let ((widths (mapcar #'string-width (seen))))
+                (let ((widths (mapcar #'string-width (cdr (seen)))))
                   (should (< (- columns 6) (nth 0 widths) columns))
                   (should (< (- columns 6) (car (last widths)) columns)))
                 (should (= (string-width (romacs-agent-log--live-line (make-string 300 ?x))) (- columns 6)))))

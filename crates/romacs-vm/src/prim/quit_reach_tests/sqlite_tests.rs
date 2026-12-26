@@ -114,7 +114,7 @@ fn sqlite_never_quits_with_its_write_kept() {
         let Some(value) = value else {
             assert_eq!(shown, Err(true), "{name}, asked before the halt: it quits");
             assert!(!signal.due(), "{name}: the quit took the press");
-            vm.mutator.quit_unwinding = false;
+            vm.mutator.quit_ends();
             vm.mutator.propagated_escape = None;
             assert_eq!(vm.eval_source("(equal (sqlite-select db \"SELECT count(*) FROM dst\") '((0)))").unwrap().display().unwrap(), "t", "{name}: the write was rolled back");
             continue;
@@ -123,7 +123,7 @@ fn sqlite_never_quits_with_its_write_kept() {
         assert!(signal.due(), "{name}: the press waits for the next poll");
         assert!(vm.eval_source_raw("(sqlite-select db \"SELECT count(*) FROM dst\")").is_err(), "{name}: the form after the call quits");
         assert!(!signal.due(), "{name}: that form took the press");
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         vm.mutator.propagated_escape = None;
         assert_eq!(vm.eval_source(&format!("(equal (sqlite-select db \"SELECT count(*) FROM dst\") '(({rows})))")).unwrap().display().unwrap(), "t", "{name}: the write was kept");
     }
@@ -164,7 +164,7 @@ fn a_sqlite_error_with_a_press_waiting_is_itself() {
         assert!(signal.due(), "{name}: the press waits for the next poll");
         assert!(vm.eval_source_raw("(sqlite-select db \"SELECT count(*) FROM t\")").is_err(), "{name}: the form after the call quits");
         assert!(!signal.due(), "{name}: that form took the press");
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         vm.mutator.propagated_escape = None;
         assert_eq!(vm.eval_source("(equal (sqlite-select db \"SELECT count(*) FROM t\") '((1)))").unwrap().display().unwrap(), "t", "{name}: the first row was kept");
     }
@@ -210,7 +210,7 @@ fn a_sqlite_interrupt_not_the_handler_s_is_an_error() {
         }
         assert!(signal.due(), "{name}: the press waits for the next poll");
         assert!(vm.eval_source_raw("(sqlite-select db \"SELECT 1\")").is_err(), "{name}: the form after the call quits");
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         vm.mutator.propagated_escape = None;
     }
 }
@@ -253,7 +253,7 @@ fn a_sqlite_batch_s_stop_is_each_step_s_own() {
         assert!(!quit_signalled(&mut vm, &outcome), "{name}: the later step's own interrupt");
         assert_eq!(outcome.as_ref().map(|v| vm.display(*v).unwrap_or_default()).ok().as_deref(), Some(expected), "{name}");
         assert!(signal.due(), "{name}: the press waits for the next form");
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
     }
 }
 
@@ -285,7 +285,7 @@ fn sqlite_batch_prepare_error_preserves_a_pending_press() {
         assert!(signal.due());
         assert!(vm.eval_source_raw("t").is_err());
         assert!(!signal.due());
-        vm.mutator.quit_unwinding = false;
+        vm.mutator.quit_ends();
         vm.mutator.propagated_escape = None;
         assert_eq!(eval(&mut vm, "(sqlite-select db \"SELECT * FROM t\")"), Value::NIL);
     }

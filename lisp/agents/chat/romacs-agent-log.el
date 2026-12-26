@@ -394,10 +394,6 @@ the session."
     (goto-char (romacs-agent-log-ask-start next))
     (recenter)))
 
-(defun romacs-agent-log--entry-hidden-p (pos)
-  "Whether the entry at POS is hidden reasoning."
-  (and (get-text-property pos 'romacs-agent-log-thinking) (invisible-p pos)))
-
 (defun romacs-agent-log--move (n)
   "Move to the Nth visible entry from point (back when N is negative)."
   (let ((pos (point)))
@@ -405,16 +401,16 @@ the session."
       (setq pos (if (> n 0)
                     (let ((next (next-single-property-change pos 'romacs-agent-log-entry)))
                       (while (and next (or (not (get-text-property next 'romacs-agent-log-entry))
-                                           (romacs-agent-log--entry-hidden-p next)))
+                                           (romacs-agent-log-work-hidden-p next)))
                         (setq next (next-single-property-change next 'romacs-agent-log-entry)))
                       (or next pos))
                   (let ((prev (previous-single-property-change pos 'romacs-agent-log-entry nil (point-min))))
                     (while (and (> prev (point-min))
                                 (or (not (get-text-property prev 'romacs-agent-log-entry))
-                                    (romacs-agent-log--entry-hidden-p prev)))
+                                    (romacs-agent-log-work-hidden-p prev)))
                       (setq prev (previous-single-property-change prev 'romacs-agent-log-entry nil (point-min))))
                     (if (and (get-text-property prev 'romacs-agent-log-entry)
-                             (not (romacs-agent-log--entry-hidden-p prev)))
+                             (not (romacs-agent-log-work-hidden-p prev)))
                         prev pos)))))
     (goto-char (min pos romacs-agent-log--end))))
 
@@ -539,9 +535,10 @@ When MODE is one of those symbols, set it directly."
     buffer))
 
 (defun romacs-agent-log-open ()
-  "Open the thread, earlier turns, journal view, reasoning, tool, or link at point."
+  "Open the work, thread, earlier turns, journal, reasoning, tool or link at point."
   (interactive nil romacs-agent-log-mode)
-  (cond ((get-text-property (point) 'romacs-agent-log-delegated-thread)
+  (cond ((romacs-agent-log-work-toggle (point)))
+        ((get-text-property (point) 'romacs-agent-log-delegated-thread)
          (romacs-agent-log--open-delegated-thread (get-text-property (point) 'romacs-agent-log-delegated-thread)))
         ((get-text-property (point) 'romacs-agent-log-earlier) (romacs-agent-log-earlier))
         ((get-text-property (point) 'romacs-agent-log-journal)

@@ -465,13 +465,13 @@ impl Vm {
                 // caller to defer to the form's reach (`expansion_failed`)
                 // or carry on, not to be dropped for a retry that loads the
                 // file again behind it.
-                if self.mutator.quit_unwinding {
+                if self.mutator.quit_marks.unwinding {
                     return Err(error);
                 }
                 // Any other: compilation fails here with the load's condition as text;
                 // its structured escape belongs to no engine and must not
                 // outlive this request (it would replace a later signal).
-                return Err(match self.mutator.propagated_escape.take() {
+                return Err(match self.take_escape() {
                     Some(threaded::Escape::Signal(condition, data)) => self.condition_text(condition, data),
                     Some(threaded::Escape::Error { object, .. }) => {
                         self.retire_thrown_no_catch(object);
@@ -520,16 +520,11 @@ impl Vm {
         // sees. Keep it structured instead of flattening it to text.
         // Eager expansion can also run inside `eval`: its Lisp condition
         // must cross back to the calling engine, not become plain text.
-        self.mutator.propagate_next = true;
         // REENTRY(call_macro_expander, clean): FUNCTION and the arguments are the call's own, rooted by it
         let value = self.call_macro_expander(function, arguments);
-        self.mutator.propagate_next = false;
         self.mutator.expanding.pop();
-        value.map_err(|error| match &self.mutator.propagated_escape {
-            Some(threaded::Escape::Signal(condition, data)) => {
-                let (condition, data) = (*condition, *data);
-                self.condition_text(condition, data)
-            }
+        value.map_err(|error| match self.pending_escape() {
+            Some(&threaded::Escape::Signal(condition, data)) => self.condition_text(condition, data),
             _ => error,
         })
     }

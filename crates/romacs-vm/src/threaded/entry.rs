@@ -1,7 +1,7 @@
 //! Native entry, register file ownership, parking and return to the caller.
 use super::{
     Code, Eng, Engine, Escape, Form, Gc, Inst, K_FUNCTION, K_RES, NameMap, Orch,
-    Program, Result, SYMBOL_ENTRIES, SymbolEntry, Value, Vm, WINDOW, backtrace, call_window,
+    Program, Propagated, Result, SYMBOL_ENTRIES, SymbolEntry, Value, Vm, WINDOW, backtrace, call_window,
     eval_depth, execute_args_inner, file_limit, lend, orchestrate,
 };
 use super::poll::interrupt_quit;
@@ -58,11 +58,12 @@ impl Vm {
         // watchers: it sees the leaf's frame, whichever way it came.
         // REENTRY(leaf_lisp, rooted): FUNCTION and ARGS, on the native stack, become the trampoline's registers at its entry, before anything can collect
         self.leaf_lisp(|vm| {
-            vm.mutator.propagate_next = true;
-            // REENTRY(execute_args_once, suspended): the caller set its engine aside; ARGS become the callee's registers before it can collect
-            let result = execute_args_once(vm, trampoline, registers);
-            vm.mutator.propagate_next = false;
-            result
+            // A spare it runs on goes straight back to the spares, as
+            // `end_nested_execution` follows. Any other run on a spare leaves
+            // it the current program, as the next run of a nesting (a load's
+            // next form) takes it, and a collection keeps its code.
+            // REENTRY(execute_entry, suspended): the caller set its engine aside; ARGS become the callee's registers before it can collect
+            execute_entry(vm, Entry::Call(trampoline, registers, true), true)
         })
     }
     /// RUN, which runs Lisp for the leaf a site is running: the caller's
@@ -73,8 +74,6 @@ impl Vm {
         self.with_site_leaf(|vm| {
             let out = vm.with_suspended_stack(|vm| {
                 vm.mutator.propagated_escape = None;
-                vm.mutator.propagated_escape_hooked = false;
-                vm.mutator.propagated_eval_depth = None;
                 run(vm)
             });
             vm.end_nested_execution();
@@ -115,10 +114,8 @@ impl Vm {
     pub(crate) fn run_aftermath(&mut self, runner: Value, propagate: bool) -> Result<Value> {
         let trampoline = self.reader_trampoline(0)?;
         self.mutator.aftermath_runs += 1;
-        self.mutator.propagate_next = propagate;
         // REENTRY(execute_args, clean): the runner is an interned symbol and nothing else is held
-        let outcome = execute_args(self, trampoline, &[runner]);
-        self.mutator.propagate_next = false;
+        let outcome = execute_args(self, trampoline, &[runner], propagate);
         self.mutator.aftermath_runs -= 1;
         outcome
     }
@@ -165,7 +162,7 @@ impl Vm {
     /// next nested run instead of reallocating, refilling and relowering.
     pub(super) fn end_nested_execution(&mut self) {
         // A run that ends its nesting at once gave its spare back itself
-        // (`execute_args_once`): nothing is here.
+        // (`Vm::reader_call`): nothing is here.
         if self.mutator_rest.execution.registers.is_empty() && self.mutator_rest.execution.holds_nothing() {
             return;
         }
@@ -184,37 +181,18 @@ impl Vm {
     pub(crate) fn programs_mut(&mut self) -> impl Iterator<Item = &mut Program> {
         every_program!(self, values_mut, iter_mut, mut)
     }
-
-    pub(crate) fn pending_eval_escape(&self) -> Option<(Value, Value)> {
-        match self.mutator.propagated_escape.as_ref() {
-            Some(Escape::Signal(condition, data)) => Some((*condition, *data)),
-            Some(Escape::Error { condition, object, .. }) => self.cons_pair(*object).ok().map(|(_, data)| (*condition, data)),
-            _ => None,
-        }
-    }
 }
 
-pub(crate) fn execute(vm: &mut Vm, function: usize) -> Result<Value> {
-    // REENTRY(execute_args, clean): a tail call
-    execute_args(vm, function, &[])
-}
-pub(crate) fn execute_args(vm: &mut Vm, function: usize, args: &[Value]) -> Result<Value> {
-    execute_args_as(vm, function, args, false)
-}
-/// `execute_args` for a run its caller ends the nesting of at once
-/// (`Vm::reader_call`, whose `end_nested_execution` follows): a spare it runs
-/// on goes straight back to the spares. Any other run on a spare leaves it
-/// the current program, as the next run of a nesting (a load's next form)
-/// takes it, and a collection keeps its code.
-fn execute_args_once(vm: &mut Vm, function: usize, args: &[Value]) -> Result<Value> {
-    execute_args_as(vm, function, args, true)
-}
-fn execute_args_as(vm: &mut Vm, function: usize, args: &[Value], once: bool) -> Result<Value> {
-    execute_entry(vm, Entry::Call(function, args), once)
+/// FUNCTION run on ARGS. With PROPAGATE an escape it leaves uncaught waits in
+/// `propagated_escape` for the caller, else it is only the error's text.
+pub(crate) fn execute_args(vm: &mut Vm, function: usize, args: &[Value], propagate: bool) -> Result<Value> {
+    // REENTRY(execute_entry, clean): a tail call
+    execute_entry(vm, Entry::Call(function, args, propagate), false)
 }
 /// Resume PARKED on what woke its wait (`park.rs`): `Value::UNBOUND` when
 /// it parked again (`MutatorRest::parked_engine`).
 pub(crate) fn resume_parked(vm: &mut Vm, parked: Box<ParkedEngine>, woke: std::result::Result<Vec<i16>, i32>) -> Result<Value> {
+    // REENTRY(execute_entry, clean): a tail call
     execute_entry(vm, Entry::Resume(parked, woke), false)
 }
 fn execute_entry(vm: &mut Vm, entry: Entry<'_>, once: bool) -> Result<Value> {
@@ -235,9 +213,7 @@ fn execute_args_on(vm: &mut Vm, entry: Entry<'_>, floor: usize, once: bool) -> R
     let result = if vm.check_eval_depth().is_err() {
         let condition = vm.intern("excessive-lisp-nesting");
         let data = vm.list_value(&[Value::integer(vm.mutator.eval_depth).expect("representable eval depth")]);
-        vm.mutator.propagated_escape = Some(Escape::Signal(condition, data));
-        vm.mutator.propagated_escape_hooked = false;
-        vm.mutator.propagated_eval_depth = Some(vm.mutator.eval_depth);
+        vm.mutator.propagated_escape = Some(Propagated::refused(Escape::Signal(condition, data), vm.mutator.eval_depth));
         Err("Lisp nesting exceeds `max-lisp-eval-depth'".into())
     } else {
         // An entry runs: no world is captured (`world_quiescent`). A caught
@@ -254,7 +230,7 @@ fn execute_args_on(vm: &mut Vm, entry: Entry<'_>, floor: usize, once: bool) -> R
 /// Obtain the register file and lowered code for this entry: the VM's
 /// current program, or, in a run nested in one (whose registers are set
 /// aside), a spare (true), which a single-entry run gives straight back
-/// (`execute_args_once`).
+/// (`Vm::reader_call`).
 /// A failed lowering returns the program to the VM for its next entry.
 fn lower_entry_program(vm: &mut Vm, function: usize) -> Result<(Program, bool)> {
     let rest = &mut vm.mutator_rest;
@@ -284,10 +260,11 @@ fn lower_entry_program(vm: &mut Vm, function: usize) -> Result<(Program, bool)> 
     Ok((program, spare))
 }
 
-/// What an engine run starts from: FUNCTION called on ARGS, or an engine
+/// What an engine run starts from: FUNCTION called on ARGS, its escape the
+/// caller's when PROPAGATE (`execute_args`), or an engine
 /// parked at a `Step::Park` resumed on what woke its wait (`park.rs`).
 pub(super) enum Entry<'x> {
-    Call(usize, &'x [Value]),
+    Call(usize, &'x [Value], bool),
     Resume(Box<ParkedEngine>, std::result::Result<Vec<i16>, i32>),
 }
 /// What the driver marks at an engine's entry and gives back as it ends.
@@ -405,7 +382,6 @@ pub(super) fn start(engine: &mut Engine<'_>, function: usize, args: &[Value], on
     };
     let depth_base = vm.mutator.eval_depth;
     engine.set_depth(marks.frames_base, depth_base, 0);
-    engine.propagate = std::mem::take(&mut engine.vm.mutator.propagate_next);
     engine.stack_used = stack_used;
     engine.used_limit = used_limit;
     engine.code = program.code;
@@ -525,7 +501,7 @@ pub(super) fn finish(engine: &mut Engine<'_>, marks: Marks, mut value: Value, mu
 /// The program a finished engine ran, its file given back with how far its
 /// run wrote (`Program::dirty`, cleared by the next collection): back among
 /// the spares when it ends its nesting at once (`give_back`,
-/// `execute_args_once`), else the VM's current program.
+/// `Vm::reader_call`), else the VM's current program.
 fn put_back_program(engine: &mut Engine<'_>, give_back: bool) {
     // Every write raises `stack_used` (frames, continuation layouts, apply's
     // spreads): the file goes back with that extent (`Registers::leave`).

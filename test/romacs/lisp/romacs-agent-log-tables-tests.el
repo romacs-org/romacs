@@ -10,6 +10,8 @@
   (require 'romacs-agent)
   (require 'romacs-agent-log))
 
+(require 'romacs-agent-log-test-page)
+
 (defmacro romacs-agent-log-tables-tests--with (width &rest body)
   "BODY in a chat whose windows leave WIDTH columns (a variable `width'
 BODY may set), its events drawn by `draw', a reply by `reply'."
@@ -224,7 +226,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
       (romacs-agent-log-fit)
       (let* ((beg (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
              (end (next-single-property-change beg 'romacs-agent-log-table)))
-        (should (= beg (point-min)))
+        (should (= beg (save-excursion (romacs-agent-log-test-unfold) (point))))
         (should-not (text-property-not-all end romacs-agent-log--end 'romacs-block nil))
         ;; Its header is ruled below, from edge to edge.
         (goto-char beg)
@@ -236,8 +238,8 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (forward-line 1)
         (should-not (get-text-property (point) 'romacs-block))
         (romacs-agent-log-tables-restore beg end)
-        (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
-        (should-not (text-property-not-all (point-min) romacs-agent-log--end 'display nil))))))
+        (should-not (text-property-not-all beg romacs-agent-log--end 'romacs-block nil))
+        (should-not (text-property-not-all beg romacs-agent-log--end 'display nil))))))
 
 ;; Defect: rows sharing one value are one box, with a line under the last alone.
 (ert-deftest romacs-agent-log-tables-each-row-but-the-last-has-a-line-of-its-own ()
@@ -711,7 +713,7 @@ old text is deleted."
       (romacs-agent-log--separator t)
       (reply source)
       (romacs--run-window-change-functions)
-      (let ((before (filter-buffer-substring (point-min) romacs-agent-log--end)))
+      (let ((before (filter-buffer-substring (progn (romacs-agent-log-test-unfold) (point)) romacs-agent-log--end)))
         (should (equal before (concat source "\n")))
         (goto-char (point-min))
         (when held (search-forward "quit-c"))
@@ -734,7 +736,7 @@ old text is deleted."
             (setq limit (1- limit))
             (timer-event-handler romacs-agent-log-fit--timer))
           (should-not (bound-and-true-p romacs-agent-log-fit--next)))
-        (let* ((after (filter-buffer-substring (point-min) romacs-agent-log--end))
+        (let* ((after (filter-buffer-substring (progn (romacs-agent-log-test-unfold) (point)) romacs-agent-log--end))
                (copies (count-matches "quit-copy" (point-min) romacs-agent-log--end)))
           (message "before chars=%S after=%S transcript copies=%S" (length before) (length after) copies)
           (should (= copies 1))
