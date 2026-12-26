@@ -26,11 +26,11 @@
 
 ;; SMELL(signal): only a caller of ours can name two endpoints that git cannot compare.
 (defun vc-git--change-args (base target)
-  "The arguments after `git diff' comparing BASE with TARGET."
+  "The arguments after `vc-git--change-diff' comparing BASE with TARGET."
   (let* ((reverse (> (vc-git--change-rank base) (vc-git--change-rank target)))
          (from (or (if reverse target base) vc-git--empty-tree))
          (to (if reverse base target)))
-    (append (and reverse '("-R"))
+    (append (and reverse '("-R" "--src-prefix=b/" "--dst-prefix=a/")) ; -R swaps them back.
             (pcase (cons from to)
               (`(:index . :worktree) nil)
               (`(,(pred stringp) . :worktree) (list from))

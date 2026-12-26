@@ -43,8 +43,8 @@ against the working tree.")
   (should (equal (vc-git--change-args "HEAD" :index) '("--cached" "HEAD")))
   (should (equal (vc-git--change-args :index :worktree) nil))
   (should (equal (vc-git--change-args nil "B") (list vc-git--empty-tree "B")))
-  (should (equal (vc-git--change-args :worktree "HEAD") '("-R" "HEAD")))
-  (should (equal (vc-git--change-args :index "HEAD") '("-R" "--cached" "HEAD"))))
+  (should (equal (vc-git--change-args :worktree "HEAD") '("-R" "--src-prefix=b/" "--dst-prefix=a/" "HEAD")))
+  (should (equal (vc-git--change-args :index "HEAD") '("-R" "--src-prefix=b/" "--dst-prefix=a/" "--cached" "HEAD"))))
 
 (defconst vc-git-change-tests--patches
   "diff --git a/bin.dat b/bin.dat
@@ -189,6 +189,16 @@ new mode 100755
                                           (lambda (out error) (setq patch (and out (with-current-buffer out (buffer-string))))
                                             (funcall k error)))))
         (should (string-match-p "^\\+fresh$" patch))))
+    ;; From the files back to a revision, git's -R names them no other way.
+    (pcase-let ((`((,patch . ,files) ,error)
+                 (vc-git-change-tests--await
+                  (lambda (k) (vc-git-change-patches
+                               root :worktree "HEAD"
+                               (lambda (out spans error)
+                                 (funcall k (cons (with-current-buffer out (buffer-string)) (mapcar #'car spans)) error)))))))
+      (should-not error)
+      (should (equal files '("a.txt")))
+      (should (string-match-p "^\\+\\+\\+ b/a.txt\n.*\n one\n-two$" patch)))
     (pcase-let ((`(,ids ,error) (vc-git-change-tests--await
                                  (lambda (k) (vc-git-change-parent root "HEAD" k)))))
       (should-not error)
