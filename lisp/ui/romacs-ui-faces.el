@@ -103,7 +103,10 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
   "The heading of a section of a page.")
 
 (defface romacs-ui-caption '((t :inherit romacs-ui-muted :height 0.9))
-  "A quiet line of a page, and the keys beside an item.")
+  "A quiet line of a page.")
+
+(defface romacs-ui-caption-key '((t :inherit romacs-ui-card-note :height 0.9))
+  "The keys beside an item of a page, on its card: quieter than its name.")
 
 (defface romacs-ui-note '((t :inherit romacs-layer-glow))
   "Text in the note tone: an aside's, legible on its card.")
@@ -489,10 +492,14 @@ its fill, and a hairline a third of the way to INK."
 (defun romacs-ui-faces--with-note (colours surfaces)
   "SURFACES, faces and their attributes, and what COLOURS make of small
 text legible on each: `romacs-ui-card-note', the text a step toward the
-background, and `romacs-ui-card-key'."
+background, `romacs-ui-caption-key', less than half of that, and
+`romacs-ui-card-key'."
   (let ((on (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)))
     `((romacs-ui-card-note
        :foreground ,(romacs-ui-faces--quiet (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.35) colours on))
+      (romacs-ui-caption-key
+       :height 0.9
+       :foreground ,(romacs-ui-faces--quiet (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.15) colours on))
       (romacs-ui-card-key :weight semibold :foreground ,(romacs-ui-faces--on (plist-get colours :accent) on 4.5))
       ,@surfaces)))
 
@@ -540,17 +547,20 @@ the way to the background, where that is seen."
   "The least the fill of a selected card stands off what it is on where it has
 no outline to say so, on a dark theme: a light one's goes the other way.")
 
-(defconst romacs-ui-faces--unfocused-edge 1.9
-  "The least its outline, which a chip has, stands off that fill: seen, and far
-from the text's own colour, which is the outline where the focus is.")
+(defconst romacs-ui-faces--unfocused-edge '(2.4 . 1.9)
+  "The least its outline, which a chip has, stands off that fill, on a dark
+theme and on a light one: seen, and far from the text's own colour, which is
+the outline where the focus is.")
 
 (defun romacs-ui-faces--unfocused (colours)
   "The attributes of the box at point of a window without the focus."
   (let* ((lifted (romacs-ui-faces--selected-fill colours nil)) (glass (or (plist-get colours :glass) (plist-get colours :bg)))
-         (fill (if (romacs-ui-faces-light-p (plist-get colours :bg)) lifted
+         (light (romacs-ui-faces-light-p (plist-get colours :bg)))
+         (fill (if light lifted
                  (romacs-ui-faces--on lifted (list glass) romacs-ui-faces--unfocused-step))))
     (list 'romacs-ui-surface-selected-unfocused :background fill
-          :foreground (romacs-ui-faces--on (romacs-ui-faces--hairline colours) (list fill) romacs-ui-faces--unfocused-edge))))
+          :foreground (romacs-ui-faces--on (romacs-ui-faces--hairline colours) (list fill)
+                                           (funcall (if light #'cdr #'car) romacs-ui-faces--unfocused-edge)))))
 
 (defun romacs-ui-faces--selected (colours)
   "The attributes of the box at point from COLOURS, plain and in each tone

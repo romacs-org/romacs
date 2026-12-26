@@ -135,7 +135,7 @@ Each row has a box of its own, for a selection to lie in the card."
     (propertize (romacs-page--with-note
                  (if (member keys '(nil "")) title
                    (concat title (make-string (- column (string-width title)) ?\s)
-                           (romacs-page--styled keys 'romacs-ui-caption)))
+                           (romacs-page--styled keys 'romacs-ui-caption-key)))
                  (concat (romacs-page--note item) "\n") 'romacs-page--growth)
                 'romacs-block (romacs-ui-inner-row (list key (romacs-page-item-id item))) 'line-prefix stand 'wrap-prefix stand
                 'romacs-page-stop (and (romacs-page-item-action item) 'row))))
@@ -143,7 +143,7 @@ Each row has a box of its own, for a selection to lie in the card."
 (defun romacs-page--rows (items key)
   "ITEMS as the rows of one card, the section KEY's.
 Their keys are in one column, after the longest name."
-  (let ((column (+ 2 (seq-max (mapcar (lambda (item) (string-width (romacs-page--title item))) items)))))
+  (let ((column (+ 3 (seq-max (mapcar (lambda (item) (string-width (romacs-page--title item))) items)))))
     (mapcar (lambda (item)
               (romacs-ui-block (romacs-ui-on-block (romacs-page--live (romacs-page--row item key column) item)
                                                    (romacs-ui-rows-card (list 'card key)))

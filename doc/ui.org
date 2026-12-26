@@ -853,7 +853,8 @@ Mail's home is one.  A mode turns on =romacs-page-mode=, sets
   that comes late, =romacs-page-goto-from= moves what was not moved since.
 
 Its spaces are =romacs-ui-spaces=, by name, and its headings and quiet lines
-are in =romacs-ui-heading= and =romacs-ui-caption=.
+are in =romacs-ui-heading= and =romacs-ui-caption=, its keys in
+=romacs-ui-caption-key=.
 
 ** Blocks
 

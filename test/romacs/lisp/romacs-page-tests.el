@@ -196,7 +196,7 @@
   (romacs-page-tests--with
       (list (romacs-page-section 'days "Days" 'rows (list (romacs-page-item 1 "May" :key "j m" :note "3") (romacs-page-item 2 "June")
                                                           (romacs-page-item 3 "September" :key "j s"))))
-    (should (equal (buffer-string) "Days\nMay        j m · 3\nJune\nSeptember  j s\n"))))
+    (should (equal (buffer-string) "Days\nMay         j m · 3\nJune\nSeptember   j s\n"))))
 
 ;; Defects: a key that costs all of a long line, of many chips, or of long
 ;; ones, whose notes, signs and the spaces around them are in it too.
