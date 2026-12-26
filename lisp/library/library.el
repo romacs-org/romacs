@@ -330,6 +330,10 @@ For the hook of a mode whose files are items however they are opened."
 (defconst library--unlinked '(handler parts part parts-count duration pages front-context-string rear-context-string)
   "What of a place no link says: what to run, how far it is, and its text.")
 
+(defconst library--fields-regexp
+  (let ((field "[a-z-]+=\\(?:[^%&]\\|%[[:xdigit:]]\\{2\\}\\)*")) (format "\\`%s\\(?:&%s\\)*\\'" field field))
+  "What the fields of a well formed link match, case and all.")
+
 (defun library--fields (place path)
   "What of PLACE in the item at PATH a link holds: its short fields."
   (mapconcat (pcase-lambda (`(,field . ,value))
@@ -342,21 +346,28 @@ For the hook of a mode whose files are items however they are opened."
                          (library-scan-swap place path library-scan-mark))
              "&"))
 
+(defun library--read-fields (fields)
+  "What a link's FIELDS say, in their order: ((NAME . TEXT)...), all strings.
+What is no NAME=VALUE is passed over."
+  (cl-loop for field in (split-string fields "&" t)
+           when (string-match "\\`\\([a-z-]+\\)=\\(.*\\)" field)
+           collect (cons (match-string 1 field)
+                         (decode-coding-string (url-unhex-string (match-string 2 field) t) 'utf-8))))
+
 (defun library--with-fields (place fields path)
   "PLACE of the item at PATH, with those a link's FIELDS name as they say."
   ;; The text about the place it was left is not about this one.
   (setq place (seq-remove (lambda (cell) (memq (car cell) '(front-context-string rear-context-string))) place))
-  (dolist (field (split-string fields "&" t) place)
-    (when (string-match "\\`\\([a-z-]+\\)=\\(.*\\)" field)
-      (let* ((name (intern (match-string 1 field))) (text (decode-coding-string (url-unhex-string (match-string 2 field) t) 'utf-8))
-             (value (cond ((string-match-p "\\`-?[0-9.]+\\'" text) (string-to-number text))
-                          ((string-prefix-p "./" text) (concat path (substring text 2)))
-                          (t text))))
-        (when (and (eq name 'filename) (not (member value (alist-get 'parts place))))
-          (user-error "It has no part %s" (file-name-nondirectory value)))
-        ;; A note names a place in the item, and nothing to run.
-        (unless (or (memq name library--unlinked) (eq name 'location))
-          (setf (alist-get name place) value))))))
+  (pcase-dolist (`(,name . ,text) (library--read-fields fields) place)
+    (let* ((name (intern name))
+           (value (cond ((string-match-p "\\`-?[0-9.]+\\'" text) (string-to-number text))
+                        ((string-prefix-p "./" text) (concat path (substring text 2)))
+                        (t text))))
+      (when (and (eq name 'filename) (not (member value (alist-get 'parts place))))
+        (user-error "It has no part %s" (file-name-nondirectory value)))
+      ;; A note names a place in the item, and nothing to run.
+      (unless (or (memq name library--unlinked) (eq name 'location))
+        (setf (alist-get name place) value)))))
 
 (defun library-link (&optional id-or-path whole)
   "An Org link to where the item ID-OR-PATH was left, or to the WHOLE item.
@@ -373,6 +384,20 @@ Without ID-OR-PATH it is to where the current buffer is in its item."
 FIELDS is nil when it names no place.  An empty id or place is no link."
   (when (string-match "\\`\\([^:]+\\)\\(?:::\\([^:]+\\)\\)?\\'" link)
     (cons (match-string 1 link) (match-string 2 link))))
+
+(defun library-link-target (link)
+  "What LINK, the part of a link after library:, leads to: (ITEM . FIELDS).
+Nil if no item has its id, as when it was removed.  ITEM is as
+`library-item' returns it, at the path it has now, which need not be there.
+FIELDS are the link's own, ((NAME . TEXT)...) in its order, all strings: where
+ITEM was left is in its :place alone, and what TEXT means is for who shows
+it.  One that is not well formed is a user error, looked up or not.  This
+opens, reads and keeps nothing."
+  (pcase-let ((`(,id . ,fields) (library-link-parts link)) (case-fold-search nil))
+    (unless (and id (or (null fields) (string-match-p library--fields-regexp fields)))
+      (user-error "Not a link to an item of the Library: %s" link))
+    (when-let* ((item (car (library--items "WHERE id = ?" id))))
+      (cons item (library--read-fields (or fields ""))))))
 
 ;;;###autoload
 (defun library-follow (link &optional _)

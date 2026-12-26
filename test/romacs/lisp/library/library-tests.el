@@ -4,6 +4,8 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'library)
+(require 'documents-study)
+(require 'org)
 (require 'romacs-media)
 
 ;;;; A library of our own
@@ -772,6 +774,10 @@ Each is a function that has it arrive."
         (with-current-buffer (opened id "position=20&handler=kill-emacs")
           (should (and (= (point) 20) (equal buffer-file-name file)))
           (kill-buffer))
+        ;; Followed, a link says what it can, and the last of what it says twice.
+        (library-follow (concat id "::nonsense&position=1&position=20&line=%zz"))
+        (library-tests--await (lambda () (library--request-done library--awaited)))
+        (with-current-buffer (get-file-buffer file) (should (= (point) 20)) (kill-buffer))
         (should-not (opened id "position=20&filename=/etc/passwd"))
         ;; One asked for later is the one shown.
         (let ((first nil) (other (library-tests--file "B/b.txt")))
@@ -994,6 +1000,7 @@ Each is a function that has it arrive."
                           (library-count-by 'type (library-query "tag:x bones"))))
           (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))
           (should-not (library-follow "0123456789ab::page=1"))
+          (should-not (library-link-target "0123456789ab::page=1"))
           (should-not (directory-files folder nil "of"))
           (library-add "https://example.org/" "A page")
           (should (file-exists-p library-database)))
@@ -1005,6 +1012,70 @@ Each is a function that has it arrive."
                  '(("ab12") ("ab12" . "page=1") nil nil nil nil)))
   (dolist (link '("::page=1" "ab12::"))
     (should (string-prefix-p "Not a link" (cadr (should-error (library-follow link) :type 'user-error))))))
+
+(ert-deftest library-link-target-says-the-link-and-keeps-nothing ()
+  "A bad link is an error, one to nothing is nil, and looking writes nothing."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (let* ((path (expand-file-name "B/a.pdf" library-tests--root)) (id (plist-get (library-item path) :id))
+           (before (library--select "SELECT * FROM items")))
+      (should (equal (library-link-target (concat id "::page=16&info-node=A%26B%20%CE%B1&page=7"))
+                     `(,(library-item id) ("page" . "16") ("info-node" . "A&B α") ("page" . "7"))))
+      (dolist (link (list "::page=1" (concat id "::page") (concat id "::page=%zz") "0123456789ab::16"))
+        (should-error (library-link-target link) :type 'user-error))
+      ;; A path is no id, though an item is there.
+      (should-not (or (library-link-target "0123456789ab::page=1") (library-link-target path)))
+      (should-not (or library--reading library--unread))
+      (should (equal (library--select "SELECT * FROM items") before))))))
+
+(defun library-tests--study (sources)
+  "Open the study SOURCES of a heading: (FILE PLACE PAGES), or what it says."
+  (save-window-excursion
+    (with-temp-buffer
+      (org-mode)
+      (insert (format "* Topic\n:PROPERTIES:\n:STUDY_SOURCES: %s\n:END:\n" sources))
+      (goto-char (point-min))
+      (condition-case err
+          (progn (documents-open-study-sources)
+                 (prog1 (list buffer-file-name (documents--place) (and documents-study-mode documents-study--pages))
+                   (kill-buffer)))
+        (user-error (cadr err))))))
+
+(ert-deftest library-citation-in-a-study-heading-follows-its-document ()
+  "The document moved and another at its old path, it opens the one cited."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (let* ((old (expand-file-name "B/a.pdf" library-tests--root)) (new (expand-file-name "B/Moved/a.pdf" library-tests--root))
+           (documents-database (expand-file-name "documents.sqlite" library-tests--root)) (documents-store--connection nil)
+           ;; Org keeps a file there.
+           (temporary-file-directory library-tests--root) (id (library-id old)))
+      (cl-flet ((study (fields &optional pages) (library-tests--study (format "[[library:%s%s][A, p. 16]] %s" id fields (or pages ""))))
+                (left () (let ((item (library-item id))) (list (alist-get 'page (plist-get item :place)) (plist-get item :opened)))))
+        (library-tests--await #'library-tests--settled-p)
+        (library--write-place `((filename . ,library-scan-mark) (page . 4)) 5.0 id)
+        (make-directory (file-name-directory new))
+        (rename-file old new)
+        (library-tests--refresh)
+        (library-tests--file "B/a.pdf" "%PDF another")
+        (library-tests--refresh)
+        (should (equal (study "::page=16") `(,new (16 . 0) nil)))
+        (should (equal (study "::page=16" "pp. 9, 7") `(,new (9 . 0) (9 7))))
+        ;; As the Library itself links to where the viewer is.
+        (should (equal (study (concat "::" (library--fields `((filename . ,new) (page . 3) (top . 80.25) (pages . 20)) new)))
+                       `(,new (3 . 80.25) nil)))
+        (dolist (fields '("::page=0" "::page=1.5" "::page=2&page=3" "::page=2&top=1.2.3" "::top=80"))
+          (should (stringp (study fields))))
+        (should (equal (left) '(4 5.0)))
+        ;; Gone, it is not the other, which was seen where it was.
+        (let ((other (documents-store-identity old)))
+          (delete-file new)
+          (documents-store-visit other new "Other" 1)
+          (documents-store-visit other old "Other" 1))
+        (should (equal (documents-link-file new) old))
+        (should (string-prefix-p "Cannot read a at" (study "::page=16")))
+        (library--do "DELETE FROM items WHERE id = ?" id)
+        (should (equal (study "::page=16") "No document found for A, p. 16"))
+        (sqlite-close (cdr documents-store--connection)))))))
 
 (ert-deftest library-links-to-a-manual-go-there ()
   "Info calls a manual by a name, which is no part of the item."
