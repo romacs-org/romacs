@@ -388,6 +388,12 @@ A stop that is no more is taken for the one where it was."
         (set-window-point window at)
         (when (eq window (selected-window)) (goto-char at))))))
 
+(defun library-ui-home-select (id)
+  "Select the card of the item ID in each window, if Home has one."
+  (let ((stop (cons 'card id)))
+    (when-let* ((cell (library-ui-home--cell stop)))
+      (library-ui-home-go-back (mapcar (lambda (window) (list window stop cell nil)) (get-buffer-window-list nil nil t))))))
+
 (defun library-ui-home--box (at)
   "The span of the stop AT and its boxes when selected: (BEG END BOXES)."
   (let ((box (get-text-property at 'library-ui-selected))
