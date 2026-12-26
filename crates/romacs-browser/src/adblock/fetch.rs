@@ -113,9 +113,12 @@ impl Blocker {
 
     /// Take CONFIG in place of the current configuration.
     pub fn configure(&self, config: &BlockerConfig) {
-        let (cache_changed, epoch) = self.update_config(config);
+        // A starting worker can check the clock without a wakeup. Give it
+        // the settings, cache age and any immediate job under one lock.
+        let mut worker = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cache_changed = self.update_config(&mut worker.config, config);
         if config.lists.is_empty() {
-            self.publish_engine(epoch, Engine::default(), EngineMeta { ready: true, ..EngineMeta::default() });
+            self.publish_engine(Engine::default(), EngineMeta { ready: true, ..EngineMeta::default() });
             return;
         }
         let need_cache = cache_changed || !self.state.load().meta.ready;
@@ -125,15 +128,13 @@ impl Blocker {
             None
         };
         if let Some((engine, meta)) = cached {
-            self.publish_engine(epoch, engine, meta);
+            self.publish_engine(engine, meta);
         } else {
             self.publish_policy();
         }
         if lacks_engine(config, &self.state.load().meta) {
-            self.trigger_refresh(None);
+            self.queue_refresh(&mut worker);
         }
-        // Under its lock the worker waits, or has yet to read the state above.
-        let _guard = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.worker.1.notify_one();
     }
 
@@ -141,36 +142,34 @@ impl Blocker {
     pub fn trigger_refresh(&self, waiter: Option<Waiter>) {
         let (lock, cv) = &*self.worker;
         let mut guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.refresh_needed = true;
-        self.updating.store(true, Ordering::Release);
+        self.queue_refresh(&mut guard);
         if let Some(w) = waiter {
             guard.waiters.push(w);
         }
         cv.notify_one();
     }
 
-    /// Note CONFIG: whether the engine is to be read from its cache, and the
-    /// epoch of what is built for it. The worker hears of it only once that
-    /// engine is there: its age says when the next refresh is due.
-    fn update_config(&self, config: &BlockerConfig) -> (bool, u64) {
-        let mut guard = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let lists = config.lists != guard.config.lists;
-        let cache = config.cache_dir != guard.config.cache_dir || config.resources_path != guard.config.resources_path;
-        guard.config.clone_from(config);
+    fn queue_refresh(&self, worker: &mut WorkerState) {
+        worker.refresh_needed = true;
+        self.updating.store(true, Ordering::Release);
+    }
+
+    /// Invalidate obsolete builds and report whether to reload the cache.
+    fn update_config(&self, current: &mut BlockerConfig, config: &BlockerConfig) -> bool {
+        let lists = config.lists != current.lists;
+        let cache = config.cache_dir != current.cache_dir || config.resources_path != current.resources_path;
+        current.clone_from(config);
         let mut pub_guard = self.publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if config.lists.is_empty() || lists || cache {
             pub_guard.config_epoch = pub_guard.config_epoch.saturating_add(1);
         }
         pub_guard.enabled = config.enabled;
         pub_guard.disabled_sites.clone_from(&config.disabled_sites);
-        (cache, pub_guard.config_epoch)
+        cache
     }
 
-    fn publish_engine(&self, epoch: u64, engine: Engine, meta: EngineMeta) {
+    fn publish_engine(&self, engine: Engine, meta: EngineMeta) {
         let pub_guard = self.publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if pub_guard.config_epoch != epoch {
-            return;
-        }
         let next_gen = self.state.load().generation.saturating_add(1);
         self.state.store(Arc::new(BlockerState {
             engine: Arc::new(engine),
