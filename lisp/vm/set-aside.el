@@ -1,5 +1,5 @@
-(progn
 ;;; set-aside.el --- What the user's C-g ended in a redisplay  -*- lexical-binding: t -*-
+(progn
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
@@ -45,8 +45,14 @@ then only runs again at the next frame.")
 
 (defvar romacs--display-formats
   '(mode-line-format header-line-format tab-line-format frame-title-format)
-  "The variables whose mode line constructs a redisplay expands.
-`romacs-pane-header-mode' adds those its segments show.")
+  "The variables whose mode line constructs a redisplay expands.")
+
+(defun romacs-display-shows (variables shown)
+  "Take VARIABLES as mode line constructs a redisplay expands if SHOWN, else
+no longer.  A stuck form of one can then be set aside."
+  (dolist (variable variables)
+    (setq romacs--display-formats (remq variable romacs--display-formats))
+    (when shown (push variable romacs--display-formats))))
 
 (defun romacs--hook-has-p (hook function)
   "Whether HOOK calls FUNCTION in the current buffer."

@@ -711,11 +711,8 @@ restore the bindings it replaced; a press starts no drag."
     (setq romacs-pane-header--gnu-bindings nil)))
 
 (defun romacs-pane-header--watch (on)
-  "Watch the variables segments show when ON, else stop.
-A display then expands them, so a stuck form of one can be set aside."
-  (dolist (v romacs-pane-header--shown-vars)
-    (setq romacs--display-formats (remq v romacs--display-formats))
-    (when on (push v romacs--display-formats)))
+  "Watch the variables segments show when ON, else stop."
+  (romacs-display-shows romacs-pane-header--shown-vars on)
   (let ((watch (if on #'add-variable-watcher #'remove-variable-watcher)))
     (dolist (v romacs-pane-header--compat-vars) (funcall watch v #'romacs-pane-header--on-var))
     (dolist (v romacs-pane-header--icon-vars) (funcall watch v #'romacs-pane-header--on-icon-var))))
