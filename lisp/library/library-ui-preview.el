@@ -174,7 +174,8 @@ its place."
     ;; Where the text has ended there is no row to keep whole.
     (if (and row (< (car row) (with-current-buffer (window-buffer window) (point-max))))
         ;; The room over a row is not the row: a card may cover that.
-        (cons (car row) (min y (cdr row)))
+        ;; A tag's outline starts a pixel over the row, in the room under the last.
+        (cons (car row) (max 0 (min y (- (cdr row) 4))))
       (cons (if row (car row) (window-end window)) y))))
 
 (defun library-ui-preview--uncover (window from)
