@@ -45,9 +45,7 @@ blocks completely."
 ;;; Faces
 
 (defface romacs-agent-log-prompt '((t :inherit romacs-layer-glow))
-  "A message the user sent, in the theme's accent.")
-(defface romacs-agent-log-prompt-short '((t :inherit romacs-agent-log-prompt :height 1.25))
-  "A short message the user sent, large as the heading of what answers it.")
+  "The mark of a composer, and of a message sent into a turn at work.")
 (defface romacs-agent-compose-sending '((t :inherit shadow))
   "The composer's prompt while its draft is sent, until its session answers.")
 (defface romacs-agent-log-prompt-mark '((t :inherit (romacs-working-waiting bold)))
