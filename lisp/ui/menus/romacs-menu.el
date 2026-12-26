@@ -47,25 +47,30 @@ Without a display there is no menu, and the value is nil too."
 chooses too."
   (cons (propertize label 'romacs-menu-key key) value))
 
+(defun romacs-menu--own-key (item)
+  "The character the dialog's ITEM brings (`romacs-menu-answer'), or nil."
+  (let ((key (and (consp item) (get-text-property 0 'romacs-menu-key (car item)))))
+    ;; It may be a function key, which the minibuffer reads none of.
+    (and (characterp key) key)))
+
 (defun romacs-menu--key (label taken)
-  "The character that answers the dialog's item LABEL, none of TAKEN: its
-own (`romacs-menu-answer'), else the first letter that is free of its
-words' first ones, then of all its letters, else a digit."
-  (let ((own (get-text-property 0 'romacs-menu-key label))
-        (letters (append (mapcar (lambda (word) (aref word 0)) (split-string (downcase label) "[^[:alnum:]]+" t))
+  "A character for the dialog's item LABEL, none of TAKEN: the first that
+is free of its words' first ones, then of all its letters, else a digit."
+  (let ((letters (append (mapcar (lambda (word) (aref word 0)) (split-string (downcase label) "[^[:alnum:]]+" t))
                          (replace-regexp-in-string "[^[:alnum:]]" "" (downcase label))
                          "123456789" nil)))
     (while (memq (car letters) taken) (setq letters (cdr letters)))
-    ;; Its own may be a function key, which the minibuffer reads none of.
-    (if (characterp own) own (car letters))))
+    (car letters)))
 
 (defun romacs-menu--ask (question items)
   "Ask QUESTION in the minibuffer, showing ITEMS, a dialog's, and the key
-of each.  The value of the one whose key is typed."
-  (let* ((answers nil)
+of each.  The value of the one whose key is typed.  An item's own key is
+that item's, whichever comes first."
+  (let* ((own (delq nil (mapcar #'romacs-menu--own-key items)))
+         (answers nil)
          (shown (mapcar (lambda (item)
                           (if (stringp item) item
-                            (let ((key (romacs-menu--key (car item) (mapcar #'car answers))))
+                            (let ((key (or (romacs-menu--own-key item) (romacs-menu--key (car item) (append own (mapcar #'car answers))))))
                               (push (cons key (cdr item)) answers)
                               (concat "(" (propertize (single-key-description key) 'face 'help-key-binding) ") " (car item)))))
                         (remq nil items)))
