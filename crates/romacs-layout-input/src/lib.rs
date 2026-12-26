@@ -155,8 +155,9 @@ pub enum NoFont { ThinSpace, EmptyBox, #[default] HexCode, Acronym(String) }
 /// The paint-only pane chrome of the root frame's windows but the
 /// mini-window MINIBUFFER (`romacs-pane-*' frame parameters): corners of
 /// RADIUS, a one-device-pixel hairline in BORDER round each window's box
-/// and the window SELECTED's edge in FOCUS instead, and every other
-/// window's colours blended DIM of the way toward the frame background.
+/// and the window SELECTED's edge in FOCUS instead, and the colours of
+/// every window but LIT blended DIM of the way toward the frame background.
+/// LIT is SELECTED, or the window a focused layer belongs to.
 /// INTERNAL_BORDER is the gap the windows are placed inside. The default
 /// (classic) draws none of it. CURSOR is the frame's `cursor-color',
 /// which every frame shows, classic ones too.
@@ -173,6 +174,7 @@ pub struct FrameChrome {
     pub border: Option<[u8; 3]>,
     pub cursor: Option<[u8; 3]>,
     pub selected: u64,
+    pub lit: u64,
     pub minibuffer: u64,
     pub style: Style,
 }
@@ -204,18 +206,24 @@ impl FrameSnapshot {
     /// cursors and bars aside, points too unless POINT.
     #[must_use]
     pub fn windows_lay_out_like(&self, other: &Self, point: bool) -> bool {
-        (self.font_selection, self.width, self.height) == (other.font_selection, other.width, other.height)
-            && self.font_alternatives == other.font_alternatives
-            && self.fontsets == other.fontsets
-            && self.chrome == other.chrome
-            && self.no_font == other.no_font
-            && windows_lay_out_like(&self.windows, &other.windows, point)
+        // The bars are `lays_out_like_with`'s. A new field is decided here.
+        let Self { font_selection, font_alternatives, fontsets, id: _, width, height, windows,
+            background_alpha: _, children: _, tab_bar: _, chrome, pane_headers: _, no_font } = self;
+        (*font_selection, *width, *height) == (other.font_selection, other.width, other.height)
+            && *font_alternatives == other.font_alternatives
+            && *fontsets == other.fontsets
+            && *chrome == other.chrome
+            && *no_font == other.no_font
+            && windows_lay_out_like(windows, &other.windows, point)
     }
 }
 
 /// Whether window lists A and B lay out alike (`WindowSnapshot::lays_out_like`).
 pub(crate) fn windows_lay_out_like(a: &[PlacedWindowSnapshot], b: &[PlacedWindowSnapshot], point: bool) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a.x, a.y, a.buffer_id) == (b.x, b.y, b.buffer_id) && a.snapshot.lays_out_like_with(&b.snapshot, point))
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+        let PlacedWindowSnapshot { x, y, buffer_id, snapshot } = a;
+        (*x, *y, *buffer_id) == (b.x, b.y, b.buffer_id) && snapshot.lays_out_like_with(&b.snapshot, point)
+    })
 }
 
 /// A child frame (GNU's `parent-frame`): its own windows in a rect over the
@@ -244,6 +252,9 @@ pub struct ChildFrameSnapshot {
     pub radius: u32,
     pub glow: Option<[u8; 3]>,
     pub shadow: bool,
+    /// How far below its edge it hides the page it lies on, when it does
+    /// (`romacs-layer-ground`).
+    pub ground: Option<u32>,
     /// A decorative child leaves pointer input to the frame below.
     pub pointer_passthrough: bool,
     /// A 1px hairline in the foreground of `romacs-layer-outline-face`.
@@ -287,8 +298,10 @@ impl Face {
     /// for and the same box. Colours and lines only paint.
     #[must_use]
     pub fn lays_out_as(&self, other: &Face) -> bool {
-        self.family == other.family && self.pixel_size.to_bits() == other.pixel_size.to_bits() && self.weight == other.weight
-            && self.italic == other.italic && self.width == other.width && self.decor.boxed == other.decor.boxed
+        let Self { foreground: _, background: _, family, pixel_size, weight, italic, width, decor } = self;
+        let Decor { underline: _, overline: _, strike: _, boxed } = decor;
+        *family == other.family && pixel_size.to_bits() == other.pixel_size.to_bits() && *weight == other.weight
+            && *italic == other.italic && *width == other.width && *boxed == other.decor.boxed
     }
 }
 

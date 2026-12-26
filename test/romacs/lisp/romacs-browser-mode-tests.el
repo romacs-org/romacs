@@ -1010,6 +1010,25 @@ the click is the user's, which Chromium's back does not skip."
                  (lambda () (equal (plist-get (romacs-browser-page-state romacs-browser-page) :title) "Links")))))
       (kill-buffer buffer))))
 
+(ert-deftest romacs-browser-stop-gives-up-a-load-cef ()
+  "The stop key ends a load whose server never answers, and the buffer
+keeps the page it had."
+  (romacs-browser-tests--with-cef
+    (let* ((asked nil)
+           (server (make-network-process :name "silent" :server t :host 'local :service t :noquery t
+                                         :filter (lambda (_ _) (setq asked t))))
+           (buffer (romacs-browser-tests--open (romacs-browser-tests--file dir "a.html" "<title>Here</title>"))))
+      (unwind-protect
+          (with-current-buffer buffer
+            (romacs-browser-navigate romacs-browser-page (format "http://127.0.0.1:%d/" (process-contact server :service)))
+            (should (romacs-browser-tests--until (lambda () asked)))
+            (should-not (romacs-browser-load-ended romacs-browser-page))
+            (call-interactively (key-binding (kbd "C-c C-k")))
+            (let ((state (romacs-browser-wait-load romacs-browser-page 10)))
+              (should (equal (plist-get state :title) "Here"))))
+        (delete-process server)
+        (kill-buffer buffer)))))
+
 (ert-deftest romacs-browser-hint-overlay-goes-on-cancel-cef ()
   "The labels are drawn in a popover host, and C-g or ESC removes them
 without acting; a two-key label narrows on its first key."
@@ -1239,32 +1258,30 @@ element index gives it, follows the link."
       (kill-buffer buffer))))
 
 (ert-deftest romacs-browser-held-input-keeps-its-order-cef ()
-  "Keys and a click sent before the page has painted reach it in the
-order they were sent, and the navigation sent after them does too.
-Chromium takes a move within the document on another channel than input,
-so when it lands among them is not the helper's to say."
+  "Keys and a click sent once the page's document is there, painted or
+not, reach it in the order they were sent."
   (unless (fboundp 'romacs-browser--mouse) (ert-skip "no romacs-browser--mouse in this build"))
   (romacs-browser-tests--with-cef
     (let* ((url (romacs-browser-tests--file
                  dir "order.html"
                  "<!doctype html><title>Order</title><style>body{margin:0}</style>
-<script>var log=[];addEventListener('keydown',e=>log.push(e.key),true);addEventListener('hashchange',()=>log.push('hash'));</script>
+<script>var log=[];addEventListener('keydown',e=>log.push(e.key),true);</script>
 <input autofocus style='display:block;width:300px;height:40px'>
 <button style='display:block;width:300px;height:100px' onclick='log.push(\"click\")'>B</button>"))
            (buffer (romacs-browser-make-buffer url)))
       (save-window-excursion
         (switch-to-buffer buffer)
         (let ((page romacs-browser-page) (posn (romacs-browser-tests--posn 100 100)))
+          (should (romacs-browser-tests--until
+                   (lambda () (equal (plist-get (romacs-browser-page-state page) :title) "Order"))))
           (romacs-browser--key page ?a)
           (romacs-browser--key page ?b)
           (romacs-browser-mouse-down (list 'down-mouse-1 posn))
           (romacs-browser-mouse-up (list 'mouse-1 posn))
-          (romacs-browser-navigate page (concat url "#after"))
           (let ((log nil))
             (romacs-browser-tests--until
-             (lambda () (= 4 (length (setq log (append (ignore-errors (romacs-browser-tests--js "log")) nil))))))
-            (should (equal (remove "hash" log) '("a" "b" "click")))
-            (should (member "hash" log)))))
+             (lambda () (= 3 (length (setq log (append (ignore-errors (romacs-browser-tests--js "log")) nil))))))
+            (should (equal log '("a" "b" "click"))))))
       (kill-buffer buffer))))
 
 (ert-deftest romacs-browser-wheel-scrolls-the-page-cef ()

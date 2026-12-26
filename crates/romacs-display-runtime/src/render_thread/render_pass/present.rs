@@ -75,6 +75,7 @@ impl RenderApp {
         let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) else {
             return SubmissionResult::Timeout;
         };
+        window_state.render.compositor.shown_models.clear();
         // The drawn set describes this window's composite only.
         let _ = renderer.take_drawn_surfaces();
 
@@ -114,7 +115,7 @@ impl RenderApp {
             window.render.trace_last_drawn = Some(id);
         }
         frame_stats::note_submission(at);
-        self.note_models_presented(emacs_frame_id, &models);
+        self.note_models_presented(emacs_frame_id, models);
         trace_children(emacs_frame_id, &shown, &removed, "present_done");
         SubmissionResult::Submitted
     }

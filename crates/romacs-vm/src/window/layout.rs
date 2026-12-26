@@ -9,7 +9,9 @@ use crate::{Result, Value, Vm, coordinates, data::Object, known::Known};
 type PixelBox = (u32, u32, u32, u32);
 
 struct TopFrameLayout {
-    bands: window_geometry::TopFrameBands,
+    /// The mini-window's lines this layout gives it, and the pixels they take.
+    mini_lines: u32,
+    mini_height: u32,
     geometry: Vec<(Value, Rect)>,
 }
 
@@ -21,6 +23,16 @@ impl Window {
     pub(super) fn set_rect(&mut self, rect: Rect) {
         (self.x, self.y, self.width, self.height) = (rect.x, rect.y, rect.width, rect.height);
         self.viewport.current = false;
+    }
+
+    /// Its width where HORIZONTAL, else its height.
+    pub(super) fn extent(&self, horizontal: bool) -> u32 {
+        self.rect().extent(SplitAxis::from_horizontal(horizontal))
+    }
+
+    /// Its left edge where HORIZONTAL, else its top.
+    pub(super) fn origin(&self, horizontal: bool) -> u32 {
+        self.rect().origin(SplitAxis::from_horizontal(horizontal))
     }
 }
 
@@ -224,7 +236,11 @@ impl Vm {
     pub(crate) fn snapshot_leaves(&mut self, ids: Vec<u64>) -> Result<Vec<romacs_layout_input::PlacedWindowSnapshot>> {
         let mut snapshots = vec![];
         for id in ids {
-            let Some((v, (x, y, width, height))) = self.shown_leaf(id)? else { continue };
+            let Some((v, (x, y, width, height))) = self.shown_leaf(id)? else {
+                // Nothing of it is on the screen from here on.
+                self.display_state.forget_window(id);
+                continue;
+            };
             let window = self.window(v)?;
             let (buffer, mini) = (window.buffer, window.mini);
             let buffer_id = if mini { None } else { self.assign_busy_buffer_id(buffer) };
@@ -310,16 +326,8 @@ impl Vm {
         let native = self.top_geometry(frame)?;
         let Some((frame_width, frame_height)) = self.host_inner(frame, native.width, native.height) else { return Ok(None) };
         if cell.line == 0 || cell.column == 0 || frame_height < 2 * cell.line { return Ok(None); }
-        let bands = window_geometry::plan_top_frame_bands(TopFrameChrome {
-            inner_width: frame_width,
-            inner_height: frame_height,
-            cell,
-            prev_line: self.window_state.line,
-            mini_lines: 1,
-            mini_reserved: native.mini_reserved,
-            hosted_mini: self.minibuffer_host(frame).is_some(),
-            tab_bar_lines: self.tab_bar_lines(frame),
-        });
+        let chrome = self.top_frame_chrome(frame, frame_width, frame_height, cell)?;
+        let bands = window_geometry::plan_top_frame_bands(TopFrameChrome { mini_lines: 1, ..chrome });
         let mut geometry = vec![];
         let root = self.frame(frame)?.root;
         if self.plan_window_geometry(root, bands.root_rect, (bands.growth.0, 0), cell, &mut geometry).is_err() {
@@ -449,7 +457,7 @@ impl Vm {
         let (key, none) = (Value::reference(slot + 1, 7), self.known_symbol(Known::None));
         let w = self.window(window)?;
         let (mini, buffer) = (w.mini, w.buffer);
-        let parameter = w.parameters.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |(_, v)| *v);
+        let parameter = w.parameter(key).unwrap_or(Value::NIL);
         if mini || parameter == none { return Ok(Value::NIL); }
         let format = if parameter == Value::NIL { self.value_in_buffer(slot, buffer)? } else { parameter };
         Ok(if format == Value::UNBOUND { Value::NIL } else { format })
@@ -467,7 +475,7 @@ impl Vm {
         let (key, none) = (Value::reference(slot + 1, 7), self.known_symbol(Known::None));
         let w = self.window(window)?;
         if w.mini || !w.live() { return Ok(None); }
-        let parameter = w.parameters.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |(_, v)| *v);
+        let parameter = w.parameter(key).unwrap_or(Value::NIL);
         if parameter == none { return Ok(None); }
         if parameter != Value::NIL { return Ok(Some(parameter)); }
         let format = self.value_in_buffer(slot, w.buffer)?;
@@ -572,29 +580,24 @@ impl Vm {
         })
     }
 
-    fn plan_top_frame_layout(&mut self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
-        let root = self.frame(root_frame)?.root;
-        let mut bands = window_geometry::plan_top_frame_bands(chrome);
+    /// Plan top-level frame `root_frame` under CHROME, changing nothing. A
+    /// mini-window its windows cannot make room for keeps one line
+    /// (window.c `grow_mini_window`, bug#69140).
+    fn plan_top_frame_layout(&self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
+        let planned = self.plan_top_frame_bands(root_frame, chrome);
+        if planned.is_err() && chrome.mini_lines > 1 && !chrome.hosted_mini {
+            return self.plan_top_frame_bands(root_frame, TopFrameChrome { mini_lines: 1, ..chrome });
+        }
+        planned
+    }
+
+    fn plan_top_frame_bands(&self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
+        let frame = self.frame(root_frame)?;
+        let bands = window_geometry::plan_top_frame_bands(chrome);
         let mut geometry = vec![];
-        let planned = self.plan_window_geometry(root, bands.root_rect, bands.growth, chrome.cell, &mut geometry);
-        if planned.is_err() && bands.mini_height > chrome.cell.line {
-            // A mini-window the root windows cannot make room for keeps one
-            // line (window.c grow_mini_window, bug#69140).
-            self.top_geometry_mut(root_frame)?.mini_lines = 1;
-            let fallback_height = chrome.inner_height - chrome.cell.line - bands.tab_bar_height;
-            geometry.clear();
-            let rect = Rect::new(0, bands.root_rect.y, chrome.inner_width, fallback_height);
-            self.plan_window_geometry(root, rect, (bands.growth.0, 0), chrome.cell, &mut geometry)?;
-            bands.mini_height = chrome.cell.line;
-            bands.mini_rect = (!chrome.hosted_mini).then(|| Rect::new(0, chrome.inner_height - chrome.cell.line, chrome.inner_width, chrome.cell.line));
-        } else {
-            planned?;
-        }
-        if let Some(mini_rect) = bands.mini_rect {
-            let mini = self.frame(root_frame)?.minibuffer;
-            geometry.push((mini, mini_rect));
-        }
-        Ok(TopFrameLayout { bands, geometry })
+        self.plan_window_geometry(frame.root, bands.root_rect, bands.growth, chrome.cell, &mut geometry)?;
+        geometry.extend(bands.mini_rect.map(|rect| (frame.minibuffer, rect)));
+        Ok(TopFrameLayout { mini_lines: chrome.mini_lines, mini_height: bands.mini_height, geometry })
     }
 
     fn apply_top_frame_layout(
@@ -607,7 +610,7 @@ impl Vm {
     ) -> Result<()> {
         {
             let native = self.top_geometry_mut(root_frame)?;
-            native.mini_reserved = layout.bands.mini_height;
+            (native.mini_lines, native.mini_reserved) = (layout.mini_lines, layout.mini_height);
         }
         self.apply_window_geometry(layout.geometry)?;
         {
@@ -641,8 +644,7 @@ impl Vm {
     fn resize_root_along(&mut self, frame: u64, delta: i64, horizontal: bool) -> Result<()> {
         const RESIZE: &str = "(lambda (root delta horizontal ignore) (and (fboundp 'window--resize-root-window) (progn (window--resize-root-window root delta horizontal ignore t) t)))";
         let w = self.window(self.root_window_of_id(frame)?)?;
-        let size = i64::from(if horizontal { w.width } else { w.height }) + delta;
-        let edge = if horizontal { w.x } else { w.y };
+        let (size, edge) = (i64::from(w.extent(horizontal)) + delta, w.origin(horizontal));
         let (Ok(size), false, false) = (u32::try_from(size), delta == 0, w.live()) else { return Ok(()) };
         let axis = Value::from_bool(horizontal);
         for ignore in [Value::NIL, Value::TRUE] {

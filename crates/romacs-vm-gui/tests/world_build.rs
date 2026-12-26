@@ -7,6 +7,16 @@
 //! and one that cannot be built is a warning, not a failed build.
 #![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
+#[cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/reaped_child.rs"]
+mod reaped_child;
+#[cfg(target_os = "linux")]
+#[path = "support/pinned.rs"]
+mod pinned;
+use disk_tempdir::disk_tempdir;
+
 fn build(home: &std::path::Path) -> (bool, String) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
         .args(["--loadup", "--world-build"]).env("HOME", home).env("XDG_CACHE_HOME", home.join("cache"))
@@ -16,9 +26,8 @@ fn build(home: &std::path::Path) -> (bool, String) {
 
 #[test]
 fn world_build_prepares_the_store_once_and_needs_no_display() {
-    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-build-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home).unwrap();
+    let temp = disk_tempdir("world-build-");
+    let home = temp.path().to_path_buf();
     let (ok, said) = build(&home);
     assert!(ok && said.contains(r#""mode":"prepared""#) && said.contains(r#""launch":"batch""#), "{said}");
     let store = home.join("cache/romacs/worlds-2");
@@ -44,7 +53,6 @@ fn world_build_prepares_the_store_once_and_needs_no_display() {
     }
     let (ok, said) = build(&home);
     assert!(ok && said.contains(r#""event":"batch-world","ok":false"#), "{said}");
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Whoever ends `--world-build` by its process group, as a session that
@@ -52,23 +60,25 @@ fn world_build_prepares_the_store_once_and_needs_no_display() {
 #[cfg(target_os = "linux")]
 #[test]
 fn world_build_s_builder_ends_with_its_group() {
+    use rustix::process::{Pid, Signal, kill_process_group};
     use std::os::unix::process::CommandExt;
-    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-group-{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
-    let mut waiter = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+    let temp = disk_tempdir("world-group-");
+    let home = temp.path().to_path_buf();
+    let waiter = reaped_child::ReapedChild::spawn(std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
         .args(["--loadup", "--world-build"]).env("HOME", &home).env("XDG_CACHE_HOME", home.join("cache"))
-        .stderr(std::process::Stdio::null()).process_group(0).spawn().unwrap();
+        .stderr(std::process::Stdio::null()).process_group(0));
     let until = |done: &dyn Fn() -> bool| (0..600).any(|_| done() || { std::thread::sleep(std::time::Duration::from_millis(50)); false });
     let children = || std::fs::read_to_string(format!("/proc/{0}/task/{0}/children", waiter.id())).unwrap_or_default();
     assert!(until(&|| !children().trim().is_empty()), "no builder started");
-    let builder = children().trim().to_owned();
-    let ended = std::process::Command::new("kill").args(["-HUP", "--", &format!("-{}", waiter.id())]).status().unwrap();
-    assert!(ended.success());
-    waiter.wait().unwrap();
-    let gone = until(&|| std::fs::read_to_string(format!("/proc/{builder}/stat")).map_or(true, |stat| stat.contains(") Z ")));
+    let builder = romacs_keeper::spawn::Pidfd::open(children().trim().parse().unwrap()).unwrap();
+    let ended = kill_process_group(Pid::from_child(&waiter), Signal::HUP);
+    assert!(ended.is_ok());
+    let gone = pinned::exits(&builder, 30);
+    // One that went on, in whatever group, works in the directory about to go.
+    if !gone { pinned::end(&builder); }
+    waiter.wait_with_output().unwrap();
     let world = std::fs::read_dir(home.join("cache/romacs/worlds-2")).unwrap()
         .any(|entry| entry.unwrap().path().extension().is_some_and(|kind| kind == "rwi"));
-    let _ = std::fs::remove_dir_all(&home);
     assert!(gone && !world, "the builder went on: gone {gone}, world {world}");
 }
 
@@ -84,8 +94,8 @@ fn world_build_s_builder_ends_with_its_group() {
 #[test]
 fn a_gui_world_serves_a_session_however_it_was_started() {
     use std::os::unix::fs::PermissionsExt;
-    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-started-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let temp = disk_tempdir("world-started-");
+    let home = temp.path().to_path_buf();
     let store = home.join("worlds");
     std::fs::create_dir_all(&store).unwrap();
     std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -144,7 +154,6 @@ fn a_gui_world_serves_a_session_however_it_was_started() {
     let elsewhere = command(&["--world-census", "--geometry", "900x700"]).env("HOME", &other)
         .env("XDG_CONFIG_HOME", other.join("config")).env("XDG_DATA_HOME", other.join("data")).output().unwrap();
     assert!(elsewhere.status.success(), "another HOME missed the world: {}", String::from_utf8_lossy(&elsewhere.stderr));
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// A `--batch` session's world holds the stock theme the chain enables
@@ -153,8 +162,8 @@ fn a_gui_world_serves_a_session_however_it_was_started() {
 #[test]
 fn a_batch_world_starts_in_the_stock_theme() {
     use std::os::unix::fs::PermissionsExt;
-    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("romacs-world-theme-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let temp = disk_tempdir("world-theme-");
+    let home = temp.path().to_path_buf();
     let store = home.join("worlds");
     std::fs::create_dir_all(&store).unwrap();
     std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -195,7 +204,6 @@ fn a_batch_world_starts_in_the_stock_theme() {
     assert!(restored["mode"] == "restored" && restored["store"] == serde_json::json!(store), "{restored}");
     let err = session("");
     assert!(!err.contains("romacs-world"), "{err}");
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// What a batch session answers about its HOME, user, locale and the
@@ -292,8 +300,8 @@ fn assert_batch_identity(exe: &std::path::Path, home: &std::path::Path) {
 /// locale, the session only reads its store, and makes none of its own.
 #[test]
 fn an_installed_batch_world_serves_any_home() {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("installed-world-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("installed-world-");
+    let root = temp.path().to_path_buf();
     let exe = install_executable(&root);
     let installed = exe.with_extension("worlds");
     let (a, b) = (root.join("home-a"), root.join("home-b"));
@@ -319,7 +327,6 @@ fn an_installed_batch_world_serves_any_home() {
     assert!(output.status.success() && said.contains(r#""skipped""#) && !said.contains(r#""launch":"batch""#), "{said}");
     let built: Vec<_> = files(&c.join("cache/romacs/worlds-2")).into_iter().filter(|(path, ..)| path.extension().is_some_and(|x| x == "rwi")).collect();
     assert_eq!(built.len(), 1, "{built:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A batch world binds the runtime tree, not how its builder's environment
@@ -328,9 +335,8 @@ fn an_installed_batch_world_serves_any_home() {
 /// tree through a link.
 #[test]
 fn a_batch_world_serves_a_session_naming_its_tree_through_a_link() {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("romacs-world-spelled-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let temp = disk_tempdir("world-spelled-");
+    let root = temp.path().to_path_buf();
     let tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(std::path::Path::parent).unwrap();
     let link = root.join("current");
     std::os::unix::fs::symlink(tree, &link).unwrap();
@@ -347,7 +353,6 @@ fn a_batch_world_serves_a_session_naming_its_tree_through_a_link() {
         let said = run(named, &["--batch", "--eval", "t"]);
         assert!(said.contains(r#""mode":"restored""#), "{}: {said}", named.display());
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// An installation's GUI world (`--world-build` into `EXECUTABLE.worlds`,
@@ -359,8 +364,8 @@ fn a_batch_world_serves_a_session_naming_its_tree_through_a_link() {
 /// store's digest cache, which a launch only reads.
 #[test]
 fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs() {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("installed-gui-world-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("installed-gui-world-");
+    let root = temp.path().to_path_buf();
     let exe = install_executable(&root);
     let installed = exe.with_extension("worlds");
     let (a, b) = (root.join("home-a"), root.join("home-b"));
@@ -407,7 +412,6 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
     }
     let census = command(&c).args(["--loadup", "--world-census"]).output().unwrap();
     assert!(census.status.success(), "the user's world did not serve: {}", String::from_utf8_lossy(&census.stderr));
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A runtime tree in HOME of links to the checkout's Lisp and data.
@@ -436,8 +440,8 @@ fn break_library(file: &std::path::Path) -> String {
 /// an installer to refuse.
 #[test]
 fn a_world_built_over_broken_lisp_says_which_file_and_line() {
-    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-lisp-errors-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let temp = disk_tempdir("world-lisp-errors-");
+    let home = temp.path().to_path_buf();
     let tree = linked_tree(&home);
     let popup = tree.join("lisp/ui/romacs-popup.el");
     break_library(&popup);
@@ -456,7 +460,6 @@ fn a_world_built_over_broken_lisp_says_which_file_and_line() {
     let named = tree.canonicalize().unwrap().join("lisp/ui/romacs-popup.el");
     assert_eq!(errors[0]["file"], named.to_string_lossy().as_ref(), "{prepared}");
     assert!(errors[0]["line"].as_u64().is_some_and(|line| line > 1), "{prepared}");
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// `--world-preload LIB --batch` restores a world whose build also loaded
@@ -464,9 +467,8 @@ fn a_world_built_over_broken_lisp_says_which_file_and_line() {
 /// restores the ordinary batch world, which lacks it.
 #[test]
 fn a_preloaded_world_is_the_session_s_alone() {
-    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-preload-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home).unwrap();
+    let temp = disk_tempdir("world-preload-");
+    let home = temp.path().to_path_buf();
     let store = home.join("worlds");
     let run = |args: &[&str]| {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).arg("--world-store").arg(&store).args(args)
@@ -482,7 +484,6 @@ fn a_preloaded_world_is_the_session_s_alone() {
         (call-process (expand-file-name invocation-name invocation-directory) nil t nil \"-Q\" \"--batch\"
                       \"--eval\" \"(princ (format \\\"CHILD %S\\\" (featurep 'ert)))\")
         (princ (buffer-string)))"]);
-    let _ = std::fs::remove_dir_all(&home);
     assert!(said.contains("OWN t") && said.contains("CHILD nil"), "{said}");
     assert_eq!(said.matches(r#""mode":"restored""#).count(), 2, "both restore a world: {said}");
 }
@@ -492,8 +493,8 @@ fn a_preloaded_world_is_the_session_s_alone() {
 /// and one that is not there does too. Repaired, it serves at once.
 #[test]
 fn a_preloaded_library_that_signals_fails_the_session() {
-    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-preload-broken-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let temp = disk_tempdir("world-preload-broken-");
+    let home = temp.path().to_path_buf();
     let tree = linked_tree(&home);
     let ert = tree.join("lisp/elisp/test/ert.el");
     let text = break_library(&ert);
@@ -515,6 +516,5 @@ fn a_preloaded_library_that_signals_fails_the_session() {
     std::fs::write(&ert, text).unwrap();
     assert!(run("on", "ert", &build).0, "a repaired library waits for no retry");
     let (ok, said) = run("on", "ert", &session);
-    let _ = std::fs::remove_dir_all(&home);
     assert!(ok && said.contains("RAN") && said.contains(r#""mode":"restored""#), "{said}");
 }

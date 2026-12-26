@@ -29,6 +29,28 @@
       (delete-process child)
       (delete-process pipe))))
 
+;; Each row: CODING, the pair for a child and for a stream whose buffer is
+;; multibyte and whose sender is not, and how often each looked one up.
+(ert-deftest subprocess-coding-is-chosen-from-values ()
+  (let ((default-process-coding-system '(utf-8 . utf-8)))
+    (pcase-dolist (`(,coding ,read ,write ,child ,stream ,lookups)
+                   '((nil nil nil (dos . mac) (dos . nil) 2)
+                     (latin-1 raw raw (latin-1 . latin-1) (latin-1 . latin-1) 0)
+                     ((nil . latin-1) raw raw (dos . latin-1) (nil . latin-1) 1)
+                     (nil raw nil (raw . mac) (raw . nil) 1)))
+      (let* ((coding-system-for-read read) (coding-system-for-write write) (count 0)
+             (lookup (lambda () (setq count (1+ count)) '(dos . mac))))
+        (should (equal (list coding child stream lookups)
+                       (list coding (romacs--child-coding coding lookup)
+                             (romacs--stream-coding coding t nil lookup) count)))))
+    (let ((coding-system-for-read nil) (coding-system-for-write nil))
+      (should (equal (romacs--child-coding nil #'ignore) '(utf-8 . utf-8))))))
+
+(ert-deftest subprocess-refuses-an-unknown-coding-whatever-its-name ()
+  (dolist (coding '(unset missing-coding (unset . utf-8)))
+    (should-error (make-process :name "unknown" :command '("true") :coding coding)
+                  :type 'coding-system-error)))
+
 (ert-deftest subprocess-call-shares-the-argument-lookup-with-the-output-buffer ()
   (with-temp-buffer
     (let ((subprocess-tests--lookups nil)

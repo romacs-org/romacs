@@ -11,23 +11,11 @@
 (require 'cl-lib)
 (require 'romacs-mail)
 
-(declare-function romacs-mail-tree--row-at-point "romacs-mail-tree-rows" ())
-(declare-function romacs-list-row "romacs-list" ())
 (declare-function romacs-mail-show--compute-body-data "romacs-mail-message" (msg))
 (declare-function romacs-mail-show-flat "romacs-mail-show" (thread-id &optional keep-unread terms))
 (declare-function romacs-mail-show "romacs-mail-show" (thread-id &optional query single terms))
-(declare-function romacs-mail-send-context "romacs-mail-send" (&optional buf))
 
 (defvar romacs-mail--folders)
-(defvar romacs-mail-show--thread-id)
-(defvar romacs-mail-show--message-id)
-(defvar romacs-mail-show--messages)
-(defvar romacs-mail-tree--thread-id)
-(defvar romacs-mail-tree--filter)
-(defvar romacs-mail-tree--query)
-(defvar romacs-mail-search--query)
-(defvar romacs-mail-search--filter)
-(defvar romacs-mail-compose-minor-mode)
 
 (defun romacs-mail-account-maildir (name maildir &optional root)
   "Return normalized MAILDIR path for account NAME relative to ROOT."
@@ -49,36 +37,8 @@
 
 (defun romacs-mail-view-context (buffer)
   "Return a read-only plist describing mail BUFFER, or nil if not a mail view."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (cond
-       ((derived-mode-p 'romacs-mail-show-mode)
-        (let* ((msg (or (get-text-property (point) 'romacs-mail-message)
-                        (car (last romacs-mail-show--messages))))
-               (mid (or romacs-mail-show--message-id
-                        (and (hash-table-p msg) (romacs-mail-name msg)))))
-          (list :kind "show" :buffer (buffer-name buffer)
-                :thread romacs-mail-show--thread-id :message mid
-                :subject (and (hash-table-p msg) (gethash "subject" msg))
-                :from (and (hash-table-p msg) (gethash "from" msg)))))
-       ((derived-mode-p 'romacs-mail-tree-mode)
-        (let* ((mid (get-text-property (pos-bol) 'romacs-list-id))
-               (row (and mid (romacs-mail-tree--row-at-point))))
-          (list :kind "tree" :buffer (buffer-name buffer)
-                :thread romacs-mail-tree--thread-id :message mid
-                :subject (and (hash-table-p row) (gethash "subject" row))
-                :filter romacs-mail-tree--filter :query romacs-mail-tree--query)))
-       ((derived-mode-p 'romacs-mail-search-mode)
-        (let* ((row (ignore-errors (romacs-list-row)))
-               (cells (and row (plist-get row :cells)))
-               (meta (and (vectorp cells) (>= (length cells) 7) (aref cells 6))))
-          (list :kind "search" :buffer (buffer-name buffer)
-                :query romacs-mail-search--query :filter romacs-mail-search--filter
-                :thread (plist-get meta :thread) :subject (plist-get meta :subject))))
-       ((derived-mode-p 'romacs-mail-home-mode)
-        (list :kind "home" :buffer (buffer-name buffer)))
-       ((bound-and-true-p romacs-mail-compose-minor-mode)
-        (romacs-mail-send-context buffer))))))
+  (when-let* (((buffer-live-p buffer)) (context (buffer-local-value 'romacs-mail-context-function buffer)))
+    (with-current-buffer buffer (funcall context))))
 
 (defun romacs-mail-find-view-buffer (thread &optional message)
   "Find a live mail view buffer of the mails THREAD or MESSAGE, or nil."

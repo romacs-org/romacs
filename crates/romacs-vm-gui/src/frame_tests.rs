@@ -90,8 +90,8 @@ fn a_click_over_the_tab_bar_names_its_column() {
         text: romacs_layout_input::TextSlice { extends: vec![], utf8: "ab".into(), face_runs: vec![], raw: vec![] } });
     let shown = Shown { frame: painted, ends: std::rc::Rc::default(), presentation: 1, tab_bar: vec![(0.0, 10.0), (10.0, 12.0)] };
     let click = |x, y, button, pressed| super::tab_bar_click(&shown, &InputEvent::PositionedPointer(PositionedPointerInput {
-        position: PointerPosition { x, y, target_frame_id: 1 }, target: PointerTarget::Unpresented,
-        action: PointerAction::Button { button, pressed, modifiers: 0 } }));
+        position: PointerPosition { x, y, target_frame_id: 1, root_frame_id: 1 }, target: PointerTarget::Unpresented,
+        action: PointerAction::Button { button, pressed, travel: 0, modifiers: 0 } }));
     assert_eq!(click(15.0, 5.0, 1, true).as_deref(), Some("(romacs--host-turn 'romacs--tab-bar-click 1 'down-mouse-1)"));
     assert_eq!(click(3.0, 5.0, 2, false).as_deref(), Some("(romacs--host-turn 'romacs--tab-bar-click 0 'mouse-2)"));
     assert_eq!(click(500.0, 5.0, 1, false).as_deref(), Some("(romacs--host-turn 'romacs--tab-bar-click 2 'mouse-1)"));
@@ -120,8 +120,8 @@ fn a_chrome_value_alone_repaints() {
     let mut vm = workspace();
     let painted = frame(&mut vm);
     assert!(frames_alike(&painted.snapshot, &painted.snapshot.clone()));
-    let changes: [fn(&mut romacs_layout_input::FrameChrome); 6] = [
-        |c| c.cursor = Some([1, 2, 3]), |c| c.radius += 1, |c| c.dim += 0.01,
+    let changes: [fn(&mut romacs_layout_input::FrameChrome); 7] = [
+        |c| c.cursor = Some([1, 2, 3]), |c| c.radius += 1, |c| c.dim += 0.01, |c| c.lit += 1,
         |c| c.style.band_radius += 1.0, |c| c.style.layer_radius += 1.0, |c| c.style.afterglow ^= true,
     ];
     for change in changes {

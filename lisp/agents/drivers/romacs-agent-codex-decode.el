@@ -14,7 +14,6 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
-(require 'romacs-agent-transport)
 (require 'romacs-agent-usage)
 (require 'romacs-agent-codex-tools)
 
@@ -66,7 +65,7 @@
         (state (plist-get context :state)))
     (pcase method
       ((or "turn/start" "turn/steer")
-       (append (romacs-agent--codex-message state object)
+       (append (romacs-agent--codex-message state object (plist-get context :sender-fields))
                ;; An override may change the sandbox before settings are reported.
                (and (plist-get state :sandbox) (not (gethash "romacsCompact" object))
                     (gethash "sandboxPolicy" (gethash "params" object))
@@ -102,16 +101,17 @@ asked for a subagent too."
 
 ;;; Messages and approvals
 
-(defun romacs-agent--codex-message (state object)
+(defun romacs-agent--codex-message (state object sender-fields)
   "The events of message OBJECT from the prior driver STATE: for a steer
 what to do should it miss its turn.  A missed steer's turn is its
-message again: its text and record (another session's) the steer's."
+message again: its text and record (another session's) the steer's.
+SENDER-FIELDS as for `romacs-agent--message-sender-of'."
   (let* ((params (gethash "params" object))
          (steer (romacs-agent--value (gethash "clientUserMessageId" params)))
          (retry (and steer (lambda (entry) (and (eq (car entry) :turn) (equal (cadr entry) steer)))))
          (owed (and retry (cl-find-if retry (plist-get state :owed))))
          (text (if owed (nth 2 owed) (romacs-agent--text-of (gethash "input" params))))
-         (messages (if owed (nth 4 owed) (romacs-agent--messages-of (gethash "romacsMessages" object))))
+         (messages (if owed (nth 4 owed) (romacs-agent--messages-of (gethash "romacsMessages" object) sender-fields)))
          (images (if-let* ((files (gethash "images" object))) (append files nil)
                    (cl-loop for item across (gethash "input" params)
                             when (equal (gethash "type" item) "localImage") collect (gethash "path" item)))))

@@ -177,7 +177,7 @@ in WINDOW nor a shown minibuffer layer; bottom right when all are."
                ;; posn too), a column the card's inset bounds never reach.
                (point (and xy (let ((x (+ (nth 0 body) (car xy))) (y (+ (nth 1 body) (cdr xy))))
                                 (list x y (+ x cw) (+ y ch)))))
-               (host (and (fboundp 'romacs--minibuffer-host) (romacs--minibuffer-host)))
+               (host (romacs--minibuffer-host))
                (panel (and host (frame-visible-p host)
                            (let ((p (frame-position host)))
                              (list (car p) (cdr p) (+ (car p) (frame-pixel-width host))

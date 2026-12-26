@@ -123,3 +123,27 @@ fn a_catalogue_named_at_the_start_is_used_without_a_fetch() {
     assert_eq!(blocker.state().load().meta.resources, 2);
     assert_eq!(served.fetches.load(Ordering::SeqCst), fetched);
 }
+
+/// The helper that a list failed in ended before its retry.
+#[test]
+fn a_start_retries_a_list_that_failed_and_kept_its_last_body() {
+    let served = Served::new("kept");
+    let other = served.dir.join("other.txt");
+    std::fs::create_dir_all(&served.dir).expect("dir");
+    std::fs::write(&other, RULE).expect("write");
+    let config = served.config(&serde_json::json!({ "lists": [served.url, format!("file://{}", other.display())] }));
+    assert_eq!(served.fetches_of_a_start(&config), 1);
+    std::fs::remove_file(&other).expect("gone");
+    let age = |seconds: u64| {
+        let path = served.dir.join("meta.json");
+        let mut meta: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).expect("meta")).expect("json");
+        meta["last_updated"] = (meta["last_updated"].as_u64().expect("a time") - seconds).into();
+        std::fs::write(&path, meta.to_string()).expect("write");
+    };
+    age(2 * 24 * 60 * 60);
+    assert_eq!(served.fetches_of_a_start(&config), 1, "old, and one list fails");
+    age(5 * 60);
+    assert_eq!(served.fetches_of_a_start(&config), 0, "too soon to retry");
+    age(15 * 60);
+    assert_eq!(served.fetches_of_a_start(&config), 1, "the retry");
+}

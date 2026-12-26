@@ -1,6 +1,7 @@
 ;;; romacs-agent-usage.el --- An account's usage limits, one shape for every harness  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+;; Purity: core
 
 ;;; Commentary:
 ;; What harnesses report of an account's usage limits, and how their
@@ -124,6 +125,17 @@ than KNOWN's check (a replay's) or names no window it can place."
       (list :time time
             :windows (romacs-agent-usage--sorted (romacs-agent-usage--patched (plist-get known :windows) placed time))
             :plan (or (plist-get report :plan) (plist-get known :plan)))))))
+
+(defun romacs-agent-refuses-account-p (event)
+  "Whether EVENT, a turn's `rate-limit' report, says its account refuses
+requests: rejected at a window of the account's own, one it reports
+\(its :windows), as what is kept of it then has no room
+\(`romacs-agent-room'); not at its overage's, nor a model's own window,
+which refuse only the models they limit."
+  (and (eq (plist-get event :status) 'rejected)
+       (not (string-match-p "overage" (format "%s" (plist-get event :window))))
+       (assoc (plist-get event :window) (plist-get event :windows))
+       t))
 
 (defun romacs-agent-usage-past-p (window now)
   "Whether WINDOW has reset by NOW."

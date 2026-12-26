@@ -28548,6 +28548,11 @@ This command shares argument histories with \\[rgrep] and \\[grep].
 (register-definition-prefixes "vc-git-change" '("vc-git-"))
 
 
+;;; Generated autoloads from ../vc/git/vc-git-change-parse.el
+
+(register-definition-prefixes "vc-git-change-parse" '("vc-git--"))
+
+
 ;;; Generated autoloads from ../vc/git/vc-git-environment.el
 
 (register-definition-prefixes "vc-git-environment" '("vc-git-"))

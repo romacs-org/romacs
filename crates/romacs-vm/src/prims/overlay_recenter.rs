@@ -3,7 +3,7 @@
 //! movable overlay centre, so overlay-lists keeps no "after" list.
 use super::Value;
 
-defsubr! { name = "overlay-recenter", gnu = "buffer.c:4051", effect = Pure,
+defsubr! { name = "overlay-recenter", gnu = "buffer.c:4051", effect = Reads,
 fn overlay_recenter(cx, position: Value) {
     cx.fix_position(position)?;
     Ok(Value::NIL)

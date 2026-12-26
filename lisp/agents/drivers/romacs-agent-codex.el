@@ -21,6 +21,7 @@
 (require 'romacs-agent-delivery)
 (require 'romacs-agent-launch)
 (require 'romacs-agent-driver)
+(require 'romacs-agent-transport)
 (require 'romacs-agent-codex-history)
 (require 'romacs-agent-codex-models)
 (require 'romacs-agent-codex-title)
@@ -107,6 +108,15 @@ PURPOSE identifies the renewal phase in both directions of the journal."
          (line (romacs-mcp--object "id" id "method" method "params" params)))
     (romacs-agent--line session line line)
     id))
+
+(defun romacs-agent--codex-instructions (session)
+  "Tell Codex how to describe work in SESSION's transcript."
+  (concat (romacs-agent--instructions session)
+          "\n\nFor nontrivial work, give brief public progress updates at decision points. "
+          "Say what you learned and why the next step matters. Avoid narrating every command. "
+          "For compound shell commands, put a short action title in a leading shell comment "
+          "on its own line before any setup, including exports and cd. Romacs shows this title "
+          "in chat. Leave simple commands and exact user-supplied commands alone."))
 
 (defun romacs-agent--codex-thread-params (session)
   "Build fresh Codex thread parameters from SESSION's configuration."
@@ -394,9 +404,10 @@ steers): each (TEXT IMAGES), oldest first."
         (method (gethash "method" line))
         (id (gethash "id" line)))
     (cond ((eq direction 'in)
-           (list :state state :request (unless method
-                                          (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
-                                                   (romacs-agent-approvals session)))))
+           (list :state state :sender-fields (romacs-agent--driver-sender-fields)
+                 :request (unless method
+                            (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
+                                     (romacs-agent-approvals session)))))
           ((gethash "type" line) (romacs-agent--codex-exec-context session line))
           ((and method id) (list :state state))
           ((not method)

@@ -81,6 +81,8 @@ fn poll_quit(e: &mut Engine<'_>, word: u32) -> bool {
 /// GNU `maybe_quit` at a safepoint: an isolate's pending interrupt as a
 /// `quit` signal, else the host's C-g or `quit-flag` (`Vm::maybe_quit`).
 /// Either is held while `inhibit-quit` is non-nil, for a later safepoint.
+/// A debug event is left by a form that is only a host's way into a call:
+/// the call takes it, inside the catch of `top-level` the form sets.
 #[cold]
 #[inline(never)]
 pub(super) fn interrupt_quit(e: &mut Engine<'_>) -> Option<Value> {
@@ -89,7 +91,7 @@ pub(super) fn interrupt_quit(e: &mut Engine<'_>) -> Option<Value> {
         e.vm.mutator.mark_quit();
         return Some(raise(e, "quit", &[]));
     }
-    let escape = e.vm.maybe_quit()?;
+    let escape = if e.host_form() { e.vm.pending_quit() } else { e.vm.maybe_quit() }?;
     e.escape = Some(escape);
     Some(Value::UNBOUND)
 }

@@ -117,6 +117,12 @@ Otherwise, signal a `file-notify-error'."
   "A pending rename event awaiting the destination file name.
 It is nil or a `file-notify--rename' defstruct where the cookie can be nil.")
 
+(defun file-notify--disown ()
+  "Forget every watch, removing none: in a worker of a session's live
+image they are the session's (`romacs--live-image-adopted')."
+  (clrhash file-notify-descriptors)
+  (setq file-notify--pending-rename nil))
+
 (defun file-notify--expand-file-name (watch file)
   "Full file name of FILE reported for WATCH."
   (directory-file-name

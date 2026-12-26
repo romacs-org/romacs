@@ -1,36 +1,26 @@
-//! Page scenes: a scene the host draws over a block of a window's text in
-//! place of its cells (graphics design §2.4.3), the first placements of the
-//! scene graph on screen.  The block is a text animation's
-//! (`romacs_display_protocol::text_animation`); its kind names the scene, so
-//! Lisp changes nothing to get it, and the cells it laid out stay in the
-//! buffer as its text and are what a display without a GPU draws.
+//! Page scenes: what the GPU draws over a block of a window's text in place
+//! of its cells: the *Romacs* landing.  The block is a text animation's
+//! (`romacs_display_protocol::text_animation`), so Lisp changes nothing to
+//! get it, and the cells it laid out stay in the buffer as its text and are
+//! what a display without a GPU draws.
 //!
-//! Each frame the render thread keeps one scene per animation: it builds it
-//! from the block's geometry, advances its document clock to the
-//! animation's motion time (so a pause, a hidden window or a lost focus
-//! stops it, never catching up), sends the shader nodes' uniforms to their
-//! shader surfaces, lowers the scene and draws the placement into a surface
-//! the frame shows as one glyph over the blanked block.  Nothing runs in
-//! the evaluator.  A scene whose state did not change draws nothing.
+//! The landing is a mark, a shader surface the frame shows as one glyph, and
+//! a wordmark, an overlay on that (`MotionOverlay`).  Both are functions of
+//! the animation's motion time, so a pause, a hidden window or a lost focus
+//! stops them, never catching up.  Nothing runs in the evaluator.  A mark
+//! whose uniforms did not change is not drawn again.
 
 pub(crate) mod landing;
 
 use romacs_display_protocol::px;
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 
 use kurbo::{Rect, Size};
+use romacs_display_protocol::Color;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole};
-use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind};
+use romacs_display_protocol::text_animation::{LogoColours, MotionOverlay, TextAnimation, TextAnimationKind};
 use romacs_display_protocol::types::{FaceId, Point, SurfaceId};
-use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
-use romacs_scene::draw::{DrawList, Source};
-use romacs_scene::layout::{self, Measure, Solved};
-use romacs_scene::lower::{self, Resolve};
-use romacs_scene::motion::Policy;
-use romacs_scene::node::{ImageSource, NodeId, SceneId};
-use romacs_scene::scene::Scene;
+use romacs_renderer_wgpu::WgpuRenderer;
 
 /// Surfaces page scenes own come from here up, far above the ids the
 /// evaluator and the model store hand out.
@@ -81,31 +71,11 @@ pub(crate) fn block(frame: &FrameGlyphBuffer, animation: &TextAnimation) -> Opti
     })
 }
 
-/// What a scene was built for: when it changes, the scene starts over.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Built {
-    geometry: landing::Geometry,
-    scale: f32,
-    colours: LogoColours,
-    policy: Policy,
-    turn: landing::Turn,
-    epoch: u64,
-}
-
-impl Built {
-    /// Whether NEXT continues this one's motion: a new size or new colours
-    /// redraw the same moment, a new policy or epoch starts over.
-    fn continued_by(&self, next: &Self) -> bool {
-        (self.policy, self.turn, self.epoch) == (next.policy, next.turn, next.epoch)
-    }
-}
-
-/// The surfaces one landing placement draws with.
+/// The surfaces a landing draws its mark with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Surfaces {
     field: u32,
     mark: u32,
-    placement: u32,
 }
 
 /// A low-pass filter on the animation clock. A repaint while paused
@@ -141,6 +111,7 @@ impl Tilt {
     }
 
     fn sample(&mut self, moved: f64, pointer: Option<Point>) -> [f32; 2] {
+        if moved < self.time { self.angles = [0.0; 2]; } // Its motion started over.
         let dt = moved - self.time;
         self.time = moved;
         let weight = 1.0 - px::narrow((-dt.max(0.0) * 8.0).exp());
@@ -155,38 +126,34 @@ impl Tilt {
 /// One animation's scene and what it last drew.
 pub(crate) struct PageScene {
     surfaces: Surfaces,
-    built: Option<Built>,
+    /// The scale its surfaces were made at.
+    scale: f32,
     tilt: Tilt,
-    scene: Scene,
-    /// The scene's layout, solved when `sync` changes it: motion moves
-    /// nothing in it.
-    solved: Solved,
     /// The mark's uniforms as its surface has them.
     uniforms: Option<landing::SurfaceValues>,
     /// The mark surface's logical size, once created.
     mark_size: Option<(u32, u32)>,
-    /// The list lowered this frame, to draw after the shader surfaces.
-    pending: Option<DrawList>,
-    /// The list the placement surface shows.
-    drawn: Option<DrawList>,
-    /// The placement in block coordinates, once it has drawn.
-    pub(crate) shown: Option<Rect>,
+    /// Where it draws in its block, while that shows.
+    pub(crate) shown: Option<landing::Geometry>,
     /// The GPU refused it: the animation is drawn in cells from now on.
     pub(crate) failed: bool,
+}
+
+/// What a frame draws a scene as, and the frame rectangle that covers.
+pub(crate) struct Picture {
+    pub at: Rect,
+    pub mark: FrameGlyph,
+    pub word: MotionOverlay,
 }
 
 impl PageScene {
     pub(crate) fn new() -> Self {
         Self {
-            surfaces: Surfaces { field: next_surface(), mark: next_surface(), placement: next_surface() },
-            built: None,
+            surfaces: Surfaces { field: next_surface(), mark: next_surface() },
+            scale: 0.0,
             tilt: Tilt::default(),
-            scene: Scene::new(SceneId(0), 0),
-            solved: Solved::default(),
             uniforms: None,
             mark_size: None,
-            pending: None,
-            drawn: None,
             shown: None,
             failed: false,
         }
@@ -197,216 +164,166 @@ impl PageScene {
         self.tilt.leans(pointer)
     }
 
-    /// Free its surfaces.
+    /// Free what the renderer holds for it.
     pub(crate) fn free(self, renderer: &mut WgpuRenderer) {
-        renderer.free_surface(self.surfaces.field);
-        renderer.free_surface(self.surfaces.mark);
-        renderer.free_scene_placement(self.surfaces.placement);
+        self.free_surfaces(renderer);
+        renderer.free_wordmarks();
     }
 
-    /// Bring the scene to motion time MOVED for ANIMATION's block in FRAME
-    /// and its shader surfaces up to date; the list to draw once they have
-    /// rendered is kept for [`Self::draw`].
+    fn free_surfaces(&self, renderer: &mut WgpuRenderer) {
+        renderer.free_surface(self.surfaces.field);
+        renderer.free_surface(self.surfaces.mark);
+    }
+
+    /// Bring the mark's surface to motion time MOVED for ANIMATION's block
+    /// in FRAME; it renders with the renderer's other shader surfaces.
     pub(crate) fn prepare(&mut self, frame: &FrameGlyphBuffer, animation: &TextAnimation, moved: f64,
                           pointer: Option<Point>, scale: f32, renderer: &mut WgpuRenderer) {
-        self.pending = None;
-        // Only the logo has a scene: any other kind is drawn as its cells.
-        let (colours, turn, offset) = match animation.kind {
-            TextAnimationKind::Logo { colours, .. } => (colours, landing::Turn::Once, Duration::ZERO),
-            TextAnimationKind::LaunchLogo { colours } =>
-                (colours, landing::Turn::Forever, Duration::from_millis(romacs_logo::landing::ENTRANCE_MS)),
-            _ => { self.shown = None; return; }
-        };
-        let Some(block) = block(frame, animation) else { self.shown = None; return };
+        self.shown = None;
+        let Some((colours, turn, age)) = playing(animation, moved) else { return };
+        let Some(block) = block(frame, animation) else { return };
         // Laid out in the cells as drawn, which may be taller than the
         // frame's character height Lisp sized the braille by.
         let cell_aspect = block.cell.width / block.cell.height;
         let view = romacs_logo::View { cols: animation.cols as usize, rows: animation.rows as usize, cell_aspect };
-        let Some(geometry) = landing::geometry(view, block.cell, colours.ribbon.is_some()) else { self.shown = None; return };
-        // With motion off the scene shows its targets: the still frame.
-        let policy = if animation.still { Policy::Reduced } else { Policy::On };
-        let built = Built { geometry, scale, colours, policy, turn, epoch: animation.kind.epoch() };
-        self.sync(built, moved, renderer);
-        if self.failed { return; }
-        self.scene = self.scene.tick(seconds(moved) + offset, true);
-        if !self.ensure_surfaces(&geometry, scale, renderer) {
-            return;
-        }
-        let mut uniforms = landing::surface_values(&self.scene);
-        if policy == Policy::On {
-            let mark = geometry.mark + (block.origin.to_vec2() + geometry.placement.origin().to_vec2());
-            self.tilt.mark = Some((mark, block.clip));
+        let Some(geometry) = landing::geometry(view, block.cell, colours.ribbon.is_some()) else { return };
+        let sources = (landing::field_wgsl(), landing::mark_wgsl());
+        if !self.ensure_surfaces(sources, geometry.mark_size(), scale, renderer) { return; }
+        let mut uniforms = landing::uniforms(&geometry, colours, turn, age);
+        if age.is_some() {
+            self.tilt.mark = Some((geometry.mark + block.origin.to_vec2(), block.clip));
             let [yaw, pitch] = self.tilt.sample(moved, pointer);
             uniforms[0][0] += yaw;
             uniforms[1][0] += pitch;
+        } else {
+            self.tilt = Tilt::default();
         }
-        if self.uniforms != Some(uniforms) {
-            for (i, value) in uniforms.iter().enumerate() {
-                if self.uniforms.as_ref().map(|u| &u[i]) != Some(value) {
-                    renderer.set_surface_uniform(self.surfaces.mark, &format!("u{i}"), *value);
-                }
+        self.send(uniforms, renderer);
+        self.shown = Some(geometry);
+    }
+
+    /// Give the mark's surface the UNIFORMS it does not have yet.
+    fn send(&mut self, uniforms: landing::SurfaceValues, renderer: &mut WgpuRenderer) {
+        for (i, value) in uniforms.iter().enumerate() {
+            if self.uniforms.as_ref().map(|held| &held[i]) != Some(value) {
+                renderer.set_surface_uniform(self.surfaces.mark, &format!("u{i}"), *value);
             }
-        }
-        let list = lower::lower(&self.scene, &self.solved, &mut Marks(self.surfaces.mark));
-        if self.uniforms != Some(uniforms) || self.drawn.as_ref() != Some(&list) {
-            self.pending = Some(list);
         }
         self.uniforms = Some(uniforms);
-        self.shown = self.drawn.as_ref().or(self.pending.as_ref()).map(|_| geometry.placement);
     }
 
-    fn sync(&mut self, built: Built, moved: f64, renderer: &mut WgpuRenderer) {
-        let Built { geometry, colours, policy, turn, .. } = built;
-        if self.built.is_some_and(|b| b.scale.to_bits() != built.scale.to_bits()) {
-            // Recreate both inputs in dependency order, preserving motion.
-            renderer.free_surface(self.surfaces.field);
+    /// What FRAME draws for ANIMATION, MOVED seconds into its motion, over
+    /// BLOCK, once prepared.
+    pub(crate) fn picture(&self, frame: &FrameGlyphBuffer, animation: &TextAnimation, moved: f64, block: &Block) -> Option<Picture> {
+        let geometry = self.shown.filter(|_| !self.failed)?;
+        let (_, turn, age) = playing(animation, moved)?;
+        let at = geometry.placement + block.origin.to_vec2();
+        let clip = clipped(at, block.clip);
+        let mut kind = animation.kind.clone();
+        if let TextAnimationKind::Logo { colours, .. } | TextAnimationKind::LaunchLogo { colours } = &mut kind {
+            colours.word = dimmed(frame, clip, colours.word);
         }
-        match self.built {
-            Some(b) if b == built => return,
-            // New geometry or colours: the same scene, refitted by a
-            // diff, so its motions run on and its nodes' revisions move;
-            // new colours alone touch only the colours, so the wordmark's
-            // rise keeps its place.
-            Some(b) if b.continued_by(&built) => {
-                let diff = if b.geometry == geometry { landing::recolour(colours, self.scene.rev()) }
-                           else { landing::refit(&geometry, colours, self.scene.rev()) };
-                match self.scene.apply(&diff, policy) {
-                    Ok(scene) => self.scene = scene,
-                    Err(reject) => {
-                        tracing::warn!("landing scene refit rejected: {reject:?}");
-                        self.failed = true;
-                        return;
-                    }
-                }
-                self.built = Some(built);
-            }
-            // A new start: a new scene, drawn by a new pass.
-            _ => {
-                let fresh = Scene::new(SceneId(1), 1).tick(seconds(moved), true);
-                match fresh.apply(&landing::scene(&geometry, colours, policy, turn), policy) {
-                    Ok(scene) => self.scene = scene,
-                    Err(reject) => {
-                        tracing::warn!("landing scene rejected: {reject:?}");
-                        self.failed = true;
-                        return;
-                    }
-                }
-                renderer.free_scene_placement(self.surfaces.placement);
-                self.built = Some(built);
-                self.drawn = None;
-                self.tilt = Tilt::default();
-            }
-        }
-        self.solved = layout::solve(&self.scene, geometry.placement.size(), &BTreeMap::new(), &mut NoImages);
-    }
-
-    /// Draw the list [`Self::prepare`] kept, now that its shader surfaces
-    /// have rendered.
-    pub(crate) fn draw(&mut self, renderer: &mut WgpuRenderer, atlas: &mut WgpuGlyphAtlas) {
-        let (Some(list), Some(built)) = (self.pending.take(), self.built) else { return };
-        match renderer.render_scene_placement(self.surfaces.placement, &list, atlas, built.scale) {
-            Ok(_) => self.drawn = Some(list),
-            Err(error) => {
-                tracing::warn!("landing placement failed: {error}");
-                self.failed = true;
-                self.shown = None;
-            }
-        }
-    }
-
-    /// The glyph that shows the placement over BLOCK, once it has drawn.
-    pub(crate) fn glyph(&self, block: &Block) -> Option<FrameGlyph> {
-        let shown = self.shown.filter(|_| self.drawn.is_some() && !self.failed)?;
-        Some(FrameGlyph::Surface {
-            window_id: block.window,
-            row_role: GlyphRowRole::Text,
-            clip_rect: block.clip,
-            slot_id: None,
-            surface_id: SurfaceId::new(self.surfaces.placement),
-            presentation: romacs_display_protocol::SurfacePresentation::default(),
-            x: px::narrow(block.origin.x + shown.x0),
-            y: px::narrow(block.origin.y + shown.y0),
-            width: px::narrow(shown.width()),
-            height: px::narrow(shown.height()),
-            face_id: block.face,
-            box_vertical_edges: romacs_display_protocol::face::BoxVerticalEdges::default(),
+        // The loading screen's letters came in with the entrance, which it
+        // starts after.
+        let still = age.is_none() || turn == landing::Turn::Forever;
+        let rect = frame_rect(geometry.word + block.origin.to_vec2());
+        Some(Picture {
+            at,
+            mark: self.mark(block, frame_rect(geometry.mark + block.origin.to_vec2()), clip),
+            word: MotionOverlay { kind, rect, clip: Some(clip), strike: 0.0, moved, still },
         })
     }
 
-    /// Create the field and the mark surfaces, and keep the mark's size;
-    /// whether the mark can draw.  A new field renders at once, so the mark
-    /// created after it samples a finished field in this very frame: no
+    /// The glyph that shows the mark's surface in RECT over BLOCK, cut to CLIP.
+    fn mark(&self, block: &Block, rect: romacs_display_protocol::Rect, clip: romacs_display_protocol::Rect) -> FrameGlyph {
+        FrameGlyph::Surface {
+            window_id: block.window,
+            row_role: GlyphRowRole::Text,
+            clip_rect: Some(clip),
+            slot_id: None,
+            surface_id: SurfaceId::new(self.surfaces.mark),
+            presentation: romacs_display_protocol::SurfacePresentation::default(),
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            face_id: block.face,
+            box_vertical_edges: romacs_display_protocol::face::BoxVerticalEdges::default(),
+        }
+    }
+
+    /// Bring the field and the mark surfaces, drawn by SOURCES, to SIZE and
+    /// SCALE; whether the mark can draw.  A new field renders at once, so the
+    /// mark created after it samples a finished field in this very frame: no
     /// later frame may come to finish it (a still landing asks for none).
-    fn ensure_surfaces(&mut self, geometry: &landing::Geometry, scale: f32, renderer: &mut WgpuRenderer) -> bool {
-        let Surfaces { field, mark, .. } = self.surfaces;
-        if !renderer.has_surface(field) {
-            self.mark_size = None;
-            self.drawn = None;
-            renderer.free_surface(mark);
+    fn ensure_surfaces(&mut self, (field_wgsl, mark_wgsl): (&str, &str), size: (u32, u32), scale: f32, renderer: &mut WgpuRenderer) -> bool {
+        let Surfaces { field, mark } = self.surfaces;
+        if self.scale.to_bits() != scale.to_bits() || !renderer.has_surface(field) {
+            self.free_surfaces(renderer);
+            (self.scale, self.mark_size) = (scale, None);
             let (width, height) = landing::field_size();
-            let created = renderer.create_shader_surface(field, landing::field_wgsl(), &[], width, height, None, Some(scale));
-            if let Err(error) = created {
-                tracing::warn!("landing field surface: {error}");
-                self.failed = true;
-                return false;
-            }
+            let created = renderer.create_shader_surface(field, field_wgsl, &[], width, height, None, Some(scale));
+            if !self.accepted(&created, renderer) { return false; }
             renderer.process_shader_surfaces();
         }
-        let size = geometry.mark_size();
         if renderer.has_surface(mark) && self.mark_size.is_some() {
-            if self.mark_size != Some(size) && !renderer.resize_shader_surface(mark, size.0, size.1) {
-                self.mark_size = None;
-                return false;
-            }
-            self.mark_size = Some(size);
-            return true;
+            let resized = self.mark_size == Some(size) || renderer.resize_shader_surface(mark, size.0, size.1);
+            self.mark_size = resized.then_some(size);
+            return resized;
         }
-        let uniforms = landing::surface_layout();
-        let created = renderer.create_shader_surface(mark, landing::mark_wgsl(), &uniforms, size.0, size.1,
-                                                      Some(field), Some(scale));
-        match created {
-            Ok(()) => {
-                self.mark_size = Some(size);
-                self.uniforms = None;
-                true
-            }
-            Err(error) => {
-                tracing::warn!("landing mark surface: {error}");
-                self.failed = true;
-                false
-            }
+        self.uniforms = None;
+        let created = renderer.create_shader_surface(mark, mark_wgsl, &landing::surface_layout(), size.0, size.1, Some(field), Some(scale));
+        self.mark_size = Some(size);
+        self.accepted(&created, renderer)
+    }
+
+    /// Whether the GPU took a surface; if not, the scene fails and holds none.
+    fn accepted(&mut self, created: &Result<(), String>, renderer: &mut WgpuRenderer) -> bool {
+        if let Err(error) = created {
+            tracing::warn!("landing surface: {error}");
+            self.failed = true;
+            self.free_surfaces(renderer);
         }
+        created.is_ok()
     }
 }
 
-fn seconds(moved: f64) -> Duration {
-    Duration::from_secs_f64(moved.max(0.0))
+/// ANIMATION's colours, how long its mark turns and how old it is MOVED
+/// seconds into its motion, no age where it is still; None for a kind that is
+/// drawn as its cells.
+fn playing(animation: &TextAnimation, moved: f64) -> Option<(LogoColours, landing::Turn, Option<f64>)> {
+    let (colours, turn, begun) = match animation.kind {
+        TextAnimationKind::Logo { colours, .. } => (colours, landing::Turn::Once, 0),
+        TextAnimationKind::LaunchLogo { colours } => (colours, landing::Turn::Forever, romacs_logo::landing::ENTRANCE_MS),
+        _ => return None,
+    };
+    Some((colours, turn, (!animation.still).then(|| moved + std::time::Duration::from_millis(begun).as_secs_f64())))
 }
 
-/// Page scenes hold no images, so nothing measures.
-struct NoImages;
-
-impl Measure for NoImages {
-    fn image(&mut self, _: &ImageSource) -> Option<Size> {
-        None
-    }
+fn frame_rect(r: Rect) -> romacs_display_protocol::Rect {
+    romacs_display_protocol::Rect::new(px::narrow(r.x0), px::narrow(r.y0), px::narrow(r.width()), px::narrow(r.height()))
 }
 
-/// The landing's one shader node draws into the mark surface.
-struct Marks(u32);
+/// The part of AT inside CLIP.
+fn clipped(at: Rect, clip: Option<romacs_display_protocol::Rect>) -> romacs_display_protocol::Rect {
+    let within = clip.map_or(at, |c| Rect::new(f64::from(c.x), f64::from(c.y), f64::from(c.right()), f64::from(c.bottom())));
+    frame_rect(at.intersect(within))
+}
 
-impl Resolve for Marks {
-    fn image(&mut self, _: SceneId, _: NodeId, _: &ImageSource) -> Option<(Source, Size)> {
-        None
-    }
-
-    fn surface(&mut self, _: SceneId, node: NodeId) -> Option<u32> {
-        (node == landing::MARK).then_some(self.0)
-    }
+/// RGB, drawn AT a place in FRAME, as its pane shows it: an overlay is drawn
+/// after the panes, which dim the rest of an unselected window.
+fn dimmed(frame: &FrameGlyphBuffer, at: romacs_display_protocol::Rect, rgb: [u8; 3]) -> [u8; 3] {
+    let centre = Point::new(at.x + at.width / 2.0, at.y + at.height / 2.0);
+    let Some(pane) = frame.panes.iter().find(|pane| pane.dim > 0.0 && pane.bounds.contains(centre)) else { return rgb };
+    let [r, g, b] = rgb;
+    let (ink, back) = (Color::from_pixel(u32::from_be_bytes([255, r, g, b])), frame.background);
+    [(ink.r, back.r), (ink.g, back.g), (ink.b, back.b)]
+        .map(|(ink, back)| Color::linear_component_to_srgb_u8(ink + (back - ink) * pane.dim))
 }
 
 impl super::RenderApp {
-    /// Bring the drawing window's scenes to their motion time before shaders render.
+    /// Bring the drawing window's scenes to their motion time, before the
+    /// shader surfaces render.
     pub(super) fn prepare_page_scenes(&mut self, id: u64) {
         let gpu = self.render_policy.allows_dynamic_effects();
         let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.frame_windows.get_mut(id)) else {
@@ -417,17 +334,6 @@ impl super::RenderApp {
         let compositor = &mut window.render.compositor;
         if let Some(frame) = compositor.current_frame.as_ref() {
             compositor.text_animations.prepare_scenes(frame, gpu, pointer, scale, renderer);
-        }
-    }
-
-    /// After shader surfaces rendered: draw the placements they feed.
-    pub(super) fn render_page_scenes(&mut self, id: u64) {
-        let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.frame_windows.get_mut(id)) else {
-            return;
-        };
-        let compositor = &mut window.render.compositor;
-        if let Some(atlas) = compositor.glyph_atlas.as_mut() {
-            compositor.text_animations.draw_scenes(renderer, atlas);
         }
     }
 }

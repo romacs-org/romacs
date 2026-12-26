@@ -27,7 +27,7 @@
     (message-end message parent)
     (tool id name (state symbol) input output parent (subagent list))
     (tool-output id text)
-    (task id task (state symbol) background activity summary title subagent)
+    (task id task (state symbol) background activity summary title subagent sent)
     (status text full parent)
     (steps (steps list) note parent)
     (error text parent)
@@ -197,11 +197,11 @@ a vector of objects, those of a type not sent left out."
         (t value)))
 
 (defun romacs-agent-wire--attachments (value)
-  "Decode a wire attachments array into plists with symbol `:kind'."
+  "Decode a wire attachments array into plists, a `:kind' known here a symbol."
   (mapcar (lambda (item)
             (let ((plist (romacs-agent-wire--lisp item)))
               (when (stringp (plist-get plist :kind))
-                (setq plist (plist-put plist :kind (intern (plist-get plist :kind)))))
+                (setq plist (plist-put plist :kind (pcase (plist-get plist :kind) ("image" 'image) ("file" 'file) (other other)))))
               plist))
           value))
 

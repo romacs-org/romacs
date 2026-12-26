@@ -39,7 +39,7 @@ pub(crate) use repr::{
 };
 #[cfg(test)]
 pub(crate) use repr::TestStats;
-pub(crate) use ir::{Binding, Builder, Function, LazyBody, Name, Op, PendingBody, lambda_arity, optimize};
+pub(crate) use ir::{Binding, Builder, Function, FunctionRequest, LazyBody, Name, Op, PendingBody, lambda_arity, optimize};
 mod keymap;
 #[path = "prims/capitalize-tables.in"]
 mod case_tables;
@@ -100,10 +100,10 @@ mod environment;
 mod watchers;
 mod user_db;
 mod locale_info;
-pub use command::{CommandEvent, CommandOutcome, CommandSignal, PointerAction, PointerEvent};
+pub use command::{CommandEvent, CommandOutcome, CommandSignal, PointerAction, PointerEvent, PointerPanel};
 pub use park::CommandStep;
 pub use command_loop::IdleRound;
-pub use host_input::{HostEvent, HostFrame, HostInput, NativeWindow, PeerScene, QUIT_CHAR};
+pub use host_input::{ClipboardAnswer, HostEvent, HostFrame, HostInput, NativeWindow, PeerScene, QUIT_CHAR};
 pub use subprocess::{ProcessWatch, poll_now, ready_now};
 pub use layout_host::LayoutHost;
 pub use display::{cursor_colour, placed_animations};
@@ -113,7 +113,7 @@ pub use session_end::SessionVm;
 pub use ui::SessionHost;
 pub use romacs_layout_input::WindowEnd;
 pub use browser_host::{
-    BrowserButton, BrowserDownloadAction, BrowserEvent, BrowserEventKind, BrowserField, BrowserGo, BrowserHost, BrowserKey, BrowserMouse, BrowserOpen, BrowserPageState, BrowserPointer,
+    BrowserButton, BrowserCallError, BrowserDownloadAction, BrowserEvent, BrowserEventKind, BrowserField, BrowserGo, BrowserHost, BrowserKey, BrowserMouse, BrowserOpen, BrowserPageState, BrowserPointer,
     BrowserStatus, BrowserTicket,
 };
 pub use terminal::{DEFAULT_ANSI, KITTY_DISAMBIGUATE, KITTY_REPORT_ALL_KEYS, KITTY_REPORT_ALTERNATE, KITTY_REPORT_EVENTS, KITTY_REPORT_TEXT, MOUSE_DRAG, MOUSE_MOTION, MOUSE_REPORT_CLICK, MOUSE_SGR, TerminalAttachStatus, TerminalBatch, TerminalColor, TerminalCommand, TerminalCursorShape, TerminalDelta, TerminalEdit, TerminalFallback, TerminalHost, TerminalInputState, TerminalKeyMode, TerminalLinkRun, TerminalNotification, TerminalPalette, TerminalProgramState, TerminalProgramStatus, TerminalProgress, TerminalProgressState, TerminalPublication, TerminalResume, TerminalSideband, TerminalStyle, TerminalStyleRun, TerminalUnderline, dim as terminal_dim};
@@ -230,6 +230,7 @@ mod loader;
 mod local_specials;
 mod node;
 use node::Node;
+use mutator::Regime;
 use local_specials::LocalSpecials;
 pub use loader::{Step as LoadStep, StepStatus as LoadStepStatus};
 mod autoload;

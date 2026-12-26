@@ -89,3 +89,23 @@ fn a_word_break_survives_glyphless_display_only_when_needed() {
         assert_eq!(shown.stretches.len(), spaces);
     }
 }
+
+/// A chat's display table that only gives its own ellipsis: the text around
+/// a cut is still taken in runs, and rows are still inserted natively.
+#[test]
+fn a_table_of_an_ellipsis_alone_costs_the_text_nothing() {
+    let mut vm = window("a long plain line, its end cut here", "thin-space");
+    vm.eval_source(
+        "(progn
+        (put 'display-table 'char-table-extra-slots 18)
+        (setq buffer-display-table (make-char-table 'display-table nil))
+        (set-char-table-extra-slot buffer-display-table 4 [?~])
+        (setq buffer-invisibility-spec '((cut . t)))
+        (put-text-property 18 (point-max) 'invisible 'cut))",
+    )
+    .unwrap();
+    let before = crate::prim::RUN_CHARS.get();
+    assert_eq!(vm.display_snapshot(800, 600).unwrap().text.utf8, "a long plain line~");
+    assert!(crate::prim::RUN_CHARS.get() - before > 10);
+    assert_eq!(vm.eval_source("(romacs-insert-rows [[\"x\"]] [[0]])").unwrap().as_integer().unwrap(), 1);
+}

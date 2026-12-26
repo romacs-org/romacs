@@ -27,27 +27,12 @@
 under its call; RET on it shows all of it."
   :type 'natnum :group 'romacs-agent)
 
-(defconst romacs-agent-log-message-width 280
-  "Columns of each line of a message between sessions that show on its
-card, where a long line wraps.")
-
-(defcustom romacs-agent-log-output-width 96
-  "How many columns of each line of a tool's output a chat shows under
-its call, a longer one cut with an ellipsis: a line a screen row in a
-window of ordinary width.  RET on it shows all of it."
-  :type 'natnum :group 'romacs-agent)
-
-(defcustom romacs-agent-log-row-width 96
-  "Maximum columns for a chat's tool, worker and queued message rows.
-A narrower window may wrap or truncate a row."
-  :type 'natnum :group 'romacs-agent)
-
 (defcustom romacs-agent-log-thinking-display 'summary
   "How agent reasoning is shown in a chat transcript.
 `summary' shows a short preview of each reasoning block (up to
-`romacs-agent-log-thinking-lines' lines and
-`romacs-agent-log-thinking-width' columns) with an ellipsis; `full' shows
-all reasoning; `hide' hides reasoning blocks completely."
+`romacs-agent-log-thinking-lines' lines, each cut to the chat's width)
+with an ellipsis; `full' shows all reasoning; `hide' hides reasoning
+blocks completely."
   :type '(choice (const :tag "Short summary" summary)
                  (const :tag "Full reasoning" full)
                  (const :tag "Hidden" hide))
@@ -57,18 +42,16 @@ all reasoning; `hide' hides reasoning blocks completely."
   "How many lines of a reasoning block show in `summary' display."
   :type 'natnum :group 'romacs-agent)
 
-(defcustom romacs-agent-log-thinking-width 96
-  "Maximum columns of the last visible line of a reasoning summary."
-  :type 'natnum :group 'romacs-agent)
-
 ;;; Faces
 
-(defface romacs-agent-log-prompt '((t :inherit bold))
-  "A message the user sent.")
+(defface romacs-agent-log-prompt '((t :inherit romacs-layer-glow))
+  "A message the user sent, in the theme's accent.")
+(defface romacs-agent-log-prompt-short '((t :inherit romacs-agent-log-prompt :height 1.25))
+  "A short message the user sent, large as the heading of what answers it.")
 (defface romacs-agent-compose-sending '((t :inherit shadow))
   "The composer's prompt while its draft is sent, until its session answers.")
 (defface romacs-agent-log-prompt-mark '((t :inherit (romacs-working-waiting bold)))
-  "The mark before a message the user sent.")
+  "The mark before a message the user sent, in the text but not shown.")
 (defface romacs-agent-log-thinking '((t :inherit (shadow italic)))
   "What the agent thinks.")
 (defface romacs-agent-log-thinking-mark '((t :inherit romacs-agent-log-thinking :slant normal))
@@ -81,7 +64,7 @@ all reasoning; `hide' hides reasoning blocks completely."
   "A tool's output, and its input's lines.")
 
 (defface romacs-agent-log-other '((t :inherit romacs-agent-log-note))
-  "Earlier narration and messages from peers, between tools and replies.")
+  "Messages from peers, quoted, and the steps of a plan not all shown.")
 
 (defface romacs-agent-log-header-key '((t :inherit help-key-binding :weight bold))
   "A key the header names: the theme's key colour, bold, readable on the
@@ -118,10 +101,10 @@ user's own spec still wins."
 (defface romacs-agent-log-queued '((t :inherit romacs-agent-log-note))
   "A message waiting for the turn under way to end.")
 (defface romacs-agent-log-rule '((t :inherit shadow))
-  "A turn's end, and the separator above the composer.")
+  "A turn's end, and what the separator above the composer says at rest.")
 (defface romacs-agent-log-background '((t :inherit success))
   "Work continuing between turns.")
-(defface romacs-agent-log-rule-line '((t :inherit romacs-agent-log-rule :strike-through t :extend t))
+(defface romacs-agent-log-rule-line '((t :inherit romacs-ui-rule :strike-through t :extend t))
   "The separator's rule: a line through its line's newline, extended to
 each window's right edge.  What a window extends is drawn in the faces
 that extend alone: the rule's colour is inherited, not merged.")
@@ -134,7 +117,7 @@ that extend alone: the rule's colour is inherited, not merged.")
 (defface romacs-agent-log-denied '((t :inherit error))
   "An answer that denied, and an error.")
 
-;;; Keymaps (populated in place by `romacs-agent-log')
+;;; Text-property keymaps (populated in place by `romacs-agent-log')
 
 (defvar romacs-agent-log-transcript-map (make-sparse-keymap)
   "Keys of a chat's transcript: a `keymap' text property, as a view's.
@@ -151,11 +134,6 @@ A character typed on it goes to the composer.")
     (set-keymap-parent map romacs-agent-log-transcript-map)
     map)
   "Keys of an approval waiting on the user.")
-
-(defvar romacs-agent-log-mode-map (make-sparse-keymap)
-  "Keys of an agent chat; the composer edits as any buffer does.
-The session's commands are the menu's (romacs-agent-menu.el), here
-under C-c as well.")
 
 ;;; State
 
@@ -181,6 +159,9 @@ SHORTCUT names the command in a `romacs-key-hint' template."
                           " (" (romacs-key-hint shortcut) ")"))
     (copy-sequence chip)))
 
+(defvar-local romacs-agent-log--chrome-face nil
+  "What keeps the text around a chat's prose in the frame's font, nil while
+the prose reads in it too (`romacs-agent-log-faces-set-prose').")
 (defvar-local romacs-agent-log--seq 0 "The seq of the last record drawn.")
 (defvar-local romacs-agent-log--session nil "The session this chat shows.")
 (defvar-local romacs-agent-log--session-id nil
@@ -217,11 +198,9 @@ Each entry holds an undo list cell, the old composer start and the delta.")
   (task nil :documentation "The id of the work its harness runs under it.")
   (activity nil :documentation "What that work said it does, last.")
   (ended nil :documentation "Its output drawn while that work goes on.")
-  (mark nil :documentation "A leading mark on older rows, before their tool text.")
   (indent 0 :documentation "The characters occupied by a subagent's bars.")
   (task-ended nil :documentation "That work over before the call ended.")
-  (thinking-start nil :documentation "Marker where a subagent's open reasoning run began.")
-  (thinking-folded nil :documentation "Non-nil once that subagent reasoning run crossed its summary cutoff."))
+  (thinking-start nil :documentation "Marker where a subagent's open reasoning run began."))
 
 (defvar-local romacs-agent-log--blocks nil
   "The calls drawn open, a table of `romacs-agent-log-call' by id.")
@@ -260,8 +239,7 @@ lines held after its text, nil before its first; TAG, its run's
   "End BLOCK's open subagent reasoning run and release its start marker."
   (when-let* ((start (romacs-agent-log-call-thinking-start block)))
     (set-marker start nil))
-  (setf (romacs-agent-log-call-thinking-start block) nil
-        (romacs-agent-log-call-thinking-folded block) nil))
+  (setf (romacs-agent-log-call-thinking-start block) nil))
 
 (defun romacs-agent-log--close-block (block)
   "Close open call BLOCK, releasing its markers and registry entries."
@@ -283,7 +261,6 @@ lines held after its text, nil before its first; TAG, its run's
   (at nil :documentation "A marker where its next text goes, before its line's newline.")
   (held 0 :documentation "The line breaks it ended in so far, held until text follows:
 a message ends with no trail of blank lines.")
-  (thinking-folded nil :documentation "Non-nil once a thinking stream has crossed its summary cutoff.")
   (fence 'out :documentation "Where a text stream's text ends, as last read as Markdown: `out' of
 fenced code, in an open fence that many lists or quotes deep, or nil:
 not known, not read since what may open or close one."))
@@ -419,6 +396,24 @@ its source says it, or nil."
 (defun romacs-agent-log--commands-p ()
   "Whether this editor's session commands act on the chat's session."
   (romacs-agent-log-source-commands-p romacs-agent-log--source))
+
+;; What another file of the chat says of it, each in one place.
+
+(defun romacs-agent-log--ended-in (kind)
+  "The transcript's last entry at the top level is of KIND."
+  (setq romacs-agent-log--root-kind kind))
+
+(defun romacs-agent-log--note-offer (seq)
+  "The plan drawn taking y is the one of SEQ, nil for none."
+  (setq romacs-agent-log--offered seq))
+
+(defun romacs-agent-log--note-thinking-applied ()
+  "The chat's display of thoughts is in effect."
+  (setq romacs-agent-log--thinking-applied t))
+
+(defun romacs-agent-log--keep-chrome-family (family)
+  "The text around the chat's prose is in FAMILY, the frame's."
+  (setq romacs-agent-log--chrome-face (list :family family)))
 
 (defun romacs-agent-log--act (function &rest args)
   "Call FUNCTION, a source's generic, with the chat's source, its session and ARGS."
@@ -557,6 +552,13 @@ changes to draft undo."
                      ((/= ,start ,end)))
            (romacs-agent-log--record-undo-shift ,start (- ,end ,start)))))))
 
+(defun romacs-agent-log--sync-gap ()
+  "Leave one blank row between the transcript and what stands under it: the
+line break there shows none where the transcript ends in one of its own."
+  (let ((at (marker-position romacs-agent-log--end)) (blank (romacs-agent-log--blank-p)))
+    (when (and (< at (point-max)) (not (eq blank (get-text-property at 'invisible))))
+      (put-text-property at (1+ at) 'invisible blank))))
+
 (defun romacs-agent-log--put (text &optional block)
   "Insert TEXT, sealed, at the transcript's end, or at the end of BLOCK, an
 open call (`romacs-agent-log--blocks'): it ends after TEXT then, and so do
@@ -570,12 +572,13 @@ end before TEXT."
         ;; at the top level.
         (unless block
           (when-let* ((kind (and (> (length text) 0) (get-text-property 0 'romacs-agent-log-entry text))))
-            (setq romacs-agent-log--root-kind kind)))
+            (romacs-agent-log--ended-in kind)))
         (insert (romacs-agent-log--sealed text))
         (while block
           (let ((under (romacs-agent-log-call-under block)))
             (when (= under at) (set-marker under (point))))
-          (setq block (romacs-agent-log--block (romacs-agent-log-call-parent block))))))))
+          (setq block (romacs-agent-log--block (romacs-agent-log-call-parent block))))))
+    (romacs-agent-log--sync-gap)))
 
 (defun romacs-agent-log--indent-width (depth)
   "How many columns a subagent's line DEPTH deep is indented by."
@@ -600,7 +603,7 @@ call's name, is its bar, its words as far in from that as any card's."
                                 (lambda (match)
                                   (let ((prefix (propertize bar 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full match))))
                                     ;; What holds a stretch whole holds its bars too.
-                                    (dolist (key '(romacs-agent-log-rounds-quote romacs-block))
+                                    (dolist (key '(romacs-agent-log-quoted romacs-block))
                                       (when-let* ((value (get-text-property 0 key match)))
                                         (put-text-property 0 (length prefix) key value prefix)))
                                     (when (get-text-property 0 'romacs-block match)
@@ -616,9 +619,24 @@ else (nil . 0), at the end."
 
 (defun romacs-agent-log--blank-p ()
   "Whether the transcript ends in a blank line, or is empty: a blank line
-before what comes next is there already."
-  (or (<= romacs-agent-log--end (1+ (point-min)))
-      (equal (buffer-substring-no-properties (- romacs-agent-log--end 2) romacs-agent-log--end) "\n\n")))
+before what comes next is there already.  A narrowing hides neither."
+  (save-restriction
+    (widen)
+    (or (<= romacs-agent-log--end (1+ (point-min)))
+        (equal (buffer-substring-no-properties (- romacs-agent-log--end 2) romacs-agent-log--end) "\n\n"))))
+
+(defun romacs-agent-log--apart ()
+  "End the transcript in a blank line, unless it does."
+  (unless (romacs-agent-log--blank-p) (romacs-agent-log--put "\n")))
+
+(defun romacs-agent-log--mark-end (kind event)
+  "Have the blank line that ends the transcript be EVENT's entry of KIND,
+which has nothing to say."
+  (when (> romacs-agent-log--end (point-min))
+    (romacs-agent-log--writing
+      (add-text-properties (1- romacs-agent-log--end) romacs-agent-log--end
+                           (text-properties-at 0 (romacs-agent-log--entry "" kind event))))
+    (romacs-agent-log--ended-in kind)))
 
 (defun romacs-agent-log--entry (text kind event)
   "TEXT as one entry of KIND for EVENT: a line or more, ending in a newline,
@@ -658,8 +676,9 @@ known to n and p."
     (not (null romacs-agent-log--end))))
 
 (defun romacs-agent-log--key (command &optional map)
-  "COMMAND's key in MAP (the transcript's), as `substitute-command-keys' says it."
-  (substitute-command-keys (format "\\<%s>\\[%s]" (or map 'romacs-agent-log-transcript-map) command)))
+  "COMMAND's key in MAP (the transcript's), as the composer's hints show one."
+  (propertize (substitute-command-keys (format "\\<%s>\\[%s]" (or map 'romacs-agent-log-transcript-map) command))
+              'face 'romacs-ui-card-key))
 
 (defvar romacs-agent-log--open-command nil
   "Command installed by the transcript to open the item at point.")
@@ -677,7 +696,7 @@ Offer to open the full text only when this view has that command."
                        (concat " " (romacs-counted lines "more line")))
                       (size (format " %s in all" size))
                       (t " more"))))
-    (propertize (concat "..." amount (when key (concat " · " key " shows all")))
+    (propertize (concat "…" amount (when key (concat " · " key " shows all")))
                 'face 'romacs-agent-log-note)))
 
 (defvar-local romacs-agent-log-navigation-predicate nil

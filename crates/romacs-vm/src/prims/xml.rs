@@ -29,7 +29,7 @@ fn region_text(cx: &mut Leaf<'_>, start: Value, end: Value, base_url: Value) -> 
 // holds no element. Unless DISCARD-COMMENTS, top-level comments come back
 // with the root elements as (top nil NODE...), with the quirk of GNU's
 // loop: a lone top-level node that is no element gives nil.
-defsubr! { name = "libxml-parse-html-region", gnu = "xml.c:285", effect = Reads,
+defsubr! { name = "libxml-parse-html-region", gnu = "xml.c:285", effect = Global,
 fn libxml_parse_html_region(cx; optional start: Value, end: Value, base_url: Value, discard_comments: Value) {
     let text = region_text(cx, start, end, base_url)?;
     let text = String::from_utf8_lossy(&text);
@@ -43,7 +43,7 @@ fn libxml_parse_html_region(cx; optional start: Value, end: Value, base_url: Val
 // Unless DISCARD-COMMENTS, GNU's loop over the top-level nodes gives (top
 // nil NODE...) when a node other than the last is not nil: such a node is
 // dropped, the last one kept, nil or not. Otherwise, the root element.
-defsubr! { name = "libxml-parse-xml-region", gnu = "xml.c:297", effect = Reads,
+defsubr! { name = "libxml-parse-xml-region", gnu = "xml.c:297", effect = Global,
 fn libxml_parse_xml_region(cx; optional start: Value, end: Value, base_url: Value, discard_comments: Value) {
     let text = region_text(cx, start, end, base_url)?;
     let Ok(text) = std::str::from_utf8(&text) else { return Ok(Value::NIL) };

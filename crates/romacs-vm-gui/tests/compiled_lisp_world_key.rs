@@ -6,6 +6,9 @@
 //! the library's own compile read has changed. A user's session (LOGNAME
 //! set, as no compile process has it) takes what an earlier one compiled.
 #![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use std::path::Path;
 use std::process::Command;
 
@@ -69,8 +72,8 @@ fn uses(root: &Path) -> usize {
 
 #[test]
 fn a_changed_preloaded_macro_is_not_run_from_a_stale_world_key() {
-    let root = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-key-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("world-key-");
+    let root = temp.path().to_path_buf();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::write(root.join("lib/t-key-user.el"), USER).unwrap();
     // A sibling `.elc`: GNU would load compiled code, so Romacs does.
@@ -84,5 +87,4 @@ fn a_changed_preloaded_macro_is_not_run_from_a_stale_world_key() {
     // The macro the compile world preloaded changes; the library does not.
     tree(&root, 2);
     assert_eq!(session(&root, "c").0, "2", "a session ran the expansion of a superseded world");
-    let _ = std::fs::remove_dir_all(&root);
 }

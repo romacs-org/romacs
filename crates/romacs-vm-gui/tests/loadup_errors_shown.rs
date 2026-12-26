@@ -4,6 +4,9 @@
 //! batch session booted from source says it on stderr, a batch world's
 //! build records it (`lisp_errors`), and a session or isolate worker
 //! restored from a world says it too.
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -76,8 +79,8 @@ fn prepared(stderr: &str, which: impl Fn(&serde_json::Value) -> bool) -> serde_j
 /// text never names the place.
 #[test]
 fn an_unfinished_defun_in_a_site_file_is_said_at_that_file() {
-    let root = std::env::temp_dir().join(format!("romacs-loadup-errors-site-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("loadup-errors-site-");
+    let root = temp.path().to_path_buf();
     let tree = tree_copy(&root);
     let file = tree.join(SITE);
     let before = format!("{}\n;; a comment\n\n;; another\n", std::fs::read_to_string(&file).unwrap());
@@ -107,7 +110,6 @@ fn an_unfinished_defun_in_a_site_file_is_said_at_that_file() {
     assert!(ok, "{stderr}");
     assert!(stderr.contains(r#""mode":"restored""#), "not restored:\n{stderr}");
     assert_eq!(noted(&stderr), said, "the restored session says what the source boot said");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A site whose file loaded whole but whose after-load hook failed has no
@@ -115,8 +117,8 @@ fn an_unfinished_defun_in_a_site_file_is_said_at_that_file() {
 /// bootstrap.
 #[test]
 fn a_failed_after_load_hook_is_said_at_the_sites_call() {
-    let root = std::env::temp_dir().join(format!("romacs-loadup-errors-hook-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("loadup-errors-hook-");
+    let root = temp.path().to_path_buf();
     let tree = tree_copy(&root);
     plant(&tree.join(SITE), "\n(eval-after-load \"frame\" '(error \"planted after-load\"))\n");
     let bootstrap = tree.join(BOOTSTRAP);
@@ -128,7 +130,6 @@ fn a_failed_after_load_hook_is_said_at_the_sites_call() {
     assert_eq!(said.len(), 1, "{stderr}");
     assert!(said[0].starts_with(&format!("{}: line {call} form ", bootstrap.display())), "{stderr}");
     assert!(said[0].contains("planted after-load"), "{stderr}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A form that caught a failed load and then signalled something else is
@@ -136,8 +137,8 @@ fn a_failed_after_load_hook_is_said_at_the_sites_call() {
 /// it, never with the one it caught.
 #[test]
 fn the_error_that_escaped_is_said_not_one_caught_before_it() {
-    let root = std::env::temp_dir().join(format!("romacs-loadup-errors-caught-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("loadup-errors-caught-");
+    let root = temp.path().to_path_buf();
     let tree = tree_copy(&root);
     let dependency = tree.join("lisp/completion/romacs-planted-dependency.el");
     std::fs::write(&dependency, "(error \"the caught failure\")\n").unwrap();
@@ -149,7 +150,6 @@ fn the_error_that_escaped_is_said_not_one_caught_before_it() {
     assert_eq!(said.len(), 1, "{stderr}");
     assert!(said[0].starts_with(&format!("{}: line ", tree.join(BOOTSTRAP).display())), "{stderr}");
     assert!(said[0].contains("the escaped failure") && !said[0].contains("the caught failure"), "{stderr}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// An isolate worker restored from a world whose build noted an error says
@@ -158,8 +158,8 @@ fn the_error_that_escaped_is_said_not_one_caught_before_it() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_isolate_worker_restored_from_a_world_says_its_noted_errors() {
-    let root = std::env::temp_dir().join(format!("romacs-loadup-errors-isolate-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("loadup-errors-isolate-");
+    let root = temp.path().to_path_buf();
     let tree = tree_copy(&root);
     // Romacs's Lisp of the GUI's world, loaded after the chain.
     let file = tree.join("lisp/ui/romacs-popup.el");
@@ -180,5 +180,4 @@ fn an_isolate_worker_restored_from_a_world_says_its_noted_errors() {
     let said: Vec<&str> = noted(&stderr).into_iter().filter(|line| line.starts_with(&head)).collect();
     assert_eq!(said.len(), 1, "the worker said its world's error:\n{stderr}");
     assert!(said[0].contains("planted on purpose"), "{stderr}");
-    let _ = std::fs::remove_dir_all(&root);
 }

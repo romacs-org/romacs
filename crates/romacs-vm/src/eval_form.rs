@@ -21,7 +21,7 @@
 //! locally special, as in GNU: the form's `let` bindings of it, and those of
 //! the closures it makes, are dynamic, while an alist binding of the same
 //! name stays lexical.
-use super::{Binding, Closure, Form, Name, NameMap, NameSet, Result, Value, Vm, prim::Fault, tails::TailWalk, threaded};
+use super::{Binding, Closure, Form, Name, NameMap, NameSet, Regime, Result, Value, Vm, prim::Fault, tails::TailWalk, threaded};
 
 #[derive(Default)]
 struct EvalEnvironment {
@@ -154,16 +154,14 @@ impl Vm {
         // closures the form made are retired once unreachable, as for any
         // request. Code compiled per call and never retired grew every
         // collection's walk.
-        let saved = std::mem::replace(&mut self.mutator.dynamic_scope, dynamic);
+        let saved = self.mutator.regime;
         // GNU's `eval' interprets, expanding each macro call at its reach:
         // an expansion that escapes defers there, and a definition's body
         // compiles at its first call.
-        let saved_evaluating = std::mem::replace(&mut self.mutator.evaluating, true);
-        let saved_defer = std::mem::replace(&mut self.mutator.defer_expansion_errors, true);
-        let compiled = self.compile_eval_request(form, &outer, environment.specials.into());
-        self.mutator.defer_expansion_errors = saved_defer;
-        self.mutator.evaluating = saved_evaluating;
-        self.mutator.dynamic_scope = saved;
+        self.mutator.regime = Regime { dynamic_scope: dynamic, evaluating: true, defer_errors: true, ..saved };
+        // REENTRY(compile_request_in, held): an open compiler builder holds collection
+        let compiled = self.compile_request_in(form, &outer, environment.specials.into());
+        self.mutator.regime = saved;
         let (function, names) = compiled?;
         Ok(Evaluation::Request(function, names.iter().map(|name| cells[name]).collect()))
     }

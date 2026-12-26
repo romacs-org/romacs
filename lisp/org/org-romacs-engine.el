@@ -66,6 +66,7 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 (declare-function romacs-org--context-at "org.rs" (pos &optional element config))
 (declare-function romacs-org--parse-region "org.rs" (beg end granularity &optional config))
 (declare-function org-link-types "ol" ())
+(declare-function org-element-put-property "org-element-ast" (node property value))
 (declare-function org-element-at-point "org-element" (&optional epom cached-only))
 (declare-function org-back-to-heading-or-point-min "org" (&optional invisible-ok))
 (declare-function org-element--default-syntax-p "org-element" ())
@@ -245,9 +246,9 @@ headline, and blanks without a newline as a paragraph."
           (progn (goto-char end) (or (bolp) (eolp)))))))
 
 (defun org-romacs-engine--fill-hole (granularity keep-deferred node beg end)
-  "Give NODE its contents, in BEG..END, from the Lisp parser at GRANULARITY.
-A section lacks its elements, any other node its objects.  Resolve
-deferred properties unless KEEP-DEFERRED."
+  "Give NODE what it lacks, in BEG..END, from the Lisp parser at GRANULARITY.
+A section lacks its elements, an item the objects of its tag, any other
+node its objects.  Resolve deferred properties unless KEEP-DEFERRED."
   (let* ((type (org-element-type node))
          (filled
           (if (eq type 'section)
@@ -257,8 +258,12 @@ deferred properties unless KEEP-DEFERRED."
                    'planning
                  'top-comment)
                nil granularity nil node)
-            (org-element--parse-objects
-             beg end node (org-element-restriction type)))))
+            ;; Lisp reads a tag while it reads the item, whatever the case.
+            (let ((case-fold-search (or (eq type 'item) case-fold-search)))
+              (org-element--parse-objects
+               beg end (unless (eq type 'item) node) (org-element-restriction type) node)))))
+    (when (eq type 'item)
+      (org-element-put-property node :tag filled))
     (unless keep-deferred
       (org-romacs-engine--resolve-all filled))))
 

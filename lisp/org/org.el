@@ -20690,8 +20690,8 @@ choice is returned."
         (nth 3 (read-multiple-choice prompt choices)))
     (setq choices
           (mapcar
-           (pcase-lambda (`(_key ,message ,val))
-             (cons (capitalize message) val))
+           (pcase-lambda (`(,key ,message ,val))
+             (romacs-menu-answer key (capitalize message) val))
            choices))
     (x-popup-menu t (list prompt (cons "" choices)))))
 

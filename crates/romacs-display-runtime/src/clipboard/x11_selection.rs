@@ -1,14 +1,16 @@
-//! CLIPBOARD offer probes and image reads over the X11 core protocol.
+//! Selection reads over the X11 core protocol: text, offer probes and images.
 //!
-//! arboard answers text on X11 but decodes images to RGBA and never exposes
-//! the owner's targets, so offers and raw image bytes come from this reader.
+//! arboard takes no deadline for text, decodes images to RGBA and never exposes
+//! the owner's targets, so it only owns the selection and this reader reads.
 //! It owns a private connection on the clipboard worker thread and makes one
 //! input-only requestor window per operation, so an abandoned transfer (a
 //! limit passed mid-INCR, a stalled owner) leaves nothing behind for the next.
 
 use super::bounded_read::{BoundedBytes, readable_before};
 use super::image::{ClipboardOffer, ImageRead, ImageRequest, Transfer};
+use super::text_policy::{TextMime, TextRead};
 
+use romacs_display_protocol::Selection;
 use std::time::Instant;
 
 use x11rb::connection::Connection;
@@ -18,6 +20,19 @@ use x11rb::protocol::xproto::{
     WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
+
+/// The most one `GetProperty` reads, in 32-bit units.
+const MAX_WORDS: u32 = u32::MAX / 4;
+
+/// More text than an INCR announcement can name.
+const TEXT_LIMIT: usize = u32::MAX as usize;
+
+/// A read in progress: the SELECTION asked for and the WINDOW it comes to.
+#[derive(Clone, Copy)]
+struct Asked {
+    selection: Atom,
+    window: Window,
+}
 
 struct Atoms {
     clipboard: Atom,
@@ -62,8 +77,34 @@ impl X11SelectionReader {
     /// The MIME types the CLIPBOARD owner offers by DEADLINE; empty without
     /// an owner.
     pub(super) fn offer(&self, deadline: Instant) -> Result<ClipboardOffer, String> {
-        let names = self.with_requestor(|window| self.target_names(window, deadline))?;
+        let names = self.with_requestor(Selection::Clipboard, |asked| self.target_names(asked, deadline))?;
         Ok(ClipboardOffer::from_targets(&names))
+    }
+
+    /// SELECTION's text from its owner, abandoned at DEADLINE.  An owner that
+    /// names no targets is asked for text all the same.
+    pub(super) fn read_text(&self, selection: Selection, deadline: Instant) -> Result<TextRead, String> {
+        self.with_requestor(selection, |asked| {
+            let names = self.target_names(asked, deadline)?;
+            let text = |name| match self.transfer(asked, name, TEXT_LIMIT, deadline)? {
+                Transfer::Complete(bytes) => Ok(Some(bytes)),
+                Transfer::Refused => Ok(None),
+                Transfer::TooLarge => Err("the selected text is too large to read over X11".to_owned()),
+            };
+            let unnamed = names.is_empty().then_some((TextMime::Utf8String, TextMime::Utf8String.as_str()));
+            if let Some((mime, name)) = TextMime::choose(&names).or(unnamed)
+                && let Some(bytes) = text(name)?
+            {
+                return Ok(TextRead::Text(mime.decode(&bytes)));
+            }
+            // The core protocol's own text type, Latin-1.
+            if (names.is_empty() || names.iter().any(|name| name == "STRING"))
+                && let Some(bytes) = text("STRING")?
+            {
+                return Ok(TextRead::Text(bytes.into_iter().map(char::from).collect()));
+            }
+            Ok(if names.is_empty() { TextRead::NoSelection } else { TextRead::TargetUnavailable })
+        })
     }
 
     /// REQUEST's image type from the CLIPBOARD owner, bounded by its limit
@@ -73,17 +114,17 @@ impl X11SelectionReader {
         request: &ImageRequest,
         deadline: Instant,
     ) -> Result<ImageRead, String> {
-        self.with_requestor(|window| {
-            request.read_offered(self.target_names(window, deadline)?, |name| {
-                self.transfer(window, name, request.limit(), deadline)
+        self.with_requestor(Selection::Clipboard, |asked| {
+            request.read_offered(self.target_names(asked, deadline)?, |name| {
+                self.transfer(asked, name, request.limit(), deadline)
             })
         })
     }
 
-    /// The owner's bytes for the target NAME, converted onto WINDOW.
+    /// The owner's bytes for the target NAME, converted onto ASKED's window.
     fn transfer(
         &self,
-        window: Window,
+        asked: Asked,
         name: &str,
         limit: usize,
         deadline: Instant,
@@ -95,16 +136,17 @@ impl X11SelectionReader {
             .reply()
             .map_err(x11_error)?
             .atom;
-        if !self.convert(window, target, deadline)? {
+        if !self.convert(asked, target, deadline)? {
             return Ok(Transfer::Refused);
         }
-        self.take_property(window, limit, deadline)
+        self.take_property(asked.window, limit, deadline)
     }
 
-    /// Run OPERATION with a fresh requestor window, destroyed afterwards.
+    /// Run OPERATION on SELECTION with a fresh requestor window, destroyed afterwards.
     fn with_requestor<T>(
         &self,
-        operation: impl FnOnce(Window) -> Result<T, String>,
+        selection: Selection,
+        operation: impl FnOnce(Asked) -> Result<T, String>,
     ) -> Result<T, String> {
         let window = self.connection.generate_id().map_err(x11_error)?;
         self.connection
@@ -122,20 +164,24 @@ impl X11SelectionReader {
                 &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
             )
             .map_err(x11_error)?;
-        let result = operation(window);
+        let selection = match selection {
+            Selection::Clipboard => self.atoms.clipboard,
+            Selection::Primary => AtomEnum::PRIMARY.into(),
+        };
+        let result = operation(Asked { selection, window });
         let _ = self.connection.destroy_window(window);
         let _ = self.connection.flush();
         result
     }
 
     /// The owner's target names; empty when there is no owner.
-    fn target_names(&self, window: Window, deadline: Instant) -> Result<Vec<String>, String> {
-        if !self.convert(window, self.atoms.targets, deadline)? {
+    fn target_names(&self, asked: Asked, deadline: Instant) -> Result<Vec<String>, String> {
+        if !self.convert(asked, self.atoms.targets, deadline)? {
             return Ok(Vec::new());
         }
         let reply = self
             .connection
-            .get_property(true, window, self.atoms.property, AtomEnum::ATOM, 0, 4096)
+            .get_property(true, asked.window, self.atoms.property, AtomEnum::ATOM, 0, 4096)
             .map_err(x11_error)?
             .reply()
             .map_err(x11_error)?;
@@ -156,13 +202,13 @@ impl X11SelectionReader {
             .collect()
     }
 
-    /// Ask the CLIPBOARD owner to put TARGET on WINDOW's property: whether
-    /// it did (`false`: no owner, or it refused the target).
-    fn convert(&self, window: Window, target: Atom, deadline: Instant) -> Result<bool, String> {
+    /// Ask the selection's owner to put TARGET on the window's property:
+    /// whether it did (`false`: no owner, or it refused the target).
+    fn convert(&self, Asked { selection, window }: Asked, target: Atom, deadline: Instant) -> Result<bool, String> {
         self.connection
             .convert_selection(
                 window,
-                self.atoms.clipboard,
+                selection,
                 target,
                 self.atoms.property,
                 x11rb::CURRENT_TIME,
@@ -171,7 +217,7 @@ impl X11SelectionReader {
         self.connection.flush().map_err(x11_error)?;
         let notify = self.wait_for(deadline, |event| match event {
             Event::SelectionNotify(notify)
-                if notify.requestor == window && notify.selection == self.atoms.clipboard =>
+                if notify.requestor == window && notify.selection == selection =>
             {
                 Some(notify.property)
             }
@@ -261,9 +307,10 @@ impl X11SelectionReader {
 }
 
 /// `GetProperty`'s length, in 32-bit units, that reads one byte past LIMIT,
-/// so `bytes_after` tells an oversized value apart from one that fits.
+/// so `bytes_after` tells an oversized value apart from one that fits. The
+/// server counts the bytes in 32 bits: more words than that would read none.
 fn limit_words(limit: usize) -> u32 {
-    u32::try_from(limit / 4 + 1).unwrap_or(u32::MAX)
+    u32::try_from(limit / 4 + 1).map_or(MAX_WORDS, |words| words.min(MAX_WORDS))
 }
 
 fn x11_error(err: impl std::fmt::Display) -> String {

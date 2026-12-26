@@ -45,6 +45,8 @@ const SIDES: &[(&str, Side)] = &[
     ("display.set_fontsets", Own), ("display.opened_def_font", Own),
     // fonts.rs: the launch screen's report, a lock in the host's own process.
     ("display.startup_progress", Own),
+    // fonts.rs: the render thread's counters, read in the process.
+    ("display.moved_frames", Cross),
     // main.rs: hooks that call the paint sender.
     ("display.set_frame_alpha", Through), ("display.set_frame_fullscreen", Through), ("display.set_visual_config", Through),
     ("display.lose_device", Through),
@@ -73,7 +75,7 @@ const SIDES: &[(&str, Side)] = &[
     // window or pointer.
     ("input.input_pending", Through), ("input.key_pending", Through), ("input.redisplay", Through), ("input.next_event", Through),
     ("input.peek_input", Through), ("input.wait_turn_input", Through), ("input.wait_turn_arrival", Through),
-    ("input.clipboard_text", Through), ("input.set_clipboard_text", Through),
+    ("input.read_selection_text", Through), ("input.offer_primary", Through), ("input.set_clipboard_text", Through),
     ("input.clipboard_offers", Through), ("input.clipboard_image", Through), ("input.display_animates", Through),
     ("input.window_opening", Own), ("input.native_window", Through), ("input.monitors", Through), ("input.pointer", Through), ("input.pointer_over", Through), ("input.take_key_repeats", Through),
     ("input.top_level_frames", Through), ("input.focus_frame", Through), ("input.event_frame", Through),
@@ -110,7 +112,7 @@ const SIDES: &[(&str, Side)] = &[
     ("sender.set_minimized", Cross), ("sender.monitors", Cross),
     // requests that block for the render thread's answer (a rendered
     // presentation, the clipboard, a window made):
-    ("sender.wait_for_render", Cross), ("sender.clipboard_text", Cross), ("sender.set_clipboard_text", Cross),
+    ("sender.wait_for_render", Cross), ("sender.read_selection_text", Cross), ("sender.offer_primary", Cross), ("sender.set_clipboard_text", Cross),
     ("sender.clipboard_offers", Cross), ("sender.clipboard_image", Cross),
     ("sender.realize", Cross),
     // and reads of what the evaluator's own input bridge keeps of the
@@ -201,6 +203,7 @@ impl LayoutHost for Counted<Box<dyn LayoutHost>> {
 impl DisplayHost for Counted<Box<dyn DisplayHost>> {
     fn window_system(&self) -> &str { count("display.window_system"); self.0.window_system() }
     fn display_name(&self) -> String { count("display.display_name"); self.0.display_name() }
+    fn moved_frames(&self) -> Vec<(&'static str, u64)> { count("display.moved_frames"); self.0.moved_frames() }
     fn model_available(&self) -> bool { count("display.model_available"); self.0.model_available() }
     counted! { "display";
         fn list_fonts(&mut self, query: &FontQuery) -> Vec<FontEntity>;
@@ -255,7 +258,8 @@ impl HostInput for Counted<Box<dyn HostInput>> {
         fn typing_settled(&mut self, outcomes: Vec<crate::KeyOutcome>) -> Vec<crate::KeyOutcome>;
         fn watch_processes(&mut self, fds: &[(std::os::fd::RawFd, i16)]);
         fn images_behind(&mut self) -> bool;
-        fn clipboard_text(&mut self) -> Result<Option<String>, String>;
+        fn offer_primary(&mut self, text: &str) -> Result<(), String>;
+        fn read_selection_text(&mut self, selection: romacs_display_protocol::Selection, deadline: std::time::Instant, answer: crate::host_input::ClipboardAnswer) -> Result<(), String>;
         fn set_clipboard_text(&mut self, text: &str) -> Result<(), String>;
         fn clipboard_offers(&mut self) -> Result<Vec<String>, String>;
         fn clipboard_image(&mut self, mime: &str) -> Result<Option<Vec<u8>>, String>;
@@ -309,7 +313,7 @@ impl crate::BrowserHost for Counted<Box<dyn crate::BrowserHost>> {
         fn page_state(&mut self, page: u64) -> Result<crate::BrowserPageState, String>;
         fn settled(&mut self, page: u64) -> Result<bool, String>;
         fn call(&mut self, page: u64, method: &str, params: &str) -> Result<crate::BrowserTicket, String>;
-        fn take_reply(&mut self, id: u64) -> Option<Result<String, String>>;
+        fn take_reply(&mut self, id: u64) -> Option<Result<String, crate::BrowserCallError>>;
         fn cancel(&mut self, id: u64);
         fn answer(&mut self, prompt: u64, ok: bool, values: &[String]) -> Result<(), String>;
         fn download(&mut self, download: u64, action: crate::BrowserDownloadAction) -> Result<(), String>;

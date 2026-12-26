@@ -5,7 +5,7 @@ use romacs_display_protocol::px;
 use std::sync::Arc;
 
 use crate::render_thread::cursor::CursorState;
-use crate::render_thread::frame_compositor::FrameCompositor;
+use crate::render_thread::frame_compositor::{FrameCompositor, Mover};
 use crate::render_thread::motion_clock::Motion;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::{
@@ -76,8 +76,13 @@ pub(crate) struct OverlayState {
     pub busy_since: Option<romacs_display_protocol::frame_time::EventTime>,
     pub busy_second: Option<romacs_display_protocol::frame_time::EventTime>,
     pub busy_marks: Vec<romacs_display_protocol::busy_logo::BusyMark>,
+    /// The last frame drew it in a burst.
     pub busy_glitched: bool,
+    /// Its bursts may move here.
     pub busy_motion: bool,
+    /// When what the last frame drew of it changes: a burst's next step, its
+    /// end or the next burst.
+    pub busy_change: Option<romacs_display_protocol::frame_time::EventTime>,
     pub busy_plate: romacs_renderer_wgpu::renderer::BusyPlateCache,
 }
 
@@ -175,6 +180,7 @@ impl GuiFrameRenderState {
                 busy_marks: Vec::new(),
                 busy_glitched: false,
                 busy_motion: false,
+                busy_change: None,
                 busy_plate: romacs_renderer_wgpu::renderer::BusyPlateCache::default(),
             },
             native_content_src: None,
@@ -384,7 +390,13 @@ impl GuiFrameRenderState {
     pub(in crate::render_thread) fn motion(&mut self, plays_move: bool) -> Motion {
         let pointer = self.pointer();
         if self.present_mapping().is_none() { return Motion::default(); }
-        self.compositor.motion(pointer, plays_move)
+        self.compositor.motion(pointer, plays_move).and(self.overlays.busy_asks())
+    }
+
+    /// What of that a frame drawn AT moves.
+    pub(in crate::render_thread) fn movers(&self, at: romacs_display_protocol::frame_time::EventTime, plays_move: bool) -> enumset::EnumSet<Mover> {
+        let busy = (Mover::Busy, self.overlays.busy_asks());
+        self.compositor.motions(plays_move).into_iter().chain([busy]).filter(|(_, motion)| motion.moves_by(at)).map(|(mover, _)| mover).collect()
     }
 
     pub(in crate::render_thread) fn begin_presentable_render(&mut self) {

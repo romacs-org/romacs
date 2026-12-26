@@ -14,7 +14,7 @@ pub mod store;
 
 use crate::db::schema::expand_tilde;
 use crate::lock::hold;
-use crate::model::{AccountStatus, MailConfig, MailError};
+use crate::model::{AccountStatus, MailConfig, MailError, SyncState};
 use crate::net::AccountConfig;
 use account::{AccountCtx, AccountReport, dry_run, run_account};
 use crossbeam_channel::{Sender, unbounded};
@@ -180,7 +180,7 @@ impl SyncManager {
             let account = match account {
                 Ok(account) => account,
                 Err(bad) => {
-                    notes.push(account_status(&bad.name, "failed", Some(bad.error), None));
+                    notes.push(account_status(&bad.name, SyncState::Failed, Some(bad.error), None));
                     continue;
                 }
             };
@@ -189,7 +189,7 @@ impl SyncManager {
             };
             if cfg.readonly || cfg.root.is_empty() {
                 let error = "readonly: sync is off".into();
-                notes.push(account_status(&ctx.name, "idle", Some(error), None));
+                notes.push(account_status(&ctx.name, SyncState::Idle, Some(error), None));
                 continue;
             }
             wanted.insert(ctx.name.clone(), (account, ctx));
@@ -261,13 +261,13 @@ impl SyncManager {
 
 fn account_status(
     name: &str,
-    state: &str,
+    state: SyncState,
     error: Option<String>,
     last: Option<i64>,
 ) -> AccountStatus {
     AccountStatus {
         name: name.to_owned(),
-        state: state.to_owned(),
+        state,
         error,
         last,
     }
@@ -313,6 +313,7 @@ pub fn dry_run_accounts(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use super::*;
     use std::io::Read;
     use std::net::{TcpListener, TcpStream};
@@ -379,12 +380,12 @@ mod tests {
         last.join().expect("stopped replacement");
         assert!(!host.0.load(Ordering::SeqCst));
         let status = manager.status("A").expect("disabled");
-        assert_eq!(status.state, "idle");
+        assert_eq!(json!(status.state), "idle");
         assert_eq!(status.error.as_deref(), Some("readonly: sync is off"));
         assert!(manager.status("local").is_none());
         for name in ["bad", "account 4"] {
             let status = manager.status(name).expect("invalid");
-            assert_eq!(status.state, "failed");
+            assert_eq!(json!(status.state), "failed");
             assert!(cfg.account_names().contains(&status.name), "shown");
             let reports = dry_run_accounts(&cfg, &PathBuf::new(), Some(name)).expect("report");
             assert_eq!(reports[0].error, status.error);

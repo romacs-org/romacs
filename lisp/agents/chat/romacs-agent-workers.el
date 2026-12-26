@@ -179,13 +179,17 @@ whose row runs it.  A task's event finds its row by it, not by a scan.")
     (remhash task (romacs-agent-ui--task-tools session))))
 
 (defun romacs-agent-ui--progress-row (row event)
-  "Keep EVENT's plain activity on ROW and draw any tool like a chat call."
+  "Keep EVENT's plain activity on ROW and draw any tool like a chat call.
+:heard is when the worker last told of itself, which a message sent to it
+\(:sent) does not."
   (let* ((name (plist-get event :name))
          (input (plist-get event :input))
          (text (and name (hash-table-p input)
                     (romacs-agent-log--call-row (romacs-agent-rows-name name) input))))
     (setq row (plist-put row :activity-row text))
     (setq row (plist-put row :activity (plist-get event :activity)))
+    (unless (plist-get event :sent)
+      (setq row (plist-put row :heard (or (plist-get event :time) (plist-get row :heard)))))
     (plist-put row :time (or (plist-get event :time) (plist-get row :time)))))
 
 (defun romacs-agent-ui--task-row (row event)
@@ -200,7 +204,7 @@ harness's own report of it."
        (when (plist-get event :subagent)
          (setq row (plist-put (plist-put row :subagent t) :hidden nil)))
        (unless (equal (plist-get row :state) "running")
-         (setq row (plist-put row :activity-row nil))
+         (setq row (plist-put (plist-put row :activity-row nil) :heard nil))
          (setq row (plist-put (plist-put (plist-put (plist-put row :activity nil) :started (plist-get event :time))
                                          :since (plist-get event :seq))
                               :inferred nil)))
@@ -336,7 +340,10 @@ a switch of harness), which the run before it may have left unjournaled."
     ((or 'task 'task-end) (romacs-agent-ui--track-task session event))
     ('input (romacs-agent-ui--end-subagents session t nil nil))
     ('done (romacs-agent-ui--end-subagents session nil nil (plist-get event :time)))
-    (_ (when (romacs-agent-ui--harness-gone-p event)
+    (_ (when (or (romacs-agent-ui--harness-gone-p event)
+                 ;; A supervisor that died between turns records no end.
+                 (and (equal (plist-get event :text) "supervisor not reachable") (romacs-agent-ui-running-workers session)
+                      (romacs-agent-ui--stopped-p session)))
          (romacs-agent-ui--end-subagents session nil t (plist-get event :time))))))
 
 (add-hook 'romacs-agent-replay-worker-functions #'romacs-agent-ui-track-workers)
@@ -374,17 +381,19 @@ how they ended (`romacs-agent-ui--task-row')."
 
 (defun romacs-agent-ui--stopped-p (session)
   "Whether SESSION's harness surely runs no more: nothing attaches it, and
-it ended, never started, or was stopped here (`romacs-agent-stopped')."
+it ended, never started, was stopped here (`romacs-agent-stopped'), or its
+supervisor died, with the machine perhaps (`romacs-agent--host-dead-p')."
   (and (not (process-live-p (romacs-agent-connection session)))
        (or (memq (romacs-agent-state session) '(ended unstarted))
-           (romacs-agent-stopped session))))
+           (romacs-agent-stopped session)
+           (romacs-agent--host-dead-p session))))
 
 (defun romacs-agent-ui--restore-workers (session _manifest)
   "Refresh the worker rows of SESSION, now that its saved state is loaded.
 Its harness gone (`romacs-agent-ui--stopped-p'), what it still ran ended
 with it.  One a supervisor still runs keeps its workers."
   (let ((romacs-agent-ui--live-change nil))
-    (when (and (romacs-agent-subagents session) (romacs-agent-ui--stopped-p session))
+    (when (and (romacs-agent-ui-running-workers session) (romacs-agent-ui--stopped-p session))
       (romacs-agent-ui--end-subagents session nil t nil))
     (romacs-agent-ui--children-changed session 'baseline)
     (romacs-agent-ui--parent-changed session)))
@@ -467,15 +476,17 @@ to read all."
     (and (eql version (car changes)) (cdr changes))))
 
 (defconst romacs-agent-ui--worker-kinds
-  '(((approval question) approval "Need you" romacs-agent-approval "Needs you")
+  '(((approval question) chip-you "Need you" romacs-agent-approval "Needs you")
     (failed failure "Failed" romacs-agent-error)
-    (subagents delegate "Working" romacs-agent-running)
-    (threads threads "Threads live" romacs-agent-running "Thread live"))
+    (subagents nil "Subagents" romacs-agent-dim "Subagent" "sub")
+    (threads nil "Threads live" romacs-agent-dim "Thread live" "thr"))
   "What a session's header counts of its workers, as (KIND GLYPH WORD
-FACE ONE), KIND a list for those that count together, GLYPH its mark's
-role (`romacs-agent-glyph-alist'), ONE the word for a single one if
-another: what wants the user, then its harness's own subagents running,
-then its delegated threads still live.")
+FACE ONE SHORT), KIND a list for those that count together, ONE the word
+for a single one if another, SHORT the word where there is little room,
+GLYPH its mark's role (`romacs-agent-glyph-alist') if it has one: what
+wants the user, by the mark of the threads' card, then, in words as quiet
+as that card's, its harness's own subagents running and its delegated
+threads still live.")
 
 (defun romacs-agent-ui--workers-told (window &rest _)
   "Up to twenty workers of the chat in WINDOW by title and state."
@@ -491,14 +502,19 @@ then its delegated threads still live.")
 (defun romacs-agent-ui--workers-summary (crew)
   "CREW as its session's header's counts by kind
 \(`romacs-agent-ui--worker-kinds'), or nil when none counts.  Hovering
-lists them (`romacs-agent-ui--workers-told')."
-  (when-let* ((parts (cl-loop for kind in romacs-agent-ui--worker-kinds
-                              for count = (cl-loop for one in (ensure-list (car kind))
-                                                       sum (romacs-agent-crew-count crew one))
-                              when (> count 0) collect (romacs-agent-ui--count kind count (nth 4 kind))))
-              (text (mapconcat #'identity parts (propertize (if romacs-agent-glyphs " " " · ") 'face 'romacs-agent-dim))))
-    (add-text-properties 0 (length text) '(help-echo romacs-agent-ui--workers-told) text)
-    text))
+lists them (`romacs-agent-ui--workers-told').  Its `romacs-agent-ui-short'
+says the same in fewer columns."
+  (when-let* ((counts (cl-loop for kind in romacs-agent-ui--worker-kinds
+                               for count = (cl-loop for one in (ensure-list (car kind))
+                                                sum (romacs-agent-crew-count crew one))
+                               when (> count 0) collect (cons kind count))))
+    (cl-flet ((say (count)
+                (let ((text (mapconcat count counts (propertize " · " 'face 'romacs-agent-dim))))
+                  (propertize text 'help-echo #'romacs-agent-ui--workers-told))))
+      (propertize (say (pcase-lambda (`(,kind . ,count)) (romacs-agent-ui--count kind count (nth 4 kind))))
+                  'romacs-agent-ui-short
+                  (say (pcase-lambda (`((,key ,glyph ,word ,face ,_ ,short) . ,count))
+                         (romacs-agent-ui--count (list key glyph (or short word) face) count)))))))
 
 (defvar romacs-agent-ui--turn-starts (make-hash-table :test #'eq :weakness 'key)
   "Each session's last turn start seen live: (TIME . DONE-SEQ), the turn

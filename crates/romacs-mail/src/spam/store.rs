@@ -2,6 +2,8 @@
 
 use super::bayes::{CorpusCounts, TokenCounts, combine_probabilities};
 use super::tokenize::{extract_addresses, tokenize};
+use crate::db::tags::folders;
+use crate::folder::{FolderRole, folder_role};
 use crate::maildir::is_archive_export_folder;
 use crate::mime::{ParsedForIndex, parse_for_index};
 use crate::model::MailError;
@@ -249,31 +251,33 @@ fn load_known_from_sent(conn: &Connection) -> Result<FxHashSet<String>, MailErro
 }
 
 fn query_spam_candidates(conn: &Connection) -> Result<Vec<(i64, PathBuf)>, MailError> {
-    let mut stmt = conn.prepare(
+    let folders = folders_where(conn, |folder| folder_role(folder) == FolderRole::Spam)?;
+    let sql = format!(
         "SELECT m.id, m.from_addr
          FROM messages m
          WHERE m.id IN (
              SELECT message_id FROM tags WHERE tag = 'spam'
              UNION
              SELECT f.message_id FROM files f
-             WHERE f.folder IN (
-                 SELECT DISTINCT folder FROM files
-                 WHERE lower(folder) LIKE '%/spam' OR lower(folder) = 'spam'
-                    OR lower(folder) LIKE '%/junk' OR lower(folder) = 'junk'
-             )
+             WHERE f.folder IN ({})
                AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.message_id = f.message_id AND t.tag = 'sent')
          )
-         ORDER BY m.date DESC, m.id ASC LIMIT ?1",
-    )?;
-    cap_rows(conn, stmt.query([i64::try_from(MAX_TRAIN).unwrap_or(i64::MAX)])?)
+         ORDER BY m.date DESC, m.id ASC LIMIT {MAX_TRAIN}",
+        numbered(folders.len())
+    );
+    cap_rows(conn, conn.prepare(&sql)?.query(params_from_iter(folders))?)
 }
 
 fn is_ham_excluded_folder(folder: &str) -> bool {
     if is_archive_export_folder(folder) {
         return true;
     }
-    let leaf = folder.rsplit('/').next().unwrap_or(folder).to_ascii_lowercase();
-    matches!(leaf.as_str(), "trash" | "draft" | "drafts" | "spam" | "junk")
+    matches!(folder_role(folder), FolderRole::Trash | FolderRole::Drafts | FolderRole::Spam)
+}
+
+/// The parameters `?1` to `?COUNT`.
+fn numbered(count: usize) -> String {
+    (1..=count).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ")
 }
 
 fn preferred_training_path(conn: &Connection, msg_id: i64) -> Result<Option<String>, MailError> {
@@ -292,25 +296,18 @@ fn preferred_training_path(conn: &Connection, msg_id: i64) -> Result<Option<Stri
     Ok(fallback)
 }
 
-fn eligible_ham_folders(conn: &Connection) -> Result<Vec<String>, MailError> {
-    let mut stmt = conn.prepare("SELECT DISTINCT folder FROM files")?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-    let mut out = Vec::new();
-    for folder in rows {
-        let folder = folder?;
-        if !is_ham_excluded_folder(&folder) {
-            out.push(folder);
-        }
-    }
-    Ok(out)
+fn folders_where(conn: &Connection, wanted: impl Fn(&str) -> bool) -> Result<Vec<String>, MailError> {
+    let mut all = folders(conn)?;
+    all.retain(|folder| wanted(folder));
+    Ok(all)
 }
 
 fn query_ham_candidates(conn: &Connection, spam_ids: &FxHashSet<i64>) -> Result<Vec<(i64, PathBuf)>, MailError> {
-    let folders = eligible_ham_folders(conn)?;
+    let folders = folders_where(conn, |folder| !is_ham_excluded_folder(folder))?;
     if folders.is_empty() {
         return Ok(Vec::new());
     }
-    let ph: String = (1..=folders.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+    let ph = numbered(folders.len());
     let limit_idx = folders.len() + 1;
     let sql = format!(
         "SELECT m.id,

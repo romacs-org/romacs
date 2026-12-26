@@ -9,7 +9,29 @@ const POLL: usize = super::quit_poll::POLL_STEPS as usize;
 /// disptab.h `DISP_TABLE_EXTRA_SLOTS` (`BOX_DOUBLE_UP_LEFT` + 1).
 const DISP_TABLE_EXTRA_SLOTS: usize = 18;
 
+/// What a text's columns depend on besides the text, the current buffer's
+/// settings, read once.
+pub(crate) struct Ruler {
+    display: Option<Value>,
+    rule: crate::width_rule::WidthRule,
+    /// `composition-function-table`, for a text it can match.
+    compositions: Option<Value>,
+}
+
+impl Ruler {
+    /// Whether every printable ASCII character takes one column.
+    pub(crate) fn plain_ascii(&self) -> bool { self.display.is_none() }
+}
+
 impl Leaf<'_> {
+    /// The ruler of a text, which holds a character beyond ASCII if WIDE.
+    pub(crate) fn ruler(&mut self, wide: bool) -> std::result::Result<Ruler, Fault> {
+        Ok(Ruler {
+            display: self.character_glyphs()?,
+            rule: self.vm.width_rule().map_err(Fault::Error)?,
+            compositions: if wide { self.composition_table()? } else { None },
+        })
+    }
     /// `buffer_display_table` (indent.c): the buffer's `buffer-display-table`,
     /// else `standard-display-table`, when it is a display table.
     pub(super) fn display_table(&mut self) -> std::result::Result<Option<Value>, Fault> {
@@ -25,6 +47,15 @@ impl Leaf<'_> {
         }
         Ok(None)
     }
+    /// The display table, when it shows any character as other glyphs. One
+    /// that only names the ellipsis or another extra slot costs its buffer's
+    /// text nothing.
+    pub(super) fn character_glyphs(&mut self) -> std::result::Result<Option<Value>, Fault> {
+        Ok(self.display_table()?.filter(|&table| match self.vm.object_if(table) {
+            Some(crate::data::Object::CharTable(t)) => t.parent() != Value::NIL || !t.all_nil(),
+            _ => false,
+        }))
+    }
     /// `GLYPH_CODE_CHAR`: pairs carry a character and a face ID, packed
     /// codes put the face above the character's low 22 bits.
     pub(super) fn glyph_char(&self, glyph: Value) -> Option<u32> {
@@ -38,27 +69,31 @@ impl Leaf<'_> {
         u32::try_from(c).ok()
     }
 
-    /// `char_width`: a display-table vector entry is the sum of its glyphs'
-    /// widths (a glyph code's character, or a character).
-    fn char_width_in(&mut self, c: u32, display: Option<Value>, rule: &crate::width_rule::WidthRule) -> std::result::Result<usize, Fault> {
-        if let Some(table) = display {
-            let entry = self.vm.char_table_get(table, c as usize).map_err(Fault::Error)?;
-            let (mut width, mut start) = (0, 0);
-            while let Some(glyphs) = self.vector_slots(entry) {
-                let end = glyphs.len().min(start + POLL);
-                width += glyphs[start..end].iter().filter_map(|&glyph| self.glyph_char(glyph))
-                    .map(|code| rule.width(code)).sum::<usize>();
-                if end == glyphs.len() { return Ok(width); }
-                self.native_poll()?;
-                start = end;
-            }
+    #[inline]
+    fn char_width_in(&mut self, c: u32, ruler: &Ruler) -> std::result::Result<usize, Fault> {
+        match ruler.display {
+            Some(table) => self.glyphs_width(c, table, &ruler.rule),
+            None => Ok(ruler.rule.width(c)),
+        }
+    }
+    /// `char_width` under display TABLE, whose vector entry is the sum of its
+    /// glyphs' widths (a glyph code's character, or a character).
+    fn glyphs_width(&mut self, c: u32, table: Value, rule: &crate::width_rule::WidthRule) -> std::result::Result<usize, Fault> {
+        let entry = self.vm.char_table_get(table, c as usize).map_err(Fault::Error)?;
+        let (mut width, mut start) = (0, 0);
+        while let Some(glyphs) = self.vector_slots(entry) {
+            let end = glyphs.len().min(start + POLL);
+            width += glyphs[start..end].iter().filter_map(|&glyph| self.glyph_char(glyph))
+                .map(|code| rule.width(code)).sum::<usize>();
+            if end == glyphs.len() { return Ok(width); }
+            self.native_poll()?;
+            start = end;
         }
         Ok(rule.width(c))
     }
     pub(crate) fn char_width(&mut self, c: u32) -> super::super::Out {
-        let display = self.display_table()?;
-        let rule = self.vm.width_rule().map_err(Fault::Error)?;
-        Value::integer(self.char_width_in(c, display, &rule)?).map_err(Fault::Error)
+        let ruler = self.ruler(false)?;
+        Value::integer(self.char_width_in(c, &ruler)?).map_err(Fault::Error)
     }
     /// `lisp_string_width` over characters FROM..TO. A unibyte string's
     /// characters are its bytes, as GNU reads them.
@@ -77,13 +112,17 @@ impl Leaf<'_> {
     /// `string_width` with any `composition` property left unread: the
     /// characters' own widths, as the display draws composed text.
     pub(crate) fn uncomposed_width(&mut self, string: Value, from: usize, to: usize) -> super::super::Out {
-        let whole = self.vm.str_view(string).expect("string-width takes a string");
         // GNU's `multibyte': fewer characters than bytes, a string holding a
         // character beyond ASCII, the only kind find_automatic_composition reads.
-        let multibyte = whole.multibyte && whole.chars < whole.bytes.len();
-        let display = self.display_table()?;
-        let rule = self.vm.width_rule().map_err(Fault::Error)?;
-        let compositions = if multibyte && from < to { self.composition_table()? } else { None };
+        let whole = self.vm.str_view(string).expect("string-width takes a string");
+        let wide = whole.multibyte && whole.chars < whole.bytes.len();
+        let short = if whole.chars == whole.bytes.len() { whole.bytes.get(from..to).filter(|part| part.len() <= POLL) } else { None };
+        let plain = short.is_some_and(|part| part.iter().all(|byte| matches!(byte, b' '..=b'~')));
+        let ruler = self.ruler(wide && from < to)?;
+        if plain && ruler.plain_ascii() { return Value::integer(to - from).map_err(Fault::Error); }
+        Value::integer(self.ruled_width(string, from, to, &ruler)?).map_err(Fault::Error)
+    }
+    fn ruled_width(&mut self, string: Value, from: usize, to: usize, ruler: &Ruler) -> std::result::Result<usize, Fault> {
         // FROM..TO and the PREV-CHARS a rule looks ahead (3), decoded once.
         let mut text = self.characters(string, from, to - from + 3)?;
         let (mut width, mut i) = (0usize, 0);
@@ -93,7 +132,7 @@ impl Leaf<'_> {
                 next_poll = i + POLL;
                 self.native_poll()?;
             }
-            if let Some(table) = compositions
+            if let Some(table) = ruler.compositions
                 && let Some((end, emoji)) = self.composition_at(table, string, &text, from, i)? {
                 // compose-gstring-and-emoji-for-terminal: two columns; another
                 // function's run keeps its characters' widths, as
@@ -106,17 +145,41 @@ impl Leaf<'_> {
                     let mut sum = 0;
                     for (n, part) in text[i..end].chunks(POLL).enumerate() {
                         if n != 0 { self.native_poll()?; }
-                        for &(c, _) in part { sum += self.char_width_in(c, display, &rule)?; }
+                        for &(c, _) in part { sum += self.char_width_in(c, ruler)?; }
                     }
                     sum
                 };
                 i = end;
                 continue;
             }
-            width += self.char_width_in(text[i].0, display, &rule)?;
+            width += self.char_width_in(text[i].0, ruler)?;
             i += 1;
         }
-        Value::integer(width).map_err(Fault::Error)
+        Ok(width)
+    }
+    /// How many characters the bytes RANGE of STRING hold, and the columns
+    /// they take with nothing around them.
+    pub(crate) fn isolated_width(&mut self, string: Value, range: std::ops::Range<usize>, ruler: &Ruler)
+        -> std::result::Result<(usize, usize), Fault> {
+        let (mut at, mut chars, mut width, mut composed) = (range.start, 0, 0, false);
+        while at < range.end {
+            if chars % POLL == POLL - 1 { self.native_poll()?; }
+            let view = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
+            let (c, bytes) = if view.multibyte { crate::lstring::string_char(&view.bytes[at..]) } else { (u32::from(view.bytes[at]), 1) };
+            if let Some(table) = ruler.compositions.filter(|_| bytes > 1) {
+                composed |= self.vm.char_table_get(table, c as usize).map_err(Fault::Error)? != Value::NIL;
+            }
+            width += self.char_width_in(c, ruler)?;
+            at += bytes;
+            chars += 1;
+        }
+        // Only a rule of `composition-function-table' makes them other than their sum.
+        if composed {
+            let bytes = self.vm.str_view(string).map_or(Vec::new(), |view| view.bytes[range].to_vec());
+            let alone = self.make_string(bytes, true);
+            width = self.ruled_width(alone, 0, chars, ruler)?;
+        }
+        Ok((chars, width))
     }
     /// Up to COUNT characters of STRING from character FROM, each with the
     /// byte it starts at; a unibyte string's characters are its bytes.

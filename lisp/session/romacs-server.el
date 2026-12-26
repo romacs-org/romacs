@@ -31,6 +31,7 @@
 (require 'romacs-mcp)
 (require 'warm-restart-paths)
 (require 'romacs-service-socket)
+(require 'xdg)
 
 (defgroup romacs-server nil
   "Server-first Romacs sessions."
@@ -517,7 +518,7 @@ launcher started this server while it was under way."
     ;; Agent sessions outlive servers: attach to the ones still running,
     ;; from the command loop, so the socket answers and the window paints
     ;; first, however many sessions are recorded.
-    (when (file-directory-p (expand-file-name "romacs/agents/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))
+    (when (file-directory-p (expand-file-name "romacs/agents/" (xdg-state-home)))
       (require 'romacs-agent)
       (romacs-agent-restore-soon))
     name))

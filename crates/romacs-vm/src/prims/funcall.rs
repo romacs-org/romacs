@@ -2,7 +2,7 @@
 //! compile to a direct call; this is the function value `#'funcall`.
 use super::{Step, Value};
 
-defsubr! { name = "funcall", gnu = "eval.c:3185", effect = Global,
+defsubr! { name = "funcall", gnu = "eval.c:3185", effect = Calls,
 fn funcall(cx, function: Value; rest args) -> Step {
     Step::Call { f: function, args: args.to_vec(), then: super::RETURNED, saved: vec![] }
 }}

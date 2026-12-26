@@ -209,8 +209,10 @@ fn reordered(line: &Line, row: &DisplayRow, bytes: &Range<usize>) -> Vec<(f32, f
 
 /// How far up and down BLOCK grows past the lines COVERED of LINES: over a
 /// blank one alone.  Past the first or last one shown it would lose its edge.
+/// One that paints a row's line alone covers no letter, and grows over text.
 fn reach(block: &Block, lines: &[Line], covered: Range<usize>) -> [f32; 2] {
     let [up, down] = block.bleed.1;
+    if block.face.is_none() && !block.edge && block.rail.is_none() { return [up, down]; }
     let least = |by: f32, line: Option<&Line>| if line.is_some_and(|line| line.text_end == line.bytes.start) { by } else { by.min(0.0) };
     [least(up, covered.start.checked_sub(1).map(|above| &lines[above])), least(down, lines.get(covered.end))]
 }

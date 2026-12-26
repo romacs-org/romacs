@@ -134,7 +134,8 @@ const SETUPS: &[&str] = &[
 ];
 
 const HELPERS: &str = r"
-(defalias 'rt-display-table (lambda () (put 'display-table 'char-table-extra-slots 18) (make-char-table 'display-table nil)))
+(defalias 'rt-display-table (lambda () (put 'display-table 'char-table-extra-slots 18)
+  (let ((table (make-char-table 'display-table nil))) (aset table ?a [?b]) table)))
 (defalias 'rt-hooks (lambda ()
   (set (make-local-variable 'before-change-functions) (list (lambda (b e) (push (list 'before b e (point) (buffer-size) inhibit-modification-hooks) rt-log))))
   (set (make-local-variable 'after-change-functions) (list (lambda (b e l) (push (list 'after b e l (point) (buffer-substring b e)) rt-log))))))

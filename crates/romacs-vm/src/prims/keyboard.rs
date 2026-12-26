@@ -19,11 +19,11 @@ use crate::known::Known;
 
 /// The Lisp half, evaluated once per VM from the runtime tree, with the
 /// prelude or else on first use, with minibuf.c's (prims/minibuf.rs), whose recursive edit is this
-/// command loop, and the special events a surface's buffer reads
-/// (vm/surface-events.el). window.c's change functions, which the loop's redisplays
+/// command loop, the pointer's mouse events (vm/pointer.el) and the special
+/// events a surface's buffer reads (vm/surface-events.el). window.c's change functions, which the loop's redisplays
 /// run, are the prelude's (prims/mod.rs `PRELUDES`): a session that reads
 /// no key has them too, as GNU's are C.
-const LISP_HALF: [&str; 4] = ["vm/hooks.el", "vm/keyboard.el", "vm/surface-events.el", "vm/minibuf.el"];
+const LISP_HALF: [&str; 5] = ["vm/hooks.el", "vm/keyboard.el", "vm/pointer.el", "vm/surface-events.el", "vm/minibuf.el"];
 
 /// Call HELPER of the Lisp half with ARGS, installing the half first.
 pub(crate) fn enter(cx: &mut Leaf<'_>, helper: &str, args: Vec<Value>) -> Next {
@@ -213,10 +213,9 @@ fn turn_left(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
 }
 
 // keyboard.c handle_user_signal's debugger entry, for a host whose loop found the signal
-// (`Vm::run_debug_event'): the quit that enters it, raised here.
+// (`Vm::run_debug_event'): taken here, inside the catch, as at any safepoint.
 defsubr! { name = "romacs--debug-event", gnu = "romacs:keyboard", effect = Global,
 fn debug_event(cx) {
-    cx.debug_event();
     cx.maybe_quit()?;
     Ok(Value::NIL)
 }}

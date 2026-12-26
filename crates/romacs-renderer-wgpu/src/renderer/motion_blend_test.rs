@@ -1,6 +1,7 @@
 //! How a GPU blends an overlay's fills, read back from a real target.
 
 use super::*;
+use romacs_display_protocol::text_animation::LogoColours;
 
 /// The texture SIZE pixels wide, of the renderer's colour format, cleared
 /// to black, as an attachment.
@@ -50,7 +51,7 @@ fn a_flash_blends_its_opacity_once() {
     let target = black_target(&renderer, (64, 16));
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     let flash = TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 };
-    let wash = MotionOverlay { kind: flash, rect: Rect::new(0.0, 0.0, 64.0, 16.0), clip: None, row_height: 16.0, moved: 0.0, still: false };
+    let wash = MotionOverlay { kind: flash, rect: Rect::new(0.0, 0.0, 64.0, 16.0), clip: None, strike: 8.0, moved: 0.0, still: false };
     renderer.render_motion_overlays(&view, (64, 16), &[wash], ((0.0, 0.0), None));
     let [b, g, r, _] = pixel(&renderer, &target, (32, 8));
     let expected = 149;
@@ -91,4 +92,23 @@ fn an_opaque_pills_edge_blends_its_coverage_once() {
     }
     assert_eq!(pixel(&renderer, &target, (30, 8))[..3], [255; 3], "inside: white");
     assert_eq!(pixel(&renderer, &target, (5, 8))[..3], [0; 3], "outside: black");
+}
+
+/// A wordmark wider than the largest raster is drawn from a smaller one,
+/// whole: its last letter reaches its right edge.
+#[test]
+fn a_word_past_the_largest_raster_is_drawn_whole() {
+    let (width, height) = (7168, 700);
+    let mut renderer = crate::gpu_policy::test_gpu::renderer(64, 16).expect("GPU required");
+    let target = black_target(&renderer, (width, height));
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let kind = TextAnimationKind::Logo { cell_aspect: 0.5, epoch: 0, colours: LogoColours { word: [255; 3], ..LogoColours::default() } };
+    let word = MotionOverlay { kind, rect: Rect::new(10.0, 10.0, 7000.0, 650.0), clip: None, strike: 0.0, moved: 0.0, still: true };
+    renderer.render_motion_overlays(&view, (width, height), &[word], ((0.0, 0.0), None));
+    let bytes = crate::gpu_policy::test_gpu::read_texture(
+        renderer.device(), renderer.queue(), &target, std::time::Duration::from_mins(1),
+    );
+    let lit: Vec<_> = (0..width).filter(|x| (0..height).any(|y| bytes[((y * width + x) * 4) as usize] > 200)).collect();
+    assert!(lit.first().is_some_and(|x| *x < 20), "{:?}", lit.first());
+    assert!(lit.last().is_some_and(|x| *x > 6500), "{:?}", lit.last());
 }

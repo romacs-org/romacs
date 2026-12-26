@@ -685,10 +685,12 @@ line's `env' sets only its own configuration variable."
            (json (romacs-agent--message-json msg))
            (round-trip (romacs-agent--message-of
                         (json-parse-string (json-serialize json) :object-type 'hash-table
-                                           :null-object :null :false-object :false)))
+                                           :null-object :null :false-object :false)
+                        (romacs-agent--driver-sender-fields)))
            (legacy (romacs-agent--message-of
                     (json-parse-string "{\"id\":\"m-0\",\"kind\":\"external\",\"from\":{\"session\":null,\"name\":\"old\",\"claudeSession\":\"cs-1\"}}"
-                                       :object-type 'hash-table :null-object :null :false-object :false))))
+                                       :object-type 'hash-table :null-object :null :false-object :false)
+                    (romacs-agent--driver-sender-fields))))
       (should (equal (gethash "peerToken" (gethash "from" json)) "tok-9"))
       (should (equal (plist-get (plist-get round-trip :from) :peer-token) "tok-9"))
       (should (equal (plist-get (plist-get legacy :from) :claude-session) "cs-1"))
@@ -701,6 +703,31 @@ line's `env' sets only its own configuration variable."
       (romacs-agent--set-segments custom '((:harness custom-peer :id "seg-1")))
       (require 'romacs-agent-history)
       (should (equal (romacs-agent-history-unavailable-note custom) "Custom history missing")))))
+
+;; A driver that decodes messages itself must pass the peers' fields on.
+(ert-deftest romacs-agent-driver-keeps-a-peers-own-fields-under-every-harness ()
+  (romacs-agent-driver-test--registry
+    (romacs-agent-define-harness 'custom-peer :sender-fields '((:peer-token . "peerToken")))
+    (let* ((from '(:name "ext" :address "peer-1" :peer-token "tok-9"))
+           (messages (vector (romacs-agent--message-json (romacs-agent-make-message "m-1" "external" from))))
+           (params (romacs-mcp--object "input" [] "prompt" [])))
+      (cl-flet ((token (events)
+                  (cl-loop for event in events
+                           ;; Written during a reply of Agy's, it is kept until its turn.
+                           for input = (or (car (plist-get (plist-get event :state) :deferred-steers)) event)
+                           for message = (car (plist-get input :messages))
+                           when message return (plist-get (plist-get message :from) :peer-token))))
+        (pcase-dolist (`(,harness ,state . ,fields)
+                       `((claude nil "type" "user" "message" ,(romacs-mcp--object "content" "hi"))
+                         (codex nil "id" 1 "method" "turn/start" "params" ,params)
+                         (agy nil "id" 1 "method" "session/prompt" "params" ,params)
+                         (agy (:prompt 1 :msg-open t) "id" 2 "method" "session/prompt" "params" ,params)))
+          (let* ((session (romacs-agent--make :id "s" :harness harness :driver-state state))
+                 (input (apply #'romacs-mcp--object "romacsMessages" messages fields)))
+            (should (equal (list harness (token (romacs-agent--record-events session (romacs-mcp--object "in" input) input)))
+                           (list harness "tok-9")))))
+        (should (equal (token (romacs-agent--decode-note (romacs-mcp--object "type" "messages" "messages" messages)))
+                       "tok-9"))))))
 
 (ert-deftest romacs-agent-driver-historical-claude-subagent-in-codex-session ()
   ;; Replaying a historical Claude Agent call in a session now running Codex
@@ -743,7 +770,7 @@ line's `env' sets only its own configuration variable."
       ;; Task notification closes the block and omits duplicate summary (subagent semantics).
       (should-not (romacs-agent-log--block "a1"))
       (let ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
-        (should (string-search "· completed\n" text))
+        (should (string-search "│ completed\n" text))
         (should-not (string-search "completed: done" text))))))
 
 (ert-deftest romacs-agent-claude-title-events ()

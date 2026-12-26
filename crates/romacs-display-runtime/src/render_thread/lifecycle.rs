@@ -385,12 +385,10 @@ impl RenderApp {
     }
 
     fn declare_frame_demands(&mut self, now: EventTime) {
-        // A dirty model needs one redraw and leaves any animation cap intact.
         let shader = self
             .renderer
             .as_ref()
-            .and_then(romacs_renderer_wgpu::WgpuRenderer::shader_surface_demand)
-            .or_else(|| self.models.has_dirty().then_some(ShaderRate::Display));
+            .and_then(romacs_renderer_wgpu::WgpuRenderer::shader_surface_demand);
         self.frame_coordinator
             .prune_windows(|id| self.frame_windows.contains_native_id(id));
 
@@ -402,16 +400,20 @@ impl RenderApp {
                 self.frame_coordinator.remove_window(id);
                 continue;
             }
+            // A model that changed leaves any animation cap intact.
+            let asked = self.frame_coordinator.request_pending(id);
+            let surfaces = shader.or_else(|| super::models::frame_rate(&self.models, window, asked));
             let action = reconcile_window_demands(
                 &mut self.frame_coordinator,
                 id,
                 now,
                 window.has_presentable_dirty_content(),
-                shader,
+                surfaces,
                 || Self::window_max_rate(window),
             );
             let motion = window.render.motion(plays_move);
-            let paced = self.frame_coordinator.pace_motion(id, motion, || Self::window_max_rate(window), now);
+            let holds = window.lifecycle.native().is_some_and(|native| native.holds_redraws);
+            let paced = self.frame_coordinator.pace_motion(id, motion, holds, || Self::window_max_rate(window), now);
             if [action, paced].contains(&PacingAction::RequestRedraw) {
                 window.request_redraw();
             }
@@ -542,7 +544,7 @@ impl RenderApp {
     }
 }
 
-fn reconcile_window_demands(
+pub(super) fn reconcile_window_demands(
     coordinator: &mut FrameCoordinator,
     id: NativeWindowId,
     now: EventTime,
@@ -566,7 +568,11 @@ fn reconcile_window_demands(
         (DemandReason::ShaderSurface, surface),
     ] {
         let Some(rate) = rate else {
-            coordinator.retract(id, reason);
+            if reason == DemandReason::ShaderSurface {
+                coordinator.pause(id, reason);
+            } else {
+                coordinator.retract(id, reason);
+            }
             continue;
         };
         let demand = FrameDemand {
@@ -671,6 +677,24 @@ mod tests {
             assert_eq!(coordinator.service_deadlines(now).wake, LoopWake::Idle);
         }
         assert_eq!(reads, 3 * 64);
+    }
+
+    /// The display itself holds a repaint to its refresh: a timer that woke
+    /// late would miss it.
+    #[test]
+    fn a_window_dirty_again_within_a_period_asks_at_once() {
+        use super::{FrameCoordinator, reconcile_window_demands};
+        use crate::render_thread::frame_sched::{FrameTick, PacingAction};
+        let now = romacs_display_protocol::frame_time::observe_platform_now();
+        let (id, mut coordinator) = (NativeWindowId(1), FrameCoordinator::new());
+        let pass = |coordinator: &mut FrameCoordinator, ms, dirty| {
+            let monitor = || super::RenderApp::display_rate_limit(Some(60_000));
+            reconcile_window_demands(coordinator, id, now.plus(Duration::from_millis(ms)), dirty, None, monitor)
+        };
+        assert_eq!(pass(&mut coordinator, 0, true), PacingAction::RequestRedraw);
+        coordinator.begin_frame(id, FrameTick { frame_time: now, estimated_interval: Duration::from_millis(16) });
+        assert_eq!(pass(&mut coordinator, 1, false), PacingAction::Sleep);
+        assert_eq!(pass(&mut coordinator, 2, true), PacingAction::RequestRedraw);
     }
 
     #[test]

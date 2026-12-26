@@ -3,11 +3,14 @@
    Its licence: etc/tree-sitter/LICENSES/tree-sitter-kotlin.LICENSE.
 
    The scanner of tree-sitter-kotlin 1.1.0, commit
-   77dd60ea0a9003ce062c9728a513ffe1aaff8c82, with one correction: the two
-   loops that skip an annotation stop at the end of the text.  Upstream's
+   77dd60ea0a9003ce062c9728a513ffe1aaff8c82, with two corrections.  The two
+   loops that skip an annotation stop at the end of the text: upstream's
    run on for ever when nothing follows the annotation, inside a call that
-   nothing can interrupt.  Its functions are renamed, as the crate links
-   its own.  Delete this directory when a release has the correction. */
+   nothing can interrupt.  And only an open string has string content:
+   upstream's reads to the end of the text for it at each error, also one
+   that only a reading given up later meets, and is never done with some
+   broken texts.  Its functions are renamed, as the crate links its own.
+   Delete this directory when a release has both. */
 
 #include "tree_sitter/parser.h"
 
@@ -81,7 +84,9 @@ unsigned romacs_kotlin_scanner_serialize(void *payload, char *buffer) { return 0
 void romacs_kotlin_scanner_deserialize(void *payload, const char *buffer, unsigned length) {}
 
 bool romacs_kotlin_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
-    if (valid_symbols[MULTILINE_STRING_CONTENT]) {
+    // Where the parser recovers from an error every token is valid, and no
+    // string is open: SEMI never is inside one.
+    if (valid_symbols[MULTILINE_STRING_CONTENT] && !valid_symbols[SEMI]) {
         bool did_advance = false;
         lexer->result_symbol = MULTILINE_STRING_CONTENT;
         while (!lexer->eof(lexer)) {

@@ -332,6 +332,7 @@ impl romacs_vm::DisplayHost for Display {
     fn image_header_size(&mut self, path: &str) -> Option<(u32, u32)> {
         romacs_imaging::image_probe::probe_file_pixels(path)
     }
+    fn moved_frames(&self) -> Vec<(&'static str, u64)> { romacs_display_runtime::moved_frames() }
     fn model_available(&self) -> bool {
         self.models.as_ref().is_some_and(|sender| sender.model_renderer_live())
     }

@@ -514,7 +514,7 @@ mod tests {
     fn a_full_queue_never_stops_facts_or_replies() {
         let (input, facts, kept, out) = bridge(1);
         let motion = || InputEvent::PositionedPointer(crate::thread_comm::PositionedPointerInput {
-            position: crate::thread_comm::PointerPosition { x: 1.0, y: 1.0, target_frame_id: 1 },
+            position: crate::thread_comm::PointerPosition { x: 1.0, y: 1.0, target_frame_id: 1, root_frame_id: 1 },
             target: crate::thread_comm::PointerTarget::Unpresented,
             action: crate::thread_comm::PointerAction::Move { modifiers: 0 },
         });

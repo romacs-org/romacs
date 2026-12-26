@@ -1,5 +1,29 @@
+use super::job_wait::Parked;
 use super::{Fault, Leaf, Value};
-use crate::prim::Out;
+use crate::prim::{Next, Out, Step};
+use crate::worker_jobs::{JobTickets, Ticket};
+use romacs_display_protocol::Selection;
+use std::time::Duration;
+
+/// How long another program has to hand its text over.
+const READ_LIMIT: Duration = Duration::from_secs(1);
+
+/// The desktop's text as its owner gave it: None for no text.
+pub(crate) type Read = Result<Option<String>, String>;
+
+/// A read of another program's text. The turn parks: C-g ends its wait at
+/// once, and an answer that comes later is dropped.
+impl Parked for Read {
+    const SITE: &'static str = "clipboard";
+    const WAITING: &'static str = "Reading the clipboard";
+    fn waits(vm: &mut crate::Vm) -> &mut JobTickets<Self> {
+        &mut vm.owner_turns.clipboard
+    }
+    fn finish(self, cx: &mut Leaf<'_>, _: &[Value]) -> Next {
+        let text = self.map_err(Fault::Error)?;
+        Ok(Step::Done(text.map_or(Value::NIL, |text| cx.string(&text))))
+    }
+}
 
 impl Leaf<'_> {
     fn with_clipboard<T>(
@@ -18,12 +42,17 @@ impl Leaf<'_> {
         })
     }
 
-    pub(crate) fn clipboard_text(&mut self) -> Out {
-        let text = self.with_clipboard(crate::host_input::HostInput::clipboard_text)?;
-        Ok(match text {
-            Some(text) => self.string(&text),
-            None => Value::NIL,
-        })
+    pub(crate) fn clipboard_text(&mut self, primary: Value) -> Next {
+        let selection = if primary == Value::NIL { Selection::Clipboard } else { Selection::Primary };
+        // CLOCK: the owner's time to answer, which the host's read ends at too.
+        let deadline = crate::host::monotonic() + READ_LIMIT;
+        let (ticket, promise) = Ticket::promised(
+            deadline,
+            || Err("The program that owns the selection did not answer".into()),
+            || Err("The display closed while reading the selection".into()),
+        ).map_err(|error| Fault::Error(format!("{}: {error}", Read::WAITING)))?;
+        self.with_clipboard(|host| host.read_selection_text(selection, deadline, Box::new(move |text| promise.keep(text))))?;
+        self.job_park(ticket, &[])
     }
 
     pub(crate) fn clipboard_set(&mut self, text: Value) -> Out {
@@ -31,6 +60,12 @@ impl Leaf<'_> {
         // display transport, never a Value or a borrow into the VM heap.
         let text = self.string_text(text)?;
         self.with_clipboard(|host| host.set_clipboard_text(&text))?;
+        Ok(Value::NIL)
+    }
+
+    pub(crate) fn primary_offer(&mut self, text: Value) -> Out {
+        let text = self.string_text(text)?;
+        self.with_clipboard(|host| host.offer_primary(&text))?;
         Ok(Value::NIL)
     }
 

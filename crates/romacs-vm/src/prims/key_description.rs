@@ -194,7 +194,7 @@ fn single_key_description(cx, key: Value; optional no_angles: Value) {
     }
 }}
 
-defsubr! { name = "key-description", gnu = "keymap.c:2092", effect = Reads,
+defsubr! { name = "key-description", gnu = "keymap.c:2092", effect = Settings,
 fn key_description(cx, keys: Value; optional prefix: Value) {
     let keys = Keys::read(cx, keys)?;
     let prefix = Keys::read(cx, prefix)?.events()?;

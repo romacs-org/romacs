@@ -3,10 +3,7 @@
 //! choose Message-IDs.
 
 use romacs_mail::client::MailClient;
-use romacs_mail::db::eval::Clock;
 use romacs_mail::db::name::name;
-use romacs_mail::db::schema::open_reader;
-use romacs_mail::db::search::execute_count;
 use romacs_mail::model::MailError;
 use romacs_mail::server::{ServerHandle, ServerPaths, start_server};
 use serde_json::{Value, json};
@@ -273,7 +270,6 @@ fn any_message_id_names_exactly_its_mail_also_after_a_rebuild() {
     let mut client = mail.start(count);
     assert_eq!(names(&mut client), first, "the same names after a rebuild");
 
-    let index = open_reader(&mail.dir.path().join("index.sqlite")).expect("index");
     client.call("client", &json!({})).expect("client");
     for (subject, id) in &first {
         assert_eq!(message(&mut client, id)["subject"], *subject);
@@ -282,9 +278,6 @@ fn any_message_id_names_exactly_its_mail_also_after_a_rebuild() {
             let tag = format!("{term}-{subject}");
             let edit = json!({"query": format!("{term}:\"{quoted}\""), "add": [&tag]});
             assert_eq!(client.call("tag", &edit).expect("tag")["messages"], 1, "{edit}");
-            let query = edit["query"].as_str().expect("query");
-            let clock = Clock { now: 1_800_000_000, utc_offset: 0 };
-            assert_eq!(execute_count(&index, None, query, clock).expect("count"), 1, "SQL alone: {query}");
             let tags = message(&mut client, id)["tags"].clone();
             assert!(tags.as_array().expect("tags").contains(&json!(tag)), "{id}: {tags}");
         }

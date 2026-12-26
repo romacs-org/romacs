@@ -16,16 +16,18 @@ mod input_delivery;
 use input_delivery::pointer_delivery;
 pub(crate) use input_delivery::is_lossy_input_event;
 pub use input_delivery::{InputCutoff, input_generation, is_discardable_user_input, user_input_root};
-use romacs_display_protocol::ImageId;
+use romacs_display_protocol::{ImageId, Selection};
 pub use romacs_display_protocol::VisualConfig;
 
 /// Frame-local logical coordinates shared by one pointer action and its
-/// presentation-qualified target.
+/// presentation-qualified target, a floating panel's frame or the window's
+/// own, `root_frame_id`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerPosition {
     pub x: f32,
     pub y: f32,
     pub target_frame_id: u64,
+    pub root_frame_id: u64,
 }
 
 /// How a pointer position relates to the immutable presentation on screen.
@@ -54,6 +56,9 @@ pub enum PointerAction {
     Button {
         button: u32,
         pressed: bool,
+        /// How far from its press the pointer went before a release, in
+        /// whole logical pixels: motion between them may have been dropped.
+        travel: u32,
         modifiers: u32,
     },
     Move {
@@ -361,11 +366,13 @@ pub(crate) enum ConfigCommand {
 #[derive(Debug)]
 pub(crate) enum ClipboardCommand {
     SetText {
+        selection: Selection,
         text: Option<String>,
         expires_at: Instant,
         request: u64,
     },
     GetText {
+        selection: Selection,
         expires_at: Instant,
         request: u64,
     },

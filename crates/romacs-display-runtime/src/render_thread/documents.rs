@@ -5,12 +5,14 @@
 //! channel. Nothing here waits on the engine: opens, pages and answers come
 //! back through the store's channel and are taken at each loop wake.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use romacs_display_protocol::document::{DocumentChange, DocumentEvent, PageRect};
 use romacs_display_protocol::modifier_policy::EventKind;
 use romacs_documents::{DocId, Engine, Lease, Priority, RenderJob, Target};
+use romacs_renderer_wgpu::WgpuRenderer;
 use romacs_renderer_wgpu::document::{DocumentGpuHost, Message, Opened, Opening, PageKey, PageSource, Pending, Picture};
 use romacs_renderer_wgpu::document::store::MAX_PICTURE;
 
@@ -83,11 +85,12 @@ fn open(path: &std::path::Path, password: Option<&str>) -> Opened {
     Ok(Opening { source: Arc::new(Source { engine, lease }), pages, first_page })
 }
 
-impl RenderApp {
-    fn document_host(&mut self) -> Option<&mut dyn DocumentGpuHost> {
-        self.renderer.as_mut().map(|renderer| renderer as &mut dyn DocumentGpuHost)
-    }
+/// RENDERER as the store's GPU, borrowed apart from the store.
+fn host(renderer: &mut Option<WgpuRenderer>) -> Option<&mut dyn DocumentGpuHost> {
+    renderer.as_mut().map(|renderer| renderer as &mut dyn DocumentGpuHost)
+}
 
+impl RenderApp {
     /// Send every pending document event to the evaluator, in order.
     pub(super) fn flush_document_events(&mut self) {
         for (id, event) in self.documents.take_events() {
@@ -101,18 +104,14 @@ impl RenderApp {
         std::thread::spawn(move || {
             let _ = sender.send(Message::Opened(id, open(&path, password.as_deref())));
         });
-        self.request_documents_redraw();
     }
 
     pub(super) fn handle_document_update(&mut self, id: u32, change: DocumentChange) {
         self.documents.update(id, change);
-        self.request_documents_redraw();
     }
 
     pub(super) fn handle_document_free(&mut self, id: u32) {
-        let mut documents = std::mem::take(&mut self.documents);
-        documents.free(id, self.document_host());
-        self.documents = documents;
+        self.documents.free(id, host(&mut self.renderer));
     }
 
     /// Before a frame composites: follow the device scale, take the
@@ -121,18 +120,13 @@ impl RenderApp {
         if self.documents.is_empty() {
             return;
         }
-        #[expect(clippy::cast_possible_truncation, reason = "display scale factor fits in f32")]
-        let scale = self.frame_windows.windows.values().filter(|w| w.window().is_some())
-            .map(|w| w.scale_factor() as f32).fold(0.0f32, f32::max);
-        self.documents.set_scale(scale);
+        self.documents.set_scale(self.frame_windows.max_scale());
         // A view drawn is a surface written: the windows showing it redraw
         // (`redraw_written_surfaces`), and a scroll still moving keeps the
         // loop awake (`documents_busy`).
-        let mut documents = std::mem::take(&mut self.documents);
-        if let Some(host) = self.document_host() {
-            documents.tick(now, host);
+        if let Some(host) = host(&mut self.renderer) {
+            self.documents.tick(now, host);
         }
-        self.documents = documents;
         self.flush_document_events();
     }
 
@@ -142,9 +136,18 @@ impl RenderApp {
         self.documents.busy()
     }
 
-    pub(super) fn request_documents_redraw(&mut self) {
-        self.frame_windows.mark_top_level_dirty();
-        self.frame_windows.for_each_top_level_window(super::frame_windows::GuiFrameWindowState::request_redraw);
+    /// Draw the views a drain's commands made or changed, which came after
+    /// the pass's `service_surfaces`, and redraw the windows showing them.
+    pub(super) fn redraw_updated_documents(&mut self) {
+        self.render_dirty_documents(romacs_display_protocol::frame_time::observe_platform_now().into_instant());
+        self.redraw_written_surfaces();
+    }
+
+    /// Scroll view ID by PIXELS and redraw the windows showing it; the
+    /// others keep their picture.
+    pub(super) fn wheel_over_document(&mut self, id: u32, pixels: f32) {
+        self.documents.wheel(id, pixels);
+        self.frame_windows.redraw_windows_showing(&HashSet::from([id]));
     }
 }
 
@@ -182,6 +185,8 @@ impl RenderApp {
                 }
             }
         }
-        self.request_documents_redraw();
     }
 }
+
+#[cfg(test)]
+mod tests;

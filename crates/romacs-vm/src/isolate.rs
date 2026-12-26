@@ -70,6 +70,8 @@ struct Worker {
     /// The strongest signal asked of it before its zygote reported it,
     /// sent once the report comes (`Isolates::signal`).
     held: Option<i32>,
+    /// Its spawner's Lisp has asked it to end (`Isolates::leave`).
+    leaving: bool,
 }
 
 impl Worker {
@@ -195,7 +197,7 @@ impl Isolates {
     /// The parked waits lack this socket. A zygote supplies the child's
     /// pid and pidfd later, in its fork report.
     fn add_worker(&mut self, socket: OwnedFd, pid: i32, pidfd: Option<OwnedFd>, zygote: Option<u64>) -> u64 {
-        let worker = Worker { peer: Peer::new(socket), pid, pidfd, children: HashMap::default(), status: None, zygote, reported: None, held: None };
+        let worker = Worker { peer: Peer::new(socket), pid, pidfd, children: HashMap::default(), status: None, zygote, reported: None, held: None, leaving: false };
         self.next += 1;
         self.workers.insert(self.next, worker);
         self.wake_waits();
@@ -278,6 +280,26 @@ impl Isolates {
             return Ok(());
         }
         worker.signal(signal).map_err(|e| e.to_string())
+    }
+
+    /// Worker ID is live no more: the session's end does not wait for it
+    /// (`kill_leaving`).
+    pub(crate) fn leave(&mut self, id: u64) {
+        if let Some(worker) = self.workers.get_mut(&id) { worker.leaving = true; }
+    }
+
+    /// Kill the workers asked to end and still there, as the session ends,
+    /// and hang up their reported children's groups, waiting for none. No
+    /// deadline runs after this, and one that does not run (stopped, say)
+    /// takes neither SIGTERM nor its parent's death. A live one ends itself.
+    pub(crate) fn kill_leaving(&mut self) {
+        let leaving: Vec<u64> = self.workers.iter().filter(|(_, w)| w.leaving).map(|(&id, _)| id).collect();
+        for id in leaving {
+            let _ = self.signal(id, libc::SIGKILL);
+            for pidfd in self.take_children(id).into_iter().flatten().filter_map(|(_, pidfd)| pidfd) {
+                let _ = hangup_group(pidfd.as_fd());
+            }
+        }
     }
 
     pub(crate) fn pid(&self, id: u64) -> Option<i32> {
@@ -655,7 +677,7 @@ pub fn take_live_image(socket: BorrowedFd<'_>, generation: u32) -> std::result::
 /// A worker that cannot boot as its spawner asked, for REASON: its hello
 /// over SOCKET says `unavailable` and why, in place of a boot. The spawner
 /// settles the worker's jobs with that (the `world-refused` row in
-/// `lisp/vm/isolate-lifecycle.el`) and ends the worker, rather than starting it
+/// `lisp/vm/isolate-transition.el`) and ends the worker, rather than starting it
 /// again. Until then the socket stays open, however long the spawner
 /// takes, so a job it writes meanwhile finds a worker, not a closed
 /// socket, and is settled by the refusal; and a zygote's unforked children

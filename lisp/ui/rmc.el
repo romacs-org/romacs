@@ -225,8 +225,8 @@ Usage example:
                      (cons prompt
                            (mapcar
                             (lambda (elem)
-                              (cons (capitalize (cadr elem))
-                                    (car elem)))
+                              (romacs-menu-answer (car elem) (capitalize (cadr elem))
+                                                  (car elem)))
                             prompt-choices)))
                   (condition-case nil
                       (let ((cursor-in-echo-area t)

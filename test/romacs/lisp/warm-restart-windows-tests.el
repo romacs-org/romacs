@@ -315,6 +315,34 @@ Dired buffer and a view whose handler takes a window; all of them gone."
       (dolist (name names) (when (get-buffer name) (kill-buffer name)))
       (delete-directory warm-restart-directory t))))
 
+;; A checker first run in a buffer no window shows waits for its display with
+;; a local `window-configuration-change-hook', as `flymake-start' does.
+(ert-deftest warm-restart-a-place-left-in-another-window-is-kept ()
+  (let* ((warm-restart-directory (make-temp-file "romacs-wr-" t)) (romacs-progress-state nil)
+         (file (expand-file-name "place.txt" warm-restart-directory)) (ran 0)
+         (find-file-hook
+          (list (lambda () (add-hook 'window-configuration-change-hook (lambda () (setq ran (1+ ran))) nil t)))))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (write-region (make-string 100 ?x) nil file nil 'silent)
+          (find-file file)
+          (set-window-point (split-window) 55)
+          (goto-char 10)
+          (switch-to-buffer "*scratch*")
+          (let ((image (warm-restart-write)))
+            (delete-other-windows)
+            (kill-buffer "place.txt")
+            (warm-restart-restore-image image))
+          (romacs--run-window-configuration-change-hook (selected-frame))
+          (should (> ran 0))
+          (should (equal (window-point (get-buffer-window "place.txt")) 55))
+          (should (equal (buffer-name) "*scratch*"))
+          ;; Where a session's `switch-to-buffer' goes.
+          (should (= (with-current-buffer "place.txt" (point)) 10)))
+      (when (get-buffer "place.txt") (kill-buffer "place.txt"))
+      (delete-directory warm-restart-directory t))))
+
 ;;;; What the host is told: the launch screen waits, and no key acts
 
 (defun warm-restart-windows-tests--told (image during)

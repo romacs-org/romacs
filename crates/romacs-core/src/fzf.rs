@@ -32,9 +32,9 @@
 //! Texts are character codes.  A term that ignores case is matched
 //! against the candidate's case-folded codes, the caller having folded
 //! the term too; character classes, and so bonuses, always come from the
-//! original codes.  What Romacs leaves out of fzf: the backward
-//! (`--tac`) direction, `--scheme` other than `default`, and the Latin
-//! normalisation of `--literal`'s absence.  fzf's single- and
+//! original codes.  Accents are left out by `accents` for every script, in
+//! place of fzf's table of Latin letters.  What Romacs leaves out of fzf: the
+//! backward (`--tac`) direction and `--scheme` other than `default`.  fzf's single- and
 //! two-character fast paths are not ported: fzf's own tests hold them
 //! equal to the general algorithm.
 
@@ -67,7 +67,14 @@ enum Class {
 const INITIAL_CLASS: Class = Class::White;
 const DELIMITERS: &[u32] = &['/' as u32, ',' as u32, ':' as u32, ';' as u32, '|' as u32];
 
+/// The class of each character of one or two bytes.
+static NEAR: std::sync::LazyLock<Vec<Class>> = std::sync::LazyLock::new(|| (0..0x800).map(read_class).collect());
+
 fn class_of(code: u32) -> Class {
+    NEAR.get(code as usize).copied().unwrap_or_else(|| read_class(code))
+}
+
+fn read_class(code: u32) -> Class {
     if let Ok(c @ 0..=127) = u8::try_from(code) {
         return match c {
             b'a'..=b'z' => Class::Lower,
@@ -148,8 +155,10 @@ struct Found {
     positions: Option<Vec<usize>>,
 }
 
+mod accents;
 mod algorithm;
 
+use accents::Accentless;
 use algorithm::{Matrix, equal, exact, fuzzy_v2, leading_spaces, prefix, suffix, trailing_spaces};
 
 /// Reuse both the decoded classes and scoring matrix across candidates.
@@ -186,6 +195,8 @@ pub struct Query {
     /// Whether matches rank by score: fzf keeps the input order when
     /// every term is inverse.
     sortable: bool,
+    /// The query as typed, where this one is without its accents.
+    typed: Option<Box<Query>>,
 }
 
 const SPACE: u32 = ' ' as u32;
@@ -266,7 +277,7 @@ pub fn parse(query: &[u32], mode: Mode, sensitive: &dyn Fn(&[u32]) -> bool) -> Q
         sets.push(set);
     }
     let sortable = sets.iter().flatten().any(|t| !t.inverse);
-    Query { sets, sortable }
+    Query { sets, sortable, typed: None }
 }
 
 impl Query {
@@ -376,6 +387,7 @@ pub struct Corpus {
     pub folded: Vec<u32>,
     bounds: Vec<(usize, usize)>,
     classes: Vec<Class>,
+    accentless: Accentless,
 }
 
 impl Corpus {
@@ -389,6 +401,7 @@ impl Corpus {
     /// candidate to spread this work over the caller's cancellation points.
     pub fn classify(&mut self) {
         self.classes.extend(self.original[self.classes.len()..].iter().map(|&c| class_of(c)));
+        self.accentless.classify();
     }
 
     /// Reuse the buffers for a new pass.
@@ -397,30 +410,46 @@ impl Corpus {
         self.folded.clear();
         self.bounds.clear();
         self.classes.clear();
+        self.accentless.clear();
     }
 
-    /// Borrow a candidate by its input index.
+    /// A candidate by its input index, as it is matched: without accents
+    /// when [`Self::strip`] found any.
+    ///
+    /// # Panics
+    /// As [`Self::written`].
+    #[must_use]
+    pub fn item(&self, i: usize) -> Item<'_> {
+        self.accentless.item(i).unwrap_or_else(|| self.written(i))
+    }
+
+    /// Borrow a candidate by its input index, as it is written.
     ///
     /// # Panics
     /// If this index was never finished with [`Self::end`] or either code
     /// buffer is too short for the recorded bounds.
     #[must_use]
-    pub fn item(&self, i: usize) -> Item<'_> {
+    pub fn written(&self, i: usize) -> Item<'_> {
         let (a, b) = self.bounds[i];
         let folded = if self.folded.is_empty() { &self.original[a..b] } else { &self.folded[a..b] };
         Item { original: &self.original[a..b], folded, classes: self.classes.get(a..b) }
     }
 }
 
+/// A candidate that matches: its index, its score, and whether only
+/// without accents.
+type Hit = (usize, i32, bool);
+
 /// fzf's rank of a match: higher score, then shorter trimmed text, then
 /// the input order.  Scores and lengths saturate at 16 bits as fzf's do.
-fn rank_key(score: i32, item: Item<'_>, index: usize) -> (Reverse<u16>, u16, usize) {
+/// Of the same score, a match as typed comes before one without accents.
+fn rank_key((index, score, loose): Hit, item: Item<'_>) -> (Reverse<u16>, bool, u16, usize) {
     let text = item.original;
     let lead = leading_spaces(text);
     let len = if lead == text.len() { 0 } else { text.len() - lead - trailing_spaces(text) };
     let score = u16::try_from(score.max(0)).unwrap_or(u16::MAX);
     let len = u16::try_from(len).unwrap_or(u16::MAX);
-    (Reverse(score), len, index)
+    (Reverse(score), loose, len, index)
 }
 
 /// How often a pass looks at its generation, in candidates.
@@ -460,7 +489,7 @@ fn fuzzy_term(query: &Query) -> Option<&Term> {
 }
 
 fn score_range(query: &Query, corpus: &Corpus, subset: Option<&[usize]>, range: std::ops::Range<usize>, stale: &(dyn Fn() -> bool + Sync))
-    -> Option<Vec<(usize, i32)>> {
+    -> Option<Vec<Hit>> {
     let mut s = Scratch::default();
     let mut out = vec![];
     for i in range {
@@ -469,7 +498,8 @@ fn score_range(query: &Query, corpus: &Corpus, subset: Option<&[usize]>, range: 
         }
         let i = subset.map_or(i, |hits| hits[i]);
         if let Some((score, _)) = match_item(&mut s, query, corpus.item(i), false) {
-            out.push((i, score));
+            let loose = !corpus.as_typed(&mut s, query, i);
+            out.push((i, score, loose));
         }
     }
     Some(out)
@@ -492,7 +522,7 @@ fn rank_subset(query: &Query, corpus: &Corpus, subset: Option<&[usize]>, paralle
         use rayon::prelude::*;
         let chunk = n.div_ceil(rayon::current_num_threads() * 4).max(CANCEL_STRIDE);
         let starts: Vec<usize> = (0..n).step_by(chunk).collect();
-        let parts: Vec<Option<Vec<(usize, i32)>>> = starts.par_iter()
+        let parts: Vec<Option<Vec<Hit>>> = starts.par_iter()
             .map(|&a| score_range(query, corpus, subset, a..(a + chunk).min(n), stale))
             .collect();
         parts.into_iter().collect::<Option<Vec<_>>>()?.concat()
@@ -500,9 +530,9 @@ fn rank_subset(query: &Query, corpus: &Corpus, subset: Option<&[usize]>, paralle
         score_range(query, corpus, subset, 0..n, stale)?
     };
     if query.sortable {
-        scored.sort_unstable_by_key(|&(i, score)| rank_key(score, corpus.item(i), i));
+        scored.sort_by_cached_key(|&hit| rank_key(hit, corpus.written(hit.0)));
     }
-    let order = scored.into_iter().map(|(i, _)| i).collect();
+    let order = scored.into_iter().map(|(i, ..)| i).collect();
     (!stale()).then_some(order)
 }
 

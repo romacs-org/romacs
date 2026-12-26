@@ -70,7 +70,6 @@ of a modified buffer whose base has a local `warm-restart-lock-pending'
 a refusal refuses this edit and the next one asks again."
   (let ((base (or (buffer-base-buffer) (current-buffer))))
     (if (and (or (not (buffer-modified-p)) (local-variable-p 'warm-restart-lock-pending base))
-             (fboundp 'lock-file)
              (buffer-local-value 'buffer-file-truename base)
              (buffer-local-value 'buffer-file-name base))
         (progn
@@ -129,13 +128,13 @@ prepare_to_modify_buffer first calls `undo-auto--undoable-change' when
 UNDOABLE.  Then, unless `inhibit-modification-hooks':
 verify_interval_modification calls each function of each
 MODIFICATION-HOOKS value (the characters' `modification-hooks', in
-order) with BEG and END; a visited file is locked on its first change;
-`select-active-regions' saves the region; and signal_before_change runs
-`first-change-hook' if BUFFER is unmodified and `before-change-functions'
-with BEG and END where the first-change hook moved them, then finds the
-hooks of the overlays at BEG..END where those moved them and calls them,
-all with `inhibit-modification-hooks' bound to t.  A non-local exit from
-`before-change-functions' resets it to nil, as reset_var_on_error does.
+order) with BEG and END; a visited file is locked on its first change; and
+signal_before_change runs `first-change-hook' if BUFFER is unmodified and
+`before-change-functions' with BEG and END where the first-change hook
+moved them, then finds the hooks of the overlays at BEG..END where those
+moved them and calls them, all with `inhibit-modification-hooks' bound to
+t.  A non-local exit from `before-change-functions' resets it to nil, as
+reset_var_on_error does.
 
 The value is (PRESERVE . OVERLAYS): the position PRESERVE (nil for none)
 where the modification, first-change, before-change and overlay hooks
@@ -155,13 +154,6 @@ moved it, as preserve_ptr, and the overlays' hooks found, as
           (if (and preserve (not moved)) (error "Marker does not point anywhere"))
           (setq preserve moved)))
       (romacs--change-lock)
-      (when (and mark-active (boundp 'saved-region-selection)
-                 (not saved-region-selection) region-extract-function
-                 (marker-buffer (mark-marker))
-                 (if (eq select-active-regions 'only)
-                     (eq (car-safe transient-mark-mode) 'only)
-                   (and select-active-regions transient-mark-mode)))
-        (setq saved-region-selection (funcall region-extract-function nil)))
       (romacs--before-change-hooks beg end preserve))))
 
 (defun romacs--print-insert (stream text insert)
@@ -278,10 +270,10 @@ deferred changes' combined region, in their buffer, and forget them."
   "The rest of cmds.c `self-insert-command' once N and C are checked:
 `undo-auto-amalgamate' for a single character, then a character C is
 translated by `translation-table-for-input' and inserted N times, and a
-non-character calls `ding' if defined."
+non-character calls `ding'."
   (if (and (< n 2) (fboundp 'undo-auto-amalgamate)) (undo-auto-amalgamate))
   (if (not (characterp c))
-      (if (fboundp 'ding) (ding))
+      (ding)
     ;; translate_char: a character the table gives replaces C.
     (let* ((translated (if (char-table-p translation-table-for-input)
                            (aref translation-table-for-input c)))
@@ -463,8 +455,7 @@ replacement inherits no properties, and INHERIT moves the match data."
         (when before
           (romacs--after-change (current-buffer) beg (+ beg new-length) old-length
                                 nil nil (cdr before))
-          (when (and (not (buffer-modified-p)) (stringp buffer-file-truename)
-                     (fboundp 'unlock-file))
+          (when (and (not (buffer-modified-p)) (stringp buffer-file-truename))
             (unlock-file buffer-file-truename))))
       t))))
 )

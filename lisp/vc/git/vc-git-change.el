@@ -13,9 +13,7 @@
 (require 'cl-lib)
 (require 'vc-git)
 (require 'vc-git-environment)
-
-(defconst vc-git--change-diff '("diff" "--no-ext-diff" "--no-color" "-M" "--src-prefix=a/" "--dst-prefix=b/")
-  "The diff command every change runs, whatever the user's configuration.")
+(require 'vc-git-change-parse)
 
 (defun vc-git--drain (pipe)
   "Read what is left of PIPE, a process's standard error."
@@ -125,62 +123,6 @@ place of `vc-git--query-environment'.  Only there can a variable of
       (when-let* ((stderr (process-get process 'vc-git-stderr)))
         (when (process-live-p stderr) (delete-process stderr))))))
 
-(defun vc-git--change-rank (endpoint)
-  "How far from the commits ENDPOINT is: a revision 0, the index 1, the files 2."
-  (pcase endpoint (:worktree 2) (:index 1) (_ 0)))
-
-(defun vc-git--change-args (base target)
-  "The arguments after `git diff' comparing BASE with TARGET."
-  (let* ((reverse (> (vc-git--change-rank base) (vc-git--change-rank target)))
-         (from (or (if reverse target base) vc-git--empty-tree))
-         (to (if reverse base target)))
-    (append (and reverse '("-R"))
-            (pcase (cons from to)
-              (`(:index . :worktree) nil)
-              (`(,(pred stringp) . :worktree) (list from))
-              (`(,(pred stringp) . :index) (list "--cached" from))
-              (`(,(pred stringp) . ,(pred stringp)) (list from to))
-              (_ (error "Nothing to compare: %S with %S" base target))))))
-
-(defun vc-git--change-status (letter)
-  "The change status a --raw status LETTER names."
-  (pcase letter
-    (?A 'added) (?C 'copied) (?D 'deleted) (?R 'renamed) (?T 'typechange) (?U 'unmerged)
-    (_ 'modified)))
-
-(defun vc-git--change-oid (oid)
-  "OID, or nil for git's all-zero name of no object."
-  (unless (string-match-p "\\`0*\\'" oid) oid))
-
-(defun vc-git--change-records (output)
-  "OUTPUT of `git diff --raw --numstat -z' as change-files plists.
-The raw records come first, then the numstat ones in the same order."
-  (let ((tokens (split-string output "\0")) raws stats)
-    (while tokens
-      (let ((token (pop tokens)))
-        (cond
-         ((string-empty-p token))
-         ((string-prefix-p ":" token)
-          (let* ((fields (split-string (substring token 1) " "))
-                 (status (vc-git--change-status (aref (nth 4 fields) 0)))
-                 (paths (if (memq status '(renamed copied)) (list (pop tokens) (pop tokens)) (list (pop tokens)))))
-            (push (list :file (car (last paths)) :old (and (cdr paths) (car paths)) :status status
-                        :old-oid (vc-git--change-oid (nth 2 fields)) :new-oid (vc-git--change-oid (nth 3 fields)))
-                  raws)))
-         (t
-          (pcase-let ((`(,added ,deleted ,path) (split-string token "\t")))
-            (when (string-empty-p path) (pop tokens) (pop tokens))
-            (push (if (equal added "-") (list :added 0 :deleted 0 :binary t)
-                    (list :added (string-to-number added) :deleted (string-to-number deleted) :binary nil))
-                  stats))))))
-    (cl-mapcar (lambda (raw stat) (append raw stat))
-               (nreverse raws) (append (nreverse stats) (make-list (length raws) nil)))))
-
-(defun vc-git--change-untracked (output)
-  "OUTPUT of `git ls-files -z --others' as change-files plists."
-  (mapcar (lambda (file) (list :file file :status 'untracked :added nil :deleted nil :binary nil))
-          (split-string output "\0" t)))
-
 (defun vc-git--change-join (count callback)
   "A function of (INDEX VALUE ERROR) calling CALLBACK once COUNT values came.
 CALLBACK gets the values in INDEX order and nil, or nil and the first error."
@@ -267,33 +209,11 @@ error.  Untracked files are not in it.  Return a function that stops git."
                  (lambda (out error)
                    (funcall callback out (and out (with-current-buffer out (vc-git--patch-spans))) error))))
 
-(defun vc-git--patch-path (text prefix)
-  "The path in TEXT, a patch header's path field, without PREFIX (a/ or b/)."
-  (let* ((text (string-trim-right text "\t"))
-         (path (if (string-prefix-p "\"" text)
-                   (let ((read (read text)))
-                     ;; Octal escapes read as bytes; other text is decoded already.
-                     (if (multibyte-string-p read) read (decode-coding-string read 'utf-8)))
-                 text)))
-    (if (string-prefix-p prefix path) (substring path (length prefix)) path)))
-
-(defun vc-git--patch-file (start end)
-  "The file the patch between START and END is of, from its header lines."
-  (save-excursion
-    (goto-char start)
-    (let ((header-end (save-excursion (if (re-search-forward "^@@" end t) (match-beginning 0) end))))
-      (cond
-       ((re-search-forward "^\\(?:rename\\|copy\\) to \\(.*\\)$" header-end t)
-        (vc-git--patch-path (match-string 1) ""))
-       ((re-search-forward "^\\+\\+\\+ \\(\\(?:\"b/\\|b/\\).*\\)$" header-end t)
-        (vc-git--patch-path (match-string 1) "b/"))
-       ((re-search-forward "^--- \\(\\(?:\"a/\\|a/\\).*\\)$" header-end t)
-        (vc-git--patch-path (match-string 1) "a/"))
-       ((progn (goto-char start) (looking-at "diff --git \\(.*\\)$"))
-        (let ((both (match-string 1)))
-          (if (string-suffix-p "\"" both)
-              (vc-git--patch-path (substring both (1+ (string-match " \"b/" both))) "b/")
-            (vc-git--patch-path (substring both (/ (+ (length both) 1) 2)) "b/"))))))))
+(defun vc-git--patch-header (start end)
+  "The lines of the patch from START to END before its hunks or binary contents."
+  (goto-char start)
+  (buffer-substring-no-properties
+   start (if (re-search-forward "^\\(?:@@\\|GIT binary patch$\\)" end t) (match-beginning 0) end)))
 
 (defun vc-git--patch-spans ()
   "Each file's patch in this buffer of `git diff' output: (FILE START . END).
@@ -306,7 +226,7 @@ A file in two patches in a row, as a type change is, spans both."
       (setq starts (nreverse starts))
       (while starts
         (let* ((start (pop starts)) (end (or (car starts) (point-max)))
-               (file (vc-git--patch-file start end)))
+               (file (vc-git--patch-file (vc-git--patch-header start end))))
           (if (equal file (caar spans))
               (setcdr (cdar spans) end)
             (push (cons file (cons start end)) spans))))

@@ -102,7 +102,7 @@ impl Display {
         for root in &mut self.roots {
             let motion = root.compositor.motion(None, true);
             root.due = std::mem::take(&mut root.asked);
-            root.due |= self.coordinator.pace_motion(root.id, motion, || root.hz, self.now) == PacingAction::RequestRedraw;
+            root.due |= self.coordinator.pace_motion(root.id, motion, false, || root.hz, self.now) == PacingAction::RequestRedraw;
         }
         let service = self.coordinator.service_deadlines(self.now);
         for root in &mut self.roots { root.due |= service.redraw.contains(&root.id); }
@@ -140,6 +140,12 @@ fn logo(moving: bool, epoch: u64) -> TextAnimation {
                     kind: TextAnimationKind::Logo { cell_aspect: 0.5, epoch, colours: LogoColours::default() } }
 }
 
+fn shown_scene() -> PageScene {
+    let mut scene = PageScene::new();
+    scene.shown = page_scenes::landing::geometry(romacs_logo::View { cols: 110, rows: 36, cell_aspect: 0.45 }, kurbo::Size::new(9.0, 20.0), false);
+    scene
+}
+
 #[test]
 fn motion_is_capped_and_never_caught_up() {
     let mut animations = TextAnimations::default();
@@ -168,22 +174,19 @@ fn sweep(looping: bool) -> TextAnimation {
 /// of the refresh rate.
 #[test]
 fn loops_share_one_grid_however_they_start() {
-    use romacs_logo::working::Work;
     for (hz, fps, expected) in [(165, 60, 33.0), (120, 60, 30.0), (60, 60, 30.0), (75, 60, 25.0),
                                 (165, 30, 27.5), (60, 30, 30.0), (165, 25, 165.0 / 7.0)] {
-        for one in [sweep(true), thread(Work::Running, 0)] {
-            let one = TextAnimation { fps, ..one };
-            let mut display = Display::new(hz);
-            for count in 1..=8 {
-                display.show((0..count).map(|id| (id, one.clone())).collect());
-                display.run(Duration::from_micros(13_700));
-            }
-            display.wakes = 0;
-            let frames = display.run(MS * 4000);
-            let rate = f64::from(u32::try_from(frames).unwrap()) / 4.0;
-            assert!((rate - expected).abs() <= 0.5, "{rate} frames a second at {hz} Hz, {fps} registered");
-            assert_eq!(display.wakes, frames, "a wake a frame");
+        let one = TextAnimation { fps, ..sweep(true) };
+        let mut display = Display::new(hz);
+        for count in 1..=8 {
+            display.show((0..count).map(|id| (id, one.clone())).collect());
+            display.run(Duration::from_micros(13_700));
         }
+        display.wakes = 0;
+        let frames = display.run(MS * 4000);
+        let rate = f64::from(u32::try_from(frames).unwrap()) / 4.0;
+        assert!((rate - expected).abs() <= 0.5, "{rate} frames a second at {hz} Hz, {fps} registered");
+        assert_eq!(display.wakes, frames, "a wake a frame");
     }
 }
 
@@ -299,76 +302,6 @@ fn cell_painting_invalidates_layout_identity() {
     animations.replace(vec![(1, logo(true, 0))]);
     animations.paint(&mut frame);
     assert_eq!(frame.layout_identity, 0, "a retained root must not stand in for it");
-}
-
-fn thread(work: romacs_logo::working::Work, epoch: u64) -> TextAnimation {
-    TextAnimation { window: 1, top: 0, cols: 12, rows: 1, anchor: Some(0), rise: None, row_byte: None, fps: 30, moving: true, still: false,
-                    kind: TextAnimationKind::Working { work, beats: 0, epoch, colour: [0xd4, 0x8a, 0x20], bead: [0xff; 3] } }
-}
-
-#[test]
-fn a_working_thread_moves_by_itself_and_keeps_its_motion_across_states() {
-    use romacs_logo::working::Work;
-    let mut animations = TextAnimations::default();
-    let start = observe_platform_now();
-    animations.replace(vec![(1, thread(Work::Running, 0))]);
-    animations.advance(sample(start));
-    let first = animations.running[&1].animation.cells(0.0);
-    for step in 1..=10 { animations.advance(sample(start.plus(MS * 40 * step))); }
-    let moved = animations.running[&1].moved;
-    assert_ne!(animations.running[&1].animation.cells(moved), first, "the render thread alone moves it");
-    // Its work changes: its motion goes on; a new epoch starts it over.
-    animations.replace(vec![(1, thread(Work::Waiting, 0))]);
-    assert!((animations.running[&1].moved - moved).abs() < 1e-9);
-    animations.replace(vec![(1, thread(Work::Waiting, 1))]);
-    assert_eq!(animations.running[&1].moved.abs().to_bits(), 0);
-    // A thread is drawn as its cells, never a scene; the logo is a scene.
-    assert!(!animations.running[&1].animation.kind.scened());
-    assert!(logo(true, 0).kind.scened());
-}
-
-#[test]
-fn a_thread_is_placed_on_its_laid_row_and_never_over_other_text() {
-    use romacs_display_protocol::face::BoxVerticalEdges;
-    use romacs_display_protocol::frame_glyphs::GlyphRowRole;
-    use romacs_display_protocol::text_animation::located;
-    use romacs_display_protocol::types::{DisplayWindowId, FaceId};
-    use romacs_logo::working::Work;
-    // A blank row, a double-height row (two grid rows), a wrapped line,
-    // the thread; the blank row emits no glyph.
-    let rows: [(&str, u32, f32); 4] = [("a tall heading", 1, 16.0), ("a long reply line", 3, 48.0),
-                                       ("that wrapped once", 4, 64.0), ("⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤ running", 5, 80.0)];
-    let mut frame = FrameGlyphBuffer::new();
-    frame.char_width = 8.0;
-    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
-    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
-    for (line, grid_row, y) in rows {
-        for (c, ch) in line.chars().enumerate() {
-            frame_b.add_char(ch, (romacs_display_protocol::px::count(c) * 8.0, 100.0 + y, grid_row), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
-        }
-    }
-    // The layout's rows, the text area's top at 100 px in the frame.
-    let laid = [(0, 0.0, 16.0), (1, 16.0, 32.0), (16, 48.0, 16.0), (33, 64.0, 16.0), (51, 80.0, 16.0)];
-    let mut animation = thread(Work::Running, 0);
-    animation.anchor = Some(51);
-    let placed = animation.placed(&laid, 90, 100.0).expect("on a laid row");
-    assert_eq!((placed.top, placed.rise), (4, Some((180.0, 16.0))));
-    // Found by its height: grid row 5 (4 from the first with glyphs),
-    // past the blank and double-height rows.
-    assert_eq!(located(&frame, &placed).map(|a| a.top), Some(4));
-    // Scrolled past: no laid row shows it.
-    animation.anchor = Some(3);
-    assert_eq!(animation.placed(&[(10, 0.0, 16.0), (20, 16.0, 16.0)], 40, 100.0), None);
-    // A row that is not its braille is never painted over.
-    let wrong = TextAnimation { rise: Some((148.0, 16.0)), ..placed.clone() };
-    assert_eq!(located(&frame, &wrong), None);
-    // A taller glyph on the thread's own line moves its text down within
-    // the laid row: still found.
-    let tall = TextAnimation { rise: Some((176.0, 24.0)), ..placed.clone() };
-    assert_eq!(located(&frame, &tall).map(|a| a.top), Some(4));
-    // Motion off: the still frame shows alone.
-    let still = TextAnimation { still: true, ..placed };
-    assert_eq!(located(&frame, &still), None);
 }
 
 fn overlaid(window: u64, kind: TextAnimationKind) -> TextAnimation {
@@ -554,9 +487,7 @@ fn an_unanswered_redraw_is_asked_for_again_on_exposure() {
 fn each_root_keeps_its_own_clock_on_its_own_monitor() {
     let mut landing = Root::new(1, 120);
     landing.compositor.text_animations.replace(vec![(1, logo(true, 0))]);
-    let mut page = PageScene::new();
-    page.shown = Some(kurbo::Rect::new(0.0, 0.0, 100.0, 80.0));
-    landing.compositor.text_animations.running.get_mut(&1).unwrap().scene = Some(page);
+    landing.compositor.text_animations.running.get_mut(&1).unwrap().scene = Some(shown_scene());
     let mut beacon = Root::new(2, 240);
     let mark = overlaid(3, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
     beacon.compositor.text_animations.replace(vec![(1, mark)]);
@@ -833,9 +764,7 @@ fn the_launch_logo_has_no_fallback_clock_and_retires_at_handoff() {
     launch.fps = 0;
     animations.replace(vec![(0, launch)]);
     assert_eq!(animations.motion(), Motion::default(), "no GPU placement, no frame demand");
-    let mut scene = PageScene::new();
-    scene.shown = Some(kurbo::Rect::new(0.0, 0.0, 200.0, 180.0));
-    animations.running.get_mut(&0).unwrap().scene = Some(scene);
+    animations.running.get_mut(&0).unwrap().scene = Some(shown_scene());
     assert_eq!(animations.motion(), Motion::looping(LOOP_RATE));
     animations.occlude(true);
     assert_eq!(animations.motion(), Motion::default());
@@ -852,9 +781,7 @@ fn the_launch_logo_has_no_fallback_clock_and_retires_at_handoff() {
 fn a_failed_scene_keeps_the_rate_of_its_cells() {
     let mut animations = TextAnimations { dynamic: true, ..Default::default() };
     animations.replace(vec![(1, logo(true, 0))]);
-    let mut page = PageScene::new();
-    page.shown = Some(kurbo::Rect::new(0.0, 0.0, 100.0, 80.0));
-    animations.running.get_mut(&1).unwrap().scene = Some(page);
+    animations.running.get_mut(&1).unwrap().scene = Some(shown_scene());
     assert_eq!(animations.motion(), Motion::one_shot());
     animations.running.get_mut(&1).unwrap().scene.as_mut().unwrap().failed = true;
     assert_eq!(animations.motion(), Motion::looping(25));

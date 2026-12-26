@@ -26,7 +26,7 @@ use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer};
 use romacs_display_protocol::types::Point;
 use romacs_display_protocol::text_animation::{Block, MotionOverlay, TextAnimation, clear, paint};
-use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
+use romacs_renderer_wgpu::WgpuRenderer;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -60,7 +60,7 @@ struct Running {
 /// How a frame draws an animation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Drawn {
-    /// As its scene's placement, at this frame rectangle.
+    /// As its scene, in this frame rectangle.
     Scene(kurbo::Rect),
     /// As an overlay over this frame rectangle.
     Overlay(kurbo::Rect),
@@ -194,13 +194,6 @@ impl TextAnimations {
         }
     }
 
-    /// Draw the scenes [`Self::prepare_scenes`] left to draw.
-    pub(crate) fn draw_scenes(&mut self, renderer: &mut WgpuRenderer, atlas: &mut WgpuGlyphAtlas) {
-        for scene in self.running.values_mut().filter_map(|r| r.scene.as_mut()) {
-            if !scene.failed { scene.draw(renderer, atlas); }
-        }
-    }
-
     pub(crate) fn focus(&mut self, focused: bool) { self.halt_if(!focused, |s| &mut s.unfocused); }
 
     pub(crate) fn occlude(&mut self, occluded: bool) { self.halt_if(occluded, |s| &mut s.occluded); }
@@ -294,35 +287,29 @@ impl TextAnimations {
 }
 
 impl Running {
-    /// Paint a scene's surface or its cells over FRAME.
+    /// Paint its scene or its cells over FRAME.
     fn paint_cells(&mut self, frame: &mut FrameGlyphBuffer) {
-        // A thread's block, confirmed on this frame's rows.
-        let Some(placed) = romacs_display_protocol::text_animation::located(frame, &self.animation) else {
-            self.report(Drawn::Hidden);
-            return;
-        };
-        let block = page_scenes::block(frame, &placed);
-        let shown = self.scene.as_ref().filter(|_| self.drawn_as_scene())
-            .zip(block)
-            .and_then(|(scene, block)| scene.glyph(&block));
+        let block = page_scenes::block(frame, &self.animation);
+        let shown = self.scene.as_ref().zip(block)
+            .and_then(|(scene, block)| scene.picture(frame, &self.animation, self.moved, &block));
         self.report(match (&shown, block) {
-            (Some(FrameGlyph::Surface { x, y, width, height, .. }), _) =>
-                Drawn::Scene(kurbo::Rect::new(f64::from(*x), f64::from(*y), f64::from(x + width), f64::from(y + height))),
+            (Some(scene), _) => Drawn::Scene(scene.at),
             (_, Some(_)) => Drawn::Cells,
             (_, None) => Drawn::Hidden,
         });
-        if let Some(glyph) = shown {
+        if let Some(scene) = shown {
             // The scene covers the block: its cells are taken out, not
             // blanked, so a tick draws the scene and the rest alone.
             clear(frame, &self.animation);
-            frame.rows.push(glyph);
+            frame.rows.push(scene.mark);
+            frame.motion_overlays.push(scene.word);
             return;
         }
         let moved = self.moved;
         if self.cells.as_ref().map(|(at, _)| *at) != Some(moved) {
             self.cells = Some((moved, self.animation.cells(moved)));
         }
-        if let Some((_, cells)) = &self.cells { paint(frame, &placed, cells); }
+        if let Some((_, cells)) = &self.cells { paint(frame, &self.animation, cells); }
     }
 
     /// Whether a frame that shows its text draws it over that: not without

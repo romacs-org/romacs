@@ -29,7 +29,6 @@ fn requests() -> Vec<Request> {
         Request::Mouse { page: 11, action: Mouse::Down { button: Button::Left, clicks: 2 }, x: 5, y: 6, mods: modifier::SHIFT },
         Request::Mouse { page: 11, action: Mouse::Up { button: Button::Right, clicks: 1 }, x: 5, y: 6, mods: 0 },
         Request::Mouse { page: 11, action: Mouse::Wheel { dx: 0, dy: -120 }, x: 1, y: 2, mods: modifier::CONTROL },
-        Request::Mouse { page: 11, action: Mouse::Leave, x: 0, y: 0, mods: 0 },
         Request::PromptReply { prompt: 3, ok: true, values: vec!["ann".into(), "s3cr3t λ".into()] },
         Request::PromptReply { prompt: 4, ok: false, values: vec![] },
         Request::Download { download: 7, action: DownloadAction::Cancel },

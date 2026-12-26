@@ -202,8 +202,9 @@ fn romacs_treesit_parse_early(cx, language: Value) {
     cx.ts_parse_early(language)
 }}
 
-// Whether the current buffer still awaits a background parse's result: its early
-// parse, or a parser's parse ahead.  A result it has dropped, as after many edits, is not
+// Whether the current buffer has no tree to give now.  It still awaits a background
+// parse's result, its early parse's or a parser's parse ahead's, or its text was refused a
+// tree and has not changed since.  A result it has dropped, as after many edits, is not
 // awaited, though its thread may still run.
 defsubr! { name = "romacs--treesit-parsing-p", gnu = "romacs:treesit", effect = Reads,
 fn romacs_treesit_parsing_p(cx) {

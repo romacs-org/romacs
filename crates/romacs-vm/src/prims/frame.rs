@@ -590,7 +590,7 @@ defsubr! { name = "romacs--echo-current-p", gnu = "romacs:echo", effect = Reads,
 fn romacs_echo_current_p(cx) -> Value {
     if cx.echo_current() { Value::TRUE } else { Value::NIL }
 }}
-defsubr! { name = "internal-handle-focus-in", gnu = "keyboard.c:7891", effect = Reads,
+defsubr! { name = "internal-handle-focus-in", gnu = "keyboard.c:7891", effect = Global,
 fn internal_handle_focus_in(cx, event: Value) {
     // The focus moving to a frame neither the last event's nor selected
     // queues the `switch-frame' read_char reads next.

@@ -83,7 +83,7 @@ fn bare_symbol_p(cx, object: Value) -> Value {
     Value::from_bool(cx.kind(object) == Kind::Symbol)
 }}
 
-defsubr! { name = "closurep", gnu = "data.c:521", effect = Reads,
+defsubr! { name = "closurep", gnu = "data.c:521", effect = Pure,
 fn closurep(cx, object: Value) -> Value {
     Value::from_bool(cx.kind(object) == Kind::Closure)
 }}

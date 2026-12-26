@@ -3,7 +3,7 @@
 //! to block in place. A call is sent once. A load watches afresh on each
 //! wake, before checking the page, so it cannot miss a change.
 use super::{Fault, Leaf, Value, natural_number};
-use crate::{BrowserTicket, Vm};
+use crate::{BrowserCallError, BrowserTicket, Vm};
 use crate::prim::{Next, PendingIo, Step};
 use crate::quit::{Quit, WaitRecord};
 use std::os::fd::AsRawFd;
@@ -52,13 +52,23 @@ impl BrowserWait {
     fn reply(self, cx: &mut Leaf<'_>) -> Next {
         let result = cx.vm.ui.with_browser(|host| host.take_reply(self.ticket.id)).map_err(Fault::Error)?;
         let Some(answer) = result else { return self.park(cx) };
-        let json = answer.map_err(Fault::Error)?;
+        let json = answer.map_err(|error| cx.browser_fault(error))?;
         let multibyte = !json.is_ascii();
         Ok(Step::Done(cx.make_string(json.into_bytes(), multibyte)))
     }
 }
 
 impl Leaf<'_> {
+    fn browser_fault(&mut self, error: BrowserCallError) -> Fault {
+        match error {
+            BrowserCallError::Asking(page) => {
+                let page = self.browser_int(i128::from(page));
+                Fault::Signal(self.intern("romacs-browser-asking"), self.list(&[page]))
+            }
+            BrowserCallError::Failed(why) => Fault::Error(why),
+        }
+    }
+
     fn browser_deadline(&self, timeout: Value) -> R<Option<std::time::Instant>> {
         if timeout == Value::NIL { return Ok(None) }
         let seconds = timeout.integer_value().map(|n| n as f64).map_or_else(|| self.float_value(timeout), Ok)?;

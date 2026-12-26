@@ -2994,8 +2994,8 @@ SUBMIT_PROBE = r"""
                  (s8-submit-deliver file callback answer)))))
   (defun s8-submit-sending-face-p ()
     (if romacs-agent-log--floating
-        (let ((hdr (buffer-local-value 'header-line-format (romacs-agent-log--draft-buffer))))
-          (and (stringp hdr) (string-search "sending" hdr) t))
+        (let ((foot (buffer-local-value 'mode-line-format (romacs-agent-log--draft-buffer))))
+          (and (stringp foot) (string-search "sending" foot) t))
       (let ((start (save-excursion
                      (goto-char romacs-agent-log--input)
                      (let ((inhibit-field-text-motion t)) (line-beginning-position)))))

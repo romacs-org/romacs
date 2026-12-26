@@ -31,7 +31,6 @@ members = [
     "crates/romacs-attach",
     "crates/romacs-imaging",
     "crates/romacs-renderer-wgpu",
-    "crates/romacs-scene",
     "crates/romacs-test-fonts",
     "crates/romacs-infra",
     "crates/romacs-documents",
@@ -90,7 +89,6 @@ romacs-font = { path = "crates/romacs-font" }
 romacs-test-fonts = { path = "crates/romacs-test-fonts" }
 romacs-imaging = { path = "crates/romacs-imaging" }
 romacs-renderer-wgpu = { path = "crates/romacs-renderer-wgpu", default-features = false }
-romacs-scene = { path = "crates/romacs-scene" }
 romacs-infra = { path = "crates/romacs-infra" }
 romacs-dmabuf = { path = "crates/romacs-dmabuf" }
 
@@ -198,11 +196,8 @@ wayland-client = { version = "0.31.14", features = ["system", "dlopen"] }
 wayland-protocols = { version = "0.32.12", features = ["client", "staging"] }
 pollster = "1.0"
 resvg = "0.47"
-# 2D geometry (already linked by usvg) and path tessellation for scenes.
+# 2D geometry (already linked by usvg).
 kurbo = "0.13.1"
-lyon = "1.0.16"
-# Flex layout of scene groups (crates/romacs-scene).
-taffy = { version = "0.13", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 # Same version resvg 0.47 links, so COLR paint graphs rasterize with the
 # rasterizer already in the tree rather than a second copy of it.
 tiny-skia = "0.12"
@@ -231,7 +226,6 @@ smithay-clipboard = "0.7.3"
 smallvec = "1.13"
 
 # Dev / test
-proptest = "1.6"
 tempfile = "3.27.0"
 
 [profile.release]

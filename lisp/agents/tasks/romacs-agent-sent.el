@@ -23,6 +23,7 @@
 (require 'cl-lib)
 (require 'romacs-mcp)
 (require 'romacs-agent-state)
+(require 'romacs-agent-messages)
 (require 'romacs-truncate)
 
 (defun romacs-agent-sent--own-p (message caller)
@@ -242,7 +243,8 @@ task's result is recorded too: as it answers a message, it says so."
   (let ((left (gethash session romacs-agent-sent--left)))
     (dolist (message (romacs-agent-item-messages item))
       (unless (cl-find (plist-get message :id) left :key (lambda (entry) (plist-get (cdr entry) :id)) :test #'equal)
-        (push (cons state message) left)))
+        (push (cons state message) left)
+        (ignore-errors (romacs-agent-messages-outcome message state))))
     (puthash session (seq-take left romacs-agent--received-limit) romacs-agent-sent--left)
     ;; Its summary carries them: at once, whenever a deferred hook runs.
     (romacs-agent--summary-stale (romacs-agent-id session))))

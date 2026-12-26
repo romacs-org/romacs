@@ -370,9 +370,11 @@ in place of text a stretch is not drawn, but its characters, with gaps."
         (add-hook 'completion-at-point-functions #'romacs-mail-address-at-point -10 t)
         ;; A new major mode ends this one without turning it off.
         (add-hook 'change-major-mode-hook #'romacs-mail-send--bare-separator nil t)
+        (setq-local romacs-mail-context-function #'romacs-mail-send-context)
         (romacs-mail-send--decorate-separator))
     (remove-hook 'completion-at-point-functions #'romacs-mail-address-at-point t)
     (remove-hook 'change-major-mode-hook #'romacs-mail-send--bare-separator t)
+    (kill-local-variable 'romacs-mail-context-function)
     (romacs-mail-send--bare-separator)))
 
 (with-eval-after-load 'flyspell

@@ -211,77 +211,6 @@ warning; one long word, and the argument line, are not."
     (put 'romacs-lint-tests--slow 'romacs-lint-hint nil)
     (fmakunbound 'romacs-lint-tests--slow)))
 
-(ert-deftest romacs-lint-tests-stale-purity ()
-  "A retained pure property must not override a changed function cell."
-  (let ((fn (make-symbol "old-pure"))
-        (index (make-hash-table :test #'eq)))
-    (put fn 'pure t)
-    (dolist (replacement (list (symbol-function 'insert) (lambda () (insert "changed"))))
-      (fset fn replacement)
-      (should-not (romacs-lint--stateless-p fn index)))
-    (fset fn 'atom)
-    (should (romacs-lint--stateless-p fn index))))
-
-(ert-deftest romacs-lint-tests-stateless ()
-  "Work that reaches only pure primitives is stateless; a read of the
-machine's state under it is not."
-  (skip-unless (fboundp 'romacs--subr-effect))
-  (should (eq (romacs--subr-effect (symbol-function 'subr-arity)) 'pure))
-  (should (eq (romacs--subr-effect (symbol-function 'romacs--rust-definition)) 'reads))
-  (should (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner subr-arity) (inner subr-name outer)))))
-  (should-not (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner) (inner romacs--rust-definition)))))
-  (should-not (romacs-lint--stateless-p 'outer (romacs-lint--call-index '((outer inner subr-arity) (inner romacs-lint--state))))))
-
-(ert-deftest romacs-lint-tests-stateless-shared ()
-  "A shared callee needs one check per query, even under recursion."
-  (let ((calls '((root a b) (a c d) (b c d) (c a elt) (d elt)))
-        (count 0))
-    (cl-letf (((symbol-function 'romacs-lint--effect)
-               (lambda (name)
-                 (should (eq name 'elt))
-                 (setq count (1+ count))
-                 'pure)))
-      (should (romacs-lint--stateless-p 'root (romacs-lint--call-index calls)))
-      (should (= count 1)))
-    (should-not (romacs-lint--stateless-p 'root (romacs-lint--call-index (cons '(d romacs-lint--state) calls))))))
-
-(ert-deftest romacs-lint-tests-worker-index ()
-  "Independent candidate loops share the file's index."
-  (let ((build (symbol-function 'romacs-lint--call-index))
-        (count 0))
-    (cl-letf (((symbol-function 'romacs-lint--call-index)
-               (lambda (calls) (setq count (1+ count)) (funcall build calls))))
-      (should (= 2 (length (romacs-lint-tests--lint
-                            romacs-lint-tests--cookie
-                            "(defun walk-a (xs) (while xs (elt xs 0) (setq xs (cdr xs))))"
-                            "(defun walk-b (xs) (while xs (elt xs 0) (setq xs (cdr xs))))"))))
-      (should (= count 1)))))
-
-(ert-deftest romacs-lint-tests-worker-hints ()
-  "A worker hint depends on the bodies of later definitions in the file."
-  (let* ((definition "(defun romacs-lint-tests--%s (xs)
-  (let ((n 0))
-    (while xs (setq n (+ n (romacs-lint-tests--%s (car xs))) xs (cdr xs)))
-    n))")
-         (findings (romacs-lint-tests--lint
-                    romacs-lint-tests--cookie
-                    (format definition "one" "pure")
-                    (format definition "two" "state")
-                    "(defun romacs-lint-tests--pure (x) (1+ x))"
-                    "(defun romacs-lint-tests--state (x) (+ x fill-column))")))
-    (should (= (length findings) 1))
-    (should (string-prefix-p "hint: in romacs-lint-tests--one: Worker candidate" (car findings)))))
-
-(ert-deftest romacs-lint-tests-worker-quiet ()
-  (let ((items (romacs-lint-tests--lint
-                romacs-lint-tests--cookie
-                "(defun romacs-lint-tests--tiny (x)
-                   (or (stringp x) (symbolp x) (floatp x) (integerp x)
-                       (and (consp x) (eq (car x) (cdr x)))))"
-                "(defun romacs-lint-tests--closure (xs)
-                   (lambda () (while xs (setq xs (cdr xs)))))")))
-    (should-not (romacs-lint-tests--some "Worker candidate" items))))
-
 (defun romacs-lint-tests--events (form &rest specials)
   "Return the events of expanded FORM in a file declaring SPECIALS."
   (let ((special (make-hash-table :test #'eq)) events)
@@ -312,9 +241,9 @@ inside the enclosing function.  The error variable belongs to handlers."
                            (error (recover lint-err xs lint-fluid))))
                        (prepare lint-arg))))
                   'lint-fluid)
-                 '((enter) (state) (call prepare 1 nil) (state) (free lint-arg)
+                 '((state) (call prepare 1 nil) (state) (free lint-arg)
                    (call use 3 nil) (state) (free lint-err)
-                   (call recover 3 nil) (state) (leave)))))
+                   (call recover 3 nil) (state)))))
 
 (ert-deftest romacs-lint-tests-guard-scope ()
   "A later clause inherits only the failure of earlier tests.
@@ -326,20 +255,6 @@ Short-circuit forms add their own guards in evaluation order."
     (should (equal (assq 'function events)
                    '(function c ((function . c) (variable . b) (function . a)))))
     (should (equal (car (last events)) '(function d ((function . d) (function . a)))))))
-
-(ert-deftest romacs-lint-tests-state-in-a-body ()
-  "A body that reads, writes or binds a variable not its own, or saves the
-buffer's state, reaches the machine's state; one that keeps to its own
-variables does not."
-  (cl-flet ((callees (source)
-              (romacs-lint--inner-callees
-               (romacs-lint-tests--events (romacs-lint--expand (read source))))))
-    (should (equal (callees "(defun f (x) (let ((y (car x))) (setq y (cdr y)) y))") '(car cdr)))
-    (should (memq 'romacs-lint--state (callees "(defun f (x) (car (list x fill-column)))")))
-    (should (memq 'romacs-lint--state (callees "(defun f (x) (setq fill-column x))")))
-    (should (memq 'romacs-lint--state (callees "(defun f (x) (let ((fill-column x)) (car x)))")))
-    (should (memq 'romacs-lint--state (callees "(defun f (x) (save-excursion (car x)))")))
-    (should (memq 'romacs-lint--state (callees "(defun f (fill-column) (car fill-column))")))))
 
 (ert-deftest romacs-lint-tests-accessor-command ()
   (cl-letf (((symbol-function 'lint-census-run) (lambda () (interactive))))
@@ -436,10 +351,10 @@ the tree."
 
 (ert-deftest romacs-lint-tests-arglist-arity ()
   "An argument list's arity, as `func-arity' would give its function's."
-  (should (equal (romacs-lint--arglist-arity '(a b)) '(2 . 2)))
-  (should (equal (romacs-lint--arglist-arity '(a &optional b c)) '(1 . 3)))
-  (should (equal (romacs-lint--arglist-arity '(&rest all)) '(0 . many)))
-  (should (equal (romacs-lint--arglist-arity '(a &key b)) '(1 . many))))
+  (should (equal (romacs-call-arglist-arity '(a b)) '(2 . 2)))
+  (should (equal (romacs-call-arglist-arity '(a &optional b c)) '(1 . 3)))
+  (should (equal (romacs-call-arglist-arity '(&rest all)) '(0 . many)))
+  (should (equal (romacs-call-arglist-arity '(a &key b)) '(1 . many))))
 
 (ert-deftest romacs-lint-documentation-form ()
   "The computed docstring of a lambda is no call, and its value is read."

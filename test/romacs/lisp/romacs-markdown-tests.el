@@ -619,5 +619,33 @@ changes none need not; the text's own tick never moves."
         (should-not (get-text-property 14 'invisible))
         (should (eq (get-text-property 15 'invisible) 'romacs-markdown-link))))))
 
+;; Defects: what wrapped of an item went back under its bullet; a line that is
+;; an item no more stayed hung; a code block under an item lost its box's edge;
+;; what wrapped of a quote left its bar.
+(ert-deftest romacs-markdown-what-wraps-of-an-item-starts-under-its-text ()
+  (let ((text "Words\n\n- one\n  its second line\n\n10. ten\n    - nested\n\n- item\n\nlast - words\n12 people\n\n> said\n\n```sh\n- no item\n```\n")
+        (hangs '(nil nil 2 2 nil 4 6 nil 2 nil nil nil nil "▎ " nil)))
+    (dolist (size (list (length text) 1 7))
+      (with-temp-buffer
+        (dolist (part (seq-partition text size))
+          (let ((from (point-max)))
+            (goto-char from)
+            (insert part)
+            (romacs-markdown-fontify-region 1 (point-max) (and (> from 1) from) t)))
+        (goto-char 1)
+        (should (equal (cl-loop for want in hangs
+                                for have = (delete-dups (cl-loop for at from (point) below (max (pos-eol) (1+ (point)))
+                                                                 collect (get-text-property at 'wrap-prefix)))
+                                collect (cond ((cdr have) have) ((and (car have) (string-blank-p (car have))) (length (car have))) (t (car have)))
+                                do (forward-line 1))
+                       hangs))
+        (search-forward "- no")
+        (should (get-text-property (point) 'line-prefix))
+        (should (equal (get-text-property (point) 'wrap-prefix) (get-text-property (point) 'line-prefix)))
+        (goto-char 9)
+        (delete-char 2)
+        (romacs-markdown-fontify-region 1 (point-max) nil t)
+        (should-not (get-text-property 9 'wrap-prefix))))))
+
 (provide 'romacs-markdown-tests)
 ;;; romacs-markdown-tests.el ends here

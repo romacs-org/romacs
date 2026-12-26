@@ -12,7 +12,7 @@ fn an_orbit_reports_once_and_settles_with_a_view() {
     let hit = centre_hit();
     assert!(store.press(W, hit, (100.0, 100.0)));
     assert!(store.motion(W, (102.0, 101.0)), "consumed below threshold");
-    assert!(!store.has_dirty(), "no orbit yet");
+    assert!(!dirty(&store), "no orbit yet");
     assert!(store.motion(W, (110.0, 100.0)));
     assert!(store.motion(W, (120.0, 96.0)));
     assert_eq!(kinds(&store.take_events()), ["R{false,2,0}"]);

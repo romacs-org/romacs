@@ -2,11 +2,9 @@
 //! nothing selects nothing, and no file takes the place of another.
 
 use romacs_mail::client::MailClient;
-use romacs_mail::db::eval::Clock;
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::schema::open_writer;
-use romacs_mail::db::search::{execute_count, execute_search};
-use romacs_mail::db::tag::apply_tags;
+use crate::support::apply_tags;
 use romacs_mail::maildir::{list_message_files, stage_delivery};
 use romacs_mail::model::MailConfig;
 use romacs_mail::server::{ServerPaths, start_server};
@@ -142,27 +140,6 @@ fn a_term_that_names_nothing_is_an_error_in_every_request() {
     }
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     assert_eq!(files(&root), before);
-}
-
-#[test]
-fn a_term_that_names_nothing_is_an_error_without_the_index_in_memory() {
-    let tmp = TempDir::new().expect("tempdir");
-    put(tmp.path(), "one:2,", "one");
-    put(tmp.path(), "two:2,", "two");
-    let before = files(tmp.path());
-    let mut conn = index(tmp.path());
-    let clock = Clock { now: 1_800_000_000, utc_offset: 0 };
-    let mut wrong = Vec::new();
-    for query in queries_for_nothing() {
-        let said = [
-            ("tag", delete(&mut conn, &query).map(|n| n.to_string())),
-            ("count", execute_count(&conn, None, &query, clock).map(|n| n.to_string()).map_err(|e| e.kind().into())),
-            ("search", execute_search(&mut conn, None, &query, clock, 1, None).map(|r| format!("{:?}", r.total)).map_err(|e| e.kind().into())),
-        ];
-        wrong.extend(said.into_iter().filter(|(_, r)| !matches!(r, Err(kind) if kind.starts_with("query"))).map(|r| format!("{query}: {r:?}")));
-    }
-    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
-    assert_eq!(files(tmp.path()), before);
 }
 
 #[test]

@@ -69,20 +69,14 @@ fn allowlist() -> BTreeMap<&'static str, &'static str> {
             "src/renderer/svg_mask.rs",
             "Renderer-owned mark masks (the busy mark's and the text \
              animations') at their device-pixel size, bounded by MASK_SLOTS \
-             and MAX_TEXTURE_EDGE, independent of document images.",
+             and MAX_TEXTURE_EDGE, independent of document images; and the \
+             landing's words (renderer/wordmark.rs) at theirs, WORD_SLOTS of \
+             them, dropped with the landing.",
         ),
         (
             "src/shader_surface_cache.rs",
             "Sized to the shader surface's own clamped extent (MAX_SURFACE_SIZE), \
              bounded by the cache's media budget charges and their eviction driver.",
-        ),
-        (
-            "src/scene_graph/targets.rs",
-            "Scene targets and their MSAA attachments, sized to a placement's \
-             logical size times the device scale and refused above the \
-             device's max_texture_dimension_2d (targets::validate); a page \
-             scene's placement is charged to the shader-surface cache's media \
-             budget charges under its surface id (renderer/scene_placements.rs).",
         ),
         (
             "src/model/gpu.rs",

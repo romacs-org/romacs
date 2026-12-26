@@ -12,7 +12,7 @@ use super::elements::{
     trim_end_ws,
 };
 use super::headline::headline_level;
-use super::handoff::has_colonless_end;
+use super::handoff::{has_colonless_end, is_pattern};
 use super::list_rows::{ListRows, RowsBelow};
 use super::{OrgInterrupted, OrgPoll};
 
@@ -195,6 +195,10 @@ pub(super) fn find_block_close(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<(usize, usize)>, OrgInterrupted> {
+    if !name.is_ascii() {
+        // Lisp ignores the case of all letters.
+        cache.hand_over();
+    }
     if let Some(ref idx) = cache.block_ends {
         poll.tick()?;
         return Ok(idx.find_close(start, end_limit, kind, name));
@@ -312,6 +316,9 @@ pub(super) fn skip_block_or_drawer(
     let nameless = trim_end_ws(&line[skip_indent(line)..]).eq_ignore_ascii_case(b"#+begin:");
     let block = parse_block_open(line).map(|(kind, name, _)| (kind, name));
     if let Some((kind, name)) = block.or(nameless.then_some((IndexedBlockKind::Dynamic, &b""[..]))) {
+        if is_pattern(name) {
+            cache.hand_over();
+        }
         return Ok(find_block_close(root_bytes, lnext, end_limit, kind, name, cache, poll)?.map(|(_, a)| a));
     }
     if parse_drawer_open(line).is_some() {

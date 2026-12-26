@@ -8,3 +8,4 @@ test/romacs/lisp/elec-pair-forward-tests.el elec-pair-forward-cost  # instructio
 test/romacs/lisp/elec-pair-forward-tests.el elec-pair-forward-mismatch-cost  # instruction budget against the scan it replaces
 test/romacs/lisp/perf-org-native-lists-tests.el perf-org-native-list-lookup-stays-cheap  # instruction ratio across list depths
 test/romacs/lisp/perf-org-native-lists-tests.el perf-org-native-odd-lists-cost-what-they-hold  # instruction ratio as a text doubles
+test/romacs/lisp/perf-org-native-lists-tests.el perf-org-native-open-citations-cost-what-they-hold  # instruction ratio as a tag doubles

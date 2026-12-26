@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod blocked;
 mod discard;
@@ -275,15 +275,15 @@ pub fn device_scale(scale_factor: f64) -> f32 { scale_factor as f32 }
 fn pointer_snapshot<'a>(shared: &'a Shared, event: &InputEvent) -> Option<&'a romacs_layout_input::FrameSnapshot> {
     match event {
         InputEvent::Tracked { event, .. } => pointer_snapshot(shared, event),
-        InputEvent::PositionedPointer(input) if input.position.target_frame_id != 0 => {
-            shared.snapshot_for(input.position.target_frame_id)
+        InputEvent::PositionedPointer(input) if input.position.root_frame_id != 0 => {
+            shared.snapshot_for(input.position.root_frame_id)
         }
         _ => None,
     }
 }
 
 /// Top-level frame id of EVENT for `HostInput::event_frame`: for a pointer,
-/// only when it landed on a painted top-level frame (not a child overlay).
+/// only when its window shows one.
 fn event_frame_of(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>) -> Option<u64> {
     match event {
         InputEvent::Tracked { event, .. } => event_frame_of(event, painted),
@@ -372,7 +372,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
         HostEvent::DisplayLost => unreachable!("display loss ends the wait before input classification"),
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
             PointerAction::Press(button) => shared.held.press(button),
-            PointerAction::Release(button) => shared.held.release(button),
+            PointerAction::Release { button, .. } => shared.held.release(button),
             PointerAction::Move | PointerAction::Wheel { .. } => {}
         },
         HostEvent::Focus(_) | HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
@@ -427,7 +427,7 @@ fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Re
         let (classified, frame) = {
             let shared = shared.borrow();
             let painted = pointer_snapshot(&shared, &event);
-            (classify(&event, painted, shared.held), event_frame_of(&event, painted))
+            (classify(&event, painted, shared.held).map(|read| shared.roots.panels.dated(&event, read)), event_frame_of(&event, painted))
         };
         if let Some(classified) = classified {
             if let HostEvent::NativeKey(_, ingress) = &classified {
@@ -556,8 +556,12 @@ impl GuiHost {
 }
 
 impl HostInput for GuiHost {
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
-        self.sender.clipboard_text()
+    fn read_selection_text(&mut self, selection: romacs_display_protocol::Selection, deadline: Instant, answer: romacs_vm::ClipboardAnswer) -> Result<(), String> {
+        self.sender.read_selection_text(selection, deadline, answer)
+    }
+
+    fn offer_primary(&mut self, text: &str) -> Result<(), String> {
+        self.sender.offer_primary(text)
     }
 
     fn set_clipboard_text(&mut self, text: &str) -> Result<(), String> {
@@ -686,6 +690,7 @@ impl HostInput for GuiHost {
         let presentation = crate::next_presentation(&self.shared)?;
         let snapshot = Rc::new(snapshot);
         let crate::render::PromptPaint { ends, tab_bar, .. } = crate::render::paint_prompt(&mut self.engine.borrow_mut(), &self.sender, &self.images, presentation, (None, &snapshot))?;
+        self.shared.borrow_mut().roots.panels.painted(&snapshot, presentation);
         Ok(self.shared.borrow_mut().roots.prompt_peer(snapshot, presentation, ends, tab_bar, accepted))
     }
 
@@ -725,6 +730,7 @@ impl HostInput for GuiHost {
             shared.in_flight = (!drawn).then_some((presentation, since));
             if drawn { shared.settled = Some(presentation); shared.first_paint(); }
             shared.roots.clear_peer(frame.frame.id);
+            shared.roots.panels.painted(&snapshot, presentation);
             shared.painted = Some((snapshot, Some(frame.selected), presentation, Rc::from(ends.as_slice()), frame.text_animations.clone()));
             drawn
         };

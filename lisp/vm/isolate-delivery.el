@@ -36,8 +36,8 @@ dispatch the jobs waiting for room, which no worker may be left to wake."
 (defun romacs--isolate-take-settled (isolate state value)
   "Take ISOLATE's pending futures and resolve them as STATE with VALUE,
 running no callback: what `romacs--isolate-notify' is to run, a list."
-  (let ((pending (aref isolate 5)) (resolved nil))
-    (aset isolate 5 nil)
+  (let ((pending (romacs--isolate-get isolate :pending)) (resolved nil))
+    (romacs--isolate-put isolate :pending nil)
     (dolist (entry pending (nreverse resolved))
       (let ((one (romacs--isolate-mark-resolved (cdr entry) state value)))
         (when one (push one resolved))))))
@@ -74,13 +74,13 @@ have sent), its futures settle, the event is reported, and it is forgotten
   "Handle ISOLATE's hello TEXT: one of another build, or of a worker that
 could not adopt its world, is refused without waiting for it
 \(`romacs--isolate-transition'); a zygote's records its binary identity."
-  (aset isolate 9 t)
+  (romacs--isolate-put isolate :hello t)
   (let ((mismatch (romacs--isolate-hello-check text))
         (refusal (romacs--isolate-hello-refusal text)))
     (cond (mismatch (romacs--isolate-step isolate (list 'hello-refused (list mismatch text))))
-          (refusal (romacs--isolate-step isolate (list 'world-refused refusal (aref isolate 12))))
-          ((eq (aref isolate 10) 'zygote)
-           (let ((zygote (gethash (aref isolate 4) romacs--isolate-zygotes)))
+          (refusal (romacs--isolate-step isolate (list 'world-refused refusal (romacs--isolate-get isolate :world))))
+          ((eq (romacs--isolate-get isolate :role) 'zygote)
+           (let ((zygote (gethash (romacs--isolate-get isolate :require) romacs--isolate-zygotes)))
              (when (and zygote (eq (aref zygote 1) isolate))
                (aset zygote 15 (romacs--isolate-hello-build text))
                ;; A live image's zygote that booted from its world: the
@@ -143,32 +143,33 @@ identity (`romacs--isolate-hello-check' held it to this process's)."
             ;; zygote record holds, its death next: its job's reply,
             ;; `isolate-memory-exhausted', and its end no news. Only a job's
             ;; child sends it.
-            (when (eq (aref isolate 10) 'job)
-              (romacs--isolate-step isolate (list 'memory (romacs--isolate-memory-error (aref (aref isolate 11) 13))))))
+            (when (eq (romacs--isolate-get isolate :role) 'job)
+              (romacs--isolate-step isolate (list 'memory (romacs--isolate-memory-error (aref (romacs--isolate-get isolate :zygote) 13))))))
            ((eq kind 'died)
             (romacs--isolate-dead isolate 'isolate-died value)))))))
   (romacs--isolate-drain-waiting))
 
 (defun romacs--isolate-check-deadlines ()
-  "Kill a worker whose interrupted job has not stopped in time.  Signal a
-retired one that has not ended `isolate-kill-timeout' after its retiring
-\(a zygote's from when its last child was reaped; it has none while it
-lingers for them): SIGTERM, then SIGKILL as long after; its death arrives
-at a later wait point.  Never waits."
+  "End a worker whose interrupted job has not stopped in time, its calls
+settled with `isolate-killed' (`romacs--isolate-end').  Signal a retired
+one that has not ended `isolate-kill-timeout' after its retiring (a
+zygote's from when its last child was reaped; it has none while it lingers
+for them): SIGTERM, then SIGKILL as long after; its death arrives at a
+later wait point.  Never waits."
   (let ((now (float-time)))
     ;; The wake is set for the next deadline whatever a kill's callback signals.
     (unwind-protect
         (dolist (isolate (copy-sequence romacs--isolates))
-          (let ((deadline (aref isolate 7))
+          (let ((deadline (romacs--isolate-get isolate :deadline))
                 (end (romacs--isolate-end-due-at isolate)))
-            (cond ((and deadline (< (cdr deadline) now) (assq (car deadline) (aref isolate 5)))
-                   (isolate-kill isolate))
+            (cond ((and deadline (< (cdr deadline) now) (assq (car deadline) (romacs--isolate-get isolate :pending)))
+                   (romacs--isolate-end isolate))
                   ((and end (< end now))
                    (romacs--isolate-step isolate '(deadline))))))
       (let ((next nil))
         (dolist (isolate romacs--isolates)
-          (let* ((deadline (aref isolate 7))
-                 (at (cond ((and deadline (assq (car deadline) (aref isolate 5))) (cdr deadline))
+          (let* ((deadline (romacs--isolate-get isolate :deadline))
+                 (at (cond ((and deadline (assq (car deadline) (romacs--isolate-get isolate :pending))) (cdr deadline))
                            ((romacs--isolate-end-due-at isolate)))))
             (when (and at (or (null next) (< at next))) (setq next at))))
         (setq romacs--isolate-next-deadline next)
@@ -177,9 +178,9 @@ at a later wait point.  Never waits."
 (defun romacs--isolate-end-due-at (isolate)
   "When retired ISOLATE is next to be signalled for not ending, or nil: a
 zygote that lingers (`romacs--isolate-lingering-p') has no such time."
-  (let ((ending (aref isolate 13)))
-    (and ending (eq (aref isolate 3) 'retired) (not (eql (cdr ending) 9))
-         (not (and (eq (aref isolate 10) 'zygote) (romacs--isolate-lingering-p isolate)))
+  (let ((ending (romacs--isolate-get isolate :ending)))
+    (and ending (eq (romacs--isolate-get isolate :state) 'retired) (not (eql (cdr ending) 9))
+         (not (and (eq (romacs--isolate-get isolate :role) 'zygote) (romacs--isolate-lingering-p isolate)))
          (+ (car ending) isolate-kill-timeout))))
 
 (defun romacs--isolate-future-value (future)
@@ -212,7 +213,7 @@ The host can run other commands while this turn waits for the worker."
                                  (if romacs--isolate-next-deadline
                                      (max 0 (- romacs--isolate-next-deadline (float-time)))
                                    0.5)) t)
-      (when (fboundp 'romacs--timer-check) (romacs--timer-check))))
+      (romacs--timer-check)))
   (romacs--isolate-future-value future))
 
 (defun romacs--isolate-interrupt-generation (isolate generation &optional queued)
@@ -222,11 +223,11 @@ cancels the job before it runs otherwise. QUEUED sets no kill deadline.
 A worker whose hello has not arrived does not catch signals yet and runs
 no job: it gets the frame alone."
   (romacs--isolate-post (romacs--isolate-id isolate) 'interrupt generation nil)
-  (when (aref isolate 9)
+  (when (romacs--isolate-get isolate :hello)
     (romacs--isolate-signal (romacs--isolate-id isolate) 'SIGUSR1))
   (unless queued
-    (aset isolate 7 (cons generation (+ (float-time) isolate-interrupt-timeout)))
-    (romacs--isolate-wake-at (cdr (aref isolate 7)))))
+    (romacs--isolate-put isolate :deadline (cons generation (+ (float-time) isolate-interrupt-timeout)))
+    (romacs--isolate-wake-at (cdr (romacs--isolate-get isolate :deadline)))))
 
 (defun isolate-future-cancel (future)
   "Cancel FUTURE: interrupt its worker if it is running this job, else drop it.
@@ -240,12 +241,12 @@ the job running after it is not hit in its place."
         (setq romacs--isolate-waiting (delq future romacs--isolate-waiting))
         (romacs--isolate-resolve future 'cancelled nil))
       (when (eq (aref future 3) 'pending)
-        (let ((pending (aref isolate 5)))
+        (let ((pending (romacs--isolate-get isolate :pending)))
           (if (and pending (eq (cdr (car pending)) future))
               (romacs--isolate-interrupt-generation isolate (aref future 2))
             ;; Queued: the worker skips it when its turn comes, or quits it if
             ;; it has just started.
-            (aset isolate 5 (delq (rassq future pending) pending))
+            (romacs--isolate-put isolate :pending (delq (rassq future pending) pending))
             (condition-case nil
                 (romacs--isolate-interrupt-generation isolate (aref future 2) t)
               (error nil))
@@ -290,7 +291,7 @@ cancelled before it runs and a job that has finished is left alone."
   (when (isolate-live-p isolate)
     ;; What has finished is not running: take what arrived first.
     (romacs--isolate-pump 0)
-    (let ((running (car (aref isolate 5))))
+    (let ((running (car (romacs--isolate-get isolate :pending))))
       (when running
         (romacs--isolate-interrupt-generation isolate (car running))
         t))))
@@ -339,13 +340,15 @@ wait for traffic or input.  A VM without timers is pumped by its waits
   (romacs--isolate-pump 0))
 
 (defun isolate-kill-all ()
-  "Kill every isolate, as a session's end does.  Every one is signalled,
-and every call settled, before any callback or `isolate-error-functions'
-runs.  Zygotes, job children their zygotes have not reported and every
-retired isolate get SIGKILL at once, their subprocess groups SIGHUP, and
-are not waited for: their deaths arrive at a later wait point, if one
-comes.  Any other live worker is killed and waited for, job children
-before their zygotes."
+  "Kill every isolate.  A session's end does not call this: a live worker
+ends as its spawner does, and the host kills the retired ones
+\(`Isolates::kill_leaving').  Every one is signalled, and every call
+settled, before any callback or `isolate-error-functions' runs.
+Zygotes, job children their zygotes have not reported and every retired
+isolate get SIGKILL at once, their subprocess groups SIGHUP, and are not
+waited for: their deaths arrive at a later wait point, if one comes.
+Any other live worker is killed and waited for, job children before
+their zygotes."
   (let ((waiting romacs--isolate-waiting) (resolved nil))
     (setq romacs--isolate-waiting nil)
     (dolist (future waiting)
@@ -359,7 +362,7 @@ before their zygotes."
   "The live isolates in the order a shutdown ends them: job children first,
 before their zygotes, then the rest: no job is left for a zygote's death to
 settle or send elsewhere."
-  (let ((rank (lambda (isolate) (if (eq (aref isolate 10) 'job) 0 1))))
+  (let ((rank (lambda (isolate) (if (eq (romacs--isolate-get isolate :role) 'job) 0 1))))
     (sort (copy-sequence romacs--isolates)
           (lambda (a b) (< (funcall rank a) (funcall rank b))))))
 

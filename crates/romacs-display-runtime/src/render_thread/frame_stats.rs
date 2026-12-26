@@ -26,6 +26,9 @@ use std::time::Duration;
 
 use romacs_display_protocol::frame_time::EventTime;
 
+use strum::{EnumCount as _, VariantNames as _};
+
+use super::frame_compositor::Mover;
 use super::frame_sched::{FramePlan, Invalidation, SubmissionResult};
 
 /// One event-loop iteration (`about_to_wait` or user-event wake).
@@ -52,7 +55,6 @@ pub(super) static CHROME_DIVIDER_QUADS: AtomicU64 = AtomicU64::new(0);
 pub(super) static SURFACE_SUBMISSIONS: AtomicU64 = AtomicU64::new(0);
 /// Frame plans by render work class (frame scheduling plan, Stage 2).
 pub(super) static PLAN_NONE: AtomicU64 = AtomicU64::new(0);
-pub(super) static PLAN_COMPOSITE_ONLY: AtomicU64 = AtomicU64::new(0);
 pub(super) static PLAN_REPAINT_LAYERS: AtomicU64 = AtomicU64::new(0);
 /// Root glyph passes the root picture served without repainting any of it.
 pub(super) static RETAINED_ROOT_BLITS: AtomicU64 = AtomicU64::new(0);
@@ -75,6 +77,9 @@ static PLAN_DEMAND_REASONS: [AtomicU64; super::frame_sched::DemandReason::COUNT]
 /// here.
 static PRESENTED_DEMAND_REASONS: [AtomicU64; super::frame_sched::DemandReason::COUNT] =
     [const { AtomicU64::new(0) }; super::frame_sched::DemandReason::COUNT];
+/// Frames that reached the surface, per mover that moved in them: what a
+/// frame showed, where the reasons above say who asked for it.
+static MOVED: [AtomicU64; Mover::COUNT] = [const { AtomicU64::new(0) }; Mover::COUNT];
 /// Frames rendered without any demand reason to name. Structurally zero: the
 /// redraw handler falls back to a platform-redraw plan when nothing it
 /// scheduled explains the tick. Kept as standing evidence for architectural
@@ -144,7 +149,6 @@ pub(super) fn add(counter: &AtomicU64, n: u64) {
 pub(super) fn count_plan(plan: &FramePlan) {
     let counter = match plan.work {
         Invalidation::None => &PLAN_NONE,
-        Invalidation::CompositeOnly => &PLAN_COMPOSITE_ONLY,
         Invalidation::Repaint => &PLAN_REPAINT_LAYERS,
     };
     count(counter);
@@ -161,6 +165,13 @@ pub(super) fn count_drawn(plan: &FramePlan, result: SubmissionResult) {
     }
     for reason in plan.reasons.iter() {
         count(&PRESENTED_DEMAND_REASONS[reason.index()]);
+    }
+}
+
+/// Record that a frame which reached the surface moved MOVERS.
+pub(super) fn count_moved(movers: enumset::EnumSet<Mover>) {
+    for mover in movers {
+        count(&MOVED[mover as usize]);
     }
 }
 
@@ -200,7 +211,6 @@ pub struct FrameSchedSnapshot {
     /// Surface submissions; historical field name retained for diagnostics.
     pub presents: u64,
     pub plan_none: u64,
-    pub plan_composite_only: u64,
     pub plan_repaint_layers: u64,
     /// Latest commit-to-submission latency; historical diagnostic field name.
     pub last_commit_to_present_us: u64,
@@ -215,6 +225,9 @@ pub struct FrameSchedSnapshot {
     /// `platform_redraw` slot counts the redraws the coordinator did not ask
     /// for.
     pub presented_reasons: [u64; super::frame_sched::DemandReason::COUNT],
+    /// Frames submitted in which each `Mover` moved, in its order: text,
+    /// films, faces, glow, layers, busy.
+    pub moved: [u64; Mover::COUNT],
     /// Frames rendered with no demand reason. Must stay 0.
     pub unattributed_present_attempts: u64,
 }
@@ -231,6 +244,11 @@ pub(crate) const DEMAND_REASON_NAMES: [&str; super::frame_sched::DemandReason::C
     names
 };
 
+/// The frames each mover moved in, by its name.
+pub(crate) fn moved_frames() -> Vec<(&'static str, u64)> {
+    Mover::VARIANTS.iter().copied().zip(snapshot().moved).collect()
+}
+
 pub fn snapshot() -> FrameSchedSnapshot {
     FrameSchedSnapshot {
         wakeups: EVENT_LOOP_WAKEUPS.load(Ordering::Relaxed),
@@ -242,7 +260,6 @@ pub fn snapshot() -> FrameSchedSnapshot {
         chrome_divider_quads: CHROME_DIVIDER_QUADS.load(Ordering::Relaxed),
         presents: SURFACE_SUBMISSIONS.load(Ordering::Relaxed),
         plan_none: PLAN_NONE.load(Ordering::Relaxed),
-        plan_composite_only: PLAN_COMPOSITE_ONLY.load(Ordering::Relaxed),
         plan_repaint_layers: PLAN_REPAINT_LAYERS.load(Ordering::Relaxed),
         last_commit_to_present_us: LAST_COMMIT_TO_SUBMISSION_US.load(Ordering::Relaxed),
         max_commit_to_present_us: MAX_COMMIT_TO_SUBMISSION_US.load(Ordering::Relaxed),
@@ -251,6 +268,7 @@ pub fn snapshot() -> FrameSchedSnapshot {
         presented_reasons: std::array::from_fn(|i| {
             PRESENTED_DEMAND_REASONS[i].load(Ordering::Relaxed)
         }),
+        moved: std::array::from_fn(|i| MOVED[i].load(Ordering::Relaxed)),
         unattributed_present_attempts: UNATTRIBUTED_SUBMISSION_ATTEMPTS.load(Ordering::Relaxed),
     }
 }
@@ -328,10 +346,10 @@ impl StatsLines {
 }
 
 /// SNAP as a `frame-stats` diagnostic: the loop's counters and, per demand
-/// reason that has any, the frames planned and presented for it.
+/// reason and mover that has any, the frames planned and presented for it.
 fn line(snap: &FrameSchedSnapshot, at_us: u64) -> serde_json::Value {
-    let by_reason = |counts: &[u64]| -> serde_json::Map<String, serde_json::Value> {
-        DEMAND_REASON_NAMES
+    let named = |names: &[&str], counts: &[u64]| -> serde_json::Map<String, serde_json::Value> {
+        names
             .iter()
             .zip(counts)
             .filter(|(_, count)| **count > 0)
@@ -348,13 +366,13 @@ fn line(snap: &FrameSchedSnapshot, at_us: u64) -> serde_json::Value {
         "scene_commits": snap.scene_commits,
         "presents": snap.presents,
         "plan_none": snap.plan_none,
-        "plan_composite_only": snap.plan_composite_only,
         "plan_repaint_layers": snap.plan_repaint_layers,
         "root_glyph_passes": snap.root_glyph_passes,
         "full_frame_texture_refusals": FULL_FRAME_TEXTURE_REFUSALS.load(Ordering::Relaxed),
         "unattributed_present_attempts": snap.unattributed_present_attempts,
-        "planned": by_reason(&snap.demand_reasons),
-        "presented": by_reason(&snap.presented_reasons),
+        "planned": named(&DEMAND_REASON_NAMES, &snap.demand_reasons),
+        "presented": named(&DEMAND_REASON_NAMES, &snap.presented_reasons),
+        "moved": named(Mover::VARIANTS, &snap.moved),
     })
 }
 

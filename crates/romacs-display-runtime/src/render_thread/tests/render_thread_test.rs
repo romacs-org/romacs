@@ -644,6 +644,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
         .cmd_tx
         .send(crate::thread_comm::RenderCommand::Clipboard(
             crate::thread_comm::ClipboardCommand::GetText {
+                selection: romacs_display_protocol::Selection::Clipboard,
                 expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
                 request: 7,
             },

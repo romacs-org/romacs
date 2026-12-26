@@ -9,18 +9,10 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-core)
 (require 'romacs-agent-record)
 (require 'romacs-agent-shell)
-(require 'romacs-agent-transport)
-
-(defun romacs-agent--codex-instructions (session)
-  "Tell Codex how to describe work in SESSION's transcript."
-  (concat (romacs-agent--instructions session)
-          "\n\nFor nontrivial work, give brief public progress updates at decision points. "
-          "Say what you learned and why the next step matters. Avoid narrating every command. "
-          "For compound shell commands, put a short action title in a leading shell comment "
-          "on its own line before any setup, including exports and cd. Romacs shows this title "
-          "in chat. Leave simple commands and exact user-supplied commands alone."))
+(require 'romacs-mcp)
 
 (defun romacs-agent--codex-reads (actions)
   "Describe ACTIONS together when every action reads a named file."
@@ -146,7 +138,7 @@
                    (list event)))
       ("interacted" (when-let* ((start (romacs-agent--codex-agent-event id 'started title))
                                 (progress (romacs-agent--codex-agent-event id 'progress title "Message sent")))
-                      (list start progress)))
+                      (list start (append progress '(:sent t)))))
       ((or "interrupted" "completed")
        (when-let* ((event (romacs-agent--codex-agent-event id (if (equal kind "interrupted") 'stopped 'completed) title)))
          (list (plist-put event :summary path)))))))

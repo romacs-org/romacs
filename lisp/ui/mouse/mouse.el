@@ -2043,16 +2043,16 @@ The region will be defined with mark and point."
              map)
            t (lambda ()
                (funcall cleanup)
-               ;; Don't deactivate the mark when the context menu was
-               ;; invoked by down-mouse-3 immediately after
-               ;; down-mouse-1 and without releasing the mouse button
-               ;; with mouse-1.  This enables region-related context
-               ;; menu to operate on the selected region.
+               ;; The context menu's down-mouse-3 before the release of
+               ;; mouse-1 works on the selected region: it stays active.
                (unless (and context-menu-mode
                             (eq (car-safe (aref (this-command-keys-vector) 0))
                                 'down-mouse-3))
                  (deactivate-mark)
-                 (pop-mark)))))
+                 (pop-mark))
+               ;; Released outside every window: the selection ends at point.
+               (when (eq (aref (this-command-keys-vector) 0) 'mouse-cancel)
+                 (mouse-set-region (list 'drag-mouse-1 start-posn (list nil nil '(-1 . -1) 0)))))))
       ;; Cleanup on errors
       (error (funcall cleanup)
              (signal err)))))
@@ -2256,7 +2256,7 @@ regardless of where you click."
   (yank arg))
 
 (defun mouse-yank-primary (&optional event)
-  "Insert the primary selection,
+  "Insert the primary selection once the program that owns it answers.
 Move point to the end of the inserted text, and set mark at
 beginning.  If `mouse-yank-at-point' is non-nil, insert at point
 otherwise insert it at the position of EVENT."
@@ -2269,9 +2269,9 @@ otherwise insert it at the position of EVENT."
     (let (select-active-regions)
       (deactivate-mark)))
   (or mouse-yank-at-point (mouse-set-point event))
-  (let ((primary (gui-get-primary-selection)))
-    (push-mark)
-    (insert-for-yank primary)))
+  (romacs-primary-yank))
+
+(declare-function romacs-primary-yank "romacs-primary" ())
 
 (defun mouse-kill-ring-save (click)
   "Copy the region between point and the mouse click in the kill ring.
@@ -3742,7 +3742,7 @@ is copied instead of being cut."
 (global-set-key [down-mouse-1]	#'mouse-drag-region)
 (global-set-key [mouse-1]	#'mouse-set-point)
 (global-set-key [drag-mouse-1]	#'mouse-set-region)
-
+(global-set-key [mouse-cancel] #'ignore) ; `romacs--pointer-release'
 (defun mouse--strip-first-event (_prompt)
   (substring (this-single-command-raw-keys) 1))
 

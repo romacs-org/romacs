@@ -333,6 +333,22 @@ fn a_border_the_windows_cannot_fit_is_refused() {
     assert_eq!(eval(&mut vm, edges), before);
 }
 
+/// A size the split windows cannot fit is refused and changes nothing: the
+/// grown mini-window keeps its lines when the frame is next laid out.
+#[test]
+fn a_size_the_windows_cannot_fit_is_refused() {
+    let mut vm = gnu_session();
+    eval(&mut vm, "(progn (split-window-below) (split-window-below) (setq resize-mini-windows t) (with-current-buffer (window-buffer (minibuffer-window)) (insert \"1\\n2\\n3\")))");
+    vm.frame_snapshot(1216, 876).unwrap();
+    let edges = "(mapcar (lambda (w) (window-edges w nil nil t)) (window-list nil t))";
+    assert_eq!(eval(&mut vm, "(window-pixel-height (minibuffer-window))"), "75");
+    let before = eval(&mut vm, edges);
+    assert!(vm.set_frame_geometry(1216, 75, 25, 10).is_err());
+    assert_eq!(eval(&mut vm, edges), before);
+    eval(&mut vm, "(modify-frame-parameters nil '((right-divider-width . 6)))");
+    assert_eq!(eval(&mut vm, edges), before);
+}
+
 /// WCAG 2's relative luminance of an sRGB colour.
 fn luminance(rgb: [f64; 3]) -> f64 {
     let linear = rgb.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
@@ -503,6 +519,25 @@ fn a_focused_child_frame_takes_the_focus_edge_from_the_panes() {
     assert!(shown.focus.is_some(), "the focus colour stays for the bar and the logo");
     eval(&mut vm, "(select-frame-set-input-focus root)");
     assert_eq!(chrome(&mut vm).selected, w2);
+}
+
+/// The pane a focused layer belongs to keeps its colours: its own window
+/// or that of the layer it is over. A layer of the whole frame has none.
+#[test]
+fn the_pane_under_a_focused_layer_is_lit() {
+    let (mut vm, w2) = split_session();
+    assert_eq!(chrome(&mut vm).lit, w2);
+    eval(&mut vm, "(progn (setq c (romacs--create-frame `((parent-frame . ,root) (width . 30) (height . 8)))
+                                d (romacs--create-frame `((parent-frame . ,root) (width . 30) (height . 2))))
+                          (select-frame-set-input-focus c))");
+    assert_eq!(chrome(&mut vm).lit, 0, "a layer of the whole frame");
+    eval(&mut vm, "(modify-frame-parameters c `((romacs-layer-anchor . ,w1)))");
+    let shown = chrome(&mut vm);
+    assert!(shown.lit != 0 && shown.lit != w2 && shown.selected == 0, "the pane under it, though another was selected last");
+    eval(&mut vm, "(progn (modify-frame-parameters d `((romacs-layer-anchor . ,(frame-selected-window c)))) (select-frame-set-input-focus d))");
+    assert_eq!(chrome(&mut vm).lit, shown.lit, "through the layer it is over");
+    eval(&mut vm, "(modify-frame-parameters c `((romacs-layer-anchor . ,(frame-selected-window d))))");
+    assert_eq!(chrome(&mut vm).lit, 0, "layers over one another");
 }
 
 /// A prompt in the minibuffer a child frame hosts has the focus: no pane

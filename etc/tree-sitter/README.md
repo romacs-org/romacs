@@ -17,9 +17,10 @@ builds the same grammars as shared libraries, which GNU Emacs loads from
 `treesit-extra-load-path`.
 
 Kotlin's scanner is not the crate's: 1.1.0's never returns at the end of a
-text whose last thing is an annotation. `crates/romacs-grammars/kotlin/`
-holds a copy with that corrected, which goes when a release has it. A
-grammar built from the recipe still has the fault.
+text whose last thing is an annotation, and reads the rest of the text at
+each error. `crates/romacs-grammars/kotlin/` holds a copy with both
+corrected, which goes when a release has them. A grammar built from the
+recipe still has the faults.
 
 All are MIT licensed; each licence is in `LICENSES/`, as the upstream
 repository has it at the commit.

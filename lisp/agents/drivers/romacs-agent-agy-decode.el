@@ -12,11 +12,11 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-agent-agy-approvals)
-(require 'romacs-agent-agy-brain)
+(require 'romacs-agent-agy-subagents)
 (require 'romacs-agent-agy-tools)
 (require 'romacs-agent-agy-usage)
 (require 'romacs-agent-driver)
-(require 'romacs-agent-transport)
+(require 'romacs-agent-record)
 
 ;;; Models and config options
 
@@ -155,7 +155,7 @@ any non-plan mode under bypass is reported as `bypass'."
          (mid-reply (and old-id (plist-get state :msg-open)))
          (steer-event (when mid-reply
                         (append (list :type 'input :text text :images images)
-                                (romacs-agent--record-input-context object t))))
+                                (romacs-agent--record-input-context object t (plist-get context :sender-fields)))))
          (patch (romacs-agent--agy-prompt-patch id state context old-id mid-reply steer-event)))
     (if mid-reply
         (list (list :type 'handshake :state patch))

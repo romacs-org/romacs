@@ -83,6 +83,28 @@
                                                          (romacs-agent-log-width-tests--sans-threads text)))))
                  (cdr layouts) (cdr snapshots))))))
 
+(ert-deftest romacs-agent-log-width-clipped-lines-fill-the-column ()
+  ;; What the chat cuts to a width is cut to its column, not past it.
+  (romacs-agent-log-tests--with
+    (let ((long (make-string 300 ?x)))
+      (draw :type 'tool :state 'started :name "Bash" :id "c" :input (romacs-agent-log-tests--input "command" long))
+      (draw :type 'delta :text (format "| A | B |\n|---|---|\n| b | %s |\n" long))
+      (draw :type 'message-end)
+      (let ((texts (list (buffer-substring (search-forward "\n") romacs-agent-log--end)
+                         (romacs-agent-log--output long 'romacs-agent-log-denied (cons nil long))
+                         (romacs-agent-log--live-text (list (romacs-agent-log--live-line long)) 1 0))))
+        (dolist (text texts)
+          (should (<= 78 (apply #'max (mapcar #'string-width (split-string text "\n"))) romacs-measure))))
+      ;; A thought with the ellipsis that ends what is seen of it.
+      (dolist (thought (list (string-join (make-list 40 "word") " ") (concat "a" (string-join (make-list 25 "ab") " ") "\nMore.")))
+        (draw :type 'thinking :text thought)
+        (draw :type 'message-end))
+      (goto-char (point-min))
+      (should (equal (cl-loop for tail = (text-property-search-forward 'romacs-agent-log-thinking-tail t t)
+                              while tail for beg = (prop-match-beginning tail)
+                              collect (<= 70 (+ 1 (string-width (buffer-substring (save-excursion (goto-char beg) (pos-bol)) beg))) romacs-measure))
+                     '(t t))))))
+
 (ert-deftest romacs-agent-log-width-live-deltas-do-not-read-window-geometry ()
   (romacs-agent-log-width-tests--shown
     (let* ((width-reads 0) (window-searches 0)
@@ -154,13 +176,13 @@
     (setf (romacs-agent-crew session)
           (romacs-agent-crew-fill
            (romacs-agent-crew--make)
-           (list (list :id "w" :title "Worker" :key 'working :harness 'claude :model "claude-opus-5-6"))))
-    (cl-flet ((model-at (cols)
+           (list (list :id "w" :title "A worker with a title half a card long" :key 'working))))
+    (cl-flet ((whole-at (cols)
                 (set-frame-width (selected-frame) cols)
                 (romacs--run-window-change-functions)
-                (save-excursion (goto-char (point-min)) (and (search-forward "opus-5-6" nil t) t))))
+                (save-excursion (goto-char (point-min)) (and (search-forward "half a card long" nil t) t))))
       (romacs-agent-log--activity-refresh)
-      (should (equal (mapcar #'model-at '(80 39 80)) '(t nil t))))))
+      (should (equal (mapcar #'whole-at '(80 39 80)) '(t nil t))))))
 
 (defun romacs-agent-log-width-tests--divider ()
   "Return the divider line with its properties."
@@ -183,24 +205,20 @@
                               (cl-some (lambda (line) (face-attribute face line nil t))
                                        '(:strike-through :underline :overline))
                               (equal (face-attribute face :foreground nil t)
-                                     (face-attribute 'romacs-agent-log-rule :foreground nil t))))
+                                     (face-attribute 'romacs-ui-rule :foreground nil t))))
                        faces)))))
 
 (defun romacs-agent-log-width-tests--check-state (work label face)
-  "Check the hairline, its steady WORK accent and optional LABEL in FACE."
+  "Check the hairline of WORK, in its own colour alone, and LABEL in FACE."
   (let* ((divider (romacs-agent-log-width-tests--divider))
-         (accent (pcase work
-                   ('running 'romacs-working-running)
-                   ('waiting 'romacs-working-waiting)
-                   ('failed 'romacs-working-failed)))
-         (end (if (eq work 'running) 12 8)))
-    (should (string-match-p "\\` +\\'" (substring divider 0 end)))
+         ;; A still one's eight columns are one stretch.
+         (end (cond ((eq work 'running) 8) (label 1) (t 0)))
+         (newline (save-excursion (goto-char romacs-agent-log--divider) (pos-eol))))
+    (should (eq (get-text-property newline 'face) 'romacs-agent-log-rule-line))
+    (should (string-match-p "\\` *\\'" (substring divider 0 end)))
+    (when (= end 1) (should (equal (get-text-property 0 'display divider) '(space :width 8))))
     (dotimes (i end)
-      (let ((faces (ensure-list (get-text-property i 'face divider))))
-        (if (eq work 'running)
-            (should (equal faces '(romacs-agent-log-rule)))
-          (should (memq 'romacs-agent-log-rule-line faces))
-          (when (and accent (>= i (- end 2))) (should (memq accent faces))))))
+      (should (eq (get-text-property i 'face divider) (if (eq work 'running) face 'romacs-agent-log-rule-line))))
     (if label
         (let ((start (string-search label divider)))
           (should start)
@@ -215,14 +233,14 @@
     (romacs-agent-log-width-tests--check-state 'idle nil nil)
     (setf (romacs-agent-failed session) t)
     (romacs-agent-log--separator)
-    (romacs-agent-log-width-tests--check-state 'failed "failed" 'romacs-agent-log-denied)
+    (romacs-agent-log-width-tests--check-state 'failed "Failed" 'romacs-agent-log-denied)
     (draw :type 'done :error t :reason "The check failed.")
     (romacs-agent-log--separator)
     (romacs-agent-log-width-tests--check-state 'failed nil nil)
     (puthash "width-ask" t (romacs-agent-approvals session))
     (draw :type 'approval :request-id "width-ask" :tool "Bash"
           :input (romacs-agent-log-tests--input "command" "true"))
-    (romacs-agent-log-width-tests--check-state 'waiting "waits on you" 'romacs-agent-log-ask)))
+    (romacs-agent-log-width-tests--check-state 'waiting "Waits on you" 'romacs-agent-log-ask)))
 
 (ert-deftest romacs-agent-log-width-divider-keeps-point-on-its-queued-row ()
   (romacs-agent-log-width-tests--shown

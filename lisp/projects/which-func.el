@@ -242,6 +242,20 @@ non-nil.")
   (which-func--header-line-remove)
   (setq which-func-mode nil))
 
+(defun which-func--index-unasked-p ()
+  "Whether to index the current buffer before anyone uses Imenu there."
+  (and (not (derived-mode-p which-func-non-auto-modes))
+       (or (null which-func-maxout)
+           (= which-func-maxout 0)
+           (< (buffer-size) which-func-maxout))))
+
+(defun which-func--index-due-p ()
+  "Whether to index the current buffer now: its index is outdated, or
+it has none and may get one unasked."
+  (if imenu--index-alist
+      (/= (buffer-chars-modified-tick) imenu-menubar-modified-tick)
+    (which-func--index-unasked-p)))
+
 (defun which-func-ff-hook ()
   "`after-change-major-mode-hook' for Which Function mode.
 It creates the Imenu index for the buffer, if necessary."
@@ -249,14 +263,13 @@ It creates the Imenu index for the buffer, if necessary."
 
   (condition-case err
       (if (and which-func-mode
-               (not (derived-mode-p which-func-non-auto-modes))
-	       (or (null which-func-maxout)
-		   (< buffer-saved-size which-func-maxout)
-		   (= which-func-maxout 0)))
+               (which-func--index-unasked-p))
 	  (setq imenu--index-alist
                 (save-excursion (funcall imenu-create-index-function))))
     (imenu-unavailable
      (which-func--disable))
+    ;; The text has no tree until it changes: no index yet.
+    (treesit-parse-error nil)
     (error
      (message "which-func-ff-hook error: %S" err)
      (which-func--disable))))
@@ -338,9 +351,7 @@ If no function name is found, return nil."
                (null add-log-current-defun-function))
       (when (and (null name)
 	         (boundp 'imenu--index-alist)
-                 (or (null imenu--index-alist)
-                     ;; Update if outdated
-                     (/= (buffer-chars-modified-tick) imenu-menubar-modified-tick))
+                 (which-func--index-due-p)
 	         (null which-function-imenu-failed))
         (ignore-errors (imenu--make-index-alist t))
         (unless imenu--index-alist

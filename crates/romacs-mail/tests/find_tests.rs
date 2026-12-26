@@ -4,13 +4,13 @@
 
 use romacs_mail::db::addresses::Book;
 use romacs_mail::db::eval::Clock;
-use romacs_mail::db::fast_index::FastIndex;
+use romacs_mail::db::fast_index::{FastIndex, ThreadFacts};
 use romacs_mail::db::hits::{thread_hits, thread_matches};
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::message_id;
 use romacs_mail::db::schema::open_writer;
 use romacs_mail::db::search::{execute_count, execute_search};
-use romacs_mail::db::tag::apply_tags;
+use crate::support::apply_tags;
 use romacs_mail::db::thread_text;
 use romacs_mail::model::MailConfig;
 use romacs_mail::query::parser::parse_query;
@@ -70,7 +70,7 @@ fn thread_of(conn: &Connection, mid: &str) -> i64 {
 fn partial_names_and_composite_queries() {
     let (_dir, mut conn) = fixture();
     let fi = FastIndex::load(&conn).unwrap();
-    let count = |q: &str| execute_count(&conn, Some(&fi), q, NOW).unwrap();
+    let count = |q: &str| execute_count(&conn, &fi, q, NOW).unwrap();
     assert_eq!(count("from:kamen"), 1, "a partial name finds its person");
     assert_eq!(count("from:carl@example.org"), 1);
     assert_eq!(count("from:ka"), 0, "two letters are no prefix");
@@ -80,11 +80,11 @@ fn partial_names_and_composite_queries() {
     assert_eq!(count("dash date:2025-12-01..2025-12-01"), 1);
     assert_eq!(count("tag:inbox or from:kamen"), 2);
 
-    let live = execute_search(&mut conn, Some(&fi), "tag:inbox and example", NOW, 7, Some(1)).unwrap();
+    let live = execute_search(&mut conn, &fi, "tag:inbox and example", NOW, 7, Some(1)).unwrap();
     assert_eq!((live.total, live.search), (Some(2), Some(7)));
     let rows: i64 = conn.query_row("SELECT COUNT(*) FROM search_results WHERE search_id = 7", [], |r| r.get(0)).unwrap();
     assert_eq!(rows, 1, "a limited search keeps only the newest threads");
-    let full = execute_search(&mut conn, Some(&fi), "dash or pizza", NOW, 8, None).unwrap();
+    let full = execute_search(&mut conn, &fi, "dash or pizza", NOW, 8, None).unwrap();
     assert_eq!((full.total, full.terms.clone()), (None, vec!["dash".to_owned(), "pizza".to_owned()]));
 }
 
@@ -93,11 +93,11 @@ fn tags_seen_after_a_refresh() {
     let (_dir, mut conn) = fixture();
     let mut fi = FastIndex::load(&conn).unwrap();
     let res = apply_tags(&mut conn, "from:ann", &["work".into()], &[], NOW.now, 0, true).unwrap();
-    fi.refresh_threads(&conn, &res.changed_threads).unwrap();
-    assert_eq!(execute_count(&conn, Some(&fi), "tag:work and dash", NOW).unwrap(), 1);
+    fi.take_in(&ThreadFacts::read(&conn, &res.changed_threads).unwrap());
+    assert_eq!(execute_count(&conn, &fi, "tag:work and dash", NOW).unwrap(), 1);
     let res = apply_tags(&mut conn, "from:ann", &["spam".into()], &[], NOW.now, 0, true).unwrap();
-    fi.refresh_threads(&conn, &res.changed_threads).unwrap();
-    assert_eq!(execute_count(&conn, Some(&fi), "from:ann and dash", NOW).unwrap(), 0, "spam is excluded");
+    fi.take_in(&ThreadFacts::read(&conn, &res.changed_threads).unwrap());
+    assert_eq!(execute_count(&conn, &fi, "from:ann and dash", NOW).unwrap(), 0, "spam is excluded");
 }
 
 #[test]
@@ -128,8 +128,8 @@ fn an_or_inside_an_and_stays_one_term() {
     // FTS5 reads `a AND b OR c` as `(a AND b) OR c`: Ann's question has
     // "threading" but is not from Carl.
     let query = "from:carl (pizza or threading)";
-    assert_eq!(execute_count(&conn, Some(&fi), query, NOW).unwrap(), 1);
-    let full = execute_search(&mut conn, Some(&fi), query, NOW, 9, None).unwrap();
+    assert_eq!(execute_count(&conn, &fi, query, NOW).unwrap(), 1);
+    let full = execute_search(&mut conn, &fi, query, NOW, 9, None).unwrap();
     assert_eq!(full.total, None);
     let rows: i64 = conn.query_row("SELECT COUNT(*) FROM search_results WHERE search_id = 9", [], |r| r.get(0)).unwrap();
     assert_eq!(rows, 1, "only Carl's lunch thread");

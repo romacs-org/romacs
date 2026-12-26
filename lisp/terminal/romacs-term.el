@@ -37,8 +37,6 @@
 (declare-function romacs-gui-control-key-events "romacs-editing" ())
 (declare-function romacs-select-buffer "romacs-buffer-switch" (buffer &optional norecord))
 (declare-function current-kill "simple" (n &optional do-not-move))
-(declare-function read-from-kill-ring "simple" (prompt))
-(declare-function event-modifiers "subr" (event))
 (declare-function posn-col-row "subr" (position &optional use-window))
 
 (defface romacs-term-dim '((t :inherit shadow))
@@ -58,8 +56,6 @@
 (defvar romacs-term-exit-hook nil "Normal hook run in a terminal buffer when its program exits.")
 (defvar romacs-term-close-hook nil "Normal hook run in a terminal buffer when its native session closes.")
 (defvar romacs-term-title-functions nil "Abnormal hook run with (TITLE) when a terminal's window title changes.")
-(defvar romacs-term-track-directory t "Non-nil updates `default-directory' when the terminal directory changes.")
-(defvar romacs-term-osc52-clipboard t "Non-nil stores OSC 52 clipboard writes in Romacs's kill ring.")
 (defvar romacs-term-bell-function nil "Optional function of zero arguments called when a terminal rings the bell.")
 (defvar romacs-term-attach-failed-functions nil "Abnormal hook run with (ERROR) when a terminal helper handshake fails.")
 
@@ -68,28 +64,37 @@
   "The terminal session owned by the current buffer, or nil.")
 (defvar romacs-term-title nil
   "Latest window title reported by the terminal program, local to the buffer.")
-(defvar kill-ring nil)
 
-(defvar romacs-term-keymap-exceptions
-  '("C-c" "C-x" "C-u" "C-g" "C-h" "C-l" "M-x" "M-o" "C-y" "M-y" "C-v" "M-v")
-  "Keys that keep their Emacs bindings on the normal terminal screen.
-Each entry is a `kbd' string.  Run `romacs-term-update-keymaps' after
-changing this outside Customize.")
+(defcustom romacs-term-track-directory t
+  "Non-nil updates `default-directory' when the terminal directory changes."
+  :type 'boolean :group 'terminals)
 
-(defvar romacs-term-alternate-exceptions '("C-c" "C-x" "M-x" "C-g")
-  "Keys that keep their Emacs bindings on the alternate terminal screen.
-Each entry is a `kbd' string.  Run `romacs-term-update-keymaps' after
-changing this outside Customize.")
+(defcustom romacs-term-osc52-clipboard t
+  "Non-nil stores OSC 52 clipboard writes in Romacs's kill ring."
+  :type 'boolean :group 'terminals)
+
+(defvar romacs-term--passthrough-base nil
+  "Generated passthrough bindings from `romacs-term-keymap-exceptions'.")
+(defvar romacs-term--alternate-base nil
+  "Generated alternate-screen bindings from `romacs-term-alternate-exceptions'.")
 
 (defun romacs-term--set-exceptions (symbol value)
   "Customize setter for exception lists: set SYMBOL to VALUE and rebuild maps."
   (set-default symbol value)
   (when romacs-term--passthrough-base (romacs-term-update-keymaps)))
 
-(defvar romacs-term--passthrough-base nil
-  "Generated passthrough bindings from `romacs-term-keymap-exceptions'.")
-(defvar romacs-term--alternate-base nil
-  "Generated alternate-screen bindings from `romacs-term-alternate-exceptions'.")
+(defcustom romacs-term-keymap-exceptions
+  '("C-c" "C-x" "C-u" "C-g" "C-h" "C-l" "M-x" "M-o" "C-y" "M-y" "C-v" "M-v")
+  "Keys that keep their Emacs bindings on the normal terminal screen.
+Each entry is a `kbd' string.  Run `romacs-term-update-keymaps' after
+changing this outside Customize."
+  :type '(repeat string) :set #'romacs-term--set-exceptions :group 'terminals)
+
+(defcustom romacs-term-alternate-exceptions '("C-c" "C-x" "M-x" "C-g")
+  "Keys that keep their Emacs bindings on the alternate terminal screen.
+Each entry is a `kbd' string.  Run `romacs-term-update-keymaps' after
+changing this outside Customize."
+  :type '(repeat string) :set #'romacs-term--set-exceptions :group 'terminals)
 
 (defvar-keymap romacs-term-mode-map
   :doc "Keys that take precedence over terminal input and survive keymap updates."
@@ -157,16 +162,6 @@ changing this outside Customize.")
 (defvar romacs-term--latches nil
   "Active key sequence route latches, innermost first: (BUFFER . ROUTE).")
 
-(defun romacs-term--add-hook (hook function)
-  "Add FUNCTION to HOOK's global value, falling back before `add-hook' loads."
-  (if (fboundp 'add-hook)
-      (add-hook hook function)
-    (let ((value (and (boundp hook) (symbol-value hook))))
-      (when (or (functionp value) (and (consp value) (eq (car value) 'lambda)))
-        (setq value (list value)))
-      (unless (memq function value)
-        (set-default hook (cons function value))))))
-
 (defun romacs-term-running-p ()
   "Return non-nil when the current buffer owns a running terminal."
   (and romacs-term-session (romacs--term-running-p romacs-term-session)))
@@ -176,9 +171,7 @@ changing this outside Customize.")
   (let ((buffers (buffer-list)) (running nil))
     (while (and buffers (not running))
       (with-current-buffer (car buffers)
-        (when (and (boundp 'romacs-term-session) romacs-term-session
-                   (romacs--term-running-p romacs-term-session))
-          (setq running t)))
+        (setq running (romacs-term-running-p)))
       (setq buffers (cdr buffers)))
     running))
 
@@ -200,7 +193,7 @@ changing this outside Customize.")
 
 (defun romacs-term--excepted-p (key skip)
   "Return non-nil when KEY or its `function-key-map' translation is in SKIP."
-  (let ((as (lookup-key (if (boundp 'local-function-key-map) local-function-key-map function-key-map) key)))
+  (let ((as (lookup-key local-function-key-map key)))
     (or (member (key-description key) skip)
         (and (arrayp as) (member (key-description as) skip)))))
 
@@ -253,20 +246,19 @@ User bindings in `romacs-term-mode-map' and `romacs-term-alternate-map' stay."
 
 (defun romacs-term--configure-passthrough ()
   "Register `romacs-term' keymap symbols with the native fast-path router."
-  (when (fboundp 'romacs--term-configure-passthrough)
-    (romacs--term-configure-passthrough
-     'romacs-term-mode-map 'romacs-term--passthrough 'romacs-term--alternate
-     'romacs-term-send-key 'romacs-term--track)))
+  (romacs--term-configure-passthrough
+   'romacs-term-mode-map 'romacs-term--passthrough 'romacs-term--alternate
+   'romacs-term-send-key 'romacs-term--track))
 
 (defun romacs-term--ensure-keymaps ()
   "Build generated keymaps once and install routing, tracking, and focus hooks."
   (unless (and romacs-term--passthrough-base (keymap-parent romacs-term-passthrough-map)) (romacs-term-update-keymaps))
   (romacs-term--configure-passthrough)
-  (romacs-term--add-hook 'romacs--sequence-start-functions 'romacs-term--sequence-start)
-  (romacs-term--add-hook 'romacs--sequence-end-functions 'romacs-term--sequence-end)
-  (romacs-term--add-hook 'post-command-hook 'romacs-term--track)
-  (romacs-term--add-hook 'focus-in-hook 'romacs-term--focus-in)
-  (romacs-term--add-hook 'focus-out-hook 'romacs-term--focus-out))
+  (add-hook 'romacs--sequence-start-functions 'romacs-term--sequence-start)
+  (add-hook 'romacs--sequence-end-functions 'romacs-term--sequence-end)
+  (add-hook 'post-command-hook 'romacs-term--track)
+  (add-hook 'focus-in-hook 'romacs-term--focus-in)
+  (add-hook 'focus-out-hook 'romacs-term--focus-out))
 
 ;;;; Focus forwarding
 
@@ -293,16 +285,23 @@ User bindings in `romacs-term-mode-map' and `romacs-term-alternate-map' stay."
 
 ;;;; Routing
 
+(defun romacs-term--mouse-on-p (state)
+  "Return non-nil when the program in terminal STATE asked for pointer reports."
+  (/= (logand (or (plist-get state :mouse-mode) 0) 7) 0))
+
+(defun romacs-term--route-of (state)
+  "Return the input route symbol for terminal STATE (`romacs--term-state'), or nil."
+  (cond ((or (not (plist-get state :running)) (plist-get state :screen-pending)) nil)
+        ((not (plist-get state :following)) 'away)
+        ((plist-get state :alternate) (if (romacs-term--mouse-on-p state) 'alternate-mouse 'alternate))
+        ((romacs-term--mouse-on-p state) 'passthrough-mouse)
+        (t 'passthrough)))
+
 (defun romacs-term--route ()
   "Return the current buffer's input route symbol, or nil."
-  (when (and romacs-term-session (eq (window-buffer (selected-window)) (current-buffer))
-             (eq (current-local-map) romacs-term-mode-map))
-    (let* ((state (romacs--term-state romacs-term-session))
-           (mouse (/= (logand (or (plist-get state :mouse-mode) 0) 7) 0)))
-      (cond ((not (and (plist-get state :running) (not (plist-get state :screen-pending)))) nil)
-            ((not (plist-get state :following)) 'away)
-            ((plist-get state :alternate) (if mouse 'alternate-mouse 'alternate))
-            (t (if mouse 'passthrough-mouse 'passthrough))))))
+  (and romacs-term-session (eq (window-buffer (selected-window)) (current-buffer))
+       (eq (current-local-map) romacs-term-mode-map)
+       (romacs-term--route-of (romacs--term-state romacs-term-session))))
 
 (defun romacs-term--select (latch on)
   "Apply or release LATCH's route local map only over `romacs-term-mode-map'."
@@ -357,8 +356,7 @@ When EXITED is non-nil, treat the session as exited without re-querying."
     (let ((mode (romacs-term-input-mode)))
       (unless (eq mode romacs-term--last-input-mode)
         (setq romacs-term--last-input-mode mode)
-        (when (fboundp 'force-mode-line-update)
-          (force-mode-line-update))))))
+        (force-mode-line-update)))))
 
 (defun romacs-term--track ()
   "Mark terminal windows moved off the cursor as free and show the one-time hint."
@@ -384,13 +382,8 @@ When EXITED is non-nil, treat the session as exited without re-querying."
 
 (defun romacs-term--mouse-mods (event)
   "Return VT mouse modifier bits for pointer EVENT."
-  (if (fboundp 'event-modifiers)
-      (let ((mods (event-modifiers event)) (bits 0))
-        (when (memq 'shift mods) (setq bits (logior bits 4)))
-        (when (memq 'meta mods) (setq bits (logior bits 8)))
-        (when (memq 'control mods) (setq bits (logior bits 16)))
-        bits)
-    0))
+  (let ((mods (event-modifiers event)))
+    (logior (if (memq 'shift mods) 4 0) (if (memq 'meta mods) 8 0) (if (memq 'control mods) 16 0))))
 
 (defun romacs-term--mouse-button (event)
   "Return VT base button code (0/1/2) for pointer EVENT, or nil."
@@ -402,17 +395,15 @@ When EXITED is non-nil, treat the session as exited without re-querying."
           ((string-match-p "mouse-3\\'" name) 2))))
 
 (defvar romacs-term--mouse-presses nil
-  "Active pointer presses keyed by VT base button: (BTN WIN BUF SESS GEN COL ROW).")
+  "Active pointer presses, one per VT base button.
+Each is a plist of the :button, its :window, :buffer and :session, the
+:screen-gen it was sent to and the :cell (COL . ROW) it was at.")
 
 (defun romacs-term--mouse-pop-press (button)
-  "Remove and return the recorded press entry for VT BUTTON, or nil."
-  (let ((found nil) (rest nil))
-    (dolist (entry romacs-term--mouse-presses)
-      (if (and (not found) (eql (car entry) button))
-          (setq found entry)
-        (setq rest (cons entry rest))))
-    (setq romacs-term--mouse-presses (nreverse rest))
-    found))
+  "Remove and return the recorded press for VT BUTTON, or nil."
+  (let ((press (seq-find (lambda (press) (eql (plist-get press :button) button)) romacs-term--mouse-presses)))
+    (setq romacs-term--mouse-presses (delq press romacs-term--mouse-presses))
+    press))
 
 (defun romacs-term--mouse-col-row (posn window)
   "Return 1-based terminal (COL . ROW) for pixel position POSN in WINDOW."
@@ -423,65 +414,60 @@ When EXITED is non-nil, treat the session as exited without re-querying."
     (cons (1+ (if (consp xy) (/ (max 0 (car xy)) cw) 0))
           (1+ (if (consp xy) (/ (max 0 (cdr xy)) ch) 0)))))
 
+(defun romacs-term--mouse-send (session event button cell pressed)
+  "Report EVENT's VT BUTTON, PRESSED or released, at CELL to SESSION."
+  (romacs--term-send-mouse session (+ button (romacs-term--mouse-mods event))
+                           (car cell) (cdr cell) pressed))
+
+(defun romacs-term--mouse-select (event)
+  "Select and return the window pointer EVENT starts in, or nil when it has none."
+  (let ((window (car-safe (car-safe (cdr-safe event)))))
+    (when (windowp window)
+      (unless (eq window (selected-window)) (select-window window))
+      window)))
+
 (defun romacs-term--mouse-press (event button)
   "Send mouse BUTTON press for EVENT and record its session and screen generation."
-  (let* ((posn (and (consp event) (car (cdr event))))
-         (window (and (consp posn) (car posn))))
-    (when (windowp window)
-      (when (not (eq window (selected-window))) (select-window window))
-      (let ((buffer (window-buffer window)))
-        (with-current-buffer buffer
-          (when romacs-term-session
-            (let* ((state (romacs--term-state romacs-term-session))
-                   (mouse (/= (logand (or (plist-get state :mouse-mode) 0) 7) 0)))
-              (when mouse
-                (let* ((col-row (romacs-term--mouse-col-row posn window))
-                       (gen (plist-get state :screen-gen)))
-                  (romacs-term--mouse-pop-press button)
-                  (setq romacs-term--mouse-presses
-                        (cons (list button window buffer romacs-term-session gen
-                                    (car col-row) (cdr col-row))
-                              romacs-term--mouse-presses))
-                  (romacs--term-send-mouse
-                   romacs-term-session (+ button (romacs-term--mouse-mods event))
-                   (car col-row) (cdr col-row) t))))))))))
+  (when-let* ((window (romacs-term--mouse-select event))
+              (buffer (window-buffer window))
+              (session (buffer-local-value 'romacs-term-session buffer))
+              (state (romacs--term-state session))
+              ((romacs-term--mouse-on-p state))
+              (cell (romacs-term--mouse-col-row (cadr event) window)))
+    (romacs-term--mouse-pop-press button)
+    (push (list :button button :window window :buffer buffer :session session
+                :screen-gen (plist-get state :screen-gen) :cell cell)
+          romacs-term--mouse-presses)
+    (romacs-term--mouse-send session event button cell t)))
+
+(defun romacs-term--release-cell (press state cell)
+  "Return the cell at which to report the release of PRESS, or nil for no report.
+STATE is its session's now: a program that stopped asking, or a screen
+other than the press's, hears nothing.  CELL is where the button went up,
+or nil outside the press's window, which reports the press's own cell."
+  (and (romacs-term--mouse-on-p state)
+       (eql (plist-get state :screen-gen) (plist-get press :screen-gen))
+       (or cell (plist-get press :cell))))
 
 (defun romacs-term--mouse-release (event button)
   "Send mouse BUTTON release for EVENT to its press session and generation."
-  (let ((press (romacs-term--mouse-pop-press button)))
-    (when press
-      (let* ((window (nth 1 press))
-             (buffer (nth 2 press))
-             (session (nth 3 press))
-             (gen (nth 4 press))
-             (start-posn (and (consp event) (car (cdr event))))
-             (tail-posn (and (consp event) (consp (car (cdr (cdr event))))
-                             (car (cdr (cdr event)))))
-             (posn (or tail-posn start-posn)))
-        (when (and (buffer-live-p buffer)
-                   (eql (buffer-local-value 'romacs-term-session buffer) session))
-          (let* ((state (romacs--term-state session))
-                 (mouse (/= (logand (or (plist-get state :mouse-mode) 0) 7) 0)))
-            (when (and mouse (eql (plist-get state :screen-gen) gen))
-              (let ((col-row (if (and (consp posn) (eq (car posn) window))
-                                 (romacs-term--mouse-col-row posn window)
-                               (cons (nth 5 press) (nth 6 press)))))
-                (romacs--term-send-mouse
-                 session (+ button (romacs-term--mouse-mods event))
-                 (car col-row) (cdr col-row) nil)))))))))
+  (when-let* ((press (romacs-term--mouse-pop-press button))
+              (buffer (plist-get press :buffer))
+              (session (plist-get press :session))
+              ((buffer-live-p buffer))
+              ((eql (buffer-local-value 'romacs-term-session buffer) session)))
+    (let* ((window (plist-get press :window))
+           (posn (event-end event))
+           (cell (romacs-term--release-cell
+                  press (romacs--term-state session)
+                  (and (eq (car-safe posn) window) (romacs-term--mouse-col-row posn window)))))
+      (when cell (romacs-term--mouse-send session event button cell nil)))))
 
 (defun romacs-term--mouse-wheel-send (event button)
   "Send mouse wheel BUTTON report for pointer EVENT."
-  (let* ((posn (and (consp event) (car (cdr event))))
-         (window (and (consp posn) (car posn))))
-    (when (windowp window)
-      (when (not (eq window (selected-window))) (select-window window))
-      (with-current-buffer (window-buffer window)
-        (when romacs-term-session
-          (let ((col-row (romacs-term--mouse-col-row posn window)))
-            (romacs--term-send-mouse
-             romacs-term-session (+ button (romacs-term--mouse-mods event))
-             (car col-row) (cdr col-row) t)))))))
+  (when-let* ((window (romacs-term--mouse-select event))
+              (session (buffer-local-value 'romacs-term-session (window-buffer window))))
+    (romacs-term--mouse-send session event button (romacs-term--mouse-col-row (cadr event) window) t)))
 
 (defun romacs-term-mouse-down (event)
   "Send mouse button press EVENT to a terminal with mouse reporting enabled."
@@ -577,11 +563,9 @@ When EXITED is non-nil, treat the session as exited without re-querying."
 
 (defun romacs-term--paste (text origin)
   "Send TEXT to ORIGIN's view after running `yank-transform-functions'."
-  (let ((functions (and (boundp 'yank-transform-functions) yank-transform-functions)))
-    (while functions
-      (setq text (funcall (car functions) text)
-            functions (cdr functions)))
-    (romacs--term-paste (romacs-term--snap origin) text)))
+  (dolist (function yank-transform-functions)
+    (setq text (funcall function text)))
+  (romacs--term-paste (romacs-term--snap origin) text))
 
 (defun romacs-term-yank (&optional arg)
   "Send the most recent kill (or ARGth kill) to the terminal."
@@ -591,20 +575,20 @@ When EXITED is non-nil, treat the session as exited without re-querying."
                         origin)))
 
 (defun romacs-term-mouse-yank-primary (_event)
-  "Send the primary selection to the terminal clicked on."
+  "Send the primary selection to the terminal clicked on, once its owner answers."
   (interactive "@e" romacs-term-mode)
   (let ((origin (romacs-term--input-origin)))
-    (romacs-term--paste (gui-get-primary-selection) origin)))
+    (romacs-primary-ask
+     (lambda (text)
+       (unless (and (window-live-p (car origin)) (eq (window-buffer (car origin)) (cadr origin)))
+         (user-error "Its terminal is gone"))
+       (with-selected-window (car origin) (romacs-term--paste text origin))))))
 
 (defun romacs-term-yank-pop ()
   "Choose a kill from the kill ring and send it to the terminal."
   (interactive nil romacs-term-mode)
   (let ((origin (romacs-term--input-origin)))
-    (romacs-term--paste
-     (if (fboundp 'read-from-kill-ring)
-         (read-from-kill-ring "Send from kill-ring: ")
-       (completing-read "Send from kill-ring: " kill-ring nil t))
-     origin)))
+    (romacs-term--paste (read-from-kill-ring "Send from kill-ring: ") origin)))
 
 (defun romacs-term-interrupt ()
   "Send Ctrl-C (ETX) to the terminal."
@@ -695,9 +679,8 @@ With numeric prefix ARG N, use *romacs-term*<N>; with \\[universal-argument],
 create a new terminal buffer.  An exited terminal starts afresh."
   (interactive (list nil current-prefix-arg))
   (romacs-term--ensure-keymaps)
-  (let* ((directory (or (and (boundp 'default-directory) default-directory) "/"))
-         (remote (and (stringp directory) (fboundp 'file-remote-p) (file-remote-p directory))))
-    (if (and remote (functionp romacs-term-remote-handler))
+  (let ((directory (or default-directory "/")))
+    (if (and (file-remote-p directory) (functionp romacs-term-remote-handler))
         (funcall romacs-term-remote-handler shell directory arg)
       (let* ((name (romacs-term--buffer-name arg))
              (running (romacs-term--running-buffer name)))
@@ -774,24 +757,6 @@ Display and select the buffer only when FOCUS is non-nil; return the buffer."
           (setq completed t)
           buffer)
       (unless completed (romacs-term--discard buffer)))))
-
-(when (fboundp 'custom-declare-variable)
-  (custom-declare-variable
-   'romacs-term-keymap-exceptions (list 'quote romacs-term-keymap-exceptions)
-   (get 'romacs-term-keymap-exceptions 'variable-documentation)
-   :type '(repeat string) :set 'romacs-term--set-exceptions :group 'terminals)
-  (custom-declare-variable
-   'romacs-term-alternate-exceptions (list 'quote romacs-term-alternate-exceptions)
-   (get 'romacs-term-alternate-exceptions 'variable-documentation)
-   :type '(repeat string) :set 'romacs-term--set-exceptions :group 'terminals)
-  (custom-declare-variable
-   'romacs-term-track-directory t
-   (get 'romacs-term-track-directory 'variable-documentation)
-   :type 'boolean :group 'terminals)
-  (custom-declare-variable
-   'romacs-term-osc52-clipboard t
-   (get 'romacs-term-osc52-clipboard 'variable-documentation)
-   :type 'boolean :group 'terminals))
 
 (provide 'romacs-term)
 ;;; romacs-term.el ends here

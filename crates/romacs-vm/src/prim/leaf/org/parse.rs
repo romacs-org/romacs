@@ -2,13 +2,14 @@
 //!
 //! Where only the Lisp parser reads the text right it leaves a hole: a node in
 //! its place in the tree, without its contents, for Lisp to fill.  Text with
-//! objects is one, and so is the section of any other element.
+//! objects is one, an item for its tag, and so is the section of any other element.
 #![forbid(unsafe_code)]
 
 use std::ops::Range;
 
 use super::ast::section_element;
 use super::headline::{HeadlineSpec, defers_title};
+use super::lists::SharedStructure;
 use super::syms::{
     OrgSyms, SLOT_BEGIN, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_END, SLOT_PARENT,
     SLOT_POST_BLANK, SliceView, first_non_blank_in,
@@ -20,7 +21,8 @@ use crate::org::elements::{
     Element, ElementKind, GreaterBlockKind, Mode, line_bounds, skip_indent, trim_end_ws,
 };
 use crate::org::headline::parse_headline;
-use crate::org::scanner::{RangeStart, parse_elements_in_range};
+use crate::org::list_rows::child_elements;
+use crate::org::scanner::{RangeStart, parse_section_elements};
 use crate::org::scanner_cache::ScanCache;
 use crate::prim::{Fault, Leaf};
 use crate::{Value, data};
@@ -42,6 +44,14 @@ struct ParseCtx<'a> {
     nodes_built: usize,
     /// `(NODE BEG END)` for each node whose contents Lisp has to parse.
     holes: Vec<Value>,
+}
+
+/// Elements whose nodes are still to be built.
+struct Pending {
+    parent: Value,
+    elems: Vec<Element>,
+    /// The structure of the innermost list around them.
+    shared: SharedStructure,
 }
 
 struct HeadingSpan {
@@ -83,7 +93,7 @@ impl Leaf<'_> {
         let root = self.org_build_org_data_node(&store_text, &mut mapper, &syms, &cfg, granularity)?;
         let mut pctx = ParseCtx { buffer, text: &store_text, syms, cfg: &cfg, gran, nodes_built: 0, holes: Vec::new() };
         self.org_assemble_tree(&mut pctx, &mut mapper, beg_b..end_b, &headings, root)?;
-        let holes = pctx.holes.into_iter().rev().fold(Value::NIL, |tail, hole| self.cons(hole, tail));
+        let holes = self.org_node_list(pctx.holes)?;
         Ok(self.cons(root, holes))
     }
 
@@ -113,7 +123,7 @@ impl Leaf<'_> {
             stack.push((h.level, hl_node, kids));
         }
         self.org_pop_stack_to(&mut stack, &mut root_kids, 0)?;
-        let root_list = root_kids.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a));
+        let root_list = self.org_node_list(root_kids)?;
         self.org_set_node_children(root, root_list)
     }
 
@@ -125,7 +135,7 @@ impl Leaf<'_> {
     ) -> R<()> {
         while stack.last().is_some_and(|&(top, _, _)| top >= min_level) {
             if let Some((_, node, kids)) = stack.pop() {
-                let list = kids.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a));
+                let list = self.org_node_list(kids)?;
                 self.org_set_node_children(node, list)?;
                 match stack.last_mut() {
                     Some((_, _, parent_kids)) => parent_kids.push(node),
@@ -237,7 +247,7 @@ impl Leaf<'_> {
         Ok(())
     }
 
-    /// Parse the objects of `view`, children of `node`, or leave them to Lisp.
+    /// Parse the objects of `view`, which belong to `node`, or leave them to Lisp.
     fn org_parse_objects_or_hole(
         &mut self,
         pctx: &mut ParseCtx<'_>,
@@ -276,15 +286,13 @@ impl Leaf<'_> {
         let mode = if start == RangeStart::Document { Mode::FirstSection } else { Mode::Section };
         let sec_elem = section_element(sec_beg..range.end, mode);
         let view = SliceView::new(&slice, range.start);
-        let Some(sec_node) = self.org_build_element_node(view, mapper, &pctx.syms, &sec_elem, parent, Value::NIL)? else {
+        let Some(sec_node) = self.org_build_element_node(view, mapper, &pctx.syms, &sec_elem, parent, &mut None)? else {
             return Err(Fault::Error("romacs-org: a section always has a node".into()));
         };
         let holes_before = pctx.holes.len();
         let mut cache = ScanCache::default();
         let mut poll = OrgPoll::new(Some(&stop));
-        let Ok(elems) = parse_elements_in_range(
-            &slice, range.start, 0..slice.len(), start, &pctx.cfg.org, &mut cache, &mut poll,
-        ) else {
+        let Ok(elems) = parse_section_elements(&slice, range.start, start, &pctx.cfg.org, &mut cache, &mut poll) else {
             return Err(self.org_handle_interrupted());
         };
         let built = self.org_populate_iterative(pctx, view, mapper, &mut cache, elems, sec_node)?;
@@ -309,27 +317,27 @@ impl Leaf<'_> {
     ) -> R<bool> {
         let stop = self.vm.native_stop();
         let mut poll = OrgPoll::new(Some(&stop));
-        let mut work: Vec<(Value, Vec<Element>)> = vec![(sec_node, root_elems)];
-        while let Some((parent_node, elems)) = work.pop() {
+        let mut work = vec![Pending { parent: sec_node, elems: root_elems, shared: None }];
+        while let Some(Pending { parent, elems, shared }) = work.pop() {
             let mut child_nodes = Vec::with_capacity(elems.len());
             for elem in elems {
                 self.org_parse_poll(&mut pctx.nodes_built)?;
-                let Some(node) = self.org_build_element_node(view, mapper, &pctx.syms, &elem, parent_node, Value::NIL)? else {
+                let mut own = shared.clone();
+                let Some(node) = self.org_build_element_node(view, mapper, &pctx.syms, &elem, parent, &mut own)? else {
                     return Ok(false);
                 };
-                if !self.org_enqueue_children(pctx, view, mapper, cache, &mut poll, elem, node, &mut work)? {
-                    return Ok(false);
-                }
+                work.extend(self.org_fill_node(pctx, view, mapper, cache, &mut poll, elem, node, own)?);
                 child_nodes.push(node);
             }
-            let list = child_nodes.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a));
-            self.org_set_node_children(parent_node, list)?;
+            let list = self.org_node_list(child_nodes)?;
+            self.org_set_node_children(parent, list)?;
         }
         Ok(true)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "Iterative child-enqueuer threads context, view, mapper, cache, poll, elem, node, and worklist")]
-    fn org_enqueue_children(
+    /// Give `node` the objects in it, and return the elements in it.
+    #[expect(clippy::too_many_arguments, reason = "Threads context, view, mapper, cache, poll, elem, node, and list structure")]
+    fn org_fill_node(
         &mut self,
         pctx: &mut ParseCtx<'_>,
         view: SliceView<'_>,
@@ -338,15 +346,16 @@ impl Leaf<'_> {
         poll: &mut OrgPoll<'_>,
         elem: Element,
         node: Value,
-        work: &mut Vec<(Value, Vec<Element>)>,
-    ) -> R<bool> {
+        shared: SharedStructure,
+    ) -> R<Option<Pending>> {
         if pctx.gran == Granularity::GreaterElement {
-            return Ok(true);
+            return Ok(None);
         }
+        let below = |elems: Vec<Element>| Ok((!elems.is_empty()).then_some(Pending { parent: node, elems, shared }));
         let contents = elem.contents_begin.zip(elem.contents_end);
         match elem.kind {
-            ElementKind::PropertyDrawer { properties } => work.push((node, properties)),
-            ElementKind::Table { rows, .. } => work.push((node, rows)),
+            ElementKind::PropertyDrawer { properties } => return below(properties),
+            ElementKind::Table { rows, .. } => return below(rows),
             ElementKind::TableRow { is_rule: false } if pctx.gran == Granularity::Object => {
                 let kids = self.org_parse_table_cells(pctx, view, mapper, &elem, node)?;
                 self.org_set_node_children(node, kids)?;
@@ -362,24 +371,42 @@ impl Leaf<'_> {
                     }
                 }
             }
-            ElementKind::Drawer { .. } | ElementKind::GreaterBlock { .. } | ElementKind::DynamicBlock { .. } => {
-                if let Some((cb, ce)) = contents
-                    && cb >= view.base
-                    && ce <= view.base + view.bytes.len()
-                    && cb < ce
-                {
-                    let rel = (cb - view.base)..(ce - view.base);
-                    let Ok(nested) = parse_elements_in_range(
-                        view.bytes, view.base, rel, RangeStart::Body, &pctx.cfg.org, cache, poll,
-                    ) else {
-                        return Err(self.org_handle_interrupted());
-                    };
-                    work.push((node, nested));
+            ElementKind::Drawer { .. }
+            | ElementKind::GreaterBlock { .. }
+            | ElementKind::DynamicBlock { .. }
+            | ElementKind::PlainList { .. }
+            | ElementKind::Item { .. } => {
+                if pctx.gran == Granularity::Object {
+                    self.org_parse_tag(pctx, view, mapper, &elem, node)?;
                 }
+                let Ok(elems) = child_elements(&elem, view.bytes, view.base, &pctx.cfg.org, cache, poll) else {
+                    return Err(self.org_handle_interrupted());
+                };
+                return below(elems);
             }
             _ => {}
         }
-        Ok(true)
+        Ok(None)
+    }
+
+    /// Parse the objects of the tag of an item, or leave the tag to Lisp.
+    fn org_parse_tag(
+        &mut self,
+        pctx: &mut ParseCtx<'_>,
+        view: SliceView<'_>,
+        mapper: &mut ByteCharMapper<'_>,
+        elem: &Element,
+        node: Value,
+    ) -> R<()> {
+        if let ElementKind::Item { rows, index, .. } = &elem.kind
+            && let Some(tag) = &rows[*index].tag
+        {
+            let text = SliceView::new(view.sub(tag), tag.start);
+            if let Some(objects) = self.org_parse_objects_or_hole(pctx, mapper, text, node)? {
+                self.org_set_plist_prop(node, pctx.syms.list.tag, objects)?;
+            }
+        }
+        Ok(())
     }
 
     fn org_parse_table_cells(
@@ -426,7 +453,7 @@ impl Leaf<'_> {
             cells.push(cell);
             cur = rel_end;
         }
-        Ok(cells.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a)))
+        self.org_node_list(cells)
     }
 
     fn decode_granularity(&mut self, gran: Value) -> R<Granularity> {

@@ -2,3 +2,4 @@
 # Each stays a test target of its own, which a check runs beside `all`
 # (tools/lib/test_modules.py targets romacs-vm-gui).
 bold_metrics: sets FONTCONFIG_FILE in its process's environment before fontconfig starts, which in `all` other tests' threads read and may have started already
+treesit_refused: registers another Kotlin grammar with the loader, which takes its grammars once for a process

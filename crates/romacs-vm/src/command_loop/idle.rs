@@ -305,7 +305,9 @@ fn pass_in<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, auto_save
     let (message, collect) = m.leaf(ran, |vm, ran| {
         let shown = var(vm, Known::RomacsEchoShown);
         let (noninteractive, echo) = (vm.known_slot(Known::Noninteractive), vm.known_slot(Known::EchoAreaMessage));
-        let message = vm.current_message_at(noninteractive, echo).unwrap_or(Value::NIL) != shown;
+        // Not one the echo area keeps back beside a prompt (`Vm::echo_current`):
+        // due until the prompt ends, it would never let the host block.
+        let message = vm.current_message_at(noninteractive, echo).unwrap_or(Value::NIL) != shown && vm.minibuffer_level() == 0;
         let collect = if ran || message { None } else { collect_due(vm, false) };
         (message, collect)
     });
@@ -476,6 +478,16 @@ fn host_loop_reads(vm: &mut Vm) -> bool {
         && (vm.minibuffer_level() == 0 || matches!(vm.reads.prompt, Peer | Prefix))
 }
 
+/// How many seconds a wait may block, none for no limit, and whether it
+/// collects first: until the first of the DEADLINES, or COLLECT, when a
+/// collection is due (`collect_due`). One due already waits for the screen
+/// to be CURRENT, so another round shows it first.
+fn next_wait(deadlines: [Option<f64>; 3], collect: Option<f64>, current: bool) -> (Option<f64>, bool) {
+    let now = current && collect == Some(0.0);
+    let limit = deadlines.into_iter().chain([collect.filter(|_| !now)]).flatten().reduce(f64::min);
+    (limit, now)
+}
+
 /// The rounds of `host_char`, `inhibit-quit` bound to t.
 fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Option<f64>, auto_save: Option<f64>, timers: bool) -> Done<()> {
     let start = crate::host::monotonic();
@@ -508,32 +520,21 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
         // from the timers as they are now: one a callback or timer added and
         // ripe already gives 0 and another round, so a timer that keeps
         // rescheduling itself never starves the keyboard or the limit.
-        let (ran, mut delay, collect) = m.leaf((timers, end.is_none() && collect_ok), |vm, (timers, may_collect)| {
+        let (ran, timer, collect) = m.leaf((timers, end.is_none() && collect_ok), |vm, (timers, may_collect)| {
             let ran = if timers { var(vm, Known::RomacsTimersRun).integer_value().unwrap_or(0) } else { 0 };
             let delay = if timers { vm.next_timer_deadline().ok().flatten().map(|d| d.as_secs_f64()) } else { None };
             let collect = if may_collect { collect_due(vm, true) } else { None };
             (ran, delay, collect)
         });
         let current = shown == Some(ran) && !output.dispatched;
-        if let Some(at) = save_at {
-            let to_save = at.saturating_duration_since(now).as_secs_f64();
-            delay = Some(delay.map_or(to_save, |delay| delay.min(to_save)));
-        }
-        match collect {
-            Some(left) if left > 0.0 => delay = Some(delay.map_or(left, |delay| delay.min(left))),
-            Some(_) if !current => delay = Some(0.0),
-            _ => {}
-        }
+        let save = save_at.map(|at| at.saturating_duration_since(now).as_secs_f64());
+        let (limit, collect_now) = next_wait([timer, save, left.map(|left| left.as_secs_f64())], collect, current);
         // A collection held or abandoned for a key is not tried again in
         // this wait.
-        if collect == Some(0.0) && current {
+        if collect_now {
             call_quiet(m, gc.by_ref(), own, Known::RomacsCollectIdle, true)?;
             if !answered(m, own) { collect_ok = false; }
         }
-        let limit = match (delay, left) {
-            (Some(delay), Some(left)) => Some(delay.min(left.as_secs_f64())),
-            (delay, left) => delay.or(left.map(|left| left.as_secs_f64())),
-        };
         event(m, gc.by_ref(), own, limit, current)?;
         shown = Some(ran);
         // read_char: an event `special-event-map' binds runs its binding at
@@ -635,6 +636,18 @@ fn dispatch_host_special<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, own: &RootFrame)
 mod tests {
     use crate::Vm;
 
+    #[test]
+    fn a_wait_ends_at_its_first_deadline_and_collects_once_the_screen_is_current() {
+        let wait = super::next_wait;
+        assert_eq!(wait([None; 3], None, true), (None, false), "nothing due: until an event");
+        assert_eq!(wait([Some(3.0), Some(2.0), Some(1.0)], Some(4.0), true), (Some(1.0), false));
+        assert_eq!(wait([Some(3.0), Some(2.0), None], None, true), (Some(2.0), false), "the auto-save before the timer");
+        assert_eq!(wait([Some(3.0), None, None], Some(0.5), true), (Some(0.5), false));
+        assert_eq!(wait([Some(3.0), None, None], Some(0.0), false), (Some(0.0), false), "the screen first");
+        assert_eq!(wait([Some(3.0), None, None], Some(0.0), true), (Some(3.0), true));
+        assert_eq!(wait([None; 3], Some(0.0), true), (None, true));
+    }
+
     fn shown(vm: &mut Vm, source: &str) -> String {
         let value = vm.eval_source_raw(source).unwrap();
         vm.display(value).unwrap()
@@ -703,7 +716,7 @@ mod tests {
         fn page_state(&mut self, _: u64) -> Result<crate::BrowserPageState, String> { Err("none".into()) }
         fn settled(&mut self, _: u64) -> Result<bool, String> { Err("none".into()) }
         fn call(&mut self, _: u64, _: &str, _: &str) -> Result<crate::BrowserTicket, String> { Err("none".into()) }
-        fn take_reply(&mut self, _: u64) -> Option<Result<String, String>> { None }
+        fn take_reply(&mut self, _: u64) -> Option<Result<String, crate::BrowserCallError>> { None }
         fn cancel(&mut self, _: u64) {}
         fn answer(&mut self, _: u64, _: bool, _: &[String]) -> Result<(), String> { Err("none".into()) }
         fn download(&mut self, _: u64, _: crate::BrowserDownloadAction) -> Result<(), String> { Err("none".into()) }

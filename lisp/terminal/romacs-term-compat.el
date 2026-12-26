@@ -21,7 +21,7 @@
   "Prompt with shell completion and history for a program to launch."
   (read-shell-command
    "Run program: "
-   (or (and (boundp 'explicit-shell-file-name) explicit-shell-file-name)
+   (or (bound-and-true-p explicit-shell-file-name)
        (getenv "ESHELL")
        shell-file-name)))
 
@@ -74,7 +74,7 @@ Runs via a self-removing wrapper script so helper `-i' flags are ignored."
 Runs in `default-directory' and returns the new terminal buffer."
   (romacs-term--ensure-keymaps)
   (let* ((buf-name (generate-new-buffer-name name))
-         (directory (or (and (boundp 'default-directory) default-directory) "/"))
+         (directory (or default-directory "/"))
          (resolved (or (executable-find program) program))
          (script (romacs-term--command-script resolved args))
          (started nil))

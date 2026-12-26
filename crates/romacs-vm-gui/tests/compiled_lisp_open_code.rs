@@ -8,10 +8,13 @@
 //! bytecode does.  The file compiler also keeps a `save-match-data` form
 //! for the compiler's native lowering, as source loading does: neither
 //! calls `match-data`.
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
 #[path = "support/compiled_uses.rs"]
 mod compiled_uses;
+use disk_tempdir::disk_tempdir;
 use compiled_uses::uses;
 use std::path::Path;
 use std::process::Command;
@@ -77,8 +80,8 @@ fn session(root: &Path, compiled: bool, expression: &str) -> String {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_open_coded_defsubst_answers_as_its_source() {
-    let root = std::env::temp_dir().join(format!("romacs-compiled-open-code-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compiled-open-code-");
+    let root = temp.path().to_path_buf();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-open.el"), CASES).unwrap();
@@ -91,13 +94,12 @@ fn an_open_coded_defsubst_answers_as_its_source() {
     assert_eq!(session(&root, false, cases), expected);
     assert_eq!(session(&root, true, cases), expected);
     assert!(uses(&root.join("store"), "/lib/t-open.el") > 0, "t-open.el was not run compiled");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_compiled_save_match_data_is_lowered_natively_as_its_source() {
-    let root = std::env::temp_dir().join(format!("romacs-compiled-native-form-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compiled-native-form-");
+    let root = temp.path().to_path_buf();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-native.el"), NATIVE).unwrap();
@@ -113,5 +115,4 @@ fn a_compiled_save_match_data_is_lowered_natively_as_its_source() {
     if romacs_vm::world::arena::images_possible() {
         assert!(uses(&root.join("store"), "/lib/t-native.el") > 0, "t-native.el was not run compiled");
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
