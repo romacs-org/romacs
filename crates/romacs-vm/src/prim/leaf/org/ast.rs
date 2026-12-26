@@ -14,7 +14,7 @@ use super::syms::{
 use super::window::{
     bounded_section_window, find_first_non_blank, has_comma_escape, read_section_window_and_first_nb, strip_line_prefix,
 };
-use super::{OrgPrimConfig, R, align_byte_ceil, read_byte_slice};
+use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::elements::{
     Element, ElementKind, GreaterBlockKind, Mode, is_blank_line, is_comment_line, is_drawer_end, line_bounds,
@@ -273,8 +273,11 @@ impl Leaf<'_> {
             }
             ElementKind::ExportBlock { value, .. } if has_comma_escape(view.sub(value)) => None,
             ElementKind::ExportBlock { backend, value } => {
-                let bk: Vec<u8> = view.sub(backend).iter().map(u8::to_ascii_uppercase).collect();
-                let bk_v = self.make_string(bk, true);
+                let backend = backend.as_ref().map(|range| view.sub(range).to_ascii_uppercase());
+                if backend.as_ref().is_some_and(|backend| !backend.is_ascii()) {
+                    return Ok(None);
+                }
+                let bk_v = backend.map_or(Value::NIL, |backend| self.make_string(backend, true));
                 let val_v = self.org_buffer_value(view, mapper, syms, elem.begin, value, syms.sym_unescape_substring)?;
                 Some(self.org_make_node(syms, syms.export_block, p, &[(syms.k_type, bk_v), (syms.k_value, val_v)], Value::NIL))
             }
@@ -487,6 +490,18 @@ impl Leaf<'_> {
             cur_parent = node;
         }
         Ok(cur_parent)
+    }
+
+    /// The Lisp list of `nodes`, however many.
+    pub(super) fn org_node_list(&mut self, nodes: Vec<Value>) -> R<Value> {
+        let mut list = Value::NIL;
+        for (at, node) in nodes.into_iter().rev().enumerate() {
+            if at % POLL_STRIDE == POLL_STRIDE - 1 {
+                self.vm.native_poll()?;
+            }
+            list = self.cons(node, list);
+        }
+        Ok(list)
     }
 
     pub(super) fn org_set_node_children(&mut self, node: Value, children: Value) -> R<()> {

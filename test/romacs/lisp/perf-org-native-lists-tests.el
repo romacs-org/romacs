@@ -91,7 +91,11 @@
 (ert-deftest perf-org-native-odd-lists-in-whole-parses ()
   "Lists that Lisp ends in its own way give the tree that Lisp gives."
   (dolist (text '("- a\n\r \n- b\n" "- a\n  #+begin_a.b\n- b\n  #+end_axb\n"
-                  "- a \\\\\n  b\n- t \\\\ :: x\n" "- a :: b\n- [[id:x][c]] :: d\n\n\n- e :: f\n"))
+                  "- a \\\\\n  b\n- t \\\\ :: x\n" "- a :: b\n- [[id:x][c]] :: d\n\n\n- e :: f\n"
+                  "- a\n  #+begin_é\n- b\n  #+end_É\n" "- a ::\r\n" "- a\n  -----\r\n"
+                  "- <%%(diary-float t 2 1)> :: x\n" "- [100000/200000] :: [1234567890123456%]\n"
+                  "- a\n  #+begin_export\n  x\n  #+end_export\n" "#+begin_export html x\ny\n#+end_export\n"
+                  "#+begin_export htmlé\ny\n#+end_export\n" "- [cite/a/b:@k] :: [cite/:@k] [cite/a[b:@k]]\n"))
     (with-temp-buffer
       (insert text)
       (let ((inhibit-message t)) (org-mode))
@@ -139,6 +143,19 @@
                  (should (< twice (* 3 once)))))
              (perf-org-native--costs (funcall shape 100))
              (perf-org-native--costs (funcall shape 200)))))
+
+(ert-deftest perf-org-native-open-citations-cost-what-they-hold ()
+  "Twice the citation openers in a tag cost about twice as much to parse."
+  (let ((cost (lambda (n)
+                (with-temp-buffer
+                  (insert "- " (apply #'concat (make-list n "[cite/")) (make-string n ?\]) " :: x\n")
+                  (let ((inhibit-message t) (org-element-use-cache nil) (least most-positive-fixnum))
+                    (org-mode)
+                    (dotimes (_ 3 least)
+                      (let ((start (romacs-instructions)))
+                        (org-element-parse-buffer)
+                        (setq least (min least (- (romacs-instructions) start))))))))))
+    (should (< (funcall cost 8000) (* 3 (funcall cost 4000))))))
 
 (ert-deftest perf-org-native-uneven-tabs-count-as-in-lisp ()
   "A blank before a tab puts an item one column below the tab alone."

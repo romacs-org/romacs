@@ -93,7 +93,7 @@ impl Leaf<'_> {
         let root = self.org_build_org_data_node(&store_text, &mut mapper, &syms, &cfg, granularity)?;
         let mut pctx = ParseCtx { buffer, text: &store_text, syms, cfg: &cfg, gran, nodes_built: 0, holes: Vec::new() };
         self.org_assemble_tree(&mut pctx, &mut mapper, beg_b..end_b, &headings, root)?;
-        let holes = pctx.holes.into_iter().rev().fold(Value::NIL, |tail, hole| self.cons(hole, tail));
+        let holes = self.org_node_list(pctx.holes)?;
         Ok(self.cons(root, holes))
     }
 
@@ -123,7 +123,7 @@ impl Leaf<'_> {
             stack.push((h.level, hl_node, kids));
         }
         self.org_pop_stack_to(&mut stack, &mut root_kids, 0)?;
-        let root_list = root_kids.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a));
+        let root_list = self.org_node_list(root_kids)?;
         self.org_set_node_children(root, root_list)
     }
 
@@ -135,7 +135,7 @@ impl Leaf<'_> {
     ) -> R<()> {
         while stack.last().is_some_and(|&(top, _, _)| top >= min_level) {
             if let Some((_, node, kids)) = stack.pop() {
-                let list = kids.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a));
+                let list = self.org_node_list(kids)?;
                 self.org_set_node_children(node, list)?;
                 match stack.last_mut() {
                     Some((_, _, parent_kids)) => parent_kids.push(node),
@@ -329,7 +329,7 @@ impl Leaf<'_> {
                 work.extend(self.org_fill_node(pctx, view, mapper, cache, &mut poll, elem, node, own)?);
                 child_nodes.push(node);
             }
-            let list = child_nodes.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a));
+            let list = self.org_node_list(child_nodes)?;
             self.org_set_node_children(parent, list)?;
         }
         Ok(true)
@@ -351,7 +351,7 @@ impl Leaf<'_> {
         if pctx.gran == Granularity::GreaterElement {
             return Ok(None);
         }
-        let below = |elems| Ok(Some(Pending { parent: node, elems, shared }));
+        let below = |elems: Vec<Element>| Ok((!elems.is_empty()).then_some(Pending { parent: node, elems, shared }));
         let contents = elem.contents_begin.zip(elem.contents_end);
         match elem.kind {
             ElementKind::PropertyDrawer { properties } => return below(properties),
@@ -453,7 +453,7 @@ impl Leaf<'_> {
             cells.push(cell);
             cur = rel_end;
         }
-        Ok(cells.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a)))
+        self.org_node_list(cells)
     }
 
     fn decode_granularity(&mut self, gran: Value) -> R<Granularity> {

@@ -81,17 +81,19 @@ pub(super) fn is_emphasis_border(b: u8) -> bool {
 }
 
 pub(super) fn try_statistics_cookie(bytes: &[u8], i: usize, base: usize) -> Option<(Object, usize)> {
-    let limit = (i + 15).min(bytes.len());
-    let close = memchr::memchr(b']', &bytes[i + 1..limit])?;
-    let inner = &bytes[i + 1..i + 1 + close];
-    if inner.is_empty() || inner.len() > 12 {
+    let digits = |from: usize| bytes[from..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let sign = i + 1 + digits(i + 1);
+    let close = match bytes.get(sign)? {
+        b'%' => sign - i,
+        b'/' => sign - i + digits(sign + 1),
+        _ => return None,
+    };
+    if bytes.get(i + 1 + close) != Some(&b']') {
         return None;
     }
+    let inner = &bytes[i + 1..i + 1 + close];
     let end = i + close + 2;
     if let Some(pct) = inner.strip_suffix(b"%") {
-        if !pct.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
         return Some((
             Object {
                 kind: ObjectKind::StatisticsCookie { is_percent: true, done: pct == b"100" },
@@ -103,9 +105,6 @@ pub(super) fn try_statistics_cookie(bytes: &[u8], i: usize, base: usize) -> Opti
     }
     let slash = memchr::memchr(b'/', inner)?;
     let (lhs, rhs) = (&inner[..slash], &inner[slash + 1..]);
-    if !lhs.iter().all(u8::is_ascii_digit) || !rhs.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
     let done = !lhs.is_empty() && lhs == rhs && rhs != b"0";
     Some((
         Object {

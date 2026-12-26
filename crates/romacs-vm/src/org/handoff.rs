@@ -4,7 +4,7 @@
 //! [`super::scanner_cache::ScanCache::hand_over`] gives up its whole section.
 #![forbid(unsafe_code)]
 
-use super::elements::{is_blank_line, is_clock_line, line_bounds, skip_indent, starts_with_ignore_ascii_case, trim_end_ws};
+use super::elements::{is_clock_line, line_bounds, skip_indent, starts_with_ignore_ascii_case, trim_end_ws};
 use super::{OrgInterrupted, OrgPoll};
 
 /// Whether only the Lisp parser reads `line` right: a border of a `table.el`
@@ -18,19 +18,14 @@ pub(super) fn needs_lisp(line: &[u8]) -> bool {
     }
 }
 
-/// Whether a line of `bytes` is blank but for a carriage return, which Lisp
-/// takes for text inside an element and for a blank line below it.
-pub(super) fn has_returned_blank(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {
-    let mut pos = 0;
-    while let Some(found) = memchr::memchr(b'\r', &bytes[pos..]) {
+/// Whether a line of `bytes` ends in a carriage return.  That is text to Lisp,
+/// so such a line is not blank, a rule or the end of a block there.
+pub(super) fn has_returned_line(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {
+    for at in memchr::memchr_iter(b'\r', bytes) {
         poll.tick()?;
-        let at = pos + found;
-        let begin = memchr::memrchr(b'\n', &bytes[pos..at]).map_or(pos, |newline| pos + newline + 1);
-        let (end, next) = line_bounds(bytes, at);
-        if is_blank_line(&bytes[begin..end]) {
+        if matches!(bytes.get(at + 1), None | Some(b'\n')) {
             return Ok(true);
         }
-        pos = next;
     }
     Ok(false)
 }
@@ -51,8 +46,8 @@ pub(super) fn has_colonless_end(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<
     Ok(false)
 }
 
-/// Whether a block's `name` can match others: Lisp looks for the end of a block
-/// in a list with the name as a regexp.
+/// Whether a block's `name` is a pattern for others: Lisp looks for the end of
+/// a block in a list with the name as a regexp.
 pub(super) fn is_pattern(name: &[u8]) -> bool {
     name.iter().any(|b| b".*+?[^$\\".contains(b))
 }

@@ -425,20 +425,15 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
     }
 
     fn try_citation(&mut self, i: usize) -> Result<Option<(Object, usize)>, OrgInterrupted> {
+        let rest = &self.bytes[i + 5..];
+        // Up to the next bracket only: a line can hold any number of openers.
+        let Some(colon) = memchr::memchr3(b':', b'[', b']', rest).filter(|&at| at != 1 && rest[at] == b':') else {
+            return Ok(None);
+        };
         let Some(close) = self.match_bracket(i)? else {
             return Ok(None);
         };
-        let inner = &self.bytes[i + 5..close];
-        let Some(colon) = memchr::memchr(b':', inner) else {
-            return Ok(None);
-        };
-        let style = if colon > 1 && inner[0] == b'/' {
-            Some((self.base + i + 6)..(self.base + i + 5 + colon))
-        } else if colon == 0 {
-            None
-        } else {
-            return Ok(None);
-        };
+        let style = (colon > 0).then(|| (self.base + i + 6)..(self.base + i + 5 + colon));
         let body = (self.base + i + 5 + colon + 1)..(self.base + close);
         if !self.bytes[(body.start - self.base)..(body.end - self.base)].contains(&b'@') {
             return Ok(None);

@@ -16,7 +16,7 @@ use super::elements::{
     parse_property_line, parse_src_header, skip_indent, split_first_word, trim_end_ws, trimmed_range,
 };
 use super::headline::{headline_level, parse_headline};
-use super::handoff::{has_returned_blank, needs_lisp};
+use super::handoff::{has_returned_line, needs_lisp};
 use super::list_rows::{descend_list, parse_plain_list};
 use super::scanner_cache::{ScanCache, find_block_close, find_drawer_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_table};
@@ -172,7 +172,7 @@ pub(crate) fn parse_section_elements(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Element>, OrgInterrupted> {
-    if has_returned_blank(bytes, poll)? {
+    if has_returned_line(bytes, poll)? {
         cache.hand_over();
         return Ok(Vec::new());
     }
@@ -548,7 +548,11 @@ fn build_block_kind(
             (ElementKind::ExampleBlock { switches, value: val }, None)
         }
         IndexedBlockKind::Export => {
-            let backend = trimmed_range(rest, rest_base).unwrap_or(rest_base..rest_base);
+            // Lisp sees no backend in more than one word.
+            let backend = match split_first_word(rest, rest_base) {
+                (backend, None) => backend,
+                _ => None,
+            };
             (ElementKind::ExportBlock { backend, value: val }, None)
         }
         IndexedBlockKind::Dynamic => {

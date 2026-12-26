@@ -195,6 +195,10 @@ pub(super) fn find_block_close(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<(usize, usize)>, OrgInterrupted> {
+    if !name.is_ascii() {
+        // Lisp ignores the case of all letters.
+        cache.hand_over();
+    }
     if let Some(ref idx) = cache.block_ends {
         poll.tick()?;
         return Ok(idx.find_close(start, end_limit, kind, name));

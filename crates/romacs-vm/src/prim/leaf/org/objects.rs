@@ -478,7 +478,7 @@ impl Leaf<'_> {
         if cursor < end_abs {
             items.push(self.org_plain_text(view.sub(&(cursor..end_abs)), syms.k_parent, parent)?);
         }
-        Ok(Some(items.into_iter().rev().fold(Value::NIL, |acc, v| self.cons(v, acc))))
+        Ok(Some(self.org_node_list(items)?))
     }
 
     pub(super) fn org_plain_text(&mut self, bytes: &[u8], k_parent: Value, parent: Value) -> R<Value> {
@@ -531,13 +531,13 @@ fn ends_with_ignore_ascii_case(text: &[u8], end: &[u8]) -> bool {
     text.len().checked_sub(end.len()).is_some_and(|at| text[at..].eq_ignore_ascii_case(end))
 }
 
-/// Whether `text` holds two dollars, or a link and an escaped bracket.
+/// Whether `text` holds two dollars, a diary timestamp, or a link and an escaped bracket.
 fn is_for_lisp(text: &[u8]) -> bool {
     let (mut dollars, mut escape) = (0, false);
-    for at in memchr::memchr2_iter(b'$', b'\\', text) {
+    for at in memchr::memchr3_iter(b'$', b'\\', b'<', text) {
         dollars += usize::from(text[at] == b'$');
         escape |= text[at..].starts_with(b"\\]");
-        if dollars > 1 {
+        if dollars > 1 || text[at..].starts_with(b"<%%(") {
             return true;
         }
     }
