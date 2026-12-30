@@ -2,7 +2,7 @@
 use super::{Primitive, Result, Value, Vm, prim, symbols::MacroCell};
 
 impl Vm {
-    pub(super) fn bootstrap_primitive(&mut self, p: Primitive, start: usize, n: usize) -> Result<Value> {
+    pub(super) fn bootstrap_primitive<const ENGINE: bool>(&mut self, p: Primitive, start: usize, n: usize) -> Result<Value> {
         use Primitive as Op;
         match (p, &self.mutator.stack[start..start + n]) {
             (Op::List, _) => Ok(self.list_from_stack(start, n)),
@@ -20,20 +20,27 @@ impl Vm {
                 Ok(Value::from_bool(self.tracked_and_bound(slot) || self.variable_value(slot)? != Value::UNBOUND))
             }
             (Op::Stringp, &[value]) => Ok(Value::from_bool(self.str_view(value).is_some())),
-            (Op::Member, &[item, list]) => self.bootstrap_member(item, list),
+            (Op::Member, &[item, list]) => self.bootstrap_member::<ENGINE>(item, list),
             _ => Err("wrong primitive arity".into()),
         }
     }
 
-    fn bootstrap_member(&mut self, item: Value, mut tail: Value) -> Result<Value> {
+    fn bootstrap_member<const ENGINE: bool>(&mut self, item: Value, mut tail: Value) -> Result<Value> {
         let mut walk = crate::tails::TailWalk::new(tail);
         while tail != Value::NIL {
             let (car, cdr) = self.cons_pair(tail)?;
-            if self.inside_quit_scope(|vm| vm.equal_primitive(item, car))? { return Ok(tail); }
+            let matched = if ENGINE {
+                self.inside_quit_scope(|vm| vm.equal_primitive(item, car))?
+            } else if self.mutator.native_quit {
+                self.equal_primitive(item, car)?
+            } else {
+                self.equal_text(item, car)?
+            };
+            if matched { return Ok(tail); }
             tail = cdr;
             let steps = walk.checked_step(tail).map_err(|_| "circular list")?;
             if crate::tails::tail_poll_due(steps) {
-                self.kernel_poll::<true>()?;
+                self.kernel_poll::<ENGINE>()?;
             }
         }
         Ok(Value::NIL)
@@ -114,7 +121,7 @@ mod tests {
 
     fn defalias(vm: &mut Vm, args: &[Value]) -> Result<Value> {
         vm.mutator.stack.enter_kernel(args);
-        let result = vm.bootstrap_primitive(Primitive::Defalias, 0, args.len());
+        let result = vm.bootstrap_primitive::<false>(Primitive::Defalias, 0, args.len());
         vm.mutator.stack.leave_kernel();
         result
     }
@@ -142,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_member_detects_cycles_and_polls_quit() {
+    fn bootstrap_member_detects_cycles_and_respects_quit_scope() {
         let mut vm = Vm::new();
         let signal = std::sync::Arc::new(crate::quit::QuitSignal::new());
         vm.share_quit_signal(signal.clone());
@@ -151,9 +158,15 @@ mod tests {
         let long = vm.eval_source_raw("(make-list 10000 'a)").unwrap();
         let missing = vm.intern("missing");
         assert!(signal.interrupt());
-        assert_eq!(vm.bootstrap_member(missing, cyc), Err("circular list".into()));
+        assert_eq!(vm.bootstrap_member::<true>(missing, cyc), Err("circular list".into()));
         assert!(signal.due(), "cycle check precedes poll");
-        assert_eq!(vm.bootstrap_member(missing, long).err().as_deref(), Some(crate::quit::ESCAPED));
+        // ENGINE = false / outside_quit_scope completes without quitting or leaving an escape.
+        assert_eq!(vm.outside_quit_scope(|vm| vm.bootstrap_member::<false>(missing, long)), Ok(Value::NIL));
+        assert!(signal.due());
+        assert!(vm.take_escape().is_none());
+        // ENGINE = true quits cleanly.
+        assert_eq!(vm.bootstrap_member::<true>(missing, long).err().as_deref(), Some(crate::quit::ESCAPED));
         assert!(!signal.due());
+        assert!(vm.take_escape().is_some());
     }
 }

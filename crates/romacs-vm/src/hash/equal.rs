@@ -7,16 +7,19 @@ use std::ops::{ControlFlow::{self, Break, Continue}, Range};
 
 /// Per-walk state extending `Walk` with optional polling during
 /// `Mode::IncludingProperties` (for the standalone `equal-including-properties`
-/// primitive; hash-table comparisons never quit).
+/// primitive; hash-table comparisons never quit) and mode-isolated cycle sets
+/// so plain-`equal` comparisons inside text properties never pollute outer
+/// `equal-including-properties` cycle tracking.
 struct EqualWalk {
     walk: Walk,
+    prop_seen: Option<rustc_hash::FxHashSet<(u64, u64)>>,
     poll_including_props: bool,
     prop_steps: usize,
 }
 
 impl EqualWalk {
     fn new(mode: Mode, poll_including_props: bool) -> Self {
-        Self { walk: Walk::new(mode), poll_including_props, prop_steps: 0 }
+        Self { walk: Walk::new(mode), prop_seen: None, poll_including_props, prop_steps: 0 }
     }
 
     #[inline]
@@ -26,7 +29,11 @@ impl EqualWalk {
 
     #[inline]
     fn seen_pair(&mut self, a: Value, b: Value) -> bool {
-        self.walk.seen_pair(a, b)
+        if self.including_properties() {
+            !self.prop_seen.get_or_insert_default().insert((a.0, b.0))
+        } else {
+            self.walk.seen_pair(a, b)
+        }
     }
 
     #[inline]
@@ -504,6 +511,29 @@ mod tests {
                 (while (< i 210) (setq v1 (vector v1) v2 (vector v2) i (1+ i)))
                 (put-text-property 0 1 'deep v1 a) (put-text-property 0 1 'deep v2 b)
                 (condition-case nil (equal-including-properties a b) (error 'overflow)))", "overflow"),
+            // Cross-mode seen-set isolation (vector): plain-equal property value
+            // at depth > 10 must not poison outer equal-including-properties.
+            ("(let* ((z1 (copy-sequence \"z\"))
+                     (inner1 (progn (put-text-property 0 1 'face 'bold z1) (vector z1)))
+                     (inner2 (vector \"z\"))
+                     (s1 (copy-sequence \"x\"))
+                     (s2 (copy-sequence \"x\"))
+                     (a (progn (put-text-property 0 1 'p inner1 s1) (put-text-property 0 1 'p inner2 s2) (vector s1 inner1)))
+                     (b (vector s2 inner2))
+                     (i 0))
+                (while (< i 11) (setq a (vector a) b (vector b) i (1+ i)))
+                (equal-including-properties a b))", "nil"),
+            // Cross-mode seen-set isolation (list): same repro with nested lists.
+            ("(let* ((z1 (copy-sequence \"z\"))
+                     (inner1 (progn (put-text-property 0 1 'face 'bold z1) (list z1)))
+                     (inner2 (list \"z\"))
+                     (s1 (copy-sequence \"x\"))
+                     (s2 (copy-sequence \"x\"))
+                     (a (progn (put-text-property 0 1 'p inner1 s1) (put-text-property 0 1 'p inner2 s2) (list s1 inner1)))
+                     (b (list s2 inner2))
+                     (i 0))
+                (while (< i 11) (setq a (list a) b (list b) i (1+ i)))
+                (equal-including-properties a b))", "nil"),
         ] {
             assert_eq!(vm.eval_source(form).unwrap().display().unwrap(), expected, "{form}");
         }

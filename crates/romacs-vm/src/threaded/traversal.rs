@@ -28,7 +28,7 @@ impl Vm {
             _ => "circular list".into(),
         })
     }
-    pub(crate) fn traversal_primitive(
+    pub(crate) fn traversal_primitive<const ENGINE: bool>(
         &mut self,
         p: Primitive,
         start: usize,
@@ -48,10 +48,14 @@ impl Vm {
         } else {
             Value::NIL
         };
-        self.traversal(p, x, y)
+        self.traversal_mode::<ENGINE>(p, x, y)
     }
-    #[inline(always)]
+    #[inline]
     pub(crate) fn traversal(&mut self, p: Primitive, x: Value, y: Value) -> Result<Value> {
+        self.traversal_mode::<false>(p, x, y)
+    }
+    #[inline]
+    pub(crate) fn traversal_mode<const ENGINE: bool>(&mut self, p: Primitive, x: Value, y: Value) -> Result<Value> {
         use Primitive::{Assq, Car, Cdr, Eq, Memq, Nth, Null, Setcar, Setcdr};
         match p {
             Null => Ok(Value::from_bool(x == Value::NIL)),
@@ -72,13 +76,13 @@ impl Vm {
                 }
                 Ok(y)
             }
-            Nth => nth(self, x, y),
-            Memq | Assq => self.search_list_polled(p, x, y),
+            Nth => nth::<ENGINE>(self, x, y),
+            Memq | Assq => self.search_list_polled::<ENGINE>(p, x, y),
             _ => unreachable!("traversal dispatch"),
         }
     }
 
-    fn search_list_polled(&mut self, p: Primitive, key: Value, mut tail: Value) -> Result<Value> {
+    fn search_list_polled<const ENGINE: bool>(&mut self, p: Primitive, key: Value, mut tail: Value) -> Result<Value> {
         let mut walk = crate::tails::TailWalk::new(tail);
         while tail != Value::NIL {
             let (item, next) = self.cons_pair(tail)?;
@@ -90,14 +94,14 @@ impl Vm {
             tail = next;
             let steps = walk.checked_step(tail).map_err(|_| "circular list")?;
             if crate::tails::tail_poll_due(steps) {
-                self.kernel_poll::<true>()?;
+                self.kernel_poll::<ENGINE>()?;
             }
         }
         Ok(Value::NIL)
     }
 }
 
-fn nth(vm: &mut Vm, index: Value, list: Value) -> Result<Value> {
+fn nth<const ENGINE: bool>(vm: &mut Vm, index: Value, list: Value) -> Result<Value> {
     let count = match vm.bigint_value(index).filter(|_| index.integer_value().is_none()) {
         Some(big) => prim::prims::fns::big_nth_count(&big, list, |t| vm.cons_pair(t).ok().map(|p| p.1)),
         None => index.as_integer()?.max(0).cast_unsigned(),
@@ -124,7 +128,7 @@ fn nth(vm: &mut Vm, index: Value, list: Value) -> Result<Value> {
             }
             steps += 1;
             if crate::tails::tail_poll_due(steps) {
-                vm.kernel_poll::<true>()?;
+                vm.kernel_poll::<ENGINE>()?;
             }
         }
     }
@@ -421,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn traversal_kernels_stop_and_cold_paths_quit_on_long_lists() {
+    fn traversal_kernels_stop_and_cold_paths_respect_quit_scope() {
         let mut vm = Vm::new();
         let signal = Arc::new(QuitSignal::new());
         vm.share_quit_signal(signal.clone());
@@ -429,17 +433,26 @@ mod tests {
         let list = vm.eval_source_raw("(make-list 10000 'a)").unwrap();
         let alist = vm.eval_source_raw("(make-list 10000 '(a . 1))").unwrap();
         let missing = vm.intern("missing");
+        let big = Value::expect_fixnum(10000);
         assert!(signal.interrupt());
         assert_eq!(vm.list_length_kernel(list), Value::UNBOUND);
         assert_eq!(vm.member_kernel(missing, list), Value::UNBOUND);
         assert_eq!(super::plist_get_eq(&vm, list, missing), Value::UNBOUND);
         assert_eq!(super::search_list_fast(&vm, Primitive::Memq, missing, list), Value::UNBOUND);
-        assert_eq!(vm.traversal(Primitive::Memq, missing, list).err().as_deref(), Some(crate::quit::ESCAPED));
-        assert!(!signal.due());
-        assert!(signal.interrupt());
-        assert_eq!(vm.traversal(Primitive::Assq, missing, alist).err().as_deref(), Some(crate::quit::ESCAPED));
-        assert!(signal.interrupt());
-        let big = Value::expect_fixnum(10000);
-        assert_eq!(vm.traversal(Primitive::Nth, big, list).err().as_deref(), Some(crate::quit::ESCAPED));
+        // ENGINE = false / outside_quit_scope completes without quitting or leaving an escape.
+        for (p, x, y) in [(Primitive::Memq, missing, list), (Primitive::Assq, missing, alist), (Primitive::Nth, big, list)] {
+            let out = vm.outside_quit_scope(|vm| vm.traversal_mode::<false>(p, x, y));
+            assert_eq!(out, Ok(Value::NIL), "{p:?} outside_quit_scope");
+            assert!(signal.due(), "{p:?} leaves press pending");
+            assert!(vm.take_escape().is_none(), "{p:?} leaves no dangling escape");
+        }
+        // ENGINE = true quits cleanly on each primitive.
+        for (p, x, y) in [(Primitive::Memq, missing, list), (Primitive::Assq, missing, alist), (Primitive::Nth, big, list)] {
+            if !signal.due() { assert!(signal.interrupt()); }
+            let out = vm.traversal_mode::<true>(p, x, y);
+            assert_eq!(out.err().as_deref(), Some(crate::quit::ESCAPED), "{p:?} ENGINE=true");
+            assert!(!signal.due(), "{p:?} consumes press");
+            assert!(vm.take_escape().is_some(), "{p:?} leaves escape for engine");
+        }
     }
 }
