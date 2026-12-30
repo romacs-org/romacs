@@ -2,6 +2,7 @@
 //! `Fassoc` and `Fdelete`, and data.c `Fnlistp`.
 use super::{Fault, Leaf, Next, Out, Step, Value};
 pub(super) use crate::tails::next_tail;
+use crate::tails::tail_poll_due;
 
 defsubr! { name = "assoc", gnu = "fns.c:2006", effect = Calls,
 fn assoc(cx, key: Value, alist: Value; optional testfn: Value) -> Next {
@@ -50,6 +51,7 @@ fn assoc_scan(cx: &mut Leaf<'_>, key: Value, alist: Value, testfn: Value,
             }
         }
         (tail, tortoise, steps) = for_each_tail_step(cx, tail, tortoise, steps)?;
+        if tail_poll_due(steps) { cx.quittable(Leaf::native_poll)?; }
     }
     // CHECK_LIST_END (tail, alist): GNU names the whole list.
     if tail != Value::NIL { return Err(Fault::Wrong("listp", alist)); }
@@ -99,34 +101,55 @@ pub(super) fn delete_equal(cx: &mut Leaf<'_>, elt: Value, seq: Value) -> Out {
     }
     if let Ok(items) = cx.vector_values(seq) {
         let mut kept = Vec::with_capacity(items.len());
-        for &item in &items {
+        for (i, &item) in items.iter().enumerate() {
+            if i > 0 && i.is_multiple_of(4096) { cx.quittable(Leaf::native_poll)?; }
             // GNU compares (equal (aref SEQ i) ELT) here, ELT second.
             if !equal(cx, item, elt)? { kept.push(item); }
         }
         return Ok(if kept.len() == items.len() { seq } else { cx.vector(&kept) });
     }
-    if let Ok(string) = cx.string_view(seq) {
-        // !CHARACTERP (elt): nothing can match, SEQ itself is returned.
-        let Some(target) = elt.integer_value()
-            .filter(|c| (0..=i64::from(crate::lstring::MAX_CHAR)).contains(c)) else {
-            return Ok(seq);
-        };
-        let bytes = string.bytes();
-        let mut kept = Vec::with_capacity(bytes.len());
-        let (mut at, mut removed) = (0, false);
-        while at < bytes.len() {
-            // STRING_CHAR on multibyte storage, the raw byte on unibyte.
-            let (c, width) = if string.is_multibyte() {
-                crate::lstring::string_char(&bytes[at..])
-            } else {
-                (u32::from(bytes[at]), 1)
-            };
-            if i64::from(c) == target { removed = true; } else { kept.extend_from_slice(&bytes[at..at + width]); }
-            at += width;
-        }
-        return Ok(if removed { cx.make_string(kept, string.is_multibyte()) } else { seq });
+    if cx.string_view(seq).is_ok() {
+        return delete_from_string(cx, elt, seq);
     }
     Err(Fault::Wrong("sequencep", seq))
+}
+
+fn delete_string_scan(cx: &Leaf<'_>, seq: Value, target: i64, stop: &crate::quit::NativeStop) -> Option<(bool, Vec<u8>, bool)> {
+    let string = cx.string_view(seq).ok()?;
+    let (bytes, multibyte) = (string.bytes(), string.is_multibyte());
+    let mut kept = Vec::with_capacity(bytes.len());
+    let (mut at, mut removed, mut steps) = (0, false, crate::quit::Steps::default());
+    while at < bytes.len() {
+        if steps.tick() && stop.due() { return None; }
+        // STRING_CHAR on multibyte storage, the raw byte on unibyte.
+        let (c, width) = if multibyte {
+            crate::lstring::string_char(&bytes[at..])
+        } else {
+            (u32::from(bytes[at]), 1)
+        };
+        if i64::from(c) == target { removed = true; } else { kept.extend_from_slice(&bytes[at..at + width]); }
+        at += width;
+    }
+    Some((removed, kept, multibyte))
+}
+
+fn delete_from_string(cx: &mut Leaf<'_>, elt: Value, seq: Value) -> Out {
+    // !CHARACTERP (elt): nothing can match, SEQ itself is returned.
+    let Some(target) = elt.integer_value()
+        .filter(|c| (0..=i64::from(crate::lstring::MAX_CHAR)).contains(c)) else {
+        return Ok(seq);
+    };
+    let (removed, kept, multibyte) = cx.quittable(|cx| {
+        let mut stop = cx.native_stop();
+        loop {
+            if let Some(built) = delete_string_scan(cx, seq, target, &stop) {
+                return Ok(built);
+            }
+            cx.native_poll()?;
+            stop = crate::quit::NativeStop::never();
+        }
+    })?;
+    Ok(if removed { cx.make_string(kept, multibyte) } else { seq })
 }
 
 fn delete_from_list(cx: &mut Leaf<'_>, elt: Value, mut seq: Value) -> Out {
@@ -138,21 +161,45 @@ fn delete_from_list(cx: &mut Leaf<'_>, elt: Value, mut seq: Value) -> Out {
             previous = tail;
         }
         (tail, tortoise, steps) = for_each_tail_step(cx, tail, tortoise, steps)?;
+        if tail_poll_due(steps) {
+            // FOR_EACH_TAIL's maybe_quit: what was deleted stays deleted.
+            cx.quittable(Leaf::native_poll)?;
+        }
     }
     // CHECK_LIST_END (tail, seq): SEQ as already shortened by the walk.
     if tail != Value::NIL { return Err(Fault::Wrong("listp", seq)); }
     Ok(seq)
 }
 
-defsubr! { name = "equal-including-properties", gnu = "fns.c:2822", effect = Reads,
-fn equal_including_properties(cx, o1: Value, o2: Value) {
-    let same = cx.equal_including_properties(o1, o2).map_err(|e| match e {
+fn equal_props_fault(e: crate::hash::HashFault) -> Fault {
+    match e {
         crate::hash::HashFault::Wrong(p, v) => Fault::Wrong(p, v),
         crate::hash::HashFault::Error(m, _) => Fault::Error(m.into()),
         crate::hash::HashFault::Internal(m) => Fault::Error(m),
         _ => Fault::Error("equal-including-properties failed".into()),
-    })?;
-    Ok(Value::from_bool(same))
+    }
+}
+
+defsubr! { name = "equal-including-properties", gnu = "fns.c:2822", effect = Reads,
+fn equal_including_properties(cx, o1: Value, o2: Value) {
+    cx.quittable(|cx| {
+        let mut polled = true;
+        loop {
+            let result = if polled {
+                cx.vm_mut().equal_including_properties_polled(o1, o2)
+            } else {
+                cx.equal_including_properties(o1, o2)
+            };
+            match result {
+                Ok(same) => return Ok(Value::from_bool(same)),
+                Err(crate::hash::HashFault::Stopped) => {
+                    cx.native_poll()?;
+                    polled = false;
+                }
+                Err(e) => return Err(equal_props_fault(e)),
+            }
+        }
+    })
 }}
 
 #[test]
@@ -177,4 +224,46 @@ fn assoc_counts_the_cdr_left_by_a_collecting_predicate() -> crate::Result<()> {
     assert_eq!(vm.eval_source(form)?.display()?, "(4 t)");
     assert!(vm.heap_stats().collections > 0);
     Ok(())
+}
+
+#[cfg(test)]
+mod quit_tests {
+    use crate::{Vm, prim::{Body, Fault, Leaf, generated}, quit::QuitSignal};
+    use std::sync::Arc;
+
+    #[test]
+    fn assoc_and_delete_poll_quit_and_keep_list_valid() {
+        let mut vm = Vm::new();
+        let signal = Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let quit = vm.intern("quit");
+        let missing = vm.intern("missing");
+        let alist = vm.eval_source_raw("(make-list 10000 '(a . 1))").unwrap();
+        let list = vm.eval_source_raw("(make-list 10000 'a)").unwrap();
+        let vec = vm.eval_source_raw("(make-vector 10000 'a)").unwrap();
+        let text = vm.eval_source_raw("(make-string 10000 ?a)").unwrap();
+        let ch = crate::Value::expect_fixnum(i64::from(b'z'));
+
+        let Body::Call(assoc_f) = generated(vm.eval_source_raw("(symbol-function 'assoc)").unwrap()).unwrap().body else { panic!("assoc") };
+        assert!(signal.interrupt());
+        let res = assoc_f(&mut Leaf::new(&mut vm), &[missing, alist]);
+        assert!(matches!(res, Err(Fault::Signal(c, _)) if c == quit));
+        assert!(!signal.due());
+
+        let Body::Leaf(del_f) = generated(vm.eval_source_raw("(symbol-function 'delete)").unwrap()).unwrap().body else { panic!("delete") };
+        for (elt, seq) in [(missing, list), (missing, vec), (ch, text)] {
+            assert!(signal.interrupt());
+            let res = del_f(&mut Leaf::new(&mut vm), &[elt, seq]);
+            assert!(matches!(res, Err(Fault::Signal(c, _)) if c == quit));
+            assert!(!signal.due());
+        }
+        // Destructive delete mid-walk still leaves a valid proper list.
+        let half = vm.eval_source_raw("(let ((l (make-list 10000 'a))) (setcar l 'keep) l)").unwrap();
+        let target = vm.intern("a");
+        assert!(signal.interrupt());
+        let res = del_f(&mut Leaf::new(&mut vm), &[target, half]);
+        assert!(matches!(res, Err(Fault::Signal(c, _)) if c == quit));
+        assert!(matches!(vm.gnu_tails(half), crate::tails::TailEnd::Proper(n) if n > 0 && n < 10000));
+    }
 }

@@ -25,14 +25,16 @@ impl Vm {
         }
     }
 
-    fn bootstrap_member(&self, item: Value, mut tail: Value) -> Result<Value> {
-        let mut steps = 0;
+    fn bootstrap_member(&mut self, item: Value, mut tail: Value) -> Result<Value> {
+        let mut walk = crate::tails::TailWalk::new(tail);
         while tail != Value::NIL {
             let (car, cdr) = self.cons_pair(tail)?;
-            if self.equal_text(item, car)? { return Ok(tail); }
+            if self.inside_quit_scope(|vm| vm.equal_primitive(item, car))? { return Ok(tail); }
             tail = cdr;
-            steps += 1;
-            if steps > self.list_limit() { return Err("circular list".into()); }
+            let steps = walk.checked_step(tail).map_err(|_| "circular list")?;
+            if crate::tails::tail_poll_due(steps) {
+                self.kernel_poll::<true>()?;
+            }
         }
         Ok(Value::NIL)
     }
@@ -137,5 +139,21 @@ mod tests {
             assert_eq!(vm.slots[slot].macro_cell, cell);
             assert_eq!(vm.slots[slot].function, alias);
         }
+    }
+
+    #[test]
+    fn bootstrap_member_detects_cycles_and_polls_quit() {
+        let mut vm = Vm::new();
+        let signal = std::sync::Arc::new(crate::quit::QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let cyc = vm.eval_source_raw("(let ((x (list 'a 'b))) (setcdr (cdr x) x) x)").unwrap();
+        let long = vm.eval_source_raw("(make-list 10000 'a)").unwrap();
+        let missing = vm.intern("missing");
+        assert!(signal.interrupt());
+        assert_eq!(vm.bootstrap_member(missing, cyc), Err("circular list".into()));
+        assert!(signal.due(), "cycle check precedes poll");
+        assert_eq!(vm.bootstrap_member(missing, long).err().as_deref(), Some(crate::quit::ESCAPED));
+        assert!(!signal.due());
     }
 }

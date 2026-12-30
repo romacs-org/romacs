@@ -73,25 +73,39 @@ impl Vm {
                 Ok(y)
             }
             Nth => nth(self, x, y),
-            Memq | Assq => search_list(p, y, self.list_limit(), |v| self.cons_pair(v),
-                |v| self.lisp_eq(v, x), || "circular list".into()),
+            Memq | Assq => self.search_list_polled(p, x, y),
             _ => unreachable!("traversal dispatch"),
         }
     }
+
+    fn search_list_polled(&mut self, p: Primitive, key: Value, mut tail: Value) -> Result<Value> {
+        let mut walk = crate::tails::TailWalk::new(tail);
+        while tail != Value::NIL {
+            let (item, next) = self.cons_pair(tail)?;
+            if p == Primitive::Memq {
+                if self.lisp_eq(item, key) { return Ok(tail); }
+            } else if item.tag_is(3) && self.lisp_eq(self.cons_pair(item)?.0, key) {
+                return Ok(item);
+            }
+            tail = next;
+            let steps = walk.checked_step(tail).map_err(|_| "circular list")?;
+            if crate::tails::tail_poll_due(steps) {
+                self.kernel_poll::<true>()?;
+            }
+        }
+        Ok(Value::NIL)
+    }
 }
 
-fn nth(vm: &Vm, index: Value, list: Value) -> Result<Value> {
+fn nth(vm: &mut Vm, index: Value, list: Value) -> Result<Value> {
     let count = match vm.bigint_value(index).filter(|_| index.integer_value().is_none()) {
         Some(big) => prim::prims::fns::big_nth_count(&big, list, |t| vm.cons_pair(t).ok().map(|p| p.1)),
         None => index.as_integer()?.max(0).cast_unsigned(),
     };
     let mut tail = list;
-    // Brent's cycle detector is needed only for counts larger than
-    // the heap's possible proper-list length. Reduce the remaining
-    // count modulo the cycle, rather than rejecting a valid nth.
-    let mut anchor = tail;
-    let mut power = 1u64;
-    let mut period = 0u64;
+    // Brent's cycle detector activates past GNU's SMALL_LIST_LEN_MAX (127),
+    // reducing the remaining count modulo the cycle rather than rejecting a valid nth.
+    let (mut anchor, mut power, mut period, mut steps) = (tail, 1u64, 0u64, 0i64);
     let mut remaining = count;
     while remaining != 0 {
         if tail == Value::NIL {
@@ -99,7 +113,7 @@ fn nth(vm: &Vm, index: Value, list: Value) -> Result<Value> {
         }
         tail = vm.cons_pair(tail)?.1;
         remaining -= 1;
-        if count > vm.list_limit() as u64 {
+        if count > 127 {
             period += 1;
             if tail == anchor {
                 remaining %= period;
@@ -107,6 +121,10 @@ fn nth(vm: &Vm, index: Value, list: Value) -> Result<Value> {
                 anchor = tail;
                 power = power.saturating_mul(2);
                 period = 0;
+            }
+            steps += 1;
+            if crate::tails::tail_poll_due(steps) {
+                vm.kernel_poll::<true>()?;
             }
         }
     }
@@ -117,47 +135,77 @@ fn nth(vm: &Vm, index: Value, list: Value) -> Result<Value> {
     })
 }
 
-/// memq returns the matching tail, assq its first pair. The fast path
-/// declines malformed lists and positioned symbols, leaving diagnosis
-/// and symbol comparison to the primitive.
-#[inline]
-fn search_list<E>(
-    p: Primitive,
-    mut tail: Value,
-    limit: usize,
-    read: impl Fn(Value) -> std::result::Result<(Value, Value), E>,
-    matches: impl Fn(Value) -> bool,
-    circular: impl FnOnce() -> E,
-) -> std::result::Result<Value, E> {
-    let mut steps = 0;
+#[cold]
+#[inline(never)]
+fn search_list_long(vm: &Vm, p: Primitive, key: Value, mut tail: Value) -> Value {
+    let (mut tortoise, mut steps) = (tail, 0i64);
     while tail != Value::NIL {
-        let (item, next) = read(tail)?;
+        let Some((item, next)) = pair(vm, tail) else { return Value::UNBOUND };
         if p == Primitive::Memq {
-            if matches(item) { return Ok(tail); }
-        } else if item.tag_is(3) && matches(read(item)?.0) {
-            return Ok(item);
+            if item == key { return tail; }
+        } else if item.tag_is(3) {
+            let Some((head, _)) = pair(vm, item) else { return Value::UNBOUND };
+            if head == key { return item; }
         }
         tail = next;
+        if tail == tortoise { return Value::UNBOUND; }
         steps += 1;
-        if steps > limit { return Err(circular()); }
+        if crate::tails::tail_poll_due(steps) {
+            if steps.cast_unsigned().is_power_of_two() { tortoise = tail; }
+            if vm.own_stop_due() { return Value::UNBOUND; }
+        }
     }
-    Ok(Value::NIL)
+    Value::NIL
+}
+
+/// memq returns the matching tail, assq its first pair. Short lists stay
+/// branch-minimal; longer walks, cycles, quit stops and positioned symbols
+/// hand off to the cold Brent/polled path.
+#[inline]
+fn search_list_fast(vm: &Vm, p: Primitive, key: Value, mut tail: Value) -> Value {
+    for _ in 0..32 {
+        if tail == Value::NIL { return Value::NIL; }
+        let Some((item, next)) = pair(vm, tail) else { return Value::UNBOUND };
+        if p == Primitive::Memq {
+            if item == key { return tail; }
+        } else if item.tag_is(3) {
+            let Some((head, _)) = pair(vm, item) else { return Value::UNBOUND };
+            if head == key { return item; }
+        }
+        tail = next;
+    }
+    search_list_long(vm, p, key, tail)
 }
 
 impl Vm {
-    /// The length of the proper list LIST, else UNBOUND: a dotted or
-    /// circular list is the primitive's to report.
+    /// The length of the proper list LIST, else UNBOUND: a dotted, circular
+    /// or quit-interrupted list is the primitive's to handle.
     #[inline(never)]
     pub(super) fn list_length_kernel(&self, list: Value) -> Value {
-        let (mut tail, mut length, limit) = (list, 0usize, self.list_limit());
+        let mut tail = list;
+        for length in 0i64..32 {
+            let Some((_, next)) = pair(self, tail) else {
+                return if tail == Value::NIL { Value::fixnum(length).unwrap_or(Value::UNBOUND) } else { Value::UNBOUND };
+            };
+            tail = next;
+        }
+        self.list_length_long(tail, 32)
+    }
+    #[cold]
+    #[inline(never)]
+    fn list_length_long(&self, mut tail: Value, mut length: i64) -> Value {
+        let (mut tortoise, mut steps) = (tail, 0i64);
         while let Some((_, next)) = pair(self, tail) {
             tail = next;
+            if tail == tortoise { return Value::UNBOUND; }
             length += 1;
-            if length > limit {
-                return Value::UNBOUND;
+            steps += 1;
+            if crate::tails::tail_poll_due(steps) {
+                if steps.cast_unsigned().is_power_of_two() { tortoise = tail; }
+                if self.own_stop_due() { return Value::UNBOUND; }
             }
         }
-        if tail == Value::NIL { Value::integer(length).unwrap_or(Value::UNBOUND) } else { Value::UNBOUND }
+        if tail == Value::NIL { Value::fixnum(length).unwrap_or(Value::UNBOUND) } else { Value::UNBOUND }
     }
     /// `nthcdr` of a count below GNU's `SMALL_LIST_LEN_MAX` on a plain walk,
     /// else UNBOUND.
@@ -177,7 +225,7 @@ impl Vm {
     /// `member` over a proper list, else UNBOUND.
     #[inline(never)]
     pub(super) fn member_kernel(&self, element: Value, list: Value) -> Value {
-        let (mut tail, mut steps, limit) = (list, 0usize, self.list_limit());
+        let (mut tail, mut tortoise, mut steps) = (list, list, 0i64);
         while let Some((item, next)) = pair(self, tail) {
             match self.equal_kernel(element, item) {
                 Value::TRUE => return tail,
@@ -185,9 +233,11 @@ impl Vm {
                 _ => {}
             }
             tail = next;
+            if tail == tortoise { return Value::UNBOUND; }
             steps += 1;
-            if steps > limit {
-                return Value::UNBOUND;
+            if crate::tails::tail_poll_due(steps) {
+                if steps.cast_unsigned().is_power_of_two() { tortoise = tail; }
+                if self.own_stop_due() { return Value::UNBOUND; }
             }
         }
         if tail == Value::NIL { Value::NIL } else { Value::UNBOUND }
@@ -229,7 +279,7 @@ pub(super) fn pair(vm: &Vm, value: Value) -> Option<(Value, Value)> {
 }
 #[inline(always)]
 fn kernel<const P: usize>(vm: &Vm, x: Value, y: Value) -> Option<Value> {
-    use Primitive::{Assq, Car, Cdr, Memq, Nth};
+    use Primitive::{Car, Cdr, Nth};
     let p = prim::descriptor(P)?.legacy()?;
     match p {
         Car | Cdr => {
@@ -241,7 +291,7 @@ fn kernel<const P: usize>(vm: &Vm, x: Value, y: Value) -> Option<Value> {
         }
         Nth => {
             let count = usize::try_from(x.integer_value()?.max(0)).ok()?;
-            if count > vm.list_limit() {
+            if count > 127 {
                 return None;
             }
             let mut tail = y;
@@ -255,11 +305,6 @@ fn kernel<const P: usize>(vm: &Vm, x: Value, y: Value) -> Option<Value> {
                 pair(vm, tail)?.0
             })
         }
-        Memq | Assq => {
-            // Positioned symbols take the general path.
-            if vm.symbols_with_pos_enabled() { return None; }
-            search_list(p, y, vm.list_limit(), |v| pair(vm, v).ok_or(()), |v| v == x, || ()).ok()
-        }
         _ => unreachable!("traversal handler"),
     }
 }
@@ -270,39 +315,61 @@ fn kernel<const P: usize>(vm: &Vm, x: Value, y: Value) -> Option<Value> {
 pub(super) fn op(vm: &Vm, op: super::audited::TraversalOp, x: Value, y: Value) -> Value {
     use super::audited::TraversalOp::{Assq, Car, Cdr, Memq, Nth, PlistGet};
     match op {
-        Car => kernel::<{ Primitive::Car as usize }>(vm, x, Value::NIL),
-        Cdr => kernel::<{ Primitive::Cdr as usize }>(vm, x, Value::NIL),
-        Memq => kernel::<{ Primitive::Memq as usize }>(vm, x, y),
-        Assq => kernel::<{ Primitive::Assq as usize }>(vm, x, y),
-        Nth => kernel::<{ Primitive::Nth as usize }>(vm, x, y),
+        Car => kernel::<{ Primitive::Car as usize }>(vm, x, Value::NIL).unwrap_or(Value::UNBOUND),
+        Cdr => kernel::<{ Primitive::Cdr as usize }>(vm, x, Value::NIL).unwrap_or(Value::UNBOUND),
+        Memq => if vm.symbols_with_pos_enabled() { Value::UNBOUND } else { search_list_fast(vm, Primitive::Memq, x, y) },
+        Assq => if vm.symbols_with_pos_enabled() { Value::UNBOUND } else { search_list_fast(vm, Primitive::Assq, x, y) },
+        Nth => kernel::<{ Primitive::Nth as usize }>(vm, x, y).unwrap_or(Value::UNBOUND),
         PlistGet => plist_get_eq(vm, x, y),
     }
-    .unwrap_or(Value::UNBOUND)
+}
+
+#[cold]
+#[inline(never)]
+fn plist_get_eq_long(vm: &Vm, mut tail: Value, key: Value) -> Value {
+    let (mut tortoise, mut steps) = (tail, 0i64);
+    while tail.tag_is(3) {
+        let Some((item, next)) = pair(vm, tail) else { return Value::UNBOUND };
+        if !next.tag_is(3) {
+            return Value::NIL;
+        }
+        let Some((value, rest)) = pair(vm, next) else { return Value::UNBOUND };
+        if item == key {
+            return value;
+        }
+        tail = rest;
+        if tail == tortoise {
+            return Value::NIL;
+        }
+        steps += 1;
+        if crate::tails::tail_poll_due(steps) {
+            if steps.cast_unsigned().is_power_of_two() { tortoise = tail; }
+            if vm.own_stop_due() { return Value::UNBOUND; }
+        }
+    }
+    Value::NIL
 }
 
 #[inline]
-fn plist_get_eq(vm: &Vm, mut tail: Value, key: Value) -> Option<Value> {
+fn plist_get_eq(vm: &Vm, mut tail: Value, key: Value) -> Value {
     if vm.symbols_with_pos_enabled() {
-        return None;
+        return Value::UNBOUND;
     }
-    let limit = vm.list_limit();
-    let mut steps = 0;
-    while tail.tag_is(3) {
-        let (item, next) = pair(vm, tail)?;
-        if !next.tag_is(3) {
-            return Some(Value::NIL);
+    for _ in 0..32 {
+        if !tail.tag_is(3) {
+            return Value::NIL;
         }
-        let (value, rest) = pair(vm, next)?;
+        let Some((item, next)) = pair(vm, tail) else { return Value::UNBOUND };
+        if !next.tag_is(3) {
+            return Value::NIL;
+        }
+        let Some((value, rest)) = pair(vm, next) else { return Value::UNBOUND };
         if item == key {
-            return Some(value);
+            return value;
         }
         tail = rest;
-        steps += 1;
-        if steps > limit {
-            return Some(Value::NIL);
-        }
     }
-    Some(Value::NIL)
+    plist_get_eq_long(vm, tail, key)
 }
 
 /// `setcar` (0) or `setcdr` (1) of a private cons, making no call.
@@ -313,4 +380,66 @@ pub(super) fn store_half(vm: &mut Vm, x: Value, field: usize, y: Value) -> bool 
     }
     vm.conses.set_half_unflagged(x.payload(), field, y);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Primitive, Value, Vm};
+    use crate::quit::QuitSignal;
+    use std::sync::Arc;
+
+    #[test]
+    fn cycles_signal_circular_list_and_plist_get_returns_nil() {
+        let mut vm = Vm::new();
+        vm.eval_source("(defvar trav-cyc2 (let ((x (list 'a 'b))) (setcdr (cdr x) x) x))").unwrap();
+        vm.eval_source("(defvar trav-cyc1 (let ((x (cons 'a nil))) (setcdr x x) x))").unwrap();
+        vm.eval_source("(defvar trav-cyc3 (let ((x (list 'a 1 'b))) (setcdr (cdr (cdr x)) x) x))").unwrap();
+        vm.eval_source("(defvar trav-lasso (let ((c (list 'c0 'c1))) (setcdr (cdr c) c) (cons 'p0 (cons 'p1 c))))").unwrap();
+        vm.eval_source("(defvar trav-acyc (let ((x (list '(a . 1) '(b . 2)))) (setcdr (cdr x) x) x))").unwrap();
+        for form in [
+            "(condition-case nil (memq 'z trav-cyc2) (circular-list 'cyc))",
+            "(condition-case nil (funcall #'memq 'z trav-lasso) (circular-list 'cyc))",
+            "(condition-case nil (assq 'z trav-acyc) (circular-list 'cyc))",
+            "(condition-case nil (funcall #'assq 'z trav-acyc) (circular-list 'cyc))",
+            "(condition-case nil (length trav-cyc2) (circular-list 'cyc))",
+            "(condition-case nil (length trav-lasso) (circular-list 'cyc))",
+            "(condition-case nil (member 'z trav-cyc2) (circular-list 'cyc))",
+            "(condition-case nil (funcall #'member 'z trav-lasso) (circular-list 'cyc))",
+        ] {
+            assert_eq!(vm.eval_source(form).unwrap().display().unwrap(), "cyc", "{form}");
+        }
+        for (form, expected) in [
+            ("(plist-get trav-cyc2 'missing)", "nil"),
+            ("(plist-get trav-cyc1 'missing)", "nil"),
+            ("(plist-get trav-cyc3 'missing)", "nil"),
+            ("(plist-get trav-cyc3 'b)", "a"),
+            ("(plist-get trav-lasso 'missing)", "nil"),
+            ("(plist-get trav-lasso 'p0)", "p1"),
+        ] {
+            assert_eq!(vm.eval_source(form).unwrap().display().unwrap(), expected, "{form}");
+        }
+    }
+
+    #[test]
+    fn traversal_kernels_stop_and_cold_paths_quit_on_long_lists() {
+        let mut vm = Vm::new();
+        let signal = Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let list = vm.eval_source_raw("(make-list 10000 'a)").unwrap();
+        let alist = vm.eval_source_raw("(make-list 10000 '(a . 1))").unwrap();
+        let missing = vm.intern("missing");
+        assert!(signal.interrupt());
+        assert_eq!(vm.list_length_kernel(list), Value::UNBOUND);
+        assert_eq!(vm.member_kernel(missing, list), Value::UNBOUND);
+        assert_eq!(super::plist_get_eq(&vm, list, missing), Value::UNBOUND);
+        assert_eq!(super::search_list_fast(&vm, Primitive::Memq, missing, list), Value::UNBOUND);
+        assert_eq!(vm.traversal(Primitive::Memq, missing, list).err().as_deref(), Some(crate::quit::ESCAPED));
+        assert!(!signal.due());
+        assert!(signal.interrupt());
+        assert_eq!(vm.traversal(Primitive::Assq, missing, alist).err().as_deref(), Some(crate::quit::ESCAPED));
+        assert!(signal.interrupt());
+        let big = Value::expect_fixnum(10000);
+        assert_eq!(vm.traversal(Primitive::Nth, big, list).err().as_deref(), Some(crate::quit::ESCAPED));
+    }
 }
