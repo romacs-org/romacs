@@ -869,7 +869,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.2"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 
 [[package]]
 name = "either"
@@ -5895,7 +5895,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "bitflags",
  "cfg_aliases",
@@ -5921,7 +5921,7 @@ dependencies = [
 [[package]]
 name = "winit-android"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "android-activity",
  "bitflags",
@@ -5936,7 +5936,7 @@ dependencies = [
 [[package]]
 name = "winit-appkit"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "bitflags",
  "block2",
@@ -5958,7 +5958,7 @@ dependencies = [
 [[package]]
 name = "winit-common"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "block2",
  "dpi",
@@ -5976,7 +5976,7 @@ dependencies = [
 [[package]]
 name = "winit-core"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "bitflags",
  "cursor-icon",
@@ -5991,7 +5991,7 @@ dependencies = [
 [[package]]
 name = "winit-orbital"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "bitflags",
  "dpi",
@@ -6007,7 +6007,7 @@ dependencies = [
 [[package]]
 name = "winit-uikit"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "bitflags",
  "block2",
@@ -6027,7 +6027,7 @@ dependencies = [
 [[package]]
 name = "winit-wayland"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "bitflags",
  "calloop",
@@ -6054,7 +6054,7 @@ dependencies = [
 [[package]]
 name = "winit-web"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "atomic-waker",
  "bitflags",
@@ -6076,7 +6076,7 @@ dependencies = [
 [[package]]
 name = "winit-win32"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "bitflags",
  "cursor-icon",
@@ -6096,7 +6096,7 @@ dependencies = [
 [[package]]
 name = "winit-x11"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/thanosapollo/winit?rev=6884804b87b93c228b97ba683ddcc7d0acb4d023#6884804b87b93c228b97ba683ddcc7d0acb4d023"
+source = "git+https://github.com/thanosapollo/winit?rev=c50449ef74480ac69127d1d32360ffad46a8d06d#c50449ef74480ac69127d1d32360ffad46a8d06d"
 dependencies = [
  "bitflags",
  "bytemuck",

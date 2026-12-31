@@ -19,6 +19,18 @@ impl LocalSpecials {
         }
         Arc::make_mut(self.0.get_or_insert_with(Default::default)).insert(name)
     }
+    /// Remove NAME. Copies the set only when another holder shares it and NAME is present.
+    pub(crate) fn remove(&mut self, name: &str) {
+        if let Some(arc) = self.0.as_mut()
+            && arc.contains(name)
+        {
+            let set = Arc::make_mut(arc);
+            set.remove(name);
+            if set.is_empty() {
+                self.0 = None;
+            }
+        }
+    }
     /// Add OTHER's names: a set with none takes OTHER's itself.
     pub(crate) fn union(&mut self, other: &Self) {
         match (&mut self.0, &other.0) {

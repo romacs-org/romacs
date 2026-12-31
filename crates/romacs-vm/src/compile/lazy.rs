@@ -72,15 +72,15 @@ impl Vm {
     /// it can see is ever unboxed out from under the later compilation.
     pub(crate) fn lazy_lambda(&mut self, b: &mut Builder, args: &[Form], body: &[Node<'_>], key_extra: &[Form], deferred: bool) -> Result<usize> {
         let (arity, required, rest) = lambda_arity(args)?;
-        let mut names: Vec<Name> = b.env.keys().cloned().collect();
+        let mut names: Vec<Name> = b.env().keys().cloned().collect();
         names.sort();
-        let mut lazy = self.lambda_source(args, body, &names, &b.env, &b.local_specials)?;
+        let mut lazy = self.lambda_source(args, body, &names, b.env(), b.local_specials())?;
         if deferred {
             lazy.origin = if b.file_level { LazyOrigin::FileForm } else { LazyOrigin::Deferred };
         }
         let macros = self.macro_record.lazy_record();
-        let environment = self.capture_layout(&names, &b.env, &b.local_specials, None);
-        let kept = self.kept_specials(&b.local_specials);
+        let environment = self.capture_layout(&names, b.env(), b.local_specials(), None);
+        let kept = self.kept_specials(b.local_specials());
         let key = closure_key::of_nodes(self, &closure_key::Context { dynamic: self.mutator.regime.dynamic_scope, names: &names, specials: &kept }, args, body, key_extra);
         let id = self.request_code.install_compiled(&mut self.functions, Function {
             capture_mutations: vec![true; names.len()],

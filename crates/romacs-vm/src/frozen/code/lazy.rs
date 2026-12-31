@@ -133,10 +133,7 @@ mod tests {
         vm.mutator.regime.dynamic_scope = input & 1 != 0;
         vm.mutator.regime.evaluating = input & 4 != 0;
         vm.mutator.regime.interpreting = input & 16 != 0;
-        let mut builder = crate::Builder {
-            code: vec![], next: 0, env: crate::NameMap::default(), sites: vec![],
-            local_specials: crate::LocalSpecials::default(), loader_order: true, file_level: input & 8 != 0, reached_head: None,
-        };
+        let mut builder = crate::Builder::new(crate::LocalSpecials::default(), true, input & 8 != 0);
         let body = [Form::Int(42)];
         vm.lazy_lambda(&mut builder, &[], &crate::node::form_nodes(&body), &[], input & 2 != 0).unwrap();
         let [crate::Op::Closure(_, entry, _)] = builder.code[..] else { panic!("expected one closure") };

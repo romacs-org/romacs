@@ -62,43 +62,44 @@ field stays where it is from one to the other.  A subject of 75 is whole there."
 
 ;;; Tags and folders the index has
 
-(defvar romacs-mail--tag-counts nil
-  "Alist of (TAG . THREADS) for every tag, as the daemon's `tags' last said.")
+(defvar romacs-mail--tag-counts nil "Alist of (TAG . THREADS) for every tag, as the daemon's `tags' last said.")
 
-(defvar romacs-mail--folders nil
-  "Every folder `folder:' takes, as the daemon's `tags' last said.")
-
-(defvar romacs-mail--tags-stale t
-  "Non-nil when mail changed since the tags were last read.")
+(defvar romacs-mail--folders nil "Every folder `folder:' takes, as the daemon's `tags' last said.")
+(defvar romacs-mail--tags-conn nil "The connection to the daemon that said so.")
+(defvar romacs-mail--tags-asked 0 "The last reading of the tags and folders asked for, each by its number.")
+(defvar romacs-mail--tags-read 0 "The reading of them that is shown.")
+(defvar romacs-mail--tags-old 0 "The last reading of them that failed, or that mail changed since.")
 
 (defvar romacs-mail-tags-functions nil
   "Functions called with no argument once the tags were read anew.")
 
 (defun romacs-mail-tags-refresh (&optional done)
   "Read every tag and folder from the daemon.
-Then run `romacs-mail-tags-functions', and call DONE, if given, with the
-error or nil."
-  (setq romacs-mail--tags-stale nil)
-  (romacs-mail-request
-   "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
-   (lambda (result err)
-     (if (or err (not (hash-table-p result)))
-         (setq romacs-mail--tags-stale t)
-       (setq romacs-mail--tag-counts
-             (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h)))
-                     (gethash "tags" result))
-             romacs-mail--folders (append (gethash "folders" result) nil))
-       (run-hooks 'romacs-mail-tags-functions))
-     (when done (funcall done err)))))
+Then run `romacs-mail-tags-functions', and DONE, if given, with the error."
+  (let ((reading (cl-incf romacs-mail--tags-asked)))
+    (romacs-mail-request
+     "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
+     (lambda (result err)
+       (unwind-protect
+           (cond ((or err (not (hash-table-p result)))
+                  (when (= reading romacs-mail--tags-asked) (setq romacs-mail--tags-old reading)))
+                 ((> reading romacs-mail--tags-read)
+                  (setq romacs-mail--tags-read reading romacs-mail--tags-conn romacs-mail--conn
+                        romacs-mail--tag-counts (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h))) (gethash "tags" result))
+                        romacs-mail--folders (append (gethash "folders" result) nil))
+                  (run-hooks 'romacs-mail-tags-functions)))
+         (when done (funcall done err)))))))
 
 (defun romacs-mail-known-tags ()
-  "Every tag of the index as last read, reading them anew when mail changed."
-  (when romacs-mail--tags-stale (romacs-mail-tags-refresh))
+  "Every tag as last read, which are read anew when mail or the daemon changed."
+  (when (or (<= romacs-mail--tags-asked romacs-mail--tags-old)
+            (and (= romacs-mail--tags-asked romacs-mail--tags-read) (not (eq romacs-mail--tags-conn romacs-mail--conn))))
+    (romacs-mail-tags-refresh))
   (mapcar #'car romacs-mail--tag-counts))
 
 (defun romacs-mail--tags-changed (_params)
-  "Mark the tag list stale: mail changed."
-  (setq romacs-mail--tags-stale t))
+  "Have the tags and folders be read anew: mail changed."
+  (setq romacs-mail--tags-old romacs-mail--tags-asked))
 
 (add-hook 'romacs-mail-changed-functions #'romacs-mail--tags-changed)
 

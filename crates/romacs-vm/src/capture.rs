@@ -67,7 +67,7 @@ impl Builder {
         if fixed { names.sort_by_key(|name| outer[name].reg); } else { names.sort(); }
         for name in &names {
             let reg = self.reg();
-            self.env.insert(name.clone(), Binding { reg, ..outer[name] });
+            self.env_insert(name.clone(), Binding { reg, ..outer[name] });
         }
         names
     }

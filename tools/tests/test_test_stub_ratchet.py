@@ -82,7 +82,8 @@ class DefinitionsTest(unittest.TestCase):
             '(cl-defstruct a x) (cl-defstruct (b (:include a (x 2)) (:conc-name b--)) y)'))
 
     def test_other_forms_that_define_functions(self):
-        self.assertEqual({'server', 'server-p', 'server--caps', 'old', 'mode', 'm', 'g'}, self.functions(
+        self.assertEqual({
+            'server', 'server-p', 'server--eieio-childp', 'server--caps', 'old', 'mode', 'm', 'g'}, self.functions(
             '(defclass server () ((caps :initform nil :accessor server--caps)) "D.")\n'
             "(define-obsolete-function-alias 'old #'new \"1\") (define-minor-mode mode \"D.\")\n"
             '(cl-defmethod m ((x string)) x) (cl-defgeneric g (x))'))
@@ -145,6 +146,12 @@ class RatchetTest(unittest.TestCase):
         self.write('lisp/mail/z.el', "(defalias 'mail--limit #'ignore)\n")
         self.assertEqual({'mail--send': OWNER, 'mail-open': OWNER, 'mail--limit': 'lisp/mail/z.el'},
                          ratchet.owners(self.repo, {'mail--send', 'mail-open', 'mail--limit', 'unknown'}))
+
+    def test_a_class_owns_the_predicate_of_its_children(self):
+        self.write('lisp/mail/a.el', '(defclass mail-peer () ())\n')
+        self.write(OTHER, stub('mail-peer--eieio-childp'))
+        self.assertEqual([f'test_stubs: {OTHER}:2: 1 new replacement of mail-peer--eieio-childp (lisp/mail/a.el)'],
+                         [each.split(';')[0] for each in self.found()])
 
     def test_a_strict_path_blocks_public_ones_and_those_moved_into_it(self):
         self.write(OTHER, stub('mail-open') + stub('mail--send'))

@@ -1,8 +1,8 @@
 //! Register VM intermediate representation (`Op`, `Function`, `Builder`),
 //! lambda-list validation, IR dump, capture pruning, and peephole optimizer.
 use crate::{
-    CaptureLayout, Form, GeneratedName, HashSet, LocalSpecials, NameMap, NameSet, Result, Value,
-    Vm, macro_record,
+    CaptureLayout, Form, GeneratedName, LocalSpecials, NameMap, NameSet, Result, Value, Vm,
+    macro_record,
 };
 use std::sync::Arc;
 
@@ -321,12 +321,18 @@ pub(crate) struct FunctionRequest<'a> {
     pub(crate) reached: bool,
 }
 
+/// Checkpoint of `Builder`'s lexical environment and local-special undo trails.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopeMark { env: usize, specials: usize }
+
 pub(crate) struct Builder {
     pub(crate) code: Vec<Op>,
     pub(crate) next: usize,
-    pub(crate) env: NameMap<Name, Binding>,
+    env: NameMap<Name, Binding>,
+    env_trail: Vec<(Name, Option<Binding>)>,
     pub(crate) sites: Vec<Vec<usize>>,
-    pub(crate) local_specials: LocalSpecials,
+    local_specials: LocalSpecials,
+    specials_trail: Vec<String>,
     /// GNU's loader order for an unbound head (its loader is its
     /// interpreter): a top-level request (`compile`) or a form deferred to
     /// its reach, never a lambda body nested in one.
@@ -341,6 +347,57 @@ pub(crate) struct Builder {
 }
 
 impl Builder {
+    pub(crate) fn new(local_specials: LocalSpecials, loader_order: bool, file_level: bool) -> Self {
+        Self {
+            code: Vec::new(), next: 0, env: NameMap::default(), env_trail: Vec::new(),
+            sites: Vec::new(), local_specials, specials_trail: Vec::new(),
+            loader_order, file_level, reached_head: None,
+        }
+    }
+
+    pub(crate) fn env(&self) -> &NameMap<Name, Binding> { &self.env }
+    pub(crate) fn local_specials(&self) -> &LocalSpecials { &self.local_specials }
+
+    pub(crate) fn env_insert(&mut self, name: Name, binding: Binding) {
+        let prev = self.env.insert(name.clone(), binding);
+        self.env_trail.push((name, prev));
+    }
+
+    pub(crate) fn env_remove(&mut self, name: &Name) {
+        if let Some(prev) = self.env.remove(name) { self.env_trail.push((name.clone(), Some(prev))); }
+    }
+
+    pub(crate) fn declare_local_special(&mut self, name: String) {
+        if !self.local_specials.contains(&name) {
+            self.specials_trail.push(name.clone());
+            self.local_specials.insert(name);
+        }
+    }
+
+    pub(crate) fn scope_mark(&self) -> ScopeMark {
+        ScopeMark { env: self.env_trail.len(), specials: self.specials_trail.len() }
+    }
+
+    pub(crate) fn restore_env(&mut self, mark: ScopeMark) {
+        if self.env_trail.len() > mark.env {
+            for (name, prev) in self.env_trail.drain(mark.env..).rev() {
+                match prev {
+                    Some(binding) => { self.env.insert(name, binding); }
+                    None => { self.env.remove(&name); }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn restore_scope(&mut self, mark: ScopeMark) {
+        self.restore_env(mark);
+        if self.specials_trail.len() > mark.specials {
+            for name in self.specials_trail.drain(mark.specials..).rev() {
+                self.local_specials.remove(&name);
+            }
+        }
+    }
+
     pub(crate) fn constant(&mut self, value: Value) -> usize {
         let reg = self.reg();
         self.emit(Op::Const(reg, value));
@@ -495,136 +552,177 @@ impl Op {
 struct OpUses {
     reads: Vec<usize>,
     writes: Vec<usize>,
-    targets: HashSet<usize>,
+    targets: Vec<bool>,
 }
 
-fn count_op_uses(code: &[Op], sites: &[Vec<usize>], regs: usize) -> OpUses {
-    let mut u = OpUses { reads: vec![0; regs], writes: vec![0; regs], targets: HashSet::default() };
-    for &op in code {
-        match op {
-            Op::Const(d, _) | Op::Global(d, _) => u.writes[d] += 1,
-            Op::Move(d, s) | Op::ReadCell(d, s) | Op::ReadLate(d, s, _) | Op::LateForwarded(d, s) => {
-                u.reads[s] += 1;
-                u.writes[d] += 1;
+impl OpUses {
+    fn new(regs: usize, len: usize) -> Self {
+        Self { reads: vec![0; regs], writes: vec![0; regs], targets: vec![false; len + 1] }
+    }
+
+    fn count(&mut self, code: &[Op], sites: &[Vec<usize>]) {
+        self.reads.fill(0);
+        self.writes.fill(0);
+        self.targets.truncate(code.len() + 1);
+        self.targets.fill(false);
+        for &op in code {
+            match op {
+                Op::Const(d, _) | Op::Global(d, _) => self.writes[d] += 1,
+                Op::Move(d, s) | Op::ReadCell(d, s) | Op::ReadLate(d, s, _) | Op::LateForwarded(d, s) => {
+                    self.reads[s] += 1;
+                    self.writes[d] += 1;
+                }
+                Op::Cell(r) => { self.reads[r] += 1; self.writes[r] += 1; }
+                Op::WriteCell(d, s) | Op::WriteLate(d, s, _) => { self.reads[d] += 1; self.reads[s] += 1; }
+                Op::BindLate(_, r) | Op::UnbindLate(r) | Op::SetGlobal(_, r) | Op::Bind(_, r)
+                | Op::Define(_, r) | Op::DefineMacro(_, r) | Op::Return(r) | Op::LeaveProtect(r) => self.reads[r] += 1,
+                Op::Unless(r, target) => { self.reads[r] += 1; self.targets[target] = true; }
+                Op::Jump(target) => self.targets[target] = true,
+                Op::Closure(d, _, site) => {
+                    for &r in &sites[site] { self.reads[r] += 1; }
+                    self.writes[d] += 1;
+                }
+                Op::Call(d, t, start, n) => {
+                    self.reads[t] += 1;
+                    for r in start..start + n { self.reads[r] += 1; }
+                    self.writes[d] += 1;
+                }
+                // The cursor's three registers are read and written in turn.
+                Op::MapCall(d, t, start, done) => {
+                    self.reads[t] += 1;
+                    for r in start..start + 3 { self.reads[r] += 1; self.writes[r] += 1; }
+                    self.writes[d] += 1;
+                    self.targets[done] = true;
+                }
+                Op::MapNext(start, to) => {
+                    for r in start..start + 3 { self.reads[r] += 1; self.writes[r] += 1; }
+                    self.targets[to] = true;
+                }
+                Op::Direct(d, _, start, n) | Op::Sealed(d, _, start, n) => {
+                    for r in start..start + n { self.reads[r] += 1; }
+                    self.writes[d] += 1;
+                }
+                Op::Catch(d, tag, target) => { self.writes[d] += 1; self.reads[tag] += 1; self.targets[target] = true; }
+                Op::Condition(d, _, target) => { self.writes[d] += 1; self.targets[target] = true; }
+                Op::Protect(d, cleanup, end) => { self.writes[d] += 1; self.targets[cleanup] = true; self.targets[end] = true; }
+                Op::Unbind(_) | Op::PopHandlers(_) | Op::ResumeExit => {}
             }
-            Op::Cell(r) => { u.reads[r] += 1; u.writes[r] += 1; }
-            Op::WriteCell(d, s) | Op::WriteLate(d, s, _) => { u.reads[d] += 1; u.reads[s] += 1; }
-            Op::BindLate(_, r) | Op::UnbindLate(r) | Op::SetGlobal(_, r) | Op::Bind(_, r)
-            | Op::Define(_, r) | Op::DefineMacro(_, r) | Op::Return(r) | Op::LeaveProtect(r) => u.reads[r] += 1,
-            Op::Unless(r, target) => { u.reads[r] += 1; u.targets.insert(target); }
-            Op::Jump(target) => { u.targets.insert(target); }
-            Op::Closure(d, _, site) => {
-                for &r in &sites[site] { u.reads[r] += 1; }
-                u.writes[d] += 1;
-            }
-            Op::Call(d, t, start, n) => {
-                u.reads[t] += 1;
-                for r in start..start + n { u.reads[r] += 1; }
-                u.writes[d] += 1;
-            }
-            // The cursor's three registers are read and written in turn.
-            Op::MapCall(d, t, start, done) => {
-                u.reads[t] += 1;
-                for r in start..start + 3 { u.reads[r] += 1; u.writes[r] += 1; }
-                u.writes[d] += 1;
-                u.targets.insert(done);
-            }
-            Op::MapNext(start, to) => {
-                for r in start..start + 3 { u.reads[r] += 1; u.writes[r] += 1; }
-                u.targets.insert(to);
-            }
-            Op::Direct(d, _, start, n) | Op::Sealed(d, _, start, n) => {
-                for r in start..start + n { u.reads[r] += 1; }
-                u.writes[d] += 1;
-            }
-            Op::Catch(d, tag, target) => { u.writes[d] += 1; u.reads[tag] += 1; u.targets.insert(target); }
-            Op::Condition(d, _, target) => { u.writes[d] += 1; u.targets.insert(target); }
-            Op::Protect(d, cleanup, end) => { u.writes[d] += 1; u.targets.insert(cleanup); u.targets.insert(end); }
-            Op::Unbind(_) | Op::PopHandlers(_) | Op::ResumeExit => {}
         }
     }
-    u
 }
 
-fn forward_moves(code: &[Op], uses: &OpUses) -> Option<Vec<Option<Op>>> {
-    let mut live: Vec<Option<Op>> = code.iter().copied().map(Some).collect();
+/// Remove dead pure stores and self-moves in reverse so chained dead moves
+/// collapse in one linear sweep without touching side-effecting ops.
+fn eliminate_dead_reverse(code: &[Op], uses: &mut OpUses, dead: &mut [bool]) -> bool {
     let mut changed = false;
-    for (i, &op) in code.iter().enumerate() {
-        if matches!(op, Op::Const(d, _) | Op::Move(d, _) if uses.reads[d] == 0)
-            || matches!(op, Op::Move(d, s) if d == s)
+    for (i, &op) in code.iter().enumerate().rev() {
+        match op {
+            Op::Const(d, _) if uses.reads[d] == 0 => {
+                dead[i] = true;
+                uses.writes[d] -= 1;
+                changed = true;
+            }
+            Op::Move(d, s) if d == s || uses.reads[d] == 0 => {
+                dead[i] = true;
+                uses.reads[s] -= 1;
+                uses.writes[d] -= 1;
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
+fn retarget_op(op: Op, from: usize, to: usize) -> Option<Op> {
+    match op {
+        Op::Const(out, v) if out == from => Some(Op::Const(to, v)),
+        Op::Move(out, r) if out == from => Some(Op::Move(to, r)),
+        Op::ReadCell(out, r) if out == from => Some(Op::ReadCell(to, r)),
+        Op::Global(out, slot) if out == from => Some(Op::Global(to, slot)),
+        Op::Closure(out, f, site) if out == from => Some(Op::Closure(to, f, site)),
+        Op::Call(out, t, a, n) if out == from => Some(Op::Call(to, t, a, n)),
+        Op::MapCall(out, t, a, done) if out == from => Some(Op::MapCall(to, t, a, done)),
+        Op::Direct(out, slot, a, n) if out == from => Some(Op::Direct(to, slot, a, n)),
+        Op::Sealed(out, slot, a, n) if out == from => Some(Op::Sealed(to, slot, a, n)),
+        _ => None,
+    }
+}
+
+fn forward_moves(code: &mut [Op], uses: &mut OpUses, dead: &mut [bool]) -> bool {
+    let mut changed = false;
+    let mut prev_live: Option<usize> = None;
+    for i in 0..code.len() {
+        // A jump landing on a dead op still separates what precedes and follows it.
+        if uses.targets[i] { prev_live = None; }
+        if dead[i] { continue; }
+        if let Op::Move(d, s) = code[i]
+            && let Some(prev) = prev_live
+            && uses.reads[s] == 1 && uses.writes[s] == 1 && d != s
+            && let Some(replacement) = retarget_op(code[prev], s, d)
         {
-            live[i] = None;
+            code[prev] = replacement;
+            dead[i] = true;
+            uses.reads[s] -= 1;
+            uses.writes[s] -= 1;
             changed = true;
             continue;
         }
-        if i == 0 || uses.targets.contains(&i) {
-            continue;
-        }
-        if let Op::Move(d, s) = op {
-            if uses.reads[s] != 1 || uses.writes[s] != 1 || d == s {
-                continue;
-            }
-            let replacement = match live[i - 1] {
-                Some(Op::Const(out, v)) if out == s => Some(Op::Const(d, v)),
-                Some(Op::Move(out, r)) if out == s => Some(Op::Move(d, r)),
-                Some(Op::ReadCell(out, r)) if out == s => Some(Op::ReadCell(d, r)),
-                Some(Op::Global(out, slot)) if out == s => Some(Op::Global(d, slot)),
-                Some(Op::Closure(out, f, site)) if out == s => Some(Op::Closure(d, f, site)),
-                Some(Op::Call(out, t, a, n)) if out == s => Some(Op::Call(d, t, a, n)),
-                Some(Op::MapCall(out, t, a, done)) if out == s => Some(Op::MapCall(d, t, a, done)),
-                Some(Op::Direct(out, slot, a, n)) if out == s => Some(Op::Direct(d, slot, a, n)),
-                Some(Op::Sealed(out, slot, a, n)) if out == s => Some(Op::Sealed(d, slot, a, n)),
-                _ => None,
-            };
-            if let Some(replacement) = replacement {
-                live[i - 1] = Some(replacement);
-                live[i] = None;
-                changed = true;
-            }
-        }
+        prev_live = Some(i);
     }
-    changed.then_some(live)
+    changed
 }
 
-fn compact_ops(live: Vec<Option<Op>>, len: usize) -> Vec<Op> {
-    let mut remap = vec![0; len + 1];
+fn compact_ops(code: &mut Vec<Op>, dead: &[bool], remap: &mut Vec<usize>) {
+    remap.clear();
+    remap.reserve(code.len() + 1);
     let mut next = 0;
-    for (i, op) in live.iter().enumerate() {
-        remap[i] = next;
-        next += usize::from(op.is_some());
+    for (i, &is_dead) in dead.iter().enumerate() {
+        remap.push(next);
+        if !is_dead {
+            if next != i { code[next] = code[i]; }
+            next += 1;
+        }
     }
-    remap[len] = next;
-    live.into_iter()
-        .flatten()
-        .map(|op| match op {
-            Op::Jump(t) => Op::Jump(remap[t]),
-            Op::Unless(r, t) => Op::Unless(r, remap[t]),
-            Op::MapCall(d, f, start, t) => Op::MapCall(d, f, start, remap[t]),
-            Op::MapNext(start, t) => Op::MapNext(start, remap[t]),
-            Op::Catch(d, tag, t) => Op::Catch(d, tag, remap[t]),
-            Op::Condition(d, conditions, t) => Op::Condition(d, conditions, remap[t]),
-            Op::Protect(d, cleanup, end) => Op::Protect(d, remap[cleanup], remap[end]),
-            other => other,
-        })
-        .collect()
+    remap.push(next);
+    code.truncate(next);
+    for op in code.iter_mut() {
+        match op {
+            Op::Jump(t) | Op::Unless(_, t) | Op::MapCall(_, _, _, t) | Op::MapNext(_, t)
+            | Op::Catch(_, _, t) | Op::Condition(_, _, t) => *t = remap[*t],
+            Op::Protect(_, cleanup, end) => { *cleanup = remap[*cleanup]; *end = remap[*end]; }
+            _ => {}
+        }
+    }
+}
+
+fn optimize_passes(mut code: Vec<Op>, sites: &[Vec<usize>], regs: usize) -> (Vec<Op>, usize) {
+    if code.is_empty() { return (code, 0); }
+    let mut uses = OpUses::new(regs, code.len());
+    let mut dead = vec![false; code.len()];
+    let mut remap = Vec::new();
+    let mut passes = 0;
+    loop {
+        passes += 1;
+        uses.count(&code, sites);
+        dead.truncate(code.len());
+        dead.fill(false);
+        let removed = eliminate_dead_reverse(&code, &mut uses, &mut dead);
+        let forwarded = forward_moves(&mut code, &mut uses, &mut dead);
+        if !removed && !forwarded { return (code, passes); }
+        compact_ops(&mut code, &dead, &mut remap);
+    }
 }
 
 /// Local destination forwarding, with whole-function use counts and branch barriers.
 /// Only dead pure stores disappear; calls/loads retain their errors and effects.
-pub(crate) fn optimize(mut code: Vec<Op>, sites: &[Vec<usize>], regs: usize) -> Vec<Op> {
-    loop {
-        let uses = count_op_uses(&code, sites, regs);
-        let Some(live) = forward_moves(&code, &uses) else {
-            return code;
-        };
-        let len = code.len();
-        code = compact_ops(live, len);
-    }
+pub(crate) fn optimize(code: Vec<Op>, sites: &[Vec<usize>], regs: usize) -> Vec<Op> {
+    optimize_passes(code, sites, regs).0
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Form, LocalSpecials, NameMap, Vm, lambda_arity};
+    use super::{Form, LocalSpecials, NameMap, Op, Value, Vm, lambda_arity, optimize_passes};
 
     #[test]
     fn eager_and_lazy_lambda_lists_count_bindings_and_preserve_error_order() {
@@ -644,5 +742,49 @@ mod tests {
         let bad = parameters(&["nil", "&rest"]);
         assert_eq!(lambda_arity(&bad), Err("cannot bind a constant".into()));
         assert_eq!(compile(&bad), Err("invalid lambda argument list".into()));
+    }
+
+    #[test]
+    fn dead_move_chain_collapses_in_one_reverse_sweep() {
+        let depth = 500;
+        let mut code = Vec::with_capacity(depth + 3);
+        code.push(Op::Const(0, Value::expect_fixnum(1)));
+        for r in 1..=depth {
+            code.push(Op::Move(r, r - 1));
+        }
+        code.push(Op::Const(depth + 1, Value::expect_fixnum(42)));
+        code.push(Op::Return(depth + 1));
+        let (out, passes) = optimize_passes(code, &[], depth + 2);
+        assert!(passes <= 2, "expected <= 2 passes, got {passes}");
+        assert_eq!(out.len(), 2);
+        assert!(matches!(out[0], Op::Const(r, v) if r == depth + 1 && v == Value::expect_fixnum(42)));
+        assert!(matches!(out[1], Op::Return(r) if r == depth + 1));
+    }
+
+    #[test]
+    fn optimize_preserves_effects_closure_sites_and_jump_barriers() {
+        let sites = vec![vec![0]];
+        let code = vec![
+            Op::Const(0, Value::expect_fixnum(9)),   // 0: captured by closure site[0]
+            Op::Global(1, 0),                        // 1: unread, must stay (may void-variable)
+            Op::Direct(2, 1, 0, 0),                  // 2: unread, must stay (side effect)
+            Op::Closure(3, 0, 0),                    // 3: reads r0 via sites[0]
+            Op::Unless(3, 6),                        // 4: jumps to dead op 6 (barrier between 5 and 7)
+            Op::Const(4, Value::expect_fixnum(5)),   // 5: live before barrier
+            Op::Const(5, Value::expect_fixnum(99)),  // 6: dead, jump target
+            Op::Move(6, 4),                          // 7: must NOT forward into 5 across target 6
+            Op::Return(6),                           // 8
+        ];
+        let (out, passes) = optimize_passes(code, &sites, 7);
+        assert!(passes <= 2, "expected <= 2 passes, got {passes}");
+        assert_eq!(out.len(), 8);
+        assert!(matches!(out[0], Op::Const(0, _)));
+        assert!(matches!(out[1], Op::Global(1, 0)));
+        assert!(matches!(out[2], Op::Direct(2, 1, 0, 0)));
+        assert!(matches!(out[3], Op::Closure(3, 0, 0)));
+        assert!(matches!(out[4], Op::Unless(3, 6)));
+        assert!(matches!(out[5], Op::Const(4, _)));
+        assert!(matches!(out[6], Op::Move(6, 4)));
+        assert!(matches!(out[7], Op::Return(6)));
     }
 }

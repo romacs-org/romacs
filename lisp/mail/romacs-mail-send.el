@@ -282,12 +282,12 @@ in place of text a stretch is not drawn, but its characters, with gaps."
     (pcase-dolist (`(,from . ,to) romacs-mail-send--face-remaps)
       (face-remap-set-base from to))
     (font-lock-add-keywords nil romacs-mail-send--body-keywords 'append)
-    (romacs-mail-compose-minor-mode 1)
+    (message-call-here #'romacs-mail-compose-minor-mode 1)
     (romacs-mail-send--show-header)
     (add-hook 'after-change-functions #'romacs-mail-send--show-header nil t)
     (add-hook 'pre-redisplay-functions #'romacs-mail-send--freshen-header nil t)
     (when (bound-and-true-p font-lock-mode) (font-lock-flush) (font-lock-ensure))
-    (when (bound-and-true-p flyspell-mode) (flyspell-mode 1))
+    (when (bound-and-true-p flyspell-mode) (message-call-here #'flyspell-mode 1))
     (romacs-mail-send--fold-threading-headers)))
 
 (defun romacs-mail-send-switch-account ()
@@ -427,14 +427,14 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
 (defun romacs-mail-send--restore-transport (locals)
   "Restore delivery only when LOCALS still select the Romacs outbox."
   (when (eq (alist-get 'message-send-mail-function locals) #'romacs-mail-send-it)
-    (romacs-mail-send--transport-mode 1)))
+    (message-call-here #'romacs-mail-send--transport-mode 1)))
 
 (defun romacs-mail-send--restore-compose (locals)
   "Restore compose keys, and the failure and draft style recorded in LOCALS."
   (setq romacs-mail-send--failure (alist-get 'romacs-mail-send--failure locals)) ; The style's header says it.
   (if-let* ((kind (alist-get 'romacs-mail-send--kind locals)))
       (romacs-mail-send--style-buffer kind)
-    (romacs-mail-compose-minor-mode 1)))
+    (message-call-here #'romacs-mail-compose-minor-mode 1)))
 
 ;; A draft left on disk, or one a restart visits again, is a message.
 ;;;###autoload
@@ -448,7 +448,7 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
 (defun romacs-mail-send--setup-buffer (&optional kind)
   "Configure the current `message-mode' buffer to send through `romacs-mail'.
 KIND is `compose', `reply', `reply-all', or `forward'."
-  (romacs-mail-send--transport-mode 1)
+  (message-call-here #'romacs-mail-send--transport-mode 1)
   (setq-local desktop-locals-to-save
               (seq-union desktop-locals-to-save
                          '(message-send-mail-function romacs-mail-send--kind romacs-mail-send--failure
@@ -541,16 +541,12 @@ When ALL is non-nil, compose a wide reply."
    (romacs-mail-make-runtime-dir "outbox")))
 
 (defun romacs-mail-send-extract-from (buf)
-  "Return the bare sender email address from message buffer BUF."
-  (with-current-buffer buf
-    (save-restriction
-      (message-narrow-to-headers)
-      (let* ((raw (mail-fetch-field "from"))
-             (parsed (and raw (car (mail-header-parse-addresses raw)))))
-        (or (car parsed)
-            (and romacs-mail-accounts (plist-get (cdar romacs-mail-accounts) :address))
-            user-mail-address
-            "")))))
+  "Return the sender's address of BUF, a draft, which need not say it yet.
+Of a mail that goes out it is `romacs-mail-address-sender'."
+  (or (romacs-mail-address-from buf)
+      (plist-get (cdar romacs-mail-accounts) :address)
+      user-mail-address
+      ""))
 
 (defun romacs-mail-send--write-spool (mailbuf spool-path)
   "Write RFC 5322 encoded MAILBUF to SPOOL-PATH without Fcc or header separator."
@@ -584,7 +580,7 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
             (goto-char (point-max))
             (insert "\n\n") (backward-char))
           (insert mail-header-separator))
-        (message-mode)
+        (message-call-here #'message-mode)
         (unless (stringp draft-text) (mml-quote-region (message-goto-body) (point-max)))
         (romacs-mail-send--setup-buffer)
         (when (and (stringp short-error) (not (string-empty-p short-error)))
@@ -723,7 +719,7 @@ is none: the daemon removes it once the message has its Sent copy.
   "Spool the prepared message buffer and ask the daemon to send it asynchronously.
 Intended as `message-send-mail-function'; returns immediately without blocking."
   (let* ((mailbuf (current-buffer))
-         (from (romacs-mail-send-extract-from mailbuf))
+         (from (romacs-mail-address-sender mailbuf))
          (replied-id message-romacs-mail-replied-id)
          (draft message-romacs-mail-pending-draft)
          (spool (romacs-mail-send--spool-path)))
@@ -773,15 +769,16 @@ Ask first when it may have gone.  Its reopened draft counts as sent."
 (defun romacs-mail-send-context (&optional buf)
   "Return a read-only plist describing compose buffer BUF (default current)."
   (with-current-buffer (or buf (current-buffer))
-    (save-restriction
-      (ignore-errors (message-narrow-to-headers))
-      (list :kind "compose"
-            :draft (buffer-name (current-buffer))
-            :mode (symbol-name (or romacs-mail-send--kind 'compose))
-            :from (ignore-errors (message-fetch-field "from"))
-            :to (ignore-errors (message-fetch-field "to"))
-            :subject (or (ignore-errors (message-fetch-field "subject")) "")
-            :replied-id message-romacs-mail-replied-id))))
+    (save-excursion
+      (save-restriction
+        (ignore-errors (message-narrow-to-headers))
+        (list :kind "compose"
+              :draft (buffer-name (current-buffer))
+              :mode (symbol-name (or romacs-mail-send--kind 'compose))
+              :from (ignore-errors (message-fetch-field "from"))
+              :to (ignore-errors (message-fetch-field "to"))
+              :subject (or (ignore-errors (message-fetch-field "subject")) "")
+              :replied-id message-romacs-mail-replied-id)))))
 
 (provide 'romacs-mail-send)
 ;;; romacs-mail-send.el ends here

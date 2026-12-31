@@ -613,17 +613,16 @@ Nothing else of the session's endpoint or timers is seen."
          (romacs-mcp--deferred-index (make-hash-table :test #'equal))
          (romacs-mcp--deferred-timer nil) (romacs-mcp--deferred-alarm nil)
          (romacs-mcp-peer-close-functions nil)
-         (root (romacs-test-socket-directory "romacs-mcp-blocked-"))
-         (socket (expand-file-name "mcp" root))
-         (server (make-network-process
-                  :name "romacs-mcp-ert-server" :server t :family 'local :service socket :noquery t
-                  :coding 'no-conversion :filter #'ignore :log (lambda (_ peer _) (push peer romacs-mcp--peers))))
-         (reader (make-network-process
-                  :name "romacs-mcp-ert-reader" :family 'local :service socket :noquery t :coding 'no-conversion
-                  :filter (lambda (reader chunk) (process-put reader 'read (concat (process-get reader 'read) chunk)))))
-         peer safety)
+         (admit (lambda (_ peer _) (push peer romacs-mcp--peers)))
+         root server reader peer safety)
     (unwind-protect
-        (progn
+        (let ((socket (expand-file-name "mcp" (setq root (romacs-test-socket-directory "romacs-mcp-blocked-")))))
+          (setq server (make-network-process
+                        :name "romacs-mcp-ert-server" :server t :family 'local :service socket :noquery t
+                        :coding 'no-conversion :filter #'ignore :log admit)
+                reader (make-network-process
+                        :name "romacs-mcp-ert-reader" :family 'local :service socket :noquery t :coding 'no-conversion
+                        :filter (lambda (reader chunk) (process-put reader 'read (concat (process-get reader 'read) chunk)))))
           (romacs-mcp-test--pump (lambda () romacs-mcp--peers))
           (setq peer (car romacs-mcp--peers)
                 safety (run-at-time 5 nil (lambda () (process-put peer 'rescued t) (delete-process peer))))
@@ -631,9 +630,10 @@ Nothing else of the session's endpoint or timers is seen."
           (should-not (romacs-process-send-nowait peer (concat (make-string 1000000 ?x) "\n")))
           (funcall function peer reader safety))
       (when safety (cancel-timer safety))
-      (dolist (process (list server reader peer))
+      ;; One the server took can be there before `peer' is set.
+      (dolist (process (cl-list* server reader peer romacs-mcp--peers))
         (when (process-live-p process) (delete-process process)))
-      (delete-directory root t))))
+      (when root (delete-directory root t)))))
 
 (ert-deftest romacs-mcp-blocked-send-closes-and-unindexes-its-peer ()
   "A peer that reads no reply is closed in time, with what it asked for."

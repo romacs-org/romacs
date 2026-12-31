@@ -33,7 +33,8 @@
            (romacs-mail--autostart-timer nil) (romacs-mail-autostart nil)
            (romacs-mail-status-functions nil) (romacs-mail-reconnect-functions nil)
            (romacs-mail-changed-functions nil) (romacs-mail-tags-functions nil)
-           (romacs-mail--tag-counts nil) (romacs-mail--folders nil) (romacs-mail--tags-stale t)
+           (romacs-mail--tag-counts nil) (romacs-mail--folders nil) (romacs-mail--tags-asked 0)
+           (romacs-mail--tags-read 0) (romacs-mail--tags-old 0)
            daemon)
       (unwind-protect
           ;; SMELL(test-stub): Never start a detached daemon outside the fixture.

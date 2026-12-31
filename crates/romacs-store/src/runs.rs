@@ -90,9 +90,9 @@ impl MonoidSummary for RunSummary {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Run<V> {
-    len: usize,
-    value: V,
+pub(crate) struct Run<V> {
+    pub(crate) len: usize,
+    pub(crate) value: V,
 }
 
 impl<V> Summarized for Run<V> {
@@ -227,6 +227,16 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
         self.tree.branch().map(|n| (n.summary(), &n.item().value))
     }
 
+    #[cfg(test)]
+    pub(crate) fn root_branch(&self) -> Option<Branch<'_, Run<V>>> {
+        self.tree.branch()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn depth(&self) -> usize {
+        self.tree.depth()
+    }
+
     /// The length covered.
     #[must_use]
     #[inline]
@@ -343,19 +353,30 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
         self.join(Runs { tree: rest });
     }
 
-    /// Map the values over RANGE through F, given each run's range clipped
-    /// to RANGE, merging runs that become equal in the same order. Returns
-    /// whether any run changed.
-    pub(crate) fn map_changed(&mut self, range: Range<usize>, mut f: impl FnMut(Range<usize>, &V) -> V) -> bool {
+    /// Map the values over RANGE through F, skipping entire subtrees where
+    /// `can_skip` proves every run in the subtree is unchanged, and merging
+    /// runs that become equal in the same order. Returns `(changed, visits)`.
+    pub(crate) fn map_changed_pruned_counted(
+        &mut self,
+        range: Range<usize>,
+        can_skip: impl Fn(&RunSummary, &V) -> bool,
+        mut f: impl FnMut(Range<usize>, &V) -> V,
+    ) -> (bool, usize) {
+        let range = range.start..range.end.min(self.len());
         if range.is_empty() {
-            return false;
+            return (false, 0);
+        }
+        if let Some((summary, sample)) = self.root_sample()
+            && can_skip(summary, sample)
+        {
+            return (false, 1);
         }
         if let Some((cur, run)) = self.at(range.start)
             && run.end >= range.end
         {
             let now = f(range.clone(), cur);
-            if now.same_repr(cur) {
-                return false;
+            if now.same_repr(cur) || now.same_order(cur) {
+                return (false, 1);
             }
             let changed = now != *cur;
             let diff_bits = if changed && range.start > run.start && range.end < run.end {
@@ -363,24 +384,47 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
             } else {
                 0
             };
-            return self.edit_single_run(range, run, now, changed, diff_bits);
+            return (self.edit_single_run(range, run, now, changed, diff_bits), 1);
         }
-        let mut mid = self.tree.split_off(range.start);
-        let rest = mid.split_off(range.end - range.start);
-        let mut at = range.start;
         let mut changed = false;
-        let mapped = Runs::from_runs(mid.items().map(|run| {
-            let start = at;
-            at += run.len;
-            let now = f(start..at, &run.value);
-            if now != run.value {
-                changed = true;
-            }
-            (run.len, now)
-        }));
-        self.join(mapped);
-        self.join(Runs { tree: rest });
-        changed
+        let (_, visits) = self.tree.map_range_pruned(
+            &range,
+            |s, r| can_skip(s, &r.value),
+            |clipped, run| {
+                let now = f(clipped.clone(), &run.value);
+                if now.same_repr(&run.value) {
+                    return None;
+                }
+                if now != run.value {
+                    changed = true;
+                }
+                if now.same_order(&run.value) {
+                    return None;
+                }
+                Some(Run { len: clipped.len(), value: now })
+            },
+            |a, b| a.value.same_order(&b.value),
+            |dst, extra| dst.len += extra,
+        );
+        (changed, visits)
+    }
+
+    /// Map the values over RANGE through F, skipping entire subtrees where
+    /// `can_skip` proves every run is unchanged. Returns whether any run changed.
+    pub(crate) fn map_changed_pruned(
+        &mut self,
+        range: Range<usize>,
+        can_skip: impl Fn(&RunSummary, &V) -> bool,
+        f: impl FnMut(Range<usize>, &V) -> V,
+    ) -> bool {
+        self.map_changed_pruned_counted(range, can_skip, f).0
+    }
+
+    /// Map the values over RANGE through F, given each run's range clipped
+    /// to RANGE, merging runs that become equal in the same order. Returns
+    /// whether any run changed.
+    pub(crate) fn map_changed(&mut self, range: Range<usize>, f: impl FnMut(Range<usize>, &V) -> V) -> bool {
+        self.map_changed_pruned(range, |_, _| false, f)
     }
 
     /// Edit one run, copying the path if shared. Merge a

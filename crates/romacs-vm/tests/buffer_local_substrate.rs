@@ -62,6 +62,12 @@ fn kill_all_permanent_argument_and_hook_order() {
 fn kill_all_does_not_touch_other_buffer() {
     check("(let ((b (get-buffer-create \"untouched\"))) (with-current-buffer b (setq fill-column 43)) (with-temp-buffer (setq fill-column 32) (kill-all-local-variables)) (buffer-local-value 'fill-column b))", "43");
 }
+/// A hook that goes to another buffer, and may kill the one it ran for.
+#[test]
+fn kill_all_resets_its_own_buffer_wherever_the_hook_goes() {
+    check("(let ((a (get-buffer-create \"hooked\")) (b (get-buffer-create \"strayed\"))) (with-current-buffer b (setq fill-column 43) (set (make-local-variable 'bl-b) 2)) (set-buffer a) (setq fill-column 32) (set (make-local-variable 'bl-a) 1) (let ((change-major-mode-hook (list (lambda () (set-buffer b))))) (kill-all-local-variables)) (list (eq (current-buffer) a) (local-variable-p 'bl-a a) (buffer-local-value 'fill-column a) (local-variable-p 'bl-b b) (buffer-local-value 'fill-column b)))", "(t nil 70 t 43)");
+    check("(let ((a (get-buffer-create \"hooked\")) (b (get-buffer-create \"strayed\"))) (with-current-buffer b (setq fill-column 43) (set (make-local-variable 'bl-b) 2)) (set-buffer a) (let ((change-major-mode-hook (list (lambda () (set-buffer b) (kill-buffer a))))) (condition-case e (progn (kill-all-local-variables) (setq bl-seen nil)) (error (setq bl-seen (car (cdr e)))))) (list bl-seen (buffer-live-p a) (eq (current-buffer) b) (local-variable-p 'bl-b b) (buffer-local-value 'fill-column b)))", "(\"Selecting deleted buffer\" nil t t 43)");
+}
 #[test]
 fn permanent_hook_void_condition_matches_pinned_gnu() {
     check("(condition-case e (with-temp-buffer (make-local-variable 'bl-h) (makunbound 'bl-h) (put 'bl-h 'permanent-local 'permanent-local-hook) (kill-all-local-variables)) (error (list (car e) (car (cdr e)) (equal (symbol-name (car (cdr (cdr e)))) \"unbound\") (eq (car (cdr (cdr e))) 'unbound))))", "(wrong-type-argument arrayp t nil)");

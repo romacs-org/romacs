@@ -167,36 +167,33 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
 (defmacro romacs-agent-mail-tests--with-daemon (mail-root allow-rcpt &rest body)
   "Run BODY against a real `romacs-mail serve' daemon indexing MAIL-ROOT."
   (declare (indent 2) (debug t))
-  `(let* ((prog (romacs-mail-e2e--program))
-          (tmp (romacs-test-socket-directory "rmail-agent-e2e-"))
-          (run-dir (expand-file-name "run" tmp)) (data-dir (expand-file-name "data" tmp))
-          (sock (expand-file-name "romacs/services/mail.sock" run-dir))
-          (process-environment
-           (append (list (concat "XDG_RUNTIME_DIR=" run-dir)
-                         (concat "XDG_DATA_HOME=" data-dir)
-                         (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
-                   process-environment))
-          (romacs-mail-program prog) (romacs-mail-root ,mail-root)
-          (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
-          (romacs-mail-accounts
-           '(("Work" :address "me@example.org" :name "Me"
-              :maildir "Work" :smtp "127.0.0.1:1")
-             ("Personal" :address "home@example.net" :name "Home"
-              :maildir "Personal")))
-          (romacs-mail--conn nil)
-          (romacs-agent-mail--free-slots nil) (daemon-proc nil))
-     (make-directory run-dir t)
-     (make-directory data-dir t)
-     (unwind-protect
-         ,(romacs-agent-mail-tests--indexed-form body)
-       (romacs-mail-disconnect)
-       (when (and daemon-proc (process-live-p daemon-proc))
-         (delete-process daemon-proc))
-       (dolist (b (buffer-list))
-         (when (or (string-prefix-p "*romacs-mail" (buffer-name b))
-                   (string-prefix-p "*unsent" (buffer-name b)))
-           (let ((kill-buffer-query-functions nil)) (kill-buffer b))))
-       (delete-directory tmp t))))
+  `(romacs-mail-test-buffers--excursion
+     (let* ((prog (romacs-mail-e2e--program))
+            (tmp (romacs-test-socket-directory "rmail-agent-e2e-"))
+            (run-dir (expand-file-name "run" tmp)) (data-dir (expand-file-name "data" tmp))
+            (sock (expand-file-name "romacs/services/mail.sock" run-dir))
+            (process-environment
+             (append (list (concat "XDG_RUNTIME_DIR=" run-dir)
+                           (concat "XDG_DATA_HOME=" data-dir)
+                           (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
+                     process-environment))
+            (romacs-mail-program prog) (romacs-mail-root ,mail-root)
+            (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
+            (romacs-mail-accounts
+             '(("Work" :address "me@example.org" :name "Me"
+                :maildir "Work" :smtp "127.0.0.1:1")
+               ("Personal" :address "home@example.net" :name "Home"
+                :maildir "Personal")))
+            (romacs-mail--conn nil)
+            (romacs-agent-mail--free-slots nil) (daemon-proc nil))
+       (make-directory run-dir t)
+       (make-directory data-dir t)
+       (unwind-protect
+           ,(romacs-agent-mail-tests--indexed-form body)
+         (romacs-mail-disconnect)
+         (when (and daemon-proc (process-live-p daemon-proc))
+           (delete-process daemon-proc))
+         (delete-directory tmp t)))))
 
 ;;; What names mail
 
@@ -563,9 +560,10 @@ is read only when there is none."
     (should-error (romacs-agent-mail--action-tags (romacs-mcp--object "action" "bogus")) :type 'user-error)))
 
 (ert-deftest romacs-agent-mail-rows-renderers ()
-  (romacs-agent-mail-rows--define)
-  (let ((search-r (romacs-agent-rows-get "mail_search"))
-        (send-r (romacs-agent-rows-get "mail_send")))
+  (let* ((romacs-agent-rows (make-hash-table :test #'equal)) ; The session's can have others.
+         (_ (romacs-agent-mail-rows--define))
+         (search-r (romacs-agent-rows-get "mail_search"))
+         (send-r (romacs-agent-rows-get "mail_send")))
     (should search-r)
     (should (string-match-p "tag:inbox"
                             (funcall (plist-get search-r :row) (romacs-mcp--object "query" "tag:inbox"))))
@@ -582,175 +580,178 @@ is read only when there is none."
 
 ;; A tag change needs a filter that names some mail: an agent never means all.
 (ert-deftest romacs-agent-mail-a-tag-change-names-its-mail ()
-  (let ((mail-root (make-temp-file "rmail-agent-root-" t)))
-    (unwind-protect
-        (cl-flet ((files () (sort (mapcar #'file-name-nondirectory (directory-files-recursively mail-root "")) #'string<)))
-          (romacs-agent-mail-tests--seed-maildir mail-root)
-          (let ((before (files)))
-            (romacs-agent-mail-tests--with-daemon mail-root "allowed@example.org"
-              (dolist (args '(("query" "*") ("query" " (*) ") ("query" "not not *") ("query" "tag:x or *")
-                              ("query" "tag:x or\n*") ("query" "tag:x or\r*") ("query" "tag:x or\t*\n") ("text" "x or\n*")
-                              ("query" "not date:2026-12-03..2026-11-30") ("query" "not thread:0")
-                              ("query" "*\"x\"") ("query" "") ("query" "  ") ("text" "*") ("from" " ") ("tags" [])
-                              ("tags" [""]) ("query" "" "include_excluded" t) ("from" " " "include_excluded" t)
-                              ("query" "not id:\"<>\"") ("query" "not folder:") ("message_id" "<>") ("threads" [])
-                              ("query" "\"\"")))
-                (dolist (dry '(nil t))
+  (romacs-mail-test-buffers--excursion
+    (let ((mail-root (make-temp-file "rmail-agent-root-" t)))
+      (unwind-protect
+          (cl-flet ((files () (sort (mapcar #'file-name-nondirectory (directory-files-recursively mail-root "")) #'string<)))
+            (romacs-agent-mail-tests--seed-maildir mail-root)
+            (let ((before (files)))
+              (romacs-agent-mail-tests--with-daemon mail-root "allowed@example.org"
+                (dolist (args '(("query" "*") ("query" " (*) ") ("query" "not not *") ("query" "tag:x or *")
+                                ("query" "tag:x or\n*") ("query" "tag:x or\r*") ("query" "tag:x or\t*\n") ("text" "x or\n*")
+                                ("query" "not date:2026-12-03..2026-11-30") ("query" "not thread:0")
+                                ("query" "*\"x\"") ("query" "") ("query" "  ") ("text" "*") ("from" " ") ("tags" [])
+                                ("tags" [""]) ("query" "" "include_excluded" t) ("from" " " "include_excluded" t)
+                                ("query" "not id:\"<>\"") ("query" "not folder:") ("message_id" "<>") ("threads" [])
+                                ("query" "\"\"")))
+                  (dolist (dry '(nil t))
+                    (ert-info ((format "%S" args))
+                      ;; What is blank is not the current buffer's to say.
+                      (should-not (car (with-syntax-table emacs-lisp-mode-syntax-table
+                                         (romacs-agent-mail-tests--call
+                                          "mail_tag" (apply #'romacs-mcp--object "action" "delete"
+                                                            (append args (if dry '("dry_run" t) '("seen" "1.0000000000000001")))))))))))
+                (should (equal before (files)))
+                ;; Mail that is named, also by what it is not, and a `*' in quotes.
+                (dolist (args '(("query" "not tag:x and subject:invoice*") ("query" "\"a * b\"") ("unread" :false)))
                   (ert-info ((format "%S" args))
-                    ;; What is blank is not the current buffer's to say.
-                    (should-not (car (with-syntax-table emacs-lisp-mode-syntax-table
-                                       (romacs-agent-mail-tests--call
-                                        "mail_tag" (apply #'romacs-mcp--object "action" "delete"
-                                                          (append args (if dry '("dry_run" t) '("seen" "1.0000000000000001")))))))))))
-              (should (equal before (files)))
-              ;; Mail that is named, also by what it is not, and a `*' in quotes.
-              (dolist (args '(("query" "not tag:x and subject:invoice*") ("query" "\"a * b\"") ("unread" :false)))
-                (ert-info ((format "%S" args))
-                  (should (apply #'romacs-agent-mail-tests--tag "add" "kept" args)))))))
-      (delete-directory mail-root t))))
+                    (should (apply #'romacs-agent-mail-tests--tag "add" "kept" args)))))))
+        (delete-directory mail-root t)))))
 
 (ert-deftest romacs-agent-mail-e2e-status-search-read-attachment-contacts-tag ()
-  (let ((mail-root (make-temp-file "rmail-agent-root-" t)))
-    (unwind-protect
-        (progn
-          (romacs-agent-mail-tests--seed-maildir mail-root)
-          (romacs-agent-mail-tests--with-daemon mail-root "allowed@example.org"
-            ;; 1. mail_status
-            (pcase-let ((`(,ok . ,st) (romacs-agent-mail-tests--call "mail_status" (romacs-mcp--object))))
-              (should ok)
-              (should (eql (gethash "threads" (gethash "index" st)) 2))
-              (should (= (length (gethash "accounts" st)) 2))
-              (should (eq (gethash "can_send" (aref (gethash "accounts" st) 0)) t))
-              (should (eq (gethash "can_send" (aref (gethash "accounts" st) 1)) :false))
-              (should (member "Work/Inbox" (append (gethash "folders" st) nil))))
+  (romacs-mail-test-buffers--excursion
+    (let ((mail-root (make-temp-file "rmail-agent-root-" t)))
+      (unwind-protect
+          (progn
+            (romacs-agent-mail-tests--seed-maildir mail-root)
+            (romacs-agent-mail-tests--with-daemon mail-root "allowed@example.org"
+              ;; 1. mail_status
+              (pcase-let ((`(,ok . ,st) (romacs-agent-mail-tests--call "mail_status" (romacs-mcp--object))))
+                (should ok)
+                (should (eql (gethash "threads" (gethash "index" st)) 2))
+                (should (= (length (gethash "accounts" st)) 2))
+                (should (eq (gethash "can_send" (aref (gethash "accounts" st) 0)) t))
+                (should (eq (gethash "can_send" (aref (gethash "accounts" st) 1)) :false))
+                (should (member "Work/Inbox" (append (gethash "folders" st) nil))))
 
-            ;; 2. mail_search with structured filters + has_attachment + hits
-            (pcase-let ((`(,ok . ,sr)
-                         (romacs-agent-mail-tests--call
-                          "mail_search"
-                          (romacs-mcp--object "account" "Work" "text" "budget" "has_attachment" t))))
-              (should ok)
-              (should (eql (gethash "total" sr) 1))
-              (let* ((thr (aref (gethash "threads" sr) 0))
-                     (tid (gethash "thread" thr)) (seen nil))
-                (should (equal (gethash "subject" thr) "Q4 Invoice Review"))
-                (should (eq (gethash "has_attachment" thr) t))
-                (should (equal "am-reply-1@example.org" (romacs-mail-message-id (gethash "message" (gethash "hit" thr)))))
+              ;; 2. mail_search with structured filters + has_attachment + hits
+              (pcase-let ((`(,ok . ,sr)
+                           (romacs-agent-mail-tests--call
+                            "mail_search"
+                            (romacs-mcp--object "account" "Work" "text" "budget" "has_attachment" t))))
+                (should ok)
+                (should (eql (gethash "total" sr) 1))
+                (let* ((thr (aref (gethash "threads" sr) 0))
+                       (tid (gethash "thread" thr)) (seen nil))
+                  (should (equal (gethash "subject" thr) "Q4 Invoice Review"))
+                  (should (eq (gethash "has_attachment" thr) t))
+                  (should (equal "am-reply-1@example.org" (romacs-mail-message-id (gethash "message" (gethash "hit" thr)))))
 
-                ;; 3. mail_read in tree mode + filter + unread_only + snippets
-                (pcase-let ((`(,ok2 . ,tr)
-                             (romacs-agent-mail-tests--call
-                              "mail_read"
-                              (romacs-mcp--object "thread" tid "mode" "tree" "filter" "approved_marker_xyz"))))
-                  (should ok2)
-                  (should (equal (gethash "mode" tr) "tree"))
-                  (should (eql (gethash "total" tr) 1))
-                  (let ((row0 (aref (gethash "rows" tr) 0)))
-                    (should (string-match-p "Bob" (gethash "from" row0)))
-                    (should (not (string-empty-p (gethash "snippet" row0))))))
-                (pcase-let ((`(,ok2u . ,tru)
-                             (romacs-agent-mail-tests--call
-                              "mail_read"
-                              (romacs-mcp--object "thread" tid "mode" "tree" "unread_only" t))))
-                  (should ok2u)
-                  (should (eql (gethash "total" tru) 1))
-                  (should (string-match-p "Alice" (gethash "from" (aref (gethash "rows" tru) 0)))))
+                  ;; 3. mail_read in tree mode + filter + unread_only + snippets
+                  (pcase-let ((`(,ok2 . ,tr)
+                               (romacs-agent-mail-tests--call
+                                "mail_read"
+                                (romacs-mcp--object "thread" tid "mode" "tree" "filter" "approved_marker_xyz"))))
+                    (should ok2)
+                    (should (equal (gethash "mode" tr) "tree"))
+                    (should (eql (gethash "total" tr) 1))
+                    (let ((row0 (aref (gethash "rows" tr) 0)))
+                      (should (string-match-p "Bob" (gethash "from" row0)))
+                      (should (not (string-empty-p (gethash "snippet" row0))))))
+                  (pcase-let ((`(,ok2u . ,tru)
+                               (romacs-agent-mail-tests--call
+                                "mail_read"
+                                (romacs-mcp--object "thread" tid "mode" "tree" "unread_only" t))))
+                    (should ok2u)
+                    (should (eql (gethash "total" tru) 1))
+                    (should (string-match-p "Alice" (gethash "from" (aref (gethash "rows" tru) 0)))))
 
-                ;; 4. mail_read in messages mode (read-only: does NOT mark read)
-                (pcase-let ((`(,ok3 . ,rd)
-                             (romacs-agent-mail-tests--call
-                              "mail_read" (romacs-mcp--object "thread" tid))))
-                  (should ok3)
-                  (should (eql (gethash "total" rd) 2))
-                  (let* ((m0 (aref (gethash "messages" rd) 0))
-                         (mid0 (gethash "message" m0)))
-                    (should (member "unread" (append (gethash "tags" m0) nil)))
-                    (should (= (length (gethash "attachments" m0)) 1))
+                  ;; 4. mail_read in messages mode (read-only: does NOT mark read)
+                  (pcase-let ((`(,ok3 . ,rd)
+                               (romacs-agent-mail-tests--call
+                                "mail_read" (romacs-mcp--object "thread" tid))))
+                    (should ok3)
+                    (should (eql (gethash "total" rd) 2))
+                    (let* ((m0 (aref (gethash "messages" rd) 0))
+                           (mid0 (gethash "message" m0)))
+                      (should (member "unread" (append (gethash "tags" m0) nil)))
+                      (should (= (length (gethash "attachments" m0)) 1))
 
-                    ;; 5. mail_attachment by filename + save_to
-                    (let ((dest (expand-file-name "saved-invoice.txt" mail-root)))
-                      (pcase-let ((`(,ok4 . ,att)
+                      ;; 5. mail_attachment by filename + save_to
+                      (let ((dest (expand-file-name "saved-invoice.txt" mail-root)))
+                        (pcase-let ((`(,ok4 . ,att)
+                                     (romacs-agent-mail-tests--call
+                                      "mail_attachment"
+                                      (romacs-mcp--object "message" mid0 "name" "invoice.txt" "save_to" dest))))
+                          (should ok4)
+                          (should (equal (gethash "path" att) dest))
+                          (should (string-match-p "INVOICE-42" (gethash "text" att)))
+                          (should (eq (gethash "text_truncated" att) :false))
+                          (should (file-readable-p dest))
+                          (should (string-match-p "INVOICE-42"
+                                                  (with-temp-buffer (insert-file-contents dest) (buffer-string))))))
+                      (pcase-let ((`(,ok4t . ,attt)
                                    (romacs-agent-mail-tests--call
                                     "mail_attachment"
-                                    (romacs-mcp--object "message" mid0 "name" "invoice.txt" "save_to" dest))))
-                        (should ok4)
-                        (should (equal (gethash "path" att) dest))
-                        (should (string-match-p "INVOICE-42" (gethash "text" att)))
-                        (should (eq (gethash "text_truncated" att) :false))
-                        (should (file-readable-p dest))
-                        (should (string-match-p "INVOICE-42"
-                                                (with-temp-buffer (insert-file-contents dest) (buffer-string))))))
-                    (pcase-let ((`(,ok4t . ,attt)
-                                 (romacs-agent-mail-tests--call
-                                  "mail_attachment"
-                                  (romacs-mcp--object "message" mid0 "name" "invoice.txt" "max_chars" 5))))
-                      (should ok4t)
-                      (should (= (length (gethash "text" attt)) 5))
-                      (should (eq (gethash "text_truncated" attt) t)))))
+                                    (romacs-mcp--object "message" mid0 "name" "invoice.txt" "max_chars" 5))))
+                        (should ok4t)
+                        (should (= (length (gethash "text" attt)) 5))
+                        (should (eq (gethash "text_truncated" attt) t)))))
 
-                ;; 6. mail_contacts
-                (pcase-let ((`(,ok5 . ,ct)
-                             (romacs-agent-mail-tests--call
-                              "mail_contacts" (romacs-mcp--object "query" "alice"))))
-                  (should ok5)
-                  (should (= (length (gethash "contacts" ct)) 1))
-                  (should (equal (gethash "address" (aref (gethash "contacts" ct) 0)) "alice@example.org")))
+                  ;; 6. mail_contacts
+                  (pcase-let ((`(,ok5 . ,ct)
+                               (romacs-agent-mail-tests--call
+                                "mail_contacts" (romacs-mcp--object "query" "alice"))))
+                    (should ok5)
+                    (should (= (length (gethash "contacts" ct)) 1))
+                    (should (equal (gethash "address" (aref (gethash "contacts" ct) 0)) "alice@example.org")))
 
-                ;; 7. mail_tag dry_run + actual archive
-                (pcase-let ((`(,ok6 . ,dry)
-                             (romacs-agent-mail-tests--call
-                              "mail_tag"
-                              (romacs-mcp--object "thread" tid "action" "archive" "dry_run" t))))
-                  (should ok6)
-                  (should (eq (gethash "dry_run" dry) t))
-                  (setq seen (gethash "seen" dry))
-                  (should (eql (gethash "matching_threads" dry) 1)))
-                (pcase-let ((`(,ok7 . ,tg)
-                             (romacs-agent-mail-tests--call
-                              "mail_tag"
-                              (romacs-mcp--object "thread" tid "action" "archive" "seen" seen))))
-                  (should ok7)
-                  (should (> (gethash "messages_changed" tg) 0)))
-                (pcase-let ((`(,ok8 . ,cnt)
-                             (romacs-agent-mail-tests--call
-                              "mail_search"
-                              (romacs-mcp--object "tags" "archived" "count_only" t))))
-                  (should ok8)
-                  (should (eql (gethash "total" cnt) 1)))))))
-      (delete-directory mail-root t))))
+                  ;; 7. mail_tag dry_run + actual archive
+                  (pcase-let ((`(,ok6 . ,dry)
+                               (romacs-agent-mail-tests--call
+                                "mail_tag"
+                                (romacs-mcp--object "thread" tid "action" "archive" "dry_run" t))))
+                    (should ok6)
+                    (should (eq (gethash "dry_run" dry) t))
+                    (setq seen (gethash "seen" dry))
+                    (should (eql (gethash "matching_threads" dry) 1)))
+                  (pcase-let ((`(,ok7 . ,tg)
+                               (romacs-agent-mail-tests--call
+                                "mail_tag"
+                                (romacs-mcp--object "thread" tid "action" "archive" "seen" seen))))
+                    (should ok7)
+                    (should (> (gethash "messages_changed" tg) 0)))
+                  (pcase-let ((`(,ok8 . ,cnt)
+                               (romacs-agent-mail-tests--call
+                                "mail_search"
+                                (romacs-mcp--object "tags" "archived" "count_only" t))))
+                    (should ok8)
+                    (should (eql (gethash "total" cnt) 1)))))))
+        (delete-directory mail-root t)))))
 
 ;;; Where an attachment goes
 
 (ert-deftest romacs-agent-mail-attachment-stays-in-the-chosen-directory-and-replaces-nothing ()
-  (ert-with-temp-directory root
-    :suffix "-rmail"
-    (let* ((dir (file-name-as-directory (expand-file-name "in" root)))
-           (part (expand-file-name "part" root))
-           (victim (expand-file-name "victim" root))
-           (save (lambda (name to)
-                   (gethash "path" (romacs-agent-mail--attachment-result
-                                    "id~0123456789abcdef0123456789abcdef" (romacs-mcp--object "part" 2 "name" name) part to :false 100))))
-           (text (lambda (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))))
-      (make-directory dir)
-      (write-region "sent" nil part nil 'silent)
-      (write-region "mine" nil victim nil 'silent)
-      (pcase-dolist (`(,name . ,leaf) '(("../victim" . "victim") ("/etc/hosts" . "hosts") ("~root" . "_root")
-                                        ("/ssh:h:/f" . "f") (".." . "attachment")))
-        (ert-info (name :prefix "Name: ")
-          (should (equal (funcall save name dir) (concat dir leaf)))
-          (should (equal (funcall text (concat dir leaf)) "sent"))))
-      (should (equal (directory-files root nil "\\`[^.]") '("in" "part" "victim")))
-      (should (equal (funcall text victim) "mine"))
-      ;; Neither a file there already nor one named outright is replaced.
-      (write-region "kept" nil (concat dir "victim") nil 'silent)
-      (dolist (to (list dir (concat dir "victim")))
-        (should (string-match-p "exists already"
-                                (cadr (should-error (funcall save "../victim" to) :type 'user-error)))))
-      (should (equal (funcall text (concat dir "victim")) "kept"))
-      ;; A new file named outright may be anywhere.
-      (let ((new (expand-file-name "new/report" root)))
-        (should (equal (funcall save "../victim" new) new))
-        (should (equal (funcall text new) "sent"))))))
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory root
+      :suffix "-rmail"
+      (let* ((dir (file-name-as-directory (expand-file-name "in" root)))
+             (part (expand-file-name "part" root))
+             (victim (expand-file-name "victim" root))
+             (save (lambda (name to)
+                     (gethash "path" (romacs-agent-mail--attachment-result
+                                      "id~0123456789abcdef0123456789abcdef" (romacs-mcp--object "part" 2 "name" name) part to :false 100))))
+             (text (lambda (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+        (make-directory dir)
+        (write-region "sent" nil part nil 'silent)
+        (write-region "mine" nil victim nil 'silent)
+        (pcase-dolist (`(,name . ,leaf) '(("../victim" . "victim") ("/etc/hosts" . "hosts") ("~root" . "_root")
+                                          ("/ssh:h:/f" . "f") (".." . "attachment")))
+          (ert-info (name :prefix "Name: ")
+            (should (equal (funcall save name dir) (concat dir leaf)))
+            (should (equal (funcall text (concat dir leaf)) "sent"))))
+        (should (equal (directory-files root nil "\\`[^.]") '("in" "part" "victim")))
+        (should (equal (funcall text victim) "mine"))
+        ;; Neither a file there already nor one named outright is replaced.
+        (write-region "kept" nil (concat dir "victim") nil 'silent)
+        (dolist (to (list dir (concat dir "victim")))
+          (should (string-match-p "exists already"
+                                  (cadr (should-error (funcall save "../victim" to) :type 'user-error)))))
+        (should (equal (funcall text (concat dir "victim")) "kept"))
+        ;; A new file named outright may be anywhere.
+        (let ((new (expand-file-name "new/report" root)))
+          (should (equal (funcall save "../victim" new) new))
+          (should (equal (funcall text new) "sent")))))))
 
 ;;; What the agent hears of a send
 
@@ -768,56 +769,56 @@ is read only when there is none."
   "Send a transient message the daemon answers with RESULT and ERR, then run BODY.
 BODY sees `spool', its `buffer', and `answer', what the agent got."
   (declare (indent 2) (debug t))
-  `(let* ((dir (make-temp-file "rmail-agent-sent-" t))
-          (process-environment (cons (concat "XDG_DATA_HOME=" (expand-file-name "data" dir))
-                                     process-environment))
-          (spool (expand-file-name "msg.eml" dir))
-          (buffer (generate-new-buffer "agent draft"))
-          (romacs-mail--conn (romacs-agent-mail-tests--conn romacs-agent-mail-tests--capabilities))
-          (answer nil) (inhibit-message t))
-     (unwind-protect
-         (progn
-           (with-temp-file spool (insert "Subject: s\n\nbody\n"))
-           (cl-letf (((symbol-function 'romacs-mail-request)
-                      (lambda (_method _params callback &rest _) (funcall callback ,result ,err))))
-             (romacs-agent-mail--send-encoded
-              (list :spool spool :from "me@example.org" :replied-id "<a@example.org>"
-                    :summary (romacs-mcp--object "draft" "agent draft"))
-              nil buffer nil
-              (lambda (value) (push (cons 'sent value) answer))
-              (lambda (why) (push (cons 'failed why) answer))))
-           (should (= (length answer) 1))
-           (setq answer (car answer))
-           ,@body)
-       (when (buffer-live-p buffer) (kill-buffer buffer))
-       (delete-directory dir t))))
+  `(romacs-mail-test-buffers--excursion
+     (let* ((dir (make-temp-file "rmail-agent-sent-" t))
+            (process-environment (cons (concat "XDG_DATA_HOME=" (expand-file-name "data" dir))
+                                       process-environment))
+            (spool (expand-file-name "msg.eml" dir))
+            (buffer (generate-new-buffer "agent draft"))
+            (romacs-mail--conn (romacs-agent-mail-tests--conn romacs-agent-mail-tests--capabilities))
+            (answer nil) (inhibit-message t))
+       (unwind-protect
+           (progn
+             (with-temp-file spool (insert "Subject: s\n\nbody\n"))
+             (cl-letf (((symbol-function 'romacs-mail-request)
+                        (lambda (_method _params callback &rest _) (funcall callback ,result ,err))))
+               (romacs-agent-mail--send-encoded
+                (list :spool spool :from "me@example.org" :replied-id "<a@example.org>"
+                      :summary (romacs-mcp--object "draft" "agent draft"))
+                nil buffer nil
+                (lambda (value) (push (cons 'sent value) answer))
+                (lambda (why) (push (cons 'failed why) answer))))
+             (should (= (length answer) 1))
+             (setq answer (car answer))
+             ,@body)
+         (when (buffer-live-p buffer) (kill-buffer buffer))
+         (delete-directory dir t)))))
 
 (ert-deftest romacs-agent-mail-send-tells-of-a-missing-sent-copy ()
-  (require 'romacs-mail-send)
-  (cl-letf (((symbol-function 'romacs-mail-tag-message) #'ignore))
-    (romacs-agent-mail-tests--sending
-        (romacs-mcp--object "message_id" "<s@example.org>" "sent_copy_error" "No space") nil
-      (should (eq (car answer) 'sent))
-      (should (equal (gethash "status" (cdr answer)) "sent"))
-      (should (equal (gethash "sent_copy_error" (cdr answer)) "No space"))
-      (let ((file (gethash "message_file" (cdr answer))))
-        (should (string-prefix-p (romacs-mail-unsaved-dir) file))
-        (should (file-readable-p file)))
-      (should-not (buffer-live-p buffer)))))
-
-(ert-deftest romacs-agent-mail-sent-stays-sent-when-what-follows-fails ()
-  (require 'romacs-mail-send)
-  (dolist (failure '(error quit))
-    (cl-letf (((symbol-function 'romacs-mail-tag-message)
-               (lambda (&rest _) (signal failure '("no tag")))))
-      (romacs-agent-mail-tests--sending (romacs-mcp--object "message_id" "<s@example.org>") nil
+  (romacs-mail-test-buffers--excursion
+    (cl-letf (((symbol-function 'romacs-mail-tag-message) #'ignore))
+      (romacs-agent-mail-tests--sending
+          (romacs-mcp--object "message_id" "<s@example.org>" "sent_copy_error" "No space") nil
         (should (eq (car answer) 'sent))
-        (should-not (gethash "sent_copy_error" (cdr answer)))
-        (should (file-exists-p spool))
+        (should (equal (gethash "status" (cdr answer)) "sent"))
+        (should (equal (gethash "sent_copy_error" (cdr answer)) "No space"))
+        (let ((file (gethash "message_file" (cdr answer))))
+          (should (string-prefix-p (romacs-mail-unsaved-dir) file))
+          (should (file-readable-p file)))
         (should-not (buffer-live-p buffer))))))
 
+(ert-deftest romacs-agent-mail-sent-stays-sent-when-what-follows-fails ()
+  (romacs-mail-test-buffers--excursion
+    (dolist (failure '(error quit))
+      (cl-letf (((symbol-function 'romacs-mail-tag-message)
+                 (lambda (&rest _) (signal failure '("no tag")))))
+        (romacs-agent-mail-tests--sending (romacs-mcp--object "message_id" "<s@example.org>") nil
+          (should (eq (car answer) 'sent))
+          (should-not (gethash "sent_copy_error" (cdr answer)))
+          (should (file-exists-p spool))
+          (should-not (buffer-live-p buffer)))))))
+
 (ert-deftest romacs-agent-mail-send-tells-unconfirmed-from-failed ()
-  (require 'romacs-mail-send)
   (pcase-dolist (`(,kind ,unsure) '(("unconfirmed" t) ("disconnected" t) ("unavailable" nil) ("smtp" nil)))
     (romacs-agent-mail-tests--sending nil (romacs-mail--error kind "why")
       (should (eq (car answer) 'failed))
@@ -830,7 +831,6 @@ BODY sees `spool', its `buffer', and `answer', what the agent got."
 
 ;; A daemon from before the upgrade: its error may be of the Sent copy alone.
 (ert-deftest romacs-agent-mail-send-doubts-the-errors-of-an-older-daemon ()
-  (require 'romacs-mail-send)
   (let ((romacs-agent-mail-tests--capabilities ["send"]))
     (pcase-dolist (`(,kind ,unsure) '(("io" t) ("smtp" t) ("unavailable" nil) ("withdrawn" nil)
                                       ("outdated" nil) ("upgrading" nil)))
@@ -842,7 +842,6 @@ BODY sees `spool', its `buffer', and `answer', what the agent got."
 
 ;; The daemon removed the file: there is a Sent copy, and no file to name.
 (ert-deftest romacs-agent-mail-send-names-no-file-that-is-gone ()
-  (require 'romacs-mail-send)
   (romacs-agent-mail-tests--sending
       nil (progn (delete-file spool) (romacs-mail--error "disconnected" "why"))
     (should (string-suffix-p "check before sending again: why" (cdr answer)))))
@@ -874,31 +873,31 @@ the message's file."
                 callback spool))))))
 
 (ert-deftest romacs-agent-mail-send-late-may-have-been-sent-and-is-tidied ()
-  (require 'romacs-mail-send)
-  (dolist (end '(sent uncopied unconfirmed refused))
-    (let* ((dir (make-temp-file "rmail-agent-late-" t))
-           (process-environment (append (list (concat "XDG_DATA_HOME=" (expand-file-name "data" dir))
-                                              (concat "XDG_RUNTIME_DIR=" dir))
-                                        process-environment))
-           (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
-           (romacs-mail--conn (romacs-agent-mail-tests--conn romacs-agent-mail-tests--capabilities))
-           (before (buffer-list)) (inhibit-message t))
-      (unwind-protect
-          (pcase-let* ((`(,text ,callback ,spool) (romacs-agent-mail-tests--late-send))
-                       (kept (expand-file-name (file-name-nondirectory spool) (romacs-mail-unsaved-dir))))
-            (should (string-match-p "may have been sent, check before sending again" text))
-            (should (file-exists-p spool))
-            (pcase end
-              ('sent (delete-file spool) (funcall callback (romacs-mcp--object "message_id" "<s@x>") nil))
-              ('uncopied (funcall callback (romacs-mcp--object "message_id" "<s@x>" "sent_copy_error" "full") nil))
-              ('unconfirmed (funcall callback nil (romacs-mail--error "disconnected" "gone")))
-              ('refused (funcall callback nil (romacs-mail--error "refused" "no"))))
-            (should-not (file-exists-p spool))
-            (should (eq (file-exists-p kept) (and (memq end '(uncopied unconfirmed)) t)))
-            (should-not (cl-some (lambda (buf)
-                                   (with-current-buffer buf (derived-mode-p 'message-mode)))
-                                 (cl-set-difference (buffer-list) before))))
-        (delete-directory dir t)))))
+  (romacs-mail-test-buffers--excursion
+    (dolist (end '(sent uncopied unconfirmed refused))
+      (let* ((dir (make-temp-file "rmail-agent-late-" t))
+             (process-environment (append (list (concat "XDG_DATA_HOME=" (expand-file-name "data" dir))
+                                                (concat "XDG_RUNTIME_DIR=" dir))
+                                          process-environment))
+             (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+             (romacs-mail--conn (romacs-agent-mail-tests--conn romacs-agent-mail-tests--capabilities))
+             (before (buffer-list)) (inhibit-message t))
+        (unwind-protect
+            (pcase-let* ((`(,text ,callback ,spool) (romacs-agent-mail-tests--late-send))
+                         (kept (expand-file-name (file-name-nondirectory spool) (romacs-mail-unsaved-dir))))
+              (should (string-match-p "may have been sent, check before sending again" text))
+              (should (file-exists-p spool))
+              (pcase end
+                ('sent (delete-file spool) (funcall callback (romacs-mcp--object "message_id" "<s@x>") nil))
+                ('uncopied (funcall callback (romacs-mcp--object "message_id" "<s@x>" "sent_copy_error" "full") nil))
+                ('unconfirmed (funcall callback nil (romacs-mail--error "disconnected" "gone")))
+                ('refused (funcall callback nil (romacs-mail--error "refused" "no"))))
+              (should-not (file-exists-p spool))
+              (should (eq (file-exists-p kept) (and (memq end '(uncopied unconfirmed)) t)))
+              (should-not (cl-some (lambda (buf)
+                                     (with-current-buffer buf (derived-mode-p 'message-mode)))
+                                   (cl-set-difference (buffer-list) before))))
+          (delete-directory dir t))))))
 
 
 ;;; A request that retires before its send is written
@@ -914,23 +913,23 @@ the message's file."
 BODY sees `written', the methods of the requests written, newest first,
 `dir', where the spool is, and the buffers `before'."
   (declare (indent 1) (debug t))
-  `(let* ((dir (make-temp-file "rmail-agent-written-" t))
-          (process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
-          (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
-          (romacs-mail--conn (romacs-agent-mail-tests--conn (and ,connected ["send" "sent_copy_error"])))
-          (romacs-mail--was-connected nil)
-          (before (buffer-list)) (inhibit-message t) (written nil))
-     (require 'romacs-mail-send)
-     (unwind-protect
-         (cl-letf (((symbol-function 'romacs-mail-connect) (lambda () romacs-mail--conn))
-                   ((symbol-function 'romacs-mail-connected-p)
-                    (lambda () (and (romacs-mail--conn-hello romacs-mail--conn) t)))
-                   ((symbol-function 'romacs-agent-rpc-send)
-                    (lambda (_rpc message) (push (gethash "method" message) written))))
-           ,@body)
-       (dolist (buf (cl-set-difference (buffer-list) before))
-         (let ((kill-buffer-query-functions nil)) (kill-buffer buf)))
-       (delete-directory dir t))))
+  `(romacs-mail-test-buffers--excursion
+     (let* ((dir (make-temp-file "rmail-agent-written-" t))
+            (process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+            (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+            (romacs-mail--conn (romacs-agent-mail-tests--conn (and ,connected ["send" "sent_copy_error"])))
+            (romacs-mail--was-connected nil)
+            (before (buffer-list)) (inhibit-message t) (written nil))
+       (unwind-protect
+           (cl-letf (((symbol-function 'romacs-mail-connect) (lambda () romacs-mail--conn))
+                     ((symbol-function 'romacs-mail-connected-p)
+                      (lambda () (and (romacs-mail--conn-hello romacs-mail--conn) t)))
+                     ((symbol-function 'romacs-agent-rpc-send)
+                      (lambda (_rpc message) (push (gethash "method" message) written))))
+             ,@body)
+         (dolist (buf (cl-set-difference (buffer-list) before))
+           (let ((kill-buffer-query-functions nil)) (kill-buffer buf)))
+         (delete-directory dir t)))))
 
 (defun romacs-agent-mail-tests--hello (&rest capabilities)
   "The daemon says it has CAPABILITIES, and takes this client."
@@ -947,7 +946,6 @@ BODY sees `written', the methods of the requests written, newest first,
   '("to" "a@example.org" "subject" "s" "body" "b") "What the sends below are given.")
 
 (ert-deftest romacs-agent-mail-retired-writes-stay-off-the-socket ()
-  (require 'romacs-mail)
   (dolist (how '(nil timeout cancel))
     (romacs-agent-mail-tests--with-written nil
       (romacs-agent-mail-tests--with-clock late
@@ -1033,41 +1031,42 @@ BODY sees `written', the methods of the requests written, newest first,
 
 ;; Signing waits inside the call, before MCP can retire it as deferred.
 (ert-deftest romacs-agent-mail-send-unwanted-while-encoding-sends-nothing ()
-  (dolist (how '(nil cancel withdraw close timeout))
-    (let* ((peer (make-pipe-process :name "agent-mail-peer" :noquery t))
-           (romacs-mcp--generation 7) (romacs-mcp--peers (list peer))
-           (romacs-mcp--active nil) (romacs-mcp--queue nil) (romacs-mcp--deferred nil)
-           (romacs-mcp--deferred-index (make-hash-table :test #'equal))
-           (romacs-mcp--deferred-timer nil) (romacs-mcp--deferred-alarm nil)
-           (romacs-mcp-peer-close-functions nil)
-           (encode (symbol-function 'romacs-agent-mail--encode-to-spool)))
-      (process-put peer 'legacy 'ready)
-      (unwind-protect
-          (romacs-agent-mail-tests--with-written t
-            (romacs-agent-mail-tests--with-clock late
-              (cl-letf (((symbol-function 'romacs-agent-mail--encode-to-spool)
-                         (lambda (buf)
-                           (prog1 (funcall encode buf)
-                             (pcase how
-                               ('cancel (romacs-mcp--cancel peer 1))
-                               ;; Another call's withdrawal is not this one's.
-                               ('nil (romacs-mcp--withdraw peer 9 2))
-                               ('withdraw (romacs-mcp--withdraw peer 9 1))
-                               ('close (romacs-mcp--close peer))
-                               ('timeout (setq late 3600)))))))
-                (romacs-mcp--run
-                 (list :peer peer :generation 7 :error nil :cancelled nil :held nil :quit nil
-                       :message (romacs-mcp--object
-                                 "jsonrpc" "2.0" "id" 1 "method" "tools/call"
-                                 "params" (romacs-mcp--object
-                                           "name" "mail_send" "arguments"
-                                           (apply #'romacs-mcp--object romacs-agent-mail-tests--message)))))
-                (if (null how) (should (equal written '("send")))
-                  (should-not written)
-                  (romacs-agent-mail-tests--settled before dir)))))
-        (dolist (timer (list romacs-mcp--deferred-timer romacs-mcp--deferred-alarm))
-          (when (timerp timer) (cancel-timer timer)))
-        (when (process-live-p peer) (delete-process peer))))))
+  (romacs-mail-test-buffers--excursion
+    (dolist (how '(nil cancel withdraw close timeout))
+      (let* ((peer (make-pipe-process :name "agent-mail-peer" :noquery t))
+             (romacs-mcp--generation 7) (romacs-mcp--peers (list peer))
+             (romacs-mcp--active nil) (romacs-mcp--queue nil) (romacs-mcp--deferred nil)
+             (romacs-mcp--deferred-index (make-hash-table :test #'equal))
+             (romacs-mcp--deferred-timer nil) (romacs-mcp--deferred-alarm nil)
+             (romacs-mcp-peer-close-functions nil)
+             (encode (symbol-function 'romacs-agent-mail--encode-to-spool)))
+        (process-put peer 'legacy 'ready)
+        (unwind-protect
+            (romacs-agent-mail-tests--with-written t
+              (romacs-agent-mail-tests--with-clock late
+                (cl-letf (((symbol-function 'romacs-agent-mail--encode-to-spool)
+                           (lambda (buf)
+                             (prog1 (funcall encode buf)
+                               (pcase how
+                                 ('cancel (romacs-mcp--cancel peer 1))
+                                 ;; Another call's withdrawal is not this one's.
+                                 ('nil (romacs-mcp--withdraw peer 9 2))
+                                 ('withdraw (romacs-mcp--withdraw peer 9 1))
+                                 ('close (romacs-mcp--close peer))
+                                 ('timeout (setq late 3600)))))))
+                  (romacs-mcp--run
+                   (list :peer peer :generation 7 :error nil :cancelled nil :held nil :quit nil
+                         :message (romacs-mcp--object
+                                   "jsonrpc" "2.0" "id" 1 "method" "tools/call"
+                                   "params" (romacs-mcp--object
+                                             "name" "mail_send" "arguments"
+                                             (apply #'romacs-mcp--object romacs-agent-mail-tests--message)))))
+                  (if (null how) (should (equal written '("send")))
+                    (should-not written)
+                    (romacs-agent-mail-tests--settled before dir)))))
+          (dolist (timer (list romacs-mcp--deferred-timer romacs-mcp--deferred-alarm))
+            (when (timerp timer) (cancel-timer timer)))
+          (when (process-live-p peer) (delete-process peer)))))))
 
 ;;; One draft, one message
 
@@ -1192,13 +1191,13 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
 (ert-deftest romacs-agent-mail-send-frees-a-draft-it-could-not-encode ()
   (romacs-agent-mail-tests--with-draft
     (dolist (failure '(error quit))
-      (cl-letf (((symbol-function 'message-send) (lambda (&rest _) (signal failure '("no key")))))
+      (cl-letf (((symbol-function 'message-send-mail) (lambda (&rest _) (signal failure '("no key")))))
         (should (eq failure (condition-case err (funcall send) ((error quit) (car err))))))
       (should (romacs-agent-mail-tests--drafts)))
     (funcall send)
     (should (= (length sent) 1))
     ;; A failed dry run leaves another send's claim alone.
-    (cl-letf (((symbol-function 'message-send) (lambda (&rest _) (error "No key"))))
+    (cl-letf (((symbol-function 'message-send-mail) (lambda (&rest _) (error "No key"))))
       (should-error (funcall send "dry_run" t)))
     (should-not (romacs-agent-mail-tests--drafts))))
 
@@ -1218,125 +1217,126 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
         (should-error (funcall send) :type 'user-error)))))
 
 (ert-deftest romacs-agent-mail-e2e-draft-send-dry-run-and-allowlist ()
-  (let ((mail-root (make-temp-file "rmail-agent-send-" t)))
-    (unwind-protect
-        (progn
-          (romacs-agent-mail-tests--seed-maildir mail-root)
-          (let ((attach-file (expand-file-name "note.txt" mail-root)))
-            (with-temp-file attach-file (insert "attachment body"))
-            (romacs-agent-mail-tests--with-daemon mail-root "allowed@example.org"
-              ;; 1. Draft a reply to Alice's thread with an attachment (without showing window)
-              (pcase-let ((`(,ok . ,sr)
-                           (romacs-agent-mail-tests--call
-                            "mail_search" (romacs-mcp--object "from" "alice"))))
-                (should ok)
-                (let ((tid (gethash "thread" (aref (gethash "threads" sr) 0))))
-                  (pcase-let ((`(,ok2 . ,dr)
-                               (romacs-agent-mail-tests--call
-                                "mail_draft"
-                                (romacs-mcp--object "mode" "reply" "thread" tid
-                                                    "body" "Thanks, approved."
-                                                    "attachments" attach-file
-                                                    "show" :false))))
-                    (should ok2)
-                    (let ((draft-name (gethash "draft" dr)))
-                      (should (buffer-live-p (get-buffer draft-name)))
-                      (should (string-match-p "me@example\\.org" (gethash "from" dr)))
-                      (should (string-match-p "Q4 Invoice Review" (gethash "subject" dr)))
-                      (should (equal (gethash "attachments" dr) (vector attach-file)))
-
-                      ;; 2. Dry-run send validates MIME, reports recipient_policy, keeps draft alive
-                      (pcase-let ((`(,ok3 . ,dry)
-                                   (romacs-agent-mail-tests--call
-                                    "mail_send" (romacs-mcp--object "draft" draft-name "dry_run" t))))
-                        (should ok3)
-                        (should (equal (gethash "status" dry) "dry_run"))
-                        (should (> (gethash "size_bytes" dry) 100))
-                        (let ((pol (gethash "recipient_policy" dry)))
-                          (should (eq (gethash "allowlist_active" pol) t))
-                          (should (eq (gethash "allowed" pol) :false))
-                          (should (> (length (gethash "refused" pol)) 0)))
-                        (should (buffer-live-p (get-buffer draft-name))))
-
-                      ;; 2b. Draft lifecycle: list, get, update (preserving attachments & clearing Cc), discard
-                      (pcase-let ((`(,okl . ,ls)
-                                   (romacs-agent-mail-tests--call
-                                    "mail_draft" (romacs-mcp--object "action" "list"))))
-                        (should okl)
-                        (should (>= (length (gethash "drafts" ls)) 1)))
-                      (pcase-let ((`(,oku . ,upd)
-                                   (romacs-agent-mail-tests--call
-                                    "mail_draft" (romacs-mcp--object "action" "update" "draft" draft-name
-                                                                     "subject" "Updated Subject"
-                                                                     "body" "Edited body only."
-                                                                     "cc" []))))
-                        (should oku)
-                        (should (equal (gethash "subject" upd) "Updated Subject"))
-                        (should (eq (gethash "cc" upd) :null))
-                        (should (equal (gethash "attachments" upd) (vector attach-file))))
-
-                      ;; 3. Actual send to disallowed recipient fails cleanly via daemon allowlist
-                      (pcase-let ((`(,ok4 . ,err)
-                                   (romacs-agent-mail-tests--call
-                                    "mail_send" (romacs-mcp--object "draft" draft-name))))
-                        (should-not ok4)
-                        (should (string-match-p "refused" err))
-                        (should (buffer-live-p (get-buffer draft-name))))
-                      (pcase-let ((`(,okd . ,disc)
-                                   (romacs-agent-mail-tests--call
-                                    "mail_draft" (romacs-mcp--object "action" "discard" "draft" draft-name))))
-                        (should okd)
-                        (should (equal (gethash "status" disc) "discarded"))
-                        (should-not (buffer-live-p (get-buffer draft-name))))))
-
-                ;; 3b. Forward multipart message keeps clean headers and includes plain body
-                (pcase-let ((`(,okr . ,rd)
-                             (romacs-agent-mail-tests--call "mail_read" (romacs-mcp--object "thread" tid))))
-                  (should okr)
-                  (let ((mid0 (gethash "message" (aref (gethash "messages" rd) 0))))
-                    (pcase-let ((`(,okf . ,fwd)
+  (romacs-mail-test-buffers--excursion
+    (let ((mail-root (make-temp-file "rmail-agent-send-" t)))
+      (unwind-protect
+          (progn
+            (romacs-agent-mail-tests--seed-maildir mail-root)
+            (let ((attach-file (expand-file-name "note.txt" mail-root)))
+              (with-temp-file attach-file (insert "attachment body"))
+              (romacs-agent-mail-tests--with-daemon mail-root "allowed@example.org"
+                ;; 1. Draft a reply to Alice's thread with an attachment (without showing window)
+                (pcase-let ((`(,ok . ,sr)
+                             (romacs-agent-mail-tests--call
+                              "mail_search" (romacs-mcp--object "from" "alice"))))
+                  (should ok)
+                  (let ((tid (gethash "thread" (aref (gethash "threads" sr) 0))))
+                    (pcase-let ((`(,ok2 . ,dr)
                                  (romacs-agent-mail-tests--call
-                                  "mail_send"
-                                  (romacs-mcp--object "mode" "forward" "message" mid0
-                                                      "to" "allowed@example.org"
-                                                      "body" "FYI invoice."
-                                                      "dry_run" t))))
-                      (should okf)
-                      (should (equal (gethash "from" fwd) "Me <me@example.org>"))
-                      (should (equal (gethash "to" fwd) "allowed@example.org"))
-                      (should (eq (gethash "cc" fwd) :null))
-                      (should (string-match-p "quarterly budget invoice" (gethash "body" fwd)))
-                      (should-not (string-match-p "<#multipart" (gethash "body" fwd)))
-                      (should (eq (gethash "allowed" (gethash "recipient_policy" fwd)) t)))))))
+                                  "mail_draft"
+                                  (romacs-mcp--object "mode" "reply" "thread" tid
+                                                      "body" "Thanks, approved."
+                                                      "attachments" attach-file
+                                                      "show" :false))))
+                      (should ok2)
+                      (let ((draft-name (gethash "draft" dr)))
+                        (should (buffer-live-p (get-buffer draft-name)))
+                        (should (string-match-p "me@example\\.org" (gethash "from" dr)))
+                        (should (string-match-p "Q4 Invoice Review" (gethash "subject" dr)))
+                        (should (equal (gethash "attachments" dr) (vector attach-file)))
 
-              ;; 4. Direct compose send dry-run + account without SMTP rejected + sync noop
-              (pcase-let ((`(,ok5 . ,dry2)
-                           (romacs-agent-mail-tests--call
-                            "mail_send"
-                            (romacs-mcp--object "from" "Work"
-                                                "to" ["allowed@example.org"]
-                                                "subject" "Hello"
-                                                "body" "Testing direct send."
-                                                "dry_run" t))))
-                (should ok5)
-                (should (equal (gethash "status" dry2) "dry_run"))
-                (should-not (gethash "draft" dry2))
-                (should (eq (gethash "allowed" (gethash "recipient_policy" dry2)) t)))
-              (pcase-let ((`(,ok6 . ,err2)
-                           (romacs-agent-mail-tests--call
-                            "mail_send"
-                            (romacs-mcp--object "from" "Personal"
-                                                "to" "allowed@example.org"
-                                                "subject" "No SMTP"
-                                                "body" "Should fail."
-                                                "dry_run" t))))
-                (should-not ok6)
-                (should (string-match-p "no SMTP" err2)))
-              (pcase-let ((`(,oks . ,syn)
-                           (romacs-agent-mail-tests--call "mail_sync" (romacs-mcp--object))))
-                (should oks)
-                (should (equal (gethash "status" syn) "noop"))))))
-      (delete-directory mail-root t))))
+                        ;; 2. Dry-run send validates MIME, reports recipient_policy, keeps draft alive
+                        (pcase-let ((`(,ok3 . ,dry)
+                                     (romacs-agent-mail-tests--call
+                                      "mail_send" (romacs-mcp--object "draft" draft-name "dry_run" t))))
+                          (should ok3)
+                          (should (equal (gethash "status" dry) "dry_run"))
+                          (should (> (gethash "size_bytes" dry) 100))
+                          (let ((pol (gethash "recipient_policy" dry)))
+                            (should (eq (gethash "allowlist_active" pol) t))
+                            (should (eq (gethash "allowed" pol) :false))
+                            (should (> (length (gethash "refused" pol)) 0)))
+                          (should (buffer-live-p (get-buffer draft-name))))
+
+                        ;; 2b. Draft lifecycle: list, get, update (preserving attachments & clearing Cc), discard
+                        (pcase-let ((`(,okl . ,ls)
+                                     (romacs-agent-mail-tests--call
+                                      "mail_draft" (romacs-mcp--object "action" "list"))))
+                          (should okl)
+                          (should (>= (length (gethash "drafts" ls)) 1)))
+                        (pcase-let ((`(,oku . ,upd)
+                                     (romacs-agent-mail-tests--call
+                                      "mail_draft" (romacs-mcp--object "action" "update" "draft" draft-name
+                                                                       "subject" "Updated Subject"
+                                                                       "body" "Edited body only."
+                                                                       "cc" []))))
+                          (should oku)
+                          (should (equal (gethash "subject" upd) "Updated Subject"))
+                          (should (eq (gethash "cc" upd) :null))
+                          (should (equal (gethash "attachments" upd) (vector attach-file))))
+
+                        ;; 3. Actual send to disallowed recipient fails cleanly via daemon allowlist
+                        (pcase-let ((`(,ok4 . ,err)
+                                     (romacs-agent-mail-tests--call
+                                      "mail_send" (romacs-mcp--object "draft" draft-name))))
+                          (should-not ok4)
+                          (should (string-match-p "refused" err))
+                          (should (buffer-live-p (get-buffer draft-name))))
+                        (pcase-let ((`(,okd . ,disc)
+                                     (romacs-agent-mail-tests--call
+                                      "mail_draft" (romacs-mcp--object "action" "discard" "draft" draft-name))))
+                          (should okd)
+                          (should (equal (gethash "status" disc) "discarded"))
+                          (should-not (buffer-live-p (get-buffer draft-name))))))
+
+                  ;; 3b. Forward multipart message keeps clean headers and includes plain body
+                  (pcase-let ((`(,okr . ,rd)
+                               (romacs-agent-mail-tests--call "mail_read" (romacs-mcp--object "thread" tid))))
+                    (should okr)
+                    (let ((mid0 (gethash "message" (aref (gethash "messages" rd) 0))))
+                      (pcase-let ((`(,okf . ,fwd)
+                                   (romacs-agent-mail-tests--call
+                                    "mail_send"
+                                    (romacs-mcp--object "mode" "forward" "message" mid0
+                                                        "to" "allowed@example.org"
+                                                        "body" "FYI invoice."
+                                                        "dry_run" t))))
+                        (should okf)
+                        (should (equal (gethash "from" fwd) "Me <me@example.org>"))
+                        (should (equal (gethash "to" fwd) "allowed@example.org"))
+                        (should (eq (gethash "cc" fwd) :null))
+                        (should (string-match-p "quarterly budget invoice" (gethash "body" fwd)))
+                        (should-not (string-match-p "<#multipart" (gethash "body" fwd)))
+                        (should (eq (gethash "allowed" (gethash "recipient_policy" fwd)) t)))))))
+
+                ;; 4. Direct compose send dry-run + account without SMTP rejected + sync noop
+                (pcase-let ((`(,ok5 . ,dry2)
+                             (romacs-agent-mail-tests--call
+                              "mail_send"
+                              (romacs-mcp--object "from" "Work"
+                                                  "to" ["allowed@example.org"]
+                                                  "subject" "Hello"
+                                                  "body" "Testing direct send."
+                                                  "dry_run" t))))
+                  (should ok5)
+                  (should (equal (gethash "status" dry2) "dry_run"))
+                  (should-not (gethash "draft" dry2))
+                  (should (eq (gethash "allowed" (gethash "recipient_policy" dry2)) t)))
+                (pcase-let ((`(,ok6 . ,err2)
+                             (romacs-agent-mail-tests--call
+                              "mail_send"
+                              (romacs-mcp--object "from" "Personal"
+                                                  "to" "allowed@example.org"
+                                                  "subject" "No SMTP"
+                                                  "body" "Should fail."
+                                                  "dry_run" t))))
+                  (should-not ok6)
+                  (should (string-match-p "no SMTP" err2)))
+                (pcase-let ((`(,oks . ,syn)
+                             (romacs-agent-mail-tests--call "mail_sync" (romacs-mcp--object))))
+                  (should oks)
+                  (should (equal (gethash "status" syn) "noop"))))))
+        (delete-directory mail-root t)))))
 
 (ert-deftest romacs-agent-mail-test-merge-accounts-provider-defaults ()
   "Provider-backed accounts report `can_send' and `can_sync' via provider defaults."

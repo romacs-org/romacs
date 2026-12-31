@@ -384,9 +384,9 @@ mupdf = { path = "crates/vendor/mupdf" }
 # crates/vendor/tree-sitter/ROMACS.md; tools/treesit-fuzz checks that its trees
 # equal the published runtime's.
 tree-sitter = { path = "crates/vendor/tree-sitter" }
-# Fork branch: patch (includes inherited fixes and explicit Wayland connections
-# with failed-construction retry; deferred daemon startup never mutates display env).
-winit = { git = "https://github.com/thanosapollo/winit", rev = "6884804b87b93c228b97ba683ddcc7d0acb4d023" }
+# Fork branch: patch (includes inherited fixes, explicit Wayland connections
+# with failed-construction retry, and X11 XDND drag/conversion ownership fixes).
+winit = { git = "https://github.com/thanosapollo/winit", rev = "c50449ef74480ac69127d1d32360ffad46a8d06d" }
 # cef-rs's bindings at CEF 151, cut to the API floor the browser helper
 # checks for, and building and linking nothing: crates/vendor/cef/ROMACS.md.
 cef = { path = "crates/vendor/cef" }

@@ -58,7 +58,7 @@ impl Builder {
     fn capture_descriptors(&self) -> Vec<Form> {
         // Number the captures in executable ABI order, then expose the newest
         // binding first. Equal registers keep their name order.
-        let mut captures: Vec<_> = self.env.iter().collect();
+        let mut captures: Vec<_> = self.env().iter().collect();
         captures.sort_unstable_by_key(|&(name, _)| name);
         let mut order: Vec<_> = (0_i64..).zip(captures).collect();
         order.sort_unstable_by_key(|&(index, (_, binding))| (std::cmp::Reverse(binding.reg), index));

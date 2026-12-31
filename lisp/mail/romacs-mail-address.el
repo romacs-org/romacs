@@ -16,6 +16,7 @@
 (require 'romacs-mail-find)
 
 (defvar message-dont-reply-to-names)
+(defvar romacs-mail-accounts)
 (declare-function message-narrow-to-headers "message" ())
 
 (defconst romacs-mail-address--headers
@@ -81,6 +82,27 @@ it might be a separate recipient missing a comma."
            (romacs-mail-address--account
             (romacs-mail-address--of fallback-values) accounts))
       (car accounts)))
+
+(defun romacs-mail-address-from (buffer)
+  "The address in the From header of BUFFER, a mail being written, or nil."
+  (with-current-buffer buffer
+    (save-excursion
+      (save-restriction
+        (message-narrow-to-headers)
+        (when-let* ((from (mail-fetch-field "from"))
+                    (address (car-safe (car (ignore-errors (mail-header-parse-addresses from))))))
+          (unless (string-blank-p address) address))))))
+
+(defun romacs-mail-address-sender (buffer)
+  "The address that BUFFER, a mail as it goes out, says it is from.
+Refuse one that says none, or one of no account when there are any: a hook can
+have changed that, and another account is not to send it."
+  (let ((from (romacs-mail-address-from buffer)))
+    (unless from (user-error "Message has no From address: not sent"))
+    (unless (or (null romacs-mail-accounts)
+                (romacs-mail-address--account (list (downcase from)) romacs-mail-accounts))
+      (user-error "Sender %s does not match any configured account in romacs-mail-accounts" from))
+    from))
 
 (defun romacs-mail-address-dont-reply-regexp (accounts)
   "Return a `message-dont-reply-to-names' regexp covering all ACCOUNTS."

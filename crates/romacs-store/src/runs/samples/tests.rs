@@ -261,8 +261,9 @@ fn check_branch(
     let mut changed = 0;
     for key in [FACE, FONT, TAG] {
         let value = |i: usize| rows[i].1.get(key).map(|p| &p.value);
+        let typed_val = |i: usize| rows[i].1.get(key).map(|p| (&p.value, &p.typed));
         if (0..rows.len()).any(|i| value(i).is_some()) { present |= key_bit(key); }
-        if (1..rows.len()).any(|i| value(i - 1) != value(i)) {
+        if (1..rows.len()).any(|i| typed_val(i - 1) != typed_val(i)) {
             changed |= key_bit(key);
         }
         let differs = |&i: &usize| value(i) != value(root);

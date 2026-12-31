@@ -36,6 +36,30 @@ pub(crate) struct WidthRule {
     identity: Option<WidthIdentity>,
 }
 
+/// Cached `(lo, hi, width)` span for repeated lookups against a [`WidthRule`].
+#[derive(Clone, Copy)]
+pub(crate) struct WidthCache {
+    lo: usize,
+    hi: usize,
+    width: usize,
+}
+
+impl WidthCache {
+    pub(crate) const EMPTY: Self = Self { lo: 1, hi: 0, width: 0 };
+
+    #[inline]
+    pub(crate) fn width(&mut self, rule: &WidthRule, c: u32) -> usize {
+        if let Ok(byte @ ..=0x7f) = u8::try_from(c) {
+            return rule.ascii_width(byte);
+        }
+        let code = c as usize;
+        if code < self.lo || code > self.hi {
+            (self.lo, self.hi, self.width) = rule.width_span(code);
+        }
+        self.width
+    }
+}
+
 /// A layout in character cells counts a character's columns by the rule.
 impl romacs_layout_input::Columns for WidthRule {
     fn key(&self) -> u64 { self.key }
@@ -88,31 +112,35 @@ impl WidthRule {
     }
 
     pub(crate) fn advance(&self, mut column: usize, text: &str) -> usize {
-        let (mut lo, mut hi, mut width) = (1, 0, 0);
+        let mut cache = WidthCache::EMPTY;
         for c in text.chars() {
             if c.is_ascii() {
                 column += self.columns(u32::from(c), column);
             } else {
-                let code = c as usize;
-                if code < lo || code > hi {
-                    (lo, hi, width) = self.width_span(code);
-                }
-                column += width;
+                column += cache.width(self, u32::from(c));
             }
         }
         column
     }
 
-    /// C's columns, a tab `tab-width` of them (`char_width`'s count).
+    /// Columns of an ASCII byte (`< 0x80`).
     #[inline]
-    pub(crate) fn width(&self, c: u32) -> usize {
-        match c {
+    pub(crate) const fn ascii_width(&self, byte: u8) -> usize {
+        match byte {
             0x20..=0x7e => 1,
-            0x80.. => self.width_span(c as usize).2,
             0x09 => self.tab,
             0x0a => 0,
             _ => if self.ctl_arrow { 2 } else { 4 },
         }
+    }
+
+    /// C's columns, a tab `tab-width` of them (`char_width`'s count).
+    #[inline]
+    pub(crate) fn width(&self, c: u32) -> usize {
+        if let Ok(byte @ ..=0x7f) = u8::try_from(c) {
+            return self.ascii_width(byte);
+        }
+        self.width_span(c as usize).2
     }
     /// C's columns when it starts at COLUMN: a tab reaches the next stop
     /// (`scan_for_column`'s count).
@@ -230,5 +258,24 @@ mod tests {
         assert_ne!(with_first.exact_identity(), edited_first.exact_identity());
         let with_parent = WidthRule::from_tables(Value::NIL, Value::TRUE, [&first, &second].into_iter());
         assert_eq!(with_parent.exact_identity(), None);
+    }
+
+    #[test]
+    fn width_cache_matches_uncached_widths_across_parents_controls_and_raw_bytes() {
+        let mut child = CharTable::new(Value::NIL);
+        let mut parent = CharTable::new(Value::NIL);
+        parent.set_range(128, 65535, Value::expect_fixnum(2)).unwrap();
+        parent.set_range(0x3f_ff80, 0x3f_ffff, Value::expect_fixnum(4)).unwrap();
+        child.set('字' as usize, Value::expect_fixnum(0)).unwrap();
+        parent.set('λ' as usize, Value::expect_fixnum(3)).unwrap();
+        let rule = WidthRule::from_tables(Value::expect_fixnum(4), Value::NIL, [&child, &parent].into_iter());
+        let mut cache = super::WidthCache::EMPTY;
+        for code in [
+            0x00, 0x01, 0x09, 0x0a, 0x20, 0x7e, 0x7f, 0x80, 0xff,
+            'λ' as u32, '界' as u32, '字' as u32, '界' as u32, '😀' as u32,
+            0x3f_ff80, 0x3f_ffff, '字' as u32,
+        ] {
+            assert_eq!(cache.width(&rule, code), rule.width(code), "code={code:#x}");
+        }
     }
 }

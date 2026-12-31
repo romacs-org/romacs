@@ -5,6 +5,7 @@
 //! before the write keeps its own. Nothing a reader does mutates a node.
 
 mod cover;
+mod map;
 #[cfg(test)]
 mod tests;
 

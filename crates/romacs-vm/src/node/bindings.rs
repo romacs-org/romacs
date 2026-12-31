@@ -24,7 +24,7 @@ impl Access {
 impl Builder {
     pub(crate) fn read_variable(&mut self, name: &Name, slot: impl FnOnce(&Name) -> usize) -> usize {
         let dest = self.reg();
-        if let Some(&binding) = self.env.get(name) {
+        if let Some(&binding) = self.env().get(name) {
             self.access(binding, Access::Read(dest), binding.late.then(|| slot(name)));
         } else {
             self.emit(Op::Global(dest, slot(name)));
@@ -33,7 +33,7 @@ impl Builder {
     }
 
     pub(crate) fn write_variable(&mut self, name: &Name, value: usize, slot: impl FnOnce(&Name) -> usize) {
-        if let Some(&binding) = self.env.get(name) {
+        if let Some(&binding) = self.env().get(name) {
             self.access(binding, Access::Write(value), binding.late.then(|| slot(name)));
         } else {
             self.emit(Op::SetGlobal(slot(name), value));
@@ -51,7 +51,7 @@ impl Builder {
             Access::Read(dest) => Op::ReadLate(dest, binding.reg, slot),
             Access::Write(value) => Op::WriteLate(binding.reg, value, slot),
         };
-        if let Some(outer) = binding.shadow.and_then(|id| self.env.get(&Name::Generated(id)).copied()) {
+        if let Some(outer) = binding.shadow.and_then(|id| self.env().get(&Name::Generated(id)).copied()) {
             let flag = self.reg();
             self.emit(Op::LateForwarded(flag, binding.reg));
             let lexical = self.emit(Op::Unless(flag, 0));
@@ -85,7 +85,7 @@ impl Builder {
     /// compiler name. Reads and writes both consult it when forwarded.
     fn install_binding(&mut self, name: Name, binding: Binding, slot: Option<usize>) -> Option<Cleanup> {
         let Some(slot) = slot else {
-            self.env.insert(name, binding);
+            self.env_insert(name, binding);
             return None;
         };
         if !binding.late {
@@ -93,12 +93,12 @@ impl Builder {
             return Some(Cleanup::Dynamic);
         }
         self.emit(Op::BindLate(slot, binding.reg));
-        let shadow = self.env.get(&name).copied().map(|outer| {
+        let shadow = self.env().get(&name).copied().map(|outer| {
             let id = expand::generated_id();
-            self.env.insert(Name::Generated(id), outer);
+            self.env_insert(Name::Generated(id), outer);
             id
         });
-        self.env.insert(name, Binding { shadow, ..binding });
+        self.env_insert(name, Binding { shadow, ..binding });
         Some(Cleanup::Late(binding.reg))
     }
 
@@ -111,7 +111,7 @@ impl Builder {
             let reg = self.reg();
             // A parameter shadows a captured lexical binding with its own
             // lexical cell, even for a globally special name (GNU funcall_lambda).
-            let slot = dynamic_slot(&name).filter(|_| !self.env.contains_key(&name));
+            let slot = dynamic_slot(&name).filter(|_| !self.env().contains_key(&name));
             let binding = self.prepare_binding(reg, slot.is_none());
             dynamic += usize::from(self.install_binding(name, binding, slot).is_some());
         }
@@ -148,12 +148,12 @@ impl Vm {
     /// Recheck special declarations at installation, after any intervening
     /// expansion. A late binding always keeps its run-time test and cleanup.
     fn bind_local(&mut self, b: &mut Builder, (name, binding): (Name, Binding)) -> Option<Cleanup> {
-        let slot = (binding.late || self.binds_dynamically(&name, Some(&b.local_specials)))
+        let slot = (binding.late || self.binds_dynamically(&name, Some(b.local_specials())))
             .then(|| self.name_slot(&name));
         // GNU bytecode addresses the inner dynamic binding directly. The
         // interpreter still finds an outer lexical pair before the symbol.
         if slot.is_some() && !self.interprets_let() {
-            b.env.remove(&name);
+            b.env_remove(&name);
         }
         b.install_binding(name, binding, slot)
     }
@@ -161,7 +161,7 @@ impl Vm {
     pub(crate) fn condition_arm(
         &mut self, b: &mut Builder, variable: &Name, payload: usize, body: &[Form], dest: usize,
     ) -> Result<()> {
-        let saved = b.env.clone();
+        let mark = b.scope_mark();
         let cleanup = if variable.source() == Some("nil") {
             None
         } else {
@@ -173,7 +173,7 @@ impl Vm {
         let result = b.sequence(body, |b, form| self.expr(b, form))?;
         b.emit(Op::Move(dest, result));
         b.unbind_scope(cleanup.as_slice());
-        b.env = saved;
+        b.restore_env(mark);
         Ok(())
     }
 
@@ -186,7 +186,10 @@ impl Vm {
         } else if !trailing.is_empty() || pairs.iter().any(|&[var, _]| !self.node_symbol(var).is_some_and(Symbol::bindable)) {
             return self.expr_converted(b, whole);
         }
-        let mut value = b.constant(Value::NIL);
+        if pairs.is_empty() {
+            return Ok(b.constant(Value::NIL));
+        }
+        let mut value = 0;
         for &[var, init] in pairs {
             let name = self.node_name(var)?;
             if matches!(name.source(), Some("nil" | "t")) {
@@ -226,13 +229,11 @@ impl Vm {
                 specs
             }
         };
-        let saved = b.env.clone();
-        let saved_specials = b.local_specials.clone();
+        let mark = b.scope_mark();
         let order = self.bind_let(b, star, &specs)?;
         let result = b.sequence(body, |b, &node| self.expr_node(b, node))?;
         b.unbind_scope(&order);
-        b.env = saved;
-        b.local_specials = saved_specials;
+        b.restore_scope(mark);
         Ok(result)
     }
 
@@ -269,7 +270,7 @@ impl Vm {
             None => b.constant(Value::NIL),
         };
         let reg = b.copy_register(value);
-        let cell = !self.binds_dynamically(&name, Some(&b.local_specials));
+        let cell = !self.binds_dynamically(&name, Some(b.local_specials()));
         let mut binding = b.prepare_binding(reg, cell);
         // Code compiled for eval tests for specialness at binding time
         // (VM2-LATE-SPECIAL1).

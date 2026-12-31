@@ -129,8 +129,8 @@ impl Vm {
         tree: Option<&[Form]>,
         symbol: Value,
     ) -> Result<()> {
-        b.local_specials.insert(name);
-        if b.file_level && b.env.is_empty() {
+        b.declare_local_special(name);
+        if b.file_level && b.env().is_empty() {
             if let Some(forms) = tree {
                 self.expr(b, &call("#:vm2-defvar-file-local", vec![quote(forms[0].clone())]))?;
             } else {

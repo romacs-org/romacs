@@ -22,9 +22,14 @@ fn kill_all_local_variables(cx; optional permanent: Value) -> Next {
     // whose `change-major-mode-hook' is empty, as most are, makes no call.
     let Some(hook) = cx.change_major_mode_hook()? else { return cx.reset_buffer_locals(permanent).map(Step::Done) };
     let f = cx.intern("run-hooks");
-    Ok(Step::Call { f, args: vec![hook], then: reset_locals, saved: vec![permanent] })
+    let buffer = cx.current_buffer()?;
+    cx.hold_current_buffer();
+    Ok(Step::Call { f, args: vec![hook], then: reset_locals, saved: vec![permanent, buffer] })
 }}
+/// The hook has returned, maybe in another buffer, whose locals are not the
+/// ones to kill. An error when it killed its own: a mode would go on there.
 fn reset_locals(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+    cx.return_to_buffer(saved[1]).map_err(|_| Fault::Error("Selecting deleted buffer".into()))?;
     cx.reset_buffer_locals(saved[0]).map(Step::Done)
 }
 

@@ -203,8 +203,9 @@ def struct_functions(name, made, structs):
 def class_functions(name, form):
     """The functions the `defclass' FORM of NAME defines."""
     slots = [slot.kids for slot in (form.kids[3].kids if len(form.kids) > 3 else ())]
-    return [name, f'{name}-p', *(value.text for slot in slots for key, value in zip(slot, slot[1:])
-                                 if key.text in (':accessor', ':reader', ':writer'))]
+    return [name, f'{name}-p', f'{name}--eieio-childp',
+            *(value.text for slot in slots for key, value in zip(slot, slot[1:])
+              if key.text in (':accessor', ':reader', ':writer'))]
 
 
 def definitions(text):

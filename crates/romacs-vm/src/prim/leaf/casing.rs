@@ -11,6 +11,63 @@ pub(crate) type CasifyOutcome = (Option<(i64, i64, i64)>, Option<Fault>);
 
 const SIGMA: u32 = 0x3a3;
 const SIGMA_UTF8: [u8; 2] = [0xce, 0xa3];
+const FINAL_SIGMA_UTF8: [u8; 2] = [0xcf, 0x82];
+
+/// Flattened syntax-table handles for zero-allocation word classification.
+#[derive(Clone, Copy)]
+pub(crate) struct WordSyntax { table: Option<Value>, standard: Option<Value>, symbols: bool }
+
+impl WordSyntax {
+    #[inline]
+    pub(crate) fn reader(self, vm: &Vm) -> WordReader<'_> {
+        WordReader { vm, table: self.table.map(|t| vm.char_table_reader(t)), standard: self.standard.map(|t| vm.char_table_reader(t)), symbols: self.symbols }
+    }
+}
+
+/// Borrowed syntax-table reader for casing word-boundary checks.
+pub(crate) struct WordReader<'a> {
+    vm: &'a Vm,
+    table: Option<crate::char_table::TableReader<'a>>,
+    standard: Option<crate::char_table::TableReader<'a>>,
+    symbols: bool,
+}
+
+impl WordReader<'_> {
+    #[inline]
+    pub(crate) fn is_word(&self, code: u32) -> bool {
+        use romacs_regex::SyntaxClass;
+        let get = |r: Option<&crate::char_table::TableReader<'_>>| r?.get(code).ok().map(|e| self.vm.syntax_entry_class(e));
+        let class = get(self.table.as_ref()).or_else(|| get(self.standard.as_ref())).unwrap_or(
+            match crate::prim::prims::capitalize::word_default(code) { 1 => SyntaxClass::Word, 2 => SyntaxClass::Symbol, _ => SyntaxClass::Punctuation },
+        );
+        class == SyntaxClass::Word || (self.symbols && class == SyntaxClass::Symbol)
+    }
+
+    pub(crate) fn ascii_table(&self) -> [bool; 128] {
+        std::array::from_fn(|i| self.is_word(u32::try_from(i).unwrap_or(0)))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct EncodedCase { bytes: [u8; 6], len: u8, sigma_changed: bool }
+
+fn encode_multibyte_case(reader: &CaseReader<'_>, code: u32, down: bool) -> std::result::Result<EncodedCase, Fault> {
+    if let Some(out) = special_inline(code, down) {
+        return Ok(EncodedCase { bytes: out.bytes, len: out.byte_len, sigma_changed: false });
+    }
+    let cased = reader.of(code)?;
+    let mut bytes = [0u8; 6];
+    let len = crate::lstring::char_string(cased, &mut bytes);
+    Ok(EncodedCase { bytes, len: u8::try_from(len).unwrap_or(6), sigma_changed: code == SIGMA && cased != SIGMA })
+}
+
+#[inline]
+fn push_multibyte_char(out: &mut data::StrBytes, code: u32) {
+    if let Ok(byte @ ..=127) = u8::try_from(code) { out.push(byte); return; }
+    let mut buf = [0u8; 5];
+    let len = crate::lstring::char_string(code, &mut buf);
+    out.extend_from_slice(&buf[..len]);
+}
 
 fn ascii_case(byte: u8, down: bool) -> u8 {
     if down { byte.to_ascii_lowercase() } else { byte.to_ascii_uppercase() }
@@ -196,6 +253,27 @@ impl CaseReader<'_> {
         Ok(self.mapped(code)?.unwrap_or_else(|| simple(code, self.down)))
     }
 
+    #[inline]
+    fn ascii_mapped(&self, byte: u8) -> std::result::Result<u32, Fault> {
+        Ok(self.mapped(u32::from(byte))?.unwrap_or_else(|| u32::from(ascii_case(byte, self.down))))
+    }
+
+    #[inline]
+    fn unibyte_byte(&self, byte: u8) -> std::result::Result<u8, Fault> {
+        let code = u32::from(byte);
+        let mapped = self.mapped(byte_code(code, true))?.unwrap_or_else(|| if byte < 128 { u32::from(ascii_case(byte, self.down)) } else { code });
+        Ok(Leaf::byte_case_result(mapped, code, self.down))
+    }
+
+    fn ascii_lut(&self) -> Option<([u32; 128], bool)> {
+        let (mut lut, mut all_ascii) = ([0u32; 128], true);
+        for (i, slot) in lut.iter_mut().enumerate() {
+            *slot = self.ascii_mapped(u8::try_from(i).unwrap_or(0)).ok()?;
+            all_ascii &= *slot < 128;
+        }
+        Some((lut, all_ascii))
+    }
+
     /// casefiddle.c `do_casify_natnum` of N, a character with its event
     /// modifiers, in a buffer that is MULTIBYTE or not: below 256 in a
     /// unibyte buffer it is a byte, cased as one.
@@ -222,6 +300,33 @@ impl CaseReader<'_> {
 }
 
 impl Leaf<'_> {
+    /// Current buffer's syntax tables flattened for streaming word checks.
+    pub(crate) fn word_syntax(&mut self) -> std::result::Result<WordSyntax, Fault> {
+        let slot = self.vm.known_captured(crate::known::Known::CaseSymbolsAsWords);
+        let value = self.vm.variable_value(slot).map_err(Fault::Error)?;
+        let symbols = value != Value::NIL && value != Value::UNBOUND;
+        let i = self.vm.buffer_index().map_err(Fault::Error)?;
+        let raw_table = match &self.vm.objects[i] {
+            data::Object::Buffer(b) => b.syntax_table,
+            data::Object::ByteBuffer(b) => b.syntax_table,
+            _ => unreachable!("buffer_index validates"),
+        };
+        let raw_std = self.vm.names.get("#:vm2-standard-syntax").map_or(Value::NIL, |&s| self.vm.var(s));
+        let is_table = |v| matches!(self.vm.object_if(v), Some(data::Object::CharTable(_))).then_some(v);
+        let (table, standard) = (is_table(raw_table), is_table(raw_std));
+        if let Some(t) = table { self.vm.flatten_table(t); }
+        if let Some(s) = standard { self.vm.flatten_table(s); }
+        Ok(WordSyntax { table, standard, symbols })
+    }
+
+    #[inline]
+    pub(crate) fn word_reader(&self, syntax: WordSyntax) -> WordReader<'_> { syntax.reader(self.vm) }
+
+    #[inline]
+    pub(crate) fn cap_readers(&self, syntax: WordSyntax, up: CaseTable, down: Option<CaseTable>) -> (WordReader<'_>, CaseReader<'_>, Option<CaseReader<'_>>) {
+        (syntax.reader(self.vm), up.reader(self.vm), down.map(|t| t.reader(self.vm)))
+    }
+
     pub(crate) fn capitalization_readers(
         &mut self, initials: bool,
     ) -> std::result::Result<(CaseReader<'_>, Option<CaseReader<'_>>), Fault> {
@@ -302,25 +407,16 @@ impl Leaf<'_> {
         if !matches!(self.kind(value), Kind::String | Kind::Bytes) {
             return Err(Fault::Wrong("char-or-string-p", value));
         }
-        // A string short enough to case without a poll, and with no capital
-        // sigma, whose casing reads its neighbours' word syntax, is cased
-        // in one pass from where it lies into the result.
-        let chunk = CASE_CHUNK;
         let table = self.case_table(down)?;
         let source = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?;
-        let multibyte = source.multibyte;
-        if source.chars == 0 {
+        let (multibyte, chars, byte_len) = (source.multibyte, source.chars, source.bytes.len());
+        if chars == 0 {
             return Ok(value);
         }
-        let bytes = if source.chars <= chunk && !(multibyte && source.bytes.windows(2).any(|pair| pair == SIGMA_UTF8)) {
-            let table = table.reader(self.vm);
-            let mut bytes = data::StrBytes::with_capacity(source.bytes.len());
-            for code in source.chars() {
-                append_case_mapping(&mut bytes, table.case_mapping(code, multibyte, down)?.as_slice(), code, multibyte, down);
-            }
-            bytes
+        let bytes = if !multibyte || chars == byte_len {
+            self.case_convert_bytes(value, byte_len, multibyte, table)?
         } else {
-            self.case_convert_long(value, down)?
+            self.case_convert_multibyte(value, chars, byte_len, table, down)?
         };
         let mut result = data::LispString::from_bytes(bytes, multibyte);
         // GNU's multibyte case path constructs fresh unpropertied text; its
@@ -334,43 +430,81 @@ impl Leaf<'_> {
         Ok(self.vm.allocate_object(object))
     }
 
-    /// `case_convert`'s bytes for string VALUE, polled between chunks:
-    /// a long string, or one whose capital sigmas read word syntax.
-    fn case_convert_long(&mut self, value: Value, down: bool) -> std::result::Result<data::StrBytes, Fault> {
-        let source = self.string_view(value)?;
-        let chunk = CASE_CHUNK;
-        let mut codes = Vec::with_capacity(source.chars);
-        let mut chars = source.chars();
-        loop {
-            let before = codes.len();
-            codes.extend(chars.by_ref().take(chunk));
-            if codes.len() - before < chunk { break; }
-            self.native_poll()?;
-        }
-        let mappings = self.case_mappings(&codes, source.multibyte, down, false)?;
-        let mut bytes = data::StrBytes::with_capacity(source.bytes.len());
-        let mut pairs = codes.into_iter().zip(mappings);
-        while pairs.len() > 0 {
-            for (code, mapped) in pairs.by_ref().take(chunk) {
-                append_case_mapping(&mut bytes, mapped.as_slice(), code, source.multibyte, down);
+    fn case_convert_bytes(&mut self, value: Value, len: usize, multibyte: bool, table: CaseTable) -> std::result::Result<data::StrBytes, Fault> {
+        let mut out = data::StrBytes::with_capacity(len);
+        let (wide, fast) = if len < if multibyte { 128 } else { 256 } { (None, None) } else if multibyte {
+            match table.reader(self.vm).ascii_lut() {
+                Some((lut, true)) => (None, Some(std::array::from_fn(|i| u8::try_from(lut[i.min(127)]).unwrap_or(0)))),
+                Some((lut, false)) => (Some(lut), None),
+                None => (None, None),
             }
-            if pairs.len() > 0 { self.native_poll()?; }
+        } else {
+            let reader = table.reader(self.vm);
+            let mut lut = [0u8; 256];
+            let ok = lut.iter_mut().enumerate().try_for_each(|(i, s)| { *s = reader.unibyte_byte(u8::try_from(i).unwrap_or(0)).ok()?; Some(()) });
+            (None, ok.map(|()| lut))
+        };
+        for start in (0..len).step_by(CASE_CHUNK) {
+            if start > 0 { self.native_poll()?; }
+            let bytes = &self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes[start..len.min(start + CASE_CHUNK)];
+            if let Some(lut) = &fast { out.extend(bytes.iter().map(|&b| lut[usize::from(b)])); }
+            else if let Some(lut) = &wide { for &b in bytes { push_multibyte_char(&mut out, lut[usize::from(b)]); } }
+            else {
+                let reader = table.reader(self.vm);
+                if multibyte { for &b in bytes { push_multibyte_char(&mut out, reader.ascii_mapped(b)?); } }
+                else { for &b in bytes { out.push(reader.unibyte_byte(b)?); } }
+            }
         }
-        Ok(bytes)
+        Ok(out)
+    }
+
+    fn case_convert_multibyte(&mut self, value: Value, chars: usize, byte_len: usize, table: CaseTable, down: bool) -> std::result::Result<data::StrBytes, Fault> {
+        let src_bytes = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes;
+        let sigma = memchr::memchr_iter(SIGMA_UTF8[0], src_bytes).any(|i| src_bytes.get(i + 1) == Some(&SIGMA_UTF8[1]));
+        let word_syntax = if sigma { Some(self.word_syntax()?) } else { None };
+        let ascii = if chars >= 128 { table.reader(self.vm).ascii_lut().map(|(lut, _)| lut) } else { None };
+        let (mut cache, mut out, mut pos, mut prev) = (crate::HashMap::default(), data::StrBytes::with_capacity(byte_len), 0usize, None);
+        while pos < byte_len {
+            if pos > 0 { self.native_poll()?; }
+            let (reader, words) = (table.reader(self.vm), word_syntax.map(|s| s.reader(self.vm)));
+            let bytes = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes;
+            let mut taken = 0;
+            while pos < byte_len && taken < CASE_CHUNK {
+                let lead = bytes[pos];
+                if lead < 0x80 {
+                    push_multibyte_char(&mut out, match &ascii { Some(lut) => lut[usize::from(lead)], None => reader.ascii_mapped(lead)? });
+                    prev = Some(u32::from(lead));
+                    pos += 1;
+                } else {
+                    let (code, width) = crate::lstring::string_char(&bytes[pos..]);
+                    let encoded = cached_multibyte_case(&mut cache, chars > 64, &reader, code, down)?;
+                    let next_pos = pos + width;
+                    let slice = if encoded.sigma_changed && is_final_sigma(words.as_ref(), prev, bytes, next_pos) { &FINAL_SIGMA_UTF8[..] } else { &encoded.bytes[..usize::from(encoded.len)] };
+                    out.extend_from_slice(slice);
+                    prev = Some(code);
+                    pos = next_pos;
+                }
+                taken += 1;
+            }
+        }
+        Ok(out)
     }
 }
 
-fn append_case_mapping(bytes: &mut data::StrBytes, mapped: &[u32], original: u32, multibyte: bool, down: bool) {
-    for &code in mapped {
-        if multibyte {
-            let mut buf = [0; 5];
-            let len = crate::lstring::char_string(code, &mut buf);
-            bytes.extend_from_slice(&buf[..len]);
-        } else {
-            // An unrepresentable override leaves the string in its byte domain.
-            bytes.push(Leaf::byte_case_result(code, original, down));
-        }
-    }
+fn cached_multibyte_case(cache: &mut crate::HashMap<u32, EncodedCase>, use_cache: bool, reader: &CaseReader<'_>, code: u32, down: bool) -> std::result::Result<EncodedCase, Fault> {
+    if !use_cache { return encode_multibyte_case(reader, code, down); }
+    if let Some(&hit) = cache.get(&code) { return Ok(hit); }
+    let computed = encode_multibyte_case(reader, code, down)?;
+    cache.insert(code, computed);
+    Ok(computed)
+}
+
+fn is_final_sigma(words: Option<&WordReader<'_>>, prev: Option<u32>, bytes: &[u8], next_pos: usize) -> bool {
+    let Some(words) = words else { return false };
+    if !prev.is_some_and(|code| words.is_word(code)) { return false; }
+    if next_pos >= bytes.len() { return true; }
+    let (next, _) = if bytes[next_pos] < 0x80 { (u32::from(bytes[next_pos]), 1) } else { crate::lstring::string_char(&bytes[next_pos..]) };
+    !words.is_word(next)
 }
 
 /// The `case_action` of `casify_region` this VM implements.
@@ -674,5 +808,119 @@ mod tests {
         let Ok(mut span) = CaseSpan::try_new(5) else { panic!("allocate five case bytes") };
         for nth in [0, 2, 4] { span.changed(nth, nth..nth + 1); }
         assert_eq!(span.span, Some((0..5, 0..5)));
+    }
+
+    #[test]
+    fn streaming_case_convert_handles_sigma_across_chunk_boundaries_and_overrides() {
+        use super::{CASE_CHUNK, Fault};
+        use crate::quit::QuitSignal;
+        use std::sync::Arc;
+
+        let mut vm = crate::Vm::new();
+        // Put Σ at CASE_CHUNK - 1 (before ' ' and before 'Α') and at CASE_CHUNK (after 'Ο' and after ' ').
+        let pad_m2 = "a".repeat(CASE_CHUNK - 2);
+        let pad_m1 = "a".repeat(CASE_CHUNK - 1);
+        for (input, expected_tail, label) in [
+            (format!("{pad_m2}ΟΣ "), "ος ", "sigma at chunk-1 before space"),
+            (format!("{pad_m2}ΟΣΑ"), "οσα", "sigma at chunk-1 before word"),
+            (format!("{pad_m1}Ο"), "ο", "control"),
+            (format!("{pad_m2} ΟΣ"), " ος", "sigma at chunk after word at eof"),
+            (format!("{pad_m2}  Σ "), "  σ ", "sigma at chunk after space"),
+        ] {
+            let s = vm.make_lisp_string(input.into_bytes(), true);
+            let out = Leaf::new(&mut vm).quittable(|cx| cx.case_convert(s, true)).ok().unwrap();
+            let got = std::str::from_utf8(vm.str_view(out).unwrap().bytes).unwrap();
+            assert!(got.ends_with(expected_tail), "{label}: got tail {:?}", &got[got.len().saturating_sub(12)..]);
+        }
+
+        // Custom syntax table making '-' a word char prevents final sigma before '-'.
+        let custom_syn = vm.eval_source_raw(
+            r#"(with-temp-buffer
+                 (set-syntax-table (copy-syntax-table))
+                 (modify-syntax-entry ?- "w")
+                 (list (downcase "ΟΣ-") (downcase "ΟΣ ")))"#,
+        ).unwrap();
+        assert_eq!(vm.display(custom_syn).unwrap(), r#"("οσ-" "ος ")"#);
+
+        // Custom case table overriding ASCII on long >CASE_CHUNK string + unibyte/multibyte property contract.
+        let custom_case = vm.eval_source_raw(
+            &format!(
+                r#"(let* ((d (copy-sequence (standard-case-table)))
+                          (u (copy-sequence (char-table-extra-slot d 0))))
+                     (aset d ?A ?z)
+                     (aset u ?a #x0100)
+                     (set-char-table-extra-slot d 0 u)
+                     (with-temp-buffer
+                       (set-case-table d)
+                       (let* ((long-a (string-to-multibyte (make-string {} ?A)))
+                              (long-low (string-to-multibyte (make-string {} ?a)))
+                              (uni (propertize (concat (string-as-unibyte (make-string 300 ?A)) (unibyte-string 97 233)) 'face 'bold))
+                              (mb (propertize (string-to-multibyte "Aa") 'face 'bold))
+                              (u-res (downcase uni))
+                              (m-res (downcase mb)))
+                         (list (aref (downcase long-a) 0)
+                               (aref (downcase long-a) {})
+                               (aref (upcase long-low) {})
+                               (get-text-property 0 'face u-res)
+                               (get-text-property 0 'face m-res)
+                               (multibyte-string-p u-res)
+                               (multibyte-string-p m-res)))))"#,
+                CASE_CHUNK + 5, CASE_CHUNK + 5, CASE_CHUNK + 4, CASE_CHUNK + 4
+            ),
+        ).unwrap();
+        assert_eq!(vm.display(custom_case).unwrap(), "(122 122 256 bold nil nil t)");
+
+        // QuitSignal interrupts long ASCII and multibyte upcase/downcase.
+        let signal = Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let quit = vm.intern("quit");
+        let long_ascii = vm.make_lisp_string(vec![b'a'; CASE_CHUNK * 2 + 10], true);
+        let long_multi = vm.make_lisp_string("αΣ ".repeat(CASE_CHUNK).into_bytes(), true);
+        for (val, down, label) in [
+            (long_ascii, false, "upcase ascii"),
+            (long_ascii, true, "downcase ascii"),
+            (long_multi, false, "upcase multi"),
+            (long_multi, true, "downcase multi"),
+        ] {
+            assert!(signal.interrupt());
+            let res = Leaf::new(&mut vm).quittable(|cx| cx.case_convert(val, down));
+            assert!(matches!(res, Err(Fault::Signal(sym, _)) if sym == quit), "{label} quit");
+            vm.mutator.quit_ends();
+        }
+    }
+
+    #[test]
+    fn case_convert_ignores_unreached_malformed_case_table_entries_and_signals_reached() {
+        let mut vm = crate::Vm::new();
+        let out = vm.eval_source_raw(
+            r#"(let* ((d (copy-sequence (standard-case-table)))
+                      (u (copy-sequence (char-table-extra-slot d 0))))
+                 (aset d ?z #x400000)
+                 (aset u ?Z #x400000)
+                 (set-char-table-extra-slot d 0 u)
+                 (with-temp-buffer
+                   (set-case-table d)
+                   (let ((ascii (string-to-multibyte (make-string 128 ?A)))
+                         (uni (string-as-unibyte (make-string 256 ?A)))
+                         (non-ascii (make-string 128 ?Ω))
+                         (hit-ascii (string-to-multibyte (concat (make-string 128 ?A) "z")))
+                         (hit-uni (string-as-unibyte (concat (make-string 256 ?A) "z"))))
+                     (list
+                       (length (downcase ascii))
+                       (aref (downcase ascii) 0)
+                       (length (downcase uni))
+                       (aref (downcase uni) 0)
+                       (length (downcase non-ascii))
+                       (length (upcase non-ascii))
+                       (condition-case e (downcase hit-ascii) (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))
+                       (condition-case e (downcase hit-uni) (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))
+                       (condition-case e (upcase (string-to-multibyte (make-string 128 ?Z)))
+                         (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))))))"#,
+        ).unwrap();
+        assert_eq!(
+            vm.display(out).unwrap(),
+            "(128 97 256 97 128 128 (wrong-type-argument characterp 4194304) (wrong-type-argument characterp 4194304) (wrong-type-argument characterp 4194304))"
+        );
     }
 }

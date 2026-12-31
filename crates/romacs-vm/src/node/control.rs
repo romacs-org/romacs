@@ -21,8 +21,11 @@ impl Protection {
 impl Builder {
     /// Form and datum sequences share the same empty result and evaluation order.
     pub(crate) fn sequence<T>(&mut self, forms: &[T], mut emit: impl FnMut(&mut Self, &T) -> Result<usize>) -> Result<usize> {
-        let mut result = self.constant(Value::NIL);
-        for form in forms {
+        let Some((first, rest)) = forms.split_first() else {
+            return Ok(self.constant(Value::NIL));
+        };
+        let mut result = emit(self, first)?;
+        for form in rest {
             result = emit(self, form)?;
         }
         Ok(result)
@@ -69,7 +72,9 @@ impl Builder {
         &mut self, form: &Node<'_>, cleanup: &[Node<'_>], mut emit: impl FnMut(&mut Self, &Node<'_>) -> Result<usize>,
     ) -> Result<usize> {
         let protection = self.protect(|b| emit(b, form))?;
-        self.sequence(cleanup, emit)?;
+        for form in cleanup {
+            emit(self, form)?;
+        }
         Ok(protection.resume(self))
     }
 
@@ -96,7 +101,9 @@ impl Builder {
         let start = self.code.len();
         let test = emit(self, test)?;
         let end = self.emit(Op::Unless(test, 0));
-        self.sequence(body, emit)?;
+        for form in body {
+            emit(self, form)?;
+        }
         self.emit(Op::Jump(start));
         self.finish_unless(end, test);
         Ok(self.constant(Value::NIL))
@@ -150,7 +157,9 @@ impl Builder {
     ) -> Result<usize> {
         let value = emit(self, value)?;
         let result = self.copy_register(value);
-        self.sequence(rest, emit)?;
+        for form in rest {
+            emit(self, form)?;
+        }
         Ok(result)
     }
 }
