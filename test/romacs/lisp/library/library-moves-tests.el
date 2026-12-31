@@ -297,11 +297,14 @@ Its digest says what it was."
                       library-moves--users)))
     (library-moves--scan)
     (should (equal (mapcar (lambda (user) (plist-get (cdr user) :path)) library-moves--users) due))
-    ;; Each file is one item, and one that nobody used is there or out of sight.
+    ;; Each file is one item, and one that nobody used is there or out of sight,
+    ;; as when its source is not set up: then it stays.
     (let ((items (library--select "SELECT path, source, digest FROM items")))
       (pcase-dolist (`(,path . ,_) (car seen)) (should (equal (cadr (assoc path items)) (library-moves--owner path))))
       (pcase-dolist (`(,path ,source ,digest) items)
-        (should (or digest (assoc path (car seen)) (and (assoc source library-sources) (not (member source (nth 2 seen))))))))))
+        (should (or digest (assoc path (car seen)) (not (member source (nth 2 seen))))))
+      (pcase-dolist (`(,path ,source ,_) (cadr seen))
+        (unless (assoc source library-sources) (should (assoc path items)))))))
 
 (defun library-moves--sequence (seed)
   "Do what SEED says; the error it ended in, or nil."

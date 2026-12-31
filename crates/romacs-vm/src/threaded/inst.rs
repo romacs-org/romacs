@@ -140,9 +140,6 @@ pub(super) struct Cold {
 }
 
 impl Cold {
-    const fn of(op: Op) -> Cold {
-        Cold { op, kernel: audited::terminator, target: Value::NIL, version: 0 }
-    }
     /// Every Value it holds, in place.
     pub(super) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
         visit(&mut self.target);
@@ -151,35 +148,37 @@ impl Cold {
 }
 
 /// `K_CODE`'s cold halves: no instruction there reads one but by its op.
-pub(super) static K_COLD: [Cold; 6] = [const { Cold::of(Op::Return(K_RES)) }; 6];
+pub(super) static K_COLD: [Cold; 6] = [Cold {
+    op: Op::Return(K_RES), kernel: audited::terminator, target: Value::NIL, version: 0,
+}; 6];
 
-/// An operation lowered for validation: its entry-cache site and its cold half.
+/// Validation takes an operation and its call metadata, never a handler.
 #[derive(Clone, Copy)]
 pub(super) struct Lowered {
     pub(super) site: usize,
-    pub(super) cold: Cold,
+    pub(super) op: Op,
+    pub(super) target: Value,
+    pub(super) version: u64,
 }
 
-/// OP lowered, with the primitive a sealed call makes and the kernel a
-/// direct call's symbol holds now; its site is the caller's to give.
+/// Resolve sealed primitives and direct calls eligible for specialization.
+/// The caller assigns the entry-cache site.
 pub(super) fn lower(vm: &Vm, op: Op) -> Lowered {
-    let mut cold = Cold::of(op);
+    let mut lowered = Lowered { site: NO_SITE as usize, op, target: Value::NIL, version: 0 };
     match op {
         Op::Sealed(_, b, _, e) => {
-            cold.target = sealed::target(&vm.symbol_names[b], e).expect("sealed call of a byte-op primitive");
+            lowered.target = sealed::target(&vm.symbol_names[b], e).expect("sealed call of a byte-op primitive");
         }
-        // Validation specializes it (`audited::t_direct_kernel`) while
-        // slot B holds a non-macro primitive with a kernel.
         Op::Direct(_, b, _, e) => {
             let slot = &vm.slots[b];
             if !slot.is_macro() && super::code::kernel(slot.function, e).is_some() {
-                cold.target = slot.function;
-                cold.version = slot.version;
+                lowered.target = slot.function;
+                lowered.version = slot.version;
             }
         }
         _ => {}
     }
-    Lowered { site: NO_SITE as usize, cold }
+    lowered
 }
 
 impl Engine<'_> {

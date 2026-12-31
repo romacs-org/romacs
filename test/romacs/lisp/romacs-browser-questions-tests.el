@@ -205,6 +205,31 @@
       (should (zerop (hash-table-count romacs-browser-downloads--live)))
       (should (equal (romacs-browser-questions-tests--answers log) (list answer answer))))))
 
+(ert-deftest romacs-browser-questions-agent-refuses-a-failed-download ()
+  "A bad destination must not leave the hidden page waiting for an answer."
+  (romacs-browser-questions-tests--isolated
+    (let* ((romacs-browser-download-directory (make-temp-file "not-a-directory"))
+           (romacs-browser-dialogs-claim-functions '(romacs-agent-browser--claim-question))
+           (romacs-agent-browser--opened (make-hash-table))
+           (romacs-agent-browser--last (make-hash-table))
+           (romacs-agent-browser--late (make-hash-table))
+           (romacs-agent-browser--watches nil)
+           (watch (romacs-agent-browser--watch 3 'act 1))
+           answers)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-browser-answer)
+                     (lambda (&rest args) (push args answers))))
+            (puthash 3 (cons (current-buffer) (float-time)) romacs-agent-browser--opened)
+            (romacs-browser--deliver 3 'prompt '(:prompt 9 :type download :download 5 :name "a.txt"))
+            (should (equal answers '((9 nil))))
+            (should (plist-get (gethash 5 romacs-browser-downloads--live) :quiet))
+            (romacs-browser--deliver 3 'download '(:download 5 :status canceled :path ""))
+            (should-not (gethash 5 romacs-browser-downloads--live))
+            (let ((answer (romacs-agent-browser--reply watch nil nil)))
+              (should-not (gethash "downloads" answer))
+              (should (string-search romacs-browser-download-directory (gethash "dialogs" answer)))))
+        (delete-file romacs-browser-download-directory)))))
+
 (ert-deftest romacs-browser-questions-answer-after-helper-exit ()
   "A prompt already being answered outlives its helper, but its file must not."
   (romacs-browser-questions-tests--wire

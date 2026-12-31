@@ -9,9 +9,11 @@
 
 (require 'gnosis-links)
 (require 'gnosis-nodes)
+(require 'gnosis-nodes-links)
 (require 'gnosis-card)
 (require 'gnosis-cloze)
 (require 'library-query)
+(require 'romacs-truncate)
 
 (defun gnosis-backlinks--text (text)
   "Show TEXT with descriptions in place of targets, even for bare links."
@@ -20,32 +22,12 @@
                              (lambda (link) (or (match-string 2 link) "Link"))
                              (or text "") t t)))
 
-(defun gnosis-backlinks--notes (ids)
-  "Collect titles and their ancestor boundaries without splitting literal colons.
-The index links a heading to its nearest parent with an ID in the same file."
-  (let ((parents (make-hash-table :test #'equal)) rows)
-    (cl-loop for (source id title file) in
-             (gnosis-sqlite-select-batch
-              gnosis-db
-              ;; Titles are printed Lisp strings.  Omit the parent's closing quote.
-              "WITH RECURSIVE path(source,id,title,file,level) AS (
-                 SELECT id,id,title,file,level FROM nodes WHERE id IN (%s)
-                 UNION
-                 SELECT n.source,p.id,p.title,p.file,p.level FROM path n
-                 JOIN node_links l ON l.source=n.id JOIN nodes p ON p.id=l.dest
-                 WHERE p.file=n.file AND CAST(p.level AS INTEGER)<CAST(n.level AS INTEGER)
-                   AND instr(n.title,substr(p.title,1,length(p.title)-1)||':')=1)
-               SELECT source,id,title,file FROM path ORDER BY length(title)" ids)
-             if (equal id source) do (push (list id title file (gethash id parents)) rows)
-             else do (push (length title) (gethash source parents)))
-    (nreverse rows)))
-
 (defun gnosis-backlinks--rows (key)
   "Return (ID TITLE FILE [BOUNDARIES]) per source of KEY, with integer card IDs."
   (pcase-let ((`(,notes . ,cards) (gnosis-link-sources key))
               (question (gnosis-card-question)))
     (append
-     (gnosis-backlinks--notes notes)
+     (gnosis-nodes--ancestor-rows notes)
      (cl-loop for (id text) in (gnosis-sqlite-select-batch
                                 gnosis-db "SELECT id, keimenon FROM themata WHERE id IN (%s)" cards)
               for title = (if (equal id question) "Card in review"
@@ -59,9 +41,11 @@ The index links a heading to its nearest parent with an ID in the same file."
       (gnosis-org-bracket-position key (point-min) (point-max))
     (gnosis-org-link-position id key)))
 
-(defun gnosis-backlinks--fit (before label after width)
-  "Keep LABEL whole before spending WIDTH on surrounding words."
-  (let* ((cite (propertize (truncate-string-to-width label width nil nil "…") 'face '(bold default)))
+(defun gnosis-backlinks--fit (before label after width &optional open close)
+  "Fit LABEL in WIDTH with OPEN and CLOSE, then the words BEFORE and AFTER."
+  (let* ((bold (propertize (gnosis-backlinks--words label width) 'face '(bold default)))
+         (full (concat open bold close))
+         (cite (if (<= (string-width full) width) full bold))
          (room (- width (string-width cite)))
          (left (reverse (split-string before nil t)))
          (right (split-string after nil t))
@@ -83,11 +67,10 @@ The index links a heading to its nearest parent with an ID in the same file."
 (defun gnosis-backlinks--sentence (before label after width)
   "Keep punctuation touching LABEL in the excerpt of WIDTH columns."
   (let* ((start (if (string-match "[([{«“]+\\'" before) (match-beginning 0) (length before)))
-         (end (if (string-match "\\`[].,!?:;…)}»”]+" after) (match-end 0) 0))
-         (text (concat (substring before start) label (substring after 0 end))))
-    (gnosis-backlinks--fit (gnosis-backlinks--text (substring before 0 start))
-                           (if (<= (string-width text) width) text label)
-                           (gnosis-backlinks--text (substring after end)) width)))
+         (end (if (string-match "\\`[].,!?:;…)}»”]+" after) (match-end 0) 0)))
+    (gnosis-backlinks--fit (gnosis-backlinks--text (substring before 0 start)) label
+                           (gnosis-backlinks--text (substring after end)) width
+                           (substring before start) (substring after 0 end))))
 
 (defun gnosis-backlinks--context (link width)
   "Read bounded context around LINK, including wrapped descriptions."
@@ -158,16 +141,28 @@ The index links a heading to its nearest parent with an ID in the same file."
     (add-face-text-property 0 (length line) 'romacs-ui-muted t line)
     line))
 
+(defun gnosis-backlinks--words (text width)
+  "Keep the start of TEXT in WIDTH columns, stopping at a word boundary."
+  (if (<= (string-width text) width) text
+    (let* ((head (romacs-truncate-head text (max 0 (1- width))))
+           (last (unless (eq (aref text (length head)) ?\s)
+                   (string-match " [^ ]*\\'" head))))
+      (concat (string-trim-right (substring head 0 last)) "…"))))
+
 (defun gnosis-backlinks--shorten (text width)
-  "Keep the first highlighted match in TEXT visible within WIDTH."
-  (let* ((size (string-width text))
-         (match (and (> size width) (text-property-not-all 0 (length text) 'face nil text)))
-         (column (and match (string-width (substring text 0 match)))))
-    (if (and column (>= column (1- width)))
-        (let* ((room (1- width))
-               (start (min (- size room) (- column (/ room 3)))))
-          (concat "…" (string-trim-left (truncate-string-to-width text (+ start room) start nil "…"))))
-      (truncate-string-to-width text width nil nil "…"))))
+  "Fit the first highlighted word and as many leading words of TEXT as possible."
+  (let* ((match (and (> (string-width text) width) (text-property-not-all 0 (length text) 'face nil text)))
+         (head (gnosis-backlinks--words text width)))
+    (if (or (not match) (< match (1- (length head)))) head
+      (let* ((start (or (string-match "[^ ]*\\'" (substring text 0 match)) match))
+             (end (or (string-search " " text match) (length text)))
+             (word (substring text start end))
+             (part (if (< (string-width word) width) word
+                     (romacs-truncate-head (substring text match) (1- width))))
+             (room (- width (string-width part) 1))
+             (prefix (and (> room 0) (romacs-truncate-head text room)))
+             (cut (and prefix (string-match " [^ ]*\\'" (substring text 0 (1+ (length prefix)))))))
+        (concat (and cut (substring text 0 cut)) "…" part)))))
 
 (defun gnosis-backlinks--title (name row width)
   "Show NAME within WIDTH, separating a heading from its ancestors in ROW."
@@ -177,10 +172,16 @@ The index links a heading to its nearest parent with an ID in the same file."
              (parent (substring name 0 (car cuts))))
         (dolist (cut (cdr cuts))
           (setq parent (concat (substring parent 0 cut) " › " (substring parent (1+ cut)))))
-        (if (< space (min (string-width parent) 5)) (gnosis-backlinks--shorten child width)
-          (let ((prefix (concat (gnosis-backlinks--shorten parent space) " › ")))
+        (if (< width 13) (gnosis-backlinks--shorten child width)
+          (when (< space (min (string-width parent) 5)) (setq space (max 5 (ceiling width 3))))
+          (when (and (cdr cuts) (> (string-width parent) space))
+            (setq parent (substring name (1+ (cadr cuts)) (car cuts))))
+          (let* ((number (string-match "[0-9]+\\'" parent))
+                 (room (if number (min (- width 4) (max space (1+ (* 2 (- (length parent) number))))) space))
+                 (prefix (concat (if number (romacs-truncate-middle parent room)
+                                   (gnosis-backlinks--shorten parent room)) " › ")))
             (add-face-text-property 0 (length prefix) 'romacs-ui-muted t prefix)
-            (concat prefix child))))
+            (concat prefix (gnosis-backlinks--shorten child (- width (string-width prefix)))))))
     (gnosis-backlinks--shorten name width)))
 
 (defun gnosis-backlinks--order (name)
@@ -192,12 +193,12 @@ The index links a heading to its nearest parent with an ID in the same file."
   "Estimate usable text columns before the floating panel is first laid out."
   (let* ((frame (frame-width))
          (fraction (bound-and-true-p romacs-complete-center-width)))
-    (max 12 (min (- frame 3) (if fraction (1- (max 60 (floor (* frame fraction)))) frame)))))
+    (max 12 (min (- frame 3) (if fraction (1- (max 60 (floor (* frame fraction)))) 99)))))
 
 (defun gnosis-backlinks--width (names rows room gap)
-  "Use spare columns in ROOM to fit a whole title, keeping GAP and 25 for context."
-  (let ((cap (/ (* 2 room) 5)))
-    (min (max 8 (- room gap 25))
+  "Use spare columns in ROOM to fit a whole title, keeping GAP and context."
+  (let ((cap (/ room 2)))
+    (min (max 8 (- room gap (min 25 (/ room 2))))
          (cl-loop for name in names for row in rows
                   for width = (+ (string-width name) (* 2 (length (nth 3 row))))
                   maximize (if (<= width (+ cap 3)) width cap)))))

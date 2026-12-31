@@ -12,7 +12,9 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'json)
-(require 'romacs-mcp)
+(autoload 'romacs-mcp-write-private "romacs-mcp")
+
+(define-error 'romacs-agent-store-unread "The agents' store could not be read")
 
 (defgroup romacs-agent nil
   "Agent sessions in Romacs."

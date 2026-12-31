@@ -275,7 +275,7 @@ wrap_request_handler! {
     impl RequestHandler {
         fn on_before_browse(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             user_gesture: ::std::os::raw::c_int,
@@ -293,6 +293,11 @@ wrap_request_handler! {
             if main {
                 if is_blank(self.page, &url) {
                     return 0;
+                }
+                // A script can replace the document just ended without CEF
+                // ever going idle, so no new loading notification follows.
+                if browser.is_some_and(|browser| browser.is_loading() != 0) {
+                    update_live(self.page, |state| state.loading = true);
                 }
                 let host = host_of_url(&url).unwrap_or_default();
                 self.page_host.store(Arc::new(host.clone()));

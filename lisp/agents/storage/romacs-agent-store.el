@@ -43,8 +43,6 @@ file it is (`romacs-agent-store--identity').")
   "Path to the shared SQLite file under the agents' state root."
   (expand-file-name "sessions.sqlite" (romacs-agent--state-root)))
 
-(define-error 'romacs-agent-store-unread "The agents' store could not be read")
-
 (defun romacs-agent-store--identity (file)
   "FILE as the file it is now: the path it resolves to, and that file's
 device and inode, or nil when it is not there.  A file put in its place

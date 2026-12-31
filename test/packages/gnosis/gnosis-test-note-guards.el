@@ -156,16 +156,22 @@
                                                      :type 'user-error)))))
       (should (equal '("heart") (gnosis-select 'id 'nodes nil t))))))
 
-(ert-deftest gnosis-notes-declined-duplicate-note-links-nothing ()
+(ert-deftest gnosis-notes-duplicate-filename-links-the-new-note ()
+  "An indexed file with a different title keeps its contents and its own ID."
   (gnosis-test-notes--with-vault
-    (gnosis-test-notes--write "Heart.org" (gnosis-test-notes--node "other" "Another heart"))
-    (let ((gnosis-nodes-completing-read-func (lambda (&rest _) "Heart")))
+    (let* ((original (gnosis-test-notes--node "other" "Another heart"))
+           (file (gnosis-test-notes--write "Heart.org" original))
+           (gnosis-nodes-completing-read-func (lambda (&rest _) "Heart")))
       (with-temp-buffer
         (org-mode)
-        (cl-letf (((symbol-function 'y-or-n-p) #'ignore))
-          (should (equal '(user-error "Aborted: duplicate filename")
-                         (should-error (gnosis-nodes-insert nil)))))
-        (should (equal "" (buffer-string)))))))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (ert-fail "Unexpected prompt"))))
+          (gnosis-nodes-insert nil))
+        (should (equal original (gnosis-test-notes--text file)))
+        (let ((new (gnosis-test-notes--text (expand-file-name "Heart-2.org" gnosis-nodes-dir))))
+          (should (string-match "^:ID: +\\([^ \n]+\\)" new))
+          (let ((id (match-string 1 new)))
+            (should-not (equal "other" id))
+            (should (equal (format "[[id:%s][Heart]]" id) (buffer-string)))))))))
 
 (provide 'gnosis-test-note-guards)
 ;;; gnosis-test-note-guards.el ends here

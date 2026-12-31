@@ -4,7 +4,9 @@
 ;;; Code:
 
 (require 'ol)
+(require 'org-keys)
 
+(declare-function romacs-media-inline "romacs-media-inline" (&optional stop))
 (declare-function romacs-media-play "romacs-media" (source))
 
 (defun org-link--open-media (path _arg)
@@ -12,6 +14,9 @@
   (romacs-media-play path))
 
 (org-link-set-parameters "media" :follow #'org-link--open-media)
+
+(unless (lookup-key org-mode-map (kbd "C-c C-x V"))
+  (org-defkey org-mode-map (kbd "C-c C-x V") #'romacs-media-inline))
 
 (provide 'ol-media)
 ;;; ol-media.el ends here

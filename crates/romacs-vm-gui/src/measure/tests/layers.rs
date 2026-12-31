@@ -2,6 +2,26 @@
 //! painted: a size measured is held against the window shown at it.
 use super::*;
 
+#[test]
+fn opening_a_focusable_layer_keeps_point_at_the_end_of_a_long_draft() {
+    let mut h = windowed();
+    h.eval(r#"(progn (require 'romacs-layer) (fset 'make-frame #'romacs--create-frame)
+        (let ((buf (get-buffer-create " *draft*")))
+          (with-current-buffer buf
+            (setq mode-line-format nil)
+            (dotimes (_ 29) (insert "line\n"))
+            (insert "end"))
+          (select-window (frame-root-window
+                          (romacs-layer-show buf :position 'center :columns 40 :lines 10
+                                             :parameters '((romacs-layer-interaction . focusable)))))
+          (goto-char (point-max))))"#);
+    let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let (_, ends) = h.engine.borrow_mut().layout_children(&snapshot, 1, None).unwrap();
+    h.vm.display_apply_layout(&ends).unwrap();
+    assert_eq!(h.eval("(eobp)"), "t");
+    assert_eq!(h.eval("(> (window-start) (point-min))"), "t");
+}
+
 /// A line as long as the layer is wide wraps, for its wrap mark's cell:
 /// measured over the whole width, its last row was not counted.
 #[test]

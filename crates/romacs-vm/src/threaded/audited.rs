@@ -16,11 +16,11 @@
 //!   through `Hot`.
 //! - I2 and I5, windows: a view borrows its `Regs` and the `Hot` exclusively,
 //!   so nothing else reads or writes the file while it lives.
-//! - I3, validated code: a `Code` is made only by `threaded/code.rs`, which
-//!   holds every register operand inside its frame, one register wide or
-//!   more, and every branch inside the code, ends it with `terminator`, whose
-//!   handler is here, and installs every typed handler itself, from the
-//!   operation it checked. A handler's `Pc` offers only the operands its kind
+//! - I3, validated code: only `threaded/code.rs` builds a `Code`. It keeps
+//!   registers inside a nonempty frame and branches inside the code,
+//!   which ends with `terminator`. Since `Lowered` has no handler field,
+//!   validation alone installs each typed handler and any kernel from the
+//!   checked operation and its target. A handler's `Pc` offers only the operands its kind
 //!   names (`Bytes`, `Wides`, `Kernel`, `Branch`, `Map`, `Vars`, `Prim`,
 //!   `Closure`, `Direct`), and validation writes each of those from that
 //!   operation: registers of the frame, an argument window inside the frame,
@@ -730,8 +730,7 @@ pub(super) fn terminator(mut e: Eng<'_, '_>, _: *mut Value, _: *const Inst) -> V
 /// Each typed handler as a `Handler`: an aligned entry of its own, which
 /// makes the capabilities from what dispatch passes. `link_section` needs
 /// `unsafe`, so the entries live here; the bodies are `threaded/hot.rs`'s.
-/// Each names its kind, the `Pc` its body gets (I3); `is_typed` names them
-/// all, for validation.
+/// Each names its kind, the `Pc` its body gets (I3).
 macro_rules! handlers {
     ($($name:ident: $kind:ident),* $(,)?) => {
         // Each on its own 64-byte line, as `threaded::control_tests` checks:
@@ -760,10 +759,6 @@ macro_rules! handlers {
         pub(super) const TYPED_HANDLERS: &[(&str, Handler)] = &[
             $((concat!("audited::", stringify!($name)), $name)),*
         ];
-        /// Whether HANDLER is a typed one: only validation may install it.
-        pub(super) fn is_typed(handler: Handler) -> bool {
-            false $(|| std::ptr::fn_addr_eq(handler, $name as Handler))*
-        }
     };
 }
 handlers!(

@@ -1,15 +1,46 @@
-;;; romacs-browser-hint-tests.el --- Colours of a page's hint labels  -*- lexical-binding: t; -*-
+;;; romacs-browser-hint-tests.el --- Hint labels, keys and colours  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
 
-;; The colours the hint overlay is drawn in, read from real faces.  The
+;; Hint labels, keys and colours read from real faces.  The
 ;; overlay itself is tested on CEF in romacs-browser-mode-tests.el.
 
 ;;; Code:
 
 (require 'ert)
 (require 'romacs-browser-hint)
+
+;;;; Hint labels and input
+
+(ert-deftest romacs-browser-hint-labels-are-prefix-free ()
+  "Labels are as many as asked, distinct, of one length, the shortest
+that fits, so none is a prefix of another."
+  (dolist (count '(0 1 9 10 81 82 700))
+    (let ((labels (romacs-browser-hint-labels count "asdfghjkl")))
+      (should (= (length labels) count))
+      (should (= (length (delete-dups (copy-sequence labels))) count))
+      (should (<= (length (delete-dups (mapcar #'length labels))) 1))
+      (when labels
+        (should (= (length (car labels)) (cond ((<= count 9) 1) ((<= count 81) 2) (t 3)))))))
+  (should (equal (romacs-browser-hint-labels 3 "ab") '("aa" "ab" "ba")))
+  (should (equal (romacs-browser-hint-labels 3 "aab") '("aa" "ab" "ba")))
+  (should (equal (romacs-browser-hint-labels 1 "a") '("a")))
+  (should-error (romacs-browser-hint-labels 2 "aa") :type 'user-error)
+  (should-error (romacs-browser-hint-labels 1 "") :type 'user-error))
+
+(ert-deftest romacs-browser-hint-step-reads-keys ()
+  "A hint character extends the typed text, DEL drops one, C-g and ESC
+cancel, and other keys change nothing."
+  (should (equal (romacs-browser--hint-step "a" ?s "asdf") "as"))
+  (should (equal (romacs-browser--hint-step "as" 127 "asdf") "a"))
+  (should (equal (romacs-browser--hint-step "" 'backspace "asdf") ""))
+  (should (eq (romacs-browser--hint-step "a" 7 "asdf") 'cancel))
+  (should (eq (romacs-browser--hint-step "a" 'escape "asdf") 'cancel))
+  (should-not (romacs-browser--hint-step "a" ?z "asdf"))
+  (should-not (romacs-browser--hint-step "a" 'up "asdf")))
+
+;;;; Colours
 
 (defconst romacs-browser-hint-tests--unset
   '(:foreground unspecified :background unspecified :inherit unspecified)

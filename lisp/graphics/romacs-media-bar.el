@@ -65,7 +65,10 @@ keeps it visible until the pointer leaves."
     (let ((full (concat label " / " (romacs-media--clock duration))))
       (when (and left (<= (+ (length full) 4 (length (romacs-media--clock left))) width))
         (setq label full)))
-    (dolist (part (list (and left (concat (if (< width (+ (length label) 4 (length (romacs-media--clock left)))) " −" "   −") (romacs-media--clock left)))
+    (dolist (part (list (and left (> left 0)
+                             (let ((clock (romacs-media--clock left)))
+                               (concat (if (< width (+ (length label) 4 (length clock)))
+                                           " −" "   −") clock)))
                         (and speed (format "   %.2fx" speed))
                         (and volume (format "   Vol %.0f%%" volume))))
       (when (and part (<= (+ (string-width label) (string-width part)) width))
@@ -279,6 +282,14 @@ keeps it visible until the pointer leaves."
     (when (buffer-live-p (romacs-media-bar--layer bar))
       (kill-buffer (romacs-media-bar--layer bar)))))
 
+(defun romacs-media-bar--ending-p (status)
+  "Whether STATUS is paused within the last report interval of the movie."
+  ;; The player parks on the final frame, slightly before the duration.
+  (when-let* (((alist-get 'pause status))
+              (duration (romacs-media-bar--duration status))
+              (time (alist-get 'time status)))
+    (<= (- duration time) 0.25)))
+
 (defun romacs-media-bar-status (status &optional overlay)
   "Track playback STATUS in this buffer, optionally at inline OVERLAY."
   (when (and (display-graphic-p) (not noninteractive))
@@ -295,10 +306,12 @@ keeps it visible until the pointer leaves."
     (let* ((bar romacs-media-bar--current)
            (old (romacs-media-bar--status bar)))
       (setf (romacs-media-bar--status bar) status)
-      (when (or (not old)
-                (not (eq (alist-get 'pause status) (alist-get 'pause old)))
-                (and (not (romacs-media-bar--duration old))
-                     (romacs-media-bar--duration status)))
+      (when (or (and old (not (eq (alist-get 'pause status) (alist-get 'pause old)))
+                     (not (and overlay (romacs-media-bar--ending-p status))))
+                (and (not overlay)
+                     (or (not old)
+                         (and (not (romacs-media-bar--duration old))
+                              (romacs-media-bar--duration status)))))
         (setf (romacs-media-bar--hover bar) nil)
         (romacs-media-bar-reveal (alist-get 'pause status))))))
 

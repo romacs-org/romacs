@@ -2,9 +2,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; FilmCraft owns the timeline.  Read a job's :status until it changes
-;; from running to done (:result) or failed (:error).  Each cut gets
-;; a new project file so a reviewer can return to an earlier version.
+;; FilmCraft and Bloodshot share the job lifecycle.  Read :status until
+;; it changes from running to done (:result), failed (:error) or cancelled.
+;; Each cut gets a new file so a reviewer can return to an earlier version.
 
 ;;; Code:
 
@@ -29,72 +29,128 @@
 (defun romacs-video--output (file suffix)
   (setq file (expand-file-name file))
   (unless (and (not (file-remote-p file)) (string-suffix-p suffix file t)
+               (> (length (file-name-nondirectory file)) (length suffix))
                (not (file-exists-p file)) (not (file-symlink-p file)))
     (user-error "Choose a new local %s file: %s" suffix file))
   file)
 
+(defun romacs-video--cleanup (job)
+  (let ((paths (plist-get job :temporary)))
+    (setf (plist-get job :temporary) nil)
+    (dolist (path paths)
+      (condition-case err
+          (if (directory-name-p path)
+              (delete-directory path t)
+            (delete-file path))
+        (file-error (message "Video cleanup: %s" (error-message-string err)))))))
+
+(defun romacs-video--notify (job callback)
+  (when callback
+    (condition-case err
+        (funcall callback job)
+      (error (message "Video callback: %s" (error-message-string err))))))
+
 (defun romacs-video--finish (job result &optional failure)
-  (unless (eq (plist-get job :status) 'cancelled)
-    (setf (plist-get job :result) result
-          (plist-get job :error) failure
-          (plist-get job :status) (if failure 'failed 'done))
-    (cond (failure (message "FilmCraft failed: %s" failure))
-          ((stringp result) (message "Saved %s" result))))
-  (dolist (file (plist-get job :temporary))
-    (when (file-exists-p file) (delete-file file)))
-  (setf (plist-get job :temporary) nil))
+  (when (eq (plist-get job :status) 'running)
+    (let ((done (plist-get job :done)))
+      (setf (plist-get job :result) result
+            (plist-get job :error) failure
+            (plist-get job :status) (if failure 'failed 'done)
+            (plist-get job :done) nil
+            (plist-get job :on-cancel) nil)
+      (romacs-video--cleanup job)
+      (cond (failure
+             (unless (plist-get job :quiet)
+               (message "%s failed: %s" (plist-get job :program) failure)))
+            ((and (not done) (stringp result)) (message "Saved %s" result)))
+      (romacs-video--notify job done)))
+  job)
+
+(defun romacs-video--discard-buffers (out err)
+  (when (buffer-live-p out) (kill-buffer out))
+  (when (buffer-live-p err) (kill-buffer err)))
+
+(defun romacs-video--success-p (job proc data)
+  (when (eq (process-status proc) 'exit)
+    (let ((code (process-exit-status proc))
+          (accept (plist-get job :accept-exit)))
+      (or (zerop code) (and accept (funcall accept code data))))))
 
 (defun romacs-video--completed (job proc event out err success)
   (unwind-protect
-      (condition-case failure
-          (let ((data (with-current-buffer out (buffer-string))))
-            (if (and (eq (process-status proc) 'exit) (zerop (process-exit-status proc)))
-                (funcall success data)
-              (romacs-video--finish job nil (concat event (with-current-buffer err (buffer-string)) data))))
-        (error (romacs-video--finish job (plist-get job :result) (error-message-string failure))))
-    (kill-buffer out)
-    (kill-buffer err)))
+      (when (and (eq (plist-get job :status) 'running)
+                 (eq (plist-get job :process) proc))
+        (setf (plist-get job :process) nil)
+        (condition-case failure
+            (let ((data (with-current-buffer out (buffer-string))))
+              (if (romacs-video--success-p job proc data)
+                  (funcall success data)
+                (let ((errors (when (buffer-live-p err) (with-current-buffer err (buffer-string)))))
+                  (romacs-video--finish job nil (concat event data errors)))))
+          (error
+           (if (eq (plist-get job :status) 'done)
+               (message "Video review: %s" (error-message-string failure))
+             (romacs-video--finish job nil (error-message-string failure))))))
+    (romacs-video--discard-buffers out err)))
 
 (defun romacs-video--run (job args success &optional input)
-  "Run FilmCraft with ARGS and INPUT, then call SUCCESS with its output.
-A JOB cancelled between two steps ends here."
-  (if (eq (plist-get job :status) 'cancelled)
-      (romacs-video--finish job nil)
-    (romacs-video--start job args success input))
+  "Run JOB's program with ARGS and INPUT, then call SUCCESS with stdout.
+For normal nonzero exits, JOB's optional :accept-exit predicate
+receives the exit code and stdout.  A non-nil result accepts the exit."
+  (if (eq (plist-get job :status) 'running)
+      (romacs-video--start job args success input)
+    (romacs-video--cleanup job))
   job)
 
 (defun romacs-video--start (job args success input)
-  (let ((out (generate-new-buffer " *FilmCraft output*" t))
-        (err (generate-new-buffer " *FilmCraft errors*" t))
+  (let ((out (generate-new-buffer " *Video output*" t))
+        (err (generate-new-buffer " *Video errors*" t))
+        (program (plist-get job :program))
         proc)
     (condition-case failure
         (progn
           (setq proc
                 (make-process
-                 :name "FilmCraft" :buffer out :stderr err :connection-type 'pipe
-                 :command (cons (plist-get job :program) args) :coding 'utf-8-unix
+                 :name (file-name-nondirectory program) :buffer out :stderr err
+                 :connection-type 'pipe :command (cons program args) :coding 'utf-8-unix
                  :sentinel
                  (lambda (process event)
                    (when (memq (process-status process) '(exit signal))
                      (romacs-video--completed job process event out err success)))))
-          (setf (plist-get job :process) proc)
-          (when input
-            (process-send-string proc input)
-            (process-send-eof proc)))
+          (if (eq (plist-get job :status) 'cancelled)
+              (delete-process proc)
+            (setf (plist-get job :process) proc)
+            (when input
+              (process-send-string proc input)
+              (process-send-eof proc))))
+      (quit
+       (unwind-protect
+           (romacs-video-cancel job)
+         (romacs-video--discard-buffers out err))
+       (signal (car failure) (cdr failure)))
       (error
        (when proc (set-process-sentinel proc #'ignore) (delete-process proc))
-       (kill-buffer out)
-       (kill-buffer err)
+       (setf (plist-get job :process) nil)
+       (romacs-video--discard-buffers out err)
        (romacs-video--finish job nil (error-message-string failure))))))
 
-(put 'romacs-video--run 'romacs-lint-cost '(process . "starts FilmCraft asynchronously"))
+(put 'romacs-video--run 'romacs-lint-cost '(process . "starts a video job asynchronously"))
 
 (defun romacs-video-cancel (job)
-  "Stop JOB if it still runs, leaving its :status cancelled."
+  "Stop JOB if it still runs, leaving its :status cancelled.
+Call its optional :on-cancel function once with JOB after cleanup."
   (when (eq (plist-get job :status) 'running)
-    (setf (plist-get job :status) 'cancelled)
-    ;; The sentinel removes the buffers and temporary files.
-    (delete-process (plist-get job :process))))
+    (let ((proc (plist-get job :process))
+          (cancel (plist-get job :on-cancel)))
+      (setf (plist-get job :status) 'cancelled
+            (plist-get job :done) nil
+            (plist-get job :on-cancel) nil
+            (plist-get job :process) nil)
+      (unwind-protect
+          (when proc (delete-process proc))
+        (romacs-video--cleanup job)
+        (romacs-video--notify job cancel))))
+  job)
 
 (defun romacs-video--temporary (job &optional suffix)
   ;; FilmCraft resolves media relative to the project directory.
@@ -104,16 +160,21 @@ A JOB cancelled between two steps ends here."
     (push file (plist-get job :temporary))
     file))
 
-(defun romacs-video--job (&optional output)
-  (list :program (romacs-video--program) :status 'running :process nil
-        :result nil :error nil :output output :temporary nil))
+(defun romacs-video--job (&optional output program done)
+  (list :program (or program (romacs-video--program)) :status 'running :process nil
+        :result nil :error nil :output output :temporary nil
+        :done done :on-cancel nil :quiet nil))
 
 (defun romacs-video--publish (job file)
-  (let ((output (plist-get job :output)))
-    (unless (> (or (file-attribute-size (file-attributes file)) 0) 0)
-      (error "FilmCraft did not write %s" output))
-    (rename-file file output nil)
-    (romacs-video--finish job output)))
+  (let ((output (plist-get job :output))
+        (attrs (file-attributes file)))
+    (when (eq (plist-get job :status) 'running)
+      (unless (and attrs (not (file-attribute-type attrs)) (> (file-attribute-size attrs) 0))
+        (error "%s did not write %s" (plist-get job :program) output))
+      (rename-file file output nil)
+      (setf (plist-get job :temporary) (delete file (plist-get job :temporary)))
+      (romacs-video--finish job output)))
+  job)
 
 (defun romacs-video--script (steps)
   (with-temp-buffer
@@ -228,7 +289,8 @@ Return a job as in `romacs-video-create'."
                "--range" "entire" "--scale" (if full-size "1" "0.5"))
      (lambda (_)
        (romacs-video--publish job file)
-       (romacs-media-play (plist-get job :output))))))
+       (when (eq (plist-get job :status) 'done)
+         (romacs-media-play (plist-get job :result)))))))
 
 (provide 'romacs-video)
 ;;; romacs-video.el ends here

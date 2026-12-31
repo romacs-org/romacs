@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'isearch)
 (require 'cl-lib)
 (require 'org)
 (require 'org-table-display)
@@ -76,6 +77,41 @@
 ;; Defect: a row drawn without its cells' places losing the cells.
 (ert-deftest romacs-org-table-a-row-without-places-has-its-cells ()
   (should (equal (split-string (substring-no-properties (romacs-org-table-render-row '("one" "two") '(3 3)))) '("one" "two"))))
+
+(defconst org-table-display-tests--fold
+  (concat "* One\n| a | b |\n|---+---|\n| 1 | 2 |\n\nneedle\n\n"
+          "| c | d |\n|---+---|\n| 3 | 4 |\n\n"
+          "| e | f |\n|---+---|\n| 5 | 6 |\n* Two\n"))
+
+(defun org-table-display-tests--search-fold (windows)
+  "Check the rows in WINDOWS when isearch opens the first subtree."
+  (let* ((rows (lambda (w) (sort (mapcar #'overlay-start (org-table-display-tests--ovs w)) #'<)))
+         (expected (mapcar rows windows)))
+    (dolist (starts expected) (should (= (length starts) 9)))
+    (org-cycle)
+    (run-hook-with-args 'pre-redisplay-functions (selected-window))
+    (search-forward "needle")
+    (should (invisible-p (point)))
+    (dolist (ov (overlays-at (point)))
+      (when (overlay-get ov 'isearch-open-invisible-temporary)
+        (isearch-open-overlay-temporary ov)))
+    (should-not (invisible-p (point)))
+    (run-window-scroll-functions (selected-window))
+    (let ((opened (mapcar rows windows)))
+      (romacs-org-table-refresh)
+      (should (equal (mapcar rows windows) expected))
+      (should (equal opened expected)))))
+
+(ert-deftest org-table-display-search-opens-all-rows ()
+  (org-table-display-tests--with org-table-display-tests--fold
+    (org-table-display-tests--search-fold (list (selected-window)))))
+
+(ert-deftest org-table-display-search-opens-both-views ()
+  (org-table-display-tests--with org-table-display-tests--fold
+    (let* ((left (selected-window)) (right (split-window left 30 'right)))
+      (set-window-buffer (split-window left nil 'below) (other-buffer))
+      (romacs-org-table-refresh)
+      (org-table-display-tests--search-fold (list left right)))))
 
 (ert-deftest org-table-display-scroll-inside-table-and-source ()
   "A clipped table keeps its column layout and offscreen fences stay effective."
@@ -159,6 +195,30 @@
                          (get-char-property (point) 'display w2)))
       (should (equal (sort (mapcar #'cadr romacs-org-table--views) #'<)
                      (sort (mapcar #'window-max-chars-per-line (list w1 w2)) #'<))))))
+
+(ert-deftest org-table-display-scroll-fits-each-view ()
+  "Scrolling unequal windows gives each the rows and wrapping of a full refresh."
+  (org-table-display-tests--with
+      (apply #'concat (make-list 50 (concat org-table-display-tests--wide "\n")))
+    (let* ((left (selected-window)) (right (split-window left 30 'right))
+           (rows (lambda (window)
+                   (cl-loop for ov in (sort (org-table-display-tests--ovs window)
+                                            :key #'overlay-start)
+                            collect (list (overlay-start ov) (overlay-end ov)
+                                          (overlay-get ov 'display)
+                                          (overlay-get ov 'invisible))))))
+      (set-window-buffer (split-window left nil 'below) (other-buffer))
+      (romacs-org-table-refresh)
+      (forward-line 60)
+      (set-window-start left (point))
+      (forward-line 80)
+      (set-window-start right (point))
+      (run-window-scroll-functions left)
+      (let ((a (funcall rows left)) (b (funcall rows right)))
+        (should (and a b (not (equal a b))))
+        (romacs-org-table-refresh)
+        (should (equal a (funcall rows left)))
+        (should (equal b (funcall rows right)))))))
 
 (ert-deftest org-table-display-resizing-one-window-keeps-the-others ()
   "Resizing a window re-fits its rows alone: another view's overlays stay."

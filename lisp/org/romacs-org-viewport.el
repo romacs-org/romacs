@@ -8,6 +8,8 @@
 
 ;;; Code:
 
+(require 'seq)
+
 (defvar-local romacs-org-viewport-change-hook nil
   "Hook run when presentation windows or their rendered ranges change.")
 
@@ -22,6 +24,18 @@
           (setcdr (car shown) (max end (cdar shown)))
         (push (cons beg end) shown)))
     shown))
+
+(defun romacs-org-viewport--hidden-without-tables-p (pos)
+  "Would invisible text at POS still be hidden without table overlays?
+Isearch can open a fold temporarily while leaving its folding spec in place."
+  (or (not (get-char-property pos 'romacs-org-table))
+      (let ((value (or (seq-some (lambda (ov)
+                                   (unless (overlay-get ov 'romacs-org-table)
+                                     (overlay-get ov 'invisible)))
+                                 (overlays-at pos t))
+                       (get-text-property pos 'invisible))))
+        ;; An integer or marker passed directly names a position.
+        (invisible-p (if (integer-or-marker-p value) (list value) value)))))
 
 (defun romacs-org-viewport-ranges (window)
   "Return half-open line ranges around WINDOW's visible text.
@@ -39,7 +53,8 @@ Do not ask redisplay to compute window-end from our own overlays."
           (goto-char start)
           (beginning-of-line)
           (while (and (> rows 0) (not (eobp)))
-            (if (and (invisible-p (point)) (org-fold-core-folded-p))
+            (if (and (invisible-p (point)) (org-fold-core-folded-p)
+                     (romacs-org-viewport--hidden-without-tables-p (point)))
                 (let ((resume (org-fold-core-next-visibility-change nil nil t)))
                   (forward-line 4)
                   (when (< (point) resume)

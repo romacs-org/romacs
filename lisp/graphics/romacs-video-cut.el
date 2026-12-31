@@ -105,7 +105,8 @@ Each sound has a track of its own, so sounds can overlap."
                "--end" (format "%s" to) "--scale" (format "%s" scale))
      (lambda (_)
        (romacs-video--publish job file)
-       (when done (funcall done (plist-get job :output)))))))
+       (when (and done (eq (plist-get job :status) 'done))
+         (funcall done (plist-get job :result)))))))
 
 ;;;###autoload
 (defun romacs-video-cut-render (cut output &optional from scale done)

@@ -273,42 +273,56 @@ requires `gnosis-nodes-db-force-sync'."
 		title)))
           lst))
 
-(cl-defun gnosis-nodes--create-file (title &optional directory extras)
-  "Create a node FILE for TITLE.
-Insert initial Org metadata if the buffer is new or empty.
-DIRECTORY: Directory where the file is created.
-EXTRAS: The template to be inserted at the start."
-  (let* ((file (expand-file-name
-		(gnosis-org--create-name
-		 title nil
-		 (and directory
-                      (equal (file-name-as-directory (expand-file-name directory))
-                             (file-name-as-directory
-                              (expand-file-name (gnosis-nodes--journal-dir))))
-                      (bound-and-true-p gnosis-journal-as-gpg))
-		 gnosis-nodes-create-as-gpg
-		 gnosis-nodes-timestring)
-		(or directory gnosis-nodes-dir)))
-	 (org-id-track-globally nil))
-    (when (and (file-exists-p file)
-	       (not gnosis-nodes-timestring))
-      (if (y-or-n-p (format "Node file already exists: %s.  Visit it?"
-			    (file-name-nondirectory file)))
-	  (progn (pop-to-buffer (find-file-noselect file))
-		 (cl-return-from gnosis-nodes--create-file file))
-	(user-error "Aborted: duplicate filename")))
-    (make-directory (or directory gnosis-nodes-dir) t)
-    (let ((buffer (find-file-noselect file)))
-      (with-current-buffer buffer
-	(unless (or (file-exists-p file)
-		    (> (buffer-size) 0))
-	  (insert (format "#+title: %s\n#+filetags: \n" title))
-	  (org-mode)
-	  (org-id-get-create)
-	  (when extras
-	    (insert (gnosis-org-expand-headings extras)))))
-      (switch-to-buffer buffer)
-      (gnosis-nodes-mode 1))))
+(defun gnosis-nodes--free-file (title directory)
+  "Choose an unused path in DIRECTORY, changing only the filename of TITLE."
+  (let* ((journal (equal (file-name-as-directory (expand-file-name directory))
+                         (file-name-as-directory (expand-file-name (gnosis-nodes--journal-dir)))))
+         (safe (replace-regexp-in-string "[^[:alnum:] #_.-]" "_" title))
+         (name (gnosis-org--create-name safe nil (and journal (bound-and-true-p gnosis-journal-as-gpg))
+                                        gnosis-nodes-create-as-gpg gnosis-nodes-timestring))
+         (stem (string-remove-suffix ".org" (string-remove-suffix ".gpg" name)))
+         (suffix (substring name (length stem)))
+         ;; Leave room for a numbered suffix and .org.gpg, even in UTF-8.
+         (short (if (> (string-bytes stem) 230) (substring stem 0 57) stem))
+         (base (file-name-concat directory (if (string-empty-p short) "Note" short)))
+         (file (concat base suffix)) (n 1))
+    (while (or (file-exists-p file) (file-symlink-p file) (get-file-buffer file))
+      (setq file (format "%s-%d%s" base (cl-incf n) suffix)))
+    file))
+
+(defun gnosis-nodes--create-file (title &optional directory extras hidden)
+  "Start a new note with TITLE and EXTRAS in DIRECTORY.
+With HIDDEN, save it and return its root ID without selecting it.
+Otherwise visit the new draft."
+  (let* ((directory (or directory gnosis-nodes-dir))
+         (file (gnosis-nodes--free-file title directory))
+         (org-id-track-globally nil)
+         buffer done)
+    (make-directory directory t)
+    (unwind-protect
+        (progn
+          (let ((new (find-file-noselect file)))
+            (when (or (file-exists-p file) (file-symlink-p file))
+              (user-error "Note name taken: %s" file))
+            (setq buffer new))
+          (with-current-buffer buffer
+            (when (zerop (buffer-size))
+              (insert (format "#+title: %s\n#+filetags: \n" title))
+              (org-mode)
+              (org-id-get-create)
+              (when extras (insert (gnosis-org-expand-headings extras))))
+            (gnosis-nodes-mode 1)
+            (when hidden
+              (goto-char (point-min))
+              (let ((id (or (org-id-get) (user-error "Node %s has no root ID" title))))
+                (save-buffer)
+                (setq done id))))
+          (or done (setq done (switch-to-buffer buffer))))
+      (when (and (not done) (buffer-live-p buffer))
+        (with-current-buffer buffer
+          (set-buffer-modified-p nil)
+          (kill-buffer buffer))
+        (when (file-exists-p file) (delete-file file))))))
 
 (defun gnosis-nodes-find--with-tags (&optional prompt entries)
   "Select a node title from tagged ENTRIES using PROMPT.
@@ -475,29 +489,24 @@ the appropriate template list."
   (interactive)
   (insert (gnosis-org-expand-headings (gnosis-nodes-select-template))))
 
-(defun gnosis-nodes-pick-link (&optional journal-p arg)
-  "Read or create a node and return (LINK . TITLE).
+(defun gnosis-nodes-create-link (title &optional journal-p)
+  "Save a note named TITLE without displaying it and return (LINK . TITLE).
+With JOURNAL-P create a journal entry."
+  (let ((dir (if journal-p (gnosis-nodes--journal-dir) gnosis-nodes-dir)))
+    (cons (concat "id:" (gnosis-nodes--create-file title dir nil t)) title)))
+
+(defun gnosis-nodes-pick-link (&optional journal-p arg initial)
+  "Read or create a node starting with INITIAL and return (LINK . TITLE).
 JOURNAL-P selects journal entries.  With ARG ask for a custom title."
   (gnosis-nodes-refresh)
   (let* ((table (if journal-p 'journal 'nodes))
-         (node (gnosis-nodes--read-node
-                "Select gnosis node: "
-                (gnosis-nodes-select '[id title file tags] table)))
+         (node (minibuffer-with-setup-hook (lambda () (when initial (insert initial)))
+                 (gnosis-nodes--read-node "Select gnosis node: "
+                                          (gnosis-nodes-select '[id title file tags] table))))
          (id (car node))
          (title (cadr node))
          (desc (if arg (read-string "Description: ") title)))
-    (unless id
-      (save-window-excursion
-        (save-excursion
-          (save-restriction
-            (gnosis-nodes--create-file
-             title (if journal-p (gnosis-nodes--journal-dir) gnosis-nodes-dir))
-            (save-buffer)
-            (widen)
-            (goto-char (point-min))
-            (setq id (org-id-get))))))
-    (unless id (user-error "Node %s has no root ID" title))
-    (cons (concat "id:" id) desc)))
+    (cons (if id (concat "id:" id) (car (gnosis-nodes-create-link title journal-p))) desc)))
 
 ;;;###autoload
 (defun gnosis-nodes-insert (arg &optional journal-p)

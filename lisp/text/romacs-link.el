@@ -17,8 +17,8 @@
 (autoload 'gnosis-card-check "gnosis-card")
 (autoload 'gnosis-card-title "gnosis-card")
 (autoload 'romacs-agent-link-open "romacs-agent-session")
-(autoload 'romacs-agent-link-title "romacs-agent-index")
-(autoload 'romacs-agent-link-check "romacs-agent-index")
+(autoload 'romacs-agent-link-title "romacs-agent-index-window")
+(autoload 'romacs-agent-link-check "romacs-agent-index-window")
 (autoload 'romacs-agent-research-follow "romacs-agent-research-view")
 (autoload 'romacs-mail-link-open "romacs-mail-link")
 (autoload 'gnosis-lecture-open "gnosis-lecture")
@@ -26,6 +26,10 @@
 (autoload 'gnosis-link-title "gnosis-links")
 (autoload 'gnosis-link-check "gnosis-links")
 (autoload 'gnosis-nodes-pick-link "gnosis-nodes")
+(autoload 'gnosis-nodes-find-links "gnosis-nodes-links")
+(autoload 'gnosis-nodes-create-link "gnosis-nodes")
+(autoload 'romacs-agent-index-find-links "romacs-agent-index-window")
+(autoload 'library-ui-pick-find-links "library-ui-links")
 (autoload 'library-ui-pick "library-ui-pick")
 (autoload 'gnosis-nodes-visit "gnosis-nodes")
 (autoload 'library-link-parts "library-query")
@@ -50,19 +54,65 @@
 (declare-function org-export-data "ox" (data info))
 
 (defvar romacs-link-types
-  '(("id" :pick gnosis-nodes-pick-link :here romacs-link--note :open romacs-link-open-id :title gnosis-link-title :check gnosis-link-check)
-    ("library" :pick library-ui-pick :here library-link-here :open library-follow :title library-link-title :check library-link-check
+  '(("id" :find gnosis-nodes-find-links :group "Notes" :limit 3 :create gnosis-nodes-create-link
+     :pick gnosis-nodes-pick-link :here romacs-link--note :open romacs-link-open-id :title gnosis-link-title :check gnosis-link-check)
+    ("agent" :find romacs-agent-index-find-links :group "Sessions" :limit 2
+     :here romacs-agent-link-here :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
+    ("library" :find library-ui-pick-find-links :group "Library" :limit 3
+     :pick library-ui-pick :here library-link-here :open library-follow :title library-link-title :check library-link-check
      :target library-link-id)
     ("gnosis-lecture" :here romacs-link--document :open gnosis-lecture-open :title romacs-link-lecture-title
      :target romacs-link-lecture-file)
     ("gnosis-model" :here gnosis-model-link-here :open gnosis-model-follow :title romacs-link-model-resource
      :target romacs-link-model-resource)
     ("research" :here romacs-agent-research-link-here :open romacs-agent-research-follow)
-    ("agent" :here romacs-agent-link-here :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
     ("mail" :here romacs-mail-link-here :open romacs-mail-link-open :target romacs-mail-link-target)
     ("card" :here gnosis-card-link-here :open gnosis-card-open :target gnosis-card-target :title gnosis-card-title :check gnosis-card-check))
   "Link operations by scheme.  A missing checker means unknown.
-A :pick function reads and returns (LINK . TITLE) or signals quit.")
+A :pick function reads and returns (LINK . TITLE) or signals quit.
+In group order :find takes words, :limit and a cache private to one read.
+At idle each finder gets nil words and zero limit to warm its cache.
+A finder returns :rows of (LINK TITLE NOTE ICON [ALIAS]) up to the limit.
+:accept takes LINK and returns its current pair or nil.  Optional :next returns
+a longer page with the same prefix when idle.  :more opens the full picker.
+A true :create enables the type’s :create function taking a new title.")
+
+(defun romacs-link-title-table (rows title)
+  "Index ROWS by folded TITLE once, retaining source order and duplicate names."
+  (let ((by-name (make-hash-table :test #'equal)) names)
+    (dolist (row (reverse rows))
+      (when-let* ((name (funcall title row)) (key (romacs-search-fold name)))
+        (push key names)
+        (push row (gethash key by-name))))
+    (cons names by-name)))
+
+(defun romacs-link-title-matches (table words limit)
+  "Find LIMIT rows for literal WORDS in TABLE, exact titles first.
+Rank native matches by title prefix, word prefix, then substring.  Only
+the first LIMIT of each rank can contribute, including repeated titles."
+  (let* ((key (romacs-search-fold words)) (index (cdr table))
+         (completion-ignore-case nil)
+         (rows (reverse (take limit (gethash key index))))
+         (hits (and (< (length rows) limit) (not (string-empty-p key))
+                    (let ((completion-regexp-list (mapcar #'regexp-quote (split-string key))))
+                      (all-completions "" (car table)))))
+         (seen (make-hash-table :test #'equal)))
+    (puthash key t seen)
+    (when hits
+      (dolist (rank '(prefix word other))
+        (when (< (length rows) limit)
+          (let* ((completion-regexp-list (and (eq rank 'word) (list (concat "[ :]" (regexp-quote key)))))
+                 (names (pcase rank
+                          ('prefix (all-completions key hits))
+                          ('word (all-completions "" hits))
+                          (_ hits)))
+                 (counts (make-hash-table :test #'equal)))
+            (dolist (name (take limit names))
+              (unless (gethash name seen)
+                (push (nth (gethash name counts 0) (gethash name index)) rows)
+                (cl-incf (gethash name counts 0))))
+            (maphash (lambda (name _) (puthash name t seen)) counts)))))
+    (take limit (nreverse rows))))
 
 (defconst romacs-link-prefixes
   '("id" "library" "gnosis-lecture" "gnosis-model" "research" "agent" "mail" "card")

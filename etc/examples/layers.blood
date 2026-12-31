@@ -1,0 +1,115 @@
+/// Two layers of six unit cubes form a rectangular prism.
+namespace bloodshot.layers
+
+priv fn point(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+@derive(Copy)
+pub struct Prism {
+    priv cube: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+    priv floor: bloodshot.MeshId
+    priv gap: f32
+}
+
+priv fn height(t: u64, gap: f32) -> f32 {
+    let progress = bloodshot.ramp(t, bloodshot.ms(900), bloodshot.ms(1100))
+    let u = bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.45, y1: 0.0, x2: 0.22, y2: 1.0 }, progress)
+    1.5 + gap * (1.0 - u)
+}
+
+priv fn layer(mut s: bloodshot.Scene3D, cube: bloodshot.MeshId, y: f32, tint: bloodshot.V3) {
+    let paint = bloodshot.Material3D { albedo: tint, roughness: 0.42, clearcoat: 0.12 }
+    for i in 0..3 {
+        for j in 0..2 {
+            let at = point(i.to_f32() - 1.0, y, j.to_f32() - 0.5)
+            s.instance(cube, bloodshot.Transform3D.at(at), paint)
+        }
+    }
+}
+
+priv fn compose(r: Prism, mut s: bloodshot.Scene3D, t: u64) {
+    let aim = point(-1.48, 1.42, 0.925)
+    let lens = bloodshot.Camera3D {
+        eye: aim.add(point(7.5, 7.0, 12.0)), target: aim, fov_y_deg: 19.5, focus_distance: 16.0
+    }
+    s.begin(lens, bloodshot.Trace3D {
+        spp: 8u32, bounces: 3u32, sample_key: .Some(113u64), denoise_passes: 3u32
+        coverage_filter: 0.65, environment: point(0.13, 0.16, 0.22), exposure: 1.3
+    })
+    layer(mut s, r.cube, 0.5, point(0.035, 0.54, 0.57))
+    layer(mut s, r.cube, height(t, r.gap), point(0.98, 0.33, 0.055))
+    s.instance(r.floor, bloodshot.Transform3D {}, bloodshot.Material3D {
+        albedo: point(0.015, 0.023, 0.048), roughness: 0.8
+    })
+    let up = point(0.0, 1.0, 0.0)
+    let center = point(0.0, 1.5, 0.0)
+    s.area_light(r.card, point(-3.0, 6.0, 4.5), center, up, 4.0, 4.0, point(315.0, 290.0, 251.0))
+    s.area_light(r.card, point(3.0, 5.0, -3.0), center, up, 2.0, 3.0, point(128.0, 171.0, 222.0))
+}
+
+priv fn caption(mut v: ui.View<bloodshot.PreviewMsg>, mut s: bloodshot.Stage, t: u64) {
+    let h = s.canvas.h
+    let label = bloodshot.TextSpec {
+        x: h * 0.12, y: h * 0.32, size_pt: h * 0.039, face: ui.FACE_MEDIUM
+        ink: ui.Color.srgb(126u8, 226u8, 226u8, 1.0)
+    }
+    bloodshot.draw_text(mut v, mut s, "topic", "VOLUME", label)
+    let complete = t >= bloodshot.ms(2000)
+    let sum = if complete { "6 × 2 = 12" } else { "3 × 2 = 6" }
+    let note = if complete { "cubic units" } else { "cubes per layer" }
+    bloodshot.draw_text(mut v, mut s, "sum", sum, bloodshot.TextSpec {
+        y: h * 0.405, size_pt: h * 0.102, ink: ui.Color.srgb(252u8, 247u8, 229u8, 1.0), ..label
+    })
+    bloodshot.draw_text(mut v, mut s, "units", note, bloodshot.TextSpec {
+        y: h * 0.56, size_pt: h * 0.054, ink: ui.Color.srgb(255u8, 178u8, 107u8, 1.0), ..label
+    })
+}
+
+impl bloodshot.Painter for Prism {
+    fn draw(r: Prism, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("volume", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            compose(r, mut stage.scene3d, sample.t_ns)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.studio_neutral())
+            caption(mut v, mut stage, sample.t_ns)
+        }
+    }
+}
+
+priv fn controls(mut p: bloodshot.FilmParams) -> Result<f32, bloodshot.Error> {
+    try {
+        let gap = p.float(bloodshot.FloatParam {
+            name: "gap", domain: .Look, initial: 1.25, min: 0.2, max: 1.5
+            help: "Initial separation of the two layers in cube widths"
+        })?
+        .Ok(gap.to_f32())
+    } catch { e => .Err(e) }
+}
+
+priv fn build(gap: f32) -> Result<bloodshot.Scene<Prism>, bloodshot.Error> {
+    let g = bloodshot.Geometry3D {}
+    let rig = Prism {
+        cube: g.add(bloodshot.Mesh3D.slab_segs(point(1.0, 1.0, 1.0), 0.052, 3))
+        card: g.add(bloodshot.Mesh3D.panel())
+        floor: g.add(bloodshot.Mesh3D.cyclorama(40.0, 15.0, -12.0, 3.0, 15.0))
+        gap
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Layer")
+    seq.seek(bloodshot.ms(900))
+    let _ = seq.beat("Stack")
+    seq.seek(bloodshot.ms(2000))
+    let _ = seq.beat("Volume")
+    seq.seek(bloodshot.ms(3200))
+    try {
+        .Ok(bloodshot.Scene<Prism> {
+            title: "Volume in layers", duration_ns: bloodshot.ms(3200), rig, geometry: move g
+            spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
+        })
+    } catch { e => .Err(e) }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        bloodshot.run_parametric_cli(std.os.args(), controls, build)
+    }
+}

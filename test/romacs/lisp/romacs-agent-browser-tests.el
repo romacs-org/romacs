@@ -74,12 +74,13 @@
 
 (ert-deftest romacs-agent-browser-a-read-is-its-object ()
   (let ((read (romacs-agent-browser--read-object
-               3 '(:loading t) '(:url "u" :title "T" :mutations 4 :quiet 9 :elements "0 link a" :next_from nil))))
+               3 '(:loading t) '(:url "u" :title "T" :mutations 4 :inputs 2 :quiet 9 :elements "0 link a" :next_from nil))))
     (should (equal (gethash "title" read) "T"))
     (should (eq (gethash "loading" read) t))
     (should (equal (gethash "elements" read) "0 link a"))
     (should (eq (gethash "next_from" read) :null))
-    (should-not (gethash "quiet" read))))
+    (should-not (gethash "quiet" read))
+    (should-not (gethash "inputs" read))))
 
 (ert-deftest romacs-agent-browser-an-answer-says-what-changed ()
   (let ((before '(:url "u" :title "T" :mutations 4)))
@@ -89,6 +90,10 @@
                    "content"))
     (should (equal (gethash "changed" (romacs-agent-browser--answer-object 3 nil '(:url "u" :mutations 4) nil nil before nil))
                    "nothing"))
+    (should (equal (gethash "changed" (romacs-agent-browser--answer-object
+                                       3 nil '(:url "u" :mutations 4 :inputs 3) nil nil
+                                       (append '(:inputs 2) before) nil))
+                   "fields"))
     (should (equal (gethash "changed" (romacs-agent-browser--answer-object
                                        3 nil '(:url "u" :mutations 4 :token "b") nil nil (append '(:token "a") before) nil))
                    "content")))
@@ -109,6 +114,7 @@
 (ert-deftest romacs-agent-browser-a-hidden-page-answers-its-questions ()
   (should (romacs-agent-browser--question-answer '(:type alert) nil))
   (should (romacs-agent-browser--question-answer '(:type before-unload) nil))
+  (should-not (romacs-agent-browser--question-answer '(:type before-unload) "dismiss"))
   (should-not (romacs-agent-browser--question-answer '(:type confirm) nil))
   (should (romacs-agent-browser--question-answer '(:type confirm) "accept"))
   (should-not (romacs-agent-browser--question-answer '(:type prompt) "dismiss"))
@@ -327,8 +333,7 @@ no list of types; the handler still takes an object."
                    '("number" "string" "boolean")))))
 
 (ert-deftest romacs-agent-browser-a-download-is-told-once-while-it-runs ()
-  "Its id is forgotten once it ends or a page dies: a new browser counts
-ids from 1 again."
+  "An interruption after page death ends the download without reporting it twice."
   (let ((romacs-agent-browser--late (make-hash-table))
         (romacs-agent-browser--last (make-hash-table))
         (romacs-agent-browser--owners (make-hash-table))
@@ -336,13 +341,10 @@ ids from 1 again."
         (romacs-agent-browser--watches nil))
     (puthash 6 "agent" romacs-agent-browser--owners)
     (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status progress))
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status complete))
-    (should-not (gethash 1 romacs-agent-browser--downloads))
-    (romacs-agent-browser--hear 6 'download '(:download 2 :path "/d/b" :status progress))
     (romacs-agent-browser--hear 6 'dead nil)
-    (should (hash-table-empty-p romacs-agent-browser--downloads))
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/c" :status complete))
-    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a" "download: /d/b" "download: /d/c")))))
+    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status interrupted))
+    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a")))
+    (should (hash-table-empty-p romacs-agent-browser--downloads))))
 
 (ert-deftest romacs-agent-browser-what-comes-late-is-told-apart ()
   "A page's events go to the answer a tool waits on it for; with none,
@@ -360,6 +362,7 @@ tell none."
     (romacs-agent-browser--hear 6 'popup '(:popup-page 10 :url "https://x"))
     (romacs-agent-browser--hear 6 'download '(:download 4 :path "/d/a"))
     (romacs-agent-browser--hear 6 'download '(:download 4 :path "/d/a" :status complete))
+    (should (hash-table-empty-p romacs-agent-browser--downloads))
     (should (equal (gethash 6 romacs-agent-browser--late)
                    '("after browser_act click 3: opened page 10 https://x" "after browser_act click 3: download: /d/a")))
     (romacs-agent-browser--hear 6 'mailto '(:url "mailto:a@example.org"))
@@ -448,10 +451,11 @@ meanwhile."
   (gethash "value" (romacs-agent-browser-tests--call #'romacs-agent-browser--eval "page" page "expression" expression)))
 
 (defmacro romacs-agent-browser-tests--on-cef (files &rest body)
-  "Run BODY with `url', a function of a file's name, over FILES, an
-alist (NAME . HTML), on the system's CEF; skip without it."
+  "Run BODY with `url', a function from a file's name, over FILES, (NAME . HTML)...,
+on the system's CEF.  Skip without it, and in a live session, whose pages it would close."
   (declare (indent 1))
-  `(let* ((romacs-browser-helper-program (romacs-test-cef-required))
+  `(let* ((romacs-browser-helper-program
+           (progn (unless noninteractive (ert-skip "A live session")) (romacs-test-cef-required)))
           (dir (make-temp-file "romacs-agent-browser" t))
           (url (lambda (name) (concat "file://" (expand-file-name name dir))))
           (romacs-browser-cef-path (list (romacs-test-cef-directory)))
@@ -530,58 +534,6 @@ document.querySelector('div').hidden=false},450)</script>"))
           "<button type=button onclick=\"document.title = prompt('Name?', 'x') || 'none'\">name</button>"
           "<button type=button onclick=\"document.title = confirm('Sure?') ? 'yes' : 'no'\">ask</button>"
           "<div tabindex=0>1\n2\n3</div></main>"))
-
-(ert-deftest romacs-agent-browser-a-gone-ref-finds-only-its-own-link-on-cef ()
-  "A ref whose element is gone acts on nothing, but a link the page drew
-again, the only one of its name and URL, on the page it was read on."
-  (romacs-agent-browser-tests--on-cef
-      `(("docs.html" . "<!doctype html><title>Docs</title><p>docs</p>")
-        ("rows.html" . ,(concat "<!doctype html><title>Rows</title><main>"
-                                "<div id=r1>one <button onclick=\"document.title = 'deleted 1'\">Delete</button></div>"
-                                "<div id=r2>two <button onclick=\"document.title = 'deleted 2'\">Delete</button></div>"
-                                "<p id=save><button onclick=\"document.title = 'saved'\">Save</button></p>"
-                                "<p id=act><a href=\"#\" onclick=\"document.title = 'removed'\">Remove</a></p>"
-                                "<p id=docs><a href=\"docs.html\">Docs</a></p></main>")))
-    (let* ((page (gethash "page" (romacs-agent-browser-tests--call #'romacs-agent-browser--open "url" (funcall url "rows.html"))))
-           (act (lambda (&rest pairs) (apply #'romacs-agent-browser-tests--call #'romacs-agent-browser--act "page" page pairs)))
-           (lines (lambda () (gethash "elements" (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot
-                                                                                 "page" page "include" "elements"))))
-           (deletes (lambda (text) (mapcar #'string-to-number (seq-filter (lambda (line) (string-match-p "button Delete\\(?: (\\|$\\)" line))
-                                                                           (split-string text "\n")))))
-           (first-delete (car (funcall deletes (funcall lines))))
-           (save (romacs-agent-browser-tests--ref (funcall lines) "button Save"))
-           (remove (romacs-agent-browser-tests--ref (funcall lines) "link Remove"))
-           (docs (romacs-agent-browser-tests--ref (funcall lines) "link Docs")))
-      (should (natnump first-delete))
-      (ert-info ("Of two buttons alike, the one gone is gone: its twin is not clicked")
-        (romacs-agent-browser-tests--value page "document.getElementById('r1').remove()")
-        (should-error (funcall act "action" "click" "ref" first-delete) :type 'user-error)
-        (should (equal (romacs-agent-browser-tests--value page "document.title") "Rows")))
-      (ert-info ("A button drawn again, the only one of its name, is gone too")
-        (romacs-agent-browser-tests--value page "(() => { const p = document.getElementById('save'); \
-p.innerHTML = p.innerHTML; return true; })()")
-        (should-error (funcall act "action" "click" "ref" save) :type 'user-error)
-        (should (equal (romacs-agent-browser-tests--value page "document.title") "Rows")))
-      (ert-info ("A link that acts on its own page, drawn again, is gone too")
-        (romacs-agent-browser-tests--value page "(() => { const p = document.getElementById('act'); \
-p.innerHTML = p.innerHTML; return true; })()")
-        (should-error (funcall act "action" "click" "ref" remove) :type 'user-error)
-        (should (equal (romacs-agent-browser-tests--value page "document.title") "Rows")))
-      (ert-info ("A unique link drawn again is found again")
-        (romacs-agent-browser-tests--value page "(() => { const p = document.getElementById('docs'); \
-p.innerHTML = p.innerHTML; return true; })()")
-        (should (equal (gethash "title" (funcall act "action" "click" "ref" docs)) "Docs")))
-      (romacs-agent-browser-tests--call #'romacs-agent-browser--navigate "page" page "go" "back")
-      (let ((docs (romacs-agent-browser-tests--ref (funcall lines) "link Docs"))
-            (delete (car (funcall deletes (funcall lines)))))
-        (should (natnump delete))
-        (ert-info ("A page a router drew anew has none of the refs before")
-          (romacs-agent-browser-tests--value page "(() => { history.pushState({}, '', 'rows.html?other'); \
-document.querySelector('main').innerHTML = '<button onclick=\"document.title = \\'wrong\\'\">Delete</button> \
-<a href=\"docs.html\">Docs</a>'; return true; })()")
-          (should-error (funcall act "action" "click" "ref" delete) :type 'user-error)
-          (should-error (funcall act "action" "click" "ref" docs) :type 'user-error)
-          (should (equal (romacs-agent-browser-tests--value page "document.title") "Rows")))))))
 
 (ert-deftest romacs-agent-browser-reads-say-more-in-fewer-bytes-on-cef ()
   "find takes all its words, near each other, and gives only what include

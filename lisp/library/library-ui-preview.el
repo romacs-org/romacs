@@ -96,9 +96,9 @@ the notes' titles.")
          (cut (and (not whole) (romacs--string-cut title room)))
          (split (and cut (string-match-p " [^ ]*\\'" (substring title 0 (1+ cut))))))
     (list (romacs-ui-card-head (if split (substring title 0 split) (romacs-truncate title room))
-                               :look 'accent :icon (unless (string-empty-p icon) icon))
+                               :look 'accent :icon (unless (string-empty-p icon) (concat icon " ")))
           (and split (romacs-ui-card-head (romacs-truncate (substring title (1+ split)) room)
-                                         :look 'accent :icon (unless (string-empty-p icon) " "))))))
+                                         :look 'accent :icon (unless (string-empty-p icon) "  "))))))
 
 (defun library-ui-preview-lines (item width commands &optional whole)
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
@@ -128,10 +128,11 @@ to say as well what there is not, so that every item takes as many lines."
 
 (defun library-ui-preview-card (lines)
   "LINES, `library-ui-preview-lines'', on a card."
-  (let ((l (romacs-ui-space 'l)))
+  (let* ((l (romacs-ui-space 'l))
+         (inside (max 2 (- (* 3 (default-font-width)) l))))
     (romacs-ui-block
      (romacs-ui-block (concat (string-join lines "\n") "\n") :id 'library-preview :face 'romacs-ui-surface
-                      :edge t :rail 'romacs-ui-accent :radius 8 :pad (cons l library-ui-preview--ends))
+                      :edge t :rail 'romacs-ui-accent :radius 8 :pad (cons inside library-ui-preview--ends))
      :id 'library-preview-margin :pad (cons l 0))))
 
 ;;;; In a layer

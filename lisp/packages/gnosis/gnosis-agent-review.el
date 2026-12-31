@@ -402,7 +402,7 @@ Retain partial cloze inputs between pauses.  No provider or collection writes."
     (unless evaluation
       (pcase type
         ("basic"
-         (setq response (gnosis--read-string-with-input-method "Answer: " (car answers)))
+         (setq response (gnosis-review-media--read-string "Answer: " (car answers)))
          (funcall validate)
          (setq success (gnosis-answer-match-p (car answers) response nil tolerance)))
         ((or "mcq" "mc-cloze")

@@ -8,11 +8,10 @@
 //! through `cold`, and changed only through the methods here, which touch
 //! no operand.
 //!
-//! Validation alone writes an instruction's hot half (`threaded/inst.rs`)
-//! and installs its handler (`threaded/audited.rs` I3): it writes the
-//! operands the handler reads from the operation it checked, and refuses a
-//! lowering that chose a typed kernel. It also notes whether any
-//! instruction touches the `&rest` register (`Code::reads_rest`).
+//! `Lowered` carries no handler. After checking the operation, `seal`
+//! builds both `Inst` and `Cold`, so validation alone installs the typed
+//! handler, its operands and any fallback or direct kernel (I3 in
+//! `threaded/audited.rs`). It also records use of the `&rest` register.
 use super::audited;
 use super::inst::{CallKind, Cold, Inst, Lowered, MAX_LEN, NO_SITE};
 use super::{prim, Function, Handler, Op, Primitive, Value};
@@ -42,8 +41,6 @@ pub(super) enum Refusal {
     Site { at: usize, site: usize, sites: usize },
     /// A branch or landing to TO, outside the LEN instructions.
     Target { at: usize, to: usize, len: usize },
-    /// A typed kernel that lowering chose, which validation alone installs.
-    Typed { at: usize },
     /// More instructions than an instruction's index holds (`inst::MAX_LEN`).
     Length { len: usize },
 }
@@ -55,7 +52,6 @@ impl fmt::Display for Refusal {
             Refusal::Window { at, end, width } => write!(f, "instruction {at}: argument window ending at {end} outside a frame of {width}"),
             Refusal::Site { at, site, sites } => write!(f, "instruction {at}: closure site {site} of {sites}"),
             Refusal::Target { at, to, len } => write!(f, "instruction {at}: target {to} outside {len} instructions"),
-            Refusal::Typed { at } => write!(f, "instruction {at}: a typed handler lowering chose"),
             Refusal::Length { len } => write!(f, "{len} instructions, past {MAX_LEN}"),
         }
     }
@@ -87,13 +83,10 @@ fn seal(
     let mut insts = Vec::with_capacity(len + 1);
     let mut cold = Vec::with_capacity(len);
     let mut reads_rest = false;
-    for (at, Lowered { site, cold: mut c }) in body.into_iter().enumerate() {
-        check(at, &c.op)?;
-        // Validation alone installs a typed kernel.
-        if audited::is_typed(c.kernel) {
-            return Err(Refusal::Typed { at });
-        }
-        let mut inst = Inst::new(at, call_kind(&c.op), narrow(site));
+    for (at, Lowered { site, op, target, version }) in body.into_iter().enumerate() {
+        check(at, &op)?;
+        let mut inst = Inst::new(at, call_kind(&op), narrow(site));
+        let mut c = Cold { op, kernel: audited::terminator, target, version };
         install_typed(&mut inst, &mut c);
         reads_rest |= observes(&c.op);
         if let Some(distance) = branch(at, len, &c.op)? {
@@ -519,26 +512,24 @@ mod tests {
         assert!(std::ptr::fn_addr_eq(code.insts[code.len()].handler, terminator));
     }
 
-    /// Sol's S3 probe: lowering hands validation no hot operand to forge,
-    /// only an operation; validation writes each from it, and refuses a
-    /// typed kernel lowering chose.
     #[test]
     fn a_typed_handler_runs_only_the_operands_validation_checked() {
         let mut vm = Vm::new();
-        let (f, body) = function(&mut vm, "(defun st-plain (x y) (if x (cons x y) y))", "st-plain");
+        vm.eval_source_raw("(fset 'st-car (symbol-function 'car))").unwrap();
+        let (f, mut body) = function(&mut vm, "(defun st-plain (x y) (if x (cons x y) y))", "st-plain");
         let mut constant = body.clone();
         constant[0] = lower(&vm, Op::Const(0, Value::NIL));
         let code = validate(&f, constant).unwrap();
         let t_constant: Handler = audited::t_constant;
         assert!(std::ptr::fn_addr_eq(code[0].handler, t_constant), "validation chose the handler");
         assert_eq!((code[0].a, code[0].value()), (0, Value::NIL), "and the operands it reads");
-        // A typed kernel lowering chose is refused, on any op.
-        for op in [Op::Const(0, Value::NIL), Op::Return(0), Op::Direct(0, 0, 0, 0)] {
-            let mut stray_kernel = body.clone();
-            stray_kernel[0] = lower(&vm, op);
-            stray_kernel[0].cold.kernel = audited::t_cons;
-            assert_eq!(validate(&f, stray_kernel).err(), Some(Refusal::Typed { at: 0 }));
-        }
+
+        let slot = vm.names["st-car"];
+        body[0] = lower(&vm, Op::Direct(0, slot, 1, 1));
+        let code = validate(&f, body).unwrap();
+        assert!(std::ptr::fn_addr_eq(code[0].handler, audited::t_direct_kernel as Handler));
+        assert!(std::ptr::fn_addr_eq(code.cold(0).kernel, audited::t_car_wide as Handler));
+        assert_eq!(code.cold(0).version, vm.slots[slot].version);
     }
 
     /// The same for a late binding's or a capture cell's op: its handler and

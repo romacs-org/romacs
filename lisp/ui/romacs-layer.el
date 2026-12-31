@@ -363,8 +363,8 @@ and is cut off with the window."
            (set-frame-size frame width height t)
            (set-frame-position frame left top))
          (let ((anew (not (frame-visible-p frame))))
-           (when anew
-             (set-window-start (frame-root-window frame) (with-current-buffer buffer (point-min))))
+           (when anew (set-window-start (frame-root-window frame) (with-current-buffer buffer (point-min))
+                                        (eq (frame-parameter frame 'romacs-layer-interaction) 'focusable)))
            (make-frame-visible frame)
            (when anew (run-hook-with-args 'romacs-layer-show-functions frame)))
          frame)

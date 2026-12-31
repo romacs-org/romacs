@@ -433,7 +433,8 @@ nothing of.  NAMES are all the sources', READS `library-scan--reads'.
 Each step is (KIND . ARGUMENT):
 \(write . BATCH) or (gone . PATH) for an item nobody used.  MOVES, of
 `library-scan--moves', are of those kept and come after.
-An item is gone if its source was seen and no source has its path."
+An item is gone if its source was seen and no source has its path.  One of
+a source that is not there now is left alone: nobody can tell."
   (let ((new nil) (changed nil) (dropped nil) (gone nil) (moved (make-hash-table :test #'equal)))
     (maphash (lambda (path entry)
                (let ((item (gethash path known)))
@@ -442,11 +443,11 @@ An item is gone if its source was seen and no source has its path."
              entries)
     (maphash (lambda (path item)
                (pcase-let ((`(,source ,_ ,digest) (nthcdr 4 item)))
-                 (unless (or (null source) (gethash path entries)
+                 (unless (or (not (member source names)) (gethash path entries)
                              (cl-loop for (name _ prefix) in failed
                                       thereis (and (equal name source) (string-prefix-p prefix path))))
                    (cond ((null digest) (push path dropped))
-                         ((and (member source names) (not (equal digest ""))) (push (cons path digest) gone))))))
+                         ((not (equal digest "")) (push (cons path digest) gone))))))
              known)
     (let ((moves (library-scan--moves gone new reads)))
       (dolist (move moves) (puthash (caddr move) t moved))

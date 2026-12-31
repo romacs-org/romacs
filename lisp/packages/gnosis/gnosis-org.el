@@ -357,12 +357,6 @@ the link list and the SHA1 hash of the file content."
       (insert-file-contents filename)
       (gnosis-org-get-buffer-info))))
 
-(defun gnosis-org--file-hash (file)
-  "Compute SHA1 hash of FILE content."
-  (with-temp-buffer
-    (insert-file-contents file)
-    (secure-hash 'sha1 (current-buffer))))
-
 (defun gnosis-org--create-name
     (title &optional timestring gpg-p
            default-gpg default-timestring)

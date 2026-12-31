@@ -80,6 +80,14 @@
     (should (= (romacs-input--text-rows (current-buffer) 30 11) 3))
     (should (eq buffer-display-table (romacs-layer-display-table)))))
 
+(ert-deftest romacs-input-counting-rows-leaves-point ()
+  "Typing at the end of a long draft goes on there: counting its rows moves no point."
+  (with-temp-buffer
+    (romacs-layer-wrap-words)
+    (dotimes (_ 200) (insert "some words go here "))
+    (should (= (romacs-input--text-rows (current-buffer) 60 11) 11))
+    (should (eobp))))
+
 (ert-deftest romacs-input-long-draft-is-measured-by-what-shows ()
   "Counting the rows of a longer draft costs no more, in many lines or in one."
   (skip-unless (romacs-instructions))

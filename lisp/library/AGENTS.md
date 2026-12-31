@@ -30,7 +30,7 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
   again before it sends the move, and the one UPDATE of `library--write-move` refuses
   if the new path has a row or another item, gone or not, has the digest.
 - One plan compares all sources with the database at once, moves last. Each slice
-  checks that its scan is alive. A source that fails or is not there loses no item.
+  checks that its scan is alive. A source that fails, is not there or not set up loses no item.
 - A lookup, by `library--select`, makes no database. A write and `library-rows` do.
 - A page of rows looks at the items a stretch at a time, for `library--budget` or until
   a key waits, so it may be short or empty with `:more`. No turn looks at them all.

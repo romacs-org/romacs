@@ -28,12 +28,13 @@ It is as wide as the search line, and looks as what is selected on Home."
 :end is the column a title ends before, sooner beside a long place.
 :place is that places end before, or nil: they show where titles have 30
 columns beside them."
-  (let* ((tags (and (>= width 66) (max 12 (min 34 (/ width 3)))))
+  (let* ((single (and library-ui-picking (< width 80)))
+         (tags (and (>= width 66) (if single 10 (min 34 (/ width (if library-ui-picking 4 3))))))
          (year (and (>= width 44) (- width 8 (or tags 0))))
-         (place (and (>= width 60) (>= (- year 16) 36) (- year 3))))
+         (place (and (>= width (if library-ui-picking 90 60)) (>= (- year 16) 36) (- year 3))))
     (list :width width :words (let ((words (seq-remove #'string-empty-p words))) (and words (regexp-opt words)))
-          :tags tags :year year :place place
-          :end (cond (place (- place 13)) (year (- year 2)) (t (- width 2)))
+          :tags tags :single-tag single :year year :place place
+          :end (if year (- year 2) (- width 2))
           :icons (make-hash-table :test #'eq))))
 
 ;;;; A title
@@ -124,7 +125,8 @@ out again, in a way that takes several times as long for each key."
 (defun library-ui-results--chips (tags layout)
   "Those of TAGS that fit in LAYOUT, or nil: short ones first, else a long one cut."
   (when-let* ((room (plist-get layout :tags)) (tags) (made library-ui-results--made)
-              (tags (library-ui--short-first tags)))
+              (tags (library-ui--short-first tags))
+              (tags (if (plist-get layout :single-tag) (take 1 tags) tags)))
     (when (> (hash-table-count made) 1000) (clrhash made))
     (romacs-ui-fit-chips
      (mapcar (lambda (tag)
@@ -143,7 +145,8 @@ out again, in a way that takes several times as long for each key."
   "Where ITEM was left, or a check mark when it is done, or nil."
   (if (plist-get item :done) (library-ui-results--icon 'library-done layout 'library-ui-muted)
     (when-let* ((place (library-ui--place-text item)))
-      (library-ui--muted (library-ui--fitting (split-string place " · ") 17)))))
+      (let ((text (library-ui--fitting (split-string place " · ") 17)))
+        (if (integerp (alist-get 'page (plist-get item :place))) text (library-ui--muted text))))))
 
 (defun library-ui-results-line (item layout)
   "ITEM's line, as LAYOUT has it."

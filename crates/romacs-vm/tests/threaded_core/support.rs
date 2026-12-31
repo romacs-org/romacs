@@ -279,7 +279,6 @@ fn main() {
     ];
     check(misuse::body);
     let _: fn(Eng<'_, '_>, Value) -> Value = return_popped;
-    let _ = is_typed(stub);
     // The engine's file, which only `file_read_under_window` reads.
     let vm = Vm { stack: Vec::new(), conses: Vec::new() };
     let _ = vm.stack.len() + vm.conses.len();

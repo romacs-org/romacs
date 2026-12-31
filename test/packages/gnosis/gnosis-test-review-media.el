@@ -1,0 +1,263 @@
+;;; gnosis-test-review-media.el --- Local video in review -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'gnosis-review-test-support)
+(require 'romacs-media-inline)
+(require 'romacs-input)
+
+(ert-deftest gnosis-review-media-authoring ()
+  (let ((file (make-temp-file "clip [a]" nil ".mp4")))
+    (unwind-protect
+        (dolist (mode '(org-mode gnosis-edit-mode))
+          (with-temp-buffer
+            (funcall mode)
+            (dolist (bad (list "https://example.org/a.mp4" "/ssh:host:/a.mp4"
+                               "clip.mkv" (concat file "\n.mp4")))
+              (should-error (romacs-media-insert-link bad) :type 'user-error))
+            (should (zerop (buffer-size)))
+            (romacs-media-insert-link file "Watch")
+            (goto-char (point-min))
+            (should (equal (romacs-media-inline--link) (list 1 (point-max) file)))))
+      (delete-file file))))
+
+(ert-deftest gnosis-review-media-only-visible-local-links ()
+  (with-temp-buffer
+    (gnosis-mode)
+    (insert (gnosis-org-format-string
+             "[[media:https://example.org/a.mp4][Online]] [[media:/ssh:host:/b.mp4]] "))
+    (let ((start (point)))
+      (insert (gnosis-org-format-string "[[media:/tmp/hidden.mp4][Secret]]"))
+      (put-text-property start (point) 'invisible t))
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+              ((symbol-function 'file-regular-p)
+               (lambda (path) (ert-fail (list "Unexpected media probe" path)))))
+      (should-error (gnosis-review-play-media) :type 'user-error))))
+
+(ert-deftest gnosis-review-media-missing-clips-do-not-block-playback ()
+  (gnosis-test-with-db
+    (let ((front (expand-file-name "front.mp4" gnosis-dir))
+          (back (expand-file-name "back.mp4" gnosis-dir))
+          (lost (expand-file-name "lost.mp4" gnosis-dir))
+          played)
+      (with-temp-buffer
+        (gnosis-mode)
+        (insert (gnosis-org-format-string
+                 (mapconcat (lambda (path) (org-link-make-string (concat "media:" path)))
+                            (list lost front lost back lost) " ")))
+        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                  ((symbol-function 'romacs-media-client-open)
+                   (lambda (source &rest _) (push source played))))
+          (should-error (gnosis-review-play-media) :type 'user-error)
+          (should-not played)
+          (dolist (file (list front back)) (write-region "" nil file nil 'silent))
+          (gnosis-review-play-media)
+          (should (equal played (list back)))
+          (gnosis-review-play-media)
+          (should (equal played (list front back)))
+          (gnosis-review-play-media)
+          (should-not romacs-media-inline--overlay))))))
+
+(ert-deftest gnosis-review-media-legacy-movie-does-not-open-as-image ()
+  (with-temp-buffer
+    (let ((gnosis-review--display-buffer (current-buffer)))
+      (cl-letf (((symbol-function 'find-file-other-window)
+                 (lambda (path) (ert-fail (list "Unexpected movie visit" path)))))
+        (gnosis-display-image "Question [[file:lesson.MP4][Watch]]" #'ignore)))))
+
+(ert-deftest gnosis-review-media-typed-return-restores-question-layout ()
+  (gnosis-test-with-db
+    (let ((file (expand-file-name "front.mp4" gnosis-dir))
+          (gnosis-review-basic-input 'typed) (register-alist nil)
+          (render (symbol-function 'gnosis-display-basic-answer))
+          (padding (lambda () (seq-some (lambda (ov) (overlay-get ov 'before-string))
+                                        (overlays-at 2))))
+          before)
+      (write-region "" nil file nil 'silent)
+      (gnosis-test--add-basic-thema
+       (concat "Which shape? " (org-link-make-string (concat "media:" file) "Watch"))
+       "circle" nil "" 222)
+      (save-window-excursion
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (gnosis-mode)
+          (gnosis-test-content--state 'due)
+          (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                    ((symbol-function 'romacs-media-client-open)
+                     (lambda (_ ready status _)
+                       (funcall ready 17)
+                       (funcall status '((width . 640) (height . 360)))))
+                    ((symbol-function 'romacs-input-read-string)
+                     (lambda (&rest _)
+                       (setq before (funcall padding))
+                       (should before)
+                       (gnosis-review-play-media)
+                       (should romacs-media-inline--overlay)
+                       "circle"))
+                    ((symbol-function 'gnosis-display-basic-answer)
+                     (lambda (&rest args)
+                       (should-not romacs-media-inline--overlay)
+                       (apply render args))))
+            (should (car (cadr (gnosis-review--display-thema 222))))
+            (should-not romacs-media-inline--overlay)
+            (should (equal-including-properties before (funcall padding)))))))))
+
+(ert-deftest gnosis-review-media-local-response-binding ()
+  (require 'gnosis-agent-review)
+  (gnosis-test-with-db
+    (let ((gnosis-review-buffer-name (generate-new-buffer-name "*Recall movie*"))
+          (file (expand-file-name "layers.mp4" gnosis-dir))
+          played)
+      (write-region "" nil file nil 'silent)
+      (cl-letf (((symbol-function 'gnosis-agent--schedule) #'ignore)
+                ((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'romacs-media-client-open)
+                 (lambda (path &rest _) (setq played path)))
+                ((symbol-function 'recursive-edit)
+                 (lambda ()
+                   (should (derived-mode-p 'gnosis-agent-eval-mode))
+                   (should (eq (key-binding (kbd "C-c C-c")) 'gnosis-agent-eval-submit))
+                   (call-interactively (key-binding (kbd "C-c C-p")))
+                   (throw 'answered played))))
+        (gnosis-agent-start-review-session
+         :goal "Recognize shapes" :source "Test"
+         :questions (vector (list :id "q" :question (org-link-make-string (concat "media:" file) "Watch")
+                                  :reference-answer "Cubes" :rubric "Require the shape"
+                                  :hints [] :parathema nil :tags [] :source "Test")))
+        (let ((review (gnosis-review--setup-buffer nil 'practice)))
+          (unwind-protect
+              (with-current-buffer review
+                (setq gnosis-review--state (gnosis-review--read-session))
+                (should (equal file (catch 'answered (gnosis-review-session gnosis-review--state))))
+                (should-not romacs-media-inline--overlay))
+            (kill-buffer review)))))))
+
+(ert-deftest gnosis-review-media-local-basic-submission ()
+  (require 'gnosis-agent-review)
+  (gnosis-test-with-db
+    (let ((gnosis-review-buffer-name (generate-new-buffer-name "*Recall movie*"))
+          (file (expand-file-name "layers.mp4" gnosis-dir))
+          (validator (symbol-function 'gnosis-agent-review--validator)))
+      (write-region "" nil file nil 'silent)
+      (cl-letf (((symbol-function 'gnosis-agent--schedule) #'ignore)
+                ((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'romacs-media-client-open) #'ignore)
+                ((symbol-function 'gnosis-agent-review--validator)
+                 (lambda (&rest args)
+                   (let ((validate (apply validator args)))
+                     (lambda ()
+                       (should-not romacs-media-inline--overlay)
+                       (funcall validate)))))
+                ((symbol-function 'romacs-input-read-string)
+                 (lambda (prompt &rest _)
+                   (with-temp-buffer
+                     (romacs-input-mode)
+                     (let ((key (where-is-internal 'gnosis-review-play-media nil t)))
+                       (should (string-search (key-description key) prompt))
+                       (call-interactively (key-binding key))))
+                   (should romacs-media-inline--overlay)
+                   "Cubes"))
+                ((symbol-function 'gnosis-review--read-action) (lambda (_) ?n)))
+        (gnosis-agent-start-review-session
+         :goal "Recognize shapes" :source "Test"
+         :questions (vector (list :id "q" :type "basic" :answer ["Cubes"] :choices [] :rubric nil
+                                  :question (org-link-make-string (concat "media:" file) "Watch")
+                                  :hints [] :parathema nil :tags [] :source "Test")))
+        (let ((review (gnosis-review--setup-buffer nil 'practice)))
+          (unwind-protect
+              (with-current-buffer review
+                (setq gnosis-review--state (gnosis-review--read-session))
+                (gnosis-review-session gnosis-review--state)
+                (let ((data (gnosis-agent-review--data gnosis-review--state)))
+                  (should (equal "success" (plist-get (aref (plist-get data :encounters) 0) :outcome)))))
+            (kill-buffer review)))))))
+
+(ert-deftest gnosis-review-media-typed-prompt-advertises-its-key ()
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "Q [[media:/missing.mp4][Look]]" "circle" nil "" 222)
+    (with-temp-buffer
+      (gnosis-mode)
+      (gnosis-test-content--state 'due)
+      (let ((gnosis-review-basic-input 'typed) (register-alist nil))
+        (cl-letf (((symbol-function 'romacs-input-read-string)
+                   (lambda (prompt &rest _)
+                     (with-temp-buffer
+                       (romacs-input-mode)
+                       (let ((key (where-is-internal 'gnosis-review-play-media nil t)))
+                         (should key)
+                         (should (string-search (key-description key) prompt))))
+                     "circle")))
+          (should (car (cadr (gnosis-review--display-thema 222)))))))))
+
+(defun gnosis-test-review-media--hint ()
+  (seq-some (lambda (overlay)
+              (let ((text (overlay-get overlay 'after-string)))
+                (when (and text (text-property-any 0 (length text) 'face 'help-key-binding text))
+                  text)))
+            (overlays-in (point-min) (point-max))))
+
+(defun gnosis-test-review-media--play-feedback ()
+  (should (eq (key-binding "p") #'gnosis-review-play-media))
+  (let* ((map (copy-keymap gnosis-review-feedback-mode-map))
+         (minor-mode-overriding-map-alist (list (cons 'gnosis-review-feedback-mode map))))
+    (define-key map "p" nil)
+    (define-key map "z" #'gnosis-review-play-media)
+    (call-interactively (key-binding "z"))
+    (let ((hint (gnosis-test-review-media--hint)))
+      (should hint)
+      (should (= (length (split-string hint "\n" t)) 1))
+      (dolist (command '(gnosis-review-feedback-next gnosis-review-play-media gnosis-review-feedback-menu))
+        (let ((key (romacs-key-hint-key command)))
+          (should (eq (key-binding key) command))
+          (should (string-search (concat (key-description key) " ") hint)))))))
+
+(defun gnosis-test-review-media--run (front back)
+  (let ((keys '(?p ?\s ?p ?y))
+        (gnosis-review-basic-input 'self-grade)
+        (gnosis-review-feedback-menu-style 'on-demand)
+        (gnosis-review-buffer-name (generate-new-buffer-name "*Recall movie*"))
+        (gnosis-review-summary-function #'ignore)
+        (register-alist nil)
+        played)
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+              ((symbol-function 'romacs-media-client-open)
+               (lambda (source &rest _) (push source played)))
+              ((symbol-function 'read-char-choice)
+               (lambda (_ choices &rest _)
+                 (should-not (gnosis-test-review-media--hint))
+                 (should (memq (car keys) choices))
+                 (when (= (length keys) 4)
+                   (should-not played)
+                   (should-not (string-search "Secret" (buffer-string))))
+                 (pop keys)))
+              ((symbol-function 'recursive-edit)
+               (lambda ()
+                 (should (equal played (list back front)))
+                 (gnosis-test-review-media--play-feedback)
+                 (should (equal played (list back back front)))
+                 (should-not (gnosis-select '* 'practice-events))
+                 (let ((depth (1+ (recursion-depth))))
+                   (cl-letf (((symbol-function 'recursion-depth) (lambda () depth)))
+                     (call-interactively (key-binding (kbd "n")))))))
+              ((symbol-function 'exit-recursive-edit) #'ignore))
+      (unwind-protect
+          (let ((state (gnosis-review-loop '(222) 'practice)))
+            (should-not (gnosis-review-state-remaining state))
+            (should (equal '(3) (gnosis-select 'rating 'practice-events nil t)))
+            (with-current-buffer gnosis-review-buffer-name
+              (should-not (gnosis-test-review-media--hint))
+              (should-not romacs-media-inline--overlay)))
+        (when (get-buffer gnosis-review-buffer-name)
+          (kill-buffer gnosis-review-buffer-name))))))
+
+(ert-deftest gnosis-review-media-recall-reveal-and-advance ()
+  (gnosis-test-with-db
+    (let ((front (expand-file-name "front.mp4" gnosis-dir))
+          (back (expand-file-name "back [a].mp4" gnosis-dir)))
+      (dolist (file (list front back)) (write-region "" nil file nil 'silent))
+      (gnosis-test--add-basic-thema
+       (org-link-make-string (concat "media:" front) "Question") "Secret" nil
+       (org-link-make-string (concat "media:" back)) 222)
+      (gnosis-test-review-media--run front back))))
+
+(provide 'gnosis-test-review-media)
+;;; gnosis-test-review-media.el ends here

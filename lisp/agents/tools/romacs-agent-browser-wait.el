@@ -168,7 +168,7 @@ content, and a fill alone changes fields), and the act's FIELDS, lines."
                                ((not (equal (plist-get head :token) (plist-get before :token))) "content")
                                ((/= (plist-get head :mutations) (plist-get before :mutations)) "content")
                                ((not (equal (plist-get head :dialogId) (plist-get before :dialogId))) "content")
-                               (fields "fields")
+                               ((or fields (not (equal (plist-get head :inputs) (plist-get before :inputs)))) "fields")
                                (t "nothing"))
                answer))
     (when (plist-get head :dialog) (puthash "dialog" (plist-get head :dialog) answer))
@@ -196,7 +196,7 @@ outline, and when it opened a DIALOG, the elements, the dialog's first."
 the head, and notes of READ's error (no section, or no read), of a
 section it took by its words and of matches with only some of them."
   (cl-loop for (key value) on read by #'cddr
-           unless (memq key '(:url :title :mutations :quiet :token :focus :dialogId :error :sectionBy :matchBy))
+           unless (memq key '(:url :title :mutations :inputs :quiet :token :focus :dialogId :error :sectionBy :matchBy))
            do (puthash (substring (symbol-name key) 1) (if (null value) :null value) answer))
   (let* ((error (plist-get read :error))
          (most (plist-get read :matchBy))

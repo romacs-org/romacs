@@ -98,6 +98,7 @@
     "lisp/library/library-scan.el",
     "lisp/library/library-store.el",
     "lisp/library/library-ui-home.el",
+    "lisp/library/library-ui-links.el",
     "lisp/library/library-ui-look.el",
     "lisp/library/library-ui-parts.el",
     "lisp/library/library-ui-pick.el",

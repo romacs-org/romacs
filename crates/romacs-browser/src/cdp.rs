@@ -5,6 +5,8 @@
 //! a `DevTools` message observer: no port. CEF hands the observer a method's
 //! result (or its error) apart from the message's id.
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value};
 
 /// The message calling METHOD with PARAMS (a JSON object, or empty for
@@ -29,13 +31,41 @@ pub fn message(id: i32, method: &str, params: &str) -> Result<String, String> {
 /// object's JSON, or the error's message.
 #[must_use]
 pub fn reply(success: bool, body: &[u8]) -> (bool, String) {
-    let text = String::from_utf8_lossy(body).into_owned();
+    let text = repair_surrogates(String::from_utf8_lossy(body));
     if success {
-        return (true, text);
+        return (true, text.into_owned());
     }
-    let message = serde_json::from_slice::<Value>(body).ok()
+    let message = serde_json::from_str::<Value>(&text).ok()
         .and_then(|error| error.get("message").and_then(Value::as_str).map(str::to_owned));
-    (false, message.unwrap_or(text))
+    (false, message.unwrap_or_else(|| text.into_owned()))
+}
+
+fn escaped_unit(text: &str) -> Option<u16> {
+    let digits = text.strip_prefix(r"\u")?.get(..4)?;
+    u16::from_str_radix(digits, 16).ok()
+}
+
+// JavaScript can slice a string between the two UTF-16 units of one character.
+// Keep the escape width so later offsets stay valid even after a replacement.
+fn repair_surrogates(mut text: Cow<'_, str>) -> Cow<'_, str> {
+    if !text.contains(r"\ud") && !text.contains(r"\uD") {
+        return text;
+    }
+    let mut at = 0;
+    while let Some(offset) = text[at..].find('\\') {
+        at += offset;
+        let tail = &text[at..];
+        at += match escaped_unit(tail) {
+            Some(0xd800..=0xdbff) if matches!(escaped_unit(&tail[6..]), Some(0xdc00..=0xdfff)) => 12,
+            Some(0xd800..=0xdfff) => {
+                text.to_mut().replace_range(at..at + 6, r"\uFFFD");
+                6
+            }
+            _ if tail.starts_with(r"\\") => 2,
+            _ => 1,
+        };
+    }
+    text
 }
 
 #[cfg(test)]
@@ -60,5 +90,16 @@ mod tests {
     fn an_error_reply_is_its_message() {
         assert_eq!(reply(false, br#"{"code":-32601,"message":"'X' wasn't found"}"#), (false, "'X' wasn't found".into()));
         assert_eq!(reply(true, br#"{"result":{}}"#), (true, r#"{"result":{}}"#.into()));
+    }
+
+    #[test]
+    fn replies_replace_only_unpaired_surrogates() {
+        let body = br#"{"value":"\\ud83d \ud83d\uD83D\uDe00 \uDC00 \uD800"}"#;
+        let expected = r#"{"value":"\\ud83d \uFFFD\uD83D\uDe00 \uFFFD \uFFFD"}"#;
+        let error = br#"{"message":"cut \udfff"}"#;
+        assert_eq!(
+            [reply(true, body), reply(false, error)],
+            [(true, expected.into()), (false, "cut �".into())]
+        );
     }
 }

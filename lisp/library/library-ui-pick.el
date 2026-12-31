@@ -184,8 +184,8 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
           (setq complete nil))))
     (append actions move complete saved)))
 
-(defun library-ui-pick--read ()
-  "Read in this screen's window.  Return (ID . WHOLE) or quit."
+(defun library-ui-pick--read (initial)
+  "Read from INITIAL in this screen's window.  Return (ID . WHOLE) or quit."
   (let ((enable-recursive-minibuffers t) (window (selected-window)) (screen (current-buffer)))
     (minibuffer-with-setup-hook
         (:append
@@ -194,25 +194,20 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
                        completion-category-overrides '((library-query (styles))))
            (use-local-map (make-composed-keymap library-ui-pick--map (current-local-map)))))
       (library-ui-search-read
-       "" (lambda (text at)
+       (or initial "") (lambda (text at)
             (when (buffer-live-p screen) (with-current-buffer screen (library-ui--typed text at))))
        (lambda () "Search the Library") #'library-ui-pick--keys))
     (or library-ui-pick--choice (signal 'quit nil))))
 
 (defun library-ui-pick--none ()
-  "Name the failed search and show how to clear the field."
-  (let* ((text (string-trim (library-ui--screen-text library-ui--now)))
-         (clear (when-let* ((active (active-minibuffer-window)))
-                  (with-current-buffer (window-buffer active)
-                    (romacs-key-hints '((kill-whole-line . "clear")) 'library-ui-muted))))
-         (room (max 10 (- (library-ui-width) 8 (string-width (or clear ""))))))
+  "Name the failed search."
+  (let ((text (string-trim (library-ui--screen-text library-ui--now))))
     (concat "   " (library-ui--muted
                    (if (string-empty-p text) "The Library is empty."
-                     (romacs-truncate (format "No matches for “%s”" text) room)))
-            (and clear (not (string-empty-p text)) (concat (library-ui--muted " · ") clear)))))
+                     (romacs-truncate (format "No matches for “%s”" text) (max 10 (- (library-ui-width) 8))))))))
 
-(defun library-ui-pick--show ()
-  "Show the results and read a choice in the selected window."
+(defun library-ui-pick--show (initial)
+  "Show results for INITIAL and read a choice in the selected window."
   (setq-local library-ui-picking t romacs-list-empty-function #'library-ui-pick--none
               desktop-save-buffer nil mode-line-format nil)
   (use-local-map (define-keymap "<down-mouse-1>" #'library-ui-pick-click "<mouse-1>" #'library-ui-pick-click
@@ -225,11 +220,11 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
   (add-hook 'romacs-list-highlight-hook #'library-ui-pick--scroll 90 t)
   (add-hook 'window-size-change-functions #'library-ui-pick--scroll 90 t)
   (library-ui--look-first)
-  (library-ui--show t)
-  (library-ui-pick--read))
+  (library-ui--show t initial)
+  (library-ui-pick--read initial))
 
-(defun library-ui-pick ()
-  "Search a temporary Library screen and return (LINK . TITLE), or quit."
+(defun library-ui-pick (&optional initial)
+  "Search from INITIAL and return (LINK . TITLE) from a temporary screen, or quit."
   (let ((screen (generate-new-buffer " *Pick from Library*")))
     (unwind-protect
         (progn
@@ -239,8 +234,8 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
                            (with-selected-window
                                (romacs-popup-drawer-display-buffer
                                 screen '((side . right) (window-width . 84) (passive . t)))
-                             (library-ui-pick--show))
-                         (save-window-excursion (switch-to-buffer screen) (library-ui-pick--show)))))
+                             (library-ui-pick--show initial))
+                         (save-window-excursion (switch-to-buffer screen) (library-ui-pick--show initial)))))
             (library-citation id whole)))
       (when (buffer-live-p screen)
         (when (display-graphic-p) (romacs-popup-hide screen))

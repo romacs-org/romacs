@@ -316,8 +316,13 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
    (library-tests--with '("Real/B/book.pdf" "Real/B/Course/lesson.pdf") nil
     (make-symbolic-link (expand-file-name "Real" library-tests--root) (expand-file-name "Link" library-tests--root))
     (dolist (names '(("Real/B" . "Link/B/Course") ("Link/B" . "Real/B/Course")))
-      (setq library-sources (list (library-tests--source (car names)) (library-tests--source (cdr names))))
-      (library-tests--refresh)
+      (let ((before (mapcar #'car library-sources)))
+        (setq library-sources (list (library-tests--source (car names)) (library-tests--source (cdr names))))
+        (library-tests--refresh)
+        ;; Those of the names before stay until they are forgotten.
+        (dolist (name before)
+          (should (library--select "SELECT 1 FROM items WHERE source = ?" name))
+          (library-forget-source name)))
       (should (equal (library--select "SELECT source, title FROM items ORDER BY title") `((,(car names) "book") (,(cdr names) "lesson"))))))))
 
 (ert-deftest library-source-in-a-source-is-its-own ()
@@ -346,6 +351,8 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
         (setq library-sources (take 1 library-sources))
         (library-tests--refresh)
         (should (assoc "B/Course/1/lesson.pdf" (items)))
+        (library-forget-source "Course")
+        (should-not (assoc "B/Course/1/" (items)))
         (should (equal (plist-get (library-item kept) :path) (at "B/Course/2/lesson.pdf"))))))))
 
 (ert-deftest library-keeps-what-is-the-user-s ()
@@ -424,10 +431,52 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     ;; A source of another name and type has the same items.
     (let ((library-sources `(("R" :type paper ,@(cddr (cdar library-sources))))))
       (library-tests--refresh)
-      (should (equal (mapcar #'library-count-by '(type source)) '(((paper . 3)) (("R" . 3))))))
-    (let ((library-sources nil))
-      (library-tests--refresh)
-      (should-not (library-tests--titles ""))))))
+      (should (equal (mapcar #'library-count-by '(type source)) '(((paper . 3)) (("R" . 3)))))))))
+
+(ert-deftest library-refresh-leaves-what-no-source-tells-of ()
+  "Games whose scanner is not set up outlive a refresh, until they are forgotten."
+  (library-tests--here
+   (library-tests--with '("B/book.pdf") (list (library-tests--source "B"))
+    (dotimes (n 120)
+      (library--write-entry (library-scan-entry (list (format "steam://rungameid/%d" n) (format "Game %d" n)) '("Steam" :type game))))
+    (library-id "steam://rungameid/1")
+    (dolist (sources (list nil library-sources))
+      (let ((library-sources sources)) (library-tests--refresh))
+      (should (equal (library-count-by 'source) '(("Steam" . 120) ("B" . 1)))))
+    (should-error (library-forget-source "B") :type 'user-error)
+    ;; A refresh under way knows the sources of before, and would bring them back.
+    (library-refresh)
+    (should-error (library-forget-source "Steam") :type 'user-error)
+    (library-tests--await #'library-tests--settled-p)
+    ;; A missing book is the next refresh's affair, not this command's.
+    (delete-file (expand-file-name "B/book.pdf" library-tests--root))
+    (library-forget-source "Steam")
+    (should (equal (sort (library-tests--titles "") #'string<) '("Game 1" "book"))))))
+
+(ert-deftest library-forget-source-stops-when-the-library-changes ()
+  "What is left to forget in later turns is left if the source is back or the
+database is another, and the screens hear of what went."
+  (library-tests--here
+   (library-tests--with nil nil
+    (let* ((told 0) (library-refresh-hook (list (lambda () (setq told (1+ told)))))
+           (first library-database) (other (expand-file-name "other.sqlite" library-tests--root)))
+      (cl-flet ((fill (n) (library--write-batch
+                           (library-scan-batch
+                            (cl-loop for i below n collect
+                                     (library-scan-entry (list (format "steam://rungameid/%d" i) (format "Game %d" i)) '("Steam" :type game))))))
+                (left () (caar (library--select "SELECT count(*) FROM items"))))
+        (fill 500)
+        (library-forget-source "Steam")
+        (let ((library-sources '(("Steam" :type game)))) (library-tests--await (lambda () (= told 1))))
+        (should (equal (left) 300))
+        (let ((library-database other)) (fill 3))
+        (library-forget-source "Steam")
+        (let ((library-database other))
+          (library-tests--await (lambda () (= told 2)))
+          (should (equal (left) 3)))
+        (should (equal (left) 100))
+        (library-forget-source "Steam")
+        (should (equal (list (left) told library-database) (list 0 3 first))))))))
 
 ;;;; What comes late
 

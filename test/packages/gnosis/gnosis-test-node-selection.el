@@ -164,7 +164,7 @@ When JOURNAL is non-nil, use the journal directory and index."
         (should (equal (buffer-string) "Origin draft"))))))
 
 (defun gnosis-test-node-selection--created-link (same)
-  "Check insertion origin after creation or visiting the SAME unindexed file."
+  "Check insertion origin after creation next to the SAME unindexed name."
   (gnosis-test-node-selection--with-vault
     (let* ((file (gnosis-test-node-selection--file
                   (if same "Created.org" "origin.org") "root"
@@ -177,7 +177,7 @@ When JOURNAL is non-nil, use the journal directory and index."
       (search-forward "* Child") (org-narrow-to-subtree)
       (search-forward "Insert here.")
       (let ((origin (current-buffer)) (min (point-min)) (start (point)))
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (ert-fail "Unexpected prompt")))
                   ;; Keep the SAME file unindexed, as an encrypted note is.
                   ((symbol-function 'gnosis-nodes-refresh) #'ignore))
           (gnosis-nodes-insert nil))
@@ -190,14 +190,14 @@ When JOURNAL is non-nil, use the journal directory and index."
           (should-not (member id '("nil" "child")))
           (if same
               (progn
-                (should (equal id "root"))
-                ;; An unchanged file is not silently saved or reindexed.
-                (should-not (gnosis-nodes-select 'file 'nodes `(= id ,id))))
+                (should-not (equal id "root"))
+                (should-not (gnosis-nodes-select 'file 'nodes '(= id "root")))
+                (should (equal (gnosis-get 'file 'nodes `(= id ,id)) "Created-2.org")))
             (should (gnosis-nodes-select 'file 'nodes `(= id ,id)))))
         (should (file-exists-p (expand-file-name "Created.org" gnosis-nodes-dir)))))))
 
-(ert-deftest gnosis-test-node-selection-same-file-creation-retains-root-id ()
-  "An unindexed same-file visit links the root, not nil or a child ID."
+(ert-deftest gnosis-test-node-selection-same-file-creation-uses-new-id ()
+  "An unindexed file in use must keep its own root ID and child untouched."
   (gnosis-test-node-selection--created-link t))
 
 (provide 'gnosis-test-node-selection)

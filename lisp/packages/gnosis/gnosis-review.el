@@ -51,6 +51,7 @@
 (require 'gnosis-links)
 (require 'keymap-popup)
 (require 'gnosis-link-view)
+(require 'gnosis-review-media)
 
 (autoload 'gnosis-review-agent-eval "gnosis-agent-eval")
 (autoload 'gnosis-leech-display "gnosis-leech")
@@ -576,6 +577,7 @@ structural strings, not authored text; insert them without inheriting
 inline properties.  When SEPARATOR is non-nil, append its independently
 managed geometry after the section.  Formatting must finish before calling
 this function, so its callbacks cannot partially replace an owned view."
+  (gnosis-review-media--stop)
   (funcall validate)
   (goto-char (point-max))
   (insert before text (or after ""))
@@ -594,7 +596,8 @@ this function, so its callbacks cannot partially replace an owned view."
   "Display STR as keimenon."
   (with-current-buffer (or gnosis-review--display-buffer gnosis-review-buffer-name)
     (let* ((validate (gnosis-review--display-validator))
-           (text (gnosis-review--format-string str)))
+           (local (and gnosis-review--state (gnosis-review-state-agent-review gnosis-review--state)))
+           (text (gnosis-review--format-string (if local (gnosis-review-media--question str) str))))
       (funcall validate)
       (gnosis-review--enable-layout)
       (erase-buffer)
@@ -616,8 +619,7 @@ when non-nil, before returning to or continuing work in that destination."
   (let ((buffer (or gnosis-review--display-buffer
                     (get-buffer gnosis-review-buffer-name)
                     gnosis-review-buffer-name))
-        (image-path (and (string-match "\\[file:\\(.*?\\)\\]" keimenon)
-			 (match-string 1 keimenon))))
+        (image-path (gnosis-review-media--image-path keimenon)))
     (when image-path
       (setq validate (or validate
                          (with-current-buffer buffer (gnosis-review--display-validator))))
@@ -1892,7 +1894,7 @@ Exploratory clicks never submit.  Wait for a stable view before submitting."
       (if (eq (plist-get fields :response) 'name)
           (let ((input
                  (condition-case nil
-                     (gnosis--read-string-with-input-method "Name: " (plist-get fields :answer))
+                     (gnosis-review-media--read-string "Name: " (plist-get fields :answer))
                    (quit
                     (when (eq gnosis-review--model-context context)
                       (gnosis-review-model-cancel))
@@ -2219,7 +2221,7 @@ Missing assets and cancellation never produce a grade."
     (gnosis-display-keimenon
      (concat (gnosis-org-format-string (nth 1 row)) "\n\n"
              (gnosis-image-mask scene target nil nil policy)))
-    (let ((input (gnosis--read-string-with-input-method "Answer: " answer)))
+    (let ((input (gnosis-review-media--read-string "Answer: " answer)))
       (funcall gnosis-review--display-validate)
       (gnosis-review--image-check id owner)
       (let* ((success (gnosis-answer-match-p answer input aliases tolerance))
@@ -2355,6 +2357,14 @@ RESULT permits an identical retry of the last committed persistent attempt."
     (gnosis--validate-agent-eval-fields
      (nth 0 row) (nth 1 row) (nth 2 row) (nth 3 row) (nth 7 row))))
 
+(defun gnosis-review--self-grade (id owner answer parathema)
+  "Reveal ANSWER and PARATHEMA for ID after recall, checking OWNER."
+  (gnosis-review-media--choice "Recall first; press SPC to reveal: " '(?\s))
+  (gnosis-review--content-check id owner)
+  (gnosis-display-basic-answer answer t nil "Reference")
+  (gnosis-display-parathema parathema)
+  (= (gnosis-review-media--choice "Recalled the checklist?  y yes, n no: " '(?y ?n)) ?y))
+
 (defun gnosis-review-basic (id)
   "Review basic type thema for ID."
   (let* ((gnosis-review--display-buffer (current-buffer))
@@ -2362,32 +2372,19 @@ RESULT permits an identical retry of the last committed persistent attempt."
          (gnosis-review--display-validate
           (lambda () (gnosis-review--content-check id owner)))
          (data (car (cadr owner)))
-	 (keimenon (nth 1 data))
 	 (hypothesis (car (nth 2 data)))
 	 (answer (car (nth 3 data)))
          (aliases (nth 4 data))
          (tolerance gnosis-string-difference)
-	 (parathema (gnosis-get 'parathema 'extras
-				`(= id ,id))))
-    (gnosis-review--display-question id owner keimenon)
+         (parathema (nth 5 data)))
+    (gnosis-review--display-question id owner (nth 1 data))
     (gnosis-display-hint hypothesis)
     (let* ((self-grade (or (eq gnosis-review-basic-input 'self-grade)
                             (gnosis-image-content-p answer)))
-           (user-input
-            (unless self-grade
-              (gnosis--read-string-with-input-method "Answer: " answer)))
-           (success
-            (if self-grade
-                (progn
-                  (gnosis--with-bottom-prompt
-                    (read-char-choice "Recall first; press SPC to reveal: " '(?\s)))
-                  (gnosis-review--content-check id owner)
-                  (gnosis-display-basic-answer answer t nil "Reference")
-                  (gnosis-display-parathema parathema)
-                  (= (gnosis--with-bottom-prompt
-                       (read-char-choice "Recalled the checklist?  y yes, n no: " '(?y ?n)))
-                     ?y))
-              (gnosis-answer-match-p answer user-input aliases tolerance)))
+           (user-input (unless self-grade (gnosis-review-media--read-string "Answer: " answer)))
+           (success (if self-grade
+                        (gnosis-review--self-grade id owner answer parathema)
+                      (gnosis-answer-match-p answer user-input aliases tolerance)))
            (_ (gnosis-review--content-check id owner))
            (result (gnosis-review-algorithm id success)))
       (setq result
@@ -2411,9 +2408,7 @@ CLOZES is a list of possible correct answers.
 
 Returns a cons; ='(position . user-input) if correct,
 ='(nil . user-input) if incorrect."
-  (let* ((user-input (or user-input
-                         (gnosis--read-string-with-input-method
-                          "Answer: " (car clozes))))
+  (let* ((user-input (or user-input (gnosis-review-media--read-string "Answer: " (car clozes))))
          (position (gnosis-answer-cloze-position
                     user-input clozes #'gnosis-compare-strings)))
     (cons position user-input)))
@@ -2551,7 +2546,7 @@ Returns (TYPE (SUCCESS . ALGORITHM-RESULT))."
                  (_ (setq gnosis-review--presented-at (gnosis-review--now-ms)))
                  (_ (gnosis-review--emit 'presented id))
                  (answer (condition-case err
-                             (funcall func-name id)
+                             (gnosis-review-media--ask func-name id)
                            (quit (gnosis-review--emit 'cancelled id)
                                  (signal (car err) (cdr err))))))
             (gnosis-review--content-check id owner)
@@ -2651,7 +2646,8 @@ This is a helper function for `gnosis-review-session'."
   "Review the bounded remaining queue in review STATE.
 Return STATE after completion."
   (cond
-   ((gnosis-review-state-agent-review state) (gnosis-agent-review--run state))
+   ((gnosis-review-state-agent-review state)
+    (gnosis-review-media--ask #'gnosis-agent-review--run state))
    ((null (gnosis-review-state-remaining state))
     (message "No themata for review.") state)
    (t
@@ -3634,6 +3630,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   "n" #'gnosis-review-feedback-next "o" #'gnosis-review-feedback-override
   "u" #'gnosis-review-feedback-undo "q" #'gnosis-review-feedback-quit
   "e" #'gnosis-review-feedback-edit "v" #'gnosis-review-feedback-source
+  "p" #'gnosis-review-play-media
   "f" #'gnosis-review-feedback-flag
   "F" #'gnosis-review-feedback-color-flag
   "b" #'gnosis-review-feedback-bury
@@ -3659,6 +3656,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   :group "Content"
   gnosis-review-feedback-edit ("Edit" :if #'gnosis-review--collection-action-p)
   gnosis-review-feedback-source "View source"
+  gnosis-review-play-media ("Play media" :if #'gnosis-review-media--available-p)
   gnosis-leech-request-rework ("Ask tutor to rework" :if #'gnosis-leech-feedback-p)
   :group "Links" romacs-link-copy "Copy link" romacs-link-backlinks "Backlinks"
   :group "Manage"
@@ -3729,6 +3727,7 @@ popup, \\[gnosis-review-feedback-cancel] aborts the pending input."
         (setq gnosis-review--feedback-read-only (list buffer-read-only)
               buffer-read-only t))
     (when gnosis-review--feedback-read-only
+      (gnosis-review-media--stop)
       (setq buffer-read-only (car gnosis-review--feedback-read-only)
             gnosis-review--feedback-read-only nil))))
 

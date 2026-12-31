@@ -263,16 +263,21 @@ When WINDOWS is non-nil, remove only theirs."
   (unless (and romacs-org-table--active-row (overlay-buffer romacs-org-table--active-row))
     (setq romacs-org-table--active-row nil)))
 
-(defun romacs-org-table--render (windows)
-  "Fit the tables intersecting each of WINDOWS to its body width."
+(defun romacs-org-table--measure (window)
+  "Return (RANGES . FIT) for WINDOW in the current view."
+  (cons (romacs-org-viewport-ranges window) (romacs-org-table--fit window)))
+
+(defun romacs-org-table--render (windows &optional measured)
+  "Fit tables to WINDOWS, reusing this sync's MEASURED ranges and fit by window."
   (save-excursion
     (save-restriction
       (widen)
       (dolist (window windows)
-        (let ((ranges (romacs-org-viewport-ranges window)) last)
+        (let* ((view (or (alist-get window measured) (romacs-org-table--measure window)))
+               (ranges (car view)) last)
           (setf (alist-get window romacs-org-table--ranges)
                 (cl-loop for (beg . end) in ranges collect (cons (copy-marker beg) (copy-marker end)))
-                (alist-get window romacs-org-table--views) (romacs-org-table--fit window))
+                (alist-get window romacs-org-table--views) (cdr view))
           (pcase-dolist (`(,beg . ,end) ranges)
             (goto-char beg)
             (while (and (< (point) end) (re-search-forward "^[ \t]*|" end t))
@@ -292,12 +297,13 @@ When WINDOWS is non-nil, remove only theirs."
     (romacs-org-table--render (romacs-org-table--windows))
     (romacs-org-table--update-active-row)))
 
-(defun romacs-org-table--same-view-p (view)
-  "Non-nil if VIEW still covers the rendered text at the same width."
+(defun romacs-org-table--same-view-p (view measured)
+  "Non-nil if VIEW still covers the same lines at the same width in MEASURED."
   (let* ((window (car view))
+         (now (alist-get window measured))
          (old (alist-get window romacs-org-table--ranges))
-         (new (romacs-org-viewport-ranges window)))
-    (and (equal (cdr view) (romacs-org-table--fit window))
+         (new (car now)))
+    (and now (equal (cdr view) (cdr now))
          (= (length old) (length new))
          (cl-every (lambda (a b) (and (= (car a) (car b)) (= (cdr a) (cdr b)))) old new))))
 
@@ -306,8 +312,9 @@ When WINDOWS is non-nil, remove only theirs."
 In unchanged views only refit tables intersecting EDITED, a (BEG . END) range."
   (when (bound-and-true-p org-display--active)
     (let* ((live (romacs-org-table--windows))
+           (measured (mapcar (lambda (w) (cons w (romacs-org-table--measure w))) live))
            (kept (cl-remove-if-not
-                  (lambda (view) (and (memq (car view) live) (romacs-org-table--same-view-p view)))
+                  (lambda (view) (romacs-org-table--same-view-p view measured))
                   romacs-org-table--views))
            (fresh (cl-remove-if (lambda (w) (assq w kept)) live))
            (gone (cl-loop for (w . _) in romacs-org-table--views
@@ -318,7 +325,7 @@ In unchanged views only refit tables intersecting EDITED, a (BEG . END) range."
         (romacs-org-table--clear nil nil (append gone fresh))
         (dolist (w gone) (setq romacs-org-table--ranges (assq-delete-all w romacs-org-table--ranges)))
         (setq romacs-org-table--views kept)
-        (romacs-org-table--render fresh)
+        (romacs-org-table--render fresh measured)
         (romacs-org-table--update-active-row)
         (run-hooks 'romacs-org-viewport-change-hook)
         t))))

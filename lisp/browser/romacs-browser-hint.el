@@ -52,8 +52,8 @@ lightness until it reads on the label's background."
   if (window.__romacsHints) return window.__romacsHints.token;
   const selectors = {
     links: 'a[href], area[href]',
-    inputs: 'input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [contenteditable=\"\"], [contenteditable=true]',
-    all: 'a[href], area[href], button, input:not([type=hidden]), textarea, select, summary, label[for], [contenteditable=\"\"], [contenteditable=true], [onclick], [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [tabindex]:not([tabindex=\"-1\"])'
+    inputs: 'input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [contenteditable=\"\"], [contenteditable=true], [contenteditable=plaintext-only]',
+    all: 'a[href], area[href], button, input:not([type=hidden]), textarea, select, summary, label[for], [contenteditable=\"\"], [contenteditable=true], [contenteditable=plaintext-only], [onclick], [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [tabindex]:not([tabindex=\"-1\"])'
   };
   const visibleRect = (el) => {
     const r = el.getBoundingClientRect();

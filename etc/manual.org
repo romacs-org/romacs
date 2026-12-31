@@ -148,6 +148,81 @@ is stored under ~romacs-mail-root~.
 Audio and video files need a build with the media helper, and libmpv
 installed.
 
+** Edit video with Bloodshot
+
+Use [[https://github.com/anomalyco/bloodshot][Bloodshot]] for frame-based edits and animation. Put the standalone
+=bloodshot= executable on PATH or set =romacs-bloodshot-program= to its
+absolute path. Existing =.cut= and =.fcproj= workflows use FilmCraft.
+
+1. Mark clips in Dired and run ~romacs-bloodshot-create~. They play in
+   listing order. The first sets the frame rate and picture size.
+2. Run ~romacs-bloodshot-inspect~ on the saved JSON project to find clip
+   IDs. Run ~romacs-bloodshot-edit~ and choose a new JSON file. For example,
+   to keep frames 12 through 35 of the first clip and close the gap, enter
+   =((:op "trim" :id "clip1" :start 12 :end 36 :ripple t))=.
+3. Check a frame with ~romacs-bloodshot-review~. Export a PNG with
+   ~romacs-bloodshot-still~ or an MP4 with ~romacs-bloodshot-render~.
+   Give the render command a prefix argument to choose a range. Frame
+   numbers start at zero and the end frame is excluded.
+
+In review, press =?= for the menu, =n= or =p= to step one frame, and
+=j= to jump. For a film, =s= changes a control and renders the frame
+again. Press =w= to save a PNG you can keep.
+
+Keep source clips with the project. Its JSON refers to the media by path.
+Give every export a new name so you can compare versions.
+
+** Animate a lesson with Bloodshot
+
+Try the built-in =celadon= film first. Use ~romacs-bloodshot-params~ to
+see its controls. In Lisp, render a still with a different glaze like this.
+
+#+begin_src emacs-lisp
+(romacs-bloodshot-film-still 'celadon 57 "cup.png" '(("glaze" . "0.4")))
+#+end_src
+
+To make a film of your own, set up a trusted Bloodshot source checkout
+following its setup guide. Set =romacs-bloodshot-checkout= to its root
+directory. A film is a program. Even reading its controls runs it.
+
+Copy =examples/layers.blood= from Romacs's =data-directory= to
+=src/examples/studies/layers.blood= in that checkout. Create the studies
+directory if needed. Visit the copy and run ~romacs-bloodshot-build~.
+The example stacks two layers of six cubes. Change =gap= to adjust their
+initial separation. Rebuild after saving source changes.
+
+Run ~romacs-bloodshot-verify~ to check the film. Export a frame with
+~romacs-bloodshot-film-still~ or the movie with ~romacs-bloodshot-film-render~.
+Open the MP4 in Romacs to play it.
+
+** Study a video in a note or thema
+
+Use ~romacs-media-insert-link~ in an Org note or a Gnosis draft to link
+a local MP4. Put a question clip in Keimenon. To show the explanation
+only after recall, put the clip in Parathema and leave the graded answer
+as text. For example, ask how many unit cubes fill a 3 × 2 × 2 prism,
+then link the rendered layers film in the explanation.
+
+In Org, press =C-c C-x V= (~romacs-media-inline~) on the link to play,
+pause or resume. Use =C-u C-c C-x V= to stop. In Gnosis, press =C-c C-p=
+while typing an answer or =p= during self-grading or feedback. Playback
+starts only on request. The link refers to a local file. Keep the movie
+when moving or backing up the note or card.
+
+** Review Bloodshot results with an agent
+
+In a review buffer, =(romacs-bloodshot-review-context)= returns both
+the requested frame and the displayed frame and settings. The preview
+file is temporary. Export a PNG before handing it to someone else.
+
+The project and film operations return jobs immediately. Keep the job
+and check its =:status= later. On =done= read =:result= for the path or
+metadata. On =failed= read =:error=. To stop a running job call
+=(romacs-video-cancel job)=. An agent can use =romacs_eval= to request
+two stills and pass their completed paths to =romacs_attach= as a
+=compare= pair. Give the source, frame number and changed control in
+the caption.
+
 * Library
 
 The Library finds what there is to read, watch and hear, and opens it where

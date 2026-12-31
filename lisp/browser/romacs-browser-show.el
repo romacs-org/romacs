@@ -22,10 +22,11 @@ Return its window.  Leave a hidden page alone when no window fits."
                           (romacs-display-buffer-beside buffer t))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'romacs-browser-mode)
-        (let ((page romacs-browser-page))
+        (let ((page romacs-browser-page)
+              (popup romacs-browser-popup-p))
           (rename-buffer (generate-new-buffer-name "*web*"))
           (romacs-browser-mode)
-          (setq-local desktop-save-buffer nil)
+          (setq-local romacs-browser-popup-p popup desktop-save-buffer nil)
           (when (eq (bound-and-true-p romacs-pane-header) 'auto) (setq-local romacs-pane-header 'embed))
           (romacs-browser-view-attach page)
           (romacs-browser--on-own-event 'state (romacs-browser-page-state page)))))

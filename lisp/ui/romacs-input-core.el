@@ -228,9 +228,10 @@ COLUMNS, from 1 to LIMIT."
         (setq truncate-lines nil word-wrap t)
         (romacs-input--text-rows (current-buffer) columns limit window))
     (with-current-buffer text
-      (save-restriction
-        (widen)
-        (max 1 (min limit (romacs-input--measure-rows columns limit (or window (selected-window)))))))))
+      (save-excursion
+        (save-restriction
+          (widen)
+          (max 1 (min limit (romacs-input--measure-rows columns limit (or window (selected-window))))))))))
 
 (cl-defun romacs-input-geometry
     (window-width window-height char-width char-height border text min-lines max-lines

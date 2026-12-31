@@ -21,19 +21,11 @@
 (require 'gnosis-sqlite)
 (require 'gnosis-nodes-settle)
 (require 'gnosis-nodes-rows)
-(declare-function gnosis-journal--directory "gnosis-journal")
+(require 'gnosis-nodes-files)
 (declare-function gnosis-journal--configured-file "gnosis-journal")
 (declare-function gnosis-journal--file-p "gnosis-journal")
 (declare-function gnosis-journal-db-sync "gnosis-journal")
 (declare-function gnosis-journal--source-files "gnosis-journal")
-
-(defgroup gnosis-nodes nil
-  "Gnosis node management."
-  :group 'gnosis)
-
-(defcustom gnosis-nodes-dir (expand-file-name "Notes" "~")
-  "Directory with gnosis nodes, including files in subdirectories."
-  :type 'directory)
 
 ;;; Tables
 
@@ -55,11 +47,6 @@ Delegates to `gnosis--delete' (unified DB)."
   (unless (file-directory-p gnosis-nodes-dir)
     (make-directory gnosis-nodes-dir t)))
 
-(defun gnosis-nodes--journal-dir ()
-  "Return the journal directory, loading its owning module on demand."
-  (require 'gnosis-journal)
-  (gnosis-journal--directory))
-
 (defun gnosis-nodes--journal-file-p (file)
   "Return non-nil if FILE belongs to the configured journal."
   (and file
@@ -67,15 +54,6 @@ Delegates to `gnosis--delete' (unified DB)."
            (progn
              (require 'gnosis-journal)
              (gnosis-journal--file-p file)))))
-
-(defun gnosis-nodes--file-key (file journal)
-  "Return the index filename for FILE.
-Retain the path relative to `gnosis-nodes-dir', or to the journal
-directory when JOURNAL is non-nil.  A configured single journal file
-may be outside that directory."
-  (file-relative-name (expand-file-name file)
-                      (if journal (gnosis-nodes--journal-dir)
-                        gnosis-nodes-dir)))
 
 (defun gnosis-nodes--org-file-p (file)
   "Return non-nil for regular Org FILE inputs, excluding Emacs lockfiles."
@@ -115,13 +93,6 @@ FILE, so an ordinary save cannot silently recreate the deleted file.")
           (error "Journal still contains encrypted data"))
         (gnosis-org-get-buffer-info journal))
     (gnosis-org-get-file-info file)))
-
-(defun gnosis-nodes--attributes (file)
-  "Return the attributes of the file FILE leads to, or nil if there is none."
-  (when-let* ((attributes (file-attributes file)))
-    (if (stringp (file-attribute-type attributes))
-        (file-attributes (file-truename file))
-      attributes)))
 
 (defun gnosis-nodes--file-identity (file)
   "Return a physical identity key for existing FILE, or nil if absent.
@@ -434,9 +405,6 @@ Unresolved basename ownership requires `gnosis-nodes-db-force-sync'."
 
 ;;; Reading what changed
 
-(defvar gnosis-nodes--hash-cache (make-hash-table :test #'equal)
-  "Hash table of (STAMP . HASH) by file name: contents already read once.")
-
 (defvar gnosis-nodes--set-aside (list nil)
   "(DATABASE . TABLE) of notes that syncs with DATABASE leave alone.
 TABLE maps an index filename to (HASH KIND . REASONS), for contents with HASH.
@@ -450,40 +418,6 @@ without an ID.  For a note waiting for IDs others have it is the
     (setq gnosis-nodes--set-aside
           (cons (gnosis--ensure-db) (make-hash-table :test #'equal))))
   (cdr gnosis-nodes--set-aside))
-
-(defun gnosis-nodes--file-stamp (file)
-  "Return a value that differs once FILE's contents do, or nil if none is safe.
-A write always moves the status-change time, even one that restores the
-modification time.  One in the last seconds could share it with a next write."
-  (when-let* ((attributes (gnosis-nodes--attributes file))
-              (changed (file-attribute-status-change-time attributes))
-              ((time-less-p changed (time-subtract nil 2))))
-    (list changed
-          (file-attribute-modification-time attributes)
-          (file-attribute-size attributes)
-          (file-attribute-inode-number attributes)
-          (file-attribute-device-number attributes))))
-
-(defun gnosis-nodes--file-hash (file)
-  "Return the hash of FILE's contents, reading it only if it changed."
-  (let ((stamp (gnosis-nodes--file-stamp file))
-        (known (gethash file gnosis-nodes--hash-cache)))
-    (if (and stamp (equal stamp (car known)))
-        (cdr known)
-      (let ((hash (gnosis-org--file-hash file)))
-        (if stamp
-            (puthash file (cons stamp hash) gnosis-nodes--hash-cache)
-          (remhash file gnosis-nodes--hash-cache))
-        hash))))
-
-(defun gnosis-nodes--file-changed-p (file table)
-  "Return non-nil if FILE's contents differ from its index in TABLE.
-TABLE is either \\='nodes or \\='journal.
-Reading errors propagate so sync cannot silently accept an unreadable file."
-  (let ((indexed (caar (gnosis-nodes-select
-                        'hash table
-                        `(= file ,(gnosis-nodes--file-key file (eq table 'journal)))))))
-    (not (and indexed (equal (gnosis-nodes--file-hash file) indexed)))))
 
 (defconst gnosis-nodes--unsettled "unsettled"
   "Stored as the mtime of a note some of whose IDs another note has.

@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 
-;; The pure parts (URLs, history, labels, key states) run anywhere.  The
+;; The pure parts (URLs, history, key states) run anywhere.  The
 ;; page tests run the real helper on the system's CEF, headless: the
 ;; helper named by ROMACS_BROWSER_TEST_HELPER (else `romacs-browser'
 ;; beside Romacs) and a CEF runtime.  ROMACS_TEST_CEF requires a real
@@ -218,35 +218,6 @@ the typed text, not the first bookmark or history entry."
                   (should (alist-get 'romacs-complete--candidates state))
                   (should (eql (alist-get 'romacs-complete--index state) -1))
                   (should (eq (alist-get 'romacs-complete--allow-prompt state) t)))))))))))
-
-;;;; Hint labels and input
-
-(ert-deftest romacs-browser-hint-labels-are-prefix-free ()
-  "Labels are as many as asked, distinct, of one length, the shortest
-that fits, so none is a prefix of another."
-  (dolist (count '(0 1 9 10 81 82 700))
-    (let ((labels (romacs-browser-hint-labels count "asdfghjkl")))
-      (should (= (length labels) count))
-      (should (= (length (delete-dups (copy-sequence labels))) count))
-      (should (<= (length (delete-dups (mapcar #'length labels))) 1))
-      (when labels
-        (should (= (length (car labels)) (cond ((<= count 9) 1) ((<= count 81) 2) (t 3)))))))
-  (should (equal (romacs-browser-hint-labels 3 "ab") '("aa" "ab" "ba")))
-  (should (equal (romacs-browser-hint-labels 3 "aab") '("aa" "ab" "ba")))
-  (should (equal (romacs-browser-hint-labels 1 "a") '("a")))
-  (should-error (romacs-browser-hint-labels 2 "aa") :type 'user-error)
-  (should-error (romacs-browser-hint-labels 1 "") :type 'user-error))
-
-(ert-deftest romacs-browser-hint-step-reads-keys ()
-  "A hint character extends the typed text, DEL drops one, C-g and ESC
-cancel, and other keys change nothing."
-  (should (equal (romacs-browser--hint-step "a" ?s "asdf") "as"))
-  (should (equal (romacs-browser--hint-step "as" 127 "asdf") "a"))
-  (should (equal (romacs-browser--hint-step "" 'backspace "asdf") ""))
-  (should (eq (romacs-browser--hint-step "a" 7 "asdf") 'cancel))
-  (should (eq (romacs-browser--hint-step "a" 'escape "asdf") 'cancel))
-  (should-not (romacs-browser--hint-step "a" ?z "asdf"))
-  (should-not (romacs-browser--hint-step "a" 'up "asdf")))
 
 ;;;; Key states
 
@@ -1032,6 +1003,27 @@ the click is the user's, which Chromium's back does not skip."
         (should (romacs-browser-tests--until
                  (lambda () (equal (plist-get (romacs-browser-page-state romacs-browser-page) :title) "Links")))))
       (kill-buffer buffer))))
+
+(ert-deftest romacs-browser-hint-downloads-twice-cef ()
+  (romacs-browser-tests--with-cef
+    (let ((romacs-browser-download-directory (expand-file-name "saved" dir))
+          (romacs-browser-download-prompt nil)
+          (romacs-browser-hint-chars "as"))
+      (with-current-buffer (romacs-browser-tests--open
+                            (romacs-browser-tests--file dir "links.html"
+                              "<a href='data:text/plain,a' download='a.txt'>First</a>
+                               <a href='data:text/plain,s' download='s.txt'>Second</a>"))
+        (dolist (key '(?a ?s))
+          (let ((unread-command-events (list key))
+                (file (expand-file-name (format "%c.txt" key) romacs-browser-download-directory)))
+            (should (romacs-browser-hint 'links 'follow))
+            (ert-info (file)
+              (should (romacs-browser-tests--until
+                       (lambda ()
+                         (let ((save (car romacs-browser-downloads)))
+                           (and (equal (plist-get save :path) file)
+                                (eq (plist-get save :status) 'complete)
+                                (file-exists-p file)))))))))))))
 
 (ert-deftest romacs-browser-stop-gives-up-a-load-cef ()
   "The stop key ends a load whose server never answers, and the buffer
