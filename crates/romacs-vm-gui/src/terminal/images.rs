@@ -13,7 +13,8 @@ use romacs_vm::{TerminalImageKey, TerminalRaster};
 use super::decode::Image;
 use super::draft::{self, Draft, Epoch};
 use super::geometry::{self, Fit, Mode, Raster, Request};
-use super::kitty::{self, Action, Address, Command, INVALID, LIMIT, MAX_CELLS, Placement, Result, UNSUPPORTED};
+use super::kitty::{self, Action, Address, Command, INVALID, LIMIT, Placement, Result, UNSUPPORTED};
+use super::kitty::{MAX_CELLS, MAX_TERMINAL_IMAGE_BYTES};
 use super::layer::{Name, Placed};
 use super::placements::Screen;
 use super::scale;
@@ -153,8 +154,7 @@ impl Images {
     }
 
     #[cfg(test)]
-    pub(super) fn used(&mut self) -> (usize, usize) {
-        self.rasters.look_at_writers();
+    pub(super) fn used(&self) -> (usize, usize) {
         self.rasters.used()
     }
 
@@ -265,8 +265,7 @@ impl Images {
     }
 
     fn store(&mut self, id: u32, image: Image, view: &View<'_>, prune: &mut bool) -> Result<()> {
-        let bytes = geometry::stored_bytes(image.width, image.height)?;
-        self.can_fit(bytes, 1, &[])?;
+        geometry::stored_bytes(image.width, image.height)?;
         self.forget(id);
         let key = self.rasters.add(image, id);
         self.rasters.hold(key);
@@ -275,10 +274,9 @@ impl Images {
         Ok(())
     }
 
-    /// Show an image just sent.
+    /// Show an image just sent. Its fit is never larger than all that may stay.
     fn show(&mut self, name: Name, image: Image, place: &Placement, view: &View<'_>) -> Result<Showing> {
         let (request, fit) = view.fit(place, &Raster { size: [image.width, image.height], opaque: image.opaque })?;
-        self.can_fit(if fit.direct { image.rgba.len() } else { canvas_bytes(&fit) }, 1, &[])?;
         let (pixels, original) =
             if fit.direct { (image, None) } else { (draw(&image.rgba, image.width, &request, &fit), Some(image)) };
         self.forget(name.image);
@@ -300,8 +298,11 @@ impl Images {
         } else if let Some(live) = self.rasters.canvas(&origin) {
             live
         } else {
+            // Anything else can go to make room, but not the image it shows.
+            if raster.rgba.len() + canvas_bytes(&fit) > MAX_TERMINAL_IMAGE_BYTES {
+                return Err(LIMIT);
+            }
             let raster = raster.clone();
-            self.can_fit(canvas_bytes(&fit), 1, &[source])?;
             let key = self.rasters.add(draw(&raster.rgba, raster.width, &request, &fit), 0);
             self.rasters.drawn_from(key, origin);
             key
@@ -357,12 +358,6 @@ impl Images {
         }
     }
 
-    /// Whether more pixels fit once everything but PINNED is gone. Nothing is
-    /// changed for a request that cannot.
-    fn can_fit(&mut self, bytes: usize, rasters: usize, pinned: &[TerminalImageKey]) -> Result<()> {
-        self.rasters.could_fit(bytes, rasters, pinned).then_some(()).ok_or(LIMIT)
-    }
-
     /// Bring everything back under its limit. The newest is the last to go and
     /// fits alone, so it stays. The session gets every line after a picture
     /// that goes once more, so once one has to, others nobody sees go too,
@@ -372,7 +367,6 @@ impl Images {
         if !self.over(target, FULL).any() {
             return;
         }
-        self.rasters.look_at_writers();
         let first = std::mem::replace(prune, false);
         if first {
             self.prune_lost_rows(view);

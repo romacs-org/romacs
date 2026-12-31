@@ -32,6 +32,9 @@
                          " 1 ○ Tail  the last turns\n"
                          " 2 ○ Virtual\n"
                          "   ✎ Other\n")))
+  (dolist (title '(nil "" "  "))
+    (let ((questions '(("First?" :options ("Yes") :no-other t) ("Second?" :options ("No")))))
+      (should (string-prefix-p "First?\n 1 ○ Yes\n\nSecond?\n" (romacs-agent-ask-text title questions nil)))))
   ;; Several choices: boxes, the picked ones checked, a Send row.
   (let ((text (substring-no-properties
                (romacs-agent-ask-text "asker" '(("A?" :options ("x" "y") :multi t)) '((0 "y" "own words"))))))

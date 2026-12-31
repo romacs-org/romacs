@@ -39,13 +39,16 @@ impl Images {
         let mut above = Above { top: grid.topmost_line(), pruned: false, empty: false };
         for row in rows.iter().rev() {
             let (cells, missing) = named(&self.screens[target], &grid[row.line]);
-            let changed = self.screens[target].show_text(row.id, cells, missing);
-            if changed && self.over(target, FULL).cells {
+            let mut cells = self.screens[target].uncovered(row.id, cells);
+            // Settled before it is written: a row that changes and changes
+            // back is sent again, with every line after it.
+            if !self.screens[target].has_room(row.id, cells.len()) {
                 self.take_from_above(target, grid, row.line, &mut above);
-                if self.over(target, FULL).cells {
-                    self.screens[target].blank_row(row.id);
+                if !self.screens[target].has_room(row.id, cells.len()) {
+                    cells.clear();
                 }
             }
+            self.screens[target].show_text(row.id, cells, missing);
         }
     }
 
@@ -65,7 +68,7 @@ impl Images {
         }
         if self.over(target, FEWER_CELLS).cells {
             let screen = &self.screens[target];
-            let mut spared = screen.in_rows(ids(grid, line..grid.bottommost_line() + 1));
+            let mut spared = screen.direct_in_rows(ids(grid, line..grid.bottommost_line() + 1));
             spared.extend(screen.virtuals());
             self.evict(target, FEWER_CELLS, |screen, serial| screen != target || spared.contains(&serial));
             above.empty = self.over(target, FEWER_CELLS).cells;

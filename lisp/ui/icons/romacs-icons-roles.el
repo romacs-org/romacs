@@ -109,7 +109,7 @@ for a name Romacs Icons lacks."
     (check "nf-md-check_circle_outline" "✔" "+") (lsp "nf-oct-rocket" "⇄" "L")
     (process "nf-oct-gear" "⚙" "&") (agent "nf-md-robot" "◉" "A")
     (record "nf-md-record_rec" "⏺" "R") (overwrite "nf-md-pencil_box_outline" "⌧" "O")
-    (search "nf-md-magnify" "⌕" "/") (region "nf-md-selection" "▭" "=")
+    (search "nf-md-magnify" "⌕" "/") (filter "nf-md-filter" "∇" "F") (region "nf-md-selection" "▭" "=")
     (keyboard "nf-md-keyboard_outline" "⌨" "K") (clock "nf-md-clock_outline" "◷" "T")
     (missing "nf-md-cancel" "⊘" "!") (vc-edited "nf-dev-git_compare" "±" "*")
     (vc-conflict "nf-oct-alert" "⚠" "!") (worktree "nf-oct-file_directory_fill" "▣" "W") (vc-untracked "nf-md-file_plus_outline" "+" "+")

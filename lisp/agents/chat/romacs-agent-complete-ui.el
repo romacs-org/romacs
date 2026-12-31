@@ -68,7 +68,8 @@
                        (completion-region-offering-p #'romacs-agent-complete-accept)))
           (completion-region-offer (car token) rows
                                    #'romacs-agent-complete-accept #'romacs-agent-composer-tray-top
-                                   #'romacs-agent-complete-ui--foot romacs-agent-complete-ui-map)
+                                   #'romacs-agent-complete-ui--foot romacs-agent-complete-ui-map
+                                   #'romacs-agent-complete-ui-update)
         (when (completion-region-offering-p #'romacs-agent-complete-accept) (romacs-capf-cancel))))))
 
 (defun romacs-agent-complete-ui--after-command ()

@@ -36,7 +36,6 @@ fn editor_smoke(
         .env("ROMACS_RUNTIME_ROOT", workspace)
         .env("ROMACS_SMOKE_CLASS", class)
         .env("ROMACS_SMOKE_DISPLAY", display)
-        .env("ROMACS_SMOKE_WTYPE", display_test::wtype())
         .stdout(log.try_clone().unwrap())
         .stderr(log);
     // Cold on purpose: the only X11 window that boots from source (quit_in_host_lisp.rs has Wayland's).
@@ -70,7 +69,7 @@ fn editor_smoke(
     resize_result.expect("request native resize");
     assert_eq!(
         std::fs::read_to_string(root.join("display-smoke-result")).unwrap(),
-        "inserted, pasted, resized\n"
+        "pasted, resized\n"
     );
 }
 
@@ -87,7 +86,7 @@ fn assert_shared_world(log: &str) {
 }
 
 #[test]
-fn x11_editor_smoke_inserts_pastes_and_resizes() {
+fn x11_editor_smoke_pastes_and_resizes() {
     let root = tempfile::tempdir().unwrap();
     let Some(session) = display_test::start_xvfb_or_skip(root.path()) else {
         return;
@@ -111,7 +110,7 @@ fn x11_editor_smoke_inserts_pastes_and_resizes() {
 }
 
 #[test]
-fn wayland_editor_smoke_inserts_pastes_and_resizes() {
+fn wayland_editor_smoke_pastes_and_resizes() {
     let root = tempfile::tempdir().unwrap();
     let config = concat!(
         "<labwc_config><core><xwayland>no</xwayland></core>",

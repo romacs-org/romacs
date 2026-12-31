@@ -337,7 +337,7 @@
                 (should (equal (mapcar #'car captured) (list s-elc s-both)))
                 (should (string-search "delayed elc doc" (nth 3 (assq s-elc captured))))
                 (should (eq (get-text-property 0 'face (nth 3 (assq s-elc captured)))
-                            'match))))))
+                            'romacs-complete-match))))))
       (fmakunbound s-both)
       (makunbound s-both)
       (delete-file elc-file)

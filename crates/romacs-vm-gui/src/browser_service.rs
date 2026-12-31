@@ -7,7 +7,7 @@
 //! and a start that fails ends every waiting page with a `start-failed`
 //! event. A reader thread applies the helper's pushes to the mirror
 //! (`browser_mirror.rs`), wakes a waiting call's descriptor, and wakes the
-//! session's wait when page events queue, setting the flag the idle round
+//! session's wait for page events and deferred replies, setting the flag the idle round
 //! reads (`romacs_vm::BrowserHost::pending_flag`). When the helper ends,
 //! every page is dead and every waiting call fails.
 //!
@@ -181,6 +181,23 @@ impl Service {
     /// Send REQUEST to the helper, or queue it behind its start.
     fn send(&self, request: &Request) -> Result<(), String> {
         self.send_wire(wire(request)?)
+    }
+
+    /// Register the answer before enqueueing, including for a call
+    /// refused immediately because its page already asks a question.
+    fn submit_call(&mut self, page: u64, method: &str, params: &str, ready: Option<std::os::fd::OwnedFd>) -> Result<u64, String> {
+        self.page(page)?;
+        let id = self.next_request + 1;
+        self.next_request = id;
+        let request = Request::Call { page, request: id, method: method.to_owned(), params: params.to_owned() };
+        let wire = wire(&request)?;
+        let owner = matches!(wire.destination, Destination::Page(_)).then_some(page);
+        let to_send = self.shared.mirror().expect_reply(id, owner, ready)?;
+        if to_send && let Err(error) = self.send_wire(wire) {
+            self.shared.mirror().cancel(id);
+            return Err(error);
+        }
+        Ok(id)
     }
 
     fn send_wire(&self, wire: Wire) -> Result<(), String> {
@@ -623,19 +640,13 @@ impl BrowserHost for Service {
     fn settled(&mut self, page: u64) -> Result<bool, String> { self.shared.mirror().settled(page) }
 
     fn call(&mut self, page: u64, method: &str, params: &str) -> Result<BrowserTicket, String> {
-        self.page(page)?;
         let (ready, theirs) = eventfd()?;
-        let id = self.next_request + 1;
-        self.next_request = id;
-        let request = Request::Call { page, request: id, method: method.to_owned(), params: params.to_owned() };
-        let wire = wire(&request)?;
-        let owner = matches!(wire.destination, Destination::Page(_)).then_some(page);
-        let to_send = self.shared.mirror().expect_reply(id, owner, theirs)?;
-        if to_send && let Err(error) = self.send_wire(wire) {
-            self.shared.mirror().cancel(id);
-            return Err(error);
-        }
+        let id = self.submit_call(page, method, params, Some(theirs))?;
         Ok(BrowserTicket { id, ready })
+    }
+
+    fn send_call(&mut self, page: u64, method: &str, params: &str) -> Result<u64, String> {
+        self.submit_call(page, method, params, None)
     }
 
     fn take_reply(&mut self, id: u64) -> Option<Result<String, BrowserCallError>> { self.shared.mirror().take_reply(id) }
@@ -673,10 +684,14 @@ impl BrowserHost for Service {
 
     fn unwatch(&mut self, id: u64) { self.shared.mirror().unwatch(id); }
 
-    fn take_events(&mut self) -> Vec<BrowserEvent> {
+    fn take_events(&mut self, replies_only: bool) -> Vec<BrowserEvent> {
         let mut mirror = self.shared.mirror();
-        let events = mirror.take_events();
-        self.shared.publish(&mirror);
+        let events = if replies_only { mirror.take_wake().into_iter().collect() } else { mirror.take_events() };
+        // A parked handler still owns the page events. Keep them pending
+        // without waking our own wait. Every new push publishes and wakes.
+        // Keep this store under the mirror lock. A stale false after
+        // unlocking can hide a new reply, a race the unit test cannot see.
+        self.shared.pending.store(mirror.pending(), Ordering::Release);
         events
     }
 

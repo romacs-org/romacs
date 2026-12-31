@@ -228,10 +228,10 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
 (defvar-local vc-commit--error nil "Error string from the last fetch, or nil.")
 
 (defconst vc-commit--hints
-  '((vc-commit-open-change . "diff")
+  '((vc-commit-open-change . "change")
     (vc-commit-copy-id . "copy id")
     (vc-commit-refresh . "refresh")
-    (quit-window . "quit"))
+    (quit-window . "close view"))
   "Commands shown in the commit inspector header line.")
 
 (defun vc-commit--header-line ()

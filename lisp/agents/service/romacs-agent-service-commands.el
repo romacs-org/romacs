@@ -577,6 +577,7 @@ names it."
                               (and model (list :model model))
                               (and effort (list :effort effort))
                               (and parent (list :parent parent))))
+             (romacs-agent--defer-check-error t)
              (session (romacs-agent-start cwd
                                           (romacs-agent-service--option params "prompt")
                                           (romacs-agent-service--option params "title")
@@ -601,13 +602,15 @@ queued at DEADLINE (a repeat then reads it again,
 (defun romacs-agent-service--launch-state (session)
   "How SESSION's start comes out: written, refused, or `waiting'."
   (let ((id (romacs-agent-id session)))
-    (cond ((or (romacs-agent-unit session) (romacs-agent--per-turn-p session)
-               (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
-                    (romacs-agent--verified-host session)))
-           (romacs-agent-rpc-object "state" "written" "id" id))
+    (cond ((romacs-agent--preparing-p session) 'waiting)
           ((memq (romacs-agent-state session) '(unstarted ended))
            (list 'error -32012 "not-live"
                  (format "Session %s did not start: %s" id (or (romacs-agent-reply session) "its host did not"))))
+          ((or (romacs-agent-unit session)
+               (romacs-agent--per-turn-p session)
+               (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
+                    (romacs-agent--verified-host session)))
+           (romacs-agent-rpc-object "state" "written" "id" id))
           (t 'waiting))))
 
 (provide 'romacs-agent-service-commands)

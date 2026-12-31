@@ -161,19 +161,40 @@ or white does, if any colour does."
   (or (>= (min (romacs-color-contrast "#000000" a) (romacs-color-contrast "#000000" b)) 4.5)
       (>= (min (romacs-color-contrast "#ffffff" a) (romacs-color-contrast "#ffffff" b)) 4.5)))
 
+(defun romacs-theme--list-match (get)
+  "Lift a hit above a list's row, keeping readable letters under Hl-Line."
+  (let* ((hit (funcall get 'bg-match))
+         (fill (romacs-color--floor-on hit (list (funcall get 'bg)) 1.8)))
+    (if (romacs-theme--shared-aa-p fill (funcall get 'bg-highlight)) fill hit)))
+
+(defun romacs-theme--match-ink (get &optional tint)
+  "First accent distinct from GET's text after flooring on every row.
+When trying a selection TINT, return nil if it leaves no such colour."
+  (let* ((bg (funcall get 'bg))
+         (text (romacs-color--floor-on (funcall get 'fg) (list bg) 4.5))
+         (grounds (list bg (funcall get 'selection) (funcall get 'glass)
+                        (or tint (funcall get 'glass-selection))))
+         (roles '(accent accent-alt cyan magenta yellow green))
+         ink)
+    (while (and roles (not ink))
+      (let ((colour (romacs-color--floor-on (funcall get (pop roles)) grounds 4.5)))
+        (unless (romacs-color-alike-p colour text) (setq ink colour))))
+    (or ink (unless tint (romacs-color--floor-on (funcall get 'accent) grounds 4.5)))))
+
 (defun romacs-theme--glass-selection (get)
   "A selected row on glass: the glass tinted toward the accent, by at
-most 22%, as far as one colour still reads on both the glass and the
-row, so a match keeps its colour on either; the glass itself where no
-tint leaves one.  GET reads a slot."
+most 22%, leaving a readable match distinct from the text on both the
+glass and the row.  GET reads a slot."
   (let* ((glass (funcall get 'glass)) (accent (funcall get 'accent))
-         (amounts '(0.22 0.18 0.14 0.1 0.06 0.03)) (found nil))
+         (amounts '(0.22 0.18 0.14 0.1 0.06 0.03)) found)
     (while (and amounts (not found))
-      (let ((tint (romacs-color-mix glass accent (car amounts))))
-        (when (romacs-theme--shared-aa-p glass tint)
-          (setq found tint)))
-      (setq amounts (cdr amounts)))
-    (or found glass)))
+      (let ((tint (romacs-color--floor-on (romacs-color-mix glass accent (pop amounts)) (list glass) 1.33)))
+        (when (and (romacs-theme--shared-aa-p glass tint) (romacs-theme--match-ink get tint))
+          (setq found tint))))
+    ;; If a lighter band leaves no readable ink, darken it (and conversely).
+    (or found
+        (romacs-color--floor-on (romacs-color-lift glass (if (eq (funcall get 'mode) 'light) 0.1 -0.1))
+                                (list glass) 1.33))))
 
 (defconst romacs-theme-rules
   '(;; The base slots a short palette leaves out.
@@ -208,6 +229,7 @@ tint leaves one.  GET reads a slot."
     ;; itself: a theme's own `selection' is for the editor's background
     ;; and may be darker than the glass.
     (glass-selection call romacs-theme--glass-selection)
+    (match-ink call romacs-theme--match-ink)
     (hover lift-away bg-alt 0.06)
     (glow . accent)
     (glow-soft chroma accent 0.6)
@@ -228,6 +250,7 @@ tint leaves one.  GET reads a slot."
     (bg-search mix bg yellow 0.35)
     (bg-search-current mix bg accent 0.5)
     (bg-match mix bg accent 0.3)
+    (bg-list-match call romacs-theme--list-match)
     (bg-paren mix bg magenta 0.5)
     (diff-add mix bg green 0.2)
     (diff-remove mix bg red 0.2)

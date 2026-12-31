@@ -172,9 +172,9 @@ wrap_load_handler! {
             if let Some(frames) = &self.frames { frames.start(frame, main, &url); }
             if !main { return }
             let host = host_of_url(&url).unwrap_or_default();
-            let document = state::with(|helper| {
-                let entry = helper.pages.get_mut(&self.page)?;
-                entry.loads.started(&url);
+            let mut document = None;
+            change(self.page, |entry| {
+                entry.dirty |= entry.loads.started(&url);
                 entry.blocked_count.store(0, Ordering::Relaxed);
                 entry.host.store(Arc::new(host));
                 // The new document has focused nothing yet.
@@ -182,9 +182,9 @@ wrap_load_handler! {
                 // Nor is a button down on it.
                 entry.buttons = 0;
                 entry.video.epoch += 1;
-                Some(entry.video.epoch)
+                document = Some(entry.video.epoch);
             });
-            if let Some(document) = document.flatten() { crate::requests::document_started(self.page, document); }
+            if let Some(document) = document { crate::requests::document_started(self.page, document); }
         }
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else { return };
@@ -195,6 +195,8 @@ wrap_load_handler! {
                          _error_text: Option<&CefString>, failed_url: Option<&CefString>) {
             if is_main(frame) {
                 let (url, code) = (text(failed_url), i64::from(*error_code.as_ref() as i32));
+                // A page-initiated failure has no session end to flush it.
+                if code != romacs_browser::loads::ABORTED { change(self.page, |entry| entry.dirty = true); }
                 state::with(|helper| helper.step(self.page, |entry| entry.loads.failed(&url, code)));
                 // Any other failure's error page takes the document's place.
                 if code != romacs_browser::loads::ABORTED { crate::requests::hold(self.page, Event::Stopped); }
@@ -275,7 +277,7 @@ wrap_request_handler! {
     impl RequestHandler {
         fn on_before_browse(
             &self,
-            browser: Option<&mut Browser>,
+            _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             user_gesture: ::std::os::raw::c_int,
@@ -284,20 +286,21 @@ wrap_request_handler! {
             let Some(request) = request else { return 0 };
             let url = CefString::from(&request.url()).to_string();
             let main = is_main(frame);
+            let intercepted = keep_mailto(self.page, &url, user_gesture != 0);
             if main {
-                state::with(|helper| if let Some(entry) = helper.pages.get_mut(&self.page) { entry.loads.going(&url, is_redirect != 0); });
+                change(self.page, |entry| {
+                    if entry.loads.going(&url, is_redirect != 0, !intercepted) {
+                        entry.state.loading = true;
+                        entry.dirty = true;
+                    }
+                });
             }
-            if keep_mailto(self.page, &url, user_gesture != 0) {
+            if intercepted {
                 return 1;
             }
             if main {
                 if is_blank(self.page, &url) {
                     return 0;
-                }
-                // A script can replace the document just ended without CEF
-                // ever going idle, so no new loading notification follows.
-                if browser.is_some_and(|browser| browser.is_loading() != 0) {
-                    update_live(self.page, |state| state.loading = true);
                 }
                 let host = host_of_url(&url).unwrap_or_default();
                 self.page_host.store(Arc::new(host.clone()));

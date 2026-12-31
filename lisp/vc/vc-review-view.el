@@ -25,7 +25,7 @@
 
 (defface vc-review-group '((t :inherit bold))
   "A group's title: Worktrees, Branches.")
-(defface vc-review-path '((t :inherit font-lock-function-name-face))
+(defface vc-review-path '((t :inherit font-lock-type-face :weight semi-bold))
   "A worktree's directory.")
 (defface vc-review-branch '((t :inherit font-lock-constant-face))
   "A branch's name.")

@@ -5912,9 +5912,9 @@ element of `eglot--hierarchy-specs', :parent-uri and :sites, its call sites."
               revert-buffer-function #'eglot--hierarchy-2
               header-line-format
               '((:eval (romacs-key-hints-after
-                        " " '((romacs-tree-open . "go to") (romacs-sections-toggle . "unfold")
-                              (eglot-hierarchy-center-on-node . "center") (revert-buffer . "ask again")
-                              (quit-window . "quit"))
+                        " " '((romacs-tree-open . "open") (romacs-sections-toggle . "toggle")
+                              (eglot-hierarchy-center-on-node . "center") (revert-buffer . "refresh")
+                              (quit-window . "close view"))
                         'shadow))))
   (setq eldoc-documentation-strategy
         #'eldoc-documentation-compose)

@@ -316,7 +316,7 @@ For turns predating turnEffort, resume may restore the old effort once."
 
 (defun romacs-agent--codex-save-turn-effort (session event)
   "Save whether the turn EVENT acknowledges for SESSION used explicit effort."
-  (when (and (eq (plist-get event :type) 'handshake) (plist-member event :turn-effort)
+  (when (and (eq (romacs-agent--own-type session event) 'handshake) (plist-member event :turn-effort)
              (romacs-agent--event-live-p session event) (romacs-agent--live-p session))
     (let ((options (romacs-agent-options session)) (sent (plist-get event :turn-effort)))
       (unless (eq sent (plist-get options :turn-effort))

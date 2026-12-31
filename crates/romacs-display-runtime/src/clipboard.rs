@@ -16,6 +16,8 @@ mod bounded_read;
 #[cfg(target_os = "linux")]
 mod wayland_data_control;
 #[cfg(target_os = "linux")]
+mod wayland_data_offer;
+#[cfg(target_os = "linux")]
 mod wl_paste;
 #[cfg(target_os = "linux")]
 mod x11_selection;
@@ -422,18 +424,18 @@ struct WaylandClipboard {
     /// Offers and images when this compositor has no data-control; text is
     /// then the library's.
     wl_paste: wl_paste::WlPaste,
-    /// Where the data-control reader binds, when it first reads.
+    /// Where data-control binds, at its first use.
     display: OwnedDisplayHandle,
 }
 
-/// Lazily bound reader for CLIPBOARD text, offers and images; see
-/// `wayland_data_control`.  `Unavailable` routes text to smithay-clipboard,
-/// offers and images to `wl_paste`.
+/// Lazily bound reads (`wayland_data_control`) and writes
+/// (`wayland_data_offer`) of the selections.  `Unavailable` routes text to
+/// smithay-clipboard, offers and images to `wl_paste`.
 #[cfg(target_os = "linux")]
 enum DataControl {
     Unbound,
     Unavailable,
-    Bound(wayland_data_control::DataControlReader),
+    Bound(Box<(wayland_data_control::DataControlReader, wayland_data_offer::DataControlOwner)>),
 }
 
 /// READ's value, made on a thread of its own, or an error at DEADLINE: the
@@ -482,29 +484,35 @@ impl WaylandClipboard {
         text_policy::smithay_text(read)
     }
 
-    /// The data-control reader, binding it on first use.
-    fn data_control_reader(&mut self) -> Option<&mut wayland_data_control::DataControlReader> {
+    /// Bind data-control on first use.
+    fn data_control(&mut self) -> &mut DataControl {
         if let DataControl::Unbound = self.data_control {
             self.data_control = match self.bind_data_control() {
-                Ok(Some(reader)) => DataControl::Bound(reader),
+                Ok(Some(both)) => DataControl::Bound(Box::new(both)),
                 Ok(None) => DataControl::Unavailable,
                 Err(err) => {
-                    tracing::warn!("clipboard data-control reader unavailable: {err}");
+                    tracing::warn!("clipboard data-control unavailable: {err}");
                     DataControl::Unavailable
                 }
             };
         }
-        match &mut self.data_control {
-            DataControl::Bound(reader) => Some(reader),
+        &mut self.data_control
+    }
+
+    fn data_control_reader(&mut self) -> Option<&mut wayland_data_control::DataControlReader> {
+        match self.data_control() {
+            DataControl::Bound(both) => Some(&mut both.0),
             DataControl::Unbound | DataControl::Unavailable => None,
         }
     }
 
-    fn bind_data_control(&self) -> Result<Option<wayland_data_control::DataControlReader>, String> {
-        match crate::wayland_guest::Guest::new(self.display.clone()) {
-            Some(guest) => wayland_data_control::DataControlReader::connect(guest),
-            None => Ok(None),
-        }
+    /// The reader and the owner, each on a guest of its own: the owner's
+    /// thread sleeps on its queue, which only it may read.
+    fn bind_data_control(&self) -> Result<Option<(wayland_data_control::DataControlReader, wayland_data_offer::DataControlOwner)>, String> {
+        let guest = || crate::wayland_guest::Guest::new(self.display.clone());
+        let (Some(reads), Some(serves)) = (guest(), guest()) else { return Ok(None) };
+        let Some(reader) = wayland_data_control::DataControlReader::connect(reads)? else { return Ok(None) };
+        Ok(wayland_data_offer::DataControlOwner::connect(&serves)?.map(|owner| (reader, owner)))
     }
 }
 
@@ -515,6 +523,9 @@ impl ClipboardBackend for WaylandClipboard {
         selection: Selection,
         text: Option<&str>,
     ) -> Result<(), String> {
+        if let DataControl::Bound(both) = self.data_control() {
+            return both.1.set_text(selection, text);
+        }
         let Some(text) = text else {
             return Err(
                 "disowning a selection is not supported by the native Wayland clipboard backend"
@@ -523,7 +534,8 @@ impl ClipboardBackend for WaylandClipboard {
         };
         let clipboard = self.library()?;
         // smithay-clipboard queues ownership requests to its protocol worker;
-        // success here means accepted by that API, not compositor confirmation.
+        // success here means accepted by that API, not compositor confirmation,
+        // and a read made at once may still find the text before this one.
         match selection {
             Selection::Clipboard => clipboard.get().store(text.to_owned()),
             Selection::Primary => clipboard.get().store_primary(text.to_owned()),

@@ -17,6 +17,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-late)
 (require 'romacs-agent-queue)
 (require 'romacs-agent-diff)
 
@@ -302,7 +303,7 @@ the hold gone, looked for before each file changes and before the note."
             (if (eq (car-safe how) 'relaunch)
                 (note)
               ;; The harness says when it has rolled back, or why not.
-              (romacs-agent-rollback--await session token (lambda (event) (eq (plist-get event :type) 'reverted))
+              (romacs-agent-rollback--await session token (lambda (event) (eq (romacs-agent--own-type session event) 'reverted))
                                             (lambda (event)
                                               (if (plist-get event :error) (funcall fail (plist-get event :error)) (note))))
               (romacs-agent--line session how)))

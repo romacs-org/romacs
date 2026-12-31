@@ -158,8 +158,8 @@ struct Render<'a> {
     palette: BarFaces,
     slow: &'a mut SlowCache,
     embedded: bool,
-    /// Original name and its limit if the mode yields to actions.
-    name_without_mode: Option<(String, usize)>,
+    /// Original name and its provisional limit without the mode label.
+    clipped_name: Option<(String, Option<usize>)>,
     used: usize,
     right_text: bool,
     icons: &'a [String; 7],
@@ -595,11 +595,11 @@ impl Vm {
         out.push_buffer_name(&shown, name);
         if let Some((glyph, face)) = state { out.push_plain(" ", None); out.push_plain(glyph, face); }
         if let Some(glyph) = narrow { out.push_plain(" ", None); out.push_plain(glyph, dim); }
+        if bar.embedded && shown.as_ref() != full.as_str() {
+            let unlabelled = show_mode.then(|| limit + 2 + text_columns(mode.text.trim(), bar.rule.as_ref()));
+            bar.clipped_name = Some((full, unlabelled));
+        }
         if show_mode {
-            if bar.embedded && shown.as_ref() != full.as_str() {
-                let label_columns = 2 + text_columns(mode.text.trim(), bar.rule.as_ref());
-                bar.name_without_mode = Some((full, limit + label_columns));
-            }
             out.push_plain("  ", None);
             out.append(mode);
         }
@@ -607,11 +607,13 @@ impl Vm {
         Ok(())
     }
 
-    /// NAME cut to `romacs-pane-header-name-width` columns, and to at most
-    /// LIMIT, under BUF's width rule, kept in RULE once read.
+    fn header_name_limit(&mut self) -> usize {
+        self.known_var(Known::RomacsPaneHeaderNameWidth).index_value().unwrap_or(48)
+    }
+
+    /// Cut NAME to LIMIT or the configured maximum, caching BUF's width rule.
     fn shown_buffer_name<'a>(&mut self, name: &'a str, limit: usize, buf: Value, rule: &mut Option<WidthRule>) -> Result<Cow<'a, str>> {
-        let max_w = self.known_var(Known::RomacsPaneHeaderNameWidth).index_value().unwrap_or(48);
-        let width = max_w.min(limit);
+        let width = self.header_name_limit().min(limit);
         if (!name.is_ascii() || name.len() > width) && rule.is_none() { *rule = Some(self.buffer_width_rule(buf)?); }
         Ok(middle_cut(name, width, rule.as_ref()))
     }
@@ -747,7 +749,7 @@ impl Vm {
         let palette = self.bar_faces(state.faces.take(), table, face_key, state.look)?;
         let mut bar = Render {
             owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, used: 0,
-            name_without_mode: None, right_text: false, icons: &state.icons, indicators, rule: None,
+            clipped_name: None, right_text: false, icons: &state.icons, indicators, rule: None,
         };
         let mut pieces = Vec::with_capacity(state.spec.len() + 2);
         let mut right = false;
@@ -765,9 +767,13 @@ impl Vm {
         if bar.look.is_some() && !floating && needs_fit(&pieces, columns) {
             // Even an ASCII line can acquire a double-width ellipsis.
             if bar.rule.is_none() { bar.rule = Some(self.buffer_width_rule(bar.buffer)?); }
-            let longer = bar.name_without_mode.as_ref().map(|(name, limit)|
-                self.shown_buffer_name(name, *limit, bar.buffer, &mut bar.rule)).transpose()?;
+            let longer = if let Some((name, Some(limit))) = &bar.clipped_name {
+                Some(self.shown_buffer_name(name, *limit, bar.buffer, &mut bar.rule)?)
+            } else { None };
             fit(&mut pieces, columns, bar.rule.as_ref(), longer.as_deref());
+        }
+        if !floating && let Some((name, _)) = &bar.clipped_name {
+            super::cut::restore_name(&mut pieces, columns, bar.rule.as_ref(), name, self.header_name_limit());
         }
         Ok((pieces, bar.palette))
     }

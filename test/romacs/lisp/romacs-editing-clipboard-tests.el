@@ -76,6 +76,48 @@
       (kill-line)
       (should (equal kill-ring '("AB" "external" "older"))))))
 
+(ert-deftest clipboard-yank-during-a-kills-import-finds-that-kill ()
+  "The next key runs while a kill waits for the clipboard it saves."
+  (let* ((kill-ring (list "previous")) (kill-ring-yank-pointer kill-ring)
+         (kill-ring-max 3) (yanked nil)
+         (save-interprogram-paste-before-kill t)
+         (interprogram-cut-function nil)
+         (interprogram-paste-function
+          (lambda ()
+            (let ((interprogram-paste-function nil)) (push (current-kill 0) yanked))
+            "external")))
+    (kill-new "first")
+    (kill-new "second")
+    (should (equal yanked '("second" "first")))
+    (should (equal kill-ring '("second" "external" "first")))))
+
+(ert-deftest clipboard-a-kill-that-waited-leaves-a-newer-one-published ()
+  (dolist (append '(nil t))
+    (let* ((kill-ring nil) (kill-ring-yank-pointer nil) (published nil)
+           (save-interprogram-paste-before-kill t)
+           (interprogram-cut-function (lambda (text) (push text published)))
+           (interprogram-paste-function
+            (lambda ()
+              (let ((interprogram-paste-function nil))
+                (if append (kill-append "+newer" nil) (kill-new "newer")))
+              nil)))
+      (kill-new "older")
+      (should (equal published (list (car kill-ring)))))))
+
+(ert-deftest clipboard-text-read-across-a-kill-is-older-than-it ()
+  (let ((read-function (symbol-function 'romacs--clipboard-text))
+        (write-function (symbol-function 'romacs--clipboard-set))
+        (romacs-clipboard-last-text nil))
+    (unwind-protect
+        (progn
+          (fset 'romacs--clipboard-set #'ignore)
+          (fset 'romacs--clipboard-text
+                (lambda () (romacs-clipboard-select-text "kill") "external"))
+          (should-not (romacs-clipboard-selection-value))
+          (should (equal romacs-clipboard-last-text "kill")))
+      (fset 'romacs--clipboard-text read-function)
+      (fset 'romacs--clipboard-set write-function))))
+
 (ert-deftest clipboard-quit-during-import-still-finishes-kill ()
   (dolist (bulk '(t nil))
     (with-temp-buffer

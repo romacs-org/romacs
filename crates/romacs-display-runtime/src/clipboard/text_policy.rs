@@ -114,6 +114,10 @@ pub(super) enum TextMime {
 
 #[cfg(target_os = "linux")]
 impl TextMime {
+    /// What Romacs offers its text as. `UTF8_STRING` is first, so that
+    /// `choose` takes it and Romacs reads its own line ends back as they were.
+    pub(super) const OFFERED: [Self; 3] = [Self::Utf8String, Self::TextPlainUtf8, Self::TextPlain];
+
     pub(super) fn as_str(self) -> &'static str {
         self.into()
     }

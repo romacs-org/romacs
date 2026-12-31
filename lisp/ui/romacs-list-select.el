@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-faces)
 
 (declare-function hl-line-highlight "hl-line" ())
 (declare-function romacs-window-old-buffers "window-change" (frame))
@@ -167,6 +168,9 @@ An explicit local choice of Hl-Line mode, on or off, takes precedence."
 (defun romacs-list-select-results (property)
   "Box lines carrying PROPERTY without covering their match backgrounds.
 Leave the extra space after each line number behind when copying."
+  (let ((theme (caar (get 'match 'theme-face))))
+    (when (or (not theme) (assq theme (get 'romacs-complete-match 'theme-face)))
+      (romacs-faces-remap-matches '(match xref-match) t)))
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-list--copy-results)
   (romacs-list--select-lines (lambda () (text-property-not-all (point) (pos-eol) property nil)) nil t))
 

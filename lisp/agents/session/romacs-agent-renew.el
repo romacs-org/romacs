@@ -24,6 +24,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-late)
 (require 'cl-lib)
 (require 'romacs-agent-pools)
 (require 'romacs-agent-fold)
@@ -464,11 +465,11 @@ else none.  The turn failing, or its harness ending, gives none."
                        (cond ((not (eq (romacs-agent-renew--holder session) token))
                               (remove-hook 'romacs-agent-event-functions waiter))
                              ((not (eq seen session)))
-                             ((and (eq (plist-get event :type) 'input) (equal (plist-get event :own) "renew-note"))
+                             ((and (eq (romacs-agent--own-type seen event) 'input) (equal (plist-get event :own) "renew-note"))
                               (setq asked t))
                              ((and (eq (plist-get event :type) 'done)
                                    (not (and asked (equal (romacs-agent-own-turn session) "renew-note")))))
-                             ((memq (plist-get event :type) '(done exit))
+                             ((memq (romacs-agent--own-type seen event) '(done exit))
                               (remove-hook 'romacs-agent-event-functions waiter)
                               (let ((note (and (eq (plist-get event :type) 'done) (not (plist-get event :error))
                                                (stringp (plist-get event :text))
@@ -510,7 +511,7 @@ else none.  The turn failing, or its harness ending, gives none."
   "While a renewal (not a rollback) holds SESSION, keep what its harness
 is owed as turns as each startup or debt EVENT (a handshake) changes it;
 an exit, clearing its run's state, leaves the last kept."
-  (when (and (eq (plist-get event :type) 'handshake)
+  (when (and (eq (romacs-agent--own-type session event) 'handshake)
              (or (romacs-agent-renew--holder session) (romacs-agent-renewing session)))
     (romacs-agent-renew--note-owed session)))
 
@@ -558,7 +559,7 @@ finished once its replay is over (`romacs-agent-caught-up-functions')."
   "A run started for SESSION (EVENT its note): a renewal finishing is done.
 Its launch failed instead (`unstarted'): the renewal, journaled, waits
 for the next resume, which finishes it, and SESSION's view says so."
-  (pcase (plist-get event :type)
+  (pcase (romacs-agent--own-type session event)
     ('run (remhash session romacs-agent-renew--finishing))
     ('unstarted
      (remhash session romacs-agent-renew--finishing)
@@ -762,8 +763,8 @@ full (`romacs-agent-renew--full'), once a conversation; else nil."
   "Renew SESSION at EVENT, its turn's end, when it was wanted or its
 context is full.  Its harness ending instead drops a clear or a switch
 asked for: it was for the turn that ran."
-  (when (eq (plist-get event :type) 'exit) (romacs-agent-renew--drop-wanted session 'exit))
-  (when (and (eq (plist-get event :type) 'done)
+  (when (eq (romacs-agent--own-type session event) 'exit) (romacs-agent-renew--drop-wanted session 'exit))
+  (when (and (eq (romacs-agent--own-type session event) 'done)
              (romacs-agent--live-p session)
              (not (romacs-agent--held-p session)))
     (when-let* ((why (romacs-agent-renew--why-now session))

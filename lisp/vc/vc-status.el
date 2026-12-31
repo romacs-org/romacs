@@ -117,17 +117,16 @@ Recent commits exclude commits already listed in Unpushed."
 
 (defun vc-status--hint-forms (stageable)
   "Header suffixes from the menu alone up to Stage when STAGEABLE."
-  (let ((gap (propertize " · " 'face 'romacs-ui-muted))
-        (keys `((vc-status-visit . "visit") ,@(when stageable '((vc-status-stage . "stage"))))))
+  (let ((keys `((vc-status-visit . "visit") ,@(when stageable '((vc-status-stage . "stage"))))))
     (cl-loop for n from 0 to (length keys)
-             collect (romacs-view-keys-after gap (take n keys) t))))
+             collect (romacs-view-keys-after "  " (take n keys) t))))
 
 (defun vc-status--header-line ()
   "Compute the persistent status header line, the menu's key its end."
   (let ((tree (vc-status--tree-summary)))
     (vc-status-render-header-line
      (vc-status--root) vc-status--data (vc-status-worktrees-summary)
-     (or vc-status--reading (vc-status-worktrees-busy-p)) tree
+     (and vc-status--reading (or (null vc-status--data) vc-status--slow)) tree
      (vc-status--hint-forms (plist-get tree :stageable)))))
 
 (defvar-local vc-status--header-keys nil
@@ -326,8 +325,8 @@ new one comes, folds and point kept."
   (unless (romacs-desktop-view-refill) (vc-status--read (vc-status--kept))))
 
 (defun vc-status--read (state)
-  "Read the status for `vc-status-refresh', STATE kept.  The header line says
-whether one is read then: a read that cannot start has stopped the last."
+  "Read the status for `vc-status-refresh', STATE kept.
+Update the header even if the new read stops the last but cannot start."
   (unwind-protect (vc-status--start-read state)
     (vc-status--show-header-line)))
 
@@ -684,8 +683,7 @@ a file's line, the full review dashboard, or toggle a section."
 ;;;; The mode
 
 (romacs-mode-menu-define-default vc-status-mode-map
-  "Status"
-  :description "VC status" :exit-key "C-g"
+  "Status" :description "VC status" :exit-key "C-g"
   :parent vc-change-files-mode-map
   :group "Stage"
   "s" ("Stage" vc-status-stage)

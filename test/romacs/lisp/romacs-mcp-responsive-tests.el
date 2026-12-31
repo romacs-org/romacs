@@ -432,7 +432,7 @@ however often, and at its deadline; no clock polls it meanwhile."
          (romacs-mcp--deferred-index (make-hash-table :test #'equal))
          (timers nil) (polls 0) (ready nil) (sent nil))
     (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
-              ((symbol-function 'run-at-time) (lambda (time repeat _fn) (push (list time repeat) timers) 'timer))
+              ((symbol-function 'run-at-time) (lambda (time repeat _fn &rest _args) (push (list time repeat) timers) 'timer))
               ((symbol-function 'cancel-timer) #'ignore)
               ((symbol-function 'romacs-mcp--send) (lambda (&rest args) (push args sent))))
       (romacs-mcp--defer-request (romacs-mcp-test--request 'a 1) 1
@@ -465,7 +465,7 @@ keep their deadline alarm beside it."
          (romacs-mcp--deferred-index (make-hash-table :test #'equal))
          (timers nil) (clocked 0) (woken 0))
     (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
-              ((symbol-function 'run-at-time) (lambda (time repeat _fn) (push (list time repeat) timers) (list 'timer time)))
+              ((symbol-function 'run-at-time) (lambda (time repeat _fn &rest _args) (push (list time repeat) timers) (list 'timer time)))
               ((symbol-function 'cancel-timer) #'ignore)
               ((symbol-function 'romacs-mcp--send) #'ignore))
       (romacs-mcp--defer-request (romacs-mcp-test--request 'a 1) 1 (lambda () (cl-incf clocked) nil) nil nil)
@@ -487,7 +487,7 @@ its wait) leaves the clock for the deadline it took."
          (romacs-mcp--deferred-index (make-hash-table :test #'equal))
          (deadline (+ (float-time) 600)))
     (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
-              ((symbol-function 'run-at-time) (lambda (time _repeat _fn) (list 'timer time)))
+              ((symbol-function 'run-at-time) (lambda (time _repeat _fn &rest _args) (list 'timer time)))
               ((symbol-function 'cancel-timer) #'ignore)
               ((symbol-function 'romacs-mcp--send) #'ignore))
       (romacs-mcp--defer-request (romacs-mcp-test--request 'a 1) 1

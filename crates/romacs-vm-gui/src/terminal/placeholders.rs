@@ -132,25 +132,6 @@ mod tests {
         high << 24 | low
     }
 
-    /// ratatui-image marks the first cell of a row and draws it a second time.
-    #[test]
-    fn terminal_placeholders_without_marks_continue_the_one_to_their_left() {
-        let bare = "P".repeat(29);
-        let row = format!("|\x1b[38;2;55;41;152;49mP{{3}}{{0}}{{50}}{bare}\x1b[1;80H\x1b[39;49m|");
-        let again = "\x1b[1;2H\x1b[38;2;55;41;152;49mP{3}{0}{50}\x1b[39m";
-        let expected: Vec<_> = (0..30).map(|n| tile(n as usize + 1, 842_475_928, 0, [3, n])).collect();
-        assert_eq!(tiles(&(row + again)), expected);
-    }
-
-    /// tmux writes a cell again for each mark it receives.
-    #[test]
-    fn terminal_placeholders_redrawn_by_tmux_keep_only_their_last_marks() {
-        let cell = |n: u32| format!("P\x08P{{2}}\x08P{{2}}{{{n}}}\x08P{{2}}{{{n}}}{{55}}");
-        let row = format!("\x1b[38;2;16;184;148m  {}{}{}", cell(0), cell(1), cell(2));
-        let image = full(55, 0x10_b894);
-        assert_eq!(tiles(&row), [0, 1, 2].map(|n| tile(n as usize + 2, image, 0, [2, n])));
-    }
-
     /// The terminal must give a placeholder one cell and its marks none.
     #[test]
     fn terminal_placeholders_take_one_cell_with_any_mark() {

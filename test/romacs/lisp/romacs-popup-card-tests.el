@@ -70,6 +70,18 @@ object still sorts: named as which-key names a binding to one."
   (should (equal (face-foreground 'romacs-popup-key nil t)
                  (romacs-popup-legible (face-foreground 'help-key-binding nil t)))))
 
+;; Red when a key in an input has a colour of its own, or that of the theme before.
+(ert-deftest romacs-popup-key-colour-is-that-of-an-input ()
+  (require 'romacs-input-core)
+  (face-spec-set 'romacs-popup-key '((t :inherit romacs-layer-glow)) 'face-defface-spec)
+  (run-hooks 'romacs-chrome-faces-functions)
+  (let ((surface (face-background 'romacs-input-surface nil t))
+        (glow (face-foreground 'romacs-layer-glow nil t)) (key (face-foreground 'romacs-popup-key nil t)))
+    (should-not (equal key glow))
+    (should (equal (face-foreground 'romacs-input-key nil t) (romacs-color-legible key surface 4.8)))
+    ;; What stands for an image keeps the accent.
+    (should (equal (face-foreground 'romacs-input-mark-lit nil t) (romacs-color-legible glow surface 4.8)))))
+
 (ert-deftest romacs-popup-card-legible-on-the-glass ()
   "A caller's colour moved until it reads on the menus' glass at AA; one
 that reads already, or an unknown one, unchanged."

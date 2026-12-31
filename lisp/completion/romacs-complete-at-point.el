@@ -184,7 +184,7 @@ Scrolling a new row into view alone must not resize the card."
                (suffix (and (consp last) (nth 3 last)))
                (selection (and (natnump romacs-complete--index) romacs-complete--index))
                (layout (romacs-complete--layout rows count selection (- body 2 gap) 1 nil
-                                                 (and held romacs-capf--titles)))
+                                                 (and held romacs-capf--titles) nil gap))
                (lines (cddr layout))
                (height (if metrics (ceiling (* (length lines) (cadr metrics)) line) (length lines)))
                (top (if (eq romacs-capf--side 'below) edge (- edge (* 2 border) (* height line)))))

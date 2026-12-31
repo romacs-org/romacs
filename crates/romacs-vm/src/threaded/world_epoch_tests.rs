@@ -170,3 +170,116 @@ fn every_definition_publishes_an_epoch() {
         assert!(vm.world_version > before, "no publication: {source}");
     }
 }
+
+fn write_unrelated_cell(vm: &mut Vm) {
+    text(vm, "(fset 'epoch-unrelated (lambda () nil))");
+}
+
+/// A site leaf, two legacy value primitives and a T2 one, the entry kinds a
+/// direct primitive site has. A write of another cell costs each site one
+/// miss, not one on every later call, and the renewed site still follows its
+/// own cell: a wrapper (what advice installs), a macro, and the original again.
+/// `funcall` runs it, whose site counts no miss of its own.
+#[test]
+fn a_stale_primitive_site_renews_once_and_follows_its_cell() {
+    for (name, call, value) in [
+        ("eql", "(eql x 5)", "t"),
+        ("gethash", "(gethash 'k epoch-table)", "v"),
+        ("puthash", "(puthash 'k 'v epoch-table)", "v"),
+        ("eval", "(eval x t)", "5"),
+    ] {
+        let mut vm = Vm::new();
+        text(
+            &mut vm,
+            &format!(
+                "(defvar epoch-table (make-hash-table)) (puthash 'k 'v epoch-table)
+                 (defun epoch-run (x) {call}) (epoch-run 5) (epoch-run 5)"
+            ),
+        );
+        for write in 1..=2 {
+            write_unrelated_cell(&mut vm);
+            let before = vm.test_stats.speculative_misses;
+            for pass in 1..=3 {
+                assert_eq!(text(&mut vm, "(funcall 'epoch-run 5)"), value, "{name}");
+                let misses = vm.test_stats.speculative_misses - before;
+                assert_eq!(misses, 1, "{name}: pass {pass} after write {write}");
+            }
+        }
+        for (definition, expected) in [
+            ("(lambda (&rest args) (list 'wrapped (apply old args)))", format!("(wrapped {value})")),
+            ("(cons 'macro old)", format!("(invalid-function {name})")),
+        ] {
+            let source = format!(
+                "(let ((old (symbol-function '{name})))
+                   (fset '{name} {definition})
+                   (prog1 (condition-case e (epoch-run 5) (invalid-function e)) (fset '{name} old)))"
+            );
+            assert_eq!(text(&mut vm, &source), expected, "{name} as {definition}");
+            assert_eq!(text(&mut vm, "(epoch-run 5)"), value, "{name} restored after {definition}");
+        }
+    }
+}
+
+/// A site calling through an alias is never stamped, so it never misses, and
+/// it follows a write of the cell its alias leads to.
+#[test]
+fn an_alias_of_a_primitive_stays_unstamped_and_follows_its_target() {
+    let mut vm = Vm::new();
+    text(
+        &mut vm,
+        "(fset 'epoch-cell (symbol-function 'eql)) (fset 'epoch-alias 'epoch-cell)
+         (defun epoch-run (x) (epoch-alias x 5)) (epoch-run 5) (epoch-run 5)",
+    );
+    let before = vm.test_stats.speculative_misses;
+    write_unrelated_cell(&mut vm);
+    assert_eq!(text(&mut vm, "(epoch-run 5)"), "t");
+    assert_eq!(text(&mut vm, "(epoch-run 5)"), "t");
+    assert_eq!(vm.test_stats.speculative_misses, before, "an alias site was stamped");
+    text(&mut vm, "(fset 'epoch-cell (lambda (x y) (list 'new x y)))");
+    assert_eq!(text(&mut vm, "(epoch-run 5)"), "(new 5 5)");
+}
+
+/// Arming `debug-on-next-call` lets a renewed primitive site run, as no
+/// primitive is a stop, then stops in the Lisp call after it, once, though a
+/// warm site runs that call's body inline, with no frame to stop in.
+#[test]
+fn debug_on_next_call_passes_a_renewed_primitive_and_stops_an_inline_call() {
+    let mut vm = Vm::new();
+    text(
+        &mut vm,
+        "(defvar epoch-stops nil)
+         (setq debugger (lambda (&rest args) (setq epoch-stops (cons (car args) epoch-stops)) (car (cdr args))))
+         (defun epoch-callee () 7)
+         (defun epoch-run (arm) (if arm (setq debug-on-next-call t)) (list (eql 5 5) (epoch-callee)))
+         (epoch-run nil) (epoch-run nil)",
+    );
+    write_unrelated_cell(&mut vm);
+    let before = vm.test_stats.inline_hits;
+    text(&mut vm, "(progn (epoch-run nil) (epoch-run nil))");
+    assert!(vm.test_stats.inline_hits > before, "the renewed callee never ran inline");
+    assert_eq!(
+        text(&mut vm, "(list (epoch-run t) epoch-stops debug-on-next-call (epoch-run nil) epoch-stops)"),
+        "((t 7) (exit lambda) nil (t 7) (exit lambda))"
+    );
+}
+
+/// A primitive site resolved while `debug-on-next-call` is armed gets no
+/// stamp, so its next call misses nothing. That call, disarmed, stamps it.
+#[test]
+fn a_primitive_site_resolved_while_armed_is_stamped_on_its_next_call() {
+    let mut vm = Vm::new();
+    text(
+        &mut vm,
+        "(defun epoch-run (arm)
+           (if arm (setq debug-on-next-call t))
+           (prog1 (eql 5 5) (setq debug-on-next-call nil)))
+         (epoch-run nil) (epoch-run nil)",
+    );
+    assert_eq!(text(&mut vm, "(funcall 'epoch-run t)"), "t");
+    for (misses, what) in [(0, "stamped while armed"), (1, "not stamped once disarmed")] {
+        write_unrelated_cell(&mut vm);
+        let before = vm.test_stats.speculative_misses;
+        assert_eq!(text(&mut vm, "(funcall 'epoch-run nil)"), "t");
+        assert_eq!(vm.test_stats.speculative_misses - before, misses, "{what}");
+    }
+}

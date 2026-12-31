@@ -86,9 +86,9 @@ fn toast_positions(window: &mut Window) {
     window.eval("(progn (select-window (next-window)) (romacs--run-window-change-functions))");
     window.paint();
     window.record(toast);
-    // A narrow pane keeps its toast inside it; one too narrow for a
-    // toast sends it to the frame's corner.
-    window.eval("(progn (delete-other-windows) (split-window-right -34) (other-window 1) (romacs-layer-toast-clear)
+    // A narrow pane keeps its toast inside it; one with fewer columns than
+    // `romacs-layer-toast-min-columns' sends it to the frame's corner.
+    window.eval("(progn (delete-other-windows) (split-window-right -40) (other-window 1) (romacs-layer-toast-clear)
             (romacs-layer-toast (make-string 120 ?x)) (romacs--run-window-change-functions))");
     window.paint();
     window.record(toast);

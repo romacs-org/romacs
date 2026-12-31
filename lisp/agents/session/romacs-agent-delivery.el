@@ -16,6 +16,7 @@
 (require 'romacs-agent-delivery-state)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-journal)
+(require 'romacs-agent-lease)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-state)
 
@@ -68,7 +69,8 @@ goes on the current attachment only, once it has replayed its records
 back, never to a harness stopped or ended.
 Cancellation blocks both kinds of harness even if clearing the queue
 or writing the stop marker failed."
-  (and (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
+  (and (not (romacs-agent--checking-p session))
+       (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
        (not (plist-get (romacs-agent-limited session) :moving))
        (not (romacs-agent-pending-selection session))
        (not (romacs-agent-cancelled session))
@@ -100,6 +102,28 @@ the turn it was sent into.  The driver decides when it can steer."
            (not (romacs-agent--matching-skills session (romacs-agent-item-skills item)))
            (romacs-agent--steerable-p session)
            (not (romacs-agent--cwd-gone-p session)))))
+
+(defun romacs-agent--next-item (session)
+  "The first message SESSION may send now, or nil.
+One that goes now (`romacs-agent--goes-p') may pass one that waits: a
+steer passes a message waiting for a new turn.  A hold's own prompt
+waits first.  An automatic renewal supplies a message
+to an empty queue."
+  (if-let* ((head (car (romacs-agent-queue session))))
+      ;; Its gate asked first: a hold predicate may wait, and what waits
+      ;; may change meanwhile, so the head is read again after.
+      (when (and (romacs-agent--open-p session (romacs-agent-item-token head))
+                 (eq head (car (romacs-agent-queue session))))
+        (cond ((romacs-agent-item-held head) nil)
+              ((romacs-agent--goes-p session head) head)
+              ;; The first that goes passes what waits, never what its
+              ;; user holds: that and what waits behind it wait.
+              (t (cl-loop for item in (cdr (romacs-agent-queue session))
+                          until (romacs-agent-item-held item)
+                          when (romacs-agent--goes-p session item)
+                          return item))))
+    ;; Its directory gone, the run that follows takes it (`romacs-agent--stranded-p').
+    (unless (romacs-agent--cwd-gone-p session) (romacs-agent--renewal-item session))))
 
 (defun romacs-agent--pending-renewal-input (session)
   "The pending continuation of SESSION's automatic renewal, if any."
@@ -291,6 +315,14 @@ An unconfirmed write clears the old permission without granting another."
                   ((romacs-agent--uuid-p id))
                   ((not (equal id (romacs-agent-id session)))))
         (puthash session (cons (romacs-agent-item-id item) id) romacs-agent--contacts)))))
+
+(defvar romacs-agent--admitting-item nil
+  "The item its synchronous sender still owns on failure or quit.")
+
+(defun romacs-agent--commit-admitting (parts)
+  "Release `romacs-agent--admitting-item' once PARTS commit its delivery."
+  (when (memq romacs-agent--admitting-item parts)
+    (setq romacs-agent--admitting-item nil)))
 
 (defvar romacs-agent--dispatch-connection nil
   "The attachment on which the dispatcher chose the message being prepared.")

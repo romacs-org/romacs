@@ -11,6 +11,9 @@
 ;; their dialogs and report downloads saved to the user's destination.
 ;; See romacs-browser-read.el for page data and element refs, and
 ;; romacs-agent-browser-wait.el for the timing and contents of answers.
+;; The first act or navigation on a page owns its events until it
+;; answers, even events caused by user input. Eval and CDP alone leave
+;; mail links to the user.
 
 ;;; Code:
 
@@ -18,17 +21,17 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-browser-keys)
 (require 'romacs-agent-browser-wait)
+(require 'romacs-agent-browser-call)
 
-(declare-function romacs-browser-open-page "romacs-browser" (url &optional buffer width height scale))
+(declare-function romacs-browser-reopen "romacs-browser-mode" (&optional url on-open))
+(declare-function romacs-browser-open-page "romacs-browser" (url &optional buffer width height scale on-open))
 (declare-function romacs-browser-own-page "romacs-browser" (page buffer))
 (declare-function romacs-browser-close-page "romacs-browser" (page))
 (declare-function romacs-browser-call "romacs-browser" (page method &optional params timeout))
-(declare-function romacs-browser-json "romacs-browser" (value))
 (declare-function romacs-browser-answer "romacs-browser" (prompt ok &optional values))
 (declare-function romacs-browser-page-buffer "romacs-browser" (page))
 (declare-function romacs-browser-pages "romacs-browser" ())
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
-(declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
 (declare-function romacs-browser--hidden "prims/browser.rs" (id flag))
 (declare-function romacs-browser-read "romacs-browser-read" (page options &optional timeout))
 (declare-function romacs-browser-read-upload "romacs-browser-read" (page ref files))
@@ -58,12 +61,8 @@ of elements or outline and characters of text one call gives at most.")
 (defconst romacs-agent-browser--href-limit 10 "Elements whose link alone has the words one find gives at most.")
 (defconst romacs-agent-browser--text-limit 30000 "Characters of text one call gives at most, whatever its limit.")
 (defconst romacs-agent-browser--actions '("click" "type" "press" "select" "upload") "What browser_act does.")
-(defconst romacs-agent-browser--moves '("back" "forward" "reload") "Where browser_navigate goes but a URL.")
 (defconst romacs-agent-browser--hidden-questions '(alert confirm prompt before-unload file permission auth download)
   "The questions a hidden agent page answers itself.")
-
-(defvar romacs-agent-browser--opened (make-hash-table)
-  "The pages agents opened and have not shown: page id to (BUFFER . LAST-USED).")
 
 (defvar romacs-agent-browser--previews (make-hash-table)
   "Named previews by page id, scoped by the page owner.")
@@ -97,7 +96,8 @@ page id to the agent that opened it (`romacs-agent-browser--caller').")
     (user-error "dialog is accept or dismiss")))
 
 (defun romacs-agent-browser--fill-steps (fill)
-  "Return FILL as (REF . VALUE) pairs in order."
+  "FILL, a vector of [REF VALUE] pairs or nil, as a list of (REF . VALUE)
+in its order, each VALUE as the page takes it."
   (cl-loop for pair across (or fill [])
            unless (and (vectorp pair) (= (length pair) 2) (natnump (aref pair 0)))
            do (user-error "fill's pairs are [ref, value]: %S" pair)
@@ -106,16 +106,6 @@ page id to the agent that opened it (`romacs-agent-browser--caller').")
 (defun romacs-agent-browser--presses (text)
   "The key presses TEXT, keys in `kbd' notation, makes."
   (mapcar #'romacs-agent-browser-key-press (romacs-agent-browser-keys text)))
-
-(defun romacs-agent-browser--stopped-note (left action acted &optional done)
-  "Report steps DONE and LEFT, including ACTION unless already ACTED."
-  (let* ((name (lambda (step) (format "fill %d" (car step))))
-         (steps (append (mapcar name left) (and action (not acted) (list action))))
-         (rest (if done steps (cdr steps))))
-    (when steps
-      (concat (if done (format "Already sent: %s" (mapconcat name done ", "))
-                (format "A dialog interrupted %s" (car steps)))
-              (and rest (format "; not done: %s" (string-join rest ", ")))))))
 
 (defun romacs-agent-browser--read-options (arguments default)
   "The `romacs-browser-read' options ARGUMENTS ask for with include, find,
@@ -138,14 +128,6 @@ include is \"none\"."
                      :textLimit (if limit (min (max 1 limit) romacs-agent-browser--text-limit) (cdr budgets))
                      :matchLimit romacs-agent-browser--match-limit :hrefLimit romacs-agent-browser--href-limit))))))
 
-(defun romacs-agent-browser--check-move (url go state)
-  "Refuse a move to URL, or GO in history, which a page's STATE cannot make."
-  (cond ((and url go) (user-error "Give url or go, not both"))
-        ((and (not url) (not (member go romacs-agent-browser--moves)))
-         (user-error "Give url, or go: %s" (string-join romacs-agent-browser--moves ", ")))
-        ((and (equal go "back") (not (plist-get state :can-go-back))) (user-error "There is no page to go back to"))
-        ((and (equal go "forward") (not (plist-get state :can-go-forward))) (user-error "There is no page to go forward to"))))
-
 (defun romacs-agent-browser--fill-value (value)
   "VALUE, a fill's JSON value, as the page takes it: a string, or a boolean."
   (cond ((stringp value) value)
@@ -154,34 +136,6 @@ include is \"none\"."
         (t (user-error "A field's value is a string, a number or a boolean: %S" value))))
 
 ;;;; Shaping (pure)
-
-(defun romacs-agent-browser--read-object (page state read)
-  "PAGE's READ (`romacs-browser-read''s) as an object, whether it loads
-as its STATE says; JSON null for what READ has as nil."
-  (romacs-agent-browser--with-read
-   (romacs-mcp--object "page" page "url" (romacs-agent-browser--clip-url (plist-get read :url))
-                       "title" (romacs-agent-browser--title (plist-get read :title) state)
-                       "loading" (if (plist-get state :loading) t :false))
-   read))
-
-(defun romacs-agent-browser--question-line (plist ok &optional text)
-  "The line that tells a page's question PLIST, answered OK or not, a
-prompt accepted with TEXT."
-  (format "%s: %s (%s)" (plist-get plist :type)
-          (or (plist-get plist :message) (plist-get plist :url) (plist-get plist :origin) "")
-          (cond ((not ok) "dismissed")
-                ((eq (plist-get plist :type) 'prompt) (format "accepted: %S" (or text "")))
-                (t "accepted"))))
-
-(defun romacs-agent-browser--question-answer (plist policy)
-  "Whether a hidden page answers its question PLIST yes, by POLICY, an
-act's dialog argument or nil: an alert and leaving a page yes, a confirm
-and a prompt as POLICY says, no by default, the rest no (a download is
-not asked)."
-  (pcase (plist-get plist :type)
-    ('alert t)
-    ('before-unload (not (equal policy "dismiss")))
-    ((or 'confirm 'prompt) (equal policy "accept"))))
 
 (defun romacs-agent-browser--idle (opened now limit)
   "The pages of OPENED, an alist (PAGE . LAST-USED), unused for LIMIT
@@ -193,12 +147,6 @@ seconds at NOW."
 (defun romacs-agent-browser--buffer (page)
   "The live buffer that owns PAGE, or nil."
   (romacs-browser-page-buffer page))
-
-(defun romacs-agent-browser--caller ()
-  "Who calls the current tool: its agent session's id, else its
-connection, else nil."
-  (let ((peer (plist-get romacs-mcp--active :peer)))
-    (or (and (processp peer) (process-get peer 'romacs-agent-session)) peer)))
 
 (defun romacs-agent-browser--seen ()
   "The pages the windows show, the one the user works in first."
@@ -224,11 +172,10 @@ only when DEAD."
     page))
 
 (defun romacs-agent-browser--keep (page buffer owner)
-  "Keep PAGE, owned by the hidden BUFFER, as OWNER's agent page: its
-buffer's end closes it, and it closes once unused for a while."
+  "Keep OWNER's hidden PAGE until BUFFER dies or the idle limit passes."
   (with-current-buffer buffer
     (add-hook 'kill-buffer-hook (lambda () (ignore-errors (romacs-browser-close-page page))) nil t))
-  (puthash page (cons buffer (float-time)) romacs-agent-browser--opened)
+  (romacs-agent-browser--set-hidden page buffer)
   (puthash page owner romacs-agent-browser--owners)
   (unless (timerp romacs-agent-browser--timer)
     (setq romacs-agent-browser--timer (run-with-timer 60 60 #'romacs-agent-browser--reap))))
@@ -240,7 +187,7 @@ buffer's end closes it, and it closes once unused for a while."
   (remhash page romacs-agent-browser--late)
   (remhash page romacs-agent-browser--last)
   (when-let* ((kept (gethash page romacs-agent-browser--opened)))
-    (remhash page romacs-agent-browser--opened)
+    (romacs-agent-browser--set-hidden page nil)
     (when (buffer-live-p (car kept)) (kill-buffer (car kept)))))
 
 (defun romacs-agent-browser--reap ()
@@ -276,50 +223,56 @@ page does, a download's where it goes too."
        (memq (plist-get plist :type) romacs-agent-browser--hidden-questions)
        t))
 
-(defun romacs-agent-browser--save (page plist)
-  "Save PAGE's download PLIST quietly or tell the agent why it was refused."
+(defun romacs-agent-browser--save (page plist watch)
+  "Save PAGE's download PLIST quietly, marking WATCH, or tell why it was refused."
   (require 'romacs-browser-downloads)
   (let ((id (plist-get plist :download))
         (prompt (plist-get plist :prompt)))
     (romacs-browser-downloads-quietly id)
     (condition-case err
         (let ((file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
-          (romacs-browser-answer prompt t (list file)))
+          (romacs-browser-answer prompt t (list file))
+          (when watch (romacs-agent-browser--put watch :requested t)))
       ((error quit)
+       (when watch (romacs-agent-browser--put watch :requested nil))
        (condition-case nil
            (romacs-browser-answer prompt nil)
          ((error quit) (romacs-browser-downloads-release id)))
        (romacs-agent-browser--tell page :questions (concat "Download refused: " (error-message-string err)))))))
 
 (defun romacs-agent-browser--claim-question (page plist)
-  "Answer PAGE's question PLIST when PAGE answers it itself, as the act
-waiting on PAGE says, and tell it in PAGE's next answer; else nil.  An
-act waiting on PAGE then waits a moment for a load to start, not more."
+  "Answer a hidden PAGE's question PLIST.  Only an act that has sent
+input may accept its dialogs.  Downloads have their own policy."
   (when (romacs-agent-browser--answers-p page plist)
-    (let ((watch (cl-find page romacs-agent-browser--watches :key #'car)))
+    (let* ((watch (romacs-agent-browser--owner page))
+           (w (cdr watch)) (act (eq (plist-get w :kind) 'act))
+           (old (and act (not (eq (plist-get w :input) 'sent)))))
       (if (eq (plist-get plist :type) 'download)
-          (romacs-agent-browser--save page plist)
-        (let ((ok (romacs-agent-browser--question-answer plist (plist-get (cdr watch) :question)))
-              (text (or (plist-get (cdr watch) :answer-text) (plist-get plist :default) "")))
+          (romacs-agent-browser--save page plist watch)
+        (let* ((ok (romacs-agent-browser--question-answer plist (if old "dismiss" (plist-get w :question))))
+               (text (or (plist-get w :answer-text) (plist-get plist :default) ""))
+               (line (romacs-agent-browser--question-line plist ok text)))
           (ignore-errors
             (romacs-browser-answer (plist-get plist :prompt) ok
                                    (and ok (eq (plist-get plist :type) 'prompt) (list text))))
-          (romacs-agent-browser--tell page :questions (romacs-agent-browser--question-line plist ok text))))
-      (when watch
-        (when (eq (plist-get (cdr watch) :kind) 'act)
-          (setcdr watch (plist-put (cdr watch) :until-start
-                                   (min (plist-get (cdr watch) :until-start)
-                                        (+ (float-time) romacs-agent-browser--answered-start)))))
-        (romacs-mcp-deferred-wake))
+          (if old
+              (progn
+                (romacs-agent-browser--later page nil (concat "before this act: " line))
+                (when (plist-get w :retry) (romacs-agent-browser--put watch :input 'ready)))
+            (romacs-agent-browser--tell page :questions line)
+            (when act
+              (romacs-agent-browser--put watch :until-start
+                                         (min (or (plist-get w :until-start) most-positive-fixnum)
+                                              (+ (float-time) romacs-agent-browser--answered-start)))))))
+      (when watch (romacs-mcp-deferred-wake))
       t)))
 
 (defun romacs-agent-browser--hear (page type plist)
-  "Tell the waits on PAGE its event TYPE with PLIST; forget it once closed.
-A page an agent opened, or one a tool waits on, tells the pages it opens
-and the downloads it starts; a download's later changes tell nothing,
-and its id is forgotten once it ends."
+  "Tell the current owner of PAGE its event TYPE with PLIST; forget it once closed.
+Report popups and the first path of each download on an agent page or
+a watched page.  Forget the download id when the download ends."
   (when (eq type 'closed) (romacs-agent-browser--forget page))
-  (let* ((told (or (gethash page romacs-agent-browser--owners) (cl-find page romacs-agent-browser--watches :key #'car)))
+  (let* ((told (or (gethash page romacs-agent-browser--owners) (romacs-agent-browser--owner page)))
          (id (plist-get plist :download))
          (started (and (eq type 'download) (not (member (plist-get plist :path) '(nil "")))
                        (not (gethash id romacs-agent-browser--downloads)))))
@@ -338,72 +291,79 @@ and its id is forgotten once it ends."
       (remhash id romacs-agent-browser--downloads))
     (unless (or (and (eq type 'prompt) (romacs-agent-browser--answers-p page plist))
                 (and (eq type 'download) (not started)))
-      (let ((woken nil))
-        (dolist (watch romacs-agent-browser--watches)
-          (when (eql (car watch) page)
-            (setcdr watch (romacs-agent-browser--heard (cdr watch) type plist))
-            (setq woken t)))
-        (when woken (romacs-mcp-deferred-wake))))))
+      (when-let* ((watch (romacs-agent-browser--owner page)))
+        (setcdr watch (romacs-agent-browser--heard (cdr watch) type plist)))
+      (when (assq page romacs-agent-browser--watches) (romacs-mcp-deferred-wake)))))
+
+(defun romacs-agent-browser--claim-mail (page _plist)
+  "Claim a mail link on PAGE while an agent acts there or navigates it."
+  (plist-get (cdr (romacs-agent-browser--owner page)) :claim-mail))
 
 (defun romacs-agent-browser--listen ()
   "Hear the pages' events, keep what agents' hidden pages open hidden,
 and answer their questions."
   (add-hook 'romacs-browser-page-functions #'romacs-agent-browser--hear)
+  (add-hook 'romacs-browser-mailto-claim-functions #'romacs-agent-browser--claim-mail)
   (add-hook 'romacs-browser-popup-claim-functions #'romacs-agent-browser--claim)
   (add-hook 'romacs-browser-dialogs-claim-functions #'romacs-agent-browser--claim-question))
 
 (defun romacs-agent-browser--show (page)
-  "Make PAGE's buffer a browser buffer and show it beside what the user
-is in; the refs it gave stay."
+  "Show PAGE in a browser buffer beside the user's window, keeping its refs."
   (require 'romacs-browser-show)
   (when (romacs-browser-show-page-in-buffer (romacs-agent-browser--buffer page))
-    (remhash page romacs-agent-browser--opened)))
+    (romacs-agent-browser--set-hidden page nil)))
 
 ;;;; The tools' work
 
 (defun romacs-agent-browser--preview (name owner)
-  "Find OWNER's live preview NAME."
+  "Find OWNER's preview NAME while its buffer still owns it."
   (when name
     (unless (and (stringp name) (string-match-p "[^[:space:]]" name))
       (user-error "Give preview a nonempty name"))
-    (cl-loop for page being the hash-keys of romacs-agent-browser--previews
-             when (and (equal name (gethash page romacs-agent-browser--previews))
-                       (equal owner (gethash page romacs-agent-browser--owners))
-                       (romacs-agent-browser--buffer page)
-                       (let ((state (romacs-agent-browser--state page)))
-                         (and state (not (plist-get state :dead)))))
+    (cl-loop for page being the hash-keys of romacs-agent-browser--previews using (hash-values label)
+             when (and (equal name label) (equal owner (gethash page romacs-agent-browser--owners))
+                       (when-let* ((buffer (romacs-agent-browser--buffer page)))
+                         (eq page (buffer-local-value 'romacs-browser-page buffer))))
              return page)))
 
 (defun romacs-agent-browser--open (arguments)
   "Open or update the page ARGUMENTS name."
   (require 'romacs-browser-read)
+  (require 'romacs-browser-url)
   (let* ((name (romacs-mcp-arg arguments "preview"))
          (owner (romacs-agent-browser--caller))
-         (show (eq (romacs-mcp-arg arguments "show") t)))
-    (if-let* ((page (romacs-agent-browser--preview name owner))
-              (move (copy-hash-table arguments)))
-        (progn
+         (show (eq (romacs-mcp-arg arguments "show") t))
+         (page (romacs-agent-browser--preview name owner))
+         (state (and page (romacs-agent-browser--state page))))
+    (if (and state (not (plist-get state :dead)))
+        (let ((move (copy-hash-table arguments)))
           (puthash "page" page move)
           (romacs-agent-browser--navigate move show))
-      (romacs-agent-browser--create arguments name owner show))))
+      (romacs-agent-browser--create arguments name owner show (and state page)))))
 
-(defun romacs-agent-browser--create (arguments name owner show)
-  "Open ARGUMENTS for OWNER with preview NAME and visibility SHOW."
-  (require 'romacs-browser-url)
+(defun romacs-agent-browser--create (arguments name owner show dead)
+  "Open ARGUMENTS for OWNER, replacing DEAD in place if shown."
   (let* ((url (romacs-browser-url-from-input (romacs-mcp-arg arguments "url")))
          (read (romacs-agent-browser--read-options arguments nil))
-         (buffer (generate-new-buffer " *agent web*"))
-         (page (condition-case err (romacs-browser-open-page url buffer)
-                 (error (kill-buffer buffer) (signal (car err) (cdr err))))))
-    (when name (puthash page name romacs-agent-browser--previews))
-    (romacs-agent-browser--keep page buffer owner)
+         ;; A reopened preview no window shows stays outside hidden pages and asks the user, like a buried live one.
+         (reuse (and dead (not (gethash dead romacs-agent-browser--opened)) (romacs-agent-browser--buffer dead)))
+         (buffer (or reuse (generate-new-buffer " *agent web*")))
+         (inhibit-quit t) watch page)
     (romacs-agent-browser--listen)
-    (let ((watch (romacs-agent-browser--watch page 'session nil :read read
-                                              :new-document (romacs-agent-browser--new-document-p url nil)
-                                              :label "browser_open")))
-      (condition-case err (when show (romacs-agent-browser--show page))
-        ((error quit) (romacs-agent-browser--unwatch watch) (signal (car err) (cdr err))))
-      (romacs-agent-browser--wait watch))))
+    (unwind-protect
+        (let ((setup (lambda (id)
+                       (setq watch (romacs-agent-browser--watch id 'session nil :read read :label "browser_open"
+                                                                :new-document (romacs-agent-browser--new-document-p url nil)))
+                       (when name (puthash id name romacs-agent-browser--previews))
+                       (if reuse (puthash id owner romacs-agent-browser--owners)
+                         (romacs-agent-browser--keep id buffer owner))
+                       (when dead (romacs-agent-browser--forget dead)))))
+          (setq page (if reuse (with-current-buffer buffer (romacs-browser-reopen url setup))
+                       (romacs-browser-open-page url buffer nil nil nil setup))))
+      (unless page
+        (when watch (romacs-agent-browser--unwatch watch))
+        (unless reuse (kill-buffer buffer))))
+    (romacs-agent-browser--wait watch (and show (lambda () (romacs-agent-browser--show page))))))
 
 (defun romacs-agent-browser--pages (_arguments)
   "The pages there are: the user's browser buffers' and agents'."
@@ -422,35 +382,37 @@ is in; the refs it gave stay."
                                 "mine" (if (equal (gethash page romacs-agent-browser--owners 'nobody) caller) t :false)
                                 "dead" (if (plist-get state :dead) t :false)))))))
 
-(defun romacs-agent-browser--snapshot-answer (page result)
-  "Return PAGE's RESULT with any late events since the last answer."
-  (let ((answer (romacs-agent-browser--read-object page (romacs-browser-page-state page) result))
-        (earlier (romacs-agent-browser--take-late page)))
+(defun romacs-agent-browser--snapshot-answer (page result wanted)
+  "Return PAGE's RESULT with late events only if still WANTED."
+  (let ((answer (romacs-agent-browser--read-object page (romacs-agent-browser--state page) result))
+        (earlier (and (funcall wanted) (romacs-agent-browser--take-late page))))
     (when earlier (puthash "earlier" (string-join earlier "\n") answer))
     answer))
 
-(defun romacs-agent-browser--found-p (result)
-  "Whether RESULT has a matching element or all the requested words."
-  (and (not (plist-get result :error))
-       (or (> (or (plist-get result :elementCount) 0) 0)
-           (and (not (plist-get result :matchBy)) (> (or (plist-get result :matchCount) 0) 0)))))
-
 (defun romacs-agent-browser--await-match (page read ms)
-  "Defer PAGE's READ until it matches or MS milliseconds elapse."
-  (let* ((next (float-time))
-         (end (+ next (/ ms 1000.0))))
-    (romacs-mcp-defer
+  "Defer PAGE's READ, retrying a find for up to MS milliseconds."
+  (let* ((next (float-time)) (end (+ next (if (zerop ms) 10 (/ ms 1000.0))))
+         (wanted (romacs-mcp-call-wanted-function)) last)
+    (romacs-agent-browser--after-acts
+     (list page) end
      (lambda ()
-       (when (>= (float-time) next)
-         (let ((result (romacs-browser-read page read romacs-agent-browser--read-seconds)))
-           (cond ((romacs-agent-browser--found-p result)
-                  (list (romacs-agent-browser--snapshot-answer page result)))
-                 ((>= (float-time) end)
-                  (list (romacs-agent-browser--snapshot-answer page (plist-put result :timedOut t))))
-                 (t (setq next (min end (+ (float-time) romacs-agent-browser--look-again)))
-                    (romacs-mcp-deferred-retime next)
-                    nil)))))
-     next)))
+       (if (zerop ms)
+           (let ((result (condition-case nil
+                             (romacs-browser-read page read (max 0.001 (- end (float-time))))
+                           (romacs-browser-asking
+                            (list :error (or (romacs-agent-browser--question-note page)
+                                             "A page question interrupted the read. Try browser_snapshot."))))))
+             (list (romacs-agent-browser--snapshot-answer page result wanted)))
+         (let* ((now (float-time)) (gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
+           (when (or gone (>= now next))
+             (let* ((timeout (romacs-agent-browser--look-time end now romacs-agent-browser--read-seconds))
+                    (result (unless gone (romacs-agent-browser--attempt #'romacs-browser-read page read timeout))))
+               (setq gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page)))
+               (when (and (consp result) (keywordp (car result))) (setq last result))
+               (pcase (romacs-agent-browser--match-step result last gone end (float-time) now)
+                 (`(finish ,value) (list (romacs-agent-browser--snapshot-answer page value wanted)))
+                 (`(failed ,type . ,args) (signal type args))
+                 (`(retry ,at) (setq next at) (romacs-mcp-deferred-retime at) nil))))))))))
 
 (defun romacs-agent-browser--snapshot (arguments)
   "Read the page ARGUMENTS name, optionally waiting for a find match."
@@ -459,9 +421,8 @@ is in; the refs it gave stay."
          (ms (or (romacs-mcp-arg arguments "waitMs") 0)))
     (when (eq read 'none) (user-error "include is what to read: none reads nothing"))
     (unless (and (natnump ms) (<= ms 10000)) (user-error "waitMs must be between 0 and 10000"))
-    (cond ((zerop ms) (romacs-agent-browser--snapshot-answer page (romacs-browser-read page read)))
-          ((not (plist-get read :find)) (user-error "waitMs needs find"))
-          (t (romacs-agent-browser--await-match page read ms)))))
+    (when (and (> ms 0) (not (plist-get read :find))) (user-error "waitMs needs find"))
+    (romacs-agent-browser--await-match page read ms)))
 
 (defun romacs-agent-browser--checked (ref did &optional value)
   "Return DID or report why REF refused the act with VALUE."
@@ -489,14 +450,23 @@ is in; the refs it gave stay."
 The page can still move focus in the milliseconds between this check and input."
   (romacs-agent-browser--checked ref (romacs-browser-read-ready page ref keys)))
 
+(defmacro romacs-agent-browser--after-input (&rest body)
+  "A refused call in BODY cannot undo the input already sent in this step."
+  `(condition-case problem
+       (progn ,@body)
+     (romacs-browser-asking
+      (signal 'romacs-browser-asking (list (cadr problem) 'partial)))))
+
 (defun romacs-agent-browser--fill-one (page ref value)
   "Set PAGE's field REF to VALUE and return its line."
   (let* ((did (romacs-agent-browser--act-on page ref 'fill value))
          (target (or (plist-get did :ref) ref)))
     (when (plist-get did :type)
-      (let ((before (plist-get (romacs-agent-browser--ready page target) :line)))
-        (romacs-browser-call page "Input.insertText" (list :text value) 5)
-        (setq did (romacs-browser-read-state page target))
+      (let ((before (romacs-agent-browser--after-input
+                      (plist-get (romacs-agent-browser--ready page target) :line))))
+        (romacs-agent-browser--after-input
+          (romacs-browser-call page "Input.insertText" (list :text value) 5)
+          (setq did (romacs-browser-read-state page target)))
         (when (and (plist-get did :left) (equal (plist-get did :line) before))
           (user-error "Element %s shows no change. Focus moved during input to %s. Check the page before trying again"
                       target (plist-get did :left)))))
@@ -510,8 +480,9 @@ The page can still move focus in the milliseconds between this check and input."
                                        :windowsVirtualKeyCode code :modifiers modifiers)
                                  (and text (list :text text :unmodifiedText text)))
                          5)
-    (romacs-browser-call page "Input.dispatchKeyEvent"
-                         (list :type "keyUp" :key key :windowsVirtualKeyCode code :modifiers modifiers) 5)))
+    (romacs-agent-browser--after-input
+      (romacs-browser-call page "Input.dispatchKeyEvent"
+                           (list :type "keyUp" :key key :windowsVirtualKeyCode code :modifiers modifiers) 5))))
 
 (defun romacs-agent-browser--files (action files)
   "Validate FILES before any field changes for ACTION."
@@ -532,52 +503,92 @@ The page can still move focus in the milliseconds between this check and input."
               (list :note (format "Files selected: %d" (length files))))
     ("click" (romacs-agent-browser--act-on page ref 'click))
     ((or "type" "select") (list :fields (list (romacs-agent-browser--fill-one page ref text))))
-    ("press" (when ref
-               (romacs-agent-browser--act-on page ref 'focus)
-               (romacs-agent-browser--ready page ref t))
-             (dolist (press presses) (romacs-agent-browser--press page press)))))
+    ("press" (romacs-agent-browser--send-keys page ref text presses))))
+
+(defun romacs-agent-browser--send-keys (page ref text presses)
+  "Send PRESSES from TEXT to PAGE, focusing REF first when given.
+On interruption report only keys whose key-down was never sent."
+  (let ((left presses) sent)
+    (condition-case problem
+        (progn
+          (when ref
+            (romacs-agent-browser--act-on page ref 'focus)
+            (setq sent t)
+            (romacs-agent-browser--ready page ref t)
+            (setq ref nil))
+          (while left
+            (when sent (romacs-agent-browser--step-page (romacs-agent-browser--owner page)))
+            (romacs-agent-browser--press page (car left))
+            (pop left)
+            (setq sent t)))
+      (romacs-browser-asking
+       ;; A refused key-down is still due. A refused key-up is partial.
+       (let ((refused (eq (nth 2 problem) 'not-sent)))
+         (unless (or ref refused) (pop left))
+         (unless (or sent (and left (not refused))) (signal (car problem) (cdr problem)))
+         (signal 'romacs-browser-asking
+                 (list page 'partial
+                       (and left (key-description (vconcat (last (romacs-agent-browser-keys text) (length left))))))))))))
+
+(defun romacs-agent-browser--input (watch left action ref text presses files)
+  "Fill LEFT then perform ACTION on REF with TEXT, PRESSES and FILES for WATCH."
+  (let ((page (car watch)) (steps left) fields did acted asked keys)
+    (condition-case problem
+        (progn
+          (let* ((before (romacs-agent-browser--head page 1)) (state (romacs-agent-browser--state page)))
+            (romacs-agent-browser--put watch :before before :note nil :from (plist-get state :url)
+                                       :navigations (plist-get state :navigations) :input 'sent))
+          (while left
+            (push (romacs-agent-browser--fill-one (romacs-agent-browser--step-page watch) (caar left) (cdar left)) fields)
+            (pop left))
+          (romacs-agent-browser--put watch :since (float-time) :popped nil)
+          (when action
+            (romacs-agent-browser--put watch :until-start nil)
+            (romacs-agent-browser--step-page watch)
+            (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
+      (user-error
+       (unless fields (signal (car problem) (cdr problem)))
+       (user-error "%s. %s" (error-message-string problem)
+                   (romacs-agent-browser--stopped-note left action nil nil (seq-take steps (length fields)))))
+      (romacs-browser-asking
+       (setq asked (or (nth 2 problem) 'interrupted) keys (nth 3 problem))
+       (when (and (eq asked 'not-sent) (gethash page romacs-agent-browser--opened))
+         (unless fields (romacs-agent-browser--put watch :input 'refused))
+         (setq asked 'blocked)))
+      (quit
+       (unless (plist-get (cdr watch) :note)
+         (romacs-agent-browser--put watch :note (romacs-agent-browser--stopped-note left action nil 'quit)))
+       (signal 'quit nil)))
+    (romacs-agent-browser--put
+     watch :routes (plist-get did :routes) :new-document (plist-get did :loads)
+     :fields (append (nreverse fields) (plist-get did :fields))
+     :requested (if (plist-member (cdr watch) :requested) (plist-get (cdr watch) :requested) (plist-get did :downloads))
+     :not-sent (or (eq asked 'not-sent) (and (eq asked 'partial) (not (gethash page romacs-agent-browser--opened))))
+     :interrupted (and acted (eq asked 'interrupted) action)
+     :note (or (plist-get did :note) (and asked (romacs-agent-browser--stopped-note left action acted asked nil keys)))
+     :until-start (min (+ (float-time) (romacs-agent-browser--act-start action did asked))
+                       (or (plist-get (cdr watch) :until-start) most-positive-fixnum)))))
 
 (defun romacs-agent-browser--act (arguments)
-  "Fill the fields and do the act ARGUMENTS name, then report the result."
+  "Reserve the page for ARGUMENTS, then report the effects of the act."
   (let* ((page (romacs-agent-browser--page arguments))
          (action (romacs-mcp-arg arguments "action"))
          (ref (romacs-mcp-arg arguments "ref"))
          (text (romacs-mcp-arg arguments "text"))
-         (files (romacs-agent-browser--files action (romacs-mcp-arg arguments "files")))
+         (files (romacs-mcp-arg arguments "files"))
          (fill (romacs-mcp-arg arguments "fill"))
          (question (romacs-mcp-arg arguments "dialog")))
     (romacs-agent-browser--check-act action ref text fill question)
-    (let* ((steps (romacs-agent-browser--fill-steps fill)) (left steps)
-           (presses (and (equal action "press") (romacs-agent-browser--presses text)))
-           (read (romacs-agent-browser--read-options arguments nil)))
+    (let ((left (romacs-agent-browser--fill-steps fill))
+          (presses (and (equal action "press") (romacs-agent-browser--presses text)))
+          (read (romacs-agent-browser--read-options arguments nil)))
       (romacs-agent-browser--listen)
-      (let ((before (romacs-agent-browser--head page 1))
-            (since (float-time)) fields did acted asked)
-        (condition-case err
-            (progn
-              (while left
-                (push (romacs-agent-browser--fill-one page (caar left) (cdar left)) fields)
-                (pop left))
-              (setq since (float-time))
-              (when action (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
-          (romacs-browser-asking (setq asked t))
-          (user-error
-           (unless fields (signal (car err) (cdr err)))
-           (user-error "%s. %s" (error-message-string err)
-                       (romacs-agent-browser--stopped-note left action nil (seq-take steps (length fields))))))
-        (romacs-agent-browser--wait
-         (romacs-agent-browser--watch page 'act (romacs-agent-browser--act-start action did asked)
-                                      :before before :since since :question question
-                                      :answer-text (and (member action '(nil "click")) text)
-                                      :routes (plist-get did :routes) :new-document (plist-get did :loads)
-                                      :press (equal action "press") :read read
-                                      :label (if action (format "browser_act %s%s" action (if ref (format " %s" ref) ""))
-                                               "browser_act fill")
-                                      :fields (append (nreverse fields) (plist-get did :fields))
-                                      :note (let ((notes (delq nil (list (plist-get did :note)
-                                                                         (and asked (romacs-agent-browser--stopped-note
-                                                                                     left action acted))))))
-                                              (and notes (string-join notes ". ")))))))))
+      (romacs-agent-browser--admit
+       page 'act (lambda (watch)
+                   (romacs-agent-browser--input watch left action ref text presses (romacs-agent-browser--files action files)))
+       :caller (romacs-agent-browser--caller) :question question :answer-text (and (member action '(nil "click")) text)
+       :press (equal action "press") :read read
+       :label (format "browser_act %s%s" (or action "fill") (if ref (format " %s" ref) ""))))))
 
 (defun romacs-agent-browser--navigate (arguments &optional show)
   "Navigate as ARGUMENTS say, optionally SHOW the page first."
@@ -586,55 +597,39 @@ The page can still move focus in the milliseconds between this check and input."
          (url (romacs-mcp-arg arguments "url"))
          (go (romacs-mcp-arg arguments "go"))
          (read (romacs-agent-browser--read-options arguments nil))
-         (state (romacs-browser-page-state page))
-         (target (progn (romacs-agent-browser--check-move url go state)
-                        (and url (romacs-browser-url-from-input url))))
-         (previous (plist-get state :url))
-         (reload (and (romacs-mcp-arg arguments "preview") (equal target previous))))
-    (when show (romacs-agent-browser--show page))
+         (preview (romacs-mcp-arg arguments "preview"))
+         (target (progn (romacs-agent-browser--check-move url go nil)
+                        (and url (romacs-browser-url-from-input url)))))
     (romacs-agent-browser--listen)
-    (romacs-agent-browser--move page previous (unless reload target) (if reload "reload" go) read)))
+    (romacs-agent-browser--admit
+     page 'session (lambda (watch)
+                     (when show (romacs-agent-browser--show page))
+                     (romacs-agent-browser--move watch target go preview))
+     :read read :label (format "browser_navigate %s" (or (romacs-agent-browser--clip-url target) go)))))
 
 (defun romacs-agent-browser--show-tool (arguments)
   "Show the page ARGUMENTS name to the user."
   (let ((page (romacs-agent-browser--page arguments)))
-    (romacs-agent-browser--show page)
-    (romacs-agent-browser--answer-object page (romacs-agent-browser--state page) (romacs-agent-browser--head page)
-                                         nil nil nil nil)))
+    (romacs-agent-browser--after-acts
+     (list page) nil
+     (lambda ()
+       (romacs-agent-browser--show page)
+       (list (romacs-agent-browser--answer-object
+              page (romacs-agent-browser--state page) (romacs-agent-browser--head page) nil nil nil nil))))))
 
 (defun romacs-agent-browser--screenshot (arguments)
   "A PNG of what the page ARGUMENTS name shows: its file."
-  (let* ((page (romacs-agent-browser--page arguments))
-         (data (or (plist-get (romacs-browser-call page "Page.captureScreenshot" '(:format "png") 10) :data)
-                   (error "The page gave no picture")))
-         (file (make-temp-file "romacs-web-" nil ".png")))
-    (condition-case err
-        (let ((coding-system-for-write 'binary))
-          (write-region (base64-decode-string data) nil file nil 'silent))
-      (error (delete-file file) (signal (car err) (cdr err))))
-    (romacs-mcp--object "page" page "path" file)))
-
-(defun romacs-agent-browser--call (page method params timeout)
-  "Call the DevTools METHOD on PAGE with PARAMS, an object, and return its
-result as one, waiting TIMEOUT seconds at most."
-  (json-parse-string (romacs-browser--call page method (romacs-browser-json params) timeout)
-                     :object-type 'hash-table :null-object :null :false-object :false))
+  (let ((page (romacs-agent-browser--page arguments)))
+    (romacs-agent-browser--call page "Page.captureScreenshot" '(:format "png") 10
+                                (lambda (reply) (romacs-agent-browser--picture page reply)))))
 
 (defun romacs-agent-browser--eval (arguments)
   "The value of the page's script ARGUMENTS give."
-  (let* ((page (romacs-agent-browser--page arguments))
-         (reply (romacs-agent-browser--call
-                 page "Runtime.evaluate"
-                 (romacs-mcp--object "expression" (romacs-mcp-arg arguments "expression")
-                                     "returnByValue" t "awaitPromise" t "userGesture" t)
-                 10))
-         (thrown (gethash "exceptionDetails" reply))
-         (result (gethash "result" reply)))
-    (when thrown
-      (user-error "The script threw: %s" (let ((exception (gethash "exception" thrown)))
-                                           (or (and (hash-table-p exception) (gethash "description" exception))
-                                               (gethash "text" thrown)))))
-    (romacs-mcp--object "value" (or (gethash "unserializableValue" result) (gethash "value" result :null)))))
+  (romacs-agent-browser--call
+   (romacs-agent-browser--page arguments) "Runtime.evaluate"
+   (romacs-mcp--object "expression" (romacs-mcp-arg arguments "expression")
+                       "returnByValue" t "awaitPromise" t "userGesture" t)
+   10 #'romacs-agent-browser--eval-answer))
 
 (defun romacs-agent-browser--cdp (arguments)
   "The result of the DevTools call ARGUMENTS give."
@@ -659,12 +654,16 @@ result as one, waiting TIMEOUT seconds at most."
 unless all are there."
   (let ((many (romacs-mcp-arg arguments "pages"))
         (pages (romacs-agent-browser--close-pages arguments)))
-    (dolist (page pages)
-      (when-let* ((buffer (romacs-agent-browser--buffer page))) (kill-buffer buffer))
-      (romacs-agent-browser--forget page))
-    (if many
-        (romacs-mcp--object "pages" (vconcat pages) "closed" t)
-      (romacs-mcp--object "page" (car pages) "closed" t))))
+    (romacs-agent-browser--after-acts
+     pages nil
+     (lambda ()
+       (dolist (page pages)
+         (when-let* ((buffer (romacs-agent-browser--buffer page))) (kill-buffer buffer))
+         (romacs-agent-browser--forget page))
+       (list (if many
+                 (romacs-mcp--object "pages" (vconcat pages) "closed" t)
+               (romacs-mcp--object "page" (car pages) "closed" t))))
+     nil (null (cdr pages)))))
 
 ;;;; The tools
 
@@ -690,7 +689,7 @@ unless all are there."
 
 (defconst romacs-agent-browser--inline
   "The answer reads the page too when include, find or section is given, as browser_snapshot does (include none reads nothing); else an answer about a new document has its outline, and one about a dialog it opened the elements, the dialog's \
-first; dialog names the dialog open. Anything a page did after an earlier answer comes as earlier: what it did, after which answer. "
+first; dialog names the dialog open. If a page is still loading after 30 s, the answer skips the read. Use browser_snapshot to read what is available. Anything a page did after an earlier answer comes as earlier: what it did, after which answer. "
   "How a tool's description says its answer reads the page.")
 
 (romacs-mcp-register-instance-tool "browser_open"
@@ -779,12 +778,12 @@ take over (a captcha, a login). Once shown it is theirs, as any browser buffer. 
 
 (romacs-mcp-register-instance-tool "browser_eval"
   (concat "The JSON value of a JavaScript expression in a page, a promise's once it settles; NaN, Infinity, -0 \
-and big integers as their text. " romacs-agent-browser--which)
+and big integers as their text. Await one call before sending another that depends on it. " romacs-agent-browser--which)
   '(("page" . "integer") ("expression" . "string")) '("expression") #'romacs-agent-browser--eval)
 
 (romacs-mcp-register-instance-tool "browser_cdp"
   (concat "Call a Chrome DevTools Protocol method on a page with params, and answer its result. "
-          romacs-agent-browser--which)
+          "Await one call before sending another that depends on it. " romacs-agent-browser--which)
   '(("page" . "integer") ("method" . "string") ("params" . "object")) '("method") #'romacs-agent-browser--cdp)
 
 (romacs-mcp-register-instance-tool "browser_close"

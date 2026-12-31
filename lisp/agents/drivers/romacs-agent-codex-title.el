@@ -8,7 +8,7 @@
 ;;; Code:
 
 (require 'romacs-agent-driver)
-(require 'romacs-agent-attach)
+(require 'romacs-agent-line)
 
 (defcustom romacs-agent-codex-auto-title t
   "Ask Codex to name new, automatically titled threads.

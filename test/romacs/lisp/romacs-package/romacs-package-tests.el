@@ -238,6 +238,18 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (should (string-search (string tabulated-list-gui-sort-indicator-asc) (nth 2 header-line-format)))
       (should (string-search "Version" (nth 2 header-line-format))))))
 
+(ert-deftest romacs-package-menu-colours-only-the-status ()
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (package-menu-mode)
+      (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 120)))
+        (package-menu--generate nil '(simple-single)))
+      (dolist (cell '(("available" . package-status-available) ("1.3" . romacs-ui-row-muted)
+                      ("test" . romacs-ui-row-muted)))
+        (goto-char (point-min))
+        (search-forward (car cell))
+        (should (eq (get-text-property (1- (point)) 'font-lock-face) (cdr cell)))))))
+
 (ert-deftest romacs-package-menu-narrow-window-keeps-the-description ()
   (romacs-package-tests--with-archive
     (with-temp-buffer

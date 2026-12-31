@@ -578,17 +578,17 @@ line: the name's icon, lock and box, and the gaps between them.")
 
 (defun library-ui--keys ()
   "The commands the header line gives the keys of, as `romacs-key-hints' has them."
-  (cond ((romacs-desktop-view-recipe) '((library-ui-refresh . "refresh") (quit-window . "quit")))
+  (cond ((romacs-desktop-view-recipe) '((library-ui-refresh . "refresh") (quit-window . "close view")))
         ((library-ui--results-p)
          `((library-ui-open . "open") (library-ui-filter . "search")
            (library-ui-home . "home") (library-ui-toggle-preview . ,(if library-ui--telling "hide preview" "preview"))
-           (quit-window . "quit")))
+           (quit-window . "close view")))
         ((library-ui--empty-p)
          `((romacs-page-open . "open") (library-ui-add . "add")
            ,@(unless (library-refreshing-p) '((library-ui-refresh . "refresh")))
-           (quit-window . "quit")))
+           (quit-window . "close view")))
         (t '((romacs-page-open . "open") (library-ui-filter . "search")
-             (library-ui-refresh . "refresh") (quit-window . "quit")))))
+             (library-ui-refresh . "refresh") (quit-window . "close view")))))
 
 (defun library-ui--header ()
   "The header line: the search once it is out of sight, and the keys to know,

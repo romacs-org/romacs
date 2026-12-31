@@ -1,0 +1,1 @@
+save-excursion compiles to one native save and one native restore, which also restores the point of the window it began in.

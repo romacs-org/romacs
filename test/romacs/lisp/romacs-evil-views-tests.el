@@ -141,34 +141,29 @@
 (ert-deftest romacs-evil-views-mail-views ()
   "Mail views get j/k and leader, move jump/tag to J/K, and keep Sync on G."
   (romacs-evil-views-tests--in-vim
-    (with-temp-buffer
-      (romacs-mail-home-mode)
-      (should romacs-evil-views--active)
-      (should (eq (key-binding "j") 'romacs-page-down))
-      (should (eq (key-binding "k") 'romacs-page-up))
-      (should (eq (key-binding "J") 'romacs-mail-jump))
-      (should-not (eq (key-binding "K") 'romacs-mail-tag-jump))
-      (should (eq (key-binding "g") 'romacs-mail-home-refresh))
-      (should (eq (key-binding "G") 'romacs-mail-sync))
-      (should (eq (key-binding (kbd "SPC f f")) 'find-file)))
-    (dolist (spec '((romacs-mail-search-mode romacs-list-next romacs-list-previous
-                     romacs-mail-search-refresh romacs-list-rows-first)
-                    (romacs-mail-tree-mode romacs-list-next romacs-list-previous
-                     romacs-mail-tree-refresh romacs-list-rows-first)
-                    (romacs-mail-show-mode next-line previous-line
-                     romacs-mail-show-refresh beginning-of-buffer)))
-      (pcase-let ((`(,mode ,down ,up ,refresh ,first) spec))
-        (with-temp-buffer
-          (funcall mode)
-          (should romacs-evil-views--active)
-          (should (eq (key-binding "j") down))
-          (should (eq (key-binding "k") up))
-          (should (eq (key-binding "J") 'romacs-mail-jump))
+    (pcase-dolist (`(,mode ,down ,up ,refresh ,first)
+                   '((romacs-mail-home-mode romacs-page-down romacs-page-up romacs-mail-home-refresh nil)
+                     (romacs-mail-search-mode romacs-list-next romacs-list-previous
+                                              romacs-mail-search-refresh romacs-list-rows-first)
+                     (romacs-mail-tree-mode romacs-list-next romacs-list-previous
+                                            romacs-mail-tree-refresh romacs-list-rows-first)
+                     (romacs-mail-show-mode next-line previous-line romacs-mail-show-refresh beginning-of-buffer)))
+      (with-temp-buffer
+        (funcall mode)
+        (should romacs-evil-views--active)
+        (should (eq (key-binding "j") down))
+        (should (eq (key-binding "k") up))
+        (should (eq (key-binding "J") 'romacs-mail-jump))
+        (should (eq (key-binding "g") refresh))
+        (should (eq (key-binding "G") 'romacs-mail-sync))
+        (should (eq (key-binding (kbd "SPC f f")) 'find-file))
+        (if (eq mode 'romacs-mail-home-mode)
+            (progn
+              (should (eq (key-binding "h") 'romacs-page-left))
+              (should (eq (key-binding "l") 'romacs-page-right))
+              (should-not (eq (key-binding "K") 'romacs-mail-tag-jump)))
           (should (eq (key-binding "K") 'romacs-mail-tag-jump))
-          (should (eq (key-binding "g") refresh))
-          (should (eq (key-binding "G") 'romacs-mail-sync))
           (should (eq (key-binding "<") first))
-          (should (eq (key-binding (kbd "SPC f f")) 'find-file))
           (should (equal (substitute-command-keys "\\[romacs-mail-jump]") "J"))
           (should (equal (substitute-command-keys "\\[romacs-mail-tag-jump]") "K")))))))
 
@@ -178,17 +173,21 @@
     (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode romacs-mail-show-mode))
       (with-temp-buffer
         (funcall mode)
-        (let (shown)
-          (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq shown map))))
-            (call-interactively (key-binding "?")))
-          (should (eq (keymap-lookup shown "J") 'romacs-mail-jump))
-          (unless (eq mode 'romacs-mail-home-mode)
-            (should (eq (keymap-lookup shown "K") 'romacs-mail-tag-jump)))
-          (should (eq (keymap-lookup shown "G") 'romacs-mail-sync))
-          (pcase-dolist (`(,key . ,label) '(("?" . "Keys") ("g" . "Refresh") ("G" . "Sync")))
-            (let ((entry (romacs-evil-views-tests--menu-entry shown key)))
-              (should (equal (plist-get entry :description) label))
-              (should (equal (romacs-key-hint-key (plist-get entry :command)) (vconcat (kbd key)))))))))))
+        (cl-letf (((symbol-function 'keymap-popup) #'identity)
+                  (romacs-mode-menu--modes (cons (make-hash-table) (cdr romacs-mode-menu--modes))))
+          (let ((shown (call-interactively (key-binding "?"))))
+            (romacs-mode-menu-register mode (define-keymap "z" #'ignore))
+            (let ((full (call-interactively (key-binding (if (eq mode 'romacs-mail-home-mode) "H" "h")))))
+              (should (keymapp full))
+              (should-not (eq (keymap-lookup full "z") 'ignore))
+              (should (eq (keymap-lookup full "J") 'romacs-mail-jump)))
+            (should (eq (keymap-lookup shown "J") 'romacs-mail-jump))
+            (unless (eq mode 'romacs-mail-home-mode) (should (eq (keymap-lookup shown "K") 'romacs-mail-tag-jump)))
+            (should (eq (keymap-lookup shown "G") 'romacs-mail-sync))
+            (pcase-dolist (`(,key . ,label) '(("?" . "Keys") ("g" . "Refresh") ("G" . "Sync")))
+              (let ((entry (romacs-evil-views-tests--menu-entry shown key)))
+                (should (equal (plist-get entry :description) label))
+                (should (equal (romacs-key-hint-key (plist-get entry :command)) (vconcat (kbd key))))))))))))
 
 (ert-deftest romacs-evil-views-agent-views ()
   "Agent board and limits views gain list navigation and move Stop to K."
@@ -587,19 +586,20 @@
   "Mode menus compose the active view keys over native bindings."
   (romacs-evil-views-tests--with (dired status)
     (romacs-set-editing-style 'vim)
-    (let (shown)
-      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq shown map))))
-        (with-current-buffer status
-          (call-interactively (key-binding "h"))
-          (should (eq (keymap-lookup shown "k") 'previous-line))
-          (should (eq (keymap-lookup shown "x") 'vc-status-discard)))
-        (with-current-buffer dired
-          (setq shown nil)
-          (call-interactively (key-binding " m"))
-          (should (keymapp shown))
-          (should (eq (keymap-lookup shown "j") 'dired-next-line))
-          (should (eq (keymap-lookup shown "k") 'dired-previous-line))
-          (should (eq (keymap-lookup shown "C-x C-q") 'dired-toggle-read-only)))))))
+    (cl-letf (((symbol-function 'keymap-popup) #'identity)
+              (romacs-mode-menu--modes (cons (make-hash-table) (cdr romacs-mode-menu--modes))))
+      (romacs-mode-menu-register 'vc-status-mode (define-keymap "z" #'ignore))
+      (with-current-buffer status
+        (let ((full (call-interactively (key-binding "h"))))
+          (should (eq (keymap-lookup full "z") (keymap-lookup (current-local-map) "z")))
+          (should (eq (keymap-lookup full "k") 'previous-line))
+          (should (eq (keymap-lookup full "x") 'vc-status-discard))))
+      (with-current-buffer dired
+        (let ((files (call-interactively (key-binding " m"))))
+          (should (keymapp files))
+          (should (eq (keymap-lookup files "j") 'dired-next-line))
+          (should (eq (keymap-lookup files "k") 'dired-previous-line))
+          (should (eq (keymap-lookup files "C-x C-q") 'dired-toggle-read-only)))))))
 
 (defvar romacs-evil-views-tests--minor-mode nil
   "Test minor mode used to verify native collision preservation.")

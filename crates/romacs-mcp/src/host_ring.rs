@@ -506,6 +506,10 @@ impl RingStore {
         Ok(store)
     }
 
+    pub fn host_run(&self) -> &str {
+        &self.status.host_run
+    }
+
     pub fn session_dir(&self) -> &Path {
         &self.status.dir
     }
@@ -563,7 +567,9 @@ impl RingStore {
             "lastTurnCut": status["lastTurnCut"],
             "lastRequest": self.status.last_request,
         });
-        if !harness {
+        if harness {
+            ack["hostRun"] = json!(self.host_run());
+        } else {
             ack["notesOnly"] = json!(true);
         }
         ack

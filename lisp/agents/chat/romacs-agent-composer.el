@@ -596,9 +596,11 @@ window hooks run, each frame in turn is the selected one.")
 (defun romacs-agent-composer--chat-foot (chat width)
   "The foot of CHAT's composer, WIDTH columns wide."
   (when (buffer-live-p chat)
-    (let ((comp (buffer-local-value 'romacs-agent-log--composer chat)))
+    (let ((comp (buffer-local-value 'romacs-agent-log--composer chat))
+          ;; The keys are of the question that waits, if any.
+          (asked (romacs-layer-question-reads-p)))
       (with-current-buffer (if (buffer-live-p comp) comp chat)
-        (if-let* ((keys (romacs-attach-edit-keys)))
+        (if-let* (((not asked)) (keys (romacs-attach-edit-keys)))
             (romacs-agent-composer--keys-foot keys width)
           (romacs-agent-composer--foot
            (buffer-local-value 'romacs-agent-log--session chat) width
@@ -610,7 +612,7 @@ window hooks run, each frame in turn is the selected one.")
            :slash (and (buffer-live-p comp) (romacs-agent-composer-slash-match comp))
            :fx (buffer-local-value 'romacs-agent-composer--fx chat)
            :menu (and (buffer-live-p comp) romacs-agent-complete-ui--hint)
-           :away (not romacs-agent-composer--focused)))))))
+           :away (or asked (not romacs-agent-composer--focused))))))))
 
 (defun romacs-agent-composer-refresh-foot (chat)
   "Say anew what CHAT's floating composer is: its foot, rim and placeholder."
@@ -620,6 +622,12 @@ window hooks run, each frame in turn is the selected one.")
         (setf (romacs-input-session-placeholder s) placeholder)
         (romacs-input-sync-placeholder (romacs-input-session-buffer s) (romacs-input-session-start-ov s) placeholder)))
     (romacs-input-refresh-foot s)))
+
+(defun romacs-agent-composer--question ()
+  "Draw the foot of the selected composer anew: a question starts or has ended."
+  (when-let* ((chat (buffer-local-value 'romacs-agent-composer--chat (window-buffer))) ((buffer-live-p chat)))
+    (romacs-agent-composer-refresh-foot chat)))
+(add-hook 'romacs-layer-question-hook #'romacs-agent-composer--question)
 
 (defun romacs-agent-composer-fit (comp &optional window force)
   "Position and size COMP's glass layer at the bottom of WINDOW."

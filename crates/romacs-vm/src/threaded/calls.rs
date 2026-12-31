@@ -135,7 +135,12 @@ pub(super) fn direct_generic(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
     }
     // Direct closures always resolve/refresh here: `direct` already checked the
     // cached `world_version`, and `invoke` would miss when it is stale or zero.
-    if target.tag_is(4) {
+    // A primitive does while its site's stamp is not current: `invoke` would
+    // enter it by its target and leave `direct` missing on every later call.
+    // A redefined kernel's miss (`direct_miss`) comes here on every call: its
+    // stamp starts at zero and goes stale like any other, and while it is
+    // current `invoke` enters the primitive by its target.
+    if target.tag_is(4) || en.entries[pc.site()].world_version != en.vm.world_version {
         return resolve_entry(e, pc, target, start, argc);
     }
     invoke_out(e, pc, target, start, argc)

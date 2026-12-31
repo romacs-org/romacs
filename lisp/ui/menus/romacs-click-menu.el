@@ -36,7 +36,7 @@
 `below' an edge past which a menu taller than its room goes on."
   :type '(alist :key-type symbol :value-type string))
 
-(defface romacs-click-menu-row '((t :inherit romacs-complete-current))
+(defface romacs-click-menu-row '((t :inherit romacs-layer-selection :extend t))
   "The row the keys act on.")
 
 (defface romacs-click-menu-disabled '((t :inherit romacs-popup-dim))
@@ -163,15 +163,15 @@ nobody can choose, or a rule, \"--\" or nil."
 (defun romacs-click-menu--tail (row)
   "What stands at ROW's right: its keys, or the sign of a submenu."
   (pcase (romacs-click-menu-row-kind row)
-    ('submenu (propertize (alist-get 'submenu romacs-click-menu-glyphs "") 'face 'romacs-popup-dim))
+    ('submenu (propertize (alist-get 'submenu romacs-click-menu-glyphs "") 'face 'romacs-complete-note))
     (_ (propertize (or (romacs-click-menu-row-keys row) "")
-                   'face (if (romacs-click-menu-row-enabled row) 'romacs-popup-also 'romacs-click-menu-disabled)))))
+                   'face (if (romacs-click-menu-row-enabled row) 'romacs-complete-note 'romacs-click-menu-disabled)))))
 
 (defun romacs-click-menu--head (row marks)
   "ROW's own words, after a margin and, where MARKS, its state."
   (propertize (concat " " (romacs-click-menu--mark row marks) (romacs-click-menu-row-label row))
               'face (cond ((eq (romacs-click-menu-row-kind row) 'title) 'romacs-popup-title)
-                          ((romacs-click-menu-row-enabled row) 'romacs-popup-description)
+                          ((romacs-click-menu-row-enabled row) 'romacs-complete-name)
                           (t 'romacs-click-menu-disabled))))
 
 (defun romacs-click-menu--measured (row marks)

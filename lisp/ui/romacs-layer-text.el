@@ -231,9 +231,24 @@ Each is as `romacs-layer--box' has it."
 (defvar romacs-layer--question nil
   "The question the next key answers, or nil.  Its toast stays, on top.")
 
+(defvar romacs-layer--question-depths (make-hash-table :test #'eq :weakness 'key)
+  "The `recursion-depth' each question was asked at, by its very string.")
+
 (defun romacs-layer--ask (text)
-  "Make TEXT the question the next key answers, and return the last one."
+  "Make TEXT the question the next key answers, and return the last one.
+Asked again, that very string is still of the depth it was first asked at."
+  (when (and text (not (gethash text romacs-layer--question-depths)))
+    (puthash text (recursion-depth) romacs-layer--question-depths))
   (prog1 romacs-layer--question (setq romacs-layer--question text)))
+
+(defun romacs-layer-question-reads-p ()
+  "Whether the next key is the question's, not of a prompt or edit begun since."
+  (and romacs-layer--question
+       (eql (gethash romacs-layer--question romacs-layer--question-depths) (recursion-depth))))
+
+(defvar romacs-layer-question-hook nil
+  "Run when a question by key shows, again or anew, and when it has ended.
+`romacs-layer-question-reads-p' then says whether one has the next key.")
 
 (defun romacs-layer--question-p (toast)
   "Whether TOAST shows the question the next key answers."

@@ -433,6 +433,11 @@ In Lisp, check (romacs-agent-summary ID) for nil before reading romacs-agent-sum
   "Whether SESSION is a copy for replaying a recorded conversation."
   (gethash session romacs-agent--copies))
 
+(defun romacs-agent--mark-copy (session)
+  "Say SESSION is a copy (`romacs-agent--replay-copy-p'), and return it."
+  (puthash session t romacs-agent--copies)
+  session)
+
 (defun romacs-agent--without (options keys)
   "OPTIONS, a plist, without KEYS."
   (cl-loop for (key value) on options by #'cddr unless (memq key keys) append (list key value)))

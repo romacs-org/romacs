@@ -31,7 +31,7 @@ fn private_creation_failure_keeps_a_retryable_page_and_settles_only_its_waiters(
     service.set_hidden(page, false).unwrap();
     service.set_watched(page, true).unwrap();
     service.focus(page, true).unwrap();
-    let events = service.take_events();
+    let events = service.take_events(false);
     assert_eq!(events.iter().map(|e| (e.page, e.kind)).collect::<Vec<_>>(),
                [(page, BrowserEventKind::State), (page, BrowserEventKind::StartFailed)]);
     let reason = events[1].message.as_deref().unwrap();
@@ -96,7 +96,7 @@ fn legacy_start_refuses_only_private_pages_and_wakes_their_waiters() {
     service.shared.mirror().apply(proto::Push::Reply { request: configure.id, ok: true, result: "{}".into() });
     assert_eq!(service.take_reply(configure.id), Some(Ok("{}".into())));
     assert!(service.pending_flag().load(Ordering::Acquire));
-    let events = service.take_events();
+    let events = service.take_events(false);
     assert!(events.iter().any(|e| e.page == page && e.kind == BrowserEventKind::StartFailed && e.message.as_deref().is_some_and(|s| s.contains("private"))));
     assert!(events.iter().all(|e| e.page != normal));
     assert_eq!(events.iter().filter(|e| e.page == closed).map(|e| e.kind).collect::<Vec<_>>(), [BrowserEventKind::Closed]);

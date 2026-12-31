@@ -584,7 +584,7 @@ secondary browser when no CEF runtime is available)."
   "Reload this page or retry a failed restore or dead page in this buffer."
   (interactive nil romacs-browser-mode)
   (cond (romacs-browser--pending-url (romacs-browser--open-pending))
-        ((and romacs-browser-page (not (romacs-browser--live-p))) (romacs-browser--reopen))
+        ((and romacs-browser-page (not (romacs-browser--live-p))) (romacs-browser-reopen))
         (t (romacs-browser--go (romacs-browser--page) 'reload))))
 
 (defun romacs-browser-stop ()
@@ -592,18 +592,18 @@ secondary browser when no CEF runtime is available)."
   (interactive nil romacs-browser-mode)
   (romacs-browser--go (romacs-browser--page) 'stop))
 
-(defun romacs-browser--reopen ()
-  "Open this buffer's dead page's URL, as its state last gave it, in a
-new page shown here, then close the dead one.  A new page that cannot
-start dies in turn, and the same key tries again."
-  (let* ((dead romacs-browser-page)
-         (url (plist-get (romacs-browser-page-state dead) :url)))
-    (when (member url '(nil "")) (user-error "This buffer's page had no URL"))
-    (romacs-browser-view-open url (romacs-browser--view-window (current-buffer)))
+(defun romacs-browser-reopen (&optional url on-open)
+  "Replace this buffer's dead page at URL or its last address, calling ON-OPEN."
+  (let* ((dead romacs-browser-page) (state (and dead (romacs-browser-page-state dead))))
+    (unless (plist-get state :dead) (user-error "This buffer has no dead page"))
+    (when (member (or url (plist-get state :url)) '(nil "")) (user-error "This buffer's page had no URL"))
     (romacs-browser-own-page dead nil)
-    (ignore-errors (romacs-browser-close-page dead))
     (setq romacs-browser--editable-focus nil)
-    (romacs-browser--forget-page-zoom)))
+    (romacs-browser--forget-page-zoom)
+    (unwind-protect
+        (romacs-browser-view-open (or url (plist-get state :url)) (romacs-browser--view-window (current-buffer)) on-open)
+      (if (eq dead romacs-browser-page) (romacs-browser-own-page dead (current-buffer))
+        (ignore-errors (romacs-browser-close-page dead))))))
 
 (defun romacs-browser-zoom-in ()
   "Zoom this browser page in by `romacs-browser-zoom-step' from CEF's live level."

@@ -121,7 +121,7 @@ The pane's name tells the root."
   (romacs-view-keys-after
    (concat " " (propertize (format "Reflog of %s" (string-replace "%" "%%" (or vc-reflog--ref "")))
                            'face 'vc-change-title)
-           (propertize " · " 'face 'shadow))
+           "  ")
    vc-reflog--hints))
 
 (defvar-keymap vc-reflog-mode-map

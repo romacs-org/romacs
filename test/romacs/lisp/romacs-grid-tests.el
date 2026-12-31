@@ -20,6 +20,15 @@
   "LINE's text without its padding stretches' layout: what a reader sees."
   (substring-no-properties line))
 
+(ert-deftest romacs-grid-fewest-pages ()
+  (let ((blocks (mapcar (lambda (width) (make-list 3 (make-string width ?x))) '(16 16 16 16 10 10 10))))
+    (should (length= (romacs-grid-pages blocks 3 42) 4))))
+
+(ert-deftest romacs-grid-repeats-heading ()
+  (let ((tools (list (propertize "Tools" 'romacs-grid-heading t) "Compile" "Search" "Check" "Format")))
+    (should (equal (romacs-grid-pages (list tools) 3 12)
+                   '(("Tools" "Compile" "Search") ("Tools" "Check" "Format"))))))
+
 (ert-deftest romacs-grid-fits-every-room-and-loses-nothing ()
   "Every page is within the room, and every line of every block is on
 exactly one page, in order: nothing is clipped, whatever the room."

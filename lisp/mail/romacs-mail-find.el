@@ -745,6 +745,7 @@ the way before it with `…' where cut, its faces kept."
 
 (defun romacs-mail-find-track-row ()
   "Follow the selected row when point, window focus or the list changes."
+  (romacs-faces-remap-matches '(romacs-mail-match))
   (add-hook 'post-command-hook #'romacs-mail-find-mark-row nil t)
   (add-hook 'window-selection-change-functions #'romacs-mail-find-mark-row nil t)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-find-mark-row nil t))
@@ -758,7 +759,7 @@ leaving the default highlight on the previous row."
 (defun romacs-mail-find-mark-row (&rest _)
   "Mark the row at point of a mail list: a stronger line and the
 `selected' glyph in its gutter, dimmer while the focus is in another
-window, its matches kept filled above it.  The one current-row mark of
+window, its matches above it.  The one current-row mark of
 the search list and the tree: they turn `hl-line-mode' off."
   (let ((bol (pos-bol)))
     (if (not (get-text-property bol 'romacs-list-id))
@@ -782,8 +783,7 @@ the search list and the tree: they turn `hl-line-mode' off."
 
 (defun romacs-mail-find-lift-matches (start end old)
   "Delete OLD overlays; return new ones over the text from START to END in
-`romacs-mail-match', above a selected row's band, which would hide their
-fill."
+`romacs-mail-match', above a selected row's band."
   (mapc #'delete-overlay old)
   (let ((pos start) (lifted nil))
     (while (< pos end)

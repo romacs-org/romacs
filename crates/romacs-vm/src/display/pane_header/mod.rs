@@ -174,9 +174,11 @@ impl Vm {
     /// VALUE's content as a key a moving collection leaves alone: its
     /// structural hash (`hash_form`), or, past 256 nodes or for an object
     /// with no structure to read, its identity and the collection count.
+    /// Every key reads the segment list again, so the hash is a cheap one,
+    /// yet one that mixes Lisp's own numbers: `FxHash` misses a swap of some.
     pub(super) fn content_key(&self, value: Value) -> (u64, u64) {
-        use std::hash::Hasher;
-        let (mut hasher, mut budget) = (std::collections::hash_map::DefaultHasher::new(), 256);
+        use std::hash::{BuildHasher, Hasher};
+        let (mut hasher, mut budget) = (foldhash::fast::FixedState::default().build_hasher(), 256);
         if self.hash_form(value, &mut budget, &mut hasher) { (0, hasher.finish()) } else { (self.gc.stats.collections.wrapping_add(1), value.0) }
     }
 

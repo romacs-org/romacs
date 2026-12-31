@@ -50,20 +50,38 @@ impl BrowserWait {
     }
 
     fn reply(self, cx: &mut Leaf<'_>) -> Next {
-        let result = cx.vm.ui.with_browser(|host| host.take_reply(self.ticket.id)).map_err(Fault::Error)?;
-        let Some(answer) = result else { return self.park(cx) };
-        let json = answer.map_err(|error| cx.browser_fault(error))?;
-        let multibyte = !json.is_ascii();
-        Ok(Step::Done(cx.make_string(json.into_bytes(), multibyte)))
+        let json = cx.browser_reply(self.ticket.id)?;
+        if json == Value::NIL { return self.park(cx) }
+        Ok(Step::Done(json))
     }
 }
 
 impl Leaf<'_> {
+    pub(crate) fn browser_send(&mut self, id: Value, method: Value, params: Value) -> R<Value> {
+        let page = natural_number(id)?;
+        let (method, params) = (self.string_text(method)?, self.string_text(params)?);
+        let ticket = self.vm.ui.with_browser(|host| host.send_call(page, &method, &params)).flatten().map_err(Fault::Error)?;
+        Ok(self.browser_int(i128::from(ticket)))
+    }
+
+    pub(crate) fn browser_reply(&mut self, id: u64) -> R<Value> {
+        let result = self.vm.ui.with_browser(|host| host.take_reply(id)).map_err(Fault::Error)?;
+        let Some(answer) = result else { return Ok(Value::NIL) };
+        let json = answer.map_err(|error| self.browser_fault(error))?;
+        let multibyte = !json.is_ascii();
+        Ok(self.make_string(json.into_bytes(), multibyte))
+    }
+
     fn browser_fault(&mut self, error: BrowserCallError) -> Fault {
         match error {
             BrowserCallError::Asking(page) => {
                 let page = self.browser_int(i128::from(page));
                 Fault::Signal(self.intern("romacs-browser-asking"), self.list(&[page]))
+            }
+            BrowserCallError::NotSent(page) => {
+                let page = self.browser_int(i128::from(page));
+                let refused = self.intern("not-sent");
+                Fault::Signal(self.intern("romacs-browser-asking"), self.list(&[page, refused]))
             }
             BrowserCallError::Failed(why) => Fault::Error(why),
         }

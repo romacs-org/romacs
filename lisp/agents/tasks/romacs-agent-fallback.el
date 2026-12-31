@@ -16,6 +16,7 @@
 ;; go on, the stopped turn's end reaches it as any failure does.
 
 ;;; Code:
+(require 'romacs-agent-late)
 (require 'cl-lib)
 (require 'romacs-agent-room)
 (require 'romacs-agent-selection)
@@ -197,8 +198,10 @@ told: a harness can switch anew each turn.")
 
 (defun romacs-agent-fallback--on-event (session event)
   "Go on from a stopped turn of SESSION, or tell of a switch, as EVENT says."
-  (when-let* ((entry (gethash session romacs-agent--going-on))) (romacs-agent-fallback--follow session entry event))
-  (pcase (plist-get event :type)
+  (when-let* (((not (romacs-agent--late-p session event)))
+              (entry (gethash session romacs-agent--going-on)))
+    (romacs-agent-fallback--follow session entry event))
+  (pcase (romacs-agent--own-type session event)
     ('done (when (and (eq (plist-get event :failure) 'cyber) (romacs-agent--live-p session))
              (romacs-agent-fallback--stopped session)))
     ('status (when-let* ((switched (plist-get event :switched))

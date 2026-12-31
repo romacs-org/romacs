@@ -62,24 +62,32 @@ When VALUE is nil or an empty string, KEY is omitted from the result."
       (setq scope (vc-log-filter-set scope key nil)))
     scope))
 
-(defun vc-log-filter-badges (scope)
-  "Format SCOPE's active filters as compact propertized header badges."
-  (let ((badges nil))
-    (cl-flet ((add (label val &optional tone)
-                (push (romacs-ui-chip (if val (format "%s: %s" label val) label)
-                                      :tone (or tone 'accent))
-                      badges)))
+(defun vc-log-filter-badge-forms (scope file)
+  "SCOPE's filter values, from one to the full badges.
+FILE is a path filter added to the original scope, if any."
+  (let (badges brief)
+    (cl-flet ((add (label val &optional tone short)
+                (let ((text (if val (format "%s: %s" label val) label)))
+                  (push (or short text) brief)
+                  (push (romacs-ui-chip text :tone (or tone 'accent)) badges))))
+      (when file (add file nil 'info (file-name-nondirectory (directory-file-name file))))
       (when-let* ((g (plist-get scope :grep)))
         (add (if (plist-get scope :invert-grep) "!msg" "msg") g 'accent))
-      (when-let* ((a (plist-get scope :author))) (add "author" a 'info))
+      (when-let* ((a (plist-get scope :author))) (add "author" a 'info a))
       (when-let* ((s (plist-get scope :pickaxe))) (add "-S" s 'warning))
       (when-let* ((g (plist-get scope :diff-regexp))) (add "-G" g 'warning))
-      (when-let* ((d (plist-get scope :since))) (add "since" d 'muted))
-      (when-let* ((u (plist-get scope :until))) (add "until" u 'muted))
+      (when-let* ((d (plist-get scope :since))) (add "since" d 'muted (concat "since " d)))
+      (when-let* ((u (plist-get scope :until))) (add "until" u 'muted (concat "until " u)))
       (when (plist-get scope :no-merges) (add "no-merges" nil 'muted))
       (when (plist-get scope :case-sensitive) (add "case" nil 'muted)))
     (when badges
-      (string-replace "%" "%%" (string-join (nreverse badges) " ")))))
+      (setq brief (nreverse brief))
+      (mapcar (lambda (text) (string-replace "%" "%%" text))
+              (list (car brief) (string-join brief " ") (string-join (nreverse badges) " "))))))
+
+(defun vc-log-filter-badges (scope)
+  "Format SCOPE's active filters as propertized header badges."
+  (car (last (vc-log-filter-badge-forms scope nil))))
 
 (defun vc-log-filter-highlight-regexp (scope)
   "Return SCOPE's active message search pattern for highlighting, or nil."

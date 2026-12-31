@@ -22,6 +22,7 @@
          (item (list :type 'paper :title title :tags '("kidney" "study") :year 2016))
          (line (library-ui-results-line item (library-ui-results--layout nil 84))))
     (should (string-search title line))
+    (should (eq (get-text-property (string-search title line) 'face line) 'romacs-complete-name))
     (should (string-search "study" line))
     (should (<= (string-width line) 84))
     (let ((narrow (library-ui-results-line item (library-ui-results--layout nil 74))))

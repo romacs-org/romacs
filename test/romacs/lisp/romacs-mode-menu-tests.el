@@ -226,18 +226,17 @@
 
 (ert-deftest romacs-mode-menu-mail-question-mark-opens-the-users-menu ()
   (require 'romacs-mail-send)
-  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
-  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode
-                  romacs-mail-show-mode romacs-mail-compose-minor-mode))
-    (ert-info ((symbol-name mode))
-      (with-temp-buffer
-        (let ((compose (eq mode 'romacs-mail-compose-minor-mode))
-              (romacs-mode-menu--modes (romacs-menu-registry-make)) menu)
-          (if compose (progn (message-mode) (romacs-mail-compose-minor-mode 1)) (funcall mode))
-          (romacs-mode-menu-register mode (define-keymap "z" #'ignore))
-          (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
-            (call-interactively (key-binding (kbd (if compose "C-c ?" "?")))))
-          (should (eq (keymap-lookup menu "z") 'ignore)))))))
+  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show vc-status))
+  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode romacs-mail-show-mode
+                  romacs-mail-compose-minor-mode vc-status-mode))
+    (with-temp-buffer
+      (let ((compose (eq mode 'romacs-mail-compose-minor-mode)) (romacs-mode-menu--modes (romacs-menu-registry-make)))
+        (if compose (progn (message-mode) (romacs-mail-compose-minor-mode 1)) (funcall mode))
+        (romacs-mode-menu-register mode (define-keymap "z" #'ignore))
+        (ert-info ((symbol-name mode))
+          (cl-letf (((symbol-function 'keymap-popup) #'identity))
+            (should (eq (keymap-lookup (call-interactively (key-binding (kbd (if compose "C-c ?" "?")))) "z") 'ignore))
+            (unless compose (should (eq (call-interactively (key-binding "h")) (current-local-map))))))))))
 
 (ert-deftest romacs-mode-menu-mail-keeps-quit-for-the-view ()
   (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
@@ -425,6 +424,7 @@
 
 (ert-deftest romacs-mode-menu-written-menus-are-whole ()
   "A written menu names each available command in the words its header uses."
+  (require 'vc-reflog)
   (pcase-dolist (`(,mode ,feature . ,unnamed)
                  '((package-menu-mode package) (romacs-remote-mode romacs-remote-ui)
                    (recentf-dialog-mode recentf 0 2 3 4 5 6 7 8 9) ; The list shows these.
@@ -432,10 +432,8 @@
                    (vc-change-mode vc-change) (debugger-mode debug) (backtrace-mode backtrace)
                    (romacs-agent-limits-mode romacs-agent-limits-view)
                    (romacs-term-attention-mode romacs-term-attention)
-                   (romacs-services-mode romacs-services-ui)
-                   (romacs-pass-menu-mode romacs-pass-menu)
-                   (romacs-authenticator-mode romacs-authenticator)
-                   (romacs-agent-history-mode romacs-agent-history)))
+                   (romacs-services-mode romacs-services-ui) (romacs-pass-menu-mode romacs-pass-menu)
+                   (romacs-authenticator-mode romacs-authenticator) (romacs-agent-history-mode romacs-agent-history)))
     (require feature)
     (with-temp-buffer
       (delay-mode-hooks (funcall mode))
@@ -448,7 +446,9 @@
           (when (and (eq mode 'backtrace-mode) (zerop (recursion-depth)))
             (setq bound (remq 'abort-recursive-edit bound)))
           ;; A short hint such as "eval" can stand for "Evaluate expression".
-          (pcase-dolist (`(,command . ,hint) (romacs-view-keys--current))
+          (pcase-dolist (`(,command . ,hint) (pcase mode
+                                               ('vc-log-graph-mode vc-log-graph--hints) ('vc-reflog-mode vc-reflog--hints)
+                                               (_ (romacs-view-keys--current))))
             (when-let* ((label (keymap-popup-command-description menu command))
                         (word (car (split-string hint "[ /]"))))
               (ert-info ((symbol-name command))

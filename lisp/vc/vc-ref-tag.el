@@ -43,6 +43,11 @@ columns: cut from outside, a tag would lose its right edge."
     (romacs-ui-tag (concat sign (if width (romacs-truncate name (- width 2 (string-width sign))) name))
                    :look (car (alist-get kind vc-ref-tag--looks)))))
 
+(defun vc-ref-tag-header-names (name)
+  "Short to full forms of NAME in a Log or Status header, before escaping."
+  (let ((truncate-string-ellipsis "…"))
+    (delete-dups (list (romacs-truncate-middle name 24) name))))
+
 (defun vc-ref-tag-words (kind name)
   "What the tag of the ref NAME of KIND says, in its colour, where no box is
 drawn: in a header line."

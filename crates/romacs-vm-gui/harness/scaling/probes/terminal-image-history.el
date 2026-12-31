@@ -2,7 +2,7 @@
 
 ;; One placement per scrollback row and a fixed strip in view. Only
 ;; projection of the last image preserves the spaces after "preview".
-(scaling-probe terminal-image-history :gui t :work-only t :n 512 :k 8 :steps 12 :budget 0.20
+(scaling-probe terminal-image-history :gui t :work-only t :n 512 :k 8 :steps 12 :slope 20
   :setup (progn
            (require 'romacs-term)
            (setq romacs-keeper-enabled nil)

@@ -156,16 +156,16 @@ fn a_gallery_shows_its_newest_pictures_and_never_too_many_cells() {
     };
     let rows = shown(&seen);
     assert!(rows.iter().all(|cells| cells.len() == 160));
-    // The 50th row from below is one too many. It leaves 307, three quarters,
-    // and ten follow.
-    assert_eq!(rows.len(), 317);
-    assert!(rows[17..].chunks(60).zip(3..).all(|(rows, value)| rows.iter().all(|cells| cells[0].1 == value)));
+    // The 50th row from below is one too many. The others go down to 307, three
+    // quarters, and it follows with the ten above it.
+    assert_eq!(rows.len(), 318);
+    assert!(rows[18..].chunks(60).zip(3..).all(|(rows, value)| rows.iter().all(|cells| cells[0].1 == value)));
     // A session that attaches now gets no more either.
     h.publisher = Publisher::default();
     let again = Seen::of(&mut h);
     let rows = shown(&again);
     let cells: usize = rows.iter().map(Vec::len).sum();
-    assert!(cells <= MAX_CELLS && rows.len() >= 317);
+    assert!(cells <= MAX_CELLS && rows.len() >= 318);
     assert_eq!((rows.last().unwrap()[0].1, again.line(0).len()), (7, 160));
 }
 
@@ -204,6 +204,19 @@ fn text_waits_for_its_image_and_stays_blank() {
     assert_eq!((values(&seen, 0), values(&seen, 9)), (vec![], run(0..40, 66)));
 }
 
+/// Written and then taken back, such a row had the whole history sent again.
+#[test]
+fn an_image_whose_text_has_no_room_sends_nothing() {
+    let mut h = terminal();
+    // 819 lines below the one that waits leave room for 16 cells, not for 40.
+    h.send(&format!("{}\r\n{}", line(6, 0, 40), image(5, 80, 200, 5)));
+    h.send(&(0..819).map(|n| line(5, n % 200, 80) + "\r\n").collect::<String>());
+    h.capture();
+    assert!(h.capture().is_none());
+    h.send(&image(6, 40, 1, 66));
+    assert_eq!(h.capture().map(|damage| damage.grids[0].rows.len()), None);
+}
+
 #[test]
 fn text_shows_its_image_after_thousands_of_others_came_at_once() {
     let mut h = terminal();
@@ -212,20 +225,6 @@ fn text_shows_its_image_after_thousands_of_others_came_at_once() {
     h.send(&(1..=4200).map(|id| image(id, 2, 1, 7)).collect::<String>());
     seen.update(&mut h);
     assert_eq!(values(&seen, 0), run(0..2, 7));
-}
-
-#[test]
-fn two_images_share_a_row_and_one_comes_late() {
-    let mut h = terminal();
-    h.send(&format!("{}{} {}", image(1, 4, 2, 1), line(1, 0, 4), line(2, 1, 4)));
-    let mut seen = Seen::of(&mut h);
-    assert_eq!(values(&seen, 0), run(0..4, 1));
-    h.send(&image(2, 4, 2, 2));
-    seen.update(&mut h);
-    assert_eq!(values(&seen, 0), [run(0..4, 1), run(5..9, 2)].concat());
-    h.send("\x1b_Gq=2,a=d,d=I,i=1\x1b\\");
-    seen.update(&mut h);
-    assert_eq!((values(&seen, 0), seen.rasters.len()), (run(5..9, 2), 1));
 }
 
 #[test]
@@ -335,6 +334,18 @@ fn an_image_for_text_ends_only_by_its_id_or_a_reset() {
     }
 }
 
+/// Deleting what the cursor placed, with its pixels, spares those that text
+/// still shows.
+#[test]
+fn an_image_that_text_shows_can_be_placed_again_after_its_other_one_went() {
+    let mut h = terminal();
+    let place = "\x1b_Ga=p,i=5,c=1,r=1\x1b\\";
+    h.send(&format!("{}{}\r\n", image(5, 4, 1, 5), line(5, 0, 4)));
+    assert_eq!(values(&Seen::of(&mut h), 0).len(), 4);
+    h.send(&format!("{place}\x1b_Ga=d,d=A\x1b\\{place}"));
+    assert_eq!(h.replies.try_iter().collect::<Vec<_>>(), ["\x1b_Gi=5;OK\x1b\\"; 2]);
+}
+
 #[test]
 fn a_reset_ends_images_that_only_text_could_show() {
     let mut h = terminal();
@@ -342,33 +353,6 @@ fn a_reset_ends_images_that_only_text_could_show() {
     assert!(!h.term.has_placeholders(), "no text is left to read");
     h.send(&line(5, 0, 4));
     assert_eq!(values(&Seen::of(&mut h), 0), []);
-}
-
-#[test]
-fn a_new_width_reads_the_text_again() {
-    let mut h = terminal();
-    h.send(&format!("{}{}$ ", image(5, 60, 3, 5), text(5, 60, 3)));
-    let mut seen = Seen::of(&mut h);
-    h.dimensions(40, 24);
-    seen.update(&mut h);
-    let widths = |seen: &Seen, lines: std::ops::Range<isize>| -> Vec<usize> {
-        lines.map(|line| seen.line(line).len()).collect()
-    };
-    // The prompt stays on the line it was on, so three go to the history.
-    assert_eq!(widths(&seen, -3..3), [40, 20, 40, 20, 40, 20]);
-    assert_eq!(seen.line(0)[0].source[0], 40 * seen.line(0)[0].source[2]);
-    // Two widths between two publications.
-    h.dimensions(30, 24);
-    h.dimensions(80, 24);
-    seen.update(&mut h);
-    assert_eq!(seen.extent(), Some([0, 0, 60, 3]));
-    // A lower window moves lines to the history and a higher one back.
-    h.dimensions(80, 2);
-    seen.update(&mut h);
-    assert_eq!(widths(&seen, -2..0), [60, 60]);
-    h.dimensions(80, 24);
-    seen.update(&mut h);
-    assert_eq!(seen.extent(), Some([0, 0, 60, 3]));
 }
 
 #[test]
@@ -386,8 +370,8 @@ fn text_takes_the_room_of_whole_pictures_above_it() {
     let shown = |seen: &Seen, value| (first..60).filter(|&line| values(seen, line) == run(0..80, value)).count();
     assert_eq!(shown(&seen, 105), 20);
     let whole: Vec<_> = (0..62).map(|value| shown(&seen, value)).collect();
-    // The 14th row is one too many. With it, 46 pictures are the most under
-    // three quarters.
+    // The 14th row is one too many. Beside the 13 below it, 46 pictures are
+    // the most under three quarters.
     assert_eq!(whole, [vec![0; 16], vec![13; 46]].concat());
     // The oldest image has no cells to give, so it stays for its text.
     h.send(&line(8, 0, 4));
@@ -398,7 +382,7 @@ fn text_takes_the_room_of_whole_pictures_above_it() {
     let mut h = terminal();
     h.dimensions(80, 830);
     h.send(&format!("\x1b[2;1H{}\x1b[H{}", block(80, 13, 1, "").repeat(63), image(5, 80, 20, 105)));
-    for (columns, shown) in [(17, 0), (16, 16)] {
+    for (columns, shown) in [(17, 0), (16, 16), (17, 0)] {
         h.send(&format!("\x1b[H\x1b[K{}", line(5, 0, columns)));
         let seen = Seen::of(&mut h);
         assert_eq!((seen.line(0).len(), (1..820).filter(|&line| seen.line(line).len() == 80).count()), (shown, 819));

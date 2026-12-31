@@ -237,8 +237,8 @@ With KEEP, its filter and each window's row stay."
                   (romacs-manuals--said))
                  (t (propertize "Looking for installed manuals..." 'face 'shadow)))
            "   ")
-   '((romacs-manuals-open . "read") (romacs-list-rows-filter . "filter") (romacs-manuals-next-group . "next group")
-     (romacs-manuals-refresh . "refresh") (quit-window . "quit"))
+   '((romacs-manuals-open . "open") (romacs-list-rows-filter . "filter") (romacs-manuals-next-group . "next group")
+     (romacs-manuals-refresh . "refresh") (quit-window . "close view"))
    'shadow))
 
 (defvar-keymap romacs-manuals-mode-map

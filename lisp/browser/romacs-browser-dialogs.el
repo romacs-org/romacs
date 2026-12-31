@@ -50,7 +50,12 @@ PLIST retains the original :owner when PAGE had a buffer.")
   "The timer that asks the next queued question, while one is set.")
 
 (defvar romacs-browser-dialogs--asking nil
-  "Non-nil while a question is being asked and answered.")
+  "The (PAGE . PLIST) being asked and answered, or nil.")
+
+(defun romacs-browser-dialogs-pending (page)
+  "The question the user is answering on PAGE, or its next queued question."
+  (let ((current romacs-browser-dialogs--asking))
+    (cdr (if (eq (car-safe current) page) current (assq page romacs-browser-dialogs--queue)))))
 
 (defvar romacs-browser-dialogs-claim-functions nil
   "Functions called with (PAGE PLIST) for PAGE's question PLIST, a
@@ -92,7 +97,7 @@ asked; then schedule the next."
   (setq romacs-browser-dialogs--timer nil)
   (unless romacs-browser-dialogs--asking
     (when-let* ((item (pop romacs-browser-dialogs--queue)))
-      (setq romacs-browser-dialogs--asking t)
+      (setq romacs-browser-dialogs--asking item)
       (unwind-protect (romacs-browser-dialogs--settle (car item) (cdr item))
         (setq romacs-browser-dialogs--asking nil)
         (romacs-browser-dialogs--schedule)))))

@@ -90,7 +90,7 @@ the choice behind it, it is that item's prefix."
       (let ((lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 14)))))
         (should (equal (mapcar #'string-pixel-width lines) '(14 14)))
         (should (string-match-p "\\` [🎉r].*… +Z \\'" (car lines)))
-        (should (eq (get-text-property (string-search "…" (car lines)) 'face (car lines)) 'romacs-popup-description))))))
+        (should (eq (get-text-property (string-search "…" (car lines)) 'face (car lines)) 'romacs-complete-name))))))
 
 (ert-deftest romacs-click-menu-cuts-keys-wider-than-the-menu ()
   (let* ((row (romacs-click-menu--row :kind 'item :label "Open" :keys "C-x C-longer-than-it" :enabled t))

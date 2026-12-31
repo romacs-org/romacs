@@ -5,9 +5,9 @@ use std::sync::{Arc, mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use romacs_browser_proto::{Go, PageEvent, Push, Request};
+use romacs_browser_proto::{Button, Go, Mouse, PageEvent, Push, Request};
 
-use super::http::{answer, http_held, http_response, serve};
+use super::http::{answer, http_held, http_response, request_head, serve};
 use super::runtime::cef;
 use super::session::{BOUND, Session, page_with, scratch, shut, spawn, staged, viewport};
 
@@ -54,6 +54,41 @@ fn an_immediate_replacement_is_loading_before_its_response() {
     });
     assert!(loading, "the replacement is still waiting for its response");
     release.send(()).expect("release destination");
+    finished(&mut session, &format!("{url}next"));
+    shut(child, session);
+}
+
+#[test]
+fn a_clicked_link_is_still_loading_when_the_old_image_finishes() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("link-before-end");
+    let (child, mut session) = spawn(&staged(&runtime, &dir.join("staged")), &dir.join("profile"));
+    let (image, images) = mpsc::channel();
+    let (next, links) = mpsc::channel();
+    let (port, stop) = serve(move |mut stream| {
+        let Some(head) = request_head(&stream) else { return };
+        if head.starts_with("GET /image ") { return image.send(stream).expect("image") }
+        if head.starts_with("GET /next ") { return next.send(stream).expect("link") }
+        let body = "<a href=/next style='display:block;height:200px'>go</a><img src=/image><script>document.title='Click'</script>";
+        let _ = stream.write_all(http_response("200 OK", "Content-Type: text/html\r\n", body).as_bytes());
+    });
+    let url = format!("http://127.0.0.1:{port}/");
+    session.send(&Request::Open { page: 1, url: url.clone(), viewport: viewport(), hidden: false, load: 1 });
+    let mut image = images.recv_timeout(BOUND).expect("image requested");
+    session.until("link ready", |push| matches!(push, Push::State { state, .. } if state.title == "Click" && state.loading));
+    for action in [Mouse::Down { button: Button::Left, clicks: 1 }, Mouse::Up { button: Button::Left, clicks: 1 }] {
+        session.send(&Request::Mouse { page: 1, action, x: 30, y: 30, mods: 0 });
+    }
+    let mut next = links.recv_timeout(BOUND).expect("link followed");
+    stop.store(true, Ordering::Release);
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+    image.write_all(http_response("200 OK", "Content-Type: image/svg+xml\r\n", svg).as_bytes()).expect("image response");
+    let end = session.until("old document end", |push| {
+        if let Push::State { state, .. } = push { assert!(state.loading, "link still pending: {state:?}"); }
+        matches!(push, Push::Event { .. })
+    });
+    assert_eq!(end, Push::Event { page: 1, event: PageEvent::LoadFinished, status: 200, load: 1 });
+    next.write_all(http_response("200 OK", "Content-Type: text/html\r\n", "<title>Next</title>").as_bytes()).expect("destination");
     finished(&mut session, &format!("{url}next"));
     shut(child, session);
 }

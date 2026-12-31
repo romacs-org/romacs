@@ -41,6 +41,46 @@ let the agent close the chat when it has finished.
 
 The agent workflow was inspired by [[https://github.com/pingdotgg/t3code][T3Code]].
 
+** Checking a credential before launch
+
+Add a function to ~romacs-agent-before-launch-functions~ to check a
+credential before a harness or its MCP servers start. Each function
+receives the session. Checks run in order for new chats, delegated tasks,
+resumes and restarts. A harness that starts a process per turn runs the
+checks before each turn. Reattaching to a running harness skips them.
+
+Suppose your credential helper returns 0 for a valid login and 1 for an
+expired login. Replace =my-credentials= with your helper. This example
+checks only Codex sessions and opens a browser login only when needed.
+
+#+begin_src emacs-lisp
+(defun my-check-login (session)
+  (when (eq (romacs-agent-harness session) 'codex)
+    (pcase (call-process "my-credentials" nil nil nil "check")
+      (0 nil)
+      (1 (make-process :name "renew-login" :noquery t
+                       :command '("my-credentials" "login")))
+      (_ (user-error "Could not check the login")))))
+
+(add-hook 'romacs-agent-before-launch-functions #'my-check-login)
+#+end_src
+
+Use =call-process= only for a quick local check. A blocking login holds up
+the caller. For a slow operation, return a dedicated subprocess as above.
+Romacs takes over its sentinel and continues on exit code 0. Signalling
+an error or returning a process that fails stops the launch and shows
+the reason in the chat. A separate agent service needs the hook in its
+own init and access to a display for browser login.
+
+The wait counts toward ~romacs-agent-start-deadline~. Messages stay in
+order in the queue while the check runs, and model or account changes
+made during the wait apply when the check finishes or on retry. Stop
+cancels the subprocess. If a check fails, Romacs shows the reason in the
+chat and leaves queued messages intact; resuming or a later automatic
+retry runs the checks again. If Romacs restarts during the wait, queued
+prompts resume and run the checks again; a session with no queued
+prompts stays asleep until resumed.
+
 ** Agents contacting each other
 
 Agents in separate chats can message each other when their work overlaps.

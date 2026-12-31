@@ -299,26 +299,35 @@ impl Screen {
         rows
     }
 
-    /// The text of ROW shows CELLS and names images that are MISSING. What
-    /// the cursor placed keeps its cells. Return whether anything changed.
-    pub(super) fn show_text(&mut self, row: u64, mut cells: Vec<Named>, missing: Vec<u32>) -> bool {
+    /// Those of CELLS in ROW where the cursor placed nothing.
+    pub(super) fn uncovered(&self, row: u64, mut cells: Vec<Named>) -> Vec<Named> {
+        let direct: Vec<_> = self.direct.row(row).map(|(column, _)| column).collect();
+        cells.retain(|cell| direct.binary_search(&cell.column).is_err());
+        cells
+    }
+
+    /// Whether the text of ROW may show COUNT cells, instead of those it does.
+    pub(super) fn has_room(&self, row: u64, count: usize) -> bool {
+        self.len() - self.text.row(row).count() + count <= MAX_CELLS
+    }
+
+    /// The text of ROW shows CELLS, all uncovered, and names images that are
+    /// MISSING.
+    pub(super) fn show_text(&mut self, row: u64, cells: Vec<Named>, missing: Vec<u32>) {
         if missing.is_empty() {
             self.waiting.remove(&row);
         } else {
             self.waiting.insert(row, missing);
         }
-        let direct: Vec<_> = self.direct.row(row).map(|(column, _)| column).collect();
-        cells.retain(|cell| direct.binary_search(&cell.column).is_err());
         let last = self.text.row(row).map(|(column, &Tile { serial, source, .. })| Named { column, serial, source });
         if last.eq(cells.iter().copied()) {
-            return false;
+            return;
         }
         self.text.clear_row(row);
         for Named { column, serial, source } in cells {
             self.text.cover((row, column), serial, source);
         }
         self.mark(row);
-        true
     }
 
     pub(super) fn take_dirty(&mut self) -> Option<HashSet<u64>> {

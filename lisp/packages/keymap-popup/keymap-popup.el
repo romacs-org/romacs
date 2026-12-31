@@ -182,7 +182,7 @@ shows: what is at point then is what its rows were drawn for.")
   "Face for group headers in the popup.")
 
 (defface keymap-popup-value
-  '((t :inherit success))
+  '((t :inherit success :weight bold))
   "Face for a switch that is on in the popup.")
 
 (defface keymap-popup-submenu
@@ -1204,7 +1204,7 @@ the label's text properties are kept."
            (value-str (cond ((not (eq type 'switch)) "")
                             ((symbol-value (plist-get entry :variable))
                              (propertize " [on]" 'face 'keymap-popup-value))
-                            (t (propertize " [off]" 'face 'keymap-popup-inapt))))
+                            (t (propertize " [off]" 'face 'romacs-popup-also))))
            (c-u-str (and c-u-desc (propertize (format " (%s)" c-u-desc)
                                               'face (if prefix-mode 'warning 'shadow))))
            (line (concat "  " key-str

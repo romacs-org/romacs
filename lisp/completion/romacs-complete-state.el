@@ -68,7 +68,7 @@ format the input itself shows only the total.  Custom formats get
 - directory: Like first, but select the prompt if it is a directory."
   :type '(choice (const prompt) (const first) (const no-prompt) (const directory)))
 
-(defcustom romacs-complete-scroll-margin 2
+(defcustom romacs-complete-scroll-margin 0
   "Number of lines at the top and bottom when scrolling.
 The value should lie between 0 and romacs-complete-count/2."
   :type 'natnum)
@@ -168,7 +168,7 @@ nil for an error already reported.  The region clears this on exit.")
 ROOM is the space left after the input in pixels, estimated in columns."
   (let ((inhibit-read-only t))
     (ignore-errors
-      (let ((height (face-attribute 'romacs-ui-muted :height nil 'default))
+      (let ((height (face-attribute (get-text-property 0 'face count) :height nil 'default))
             (pixels (string-pixel-width (concat count " ") (current-buffer))))
         (when (and (or (eq height 'unspecified) (<= height (face-attribute 'default :height)))
                    (<= 1 pixels room))
@@ -184,7 +184,7 @@ Point is at the line's end.  Include the icon indent and depth indicator."
               (width (window-body-width (minibuffer-window) t))
               (column (if face-remapping-alist (default-font-width) (frame-char-width)))
               ((and (> column 0) (<= (- (point) (point-min)) (/ width column)))))
-    (let* ((count (propertize (string-trim-right (romacs-complete--format-count)) 'face 'romacs-ui-muted))
+    (let* ((count (propertize (string-trim-right (romacs-complete--format-count)) 'face 'romacs-complete-note))
            (parts (list (buffer-substring-no-properties (point-min) (point))))
            (composition-function-table nil))
       (dolist (ov (overlays-in (point-min) (point)))

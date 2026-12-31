@@ -40,7 +40,7 @@
   "Face for counts, years, places, and subtle labels."
   :group 'library-ui)
 
-(defface library-ui-match '((t :inherit (bold romacs-ui-accent)))
+(defface library-ui-match '((t :inherit romacs-complete-match))
   "Face for query word matches inside result titles."
   :group 'library-ui)
 

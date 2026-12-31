@@ -69,6 +69,8 @@ fn pushes() -> Vec<Push> {
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 3, url: "about:blank".into(), disposition: PopupDisposition::BackgroundTab },
         Push::PopupOpened { opener: 2, page: POPUP_BASE + 4, url: "x".into(), disposition: PopupDisposition::NewWindow },
         Push::Mailto { page: 1, url: "mailto:a%2Bb@example.org?subject=x%20y".into() },
+        Push::Navigation { page: 1, count: 2, error: Some(("http://127.0.0.1/".into(), -102)) },
+        Push::Navigation { page: 1, count: 3, error: None },
     ]
 }
 

@@ -539,8 +539,13 @@ With ELSEWHERE, return t at once if a message, the first, has no room there."
         (setq top (romacs-layer--clear-top (list (- right width (* 2 border) margin) top
                                                  (- right margin) (+ top height (* 2 border)))
                                            (romacs-layer--toast-obstacles toast root asked) gap))
+        ;; With no room under a prompt the question goes over it, at the top,
+        ;; if its help has two rows there.  Else that shows above it.
         (when (romacs-layer--question-p toast)
-          (setq top (nth 1 (romacs-layer--clamp 0 top width height border root))))
+          (let ((lowest (- (romacs-chrome-bottom root (romacs--minibuffer-host root)) margin height (* 2 border))) (start (+ area-top margin)))
+            (when (> top lowest)
+              (setq top (if (>= (- lowest start) (* 2 (+ margin (frame-char-height root)))) start
+                          (nth 1 (romacs-layer--clamp 0 top width height border root)))))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
         (if (and (> (+ top height (* 2 border)) bottom) (not (romacs-layer--question-p toast)))
             (if (and elsewhere (eq toast (car toasts)))
@@ -628,7 +633,10 @@ place, and shows once wherever it is."
              ;; A question was cut for its room, which can be more, by what asks it.
              (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns (and question (1+ (length text))))))
         (with-current-buffer buffer
-          (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
+          (let ((inhibit-read-only t)) (erase-buffer) (insert shown))
+          ;; The keys alone have the accent.
+          (kill-local-variable 'face-remapping-alist)
+          (when question (romacs-faces-remap '(minibuffer-prompt) 'bold)))
         (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-time-up buffer) text
                     (romacs-layer--toast-columns shown columns) kind)
               romacs-layer--toasts)

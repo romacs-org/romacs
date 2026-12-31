@@ -57,14 +57,18 @@ impl Leaf<'_> {
         let mut at = self.vm.backtrace_top();
         if own { at = self.vm.backtrace_step(at).map_or(at, |(_, below)| below); }
         let dynamic = self.vm.mutator.dynamic.len();
-        // Only `backtrace-eval` reads it: a frame without windows records none.
+        // A frame without windows records none.
         let window = self.vm.excursion_window().unwrap_or(Value::NIL);
         self.vm.mutator.backtrace.excursion_begin(marker, window, at, dynamic);
         Ok(marker)
     }
+    /// `save-excursion` ends: its buffer and point, then the point of the
+    /// window it began in. Nothing here waits or collects.
     pub(crate) fn restore_excursion_data(&mut self, data: Value) -> std::result::Result<Value, Fault> {
-        self.vm.mutator.backtrace.excursion_end(data);
-        self.vm.restore_excursion_data(data).map_err(Fault::Error)
+        let window = self.vm.mutator.backtrace.excursion_end(data);
+        let buffer = self.vm.restore_excursion_data(data).map_err(Fault::Error)?;
+        if buffer != Value::NIL { self.vm.restore_excursion_window(window, buffer).map_err(Fault::Error)?; }
+        Ok(buffer)
     }
     pub(crate) fn save_restriction_data(&mut self) -> std::result::Result<Value, Fault> {
         self.vm.save_restriction_data().map_err(Fault::Error)

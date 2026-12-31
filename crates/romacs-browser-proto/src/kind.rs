@@ -62,3 +62,6 @@ pub const POPUP_OPENED: u16 = 28;
 pub const MAILTO: u16 = 29; // Helper: page u64, url str.
 /// Control v9 private popup, same body as [`POPUP_OPENED`].
 pub const PRIVATE_POPUP_OPENED: u16 = 30;
+// Kind 31 is taken by the context menu.
+/// Helper: page u64, navigations u64, error present u8, then failed URL str and code i64 if present.
+pub const NAVIGATION: u16 = 32;

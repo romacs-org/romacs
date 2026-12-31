@@ -12,6 +12,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-late)
 (require 'cl-lib)
 (require 'romacs-mcp)
 (require 'romacs-agent-attach)
@@ -110,7 +111,7 @@ wait."
                          ('attachments (when (equal (plist-get event :id) id)
                                          (remove-hook 'romacs-agent-event-functions waiter)
                                          (funcall then t)))
-                         ((or 'exit 'unstarted)
+                         ((and (or 'exit 'unstarted) (guard (not (romacs-agent--late-p seen event))))
                           (remove-hook 'romacs-agent-event-functions waiter)
                           (funcall then nil)))))))
     (plist-put job :waiter waiter)

@@ -121,7 +121,7 @@ include keybinding information in its output."
   "Button face indicating a miscellaneous object type in Apropos."
   :version "24.3")
 
-(defcustom apropos-match-face 'match
+(defcustom apropos-match-face 'romacs-complete-match
   "Face for matching text in Apropos documentation/value, or nil for none.
 This applies when you look for matches in the documentation or variable value
 for the pattern; the part that matches gets displayed in this font."

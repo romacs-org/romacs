@@ -36,7 +36,8 @@ pub struct Opening {
 /// The page a push names, but for a popup's own `PopupOpened`.
 pub fn of_page(push: &Push) -> Option<u64> {
     match push {
-        Push::State { page, .. } | Push::Event { page, .. } | Push::Closed { page, .. } | Push::Prompt { page, .. }
+        Push::Navigation { page, .. }
+        | Push::State { page, .. } | Push::Event { page, .. } | Push::Closed { page, .. } | Push::Prompt { page, .. }
         | Push::PromptGone { page, .. } | Push::Download { page, .. } | Push::Mailto { page, .. } => Some(*page),
         Push::Ready { .. } | Push::Reply { .. } | Push::PopupOpened { .. } | Push::PrivatePopupOpened { .. } => None,
     }

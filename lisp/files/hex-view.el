@@ -184,7 +184,7 @@ Nothing typed searches for the last again."
 (defun hex-view--header ()
   "The header line: the view's keys."
   (romacs-key-hints-after
-   " " '((hex-view-search . "search") (hex-view-goto . "go to offset") (hex-view-refresh . "refresh") (quit-window . "quit"))
+   " " '((hex-view-search . "search") (hex-view-goto . "go to offset") (hex-view-refresh . "refresh") (quit-window . "close view"))
    'shadow))
 
 (defvar-keymap hex-view-mode-map

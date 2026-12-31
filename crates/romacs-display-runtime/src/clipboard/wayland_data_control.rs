@@ -106,6 +106,56 @@ impl Dispatch<ext_data_control_offer_v1::ExtDataControlOfferV1, OfferMimes> for 
     }
 }
 
+/// Data-control on a guest of the display, with a queue for STATE.
+pub(super) struct Bound<State> {
+    pub(super) queue: EventQueue<State>,
+    pub(super) manager: ext_data_control_manager_v1::ExtDataControlManagerV1,
+    pub(super) seat: wl_seat::WlSeat,
+}
+
+/// Bind data-control on GUEST's display, or `Ok(None)` when the compositor
+/// does not offer it (or offers no seat).
+pub(super) fn bind<State>(guest: &Guest) -> Result<Option<Bound<State>>, String>
+where
+    State: Dispatch<wl_registry::WlRegistry, GlobalListContents>
+        + Dispatch<ext_data_control_manager_v1::ExtDataControlManagerV1, ()>
+        + Dispatch<wl_seat::WlSeat, ()>
+        + 'static,
+{
+    let (globals, queue) = registry_queue_init::<State>(guest.connection())
+        .map_err(|err| format!("data-control registry: {err}"))?;
+    let handle = queue.handle();
+    let manager: ext_data_control_manager_v1::ExtDataControlManagerV1 =
+        match globals.bind(&handle, 1..=1, ()) {
+            Ok(manager) => manager,
+            Err(BindError::NotPresent | BindError::UnsupportedVersion) => return Ok(None),
+        };
+    // Take the first advertised seat.  Desktop compositors expose one.
+    let seat = globals.contents().with_list(|list| {
+        list.iter()
+            .find(|global| global.interface == wl_seat::WlSeat::interface().name)
+            .map(|global| global.name)
+    });
+    let Some(seat) = seat else {
+        manager.destroy();
+        return Ok(None);
+    };
+    let seat = globals
+        .registry()
+        .bind::<wl_seat::WlSeat, _, _>(seat, 1, &handle, ());
+    Ok(Some(Bound { queue, manager, seat }))
+}
+
+/// Write what CONNECTION has queued.
+pub(super) fn flush(connection: &Connection) -> Result<(), String> {
+    match connection.flush() {
+        // A full socket sends the requests later, in their order.
+        Ok(()) => Ok(()),
+        Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
+        Err(err) => Err(format!("data-control flush: {err}")),
+    }
+}
+
 /// A private event queue on the shared display, bound to data-control.
 pub(super) struct DataControlReader {
     guest: Guest,
@@ -115,38 +165,9 @@ pub(super) struct DataControlReader {
 }
 
 impl DataControlReader {
-    /// Bind data-control on GUEST's display, or `Ok(None)` when the
-    /// compositor does not offer it (or offers no seat).
+    /// A reader on GUEST's display, or `Ok(None)` as for `bind`.
     pub(super) fn connect(guest: Guest) -> Result<Option<Self>, String> {
-        let (globals, queue) = registry_queue_init::<ReaderState>(guest.connection())
-            .map_err(|err| format!("data-control registry: {err}"))?;
-        let handle = queue.handle();
-        let manager: ext_data_control_manager_v1::ExtDataControlManagerV1 =
-            match globals.bind(&handle, 1..=1, ()) {
-                Ok(manager) => manager,
-                Err(BindError::NotPresent | BindError::UnsupportedVersion) => return Ok(None),
-            };
-        // Read the first advertised seat.  Desktop compositors expose one;
-        // on a multi-seat wlroots setup this may differ from the seat
-        // smithay-clipboard last saw active.
-        let seat = globals.contents().with_list(|list| {
-            list.iter()
-                .find(|global| global.interface == wl_seat::WlSeat::interface().name)
-                .map(|global| global.name)
-        });
-        let Some(seat) = seat else {
-            manager.destroy();
-            return Ok(None);
-        };
-        let seat = globals
-            .registry()
-            .bind::<wl_seat::WlSeat, _, _>(seat, 1, &handle, ());
-        Ok(Some(Self {
-            guest,
-            queue,
-            manager,
-            seat,
-        }))
+        Ok(bind(&guest)?.map(|Bound { queue, manager, seat }| Self { guest, queue, manager, seat }))
     }
 
     /// SELECTION as text, abandoned at DEADLINE,
@@ -241,12 +262,7 @@ impl DataControlReader {
         offer.receive(mime.to_owned(), writer.as_fd());
         // Only the selection owner may hold the write end, or EOF never comes.
         drop(writer);
-        match self.guest.connection().flush() {
-            // A full socket sends the request later; the deadline still holds.
-            Ok(()) => {}
-            Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
-            Err(err) => return Err(format!("data-control flush: {err}")),
-        }
+        flush(self.guest.connection())?;
         read_to_end_before(&mut reader, deadline, limit)
     }
 }

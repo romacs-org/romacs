@@ -59,6 +59,7 @@
 
 (require 'romacs-complete-panel)
 (require 'completion-region)
+(declare-function rmc-after-question "rmc-card" (function))
 
 (defvar-keymap romacs-complete-map
   :doc "Minibuffer keymap of `romacs-complete-mode'.
@@ -194,6 +195,35 @@ When the message overlay goes away, restore the count at once."
           (romacs-complete--display-count))))))
 
 (defun romacs-complete--exhibit ()
+  "Exhibit completion UI, once no question has the next key."
+  (unless (romacs-layer-question-reads-p) (romacs-complete--exhibit-now)))
+
+(defvar-local romacs-complete--caret nil
+  "The `cursor-type' of this reader, in a list, while a question hides it.")
+
+(defun romacs-complete--question ()
+  "Hide the caret and the key of the reader that waits under a question by key."
+  (when-let* (((romacs-layer-question-reads-p)) (window (active-minibuffer-window)))
+    (with-current-buffer (window-buffer window)
+      (when (and romacs-complete--count-ov (not romacs-complete--caret))
+        (let ((reader (current-buffer)) (caret (list cursor-type)))
+          (when (rmc-after-question (lambda () (romacs-complete--go-on reader caret)))
+            (setq romacs-complete--caret caret)
+            (setq-local cursor-type nil)
+            (when (if romacs-complete--candidates (romacs-complete--given) (romacs-complete--unmatched-p))
+              (with-selected-window window (romacs-complete--lay-out)))))))))
+
+(defun romacs-complete--go-on (reader caret)
+  "Give READER its CARET back after a question, and show what came meanwhile.
+Its caret is its own even if the mode is off by now."
+  (when (and (buffer-live-p reader) (eq caret (buffer-local-value 'romacs-complete--caret reader)))
+    (with-current-buffer reader
+      (setq-local romacs-complete--caret nil cursor-type (car caret))
+      (when-let* (((overlayp romacs-complete--count-ov)) (window (get-buffer-window reader t)))
+        (with-selected-window window (romacs-complete--exhibit))))))
+(add-hook 'romacs-layer-question-hook #'romacs-complete--question)
+
+(defun romacs-complete--exhibit-now ()
   "Exhibit completion UI."
   (romacs-complete--protect
    (lambda ()

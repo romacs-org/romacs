@@ -24,6 +24,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-late)
 (require 'cl-lib)
 (require 'romacs-popup)
 (require 'romacs-agent-glyphs)
@@ -32,7 +33,7 @@
 
 (declare-function romacs-agent-respond "romacs-agent-actions" (session request-id allow &optional message by))
 
-(defface romacs-agent-ask-option '((t :inherit romacs-popup-description))
+(defface romacs-agent-ask-option '((t :inherit romacs-complete-name))
   "An option of a question an agent asks.")
 (defface romacs-agent-ask-picked '((t :inherit (romacs-popup-key bold)))
   "An option picked.")
@@ -93,14 +94,14 @@ one pick does not answer it all.  Each choosing row carries
 `romacs-agent-ask' (INDEX . WHAT), WHAT a label, (edit . LABEL),
 `other' or `send'."
   (concat
-   (propertize (concat title "\n") 'face 'romacs-popup-title)
+   (unless (string-blank-p (or title "")) (propertize (concat title "\n\n") 'face 'romacs-popup-title))
    (cl-loop
     for (question . props) in questions
     for index from 0
     for multi = (plist-get props :multi)
     for chosen = (cdr (assq index picks))
     concat (concat
-            "\n"
+            (when (> index 0) "\n")
             (if-let* ((header (plist-get props :header)))
                 (propertize (concat header "  ") 'face 'romacs-popup-dim)
               "")
@@ -113,7 +114,7 @@ one pick does not answer it all.  Each choosing row carries
                                      (romacs-agent-ask--glyph multi picked) " "
                                      (propertize label 'face (if picked 'romacs-agent-ask-picked 'romacs-agent-ask-option))
                                      (if-let* ((note (cdr (assoc label (plist-get props :notes)))))
-                                         (propertize (concat "  " note) 'face 'romacs-popup-dim)
+                                         (propertize (concat "  " note) 'face 'romacs-complete-note)
                                        "")
                                      "\n")
                              'romacs-agent-ask (cons index label)))
@@ -124,7 +125,7 @@ one pick does not answer it all.  Each choosing row carries
                          concat (propertize
                                  (concat "   " (apply #'romacs-agent-glyph-padded 'own (romacs-agent-ask--column multi))
                                          " " (if label (propertize label 'face 'romacs-agent-ask-picked)
-                                               (propertize "Other" 'face 'romacs-popup-dim)) "\n")
+                                               (propertize "Other" 'face 'romacs-complete-note)) "\n")
                                  'romacs-agent-ask (cons index (if (and multi label) (cons 'edit label) 'other))))))))
    (if (romacs-agent-ask-at-once-p questions) ""
      (concat "\n" (propertize (concat (propertize (concat "   " (romacs-agent-glyph 'send) " Send") 'face 'romacs-popup-key) "\n")
@@ -315,10 +316,11 @@ its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
   "Close the layers EVENT ends: the answered one, or its turn's or run's.
 A question detached from its turn stays open (:keep-asks).  A new run
 retires the previous run's requests even without an exit."
-  (let ((type (plist-get event :type)))
+  (let ((type (romacs-agent--own-type session event)))
     (cond ((eq type 'run) (romacs-agent-ask-close-all session))
           ((romacs-agent--replaying-p session) nil)
-          ((eq type 'answered) (romacs-agent-ask-close session (plist-get event :request-id)))
+          ;; One whose id the present run's do not share is closed all the same.
+          ((eq (plist-get event :type) 'answered) (romacs-agent-ask-close session (plist-get event :request-id)))
           ((memq type '(done exit))
            (romacs-agent-ask-close-all session (and (plist-get event :keep-asks) (romacs-agent-approvals session)))))))
 

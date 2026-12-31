@@ -1031,20 +1031,34 @@ class Launch(unittest.TestCase):
         self.assertEqual(pb.recorded(['emacs'], 's'), stat)
         self.assertEqual(pb.recorded(['emacs'], 's', 'd'), record + stat)
 
+    # What `perf stat -x,' writes, with the share of the time it counted.
+    STAT = '# started on Thu Dec 31 21:23:32 2026\n\n{},,instructions:u,450026683,{},,\n'
+
+    def test_a_run_under_stat_alone_is_its_count_unless_shared(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stat = Path(directory) / 'launch.stat'
+            for share, counted in (('100.00', 5_400_000), ('99.00', None)):
+                stat.write_text(self.STAT.format(5_400_000, share))
+                self.assertEqual(pb.recorded_instructions(stat), counted)
+
     @unittest.skipUnless(shutil.which('perf'), 'no perf')
-    def test_a_recorded_run_and_a_stat_run_are_counted(self):
-        for recorded in (True, False):
-            with tempfile.TemporaryDirectory() as directory:
-                stat = Path(directory) / 'launch.stat'
-                data = Path(directory) / 'launch.data' if recorded else None
-                argv = pb.recorded([sys.executable, '-c', 'sum(range(10 ** 6))'], stat, data)
-                if recorded:  # Share the locked-page budget with concurrent tests and keep diagnostics.
-                    argv[argv.index('-q')] = '--mmap-pages=16'
-                ran = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-                self.assertEqual(ran.returncode, 0, ran.stderr)
-                counted = pb.recorded_instructions(stat, data)
-                self.assertGreater(counted, 0)
-                self.assertEqual(counted, pb.stat_instructions(stat.read_text()))  # no llvmpipe thread
+    def test_a_real_recording_is_read(self):
+        # A software clock: other work can share the host's counters, and a dense loop's samples are throttled.
+        work = "open('/proc/self/comm', 'w').write('llvmpipe-0'); sum(range(10 ** 7))"
+        with tempfile.TemporaryDirectory() as directory:
+            stat, data = Path(directory) / 'launch.stat', Path(directory) / 'launch.data'
+            argv = [arg.replace('instructions:u', 'cpu-clock:u')
+                    for arg in pb.recorded([sys.executable, '-c', work], stat, data)]
+            argv[argv.index('-q')] = '--mmap-pages=16'  # Share the locked-page budget with concurrent tests.
+            ran = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            total, counted = 10 ** 12, []
+            for more in (0, 1000):
+                stat.write_text(self.STAT.format(total + more, '100.00'))
+                counted.append(pb.recorded_instructions(stat, data))
+            self.assertNotIn(None, counted)
+            self.assertTrue(0 < counted[0] < total, counted)
+            self.assertEqual(counted[1] - counted[0], 1000)
 
 
 class Neomacs(unittest.TestCase):

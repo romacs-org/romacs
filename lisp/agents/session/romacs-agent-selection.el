@@ -21,6 +21,7 @@
 (require 'romacs-agent-relay)
 (require 'romacs-agent-state)
 (require 'romacs-agent-attach)
+(require 'romacs-agent-line)
 (require 'romacs-agent-delivery)
 (require 'romacs-agent-queue)
 
@@ -174,7 +175,10 @@ on the old one, and only a new harness is sure to take it."
   (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
        (not (romacs-agent-stopped session))
        (not (process-live-p (romacs-agent-connection session)))
-       (when-let* ((socket (romacs-agent-host-socket session))) (file-exists-p socket))))
+       (when-let* ((socket (romacs-agent-host-socket session)))
+         (if (eq (romacs-agent-state session) 'unstarted)
+             (romacs-agent--listening-p socket)
+           (file-exists-p socket)))))
 
 (defun romacs-agent--selection-attachment (session)
   "Read SESSION's supervisor state for deciding how to apply a selection."
@@ -257,6 +261,18 @@ return whether ID was one.  A refusal restarts SESSION on the selection."
                                                                           (error-message-string err))))
              (setq to (plist-put to :provider (romacs-agent-provider session))))))
   to)
+
+(defun romacs-agent--apply-armed-selection (session)
+  "Commit SESSION's armed selection in place when offline, without dispatching."
+  (when (and (eq (romacs-agent-state session) 'unstarted)
+             (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
+             (not (process-live-p (romacs-agent-connection session)))
+             (eq (romacs-agent--selection-attachment session) 'offline))
+    (let (committed)
+      (unwind-protect (progn (romacs-agent--install-selection session) (setq committed t))
+        (unless committed (romacs-agent--release-limit-end session))))))
+
+(setq romacs-agent--apply-armed-function #'romacs-agent--apply-armed-selection)
 
 (defun romacs-agent--commit-switch (session)
   "SESSION's selection is in effect: recorded, noted, and its messages go.

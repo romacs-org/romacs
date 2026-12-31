@@ -169,35 +169,41 @@ Return nil when DATA is nil."
                                          'face 'vc-status-worktree-owner)))
                    (propertize (format "%d %s" total (if (= total 1) "worktree" "worktrees"))
                                'face 'vc-status-label)))
-       " · "))))
+       "  "))))
 
 (defconst vc-status-render--header-yields
-  '((menu files root worktrees lines branch) (menu files root worktrees lines)
-    (menu files root worktrees) (each files root) (all files name) (all name))
+  '((menu files root worktrees lines) (visit files root worktrees lines)
+    (visit files root worktrees) (each files root) (all files name) (all name))
   "Header forms, narrowest first.  Each names the keys to show (menu
-alone, each longer set in turn, or all), then the parts to omit.")
+alone, through Visit, each set in turn, or all), then the parts to omit.")
 
-(defun vc-status-render--header-forms (parts keys)
-  "PARTS, each (NAME . TEXT), as a header line that ends in KEYS.
-Its first character names the line for a narrower window
-\(`romacs-header-narrower'), and so does that one's."
+(defun vc-status-render--header-forms (branches parts keys)
+  "Build the header from BRANCHES (short to full), PARTS and KEYS.
+The branch grows into the space left by Visit before adding line counts."
   (let ((suffixes (or (ensure-list keys) '(nil))) line)
     (dolist (form vc-status-render--header-yields line)
       (let ((text (string-join (cl-loop for (name . part) in parts
                                         when (and part (not (memq name (cdr form))))
                                         collect part)
                                "  ")))
-        (dolist (suffix (pcase (car form)
-                          ('menu (list (car suffixes)))
-                          ('each suffixes)
-                          ('all (last suffixes))))
-          (setq line (concat (if line (propertize " " 'romacs-header-narrower line) " ") text suffix)))))))
+        (dolist (branch (cond ((eq (car form) 'menu) '(nil))
+                              ((memq 'lines form) (cons nil branches))
+                              (t (last branches))))
+          (dolist (suffix (pcase (car form)
+                            ('menu (list (car suffixes)))
+                            ('visit (list (or (cadr suffixes) (car suffixes))))
+                            ('each (or (cdr suffixes) suffixes))
+                            ('all (last suffixes))))
+            (let ((next (concat " " (when branch (concat branch "  ")) text suffix)))
+              (unless (equal next line)
+                (when line (put-text-property 0 1 'romacs-header-narrower line next))
+                (setq line next)))))))))
 
 (defun vc-status-render-header-line (root data worktrees busy-p &optional tree-summary keys)
   "Render the status buffer's persistent header line, KEYS its end.
 KEYS is a string or a list of suffixes, shortest first.  A narrowing pane
-drops the file count, shortens the path to its folder, then drops actions,
-worktrees, changed lines and the branch.  The folder and menu key stay.
+drops the file count, shortens the path to its folder, then drops Stage,
+worktrees, changed lines and the branch before Visit.  Keep folder and menu.
 ROOT is the repository root, DATA the status plist, WORKTREES the
 worktree summary plist, and BUSY-P non-nil while reading.
 When TREE-SUMMARY is non-nil, reuse that precomputed summary instead of
@@ -208,10 +214,12 @@ scanning DATA's files."
          (root (lambda (text) (concat (vc-icon-space 'worktree 'vc-status-worktree-path)
                                       (propertize (vc-status-render--escape-ml text) 'face 'vc-status-worktree-path)))))
     (vc-status-render--header-forms
-     `((branch . ,(when data
-                    (concat (if branch (vc-ref-tag-words 'current (vc-status-render--escape-ml branch)) (vc-ref-tag-words 'head "detached"))
-                            (unless (string-empty-p ab) (concat " " ab)))))
-       ,@(vc-status-render--tree-parts (or tree-summary (vc-status-render-tree-summary-data data)))
+     (cl-loop for name in (if branch (vc-ref-tag-header-names branch) '(nil))
+              collect (when data
+                        (concat (if name (vc-ref-tag-words 'current (vc-status-render--escape-ml name))
+                                  (vc-ref-tag-words 'head "detached"))
+                                (unless (string-empty-p ab) (concat " " ab)))))
+     `(,@(vc-status-render--tree-parts (or tree-summary (vc-status-render-tree-summary-data data)))
        (worktrees . ,(vc-status-render--worktrees-summary worktrees))
        (root . ,(funcall root path))
        (name . ,(funcall root (if (string-empty-p folder) path folder)))

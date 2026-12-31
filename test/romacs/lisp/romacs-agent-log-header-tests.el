@@ -21,20 +21,20 @@
         (should (string-suffix-p "50%%" header-line-format))
         (should (eq chip (romacs-agent-ui-chip-of (current-buffer))))))))
 
-(ert-deftest romacs-agent-log-header-counts-from-zero-for-a-future-turn ()
+(ert-deftest romacs-agent-log-header-stays-still-while-a-turn-runs ()
   (with-temp-buffer
-    (let ((romacs-agent-glyphs nil)
-          (romacs-agent-log--session
+    (romacs-agent-log-mode)
+    (let ((romacs-agent-log--session
            (romacs-agent--make :id "preview" :harness 'claude :provider "claude"
                                :state 'running :turn-start 100.0))
-          (now 90.0))
+          (now 109.0))
       (cl-letf (((symbol-function 'float-time) (lambda (&optional _) now)))
         (romacs-agent-log--header-show)
-        (should (string-search "  0s · " header-line-format))
-        (should (string-suffix-p " stops" header-line-format))
-        (setq now 102.6)
-        (romacs-agent-log--header-show)
-        (should (string-search "  3s · " header-line-format))))))
+        (let ((line header-line-format))
+          (setq now 110.0)
+          (romacs-agent-log--header-show)
+          (should (eq line header-line-format))
+          (should (string-suffix-p " stop" line)))))))
 
 (defun romacs-agent-log-header-tests--make-chat (id)
   "Create a minimal chat buffer for session ID with a live separator."

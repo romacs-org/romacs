@@ -21,7 +21,6 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-composer)
-(require 'romacs-quantity)
 
 (defun romacs-agent-ui--harness-icon (harness)
   (let* ((icon (or (plist-get (cdr (gethash harness romacs-agent--driver-table)) :icon) 'chip-working))
@@ -185,10 +184,10 @@ mode, its workers, and how full its context is."
 
 (defun romacs-agent-ui--header-join (parts)
   "The texts of the header's PARTS on one line."
-  (let ((text (mapconcat (pcase-lambda (`(,name . ,text)) (concat (if (memq name '(stops keys)) " · " "  ") text)) parts)))
+  (let ((text (mapconcat (pcase-lambda (`(,name . ,text)) (concat (if (eq name 'keys) " · " "  ") text)) parts)))
     (if (string-empty-p text) text (substring text 2))))
 
-(defconst romacs-agent-ui--header-yields '(stops short elapsed resume workers mode history effort share state asks)
+(defconst romacs-agent-ui--header-yields '(stop short resume workers mode history effort share state asks)
   "What a chat's header gives up in a window too narrow for all of it, in
 turn: `short', the words of its workers' counts, `effort', the chip's, the
 rest its parts.  A transcript's `keys', its menu's, stay.")
@@ -244,11 +243,9 @@ store for a row on each tick."
   "Read the values from SESSION and this chat that the header needs."
   (let* ((state (romacs-agent-state session))
          (pending (romacs-agent-log--waiting-count))
-         (start (romacs-agent-turn-start session))
-         (elapsed (and start (zerop pending) (memq state '(starting running))
-                       (not (romacs-agent--background-waiting-p session))
-                       (max 0 (round (- (float-time) start))))))
-    (list (romacs-agent-log--header-inputs session) pending elapsed (eq state 'history))))
+         (stop (and (romacs-agent-turn-start session) (zerop pending) (memq state '(starting running))
+                    (not (romacs-agent--background-waiting-p session)))))
+    (list (romacs-agent-log--header-inputs session) pending stop (eq state 'history))))
 
 (defun romacs-agent-log--header-show ()
   "Make the header say what the session says now: a value, never a form,
@@ -268,8 +265,8 @@ so a redisplay runs no Lisp for it; made only when what it reads changed."
                              (eq (plist-get (car inputs) :mode) (plist-get (car made) :mode)))))
           (romacs-agent-composer-refresh-foot (current-buffer)))))))
 
-(defun romacs-agent-log--header (inputs pending elapsed history)
-  "Render the chat header from INPUTS, PENDING requests and ELAPSED seconds.
+(defun romacs-agent-log--header (inputs pending stop history)
+  "Render INPUTS and PENDING requests, showing how to stop a turn if STOP.
 HISTORY says the chat shows a read-only transcript.  What waits on the
 user is said once: its count stands for the state."
   (romacs-agent-ui--header-line
@@ -285,9 +282,8 @@ user is said once: its count stands for the state."
                                         'face 'romacs-agent-log-header-key)
                             " resumes"))
         (keys . ,(romacs-view-keys-hints romacs-view-keys-menu nil))))
-    (when elapsed
-      `((elapsed . ,(propertize (romacs-duration elapsed) 'face 'romacs-agent-log-note))
-        (stops . ,(romacs-key-hint "\\[romacs-agent-log-interrupt] stops" 'romacs-agent-log-note)))))))
+    (when stop
+      `((stop . ,(romacs-key-hint "\\[romacs-agent-log-interrupt] stop" 'romacs-agent-log-note)))))))
 
 (provide 'romacs-agent-log-header)
 ;;; romacs-agent-log-header.el ends here

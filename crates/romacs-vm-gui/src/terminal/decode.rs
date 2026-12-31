@@ -9,7 +9,7 @@ use png::Transformations;
 use super::kitty::{INVALID, LIMIT, Result};
 
 const MAX_SIDE: u32 = 16_384;
-const MAX_RGBA: u64 = 256_000_000;
+pub(super) const MAX_RGBA: u64 = 256_000_000;
 const MAX_ENCODED: usize = 64_000_000;
 /// What the PNG decoder may take for itself: a row, a palette, metadata.
 const PNG_SCRATCH: usize = 8 << 20;
@@ -29,10 +29,13 @@ pub(super) struct Image {
     pub opaque: bool,
 }
 
-fn rgba_size(width: u32, height: u32) -> Result<usize> {
+fn rgba_size(width: u32, height: u32, most: u64) -> Result<usize> {
+    let sides = 1..=MAX_SIDE;
+    if !sides.contains(&width) || !sides.contains(&height) {
+        return Err(LIMIT);
+    }
     let size = 4 * u64::from(width) * u64::from(height);
-    let bounded = size > 0 && width.max(height) <= MAX_SIDE && size <= MAX_RGBA;
-    if bounded { usize::try_from(size).map_err(|_| LIMIT) } else { Err(LIMIT) }
+    if size <= most { usize::try_from(size).map_err(|_| LIMIT) } else { Err(LIMIT) }
 }
 
 impl Encoding {
@@ -40,7 +43,7 @@ impl Encoding {
     pub(super) fn limit(&self) -> Result<usize> {
         match *self {
             Self::Raw { width, height, rgb, zlib } => {
-                let size = rgba_size(width, height)?;
+                let size = rgba_size(width, height, MAX_RGBA)?;
                 Ok(if zlib { MAX_ENCODED } else { raw_size(size, rgb) })
             }
             Self::Png => Ok(MAX_ENCODED),
@@ -52,15 +55,16 @@ fn raw_size(rgba: usize, rgb: bool) -> usize {
     if rgb { rgba / 4 * 3 } else { rgba }
 }
 
-pub(super) fn decode(encoding: &Encoding, bytes: Vec<u8>) -> Result<Image> {
+/// The image, unless its pixels take more than MOST bytes.
+pub(super) fn decode(encoding: &Encoding, bytes: Vec<u8>, most: u64) -> Result<Image> {
     let (width, height, rgba) = match *encoding {
         Encoding::Raw { width, height, rgb, zlib } => {
-            let size = rgba_size(width, height)?;
+            let size = rgba_size(width, height, most)?;
             let raw = raw_size(size, rgb);
             let pixels = if zlib { inflate(&bytes, raw, size)? } else { bytes };
             (width, height, expand_raw(pixels, raw, size)?)
         }
-        Encoding::Png => decode_png(&bytes)?,
+        Encoding::Png => decode_png(&bytes, most)?,
     };
     let opaque = rgba.chunks_exact(4).fold(255, |all, pixel| all & pixel[3]) == 255;
     Ok(Image { width, height, rgba, opaque })
@@ -100,14 +104,14 @@ fn widen<const N: usize>(rgba: &mut [u8], pixel: impl Fn([u8; N]) -> [u8; 4]) {
     }
 }
 
-fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+fn decode_png(bytes: &[u8], most: u64) -> Result<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), png::Limits { bytes: PNG_SCRATCH });
     decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16 | Transformations::ALPHA);
     decoder.set_ignore_text_chunk(true);
     decoder.set_ignore_iccp_chunk(true);
     let header = decoder.read_header_info().map_err(|_| INVALID)?;
     let (width, height) = (header.width, header.height);
-    let size = rgba_size(width, height)?;
+    let size = rgba_size(width, height, most)?;
     let mut reader = decoder.read_info().map_err(|_| INVALID)?;
     let mut rgba = vec![0; size];
     let frame = reader.next_frame(&mut rgba).map_err(|_| INVALID)?;
@@ -237,7 +241,7 @@ mod tests {
             ),
         ];
         for (name, encoding, bytes, rgba) in cases {
-            let image = decode(&encoding, bytes).expect(name);
+            let image = decode(&encoding, bytes, MAX_RGBA).expect(name);
             assert_eq!((image.width, image.height, &image.rgba[..]), (2, 1, &rgba[..]), "{name}");
             assert_eq!(image.opaque, rgba[7] == 255, "{name}");
         }
@@ -264,7 +268,7 @@ mod tests {
             ("raw, too many bytes", large(16_000, 16_001), zlib, LIMIT),
         ];
         for (name, encoding, bytes, error) in cases {
-            assert_eq!(decode(&encoding, bytes).err(), Some(error), "{name}");
+            assert_eq!(decode(&encoding, bytes, MAX_RGBA).err(), Some(error), "{name}");
         }
     }
 

@@ -2,7 +2,7 @@
 //! one count of their bytes.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use romacs_vm::{TerminalImageKey, TerminalRaster};
 
@@ -38,10 +38,6 @@ pub(super) struct Rasters {
     /// Named and not shown: the first to go, oldest first.
     spare: BTreeSet<u64>,
     bytes: usize,
-    /// Dropped rasters a writer still holds.
-    writing: Vec<(Weak<TerminalRaster>, usize)>,
-    /// Their bytes, all of them until the next look.
-    written: usize,
     last: u64,
 }
 
@@ -117,25 +113,13 @@ impl Rasters {
         if let Some(origin) = kept.origin {
             self.canvases.remove(&origin);
         }
-        let bytes = kept.pixels.rgba.len();
-        self.bytes -= bytes;
-        if Arc::strong_count(&kept.pixels) > 1 {
-            self.writing.push((Arc::downgrade(&kept.pixels), bytes));
-            self.written += bytes;
-        }
+        self.bytes -= kept.pixels.rgba.len();
     }
 
-    /// Bytes and rasters in memory, with those only a writer still holds, or
-    /// did at the last look.
+    /// Bytes and rasters kept. Dropped ones that a session is still being sent
+    /// are not counted. That is one publication, so at most as much again.
     pub(super) fn used(&self) -> (usize, usize) {
-        (self.bytes + self.written, self.kept.len() + self.writing.len())
-    }
-
-    /// See which dropped rasters a writer still holds. There may be thousands,
-    /// so this is only for when there seems to be no room.
-    pub(super) fn look_at_writers(&mut self) {
-        self.writing.retain(|(weak, _)| weak.strong_count() > 0);
-        self.written = self.writing.iter().map(|(_, bytes)| bytes).sum();
+        (self.bytes, self.kept.len())
     }
 
     /// Whether they are over QUARTERS of their limits.
@@ -144,32 +128,18 @@ impl Rasters {
         used.0 > MAX_TERMINAL_IMAGE_BYTES / 4 * quarters || used.1 > MAX_IMAGES / 4 * quarters
     }
 
-    /// Whether COUNT more rasters of BYTES together could fit once everything
-    /// but PINNED is gone.
-    pub(super) fn could_fit(&mut self, bytes: usize, count: usize, pinned: &[TerminalImageKey]) -> bool {
-        if fits(self.used(), bytes, count) {
-            return true;
-        }
-        self.look_at_writers();
-        let pinned_bytes = pinned.iter().filter_map(|key| self.get(*key)).map(|(pixels, _)| pixels.rgba.len());
-        let least = pinned_bytes.fold((self.written, self.writing.len()), |used, bytes| (used.0 + bytes, used.1 + 1));
-        if !fits(least, bytes, count) {
-            return false;
-        }
-        let used = self.used();
-        let going = self.kept.iter().filter(|(key, _)| !pinned.contains(&TerminalImageKey(**key)));
-        fit_without(used, going.map(|(_, kept)| kept), bytes, count)
-    }
-
     /// Make room for a raster of BYTES by dropping what nothing shows, oldest
     /// first. If all of that is not enough, drop nothing and return false.
     pub(super) fn spare_room(&mut self, bytes: usize) -> bool {
-        if fits(self.used(), bytes, 1) {
+        let mut left = self.used();
+        if fits(left, bytes) {
             return true;
         }
-        self.look_at_writers();
-        let fits_then = fit_without(self.used(), self.spare.iter().filter_map(|key| self.kept.get(key)), bytes, 1);
-        while fits_then && !fits(self.used(), bytes, 1) && self.drop_spare() {}
+        let fits_then = self.spare.iter().filter_map(|key| self.kept.get(key)).any(|kept| {
+            left = (left.0 - kept.pixels.rgba.len(), left.1 - 1);
+            fits(left, bytes)
+        });
+        while fits_then && !fits(self.used(), bytes) && self.drop_spare() {}
         fits_then
     }
 
@@ -183,17 +153,7 @@ impl Rasters {
     }
 }
 
-/// Whether it fits once enough of GOING is gone.
-fn fit_without<'a>(used: (usize, usize), going: impl Iterator<Item = &'a Kept>, bytes: usize, count: usize) -> bool {
-    // What a writer holds stays in memory when it is dropped here.
-    let mut going = going.filter(|kept| Arc::strong_count(&kept.pixels) == 1);
-    let least = going.try_fold(used, |left, kept| {
-        let less = (left.0 - kept.pixels.rgba.len(), left.1 - 1);
-        (!fits(left, bytes, count)).then_some(less)
-    });
-    least.is_none_or(|left| fits(left, bytes, count))
-}
-
-fn fits(used: (usize, usize), bytes: usize, count: usize) -> bool {
-    used.0 + bytes <= MAX_TERMINAL_IMAGE_BYTES && used.1 + count <= MAX_IMAGES
+/// Whether one more raster of BYTES does.
+fn fits(used: (usize, usize), bytes: usize) -> bool {
+    used.0 + bytes <= MAX_TERMINAL_IMAGE_BYTES && used.1 < MAX_IMAGES
 }

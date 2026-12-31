@@ -1401,6 +1401,7 @@ newest first."
     romacs-mcp-peer-close-functions romacs-mcp-start-functions
     romacs-agent-ask-sent-functions romacs-agent-glyph-alist-changed-hook
     ;; Asked for its values as a harness launches.
+    romacs-agent-before-launch-functions
     romacs-agent-directory-functions
     ;; A composer's own buffer-local hook, run with its own edit.
     romacs-agent-log-draft-replaced-hook)

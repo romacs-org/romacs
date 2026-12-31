@@ -26,12 +26,22 @@ its usage limit, once it has moved or its limit has reset.")
   "The romacsOwn value of the turn that goes on, under another harness,
 from a turn a cybersecurity filter stopped.")
 
+(defun romacs-agent--continuation-p (own)
+  "Whether a turn begun as OWN goes on from the stopped one before it."
+  (and (member own (list romacs-agent--limit-continue romacs-agent--fallback-continue)) t))
+
+(defun romacs-agent--forgets-failure-p (own parent)
+  "Whether a turn begun as OWN leaves the last one's failure behind.
+One that goes on from it does, and any of a task: its PARENT had that end.
+A user's own session shows an unseen failure through a retry."
+  (and (or parent (romacs-agent--continuation-p own)) t))
+
 (defun romacs-agent--turn-answers (own messages answering)
   "The id of the message a turn begun with MESSAGES answers: a limit's
 or fallback's continuation (OWN) still answers ANSWERING, what the turn it
 goes on from answered; any other its MESSAGES' own
 \=(`romacs-agent--answered')."
-  (if (member own (list romacs-agent--limit-continue romacs-agent--fallback-continue)) answering (romacs-agent--answered messages)))
+  (if (romacs-agent--continuation-p own) answering (romacs-agent--answered messages)))
 
 (defun romacs-agent--compaction-input-p (prompt text)
   "Whether TEXT starts with the compaction PROMPT as a whole command."

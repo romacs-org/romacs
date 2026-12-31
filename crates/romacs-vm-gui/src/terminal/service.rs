@@ -231,7 +231,7 @@ impl Reader {
                             return Err(());
                         }
                         if let Some(projection) = &guard.projection {
-                            projection.pixel_bytes(incoming.descriptors(), incoming.resets())?;
+                            projection.has_room(incoming.descriptors(), incoming.resets())?;
                         }
                         self.waiting_reset = false;
                         self.incoming = Some(incoming);

@@ -29,7 +29,7 @@
 
 (defvar romacs-agent-event-functions)
 (declare-function romacs-agent-get "romacs-agent-state" (id &optional row-only))
-(declare-function romacs-agent-interrupt "romacs-agent-attach" (session))
+(declare-function romacs-agent-interrupt "romacs-agent-line" (session))
 (declare-function romacs-agent-respond "romacs-agent-actions" (session request-id allow &optional message by))
 (declare-function romacs-agent-mark-seen "romacs-agent-state" (session))
 (declare-function romacs-agent-replay-copy "romacs-agent-state" (session from &optional harness))

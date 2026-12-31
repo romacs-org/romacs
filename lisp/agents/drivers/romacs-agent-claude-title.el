@@ -9,7 +9,7 @@
 ;;; Code:
 
 (require 'romacs-agent-core)
-(require 'romacs-agent-attach)
+(require 'romacs-agent-line)
 (require 'romacs-agent-claude-decode)
 (require 'romacs-agent-claude-messages)
 
@@ -29,7 +29,7 @@ fails, the first prompt remains the title."
   "Ask for SESSION's title when EVENT reports the first prompt to name it.
 Written beside its turn, not as a startup step: no message waits for it."
   (when-let* (((eq (romacs-agent-harness session) 'claude))
-              ((eq (plist-get event :type) 'handshake))
+              ((eq (romacs-agent--own-type session event) 'handshake))
               (prompt (plist-get (plist-get event :state) :naming)))
     (romacs-agent--apply-driver-state session '(:naming nil))
     (when (and romacs-agent-claude-auto-title (romacs-agent--live-p session)

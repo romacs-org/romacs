@@ -197,10 +197,7 @@ entry under where a folder's name starts."
 (with-eval-after-load 'romacs-mode-menu
   (romacs-view-keys-register-default
    'romacs-pass-menu-mode '((romacs-pass-menu-visit . "copy") (romacs-pass-menu-otp . "code")
-                            (romacs-pass-menu-autotype . "type") (romacs-pass-menu-edit . "edit")
-                            (romacs-pass-menu-generate . "generate") (romacs-pass-menu-insert . "add")
-                            (romacs-pass-menu-open . "expand") (romacs-pass-menu-close . "collapse")
-                            (revert-buffer . "refresh"))))
+                            (romacs-pass-menu-edit . "edit") (romacs-pass-menu-insert . "add"))))
 
 (define-derived-mode romacs-pass-menu-mode romacs-list-mode "Pass"
   "The password store's entries, by folder.

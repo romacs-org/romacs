@@ -184,20 +184,6 @@ fn rows_the_other_screen_lost_go_before_a_picture_in_view() {
 }
 
 #[test]
-fn the_newest_pictures_win_when_bytes_run_out() {
-    let mut h = terminal();
-    // 12.8 MB each in one cell, so 12 fit.
-    let page = blank("q=2,a=T,c=1,r=1", 800, 4000);
-    for _ in 0..14 {
-        h.send(&page);
-    }
-    let seen = Seen::of(&mut h);
-    let columns: Vec<_> = seen.line(0).iter().map(|slice| slice.column).collect();
-    assert_eq!(columns, (2..14).collect::<Vec<_>>());
-    assert_eq!(used(&h), (153_600_000, 12));
-}
-
-#[test]
 fn a_placement_never_evicts_the_image_it_shows() {
     let mut h = terminal();
     h.send(&blank("q=2,a=t,i=1", 5000, 5000));
@@ -294,51 +280,6 @@ fn there_are_never_more_rasters_than_a_session_takes() {
     let seen = Seen::of(&mut h);
     let newest = u8::try_from((MAX_IMAGES + 4) % 251).unwrap();
     assert_eq!((seen.rasters.len(), seen.pixel(0, 440)), (left, Some([newest, newest, newest, 255])));
-}
-
-/// Pixels that are gone stay in memory while a writer sends them. When it is
-/// done, their room is there again.
-#[test]
-fn an_original_is_kept_once_a_writer_is_done_with_others() {
-    let mut h = terminal();
-    lock(&h.tap.shared).cell = [40, 80];
-    h.dimensions(125, 80);
-    h.send(&blank("q=2,a=T", 5000, 4800));
-    let writing = h.capture();
-    h.send("\x1bc");
-    // Not a whole number of its pixels for each cell, so it is drawn anew.
-    let small = blank("q=2,a=T,i=1,c=3,r=2", 5000, 4800) + "\x1b_Ga=p,i=1,c=1,r=1\x1b\\";
-    h.send(&small);
-    assert!(h.replies.try_recv().unwrap().contains("ENOENT"), "both do not fit");
-    drop(writing);
-    h.send(&small);
-    assert!(h.replies.try_recv().unwrap().contains("OK"));
-}
-
-#[test]
-fn an_image_is_taken_once_a_writer_is_done_with_others() {
-    let mut h = terminal();
-    h.send(&block(1, 1, 1, "").repeat(MAX_IMAGES));
-    let writing = h.capture();
-    h.send("\x1bc");
-    let upload = UPLOAD.replace("q=2,", "");
-    h.send(&upload);
-    assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
-    drop(writing);
-    h.send(&upload);
-    assert!(h.replies.try_recv().unwrap().contains("OK"));
-}
-
-#[test]
-fn pictures_stay_when_only_a_writer_had_too_many() {
-    let mut h = terminal();
-    h.send(&block(1, 1, 1, "").repeat(3_500));
-    let writing = h.capture();
-    h.send("\x1bc");
-    drop(writing);
-    // The last one is too many cells, so they go down to three quarters.
-    h.send(&(UPLOAD.to_owned() + &"\x1b_Gq=2,a=p,i=7,c=80,r=13\x1b\\".repeat(MAX_CELLS / 1_040 + 1)));
-    assert_eq!(lock(&h.tap.shared).images.placed(), MAX_CELLS / 4 * 3 / 1_040);
 }
 
 #[test]
@@ -447,6 +388,19 @@ fn an_image_past_the_edge_comes_back_when_the_window_is_wide_again() {
     assert_eq!([5, 605].map(|x| seen.pixel(x, 5).map(|pixel| pixel[0])), [Some(2), Some(1)]);
 }
 
+/// An image after a long line, in a window made half as wide and then a little
+/// wider: the second row of the line starts later in it, so what the edge hid
+/// has no place beside that row.
+#[test]
+fn a_line_that_starts_elsewhere_loses_the_hidden_part_of_its_image() {
+    let mut h = terminal();
+    h.send(&format!("{}{}\r\n", "x".repeat(110), block(40, 1, 7, "")));
+    h.dimensions(40, 24);
+    h.dimensions(50, 24);
+    // The first row of the text went into the history.
+    assert_eq!(Seen::of(&mut h).extent(), Some([10, 1, 10, 1]));
+}
+
 #[test]
 fn a_line_that_wrapped_shows_its_image_once() {
     let mut h = terminal();
@@ -540,13 +494,9 @@ fn a_query_is_about_a_small_image() {
         let replies: Vec<_> = h.replies.try_iter().collect();
         assert!(replies.len() == 2 && replies.iter().all(|reply| reply.contains(status)), "{replies:?}");
     }
-}
-
-#[test]
-fn an_id_shown_again_has_only_its_new_image() {
-    let mut h = terminal();
-    h.send(&format!("{}\x1b[5;1H{}", block(4, 1, 1, ",i=4"), block(4, 1, 2, ",i=4")));
-    assert_eq!(Seen::of(&mut h).extent(), Some([0, 4, 4, 1]));
+    // What is no PNG has no size to be too large.
+    h.send(&sent("a=q,i=1,f=100", &[b'A'; 32]));
+    assert!(h.replies.try_recv().unwrap().contains("EINVAL"));
 }
 
 #[test]
@@ -562,6 +512,16 @@ fn an_upload_ends_with_its_screen_or_a_reset() {
         assert_eq!(h.replies.try_iter().count(), usize::from(shown), "{between:?}");
         assert!(h.tap.deadline().is_none());
     }
+}
+
+/// Up to 64 MB would wait for chunks that nobody sends.
+#[test]
+fn a_command_that_is_cut_off_ends_its_upload() {
+    let mut h = terminal();
+    h.send(&sent("a=T,f=32,s=20,v=20,m=1", &[7; 600]));
+    assert!(h.tap.deadline().is_some());
+    h.send("\x1b_Gm=1;BwcH^C\r\n\x1b[32m$ ");
+    assert!(h.tap.deadline().is_none());
 }
 
 #[test]

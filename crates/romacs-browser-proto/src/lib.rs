@@ -434,6 +434,8 @@ impl PopupDisposition {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Push {
     Ready { cef: String, chromium: String, api: u32 },
+    /// Navigation facts belonging to the immediately following State.
+    Navigation { page: u64, count: u64, error: Option<(String, i64)> },
     State { page: u64, state: PageState },
     /// LOAD is the serial of the load the event ends (a load's end), or of
     /// the load the page started last (a crash).
@@ -466,6 +468,13 @@ impl Push {
         let w = Writer::default();
         let (kind, w) = match self {
             Push::Ready { cef, chromium, api } => (kind::READY, w.str(cef).str(chromium).u32(*api)),
+            Push::Navigation { page, count, error } => {
+                let w = w.u64(*page).u64(*count);
+                (kind::NAVIGATION, match error {
+                    Some((url, code)) => w.u8(1).str(url).i64(*code),
+                    None => w.u8(0),
+                })
+            }
             Push::State { page, state } => (kind::STATE, state.write(w.u64(*page))),
             Push::Event { page, event, status, load } => (kind::EVENT, w.u64(*page).u8(event.code()).i64(*status).u32(*load)),
             Push::Reply { request, ok, result } => (kind::REPLY, w.u64(*request).u8(u8::from(*ok)).str(result)),
@@ -489,6 +498,11 @@ impl Push {
         let mut r = Reader(payload);
         Ok(Some(match kind {
             kind::READY => Push::Ready { cef: r.str()?.to_owned(), chromium: r.str()?.to_owned(), api: r.u32()? },
+            kind::NAVIGATION => {
+                let (page, count) = (r.u64()?, r.u64()?);
+                let error = if r.u8()? == 0 { None } else { Some((r.str()?.to_owned(), r.i64()?)) };
+                Push::Navigation { page, count, error }
+            }
             kind::STATE => Push::State { page: r.u64()?, state: PageState::read(&mut r)? },
             kind::EVENT => {
                 let page = r.u64()?;

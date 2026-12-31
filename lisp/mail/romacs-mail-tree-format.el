@@ -412,10 +412,9 @@ DETAILS the top authors and the date span.  SUMMARY is what
              (if span (concat sep (propertize span 'face 'romacs-mail-date)) "")))))
 
 (defun romacs-mail-tree--remap-faces ()
-  "Give the current tree its own looks for a subject, a hit's mark and a match."
+  "Give the current tree its own looks for a subject and a hit’s mark."
   (face-remap-set-base 'romacs-mail-header-subject 'bold 'romacs-mail-subject)
-  (face-remap-set-base 'romacs-mail-hit-mark '(:height 0.75) 'romacs-mail-muted)
-  (face-remap-set-base 'romacs-mail-match '(:underline t) 'bold))
+  (face-remap-set-base 'romacs-mail-hit-mark '(:height 0.75) 'romacs-mail-muted))
 
 (provide 'romacs-mail-tree-format)
 ;;; romacs-mail-tree-format.el ends here

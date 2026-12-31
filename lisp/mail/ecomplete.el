@@ -182,7 +182,7 @@ FORCE is non-nil, use TEXT exactly as is."
 	(put-text-property (point) (1+ (point)) 'ecomplete t)
 	(while (re-search-forward match nil t)
 	  (put-text-property (match-beginning 0) (match-end 0)
-			     'face 'isearch))
+			     'face 'romacs-complete-match))
 	(buffer-string)))))
 
 (defun ecomplete-display-matches (type word &optional choose)

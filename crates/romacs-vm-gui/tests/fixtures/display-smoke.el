@@ -7,7 +7,7 @@
 (defun display-smoke-resized (before deadline)
   (cond
    ((>= (frame-pixel-width) (+ before 160))
-    (write-region "inserted, pasted, resized\n" nil "display-smoke-result")
+    (write-region "pasted, resized\n" nil "display-smoke-result")
     (kill-emacs 0))
    ((< (float-time) deadline)
     (run-at-time 0.05 nil #'display-smoke-resized before deadline))
@@ -18,43 +18,34 @@
     "The program that owns the selection did not answer")
   "Transient 1 s clipboard deadline errors retried up to the smoke deadline.")
 
-(defun display-smoke-clipboard (text before deadline)
+(defun display-smoke-clipboard (round before deadline)
+  "Set and read the clipboard at once from ROUND on: a read finds the last text."
   (condition-case failure
       (progn
-        (romacs--clipboard-set (buffer-string))
-        (let ((pasted (romacs--clipboard-text)))
-          (cond
-           ((equal pasted text)
-            (erase-buffer)
-            (insert pasted)
-            (write-region (format "%s\n" before) nil "display-smoke-ready")
-            (run-at-time 0.05 nil #'display-smoke-resized before (+ (float-time) 10)))
-           ((< (float-time) deadline)
-            (run-at-time 0.05 nil #'display-smoke-clipboard text before deadline))
-           (t (error "Clipboard round-trip returned %S" pasted)))))
+        (while (< round 20)
+          (let ((text (format "Romacs clipboard ✓ %d\r\n" round)))
+            (romacs--clipboard-set text)
+            (let ((pasted (romacs--clipboard-text)))
+              (unless (equal pasted text)
+                (error "Clipboard round %d returned %S" round pasted))))
+          (setq round (1+ round)))
+        (write-region (format "%s\n" before) nil "display-smoke-ready")
+        (run-at-time 0.05 nil #'display-smoke-resized before (+ (float-time) 10)))
     (error
      (if (and (member (cadr failure) display-smoke-timeout-errors)
               (< (float-time) deadline))
-         (run-at-time 0.05 nil #'display-smoke-clipboard text before deadline)
+         (run-at-time 0.05 nil #'display-smoke-clipboard round before deadline)
        (display-smoke-fail failure)))))
 
 (defun display-smoke-run ()
   (condition-case failure
-      (let ((before (frame-pixel-width))
-            (text "Romacs clipboard ✓"))
+      (let ((before (frame-pixel-width)))
         (unless (and (eq window-system 'pgtk)
                      (equal (pgtk-backend-display-class) (getenv "ROMACS_SMOKE_CLASS"))
                      (equal (terminal-name) (getenv "ROMACS_SMOKE_DISPLAY")))
           (error "Unexpected display %S %S %S" window-system
                  (pgtk-backend-display-class) (terminal-name)))
-        (erase-buffer)
-        (insert text)
-        ;; A Wayland selection requires a serial from the focused seat.
-        (when (equal (pgtk-backend-display-class) "GdkWaylandDisplay")
-          (unless (eql 0 (call-process (getenv "ROMACS_SMOKE_WTYPE")
-                                       nil nil nil "-k" "Shift_L"))
-            (error "wtype could not seed the virtual seat")))
-        (run-at-time 0.05 nil #'display-smoke-clipboard text before (+ (float-time) 10)))
+        (run-at-time 0.05 nil #'display-smoke-clipboard 0 before (+ (float-time) 10)))
     (error (display-smoke-fail failure))))
 
 (run-at-time 0 nil #'display-smoke-run)

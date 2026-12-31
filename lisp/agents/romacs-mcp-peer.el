@@ -329,8 +329,9 @@ POLL goes back in its slot when it is idle again.  See
   "The clock's pass: the deferred requests with no deadline."
   (romacs-mcp--poll-deferred 'clock))
 
-(defun romacs-mcp--poll-woken ()
-  "A wake's or a deadline's pass: the deferred requests with one."
+(defun romacs-mcp--poll-woken (&optional alarm)
+  "Poll requests with a deadline.  ALARM means the one-shot fired."
+  (when alarm (setq romacs-mcp--deferred-alarm nil))
   (romacs-mcp--poll-deferred 'woken))
 
 (defun romacs-mcp--poll-answer (request poll)
@@ -364,6 +365,10 @@ FAILURE is what the poll signalled, or nil."
               (romacs-mcp-deferred-expected-error nil) (answer nil) (failure nil) (sent nil))
     (unwind-protect
         (let ((effects (romacs-mcp--deferred-step entry 'poll)))
+          ;; A one-shot alarm may have brought us here.  Before parking,
+          ;; leave the other idle requests a timer of their own.
+          (when (and (nth 4 entry) (cdr romacs-mcp--deferred) (not romacs-mcp--deferred-alarm))
+            (romacs-mcp--schedule-deferred))
           (while (memq 'poll effects)
             (pcase-setq `(,answer . ,failure) (romacs-mcp--poll-answer request poll))
             (setq effects (romacs-mcp--deferred-step entry (if answer 'answer 'empty) poll)))
@@ -377,7 +382,9 @@ FAILURE is what the poll signalled, or nil."
   "Poll clocked requests for WHICH `clock', deadlines for `woken', all for nil."
   (unless (eq which 'clock) (setq romacs-mcp--deferred-woken nil))
   (unwind-protect
-      (dolist (entry romacs-mcp--deferred)
+      ;; Admission pushes in constant time.  One linear snapshot per pass
+      ;; preserves send order even when several first polls are due.
+      (dolist (entry (reverse romacs-mcp--deferred))
         (pcase-let ((`(,request ,_ ,slot ,_ ,deadline . ,_) entry))
           (when (romacs-mcp-deferred--due-p which deadline)
             (cond ((not (eq (romacs-mcp-deferred--phase slot) 'idle))
@@ -399,7 +406,7 @@ FAILURE is what the poll signalled, or nil."
         (cancel-timer romacs-mcp--deferred-timer)
         (setq romacs-mcp--deferred-timer nil)))
     (when romacs-mcp--deferred-alarm (cancel-timer romacs-mcp--deferred-alarm))
-    (setq romacs-mcp--deferred-alarm (and delay (run-at-time delay nil #'romacs-mcp--poll-woken)))))
+    (setq romacs-mcp--deferred-alarm (and delay (run-at-time delay nil #'romacs-mcp--poll-woken t)))))
 
 (defun romacs-mcp--defer-request (request id poll modern deadline &optional cleanup)
   "Keep REQUEST with ID until POLL yields its MODERN or legacy result.

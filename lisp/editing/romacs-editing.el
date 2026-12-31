@@ -13,11 +13,14 @@
 
 (defun romacs-clipboard-selection-value ()
   "Return new desktop text, falling back to the kill ring on clipboard errors.
-Empty text is no text, as in `gui-selection-value'."
+Empty text is no text, as in `gui-selection-value'.  Nor is text read while
+a kill was published: the kill is newer."
   (condition-case nil
-      (let ((text (romacs--clipboard-text)))
+      (let* ((before romacs-clipboard-last-text)
+             (text (romacs--clipboard-text)))
         (when (equal text "") (setq text nil))
-        (unless (equal text romacs-clipboard-last-text)
+        (unless (or (not (eq before romacs-clipboard-last-text))
+                    (equal text romacs-clipboard-last-text))
           (setq romacs-clipboard-last-text text)
           text))
     (error nil)))

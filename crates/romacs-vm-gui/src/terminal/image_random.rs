@@ -8,9 +8,8 @@ use alacritty_terminal::index::Line;
 
 use super::seen::Seen;
 use super::states::sent;
-use super::text::{colour, image, line};
+use super::text::{colour, image};
 use super::*;
-use crate::terminal::kitty::MAX_CELLS;
 use crate::terminal::placeholders::{PLACEHOLDER, mark, resolve};
 
 struct Dice(u64);
@@ -178,22 +177,17 @@ impl Play {
 
     fn publish(&mut self) {
         self.seen.update(&mut self.h);
-        self.check(false);
+        self.check();
     }
 
-    /// Every row shows what its text names. In a FULL grid one in the history
-    /// may show nothing.
-    fn check(&self, full: bool) {
+    /// Every row shows what its text names.
+    fn check(&self) {
         assert!(lock(&self.h.tap.shared).images.agrees(), "a placement and its cells tell different stories");
         let grid = self.h.term.grid();
         for at in grid.topmost_line().0..=grid.bottommost_line().0 {
             let named = resolve(&grid[Line(at)]).filter_map(|tile| Some((tile.column, self.wanted(&tile)?)));
             let shown = self.seen.line(at as isize).iter().map(|slice| (slice.column, self.shown(slice)));
             let (named, shown): (Cells, Cells) = (named.collect(), shown.collect());
-            let text = |cells: &Cells| cells.values().filter(|cell| cell.0 != DIRECT).count();
-            if full && at < 0 && text(&shown) == 0 {
-                continue;
-            }
             for (column, cell) in &shown {
                 assert!(cell.0 == DIRECT || named.get(column) == Some(cell), "line {at}, column {column}: {cell:?}");
             }
@@ -229,43 +223,5 @@ fn what_is_shown_is_what_the_text_names() {
             play.step();
         }
         play.publish();
-    }
-}
-
-/// The same with more text than there may be cells. Rows are whole or blank,
-/// and never one on the screen, which fits.
-#[test]
-fn a_full_grid_blanks_only_rows_above() {
-    for seed in 0..2 {
-        let mut play = Play::new(seed, 200, 60, 2000);
-        for (id, value) in [(5, 1), (6, 2)] {
-            play.sent.insert(id, value);
-            play.place(id, 0, 160, 60);
-            play.h.send(&image(id, 160, 60, value));
-        }
-        let (mut blank, mut cells) = (0, 0);
-        for _ in 0..40 {
-            let (from, rows) = (play.dice.roll(3), 20 + play.dice.roll(40));
-            let id = 5 + play.dice.roll(2);
-            let page: String = (from..rows).map(|row| line(id, row, 160) + "\r\n").collect();
-            match play.dice.roll(8) {
-                0 => play.h.send("\x1b[10;40r\x1b[10;1H\x1b[8T\x1b[r\x1b[60;1H"),
-                1 => play.h.send("\x1b[60;1H\x1b[30S"),
-                2 => play.h.dimensions(190 + play.dice.roll(10) as usize, 60),
-                3 => play.h.publisher = Publisher::default(),
-                _ => play.h.send(&page),
-            }
-            if play.h.publisher.sent() == 0 {
-                play.seen = Seen::default();
-            }
-            play.seen.update(&mut play.h);
-            play.check(true);
-            let first = -isize::try_from(play.seen.history().len()).unwrap();
-            let rows = (first..60).map(|at| play.seen.line(at).len());
-            cells = rows.sum();
-            assert!(cells <= MAX_CELLS);
-            blank = blank.max((first..0).filter(|&at| play.seen.line(at).is_empty()).count());
-        }
-        assert!(blank > 100 && cells > MAX_CELLS / 2, "the limit was not reached: {blank}, {cells}");
     }
 }

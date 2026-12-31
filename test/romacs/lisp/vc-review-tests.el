@@ -127,6 +127,9 @@
       (should-not (plist-member row :progress)))))
 
 (ert-deftest vc-review-view-owns-review-faces ()
+  (require 'vc-status-render)
+  (should (eq (face-attribute 'vc-review-path :inherit)
+              (face-attribute 'vc-status-worktree-path :inherit)))
   (let ((view (locate-library "vc-review-view"))
         (members (get 'vc-review 'custom-group)))
     (dolist (face '(vc-review-group vc-review-path vc-review-branch vc-review-detached
@@ -555,7 +558,7 @@ dirty, an even one clean."
 (ert-deftest vc-review-list-hints-name-commands-only ()
   (vc-review-tests--with-list
     (let ((hint (vc-review--hints 200)))
-      (should (string-match-p "changes" hint))
+      (should (string-match-p "RET change ·" hint))
       (should (eq (get-text-property (string-match "RET" hint) 'face hint) 'help-key-binding)))))
 
 (ert-deftest vc-review-next-row-wraps-and-skips-settled-work ()
@@ -623,13 +626,14 @@ dirty, an even one clean."
 (ert-deftest vc-review-header-tallies-and-point-lands-on-a-row ()
   (vc-review-tests--with-list
     (should (equal vc-review--tally '(60 1 nil)))
-    (should (string-match-p "60 worktrees · 1 branch" (vc-review--header)))
-    (should (eq (get-text-property (string-match " beta " (vc-review--header)) 'face (vc-review--header))
-                'vc-review-chip))
+    (should (string-match-p "60 worktrees  1 branch" (vc-review--header)))
+    (let ((line (vc-review--header)))
+      (should (string-search (concat "against " (vc-icon-space 'vc-branch) "beta  ") line))
+      (should (eq (get-text-property (string-search "beta  " line) 'face line) 'vc-review-chip)))
     (should (romacs-list-row))
     (vc-review--probe-shown (current-buffer))
     (vc-review--draw)
-    (should (string-match-p "· [0-9]+ dirty" (vc-review--header)))))
+    (should (string-match-p "  [0-9]+ dirty" (vc-review--header)))))
 
 (ert-deftest vc-review-trunk-from-dir-locals ()
   (vc-review-tests--with-repo

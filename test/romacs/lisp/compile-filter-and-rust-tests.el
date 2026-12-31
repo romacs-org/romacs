@@ -4,6 +4,7 @@
 (require 'ansi-color)
 (require 'compile)
 (require 'ert)
+(require 'ert-x)
 (require 'grep)
 
 (defun compile-filter-and-rust-tests--first-message ()
@@ -33,6 +34,7 @@
 
 (ert-deftest grep-separates-line-numbers-only-on-display ()
   (require 'grep)
+  (require 'hl-line)
   (dolist (separator '(":" "\0"))
     (with-temp-buffer
       (grep-mode)
@@ -42,7 +44,13 @@
         (should (equal text (buffer-string)))
         (goto-char (point-min))
         (search-forward "3:")
-        (should (equal ": " (get-char-property (1- (point)) 'display)))
+        (let ((display (get-char-property (1- (point)) 'display)))
+          (should (equal ": " display))
+          (dolist (face '(hl-line region isearch))
+            (let* ((space (get-text-property 1 'face display))
+                   (merged (face-attributes-as-vector (list space face 'underline))))
+              (should (equal (aref merged 10) (face-background face nil t)))
+              (should-not (aref merged 7)))))
         (should-not (get-char-property (point) 'display))))))
 
 (ert-deftest grep-context-agrees-with-the-matching-line ()
@@ -265,7 +273,10 @@
                   (compilation-mode exit 1 "failed · 1 error · 2 warnings" 1 2)
                   (grep-mode exit 0 "4 matches" 4)
                   (grep-mode exit 1 "no matches")
-                  (grep-mode exit 1 "3 matches · failed" 3)
+                  (grep-mode exit 123 "no matches")
+                  (grep-mode exit 123 "failed" 0)
+                  (grep-mode exit 123 "3 matches" 3)
+                  (grep-mode exit 1 "3 matches" 3)
                   (grep-mode exit 2 "1 match · failed" 1)
                   (grep-mode exit 2 "failed")))
     (pcase-let ((`(,mode ,state ,code ,expected ,count ,warnings) case))
@@ -451,6 +462,31 @@
     (set-process-query-on-exit-flag proc nil)
     (kill-buffer buffer)
     (funcall filter proc "a.c:1:2: warning: late\n")))
+
+(ert-deftest grep-batches-report-errors-beside-hits ()
+  "An empty batch and a missing file can give xargs the same exit status."
+  (ert-with-temp-directory dir :suffix "-grep"
+    (let ((default-directory dir) (grep (executable-find "grep")))
+      (with-temp-file "hit" (insert "grep: found dir/grep: x\n"))
+      (with-temp-file "empty" (insert "nothing here\n"))
+      (dolist (other '("empty" "missing"))
+        (with-temp-buffer
+          (insert "hit\n" other "\n")
+          (let ((code (call-process-region nil nil "xargs" t t nil "-n" "1" grep "-nH" "found")))
+            (should (memq code '(1 123)))
+            (grep-mode)
+            (let ((compilation-exit-message-function #'grep-exit-message)
+                  (grep-num-matches-found 0)
+                  (compilation--start-time (float-time))
+                  (noninteractive nil))
+              (compilation-handle-exit 'exit code "finished")
+              (should (equal (format-mode-line mode-line-process nil nil (current-buffer))
+                             (if (equal other "missing") "1 match · failed" "1 match")))))))))
+  (dolist (tool '("grep" "egrep" "fgrep" "zgrep" "ggrep"))
+    (with-temp-buffer
+      (insert tool ": missing: No such file or directory\n")
+      (let ((grep-num-matches-found 1))
+        (should (equal (cdr (grep-exit-message 'exit 1 "finished")) "1 match · failed"))))))
 
 (ert-deftest compile-filter-grep-counts-unterminated-match ()
   "Grep's exit function sees the last match before it formats the result."

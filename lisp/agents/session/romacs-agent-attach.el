@@ -1,4 +1,4 @@
-;;; romacs-agent-attach.el --- Supervisor attachment, streaming, writes and held notes -*- lexical-binding: t; -*-
+;;; romacs-agent-attach.el --- Supervisor attachment, streaming and held notes -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
@@ -7,7 +7,6 @@
 ;; Host connection layer for `romacs-agent':
 ;; - Framing, draining, record delivery, sentinel handling, and backoff
 ;;   reattachment to `romacs-agent-host'.
-;; - Writing messages and control lines (`romacs-agent--line').
 ;; - Held notes and notes-only host management so notes are never numbered
 ;;   or dropped across detach/reattach cycles.
 
@@ -21,61 +20,14 @@
 (require 'romacs-agent-relay)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-state)
+(require 'romacs-agent-lease)
+(require 'romacs-agent-catch-up)
 (require 'romacs-agent-delivery)
 
 ;;; Upper-layer dispatch seam
 
 (defvar romacs-agent--resume-function nil
   "Resume SESSION after a stop or restart, optionally for MESSAGE.")
-
-;;; Writing lines
-
-(defun romacs-agent--line (session object &optional journal)
-  "Write OBJECT as one line to SESSION's harness.
-With JOURNAL, require the current attachment and record JOURNAL.  Pass
-OBJECT itself to journal a driver step unchanged.  Without JOURNAL a
-control line can attach to a detached session whose supervisor still
-runs.  Resume an ended session with `romacs-agent-resume'."
-  (let ((connection (romacs-agent-connection session))
-        ;; The harness's line is text inside the envelope: serialized once.
-        (line (concat (json-serialize
-                       (if (and journal (not (eq journal object)))
-                           (romacs-mcp--object "write" (romacs-agent--json object) "journal" (romacs-agent--json journal))
-                         (romacs-mcp--object "write" (romacs-agent--json object))))
-                      "\n")))
-    (cond ((process-live-p connection)
-           (romacs-agent--write-line session connection line (unless (eq object journal) journal)))
-          ;; Messages and driver steps stay on the checked attachment.
-          (journal (user-error "Session %s is not attached: its message waits" (romacs-agent-title session)))
-          ;; A stopped supervisor leaves its socket: only a connection says it listens.
-          ((and (file-exists-p (romacs-agent-host-socket session)) (processp (romacs-agent--attach session 0)))
-           (process-send-string (romacs-agent-connection session) line))
-          (t (romacs-agent--message-ended session)))))
-
-(defun romacs-agent-interrupt (session)
-  "Interrupt SESSION's turn; queued messages stay.  A per-turn harness's
-run ends (its supervisor journals the exit): the next message continues
-its thread."
-  (let ((connection (romacs-agent-connection session)))
-    (unless (or (romacs-agent--per-turn-p session) (romacs-agent--control-ready-p session connection))
-      (unless (or (process-live-p connection) (and (romacs-agent-host-socket session)
-                                                   (processp (romacs-agent--attach session 0))))
-        (romacs-agent--message-ended session))
-      (user-error "Try interrupting again once the session catches up"))
-    (let ((how (funcall (romacs-agent--harness-get session :interrupt) session))
-          (turn (and (memq (romacs-agent-state session) '(running waiting-approval))
-                     (romacs-agent-turns session))))
-      (pcase how
-        ;; The harness alone: the supervisor goes on to journal its exit.
-        ('signal (when-let* (((process-live-p (romacs-agent-connection session)))
-                             (pid (romacs-agent-harness-pid session)))
-                   (signal-process pid 'TERM)))
-        ('nil (user-error "Session %s has no turn to interrupt yet" (romacs-agent-title session)))
-        (_ (prog1 (romacs-agent--line session how)
-             (when (and turn (romacs-agent--control-ready-p session connection)
-                        (memq (romacs-agent-state session) '(running waiting-approval))
-                        (eql (romacs-agent-turns session) turn))
-               (romacs-agent--apply-driver-state session (list :stopping-turn turn)))))))))
 
 ;;; Attachment framing, draining and sentinel
 
@@ -158,6 +110,12 @@ answer not handled leaves its session starting)."
     (with-demoted-errors "romacs-agent: reporting a record's failure: %S"
       (romacs-agent--raise session (list :type 'error :text text)))))
 
+(defun romacs-agent--host-run-said (session record)
+  "The run SESSION's host names in its ack RECORD, or in its status, or nil."
+  (or (and (hash-table-p record) (gethash "hostRun" record))
+      (when-let* ((status (ignore-errors (romacs-agent--read-status session))))
+        (gethash "hostRun" status))))
+
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
   (catch 'stale-replay
@@ -166,6 +124,7 @@ answer not handled leaves its session starting)."
                   (throw 'stale-replay nil))))
       (check)
       (process-put process 'replay-queue nil)
+      (romacs-agent--lease-acknowledged session (and (hash-table-p record) (gethash "hostRun" record)))
       ;; Applying the ring status advances the cursor past any missing tail.
       (let* ((replayed (romacs-agent-seq session))
              (ring (romacs-agent--apply-ring-attached session process record)))
@@ -174,9 +133,9 @@ answer not handled leaves its session starting)."
         (romacs-agent--settle-replayed-requests session record)
         ;; Only steps still owed after replay can go out on the new connection.
         (setf (romacs-agent-startup-pending session) nil)
-        (let ((status (ignore-errors (romacs-agent--read-status session))))
+        (let ((run (romacs-agent--host-run-said session record)))
           (check)
-          (when status (process-put process 'host-run (gethash "hostRun" status))))
+          (when run (process-put process 'host-run run)))
         (when (hash-table-p record) (process-put process 'last-request (gethash "lastRequest" record)))
         (romacs-agent--kept session process)
         (check)
@@ -201,10 +160,21 @@ answer not handled leaves its session starting)."
       (setf (romacs-agent-caught-up session) t)
       (romacs-agent--release-after-replay session process))))
 
+(defun romacs-agent--own-attachment-p (session process)
+  "Whether PROCESS, one of SESSION's connections, has not been replaced.
+One to a notes-only host holds no lease: it is SESSION's while its table has it."
+  (let ((lease (process-get process 'lease)))
+    (cond ((process-get process 'note-host) (eq (gethash (romacs-agent-id session) romacs-agent--note-hosts) process))
+          (t (or (null lease) (romacs-agent--leased-p session lease))))))
+
 (defun romacs-agent--apply-attachment-record (session process record)
   "Handle RECORD from PROCESS, one of SESSION's attachment connections."
-  (let ((notes-only (process-get process 'notes-only)))
+  (let ((notes-only (process-get process 'notes-only)) (lease (process-get process 'lease))
+        (own (romacs-agent--own-attachment-p session process)))
     (pcase (romacs-agent--attachment-record-kind record notes-only)
+      ;; Sent before another took its place: only what its run did counts.
+      ((and 'journal (guard (not own))) (romacs-agent--record session record lease))
+      ((and (or 'storage-failing 'storage-gap 'refused 'notes-attached) (guard (not own))))
       ('journal
        (unless (or notes-only (romacs-agent-caught-up session)) (romacs-agent--answer-gap session record))
        (unless notes-only (romacs-agent--kept session process))
@@ -222,16 +192,21 @@ answer not handled leaves its session starting)."
        (process-put process 'attached t)
        (romacs-agent--send-held session process)
        (romacs-agent--notes-written session))
+      ;; The host before the one launched listens still: its end is waited for.
+      ((and 'refused (guard (equal (gethash "refused" record) "run")))
+       (process-put process 'other-run t))
       ('refused
        (process-put process 'refused t)
        (unless (process-get process 'note-retry)
          (romacs-agent--raise session (list :type 'error :text "another server is attached"))))
       ('unexpected-notes-host
        ;; End the notes host so it releases the lock for the supervisor.
-       (when (eq (romacs-agent-connection session) process)
+       (when (and own (eq (romacs-agent-connection session) process))
          (setf (romacs-agent-connection session) nil))
        (delete-process process)
-       (run-at-time 0.1 nil #'romacs-agent--attach session romacs-agent--launch-tries nil (process-get process 'note-retry)))
+       (when own
+         (run-at-time 0.1 nil #'romacs-agent--attach session romacs-agent--launch-tries nil
+                      (process-get process 'note-retry) lease)))
       ('attached (romacs-agent--supervisor-attached session process record)))))
 
 (defun romacs-agent--filter-lines (process until)
@@ -261,33 +236,71 @@ the lines after it waiting."
             (error (romacs-agent--record-failed session err))))))))
 
 (defun romacs-agent--connection-closed (session &optional refused)
-  "Handle SESSION's attachment ending, delaying held notes if REFUSED."
-  (with-demoted-errors "romacs-agent: after a run cut short: %S"
-    (when (if (romacs-agent--per-turn-p session) (not (eq (romacs-agent-state session) 'idle))
-            (and (not refused) (romacs-agent--launch-ended-p session)))
-      (romacs-agent--caught-up-p session)))
-  (remhash (romacs-agent-id session) romacs-agent--launched)
-  (setf (romacs-agent-connection session) nil)
-  (unless (romacs-agent-caught-up session)
-    (with-demoted-errors "romacs-agent: after a replay cut short: %S"
-      (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session)))
-  (romacs-agent-relay-detached (romacs-agent-id session))
-  (if (and (romacs-agent--per-turn-p session) (eq (romacs-agent-state session) 'idle))
-      (romacs-agent--run-ended session)
+  "Handle SESSION's attachment ending, delaying held notes if REFUSED.
+Nothing more once another run or attachment has taken its place."
+  (catch 'replaced
+    (let ((lease (romacs-agent--lease session)))
+      (cl-flet ((check () (romacs-agent--keep-lease session lease)))
+        (with-demoted-errors "romacs-agent: after a run cut short: %S"
+          (when (if (romacs-agent--per-turn-p session) (not (eq (romacs-agent-state session) 'idle))
+                  (and (not refused) (romacs-agent--launch-ended-p session)))
+            (check)
+            (romacs-agent--caught-up-p session)))
+        (check)
+        (romacs-agent--launch-met session)
+        (setf (romacs-agent-connection session) nil)
+        (unless (romacs-agent-caught-up session)
+          (with-demoted-errors "romacs-agent: after a replay cut short: %S"
+            (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session)))
+        (check)
+        (romacs-agent-relay-detached (romacs-agent-id session))
+        (if (and (romacs-agent--per-turn-p session) (eq (romacs-agent-state session) 'idle))
+            (romacs-agent--run-ended session)
+          (romacs-agent--say-detached session lease))
+        (check)
+        (when (and (eq (romacs-agent-state session) 'ended) (null (romacs-agent-connection session))
+                   romacs-agent--recover-writes-function)
+          (funcall romacs-agent--recover-writes-function session)
+          (check))
+        (if refused (romacs-agent--notes-again session t) (romacs-agent--held-host session))))))
+
+(defun romacs-agent--say-detached (session lease)
+  "SESSION, under LEASE, has no attachment now: say so, and see what is next.
+Within a `replaced' catch (`romacs-agent--keep-lease')."
+  (cl-flet ((check () (romacs-agent--keep-lease session lease)))
     (unless (eq (romacs-agent-state session) 'ended)
-      (romacs-agent--set-run-state session (if (romacs-agent-stopped session) (romacs-agent--ended-state session) 'detached)))
-    (romacs-agent--raise session (list :type 'status :text (cond ((romacs-agent-reaped-p session) "asleep")
-                                                                  ((romacs-agent-stopped session) "stopped")
-                                                                  (t "detached"))))
+      (let ((state (if (romacs-agent-stopped session) (romacs-agent--ended-state session) 'detached)))
+        (check)
+        (romacs-agent--set-run-state session state)))
+    (let ((text (cond ((romacs-agent-reaped-p session) "asleep")
+                      ((romacs-agent-stopped session) "stopped")
+                      (t "detached"))))
+      (check)
+      (romacs-agent--raise session (list :type 'status :text text)))
+    (check)
     (romacs-agent--after-stop session #'romacs-agent--resume-promised)
+    (check)
     (romacs-agent--reattach-later session)
+    (check)
     ;; A selection waiting for this harness takes effect.
     (when (and romacs-agent--settle-function (romacs-agent-pending-selection session))
-      (romacs-agent--after-stop session romacs-agent--settle-function)))
-  (when (and (eq (romacs-agent-state session) 'ended) (null (romacs-agent-connection session))
-             romacs-agent--recover-writes-function)
-    (funcall romacs-agent--recover-writes-function session))
-  (if refused (romacs-agent--notes-again session t) (romacs-agent--held-host session)))
+      (romacs-agent--after-stop session romacs-agent--settle-function))))
+
+(defun romacs-agent--unanswered-p (session process)
+  "Whether PROCESS, SESSION's attachment, ended before the host SESSION awaits
+said a word: another run's host refused it, or none took it up."
+  (or (process-get process 'other-run)
+      (and (romacs-agent--awaited-run session) (process-get process 'lease)
+           (not (process-get process 'romacs-agent-kept)) (not (process-get process 'refused)))))
+
+(defun romacs-agent--unanswered (session process)
+  "Look for the host SESSION awaits again, PROCESS having met none of it.
+Tried enough, a launch with a deadline is left to that."
+  (let ((tries (or (process-get process 'tries) 0)))
+    (setf (romacs-agent-connection session) nil)
+    (if (or (> tries 0) (romacs-agent--per-turn-p session) (romacs-agent-stopped session))
+        (romacs-agent--connect-failed session tries nil (process-get process 'note-retry))
+      (when (romacs-agent--caught-up-p session) (romacs-agent--ended-unattached session)))))
 
 (defun romacs-agent--resume-promised (session &optional tries refused)
   "Resume stopped SESSION for queued messages once its supervisor is gone.
@@ -322,9 +335,11 @@ relaunch owns its own resume (romacs#313)."
     (process-put process 'ended t)
     (romacs-agent--drain-soon process))
    (t
-    (let ((session (process-get process 'romacs-agent)))
-      (when (eq (romacs-agent-connection session) process)
-        (romacs-agent--connection-closed session (process-get process 'refused)))))))
+    (let ((session (process-get process 'romacs-agent)) (lease (process-get process 'lease)))
+      ;; A run begun since has its own attachment to come.
+      (when (and (eq (romacs-agent-connection session) process) (or (null lease) (romacs-agent--leased-p session lease)))
+        (if (romacs-agent--unanswered-p session process) (romacs-agent--unanswered session process)
+          (romacs-agent--connection-closed session (process-get process 'refused))))))))
 
 (defconst romacs-agent--reattach-delays '(1 2 4 8 15 30 60)
   "Seconds before each look for a supervisor that still listens after its
@@ -344,16 +359,21 @@ listens and it has looked fewer times than `romacs-agent--reattach-delays'
 says: one that has ended its journal, or been cancelled, is left as it is.
 Once at least in the middle of a turn, its socket there or not: who found
 nothing listening took a dead one's away."
-  (let* ((tries (gethash session romacs-agent--reattaching 0))
-         (delay (nth tries romacs-agent--reattach-delays)))
-    (if (and delay (not (romacs-agent--per-turn-p session)) (not (romacs-agent-cancelled session))
-             (not (eq (romacs-agent-state session) 'ended)) (not (romacs-agent-stopped session))
-             (or (file-exists-p (romacs-agent-host-socket session))
-                 (and (zerop tries) (romacs-agent--cut-turn session))))
-        (progn (puthash session (1+ tries) romacs-agent--reattaching)
-               (run-at-time delay nil #'romacs-agent--reattach session))
-      (when (eq (gethash session romacs-agent--ends-partial) 'attaching)
-        (unless (romacs-agent--caught-up-p session) (romacs-agent--finish-attachment session))))))
+  (let* ((lease (romacs-agent--lease session))
+         (tries (gethash session romacs-agent--reattaching 0))
+         (delay (nth tries romacs-agent--reattach-delays))
+         (again (and delay (not (romacs-agent--per-turn-p session)) (not (romacs-agent-cancelled session))
+                     (not (eq (romacs-agent-state session) 'ended)) (not (romacs-agent-stopped session))
+                     (or (file-exists-p (romacs-agent-host-socket session))
+                         (and (zerop tries) (romacs-agent--cut-turn session))))))
+    (when (romacs-agent--leased-p session lease)
+      (if again
+          (progn (puthash session (1+ tries) romacs-agent--reattaching)
+                 (run-at-time delay nil #'romacs-agent--reattach session))
+        (when (and (eq (gethash session romacs-agent--ends-partial) 'attaching)
+                   (not (romacs-agent--caught-up-p session))
+                   (romacs-agent--leased-p session lease))
+          (romacs-agent--finish-attachment session))))))
 
 (defun romacs-agent--reattach (session)
   "Attach SESSION again, unless something has meanwhile."
@@ -363,7 +383,7 @@ nothing listening took a dead one's away."
              (eq (romacs-agent-state session) 'detached))
     (romacs-agent--attach session 0)))
 
-(defun romacs-agent--attach (session &optional tries steal note-retry)
+(defun romacs-agent--attach (session &optional tries steal note-retry lease)
   "Attach to SESSION's supervisor and replay what this server has not seen.
 Retried for a while: a new supervisor takes a moment to listen.  Never a
 second time while it is attached (a retry come late, another caller): a
@@ -371,121 +391,124 @@ second attachment is refused by its supervisor, and the first, no longer
 known, would go on unseen; STEAL takes it over, the first let go.
 One a worker folds still attaches once it is folded, and this is nil:
 its supervisor would replay most of its history.  NOTE-RETRY marks a
-background attempt to send held notes, silent on refusal."
-  (if (and (not steal) (process-live-p (romacs-agent-connection session)))
-      (romacs-agent-connection session)
-    (romacs-agent--connect session tries steal note-retry)))
+background attempt to send held notes, silent on refusal.  Nil too while
+its next run has no host yet, or for a retry made under a LEASE it lost."
+  (cond ((and lease (not (romacs-agent--leased-p session lease))) nil)
+        ((and (not steal) (process-live-p (romacs-agent-connection session))) (romacs-agent-connection session))
+        ((romacs-agent--preparing-p session) nil)
+        (t (romacs-agent--connect session tries steal note-retry))))
 
-(defun romacs-agent--cut-turn (session)
-  "Where the turn SESSION's last supervisor left under way began, its
-seq, or nil: as it last said (`status.json'), else by its records.  An
-end the session has already, its harness's exit too, is that turn's."
-  (let* ((status (romacs-agent--read-status session))
-         (turn (if status (gethash "turnSeq" status) (romacs-agent-input-seq session)))
-         (done (and status (gethash "doneSeq" status))))
-    (and (integerp turn)
-         (> turn (max (romacs-agent-done-seq session) (if (integerp done) done 0)))
-         (not (and status (member (gethash "state" status) '("exited" "unstarted"))))
-         turn)))
-
-(defun romacs-agent--end-dead-run (session)
-  "End SESSION's run when its supervisor died in the middle of a turn
-\(`romacs-agent--host-dead-p'), as the harness's exit it could not record
-would (`romacs-agent--apply-exit-event'); non-nil when it did.  One that
-died with no turn under way ends nothing, nor does one stopped here or
-giving way to the next."
-  (when-let* (((not (or (process-live-p (romacs-agent-connection session)) (romacs-agent-cancelled session)
-                        (romacs-agent-stopped session) (eq (romacs-agent-state session) 'starting)
-                        (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting)
-                        (gethash session romacs-agent--relaunching)
-                        (gethash (romacs-agent-id session) romacs-agent--launched))))
-              (turn (romacs-agent--cut-turn session))
-              ((romacs-agent--host-dead-p session))
-              ;; Owed before its socket goes, which a restart looks for.
-              ((progn (when (plist-get (romacs-agent-options session) :parent)
-                        (romacs-agent-mark (romacs-agent-id session) 'owed t))
-                      (not (romacs-agent--supervisor-listens-p session)))))
-    (romacs-agent--apply-status session (romacs-agent--read-status session))
-    (setf (romacs-agent-input-seq session) (max turn (or (romacs-agent-input-seq session) 0)))
-    (romacs-agent--raise session (list :type 'exit :seq (1+ (romacs-agent-seq session)) :time (float-time)
-                                       :status "its supervisor died"))
-    (romacs-agent--changed session)
-    t))
+(defun romacs-agent--ended-unattached (session)
+  "SESSION's run ended before this server attached: its journal says it all.
+The run's end may launch the next, which takes its notes; else they find
+another host."
+  (romacs-agent--launch-met session)
+  (prog1 (romacs-agent--run-ended session)
+    (romacs-agent--held-host session)))
 
 (defun romacs-agent--connect-failed (session tries steal &optional note-retry)
-  "Handle a failed socket connection to SESSION's supervisor."
-  (cond ;; Stopped here, its socket left behind: ended, not lost, whatever
-        ;; an earlier run's journaled exit replays as.
-        ((romacs-agent-stopped session)
-         (romacs-agent--caught-up-p session)
-         (romacs-agent--set-run-state session (romacs-agent--ended-state session))
-         (romacs-agent--changed session)
-         (romacs-agent--no-supervisor session)
-         nil)
-        ((romacs-agent--caught-up-p session)
-         ;; It ended before this server attached: its journal says it all.
-         ;; The run's end may launch the next, which takes its notes; else
-         ;; they find another host.
-         (remhash (romacs-agent-id session) romacs-agent--launched)
-         (prog1 (romacs-agent--run-ended session)
-           (romacs-agent--held-host session)))
-        ((> (or tries 0) 0)
-         (run-at-time 0.1 nil #'romacs-agent--attach session (1- tries) steal note-retry))
-        ;; Not a record from any supervisor: none ever ran.
-        ((not (romacs-agent--recorded-p session))
-         (romacs-agent--raise session (list :type 'unstarted :seq (1+ (romacs-agent-seq session))
-                                            :text "its supervisor never started"))
-         (romacs-agent--no-supervisor session)
-         nil)
-        ((romacs-agent--end-dead-run session) (romacs-agent--no-supervisor session) nil)
-        (t (romacs-agent--set-run-state session 'detached)
-           (romacs-agent--raise session (list :type 'status :text "supervisor not reachable"))
-           ;; No socket at all: no supervisor of it runs, and its notes
-           ;; go through a notes-only host; one there may yet answer,
-           ;; and they wait for it.
-           (unless (file-exists-p (romacs-agent-host-socket session))
-             (romacs-agent--no-supervisor session))
-           ;; Tried again a while, as a lost attachment is, while its
-           ;; socket is there: no view's opening comes to retry it.
-           (romacs-agent--reattach-later session)
-           nil)))
+  "Handle a failed socket connection to SESSION's supervisor.
+Each file read and each observer told can let another turn launch or
+attach SESSION: then that attachment, if any, is the answer."
+  (catch 'replaced
+    (let ((lease (romacs-agent--lease session)))
+      (cl-flet ((still (value) (romacs-agent--keep-lease session lease) value))
+        (cond ;; Stopped here, its socket left behind: ended, not lost, whatever
+              ;; an earlier run's journaled exit replays as.
+              ((still (romacs-agent-stopped session))
+               (still (romacs-agent--caught-up-p session))
+               (still (romacs-agent--say-ended session))
+               (still (romacs-agent--changed session))
+               (romacs-agent--no-supervisor session)
+               nil)
+              ((still (romacs-agent--caught-up-p session)) (romacs-agent--ended-unattached session))
+              ((> (or tries 0) 0)
+               (run-at-time 0.1 nil #'romacs-agent--attach session (1- tries) steal note-retry lease))
+              ;; Not a record from any supervisor: none ever ran.
+              ((not (still (romacs-agent--recorded-p session)))
+               (still (romacs-agent--raise session (list :type 'unstarted :seq (1+ (romacs-agent-seq session))
+                                                         :text "its supervisor never started")))
+               (romacs-agent--no-supervisor session)
+               nil)
+              ((still (romacs-agent--end-dead-run session)) (romacs-agent--no-supervisor session) nil)
+              (t (romacs-agent--unreachable session lease)))))))
 
-(defun romacs-agent--dial (session name sentinel request &rest properties)
-  "Connect to SESSION's host as NAME, with SENTINEL, and send it REQUEST.
-PROPERTIES are the connection's.  A host that dies before it is asked is
-one never reached: a `file-error', as from the connection itself."
+(defun romacs-agent--unreachable (session lease)
+  "SESSION, under LEASE, has a supervisor that may run and is not reached.
+Within a `replaced' catch (`romacs-agent--keep-lease')."
+  (romacs-agent--set-run-state session 'detached)
+  (romacs-agent--raise session (list :type 'status :text "supervisor not reachable"))
+  (romacs-agent--keep-lease session lease)
+  ;; No socket at all: no supervisor of it runs, and its notes
+  ;; go through a notes-only host; one there may yet answer,
+  ;; and they wait for it.
+  (unless (file-exists-p (romacs-agent-host-socket session))
+    (romacs-agent--no-supervisor session))
+  (romacs-agent--keep-lease session lease)
+  ;; Tried again a while, as a lost attachment is, while its
+  ;; socket is there: no view's opening comes to retry it.
+  (romacs-agent--reattach-later session)
+  (romacs-agent--keep-lease session lease)
+  nil)
+
+(defun romacs-agent--dial (session name sentinel &rest properties)
+  "Connect to SESSION's host as NAME, with SENTINEL, asking nothing yet.
+PROPERTIES are the connection's."
   (let ((process (make-network-process
                   :name (format "%s-%s" name (romacs-agent--key (romacs-agent-id session)))
                   :family 'local :service (romacs-agent-host-socket session)
                   :coding 'no-conversion :noquery t :filter #'romacs-agent--filter :sentinel sentinel)))
     (cl-loop for (key value) on `(romacs-agent ,session ,@properties) by #'cddr do (process-put process key value))
-    (romacs-agent--frame process)
-    (condition-case err (process-send-string process (concat (json-serialize request) "\n"))
-      (error
-       (delete-process process)
-       ;; A write to a peer that is gone signals a plain `error', no other does.
-       (signal (if (eq (car err) 'error) 'file-error (car err)) (cdr err))))
-    process))
+    (romacs-agent--frame process)))
+
+(defun romacs-agent--ask-host (process &rest request)
+  "Ask the host PROCESS reached to attach it, REQUEST its names and values.
+Return PROCESS.  A host that dies before it is asked is one never reached: a
+`file-error', as from the connection itself."
+  (condition-case err
+      (process-send-string process (concat (json-serialize (romacs-mcp--object "attach" (apply #'romacs-mcp--object request)))
+                                           "\n"))
+    (error
+     (delete-process process)
+     ;; A write to a peer that is gone signals a plain `error', no other does.
+     (signal (if (eq (car err) 'error) 'file-error (car err)) (cdr err))))
+  process)
 
 (defun romacs-agent--connect (session tries steal &optional note-retry)
   "Connect to SESSION's supervisor and ask to attach, TRIES more times
-while it does not yet listen; the connection it replaces is let go."
-  (condition-case nil
-      (let ((old (romacs-agent-connection session))
-            (process (romacs-agent--dial
-                      session "romacs-agent" #'romacs-agent--sentinel
-                      (romacs-mcp--object "attach" (romacs-mcp--object "from" (romacs-agent--attach-from session)
-                                                                       "storageWarnings" t "steal" (if steal t :false)))
-                      'note-retry note-retry)))
-        ;; SESSION's only once asked: one that fails is no attachment ended.
-        (setf (romacs-agent-connection session) process (romacs-agent-caught-up session) nil)
-        (when (and (processp old) (process-live-p old)) (delete-process old))
-        process)
-    (file-error (romacs-agent--connect-failed session tries steal note-retry))))
+while it does not yet listen; the connection it replaces is let go.
+One reached as another turn took SESSION is let go itself, unasked."
+  (catch 'replaced
+    (let ((lease (romacs-agent--lease session)) (process nil) (kept nil))
+      (condition-case nil
+          (unwind-protect
+              (let ((from (romacs-agent--attach-from session)) (run (romacs-agent--awaited-run session)))
+                (romacs-agent--keep-lease session lease)
+                (setq process (romacs-agent--dial session "romacs-agent" #'romacs-agent--sentinel
+                                                  'note-retry note-retry 'tries tries))
+                (romacs-agent--keep-lease session lease)
+                (apply #'romacs-agent--ask-host process "from" from "storageWarnings" t "steal" (if steal t :false)
+                       (and run (list "run" run)))
+                (romacs-agent--keep-lease session lease)
+                (setq kept t)
+                (romacs-agent--publish session process))
+            (when (and process (not kept)) (delete-process process)))
+        (file-error
+         (romacs-agent--keep-lease session lease)
+         (romacs-agent--connect-failed session tries steal note-retry))))))
+
+(defun romacs-agent--publish (session process)
+  "Make PROCESS, asked to attach, SESSION's attachment, and return it.
+SESSION's only once asked: one that fails is no attachment ended."
+  (let ((old (romacs-agent-connection session)))
+    (process-put process 'lease (romacs-agent--lease-attached session))
+    (setf (romacs-agent-connection session) process (romacs-agent-caught-up session) nil)
+    (when (and (processp old) (process-live-p old)) (delete-process old))
+    process))
 
 (defun romacs-agent--no-supervisor (session)
   "Stop awaiting SESSION's supervisor and send held notes through another host."
-  (remhash (romacs-agent-id session) romacs-agent--launched)
+  (romacs-agent--launch-met session)
   (romacs-agent--finish-attachment session)
   (romacs-agent--held-host session))
 
@@ -494,46 +517,17 @@ while it does not yet listen; the connection it replaces is let go."
   (when (gethash (romacs-agent-id session) romacs-agent--held-notes)
     (romacs-agent--ensure-host session)))
 
-(defun romacs-agent--caught-up-p (session)
-  "Replay SESSION's unseen records and return non-nil if its harness exited.
-While awaiting a launch, require a new run and exit in the journal
-or final status past the sequence seen at launch.
-What the replay folded is kept, so the next start reads on from there."
-  ;; Begun by this editor, it has read none: on from what it was sent.
-  (unless (romacs-agent-journal-start session) (romacs-agent--read-on-from-seen session))
-  (let* ((launching (gethash (romacs-agent-id session) romacs-agent--launched))
-         ;; Its run's records follow, however many tries have read some since.
-         (seen (if (integerp launching) launching (romacs-agent-seq session)))
-         ;; With none seen, its whole journal, but only once its run ended.
-         (start (or (romacs-agent-journal-start session)
-                    (and (zerop (romacs-agent-seq session)) (romacs-agent--launch-ended-p session) 0)))
-         (ran nil) (ended nil))
-    (when start
-      (romacs-agent--read-journal
-       session (lambda (record)
-                 (cond ((and launching (romacs-agent--note-p record "run") (> (or (gethash "seq" record) 0) seen))
-                        (setq ran t ended nil))
-                       ((and (not (eq (gethash "exit" record :absent) :absent)) (or ran (not launching)))
-                        (setq ended t)))
-                 (romacs-agent--record-from-disk session record)) start)
-      (let ((partial (eq (gethash session romacs-agent--ends-partial) 'attaching)))
-        (when-let* ((status (and (or partial (not ended)) (romacs-agent--read-status session)))
-                    ((romacs-agent--exited-after-p status (and launching seen))))
-          (when (and partial (romacs-agent--result-ahead session status)) (romacs-agent--fold-unseen session))
-          (unless (and launching (romacs-agent--fold-launch-exit session status seen))
-            (romacs-agent--apply-status session status partial)
-            (romacs-agent--set-run-state session (romacs-agent--ended-state session)))
-          (setq ended t)))
-      (when ended (romacs-agent--finish-attachment session) t))))
-
 (defun romacs-agent--run-ended (session)
   "Finish SESSION's confirmed run, including a replacement that never attached.
 For a per-turn harness a new selection applies before the next turn."
-  (romacs-agent--finish-attachment session)
-  (when (romacs-agent--finish-selection-resume session)
-    (romacs-agent--changed session))
-  (when (and romacs-agent--settle-function (romacs-agent--per-turn-p session) (eq (romacs-agent-state session) 'idle))
-    (funcall romacs-agent--settle-function session)))
+  (let ((lease (romacs-agent--lease session)))
+    (romacs-agent--finish-attachment session)
+    (when (romacs-agent--leased-p session lease)
+      (when (romacs-agent--finish-selection-resume session)
+        (romacs-agent--changed session))
+      (when (and romacs-agent--settle-function (romacs-agent--per-turn-p session)
+                 (eq (romacs-agent-state session) 'idle))
+        (funcall romacs-agent--settle-function session)))))
 
 ;;; Held notes and notes-only host
 
@@ -659,19 +653,24 @@ last seq and ends when this server lets go."
 (defun romacs-agent--notes-connect (session tries)
   "Connect to SESSION's notes-only host, TRIES more times 0.1 s apart
 while it does not yet listen; given up, its notes stay held."
-  (let ((id (romacs-agent-id session)))
+  (let ((id (romacs-agent-id session)) (process nil))
     (when (eq (gethash id romacs-agent--note-hosts) t)
       (condition-case nil
-          (puthash id (romacs-agent--dial
-                       session "romacs-agent-notes" #'romacs-agent--notes-sentinel
-                       (romacs-mcp--object "attach" (romacs-mcp--object "from" (max 1 (romacs-agent-seq session))
-                                                                        "storageWarnings" t "steal" :false))
-                       'notes-only t)
-                   romacs-agent--note-hosts)
+          (progn
+            (setq process (romacs-agent--dial session "romacs-agent-notes" #'ignore 'notes-only t 'note-host t))
+            ;; SESSION's before it is asked: its answer can come as the ask waits.
+            (puthash id process romacs-agent--note-hosts)
+            (romacs-agent--ask-host process "from" (max 1 (romacs-agent-seq session)) "storageWarnings" t "steal" :false)
+            ;; Its end counts once it is asked, one seen by then too.
+            (set-process-sentinel process #'romacs-agent--notes-sentinel)
+            (romacs-agent--notes-sentinel process nil))
         (file-error
-         (if (> tries 0) (run-at-time 0.1 nil #'romacs-agent--notes-connect session (1- tries))
-           (remhash id romacs-agent--note-hosts)
-           (romacs-agent--notes-again session)))))))
+         (when (eq (gethash id romacs-agent--note-hosts) (or process t))
+           (if (> tries 0)
+               (progn (puthash id t romacs-agent--note-hosts)
+                      (run-at-time 0.1 nil #'romacs-agent--notes-connect session (1- tries)))
+             (remhash id romacs-agent--note-hosts)
+             (romacs-agent--notes-again session))))))))
 
 (defun romacs-agent--notes-sentinel (process _event)
   "A connection to a notes-only host ended: that host ends with it; notes
@@ -720,6 +719,7 @@ frees the session's lock, once let go (or, never attached, a moment
 later).  An attachment that meets it where a supervisor is looked for
 lets it go and looks again; notes it did not echo stay held."
   (let ((host (gethash (romacs-agent-id session) romacs-agent--note-hosts)))
+    (when (processp host) (process-put host 'note-host t))
     (remhash (romacs-agent-id session) romacs-agent--note-hosts)
     (when (and (processp host) (process-live-p host)) (delete-process host))))
 
@@ -767,7 +767,7 @@ acknowledgement has let go of the ones written already.  A PROCESS
 gone meanwhile (its attachment stolen, its host ended) takes none: they
 stay held for the next host, and nothing is signalled in the filter
 this runs from, whose records after the acknowledgement would be lost."
-  (remhash (romacs-agent-id session) romacs-agent--launched)
+  (romacs-agent--launch-met session)
   (let ((lines (mapcar (lambda (note) (concat (json-serialize (romacs-mcp--object "note" note)) "\n"))
                        (gethash (romacs-agent-id session) romacs-agent--held-notes))))
     (condition-case nil

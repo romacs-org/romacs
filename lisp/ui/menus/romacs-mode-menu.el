@@ -725,6 +725,7 @@ live replacements for any curated entry shadowed by a different command."
                 (flymake-project-diagnostics-mode . (romacs-menus-views . romacs-menus-views-problems))
                 (package-menu-mode . (romacs-menus-views . romacs-menus-views-packages))
                 (recentf-dialog-mode . (romacs-menus-views . romacs-menus-views-recent-files))
+                (romacs-agent-research-mode . (romacs-menus-views . romacs-menus-views-research))
                 (vc-log-graph-mode . (romacs-menus-views . romacs-menus-views-log))
                 (vc-reflog-mode . (romacs-menus-views . romacs-menus-views-reflog))
                 (vc-review-mode . (romacs-menus-views . romacs-menus-views-review))
@@ -749,8 +750,6 @@ live replacements for any curated entry shadowed by a different command."
                 (log-edit-mode . (romacs-menus-tools . romacs-menus-log-edit-map))
                 (vc-dir-mode . (romacs-menus-tools . romacs-menus-vc-dir-map))))
   (romacs-mode-menu-register-default (car spec) (cdr spec)))
-
-(setq romacs-view-keys-menu '((romacs-mode-menu . "keys")))
 
 ;; Mode, keys, and the mode's own way to open the menu, if any.
 (dolist (entry '((tabulated-list-mode)

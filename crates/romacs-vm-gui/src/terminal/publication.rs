@@ -217,10 +217,12 @@ fn fill_rows(damage: &mut GridDamage, rows: Vec<super::rows::ChangedRow>, grid: 
 
 impl Publisher {
     pub(crate) fn resized(&mut self, lineage: ResizeLineage, primary: &Grid<Cell>, alternate: &Grid<Cell>) {
-        self.primary.known.note_resize(primary);
-        self.alternate.known.note_resize(alternate);
-        compose(&mut self.primary.reflow, lineage.primary);
-        compose(&mut self.alternate.reflow, lineage.alternate);
+        let screens = [(&mut self.primary, primary, lineage.primary), (&mut self.alternate, alternate, lineage.alternate)];
+        // A session follows only the rows it has.
+        for (screen, grid, rows) in screens.into_iter().filter(|(screen, ..)| screen.published) {
+            screen.known.note_resize(grid);
+            compose(&mut screen.reflow, rows);
+        }
     }
 
     fn pixels(&mut self, images: &Images, columns: usize, history: bool) -> Pixels {

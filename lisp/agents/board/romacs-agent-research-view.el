@@ -89,8 +89,6 @@
   "The commands of use on PAGE, shown as BODY, with the header's words."
   (append (when (text-property-not-all 0 (length body) 'romacs-research-id nil body)
             '((romacs-agent-research-open . "open")))
-          (when (or (plist-get page :cursor) (plist-get page :nextOffset))
-            '((romacs-agent-research-next . "more")))
           (when romacs-agent-research-view--cwd
             (if (plist-get page :id)
                 (cons '(romacs-agent-research-back . "results")
@@ -98,8 +96,7 @@
                         '((romacs-agent-research-amend . "amend"))))
               '((romacs-agent-research-filter . "search")
                 (romacs-agent-research-history . "history")
-                (romacs-agent-research-add . "add"))))
-          '((romacs-link-copy . "copy link") (romacs-link-backlinks . "backlinks"))))
+                (romacs-agent-research-add . "add"))))))
 
 (defun romacs-agent-research-view--header ()
   "The wait or the failure, if any, and the page's keys that fit after it."

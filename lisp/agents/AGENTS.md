@@ -5,7 +5,7 @@ Agent sessions, chat, the board and the MCP bridge.
 ## Boundary
 - `romacs-agent.el` starts the package. Keep imports acyclic. Other packages
   read sessions through `romacs-agent-api.el`. Keep private helpers here.
-- `lisp/agents/session/` starts and stops sessions. `romacs-agent-run-state.el` decides a run's state and `romacs-agent-supervisor.el` a supervisor's start and stop; only `romacs-agent--set-run-state` writes live state (init exceptions: `romacs-agent-remote.el`, `romacs-agent-store.el`, `romacs-agent-wake.el`).
+- `lisp/agents/session/` starts and stops sessions: `romacs-agent-attempt.el` holds a launch to its deadline, `romacs-agent-attach.el` joins its supervisor, `romacs-agent-catch-up.el` reads what one left, `romacs-agent-late.el` folds what a replaced run sent (whose it is: `romacs-agent-lease.el`), `romacs-agent-line.el` writes to it and `romacs-agent-asks.el` keeps what a run asks. `romacs-agent-run-state.el` decides a run's state and `romacs-agent-supervisor.el` a supervisor's start and stop; only `romacs-agent--set-run-state` writes live state (init exceptions: `romacs-agent-remote.el`, `romacs-agent-store.el`, `romacs-agent-wake.el`).
   Follow a prompt through `romacs-agent-submit.el`, `romacs-agent-queue.el` and `romacs-agent-delivery.el`.
   The queue chooses the next item. `romacs-agent-delivery-state.el` decides eligibility, draft retries and write outcomes.
 - `lisp/agents/chat/` draws events and edits drafts. In `lisp/agents/board/`,

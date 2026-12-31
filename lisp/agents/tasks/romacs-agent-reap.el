@@ -10,6 +10,7 @@
 ;; at the earliest limit reset.
 
 ;;; Code:
+(require 'romacs-agent-late)
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-mcp)
@@ -745,7 +746,7 @@ one, and kept so once its continuation is (KEPT, as
 (add-hook 'romacs-agent-moved-functions #'romacs-agent-tools--moved)
 
 (defun romacs-agent-tools--limit-on-event (session event)
-  (pcase (plist-get event :type)
+  (pcase (romacs-agent--own-type session event)
     ('done (romacs-agent-tools--switch-on-limit session event))
     ;; A new turn can try every account again.
     ('input (when (and (romacs-agent-caught-up session) (not (romacs-agent-pending-selection session)))

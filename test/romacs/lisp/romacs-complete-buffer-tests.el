@@ -12,6 +12,8 @@
          (selected (eq surface 'romacs-complete-current))
          (colour (lambda (face) (face-foreground (or (cadr (assq face faces)) face) nil t)))
          (name (funcall colour (if selected 'romacs-complete-current 'default))))
+    (when selected
+      (should (>= (romacs-color-contrast bg (face-background 'romacs-layer-glass nil t)) 1.33)))
     (dolist (face '(completions-annotations romacs-ui-muted romacs-complete-multiline))
       (let ((note (funcall colour face)))
         (should (>= (romacs-color-contrast note bg) 4.5))
@@ -23,12 +25,51 @@
             (should-not (equal note ink))
             (should (>= (romacs-color-contrast ink bg) 4.5))))))))
 
+(defun romacs-complete-buffer-tests--match ()
+  "A match stands out from ordinary text and reads on either list row."
+  (let ((ink (face-foreground 'romacs-complete-match nil t)))
+    (should-not (romacs-color-alike-p ink (face-foreground 'default nil t)))
+    (should (eq (face-attribute 'romacs-complete-match :weight nil t) 'bold))
+    (dolist (face '(default romacs-list-row))
+      (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
+
+(defun romacs-complete-buffer-tests--overlay (row text words)
+  "Each of WORDS in TEXT must keep its own ink under ROW and read on both grounds."
+  (dolist (word words)
+    (let* ((face (get-text-property (string-search word text) 'face text))
+           (plain (face-attributes-as-vector (list face 'default)))
+           (selected (face-attributes-as-vector (list row face 'default)))
+           (ink (aref plain 9)))
+      (ert-info ((format "%s on %s" word row))
+        (should (equal (aref selected 9) ink))
+        (should (>= (romacs-color-contrast ink (aref selected 10)) 4.5))
+        (should (>= (romacs-color-contrast ink (face-background 'romacs-popup nil t)) 4.5))))))
+
+(defun romacs-complete-buffer-tests--selected ()
+  "Each view using the selected row's fill needs readable text."
+  (dolist (face '(calendar-selected romacs-attach-selected romacs-search-selected romacs-complete-current))
+    (let ((ink (or (face-foreground face nil t) (face-foreground 'default nil t))))
+      (ert-info ((symbol-name face))
+        (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
+  (let ((question '(("Which?" :multi t :options ("First" "Second") :notes (("First" . "Note")))))
+        (item (romacs-click-menu--row :kind 'item :enabled t :label "Open" :keys "C-o")))
+    (romacs-complete-buffer-tests--overlay
+     'romacs-agent-ask-row (romacs-agent-ask-text "Ask" question '((0 "First")))
+     '("First" "Second" "1" "Note" "Other" "Send"))
+    (romacs-complete-buffer-tests--overlay
+     'romacs-click-menu-row (car (romacs-click-menu--text (list item) 60)) '("Open" "C-o"))))
+
 (ert-deftest romacs-complete-group-contrast ()
-  (require 'romacs-theme)
-  (require 'romacs-popup-view)
+  (require 'romacs-agent-ask)
+  (require 'romacs-click-menu)
+  (mapc #'require '(romacs-theme romacs-popup-view hl-line romacs-list-select
+                    calendar-floater romacs-attach-core romacs-search-floater))
   (let* ((enabled custom-enabled-themes)
          (custom-theme-load-path (list (expand-file-name "themes" data-directory)))
          (title (get-text-property 0 'face (romacs-complete--format-group-title "Stored" "Map collection")))
+         (counter (with-temp-buffer
+                    (let ((romacs-complete--total 8) (romacs-complete--index 0))
+                      (get-text-property 2 'face (romacs-complete--count-suffix)))))
          (drawer (with-temp-buffer
                    (romacs-popup-style-bands (current-buffer))
                    (or (cadr (assq 'help-key-binding face-remapping-alist)) 'help-key-binding)))
@@ -38,8 +79,12 @@
         (dolist (row romacs-theme-bundled)
           (load-theme (car row) t)
           (ert-info ((symbol-name (car row)))
+            (should (>= (romacs-color-contrast (face-foreground counter nil t)
+                                               (face-background 'romacs-layer-glass nil t)) 4.5))
             (should (>= (romacs-color-contrast (face-foreground drawer nil t)
                                                (face-background 'romacs-popup-drawer-header nil t)) 4.5))
+            (romacs-complete-buffer-tests--selected)
+            (romacs-complete-buffer-tests--match)
             (romacs-complete-buffer-tests--contrast 'romacs-layer-glass faces)
             (romacs-complete-buffer-tests--contrast 'romacs-complete-current faces))
           (dolist (surface '(romacs-layer-glass romacs-popup))
@@ -68,6 +113,8 @@
                      (row (nth 2 (romacs-complete--arrange-candidates rows 1 nil width nil nil))))
                 (should (eq (get-text-property (string-search "…" row) 'face row) 'romacs-ui-muted))
                 row)))
+    (should (equal (line "Call completion-at-point" nil 17) "Air  Call …\n"))
+    (should (equal (line "Call completion-at-point" nil 18) "Air  Call complet…\n"))
     (should (equal (line "which definition to visit" nil 16) "Air  which …\n"))
     (should (equal (line "abcdefghijk" nil 13) "Air  abcdefg…\n"))
     (should (equal (line "  12345" 'file 8) "Air  …\n"))))
@@ -79,6 +126,34 @@
          (list :group-function (lambda (_ transform) (if transform "Air" "Notes")))))
     (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () 40)))
       (should (equal (romacs-complete--panel-lines) '("Notes\n" "Air\n"))))))
+
+(ert-deftest romacs-complete-matches-agree-across-result-lists ()
+  ;; A group may add matches after the completion style has run.
+  (require 'library-ui-results)
+  (require 'romacs-search-floater)
+  (require 'romacs-mail-find)
+  (require 'ecomplete)
+  (require 'apropos)
+  (let ((ecomplete-database '((mail ("air" 1 1 "air@example.org")))))
+    (should (eq (get-text-property 0 'face (ecomplete-get-matches 'mail "air")) 'romacs-complete-match)))
+  (should (eq apropos-match-face 'romacs-complete-match))
+  (let* ((romacs-complete--candidates ["Notes: Air"])
+         (romacs-complete--total 1)
+         (completion-extra-properties
+          (list :group-function (lambda (_ transform)
+                                  (if transform (propertize "Air" 'face 'completions-common-part) "Notes"))))
+         (row (cadr (nth 2 (romacs-complete--prepare-rows 0 2))))
+         (face (get-text-property 0 'face row))
+         (library (library-ui-results--matches "Air" "air")))
+    (should (eq (cadr (assq face (romacs-complete--row-faces nil))) 'romacs-complete-match))
+    (with-temp-buffer
+      (completion-list-mode)
+      (should (eq (cadr (assq face face-remapping-alist)) 'romacs-complete-match)))
+    (dolist (role (list (get-text-property 0 'face library) 'romacs-search-match))
+      (should (eq (face-attribute role :inherit) 'romacs-complete-match)))
+    (with-temp-buffer
+      (romacs-mail-find-track-row)
+      (should (memq 'romacs-complete-match (cdr (assq 'romacs-mail-match face-remapping-alist)))))))
 
 (ert-deftest romacs-complete-sticky-heading-keeps-boundaries ()
   (with-temp-buffer
@@ -93,6 +168,8 @@
           (romacs-complete--goto i)
           (let ((lines (romacs-complete--panel-lines)) title)
             (should (= (length lines) 5))
+            (when (< i 3)
+              (should (equal (car (last lines)) "\n")))
             (should (equal (get-text-property 0 'romacs-complete-index
                                              (nth romacs-complete--current-line lines)) i))
             (dolist (line lines)
@@ -219,11 +296,14 @@
 (ert-deftest romacs-complete-steps-stay-on-screen ()
   (romacs-complete-tests--screens
    (lambda ()
-     (dolist (i (append (number-sequence 0 19) (number-sequence 19 0 -1)))
-       (romacs-complete--goto i)
-       (let* ((lines (romacs-complete--panel-lines))
-              (line (nth romacs-complete--current-line lines)))
-         (should (eq i (get-text-property 0 'romacs-complete-index line))))))))
+     (let (visible)
+       (dolist (i (append (number-sequence 0 19) (number-sequence 19 0 -1)))
+         (romacs-complete--goto i)
+         (let* ((lines (romacs-complete--panel-lines))
+                (ids (delq nil (mapcar (lambda (s) (get-text-property 0 'romacs-complete-index s)) lines))))
+           (when (memq i visible) (should (equal ids visible)))
+           (should (eq i (get-text-property 0 'romacs-complete-index (nth romacs-complete--current-line lines))))
+           (setq visible ids)))))))
 
 (ert-deftest romacs-complete-pages-leave-no-gaps ()
   (romacs-complete-tests--screens
@@ -299,11 +379,19 @@
                                     (romacs-complete--compute '("" . 0) table nil nil t nil t))
                          ["alpha" "beta" "zulu"])))))))
 
+(ert-deftest romacs-complete-field-offer-shows-its-key ()
+  (let ((line (romacs-complete--format-candidate "Chapter" "" "" 0 40 -1 2 '("TAB" . 1) nil)))
+    (should (eq (get-text-property (string-search "TAB" line) 'face line) 'romacs-popup-key))))
+
 (ert-deftest romacs-complete-long-name-keeps-key-and-readable-note ()
   (let* ((key (propertize "C-x" 'face 'romacs-popup-key))
          (suffix (concat "Useful description  " key))
          (row (lambda (width)
                 (romacs-complete--format-candidate "longer-name" "" suffix 0 width nil nil nil nil 5))))
+    (let* ((line (funcall row 36))
+           (face (get-text-property (string-search "C-x" line) 'face line))
+           (faces (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer))))
+      (should (eq (or (cadr (assq face faces)) face) 'romacs-popup-key)))
     (dolist (width '(25 36))
       (should (string-suffix-p "C-x\n" (funcall row width))))
     (should (string-search "longer-name  Useful" (funcall row 36)))
@@ -431,6 +519,9 @@
 (ert-deftest romacs-complete-rank-ties ()
   (with-temp-buffer
     (let ((completion-styles '(fzf)) (buffer-name-history '("abc" "aax")))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("ab" . 2) '("a_b" "abcd" "able") nil nil t nil 'buffer-name-history))
+                     ["abcd" "able" "a_b"]))
       (should (equal (alist-get 'romacs-complete--candidates
                                 (romacs-complete--compute '("a" . 1) '("aaz" "aay" "aax" "abc" "a") nil nil t
                                                           nil 'buffer-name-history))
@@ -629,6 +720,23 @@
       (romacs-complete-insert)
       (should (equal (buffer-string) "is:unread from:alice tag:inbox"))
       (should (= (point) 21)))))
+
+(ert-deftest romacs-complete-layer-retries-edges-after-layout-arrives ()
+  (with-temp-buffer
+    (let ((failure '(error "Romacs VM posn-at-x-y in a displayed window is unsupported")))
+      (cl-letf (((symbol-function 'minibuffer-selected-window) #'selected-window)
+                ((symbol-function 'window-pixel-edges) (lambda (_) '(0 0 800 600)))
+                ((symbol-function 'window-pixel-height) (lambda (_) 600))
+                ((symbol-function 'frame-native-height) (lambda (_) 600))
+                ((symbol-function 'posn-at-x-y)
+                 (lambda (_ y window)
+                   (when failure (signal (car failure) (cdr failure)))
+                   (list window 1 (cons 0 y) 0 nil 1 '(0 . 0) nil '(0 . 5) '(10 . 20)))))
+        (should (= (romacs-complete--snap-top 105 0) 105))
+        (should (= (romacs-complete--bottom-space 205 20 nil) 0))
+        (setq failure nil)
+        (should (= (romacs-complete--snap-top 105 0) 100))
+        (should (= (romacs-complete--bottom-space 205 20 nil) 15))))))
 
 (ert-deftest romacs-complete-layer-stays-inside-its-frame ()
   "A window at the frame's top under a 3-line (81 px) minibuffer window

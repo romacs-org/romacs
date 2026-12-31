@@ -38,6 +38,25 @@
     (and (stringp key) (<= 1 (length key) 128)
          (string-match-p "\\`[-A-Za-z0-9._:]+\\'" key))))
 
+(ert-deftest romacs-agent-research-view-menu-keeps-links-and-more ()
+  "The journal menu follows live link keys even when they are global."
+  (with-temp-buffer
+    (romacs-agent-research-mode)
+    (let ((romacs-key-hint-maps (list (current-local-map)
+                                     (define-keymap "C-c C-l" #'romacs-link-copy "C-c C-b" #'romacs-link-backlinks)))
+          (romacs-agent-research-view--cwd default-directory) map)
+      (cl-letf (((symbol-function 'keymap-popup) (lambda (menu) (setq map menu))))
+        (call-interactively (key-binding "?"))
+        (let ((text (keymap-popup--render (plist-get (keymap-popup--state-for-keymap map) :descriptions))))
+          (should (string-search "Copy link" text))
+          (should (eq (keymap-lookup map "C-c C-l") 'romacs-link-copy))
+          (should (eq (keymap-lookup map "C-c C-b") 'romacs-link-backlinks))
+          (should (string-search "More" text))))
+      (should (equal (mapcar #'car (romacs-agent-research-view--commands
+                                    '(:cursor "next") (propertize "row" 'romacs-research-id "one")))
+                     '(romacs-agent-research-open romacs-agent-research-filter
+                       romacs-agent-research-history romacs-agent-research-add))))))
+
 (ert-deftest romacs-agent-research-view-result-margins ()
   (with-temp-buffer
     (romacs-agent-research-mode)

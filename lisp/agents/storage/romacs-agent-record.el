@@ -282,6 +282,7 @@ SENDER-FIELDS, for a note of messages, as for `romacs-agent--message-sender-of'.
                            :credentials (romacs-agent--value (gethash "credentials" note))
                            :provider (romacs-agent--value (gethash "provider" note))))
                    (and (stringp (gethash "harness" note)) (list :harness (gethash "harness" note)))
+                   (and (stringp (gethash "hostRun" note)) (list :host-run (gethash "hostRun" note)))
                    (and (eq (gethash "resumeTurn" note) t) (list :resume-turn t))
                    (and (eq (gethash "forMessage" note) t) (list :for-message t))))
     ("answer" (romacs-agent--record-answer note))

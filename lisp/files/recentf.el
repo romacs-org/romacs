@@ -1200,7 +1200,7 @@ the one drawn needs no drawing."
            "   ")
    `((recentf-list-open . "open") (recentf-list-mark . "mark") (recentf-list-unmark . "unmark")
      (recentf-list-remove . "remove from list") (recentf-list-filter . "filter")
-     ,@(and recentf-menu-filter '((recentf-list-toggle . "fold"))) (quit-window . "quit"))))
+     ,@(and recentf-menu-filter '((recentf-list-toggle . "fold"))) (quit-window . "close view"))))
 
 (defun recentf--empty ()
   "What the list says with no file."

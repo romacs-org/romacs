@@ -160,6 +160,8 @@ out again, in a way that takes several times as long for each key."
          (title (library-ui-results--title
                  (plist-get item :title) (max 10 (- end (string-width lead)))
                  (plist-get layout :words))))
+    (when library-ui-picking
+      (add-face-text-property 0 (length title) 'romacs-complete-name t title))
     (library-ui-results--joined
      lead (propertize title 'mouse-face 'highlight 'help-echo (if library-ui-picking "Insert link" "Open"))
      (list (and place (cons (- place-end (string-width place)) place))

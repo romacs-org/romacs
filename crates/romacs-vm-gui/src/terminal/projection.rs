@@ -12,7 +12,7 @@ use romacs_vm::{
 };
 
 use super::proto::{self, Cell, Damage, GridDamage, State};
-use super::wire_images::{Pixels, Slice};
+use super::wire_images::{Pixels, Slice, raster_bytes};
 use super::kitty;
 use super::wire_sideband::{CommandMarks, MarkAt};
 
@@ -540,14 +540,8 @@ impl Tail {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Raster {
-    width: u32,
-    height: u32,
-    references: usize,
-}
-
-type Rasters = HashMap<TerminalImageKey, Raster>;
+/// The sides of each raster the session has.
+type Rasters = HashMap<TerminalImageKey, [u32; 2]>;
 
 #[derive(Default)]
 pub(crate) struct Projection {
@@ -558,66 +552,41 @@ pub(crate) struct Projection {
 }
 
 impl Projection {
-    pub(super) fn pixel_bytes(&self, pixels: &Pixels, reset: bool) -> Result<usize, ()> {
-        let mut used = 0usize;
-        let mut count = 0usize;
-        if !reset {
-            count = self.rasters.len();
-            for raster in self.rasters.values() {
-                used += kitty::raster_bytes(raster.width, raster.height).map_err(drop)?;
-            }
-            for key in &pixels.retired {
-                let raster = self.rasters.get(key).ok_or(())?;
-                used = used.checked_sub(kitty::raster_bytes(raster.width, raster.height).map_err(drop)?).ok_or(())?;
-                count = count.checked_sub(1).ok_or(())?;
-            }
+    /// Whether PIXELS fit beside the rasters that stay. Without uploads they do.
+    pub(super) fn has_room(&self, pixels: &Pixels, reset: bool) -> Result<(), ()> {
+        if pixels.uploads.is_empty() {
+            return Ok(());
         }
-        for raster in &pixels.uploads {
-            if !reset && self.rasters.contains_key(&raster.key) {
-                return Err(());
-            }
-            used += kitty::raster_bytes(raster.width, raster.height).map_err(drop)?;
-            count += 1;
-        }
-        (used <= kitty::MAX_TERMINAL_IMAGE_BYTES && count <= kitty::MAX_IMAGES).then_some(used).ok_or(())
+        let retired: HashSet<_> = pixels.retired.iter().copied().collect();
+        let stay = (!reset)
+            .then(|| self.rasters.iter().filter(|(key, _)| !retired.contains(key)).map(|(_, &sides)| sides))
+            .into_iter()
+            .flatten();
+        let incoming = pixels.uploads.iter().map(|raster| [raster.width, raster.height]);
+        let (bytes, count) = stay.chain(incoming).try_fold((0usize, 0usize), |(bytes, count), [w, h]| {
+            let size = raster_bytes(w, h).ok_or(())?;
+            Ok((bytes.checked_add(size).ok_or(())?, count + 1))
+        })?;
+        (bytes <= kitty::MAX_TERMINAL_IMAGE_BYTES && count <= kitty::MAX_IMAGES).then_some(()).ok_or(())
     }
 
-    fn validate(&self, pixels: &Pixels, pending: &[(bool, Prepared)]) -> Result<Rasters, ()> {
-        let mut rasters = self.rasters.clone();
-        for upload in &pixels.uploads {
-            let raster = Raster { width: upload.width, height: upload.height, references: 0 };
-            if rasters.insert(upload.key, raster).is_some() {
-                return Err(());
-            }
-        }
-        for (alternate, change) in pending {
-            let grid = if *alternate { &self.alternate } else { &self.main };
-            let dropped = grid.history.range(..change.drop);
-            let replaced = grid.history.range(change.drop + change.keep..);
-            for row in dropped.chain(replaced).chain(&grid.screen) {
-                for cell in &row.text.images {
-                    let raster = rasters.get_mut(&cell.key).ok_or(())?;
-                    raster.references = raster.references.checked_sub(1).ok_or(())?;
-                }
-            }
-            for cell in &change.delta.images {
-                let raster = rasters.get_mut(&cell.key).ok_or(())?;
-                if !kitty::inside(cell.source, raster.width, raster.height) {
-                    return Err(());
-                }
-                raster.references += 1;
-            }
-        }
-        for key in &pixels.retired {
-            if rasters.remove(key).ok_or(())?.references != 0 {
-                return Err(());
-            }
-        }
-        let cells: usize = rasters.values().map(|r| r.references).sum();
-        if cells > kitty::MAX_CELLS * 2 {
-            return Err(());
-        }
-        Ok(rasters)
+    /// Whether every key and cell names pixels that stay or arrive. The VM
+    /// refuses retiring a raster that unchanged rows still show.
+    fn validate(&self, pixels: &Pixels, pending: &[(bool, Prepared)]) -> Result<(), ()> {
+        let uploads: Rasters = pixels.uploads.iter().map(|raster| (raster.key, [raster.width, raster.height])).collect();
+        let retired: HashSet<_> = pixels.retired.iter().copied().collect();
+        let fresh = uploads.len() == pixels.uploads.len()
+            && uploads.keys().all(|key| !self.rasters.contains_key(key));
+        let known = retired.len() == pixels.retired.len()
+            && retired.iter().all(|key| self.rasters.contains_key(key));
+        let inside = |cell: &TerminalImageCell| {
+            let sides = uploads
+                .get(&cell.key)
+                .or_else(|| (!retired.contains(&cell.key)).then(|| self.rasters.get(&cell.key)).flatten());
+            sides.is_some_and(|&[width, height]| kitty::inside(cell.source, width, height))
+        };
+        let shown = pending.iter().flat_map(|(_, change)| &change.delta.images).all(inside);
+        (fresh && known && shown).then_some(()).ok_or(())
     }
 
     pub(crate) fn apply(&mut self, damage: Damage) -> Result<(Vec<TerminalDelta>, TerminalImages), ()> {
@@ -635,7 +604,7 @@ impl Projection {
             let owner = if alternate { &base.alternate } else { &base.main };
             pending.push((alternate, owner.prepare(grid, &damage.state)?));
         }
-        let rasters = base.validate(&damage.pixels, &pending)?;
+        base.validate(&damage.pixels, &pending)?;
         let images = damage.pixels.into_images()?;
         if damage.base == 0 {
             *self = empty;
@@ -646,7 +615,10 @@ impl Projection {
             deltas.push(owner.commit(prepared));
         }
         self.revision = damage.state.revision;
-        self.rasters = rasters;
+        for key in &images.retired {
+            self.rasters.remove(key);
+        }
+        self.rasters.extend(images.uploads.iter().map(|raster| (raster.key, [raster.width, raster.height])));
         Ok((deltas, images))
     }
 

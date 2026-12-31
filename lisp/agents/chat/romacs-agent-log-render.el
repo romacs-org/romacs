@@ -5,7 +5,7 @@
 ;;; Commentary:
 ;; `romacs-agent-log-draw' routes each event to the part of the chat it
 ;; changes. Draw approvals, prompts, endings and the separator.
-;; Keep the elapsed time in the header current.
+;; Keep visible chats' activity marks current.
 
 ;;; Code:
 
@@ -574,7 +574,7 @@ is the session's own (`romacs-agent-doing').  WORDS is nil when the
 divider supplies its own default."
   (let* ((state (romacs-agent-state session))
          (pending (romacs-agent-log--pending))
-         (doing (if pending 'waiting (romacs-agent-doing session))))
+         (doing (if pending 'waiting (romacs-agent-ui--shown-doing session (romacs-agent-doing session)))))
     (cond
      ((eq doing 'waiting)
       (let ((question (when-let* ((ask (car pending)))
@@ -759,13 +759,13 @@ the composer's mark in it, is written again, a narrowed chat's too."
 
 (add-hook 'romacs-agent-glyph-alist-changed-hook #'romacs-agent-log--marks-changed)
 
-;;; The clock
+;;; Activity in visible chats
 
-;; One timer redraws, once a second, the header of every shown chat whose
-;; turn runs and the marks of its workers that fell silent.  It ends when no
-;; turn runs and no worker is at work.
+;; One timer checks for quiet turns and workers once a second.  The
+;; header changes only when its inputs do.  The timer stops when no
+;; visible turn or worker is active.
 (defvar romacs-agent-log--ticker nil
-  "Timer refreshing elapsed-time headers for visible running chats.")
+  "Timer refreshing activity in visible running chats.")
 
 (defun romacs-agent-log--tick ()
   "Refresh headers and marks of visible running chats and stop when none run."
@@ -787,7 +787,7 @@ the composer's mark in it, is written again, a narrowed chat's too."
       (setq romacs-agent-log--ticker nil))))
 
 (defun romacs-agent-log--tick-start ()
-  "Start the elapsed-time header ticker if it is not already running."
+  "Start the activity ticker if it is not already running."
   (unless (timerp romacs-agent-log--ticker)
     (setq romacs-agent-log--ticker (run-at-time 1 1 #'romacs-agent-log--tick))))
 

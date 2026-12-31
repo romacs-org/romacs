@@ -408,6 +408,10 @@ when writing it failed.  Sessions without a directory are local."
   "How SESSION's supervisor is run and tracked (`romacs-agent--host-tracking')."
   (romacs-agent--host-tracking system-type (plist-get (romacs-agent-options session) :tracked)))
 
+(defun romacs-agent--relaunch-over (session)
+  "SESSION is relaunched no more, or is launched otherwise."
+  (remhash session romacs-agent--relaunching))
+
 (defun romacs-agent--relaunch-gone-p (session)
   "Whether SESSION's stopped supervisor is gone before relaunch resumes.
 For a tracked macOS supervisor, its verified supervisor must also have
@@ -443,6 +447,10 @@ it before publishing a replacement."
   "Map each session to its pending stop request ((TARGET . RELAUNCH) . TRIES).
 TARGET is `wait' for a starting supervisor, otherwise the original connection.
 A new launch or stop invalidates the timer by removing or replacing its pair.")
+
+(defun romacs-agent--forget-stop (session)
+  "SESSION launches anew: no stop asked of an earlier run goes on."
+  (remhash session romacs-agent--pending-stops))
 
 (defvar romacs-agent--settle-function nil
   "Settle a selection or dispatch for SESSION with optional LATER.

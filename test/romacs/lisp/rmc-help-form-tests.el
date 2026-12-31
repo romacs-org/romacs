@@ -230,12 +230,12 @@ at the last key."
                          (lambda (&rest args) (condition-case nil (apply function args) (file-supersession 'kept))) args))))
          (says (lambda (said end &optional left)
                  (should (string-match-p (concat "\\`mont[^…]*…\\(?:.\\|\n\\)*edit[ \n]it\\?[ \n]+" end) (car said)))
-                 (should (rmc--says-p (string-trim-left (nth 1 said) "\\(?:. +[a-z]+ .*\n\\)*\n") (or left whole))))))
+                 (should (rmc--says-p (nth 1 said) (or left whole))))))
     (let ((said (funcall ask #'ask-user-about-supersession-threat (concat "/srv/tides/" name))))
       (funcall says said "y · n · r · \\?" name)
       ;; The name alone gives way: why it asks stays.
       (should (string-search "…rter.txt changed on disk;" (car said)))
-      (should (string-match-p "\\`y +edit +Keep your text; it\n +wins on save\nn +cancel +Change nothing\nr +revert +Load the file;\n +drops any edits\n\nmonthly" (nth 1 said))))
+      (should (string-match-p "\\`monthly\\(?:.\\|\n\\)*\\.\ntxt\n\ny +edit +Keep your text; it\n +wins on save\nn +cancel +Change nothing\nr +revert +Load the file;\n +drops any edits\\'" (nth 1 said))))
     ;; A caller that names some of its keys has them once, in the line of all.
     (funcall says (funcall ask #'read-char-choice (concat whole " (y, n, r or C-h) ") '(?y ?n ?r ??)) "y · n · r · \\? · C-h")
     ;; An end that says what its keys do is of the question: cut, and in the help.
@@ -249,20 +249,34 @@ at the last key."
   (let ((noninteractive nil) (max-mini-window-height 2)
         (rmc-tests--asker (lambda (file) (condition-case nil (ask-user-about-supersession-threat file) (file-supersession 'kept)))))
     (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
-      (pcase-dolist (`(,rmc-tests--rows . ,end) '((3 . "1/[0-9]+ · \\? next\\'") (6 . "n .*Change nothing\nr .*Load the file;\n +drops any edits\n1/2 · \\? next\\'")))
+      (pcase-dolist (`(,rmc-tests--rows . ,end) '((3 . "1/4 · \\? next") (6 . "n .*Change nothing\nr .*Load the file;\n +drops any edits\n1/2 · \\? next")))
         (pcase-let ((`(,answer ,_ (,asked ,helped) ,_) (rmc-tests--ask [f8 ?? f8 ?n] "/srv/Seminar on series and limits.org")))
           (should (eq answer 'kept))
           (should (string-match-p "\\`Sem.*….*\\.org changed on disk;\nedit it\\? |y · n · r · \\?" (nth 3 asked)))
           (should (string-match-p "it\\? |\\(?:y · n · r\\)?\\'" (nth 3 helped)))
-          (should (string-match-p (concat "\\`y .*Keep your text;\n +it wins on save\n" end) (car (nth 2 helped)))))))))
+          (should (string-match-p (concat "\\`y .*Keep your text;\n +it wins on save\n" end "\\'") (car (nth 2 helped)))))))))
 
 ;; Red when the help has whose lock it is run on from the file's name.
 (ert-deftest rmc-help-of-a-locked-file-says-who-has-the-lock ()
   (let ((noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2)
         (rmc-tests--asker (lambda (&rest args) (condition-case nil (apply #'ask-user-about-lock args) (file-locked 'locked)))))
-    (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
-      (let ((said (rmc-tests--ask [?? f8 ?q] "/srv/Seminar on series and limits.org" "editor-in-chief@laboratory")))
-        (should (string-match-p "limits\\.org\nLocked by[ \n]editor-in-chief" (car (nth 2 (car (nth 2 said))))))))))
+    (cl-letf* (((symbol-function 'discard-input) #'ignore) (columns nil) ((symbol-function 'romacs-popup-room) (lambda (_) (cons columns 30)))
+               (say (lambda (file owner keys) (car (nth 2 (rmc-tests--ask keys file owner))))))
+      ;; Who differ by their host alone, and one longer than a row.
+      (dolist (owner '("editor@research-eu (pid 1234)" "editor@research-us (pid 1234)" "editor-in-chief@laboratory (pid 1234)"))
+        (setq columns 28)
+        (should (string-search (concat "Locked by " owner)
+                               (string-replace "\n" " " (car (nth 2 (funcall say "/srv/Seminar on series and limits.org" owner [?? f8 ?q]))))))
+        (setq columns 100)
+        (should (string-search (concat "notes.org is locked by " owner "; edit") (nth 3 (funcall say "/srv/notes.org" owner [f8 ?q]))))
+        (setq columns 34 max-mini-window-height 3)
+        (should (string-search (if (< (length owner) 30) owner "editor-in-chief") (string-replace "\n" " " (nth 3 (funcall say "/srv/doc.md" owner [f8 ?q]))))))
+      ;; The file's name gives way first, and each answer has a row in the least of helps.
+      (setq columns 29)
+      (should (string-search "\nby editor@lab (pid 1234);" (nth 3 (funcall say "/srv/Seminar on series and limits.org" "editor@lab (pid 1234)" [f8 ?q]))))
+      (let ((rmc-tests--rows 2))
+        (should (equal (mapcar (lambda (state) (car (nth 2 state))) (nth 2 (rmc-tests--ask [?? f8 ?? f8 ?? f8 ?q] "/srv/doc.md" "editor@lab (pid 1234)")))
+                       '("s  steal    Take their lock\n1/3 · ? next" "p  proceed  Last save wins\n2/3 · ? next" "q  quit     Change nothing\n3/3 · ? first")))))))
 
 ;; Red when the question of a locked file names keys without what they do, or answers otherwise.
 (ert-deftest rmc-question-of-a-locked-file-names-its-answers ()
@@ -339,7 +353,7 @@ at the last key."
 
 ;; Red when the minibuffer cuts a question's start off, or lays out one that it holds.
 (ert-deftest rmc-minibuffer-question-is-cut-as-one-by-key ()
-  (let* ((help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2) read asked
+  (let* ((help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2) read asked helped
          (rmc-tests--asker #'read-char-choice) (whole (concat (string-join (make-list 20 "tide") " ") " changed; edit anyway?"))
          (ask (lambda (question keys)
                 (cl-letf* (((symbol-function 'romacs-popup-room) (lambda (_) '(36 . 30))) (reader (symbol-function 'read-char-from-minibuffer))
@@ -347,13 +361,18 @@ at the last key."
                   (pcase-let ((`(,answer ,_ ,(and during `((,_ ,_ ,_ ,said) . ,_)) ,_) (rmc-tests--ask keys question '(?y ?n))))
                     (should (eq answer ?n))
                     (should (equal (pop read) question))
-                    (setq asked said)
+                    (setq asked said helped (nth 3 (nth 1 during)))
                     (rmc-tests--plain (or (car (nth 2 (car (last during)))) "")))))))
     (dolist (help-form '(nil "Within"))
       (should (rmc--says-p (funcall ask (concat whole " (y or n) ") [f8 ?\C-h f8 ?n]) whole))
-      (should (string-match-p "\\`tide [^…]*…[^…]*edit[ \n]anyway\\?[ \n]+(y or n) C-h" asked)))
-    (funcall ask (concat whole " ") [f8 ?n])
+      (should (string-match-p "\\`tide [^…]*…[^…]*edit[ \n]anyway\\?[ \n]+(y or n) C-h" asked))
+      ;; The card that shows says what turns it.
+      (should (string-match-p "anyway\\?[ \n]+(y or n)[ |]*\\'" helped)))
+    (funcall ask (concat whole " ") [f8 ?\C-h f8 ?n])
     (should (string-match-p "\\`tide [^…]*…[^…]*edit[ \n]anyway\\?[ |]+[ \n]*y · n · C-h" asked))
+    (should (string-match-p "anyway\\?[ |]+[ \n]*y · n[ |]*\\'" helped))
+    ;; Nor does one that another is asked over: the keys are that one's.
+    (should-not (string-search "C-h" (rmc--cut-in '(36 2 nil nil) (concat whole " (y or n) ") '((?y) (?n) (help ?\C-h . cut)) 'alone)))
     ;; One that has its room is as its reader shows it.
     (funcall ask "Edit it? (y or n) " [f8 ?n])
     (should (string-match-p "\\`Edit it\\? (y or n) *|?\\'" asked))))
@@ -390,12 +409,18 @@ at the last key."
 
 ;; Red when a question's cost grows with text that no toast shows.
 (ert-deftest rmc-key-question-measures-what-can-show ()
-  (let ((wrap (symbol-function 'romacs-layer--toast-line)) (measured 0))
+  (let ((wrap (symbol-function 'romacs-layer--toast-line)) (width (symbol-function 'romacs-layer--toast-width)) (measured 0) (long (make-string 32000 ?x)))
     (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 50 40)))
               ((symbol-function 'romacs-layer--toast-line)
                (lambda (line &rest args) (cl-incf measured (length line)) (apply wrap line args))))
-      (rmc--cut-to-keys (concat (make-string 32000 ?x) "? (y or n) ") ?\C-h)
-      (should (< 0 measured 10000)))))
+      (rmc--cut-to-keys (concat long "? (y or n) ") ?\C-h)
+      (should (< 0 measured 10000)))
+    ;; In the minibuffer the whole is tried first, by no more than its first rows.
+    (setq measured 0)
+    ;; SMELL(test-stub): it counts what the real one is given.
+    (cl-letf (((symbol-function 'romacs-layer--toast-width) (lambda (text) (cl-incf measured (length text)) (funcall width text))))
+      (should (rmc--cut-in '(40 2 nil nil) (concat long "? (y or n) ") '((?y) (?n) (help ?\C-h . cut))))
+      (should (< 0 measured 500000)))))
 
 ;; Red when a toast that fails as it shows leaves its question on the screen.
 (ert-deftest rmc-key-question-whose-toast-fails-is-gone ()

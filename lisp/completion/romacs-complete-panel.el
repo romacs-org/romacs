@@ -141,7 +141,9 @@ is a field, where such text would look marked."
          (width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
          (indent (and (romacs-complete--given) romacs-complete-indent))
          (hint (and indent
-                    (cons (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . "")))))
+                    ;; Without its key the row of a field still looks as one.
+                    (cons (if (romacs-layer-question-reads-p) ""
+                            (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
                           (if (romacs-complete--text) (list (default-font-width)) 1))))
          (layout (romacs-complete--layout
                   rows romacs-complete-count romacs-complete--index width indent hint
@@ -173,9 +175,11 @@ is a field, where such text would look marked."
   "The reader's commands for accepting free input, for `romacs-key-hints'.")
 
 (defun romacs-complete--no-match ()
-  "A note without a candidate index, with a way out for free input."
+  "A note without a candidate index, with a way out for free input.
+Under a question that has the next key it names none."
   (let* ((label (concat (make-string romacs-complete-indent ?\s) "No match"))
          (hint (and (memq minibuffer--require-match '(nil confirm confirm-after-completion))
+                    (not (romacs-layer-question-reads-p))
                     (romacs-key-hints romacs-complete--input-hints 'romacs-ui-muted
                                       (- (romacs-complete--window-width) (string-width label) 4))))
          (line (concat (propertize label 'face 'romacs-ui-muted)
@@ -312,19 +316,24 @@ given: as many as its border has under the last."
   (if (romacs-complete--given) (romacs-complete--border frame) 0))
 
 (defun romacs-complete--row-cut (edge &optional above)
-  "Pixels from EDGE to the end of the line it cuts, or its start if ABOVE."
+  "Pixels from EDGE to the end of the line it cuts, or its start if ABOVE.
+Return nil without a layout, so the next placement measures again."
   (let* ((source (minibuffer-selected-window))
          (bounds (and source (window-pixel-edges source)))
          ;; Keep the source column for side-by-side panes.  Across a split
          ;; measure the line under the centre of the panel instead.
-         (crossed (and above bounds (not (<= (nth 1 bounds) edge (nth 3 bounds)))))
-         (window (if crossed (window-at-x-y (/ (frame-native-width) 2) edge) source))
+         (crossed (and bounds (not (<= (nth 1 bounds) edge (nth 3 bounds)))))
+         (window (if crossed
+                     (and (< 0 edge (frame-native-height)) (window-at-x-y (/ (frame-native-width) 2) edge))
+                   source))
          (y (and window (- edge (nth 1 (if crossed (window-pixel-edges window) bounds)))))
-         (posn (and y (< 0 y (window-pixel-height window)) (posn-at-x-y 0 y window)))
-         (in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))
-    (if (and in height (null (posn-area posn)) (< 0 in height))
-        (if above in (- height in))
-      0)))
+         ;; Lining up an edge never stops the panel from showing.
+         (posn (and y (< 0 y (window-pixel-height window)) (ignore-errors (posn-at-x-y 0 y window)))))
+    (when posn
+      (let ((in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))
+        (if (and in height (null (posn-area posn)) (< 0 in height))
+            (if above in (- height in))
+          0)))))
 
 (defvar-local romacs-complete--snapped-top nil
   "Requested and actual top, held while previews change the text underneath.")
@@ -332,9 +341,23 @@ given: as many as its border has under the last."
 (defun romacs-complete--snap-top (top minimum)
   "Move TOP up to a line boundary once, keeping the header clear."
   (unless (eq top (car romacs-complete--snapped-top))
-    (let ((start (- top (romacs-complete--row-cut top t))))
-      (setq romacs-complete--snapped-top (cons top (if (>= start minimum) start top)))))
-  (cdr romacs-complete--snapped-top))
+    (setq romacs-complete--snapped-top
+          (when-let* ((cut (romacs-complete--row-cut top t))
+                      (start (- top cut)))
+            (cons top (if (>= start minimum) start top)))))
+  (or (cdr romacs-complete--snapped-top) top))
+
+(defvar-local romacs-complete--snapped-bottom nil
+  "Bottom edge and the extra space to keep below the last candidate.")
+
+(defun romacs-complete--bottom-space (edge ch root)
+  "End below the line cut by EDGE if less than CH pixels will do.
+Keep the same space while previews change the text in ROOT."
+  (unless (eq edge (car romacs-complete--snapped-bottom))
+    (setq romacs-complete--snapped-bottom
+          (when-let* ((cut (romacs-complete--row-cut edge))) (cons edge cut))))
+  (let ((space (or (cdr romacs-complete--snapped-bottom) 0)))
+    (if (and (< space ch) (<= (+ edge space romacs-layer-margin) (frame-native-height root))) space 0)))
 
 (defun romacs-complete--cut-air (frame rows height)
   "`romacs-complete--air' of FRAME with ROWS as FRAME is HEIGHT pixels, less
@@ -523,7 +546,7 @@ is always there."
                        (+ (* rows (romacs-complete--row-height root)) (romacs-complete--input-height frame rows)
                           (if (> rows 0) (romacs-complete--over-rows frame) 0)))))
        (list left top (- width borders)
-             (min (+ tall (if (> rows 0) (romacs-complete--row-cut (+ top tall borders)) 0))
+             (min (+ tall (or (and (> rows 0) (romacs-complete--row-cut (+ top tall borders))) 0))
                   (romacs-complete--below frame root)))))))
 
 (defun romacs-complete--placement (frame rows)
@@ -541,12 +564,14 @@ its input stays put.  At `bottom' grow upward from the mode line."
          ;; laid out for a minibuffer as wide as the frame, as GNU's is.
          (prompt (and (= rows 0) romacs-complete--prompt-width))
          (width (if prompt (romacs-complete--prompt-box prompt room cw) normal))
-         (height (+ (* rows ch) mini)))
+         (height (+ (* rows ch) mini))
+         (top (max 0 (romacs-complete--panel-top root ch (* 2 border) height))))
+    (when (and (> rows 0) (memq romacs-complete-position '(top center)))
+      (cl-incf height (romacs-complete--bottom-space (+ top height (* 2 border)) ch root)))
     ;; Centred on the frame: child frames are placed from its native
     ;; origin, outside the internal border round the windows.
     (list (/ (- (frame-native-width root) width (* 2 border)) 2)
-          (max 0 (romacs-complete--panel-top root ch (* 2 border) height))
-          width height)))
+          top width height)))
 
 (defvar romacs-complete--looks nil
   "The frame, glass setting and given box the layer's look was last made for.")

@@ -92,7 +92,7 @@ without a prompt."
   "Today's day in the month view."
   :group 'calendar)
 
-(defface calendar-selected '((t :inherit romacs-layer-selection))
+(defface calendar-selected '((t :inherit (romacs-layer-selection romacs-complete-name)))
   "The selected day's cell in the month view."
   :group 'calendar)
 

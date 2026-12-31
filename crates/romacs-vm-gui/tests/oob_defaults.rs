@@ -157,7 +157,7 @@ fn an_interactive_session_turns_the_defaults_on_and_the_switch_turns_them_off() 
         "(pgtk t t)",
         "(nil t nil nil t (savehist-mode global-auto-revert-mode omarchy-mode romacs-checkpoint-mode))",
         "(t t nil t)",
-        "(t t t t nil nil t t custom t t command-completion-default-include-p t prefix nil)",
+        "(t t t t nil nil t t custom t t command-completion-default-include-p t suffix nil)",
         "(nil t t)",
         "(global-auto-revert-mode)",
         "(t t t t t nil)",

@@ -20,6 +20,12 @@ pub struct BrowserPageState {
     pub url: String,
     pub title: String,
     pub loading: bool,
+    /// The helper reported the end of the session's most recent load.
+    pub load_ended: bool,
+    /// Main-frame navigations begun, including cached history restores.
+    pub navigations: u64,
+    /// Refused URL and network error, independent of the displayed address.
+    pub error: Option<(String, i64)>,
     /// 0.0 to 1.0.
     pub progress: f32,
     pub can_go_back: bool,
@@ -36,6 +42,8 @@ pub struct BrowserPageState {
 pub enum BrowserEventKind {
     #[default]
     State,
+    /// Internal wake for deferred calls. Precedes all page events in the batch.
+    ReplyReady,
     LoadFinished,
     LoadFailed,
     Crashed,
@@ -66,6 +74,7 @@ impl BrowserEventKind {
     pub fn name(self) -> &'static str {
         match self {
             BrowserEventKind::State => "state",
+            BrowserEventKind::ReplyReady => "reply-ready",
             BrowserEventKind::LoadFinished => "load-finished",
             BrowserEventKind::LoadFailed => "load-failed",
             BrowserEventKind::Crashed => "crashed",
@@ -186,13 +195,15 @@ pub enum BrowserCallError {
     /// The page waits for the answer to a question it asks the user, and
     /// the call may wait on that: `romacs-browser-asking` in Lisp.
     Asking(u64),
+    /// A pending question prevented dispatch of the call.
+    NotSent(u64),
     Failed(String),
 }
 
 impl std::fmt::Display for BrowserCallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Asking(page) => write!(f, "browser page {page} waits for an answer to its question"),
+            Self::Asking(page) | Self::NotSent(page) => write!(f, "browser page {page} waits for an answer to its question"),
             Self::Failed(why) => f.write_str(why),
         }
     }
@@ -275,6 +286,9 @@ pub trait BrowserHost {
     fn settled(&mut self, page: u64) -> Result<bool, String>;
     /// Call the `DevTools` METHOD with PARAMS (a JSON object) on PAGE.
     fn call(&mut self, page: u64, method: &str, params: &str) -> Result<BrowserTicket, String>;
+    /// Like `call`, but wake the event loop on completion instead of a
+    /// waiting descriptor. Take or cancel the returned request id.
+    fn send_call(&mut self, page: u64, method: &str, params: &str) -> Result<u64, String>;
     /// The answer to request ID once it is in: the result's JSON, or why
     /// there is none. Taking it retires the request.
     fn take_reply(&mut self, id: u64) -> Option<Result<String, BrowserCallError>>;
@@ -290,8 +304,9 @@ pub trait BrowserHost {
     /// A ticket readable at PAGE's next change of state or event.
     fn watch(&mut self, page: u64) -> Result<BrowserTicket, String>;
     fn unwatch(&mut self, id: u64);
-    /// The queued events, drained: a page's changes of state as one.
-    fn take_events(&mut self) -> Vec<BrowserEvent>;
+    /// Drain the reply wake and, unless `replies_only`, the queued events,
+    /// with a page's changes of state as one.
+    fn take_events(&mut self, replies_only: bool) -> Vec<BrowserEvent>;
     fn status(&mut self) -> BrowserStatus;
     /// The directory holding the first CEF runtime among DIRS, found as a
     /// start finds it; no helper starts.

@@ -148,6 +148,8 @@
           (with-current-buffer buf
             (vc-commit-tests--wait (lambda () (and vc-commit--info (null vc-commit--reading))))
             (should (derived-mode-p 'vc-commit-mode))
+            (cl-letf (((symbol-function 'window-width) (lambda () 200)))
+              (should (string-search "RET change" (vc-commit--header-line))))
             (should (string-search "fix bug" (buffer-string)))
             (should (string-search "Detailed reason." (buffer-string)))
             (should (string-search "Reported-by:" (buffer-string)))

@@ -24,6 +24,7 @@
 //! place among the harness's lines, never written to it. With `"journal":LINE`
 //! beside a write, that line is journaled in its place: a message carrying
 //! image bytes is kept as a reference, as a replay reads every record.
+//! `"run":ID` beside `from` refuses an attachment to any other run.
 //!
 //! `--note JSON` journals `{"seq":N,"t":SECS,"note":JSON}` as the run's
 //! first record, before anything the harness writes: never written to
@@ -59,6 +60,8 @@ mod host_clear;
 mod host_output;
 mod host_ring;
 mod host_rollout;
+mod host_run;
+use host_run::{refused_run, resolve_harness, resolve_host_run};
 
 use serde_json::{Value as Json, json};
 use std::fs::{File, OpenOptions};
@@ -67,7 +70,6 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: romacs-agent-host --dir DIR --socket SOCKET [--input FILE] [--input-images JSON] [--note JSON] [--seq-floor N] [--ring [--log PATH]] (-- PROGRAM [ARG...] | --notes-only)\n       romacs-agent-host --clear-sockets [DIR SOCKET]...";
 
@@ -295,6 +297,7 @@ impl Store {
         match self {
             Store::Ring(ring) => ring.ack_json(id, harness, "ring"),
             Store::Journal { ring: Some(ring), .. } if harness && cold => ring.ack_json(id, true, "coldSummary"),
+            Store::Journal { ring: Some(ring), .. } if harness => json!({"attached": id, "hostRun": ring.host_run()}),
             Store::Journal { .. } if harness => json!({"attached": id}),
             Store::Journal { .. } => json!({"attached": id, "notesOnly": true}),
         }
@@ -379,6 +382,12 @@ fn attach(shared: &Host, mut stream: UnixStream, request: &Json, harness: bool) 
     // relays. Only warn it early if it already asked to take over.
     let warnings = steal || request.pointer("/attach/storageWarnings").and_then(Json::as_bool) == Some(true);
     let mut shared = if warnings { shared.lock_attachment(&mut stream)? } else { shared.lock() };
+    // Before anything is said or taken: an editor after another run learns so
+    // even of one that ended, and steals nothing from this one's.
+    if harness && let Some(refusal) = refused_run(request, shared.store.host_run()) {
+        let _ = writeln!(stream, "{refusal}");
+        return None;
+    }
     if shared.closed { return None; }
     if shared.attached.is_some() && !steal {
         let _ = writeln!(stream, "{}", json!({"refused": "attached", "pid": std::process::id()}));
@@ -567,26 +576,8 @@ fn output_line(line: &[u8]) -> String {
     text.trim_end_matches(['\n', '\r']).to_owned()
 }
 
-fn host_run_id() -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    format!("{}-{nanos}", std::process::id())
-}
-
-fn resolve_harness(config: &Config) -> String {
-    if let Some(h) = config.note.as_ref().and_then(|n| n.get("harness")).and_then(Json::as_str) {
-        return h.to_owned();
-    }
-    if let Ok(text) = std::fs::read_to_string(config.dir.join("manifest.json"))
-        && let Ok(doc) = serde_json::from_str::<Json>(&text)
-        && let Some(h) = doc.get("harness").and_then(Json::as_str)
-    {
-        return h.to_owned();
-    }
-    "claude".to_owned()
-}
-
 fn open_store(config: &Config) -> Result<(Store, String), String> {
-    let host_run = host_run_id();
+    let host_run = resolve_host_run(config);
     let store = if config.ring {
         let base = host_ring::initial_seq(&config.dir, config.seq_floor)?;
         Store::Ring(host_ring::RingStore::open_unwritten(&config.dir, config.log.clone(), base, 0, resolve_harness(config), host_run.clone()))
@@ -798,6 +789,7 @@ fn main() {
 mod tests {
     use super::*;
     mod recovery;
+    mod run_lease;
 
     fn test_session(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("romacs-splice-{name}-{}", std::process::id()));

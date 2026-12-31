@@ -292,15 +292,9 @@ Never treat a damaged or incomplete slice as proof of delivery."
 (defun romacs-agent--merge-ends (session woken found)
   "Merge FOUND after WOKEN into SESSION's ends, newest first.
 Keep SESSION's own results for any sequence it already has."
-  (let ((ends (romacs-agent-ends session))
-        (present (make-hash-table)))
-    (dolist (end ends) (puthash (car end) t present))
-    (setf (romacs-agent-ends session)
-          (sort (append ends (cl-loop for end in found
-                                      for seq = (car end)
-                                      when (and (> seq woken) (not (gethash seq present)))
-                                      collect end))
-                :key #'car :lessp #'>))))
+  (setf (romacs-agent-ends session)
+        (romacs-agent--ends-merged (romacs-agent-ends session)
+                                   (cl-remove-if-not (lambda (end) (> (car end) woken)) found))))
 
 (defun romacs-agent--load-journal-tail (session manifest)
   "Restore ended SESSION from `journal.jsonl' via the Rust journal pager.

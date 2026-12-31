@@ -10,6 +10,7 @@
 ;; romacs-agent-incoming.el's.
 
 ;;; Code:
+(require 'romacs-agent-late)
 (require 'cl-lib)
 (require 'romacs-agent-fold)
 (require 'romacs-agent-summary)
@@ -410,7 +411,7 @@ its queue (`romacs-agent-tools--pending')."
 (defun romacs-agent-tools--on-event (session event)
   ;; Its first launch failed: its end is new, whatever an earlier
   ;; failure's was.  A relaunch's (a renewal's, a switch's) keeps its ends.
-  (when (and (eq (plist-get event :type) 'unstarted) (not (romacs-agent-renewing session))
+  (when (and (eq (romacs-agent--own-type session event) 'unstarted) (not (romacs-agent-renewing session))
              (not (plist-get (romacs-agent-driver-state session) :run)))
     (romacs-agent-tools--forget-ends session))
   ;; A parent brought back: its ends kept meanwhile go (one at work has them queued).
@@ -421,8 +422,11 @@ its queue (`romacs-agent-tools--pending')."
       (romacs-agent--tell-damage child)))
   (when (and (plist-get (romacs-agent-options session) :parent) (not (romacs-agent--replaying-p session))
              (or (memq (plist-get event :type) '(done unstarted))
-                 (and (eq (plist-get event :type) 'exit) (romacs-agent-failed session)
-                      (= (romacs-agent-done-seq session) (or (plist-get event :seq) -1)))
+                 (and (eq (plist-get event :type) 'exit)
+                      ;; A run gone by can have ended before the last end.
+                      (or (romacs-agent--late-p session event)
+                          (and (romacs-agent-failed session)
+                               (= (romacs-agent-done-seq session) (or (plist-get event :seq) -1)))))
                  ;; At its limit, its attachment gone or back: ends held
                  ;; while it replayed (`romacs-agent-tools--wake-held-p') go now.
                  (and (eq (plist-get event :type) 'status) (romacs-agent-limited session)

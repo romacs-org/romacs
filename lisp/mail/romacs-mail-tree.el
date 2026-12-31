@@ -652,8 +652,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (romacs-mail-show-flat (romacs-mail-tree--thread) t))
 
 (romacs-mode-menu-define-default romacs-mail-tree-mode-map
-  "Mail Tree" :description "Mail Tree" :exit-key "C-g"
-  :parent romacs-list-rows-mode-map
+  "Mail Tree" :description "Mail Tree" :exit-key "C-g" :parent romacs-list-rows-mode-map
   :group "Move"
   "n" ("Next matching" romacs-mail-tree-next-matching)
   "p" ("Previous matching" romacs-mail-tree-previous-matching)

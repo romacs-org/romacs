@@ -15,6 +15,8 @@ its text to itself, and `wl-paste' reads what Romacs offers.
   gone      a paste whose buffer was killed goes nowhere
   typed     a middle click pastes in an input line and in a prompt's text too
   yank      C-g ends the wait of a C-y at once
+  killed    a C-y typed right after a C-k yanks that kill, not the one before
+  published a kill no key made reaches other programs, also after their copy
 
 usage: primary_live.py --romacs BIN --output DIR
 """
@@ -257,6 +259,28 @@ def yank(desk):
     return how == 'quit' and float(seconds) < .9 and desk.text() == 'alpha beta gamma\nsecond line\n'
 
 
+def killed(desk):
+    desk.fresh()
+    for number in range(20):
+        cut = f'cut {number}.'
+        desk.server.eval(f'(run-at-time 0 nil (lambda () (with-selected-window (get-buffer-window "work" t) (erase-buffer) (insert "{cut}") (goto-char 1))))')
+        until(lambda: desk.text() == cut, 10, cut)
+        time.sleep(.1)
+        desk.server.keys('-M', 'ctrl', '-k', 'k', '-k', 'y', '-m', 'ctrl')
+        time.sleep(.3)
+        if desk.text() != cut:
+            print('killed', cut, 'yanked', repr(desk.text()), flush=True)
+            return False
+    return True
+
+
+def published(desk):
+    desk.fresh()
+    desk.own('foreign')
+    desk.server.eval('(run-at-time 0 nil (lambda () (kill-new "ours")))')
+    return until(lambda: desk.others() == 'ours', 10, 'the kill published')
+
+
 def journey(args, out):
     server = Server(args, out, 'ps')
     desk = None
@@ -264,7 +288,7 @@ def journey(args, out):
         server.client('-n', str(server.file('a.txt')))
         server.keyboard_ready()
         desk = Desk(server)
-        steps = (offers, keeps, pastes, meanwhile, popped, queued, silent, gone, typed, yank)
+        steps = (offers, keeps, pastes, meanwhile, popped, queued, silent, gone, typed, yank, killed, published)
         results = {}
         for step in steps:
             if args.only and step.__name__ not in args.only:

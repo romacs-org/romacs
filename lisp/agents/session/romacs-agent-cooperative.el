@@ -8,6 +8,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-late)
 (require 'romacs-agent-renew)
 (require 'romacs-agent-status)
 (require 'romacs-agent-watch-state)
@@ -292,7 +293,7 @@ setting `romacs-agent-renew-at' to nil."
 
 (defun romacs-agent-cooperative--event (session event)
   "Advance cooperative renewal for live SESSION on EVENT."
-  (when (and (memq (plist-get event :type)
+  (when (and (memq (romacs-agent--own-type session event)
                    '(handshake usage checkpoint maintenance input answered done run exit renewed rolled-back settled))
              (romacs-agent--live-p session) (romacs-agent--harness-get session :checkpoint-request))
     (romacs-agent-checkpoint-observe session event)

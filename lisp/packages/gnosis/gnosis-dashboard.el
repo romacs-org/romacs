@@ -153,11 +153,10 @@ Read live from the dashboard's active maps; nil when unbound."
   "What waits for attention: agent drafts and weak notes.")
 
 (defconst gnosis-dashboard--hints
-  '(((gnosis-review . "review") (gnosis-study-topic . "study")
-     (gnosis-practice-topic . "practice") (gnosis-dashboard-themata-map . "themata")
+  '(((gnosis-practice-topic . "practice") (gnosis-dashboard-themata-map . "themata")
      (gnosis-dashboard-nodes-map . "nodes"))
     ((gnosis-inbox . "inbox") (gnosis-dashboard-output-weak . "weak")
-     (library-ui . "library") (gnosis-dashboard-history . "history") (gnosis-dashboard-menu . "menu")))
+     (library-ui . "library") (gnosis-dashboard-history . "history")))
   "What the dashboard hints at: lines of (COMMAND-OR-MAP . WHAT).
 Each shows with its key, read live; unbound ones are left out.")
 

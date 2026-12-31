@@ -1180,7 +1180,7 @@ fn a_tab_with_no_header_line_segment_keeps_its_room() {
 const WIDTH_60: u32 = 630;
 
 /// A header line too long for its room drops its last whole segments, no
-/// `…`; a special buffer's name keeps both ends.
+/// `…`; the chat name keeps both ends at a steady width.
 #[test]
 fn a_cut_header_line_drops_whole_segments() {
     let mut vm = session("pill");

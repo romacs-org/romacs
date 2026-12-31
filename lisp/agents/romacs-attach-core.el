@@ -25,7 +25,7 @@
 (defface romacs-attach-chip '((t :inherit romacs-layer-glass :weight normal))
   "An attachment chip in a tray: plain weight, whatever line it shows on.")
 
-(defface romacs-attach-selected '((t :inherit romacs-layer-selection :weight bold))
+(defface romacs-attach-selected '((t :inherit (romacs-layer-selection romacs-complete-name) :weight bold))
   "The chip edit mode selected: bold on the selection's band, legible
 whatever the theme's accent.")
 

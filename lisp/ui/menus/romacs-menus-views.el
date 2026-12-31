@@ -285,13 +285,40 @@ The digits stand beside the files in the list; the first is here for all."
 
 ;;; Version control
 
+(defun romacs-menus-views-research ()
+  "Return the journal menu, including its globally bound link commands."
+  (let ((links (make-sparse-keymap)))
+    (dolist (command '(romacs-link-copy romacs-link-backlinks))
+      (when-let* ((key (romacs-key-hint-key command)))
+        (define-key links key command)))
+    (romacs-menus-views--map
+     "Research"
+     '(:group "Finding"
+       romacs-agent-research-open "Open finding"
+       romacs-agent-research-add "Add finding"
+       romacs-agent-research-amend "Amend finding"
+       romacs-link-copy "Copy link"
+       romacs-link-backlinks "Backlinks"
+       :group "Journal"
+       romacs-agent-research-filter "Search"
+       romacs-agent-research-history "History"
+       romacs-agent-research-next "More results"
+       romacs-agent-research-back "Results"
+       :group "Move"
+       next-line "Next row"
+       previous-line "Previous row"
+       :group "List"
+       romacs-agent-research-refresh "Refresh"
+       quit-window "Close view")
+     (make-composed-keymap links (current-local-map)))))
+
 (defun romacs-menus-views-log ()
   "Return the current commit log's menu, in the words of VC status."
   (romacs-menus-views--map
    "Log"
    '(:group "Commit"
-     vc-log-graph-show-commit "Show commit"
-     vc-log-graph-describe "Describe commit"
+     vc-log-graph-show-commit "Open change"
+     vc-log-graph-describe "Commit message"
      vc-log-graph-copy-id "Copy commit ID"
      vc-log-graph-mark "Mark or unmark"
      vc-log-graph-show-marked "Compare with marked"
@@ -324,7 +351,7 @@ The digits stand beside the files in the list; the first is here for all."
   (romacs-menus-views--map
    "Reflog"
    '(:group "Commit"
-     vc-reflog-show-commit "Show commit"
+     vc-reflog-show-commit "Open change"
      vc-reflog-copy-id "Copy commit ID"
      :group "History"
      vc-ops-branch-map-popup "Branch"
@@ -344,7 +371,7 @@ The digits stand beside the files in the list; the first is here for all."
   (romacs-menus-views--map
    "Review"
    '(:group "Open"
-     vc-review-show "Show change"
+     vc-review-show "Open change"
      vc-review-show-uncommitted "Show uncommitted change"
      vc-review-log "Show log"
      vc-review-dired "Open directory"
@@ -366,9 +393,9 @@ The digits stand beside the files in the list; the first is here for all."
   (romacs-menus-views--map
    "Change"
    '(:group "Review"
-     vc-change-visit "Open source"
+     vc-change-visit "Visit source"
      vc-change-toggle-reviewed "Mark file reviewed or not"
-     vc-change-next-unreviewed "Next file to review"
+     vc-change-next-unreviewed "Next unreviewed file"
      vc-change-revert "Revert at point"
      :group "Move"
      romacs-sections-forward "Next heading"

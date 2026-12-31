@@ -228,7 +228,14 @@ impl Leaf<'_> {
 
     pub(crate) fn browser_state_plist(&mut self, state: &BrowserPageState) -> Value {
         let (url, title, progress) = (self.browser_text(&state.url), self.browser_text(&state.title), self.float(f64::from(state.progress)));
-        self.browser_plist(vec![(":url", url), (":title", title), (":loading", Value::from_bool(state.loading)), (":progress", progress),
+        let navigations = self.browser_int(i128::from(state.navigations));
+        let error = state.error.as_ref().map_or(Value::NIL, |(url, code)| {
+            let url = self.browser_text(url);
+            let code = self.browser_int(i128::from(*code));
+            self.browser_plist(vec![(":url", url), (":code", code)])
+        });
+        self.browser_plist(vec![(":load-ended", Value::from_bool(state.load_ended)), (":navigations", navigations), (":error", error),
+                                (":url", url), (":title", title), (":loading", Value::from_bool(state.loading)), (":progress", progress),
                                 (":can-go-back", Value::from_bool(state.can_go_back)), (":can-go-forward", Value::from_bool(state.can_go_forward)),
                                 (":editable-focus", Value::from_bool(state.editable_focus)), (":dead", Value::from_bool(state.dead))])
     }
@@ -271,8 +278,8 @@ impl Leaf<'_> {
     }
 
     /// `romacs-browser--take-events`: each queued event (ID TYPE . PLIST), drained.
-    pub(crate) fn browser_take_events(&mut self) -> Value {
-        let events = self.vm.ui.with_browser(crate::BrowserHost::take_events).unwrap_or_default();
+    pub(crate) fn browser_take_events(&mut self, replies_only: Value) -> Value {
+        let events = self.vm.ui.with_browser(|host| host.take_events(replies_only != Value::NIL)).unwrap_or_default();
         let values: Vec<Value> = events.iter().map(|event| self.browser_event_value(event)).collect();
         self.vm.list_value(&values)
     }

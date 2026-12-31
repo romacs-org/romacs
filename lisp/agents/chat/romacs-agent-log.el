@@ -155,7 +155,7 @@ where the chat reads and acts on SESSION, this editor by default
   "A window shows this chat: drawn now, when it was not, each window
 showing it then where it was before a restart or at its end (a restored
 chat's windows are put back before it is drawn), its header made again,
-and its clock going while its turn runs."
+and its activity marks updated while its turn runs."
   (when (romacs-agent-log--ensure-filled) (romacs-agent-log-place-show))
   (romacs-agent-log--activity-refresh)
   (romacs-agent-log--header-show)

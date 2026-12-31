@@ -119,7 +119,7 @@ fn popup_menus_answer_as_menu_c_does() {
         r#"None (nil nil) ("Overwrite it?  y Yes · n No")"#,
         r#"None (0 nil) ("Save one?  y Yes · n No · ! Look At It · s Save This But No More · a Save All Files · f No For All")"#,
         r#"None ("later" nil) ("Recover it?  y Yes · n No · w Later · ? Help")"#,
-        r#"None (115 nil) ("Connect?  a Always · s Session Only · ? help")"#,
+        r#"None (115 nil) ("Connect?  a Always · s Session Only")"#,
         r#"None (cancel nil) ("Unsaved  c Close · s Save All · a Cancel")"#,
         r#"Some("quit")"#,
     ], "{report:#?}");

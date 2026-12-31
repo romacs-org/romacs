@@ -504,7 +504,7 @@ string, an overlay."
       (use-local-map second)
       (romacs-agent-log--header-show)
       (should (string-search "C-c 2" (get-text-property 0 'help-echo header-line-format)))
-      (should (string-search "C-c 3 stops" header-line-format))
+      (should (string-suffix-p "C-c 3 stop" header-line-format))
       (keymap-unset second "C-c 2")
       (keymap-set second "C-c 4" #'romacs-agent-chat-switch)
       (keymap-unset romacs-agent-menu-map "a")
@@ -553,7 +553,7 @@ string, an overlay."
   (romacs-agent-header-tests--with
     (romacs-agent--raise session (list :type 'input :text "go" :time (float-time)))
     (romacs-agent--raise session (list :type 'mode :permission-mode "acceptEdits"))
-    ;; Then the chat's own: how long the turn has run, and how to stop it.
+    ;; The running chat adds its stop key.
     (should (string-prefix-p (concat (romacs-agent-ui--harness-icon 'claude) " opus-5-5 · high  Working  edits  44%%  ")
                              (romacs-agent-header-tests--header)))
     (save-window-excursion
@@ -576,13 +576,12 @@ string, an overlay."
 (ert-deftest romacs-agent-header-keeps-state-longer-than-context ()
   (let* ((parts `((chip . "chip") (state . "Working") (mode . "bypass")
                   (workers . ,(propertize "2 subagents · 8 threads live" 'romacs-agent-ui-short "2 sub · 8 thr"))
-                  (share . "44%") (elapsed . "3m") (stops . "C-c C-k stops")))
+                  (share . "44%") (stop . "C-c C-k stop")))
          (line (romacs-agent-ui--header-line parts)))
     (should (equal (cl-loop while line collect (substring-no-properties line)
                             do (setq line (get-text-property 0 'romacs-header-narrower line)))
-                   '("chip  Working  bypass  2 subagents · 8 threads live  44%%  3m · C-c C-k stops"
-                     "chip  Working  bypass  2 subagents · 8 threads live  44%%  3m"
-                     "chip  Working  bypass  2 sub · 8 thr  44%%  3m"
+                   '("chip  Working  bypass  2 subagents · 8 threads live  44%%  C-c C-k stop"
+                     "chip  Working  bypass  2 subagents · 8 threads live  44%%"
                      "chip  Working  bypass  2 sub · 8 thr  44%%"
                      "chip  Working  bypass  44%%"
                      "chip  Working  44%%"

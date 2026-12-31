@@ -6,7 +6,7 @@ use std::time::Duration;
 
 /// Chromium may open a connection before it has a request. A timeout
 /// on that socket must never produce a response for the next navigation.
-fn request_head(mut stream: impl Read) -> Option<String> {
+pub(super) fn request_head(mut stream: impl Read) -> Option<String> {
     let mut buf = [0u8; 4096];
     let mut used = 0;
     loop {

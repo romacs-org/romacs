@@ -85,7 +85,7 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
     // Measure the prefix once. A separator can extend past its end
     // because none of the trailing blanks or dots will be painted.
     let last = text.len() - text[fit..].trim_start_matches([' ', '·']).len();
-    if let Some(at) = ["  ", " · "].into_iter().filter_map(|gap| text[..last].rfind(gap)).max() {
+    if let Some(at) = SEGMENT_GAPS.into_iter().filter_map(|gap| text[..last].rfind(gap)).max() {
         let whole = text[..at].trim_end_matches([' ', '·']);
         if !whole.trim_start().is_empty() { return (whole.len(), false); }
     }
@@ -94,13 +94,16 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
 }
 
 pub(super) fn kept_pieces(pieces: &[PieceOut], columns: usize) -> Vec<bool> {
-    let width: usize = pieces.iter().map(|p| p.width).sum();
     let mut keep = vec![true; pieces.len()];
-    if width > columns {
-        let mut ranked: Vec<(i64, usize)> = pieces.iter().enumerate().filter_map(|(i, p)| Some((p.priority?, i))).collect();
-        drop_ranked(pieces, &mut ranked, width, columns, |i| keep[i] = false);
-    }
+    kept_width(pieces, columns, |i| keep[i] = false);
     keep
+}
+
+fn kept_width(pieces: &[PieceOut], columns: usize, drop_at: impl FnMut(usize)) -> usize {
+    let width: usize = pieces.iter().map(|p| p.width).sum();
+    if width <= columns { return width; }
+    let mut ranked: Vec<_> = pieces.iter().enumerate().filter_map(|(i, p)| Some((p.priority?, i))).collect();
+    drop_ranked(pieces, &mut ranked, width, columns, drop_at)
 }
 
 fn drop_ranked(pieces: &[PieceOut], ranked: &mut [(i64, usize)], mut width: usize, columns: usize,
@@ -115,6 +118,7 @@ fn drop_ranked(pieces: &[PieceOut], ranked: &mut [(i64, usize)], mut width: usiz
 }
 
 const GAP: &str = " · ";
+const SEGMENT_GAPS: [&str; 2] = ["  ", GAP];
 pub(super) const MAX_STATUS: usize = 40;
 
 pub(super) fn needs_fit(pieces: &[PieceOut], columns: usize) -> bool {
@@ -298,6 +302,26 @@ fn tab_parts(p: &PieceOut) -> (Option<std::ops::Range<usize>>, Option<usize>) {
     (name, None)
 }
 
+/// The embedded tab's share protects the line until we know its width.
+/// Use only columns left after every segment, including the alignment gap.
+pub(super) fn restore_name(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRule>, full: &str, maximum: usize) {
+    // A live line such as a chat timer must not resize the name on each tick.
+    if !pieces.iter().any(|p| p.name.as_deref() == Some("header-line") && p.reserve.is_some()) { return; }
+    let used = kept_width(pieces, columns, |_| {});
+    // Keep the blank that budget leaves before a visit's outcome.
+    let gap = usize::from(pieces.iter().any(|p| p.name.as_deref() == Some("return") && p.width > 0));
+    let Some(tab) = pieces.iter_mut().find(|p| p.name.as_deref() == Some("tab")) else { return };
+    let (Some(span), _) = tab_parts(tab) else { return };
+    let before = text_columns(&tab.text[span.clone()], rule);
+    let limit = maximum.min(before + columns.saturating_sub(used + gap));
+    if limit <= before { return; }
+    let shown = middle_cut(full, limit, rule);
+    if text_columns(&shown, rule) > before {
+        splice(tab, span.start, span.end, &shown);
+        tab.width = text_columns(&tab.text, rule);
+    }
+}
+
 /// The name may already have yielded columns to the mode at the
 /// embedded tab's limit. Count them again when the label goes.
 fn unlabelled_width(tab: &PieceOut, longer: Option<&str>, rule: Option<&WidthRule>) -> usize {
@@ -373,11 +397,12 @@ pub(super) fn fit(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRu
 fn fit_hints(p: &mut PieceOut, room: usize, menu: usize, rule: Option<&WidthRule>) {
     if room < menu { p.cut((0, false), None); return; }
     if p.width <= room { return; }
-    let text = p.text.trim_start();
-    let mut start = p.text.len() - text.len();
+    let mut start = p.text.len() - p.text.trim_start().len();
     let mut free = room - menu;
-    for (at, _) in text.match_indices(GAP) {
-        let end = p.text.len() - text.len() + at + GAP.len();
+    for (at, _) in p.text.match_indices(' ') {
+        if at < start { continue; }
+        let Some(gap) = SEGMENT_GAPS.into_iter().find(|&gap| p.text[at..].starts_with(gap)) else { continue };
+        let end = p.text.len() - p.text[at + gap.len()..].trim_start_matches(' ').len();
         let width = text_columns(&p.text[start..end], rule);
         if width > free { break; }
         start = end;
@@ -416,6 +441,51 @@ mod tests {
         p.reserve = mark.map(|m| text.find(m).unwrap());
         p.width = text.chars().count();
         p
+    }
+
+    #[test]
+    fn repository_state_yields_one_part_at_a_time_before_the_menu_key() {
+        let path = " ▣ ~/Worktrees/romacs/ui-lang-b3/";
+        let trunk = format!("{path}  against ⎇ beta");
+        let trees = format!("{trunk}  60 worktrees");
+        let branches = format!("{trees}  12 branches");
+        let review = format!("{branches}  3 dirty  ? keys");
+        let review = review.as_str();
+        let log = " ● ui-lang-b3-menus  RET change · i message · ? keys";
+        for (text, room, expected) in [
+            (review, 85, format!("{branches}  ? keys")),
+            (review, 75, format!("{trees}  ? keys")),
+            (review, 60, format!("{trunk}  ? keys")),
+            (review, 46, format!("{path}  ? keys")),
+            (review, 38, " ? keys".into()),
+            (log, 46, " ● ui-lang-b3-menus  RET change · ? keys".into()),
+            (log, 38, " ● ui-lang-b3-menus  ? keys".into()),
+        ] {
+            let mut line = piece("header-line", text, Some(85), Some("? keys"));
+            super::fit_hints(&mut line, room, 7, None);
+            assert_eq!(line.text, expected, "{room}");
+            assert_eq!(line.reserve, Some(expected.len() - "? keys".len()));
+        }
+    }
+
+    #[test]
+    fn renamed_occur_uses_only_spare_columns_up_to_the_name_limit() {
+        let name = "*Occur: a rather long search in journal.el*";
+        let hints = "RET open · e edit · g refresh · ? keys";
+        for (columns, maximum, expected) in [(95, 48, 43), (95, 41, 41), (86, 48, 41), (74, 48, 29)] {
+            let (limit, _) = embedded_name_budget(columns, 6, name.len(), 0);
+            let short = middle_cut(name, limit, None);
+            let mut tab = piece("tab", &format!(" O {short} • "), None, None);
+            tab.clicks = vec![ClickPiece::Plain(3), ClickPiece::BufferName(short.len()), ClickPiece::Plain(" • ".len())];
+            let mut row = [tab, PieceOut::blank(), piece("header-line", hints, Some(85), Some("? keys"))];
+            assert!(!super::needs_fit(&row, columns));
+            super::restore_name(&mut row, columns, None, name, maximum);
+            let shown = middle_cut(name, expected, None);
+            assert_eq!(row[0].text, format!(" O {shown} • "));
+            assert_eq!(row[0].width, expected + 6);
+            assert_eq!(super::tab_parts(&row[0]).0, Some(3..3 + shown.len()));
+            assert_eq!(row[2].text, hints);
+        }
     }
 
     #[test]

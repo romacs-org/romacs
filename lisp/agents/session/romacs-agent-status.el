@@ -9,6 +9,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-drivers)
+(require 'romacs-agent-ends)
 (require 'romacs-agent-watch-state)
 
 (defvar romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal)
@@ -197,6 +198,7 @@ completion went to its parent: not news to the user."
           ((eq state 'waiting-approval)
            (let ((questions (romacs-agent-questions session)))
              (if (and questions (not (seq-difference (romacs-agent-asks session) questions))) 'question 'approval)))
+          ((romacs-agent--going-on-p session) 'working)
           ;; Its turn ended failed at the limit: the limit says more.
           ((and (romacs-agent-limited session) (not (memq state '(starting running)))
                 (not (romacs-agent-cancelled session)) (not (romacs-agent-settled-p session)))
@@ -222,6 +224,11 @@ completion went to its parent: not news to the user."
            'completed)
           ((eq state 'ended) 'ended)
           (t 'idle))))
+
+(defun romacs-agent-ui--shown-doing (session doing)
+  "What SESSION is DOING (`romacs-agent-doing') as every view shows it: one
+whose stopped turn goes on elsewhere is at work, as its state key says."
+  (if (and (memq doing '(failed idle)) (romacs-agent--going-on-p session)) 'working doing))
 
 (defun romacs-agent-ui--shown-key (key parent done failed)
   "A session's state KEY (`romacs-agent-ui--state-key') as every view shows

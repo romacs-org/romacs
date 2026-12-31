@@ -194,9 +194,9 @@ as many as REFUSED that are none here: as `romacs-drop--label' returns it."
                (to (if place " to " "")) (room (- columns (string-width icon) (string-width to)))
                (place (if place (romacs-truncate-middle place (max 1 (/ room 2) (- room (string-width does)))) ""))
                (does (romacs-truncate-middle does (max 1 (- room (string-width place))))))
-    (concat (propertize icon 'face (if (stringp says) 'romacs-layer-toast-error '((:weight normal) romacs-input-key)))
+    (concat (propertize icon 'face (if (stringp says) 'romacs-layer-toast-error '((:weight normal) romacs-input-mark-text)))
             (propertize does 'face 'romacs-input-header)
-            (propertize to 'face 'romacs-input-hint) (propertize place 'face 'romacs-input-key))))
+            (propertize to 'face 'romacs-input-hint) (propertize place 'face 'romacs-input-mark-text))))
 
 (defconst romacs-drop--buffer " *romacs-drop*" "The label's buffer.")
 
@@ -231,7 +231,7 @@ What lies under the label gets the pointer, and the files let go on it."
     (romacs-layer-show buffer :position `(window-bottom-center ,pane 12 ,(romacs-drop--foot pane) 12)
                        :columns (+ 2 (/ (string-pixel-width text) (float (frame-char-width (window-frame pane))))) :lines 1
                        :parameters `(,@(romacs-popup--parameters
-                                        'hints 'romacs-input-surface nil (if (stringp says) 'romacs-layer-toast-error 'romacs-input-key))
+                                        'hints 'romacs-input-surface nil (if (stringp says) 'romacs-layer-toast-error 'romacs-input-mark-text))
                                      (romacs-layer-pointer-passthrough . t)))))
 
 (defun romacs-drop--shown-p ()

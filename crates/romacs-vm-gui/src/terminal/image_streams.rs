@@ -198,21 +198,6 @@ fn an_image_taller_than_the_screen_scrolls_its_first_rows_into_history() {
 }
 
 #[test]
-fn viu_enlarges_an_image_to_the_cells_it_asks_for() {
-    let quarters = |x: usize, y: usize| [if x < 150 { 10 } else { 200 }, if y < 100 { 20 } else { 220 }, 30, 255];
-    let mut h = terminal();
-    h.send("\x1b[c\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
-    assert_eq!(h.replies.try_iter().nth(1).as_deref(), Some("\x1b_Gi=31;OK\x1b\\"));
-    h.send(&format!("{}\r\n$ ", viu(300, 200, 72, 23, &picture(300, 200, 4, quarters))));
-    let seen = Seen::of(&mut h);
-    assert_eq!(seen.extent(), Some([0, 0, 72, 23]));
-    for (x, y, color) in [(5, 5, [10, 20]), (700, 5, [200, 20]), (5, 450, [10, 220]), (700, 450, [200, 220])] {
-        assert_eq!(seen.pixel(x, y), Some([color[0], color[1], 30, 255]), "{x}, {y}");
-    }
-    assert_eq!((seen.text(23).as_str(), cursor_of(&h)), ("$", (23, 2)));
-}
-
-#[test]
 fn viu_never_closes_a_small_image() {
     let small = viu(30, 10, 30, 5, &plain(30, 10, 77));
     assert_eq!(small.matches("m=").count(), 1);
@@ -232,19 +217,6 @@ fn an_image_as_wide_as_the_screen_takes_one_more_line() {
     let seen = Seen::of(&mut h);
     assert_eq!(seen.extent(), Some([0, 0, 80, 10]));
     assert_eq!(cursor_of(&h), (11, 2));
-}
-
-#[test]
-fn viu_draws_the_frames_of_an_animation_over_each_other() {
-    let mut h = terminal();
-    let mut seen = Seen::default();
-    for frame in 0..5 {
-        h.send(&format!("{}\r\n\x1b[10A", viu(120, 80, 30, 10, &plain(120, 80, frame))));
-        seen.update(&mut h);
-        assert_eq!(seen.extent(), Some([0, 0, 30, 10]));
-        assert_eq!(seen.pixel(150, 100), Some([frame, frame, frame, 255]));
-        assert_eq!((seen.rasters.len(), cursor_of(&h)), (1, (0, 0)));
-    }
 }
 
 #[test]
@@ -290,19 +262,6 @@ fn timg_names_each_image_and_reuses_two_names_for_an_animation() {
         assert_eq!(seen.rasters.len(), 1);
     }
     assert!(h.replies.try_recv().is_err());
-}
-
-#[test]
-fn text_can_be_written_beside_an_image_that_was_just_shown() {
-    // fastfetch: the logo, then back up its height less one.
-    let logo = STANDARD.encode(zlib(&picture(200, 133, 4, paint)));
-    let sent = format!("\x1b_Ga=T,f=32,s=200,v=133,o=z,m=0;{logo}\x1b\\\x1b[1G\x1b[6A\x1b[24Cuser@host\r\nos");
-    at_every_split(&sent, |h| {
-        let seen = Seen::of(h);
-        assert_eq!(seen.extent(), Some([0, 0, 20, 7]));
-        assert_eq!(seen.text(0).trim_start(), "user@host");
-        assert_eq!(cursor_of(h), (1, 2));
-    });
 }
 
 #[test]

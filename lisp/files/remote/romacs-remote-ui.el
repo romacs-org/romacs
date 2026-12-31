@@ -67,7 +67,7 @@
   romacs-remote-ui-open "Open directory"
   romacs-remote-ui-term "Open terminal"
   :group "Host"
-  romacs-remote-ui-ping "Measure latency"
+  romacs-remote-ui-ping "Ping host"
   romacs-remote-ui-deploy "Deploy helper"
   romacs-remote-ui-disconnect "Disconnect"
   romacs-remote-disconnect-all "Disconnect all"

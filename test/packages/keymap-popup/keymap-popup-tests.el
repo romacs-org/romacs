@@ -613,7 +613,7 @@ PROPERTIES may supply active-state and session values used by a test."
                                                       :type 'switch
                                                       :variable 'keymap-popup--test-render-sw))))))
          (output-off (keymap-popup--render rows)))
-    (should (string-match-p "\\[off\\]" output-off))
+    (should (eq (get-text-property (string-search "[off]" output-off) 'face output-off) 'romacs-popup-also))
     (setq keymap-popup--test-render-sw t)
     (let ((output-on (keymap-popup--render rows)))
       (should (string-match-p "\\[on\\]" output-on)))))

@@ -17,6 +17,7 @@
 (require 'romacs-agent-usage)
 (require 'romacs-agent-room)
 (require 'romacs-agent-attach)
+(require 'romacs-agent-line)
 (require 'romacs-agent-selection)
 (require 'romacs-agent-launch)
 (require 'romacs-quantity)

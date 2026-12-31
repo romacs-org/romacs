@@ -330,15 +330,16 @@ A deferred result carries MODERN before its optional cleanup."
            (value (condition-case failure
                       ;; Quit is the call's error (`with-local-quit' would
                       ;; return nil for it): C-g or a deadline tells the caller.
-                      (let ((inhibit-quit nil)
-                            (userlock-inhibit-questions t))
+                      (let ((userlock-inhibit-questions t))
                         ;; With no request active (a call made from Lisp), no peer and no id.
                         (funcall romacs-mcp-call-function
                                  (plist-get romacs-mcp--active :peer)
                                  (when-let* ((message (plist-get romacs-mcp--active :message)))
                                    (gethash "id" message nil))
                                  (gethash "name" params)
-                                 (lambda () (funcall (plist-get tool :handler) arguments))))
+                                 (lambda ()
+                                   (let ((inhibit-quit nil))
+                                     (funcall (plist-get tool :handler) arguments)))))
                     ((error quit)
                      (setq failed t)
                      (romacs-mcp--quitted failure)

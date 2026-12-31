@@ -150,17 +150,17 @@ fn table((_, image, store): Store) -> [(Step, [Costs; 2]); 14] {
 /// images or by the lines between two showings of one.
 #[test]
 fn nothing_costs_more_than_it_changes_or_one_look_at_what_is_stored() {
-    let over = std::thread::scope(|scope| {
-        let stores = STORES.map(|store| (store.0, scope.spawn(move || table(store))));
-        let rows = stores.into_iter().flat_map(|(store, rows)| rows.join().unwrap().map(|row| (store, row)));
-        rows.filter_map(|(store, ((step, _, done, sent, _), [few, many]))| {
+    // Not on threads: they would wait for the allocator's lock, which takes
+    // instructions, and under load tens of thousands.
+    let rows = STORES.into_iter().flat_map(|store| table(store).map(|row| (store.0, row)));
+    let over: Vec<_> = rows
+        .filter_map(|(store, ((step, _, done, sent, _), [few, many]))| {
             let most = [(done, few.spent[0]), (sent, few.spent[1])]
                 .map(|(grows, few)| few * 2 + 10_000 + grows.ended * many.ended + grows.stored * many.stored);
             let row = format!("{store:30} {step:28} {:?}, then {:?}, at most {most:?}", few.spent, many.spent);
             eprintln!("{row}");
             (0..2).any(|i| many.spent[i] > most[i]).then_some(row)
         })
-        .collect::<Vec<_>>()
-    });
+        .collect();
     assert!(over.is_empty(), "instructions to do and to publish it:\n{}", over.join("\n"));
 }

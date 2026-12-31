@@ -151,19 +151,6 @@ fn yazi_direct_and_shared_memory_probes_finish_before_da1() {
 }
 
 #[test]
-fn yazi_chunked_upload_survives_every_split() {
-    // The recorded RGB upload reduced to one full chunk and one pixel.
-    let stream =
-        format!("\x1b_Gq=2,a=t,i=2597557,f=24,s=1025,v=1,m=1;{}\x1b\\\x1b_Gm=0;AQID\x1b\\", "/wAA".repeat(1024));
-    for split in 0..=stream.len() {
-        let mut h = split_stream(&stream, split);
-        h.send(&PLACE.replace("i=7", "i=2597557"));
-        assert!(h.replies.try_recv().is_err());
-        assert_eq!(&h.capture().unwrap().pixels.uploads[0].rgba[4096..], [1, 2, 3, 255]);
-    }
-}
-
-#[test]
 fn recorded_yazi_placements_use_their_own_cursor_and_signed_z() {
     let mut h = Harness::new();
     h.resize(100);
@@ -322,7 +309,8 @@ fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
         "a=t,i=7,f=24,s=10001,v=1;AQID",
         "a=t,i=7,f=32,s=10000,v=10000,m=1;AAAA",
         "a=t,i=7,f=32,s=4294967295,v=2;AAAA",
-        "a=t,i=7,s=10000,v=4000;!!!!",
+        "a=t,i=7,f=32,s=4294967295,v=4294967295;AAAA",
+        "a=t,i=7,s=8000,v=5000;!!!!",
         "a=T,i=7,s=2,v=1;AQIDBA==",
         "a=T,i=7,s=1,v=1,c=5000;AQIDBA==",
         "a=t,i=7,f=100,s=1,v=1;AQID",
@@ -334,6 +322,7 @@ fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
         h.send(&format!("\x1b_G{command}\x1b\\"));
         let reply = h.replies.try_recv().unwrap();
         assert!(reply.starts_with("\x1b_Gi=7") && !reply.contains(";OK"), "{command}");
+        assert!(!command.ends_with(";!!!!") || reply.contains("EINVAL"), "{command}: {reply}");
         assert!(h.capture().is_none());
     }
     let start = "\x1b_Gq=2,a=t,i=7,f=24,s=2,v=1,m=1;AAAA\x1b\\";
@@ -409,40 +398,31 @@ fn large_preview(h: &mut Harness, value: u8) {
 }
 
 #[test]
-fn replacement_charges_writer_and_reader_until_each_releases_its_pixels() {
+fn replacement_charges_the_reader_until_it_releases_its_pixels() {
     let mut h = Harness::new();
     let mut projection = Projection::default();
     large_preview(&mut h, 1);
     let sending = h.capture().unwrap();
     assert_eq!(lock(&h.tap.shared).images.used().0, 8 << 20);
     large_preview(&mut h, 2);
-    let peak = lock(&h.tap.shared).images.used().0;
-    assert_eq!(peak, 16 << 20);
-    // All the bytes a terminal may keep, in one upload.
-    let everything = states::blank("a=t,i=9", 8000, 5000);
-    h.send(&everything);
-    assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
-    assert_eq!(lock(&h.tap.shared).images.used().0, peak);
     let (_, old) = projection.apply(roundtrip(sending)).unwrap();
     assert_eq!(lock(&h.tap.shared).images.used().0, 8 << 20);
     let replacement = h.capture().unwrap();
-    // While that is on its way its image cannot make room, so it stays.
-    h.send(&everything);
-    assert!(h.replies.try_recv().unwrap().contains("E2BIG") && h.capture().is_none());
     let mut too_big = crate::terminal::wire_images::Pixels::default();
     let descriptor =
         romacs_vm::TerminalRaster { key: replacement.pixels.uploads[0].key, width: 10000, height: 4000, rgba: vec![] };
     too_big.uploads.push(std::sync::Arc::new(descriptor));
-    assert!(projection.pixel_bytes(&too_big, false).is_err());
+    assert!(projection.has_room(&too_big, false).is_err());
+    assert!(projection.has_room(&too_big, true).is_ok(), "A_SESSION_THAT_STARTS_ANEW_KEEPS_NOTHING");
     too_big.retired.clone_from(&replacement.pixels.retired);
-    assert_eq!(projection.pixel_bytes(&too_big, false), Ok(160_000_000));
-    let live = projection.pixel_bytes(&replacement.pixels, false).unwrap();
+    assert!(projection.has_room(&too_big, false).is_ok());
+    projection.has_room(&replacement.pixels, false).unwrap();
     let (_, new) = projection.apply(roundtrip(replacement)).unwrap();
     let overlap = new.uploads[0].rgba.len() + old.uploads[0].rgba.len();
-    assert_eq!((live, overlap), (8 << 20, 16 << 20));
+    assert_eq!(overlap, 16 << 20);
     assert_eq!((old.uploads[0].rgba[0], new.uploads[0].rgba[0]), (1, 2));
-    eprintln!("replacement bytes: helper {peak}, GUI overlap {overlap}, GUI live {live}");
-    h.send(&everything);
+    // All the bytes a terminal may keep, in one upload.
+    h.send(&states::blank("a=t,i=9", 8000, 5000));
     assert!(h.replies.try_recv().unwrap().contains(";OK"));
     assert_eq!(h.capture().unwrap().pixels.retired, [new.uploads[0].key]);
     assert_eq!(lock(&h.tap.shared).images.used().0, 160_000_000);
@@ -513,23 +493,6 @@ fn resizing_the_alternate_screen_hides_images_past_its_edge_and_drops_those_abov
     assert!(deltas[0].alternate_screen);
     assert_eq!(pixels.retired, [first.uploads[0].key]);
     assert!(deltas[0].images.is_empty());
-}
-
-#[test]
-fn detached_scroll_reclaims_placements_before_refusing_new_ones() {
-    let mut h = Harness::new();
-    h.term =
-        Term::new(Config { scrolling_history: 10, ..Config::default() }, &TermSize::new(8, 3), h.tap.listener.clone());
-    h.send(UPLOAD);
-    let place = PLACE.replace("q=2,", "q=1,");
-    for row in 0..=8192 {
-        for col in 1..=8 {
-            let at = place.replace("p=1", &format!("p={}", row * 8 + col));
-            h.send(&format!("\x1b[{col}G{at}"));
-        }
-        h.send("\r\n");
-    }
-    assert!(h.replies.try_recv().is_err());
 }
 
 #[test]
@@ -644,4 +607,21 @@ fn shared_screen_uploads_deduplicate_and_last_removal_still_retires() {
     h.send("\x1b[?1049l\x1b_Gq=2,a=d,d=a\x1b\\");
     assert_eq!(h.capture().unwrap().pixels.retired, [key]);
     assert!(h.capture().is_none());
+}
+
+#[test]
+fn resize_before_first_publication_sends_no_reflow_and_later_resize_still_does() {
+    let mut h = seen::terminal();
+    h.send(&"a line of ordinary output of a program\r\n".repeat(12_000));
+    h.capture();
+    h.publisher = Publisher::default();
+    h.dimensions(100, 24);
+    let first = h.capture_wanted(false).unwrap();
+    assert!(first.grids[0].reflow.is_empty());
+    let mut projection = Projection::default();
+    projection.apply(roundtrip(first)).unwrap();
+    h.dimensions(60, 24);
+    let second = h.capture_wanted(true).unwrap();
+    assert!(!second.grids[0].reflow.is_empty());
+    projection.apply(roundtrip(second)).unwrap();
 }

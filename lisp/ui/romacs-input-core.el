@@ -121,7 +121,9 @@ accent's tint."
   (romacs-faces-derive 'romacs-input-badge
                        (list :inherit 'romacs-input-surface :weight 'bold :foreground badge))
   (romacs-faces-derive 'romacs-input-key
-                       (list :weight 'semibold :foreground key))
+                       ;; As in a menu.  The marks below have the accent, KEY.
+                       (list :inherit 'romacs-popup-key
+                             :foreground (or (romacs-color-legible (face-foreground 'romacs-popup-key nil t) surface 4.8) key)))
   (romacs-faces-derive 'romacs-input-hint (list :foreground hint))
   (romacs-faces-derive 'romacs-input-foot (list :inherit 'romacs-input-surface :foreground hint))
   (romacs-faces-derive 'romacs-input-under
@@ -167,7 +169,7 @@ accent's tint."
            (ph (and ph-hex (romacs-color-legible ph-hex surface 4.5))))
       (romacs-input--apply-card-faces hex surface fg badge key hint ph))))
 
-(add-hook 'romacs-chrome-faces-functions #'romacs-input--derive-faces)
+(add-hook 'romacs-chrome-faces-functions #'romacs-input--derive-faces 10) ; after `romacs-popup-key'
 (romacs-input--derive-faces)
 
 ;;; Pure core: layout, wrapping, formatting, focus policy

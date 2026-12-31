@@ -375,13 +375,6 @@ impl Terminal {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Next {
-    Delta,
-    Full,
-    Screen,
-}
-
 struct Conversation {
     id: u64,
     stream: UnixStream,
@@ -389,7 +382,8 @@ struct Conversation {
     version: u16,
     acked: bool,
     writing: bool,
-    next: Next,
+    /// Nothing is sent yet, so the screen goes first, without its history.
+    screen_first: bool,
     publisher: Publisher,
     fds: Vec<OwnedFd>,
 }
@@ -422,7 +416,7 @@ impl Conversation {
             version: 0,
             acked: true,
             writing: false,
-            next: Next::Screen,
+            screen_first: true,
             publisher: Publisher::default(),
             fds: Vec::new(),
         })
@@ -438,14 +432,13 @@ impl Conversation {
     }
 
     fn publish(&mut self, terminal: &mut Terminal, revision: &mut u64) -> bool {
-        let screen_first = self.next == Next::Screen;
         let next = *revision + 1;
-        let Some(mut damage) = terminal.publish_rows(&mut self.publisher, !screen_first, next) else {
+        let Some(mut damage) = terminal.publish_rows(&mut self.publisher, !self.screen_first, next) else {
             return true;
         };
         if !damage.header_fits() {
             self.publisher = Publisher::default();
-            let Some(fresh) = terminal.publish_rows(&mut self.publisher, !screen_first, next) else {
+            let Some(fresh) = terminal.publish_rows(&mut self.publisher, !self.screen_first, next) else {
                 return false;
             };
             damage = fresh;
@@ -453,7 +446,7 @@ impl Conversation {
         *revision = next;
         self.acked = false;
         self.writing = true;
-        self.next = if screen_first { Next::Full } else { Next::Delta };
+        self.screen_first = false;
         self.writer.try_send(damage).is_ok()
     }
 }
@@ -522,9 +515,6 @@ impl Helper {
             },
         }
         talk.fds.clear();
-        if talk.next == Next::Delta {
-            talk.next = Next::Full;
-        }
         self.dirty = true;
         Ok(())
     }
@@ -574,7 +564,7 @@ impl Helper {
             kind::REFRESH => {
                 talk.publisher = Publisher::default();
                 talk.acked = true;
-                talk.next = Next::Full;
+                talk.screen_first = false;
                 self.dirty = true;
             }
             kind::CLOSE => return Ok(false),
@@ -589,7 +579,7 @@ impl Helper {
         let (now, cwd_changed) = terminal.foreground_info();
         self.dirty |= cwd_changed || std::mem::replace(&mut self.foreground, now) != now;
         if let Some(talk) = self.conversation.as_mut().filter(|c| c.version != 0 && c.acked && !c.writing && self.dirty) {
-            self.dirty = talk.next == Next::Screen;
+            self.dirty = talk.screen_first;
             if !talk.publish(terminal, &mut self.revision) {
                 self.conversation = None;
             }

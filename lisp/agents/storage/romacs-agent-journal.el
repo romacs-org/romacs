@@ -14,6 +14,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-record)
 (require 'romacs-agent-core)
+(require 'romacs-agent-lease)
 (require 'romacs-agent-round)
 (require 'romacs-agent-run-state)
 (require 'romacs-agent-summary-cache)
@@ -104,11 +105,16 @@ A turn begun after renewal but before relaunch belongs to the old conversation."
   "Take `unstarted' EVENT as the end of SESSION's launch; non-nil when new.
 A live one of a launch ended already, as by its deadline, corrects that
 end's reason.  Each replayed is its own launch's."
-  (pcase (romacs-agent--unstarted-transition (romacs-agent-state session) (romacs-agent-caught-up session))
-    ('corrects (when-let* ((end (assq (romacs-agent-done-seq session) (romacs-agent-ends session))))
-                 (setf (nth 1 end) (plist-get event :text))
-                 nil))
-    ('ends (setf (romacs-agent-done-seq session) (plist-get event :seq)))))
+  (let ((lease (romacs-agent--lease session)) (seq (or (plist-get event :seq) 0)))
+    (pcase (romacs-agent--unstarted-transition (romacs-agent-state session) (romacs-agent-caught-up session))
+      ('corrects (let ((at (or (and lease (romacs-agent-lease-end-seq lease)) (romacs-agent-done-seq session))))
+                   ;; An end is replaced, not changed: a shadow may keep it too.
+                   (setf (romacs-agent-ends session)
+                         (mapcar (lambda (end) (if (eql (car end) at) (cl-list* at (plist-get event :text) (cddr end)) end))
+                                 (romacs-agent-ends session)))
+                   nil))
+      ('ends (when lease (setf (romacs-agent-lease-end-seq lease) seq))
+             (setf (romacs-agent-done-seq session) (max seq (romacs-agent-done-seq session)))))))
 
 (defun romacs-agent--manifest-put (session &rest fields)
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
@@ -291,7 +297,7 @@ nothing that waits."
           (romacs-agent-pending-selection scratch) nil (romacs-agent-models-request scratch) nil
           (romacs-agent-driver-state scratch) nil (romacs-agent-startup-pending scratch) nil
           (romacs-agent-driver scratch) nil)
-    (puthash scratch t romacs-agent--copies)
+    (romacs-agent--mark-copy scratch)
     ;; Its harness is the one its first record ran under, wherever that is.
     (puthash scratch t romacs-agent--unplaced)
     scratch))
@@ -374,8 +380,13 @@ message it received meanwhile, stamped by the tail's count
   "Apply host STATUS fields to SESSION and return its mapped state symbol.
 When KEEP-SEQ is non-nil, leave `romacs-agent-seq' unchanged for cold attach.
 Its request ids go on above the last its host saw (`lastRequest'), whose
-prompt a cold summary may not hold."
-  (when (hash-table-p status)
+prompt a cold summary may not hold.  Nil, and nothing applied, once
+another run or attachment took SESSION."
+  (when-let* (((hash-table-p status))
+              (lease (or (romacs-agent--lease session) t))
+              ;; Read before anything changes: another turn can take SESSION in it.
+              (cold (if (romacs-agent--cold-attach-host-p session) 'cold 'whole))
+              ((or (eq lease t) (romacs-agent--leased-p session lease))))
     (let ((seq (gethash "seq" status))
           (request (gethash "lastRequest" status))
           (done (gethash "doneSeq" status))
@@ -389,12 +400,13 @@ prompt a cold summary may not hold."
           (setf (romacs-agent-handover session)
                 (romacs-agent--status-handover status done (unless new (romacs-agent-handover session))))
           (when new
-            (setf (romacs-agent-completed-seq session) done (romacs-agent-done-seq session) done))))
+            (setf (romacs-agent-completed-seq session) done
+                  (romacs-agent-done-seq session) (max done (romacs-agent-done-seq session))))))
       (when (and (not keep-seq) (integerp turns) (>= turns (romacs-agent-turns session)))
         (romacs-agent--turns-counted session turns))
       ;; An older host's says no count, and its ring holds its last turns alone.
       (unless (or (integerp turns) (gethash session romacs-agent--turns-partial)
-                  (not (romacs-agent--cold-attach-host-p session)))
+                  (eq cold 'whole))
         (puthash session 0 romacs-agent--turns-partial))
       (when (integerp request)
         (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request)))
@@ -756,6 +768,11 @@ it goes on (asleep after a reap, or between a per-turn harness's runs),
 else ended."
   (let ((stopped (romacs-agent--stopped-state (romacs-agent-dir session))))
     (romacs-agent--terminal-state stopped (and (not stopped) (romacs-agent--per-turn-p session)))))
+
+(defun romacs-agent--say-ended (session)
+  "SESSION's harness has ended, unless another took its place as that was read."
+  (let ((lease (romacs-agent--lease session)) (state (romacs-agent--ended-state session)))
+    (when (romacs-agent--leased-p session lease) (romacs-agent--set-run-state session state))))
 
 (provide 'romacs-agent-journal)
 ;;; romacs-agent-journal.el ends here

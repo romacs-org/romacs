@@ -1,0 +1,1 @@
+Browser tools use send, take-reply and cancel primitives and a reply-ready event before page events.

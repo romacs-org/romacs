@@ -33,9 +33,12 @@
 (declare-function romacs-browser--navigate "prims/browser.rs" (id url))
 (declare-function romacs-browser--close "prims/browser.rs" (id))
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
+(declare-function romacs-browser--send "prims/browser.rs" (id method params))
+(declare-function romacs-browser--take-reply "prims/browser.rs" (ticket))
+(declare-function romacs-browser--cancel "prims/browser.rs" (ticket))
 (declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
 (declare-function romacs-browser--wait "prims/browser.rs" (id &optional timeout))
-(declare-function romacs-browser--take-events "prims/browser.rs" ())
+(declare-function romacs-browser--take-events "prims/browser.rs" (&optional replies-only))
 (declare-function romacs-browser--shutdown "prims/browser.rs" ())
 (declare-function romacs-browser--cef-runtime "prims/browser.rs" (dirs))
 (declare-function romacs-browser--answer "prims/browser.rs" (prompt ok values))
@@ -147,18 +150,21 @@ A `--batch' session uses a temporary profile."
         :helper (and romacs-browser-helper-program (expand-file-name romacs-browser-helper-program))))
 
 ;;;###autoload
-(defun romacs-browser-open-page (url &optional buffer width height scale)
+(defun romacs-browser-open-page (url &optional buffer width height scale on-open)
   "Open URL in a new page owned by BUFFER, and return the page's id.
 The page is WIDTH x HEIGHT device pixels (1280 x 800 by default) at
 SCALE device pixels per CSS pixel (1 by default).  BUFFER, when non-nil,
 gets the page's state as it changes and selects private storage when
-its `romacs-browser-private-p' is set.  Returns at once: the first page
-starts the browser in the background.  When no browser can start, the
-page is dead and its `start-failed' event says what to do."
+its `romacs-browser-private-p' is set.  ON-OPEN, when non-nil, is called
+with the new page id before `romacs-browser-opened-functions'.  Returns
+at once: the first page starts the browser in the background.  When no
+browser can start, the page is dead and its `start-failed' event says
+what to do."
   (let* ((private (and buffer (buffer-local-value 'romacs-browser-private-p buffer)))
          (page (apply #'romacs-browser--open url (or width 1280) (or height 800) (or scale 1.0) nil
                       (romacs-browser--open-plist) (and private '(t)))))
     (when buffer (romacs-browser-own-page page buffer))
+    (when on-open (funcall on-open page))
     (run-hook-wrapped 'romacs-browser-opened-functions
                       (lambda (function)
                         ;; One function's failure is said, and the rest still run.
@@ -212,10 +218,12 @@ and ends.  Waits at most TIMEOUT seconds when non-nil; C-g quits the
 wait."
   (romacs-browser--wait page timeout))
 
-(defun romacs-browser-load-ended (page)
-  "PAGE's state when its current load (as `romacs-browser-wait-load'
-says it) has ended, else nil, at once."
-  (condition-case nil (romacs-browser--wait page 0) (error nil)))
+(defun romacs-browser-load-ended (page &optional state)
+  "Return PAGE's STATE if its last session load ended, nil otherwise.
+Read STATE now when omitted.  A question wakes `romacs-browser-wait-load'
+but cannot by itself end the load."
+  (let ((state (or state (ignore-errors (romacs-browser-page-state page)))))
+    (and (plist-get state :load-ended) state)))
 
 (defun romacs-browser-answer (prompt ok &optional values)
   "Answer PROMPT, a `prompt' event's :prompt: when OK, with VALUES, a list
@@ -238,18 +246,38 @@ when the page no longer waits on it."
   (require 'browse-url)
   (funcall (or browse-url-mailto-function #'browse-url-mail) url t))
 
+(defvar romacs-browser-mailto-claim-functions nil
+  "Functions called with PAGE and PLIST before composing a selected mail link.
+The first non-nil result claims the link and suppresses composition.")
+
 (defun romacs-browser-mailto (page plist)
-  "Compose the mail of PLIST's :url, a `mailto:' link followed in PAGE;
-the `mailto' event's handler.  The user follows links in the selected
-window, which a press on a page selects: a page hidden, or shown beside
-what the user is in (an agent clicks there), composes nothing."
+  "Compose PLIST's mail link on PAGE when selected and unclaimed."
   (let ((url (plist-get plist :url)))
-    (when (and (eq (window-buffer) (romacs-browser-page-buffer page)) (romacs-browser-mailto-p url))
+    (when (and (eq (window-buffer) (romacs-browser-page-buffer page))
+               (romacs-browser-mailto-p url)
+               (not (run-hook-with-args-until-success 'romacs-browser-mailto-claim-functions page plist)))
       (romacs-browser-compose-mail url))))
 
 (defun romacs-browser-json (value)
   "VALUE as JSON text, a multibyte string as the helper and pages take it."
   (decode-coding-string (json-serialize value) 'utf-8))
+
+(defvar romacs-browser-replies-ready-hook nil
+  "Hook signalling that deferred callers should check their tickets.")
+
+(defun romacs-browser-send (page method params)
+  "Send DevTools METHOD with PARAMS to PAGE and return its ticket.
+Take the reply once or cancel.  Check immediately, then after each
+`romacs-browser-replies-ready-hook' until the operation times out."
+  (romacs-browser--send page method (if params (romacs-browser-json params) "{}")))
+
+(defun romacs-browser-take-reply (ticket)
+  "Consume TICKET's raw JSON or signal its browser error, nil if pending."
+  (romacs-browser--take-reply ticket))
+
+(defun romacs-browser-cancel (ticket)
+  "Discard TICKET's reply even if still to come.  This cannot undo effects."
+  (romacs-browser--cancel ticket))
 
 (put 'romacs-browser-call 'romacs-lint-cost '(wait . "waits for the browser's answer"))
 (defun romacs-browser-call (page method &optional params timeout)
@@ -258,7 +286,8 @@ PARAMS is a plist with keyword keys, or nil; the result is one too.
 Waits at most TIMEOUT seconds when non-nil; C-g quits the wait.  Signals
 an error with the browser's message when the call fails, and
 `romacs-browser-asking' while the page waits for the answer to a question
-it asks the user (a `prompt' event's)."
+it asks the user (a `prompt' event's).  The signal carries PAGE, followed
+by `not-sent' when a pending question prevented dispatch."
   (let ((json (romacs-browser--call page method
                                     (if params (romacs-browser-json params) "{}")
                                     timeout)))
@@ -456,7 +485,8 @@ events that started while one of them waited."
 A hook can park.  Leave newer events queued until this batch ends.  After
 one that delivered any, run `romacs-browser-dispatched-hook'.  A quit
 gives up the event being delivered; the rest follow from a timer."
-  (unless romacs-browser--dispatching
+  (if romacs-browser--dispatching
+      (romacs-browser--receive t)
     ;; A dynamic binding would be swapped out when the turn parks.
     (setq romacs-browser--dispatching t)
     (let ((delivered 'quit))
@@ -467,10 +497,20 @@ gives up the event being delivered; the rest follow from a timer."
         (run-hooks 'romacs-browser-dispatched-hook)
         t))))
 
+(defun romacs-browser--receive (&optional replies-only)
+  "Wake ticket owners now, including while a page handler is parked.
+With REPLIES-ONLY leave page events coalescing for the next batch."
+  (let* ((batch (if replies-only (romacs-browser--take-events t) (romacs-browser--take-events)))
+         (ready (eq (cadar batch) 'reply-ready)))
+    (unless replies-only
+      (setq romacs-browser--events (append romacs-browser--events (if ready (cdr batch) batch))))
+    (when ready (run-hooks 'romacs-browser-replies-ready-hook))
+    ready))
+
 (defun romacs-browser--deliver-batch ()
   "Deliver one batch of events from the browser helper, after those a
 quit left: whether there were any."
-  (setq romacs-browser--events (append romacs-browser--events (romacs-browser--take-events)))
+  (romacs-browser--receive)
   (when romacs-browser--events
     (while-let ((event (pop romacs-browser--events)))
       ;; One event's failure (a page closed meanwhile) is said, and the

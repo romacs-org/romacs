@@ -177,18 +177,19 @@ going on with the other pages."
     (ignore-errors (romacs-browser--unbind-surface romacs-browser-page romacs-browser--surface)))
   (setq romacs-browser--surface nil))
 
-(defun romacs-browser-view-open (url &optional window)
+(defun romacs-browser-view-open (url &optional window on-open)
   "Open URL as this buffer's page, sized to the window that will show it
 \(WINDOW or the one the user works in), bind its surface and draw it,
 after freeing the surface of the page it showed (a dead one whose death has
-not been handled yet).  Returns the page."
+not been handled yet).  ON-OPEN, when non-nil, runs with the new page id
+before `romacs-browser-opened-functions'.  Returns the page."
   (romacs-browser--free-surface)
   (let* ((window (or window (romacs-browser--active-window)))
          (size (romacs-browser--window-size window))
          (pixels (romacs-browser--pixels window))
          (scale (romacs-browser--scale window))
          (device (romacs-browser--device-size size pixels))
-         (page (romacs-browser-open-page url (current-buffer) (car device) (cdr device) scale)))
+         (page (romacs-browser-open-page url (current-buffer) (car device) (cdr device) scale on-open)))
     (setq romacs-browser--surface (romacs-browser--bind-surface page)
           romacs-browser--view (list size pixels scale nil nil))
     (romacs-browser--draw)

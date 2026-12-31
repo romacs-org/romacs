@@ -1,11 +1,10 @@
 //! Direct Kitty graphics commands. No file or shared memory inputs.
 
 use base64::Engine;
-use base64::alphabet::STANDARD;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
 use super::decode::Encoding;
 use super::geometry::Mode;
+use super::osc::BASE64;
 
 pub(super) const MAX_TERMINAL_IMAGE_BYTES: usize = 160_000_000;
 pub(super) const MAX_IMAGES: usize = 4096;
@@ -19,18 +18,6 @@ pub(super) const LIMIT: &str = "E2BIG:image limit exceeded";
 pub(super) const UNSUPPORTED: &str = "ENOTSUP:unsupported graphics command";
 
 pub(super) type Result<T> = std::result::Result<T, &'static str>;
-
-pub(super) fn raster_bytes(width: u32, height: u32) -> Result<usize> {
-    if !(1..=10_000).contains(&width) || !(1..=10_000).contains(&height) {
-        return Err(LIMIT);
-    }
-    width
-        .checked_mul(height)
-        .and_then(|n| n.checked_mul(4))
-        .map(|n| n as usize)
-        .filter(|&n| n <= MAX_TERMINAL_IMAGE_BYTES)
-        .ok_or(LIMIT)
-}
 
 pub(super) fn inside([x, y, w, h]: [u32; 4], width: u32, height: u32) -> bool {
     w > 0
@@ -258,11 +245,7 @@ impl<'a> Fields<'a> {
 
 /// One chunk's bytes. A partial last group ends the data, padded or not.
 pub(super) fn decode(payload: &[u8]) -> Result<Vec<u8>> {
-    const ANY_PADDING: GeneralPurpose = GeneralPurpose::new(
-        &STANDARD,
-        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
-    );
-    ANY_PADDING.decode(payload).map_err(|_| INVALID)
+    BASE64.decode(payload).map_err(|_| INVALID)
 }
 
 /// Whether more data may follow PAYLOAD.

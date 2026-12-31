@@ -81,6 +81,23 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
         (should answer)
         (should (string-match-p "\\`Take it\\?[ |]+j yes · \\(?:y\\|N\\|DEL\\) no\\'" shown))))))
 
+;; Red when a refused key is a mark alone though its words have room.
+(ert-deftest rmc-yes-no-refusal-has-its-words-where-they-fit ()
+  (let ((question "Delete old files permanently? ") (rmc-tests--asker #'y-or-n-p) (noninteractive nil))
+    ;; The question and its answers have 43 columns, a blank and the refusal 15.
+    (dolist (columns '(56 57 58 59 60 80))
+      (cl-letf (((symbol-function 'ding) #'ignore) ((symbol-function 'romacs-popup-room) (lambda (_) (cons (1+ columns) 30))))
+        (let ((said (nth 3 (car (nth 2 (rmc-tests--ask [?z f8 ?n] question))))))
+          (ert-info ((format "%s: %s" columns said))
+            (should (eq (and (string-search "not a choice" said) t) (>= columns 58)))))))))
+
+;; Red when the key of the help is refused where the question says it all.
+(ert-deftest rmc-yes-no-help-key-is-never-refused ()
+  (cl-letf (((symbol-function 'ding) #'ignore))
+    (dolist (key '(?? ?\C-h))
+      (should (equal (rmc-yes-no-tests--minibuffer (vector 'f8 key 'f8 ?n)) '(nil "Take it? |y yes · n no" "Take it? |y yes · n no")))
+      (should (equal (rmc-yes-no-tests--by-key (vector key ?y)) '(t "Take it?  y yes · n no" "Take it?  y yes · n no"))))))
+
 ;; Red when a key that is no choice is refused otherwise than elsewhere.
 (ert-deftest rmc-yes-no-refuses-a-key-as-every-question ()
   (cl-letf (((symbol-function 'ding) #'ignore))

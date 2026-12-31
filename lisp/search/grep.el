@@ -417,7 +417,7 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
   ;; A second :NUMBER: can share the colon just before point.
   (when (or (match-beginning 3)
             (not (looking-at-p "\\(?:.*:\\)?[ \t]*[1-9][0-9]*[ \t]*:")))
-    '(face nil display #(": " 1 2 (face (:inherit default :underline nil))))))
+    '(face nil display #(": " 1 2 (face (:underline nil))))))
 
 (defvar grep-first-column 0		; bug#10594
   "Value to use for `compilation-first-column' in grep buffers.")
@@ -583,7 +583,6 @@ This variable's value takes effect when `grep-compute-defaults' is called."
   :set #'grep-apply-setting
   :version "27.1")
 
-;; History of grep commands.
 ;;;###autoload
 (defvar grep-history nil "History list for grep.")
 ;;;###autoload
@@ -595,35 +594,36 @@ This variable's value takes effect when `grep-compute-defaults' is called."
 
 ;;;###autoload
 (defun grep-process-setup ()
-  "Setup compilation variables and buffer for `grep'.
-Set up `compilation-exit-message-function' and run `grep-setup-hook'."
+  "Set up colours and exit reporting for `grep', then run `grep-setup-hook'."
   (when (eq grep-highlight-matches 'auto-detect)
     (grep-compute-defaults))
-  (unless (or (eq grep-highlight-matches 'auto-detect)
-	      (null grep-highlight-matches)
-	      ;; Don't output color escapes if they can't be
-	      ;; highlighted with `font-lock-face' by `grep-filter'.
-	      (null font-lock-mode))
+  ;; Only request escapes when `grep-filter' can highlight the hits.
+  (when (and font-lock-mode (not (memq grep-highlight-matches '(nil auto-detect))))
     ;; `setenv' modifies `process-environment' let-bound in `compilation-start'
     ;; Any TERM except "dumb" allows GNU grep to use `--color=auto'
     (setenv "TERM" "emacs-grep")
-    ;; GREP_COLOR is used in GNU grep 2.5.1, but deprecated in later versions
+    ;; GNU grep 2.5.1 uses GREP_COLOR, later versions use GREP_COLORS.
     (setenv "GREP_COLOR" "01;31")
-    ;; GREP_COLORS is used in GNU grep 2.5.2 and later versions
     (setenv "GREP_COLORS" "mt=01;31:fn=:ln=:bn=:se=:sl=:cx=:ne"))
   (setq-local grep-num-matches-found 0 compilation-exit-message-function #'grep-exit-message)
   (run-hooks 'grep-setup-hook))
 
 (defun grep-exit-message (status code msg)
-  "Return a status message for grep results."
-  (cond
-   ((not (eq status 'exit)) (cons msg code))
-   ((or (> code 1) (and (= code 1) (buffer-modified-p)))
-    (cons msg (concat (when-let* ((hits (grep--match-count))) (concat hits " · "))
-                      (propertize "failed" 'face 'compilation-mode-line-fail 'romacs-pane-reserve t))))
-   ((not (buffer-modified-p)) '("finished with no matches found\n" . "no matches"))
-   (t (let ((hits (or (grep--match-count) "matches")))
-        (cons (format "finished with %s found\n" hits) hits)))))
+  "Report grep results, allowing for a batch without hits (grep 1, xargs 123)."
+  (let ((hits (and (eq status 'exit) (grep--match-count))))
+    (cond
+     ((not (eq status 'exit)) (cons msg code))
+     ((and (memq code '(0 1 123)) (not (buffer-modified-p))) '("finished with no matches found\n" . "no matches"))
+     ((zerop code) (cons (format "finished with %s found\n" (or hits "matches")) (or hits "matches")))
+     ((and hits (memq code '(1 123))
+           (save-excursion
+             (goto-char (point-min))
+             (not (re-search-forward
+                   (rx bol (? (* (not (any ":\0\n"))) "/")
+                       (or "grep" "egrep" "fgrep" "zgrep" "ggrep" "rg" "fatal" "error" "find" "xargs") ": ") nil t))))
+      (cons msg hits))
+     (t (cons msg (concat (and hits (concat hits " · "))
+                          (propertize "failed" 'face 'compilation-mode-line-fail 'romacs-pane-reserve t)))))))
 
 (defun grep-filter ()
   "Handle match highlighting escape sequences inserted by the grep process.

@@ -51,6 +51,12 @@ The editor can still read older records in the =events= table of
     host replays every record from seq N inclusive, then acknowledges
     with ={"attached":ID}=, or ={"attached":ID,"notesOnly":true}= from a
     notes-only host.  After that it sends each new record.
+    A harness's host also gives its run's id as ="hostRun":ID=, the one
+    its run note named or, from an older editor, one of its own.  An
+    attachment with ="run":ID= is to that run alone: a host of another
+    answers ={"refused":"run","hostRun":ITS_OWN}= even to a =steal= or
+    once its harness exited, and its attachment stays.  A notes-only
+    host ignores =run= and names none.  Older hosts do both.
     Ring and cold summary acknowledgements include =attention= and
     =asksBytes= at the replay boundary.  Older hosts may omit both.
   - ={"write":LINE[,"journal":LINE]}= is journaled as =in= and written to

@@ -42,16 +42,16 @@ on a 1600x1000 frame with 20-pixel lines and its mode line at 900."
 (ert-deftest romacs-complete-top-clears-the-line-in-the-window-above ()
   (save-window-excursion
     (delete-other-windows)
-    (let* ((upper (selected-window))
-           (lower (split-window-below))
-           (edge (+ 5 (nth 1 (window-pixel-edges upper)))))
-      (select-window lower)
-      (cl-letf (((symbol-function 'minibuffer-selected-window) (lambda () lower))
+    (let ((upper (selected-window))
+          (edge (+ 5 (nth 1 (window-pixel-edges)))))
+      (select-window (split-window-below))
+      (cl-letf (((symbol-function 'minibuffer-selected-window) #'selected-window)
                 ((symbol-function 'posn-at-x-y)
                  (lambda (_x y window)
                    (when (eq window upper)
                      (list window 1 (cons 0 y) 0 nil 1 '(0 . 0) nil (cons 0 y) '(10 . 20))))))
-        (should (= 5 (romacs-complete--row-cut edge t)))))))
+        (should (= 5 (romacs-complete--row-cut edge t)))
+        (should (= 15 (romacs-complete--row-cut edge)))))))
 
 (ert-deftest romacs-complete-top-clears-text-once ()
   "The initial top cuts ten pixels into a line.  Previewing moves the text."
@@ -307,17 +307,10 @@ chrome's bottom layers end and `window' has no placement."
         (should (and placed (>= placed 0) (<= (+ placed 644) 1400)))
         (should (or (<= (+ placed 644) x) (>= placed (+ x 584))))))))
 
-;; The panel over a box, on a frame 600 pixels high with lines of 25.  Defects:
-;; it moves off the field it opened over as what is typed draws the page anew,
-;; as its rows have no room below, or where a frame of another size had it; or
-;; it is not as high as the field, which shows behind it; or its input has less
-;; room under it than over it, or keeps an empty line; or a prompt after it has
-;; that room or its window, or is one that shrinks.
-
+;; A panel over a box on a frame 600 pixels high with 25-pixel lines.
 (defvar romacs-complete-placement-tests--outer nil "The panel's outer edges: (LEFT TOP WIDTH HEIGHT).")
 (defvar romacs-complete-placement-tests--lines nil
-  "The first line of the window under the panel, as high as all after it, and what
-each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
+  "Lines under the panel as (TOP HEIGHT STEP), or nil for no lines.")
 
 (defmacro romacs-complete-placement-tests--in-prompt (&rest body)
   "BODY in a prompt, its panel at `romacs-complete-placement-tests--outer'."
@@ -449,9 +442,47 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
       (dolist (max-mini-window-height '(0.9 40))
         (should (= top (cadr (romacs-complete-placement-tests--placed 1))))))))
 
+(ert-deftest romacs-complete-grouped-list-fills-a-short-frame ()
+  (let ((limit romacs-complete-count))
+    (romacs-complete-placement-tests--in-prompt
+      (let ((romacs-complete-position 'top)
+            (romacs-complete-count limit)
+            (completion-extra-properties
+             (list :group-function (lambda (s transform) (if transform (substring s 1) (substring s 0 1))))))
+        (cl-letf (((symbol-function 'frame-native-height) (lambda (_) 490))
+                  ((symbol-function 'frame-text-height) (lambda (_) 478))
+                  ((symbol-function 'frame-native-width) (lambda (_) 960))
+                  ((symbol-function 'romacs-chrome-top) (lambda (_) 43)))
+          (dolist (pair (romacs-complete--compute '("" . 0) '("A1" "B2" "B3" "C4" "D5" "D6" "E7" "F8") nil nil t))
+            (set (car pair) (cdr pair)))
+          (let* ((room (romacs-complete--rows))
+                 (rows (cdr (romacs-complete--prepare-rows 0 room romacs-complete--titles))))
+            (should (length= rows 12))
+            (should (= (cl-count-if #'consp rows) 7))))))))
+
+(ert-deftest romacs-complete-list-ends-below-the-line-it-would-cut ()
+  (romacs-complete-placement-tests--in-prompt
+    (let ((romacs-complete-position 'top)
+          (romacs-complete-placement-tests--lines '(46 25 25)))
+      (pcase-let ((`(,_ ,top ,_ ,height) (romacs-complete-placement-tests--placed 2)))
+        (should (zerop (mod (- (+ top height) 46) 25)))
+        (setq romacs-complete-placement-tests--lines '(51 25 25))
+        (should (= height (nth 3 (romacs-complete-placement-tests--placed 2))))
+        (should (= top (nth 1 (romacs-complete-placement-tests--placed 5))))))))
+
+(ert-deftest romacs-complete-centred-list-grows-less-than-one-row ()
+  (romacs-complete-placement-tests--in-prompt
+    (let ((romacs-complete-position 'center))
+      (pcase-let ((`(,_ ,y ,_ ,h) (romacs-complete-placement-tests--placed 2)))
+        (pcase-dolist (`(,rest ,extra) '((5 5) (25 0)))
+          (let ((romacs-complete-placement-tests--lines (list (+ y h rest) 50 50))
+                (romacs-complete--snapped-bottom nil))
+            (should (= (nth 3 (romacs-complete-placement-tests--placed 2)) (+ h extra)))))))))
+
 (ert-deftest romacs-complete-short-frame-leaves-half-a-line-below-the-header ()
   (romacs-complete-placement-tests--in-prompt
-    (let ((romacs-complete-position 'top) (height 340))
+    (let ((romacs-complete-position 'top) (height 340)
+          (romacs-complete-placement-tests--lines '(41 25 27)))
       (cl-letf (((symbol-function 'frame-native-height) (lambda (_) height))
                 ((symbol-function 'frame-text-height) (lambda (_) (- height 12)))
                 ((symbol-function 'frame-internal-border-width) (lambda (_) 6))

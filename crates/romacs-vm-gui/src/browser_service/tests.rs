@@ -8,6 +8,39 @@ mod ending;
 mod turns;
 mod watched;
 mod private;
+
+#[test]
+fn a_reply_drain_never_wakes_its_own_wait_but_new_pushes_still_do() {
+    let (wake, wakes) = std::sync::mpsc::channel();
+    let mut service = Service::new(Arc::new(move || wake.send(()).expect("wake observer")));
+    let shared = service.shared.clone();
+    let push = |event: proto::Push| {
+        let (kind, payload) = event.encode();
+        let (mut decoder, mut wire) = (Decoder::default(), Vec::new());
+        romacs_record::record::encode(1, proto::CLASS, kind, &payload, &mut wire);
+        decoder.push(&wire);
+        assert!(apply_pushes(&mut decoder, &shared, 0));
+        wakes.try_recv().expect("a new push wakes even with events held");
+    };
+    let mail = |page| proto::Push::Mailto { page, url: "mailto:x@example.invalid".into() };
+    push(mail(1));
+    assert!(service.take_events(true).is_empty());
+    assert!(wakes.try_recv().is_err(), "drain woke its own caller");
+    assert!(service.pending_flag().load(Ordering::Acquire));
+
+    assert!(shared.mirror().expect_reply(3, None, None).expect("accept call"));
+    push(proto::Push::Reply { request: 3, ok: true, result: "42".into() });
+    assert_eq!(service.take_events(true)[0].kind, BrowserEventKind::ReplyReady);
+    assert!(service.pending_flag().load(Ordering::Acquire));
+    assert!(wakes.try_recv().is_err());
+    push(mail(2));
+    assert!(service.take_events(true).is_empty());
+    let pages: Vec<_> = service.take_events(false).into_iter().map(|event| event.page).collect();
+    assert_eq!(pages, [1, 2]);
+    assert!(!service.pending_flag().load(Ordering::Acquire));
+    assert!(wakes.try_recv().is_err());
+}
+
 fn open() -> BrowserOpen {
     BrowserOpen { url: "about:blank".into(), width: 8, height: 8, scale: 1.0, hidden: false, private: false, cef_path: vec![], profile: None, helper: None }
 }
@@ -85,7 +118,7 @@ fn a_start_the_service_cannot_take_fails_the_start() {
     drop(queue);
     service.jobs = Some(Arc::new(jobs));
     let page = service.open(&open()).expect("the open returns");
-    let events = service.take_events();
+    let events = service.take_events(false);
     assert!(events.iter().any(|event| event.page == page && event.kind == BrowserEventKind::StartFailed), "{events:?}");
     let status = service.status();
     assert!(!status.starting && !status.running, "{status:?}");
@@ -452,7 +485,7 @@ fn events_until(service: &mut Service, found: impl Fn(&BrowserEvent) -> bool) ->
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen = Vec::new();
     while !seen.iter().any(&found) && Instant::now() < deadline {
-        seen.extend(service.take_events());
+        seen.extend(service.take_events(false));
         std::thread::sleep(Duration::from_millis(10));
     }
     seen

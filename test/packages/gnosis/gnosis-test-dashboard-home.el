@@ -59,7 +59,7 @@
       (dolist (label '("Studied today: 0 attempts" "Due themata:"
                        "Reviews per active day:" "Review streak: 0 days"
                        "Inbox drafts: 2 · Weak notes: 1"
-                       "r review   s study   p practice"))
+                       "p practice   t themata   n nodes"))
         (goto-char (point-min))
         (should (search-forward label nil t))
         (should-not (gnosis-test-dashboard-home--rule-line-p)))
@@ -93,7 +93,7 @@
         (should (eq (cdr case) (get-text-property (point) 'face))))
       ;; Key-hint action labels render in normal foreground (no shadow/dim face).
       (goto-char (point-min))
-      (search-forward "r review")
+      (search-forward "p practice")
       (should (eq 'gnosis-dashboard-key (get-text-property (match-beginning 0) 'face)))
       (should-not (get-text-property (+ (match-beginning 0) 2) 'face)))))
 
@@ -122,10 +122,15 @@
           (kill-buffer buffer))))))
 
 (ert-deftest gnosis-test-dashboard-home-hints-read-live-keys ()
-  "The key hints follow the dashboard's map, submenus included."
+  "The dashboard supplements the pane keys without repeating them."
+  (require 'romacs-mode-menu)
   (with-temp-buffer
-    (funcall gnosis-dashboard-module-keys)
-    (dolist (hint '("r review" "t themata" "n nodes" "i inbox" "W weak" "? menu"))
+    (gnosis-dashboard-mode)
+    (let ((inhibit-read-only t))
+      (funcall gnosis-dashboard-module-keys))
+    (should (equal "r review · s study · ? keys" (romacs-view-keys--header)))
+    (should-not (string-match-p "\\_<[rs] \\|[?] " (buffer-string)))
+    (dolist (hint '("p practice" "t themata" "n nodes" "i inbox" "W weak"))
       (should (string-search hint (buffer-string)))))
   (let ((gnosis-dashboard-mode-map (copy-keymap gnosis-dashboard-mode-map)))
     (keymap-unset gnosis-dashboard-mode-map "W" t)

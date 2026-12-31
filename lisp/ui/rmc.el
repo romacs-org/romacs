@@ -30,7 +30,7 @@
 (require 'rmc-card)
 
 (autoload 'romacs-truncate-middle-part "romacs-truncate")
-(declare-function romacs-truncate--dots "romacs-truncate" (width))
+(autoload 'romacs-truncate-middle "romacs-truncate")
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
 (declare-function romacs-complete--given-placement "romacs-complete-panel" (frame rows))
@@ -47,6 +47,7 @@
 (declare-function romacs-popup-room "romacs-popup" (kind))
 (defvar romacs-complete-position)
 (defvar romacs-layer--question)
+(defvar romacs-layer--question-depths)
 (defvar romacs-layer-toast-lines)
 
 (defun rmc--add-key-description (elem)
@@ -111,15 +112,16 @@ All are as in `rmc--open-help', and ASK's argument is its SHOW."
     (rmc--make-way)
     (rmc--while-asking draw hide (lambda () (funcall ask show)) done)))
 
+(defun rmc--help-text (string) "STRING, unless it is none or blank." (and (stringp string) (not (string-blank-p string)) string))
+
 (defun rmc--with-help (prompt choices help-string show-help say ask)
   "Call ASK with a function that shows the help, and remove the help after.
-It is what CHOICES do, then HELP-STRING unless blank, which stands alone
-where no choice has a description and the question names all.
+It is what CHOICES do, but for those that have a name alone, which the question
+says, then HELP-STRING unless blank.  With nothing to say none shows.
 SHOW-HELP names its buffer if it is a string, and PROMPT heads it as a
 message.  The function and SAY are as in `rmc--open-help'."
-  (let ((text (and (stringp help-string) (not (string-blank-p help-string)) help-string)))
-    (rmc--ask-by-help `(,prompt ,choices . ,text)
-                      (if (stringp show-help) show-help "*Multiple Choice Help*") (rmc--help-key choices) say ask)))
+  (rmc--ask-by-help `(,prompt ,choices . ,(rmc--help-text help-string))
+                    (if (stringp show-help) show-help "*Multiple Choice Help*") (rmc--help-key choices) say ask))
 
 (defvar-local rmc--form-help nil
   "The help of the question this minibuffer asks, or nil before any: (HELP . SHOW).
@@ -173,7 +175,12 @@ whole it ends in its keys, and in one that is free, whose card does."
                 (let ((full (eq how 'full)))
                   (cond ((or named lost) (cdr (rmc--lay-in-toast prompt choices how (and full refused))))
                         (layers (rmc--cut-to-keys prompt (and full help) choices)) (prompt)))))
-         (asked (copy-sequence (funcall lay 'full))) (read (lambda () (rmc--read-key-or-help asked prompt helps lay))) me)
+         (asked (copy-sequence (funcall lay 'full))) me
+         ;; The help's key answers nothing, nor is it refused where there is none.
+         (read (lambda ()
+                 (let (key)
+                   (while (progn (setq key (rmc--read-key-or-help asked prompt helps lay)) (and layers named (memq key helps))))
+                   key))))
     (if (not layers) (funcall read)
       (rmc--make-way)
       ;; Another over it took its toast down: that is back once nothing is over it.
@@ -278,6 +285,7 @@ That it is, or no more, is said first, and laid out if its room changed then."
         ;; A Chinese question has wide blanks, no mistyped ones to mark.
         (with-current-buffer (overlay-buffer over)
           (setq-local nobreak-char-display nil)
+          (romacs-faces-remap '(minibuffer-prompt) 'bold)
           (rmc--grow-room)))
       (when (and over (overlay-buffer over))
         (with-current-buffer (overlay-buffer over)
@@ -296,10 +304,10 @@ That it is, or no more, is said first, and laid out if its room changed then."
   "Lay out PROMPT and CHOICES by the overlays OVER and END, and return that.
 HOW is as in `rmc--question', or `under' for its words alone, dim; REFUSED as
 in `rmc--refuse'."
-  (let* ((room (rmc--prompt-room prompt)) (under (eq how 'under)) (nameless (rmc--nameless-p choices))
-         (cut (and nameless (rmc--cut-in room prompt choices)))
+  (let* ((room (rmc--prompt-room prompt)) (under (eq how 'under)) (how (if under 'alone how)) (nameless (rmc--nameless-p choices))
+         (cut (and nameless (rmc--cut-in room prompt choices how)))
          (said (rmc--at-edge (rmc--refuse (cond (cut) (nameless (concat (rmc--number prompt) (propertize " " 'cursor t)))
-                                                (t (rmc--question-in room prompt choices (if under 'alone how))))
+                                                (t (rmc--question-in room prompt choices how)))
                                           (and (not under) refused)
                                           (minibuffer-contents) (car room))))
          (said (if under (rmc--dim said) said))
@@ -366,7 +374,7 @@ by that key as ever."
 (defun rmc--answer-keys (prompt choices show)
   "This minibuffer's keys, but what refuses one says so by CHOICES.
 Unless a `help-form' has it, the key of their help has SHOW say what is hidden,
-and `?' does as that key does (`rmc--asks-help-p').
+if any, and `?' does as that key does (`rmc--asks-help-p').
 With CHOICES without names only that key is new, and only where PROMPT is cut."
   (let* ((map (make-sparse-keymap)) (keys (current-local-map))
          (refuse (romacs-refusing-command
@@ -383,10 +391,9 @@ With CHOICES without names only that key is new, and only where PROMPT is cut."
        (define-key map (vector key)
                    (if (rmc--nameless-p choices)
                        `(menu-item "" ,(lambda () (interactive) (funcall show t))
-                                   :filter ,(lambda (command) (if (rmc--cut-in (rmc--prompt-room prompt) prompt choices) command (lookup-key keys (vector key)))))
+                                   :filter ,(lambda (command) (if (apply #'rmc--fits-p prompt `(,@(rmc--prompt-room prompt) t)) (lookup-key keys (vector key)) command)))
                      (lambda () (interactive)
-                       (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room prompt)) prompt choices) (funcall show t)
-                         (funcall refuse)))))))
+                       (when (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room prompt)) prompt choices) (funcall show t)))))))
     (when-let* (((rmc--asks-help-p keys choices)) (key (cadr (assq 'help choices))))
       (define-key map [??] (lookup-key map (vector key))))
     map))
@@ -403,7 +410,7 @@ help is the caller's in `rmc--dialog-help', if any.  CHOICES without names are
 as in `rmc-read-key', and READ takes PROMPT itself."
   (pcase-let* ((`(,described ,text ,at-once) rmc--dialog-help) (rmc--dialog-help nil)
                (plain (assq-delete-all 'help (copy-sequence choices))) (nameless (rmc--nameless-p choices))
-               (choices (cond (described plain) (nameless (rmc--key-choices choices)) (choices)))
+               (choices (cond (described (rmc--offer-help plain (or (rmc--help-text text) (seq-some #'caddr described)))) (nameless (rmc--key-choices choices)) (choices)))
                (`(,_ ,key . ,when) (assq 'help choices))
                (help (list (if (and nameless (rmc--keys-lost-p prompt choices)) (rmc--without-keys prompt choices) prompt) (and (not (eq when 'cut)) (not nameless) plain)))
                (say (rmc--say-in-minibuffer prompt choices)) (depth (1+ (minibuffer-depth)))
@@ -455,9 +462,10 @@ the card's."
 COLUMNS and ROWS are of plain text in its font and HEIGHT is in pixels, as
 `rmc--fits-p' takes them.  A card open by it is as wide, and takes no height.
 A PROMPT of one line with names (`rmc--parts') has no more than another prompt:
-they give way before the card does."
+they give way before the card does, but not one that says whose it is."
   (let* ((root (romacs-chrome-root-frame))
-         (names (and prompt (not (string-search "\n" prompt)) (text-property-not-all 0 (length prompt) 'rmc-name nil prompt)))
+         (names (and prompt (not (string-search "\n" prompt)) (delq nil (mapcar #'cddr (rmc--parts prompt)))))
+         (names (and names (not (seq-some #'stringp names))))
          (most (or (if (and rmc--grown names) rmc--prompt-share max-mini-window-height) rmc--prompt-share))
          (host (romacs--minibuffer-host root))
          ;; The box goes by this buffer's text, which the question hides.
@@ -466,8 +474,8 @@ they give way before the card does."
          (height (cond ((integerp most) (* most (frame-char-height root)))
                        ((and rmc--grown (not names)) (rmc--question-height root host))
                        ((floor (* most (frame-native-height root)))))))
-    (list (max 1 (1- (floor width (if face-remapping-alist (default-font-width) (frame-char-width root)))))
-          (max 1 (floor height (if face-remapping-alist (default-font-height) (frame-char-height root))))
+    (list (max 1 (1- (floor width (if (assq 'default face-remapping-alist) (default-font-width) (frame-char-width root)))))
+          (max 1 (floor height (if (assq 'default face-remapping-alist) (default-font-height) (frame-char-height root))))
           height (current-buffer))))
 
 (defun rmc--toast-rooms ()
@@ -597,7 +605,10 @@ Usage example:
 That is the string this question has asked, still up if it says the same.
 Whose the toast is goes by the very string: another can say the same too.
 With HOW it is only drawn again: a message since, maybe a prompt, stays."
-  (let ((since (and how asked (rmc--card-p) (not (member (current-message) (list nil asked))))))
+  (let ((since (and how asked (rmc--card-p) (not (member (current-message) (list nil asked)))))
+        (depth (and asked (boundp 'romacs-layer--question-depths) (gethash asked romacs-layer--question-depths))))
+    ;; Drawn while another reads, it is still asked where it was.
+    (when depth (puthash text depth romacs-layer--question-depths))
     (if (and asked (eq asked (bound-and-true-p romacs-layer--question)) (equal-including-properties text asked)) (setq text asked)
       (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
     (unless since (message "%s" text))
@@ -605,6 +616,7 @@ With HOW it is only drawn again: a message since, maybe a prompt, stays."
     ;; The echo area shows nothing while a minibuffer is active.
     (cond ((or since (and (> (minibuffer-depth) 0) (rmc--card-p))) (romacs-layer-toast text))
           ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
+  (rmc--tell-question)
   text)
 
 (defun rmc--lay-in-toast (prompt choices how refused)
@@ -673,7 +685,7 @@ SHOW shows the help, first of all with HELP (`rmc--with-help')."
     (save-excursion
       (assq (if (use-dialog-box-p)
                 (let ((rmc--dialog-help (list choices help-string show-help))) (rmc--read-dialog prompt choices))
-              (let ((say (rmc--say-in-toast prompt choices)))
+              (let ((say (rmc--say-in-toast prompt (rmc--offer-help choices (rmc--help-text help-string)))))
                 (rmc--with-help prompt choices help-string show-help say
                                 (lambda (show) (rmc--ask-with-keys choices say show show-help)))))
             choices))))
@@ -728,7 +740,7 @@ Another key is refused (`rmc--refuse-key')."
         (real-this-command real-this-command)
         (enable-recursive-minibuffers t)
         (overriding-text-conversion-style nil)
-        (say (rmc--say-in-minibuffer prompt choices))
+        (say (rmc--say-in-minibuffer prompt (rmc--offer-help choices (rmc--help-text help-string))))
         answer)
     (rmc--with-help
      prompt choices help-string show-help say

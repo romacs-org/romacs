@@ -67,22 +67,15 @@ in any way you like."
                (userlock--ask-edit
                 '(?s ?p)
                 (format "%s is locked by %s; edit it?" (propertize (file-name-nondirectory file) 'rmc-name t)
-                        (propertize (userlock--short-opponent opponent) 'rmc-name "Locked by"))
-                '((?s "steal" "Take the lock; they lose it")
-                  (?p "proceed" "Edit anyway; last save wins")
+                        (propertize opponent 'rmc-name "Locked by"))
+                '((?s "steal" "Take their lock")
+                  (?p "proceed" "Last save wins")
                   (?q "quit" "Change nothing")))
              (quit (setq quit-flag nil)))
       ('stale (signal 'file-locked (list file opponent "Buffer changed while asking about the edit")))
       (?s t)
       (?p nil)
       (_ (signal 'file-locked (list file opponent))))))
-
-(defun userlock--short-opponent (opponent)
-  "OPPONENT, who has a lock, in at most a few words."
-  (save-match-data
-    (if (and (> (length opponent) 25) (string-match " (pid [0-9]+)" opponent))
-        (concat (substring opponent 0 13) "..." (match-string 0 opponent))
-      opponent)))
 
 (defvar userlock-inhibit-questions nil
   "Non-nil means an edit of a buffer whose file changed on disk is an error.

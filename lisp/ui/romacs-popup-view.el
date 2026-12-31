@@ -93,7 +93,11 @@ Without a key colour, try the accent, link colour and default text."
                      (face-foreground 'default nil t)))
          (key (or (romacs-popup--floor (face-foreground 'help-key-binding nil t))
                   (romacs-popup--floor accent)))
+         (glass (romacs-color-hex (face-background 'romacs-popup nil t)))
+         (selected (romacs-color-hex (face-background 'romacs-layer-selection nil t)))
          (also (romacs-popup--floor (face-foreground 'romacs-popup-dim nil t))))
+    (when (and key glass selected)
+      (setq key (romacs-color-floor-on key (list glass selected) romacs-popup-key-contrast)))
     (romacs-faces-derive 'romacs-popup-key (list :inherit 'romacs-layer-glow :weight 'bold :foreground key))
     (romacs-faces-derive 'romacs-popup-also (list :inherit 'romacs-popup-dim :foreground also))
     ;; `romacs-faces-derive' drops `:box nil', which the footer needs.

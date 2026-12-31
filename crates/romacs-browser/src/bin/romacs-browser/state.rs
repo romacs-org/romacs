@@ -237,7 +237,9 @@ impl Helper {
     pub fn flush_page(&mut self, page: u64) {
         let Some(entry) = self.pages.get_mut(&page).filter(|entry| entry.dirty) else { return };
         entry.dirty = false;
+        let navigation = Push::Navigation { page, count: entry.loads.navigations, error: entry.loads.error.clone() };
         let push = Push::State { page, state: entry.state.clone() };
+        self.push(&navigation);
         self.push(&push);
     }
 

@@ -73,6 +73,35 @@ struct Request {
     stopping: bool,
 }
 
+/// Only the session's navigation has a serial to settle. A link or script
+/// can already be leaving a document when CEF reports that document's end.
+#[derive(Debug, PartialEq, Eq, Default)]
+enum Waiting {
+    #[default]
+    None,
+    Session(Request),
+    Page(String),
+}
+
+impl Waiting {
+    /// Consume the navigation if CEF names it, returning only a session serial.
+    fn take_matching(&mut self, url: &str, matches: impl FnOnce(&Request) -> bool) -> Option<u32> {
+        match self {
+            Self::Page(target) if target == url || url == BLOCKED => {}
+            Self::Session(request) if matches(request) => {}
+            _ => return None,
+        }
+        self.take()
+    }
+
+    fn take(&mut self) -> Option<u32> {
+        match std::mem::take(self) {
+            Self::Session(request) => Some(request.load),
+            Self::None | Self::Page(_) => None,
+        }
+    }
+}
+
 /// How the page's first document comes.
 #[derive(Debug, PartialEq, Eq)]
 enum Start {
@@ -92,15 +121,19 @@ pub struct End {
     pub status: i64,
     /// The serial of the load it ends.
     pub load: u32,
-    /// No newer load was asked for: the page is done loading.
+    /// Neither the session nor the page is waiting for another load.
     pub idle: bool,
 }
 
 /// The loads of one page.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Loads {
-    /// The newest request, while it waits.
-    waiting: Option<Request>,
+    /// The newest navigation, until its document starts or it is canceled.
+    waiting: Waiting,
+    /// Main-frame navigations begun, including documents restored from history.
+    pub navigations: u64,
+    /// The last main-frame refusal, until a real document starts.
+    pub error: Option<(String, i64)>,
     /// The serial of the session's latest request.
     latest: u32,
     /// The serial of the load the main frame started last, or of a request
@@ -125,8 +158,8 @@ impl Loads {
     /// URL that is empty: whatever loads first is that load.
     #[must_use]
     pub fn new(url: &str, load: u32) -> Self {
-        let waiting = Some(Request { load, target: Target::of(url), stopping: false });
-        Self { waiting, latest: load, started: 0, started_url: None, error_page: None, error_page_aborted: false, start: Start::Own }
+        let waiting = Waiting::Session(Request { load, target: Target::of(url), stopping: false });
+        Self { waiting, navigations: 0, error: None, latest: load, started: 0, started_url: None, error_page: None, error_page_aborted: false, start: Start::Own }
     }
 
     /// As [`Loads::new`], URL loading only after a blank document and its
@@ -187,22 +220,41 @@ impl Loads {
     }
 
     /// CEF is about to load URL in the main frame, by a server's REDIRECT or
-    /// not: that names the request that waits, once. Another it says so of
-    /// is the page's own.
-    pub fn going(&mut self, url: &str, redirect: bool) {
-        if let Some(request) = self.waiting.as_mut().filter(|request| redirect || !matches!(request.target, Target::Going(_))) {
-            request.target = Target::Going(url.to_owned());
+    /// not. Even an intercepted link names a session request for its abort.
+    /// Only an accepted browse can leave the page itself waiting.
+    /// Return whether a new navigation began.
+    pub fn going(&mut self, url: &str, redirect: bool, accepted: bool) -> bool {
+        let began = accepted && !redirect && !self.is_blank(url) && !is_error_page(url);
+        // Chromium retries a refused address and aborts without replacing
+        // the error page. Only started() knows that a document replaced it.
+        if began { self.navigations += 1; }
+        if let Waiting::Session(request) = &mut self.waiting {
+            if redirect || !matches!(request.target, Target::Going(_)) {
+                request.target = Target::Going(url.to_owned());
+            }
+        } else if accepted && !self.is_blank(url) {
+            self.waiting = Waiting::Page(url.to_owned());
         }
+        began
     }
 
     /// The main frame started a load at URL: that of the request that
     /// waits, unless it goes elsewhere. An error page's own start is no
-    /// request's.
-    pub fn started(&mut self, url: &str) {
-        if self.is_blank(url) || is_error_page(url) { return }
+    /// request's. Return whether this is also the first word of the
+    /// navigation: a cached document can start with no browse callback.
+    pub fn started(&mut self, url: &str) -> bool {
+        if self.is_blank(url) || is_error_page(url) { return false }
+        let began = match &self.waiting {
+            Waiting::Page(_) => false,
+            Waiting::Session(request) => !matches!(&request.target, Target::Going(to) if to != "about:blank"),
+            Waiting::None => true,
+        };
+        if began { self.navigations += 1; }
+        self.error = None;
         self.start = Start::Own;
-        if let Some(request) = self.waiting.take_if(|request| request.target.may_be(url)) { self.started = request.load; }
+        if let Some(load) = self.waiting.take_matching(url, |request| request.target.may_be(url)) { self.started = load; }
         self.started_url = Some(url.to_owned());
+        began
     }
 
     /// The load of URL failed with CODE before it committed: the request
@@ -215,13 +267,14 @@ impl Loads {
             self.error_page_aborted = code == ABORTED;
             return None;
         }
+        if code != ABORTED { self.error = Some((url.to_owned(), code)); }
         if self.start == Start::Blank { self.start = Start::Own; }
-        let its_own = |request: &mut Request| if code == ABORTED {
+        let its_own = |request: &Request| if code == ABORTED {
             request.target.named() == Some(url)
         } else {
             url == BLOCKED || request.target.may_be(url)
         };
-        let load = self.waiting.take_if(its_own)?.load;
+        let load = self.waiting.take_matching(url, its_own)?;
         self.error_page = Some((url.to_owned(), Some(load)));
         Some(self.end(PageEvent::LoadFailed, code, load))
     }
@@ -251,7 +304,7 @@ impl Loads {
     /// CEF named URL as where request LOAD, a move in history, goes: noted
     /// while it still waits for a start.
     pub fn destination(&mut self, load: u32, url: String) {
-        if let Some(request) = self.waiting.as_mut().filter(|request| request.load == load && request.target == Target::Unnamed) {
+        if let Waiting::Session(request) = &mut self.waiting && request.load == load && request.target == Target::Unnamed {
             request.target = Target::History(url);
         }
     }
@@ -263,8 +316,11 @@ impl Loads {
     /// names it.) So does what the session stopped, as aborted unless the
     /// page got there.
     pub fn stopped(&mut self, url: &str) -> Option<End> {
-        let (Request { target, stopping, .. }, blank) = (self.waiting.as_ref()?, self.at_blank());
-        let there = !blank && match target {
+        let Waiting::Session(Request { target, stopping, .. }) = &self.waiting else {
+            self.waiting = Waiting::None;
+            return None;
+        };
+        let there = !self.at_blank() && match target {
             Target::Unnamed => !stopping,
             Target::History(asked) => asked == url,
             Target::Address(_) | Target::Going(_) => false,
@@ -280,18 +336,18 @@ impl Loads {
     pub fn address(&mut self, from: &str, to: &str) -> Option<End> {
         if self.started_url.as_deref() == Some(from) { self.started_url = Some(to.to_owned()); }
         let within = to.contains('#') && to.split('#').next() == from.split('#').next();
-        let asked = matches!(&self.waiting, Some(Request { target: Target::Address(asked), .. }) if asked.contains('#'));
+        let asked = matches!(&self.waiting, Waiting::Session(Request { target: Target::Address(asked), .. }) if asked.contains('#'));
         if within && asked { self.moved_within(to) } else { None }
     }
 
     /// The request that waits brought the page to URL with no new document.
     fn moved_within(&mut self, url: &str) -> Option<End> {
-        self.started = self.waiting.take()?.load;
+        self.started = self.waiting.take()?;
         self.started_url = Some(url.to_owned());
         Some(self.end(PageEvent::LoadFinished, 0, self.started))
     }
 
-    fn end(&self, event: PageEvent, status: i64, load: u32) -> End { End { event, status, load, idle: self.waiting.is_none() } }
+    fn end(&self, event: PageEvent, status: i64, load: u32) -> End { End { event, status, load, idle: self.waiting == Waiting::None } }
 
     /// The session asked for URL as serial LOAD: whether it waits for the
     /// page's scripts, in place of the URL that did.
@@ -326,7 +382,7 @@ impl Loads {
                 (false, self.give_up())
             }
             (_, Go::Stop) => {
-                if let Some(request) = &mut self.waiting { request.stopping = true; }
+                if let Waiting::Session(request) = &mut self.waiting { request.stopping = true; }
                 (true, None)
             }
             _ => {
@@ -340,7 +396,7 @@ impl Loads {
     /// the load the session asked for never starts, and CEF says nothing of
     /// it. It ends as aborted.
     pub fn give_up(&mut self) -> Option<End> {
-        let load = self.waiting.take()?.load;
+        let load = self.waiting.take()?;
         Some(self.end(PageEvent::LoadFailed, ABORTED, load))
     }
 
@@ -350,7 +406,8 @@ impl Loads {
         if self.latest == load { return false }
         self.latest = load;
         if let Some((_, load)) = &mut self.error_page { *load = None; }
-        if let Some(replaced) = self.waiting.replace(Request { load, target, stopping: false }) { self.started = replaced.load; }
+        if let Some(replaced) = self.waiting.take() { self.started = replaced; }
+        self.waiting = Waiting::Session(Request { load, target, stopping: false });
         true
     }
 }
@@ -374,10 +431,94 @@ mod tests {
     }
 
     #[test]
+    fn history_can_restore_a_document_without_a_browse() {
+        let mut loads = at_a();
+        let initial = loads.navigations;
+        loads.go(Go::Back, 2);
+        loads.destination(2, B.into());
+        loads.started(B);
+        assert_eq!(loads.navigations, initial + 1);
+        loads.started(A); // history.back() in the page
+        assert_eq!(loads.navigations, initial + 2);
+    }
+
+    #[test]
+    fn redirects_and_starts_do_not_repeat_a_browse() {
+        let mut loads = Loads::behind_blank(A, 1);
+        loads.started("about:blank");
+        loads.launch();
+        loads.going(A, false, true);
+        loads.going(B, true, true);
+        loads.started(B);
+        assert_eq!(loads.navigations, 1);
+        loads.going("mailto:x@example.invalid", false, false);
+        loads.going(A, false, true);
+        loads.going(B, false, true);
+        loads.started(B);
+        assert_eq!(loads.navigations, 3);
+    }
+
+    #[test]
+    fn a_refusal_survives_the_error_page_but_not_a_cached_back() {
+        let mut loads = at_a();
+        let initial = loads.navigations;
+        loads.going(B, false, true);
+        loads.failed(B, -102);
+        loads.started("chrome-error://chromewebdata/");
+        assert_eq!(loads.navigations, initial + 1);
+        assert_eq!(loads.error, Some((B.into(), -102)));
+        loads.started(A);
+        assert_eq!(loads.navigations, initial + 2);
+        assert_eq!(loads.error, None);
+        loads.going(B, false, true);
+        loads.failed(B, -102);
+        loads.going(B, false, true);
+        loads.failed(B, ABORTED);
+        assert_eq!(loads.error, Some((B.into(), -102)), "an aborted retry still shows the refusal");
+        loads.going(A, false, true);
+        loads.started(A);
+        assert_eq!(loads.error, None);
+    }
+
+    #[test]
+    fn a_page_navigation_outlives_the_document_that_sent_it() {
+        let mut loads = Loads::new(A, 1);
+        loads.started(A);
+        loads.going(B, false, true);
+        loads.going("https://b.test/next", false, true);
+        assert_eq!(loads.failed(B, ABORTED), None);
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 1, false)));
+        loads.started("https://b.test/next");
+        assert_eq!(loads.finished("https://b.test/next", 200), Some(finished(200, 1, true)));
+    }
+
+    #[test]
+    fn a_canceled_page_navigation_leaves_no_wait_or_session_end() {
+        let pending = || {
+            let mut loads = Loads::new(A, 1);
+            loads.started(A);
+            loads.going(B, false, true);
+            loads
+        };
+        let mut loads = pending();
+        assert_eq!(loads.give_up(), None, "refused leave");
+        loads.going("mailto:reader@example.org", false, false);
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 1, true)));
+
+        let mut loads = pending();
+        assert_eq!(loads.failed(B, ABORTED), None);
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 1, true)));
+
+        let mut loads = pending();
+        assert_eq!(loads.stopped(A), None);
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 1, true)));
+    }
+
+    #[test]
     fn a_load_ends_as_its_own_request_while_a_newer_one_waits() {
         let mut loads = Loads::new(A, 1);
         assert!(!loads.navigate(2, B));
-        loads.going(B, false);
+        loads.going(B, false, true);
         // The first commits after the second was asked for.
         loads.started(A);
         assert_eq!(loads.finished(A, 200), Some(finished(200, 1, false)));
@@ -393,16 +534,16 @@ mod tests {
         let landed = "https://b.test/landed";
         let mut loads = at_a();
         loads.navigate(2, "https://b.test");
-        loads.going(B, false);
-        loads.going("https://a.test/own", false);
+        loads.going(B, false, true);
+        loads.going("https://a.test/own", false, true);
         loads.started("https://a.test/own");
         assert_eq!(loads.failed("https://a.test/own", -105), None);
-        loads.going(landed, true);
+        loads.going(landed, true, true);
         loads.started(landed);
         assert_eq!(loads.finished(landed, 200), Some(finished(200, 2, true)));
 
         loads.navigate(3, "blob:nothing");
-        loads.going("blob:nothing", false);
+        loads.going("blob:nothing", false, true);
         assert_eq!(loads.failed(BLOCKED, -6), Some(failed(-6, 3, true)));
     }
 
@@ -412,7 +553,7 @@ mod tests {
         loads.navigate(2, B);
         loads.navigate(3, A);
         assert_eq!(loads.failed(B, ABORTED), None);
-        loads.going(A, false);
+        loads.going(A, false, true);
         assert_eq!(loads.failed(B, -105), None);
         assert_eq!(loads.failed(A, -105), Some(failed(-105, 3, true)));
         assert_eq!(loads.failed(A, ABORTED), None, "the error page's own load");
@@ -487,11 +628,11 @@ mod tests {
     fn a_navigation_after_folded_requests_waits_for_its_own_document() {
         let mut loads = at_a();
         loads.go(Go::Reload, 2);
-        loads.going(A, false);
+        loads.going(A, false, true);
         loads.go(Go::Reload, 3);
         loads.navigate(4, B);
         assert_eq!(loads.failed(A, ABORTED), None);
-        loads.going(B, false);
+        loads.going(B, false, true);
         loads.started(B);
         assert_eq!(loads.finished(B, 200), Some(finished(200, 4, true)));
     }
@@ -549,7 +690,7 @@ mod tests {
         loads.navigate(2, B);
         assert_eq!(loads.go(Go::Stop, 2), (true, None));
         loads.navigate(3, A);
-        loads.going(A, false);
+        loads.going(A, false, true);
         loads.started(B);
         assert_eq!(loads.finished(B, 200), Some(finished(200, 2, false)));
         assert_eq!(loads.stopped(B), None);

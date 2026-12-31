@@ -671,8 +671,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
     (romacs-mail-show--fetch)))
 
 (romacs-mode-menu-define-default romacs-mail-show-mode-map
-  "Mail Thread" :description "Mail Thread" :exit-key "C-g"
-  :parent special-mode-map
+  "Mail Thread" :description "Mail Thread" :exit-key "C-g" :parent special-mode-map
   :group "Read"
   "n" ("Next message" romacs-mail-show-next)
   "p" ("Previous message" romacs-mail-show-previous)

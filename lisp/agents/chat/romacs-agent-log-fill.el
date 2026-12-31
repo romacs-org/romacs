@@ -591,7 +591,9 @@ With SKIP-IMPORT, omit the import already reported as a gap."
               ;; Even an Earlier link on its own advances the transcript end.
               (when (and note (= (point-min) romacs-agent-log--end)
                          (not (romacs-agent--live-host-p session)))
-                (romacs-agent-log--note '(:journal t) note)))
+                (romacs-agent-log--note '(:journal t) note))
+              (when (and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-reply session))
+                (romacs-agent-log-draw session (list :type 'unstarted :text (romacs-agent-reply session)))))
             (romacs-agent-log--sync-asks session))
           (cdr page))))
 

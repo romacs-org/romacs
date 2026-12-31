@@ -7,6 +7,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-late)
 (require 'romacs-agent-core)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-delivery)
@@ -135,10 +136,10 @@ so a concurrent prompt still cancels settlement once journaled."
 (defun romacs-agent-settle--event (session event)
   "Consume SESSION's one-shot permission when EVENT ends its turn."
   (when (and (gethash session romacs-agent-settle--waiting)
-             (memq (plist-get event :type) '(input settled exit reparented unstarted rolled-back renewed)))
+             (memq (romacs-agent--own-type session event) '(input settled exit reparented unstarted rolled-back renewed)))
     (remhash session romacs-agent-settle--waiting))
   (when-let* ((grant (gethash session romacs-agent-settle--grants)))
-    (pcase (plist-get event :type)
+    (pcase (romacs-agent--own-type session event)
       ('done
        (when (or (integerp grant) (romacs-agent-failed session)
                  (not (romacs-agent-settle--work-p session)))

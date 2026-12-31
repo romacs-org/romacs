@@ -1190,20 +1190,20 @@ READ is the backend function reading it."
 (ert-deftest vc-ops-log-keeps-its-commit-at-point-over-an-operation ()
   (vc-ops-tests--with-repo
     (dotimes (i 6) (vc-ops-tests--commit root (format "f%d.txt" i) "x\n" (format "c%d" i)))
-    (let ((log (vc-log-graph-show root nil "head"))
-          (picked (vc-ops-tests--head root "HEAD~3")))
-      (set-window-buffer (selected-window) log)
-      (vc-ops-tests--settle-log log)
-      (with-current-buffer log
-        (should (romacs-list-goto picked))
-        ;; A new commit lands on top: point stays on its commit.
-        (should-not (vc-ops-tests--do t #'vc-ops-revert (vc-ops-tests--head root "HEAD~5")))
-        (vc-ops-tests--settle-log log)
-        (should (equal (vc-log-graph--commit-at-point) picked))
-        ;; The header offers the operations from the log's own keys.
-        (let ((hints (substring-no-properties (romacs-key-hints vc-log-graph--hints))))
-          (should (string-match-p "b branch" hints))
-          (should (string-match-p "P push" hints)))))))
+    (let ((picked (vc-ops-tests--head root "HEAD~3")))
+      (vc-ops-tests--settle-log (vc-log-graph-show root nil "head"))
+      (should (romacs-list-goto picked))
+      ;; A new commit lands on top: point stays on its commit.
+      (should-not (vc-ops-tests--do t #'vc-ops-revert (vc-ops-tests--head root "HEAD~5")))
+      (vc-ops-tests--settle-log (current-buffer))
+      (should (equal (vc-log-graph--commit-at-point) picked))
+      (let* ((menu (cl-letf (((symbol-function 'keymap-popup) #'identity)) (call-interactively (key-binding "?"))))
+             (rows (plist-get (keymap-popup--state-for-keymap menu) :descriptions)))
+        (dolist (command '(vc-ops-branch-map-popup vc-ops-push-map-popup))
+          (let* ((key (where-is-internal command nil t))
+                 (entry (keymap-popup--find-entry-by-key rows (key-description key))))
+            (should (eq (plist-get entry :command) command))
+            (should (eq (lookup-key menu key) command))))))))
 
 ;;;; What an operation acts on stays what was chosen
 

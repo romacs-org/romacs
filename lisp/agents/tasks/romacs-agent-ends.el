@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
+(require 'romacs-agent-lease)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-wake-state)
 
@@ -39,11 +40,16 @@ may be older (`romacs-agent--recover-owed-ends').")
 not attached to, or seen fail, yet, each to its `romacs-agent--last-seq'
 as it launched: the launched run's records come after it.")
 
+(defun romacs-agent--launch-met (session)
+  "SESSION's launched supervisor is attached, or seen to have failed."
+  (remhash (romacs-agent-id session) romacs-agent--launched))
+
 (defun romacs-agent--launch-ended-p (session)
   "Whether the run launched for SESSION and not attached to yet exited, as
 its supervisor's status says: all its records are kept by then."
-  (when-let* ((launched (gethash (romacs-agent-id session) romacs-agent--launched)))
-    (romacs-agent--exited-after-p (romacs-agent--read-status session) launched)))
+  (when-let* ((launched (gethash (romacs-agent-id session) romacs-agent--launched))
+              (status (romacs-agent--read-status session)))
+    (and (romacs-agent--status-own-p session status) (romacs-agent--exited-after-p status launched))))
 
 (defun romacs-agent--result-ahead (session status)
   "Return STATUS's completed result seq if SESSION still lacks that record.
@@ -74,11 +80,15 @@ the stopped turn's end; :seq, the last end before the new harness's;
 :from, what ran it; :item, its continuation until
 queued; :timer, which gives up.")
 
+(defun romacs-agent--going-on-p (session)
+  "Whether SESSION's stopped turn goes on elsewhere: it is not failed."
+  (and (gethash session romacs-agent--going-on) t))
+
 (defun romacs-agent--partial-ends-p (session)
   "Whether SESSION still lacks the evidence to report its result: it is
 read back, or its stopped turn goes on elsewhere."
   (or (gethash session romacs-agent--ends-partial) (romacs-agent--recovering-ends-p session)
-      (and (gethash session romacs-agent--going-on) t)))
+      (romacs-agent--going-on-p session)))
 
 (defun romacs-agent--ends-unknown-p (session)
   "Whether SESSION's turn ends are not all known yet: still replayed
@@ -199,19 +209,34 @@ BACKGROUND restricts this to tasks that can continue after turn end."
 For BACKGROUND, count only tasks that can continue after turn end."
   (> (romacs-agent--workers-until session background) (or at (float-time))))
 
-(defun romacs-agent--note-end (session &optional told)
+(defun romacs-agent--ends-merged (ends found)
+  "ENDS, newest first, with those of FOUND whose seqs it lacks."
+  (let ((present (make-hash-table)))
+    (dolist (end ends) (puthash (car end) t present))
+    (if-let* ((new (cl-remove-if (lambda (end) (gethash (car end) present)) found)))
+        (sort (append ends new) :key #'car :lessp #'>)
+      ends)))
+
+(defun romacs-agent--note-end (session &optional told at)
   "Keep SESSION's turn end for its parent, when it has one.
 Exclude Romacs's maintenance turns, but report work after a handoff or a
 usage limit.
 Each end is (SEQ RESULT FAILED ANSWERS [SUBAGENT]).  ANSWERS identifies
-the opening message.  An end already TOLD wakes nobody."
+the opening message.  An end already TOLD wakes nobody.  It is at seq AT,
+or the last: a status can name an end past the records read."
   (when (and (plist-get (romacs-agent-options session) :parent)
              (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
-    (push (cl-list* (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
-                    (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session)
-                    (and (not (romacs-agent-failed session))
-                         (romacs-agent-live-subagent-p session t (romacs-agent-last-time session)) '(subagent)))
-          (romacs-agent-ends session))))
+    (let* ((at (or at (romacs-agent-done-seq session)))
+           (ends (romacs-agent-ends session))
+           (newer (or (cl-position-if (lambda (end) (<= (car end) at)) ends) (length ends))))
+      (setf (romacs-agent-ends session)
+            (append (take newer ends)
+                    (list (cl-list* at (unless told (romacs-agent-reply session))
+                                    (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session)
+                                    (and (not (romacs-agent-failed session))
+                                         (romacs-agent-live-subagent-p session t (romacs-agent-last-time session))
+                                         '(subagent))))
+                    (nthcdr newer ends))))))
 
 (defun romacs-agent--superseded-p (session end)
   "Whether SESSION finished a turn after its interim worker result END."

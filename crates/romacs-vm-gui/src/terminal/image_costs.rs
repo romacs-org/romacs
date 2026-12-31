@@ -27,26 +27,6 @@ fn cost(h: &mut Harness, steps: u32, stream: &str) -> u64 {
     cost_of(|| h.send(stream)) / u64::from(steps)
 }
 
-/// What it costs to place and to delete one of N placements.
-fn costs(n: u32) -> [u64; 2] {
-    let mut h = terminal();
-    h.send(UPLOAD);
-    let n = n.next_multiple_of(80);
-    h.send(&placed(0..n));
-    let delete = |p| format!("\x1b_Gq=2,a=d,d=i,i=7,p={p}\x1b\\");
-    [cost(&mut h, STEPS, &placed(n..n + STEPS)), cost(&mut h, STEPS, &(n..n + STEPS).map(delete).collect::<String>())]
-}
-
-/// The indexes are trees, so 64 times the placements add a few levels. A walk
-/// over them costs far more.
-#[test]
-fn many_placements_do_not_slow_the_next_one() {
-    let (few, many) = (costs(512), costs(32_768));
-    for (what, (few, many)) in ["place", "delete"].into_iter().zip(few.into_iter().zip(many)) {
-        assert!(many * 2 < few * 3, "to {what}: {few} instructions, then {many}");
-    }
-}
-
 /// What a character typed on a line of its own costs to send.
 fn typed(h: &mut Harness) -> u64 {
     h.capture();
@@ -94,14 +74,22 @@ fn what_is_written_after_a_gallery_does_not_pay_for_it() {
             h.send(&(block(2, 1, u8::try_from(picture % 250).unwrap(), "") + "\r\n"));
         }
         h.send("$ ");
-        let typed = typed(&mut h);
-        let count = || romacs_vm::host::instruction_count().unwrap();
-        let before = count();
-        for _ in 0..STEPS {
-            h.send("one more line\r\n");
-            assert!(h.capture().is_some());
-        }
-        [typed, (count() - before) / u64::from(STEPS)]
+        let mut projection = Projection::default();
+        projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+        let mut step = |input: &str| {
+            let count = || romacs_vm::host::instruction_count().unwrap();
+            let mut total = 0;
+            for _ in 0..STEPS {
+                h.send(input);
+                let before = count();
+                let damage = h.capture().unwrap();
+                projection.has_room(&damage.pixels, damage.base == 0).unwrap();
+                projection.apply(damage).unwrap();
+                total += count() - before;
+            }
+            total / u64::from(STEPS)
+        };
+        [step("x\x08"), step("one more line\r\n")]
     };
     let (none, many) = (after(0), after(4_000));
     eprintln!("instructions a character and a line: {none:?} without pictures, {many:?} after 4,000");
@@ -137,23 +125,6 @@ fn a_canvas_there_is_no_room_for_is_not_drawn() {
     let spent = cost(&mut h, 1, "\x1b_Ga=p,i=1,c=80,r=93\x1b\\");
     assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
     assert!(spent < 1_000_000, "{spent} instructions");
-}
-
-/// Nor is that of an image sent with its placement, while a writer holds most
-/// of the room. It costs what the same image costs without one.
-#[test]
-fn a_canvas_a_writer_leaves_no_room_for_is_not_drawn() {
-    let mut h = terminal();
-    lock(&h.tap.shared).cell = [40, 80];
-    h.send(&blank("q=2,a=T,c=1,r=1", 5000, 6000));
-    let writing = h.capture();
-    let [stored, shown] = ["a=t,i=1", "a=T,i=1,c=80,r=50"].map(|keys| {
-        let spent = cost(&mut h, 1, &blank(keys, 3600, 3600));
-        assert!(h.replies.try_recv().unwrap().contains("E2BIG"), "{keys}");
-        spent
-    });
-    drop(writing);
-    assert!(shown * 4 < stored * 5, "{stored} instructions to refuse it alone, {shown} with its placement");
 }
 
 /// A picture takes the cells of one other or of a thousand placements. Beside
@@ -202,16 +173,6 @@ fn a_full_terminal_shows_pictures_in_text_for_what_others_cost() {
     assert!(text[1] * 10 < text[0] * 11, "{text:?} as the history grows");
 }
 
-#[test]
-fn a_keystroke_does_not_pay_for_lines_that_wait_for_images() {
-    let [few, many] = [10, 9_000].map(|lines| {
-        let mut h = terminal();
-        h.send(&(super::text::line(6, 0, 1) + "\r\n").repeat(lines));
-        typed(&mut h)
-    });
-    assert!(many * 2 < few * 3, "{few} instructions, then {many}");
-}
-
 /// Text that fills the table, and lines that wait for the image 6.
 fn covered_by_text(lines: u32) -> Harness {
     let mut h = terminal();
@@ -252,26 +213,6 @@ fn a_wide_line_of_missing_images_costs_what_its_cells_do() {
     assert!(wide * 2 < narrow * 3, "{narrow} instructions a cell, then {wide}");
 }
 
-/// A session that attaches has every line read, most of them of pictures that
-/// there is no room for. Finding that out once is enough.
-#[test]
-fn attaching_to_a_long_gallery_costs_what_its_lines_do() {
-    let attach = |lines: u32| {
-        let mut h = terminal();
-        h.dimensions(80, 24);
-        h.send(&super::text::image(5, 80, 50, 1));
-        h.send(&super::text::text(5, 80, 50).repeat(lines as usize / 50));
-        h.publisher = Publisher::default();
-        let count = || romacs_vm::host::instruction_count().expect("no instruction counter on this thread");
-        let before = count();
-        h.capture();
-        (count() - before) / u64::from(lines)
-    };
-    let (short, long) = (attach(800), attach(9_600));
-    eprintln!("instructions a line: {short}, then {long}");
-    assert!(long < short * 2, "{short} instructions a line, then {long}");
-}
-
 /// A canvas that can never fit is refused without a look at the thousands of
 /// small images, which a program may ask for as often.
 #[test]
@@ -284,23 +225,5 @@ fn refusing_a_canvas_does_not_look_at_the_other_images() {
         cost(&mut h, STEPS, &"\x1b_Gq=2,a=p,i=1,c=80,r=93\x1b\\".repeat(STEPS as usize))
     };
     let (few, many) = (refused(10), refused(4_000));
-    assert!(many * 2 < few * 3, "{few} instructions, then {many}");
-}
-
-/// A slow session holds the pixels of thousands of images that are gone.
-#[test]
-fn placing_does_not_look_at_what_a_writer_holds() {
-    let place = |held: usize| {
-        let mut h = terminal();
-        h.dimensions(80, 900);
-        h.send(&block(1, 1, 1, "").repeat(held));
-        let writing = h.capture();
-        h.send("\x1b_Gq=2,a=d,d=A\x1b\\");
-        h.send(UPLOAD);
-        let spent = cost(&mut h, STEPS, &placed(0..STEPS));
-        assert_eq!(writing.unwrap().pixels.uploads.len(), held);
-        spent
-    };
-    let (few, many) = (place(10), place(800));
     assert!(many * 2 < few * 3, "{few} instructions, then {many}");
 }

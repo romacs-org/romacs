@@ -195,5 +195,51 @@ fn occur_recovers_the_mode_columns_for_its_name_at_seventy() {
     let header = vm.frame_snapshot(730, 876).unwrap().pane_headers.unwrap().headers.remove(0);
     assert_eq!(romacs_layout_input::band_columns(header.width, 10), 70);
     let text = header.text.utf8;
-    assert!(text.contains("O *Match: romac…-header-name* L") && text.ends_with("? keys"), "{text}");
+    assert!(text.contains("O *Match: romacs-pane-header-name* L") && text.ends_with("RET visit · e edit · ? keys"), "{text}");
+}
+
+#[test]
+fn occur_restores_its_wide_name_after_the_last_fit() {
+    let mut vm = session("pill");
+    vm.set_frame_geometry(980, 876, 25, 10).unwrap();
+    eval(&mut vm, r#"(progn
+        (setq romacs-pane-header-segments '(tab right-align (extra :var branch :priority 40) process header-line)
+              romacs-pane-header--icons ["" "" "L" "" "" "" ""] romacs-pane-header-name-width 48)
+        (setq romacs-pane-header--icon-epoch (1+ (if (boundp 'romacs-pane-header--icon-epoch) romacs-pane-header--icon-epoch 0)))
+        (rename-buffer "*Match: a rather long search in 日記.el*")
+        (setq-local mode-name "Occur" romacs-pane-header--mode-icon "O " buffer-read-only t
+                    header-line-format (list "RET open · e edit · g refresh · " (propertize "? keys" 'romacs-pane-reserve t))))"#);
+    let keys = "RET open · e edit · g refresh · ? keys";
+    for (setup, suffix) in [
+        ("(setq-local branch nil)", keys),
+        (r#"(setq-local branch " long-branch")"#, keys),
+        (r#"(setq-local branch nil mode-line-process "failed · 123 errors · 456 warnings · 789 notes"
+                      header-line-format (list (propertize "? keys" 'romacs-pane-reserve t)))"#,
+         "failed · 123 errors · 456 warnings  ? keys"),
+    ] {
+        eval(&mut vm, setup);
+        let header = vm.frame_snapshot(980, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+        let text = &header.text.utf8;
+        assert_eq!(romacs_layout_input::band_columns(header.width, 10), 95);
+        assert!(text.contains("O *Match: a rather long search in 日記.el* L") && text.ends_with(suffix), "{text}");
+        assert!(!text.contains("long-branch") && super::columns_of(text) <= 95, "{text}");
+    }
+}
+
+#[test]
+fn a_chat_name_stays_still_as_the_elapsed_time_gains_a_digit() {
+    let mut vm = session("pill");
+    vm.set_frame_geometry(930, 876, 25, 10).unwrap();
+    eval(&mut vm, r#"(progn
+        (setq romacs-pane-header-segments '(tab right-align header-line) romacs-pane-header-name-width 48)
+        (rename-buffer "*agent: Review · completion card at the cursor, round 1 (Opus)*")
+        (setq-local mode-name "Agent" romacs-pane-header--mode-icon ""))"#);
+    let tabs = ["9s", "10s"].map(|elapsed| {
+        eval(&mut vm, &format!(r#"(setq-local header-line-format "Model · high  auto  39%%  {elapsed} · C-c TAB stops")"#));
+        let header = vm.frame_snapshot(930, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+        let tab = header.marks.segments.iter().find(|s| s.name == "tab").unwrap();
+        assert!(header.text.utf8.contains(elapsed), "{}", header.text.utf8);
+        header.text.utf8[tab.bytes.clone()].to_owned()
+    });
+    assert_eq!(tabs[0], tabs[1]);
 }

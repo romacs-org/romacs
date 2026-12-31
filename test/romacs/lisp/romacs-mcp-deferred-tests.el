@@ -162,7 +162,7 @@ starts the session's undo timer in those lists."
 (defun romacs-mcp-deferred-tests--fire (timer)
   "Run TIMER as the command loop does, off its list first."
   (cancel-timer timer)
-  (funcall (timer--function timer)))
+  (apply (timer--function timer) (timer--args timer)))
 
 (defun romacs-mcp-deferred-tests--session ()
   "What these tests could disturb in the session that runs them."
@@ -219,12 +219,12 @@ request that pass already asked is asked again."
   (romacs-mcp-deferred-tests--with
    (lambda (peer)
      (let ((later (+ (float-time) 600)) (asked nil) (ready nil))
-       ;; The newest is asked first.
+       ;; The earlier poll needs the wake sent by the later one.
+       (romacs-mcp-deferred-tests--defer peer 2 (lambda () (push 2 asked) (and ready '("done"))) later)
        (romacs-mcp-deferred-tests--defer
         peer 1 (lambda () (push 1 asked)
                  (unless ready (setq ready t) (romacs-mcp-deferred-wake) (romacs-mcp-deferred-wake)) nil)
         later)
-       (romacs-mcp-deferred-tests--defer peer 2 (lambda () (push 2 asked) (and ready '("done"))) later)
        (cl-letf (((symbol-function 'process-send-string) #'ignore))
          (romacs-mcp-deferred-wake)
          (should (= 1 (length (romacs-mcp-deferred-tests--wakes))))
@@ -304,9 +304,9 @@ request, which is then released, answered and finished in that order."
   (romacs-mcp-deferred-tests--with
    (lambda (peer)
      (let ((later (+ (float-time) 600)) (asked nil))
-       (romacs-mcp-deferred-tests--defer peer 1 (lambda () (push 1 asked) nil) later)
        (romacs-mcp-deferred-tests--defer
         peer 2 (lambda () (push 2 asked) (when (null (cdr asked)) (throw 'left t)) nil) later)
+       (romacs-mcp-deferred-tests--defer peer 1 (lambda () (push 1 asked) nil) later)
        (should (catch 'left (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm)))
        (should (equal asked '(2)))
        (should (memq romacs-mcp--deferred-alarm timer-list))
@@ -326,6 +326,24 @@ withdrawable."
          (should (equal cleaned '(older)))
          (romacs-mcp--withdraw peer 9 1)
          (should (equal cleaned '(newer older))))))))
+
+(ert-deftest romacs-mcp-deferred-parked-poll-leaves-an-alarm ()
+  "A fired one-shot must not strand an older settling request during a read."
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (let (during asked)
+       (romacs-mcp-deferred-tests--defer peer 1 (lambda () (push 1 asked) nil) (+ (float-time) 0.1))
+       (romacs-mcp-deferred-tests--defer
+        peer 2 (lambda ()
+                 (push 2 asked)
+                 (when (memq romacs-mcp--deferred-alarm timer-list)
+                   (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm)
+                   (setq during (copy-sequence asked)))
+                 '("done"))
+        (float-time))
+       (cl-letf (((symbol-function 'process-send-string) #'ignore))
+         (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm))
+       (should (equal during '(1 2 1)))))))
 
 (provide 'romacs-mcp-deferred-tests)
 ;;; romacs-mcp-deferred-tests.el ends here
