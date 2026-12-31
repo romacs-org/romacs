@@ -146,21 +146,32 @@ fn take(cx, n: Value, list: Value) {
         return Err(Fault::Wrong("listp", list));
     }
     let mut items = Vec::new();
-    let mut tail = list;
+    let (mut tail, mut steps) = (list, 0i64);
     while m > 0 {
         let Some((car, cdr)) = cx.pair(tail) else { break };
+        if items.len() == items.capacity() {
+            let grow = items.len().max(16).min(usize::try_from(m).unwrap_or(usize::MAX));
+            items.try_reserve(grow).map_err(|_| Fault::Error("memory exhausted".into()))?;
+        }
         items.push(car);
         tail = cdr;
         m -= 1;
-        if items.len() > cx.list_limit() {
-            // GNU allocates until memory is exhausted here (VM2-TERM1 class).
-            return Err(Fault::Circular(list));
+        steps += 1;
+        if crate::tails::tail_poll_due(steps) {
+            cx.quittable(Leaf::native_poll)?;
         }
     }
     if m > 0 && tail != Value::NIL {
         return Err(Fault::Wrong("listp", tail));
     }
-    Ok(items.iter().rev().fold(Value::NIL, |acc, &car| cx.cons(car, acc)))
+    let mut acc = Value::NIL;
+    for (i, &car) in items.iter().rev().enumerate() {
+        if i > 0 && i.is_multiple_of(4096) {
+            cx.quittable(Leaf::native_poll)?;
+        }
+        acc = cx.cons(car, acc);
+    }
+    Ok(acc)
 }}
 
 fn big_cycle_remainder(big: &num_bigint::BigInt, steps: u64, period: u64) -> u64 {
@@ -187,4 +198,40 @@ pub(crate) fn big_nth_count(big: &num_bigint::BigInt, list: Value, next: impl Fn
         }
     }
     i64::MAX as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Value, Vm, prim::{Body, Fault, Leaf, generated}, quit::QuitSignal};
+    use std::sync::Arc;
+
+    #[test]
+    fn take_handles_finite_cycles_and_quits_on_huge_cyclic_take() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_source("(let ((c (list 'a 'b))) (setcdr (cdr c) c) (take 5 c))").unwrap().display().unwrap(),
+            "(a b a b a)"
+        );
+        // Even when N exceeds the small fresh-VM cons count, finite cyclic take succeeds.
+        assert_eq!(
+            vm.eval_source("(let ((c (list 'a 'b))) (setcdr (cdr c) c) (length (take 100 c)))").unwrap().display().unwrap(),
+            "100"
+        );
+        let signal = Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let quit = vm.intern("quit");
+        let cyc = vm.eval_source_raw("(let ((c (list 'a 'b))) (setcdr (cdr c) c) c)").unwrap();
+        let max_fix = vm.eval_source_raw("most-positive-fixnum").unwrap();
+        let Body::Leaf(take_f) = generated(vm.eval_source_raw("(symbol-function 'take)").unwrap()).unwrap().body else { panic!("take") };
+        assert!(signal.interrupt());
+        let res = take_f(&mut Leaf::new(&mut vm), &[max_fix, cyc]);
+        assert!(matches!(res, Err(Fault::Signal(c, _)) if c == quit));
+        assert!(!signal.due());
+
+        let long = vm.eval_source_raw("(make-list 10000 'x)").unwrap();
+        assert!(signal.interrupt());
+        let res = take_f(&mut Leaf::new(&mut vm), &[Value::expect_fixnum(10000), long]);
+        assert!(matches!(res, Err(Fault::Signal(c, _)) if c == quit));
+    }
 }
