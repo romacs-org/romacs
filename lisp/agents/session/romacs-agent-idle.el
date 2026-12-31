@@ -30,15 +30,31 @@ starts or stops the tick that compacts."
   "Seconds before the cache expires to compact: time for the compaction
 to start while it is still warm.")
 
-(defun romacs-agent-idle--busy-p (session)
-  "Whether SESSION has an approval, queued prompt, or active worker."
+(defun romacs-agent-idle--under-p (session id)
+  "Whether SESSION was delegated by session ID, or by one that was.
+One between them can be known by its row alone."
+  (let ((parent (plist-get (romacs-agent-options session) :parent)) (seen nil))
+    (while (and parent (not (equal parent id)) (not (member parent seen)))
+      (push parent seen)
+      (setq parent (when-let* ((above (romacs-agent-get parent t))) (plist-get (romacs-agent-options above) :parent))))
+    (and parent (equal parent id))))
+
+(defun romacs-agent-idle--waits-p (session)
+  "Whether SESSION has an approval, a queued prompt or a running subagent."
   (or (> (hash-table-count (romacs-agent-approvals session)) 0)
       (romacs-agent-queue session)
       (and (romacs-agent-subagents session)
            (cl-some (lambda (row) (equal (plist-get row :state) "running"))
-                    (hash-table-values (romacs-agent-subagents session))))
-      (cl-some (lambda (child) (memq (romacs-agent-state child) '(starting running waiting-approval)))
-               (romacs-agent-children session))))
+                    (hash-table-values (romacs-agent-subagents session))))))
+
+(defun romacs-agent-idle--busy-p (session)
+  "Whether something waits on SESSION, or a loaded session under it is at work."
+  (or (romacs-agent-idle--waits-p session)
+      (cl-some (lambda (other)
+                 (and (or (memq (romacs-agent-state other) '(starting running waiting-approval))
+                          (romacs-agent-idle--waits-p other))
+                      (romacs-agent-idle--under-p other (romacs-agent-id session))))
+               (hash-table-values romacs-agent--sessions))))
 
 (defun romacs-agent-idle--warm-p (state context now)
   "Whether STATE's cache for CONTEXT is worth compacting at NOW."
@@ -60,7 +76,9 @@ to start while it is still warm.")
                 (romacs-agent--per-turn-p session)))
        (romacs-agent-idle--warm-p (romacs-agent-driver-state session) (romacs-agent-context-used session) now)
        (romacs-agent--open-p session nil)
-       (not (romacs-agent-idle--busy-p session))))
+       (not (romacs-agent-idle--busy-p session))
+       ;; Rows know the workers not loaded too, but only as of their last batch.
+       (not (romacs-agent-ui--workers-live-p session))))
 
 (defun romacs-agent-idle--compact (session)
   "Send SESSION's harness the prompt that compacts its thread."

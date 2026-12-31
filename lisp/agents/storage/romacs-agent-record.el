@@ -307,7 +307,8 @@ SENDER-FIELDS, for a note of messages, as for `romacs-agent--message-sender-of'.
     ("fork" (list :type 'forked :from (gethash "from" note) :title (gethash "title" note)
                   :seq-from (gethash "seq" note) :turns (gethash "turns" note) :after (gethash "after" note)))
     ("rollback" (list :type 'rolled-back :to (gethash "to" note) :turns (gethash "turns" note)
-                      :prompt (gethash "prompt" note) :files (eq (gethash "files" note) t)))))
+                      :prompt (gethash "prompt" note) :files (eq (gethash "files" note) t)
+                      :note-id (gethash "romacsNote" note)))))
 
 (defun romacs-agent--record-note-events (note &optional sender-fields)
   "Translate the journal NOTE to events in order.

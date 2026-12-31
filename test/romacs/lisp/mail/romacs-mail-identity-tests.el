@@ -557,14 +557,14 @@ of it; the send was asked of the last one, and only the user repeats it."
           (romacs-mail-send--dispatch-spool spool "me@example.org" "To: a@example.org\n\nText\n")
           (should (romacs-mail-tests--wait (lambda () (= 1 (asked "send")))))
           (romacs-mail-desktop-tests--dropped
-            (with-current-buffer "*romacs-mail-failed-draft*"
+            (with-current-buffer (plist-get romacs-mail-send--last-failed :buffer)
+              (should (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name)))
               (should (string-search "may have done this" (format "%S" header-line-format))))
             (romacs-mail-tag-message "m1@example.org" '("x") nil))
           (should (romacs-mail-tests--wait (lambda () (= 1 (asked "tag")))))
           (should (= 1 (asked "send")))
           (should (equal spool (plist-get romacs-mail-send--last-failed :spool)))))
-      (delete-file spool)
-      (kill-buffer "*romacs-mail-failed-draft*"))))
+      (delete-file spool))))
 
 ;;; A daemon older than the editor
 
@@ -678,11 +678,12 @@ of it; the send was asked of the last one, and only the user repeats it."
 
 (ert-deftest romacs-mail-identity-a-list-needs-no-other-view ()
   "The first list of a session shows its rows, or why it has none."
-  (with-temp-buffer
-    (should (equal 0 (apply #'call-process (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
-                            (append (mapcan (lambda (dir) (list "-L" dir)) (copy-sequence load-path))
-                                    '("-l" "romacs-mail-search" "--eval"
-                                      "(or (and (fboundp 'romacs-mail-desktop-show-rows) (fboundp 'romacs-mail-desktop-refused)) (kill-emacs 1))")))))))
+  (romacs-mail-test-buffers--excursion
+    (with-temp-buffer
+      (should (equal 0 (apply #'call-process (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
+                              (append (mapcan (lambda (dir) (list "-L" dir)) (copy-sequence load-path))
+                                      '("-l" "romacs-mail-search" "--eval"
+                                        "(or (and (fboundp 'romacs-mail-desktop-show-rows) (fboundp 'romacs-mail-desktop-refused)) (kill-emacs 1))"))))))))
 
 (ert-deftest romacs-mail-identity-an-upgrade-that-ends-early-is-told ()
   "At once, and it is not begun again and again."

@@ -598,10 +598,10 @@ writes a session's records itself.  Refused while detached from a
 supervisor that may run (`romacs-agent--check-note')."
   (romacs-agent--check-note session)
   (let ((connection (romacs-agent-connection session)) (held (copy-hash-table note)))
-    ;; Known by its id when its record comes back: let go then.
+    ;; Known by its id, NOTE's own if any, when its record comes back.
     ;; Unique across editors: a note an earlier one held, journaled, is
     ;; never taken for this one's echo.
-    (puthash "romacsNote" (romacs-agent--uuid) held)
+    (unless (gethash "romacsNote" held) (puthash "romacsNote" (romacs-agent--uuid) held))
     (puthash (romacs-agent-id session)
              (append (gethash (romacs-agent-id session) romacs-agent--held-notes) (list held))
              romacs-agent--held-notes)

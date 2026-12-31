@@ -511,14 +511,9 @@ A new run can be the first evidence that the earlier supervisor died."
     ('exit (romacs-agent--apply-exit-event session event))))
 
 (defun romacs-agent--expire-contact (session event)
-  "Forget SESSION's contact when EVENT changes its role or starts other work.
-A missed steer retried by the driver has no new queue request."
-  (when (pcase (plist-get event :type)
-          ('input (and (plist-get event :request)
-                       (not (plist-get event :steer))
-                       (not (equal (plist-get event :queued) (car (gethash session romacs-agent--contacts))))))
-          ('settled (romacs-agent-settled-p session))
-          ((or 'exit 'unstarted 'renewed 'reparented 'rolled-back) t))
+  "Forget SESSION's contact once EVENT ends it (`romacs-agent--contact-over-p')."
+  (when-let* ((grant (gethash session romacs-agent--contacts))
+              ((romacs-agent--contact-over-p event (car grant) (romacs-agent-settled-p session))))
     (remhash session romacs-agent--contacts)))
 
 (defvar romacs-agent--deferred-state nil

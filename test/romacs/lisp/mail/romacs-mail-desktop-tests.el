@@ -377,42 +377,43 @@ the shown file's, by Message-ID and digest."
 ;; a page read while a query is typed over it, once that is quit.
 (ert-deftest romacs-mail-desktop-home-is-saved-and-not-what-is-typed-over-it ()
   "Over the page, over what is found, over nothing: its window shows it again."
-  (let ((answer (symbol-function 'romacs-mail-desktop-tests--answer)) (romacs-mail-find-live-delay 0) (saved nil))
-    (cl-letf (((symbol-function 'romacs-mail-desktop-tests--answer)
-               (lambda (method params id)
-                 (let ((reply (funcall answer method params id)))
-                   (when (equal method "search") (puthash "total" 3 (gethash "result" reply)))
-                   reply))))
-      (romacs-mail-desktop-tests--with
-        (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
-        (cl-flet ((save () (interactive)
-                    (romacs-mail-tests--wait #'ignore 0.2)
-                    (push (list (buffer-name (window-buffer (minibuffer-selected-window)))
-                                (mapcar #'romacs-mail-desktop-tests--record
-                                        (seq-filter (lambda (buffer) (string-prefix-p "*romacs-mail" (buffer-name buffer))) (buffer-list)))
-                                (plist-get (car (warm-restart--frames)) :state))
-                          saved)))
-          (minibuffer-with-setup-hook (lambda () (local-set-key [f5] #'save))
-            (condition-case nil (execute-kbd-macro (kbd "s <f5> a <f5> C-a C-k <f5> C-g")) (quit nil))))
-        (should (equal (mapcar #'car saved) '("*romacs-mail*" "*romacs-mail-search*" "*romacs-mail*")))
-        (pcase-dolist (`(,_ ,records ,state) saved)
-          (let ((buffers (make-hash-table :test #'equal)))
-            (romacs-mail-desktop-tests--away)
-            (kill-buffer romacs-mail-home-buffer-name)
-            (setq romacs-mail--tag-counts nil)
-            (dolist (record records) (warm-restart--restore-one record nil buffers))
-            (warm-restart--put-frame (selected-frame)
-                                     (cons (car state) (warm-restart--live-tree (cdr state) (warm-restart--names records buffers))))
-            (should-not (warm-restart--activate))
-            (should-not (get-buffer "*romacs-mail-search*"))
-            (should (equal (buffer-name (window-buffer)) romacs-mail-home-buffer-name))
-            (set-buffer (window-buffer))
-            (romacs--run-window-change-functions)
-            ;; Its tags come while the next one is typed.
-            (minibuffer-with-setup-hook (lambda () (local-set-key [f5] (lambda () (interactive) (romacs-mail-tests--wait #'ignore 0.2))))
-              (condition-case nil (execute-kbd-macro (kbd "s <f5> a <f5> C-g")) (quit nil)))
-            (romacs-mail-desktop-tests--settled (current-buffer))
-            (should (equal (romacs-page-selected-name (selected-window)) '(tags "tag:travel")))))))))
+  (romacs-mail-test-buffers--excursion
+    (let ((answer (symbol-function 'romacs-mail-desktop-tests--answer)) (romacs-mail-find-live-delay 0) (saved nil))
+      (cl-letf (((symbol-function 'romacs-mail-desktop-tests--answer)
+                 (lambda (method params id)
+                   (let ((reply (funcall answer method params id)))
+                     (when (equal method "search") (puthash "total" 3 (gethash "result" reply)))
+                     reply))))
+        (romacs-mail-desktop-tests--with
+          (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
+          (cl-flet ((save () (interactive)
+                      (romacs-mail-tests--wait #'ignore 0.2)
+                      (push (list (buffer-name (window-buffer (minibuffer-selected-window)))
+                                  (mapcar #'romacs-mail-desktop-tests--record
+                                          (seq-filter #'romacs-mail-test-buffers--ours-p (buffer-list)))
+                                  (plist-get (car (warm-restart--frames)) :state))
+                            saved)))
+            (minibuffer-with-setup-hook (lambda () (local-set-key [f5] #'save))
+              (condition-case nil (execute-kbd-macro (kbd "s <f5> a <f5> C-a C-k <f5> C-g")) (quit nil))))
+          (should (equal (mapcar #'car saved) '("*romacs-mail*" "*romacs-mail-search*" "*romacs-mail*")))
+          (pcase-dolist (`(,_ ,records ,state) saved)
+            (let ((buffers (make-hash-table :test #'equal)))
+              (romacs-mail-desktop-tests--away)
+              (kill-buffer romacs-mail-home-buffer-name)
+              (setq romacs-mail--tag-counts nil)
+              (dolist (record records) (warm-restart--restore-one record nil buffers))
+              (warm-restart--put-frame (selected-frame)
+                                       (cons (car state) (warm-restart--live-tree (cdr state) (warm-restart--names records buffers))))
+              (should-not (warm-restart--activate))
+              (should-not (get-buffer "*romacs-mail-search*"))
+              (should (equal (buffer-name (window-buffer)) romacs-mail-home-buffer-name))
+              (set-buffer (window-buffer))
+              (romacs--run-window-change-functions)
+              ;; Its tags come while the next one is typed.
+              (minibuffer-with-setup-hook (lambda () (local-set-key [f5] (lambda () (interactive) (romacs-mail-tests--wait #'ignore 0.2))))
+                (condition-case nil (execute-kbd-macro (kbd "s <f5> a <f5> C-g")) (quit nil)))
+              (romacs-mail-desktop-tests--settled (current-buffer))
+              (should (equal (romacs-page-selected-name (selected-window)) '(tags "tag:travel"))))))))))
 
 (ert-deftest romacs-mail-desktop-home-that-was-stopped-waits-for-a-retry ()
   "Repeated quits stop it as it is drawn, and as that is undone: what is said
@@ -570,9 +571,10 @@ of it then stays, whatever is heard, until it is asked for again."
       (should (= (window-point) (point))))))
 
 (ert-deftest romacs-mail-desktop-a-preview-is-not-saved ()
-  (with-temp-buffer
-    (romacs-mail-search-mode)
-    (should-not (romacs-desktop-view-save nil))))
+  (romacs-mail-test-buffers--excursion
+    (with-temp-buffer
+      (romacs-mail-search-mode)
+      (should-not (romacs-desktop-view-save nil)))))
 
 ;;; Tree
 

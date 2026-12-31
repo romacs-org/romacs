@@ -77,15 +77,16 @@
     (should (eq (gethash "smtp" archive) :null))))
 
 (ert-deftest romacs-mail-account-replaces-by-name ()
-  (let ((romacs-mail-accounts nil)
-        (romacs-mail--conn nil))
-    (romacs-mail-account "Work" :address "a@example.org" :name "A")
-    (romacs-mail-account "Home" :address "b@example.org" :name "B")
-    (romacs-mail-account "Work" :address "a2@example.org" :name "A2")
-    (should (= (length romacs-mail-accounts) 2))
-    (should (equal (mapcar #'car romacs-mail-accounts) '("Work" "Home")))
-    (should (equal (plist-get (cdr (assoc "Work" romacs-mail-accounts)) :address)
-                   "a2@example.org"))))
+  (romacs-mail-test-buffers--excursion
+    (let ((romacs-mail-accounts nil)
+          (romacs-mail--conn nil))
+      (romacs-mail-account "Work" :address "a@example.org" :name "A")
+      (romacs-mail-account "Home" :address "b@example.org" :name "B")
+      (romacs-mail-account "Work" :address "a2@example.org" :name "A2")
+      (should (= (length romacs-mail-accounts) 2))
+      (should (equal (mapcar #'car romacs-mail-accounts) '("Work" "Home")))
+      (should (equal (plist-get (cdr (assoc "Work" romacs-mail-accounts)) :address)
+                     "a2@example.org")))))
 
 ;;; Pure formatting, date context, and GNU message reply/forward tests
 
@@ -104,13 +105,12 @@
     (should (eq (lookup-key romacs-mail-show-mode-map "?") #'romacs-mail-show-help))))
 
 (ert-deftest romacs-mail-reply-and-forward-via-message-el ()
-  (let* ((tmp (make-temp-file "rmail-rf-" t))
-         (eml (expand-file-name "orig.eml" tmp))
-         (body-file (expand-file-name "big.txt" tmp))
-         (romacs-mail-accounts '(("Work" :address "work@example.org" :name "Work User")
-                                 ("Home" :address "home@example.net" :name "Home User"))))
-    (unwind-protect
-        (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (let* ((tmp (make-temp-file "rmail-rf-" t)) (eml (expand-file-name "orig.eml" tmp))
+           (body-file (expand-file-name "big.txt" tmp))
+           (romacs-mail-accounts '(("Work" :address "work@example.org" :name "Work User")
+                                   ("Home" :address "home@example.net" :name "Home User"))))
+      (unwind-protect
           (with-temp-file body-file
             (insert "Body from body_file with quote."))
           (with-temp-file eml
@@ -149,45 +149,45 @@
                     (should (string-match-p "Café Notes" (message-fetch-field "subject")))
                     (should (string-match-p "Body from body_file with quote\\." (buffer-string)))
                     (should-not (string-match-p ":null" (buffer-string))))
-                (let ((kill-buffer-query-functions nil)) (kill-buffer fwd-buf))))))
-      (delete-directory tmp t))))
+                (let ((kill-buffer-query-functions nil)) (kill-buffer fwd-buf)))))
+        (delete-directory tmp t)))))
 
 ;; Marking mail read renames its file, also while its body is being decoded.
 (ert-deftest romacs-mail-an-answer-has-the-headers-of-its-file-or-is-none ()
-  (ert-with-temp-directory dir :suffix "-romacs-mail"
-    (let* ((path (file-name-concat dir "a:2,"))
-           (msg (romacs-agent-rpc-object "mail" "x@example.org" "message_id" "x@example.org" "from" "Ann <ann@example.org>"
-                                         "to" "me@example.org" "subject" "S" "body" "Text." "path" path))
-           (decode (symbol-function 'romacs-mail-show-resolve-body)))
-      (with-temp-file path
-        (insert "Message-ID: <x@example.org>\nFrom: Ann <ann@example.org>\nReply-To: list@example.org\nSubject: S\n\nText.\n"))
-      (cl-letf (((symbol-function 'romacs-mail-show-resolve-body)
-                 (lambda (m) (prog1 (funcall decode m) (rename-file path (concat path "S"))))))
-        (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory dir :suffix "-romacs-mail"
+      (let* ((path (file-name-concat dir "a:2,"))
+             (msg (romacs-agent-rpc-object "mail" "x@example.org" "message_id" "x@example.org" "from" "Ann <ann@example.org>"
+                                           "to" "me@example.org" "subject" "S" "body" "Text." "path" path))
+             (decode (symbol-function 'romacs-mail-show-resolve-body)))
+        (with-temp-file path
+          (insert "Message-ID: <x@example.org>\nFrom: Ann <ann@example.org>\nReply-To: list@example.org\nSubject: S\n\nText.\n"))
+        (cl-letf (((symbol-function 'romacs-mail-show-resolve-body)
+                   (lambda (m) (prog1 (funcall decode m) (rename-file path (concat path "S"))))))
           (romacs-mail-reply msg)
           (unwind-protect (should (equal (message-fetch-field "To") "list@example.org"))
-            (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer)))))
-      (let ((buffers (buffer-list)))
-        (should-error (romacs-mail-reply msg) :type 'user-error)
-        (should-error (romacs-mail-forward msg) :type 'user-error)
-        (should (equal buffers (buffer-list)))))))
+            (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer))))
+        (let ((buffers (buffer-list)))
+          (should-error (romacs-mail-reply msg) :type 'user-error)
+          (should-error (romacs-mail-forward msg) :type 'user-error)
+          (should (equal buffers (buffer-list))))))))
 
 ;; Decoded headers are shorter than those of the file.
 (ert-deftest romacs-mail-an-answer-has-nothing-of-the-file-s-own-body ()
-  (ert-with-temp-directory dir :suffix "-romacs-mail"
-    (dolist (file '(("Decoded." . "Content-Type: multipart/mixed; boundary=\"RAW\"\n\n--RAW\nContent-Type: text/plain\n\nRAW text of it.\n--RAW--\n")
-                    ("Decoded." . "Content-Type: text/plain\nContent-Transfer-Encoding: base64\n\nUkFX\n")
-                    ("" . "Content-Type: application/pdf\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename=\"RAW.pdf\"\n\nUkFX\n")
-                    ("" . "\n")))
-      (let* ((path (file-name-concat dir "a:2,S"))
-             (msg (romacs-agent-rpc-object "message_id" "x@example.org" "from" "Άννα <ann@example.org>" "to" "me@example.org"
-                                           "subject" "Γεια" "body" (car file) "path" path)))
-        (write-region (concat "Message-ID: <x@example.org>\nFrom: =?UTF-8?B?zobOvc69zrE=?= <ann@example.org>\n"
-                              "To: me@example.org\nSubject: =?UTF-8?B?zpPOtc65zrE=?=\n" (cdr file))
-                      nil path nil 'silent)
-        (dolist (answer '(romacs-mail-reply romacs-mail-forward))
-          (ert-info ((format "%s %S" answer file))
-            (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory dir :suffix "-romacs-mail"
+      (dolist (file '(("Decoded." . "Content-Type: multipart/mixed; boundary=\"RAW\"\n\n--RAW\nContent-Type: text/plain\n\nRAW text of it.\n--RAW--\n")
+                      ("Decoded." . "Content-Type: text/plain\nContent-Transfer-Encoding: base64\n\nUkFX\n")
+                      ("" . "Content-Type: application/pdf\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename=\"RAW.pdf\"\n\nUkFX\n")
+                      ("" . "\n")))
+        (let* ((path (file-name-concat dir "a:2,S"))
+               (msg (romacs-agent-rpc-object "message_id" "x@example.org" "from" "Άννα <ann@example.org>" "to" "me@example.org"
+                                             "subject" "Γεια" "body" (car file) "path" path)))
+          (write-region (concat "Message-ID: <x@example.org>\nFrom: =?UTF-8?B?zobOvc69zrE=?= <ann@example.org>\n"
+                                "To: me@example.org\nSubject: =?UTF-8?B?zpPOtc65zrE=?=\n" (cdr file))
+                        nil path nil 'silent)
+          (dolist (answer '(romacs-mail-reply romacs-mail-forward))
+            (ert-info ((format "%s %S" answer file))
               (funcall answer msg)
               (unwind-protect
                   (progn
@@ -201,19 +201,20 @@
                 (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer))))))))))
 
 (ert-deftest romacs-mail-an-answer-that-fails-holds-up-no-other ()
-  (let* ((conn (romacs-mail--conn-make))
-         (process (make-pipe-process :name "romacs-mail-test" :noquery t))
-         (debug-on-error nil)
-         said got)
-    (unwind-protect
-        (cl-letf (((symbol-function 'romacs-mail--notify) (lambda (text &rest _) (push text said))))
-          (process-put process 'romacs-mail-conn conn)
-          (puthash 1 (cons "part" (lambda (&rest _) (user-error "No file"))) (romacs-mail--conn-pending conn))
-          (puthash 2 (cons "part" (lambda (result _err) (setq got result))) (romacs-mail--conn-pending conn))
-          (romacs-mail--filter process '("{\"id\":1,\"result\":1}" "{\"id\":2,\"result\":2}"))
-          (should (equal got 2))
-          (should (equal said '("No file"))))
-      (delete-process process))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((conn (romacs-mail--conn-make))
+           (process (make-pipe-process :name "romacs-mail-test" :buffer nil :noquery t))
+           (debug-on-error nil)
+           said got)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-mail--notify) (lambda (text &rest _) (push text said))))
+            (process-put process 'romacs-mail-conn conn)
+            (puthash 1 (cons "part" (lambda (&rest _) (user-error "No file"))) (romacs-mail--conn-pending conn))
+            (puthash 2 (cons "part" (lambda (result _err) (setq got result))) (romacs-mail--conn-pending conn))
+            (romacs-mail--filter process '("{\"id\":1,\"result\":1}" "{\"id\":2,\"result\":2}"))
+            (should (equal got 2))
+            (should (equal said '("No file"))))
+        (delete-process process)))))
 
 (ert-deftest romacs-mail-split-from-reads-what-the-daemon-writes ()
   "The daemon quotes no name, and joins several senders with commas."
@@ -233,83 +234,84 @@
       (should (equal (cons name address) (romacs-mail-split-from from))))))
 
 (ert-deftest romacs-mail-defaults-bind-cx-m-and-agent ()
-  (let ((was romacs-defaults-mode)
-        (orig-key (lookup-key ctl-x-map "m")))
-    (mapc #'custom-reevaluate-setting romacs-defaults--session-options)
-    (unwind-protect
-        (progn
-          (define-key ctl-x-map "m" 'compose-mail)
-          (romacs-defaults-mode 1)
-          (should (eq (lookup-key ctl-x-map "m") #'romacs-mail))
-          (should (eq read-mail-command 'romacs-mail))
-          (should (eq mail-user-agent 'romacs-mail-user-agent))
-          (romacs-defaults-mode -1)
-          (should (eq (lookup-key ctl-x-map "m") 'compose-mail)))
-      (define-key ctl-x-map "m" orig-key)
-      (when was (romacs-defaults-mode 1)))))
+  (romacs-mail-test-buffers--excursion
+    (let ((was romacs-defaults-mode)
+          (orig-key (lookup-key ctl-x-map "m")))
+      (mapc #'custom-reevaluate-setting romacs-defaults--session-options)
+      (unwind-protect
+          (progn
+            (define-key ctl-x-map "m" 'compose-mail)
+            (romacs-defaults-mode 1)
+            (should (eq (lookup-key ctl-x-map "m") #'romacs-mail))
+            (should (eq read-mail-command 'romacs-mail))
+            (should (eq mail-user-agent 'romacs-mail-user-agent))
+            (romacs-defaults-mode -1)
+            (should (eq (lookup-key ctl-x-map "m") 'compose-mail)))
+        (define-key ctl-x-map "m" orig-key)
+        (when was (romacs-defaults-mode 1))))))
 
 ;;; Crypto CRLF, HTML rendering, EPG badge status, and caching tests
 
 (ert-deftest romacs-mail-show-crypto-crlf-cache-and-sig-badge ()
-  (let* ((tmp (make-temp-file "rmail-crypto-" t))
-         (eml (expand-file-name "signed.eml" tmp))
-         (dissect-calls 0)
-         (saw-cr nil))
-    (unwind-protect
-        (progn
-          (with-temp-file eml
-            (set-buffer-multibyte nil)
-            (insert "From: Alice <alice@example.org>\r\n"
-                    "Content-Type: multipart/signed; boundary=\"bnd\"\r\n\r\n"
-                    "--bnd\r\nContent-Type: text/html\r\n\r\n"
-                    "<p>Hello <b>crypto</b></p>\r\n--bnd--\r\n"))
-          (cl-letf (((symbol-function 'mm-dissect-buffer)
-                     (lambda (&rest _)
-                       (setq dissect-calls (1+ dissect-calls))
-                       (when (save-excursion (goto-char (point-min)) (search-forward "\r" nil t))
-                         (setq saw-cr t))
-                       (let ((b (generate-new-buffer " *part*"))
-                             (ctl (propertize "multipart/signed" 'gnus-info "Good signature")))
-                         (with-current-buffer b (insert "<p>Hello <b>crypto</b></p>"))
-                         (list ctl (list b '("text/html") nil nil nil nil nil nil)))))
-                    ((symbol-function 'mm-destroy-parts)
-                     (lambda (h)
-                       (when (and (listp h) (listp (cadr h)) (buffer-live-p (car (cadr h))))
-                         (kill-buffer (car (cadr h)))))))
-            (with-temp-buffer
-              (romacs-mail-show-mode)
-              (let* ((msg (romacs-agent-rpc-object
-                           "id" 99 "from" "Alice <alice@example.org>" "to" "me@example.org"
-                           "subject" "Signed" "date" 1764900100 "tags" ["inbox"]
-                           "path" eml "body" "" "body_file" :null
-                           "encrypted" :false "signed" t "attachments" [])))
-                (setq romacs-mail-show--thread-id 9
-                      romacs-mail-show--messages (list msg)
-                      romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list msg)))
-                (romacs-mail-show--render)
-                (should-not saw-cr)
-                (should (= dissect-calls 1))
-                (should (string-match-p "Hello crypto" (buffer-string)))
-                (should-not (string-match-p "<b>" (buffer-string)))
-                ;; T2: compact inline sig badge (no full-width diagnostic line), full info in help-echo.
-                (should (string-match-p "signed" (buffer-string)))
-                (should-not (string-match-p "Signature:" (buffer-string)))
-                (let ((echo-pos (text-property-not-all (point-min) (point-max) 'help-echo nil)))
-                  (should echo-pos)
-                  (should (string-match-p "Good signature" (get-text-property echo-pos 'help-echo))))
-                ;; Toggling TAB twice uses cache and never re-runs mm-dissect-buffer/gpg.
-                (romacs-mail-show-toggle)
-                (romacs-mail-show-toggle)
-                (should (= dissect-calls 1)))))
-          ;; Verify badge face classification: neutral when unknown, success on good, error on bad.
-          (should (eq (romacs-mail-show--sig-face 'unknown) 'romacs-mail-muted))
-          (should (eq (romacs-mail-show--sig-face 'good) 'success))
-          (should (eq (romacs-mail-show--sig-face 'bad) 'error))
-          (should (eq (romacs-mail-show--classify-sig t "Good") 'bad))
-          (should (eq (romacs-mail-show--classify-sig nil "Bad signature") 'bad))
-          (should (eq (romacs-mail-show--classify-sig nil "Good signature") 'good))
-          (should (eq (romacs-mail-show--classify-sig nil nil) 'unknown)))
-      (delete-directory tmp t))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((tmp (make-temp-file "rmail-crypto-" t)) (eml (expand-file-name "signed.eml" tmp))
+           (dissect-calls 0)
+           (saw-cr nil))
+      (unwind-protect
+          (progn
+            (with-temp-file eml
+              (set-buffer-multibyte nil)
+              (insert "From: Alice <alice@example.org>\r\n"
+                      "Content-Type: multipart/signed; boundary=\"bnd\"\r\n\r\n"
+                      "--bnd\r\nContent-Type: text/html\r\n\r\n"
+                      "<p>Hello <b>crypto</b></p>\r\n--bnd--\r\n"))
+            (cl-letf (((symbol-function 'mm-dissect-buffer)
+                       (lambda (&rest _)
+                         (setq dissect-calls (1+ dissect-calls))
+                         (when (save-excursion (goto-char (point-min)) (search-forward "\r" nil t))
+                           (setq saw-cr t))
+                         (let ((b (generate-new-buffer " *part*"))
+                               (ctl (propertize "multipart/signed" 'gnus-info "Good signature")))
+                           (with-current-buffer b (insert "<p>Hello <b>crypto</b></p>"))
+                           (list ctl (list b '("text/html") nil nil nil nil nil nil)))))
+                      ((symbol-function 'mm-destroy-parts)
+                       (lambda (h)
+                         (when (and (listp h) (listp (cadr h)) (buffer-live-p (car (cadr h))))
+                           (kill-buffer (car (cadr h)))))))
+              (with-temp-buffer
+                (romacs-mail-show-mode)
+                (let* ((msg (romacs-agent-rpc-object
+                             "id" 99 "from" "Alice <alice@example.org>" "to" "me@example.org"
+                             "subject" "Signed" "date" 1764900100 "tags" ["inbox"]
+                             "path" eml "body" "" "body_file" :null
+                             "encrypted" :false "signed" t "attachments" [])))
+                  (setq romacs-mail-show--thread-id 9
+                        romacs-mail-show--messages (list msg)
+                        romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list msg)))
+                  (romacs-mail-show--render)
+                  (should-not saw-cr)
+                  (should (= dissect-calls 1))
+                  (should (string-match-p "Hello crypto" (buffer-string)))
+                  (should-not (string-match-p "<b>" (buffer-string)))
+                  ;; T2: compact inline sig badge (no full-width diagnostic line), full info in help-echo.
+                  (should (string-match-p "signed" (buffer-string)))
+                  (should-not (string-match-p "Signature:" (buffer-string)))
+                  (let ((echo-pos (text-property-not-all (point-min) (point-max) 'help-echo nil)))
+                    (should echo-pos)
+                    (should (string-match-p "Good signature" (get-text-property echo-pos 'help-echo))))
+                  ;; Toggling TAB twice uses cache and never re-runs mm-dissect-buffer/gpg.
+                  (romacs-mail-show-toggle)
+                  (romacs-mail-show-toggle)
+                  (should (= dissect-calls 1)))))
+            ;; Verify badge face classification: neutral when unknown, success on good, error on bad.
+            (should (eq (romacs-mail-show--sig-face 'unknown) 'romacs-mail-muted))
+            (should (eq (romacs-mail-show--sig-face 'good) 'success))
+            (should (eq (romacs-mail-show--sig-face 'bad) 'error))
+            (should (eq (romacs-mail-show--classify-sig t "Good") 'bad))
+            (should (eq (romacs-mail-show--classify-sig nil "Bad signature") 'bad))
+            (should (eq (romacs-mail-show--classify-sig nil "Good signature") 'good))
+            (should (eq (romacs-mail-show--classify-sig nil nil) 'unknown)))
+        (delete-directory tmp t)))))
 
 ;;; Integration tests
 
@@ -414,82 +416,83 @@
                                search-count-before)))))))))))
 
 (ert-deftest romacs-mail-show-collapse-unread-changed-and-part ()
-  (let* ((tmp-dir (make-temp-file "rmail-show" t))
-         (body-file (expand-file-name "big.txt" tmp-dir))
-         (att-file (expand-file-name "doc.txt" tmp-dir))
-         (flagged nil))
-    (unwind-protect
-        (progn
-          (with-temp-file body-file (insert "Loaded from body_file successfully."))
-          (with-temp-file att-file (insert "Attachment content."))
-          (romacs-mail-tests--with-daemon
-              (lambda (method params id)
-                (pcase method
-                  ("show"
-                   (romacs-agent-rpc-result
-                    id (romacs-agent-rpc-object
-                        "messages"
-                        (vector
-                         (romacs-agent-rpc-object
-                          "id" 10 "thread" 1 "mail" "m10@example.org" "message_id" "m10@example.org" "date" 1764900100
-                          "from" "Alice <alice@example.org>" "to" "me@example.org" "cc" ""
-                          "subject" "Thread Topic" "tags" (if flagged ["inbox" "flagged"] ["inbox"]) "path" ""
-                          "body" "First collapsed body." "body_file" :null
-                          "encrypted" :false "signed" :false "attachments" [])
-                         (romacs-agent-rpc-object
-                          "id" 11 "thread" 1 "mail" "m11@example.org" "message_id" "m11@example.org" "date" 1764900200
-                          "from" "Bob <bob@example.org>" "to" "me@example.org" "cc" ""
-                          "subject" "Re: Thread Topic" "tags" ["inbox" "unread"] "path" ""
-                          "body" :null "body_file" body-file
-                          "encrypted" :false "signed" :false
-                          "attachments" (vector (romacs-agent-rpc-object
-                                                 "part" 2 "name" "doc.txt"
-                                                 "type" "text/plain" "size" 19)))))))
-                  ("part"
-                   (romacs-agent-rpc-result id (romacs-agent-rpc-object "path" att-file)))
-                  (_ (romacs-mail-tests--default-handler method params id))))
-            (save-window-excursion
-              (let ((romacs-mail-thread-view 'flat))
-                (romacs-mail-show "m10@example.org"))
-              (let ((buf (get-buffer "*romacs-mail-thread: m10@example.org*")))
-                (should (romacs-mail-tests--wait
-                         (lambda ()
-                           (with-current-buffer buf
-                             (= (length romacs-mail-show--messages) 2)))))
-                ;; Unread removed automatically on open.
-                (should (romacs-mail-tests--wait
-                         (lambda ()
-                           (cl-some (lambda (r)
-                                      (and (equal (car r) "tag")
-                                           (equal (gethash "query" (cadr r)) "id:\"<m11@example.org>\"")
-                                           (equal (gethash "remove" (cadr r)) ["unread"])))
-                                    fake-requests))))
-                (with-current-buffer buf
-                  ;; Msg 10 (read, non-last) is collapsed; msg 11 (unread, last) expanded with body_file.
-                  (should-not (string-match-p "First collapsed body" (buffer-string)))
-                  (should (string-match-p "Loaded from body_file successfully" (buffer-string)))
-                  ;; `changed' event refreshes tags on the open thread buffer!
-                  (setq flagged t)
-                  (fake-send-event "changed" (romacs-agent-rpc-object "threads" [1]))
+  (romacs-mail-test-buffers--excursion
+    (let* ((tmp-dir (make-temp-file "rmail-show" t))
+           (body-file (expand-file-name "big.txt" tmp-dir))
+           (att-file (expand-file-name "doc.txt" tmp-dir))
+           (flagged nil))
+      (unwind-protect
+          (progn
+            (with-temp-file body-file (insert "Loaded from body_file successfully."))
+            (with-temp-file att-file (insert "Attachment content."))
+            (romacs-mail-tests--with-daemon
+                (lambda (method params id)
+                  (pcase method
+                    ("show"
+                     (romacs-agent-rpc-result
+                      id (romacs-agent-rpc-object
+                          "messages"
+                          (vector
+                           (romacs-agent-rpc-object
+                            "id" 10 "thread" 1 "mail" "m10@example.org" "message_id" "m10@example.org" "date" 1764900100
+                            "from" "Alice <alice@example.org>" "to" "me@example.org" "cc" ""
+                            "subject" "Thread Topic" "tags" (if flagged ["inbox" "flagged"] ["inbox"]) "path" ""
+                            "body" "First collapsed body." "body_file" :null
+                            "encrypted" :false "signed" :false "attachments" [])
+                           (romacs-agent-rpc-object
+                            "id" 11 "thread" 1 "mail" "m11@example.org" "message_id" "m11@example.org" "date" 1764900200
+                            "from" "Bob <bob@example.org>" "to" "me@example.org" "cc" ""
+                            "subject" "Re: Thread Topic" "tags" ["inbox" "unread"] "path" ""
+                            "body" :null "body_file" body-file
+                            "encrypted" :false "signed" :false
+                            "attachments" (vector (romacs-agent-rpc-object
+                                                   "part" 2 "name" "doc.txt"
+                                                   "type" "text/plain" "size" 19)))))))
+                    ("part"
+                     (romacs-agent-rpc-result id (romacs-agent-rpc-object "path" att-file)))
+                    (_ (romacs-mail-tests--default-handler method params id))))
+              (save-window-excursion
+                (let ((romacs-mail-thread-view 'flat))
+                  (romacs-mail-show "m10@example.org"))
+                (let ((buf (get-buffer "*romacs-mail-thread: m10@example.org*")))
                   (should (romacs-mail-tests--wait
                            (lambda ()
                              (with-current-buffer buf
-                               (string-match-p "flagged" (buffer-string))))))
-                  ;; Toggle msg 10 expands it.
-                  (goto-char (point-min))
-                  (romacs-mail-point-seen)
-                  (romacs-mail-show-toggle)
-                  (should (string-match-p "First collapsed body" (buffer-string)))
-                  ;; RET on attachment asks `part' and visits returned path.
-                  (let ((pos (text-property-not-all (point-min) (point-max) 'romacs-mail-attachment nil)))
-                    (should pos)
-                    (goto-char pos)
-                    (romacs-mail-point-seen)
-                    (romacs-mail-show-open-or-toggle)
+                               (= (length romacs-mail-show--messages) 2)))))
+                  ;; Unread removed automatically on open.
+                  (should (romacs-mail-tests--wait
+                           (lambda ()
+                             (cl-some (lambda (r)
+                                        (and (equal (car r) "tag")
+                                             (equal (gethash "query" (cadr r)) "id:\"<m11@example.org>\"")
+                                             (equal (gethash "remove" (cadr r)) ["unread"])))
+                                      fake-requests))))
+                  (with-current-buffer buf
+                    ;; Msg 10 (read, non-last) is collapsed; msg 11 (unread, last) expanded with body_file.
+                    (should-not (string-match-p "First collapsed body" (buffer-string)))
+                    (should (string-match-p "Loaded from body_file successfully" (buffer-string)))
+                    ;; `changed' event refreshes tags on the open thread buffer!
+                    (setq flagged t)
+                    (fake-send-event "changed" (romacs-agent-rpc-object "threads" [1]))
                     (should (romacs-mail-tests--wait
-                             (lambda () (get-file-buffer att-file))))
-                    (kill-buffer (get-file-buffer att-file))))))))
-      (delete-directory tmp-dir t))))
+                             (lambda ()
+                               (with-current-buffer buf
+                                 (string-match-p "flagged" (buffer-string))))))
+                    ;; Toggle msg 10 expands it.
+                    (goto-char (point-min))
+                    (romacs-mail-point-seen)
+                    (romacs-mail-show-toggle)
+                    (should (string-match-p "First collapsed body" (buffer-string)))
+                    ;; RET on attachment asks `part' and visits returned path.
+                    (let ((pos (text-property-not-all (point-min) (point-max) 'romacs-mail-attachment nil)))
+                      (should pos)
+                      (goto-char pos)
+                      (romacs-mail-point-seen)
+                      (romacs-mail-show-open-or-toggle)
+                      (should (romacs-mail-tests--wait
+                               (lambda () (get-file-buffer att-file))))
+                      (kill-buffer (get-file-buffer att-file))))))))
+        (delete-directory tmp-dir t)))))
 
 ;; The sender chooses an attachment's name, the reader where it goes.
 ;; The prompt reads a leading ~ and any $ as more than a name.
@@ -504,109 +507,110 @@
   "Names a sender may give, with the file each is saved as in a directory.")
 
 (ert-deftest romacs-mail-attachment-file-stays-in-its-directory ()
-  (ert-with-temp-directory dir
-    :suffix "-rmail"
-    (pcase-dolist (`(,name . ,leaf) romacs-mail-tests--attachment-names)
-      (ert-info (name :prefix "Name: ")
-        (dolist (dest (list dir (directory-file-name dir)))
-          (should (equal (romacs-mail-attachment-file name dest) (concat dir leaf))))
-        ;; A file the reader names is that file.
-        (should (equal (romacs-mail-attachment-file name (concat dir "mine")) (concat dir "mine")))
-        (should (equal (romacs-mail-attachment-file name "/") (concat "/" leaf)))
-        (should-not (file-remote-p (romacs-mail-attachment-file name "/")))))))
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory dir :suffix "-rmail"
+      (pcase-dolist (`(,name . ,leaf) romacs-mail-tests--attachment-names)
+        (ert-info (name :prefix "Name: ")
+          (dolist (dest (list dir (directory-file-name dir)))
+            (should (equal (romacs-mail-attachment-file name dest) (concat dir leaf))))
+          ;; A file the reader names is that file.
+          (should (equal (romacs-mail-attachment-file name (concat dir "mine")) (concat dir "mine")))
+          (should (equal (romacs-mail-attachment-file name "/") (concat "/" leaf)))
+          (should-not (file-remote-p (romacs-mail-attachment-file name "/"))))))))
 
 (ert-deftest romacs-mail-attachment-file-is-no-directory ()
-  (ert-with-temp-directory root
-    :suffix "-rmail"
-    (let ((dir (concat root "in/")) (elsewhere (concat root "elsewhere")))
-      (make-directory dir)
-      (make-directory elsewhere)
-      (make-symbolic-link elsewhere (concat dir "link"))
-      (make-directory (concat dir "sub"))
-      (dolist (name '("link" "sub"))
-        ;; The directory, or what the prompt offered, unchanged.
-        (dolist (dest (list dir (concat dir name)))
-          (should-error (romacs-mail-attachment-file name dest) :type 'user-error))
-        ;; A slash says the directory is meant.
-        (should (equal (romacs-mail-attachment-file name (concat dir name "/")) (concat dir name "/" name)))))))
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory root :suffix "-rmail"
+      (let ((dir (concat root "in/")) (elsewhere (concat root "elsewhere")))
+        (make-directory dir)
+        (make-directory elsewhere)
+        (make-symbolic-link elsewhere (concat dir "link"))
+        (make-directory (concat dir "sub"))
+        (dolist (name '("link" "sub"))
+          ;; The directory, or what the prompt offered, unchanged.
+          (dolist (dest (list dir (concat dir name)))
+            (should-error (romacs-mail-attachment-file name dest) :type 'user-error))
+          ;; A slash says the directory is meant.
+          (should (equal (romacs-mail-attachment-file name (concat dir name "/")) (concat dir name "/" name))))))))
 
 (ert-deftest romacs-mail-save-attachment-offers-the-name-it-saves ()
-  (ert-with-temp-directory dir
-    :suffix "-rmail"
-    (pcase-dolist (`(,name . ,leaf) romacs-mail-tests--attachment-names)
-      (ert-info (name :prefix "Name: ")
-        (cl-letf (((symbol-function 'completing-read)
-                   (lambda (_prompt _table &optional _pred _match initial &rest _)
-                     (if (consp initial) (car initial) initial)))
-                  (default-directory dir) (use-dialog-box nil))
-          (should (equal (expand-file-name
-                          (read-file-name "Save to: " nil nil nil (romacs-mail-attachment-name name)))
-                         (concat dir leaf))))))))
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory dir :suffix "-rmail"
+      (pcase-dolist (`(,name . ,leaf) romacs-mail-tests--attachment-names)
+        (ert-info (name :prefix "Name: ")
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_prompt _table &optional _pred _match initial &rest _)
+                       (if (consp initial) (car initial) initial)))
+                    (default-directory dir) (use-dialog-box nil))
+            (should (equal (expand-file-name
+                            (read-file-name "Save to: " nil nil nil (romacs-mail-attachment-name name)))
+                           (concat dir leaf)))))))))
 
 (ert-deftest romacs-mail-save-attachment-tells-parts-of-one-name-apart ()
   "The part asked for is the one chosen, and a name that looks numbered is its own."
-  (let* ((msg (romacs-agent-rpc-object
-               "id" 1 "mail" "m1@example.org" "attachments"
-               (vconcat (seq-map-indexed (lambda (name i) (romacs-agent-rpc-object "name" name "part" (+ i 2)))
-                                         '("a.png" "a.png" "a.png (2)")))))
-         (offered nil) (asked nil) (names nil))
-    (cl-letf (((symbol-function 'romacs-mail--with-message) (lambda (fn &rest _) (funcall fn msg)))
-              ((symbol-function 'read-file-name)
-               (lambda (_prompt &optional _dir _default _match initial &rest _) (push initial names) "/nowhere/a"))
-              ((symbol-function 'romacs-mail-request)
-               (lambda (_method params &rest _) (push (gethash "part" params) asked))))
-      (dotimes (i 3)
-        (cl-letf (((symbol-function 'completing-read)
-                   (lambda (_prompt table &rest _)
-                     (setq offered (all-completions "" table))
-                     (nth i offered))))
-          (romacs-mail-save-attachment))))
-    (should (equal offered (delete-dups (copy-sequence offered))))
-    (should (equal (reverse asked) '(2 3 4)))
-    (should (equal (reverse names) '("a.png" "a.png" "a.png (2)")))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((msg (romacs-agent-rpc-object
+                 "id" 1 "mail" "m1@example.org" "attachments"
+                 (vconcat (seq-map-indexed (lambda (name i) (romacs-agent-rpc-object "name" name "part" (+ i 2)))
+                                           '("a.png" "a.png" "a.png (2)")))))
+           (offered nil) (asked nil) (names nil))
+      (cl-letf (((symbol-function 'romacs-mail--with-message) (lambda (fn &rest _) (funcall fn msg)))
+                ((symbol-function 'read-file-name)
+                 (lambda (_prompt &optional _dir _default _match initial &rest _) (push initial names) "/nowhere/a"))
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (_method params &rest _) (push (gethash "part" params) asked))))
+        (dotimes (i 3)
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_prompt table &rest _)
+                       (setq offered (all-completions "" table))
+                       (nth i offered))))
+            (romacs-mail-save-attachment))))
+      (should (equal offered (delete-dups (copy-sequence offered))))
+      (should (equal (reverse asked) '(2 3 4)))
+      (should (equal (reverse names) '("a.png" "a.png" "a.png (2)"))))))
 
 (ert-deftest romacs-mail-save-attachment-takes-any-answer-of-the-prompt ()
   "Its name in another case is the attachment, and no name is none."
-  (let ((msg (romacs-agent-rpc-object
-              "id" 1 "mail" "m1@example.org" "attachments"
-              (vector (romacs-agent-rpc-object "name" "a.png" "part" 2) (romacs-agent-rpc-object "name" "b.png" "part" 3))))
-        (noninteractive nil) (completion-ignore-case nil))
-    (cl-letf (((symbol-function 'romacs-mail--with-message) (lambda (fn &rest _) (funcall fn msg)))
-              ((symbol-function 'read-file-name)
-               (lambda (_prompt &optional _dir _default _match initial &rest _) (throw 'saved initial))))
-      (pcase-dolist (`(,typed . ,saved) '(("b.png" . "b.png") ("B.PNG" . "b.png") ("" . none)))
-        (ert-info ((format "%S" typed))
-          (should (equal saved (condition-case nil
-                                   (catch 'saved
-                                     (execute-kbd-macro (vconcat [?\M-x] "romacs-mail-save-attachment\r" typed "\r")))
-                                 (user-error 'none)))))))))
+  (romacs-mail-test-buffers--excursion
+    (let ((msg (romacs-agent-rpc-object
+                "id" 1 "mail" "m1@example.org" "attachments"
+                (vector (romacs-agent-rpc-object "name" "a.png" "part" 2) (romacs-agent-rpc-object "name" "b.png" "part" 3))))
+          (noninteractive nil) (completion-ignore-case nil))
+      (cl-letf (((symbol-function 'romacs-mail--with-message) (lambda (fn &rest _) (funcall fn msg)))
+                ((symbol-function 'read-file-name)
+                 (lambda (_prompt &optional _dir _default _match initial &rest _) (throw 'saved initial))))
+        (pcase-dolist (`(,typed . ,saved) '(("b.png" . "b.png") ("B.PNG" . "b.png") ("" . none)))
+          (ert-info ((format "%S" typed))
+            (should (equal saved (condition-case nil
+                                     (catch 'saved
+                                       (execute-kbd-macro (vconcat [?\M-x] "romacs-mail-save-attachment\r" typed "\r")))
+                                   (user-error 'none))))))))))
 
 (ert-deftest romacs-mail-save-attachment-stays-in-the-chosen-directory ()
-  (ert-with-temp-directory root
-    :suffix "-rmail"
-    (let* ((dir (file-name-as-directory (expand-file-name "in" root)))
-           (part (expand-file-name "part" root))
-           (victim (expand-file-name "victim" root))
-           (inhibit-message t) (offered nil))
-      (make-directory dir)
-      (write-region "sent" nil part nil 'silent)
-      (write-region "mine" nil victim nil 'silent)
-      (cl-letf (((symbol-function 'romacs-mail--with-message)
-                 (lambda (fn)
-                   (funcall fn (romacs-agent-rpc-object
-                                "id" 1 "attachments"
-                                (vector (romacs-agent-rpc-object "name" "../victim" "part" 2))))))
-                ((symbol-function 'read-file-name)
-                 (lambda (_prompt &optional _dir _default _match initial &rest _)
-                   (setq offered initial)
-                   dir))
-                ((symbol-function 'romacs-mail-request)
-                 (lambda (_method _params callback &rest _)
-                   (funcall callback (romacs-agent-rpc-object "path" part) nil))))
-        (romacs-mail-save-attachment))
-      (should (equal offered "victim"))
-      (should (equal (with-temp-buffer (insert-file-contents victim) (buffer-string)) "mine"))
-      (should (equal (with-temp-buffer (insert-file-contents (concat dir "victim")) (buffer-string)) "sent")))))
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory root :suffix "-rmail"
+      (let* ((dir (file-name-as-directory (expand-file-name "in" root)))
+             (part (expand-file-name "part" root)) (victim (expand-file-name "victim" root))
+             (inhibit-message t) (offered nil))
+        (make-directory dir)
+        (write-region "sent" nil part nil 'silent)
+        (write-region "mine" nil victim nil 'silent)
+        (cl-letf (((symbol-function 'romacs-mail--with-message)
+                   (lambda (fn)
+                     (funcall fn (romacs-agent-rpc-object
+                                  "id" 1 "attachments"
+                                  (vector (romacs-agent-rpc-object "name" "../victim" "part" 2))))))
+                  ((symbol-function 'read-file-name)
+                   (lambda (_prompt &optional _dir _default _match initial &rest _)
+                     (setq offered initial)
+                     dir))
+                  ((symbol-function 'romacs-mail-request)
+                   (lambda (_method _params callback &rest _)
+                     (funcall callback (romacs-agent-rpc-object "path" part) nil))))
+          (romacs-mail-save-attachment))
+        (should (equal offered "victim"))
+        (should (equal (with-temp-buffer (insert-file-contents victim) (buffer-string)) "mine"))
+        (should (equal (with-temp-buffer (insert-file-contents (concat dir "victim")) (buffer-string)) "sent"))))))
 
 (defun romacs-mail-tests--draft-failure (draft)
   "Return what the header line of DRAFT says of its failure, or nil."
@@ -654,18 +658,10 @@
           (romacs-agent-rpc-send
            fake-peer
            (romacs-agent-rpc-error req-id -32000 "smtp" "550 Rejected"))
-          (should (romacs-mail-tests--wait
-                   (lambda ()
-                     (and (cl-some (lambda (x) (and (equal (car x) "Send failed · draft kept")
-                                                    (eq (cdr x) 'error)))
-                                   fake-toasts)
-                          (cl-some (lambda (b)
-                                     (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
-                                   (buffer-list))))))
-          (setq draft (cl-find-if (lambda (b)
-                                    (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
-                                  (buffer-list)))
-          (should draft)
+          (should (romacs-mail-tests--wait (lambda () (plist-get romacs-mail-send--last-failed :buffer))))
+          (should (member '("Send failed · draft kept" . error) fake-toasts))
+          (setq draft (plist-get romacs-mail-send--last-failed :buffer))
+          (should (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name draft)))
           (with-current-buffer draft
             (should (derived-mode-p 'message-mode))
             (should (string-match-p "Send failed: 550 Rejected" (or header-line-format "")))
@@ -711,15 +707,14 @@
 
 ;; One send can run inside another, as while a signature is awaited.
 (ert-deftest romacs-mail-send-keeps-each-draft-its-own ()
-  (ert-with-temp-directory dir
-    :suffix "-rmail"
-    (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
-          (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
-          (message-confirm-send nil) (message-kill-buffer-on-exit nil)
-          (inhibit-message t) (drafts nil))
-      (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool)
-                 (lambda (_spool _from draft &rest _) (push draft drafts))))
-        (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory dir :suffix "-rmail"
+      (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+            (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+            (message-confirm-send nil) (message-kill-buffer-on-exit nil)
+            (inhibit-message t) (drafts nil))
+        (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool)
+                   (lambda (_spool _from draft &rest _) (push draft drafts))))
           (let* ((compose (lambda (body)
                             (romacs-mail-compose "a@example.org" "s")
                             (message-goto-body)
@@ -743,40 +738,39 @@
 
 ;; A package can send without `message-send', and look at the mark after.
 (ert-deftest romacs-mail-message-marks-each-send-once ()
-  (dolist (send (list #'message-send-mail (lambda () (message-send-via-mail nil))))
-    (with-temp-buffer
-      (insert "From: me@example.org\nTo: a@example.org\nSubject: s\n" mail-header-separator "\nbody\n")
-      (message-mode)
-      (cl-letf (((symbol-function 'message--send-mail-maybe-partially) #'ignore))
-        (funcall send))
-      (should (equal message-sent-message-via '(mail))))))
+  (romacs-mail-test-buffers--excursion
+    (dolist (send (list #'message-send-mail (lambda () (message-send-via-mail nil))))
+      (with-temp-buffer
+        (insert "From: me@example.org\nTo: a@example.org\nSubject: s\n" mail-header-separator "\nbody\n")
+        (message-mode)
+        (cl-letf (((symbol-function 'message--send-mail-maybe-partially) #'ignore))
+          (funcall send))
+        (should (equal message-sent-message-via '(mail)))))))
 
 ;; A failed message can go again from its file or from its reopened draft.
 (ert-deftest romacs-mail-send-retries-a-failed-message-once ()
-  (dolist (retry '(resend draft agent))
-    (pcase-dolist (`(,kind ,refused) '(("smtp" nil) ("smtp" t) ("unconfirmed" nil) ("unconfirmed" t)))
-      (ert-info ((format "%s after %s, refused: %s" retry kind refused))
-        (ert-with-temp-directory dir
-          :suffix "-rmail"
-          (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
-                 (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
-                 (romacs-mail--conn (romacs-mail--conn-make))
-                 (romacs-mail-send--last-failed nil)
-                 (message-confirm-send nil) (message-kill-buffer-on-exit nil)
-                 (inhibit-message t) (sent nil) (asked 0) (answer nil))
-            (setf (romacs-mail--conn-hello romacs-mail--conn)
-                  (romacs-agent-rpc-object "capabilities" ["send" "sent_copy_error"]))
-            (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
-                      ((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) answer))
-                      ((symbol-function 'romacs-mail-request)
-                       (lambda (_method params callback &optional admit)
-                         (when (or (null admit) (funcall admit))
-                           (push (cons (gethash "path" params) callback) sent)))))
-              (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (dolist (retry '(resend draft agent))
+      (pcase-dolist (`(,kind ,refused) '(("smtp" nil) ("smtp" t) ("unconfirmed" nil) ("unconfirmed" t)))
+        (ert-info ((format "%s after %s, refused: %s" retry kind refused))
+          (ert-with-temp-directory dir :suffix "-rmail"
+            (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+                   (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+                   (romacs-mail--conn (romacs-mail--conn-make)) (romacs-mail-send--last-failed nil)
+                   (message-confirm-send nil) (message-kill-buffer-on-exit nil)
+                   (inhibit-message t) (sent nil) (asked 0) (answer nil))
+              (setf (romacs-mail--conn-hello romacs-mail--conn)
+                    (romacs-agent-rpc-object "capabilities" ["send" "sent_copy_error"]))
+              (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+                        ((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) answer))
+                        ((symbol-function 'romacs-mail-request)
+                         (lambda (_method params callback &optional admit)
+                           (when (or (null admit) (funcall admit))
+                             (push (cons (gethash "path" params) callback) sent)))))
                 (romacs-mail-compose "a@example.org" "s")
                 (message-send-and-exit)
                 (funcall (cdar sent) nil (romacs-mail--error kind "why"))
-                (let* ((draft (plist-get romacs-mail-send--last-failed :buffer))
+                (let* ((noninteractive nil) (draft (plist-get romacs-mail-send--last-failed :buffer))
                        (unsure (equal kind "unconfirmed"))
                        (failure (if unsure "Maybe sent" "Send failed: why")))
                   (should (buffer-live-p draft))
@@ -830,43 +824,43 @@
                   (with-current-buffer draft (goto-char (point-max)) (insert "more"))
                   (if refused (funcall (cdar sent) nil (romacs-mail--error "unavailable" "gone"))
                     (funcall (cdar sent) (romacs-agent-rpc-object "message_id" "<1@example.org>") nil))
-                  (should (equal (romacs-mail-tests--draft-failure draft) (and refused failure)))
-                  (let ((next (plist-get romacs-mail-send--last-failed :buffer)))
-                    (mapc #'kill-buffer (delq nil (list draft next)))))))))))))
+                  (should (equal (romacs-mail-tests--draft-failure draft) (and refused failure))))))))))))
 
 ;; What is asked can wait, and the message can go again meanwhile.
 (ert-deftest romacs-mail-resend-sends-nothing-gone-while-it-asked ()
-  (let ((sent nil) (inhibit-message t)
-        (romacs-mail-send--last-failed
-         (list :spool (locate-library "romacs-mail") :from "me@example.org" :unconfirmed "why")))
-    (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (setq romacs-mail-send--last-failed nil) t))
-              ((symbol-function 'romacs-mail-send--dispatch-spool) (lambda (&rest args) (push args sent))))
-      (should-error (romacs-mail-resend) :type 'user-error)
-      (should-not sent))))
+  (romacs-mail-test-buffers--excursion
+    (let ((sent nil) (inhibit-message t)
+          (romacs-mail-send--last-failed
+           (list :spool (locate-library "romacs-mail") :from "me@example.org" :unconfirmed "why")))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (setq romacs-mail-send--last-failed nil) t))
+                ((symbol-function 'romacs-mail-send--dispatch-spool) (lambda (&rest args) (push args sent))))
+        (should-error (romacs-mail-resend) :type 'user-error)
+        (should-not sent)))))
 
 (ert-deftest romacs-mail-send-ties-each-draft-to-its-own-failure ()
-  (let* ((romacs-mail-send--last-failed nil) (inhibit-message t) (drafts nil)
-         (fail (lambda (spool)
-                 (romacs-mail-send--failed (list :spool spool :from "me@example.org" :draft spool)
-                                           (romacs-mail--error "unavailable" "why")))))
-    (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
-              ((symbol-function 'romacs-mail-send--reopen-draft)
-               (lambda (text &rest _)
-                 ;; The second message fails while the first one's draft opens.
-                 (when (equal text "first") (funcall fail "second"))
-                 (let ((buf (generate-new-buffer text)))
-                   (with-current-buffer buf (message-mode))
-                   (push (cons text buf) drafts)
-                   buf))))
-      (funcall fail "first"))
-    (unwind-protect
-        (progn
-          (should (equal (plist-get romacs-mail-send--last-failed :spool) "second"))
-          (should (eq (plist-get romacs-mail-send--last-failed :buffer)
-                      (alist-get "second" drafts nil nil #'equal)))
-          (romacs-mail-send-forget-failed (alist-get "first" drafts nil nil #'equal))
-          (should romacs-mail-send--last-failed))
-      (mapc (lambda (draft) (kill-buffer (cdr draft))) drafts))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((romacs-mail-send--last-failed nil) (inhibit-message t) (drafts nil)
+           (fail (lambda (spool)
+                   (romacs-mail-send--failed (list :spool spool :from "me@example.org" :draft spool)
+                                             (romacs-mail--error "unavailable" "why")))))
+      (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+                ((symbol-function 'romacs-mail-send--reopen-draft)
+                 (lambda (text &rest _)
+                   ;; The second message fails while the first one's draft opens.
+                   (when (equal text "first") (funcall fail "second"))
+                   (let ((buf (generate-new-buffer text)))
+                     (with-current-buffer buf (message-mode))
+                     (push (cons text buf) drafts)
+                     buf))))
+        (funcall fail "first"))
+      (unwind-protect
+          (progn
+            (should (equal (plist-get romacs-mail-send--last-failed :spool) "second"))
+            (should (eq (plist-get romacs-mail-send--last-failed :buffer)
+                        (alist-get "second" drafts nil nil #'equal)))
+            (romacs-mail-send-forget-failed (alist-get "first" drafts nil nil #'equal))
+            (should romacs-mail-send--last-failed))
+        (mapc (lambda (draft) (kill-buffer (cdr draft))) drafts)))))
 
 ;; The server took the message: only its Sent copy failed.
 (ert-deftest romacs-mail-send-offers-no-resend-of-accepted-mail ()
@@ -888,7 +882,8 @@
         (should (romacs-mail-tests--wait (lambda () (eq (cdar fake-toasts) 'warning))))
         (should (string-prefix-p "Sent, but no copy" (caar fake-toasts)))
         (should-not (cl-some (lambda (toast) (eq (cdr toast) 'error)) fake-toasts))
-        (should-not (cl-some (lambda (b) (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
+        (should-not (cl-some (lambda (b) (and (romacs-mail-test-buffers--ours-p b)
+                                              (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b))))
                              (buffer-list)))
         (should-error (romacs-mail-resend) :type 'user-error)
         (with-current-buffer (messages-buffer)
@@ -901,16 +896,16 @@
         (should (= (file-modes (romacs-mail-unsaved-dir)) #o700))))))
 
 (ert-deftest romacs-mail-send-names-the-outbox-when-it-cannot-move-the-message ()
-  (let* ((dir (make-temp-file "rmail-unsaved-" t))
-         (spool (expand-file-name "msg.eml" dir))
-         (blocked (expand-file-name "file" dir))
-         (process-environment (cons (concat "XDG_DATA_HOME=" blocked) process-environment)))
-    (unwind-protect
-        (progn
-          (dolist (file (list spool blocked)) (with-temp-file file (insert "x")))
-          (should (equal (romacs-mail-send-keep-unsaved spool "no space") spool))
-          (should (file-exists-p spool)))
-      (delete-directory dir t))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((dir (make-temp-file "rmail-unsaved-" t)) (spool (expand-file-name "msg.eml" dir))
+           (blocked (expand-file-name "file" dir))
+           (process-environment (cons (concat "XDG_DATA_HOME=" blocked) process-environment)))
+      (unwind-protect
+          (progn
+            (dolist (file (list spool blocked)) (with-temp-file file (insert "x")))
+            (should (equal (romacs-mail-send-keep-unsaved spool "no space") spool))
+            (should (file-exists-p spool)))
+        (delete-directory dir t)))))
 
 ;; No answer is no refusal: the message may be with its reader.
 (ert-deftest romacs-mail-send-without-an-answer-may-have-been-sent ()
@@ -928,9 +923,10 @@
           (with-temp-file spool (insert "Subject: s\n\nbody\n"))
           (save-window-excursion
             (romacs-mail-send--dispatch-spool spool "me@example.org" "To: a@example.org\n\ndraft")
-            (should (romacs-mail-tests--wait (lambda () (get-buffer "*romacs-mail-failed-draft*"))))
+            (should (romacs-mail-tests--wait (lambda () (plist-get romacs-mail-send--last-failed :buffer))))
             (should (equal (car fake-toasts) '("May have been sent · draft kept" . error)))
-            (with-current-buffer "*romacs-mail-failed-draft*"
+            (with-current-buffer (plist-get romacs-mail-send--last-failed :buffer)
+              (should (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name)))
               (should (string-match-p "Maybe sent" header-line-format))
               (should-not (string-match-p "Send failed" header-line-format))
               (should (string-match-p "draft" (buffer-string))))
@@ -985,21 +981,20 @@
 
 ;; Signing waits, and what the daemon says of an earlier send then only the draft is told.
 (ert-deftest romacs-mail-send-takes-an-answer-that-comes-as-it-encodes ()
-  (pcase-dolist (`(,before ,meanwhile ,says) '((nil "unconfirmed" "Maybe sent") ("unconfirmed" nil "Send failed: why")))
-    (ert-with-temp-directory dir
-      :suffix "-rmail"
-      (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
-             (romacs-mail--conn (romacs-mail--conn-make)) (romacs-mail-send--last-failed nil)
-             (message-confirm-send nil) (inhibit-message t) (sent nil)
-             (encode (symbol-function 'message-encode-message-body)))
-        (setf (romacs-mail--conn-hello romacs-mail--conn)
-              (romacs-agent-rpc-object "capabilities" ["send" "sent_copy_error"]))
-        (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore) ((symbol-function 'y-or-n-p) #'always)
-                  ((symbol-function 'romacs-mail-request) (lambda (_method _params callback) (push callback sent))))
-          (cl-flet ((answer (kind)
-                      (if kind (funcall (car sent) nil (romacs-mail--error kind "why"))
-                        (funcall (car sent) (romacs-agent-rpc-object "message_id" "<1@example.org>") nil))))
-            (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (pcase-dolist (`(,before ,meanwhile ,says) '((nil "unconfirmed" "Maybe sent") ("unconfirmed" nil "Send failed: why")))
+      (ert-with-temp-directory dir :suffix "-rmail"
+        (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+               (romacs-mail--conn (romacs-mail--conn-make)) (romacs-mail-send--last-failed nil)
+               (message-confirm-send nil) (inhibit-message t) (sent nil)
+               (encode (symbol-function 'message-encode-message-body)))
+          (setf (romacs-mail--conn-hello romacs-mail--conn)
+                (romacs-agent-rpc-object "capabilities" ["send" "sent_copy_error"]))
+          (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore) ((symbol-function 'y-or-n-p) #'always)
+                    ((symbol-function 'romacs-mail-request) (lambda (_method _params callback) (push callback sent))))
+            (cl-flet ((answer (kind)
+                        (if kind (funcall (car sent) nil (romacs-mail--error kind "why"))
+                          (funcall (car sent) (romacs-agent-rpc-object "message_id" "<1@example.org>") nil))))
               (romacs-mail-compose "a@example.org" "s" '(("From" . "me@example.org")))
               (let ((draft (current-buffer)))
                 (message-send)
@@ -1024,10 +1019,10 @@
                   (should (= count (length (directory-files-recursively dir "\\.eml\\'")))))))))))))
 
 (ert-deftest romacs-mail-send-says-nothing-is-done-before-the-daemon-does ()
-  (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool) #'ignore)
-            ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
-            (message-confirm-send nil) (from (with-current-buffer (messages-buffer) (point-max))))
-    (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool) #'ignore)
+              ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
+              (message-confirm-send nil) (from (with-current-buffer (messages-buffer) (point-max))))
       (romacs-mail-compose "a@example.org" "s" '(("From" . "me@example.org")))
       (message-send)
       (should-not (string-search "done" (with-current-buffer (messages-buffer) (buffer-substring from (point-max)))))
@@ -1174,13 +1169,13 @@
           (should (= asked 2)))))))
 
 (ert-deftest romacs-mail-show-refits-its-own-windows-alone ()
-  (should-not (seq-some (lambda (f) (and (symbolp f) (string-prefix-p "romacs-mail" (symbol-name f))))
-                        (default-value 'window-size-change-functions)))
-  (let ((drawn 0) (width 80))
-    (cl-letf (((symbol-function 'romacs-mail-show--render)
-               (lambda (&rest _) (setq drawn (1+ drawn) romacs-mail-show--last-width width)))
-              ((symbol-function 'romacs-mail-show--window-width) (lambda () width)))
-      (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (should-not (seq-some (lambda (f) (and (symbolp f) (string-prefix-p "romacs-mail" (symbol-name f))))
+                          (default-value 'window-size-change-functions)))
+    (let ((drawn 0) (width 80))
+      (cl-letf (((symbol-function 'romacs-mail-show--render)
+                 (lambda (&rest _) (setq drawn (1+ drawn) romacs-mail-show--last-width width)))
+                ((symbol-function 'romacs-mail-show--window-width) (lambda () width)))
         (with-temp-buffer
           (romacs-mail-show-mode)
           (setq romacs-mail-show--messages (list (make-hash-table)) romacs-mail-show--last-width 80)
@@ -1197,7 +1192,7 @@
 
 ;; Defect: each of two windows has the message cut to itself, the last one winning.
 (ert-deftest romacs-mail-show-is-cut-to-its-narrowest-window ()
-  (save-window-excursion
+  (romacs-mail-test-buffers--excursion
     (delete-other-windows)
     (with-temp-buffer
       (set-window-buffer nil (current-buffer))
@@ -1209,7 +1204,7 @@
 
 ;; Defect: a hidden frame's window was left out, and showing it again refits nothing.
 (ert-deftest romacs-mail-show-is-cut-to-a-hidden-frames-window-too ()
-  (save-window-excursion
+  (romacs-mail-test-buffers--excursion
     (with-temp-buffer
       (let* ((buffer (current-buffer)) (frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 40) (height . 10)))))
         (unwind-protect
@@ -1291,152 +1286,152 @@
 
 (ert-deftest romacs-mail-ui-review-r1-contracts ()
   "Verify B1, B2/H1/H2, L1/L2, T1/T2 and X1 UI review contracts."
-  ;; L1: query tags + state tags hidden, remaining user tags sorted whole with +N overflow.
-  (should (equal (romacs-mail-find-query-tags "tag:inbox and tag:work") '("inbox" "work")))
-  (let* ((hidden (romacs-mail-search--hidden-tags "tag:inbox"))
-         (tags-str (substring-no-properties
-                    (romacs-mail-format-tags-bounded
-                     '("inbox" "unread" "flagged" "replied" "zeta" "alpha" "beta") hidden 16))))
-    (should-not (string-match-p "inbox\\|unread\\|flagged\\|replied" tags-str))
-    (should (string-match-p "• alpha" tags-str))
-    ;; No room for zeta: beta gives way so the rest is counted, never lost.
-    (should (string-match-p " alpha +\\+2\\'" tags-str)))
-  ;; Too narrow for a chip: a count, else nothing.
-  (should (equal (substring-no-properties (romacs-mail-format-tags-bounded '("alpha" "beta") nil 6)) "+2"))
-  (should (equal (romacs-mail-format-tags-bounded '("alpha" "beta") nil 1) ""))
-  ;; Round 2 #3: narrow thread header drops whole key+label pairs (no bare "r").
-  (let ((hdr (with-temp-buffer
-               (romacs-mail-show-mode)
-               (substring-no-properties
-                (romacs-mail-show--header-line
-                 "[PATCH] Emacs hermes chat: open the command menu with /" 70)))))
-    (should-not (string-match-p "· r\\'" hdr))
-    ;; U4: a long subject gives up its end, with `…', so hints still show.
-    (should (string-match-p "…   RET open or fold" hdr)))
-  ;; One state glyph after a space, a compact date, authors truncated with
-  ;; …, subject anchored via :align-to.
-  (let* ((row (romacs-mail-search--format-row
-               '(7 1764900300 "🎉 Huge celebration subject line that is quite long"
-                   "TikTok For Business Marketing" 3 1 "inbox unread flagged replied work" 1 "m7@example.org")
-               7 '("inbox" "unread" "flagged" "replied" "attachment") 90 nil))
-         (state (aref row 1))
-         (authors (substring-no-properties (aref row 3)))
-         (subj (aref row 4))
-         (meta (aref row 6)))
-    (should (= (string-width state) 5))
-    (should (equal (substring state 0 1) " "))
-    (should (<= (string-width (aref row 2)) 6))
-    (should (<= (string-width authors) 23))
-    (should (string-suffix-p "…" authors))
-    (should (equal (list (aref row 0) (plist-get meta :thread)) '(7 "m7@example.org")))
-    (should (string-match-p "• work\\'" (substring-no-properties subj)))
-    (let ((disp-pos (text-property-not-all 0 (length subj) 'display nil subj)))
-      (should disp-pos)
-      (should (equal (get-text-property disp-pos 'display subj)
-                     `(space :align-to ,romacs-mail-search--subject-col)))))
-  ;; While the index is built its line says how far, with a mark; what is selected stays after.
-  (let ((romacs-mail--conn
-         (romacs-mail--conn-make
-          :status
-          (romacs-agent-rpc-object
-           "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
-           "index" (romacs-agent-rpc-object "messages" 0 "threads" 0
-                                            "indexing" (romacs-agent-rpc-object "done" 50 "total" 200))))))
-    (with-temp-buffer
-      (romacs-mail-home-mode)
-      (romacs-mail-home--draw)
-      (should (member '(search summary "indexing 50/200 files" nil) (romacs-page-items)))
-      (let ((at (romacs-page--find '(search summary))))
-        (should (get-text-property at 'romacs-film)))
-      (setf (romacs-mail--conn-status romacs-mail--conn)
+  (romacs-mail-test-buffers--excursion
+    ;; L1: query tags + state tags hidden, remaining user tags sorted whole with +N overflow.
+    (should (equal (romacs-mail-find-query-tags "tag:inbox and tag:work") '("inbox" "work")))
+    (let* ((hidden (romacs-mail-search--hidden-tags "tag:inbox"))
+           (tags-str (substring-no-properties
+                      (romacs-mail-format-tags-bounded
+                       '("inbox" "unread" "flagged" "replied" "zeta" "alpha" "beta") hidden 16))))
+      (should-not (string-match-p "inbox\\|unread\\|flagged\\|replied" tags-str))
+      (should (string-match-p "• alpha" tags-str))
+      ;; No room for zeta: beta gives way so the rest is counted, never lost.
+      (should (string-match-p " alpha +\\+2\\'" tags-str)))
+    ;; Too narrow for a chip: a count, else nothing.
+    (should (equal (substring-no-properties (romacs-mail-format-tags-bounded '("alpha" "beta") nil 6)) "+2"))
+    (should (equal (romacs-mail-format-tags-bounded '("alpha" "beta") nil 1) ""))
+    ;; Round 2 #3: narrow thread header drops whole key+label pairs (no bare "r").
+    (let ((hdr (with-temp-buffer
+                 (romacs-mail-show-mode)
+                 (substring-no-properties
+                  (romacs-mail-show--header-line
+                   "[PATCH] Emacs hermes chat: open the command menu with /" 70)))))
+      (should-not (string-match-p "· r\\'" hdr))
+      ;; U4: a long subject gives up its end, with `…', so hints still show.
+      (should (string-match-p "…   RET open or fold" hdr)))
+    ;; One state glyph after a space, a compact date, authors truncated with
+    ;; …, subject anchored via :align-to.
+    (let* ((row (romacs-mail-search--format-row
+                 '(7 1764900300 "🎉 Huge celebration subject line that is quite long"
+                     "TikTok For Business Marketing" 3 1 "inbox unread flagged replied work" 1 "m7@example.org")
+                 7 '("inbox" "unread" "flagged" "replied" "attachment") 90 nil))
+           (state (aref row 1))
+           (authors (substring-no-properties (aref row 3)))
+           (subj (aref row 4))
+           (meta (aref row 6)))
+      (should (= (string-width state) 5))
+      (should (equal (substring state 0 1) " "))
+      (should (<= (string-width (aref row 2)) 6))
+      (should (<= (string-width authors) 23))
+      (should (string-suffix-p "…" authors))
+      (should (equal (list (aref row 0) (plist-get meta :thread)) '(7 "m7@example.org")))
+      (should (string-match-p "• work\\'" (substring-no-properties subj)))
+      (let ((disp-pos (text-property-not-all 0 (length subj) 'display nil subj)))
+        (should disp-pos)
+        (should (equal (get-text-property disp-pos 'display subj)
+                       `(space :align-to ,romacs-mail-search--subject-col)))))
+    ;; While the index is built its line says how far, with a mark; what is selected stays after.
+    (let ((romacs-mail--conn
+           (romacs-mail--conn-make
+            :status
             (romacs-agent-rpc-object
              "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
-             "index" (romacs-agent-rpc-object "messages" 10 "threads" 5 "indexing" :null)))
-      (cl-letf (((symbol-function 'romacs-mail-home--fetch-counts) #'ignore))
-        (romacs-mail-home--update-status))
-      (should (equal (romacs-page-selected-name) (romacs-mail-home--name "tag:inbox")))
-      (should (member '(search summary "5 threads · 10 messages" nil) (romacs-page-items)))))
-  ;; T1/T2: collapsed message is 1 line with no rule line, narrow header never wraps, att count 1 omitted.
-  (with-temp-buffer
-    (romacs-mail-show-mode)
-    (let* ((m1 (romacs-agent-rpc-object
-                "id" 1 "mail" "m1@example.org" "message_id" "m1@example.org" "from" "Very Long Sender Display Name <verylong@example.org>"
-                "to" "me@example.org" "subject" "Narrow" "date" 1764900100
-                "tags" ["inbox" "urgent" "review"] "path" "" "body" "one" "body_file" :null
-                "encrypted" :false "signed" :false
-                "attachments" (vector (romacs-agent-rpc-object "part" 1 "name" "a.pdf" "type" "application/pdf" "size" 10))))
-           (m2 (romacs-agent-rpc-object
-                "id" 2 "mail" "m2@example.org" "message_id" "m2@example.org" "from" "Bob <bob@example.org>" "to" "me@example.org"
-                "subject" "Re: Narrow" "date" 1764900200 "tags" ["inbox"]
-                "path" "" "body" "two" "body_file" :null
-                "encrypted" :false "signed" :false "attachments" [])))
-      (setq romacs-mail-show--messages (list m1 m2)
-            romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list m1 m2)))
-      (let ((hdr (romacs-mail-show--build-header-line m1 nil nil nil 36)))
-        (should (<= (string-width (string-trim-right hdr "\n")) 36))
-        (should (string-match-p "…" hdr))
-        (should-not (string-match-p " 1\\b" hdr)))
-      (romacs-mail-show--render)
-      (should-not (string-match-p "────" (buffer-string)))
-      ;; Collapsed m1 occupies strictly line 1; expanded m2 starts on line 2 with ▾ + open strip.
-      (goto-char (point-min))
-      (should (equal (get-text-property (point) 'romacs-mail-message-id) "m1@example.org"))
-      (should (string-match-p "▸" (buffer-substring-no-properties (pos-bol) (pos-eol))))
-      (forward-line 1)
-      (should (equal (get-text-property (point) 'romacs-mail-message-id) "m2@example.org"))
-      (should (string-match-p "▾" (buffer-substring-no-properties (pos-bol) (pos-eol))))
-      (should (memq 'romacs-mail-header-strip-open
-                    (let ((f (get-text-property (point) 'face))) (if (listp f) f (list f)))))))
-  ;; B1: reentrant `changed' during EPG decode is deferred; all messages render intact.
-  (let* ((tmp (make-temp-file "rmail-b1-" t))
-         (eml (expand-file-name "signed.eml" tmp))
-         (deferred-called nil))
-    (unwind-protect
-        (progn
-          (with-temp-file eml (insert "From: a@example.org\n\nBody\n"))
-          (with-temp-buffer
-            (romacs-mail-show-mode)
-            (let* ((romacs-mail--conn 'fake)
-                   (m1 (romacs-agent-rpc-object
-                        "id" 1 "mail" "m1@example.org" "message_id" "m1@example.org" "from" "Alice <a@example.org>" "to" "me@example.org"
-                        "subject" "Reentry" "date" 1764900100 "tags" ["inbox"]
-                        "path" "" "body" "First" "body_file" :null
-                        "encrypted" :false "signed" :false "attachments" []))
-                   (m2 (romacs-agent-rpc-object
-                        "id" 2 "mail" "m2@example.org" "message_id" "m2@example.org" "from" "Bob <b@example.org>" "to" "me@example.org"
-                        "subject" "Re: Reentry" "date" 1764900200 "tags" ["inbox"]
-                        "path" eml "body" "Second" "body_file" :null
-                        "encrypted" :false "signed" t "attachments" [])))
-              (setq romacs-mail-show--thread-id "m1@example.org" romacs-mail-show--number 77
-                    romacs-mail-show--messages (list m1 m2)
-                    romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list m1 m2)))
-              (cl-letf (((symbol-function 'romacs-mail-show--decode-crypto)
-                         (lambda (_path)
-                           ;; Simulate `changed' event firing mid-EPG accept-process-output.
-                           (romacs-mail-show--on-changed (romacs-agent-rpc-object "threads" [77]))
-                           (list :text "Signed body" :sig-status 'good :sig-info "Good sig")))
-                        ((symbol-function 'romacs-mail-view-request)
-                         (lambda (_method params callback)
-                           (push (gethash "thread" params) deferred-called)
-                           ;; Its answer comes while a body is still being decoded.
-                           (funcall callback (romacs-agent-rpc-object "messages" (vector m1 m2)) nil))))
-                (should (romacs-mail-show--render))
-                ;; Both messages rendered cleanly without truncation!
-                (should (string-match-p "Alice" (buffer-string)))
-                (should (string-match-p "Bob" (buffer-string)))
-                (should (string-match-p "Signed body" (buffer-string)))
-                ;; The answer that came meanwhile was not drawn over: it is asked for again.
-                (let ((asked ["m1@example.org" "m2@example.org"]))
-                  (should (equal deferred-called (list asked)))
-                  (accept-process-output nil 0.05)
-                  (should (equal deferred-called (list asked asked))))))))
-      (delete-directory tmp t)))
-  ;; X1: send failure toast leads with outcome cleanly.
-  (should (equal (romacs-mail-message-send-error
-                  "recipients refused by ROMACS_MAIL_ALLOW_RCPT: blocked@example.invalid")
-                 "Send failed: blocked@example.invalid refused (allowlist)"))
-  (should (equal (romacs-mail-message-send-error "550 Relay denied")
-                 "Send failed: 550 Relay denied")))
+             "index" (romacs-agent-rpc-object "messages" 0 "threads" 0
+                                              "indexing" (romacs-agent-rpc-object "done" 50 "total" 200))))))
+      (with-temp-buffer
+        (romacs-mail-home-mode)
+        (romacs-mail-home--draw)
+        (should (member '(search summary "indexing 50/200 files" nil) (romacs-page-items)))
+        (let ((at (romacs-page--find '(search summary))))
+          (should (get-text-property at 'romacs-film)))
+        (setf (romacs-mail--conn-status romacs-mail--conn)
+              (romacs-agent-rpc-object
+               "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
+               "index" (romacs-agent-rpc-object "messages" 10 "threads" 5 "indexing" :null)))
+        (cl-letf (((symbol-function 'romacs-mail-home--fetch-counts) #'ignore))
+          (romacs-mail-home--update-status))
+        (should (equal (romacs-page-selected-name) (romacs-mail-home--name "tag:inbox")))
+        (should (member '(search summary "5 threads · 10 messages" nil) (romacs-page-items)))))
+    ;; T1/T2: collapsed message is 1 line with no rule line, narrow header never wraps, att count 1 omitted.
+    (with-temp-buffer
+      (romacs-mail-show-mode)
+      (let* ((m1 (romacs-agent-rpc-object
+                  "id" 1 "mail" "m1@example.org" "message_id" "m1@example.org" "from" "Very Long Sender Display Name <verylong@example.org>"
+                  "to" "me@example.org" "subject" "Narrow" "date" 1764900100
+                  "tags" ["inbox" "urgent" "review"] "path" "" "body" "one" "body_file" :null
+                  "encrypted" :false "signed" :false
+                  "attachments" (vector (romacs-agent-rpc-object "part" 1 "name" "a.pdf" "type" "application/pdf" "size" 10))))
+             (m2 (romacs-agent-rpc-object
+                  "id" 2 "mail" "m2@example.org" "message_id" "m2@example.org" "from" "Bob <bob@example.org>" "to" "me@example.org"
+                  "subject" "Re: Narrow" "date" 1764900200 "tags" ["inbox"]
+                  "path" "" "body" "two" "body_file" :null
+                  "encrypted" :false "signed" :false "attachments" [])))
+        (setq romacs-mail-show--messages (list m1 m2)
+              romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list m1 m2)))
+        (let ((hdr (romacs-mail-show--build-header-line m1 nil nil nil 36)))
+          (should (<= (string-width (string-trim-right hdr "\n")) 36))
+          (should (string-match-p "…" hdr))
+          (should-not (string-match-p " 1\\b" hdr)))
+        (romacs-mail-show--render)
+        (should-not (string-match-p "────" (buffer-string)))
+        ;; Collapsed m1 occupies strictly line 1; expanded m2 starts on line 2 with ▾ + open strip.
+        (goto-char (point-min))
+        (should (equal (get-text-property (point) 'romacs-mail-message-id) "m1@example.org"))
+        (should (string-match-p "▸" (buffer-substring-no-properties (pos-bol) (pos-eol))))
+        (forward-line 1)
+        (should (equal (get-text-property (point) 'romacs-mail-message-id) "m2@example.org"))
+        (should (string-match-p "▾" (buffer-substring-no-properties (pos-bol) (pos-eol))))
+        (should (memq 'romacs-mail-header-strip-open
+                      (let ((f (get-text-property (point) 'face))) (if (listp f) f (list f)))))))
+    ;; B1: reentrant `changed' during EPG decode is deferred; all messages render intact.
+    (let* ((tmp (make-temp-file "rmail-b1-" t)) (eml (expand-file-name "signed.eml" tmp))
+           (deferred-called nil))
+      (unwind-protect
+          (progn
+            (with-temp-file eml (insert "From: a@example.org\n\nBody\n"))
+            (with-temp-buffer
+              (romacs-mail-show-mode)
+              (let* ((romacs-mail--conn 'fake)
+                     (m1 (romacs-agent-rpc-object
+                          "id" 1 "mail" "m1@example.org" "message_id" "m1@example.org" "from" "Alice <a@example.org>" "to" "me@example.org"
+                          "subject" "Reentry" "date" 1764900100 "tags" ["inbox"]
+                          "path" "" "body" "First" "body_file" :null
+                          "encrypted" :false "signed" :false "attachments" []))
+                     (m2 (romacs-agent-rpc-object
+                          "id" 2 "mail" "m2@example.org" "message_id" "m2@example.org" "from" "Bob <b@example.org>" "to" "me@example.org"
+                          "subject" "Re: Reentry" "date" 1764900200 "tags" ["inbox"]
+                          "path" eml "body" "Second" "body_file" :null
+                          "encrypted" :false "signed" t "attachments" [])))
+                (setq romacs-mail-show--thread-id "m1@example.org" romacs-mail-show--number 77
+                      romacs-mail-show--messages (list m1 m2)
+                      romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list m1 m2)))
+                (cl-letf (((symbol-function 'romacs-mail-show--decode-crypto)
+                           (lambda (_path)
+                             ;; Simulate `changed' event firing mid-EPG accept-process-output.
+                             (romacs-mail-show--on-changed (romacs-agent-rpc-object "threads" [77]))
+                             (list :text "Signed body" :sig-status 'good :sig-info "Good sig")))
+                          ((symbol-function 'romacs-mail-view-request)
+                           (lambda (_method params callback)
+                             (push (gethash "thread" params) deferred-called)
+                             ;; Its answer comes while a body is still being decoded.
+                             (funcall callback (romacs-agent-rpc-object "messages" (vector m1 m2)) nil))))
+                  (should (romacs-mail-show--render))
+                  ;; Both messages rendered cleanly without truncation!
+                  (should (string-match-p "Alice" (buffer-string)))
+                  (should (string-match-p "Bob" (buffer-string)))
+                  (should (string-match-p "Signed body" (buffer-string)))
+                  ;; The answer that came meanwhile was not drawn over: it is asked for again.
+                  (let ((asked ["m1@example.org" "m2@example.org"]))
+                    (should (equal deferred-called (list asked)))
+                    (accept-process-output nil 0.05)
+                    (should (equal deferred-called (list asked asked))))))))
+        (delete-directory tmp t)))
+    ;; X1: send failure toast leads with outcome cleanly.
+    (should (equal (romacs-mail-message-send-error
+                    "recipients refused by ROMACS_MAIL_ALLOW_RCPT: blocked@example.invalid")
+                   "Send failed: blocked@example.invalid refused (allowlist)"))
+    (should (equal (romacs-mail-message-send-error "550 Relay denied")
+                   "Send failed: 550 Relay denied"))))
 
 ;;; Thread tree
 
@@ -1473,18 +1468,19 @@
           (sort (hash-table-keys context) #'<))))
 
 (ert-deftest romacs-mail-lists-follow-point-with-one-row-highlight ()
-  (dolist (mode '(romacs-mail-tree-mode romacs-mail-search-mode))
-    (with-temp-buffer
-      (funcall mode)
-      (let ((inhibit-read-only t))
-        (insert (propertize "first\nsecond\n" 'romacs-list-id 1)))
-      (goto-char (point-min))
-      (run-hooks 'romacs-list-highlight-hook)
-      (should-not (bound-and-true-p hl-line-mode))
-      (should (= (overlay-start (car romacs-mail-find--marks)) (point)))
-      (forward-line)
-      (run-hooks 'romacs-list-highlight-hook)
-      (should (= (overlay-start (car romacs-mail-find--marks)) (point))))))
+  (romacs-mail-test-buffers--excursion
+    (dolist (mode '(romacs-mail-tree-mode romacs-mail-search-mode))
+      (with-temp-buffer
+        (funcall mode)
+        (let ((inhibit-read-only t))
+          (insert (propertize "first\nsecond\n" 'romacs-list-id 1)))
+        (goto-char (point-min))
+        (run-hooks 'romacs-list-highlight-hook)
+        (should-not (bound-and-true-p hl-line-mode))
+        (should (= (overlay-start (car romacs-mail-find--marks)) (point)))
+        (forward-line)
+        (run-hooks 'romacs-list-highlight-hook)
+        (should (= (overlay-start (car romacs-mail-find--marks)) (point)))))))
 
 (ert-deftest romacs-mail-tree-rows-navigation-and-summary ()
   (let* ((rows (romacs-mail-tests--tree-rows))
@@ -1545,17 +1541,17 @@
 
 (ert-deftest romacs-mail-tree-formats-only-the-rows-shown ()
   "Opened on a message far down, and when some of its snippets come."
-  (let ((rows (vconcat (cl-loop for i from 1 to 600
-                                collect (romacs-mail-tests--tree-row
-                                         i (and (> i 1) 1) (if (= i 1) 0 1) "Ann <a@x>" (if (= i 590) '("inbox" "unread") '("inbox"))
-                                         (format "Row %d" i) "Topic" nil))))
-        (made nil))
-    (with-temp-buffer
-      (romacs-mail-tree-mode)
-      (cl-letf* ((format-row (symbol-function 'romacs-mail-tree--format-row))
-                 ((symbol-function 'romacs-mail-tree--format-row)
-                  (lambda (row &rest more) (push (gethash "id" row) made) (apply format-row row more))))
-        (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (let ((rows (vconcat (cl-loop for i from 1 to 600
+                                  collect (romacs-mail-tests--tree-row
+                                           i (and (> i 1) 1) (if (= i 1) 0 1) "Ann <a@x>" (if (= i 590) '("inbox" "unread") '("inbox"))
+                                           (format "Row %d" i) "Topic" nil))))
+          (made nil))
+      (with-temp-buffer
+        (romacs-mail-tree-mode)
+        (cl-letf* ((format-row (symbol-function 'romacs-mail-tree--format-row))
+                   ((symbol-function 'romacs-mail-tree--format-row)
+                    (lambda (row &rest more) (push (gethash "id" row) made) (apply format-row row more))))
           (set-window-buffer nil (current-buffer))
           (romacs-mail-name-rows (romacs-agent-rpc-object "rows" rows))
           (romacs-mail-tree--apply rows t)
@@ -1576,48 +1572,49 @@
 
 (ert-deftest romacs-mail-search-shown-again-dates-its-rows-by-now ()
   "The same rows answered again: only those whose date moved on are written."
-  (let* ((db (sqlite-open)) (start 1798000000.0) (now start) (made nil)
-         (clock (symbol-function 'float-time))
-         (format-row (symbol-function 'romacs-mail-search--format-row))
-         (reply (romacs-agent-rpc-object "from" "threads" "mail" "name" "mails" "json_array(name)" "where" "" "args" [] "terms" []))
-         (dates (lambda () (mapcar (lambda (row) (substring-no-properties (aref (plist-get row :cells) 2)))
-                                   (romacs-list-shown-rows)))))
-    (unwind-protect
-        (with-temp-buffer
-          (sqlite-execute db "create table threads (id integer primary key, newest integer, subject text, authors text, total integer, unread integer, tags text, attach integer, name text)")
-          (cl-loop for ago in (list 30 7200 (- (* 7 86400) 60) (* 30 86400) (* 40 86400)) for id from 1
-                   do (sqlite-execute db "insert into threads values (?, ?, 'Topic', 'Ann', 1, 0, 'inbox', 0, ?)"
-                                      (list id (truncate (- start ago)) (format "m%d@example.org" id))))
-          (romacs-mail-search-mode)
-          (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (if time (funcall clock time) now)))
-                    ((symbol-function 'romacs-mail-index-db) (lambda () db))
-                    ((symbol-function 'romacs-mail-request)
-                     (lambda (method _params then &rest _) (when (equal method "search") (funcall then reply nil))))
-                    ((symbol-function 'romacs-mail-search--format-row)
-                     (lambda (raw &rest more) (push (car raw) made) (apply format-row raw more))))
-            (save-window-excursion
-              (set-window-buffer nil (current-buffer))
-              (romacs-mail-search--become (romacs-mail-search-state-new :base "*"))
-              (romacs-mail-search-refresh)
-              (let ((old (nthcdr 3 (funcall dates))))
-                (should (equal (take 3 (funcall dates)) '("now" "2h" "6d")))
-                (setq made nil)
+  (romacs-mail-test-buffers--excursion
+    (let* ((db (sqlite-open)) (start 1798000000.0) (now start) (made nil)
+           (clock (symbol-function 'float-time))
+           (format-row (symbol-function 'romacs-mail-search--format-row))
+           (reply (romacs-agent-rpc-object "from" "threads" "mail" "name" "mails" "json_array(name)" "where" "" "args" [] "terms" []))
+           (dates (lambda () (mapcar (lambda (row) (substring-no-properties (aref (plist-get row :cells) 2)))
+                                     (romacs-list-shown-rows)))))
+      (unwind-protect
+          (with-temp-buffer
+            (sqlite-execute db "create table threads (id integer primary key, newest integer, subject text, authors text, total integer, unread integer, tags text, attach integer, name text)")
+            (cl-loop for ago in (list 30 7200 (- (* 7 86400) 60) (* 30 86400) (* 40 86400)) for id from 1
+                     do (sqlite-execute db "insert into threads values (?, ?, 'Topic', 'Ann', 1, 0, 'inbox', 0, ?)"
+                                        (list id (truncate (- start ago)) (format "m%d@example.org" id))))
+            (romacs-mail-search-mode)
+            (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (if time (funcall clock time) now)))
+                      ((symbol-function 'romacs-mail-index-db) (lambda () db))
+                      ((symbol-function 'romacs-mail-request)
+                       (lambda (method _params then &rest _) (when (equal method "search") (funcall then reply nil))))
+                      ((symbol-function 'romacs-mail-search--format-row)
+                       (lambda (raw &rest more) (push (car raw) made) (apply format-row raw more))))
+              (save-window-excursion
+                (set-window-buffer nil (current-buffer))
+                (romacs-mail-search--become (romacs-mail-search-state-new :base "*"))
                 (romacs-mail-search-refresh)
-                (romacs-list-rows--freshen t)
-                (should-not made)
-                ;; Narrowed to end where a row starts, all rows are still looked at.
-                (narrow-to-region (point-min) (pos-bol 2))
-                (should-not (romacs-mail-search--aged))
-                (should (= (count-lines (point-min) (point-max)) 2)) ; the field and a row
-                (widen)
-                (cl-incf now 90)
-                (romacs-mail-search-refresh)
-                (romacs-list-rows--freshen t)
-                (should (equal (sort made #'<) '(1 3)))
-                (should (equal (take 2 (funcall dates)) '("2m" "2h")))
-                (should-not (equal (nth 2 (funcall dates)) "6d"))
-                (should (equal (nthcdr 3 (funcall dates)) old))))))
-      (sqlite-close db))))
+                (let ((old (nthcdr 3 (funcall dates))))
+                  (should (equal (take 3 (funcall dates)) '("now" "2h" "6d")))
+                  (setq made nil)
+                  (romacs-mail-search-refresh)
+                  (romacs-list-rows--freshen t)
+                  (should-not made)
+                  ;; Narrowed to end where a row starts, all rows are still looked at.
+                  (narrow-to-region (point-min) (pos-bol 2))
+                  (should-not (romacs-mail-search--aged))
+                  (should (= (count-lines (point-min) (point-max)) 2)) ; the field and a row
+                  (widen)
+                  (cl-incf now 90)
+                  (romacs-mail-search-refresh)
+                  (romacs-list-rows--freshen t)
+                  (should (equal (sort made #'<) '(1 3)))
+                  (should (equal (take 2 (funcall dates)) '("2m" "2h")))
+                  (should-not (equal (nth 2 (funcall dates)) "6d"))
+                  (should (equal (nthcdr 3 (funcall dates)) old))))))
+        (sqlite-close db)))))
 
 ;; Agents read each view by its own function: a mode without one is no mail view to them.
 (ert-deftest romacs-mail-every-view-tells-agents-what-it-shows ()
@@ -1722,103 +1719,103 @@ last reply; a selected row lights the rails and branches up to its root."
                 6))))
 
 (ert-deftest romacs-mail-tree-format-row-subject-only-where-it-changes ()
-  (let* ((rows (romacs-mail-tests--tree-rows))
-         (places (romacs-mail-tree--topology rows))
-         (ctx (list :now 1764990000 :common '("inbox") :root 1 :room 80 :step 12))
-         (root (romacs-mail-tree--format-row (aref rows 0) ctx (aref places 0)))
-         (reply (romacs-mail-tree--format-row (aref rows 2) ctx (aref places 2)))
-         (side (romacs-mail-tree--format-row (aref rows 3) (plist-put (copy-sequence ctx) :terms '("side")) (aref places 3) '(1 . 0)))
-         (context (romacs-mail-tree--format-row (aref rows 1) ctx (aref places 1) nil t))
-         (narrow (romacs-mail-tree--format-row (aref rows 2) (plist-put (copy-sequence ctx) :narrow t) nil)))
-    (should (= (aref root 0) 1))
-    ;; The root's subject is the header's: not repeated on its row.
-    (should (equal (substring-no-properties (aref root 4)) "○ Start here."))
-    (should (equal (substring-no-properties (aref root 3)) "Ann"))
-    ;; Combined body cell anchors the reply graph at a fixed pixel column,
-    ;; and pixel-fitting trims a wide-glyph or enlarged author in the tree buffer.
-    (let* ((body (aref root 5))
-           (anchor (seq-find (lambda (i) (eq (car-safe (get-text-property i 'display body)) 'space))
-                             (number-sequence 0 (1- (length body))))))
-      (should anchor)
-      (should (equal (get-text-property anchor 'display body)
-                     `(space :align-to ,romacs-mail-tree--graph-col))))
-    (let ((seen-buf nil) (seen-x-limit nil)
-          (wide-row (romacs-mail-tests--tree-row 99 nil 0 "GitHub — Actions Long <a@x>" nil "hi" "T" nil)))
-      ;; "now" date (3 chars) right-aligns in a 6-col Date cell (+3 pad spaces).
-      (puthash "date" 1764989990 wide-row)
-      (cl-letf (((symbol-function 'work-buffer--prepare-pixelwise)
-                 (lambda (str &optional buf) (setq seen-buf buf) (insert str)))
-                ((symbol-function 'buffer-text-pixel-size)
-                 (lambda (&optional _buf _win x-limit &rest _)
-                   (setq seen-x-limit x-limit)
-                   ;; Simulate 22px em-dash, 16px enlarged author glyphs, and 11px spaces/ASCII prefix.
-                   (let ((s (buffer-string)))
-                     (cons (cl-loop for i below (length s)
-                                    for ch = (aref s i)
-                                    for face = (get-text-property i 'face s)
-                                    sum (cond ((eql ch ?—) 22)
-                                              ((and face (not (eq face 'romacs-mail-date))) 16)
-                                              (t 11)))
-                           20)))))
-        (let* ((px-ctx (list :now 1764990000 :common '("inbox") :root 1 :room 80 :step 12 :char-px 11 :terms '("GitHub")))
-               (res (romacs-mail-tree--format-row wide-row px-ctx (aref places 0)))
-               (auth (aref res 3))
-               (romacs-list-rows--source (romacs-rows-sequence (list res) :id 0))
-               (romacs-list-rows--printed (romacs-list-rows--spec romacs-mail-tree--columns 120))
-               (line (romacs-list-rows--line res))
-               (anchor-pos (seq-find (lambda (i) (equal (get-text-property i 'display line)
-                                                        `(space :align-to (,(* 11 romacs-mail-tree--graph-col)))))
-                                     (number-sequence 0 (1- (length line)))))
-               (before-anchor (substring line 0 anchor-pos)))
-          (should (eq seen-buf (current-buffer)))
-          (should (and (integerp seen-x-limit) (>= seen-x-limit 10000)))
-          (should (string-suffix-p "…" auth))
-          (should (<= (+ (romacs-mail-find-pixel-width before-anchor) 11)
-                      (* romacs-mail-tree--graph-col 11)))
-          (should (memq 'romacs-mail-match (ensure-list (get-text-property 0 'face auth)))))))
-    ;; A flagged context row keeps its dot even in a split too small for the graph.
-    (let* ((cramped-ctx (list :now 1764990000 :common '("inbox") :root 1 :room 7 :step nil :narrow t))
-           (flagged-unread (romacs-mail-tests--tree-row 88 1 1 "Bo <bo@x>" '("inbox" "unread" "flagged") "hi" "T" nil))
-           (ctx-unread (romacs-mail-tree--format-row flagged-unread cramped-ctx (aref places 2) nil t)))
-      (should (string-match-p (concat (romacs-mail-glyph 'unread)) (aref ctx-unread 1))))
-    (should (string-match-p "\\`│ ↳● Deeper\\.\\'" (aref reply 4)))
-    ;; On a window system the graph is drawn: rails, an unread dot.
-    (should (equal (get-text-property 0 'display (aref reply 4))
-                   '(tree :width 34 :step 12 :lane 1 :parent 1 :cont nil :child nil :rails 1 :node filled
-                          :rail-face romacs-mail-rail :active-face romacs-mail-tree-active
-                          :node-face romacs-mail-unread-mark)))
-    (should (eq (get-text-property 0 'romacs-mail-graph (aref reply 4)) t))
-    (should (= (romacs-mail-tree--graph-width (aref reply 4) 8) 5))
-    (should (memq 'bold (get-text-property (1- (length (aref reply 4))) 'face (aref reply 4))))
-    (should (equal (string-search (romacs-mail-glyph 'unread) (aref reply 1)) 1))
-    ;; Tags not on every message chip at the right edge; state/common tags do not.
-    (should (string-match-p "\\`╰─● ▸ 1 Side topic · Side\\. +• project\\'" (substring-no-properties (aref side 4))))
-    ;; The chips sit at the window's right edge, whatever the graph's width.
-    (let* ((cell (aref side 4))
-           (pad (seq-find (lambda (i) (eq (car-safe (get-text-property i 'display cell)) 'space))
-                          (number-sequence 0 (1- (length cell)))))
-           (chips (substring cell (next-single-property-change pad 'display cell))))
-      (should (equal (get-text-property pad 'display cell) `(space :align-to (- right ,(1+ (string-width chips))))))
-      (should (string-match-p "\\`• project\\'" (string-trim-left chips))))
-    (should-not (string-match-p "inbox\\|unread" (substring-no-properties (aref side 4))))
-    (let ((at (string-search "Side topic" (aref side 4))))
-      (should (memq 'romacs-mail-match (ensure-list (get-text-property at 'face (aref side 4))))))
-    (should (eq (get-text-property (- (length (aref context 4)) 1) 'face (aref context 4)) 'romacs-mail-context))
-    ;; Narrow: first name without redundant initial chip; fixed state slots.
-    (should (equal (substring-no-properties (aref narrow 3)) "Ann"))
-    (should (= (string-width (aref narrow 1)) 7))
-    ;; The Thread cell fits itself to its room: the list never cuts it.
-    (let ((cell (romacs-mail-tree--thread-cell "○ " nil (make-string 200 ?x) nil 40)))
-      (should (= (string-width cell) 40))
-      (should (string-suffix-p "…" cell)))
-    (should-not (nth 2 (car (last romacs-mail-tree--columns))))
-    (should (= (string-width (aref narrow 1)) (nth 2 (car romacs-mail-tree--columns))))
-    (should (= (string-width (aref reply 1)) 7))
-    (should (= (string-width (aref context 1)) 7))
-    ;; Same sender, same colour, wherever it shows.
-    (should (equal (romacs-mail-author-face "Ann <ann@example.org>")
-                   (romacs-mail-author-face "Ann <ann@example.org>")))
-    (should (memq (romacs-mail-author-face "Ann <ann@example.org>") (append romacs-mail-author-faces nil)))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((rows (romacs-mail-tests--tree-rows))
+           (places (romacs-mail-tree--topology rows))
+           (ctx (list :now 1764990000 :common '("inbox") :root 1 :room 80 :step 12))
+           (root (romacs-mail-tree--format-row (aref rows 0) ctx (aref places 0)))
+           (reply (romacs-mail-tree--format-row (aref rows 2) ctx (aref places 2)))
+           (side (romacs-mail-tree--format-row (aref rows 3) (plist-put (copy-sequence ctx) :terms '("side")) (aref places 3) '(1 . 0)))
+           (context (romacs-mail-tree--format-row (aref rows 1) ctx (aref places 1) nil t))
+           (narrow (romacs-mail-tree--format-row (aref rows 2) (plist-put (copy-sequence ctx) :narrow t) nil)))
+      (should (= (aref root 0) 1))
+      ;; The root's subject is the header's: not repeated on its row.
+      (should (equal (substring-no-properties (aref root 4)) "○ Start here."))
+      (should (equal (substring-no-properties (aref root 3)) "Ann"))
+      ;; Combined body cell anchors the reply graph at a fixed pixel column,
+      ;; and pixel-fitting trims a wide-glyph or enlarged author in the tree buffer.
+      (let* ((body (aref root 5))
+             (anchor (seq-find (lambda (i) (eq (car-safe (get-text-property i 'display body)) 'space))
+                               (number-sequence 0 (1- (length body))))))
+        (should anchor)
+        (should (equal (get-text-property anchor 'display body)
+                       `(space :align-to ,romacs-mail-tree--graph-col))))
+      (let ((seen-buf nil) (seen-x-limit nil)
+            (wide-row (romacs-mail-tests--tree-row 99 nil 0 "GitHub — Actions Long <a@x>" nil "hi" "T" nil)))
+        ;; "now" date (3 chars) right-aligns in a 6-col Date cell (+3 pad spaces).
+        (puthash "date" 1764989990 wide-row)
+        (cl-letf (((symbol-function 'work-buffer--prepare-pixelwise)
+                   (lambda (str &optional buf) (setq seen-buf buf) (insert str)))
+                  ((symbol-function 'buffer-text-pixel-size)
+                   (lambda (&optional _buf _win x-limit &rest _)
+                     (setq seen-x-limit x-limit)
+                     ;; Simulate 22px em-dash, 16px enlarged author glyphs, and 11px spaces/ASCII prefix.
+                     (let ((s (buffer-string)))
+                       (cons (cl-loop for i below (length s)
+                                      for ch = (aref s i)
+                                      for face = (get-text-property i 'face s)
+                                      sum (cond ((eql ch ?—) 22)
+                                                ((and face (not (eq face 'romacs-mail-date))) 16)
+                                                (t 11)))
+                             20)))))
+          (let* ((px-ctx (list :now 1764990000 :common '("inbox") :root 1 :room 80 :step 12 :char-px 11 :terms '("GitHub")))
+                 (res (romacs-mail-tree--format-row wide-row px-ctx (aref places 0))) (auth (aref res 3))
+                 (romacs-list-rows--source (romacs-rows-sequence (list res) :id 0))
+                 (romacs-list-rows--printed (romacs-list-rows--spec romacs-mail-tree--columns 120))
+                 (line (romacs-list-rows--line res))
+                 (anchor-pos (seq-find (lambda (i) (equal (get-text-property i 'display line)
+                                                          `(space :align-to (,(* 11 romacs-mail-tree--graph-col)))))
+                                       (number-sequence 0 (1- (length line)))))
+                 (before-anchor (substring line 0 anchor-pos)))
+            (should (eq seen-buf (current-buffer)))
+            (should (and (integerp seen-x-limit) (>= seen-x-limit 10000)))
+            (should (string-suffix-p "…" auth))
+            (should (<= (+ (romacs-mail-find-pixel-width before-anchor) 11)
+                        (* romacs-mail-tree--graph-col 11)))
+            (should (memq 'romacs-mail-match (ensure-list (get-text-property 0 'face auth)))))))
+      ;; A flagged context row keeps its dot even in a split too small for the graph.
+      (let* ((cramped-ctx (list :now 1764990000 :common '("inbox") :root 1 :room 7 :step nil :narrow t))
+             (flagged-unread (romacs-mail-tests--tree-row 88 1 1 "Bo <bo@x>" '("inbox" "unread" "flagged") "hi" "T" nil))
+             (ctx-unread (romacs-mail-tree--format-row flagged-unread cramped-ctx (aref places 2) nil t)))
+        (should (string-match-p (concat (romacs-mail-glyph 'unread)) (aref ctx-unread 1))))
+      (should (string-match-p "\\`│ ↳● Deeper\\.\\'" (aref reply 4)))
+      ;; On a window system the graph is drawn: rails, an unread dot.
+      (should (equal (get-text-property 0 'display (aref reply 4))
+                     '(tree :width 34 :step 12 :lane 1 :parent 1 :cont nil :child nil :rails 1 :node filled
+                            :rail-face romacs-mail-rail :active-face romacs-mail-tree-active
+                            :node-face romacs-mail-unread-mark)))
+      (should (eq (get-text-property 0 'romacs-mail-graph (aref reply 4)) t))
+      (should (= (romacs-mail-tree--graph-width (aref reply 4) 8) 5))
+      (should (memq 'bold (get-text-property (1- (length (aref reply 4))) 'face (aref reply 4))))
+      (should (equal (string-search (romacs-mail-glyph 'unread) (aref reply 1)) 1))
+      ;; Tags not on every message chip at the right edge; state/common tags do not.
+      (should (string-match-p "\\`╰─● ▸ 1 Side topic · Side\\. +• project\\'" (substring-no-properties (aref side 4))))
+      ;; The chips sit at the window's right edge, whatever the graph's width.
+      (let* ((cell (aref side 4))
+             (pad (seq-find (lambda (i) (eq (car-safe (get-text-property i 'display cell)) 'space))
+                            (number-sequence 0 (1- (length cell)))))
+             (chips (substring cell (next-single-property-change pad 'display cell))))
+        (should (equal (get-text-property pad 'display cell) `(space :align-to (- right ,(1+ (string-width chips))))))
+        (should (string-match-p "\\`• project\\'" (string-trim-left chips))))
+      (should-not (string-match-p "inbox\\|unread" (substring-no-properties (aref side 4))))
+      (let ((at (string-search "Side topic" (aref side 4))))
+        (should (memq 'romacs-mail-match (ensure-list (get-text-property at 'face (aref side 4))))))
+      (should (eq (get-text-property (- (length (aref context 4)) 1) 'face (aref context 4)) 'romacs-mail-context))
+      ;; Narrow: first name without redundant initial chip; fixed state slots.
+      (should (equal (substring-no-properties (aref narrow 3)) "Ann"))
+      (should (= (string-width (aref narrow 1)) 7))
+      ;; The Thread cell fits itself to its room: the list never cuts it.
+      (let ((cell (romacs-mail-tree--thread-cell "○ " nil (make-string 200 ?x) nil 40)))
+        (should (= (string-width cell) 40))
+        (should (string-suffix-p "…" cell)))
+      (should-not (nth 2 (car (last romacs-mail-tree--columns))))
+      (should (= (string-width (aref narrow 1)) (nth 2 (car romacs-mail-tree--columns))))
+      (should (= (string-width (aref reply 1)) 7))
+      (should (= (string-width (aref context 1)) 7))
+      ;; Same sender, same colour, wherever it shows.
+      (should (equal (romacs-mail-author-face "Ann <ann@example.org>")
+                     (romacs-mail-author-face "Ann <ann@example.org>")))
+      (should (memq (romacs-mail-author-face "Ann <ann@example.org>") (append romacs-mail-author-faces nil))))))
 
 (ert-deftest romacs-mail-tag-chips-keep-their-order ()
   "Whole chips while they fit, the next cut with `…', the rest counted:
@@ -1844,59 +1841,59 @@ the same order at every width."
 (ert-deftest romacs-mail-pane-strip-leaves-the-sender-to-the-header-line ()
   "Show strip displays bold sender name with muted address and compact date;
 header line carries subject and hints without a redundant avatar letter."
-  (let ((msg (make-hash-table :test #'equal)))
-    (puthash "id" 7 msg)
-    (puthash "from" "Grace Ito <grace@example.org>" msg)
-    (puthash "date" (- (float-time) (* 3 86400)) msg)
-    (with-temp-buffer
-      (setq-local romacs-mail-show--message-id "m7@example.org")
-      (let ((strip (substring-no-properties
-                    (romacs-mail-show--build-header-line msg t nil nil 80))))
-        (should (string-match-p "Grace Ito" strip))
-        (should (string-match-p "grace@example.org" strip))
-        (should (string-match-p "[A-Z][a-z]+ [0-9]+, .*[0-9][0-9]:[0-9][0-9]" strip))))
-    (with-temp-buffer
-      (let ((strip (substring-no-properties
-                    (romacs-mail-show--build-header-line msg t nil nil 80))))
-        (should (string-match-p "Grace Ito" strip))))
-    ;; S9: an older message in a narrow 24-col pane (with badges or flat-thread expanded) never wraps,
-    ;; and a bad-signature warning takes priority over date/attachments so it survives.
-    (puthash "date" (float-time (encode-time 0 32 14 27 11 2024)) msg)
-    (puthash "encrypted" t msg)
-    (puthash "signed" t msg)
-    (puthash "attachments" [1 2] msg)
-    (with-temp-buffer
-      (setq-local romacs-mail-show--message-id "m7@example.org")
-      (let ((strip (string-trim-right (substring-no-properties
-                                       (romacs-mail-show--build-header-line msg t 'good nil 24)) "\n"))
-            (bad (string-trim-right (substring-no-properties
-                                     (romacs-mail-show--build-header-line msg t 'bad nil 24)) "\n")))
-        (should (<= (string-width strip) 24))
-        (should (<= (string-width bad) 24))
-        (should (string-match-p "bad sig" bad))))
-    (with-temp-buffer
-      (let ((strip (string-trim-right (substring-no-properties
-                                       (romacs-mail-show--build-header-line msg t 'good nil 24)) "\n"))
-            (bad (string-trim-right (substring-no-properties
-                                     (romacs-mail-show--build-header-line msg t 'bad nil 24)) "\n")))
-        (should (<= (string-width strip) 24))
-        (should (<= (string-width bad) 24))
-        (should (string-match-p "bad sig" bad)))))
-  ;; A long subject in a narrow pane's header line still fits it.
-  (let ((hdr (romacs-mail-show--header-line
-              "Re: Benchmarks for the boundary cache" 40)))
-    (should (<= (string-width hdr) 40))
-    (should (string-match-p "Benchmarks" hdr))))
+  (romacs-mail-test-buffers--excursion
+    (let ((msg (make-hash-table :test #'equal)))
+      (puthash "id" 7 msg)
+      (puthash "from" "Grace Ito <grace@example.org>" msg)
+      (puthash "date" (- (float-time) (* 3 86400)) msg)
+      (with-temp-buffer
+        (setq-local romacs-mail-show--message-id "m7@example.org")
+        (let ((strip (substring-no-properties (romacs-mail-show--build-header-line msg t nil nil 80))))
+          (should (string-match-p "Grace Ito" strip))
+          (should (string-match-p "grace@example.org" strip))
+          (should (string-match-p "[A-Z][a-z]+ [0-9]+, .*[0-9][0-9]:[0-9][0-9]" strip))))
+      (with-temp-buffer
+        (let ((strip (substring-no-properties (romacs-mail-show--build-header-line msg t nil nil 80))))
+          (should (string-match-p "Grace Ito" strip))))
+      ;; S9: an older message in a narrow 24-col pane (with badges or flat-thread expanded) never wraps,
+      ;; and a bad-signature warning takes priority over date/attachments so it survives.
+      (puthash "date" (float-time (encode-time 0 32 14 27 11 2024)) msg)
+      (puthash "encrypted" t msg)
+      (puthash "signed" t msg)
+      (puthash "attachments" [1 2] msg)
+      (with-temp-buffer
+        (setq-local romacs-mail-show--message-id "m7@example.org")
+        (let ((strip (string-trim-right (substring-no-properties
+                                         (romacs-mail-show--build-header-line msg t 'good nil 24)) "\n"))
+              (bad (string-trim-right (substring-no-properties
+                                       (romacs-mail-show--build-header-line msg t 'bad nil 24)) "\n")))
+          (should (<= (string-width strip) 24))
+          (should (<= (string-width bad) 24))
+          (should (string-match-p "bad sig" bad))))
+      (with-temp-buffer
+        (let ((strip (string-trim-right (substring-no-properties
+                                         (romacs-mail-show--build-header-line msg t 'good nil 24)) "\n"))
+              (bad (string-trim-right (substring-no-properties
+                                       (romacs-mail-show--build-header-line msg t 'bad nil 24)) "\n")))
+          (should (<= (string-width strip) 24))
+          (should (<= (string-width bad) 24))
+          (should (string-match-p "bad sig" bad)))))
+    ;; A long subject in a narrow pane's header line still fits it.
+    (let ((hdr (romacs-mail-show--header-line
+                "Re: Benchmarks for the boundary cache" 40)))
+      (should (<= (string-width hdr) 40))
+      (should (string-match-p "Benchmarks" hdr)))))
 
 (ert-deftest romacs-mail-mode-menu-uses-compose-actions ()
-  (require 'romacs-mode-menu)
-  (with-temp-buffer
-    (message-mode)
-    (romacs-mail-compose-minor-mode 1)
-    (let (menu)
-      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
-        (romacs-mode-menu)
-        (should (eq menu romacs-mail-compose-minor-mode-map))))))
+  (romacs-mail-test-buffers--excursion
+    (require 'romacs-mode-menu)
+    (with-temp-buffer
+      (message-mode)
+      (romacs-mail-compose-minor-mode 1)
+      (let (menu)
+        (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+          (romacs-mode-menu)
+          (should (eq menu romacs-mail-compose-minor-mode-map)))))))
 
 (defun romacs-mail-tests--draft-header-steps ()
   "Check what a narrower window drops from the header line of a reply to all.
@@ -1931,10 +1928,10 @@ detail goes, and then the keys.  No icon is read as part of a key."
 (ert-deftest romacs-mail-compose-ui-coherence ()
   "Reply buffers get Romacs Mail chrome, folded threading headers and nested quotes,
 clean Cc, and point on a dedicated blank reply line."
-  (ert-with-temp-file eml :suffix "-romacs-mail"
-    :text "Message-ID: <m18@example.org>\nFrom: Eli Zaretskii <eliz@gnu.org>\nTo: emacs-devel@gnu.org\nCc: Alice <a@example.org>, Bob <b@example.org>\nSubject: ELPA submission\n\n"
-    (let ((romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"))))
-      (save-window-excursion
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-file eml :suffix "-romacs-mail"
+      :text "Message-ID: <m18@example.org>\nFrom: Eli Zaretskii <eliz@gnu.org>\nTo: emacs-devel@gnu.org\nCc: Alice <a@example.org>, Bob <b@example.org>\nSubject: ELPA submission\n\n"
+      (let ((romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"))))
         (let ((msg (romacs-agent-rpc-object
                     "id" 18 "mail" "m18@example.org" "message_id" "m18@example.org" "path" eml
                     "body" "Hello.\n> q1\n> q2\n> q3\n> q4\n> q5\nEnd.\n"
@@ -1995,51 +1992,52 @@ clean Cc, and point on a dedicated blank reply line."
                 (romacs-mail-author-face "X <x@example.org>")))))
 
 (ert-deftest romacs-mail-show-folds-long-quotes ()
-  (should (equal (romacs-mail-show--body-blocks "Hi\r\n> a\r\n> b\nok")
-                 '((text . "Hi") (quote "> a" "> b") (text . "ok"))))
-  (should (equal (romacs-mail-show--body-blocks "> l1\n>> l2\n>>> d1\n>>> d2\n> l1b")
-                 '((quote "> l1" ">> l2") (deep-quote ">>> d1" ">>> d2") (quote "> l1b"))))
-  ;; Level-1 and level-2 quotes stay inline with distinct faces and depth-coded rails.
-  (let ((shallow "Ann writes:\n> 1\n> 2\n> 3\n> 4\n> 5\n>> a\n>> b\n>> c\n>> d\n>> e\nMine."))
-    (with-temp-buffer
-      (romacs-mail-show--insert-body shallow 7)
-      (should-not (string-match-p "quoted lines" (buffer-string)))
-      (should (string-match-p "> 5" (buffer-string)))
-      (should (string-match-p ">> e" (buffer-string)))
-      (goto-char (point-min))
-      (search-forward "> 1")
-      (should (eq (get-text-property (1- (point)) 'face) 'romacs-mail-quoted))
-      (should (eq (get-text-property (- (point) 3) 'face) 'romacs-mail-quote-rail-1))
-      (should (equal (substring-no-properties (get-text-property (- (point) 3) 'display)) "│"))
-      (search-forward ">> a")
-      (should (eq (get-text-property (1- (point)) 'face) 'romacs-mail-quoted-deep))
-      (should (eq (get-text-property (- (point) 4) 'face) 'romacs-mail-quote-rail-1))
-      (should (eq (get-text-property (- (point) 3) 'face) 'romacs-mail-quote-rail-2))))
-  ;; Only depth >= `romacs-mail-show-fold-depth' (3+) folds when longer than `romacs-mail-show-fold-lines'.
-  (let ((body "Ann writes:\n> ctx\n>>> 1\n>>> 2\n>>> 3\n>>> 4\n>>> 5\nMine.\n>>> short"))
-    (with-temp-buffer
-      (romacs-mail-show--insert-body body 7)
-      (should (string-match-p "> ctx" (buffer-string)))
-      (should (string-match-p "▸ 5 quoted lines" (buffer-string)))
-      (should-not (string-match-p ">>> 3" (buffer-string)))
-      (should (string-match-p ">>> short" (buffer-string)))
-      ;; TAB lands on the fold line, whatever face it is drawn in.
-      (goto-char (point-min))
-      (romacs-mail-show-next-button)
-      (should (looking-at-p "▸ 5 quoted lines"))
-      (should (equal (get-text-property (text-property-not-all (point-min) (point-max) 'romacs-mail-fold nil)
-                                        'romacs-mail-fold)
-                     '(7 . 0))))
-    ;; Open, it keeps a line that folds it again, and its lines fold it too.
-    (with-temp-buffer
-      (setq-local romacs-mail-show--open-folds (make-hash-table :test #'equal))
-      (puthash '(7 . 0) t romacs-mail-show--open-folds)
-      (romacs-mail-show--insert-body body 7)
-      (should (string-match-p "▾ 5 quoted lines\n>>> 1" (buffer-string)))
-      (goto-char (point-min))
-      (search-forward ">>> 3")
-      (should (eq (get-text-property (1- (point)) 'face) 'romacs-mail-quoted-3))
-      (should (equal (get-text-property (1- (point)) 'romacs-mail-fold) '(7 . 0))))))
+  (romacs-mail-test-buffers--excursion
+    (should (equal (romacs-mail-show--body-blocks "Hi\r\n> a\r\n> b\nok")
+                   '((text . "Hi") (quote "> a" "> b") (text . "ok"))))
+    (should (equal (romacs-mail-show--body-blocks "> l1\n>> l2\n>>> d1\n>>> d2\n> l1b")
+                   '((quote "> l1" ">> l2") (deep-quote ">>> d1" ">>> d2") (quote "> l1b"))))
+    ;; Level-1 and level-2 quotes stay inline with distinct faces and depth-coded rails.
+    (let ((shallow "Ann writes:\n> 1\n> 2\n> 3\n> 4\n> 5\n>> a\n>> b\n>> c\n>> d\n>> e\nMine."))
+      (with-temp-buffer
+        (romacs-mail-show--insert-body shallow 7)
+        (should-not (string-match-p "quoted lines" (buffer-string)))
+        (should (string-match-p "> 5" (buffer-string)))
+        (should (string-match-p ">> e" (buffer-string)))
+        (goto-char (point-min))
+        (search-forward "> 1")
+        (should (eq (get-text-property (1- (point)) 'face) 'romacs-mail-quoted))
+        (should (eq (get-text-property (- (point) 3) 'face) 'romacs-mail-quote-rail-1))
+        (should (equal (substring-no-properties (get-text-property (- (point) 3) 'display)) "│"))
+        (search-forward ">> a")
+        (should (eq (get-text-property (1- (point)) 'face) 'romacs-mail-quoted-deep))
+        (should (eq (get-text-property (- (point) 4) 'face) 'romacs-mail-quote-rail-1))
+        (should (eq (get-text-property (- (point) 3) 'face) 'romacs-mail-quote-rail-2))))
+    ;; Only depth >= `romacs-mail-show-fold-depth' (3+) folds when longer than `romacs-mail-show-fold-lines'.
+    (let ((body "Ann writes:\n> ctx\n>>> 1\n>>> 2\n>>> 3\n>>> 4\n>>> 5\nMine.\n>>> short"))
+      (with-temp-buffer
+        (romacs-mail-show--insert-body body 7)
+        (should (string-match-p "> ctx" (buffer-string)))
+        (should (string-match-p "▸ 5 quoted lines" (buffer-string)))
+        (should-not (string-match-p ">>> 3" (buffer-string)))
+        (should (string-match-p ">>> short" (buffer-string)))
+        ;; TAB lands on the fold line, whatever face it is drawn in.
+        (goto-char (point-min))
+        (romacs-mail-show-next-button)
+        (should (looking-at-p "▸ 5 quoted lines"))
+        (should (equal (get-text-property (text-property-not-all (point-min) (point-max) 'romacs-mail-fold nil)
+                                          'romacs-mail-fold)
+                       '(7 . 0))))
+      ;; Open, it keeps a line that folds it again, and its lines fold it too.
+      (with-temp-buffer
+        (setq-local romacs-mail-show--open-folds (make-hash-table :test #'equal))
+        (puthash '(7 . 0) t romacs-mail-show--open-folds)
+        (romacs-mail-show--insert-body body 7)
+        (should (string-match-p "▾ 5 quoted lines\n>>> 1" (buffer-string)))
+        (goto-char (point-min))
+        (search-forward ">>> 3")
+        (should (eq (get-text-property (1- (point)) 'face) 'romacs-mail-quoted-3))
+        (should (equal (get-text-property (1- (point)) 'romacs-mail-fold) '(7 . 0)))))))
 
 (ert-deftest romacs-mail-keys-follow-notmuch ()
   (pcase-dolist (`(,map . ,keys)
@@ -2075,24 +2073,24 @@ clean Cc, and point on a dedicated blank reply line."
   (should (commandp (keymap-lookup romacs-mail-tree-mode-map "c"))))
 
 (ert-deftest romacs-mail-home-saved-search-keys-sit-under-jump ()
-  (let ((romacs-mail-saved-searches '((:name "Sent" :query "tag:sent" :key "s")))
-        (romacs-mail--conn nil))
-    (with-temp-buffer
-      (romacs-mail-home-mode)
-      (romacs-mail-home--draw)
-      (should (eq (key-binding "s") #'romacs-mail-search))
-      (should (string-match-p "^s new search · [?] help · j saved search · m compose"
-                              (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
-      (should (string-match-p "^Sent +j s" (buffer-string)))))
-  (let* ((opened nil)
-         (romacs-mail-saved-searches '((:name "Bad" :query "tag:x" :key "ab")
-                                       (:name "Inbox" :query "tag:inbox" :key "i")
-                                       (:name "Under" :query "tag:y" :key "i u")
-                                       (:name "Sent" :query "tag:sent" :key "s")))
-         (menu (romacs-mail--saved-search-menu (lambda (query) (setq opened query)))))
-    (call-interactively (keymap-lookup menu "s"))
-    (should (equal opened "tag:sent"))
-    (should (string-suffix-p "Sent" (keymap-popup-command-description menu (keymap-lookup menu "s"))))))
+  (romacs-mail-test-buffers--excursion
+    (let ((romacs-mail-saved-searches '((:name "Sent" :query "tag:sent" :key "s"))) (romacs-mail--conn nil))
+      (with-temp-buffer
+        (romacs-mail-home-mode)
+        (romacs-mail-home--draw)
+        (should (eq (key-binding "s") #'romacs-mail-search))
+        (should (string-match-p "^s new search · [?] help · j saved search · m compose"
+                                (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
+        (should (string-match-p "^Sent +j s" (buffer-string)))))
+    (let* ((opened nil)
+           (romacs-mail-saved-searches '((:name "Bad" :query "tag:x" :key "ab")
+                                         (:name "Inbox" :query "tag:inbox" :key "i")
+                                         (:name "Under" :query "tag:y" :key "i u")
+                                         (:name "Sent" :query "tag:sent" :key "s")))
+           (menu (romacs-mail--saved-search-menu (lambda (query) (setq opened query)))))
+      (call-interactively (keymap-lookup menu "s"))
+      (should (equal opened "tag:sent"))
+      (should (string-suffix-p "Sent" (keymap-popup-command-description menu (keymap-lookup menu "s")))))))
 
 (ert-deftest romacs-mail-tree-opens-on-ret-without-auto-showing ()
   (let ((rows (romacs-mail-tests--tree-rows)))
@@ -2847,32 +2845,33 @@ refresh, and legacy row-view clearing."
 (ert-deftest romacs-mail-find-cuts-a-query-as-the-daemon-does ()
   "A completion replaces the whole term at point and no more, and is asked
 what that says without its quotes."
-  (pcase-dolist (`(,query ,term ,asks)
-                 '(("from:an|n\nto:bob" "from:ann" "an")
-                   ("from:an|n\r\nto:bob" "from:ann" "an")
-                   ("(x\n-From:an|n) or to:bob" "-From:ann" "an")
-                   ("from:\"Ann Ex|ample\" tag:inbox" "from:\"Ann Example\"" "Ann Ex")
-                   ("to:|\"Ann Example\" tag:inbox" "to:\"Ann Example\"" "")
-                   ("to:\"Ann \\\"An|n\\\" (x)\" to:bob" "to:\"Ann \\\"Ann\\\" (x)\"" "Ann \"An")
-                   ("subject:\"Ann's \\\"(from:an|n)\\\" update\" x" "subject:\"Ann's \\\"(from:ann)\\\" update\"" nil)
-                   ;; No field of the daemon's: a word, then a phrase.
-                   ("note:\"a from:an|n\" x" "\"a from:ann\"" nil)
-                   ;; Before a term, nothing of it is replaced.
-                   ("tag:inbox |to:bob" "" nil)))
-    (with-temp-buffer
-      (let* ((at (string-search "|" query)) (before (substring query 0 at)) (after (substring query (1+ at)))
-             (table (romacs-mail-find--table)) (asked nil)
-             (cut (completion-boundaries before table nil after)))
-        (cl-letf (((symbol-function 'romacs-mail-request)
-                   (lambda (_ params &rest _) (setq asked (gethash "text" params)))))
-          (all-completions before table))
-        (should (equal (list query (concat (substring before (car cut)) (substring after 0 (cdr cut))) asked)
-                       (list query term asks))))))
-  ;; What is offered reads back as one term.
-  (should (equal (romacs-mail-find--candidates "tag:\"team" nil '("team(dev)" "teams") nil) '("tag:\"team(dev)\"" "tag:teams")))
-  (should (equal (romacs-mail-find--candidates "folder:\"proj" nil nil '("Client \"Projects\""))
-                 '("folder:\"Client \\\"Projects\\\"\"")))
-  (should (equal (romacs-mail-find-query-tags "tag:\"team(dev)\" subject:\"a tag:x\" -tag:y\ntag:z") '("team(dev)" "z"))))
+  (romacs-mail-test-buffers--excursion
+    (pcase-dolist (`(,query ,term ,asks)
+                   '(("from:an|n\nto:bob" "from:ann" "an")
+                     ("from:an|n\r\nto:bob" "from:ann" "an")
+                     ("(x\n-From:an|n) or to:bob" "-From:ann" "an")
+                     ("from:\"Ann Ex|ample\" tag:inbox" "from:\"Ann Example\"" "Ann Ex")
+                     ("to:|\"Ann Example\" tag:inbox" "to:\"Ann Example\"" "")
+                     ("to:\"Ann \\\"An|n\\\" (x)\" to:bob" "to:\"Ann \\\"Ann\\\" (x)\"" "Ann \"An")
+                     ("subject:\"Ann's \\\"(from:an|n)\\\" update\" x" "subject:\"Ann's \\\"(from:ann)\\\" update\"" nil)
+                     ;; No field of the daemon's: a word, then a phrase.
+                     ("note:\"a from:an|n\" x" "\"a from:ann\"" nil)
+                     ;; Before a term, nothing of it is replaced.
+                     ("tag:inbox |to:bob" "" nil)))
+      (with-temp-buffer
+        (let* ((at (string-search "|" query)) (before (substring query 0 at)) (after (substring query (1+ at)))
+               (table (romacs-mail-find--table)) (asked nil)
+               (cut (completion-boundaries before table nil after)))
+          (cl-letf (((symbol-function 'romacs-mail-request)
+                     (lambda (_ params &rest _) (setq asked (gethash "text" params)))))
+            (all-completions before table))
+          (should (equal (list query (concat (substring before (car cut)) (substring after 0 (cdr cut))) asked)
+                         (list query term asks))))))
+    ;; What is offered reads back as one term.
+    (should (equal (romacs-mail-find--candidates "tag:\"team" nil '("team(dev)" "teams") nil) '("tag:\"team(dev)\"" "tag:teams")))
+    (should (equal (romacs-mail-find--candidates "folder:\"proj" nil nil '("Client \"Projects\""))
+                   '("folder:\"Client \\\"Projects\\\"\"")))
+    (should (equal (romacs-mail-find-query-tags "tag:\"team(dev)\" subject:\"a tag:x\" -tag:y\ntag:z") '("team(dev)" "z")))))
 
 ;; Red when a tag with a parenthesis is asked for as two terms.
 (ert-deftest romacs-mail-tag-of-any-name-is-one-term ()
@@ -2892,109 +2891,111 @@ what that says without its quotes."
 (ert-deftest romacs-mail-find-asks-again-for-people-not-found ()
   "The daemon finds nobody until it has read its address book: that is not
 remembered past the text it was the answer for, people found are."
-  (with-temp-buffer
-    (let ((table (romacs-mail-find--table)) (asked nil) (fields nil) (book nil))
-      (cl-letf (((symbol-function 'romacs-mail-request)
-                 (lambda (_ params answer)
-                   (push (gethash "text" params) asked)
-                   (push (gethash "field" params) fields)
-                   (if (eq book 'failed) (funcall answer nil (romacs-agent-rpc-object "message" "gone"))
-                     (funcall answer (romacs-agent-rpc-object "addresses" (vconcat book)) nil)))))
-        (cl-flet ((typed (query)
-                    (erase-buffer) (insert query)
-                    ;; Drawn more than once, it asks no more than once.
-                    (dotimes (_ 3) (all-completions query table))
-                    (prog1 (nreverse asked) (setq asked nil))))
-          (should (equal (typed "from:ali") '("ali")))
-          (setq book (list (romacs-agent-rpc-object "name" "Ann" "address" "ali@example.org")))
-          (should (equal (typed "from:alic") '("alic")))
-          (should (equal (typed "from:ali") '("ali")))
-          (should (equal (all-completions "from:ali" table) '("from:ali@example.org")))
-          ;; Whom one had mail from is not whom one wrote to.
-          (should (equal (typed "-To:ali") '("ali")))
-          (should (equal (typed "to:ali") nil))
-          (should (equal fields '("to" "from" "from" "from")))
-          (setq book 'failed)
-          (should (equal (typed "to:bob") '("bob")))
-          (should (equal (typed "to:bob ") nil))
-          (should (equal (typed "to:bob") '("bob"))))))))
+  (romacs-mail-test-buffers--excursion
+    (with-temp-buffer
+      (let ((table (romacs-mail-find--table)) (asked nil) (fields nil) (book nil))
+        (cl-letf (((symbol-function 'romacs-mail-request)
+                   (lambda (_ params answer)
+                     (push (gethash "text" params) asked) (push (gethash "field" params) fields)
+                     (if (eq book 'failed) (funcall answer nil (romacs-agent-rpc-object "message" "gone"))
+                       (funcall answer (romacs-agent-rpc-object "addresses" (vconcat book)) nil)))))
+          (cl-flet ((typed (query)
+                      (erase-buffer) (insert query)
+                      ;; Drawn more than once, it asks no more than once.
+                      (dotimes (_ 3) (all-completions query table))
+                      (prog1 (nreverse asked) (setq asked nil))))
+            (should (equal (typed "from:ali") '("ali")))
+            (setq book (list (romacs-agent-rpc-object "name" "Ann" "address" "ali@example.org")))
+            (should (equal (typed "from:alic") '("alic")))
+            (should (equal (typed "from:ali") '("ali")))
+            (should (equal (all-completions "from:ali" table) '("from:ali@example.org")))
+            ;; Whom one had mail from is not whom one wrote to.
+            (should (equal (typed "-To:ali") '("ali")))
+            (should (equal (typed "to:ali") nil))
+            (should (equal fields '("to" "from" "from" "from")))
+            (setq book 'failed)
+            (should (equal (typed "to:bob") '("bob")))
+            (should (equal (typed "to:bob ") nil))
+            (should (equal (typed "to:bob") '("bob")))))))))
 
 ;; Red when a style of the user's is tried too while Mail's own has no answer
 ;; yet: it asks the daemon again, for less than was typed.
 (ert-deftest romacs-mail-find-asks-by-its-own-style-alone ()
-  (let* ((asked nil) (tried nil) (try (lambda (string &rest _) (push string tried) nil))
-         (completion-styles-alist (cons (list 'romacs-mail-tests try try "") completion-styles-alist))
-         (completion-styles '(romacs-mail-tests)))
-    (cl-letf (((symbol-function 'romacs-mail-request) (lambda (_ params &rest _) (push (gethash "text" params) asked))))
-      (with-temp-buffer
-        (use-local-map (make-sparse-keymap))
-        (local-set-key [f5] (lambda () (interactive) (romacs-mail-find-read-query "Query: " "to:an")))
-        (switch-to-buffer (current-buffer))
-        (minibuffer-with-setup-hook
-            (lambda ()
-              (local-set-key [f6] (lambda () (interactive)
-                                    (completion-all-completions (minibuffer-contents) minibuffer-completion-table nil
-                                                                (- (point) (minibuffer-prompt-end))
-                                                                (completion--field-metadata (minibuffer-prompt-end))))))
-          (execute-kbd-macro (kbd "<f5> <f6> RET")))))
-    (should (equal (list asked tried) '(("an") nil)))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((asked nil) (tried nil) (try (lambda (string &rest _) (push string tried) nil))
+           (completion-styles-alist (cons (list 'romacs-mail-tests try try "") completion-styles-alist))
+           (completion-styles '(romacs-mail-tests)))
+      (cl-letf (((symbol-function 'romacs-mail-request) (lambda (_ params &rest _) (push (gethash "text" params) asked))))
+        (with-temp-buffer
+          (use-local-map (make-sparse-keymap))
+          (local-set-key [f5] (lambda () (interactive) (romacs-mail-find-read-query "Query: " "to:an")))
+          (switch-to-buffer (current-buffer))
+          (minibuffer-with-setup-hook
+              (lambda ()
+                (local-set-key [f6] (lambda () (interactive)
+                                      (completion-all-completions (minibuffer-contents) minibuffer-completion-table nil
+                                                                  (- (point) (minibuffer-prompt-end))
+                                                                  (completion--field-metadata (minibuffer-prompt-end))))))
+            (execute-kbd-macro (kbd "<f5> <f6> RET")))))
+      (should (equal (list asked tried) '(("an") nil))))))
 
 (ert-deftest romacs-mail-find-completes-the-last-term ()
-  (should (equal (romacs-mail-find--term-at "from:ann tag:in" 15) '(9 . 15)))
-  (should (equal (romacs-mail-find--term-at "subject:\"a b" 12) '(0 . 12)))
-  ;; A quoted value ends at its closing quote, blanks inside it kept.
-  (let ((table (romacs-mail-find--table)))
-    (should (equal (completion-boundaries "is:unread folder:" table nil "\"Client Projects\" tag:inbox")
-                   '(10 . 17)))
-    (should (equal (completion-boundaries "folder:\"Client" table nil " Projects\" tag:inbox")
-                   '(0 . 10)))
-    (should (equal (completion-boundaries "from:ann" table nil " tag:inbox") '(0 . 0)))
-    ;; So does one in parentheses, whose own stay.
-    (should (equal (completion-boundaries "(from:bob or from:ali" table nil "ce) to:dan") '(13 . 2)))
-    (should (equal (completion-boundaries "(folder:\"A (b" table nil ") c\") to:dan") '(1 . 4))))
-  (should (equal (romacs-mail-find--people-text "from:stef") "stef"))
-  ;; Before a letter is typed these are those with the most mail.
-  (should (equal (romacs-mail-find--people-text "from:") ""))
-  (should-not (romacs-mail-find--people-text "tag:"))
-  (let ((people (list (romacs-agent-rpc-object "name" "Ann Example" "address" "ann@example.org"))))
-    (should (equal (romacs-mail-find--candidates "-to:ann" people nil nil) '("-to:ann@example.org"))))
-  ;; An address that does not read as a whole one says that it is; typed, that is no part of its text.
-  (pcase-dolist (`(,address ,term) '(("root@localhost" "from:<root@localhost>")
-                                     ("\"a b\"@example.org" "from:\"<\\\"a b\\\"@example.org>\"")
-                                     ("a.b@mail.example.org" "from:a.b@mail.example.org")))
-    (should (equal (romacs-mail-find--candidates "from:" (list (romacs-agent-rpc-object "address" address)) nil nil) (list term)))
-    (should (equal (romacs-mail-find--people-text term) address)))
-  (should (equal (romacs-mail-find--candidates "tag:bug" nil '("inbox" "emacs-bugs" "unread") nil)
-                 '("tag:emacs-bugs")))
-  (should (equal (romacs-mail-find--candidates "folder:εργα" nil nil '("INBOX" "Έργα/Νέα")) '("folder:Έργα/Νέα")))
-  (should (equal (romacs-mail-find--candidates "folder:a" nil nil '("A(b)")) '("folder:\"A(b)\"")))
-  (should (equal (romacs-mail-find--candidates "date:1" nil nil nil) '("date:1y..")))
-  (should (equal (romacs-mail-find--candidates "fr" nil nil nil) '("from:")))
-  (should-not (romacs-mail-find--candidates "subject:x" nil nil nil))
-  ;; The table's own style shows people found by name, not by the typed text.
-  (with-temp-buffer
+  (romacs-mail-test-buffers--excursion
+    (should (equal (romacs-mail-find--term-at "from:ann tag:in" 15) '(9 . 15)))
+    (should (equal (romacs-mail-find--term-at "subject:\"a b" 12) '(0 . 12)))
+    ;; A quoted value ends at its closing quote, blanks inside it kept.
     (let ((table (romacs-mail-find--table)))
-      (setq romacs-mail-find--people (make-hash-table :test #'equal))
-      (puthash '("from" . "stef") (vector (romacs-agent-rpc-object "name" "Stefan Ex" "address" "sx@example.org"))
-               romacs-mail-find--people)
-      (let ((completion-styles '(romacs-mail-find--style)))
-        (should (equal (completion-all-completions "tag:inbox from:stef" table nil 19)
-                       (nconc (list "from:sx@example.org") 10))))
-      ;; Names lead, padded so the addresses line up; the typed text is marked.
-      (all-completions "from:stef" table nil)
-      (let ((rows (funcall (completion-metadata-get (completion-metadata "from:stef" table nil)
-                                                    'affixation-function)
-                           '("from:sx@example.org"))))
-        (should (equal (mapcar (lambda (r) (mapcar #'substring-no-properties r)) rows)
-                       '(("from:sx@example.org" "Stefan Ex  " ""))))
-        ;; Not in one with a background: the row's bar takes that of its start.
-        (should (memq 'romacs-complete-match (ensure-list (get-text-property 0 'face (nth 1 (car rows))))))
-        (should (memq 'completions-annotations (ensure-list (get-text-property 0 'face (caar rows))))))))
-  (let ((hit (romacs-agent-rpc-object "snippet" "use dash here" "spans" [[4 8]])))
-    (let ((text (romacs-mail-find-hit-text hit 'romacs-mail-snippet)))
-      (should (equal text "use dash here"))
-      (should (memq 'romacs-mail-match (ensure-list (get-text-property 5 'face text))))
-      (should-not (memq 'romacs-mail-match (ensure-list (get-text-property 1 'face text)))))))
+      (should (equal (completion-boundaries "is:unread folder:" table nil "\"Client Projects\" tag:inbox")
+                     '(10 . 17)))
+      (should (equal (completion-boundaries "folder:\"Client" table nil " Projects\" tag:inbox")
+                     '(0 . 10)))
+      (should (equal (completion-boundaries "from:ann" table nil " tag:inbox") '(0 . 0)))
+      ;; So does one in parentheses, whose own stay.
+      (should (equal (completion-boundaries "(from:bob or from:ali" table nil "ce) to:dan") '(13 . 2)))
+      (should (equal (completion-boundaries "(folder:\"A (b" table nil ") c\") to:dan") '(1 . 4))))
+    (should (equal (romacs-mail-find--people-text "from:stef") "stef"))
+    ;; Before a letter is typed these are those with the most mail.
+    (should (equal (romacs-mail-find--people-text "from:") ""))
+    (should-not (romacs-mail-find--people-text "tag:"))
+    (let ((people (list (romacs-agent-rpc-object "name" "Ann Example" "address" "ann@example.org"))))
+      (should (equal (romacs-mail-find--candidates "-to:ann" people nil nil) '("-to:ann@example.org"))))
+    ;; An address that does not read as a whole one says that it is; typed, that is no part of its text.
+    (pcase-dolist (`(,address ,term) '(("root@localhost" "from:<root@localhost>")
+                                       ("\"a b\"@example.org" "from:\"<\\\"a b\\\"@example.org>\"")
+                                       ("a.b@mail.example.org" "from:a.b@mail.example.org")))
+      (should (equal (romacs-mail-find--candidates "from:" (list (romacs-agent-rpc-object "address" address)) nil nil) (list term)))
+      (should (equal (romacs-mail-find--people-text term) address)))
+    (should (equal (romacs-mail-find--candidates "tag:bug" nil '("inbox" "emacs-bugs" "unread") nil)
+                   '("tag:emacs-bugs")))
+    (should (equal (romacs-mail-find--candidates "folder:εργα" nil nil '("INBOX" "Έργα/Νέα")) '("folder:Έργα/Νέα")))
+    (should (equal (romacs-mail-find--candidates "folder:a" nil nil '("A(b)")) '("folder:\"A(b)\"")))
+    (should (equal (romacs-mail-find--candidates "date:1" nil nil nil) '("date:1y..")))
+    (should (equal (romacs-mail-find--candidates "fr" nil nil nil) '("from:")))
+    (should-not (romacs-mail-find--candidates "subject:x" nil nil nil))
+    ;; The table's own style shows people found by name, not by the typed text.
+    (with-temp-buffer
+      (let ((table (romacs-mail-find--table)))
+        (setq romacs-mail-find--people (make-hash-table :test #'equal))
+        (puthash '("from" . "stef") (vector (romacs-agent-rpc-object "name" "Stefan Ex" "address" "sx@example.org"))
+                 romacs-mail-find--people)
+        (let ((completion-styles '(romacs-mail-find--style)))
+          (should (equal (completion-all-completions "tag:inbox from:stef" table nil 19)
+                         (nconc (list "from:sx@example.org") 10))))
+        ;; Names lead, padded so the addresses line up; the typed text is marked.
+        (all-completions "from:stef" table nil)
+        (let ((rows (funcall (completion-metadata-get (completion-metadata "from:stef" table nil)
+                                                      'affixation-function)
+                             '("from:sx@example.org"))))
+          (should (equal (mapcar (lambda (r) (mapcar #'substring-no-properties r)) rows)
+                         '(("from:sx@example.org" "Stefan Ex  " ""))))
+          ;; Not in one with a background: the row's bar takes that of its start.
+          (should (memq 'romacs-complete-match (ensure-list (get-text-property 0 'face (nth 1 (car rows))))))
+          (should (memq 'completions-annotations (ensure-list (get-text-property 0 'face (caar rows))))))))
+    (let ((hit (romacs-agent-rpc-object "snippet" "use dash here" "spans" [[4 8]])))
+      (let ((text (romacs-mail-find-hit-text hit 'romacs-mail-snippet)))
+        (should (equal text "use dash here"))
+        (should (memq 'romacs-mail-match (ensure-list (get-text-property 5 'face text))))
+        (should-not (memq 'romacs-mail-match (ensure-list (get-text-property 1 'face text))))))))
 
 (ert-deftest romacs-mail-compose-completes-recipients ()
   "A person found by name replaces the entry at point, and only that one."
@@ -3414,21 +3415,22 @@ its own query or none, and the count is of what stands typed."
 
 ;; Red when the query under the prompts, another by now, is saved by the name read.
 (ert-deftest romacs-mail-search-saves-the-query-its-name-was-read-for ()
-  (require 'romacs-option)
-  (let ((romacs-mail-saved-searches nil) (saved nil) (names nil))
-    (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
-      (save-window-excursion
-        (romacs-mail-search "tag:inbox")
-        (should (romacs-mail-tests--wait (lambda () (romacs-list-shown-rows))))
-        (cl-letf (((symbol-function 'romacs-option-save) (lambda (_ searches) (setq saved searches)))
-                  ((symbol-function 'read-string)
-                   (lambda (_prompt &optional initial)
-                     (push initial names)
-                     (prog1 (if initial "In" "")
-                       (when initial (romacs-mail-search-filter "tag:unread")
-                             (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-view-asked-p "search"))))))))))
-          (call-interactively #'romacs-mail-search-save))
-        (should (equal (list (last names) saved) '(("tag:inbox") ((:name "In" :query "tag:inbox")))))))))
+  (romacs-mail-test-buffers--excursion
+    (require 'romacs-option)
+    (let ((romacs-mail-saved-searches nil) (saved nil) (names nil))
+      (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
+        (save-window-excursion
+          (romacs-mail-search "tag:inbox")
+          (should (romacs-mail-tests--wait (lambda () (romacs-list-shown-rows))))
+          (cl-letf (((symbol-function 'romacs-option-save) (lambda (_ searches) (setq saved searches)))
+                    ((symbol-function 'read-string)
+                     (lambda (_prompt &optional initial)
+                       (push initial names)
+                       (prog1 (if initial "In" "")
+                         (when initial (romacs-mail-search-filter "tag:unread")
+                               (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-view-asked-p "search"))))))))))
+            (call-interactively #'romacs-mail-search-save))
+          (should (equal (list (last names) saved) '(("tag:inbox") ((:name "In" :query "tag:inbox"))))))))))
 
 (ert-deftest romacs-mail-search-row-fits-its-hit-or-gives-room-back ()
   "A wide row shows the subject and the hit line; a narrow one the subject whole."
@@ -3460,23 +3462,24 @@ its own query or none, and the count is of what stands typed."
 (ert-deftest romacs-mail-words-are-found-and-marked-whatever-their-accents ()
   "The filter finds a row, and its line and message are marked, at the
 places the text has: an accent of its own and an ß fold to other lengths."
-  (let ((text "Straße: Ο Αντω\u0301νης, ΑΝΤΩΝΗΣ")
-        (row (romacs-mail-tests--tree-row 1 0 0 "Ann <ann@example.org>" nil "" "Γεια σου Αντώνη" nil)))
-    (should (funcall (romacs-mail-tree--matcher "αντωνη γειά" nil) row))
-    (should-not (funcall (romacs-mail-tree--matcher "αντωνης" nil) row))
-    (let ((marked (romacs-mail-highlight text '("αντώνης" "\u0301"))))
-      (should (equal (seq-filter (lambda (i) (get-text-property i 'face marked)) (number-sequence 0 (1- (length text))))
-                     (append (number-sequence 10 17) (number-sequence 20 26)))))
-    (with-temp-buffer
-      (insert "x" text)
-      (narrow-to-region 2 (point-max))
-      (cl-flet ((marked () (sort (mapcar (lambda (ov) (buffer-substring (overlay-start ov) (overlay-end ov)))
-                                         (overlays-in (point-min) (point-max)))
-                                 #'string<)))
-        (romacs-mail-show-mark-terms '("αντωνης*" "*"))
-        (should (equal (marked) '("ΑΝΤΩΝΗΣ" "Αντω\u0301νης")))
-        (let ((romacs-mail-show--most-marks 1)) (romacs-mail-show-mark-terms '("ΑΝΤΩΝΗΣ")))
-        (should (equal (marked) '("Αντω\u0301νης")))))))
+  (romacs-mail-test-buffers--excursion
+    (let ((text "Straße: Ο Αντω\u0301νης, ΑΝΤΩΝΗΣ")
+          (row (romacs-mail-tests--tree-row 1 0 0 "Ann <ann@example.org>" nil "" "Γεια σου Αντώνη" nil)))
+      (should (funcall (romacs-mail-tree--matcher "αντωνη γειά" nil) row))
+      (should-not (funcall (romacs-mail-tree--matcher "αντωνης" nil) row))
+      (let ((marked (romacs-mail-highlight text '("αντώνης" "\u0301"))))
+        (should (equal (seq-filter (lambda (i) (get-text-property i 'face marked)) (number-sequence 0 (1- (length text))))
+                       (append (number-sequence 10 17) (number-sequence 20 26)))))
+      (with-temp-buffer
+        (insert "x" text)
+        (narrow-to-region 2 (point-max))
+        (cl-flet ((marked () (sort (mapcar (lambda (ov) (buffer-substring (overlay-start ov) (overlay-end ov)))
+                                           (overlays-in (point-min) (point-max)))
+                                   #'string<)))
+          (romacs-mail-show-mark-terms '("αντωνης*" "*"))
+          (should (equal (marked) '("ΑΝΤΩΝΗΣ" "Αντω\u0301νης")))
+          (let ((romacs-mail-show--most-marks 1)) (romacs-mail-show-mark-terms '("ΑΝΤΩΝΗΣ")))
+          (should (equal (marked) '("Αντω\u0301νης"))))))))
 
 (ert-deftest romacs-mail-tree-from-a-search-and-filtered-by-the-daemon ()
   "A tree opened from a search dims what it does not match; a filter's
@@ -3629,87 +3632,89 @@ search again, as for changed mail, keeps the row at point."
 ;;; HTML email rendering in romacs-browser tests
 
 (ert-deftest romacs-mail-html-policy-csp-and-hardening ()
-  (let ((romacs-mail-html-allow-scripts nil)
-        (romacs-mail-html-allow-remote-media nil)
-        (romacs-mail-html-block-forms t))
-    (let* ((def (romacs-mail-html-policy))
-           (rem (romacs-mail-html-policy t))
-           (csp-def (romacs-mail-html-csp def))
-           (csp-rem (romacs-mail-html-csp rem)))
-      (should (equal def '(:allow-scripts nil :allow-remote-media nil :block-forms t)))
-      (should (equal rem '(:allow-scripts nil :allow-remote-media t :block-forms t)))
-      (should (string-match-p "default-src 'none'" csp-def))
-      (should (string-match-p "object-src 'none'" csp-def))
-      (should (string-match-p "frame-src 'none'" csp-def))
-      (should (string-match-p "connect-src 'none'" csp-def))
-      (should (string-match-p "base-uri 'none'" csp-def))
-      (should (string-match-p "img-src data:;" csp-def))
-      (should (string-match-p "style-src 'unsafe-inline' data:;" csp-def))
-      (should (string-match-p "font-src data:;" csp-def))
-      (should (string-match-p "media-src data:;" csp-def))
-      (should (string-match-p "script-src 'none'" csp-def))
-      (should (string-match-p "form-action 'none'" csp-def))
-      (should (string-match-p "img-src data: https: http:" csp-rem))
-      (should (string-match-p "style-src 'unsafe-inline' data: https: http:" csp-rem))
-      (should (string-match-p "font-src data: https: http:" csp-rem))
-      (should (string-match-p "media-src data: https: http:" csp-rem))
-      (should (string-match-p "script-src 'none'" csp-rem)))
-    (let ((csp-js-local (romacs-mail-html-csp '(:allow-scripts t :allow-remote-media nil :block-forms nil)))
-          (csp-js-remote (romacs-mail-html-csp '(:allow-scripts t :allow-remote-media t :block-forms t))))
-      (should (string-match-p "script-src 'unsafe-inline' data:\\'" csp-js-local))
-      (should-not (string-match-p "form-action" csp-js-local))
-      (should (string-match-p "script-src 'unsafe-inline' data: https: http:" csp-js-remote)))
-    (let* ((hostile (concat "<!-- <head> --><html><HEAD>"
-                            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\">"
-                            "<META content=\"0;url=https://evil.test\" HTTP-EQUIV='refresh'>"
-                            "<meta\fhttp-equiv=refresh content=\"0;url=https://evil.test\">"
-                            "<meta a\"b=\"x>\" http-equiv=refresh content=0>"
-                            "<meta a\"b><meta x=foo=bar\"baz>"
-                            "<meta http-equiv=\"&#114;efresh\" content=\"0\">"
-                            "<me<base href=\"https://evil.test/\">ta http-equiv=refresh content=0>"
-                            "<link rel=\"preconnect\" href=\"https://track.test/\">"
-                            "<li<base>nk rel=dns-prefetch href=\"//track.test\">"
-                            "<meta name=\"viewport\" content=\"width=device-width\">"
-                            "<base href=\"https://evil.test/\">"
-                            "<script type=\"text/javascript\">\nalert(1);\n</script>"
-                            "</HEAD><body><p>Safe</p><basefont size=\"3\"></body></html>"))
-           (hardened (romacs-mail-html-harden hostile (romacs-mail-html-policy)))
-           (with-rem (romacs-mail-html-harden hostile (romacs-mail-html-policy t)))
-           (with-js (romacs-mail-html-harden hostile '(:allow-scripts t :allow-remote-media nil :block-forms t)))
-           (frag (romacs-mail-html-harden "<p>Hello</p><script>x()</script>" (romacs-mail-html-policy))))
-      (should-not (string-match-p "evil\\.test" hardened))
-      (should-not (string-match-p "track\\.test" hardened))
-      (should-not (string-match-p "<link" hardened))
-      (should-not (string-match-p "refresh" hardened))
-      (should-not (string-match-p "<script" hardened))
-      (should-not (string-match-p "alert(1)" hardened))
-      (should-not (string-match-p "default-src \\*" hardened))
-      (should-not (string-match-p "name=\"viewport\"" hardened))
-      (should (string-match-p "<p>Safe</p>" hardened))
-      ;; Only our three preamble <meta tags survive, and body stays intact.
-      (let ((pos 0) (metas 0))
-        (while (setq pos (string-search "<meta" (downcase hardened) pos))
-          (setq metas (1+ metas) pos (+ pos 5)))
-        (should (= metas 3)))
-      (should (string-match-p "track\\.test" with-rem))
-      (should (string-match-p "<basefont size=\"3\">" hardened))
-      (should (string-prefix-p "<meta charset=\"utf-8\">" hardened))
-      (should (< (string-search "Content-Security-Policy" hardened) (string-search "<!--" hardened)))
-      (should (string-match-p "<meta name=\"referrer\" content=\"no-referrer\">" hardened))
-      (should (string-match-p "alert(1)" with-js))
-      ;; Tags within tags take a pass a level, and mail can nest thousands.
-      (let ((nested (romacs-mail-html-harden (mapconcat #'identity (append (make-list 5000 "<me") (make-list 5000 "ta >")) "")
-                                             (romacs-mail-html-policy))))
-        (should (string-match-p "&lt;meta >" nested))
-        (should (= 4 (length (split-string nested "<meta")))))
-      (should (string-prefix-p "<!doctype html><html><head>" frag))
-      (should (string-match-p "<body><p>Hello</p></body></html>\\'" frag)))
-    ;; Plain-text preview via shr must inhibit remote image fetching.
-    (let ((inhibited nil))
-      (cl-letf (((symbol-function 'shr-render-region)
-                 (lambda (_beg _end &optional _buf) (setq inhibited shr-inhibit-images))))
-        (romacs-mail-show--html-to-text "<img src=\"https://track.test/p.gif\">"))
-      (should (eq inhibited t)))))
+  (romacs-mail-test-buffers--excursion
+    (let ((romacs-mail-html-allow-scripts nil)
+          (romacs-mail-html-allow-remote-media nil)
+          (romacs-mail-html-block-forms t))
+      (let* ((def (romacs-mail-html-policy))
+             (rem (romacs-mail-html-policy t))
+             (csp-def (romacs-mail-html-csp def))
+             (csp-rem (romacs-mail-html-csp rem)))
+        (should (equal def '(:allow-scripts nil :allow-remote-media nil :block-forms t)))
+        (should (equal rem '(:allow-scripts nil :allow-remote-media t :block-forms t)))
+        (should (string-match-p "default-src 'none'" csp-def))
+        (should (string-match-p "object-src 'none'" csp-def))
+        (should (string-match-p "frame-src 'none'" csp-def))
+        (should (string-match-p "connect-src 'none'" csp-def))
+        (should (string-match-p "base-uri 'none'" csp-def))
+        (should (string-match-p "img-src data:;" csp-def))
+        (should (string-match-p "style-src 'unsafe-inline' data:;" csp-def))
+        (should (string-match-p "font-src data:;" csp-def))
+        (should (string-match-p "media-src data:;" csp-def))
+        (should (string-match-p "script-src 'none'" csp-def))
+        (should (string-match-p "form-action 'none'" csp-def))
+        (should (string-match-p "img-src data: https: http:" csp-rem))
+        (should (string-match-p "style-src 'unsafe-inline' data: https: http:" csp-rem))
+        (should (string-match-p "font-src data: https: http:" csp-rem))
+        (should (string-match-p "media-src data: https: http:" csp-rem))
+        (should (string-match-p "script-src 'none'" csp-rem)))
+      (let ((csp-js-local (romacs-mail-html-csp '(:allow-scripts t :allow-remote-media nil :block-forms nil)))
+            (csp-js-remote (romacs-mail-html-csp '(:allow-scripts t :allow-remote-media t :block-forms t))))
+        (should (string-match-p "script-src 'unsafe-inline' data:\\'" csp-js-local))
+        (should-not (string-match-p "form-action" csp-js-local))
+        (should (string-match-p "script-src 'unsafe-inline' data: https: http:" csp-js-remote)))
+      (let* ((hostile (concat "<!-- <head> --><html><HEAD>"
+                              "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\">"
+                              "<META content=\"0;url=https://evil.test\" HTTP-EQUIV='refresh'>"
+                              "<meta\fhttp-equiv=refresh content=\"0;url=https://evil.test\">"
+                              "<meta a\"b=\"x>\" http-equiv=refresh content=0>"
+                              "<meta a\"b><meta x=foo=bar\"baz>"
+                              "<meta http-equiv=\"&#114;efresh\" content=\"0\">"
+                              "<me<base href=\"https://evil.test/\">ta http-equiv=refresh content=0>"
+                              "<link rel=\"preconnect\" href=\"https://track.test/\">"
+                              "<li<base>nk rel=dns-prefetch href=\"//track.test\">"
+                              "<meta name=\"viewport\" content=\"width=device-width\">"
+                              "<base href=\"https://evil.test/\">"
+                              "<script type=\"text/javascript\">\nalert(1);\n</script>"
+                              "</HEAD><body><p>Safe</p><basefont size=\"3\"></body></html>"))
+             (hardened (romacs-mail-html-harden hostile (romacs-mail-html-policy)))
+             (with-rem (romacs-mail-html-harden hostile (romacs-mail-html-policy t)))
+             (with-js (romacs-mail-html-harden hostile '(:allow-scripts t :allow-remote-media nil :block-forms t)))
+             (frag (romacs-mail-html-harden "<p>Hello</p><script>x()</script>" (romacs-mail-html-policy))))
+        (should-not (string-match-p "evil\\.test" hardened))
+        (should-not (string-match-p "track\\.test" hardened))
+        (should-not (string-match-p "<link" hardened))
+        (should-not (string-match-p "refresh" hardened))
+        (should-not (string-match-p "<script" hardened))
+        (should-not (string-match-p "alert(1)" hardened))
+        (should-not (string-match-p "default-src \\*" hardened))
+        (should-not (string-match-p "name=\"viewport\"" hardened))
+        (should (string-match-p "<p>Safe</p>" hardened))
+        ;; Only our three preamble <meta tags survive, and body stays intact.
+        (let ((pos 0) (metas 0))
+          (while (setq pos (string-search "<meta" (downcase hardened) pos))
+            (setq metas (1+ metas) pos (+ pos 5)))
+          (should (= metas 3)))
+        (should (string-match-p "track\\.test" with-rem))
+        (should (string-match-p "<basefont size=\"3\">" hardened))
+        (should (string-prefix-p "<meta charset=\"utf-8\">" hardened))
+        (should (< (string-search "Content-Security-Policy" hardened) (string-search "<!--" hardened)))
+        (should (string-match-p "<meta name=\"referrer\" content=\"no-referrer\">" hardened))
+        (should (string-match-p "alert(1)" with-js))
+        ;; Tags within tags take a pass a level, and mail can nest thousands.
+        (let ((nested (romacs-mail-html-harden (mapconcat #'identity (append (make-list 5000 "<me") (make-list 5000 "ta >")) "")
+                                               (romacs-mail-html-policy))))
+          (should (string-match-p "&lt;meta >" nested))
+          (should (= 4 (length (split-string nested "<meta")))))
+        (should (string-prefix-p "<!doctype html><html><head>" frag))
+        (should (string-match-p "<body><p>Hello</p></body></html>\\'" frag)))
+      ;; Plain-text preview via shr must inhibit remote image fetching.
+      (require 'shr) ; Loaded later, it would take the place of the stub.
+      (let ((inhibited nil))
+        (cl-letf (((symbol-function 'shr-render-region)
+                   (lambda (_beg _end &optional _buf) (setq inhibited shr-inhibit-images))))
+          (romacs-mail-show--html-to-text "<img src=\"https://track.test/p.gif\">"))
+        (should (eq inhibited t))))))
 
 (ert-deftest romacs-mail-html-open-toggle-row-and-cleanup ()
   (let* ((romacs-mail-tests--capabilities
@@ -3862,87 +3867,83 @@ search again, as for changed mail, keeps the row at point."
 
 (ert-deftest romacs-mail-html-browser-failure-releases-only-the-unopened-file ()
   "Discard failed opens and reloads without losing the previous document."
-  (let* ((romacs-mail-html-window 'same)
-         (romacs-mail--conn nil)
-         (msg (romacs-agent-rpc-object "id" 30 "subject" "Failure" "has_html" t))
-         (dir (make-temp-file "rmail-failed" t))
-         (old (expand-file-name "html-30-123-1.html" dir))
-         (new (expand-file-name "html-30-123-2.html" dir))
-         (browser (generate-new-buffer "*web*"))
-         callback failure)
-    (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
-              ((symbol-function 'romacs-mail-request)
-               (lambda (_method _params cb) (setq callback cb)))
-              ((symbol-function 'romacs-browser-open-url)
-               (lambda (_url &optional _fresh)
-                 (if failure (signal failure '("Browser stopped")) browser))))
-      (unwind-protect
-          (progn
-            (with-temp-file old (insert "old"))
-            (romacs-mail-html-open-message msg)
-            (funcall callback (romacs-agent-rpc-object "path" old "tmp_dir" dir) nil)
-            (dolist (action '(open reload))
-              (dolist (reason '(error quit))
-                (with-temp-file new (insert "new"))
-                (if (eq action 'open)
-                    (romacs-mail-html-open-message msg)
-                  (with-current-buffer browser (romacs-mail-html-toggle-remote-media)))
-                (setq failure reason)
-                (should (eq reason
-                            (condition-case err
-                                (funcall callback (romacs-agent-rpc-object "path" new "tmp_dir" dir) nil)
-                              ((error quit) (car err)))))
-                (should-not (file-exists-p new))
-                (should (file-exists-p old))
-                (should (equal old (buffer-local-value 'romacs-mail-html--temp-file browser)))
-                (should-not (buffer-local-value 'romacs-mail-html--remote-media browser))))
-            (kill-buffer browser)
-            (should-not (file-exists-p old)))
-        (when (buffer-live-p browser) (kill-buffer browser))
-        (delete-directory dir t)))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((romacs-mail-html-window 'same) (romacs-mail--conn nil)
+           (msg (romacs-agent-rpc-object "id" 30 "subject" "Failure" "has_html" t))
+           (dir (make-temp-file "rmail-failed" t)) (old (expand-file-name "html-30-123-1.html" dir))
+           (new (expand-file-name "html-30-123-2.html" dir)) (browser (generate-new-buffer "*web*"))
+           callback failure)
+      (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (_method _params cb) (setq callback cb)))
+                ((symbol-function 'romacs-browser-open-url)
+                 (lambda (_url &optional _fresh)
+                   (if failure (signal failure '("Browser stopped")) browser))))
+        (unwind-protect
+            (progn
+              (with-temp-file old (insert "old"))
+              (romacs-mail-html-open-message msg)
+              (funcall callback (romacs-agent-rpc-object "path" old "tmp_dir" dir) nil)
+              (dolist (action '(open reload))
+                (dolist (reason '(error quit))
+                  (with-temp-file new (insert "new"))
+                  (if (eq action 'open)
+                      (romacs-mail-html-open-message msg)
+                    (with-current-buffer browser (romacs-mail-html-toggle-remote-media)))
+                  (setq failure reason)
+                  (should (eq reason
+                              (condition-case err
+                                  (funcall callback (romacs-agent-rpc-object "path" new "tmp_dir" dir) nil)
+                                ((error quit) (car err)))))
+                  (should-not (file-exists-p new))
+                  (should (file-exists-p old))
+                  (should (equal old (buffer-local-value 'romacs-mail-html--temp-file browser)))
+                  (should-not (buffer-local-value 'romacs-mail-html--remote-media browser))))
+              (kill-buffer browser)
+              (should-not (file-exists-p old)))
+          (when (buffer-live-p browser) (kill-buffer browser))
+          (delete-directory dir t))))))
 
 (ert-deftest romacs-mail-html-reload-owns-the-buffer-returned-after-page-close ()
   "A replacement browser owns the new document and its remote-media setting."
-  (require 'romacs-browser-mode)
-  (let* ((romacs-mail-html-window 'same)
-         (romacs-mail--conn nil)
-         (msg (romacs-agent-rpc-object "id" 30 "subject" "Closed" "has_html" t))
-         (dir (make-temp-file "rmail-closed" t))
-         (old (expand-file-name "html-30-123-1.html" dir))
-         (new (expand-file-name "html-30-123-2.html" dir))
-         (original (generate-new-buffer "*web*"))
-         (replacement (generate-new-buffer "*web*"))
-         (browsers (list original replacement))
-         callback)
-    (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
-              ((symbol-function 'romacs-mail-request)
-               (lambda (_method _params cb) (setq callback cb)))
-              ((symbol-function 'romacs-browser-make-buffer) (lambda (_url) (pop browsers))))
-      (unwind-protect
-          (save-window-excursion
-            (dolist (buf browsers) (with-current-buffer buf (romacs-browser-mode)))
-            (with-temp-file old (insert "old"))
-            (with-temp-file new (insert "new"))
-            (romacs-mail-html-open-message msg)
-            (funcall callback (romacs-agent-rpc-object "path" old "tmp_dir" dir) nil)
-            (with-current-buffer original
-              (should-not romacs-browser-page)
-              (romacs-mail-html-toggle-remote-media))
-            (funcall callback (romacs-agent-rpc-object "path" new "tmp_dir" dir) nil)
-            (with-current-buffer replacement
-              (should romacs-mail-html-view-mode)
-              (should (eq romacs-mail-html--message msg))
-              (should romacs-mail-html--remote-media)
-              (should (equal romacs-mail-html--temp-file new)))
-            (should-not (buffer-local-value 'romacs-mail-html--remote-media original))
-            (kill-buffer original)
-            (should-not (file-exists-p old))
-            (should (file-exists-p new))
-            (kill-buffer replacement)
-            (should-not (file-exists-p new)))
-        (dolist (buf (list original replacement))
-          (when (buffer-live-p buf) (kill-buffer buf)))
-        (delete-directory dir t)))))
+  (romacs-mail-test-buffers--excursion
+    (require 'romacs-browser-mode)
+    (let* ((romacs-mail-html-window 'same) (romacs-mail--conn nil)
+           (msg (romacs-agent-rpc-object "id" 30 "subject" "Closed" "has_html" t))
+           (dir (make-temp-file "rmail-closed" t)) (old (expand-file-name "html-30-123-1.html" dir))
+           (new (expand-file-name "html-30-123-2.html" dir))
+           (original (generate-new-buffer "*web*")) (replacement (generate-new-buffer "*web*"))
+           (browsers (list original replacement))
+           callback)
+      (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (_method _params cb) (setq callback cb)))
+                ((symbol-function 'romacs-browser-make-buffer) (lambda (_url) (pop browsers))))
+        (unwind-protect
+            (save-window-excursion
+              (dolist (buf browsers) (with-current-buffer buf (romacs-browser-mode)))
+              (with-temp-file old (insert "old"))
+              (with-temp-file new (insert "new"))
+              (romacs-mail-html-open-message msg)
+              (funcall callback (romacs-agent-rpc-object "path" old "tmp_dir" dir) nil)
+              (with-current-buffer original
+                (should-not romacs-browser-page)
+                (romacs-mail-html-toggle-remote-media))
+              (funcall callback (romacs-agent-rpc-object "path" new "tmp_dir" dir) nil)
+              (with-current-buffer replacement
+                (should romacs-mail-html-view-mode)
+                (should (eq romacs-mail-html--message msg))
+                (should romacs-mail-html--remote-media)
+                (should (equal romacs-mail-html--temp-file new)))
+              (should-not (buffer-local-value 'romacs-mail-html--remote-media original))
+              (kill-buffer original)
+              (should-not (file-exists-p old))
+              (should (file-exists-p new))
+              (kill-buffer replacement)
+              (should-not (file-exists-p new)))
+          (dolist (buf (list original replacement))
+            (when (buffer-live-p buf) (kill-buffer buf)))
+          (delete-directory dir t))))))
 
 (defun romacs-mail-tests--html-show-result (id)
   "Return a single HTML message for the show request for ID."
@@ -3957,43 +3958,41 @@ search again, as for changed mail, keeps the row at point."
 
 (ert-deftest romacs-mail-html-revisiting-a-message-invalidates-its-first-open ()
   "Only the latest visit may open HTML, even with an intervening tag refresh."
-  (let* ((romacs-mail-html-display 'browser)
-         (romacs-mail-html-window 'other)
-         (romacs-mail--conn nil)
-         (dir (make-temp-file "rmail-visits" t))
-         (old (expand-file-name "html-1-1.html" dir))
-         (new (expand-file-name "html-1-2.html" dir))
-         (viewer (generate-new-buffer " *mail visits*"))
-         opened shows html)
-    (cl-letf (((symbol-function 'romacs-mail-html--tmp-dir) (lambda () dir))
-              ((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
-              ((symbol-function 'romacs-browser-other-window)
-               (lambda (_) (car (push (generate-new-buffer "*web*") opened))))
-              ((symbol-function 'romacs-mail-request)
-               (lambda (method _params callback)
-                 (pcase method ("show" (push callback shows)) ("html" (push callback html))))))
-      (unwind-protect
-          (save-window-excursion
-            (switch-to-buffer viewer)
-            (with-temp-file old (insert "first"))
-            (with-temp-file new (insert "second"))
-            (romacs-mail-show-message-in viewer 10 1 nil)
-            (funcall (pop shows) (romacs-mail-tests--html-show-result 1) nil)
-            (romacs-mail-show-message-in viewer 10 2 nil)
-            (romacs-mail-show-message-in viewer 10 1 nil)
-            (funcall (pop html) (romacs-agent-rpc-object "path" old) nil)
-            (should-not opened)
-            (should-not (file-exists-p old))
-            (funcall (cadr shows) (romacs-mail-tests--html-show-result 2) nil)
-            (funcall (pop shows) (romacs-mail-tests--html-show-result 1) nil)
-            (with-current-buffer viewer (romacs-mail-show-refresh))
-            (funcall (pop shows) (romacs-mail-tests--html-show-result 1) nil)
-            (funcall (pop html) (romacs-agent-rpc-object "path" new) nil)
-            (should (= (length opened) 1))
-            (should (equal new (buffer-local-value 'romacs-mail-html--temp-file (car opened)))))
-        (mapc #'kill-buffer opened)
-        (kill-buffer viewer)
-        (delete-directory dir t)))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((romacs-mail-html-display 'browser) (romacs-mail-html-window 'other)
+           (romacs-mail--conn nil) (dir (make-temp-file "rmail-visits" t))
+           (old (expand-file-name "html-1-1.html" dir)) (new (expand-file-name "html-1-2.html" dir))
+           (viewer (generate-new-buffer " *mail visits*"))
+           opened shows html)
+      (cl-letf (((symbol-function 'romacs-mail-html--tmp-dir) (lambda () dir))
+                ((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
+                ((symbol-function 'romacs-browser-other-window)
+                 (lambda (_) (car (push (generate-new-buffer "*web*") opened))))
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (method _params callback)
+                   (pcase method ("show" (push callback shows)) ("html" (push callback html))))))
+        (unwind-protect
+            (save-window-excursion
+              (switch-to-buffer viewer)
+              (with-temp-file old (insert "first"))
+              (with-temp-file new (insert "second"))
+              (romacs-mail-show-message-in viewer 10 1 nil)
+              (funcall (pop shows) (romacs-mail-tests--html-show-result 1) nil)
+              (romacs-mail-show-message-in viewer 10 2 nil)
+              (romacs-mail-show-message-in viewer 10 1 nil)
+              (funcall (pop html) (romacs-agent-rpc-object "path" old) nil)
+              (should-not opened)
+              (should-not (file-exists-p old))
+              (funcall (cadr shows) (romacs-mail-tests--html-show-result 2) nil)
+              (funcall (pop shows) (romacs-mail-tests--html-show-result 1) nil)
+              (with-current-buffer viewer (romacs-mail-show-refresh))
+              (funcall (pop shows) (romacs-mail-tests--html-show-result 1) nil)
+              (funcall (pop html) (romacs-agent-rpc-object "path" new) nil)
+              (should (= (length opened) 1))
+              (should (equal new (buffer-local-value 'romacs-mail-html--temp-file (car opened)))))
+          (mapc #'kill-buffer opened)
+          (kill-buffer viewer)
+          (delete-directory dir t))))))
 
 (ert-deftest romacs-mail-html-auto-open-policy-and-refresh ()
   (let* ((romacs-mail-tests--capabilities
@@ -4056,142 +4055,142 @@ search again, as for changed mail, keeps the row at point."
               (should (= opened 1)))))))))
 
 (ert-deftest romacs-mail-html-crypto-local-hardening-and-permissions ()
-  (let* ((runtime (make-temp-file "rmail-chtml-" t))
-         (eml (expand-file-name "enc.eml" runtime))
-         (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
-         (opened-urls nil)
-         (rpc-called nil))
-    (unwind-protect
-        (progn
-          (with-temp-file eml (insert "From: Alice <alice@example.org>\n\nencrypted"))
-          (cl-letf (((symbol-function 'mm-dissect-buffer)
-                     (lambda (&rest _)
-                       (let ((b (generate-new-buffer " *html-part*"))
-                             (ctl (propertize "multipart/encrypted" 'gnus-info "Good signature")))
-                         (with-current-buffer b
-                           (insert "<p>Secret</p><script>steal()</script><base href=\"https://x.test/\">"))
-                         (list ctl (list b '("text/html") nil nil nil nil nil nil)))))
-                    ((symbol-function 'mm-destroy-parts)
-                     (lambda (h)
-                       (when (and (listp h) (listp (cadr h)) (buffer-live-p (car (cadr h))))
-                         (kill-buffer (car (cadr h))))))
-                    ((symbol-function 'romacs-mail-request)
-                     (lambda (&rest _) (setq rpc-called t)))
-                    ((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
-                    ((symbol-function 'romacs-browser-open-url)
-                     (lambda (url &optional new-buffer)
-                       (push url opened-urls)
-                       (if new-buffer (generate-new-buffer "*web*") (current-buffer)))))
-            (with-temp-buffer
-              (romacs-mail-show-mode)
-              (let ((romacs-mail--conn 'fake)
-                    (msg (romacs-agent-rpc-object
-                          "id" 77 "from" "Alice <alice@example.org>" "to" "me@example.org"
-                          "subject" "PGP HTML" "date" 1764900100 "tags" ["inbox"]
-                          "path" eml "body" "" "body_file" :null
-                          "has_html" :false "encrypted" t "signed" t "attachments" [])))
-                (setq romacs-mail-show--thread-id 77
-                      romacs-mail-show--messages (list msg)
-                      romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list msg)))
-                (romacs-mail-show--render)
-                (should (text-property-not-all (point-min) (point-max) 'romacs-mail-html nil))
-                (let ((buf (romacs-mail-html-open)))
-                  (unwind-protect
-                      (progn
-                        (should-not rpc-called)
-                        (should (= (length opened-urls) 1))
-                        (should (buffer-live-p buf))
-                        (let* ((file (buffer-local-value 'romacs-mail-html--temp-file buf))
-                               (content (with-temp-buffer (insert-file-contents file) (buffer-string))))
-                          (should (= (logand (file-modes file) #o777) #o600))
-                          (should (string-match-p "Secret" content))
-                          (should-not (string-match-p "steal()" content))
-                          (should-not (string-match-p "x\\.test" content))
-                          (should (string-match-p "Content-Security-Policy" content))
-                          (with-current-buffer buf
-                            (romacs-mail-html-toggle-remote-media))
-                          (let* ((file2 (buffer-local-value 'romacs-mail-html--temp-file buf))
-                                 (content2 (with-temp-buffer (insert-file-contents file2) (buffer-string))))
-                            (should-not (file-exists-p file))
-                            (should (string-match-p "img-src data: https: http:" content2))
-                            (kill-buffer buf)
-                            (should-not (file-exists-p file2)))))
-                    (when (buffer-live-p buf) (kill-buffer buf))))))))
-      (delete-directory runtime t))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((runtime (make-temp-file "rmail-chtml-" t)) (eml (expand-file-name "enc.eml" runtime))
+           (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+           (opened-urls nil)
+           (rpc-called nil))
+      (unwind-protect
+          (progn
+            (with-temp-file eml (insert "From: Alice <alice@example.org>\n\nencrypted"))
+            (cl-letf (((symbol-function 'mm-dissect-buffer)
+                       (lambda (&rest _)
+                         (let ((b (generate-new-buffer " *html-part*"))
+                               (ctl (propertize "multipart/encrypted" 'gnus-info "Good signature")))
+                           (with-current-buffer b
+                             (insert "<p>Secret</p><script>steal()</script><base href=\"https://x.test/\">"))
+                           (list ctl (list b '("text/html") nil nil nil nil nil nil)))))
+                      ((symbol-function 'mm-destroy-parts)
+                       (lambda (h)
+                         (when (and (listp h) (listp (cadr h)) (buffer-live-p (car (cadr h))))
+                           (kill-buffer (car (cadr h))))))
+                      ((symbol-function 'romacs-mail-request)
+                       (lambda (&rest _) (setq rpc-called t)))
+                      ((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
+                      ((symbol-function 'romacs-browser-open-url)
+                       (lambda (url &optional new-buffer)
+                         (push url opened-urls)
+                         (if new-buffer (generate-new-buffer "*web*") (current-buffer)))))
+              (with-temp-buffer
+                (romacs-mail-show-mode)
+                (let ((romacs-mail--conn 'fake)
+                      (msg (romacs-agent-rpc-object
+                            "id" 77 "from" "Alice <alice@example.org>" "to" "me@example.org"
+                            "subject" "PGP HTML" "date" 1764900100 "tags" ["inbox"]
+                            "path" eml "body" "" "body_file" :null
+                            "has_html" :false "encrypted" t "signed" t "attachments" [])))
+                  (setq romacs-mail-show--thread-id 77
+                        romacs-mail-show--messages (list msg)
+                        romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list msg)))
+                  (romacs-mail-show--render)
+                  (should (text-property-not-all (point-min) (point-max) 'romacs-mail-html nil))
+                  (let ((buf (romacs-mail-html-open)))
+                    (unwind-protect
+                        (progn
+                          (should-not rpc-called)
+                          (should (= (length opened-urls) 1))
+                          (should (buffer-live-p buf))
+                          (let* ((file (buffer-local-value 'romacs-mail-html--temp-file buf))
+                                 (content (with-temp-buffer (insert-file-contents file) (buffer-string))))
+                            (should (= (logand (file-modes file) #o777) #o600))
+                            (should (string-match-p "Secret" content))
+                            (should-not (string-match-p "steal()" content))
+                            (should-not (string-match-p "x\\.test" content))
+                            (should (string-match-p "Content-Security-Policy" content))
+                            (with-current-buffer buf
+                              (romacs-mail-html-toggle-remote-media))
+                            (let* ((file2 (buffer-local-value 'romacs-mail-html--temp-file buf))
+                                   (content2 (with-temp-buffer (insert-file-contents file2) (buffer-string))))
+                              (should-not (file-exists-p file))
+                              (should (string-match-p "img-src data: https: http:" content2))
+                              (kill-buffer buf)
+                              (should-not (file-exists-p file2)))))
+                      (when (buffer-live-p buf) (kill-buffer buf))))))))
+        (delete-directory runtime t)))))
 
 (ert-deftest romacs-mail-html-signed-exit-no-cef-and-stale-auto-open ()
-  ;; Signed-only (non-encrypted) HTML with has_html=t uses daemon RPC for CID inlining.
-  (let ((signed-msg (romacs-agent-rpc-object "id" 50 "has_html" t "encrypted" :false "signed" t))
-        (enc-msg (romacs-agent-rpc-object "id" 51 "has_html" :false "encrypted" t "signed" t)))
-    (should-not (romacs-mail-html--use-local-p signed-msg "<p>signed</p>"))
-    (should (romacs-mail-html--use-local-p enc-msg "<p>secret</p>")))
-  ;; Without CEF, explicit open stays in plain text without requesting daemon or leaking temp files.
-  (let ((rpc-called nil)
-        (toasts nil))
-    (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () nil))
-              ((symbol-function 'romacs-mail-request) (lambda (&rest _) (setq rpc-called t)))
-              ((symbol-function 'romacs-layer-notify) (lambda (text &optional kind) (push (cons text kind) toasts))))
-      (romacs-mail-html-open-message (romacs-agent-rpc-object "id" 52 "has_html" t "encrypted" :false))
-      (should-not rpc-called)
-      (should (cl-some (lambda (x) (string-match-p "plain-text" (car x))) toasts))))
-  ;; kill-emacs-hook cleanup deletes temp files owned by live buffers; stale auto-open discards temp file.
-  (let* ((runtime (make-temp-file "rmail-exit-" t))
-         (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
-         (dir (expand-file-name "romacs/mail/tmp" runtime)))
-    (unwind-protect
-        (progn
-          (make-directory dir t)
-          (should (memq #'romacs-mail-html--cleanup-all kill-emacs-hook))
-          (let ((f1 (expand-file-name "html-exit-1.html" dir))
-                (b (generate-new-buffer "*Mail HTML: Exit*")))
-            (unwind-protect
-                (progn
-                  (with-temp-file f1 (insert "<p>x</p>"))
-                  (with-current-buffer b
-                    (romacs-mail-html-view-mode 1)
-                    (setq romacs-mail-html--temp-file f1))
-                  (romacs-mail-html--cleanup-all)
-                  (should-not (file-exists-p f1)))
-              (when (buffer-live-p b) (kill-buffer b))))
-          ;; Stale auto-open origin (nil window or switched window) deletes temp file and never opens.
-          (let ((f2 (expand-file-name "html-stale-2.html" dir))
-                (f3 (expand-file-name "html-unread-3.html" dir))
-                (opened nil)
-                (show-buf (generate-new-buffer "*romacs-mail-thread: stale*")))
-            (unwind-protect
-                (save-window-excursion
-                  (with-temp-file f2 (insert "<p>stale</p>"))
-                  (with-temp-file f3 (insert "<p>unread</p>"))
-                  (with-current-buffer show-buf
-                    (romacs-mail-show-mode)
-                    (setq romacs-mail-show--thread-id 60 romacs-mail-show--message-id nil))
-                  (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
-                            ((symbol-function 'romacs-browser-open-url)
-                             (lambda (_url &optional _new) (setq opened (1+ (or opened 0))) (generate-new-buffer "*web*"))))
-                    ;; Nil window is rejected even when buffer is live.
-                    (should-not
-                     (romacs-mail-html--display-file
-                      f2 (romacs-agent-rpc-object "id" 60 "subject" "Stale")
-                      (romacs-mail-html-policy) nil 'same
-                      (list :buffer show-buf :window nil :valid-p (lambda () t))))
-                    (should-not opened)
-                    (should-not (file-exists-p f2))
-                    ;; Unread read-tag `changed' asks for it again while same thread stays shown -> still opens.
-                    (pop-to-buffer-same-window show-buf)
-                    (let ((win (selected-window)))
-                      (with-current-buffer show-buf (setf (alist-get "show" romacs-mail-view--asked) (list "show")))
-                      (let ((b3 (romacs-mail-html--display-file
-                                 f3 (romacs-agent-rpc-object "id" 60 "subject" "Unread")
-                                 (romacs-mail-html-policy) nil 'same
-                                 (list :buffer show-buf :window win
-                                       :valid-p (lambda ()
-                                                  (and (eql (buffer-local-value 'romacs-mail-show--thread-id show-buf) 60)
-                                                       (eql (buffer-local-value 'romacs-mail-show--message-id show-buf) nil)))))))
-                        (should (eql opened 1))
-                        (when (buffer-live-p b3) (kill-buffer b3))
-                        (should-not (file-exists-p f3))))))
-              (when (buffer-live-p show-buf) (kill-buffer show-buf)))))
-      (delete-directory runtime t))))
+  (romacs-mail-test-buffers--excursion
+    ;; Signed-only (non-encrypted) HTML with has_html=t uses daemon RPC for CID inlining.
+    (let ((signed-msg (romacs-agent-rpc-object "id" 50 "has_html" t "encrypted" :false "signed" t))
+          (enc-msg (romacs-agent-rpc-object "id" 51 "has_html" :false "encrypted" t "signed" t)))
+      (should-not (romacs-mail-html--use-local-p signed-msg "<p>signed</p>"))
+      (should (romacs-mail-html--use-local-p enc-msg "<p>secret</p>")))
+    ;; Without CEF, explicit open stays in plain text without requesting daemon or leaking temp files.
+    (let ((rpc-called nil)
+          (toasts nil))
+      (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () nil))
+                ((symbol-function 'romacs-mail-request) (lambda (&rest _) (setq rpc-called t)))
+                ((symbol-function 'romacs-layer-notify) (lambda (text &optional kind) (push (cons text kind) toasts))))
+        (romacs-mail-html-open-message (romacs-agent-rpc-object "id" 52 "has_html" t "encrypted" :false))
+        (should-not rpc-called)
+        (should (cl-some (lambda (x) (string-match-p "plain-text" (car x))) toasts))))
+    ;; kill-emacs-hook cleanup deletes temp files owned by live buffers; stale auto-open discards temp file.
+    (let* ((runtime (make-temp-file "rmail-exit-" t))
+           (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+           (dir (expand-file-name "romacs/mail/tmp" runtime)))
+      (unwind-protect
+          (progn
+            (make-directory dir t)
+            (should (memq #'romacs-mail-html--cleanup-all kill-emacs-hook))
+            (let ((f1 (expand-file-name "html-exit-1.html" dir))
+                  (b (generate-new-buffer "*Mail HTML: Exit*")))
+              (unwind-protect
+                  (progn
+                    (with-temp-file f1 (insert "<p>x</p>"))
+                    (with-current-buffer b
+                      (romacs-mail-html-view-mode 1)
+                      (setq romacs-mail-html--temp-file f1))
+                    (romacs-mail-html--cleanup-all)
+                    (should-not (file-exists-p f1)))
+                (when (buffer-live-p b) (kill-buffer b))))
+            ;; Stale auto-open origin (nil window or switched window) deletes temp file and never opens.
+            (let ((f2 (expand-file-name "html-stale-2.html" dir))
+                  (f3 (expand-file-name "html-unread-3.html" dir)) (opened nil)
+                  (show-buf (generate-new-buffer "*romacs-mail-thread: stale*")))
+              (unwind-protect
+                  (save-window-excursion
+                    (with-temp-file f2 (insert "<p>stale</p>"))
+                    (with-temp-file f3 (insert "<p>unread</p>"))
+                    (with-current-buffer show-buf
+                      (romacs-mail-show-mode)
+                      (setq romacs-mail-show--thread-id 60 romacs-mail-show--message-id nil))
+                    (cl-letf (((symbol-function 'romacs-browser-cef-runtime) (lambda () "/fake/cef"))
+                              ((symbol-function 'romacs-browser-open-url)
+                               (lambda (_url &optional _new) (setq opened (1+ (or opened 0))) (generate-new-buffer "*web*"))))
+                      ;; Nil window is rejected even when buffer is live.
+                      (should-not
+                       (romacs-mail-html--display-file
+                        f2 (romacs-agent-rpc-object "id" 60 "subject" "Stale")
+                        (romacs-mail-html-policy) nil 'same
+                        (list :buffer show-buf :window nil :valid-p (lambda () t))))
+                      (should-not opened)
+                      (should-not (file-exists-p f2))
+                      ;; Unread read-tag `changed' asks for it again while same thread stays shown -> still opens.
+                      (pop-to-buffer-same-window show-buf)
+                      (let ((win (selected-window)))
+                        (with-current-buffer show-buf (setf (alist-get "show" romacs-mail-view--asked) (list "show")))
+                        (let ((b3 (romacs-mail-html--display-file
+                                   f3 (romacs-agent-rpc-object "id" 60 "subject" "Unread")
+                                   (romacs-mail-html-policy) nil 'same
+                                   (list :buffer show-buf :window win
+                                         :valid-p (lambda ()
+                                                    (and (eql (buffer-local-value 'romacs-mail-show--thread-id show-buf) 60)
+                                                         (eql (buffer-local-value 'romacs-mail-show--message-id show-buf) nil)))))))
+                          (should (eql opened 1))
+                          (when (buffer-live-p b3) (kill-buffer b3))
+                          (should-not (file-exists-p f3))))))
+                (when (buffer-live-p show-buf) (kill-buffer show-buf)))))
+        (delete-directory runtime t)))))
 
 (ert-deftest romacs-mail-search-single-message-opens-directly ()
   "Opening a one-message thread from search shows its body directly;
@@ -4282,37 +4281,37 @@ multi-message threads and explicit tree commands still open tree view."
 
 (ert-deftest romacs-mail-error-event-is-reported ()
   "A daemon `error' event reaches the user as an error notification."
-  (let (seen)
-    (cl-letf (((symbol-function 'romacs-mail--notify)
-               (lambda (text &optional kind &rest _) (push (list text kind) seen))))
-      (let ((params (make-hash-table :test 'equal)))
-        (puthash "op" "spam-train" params)
-        (puthash "message" "busy" params)
-        (romacs-mail--handle-event "error" params)))
-    (should (equal seen '(("Mail spam-train failed: busy" error))))))
+  (romacs-mail-test-buffers--excursion
+    (let (seen)
+      (cl-letf (((symbol-function 'romacs-mail--notify)
+                 (lambda (text &optional kind &rest _) (push (list text kind) seen))))
+        (let ((params (make-hash-table :test 'equal)))
+          (puthash "op" "spam-train" params) (puthash "message" "busy" params)
+          (romacs-mail--handle-event "error" params)))
+      (should (equal seen '(("Mail spam-train failed: busy" error)))))))
 
 ;; A daemon the session kept as its process would end with the session.
 (ert-deftest romacs-mail-daemon-outlives-the-session-without-setsid ()
-  (let* ((dir (make-temp-file "mail-daemon-" t))
-         (program (expand-file-name "daemon" dir))
-         (before (process-list))
-         pid)
-    (unwind-protect
-        (cl-letf (((symbol-function 'romacs-mail--program) (lambda () program))
-                  ((symbol-function 'executable-find) #'ignore))
-          (with-temp-file program
-            (insert "#!/bin/sh\ncd \"${0%/*}\"\necho \"$1 $$\" > new\nmv new started\nexec sleep 60\n"))
-          (set-file-modes program #o700)
-          (should (romacs-mail--spawn-daemon))
-          (should (equal (process-list) before))
-          (with-timeout (10 (ert-fail "The daemon did not start"))
-            (while (not (file-exists-p (expand-file-name "started" dir))) (sleep-for 0.05)))
-          (with-temp-buffer
-            (insert-file-contents (expand-file-name "started" dir))
-            (should (looking-at "serve \\([0-9]+\\)"))
-            (setq pid (string-to-number (match-string 1)))))
-      (when pid (signal-process pid 'TERM))
-      (delete-directory dir t))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((dir (make-temp-file "mail-daemon-" t)) (program (expand-file-name "daemon" dir))
+           (before (process-list))
+           pid)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-mail--program) (lambda () program))
+                    ((symbol-function 'executable-find) #'ignore))
+            (with-temp-file program
+              (insert "#!/bin/sh\ncd \"${0%/*}\"\necho \"$1 $$\" > new\nmv new started\nexec sleep 60\n"))
+            (set-file-modes program #o700)
+            (should (romacs-mail--spawn-daemon))
+            (should (equal (process-list) before))
+            (with-timeout (10 (ert-fail "The daemon did not start"))
+              (while (not (file-exists-p (expand-file-name "started" dir))) (sleep-for 0.05)))
+            (with-temp-buffer
+              (insert-file-contents (expand-file-name "started" dir))
+              (should (looking-at "serve \\([0-9]+\\)"))
+              (setq pid (string-to-number (match-string 1)))))
+        (when pid (signal-process pid 'TERM))
+        (delete-directory dir t)))))
 
 (provide 'romacs-mail-tests)
 ;;; romacs-mail-tests.el ends here

@@ -7,6 +7,8 @@
 (require 'cl-lib)
 (require 'romacs-agent-rpc)
 (require 'romacs-mail)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-buffer-test-support))
 
 (defun romacs-mail-contract--wait (predicate)
   "Pump socket output until PREDICATE succeeds or three seconds elapse."
@@ -69,64 +71,68 @@
   "Hold each peer's hello until `greet'.
 Record writes, toasts and hooks in EVENTS."
   (declare (indent 0) (debug t))
-  `(let* ((fake-peer nil)
-          (fake-requests nil)
-          (fake-toasts nil)
-          (events nil)
-          (romacs-mail-reconnect-functions (list (lambda () (push 'reconnect events))))
-          (send (symbol-function 'romacs-agent-rpc-send)))
-     (cl-letf (((symbol-function 'romacs-agent-rpc-send)
-                (lambda (rpc msg)
-                  (when (and (gethash "id" msg) (gethash "method" msg))
-                    (push (gethash "method" msg) events))
-                  (funcall send rpc msg)))
-               ((symbol-function 'romacs-layer-notify)
-                (lambda (text &optional kind)
-                  (push (cons text kind) fake-toasts)
-                  (when (string-match-p "index is upgraded" text)
-                    (push 'upgraded events)))))
-       (romacs-mail-contract--serve
-        (lambda (peer)
-          (setq fake-peer (romacs-mail-contract--peer
-                           peer (lambda (request) (push request fake-requests)))))
-        (lambda ()
-          (should (romacs-mail-contract--wait (lambda () fake-peer)))
-          (cl-flet ((greet ()
-                      (romacs-agent-rpc-send
-                       fake-peer (romacs-agent-rpc-object "hello" "romacs-mail" "version" [1 1]
-                                                          "capabilities" ["client" "seen" "configure"]))
-                      (cdr (should (romacs-mail-contract--wait
-                                    (lambda () (assoc "client" fake-requests)))))))
-            (ignore #'greet)
-            ,@body))))))
+  `(romacs-mail-test-buffers--excursion
+     (let* ((fake-peer nil)
+            (fake-requests nil)
+            (fake-toasts nil)
+            (events nil)
+            (romacs-mail-reconnect-functions (list (lambda () (push 'reconnect events))))
+            (send (symbol-function 'romacs-agent-rpc-send)))
+       (cl-letf (((symbol-function 'romacs-agent-rpc-send)
+                  (lambda (rpc msg)
+                    (when (and (gethash "id" msg) (gethash "method" msg))
+                      (push (gethash "method" msg) events))
+                    (funcall send rpc msg)))
+                 ((symbol-function 'romacs-layer-notify)
+                  (lambda (text &optional kind)
+                    (push (cons text kind) fake-toasts)
+                    (when (string-match-p "index is upgraded" text)
+                      (push 'upgraded events)))))
+         (romacs-mail-contract--serve
+          (lambda (peer)
+            (setq fake-peer (romacs-mail-contract--peer
+                             peer (lambda (request) (push request fake-requests)))))
+          (lambda ()
+            (should (romacs-mail-contract--wait (lambda () fake-peer)))
+            (cl-flet ((greet ()
+                        (romacs-agent-rpc-send
+                         fake-peer (romacs-agent-rpc-object "hello" "romacs-mail" "version" [1 1]
+                                                            "capabilities" ["client" "seen" "configure"]))
+                        (cdr (should (romacs-mail-contract--wait
+                                      (lambda () (assoc "client" fake-requests)))))))
+              (ignore #'greet)
+              ,@body)))))))
 
 (ert-deftest romacs-mail-contract-fixture-preserves-draft-and-autostart ()
-  (let* ((draft (generate-new-buffer "*unsent mail*"))
-         (timer (run-at-time 600 nil #'ignore))
-         (original (copy-sequence timer))
-         (romacs-mail--autostart-timer timer)
-         peer-buffer)
-    (unwind-protect
-        (progn
-          (with-current-buffer draft
-            (insert "Unsent draft")
-            (set-buffer-modified-p t))
-          (should (memq timer timer-list))
-          (let ((undo-auto-current-boundary-timer nil))
-            (romacs-mail-contract--with-daemon
-              (should-not romacs-mail--autostart-timer)
-              (setq peer-buffer (process-buffer (romacs-agent-rpc-process fake-peer))))
-            (should-not undo-auto-current-boundary-timer))
-          (should-not (buffer-live-p peer-buffer))
-          (should (buffer-live-p draft))
-          (with-current-buffer draft
-            (should (buffer-modified-p))
-            (should (equal (buffer-string) "Unsent draft")))
-          (should (eq romacs-mail--autostart-timer timer))
-          (should (equal timer original))
-          (should (memq timer timer-list)))
-      (cancel-timer timer)
-      (when (buffer-live-p draft) (kill-buffer draft)))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((draft (generate-new-buffer "*unsent mail*"))
+           (timer (run-at-time 600 nil #'ignore))
+           (original (copy-sequence timer))
+           (romacs-mail--autostart-timer timer)
+           peer-buffer)
+      (unwind-protect
+          (progn
+            (romacs-mail-test-buffers--should-refuse
+             (lambda (body) (romacs-mail-contract--with-daemon (funcall body))))
+            (with-current-buffer draft
+              (insert "Unsent draft")
+              (set-buffer-modified-p t))
+            (should (memq timer timer-list))
+            (let ((undo-auto-current-boundary-timer nil))
+              (romacs-mail-contract--with-daemon
+                (should-not romacs-mail--autostart-timer)
+                (setq peer-buffer (process-buffer (romacs-agent-rpc-process fake-peer))))
+              (should-not undo-auto-current-boundary-timer))
+            (should-not (buffer-live-p peer-buffer))
+            (should (buffer-live-p draft))
+            (with-current-buffer draft
+              (should (buffer-modified-p))
+              (should (equal (buffer-string) "Unsent draft")))
+            (should (eq romacs-mail--autostart-timer timer))
+            (should (equal timer original))
+            (should (memq timer timer-list)))
+        (cancel-timer timer)
+        (when (buffer-live-p draft) (kill-buffer draft))))))
 
 (defun romacs-mail-contract--ask (method record)
   "Report each answer to METHOD through RECORD, including its error kind."

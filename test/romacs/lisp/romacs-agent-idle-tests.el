@@ -5,29 +5,40 @@
 (require 'cl-lib)
 (require 'romacs-mcp)
 
-(let ((romacs-mcp-call-function romacs-mcp-call-function)
-      (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
-  (require 'romacs-agent)
-  (require 'romacs-agent-claude)
-  (require 'romacs-agent-idle))
+(require 'romacs-agent)
+(require 'romacs-agent-claude)
+(require 'romacs-agent-idle)
 
 (defmacro romacs-agent-idle-tests--with (fields &rest body)
   "BODY with `session', a live idle Claude thread of FIELDS whose last
 request, at time 1000, wrote a cache that lives an hour; `sent', what it
-is sent."
+is sent.  No observer of this editor's own sessions hears of it, nor does
+what is kept or counted of them change."
   (declare (indent 1))
-  `(let* ((romacs-agent--sessions (make-hash-table :test #'equal))
-          (romacs-agent--children (make-hash-table :test #'equal))
-          (romacs-agent-idle-compaction t)
-          (session (romacs-agent--make ,@fields :id "i" :harness 'claude :state 'idle :caught-up t
-                                       :context-used 300000 :done-seq 7
-                                       :driver-state (list :ready t :initialized t)))
-          (sent nil))
-     (puthash "i" session romacs-agent--sessions)
-     (romacs-agent--raise session '(:type cache :ttl 3600 :time 1000.0))
-     (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
-               ((symbol-function 'romacs-agent-send) (lambda (_s text &rest _) (push text sent))))
-       ,@body)))
+  ;; SMELL(test-stub): the option's tick, or a batch of rows, would run in this editor.
+  `(cl-letf (((symbol-function 'run-at-time) #'ignore))
+     (let* ((romacs-agent-event-functions nil)
+            (romacs-agent-worker-rows-functions nil)
+            (romacs-agent--held nil)
+            (romacs-agent--sessions (make-hash-table :test #'equal))
+            (romacs-agent--children (make-hash-table :test #'equal))
+            (romacs-agent--summaries (make-hash-table :test #'equal))
+            (romacs-agent--contacts (make-hash-table :test #'eq :weakness 'key))
+            (romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key))
+            (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+            (romacs-agent-ui--children-timer nil)
+            (romacs-agent-crew--versions romacs-agent-crew--versions)
+            (romacs-agent-idle--timer nil)
+            (romacs-agent-idle-compaction t)
+            (session (romacs-agent--make ,@fields :id "i" :harness 'claude :state 'idle :caught-up t
+                                         :context-used 300000 :done-seq 7
+                                         :driver-state (list :ready t :initialized t)))
+            (sent nil))
+       (puthash "i" session romacs-agent--sessions)
+       (romacs-agent--raise session '(:type cache :ttl 3600 :time 1000.0))
+       (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
+                 ((symbol-function 'romacs-agent-send) (lambda (_s text &rest _) (push text sent))))
+         ,@body))))
 
 (ert-deftest romacs-agent-idle-compacts-in-the-last-two-minutes ()
   (romacs-agent-idle-tests--with ()
@@ -118,6 +129,54 @@ is sent."
     (romacs-agent-idle-tests--with ()
       (let ((romacs-agent-idle-compaction nil)) (should-not (romacs-agent-idle-due-p session at))))))
 
+(ert-deftest romacs-agent-idle-waits-for-work-below-an-idle-worker ()
+  "A worker gone idle can wait on one of its own: its result comes back up."
+  (romacs-agent-idle-tests--with ()
+    (let ((worker (romacs-agent--make :id "worker" :harness 'claude :state 'idle :caught-up t :options '(:parent "i")))
+          (leaf (romacs-agent--make :id "leaf" :harness 'claude :state 'running :caught-up t :options '(:parent "worker"))))
+      (cl-flet ((rows ()
+                  ;; As each batch makes them, from below.
+                  (mapc #'romacs-agent-ui--summarize-children (list leaf worker session))))
+        (puthash "worker" worker romacs-agent--sessions)
+        (puthash "leaf" leaf romacs-agent--sessions)
+        (puthash "i" (list worker) romacs-agent--children)
+        (puthash "worker" (list leaf) romacs-agent--children)
+        (rows)
+        (should (eq (romacs-agent-ui--state-key worker) 'waiting))
+        (should-not (romacs-agent-idle-due-p session 4550))
+        (setf (romacs-agent-state leaf) 'idle)
+        (rows)
+        (should (romacs-agent-idle-due-p session 4550))))))
+
+(ert-deftest romacs-agent-idle-tick-waits-for-work-no-row-tells-yet ()
+  "Rows are made in batches, from below: work begun under an idle worker is
+at first only in the worker's, and at first of all in none."
+  (dolist (made '(() (leaf) (leaf worker)))
+    (ert-info ((format "%s" made))
+      (romacs-agent-idle-tests--with ()
+        (let* ((worker (romacs-agent--make :id "worker" :harness 'claude :state 'idle :caught-up t :options '(:parent "i")))
+               (leaf (romacs-agent--make :id "leaf" :harness 'claude :state 'idle :caught-up t :options '(:parent "worker")))
+               (rows (list (cons 'leaf leaf) (cons 'worker worker) (cons 'root session))))
+          (puthash "worker" worker romacs-agent--sessions)
+          (puthash "leaf" leaf romacs-agent--sessions)
+          (puthash "i" (list worker) romacs-agent--children)
+          (puthash "worker" (list leaf) romacs-agent--children)
+          (cl-letf (((symbol-function 'float-time) (lambda (&optional _) 4550.0)))
+            (mapc #'romacs-agent-ui--summarize-children (mapcar #'cdr rows))
+            (setf (romacs-agent-state leaf) 'running)
+            (dolist (name made) (romacs-agent-ui--summarize-children (alist-get name rows)))
+            (should-not (romacs-agent-ui--workers-live-p session))
+            (romacs-agent-idle--tick)
+            (should-not sent)
+            (mapc #'romacs-agent-ui--summarize-children (mapcar #'cdr rows))
+            ;; A worker not loaded is known by its row alone.
+            (let ((romacs-agent--children (make-hash-table :test #'equal))) (romacs-agent-idle--tick))
+            (should-not sent)
+            (setf (romacs-agent-state leaf) 'idle)
+            (mapc #'romacs-agent-ui--summarize-children (mapcar #'cdr rows))
+            (romacs-agent-idle--tick)
+            (should (equal sent '("/compact")))))))))
+
 (ert-deftest romacs-agent-idle-claude-reports-its-cache-life ()
   (let ((usage (lambda (h1 m5) (romacs-mcp--object "cache_creation" (romacs-mcp--object "ephemeral_1h_input_tokens" h1
                                                                                          "ephemeral_5m_input_tokens" m5)))))
@@ -137,6 +196,55 @@ is sent."
                      '((:type cache :ttl 3600))))
       (should-not (romacs-agent--apply-record-events session
                                                      (romacs-agent--decode-driver-record session 'out (funcall start "t1")))))))
+
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-stored))
+
+(ert-deftest romacs-agent-idle-tick-waits-for-work-below-a-worker-not-loaded ()
+  "A worker known by its row alone can have one of its own at work here."
+  (romacs-agent-test-with-store
+    (romacs-agent-idle-tests--with ()
+      (let ((romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal))
+            (leaf (romacs-agent--make :id "leaf" :harness 'claude :state 'running :caught-up t :options '(:parent "worker"))))
+        (romacs-agent-test-write-row (romacs-agent--make :id "worker" :harness 'claude :state 'idle :options '(:parent "i")))
+        (puthash "leaf" leaf romacs-agent--sessions)
+        (puthash "worker" (list leaf) romacs-agent--children)
+        (cl-letf (((symbol-function 'float-time) (lambda (&optional _) 4550.0)))
+          (should (romacs-agent-index-session "worker"))
+          (should-not (romacs-agent-ui--workers-live-p session))
+          (romacs-agent-idle--tick)
+          (should-not sent)
+          ;; Nor is there a leaf to ask: the worker's row alone tells of it.
+          (romacs-agent-ui--put-unloaded-waiting "worker" t)
+          (romacs-agent-ui--summarize-children session)
+          (remhash "leaf" romacs-agent--sessions)
+          (romacs-agent-idle--tick)
+          (should-not sent)
+          (romacs-agent-ui--put-unloaded-waiting "worker" nil)
+          (romacs-agent-ui--summarize-children session)
+          (setf (romacs-agent-state leaf) 'idle)
+          (puthash "leaf" leaf romacs-agent--sessions)
+          (romacs-agent-idle--tick)
+          (should (equal sent '("/compact"))))))))
+
+(ert-deftest romacs-agent-idle-tick-ends-where-parents-go-round ()
+  "Links that go round are followed once, and hold up no thread off them."
+  (romacs-agent-test-with-store
+    (romacs-agent-idle-tests--with ()
+      (cl-flet ((add (id parent state)
+                  (puthash id (romacs-agent--make :id id :harness 'claude :state state :caught-up t :options (list :parent parent))
+                           romacs-agent--sessions)))
+        (let ((one (add "one" "two" 'idle)) (two (add "two" "one" 'idle)))
+          (add "leaf" "two" 'running)
+          (puthash "i" (list one) romacs-agent--children)
+          (puthash "one" (list two) romacs-agent--children)
+          (puthash "two" (list one) romacs-agent--children)
+          (cl-letf (((symbol-function 'float-time) (lambda (&optional _) 4550.0)))
+            (romacs-agent-idle--tick)
+            (should (equal sent '("/compact")))
+            (setf (romacs-agent-options one) '(:parent "i") sent nil)
+            (romacs-agent-idle--tick)
+            (should-not sent)))))))
 
 (provide 'romacs-agent-idle-tests)
 ;;; romacs-agent-idle-tests.el ends here

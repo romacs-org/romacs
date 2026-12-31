@@ -7,8 +7,10 @@
 (require 'cl-lib)
 (require 'warm-restart)
 (require 'romacs-desktop-view)
-(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-test-support))
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (file-name-directory file) load-path)))
+    (require 'romacs-mail-test-support)))
 (require 'romacs-mail-home)
 (require 'romacs-mail-search)
 (require 'romacs-mail-show)

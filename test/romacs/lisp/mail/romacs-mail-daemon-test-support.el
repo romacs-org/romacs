@@ -14,12 +14,18 @@
 (require 'romacs-mail-tree)
 (require 'romacs-mail-send)
 (require 'romacs-desktop-view)
-(let ((load-path (cons (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))) load-path)))
-  (require 'romacs-test-socket))
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (expand-file-name ".." (file-name-directory file)) load-path)))
+    (require 'romacs-test-socket)))
 (require 'message)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-html)
 (require 'romacs-mail-runtime)
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (file-name-directory file) load-path)))
+    (require 'romacs-mail-buffer-test-support)))
 
 (defun romacs-mail-e2e--write-msg (root rel-dir name content)
   "Write RFC 5322 CONTENT to ROOT/REL-DIR/NAME."
@@ -97,45 +103,41 @@ On a busy machine an answer can come after the next question."
 Sets `ROMACS_MAIL_ALLOW_RCPT' to ALLOW-RCPT and isolates XDG dirs.
 Binds `e2e-toasts' and `e2e-changed-events'."
   (declare (indent 2) (debug t))
-  `(let* ((prog (romacs-mail-e2e--program))
-          (tmp (romacs-test-socket-directory "rmail-e2e-"))
-          (run-dir (expand-file-name "run" tmp)) (data-dir (expand-file-name "data" tmp))
-          (sock (expand-file-name "romacs/services/mail.sock" run-dir))
-          (process-environment
-           (append (list (concat "XDG_RUNTIME_DIR=" run-dir)
-                         (concat "XDG_DATA_HOME=" data-dir)
-                         (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
-                   process-environment))
-          (romacs-mail-program prog) (romacs-mail-root ,mail-root)
-          (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
-          (romacs-mail-accounts
-           (list (list "Work" :address "me@example.org" :name "Me"
-                       :maildir "Work" :smtp "nonexistent.invalid:587")))
-          (romacs-mail--conn nil) (e2e-toasts nil) (e2e-changed-events nil) (daemon-proc nil)
-          (on-changed (lambda (params) (push params e2e-changed-events))))
-     (make-directory run-dir t)
-     (make-directory data-dir t)
-     (cl-letf (((symbol-function 'romacs-layer-notify)
-                (lambda (text &optional kind) (push (cons text kind) e2e-toasts))))
-       (add-hook 'romacs-mail-changed-functions on-changed)
-       (unwind-protect
-           (progn
-             (setq daemon-proc
-                   (make-process :name "romacs-mail-e2e-daemon" :command (list prog "serve")
-                                 :connection-type 'pipe :noquery t :buffer nil))
-             (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)) 5.0))
-             ,@body)
-         (remove-hook 'romacs-mail-changed-functions on-changed)
-         (romacs-mail-disconnect)
-         (when (and daemon-proc (process-live-p daemon-proc))
-           (delete-process daemon-proc))
-         (dolist (b (buffer-list))
-           ;; A view left open would be found by the next test's thread.
-           (when (or (string-match-p "\\`\\*\\(?:romacs-mail\\|Mail HTML: \\|Mail: \\|Thread: \\|Message: \\)" (buffer-name b))
-                     (string-prefix-p "*unsent mail" (buffer-name b)))
-             (let ((kill-buffer-query-functions nil))
-               (kill-buffer b))))
-         (delete-directory tmp t)))))
+  `(romacs-mail-test-buffers--call
+    (lambda ()
+      (let* ((prog (romacs-mail-e2e--program))
+             (tmp (romacs-test-socket-directory "rmail-e2e-"))
+             (run-dir (expand-file-name "run" tmp)) (data-dir (expand-file-name "data" tmp))
+             (sock (expand-file-name "romacs/services/mail.sock" run-dir))
+             (process-environment
+              (append (list (concat "XDG_RUNTIME_DIR=" run-dir)
+                            (concat "XDG_DATA_HOME=" data-dir)
+                            (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
+                      process-environment))
+             (romacs-mail-program prog) (romacs-mail-root ,mail-root)
+             (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
+             (romacs-mail-accounts
+              (list (list "Work" :address "me@example.org" :name "Me"
+                          :maildir "Work" :smtp "nonexistent.invalid:587")))
+             (romacs-mail--conn nil) (e2e-toasts nil) (e2e-changed-events nil) (daemon-proc nil)
+             (on-changed (lambda (params) (push params e2e-changed-events))))
+        (make-directory run-dir t)
+        (make-directory data-dir t)
+        (cl-letf (((symbol-function 'romacs-layer-notify)
+                   (lambda (text &optional kind) (push (cons text kind) e2e-toasts))))
+          (add-hook 'romacs-mail-changed-functions on-changed)
+          (unwind-protect
+              (progn
+                (setq daemon-proc
+                      (make-process :name "romacs-mail-e2e-daemon" :command (list prog "serve")
+                                    :connection-type 'pipe :noquery t :buffer nil))
+                (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)) 5.0))
+                ,@body)
+            (remove-hook 'romacs-mail-changed-functions on-changed)
+            (romacs-mail-disconnect)
+            (when (and daemon-proc (process-live-p daemon-proc))
+              (delete-process daemon-proc))
+            (delete-directory tmp t)))))))
 
 (defun romacs-mail-e2e--indexed (count)
   "Connect and wait until the daemon has indexed COUNT messages."
@@ -155,16 +157,17 @@ FILE starts with a number, the minute it is from: later ones come later."
 (defmacro romacs-mail-e2e--with-seeded-tree (root &rest body)
   "Run BODY on the open two-message thread in a private Maildir ROOT."
   (declare (indent 1))
-  `(let ((,root (make-temp-file "rmail-e2e-root-" t)))
-     (unwind-protect
-         (save-window-excursion
-           (romacs-mail-e2e--seed-maildir ,root)
-           (romacs-mail-e2e--with-daemon ,root "allowed@example.org"
-             (romacs-mail-e2e--indexed 3)
-             (set-buffer (romacs-mail-tree "e2e-root-1@example.org"))
-             (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
-             ,@body))
-       (delete-directory ,root t))))
+  `(romacs-mail-test-buffers--excursion
+     (let ((,root (make-temp-file "rmail-e2e-root-" t)))
+       (unwind-protect
+           (progn
+             (romacs-mail-e2e--seed-maildir ,root)
+             (romacs-mail-e2e--with-daemon ,root "allowed@example.org"
+               (romacs-mail-e2e--indexed 3)
+               (set-buffer (romacs-mail-tree "e2e-root-1@example.org"))
+               (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
+               ,@body))
+         (delete-directory ,root t)))))
 
 (defconst romacs-mail-identity-tests--mine
   '(("100" "start" "Plans" "In-Reply-To: <none@example.org>")
@@ -182,45 +185,41 @@ adds mail, and COUNT says how many messages there are then, by default
 one for each file.  (replace) is
 a daemon with an empty index that the editor finds by itself."
   (declare (indent 1) (debug t))
-  `(let ((root (make-temp-file "rmail-identity-" t)) (romacs-mail-thread-view 'flat))
-     (unwind-protect
-         (romacs-mail-e2e--with-daemon root "allowed@example.org"
-           (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'always))
-             (cl-labels
-                 ((index (mails &optional count)
-                    (dolist (mail mails) (apply #'romacs-mail-e2e--message root mail))
-                    (romacs-mail-request "configure" (romacs-mail--configure-params))
-                    (romacs-mail-e2e--indexed (or count (length (directory-files-recursively root "")))))
-                  (replace ()
-                    (delete-process daemon-proc)
-                    (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-connected-p)))))
-                    (delete-directory data-dir t)
-                    (delete-directory root t)
-                    (delete-file sock)
-                    (setq daemon-proc (make-process :name "romacs-mail-e2e-daemon" :command (list prog "serve")
-                                                    :connection-type 'pipe :noquery t :buffer nil))
-                    (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)))))
-                  (rebuild (&rest lists)
-                    ;; First: the editor would find the daemon while it has no mail yet.
-                    (romacs-mail-disconnect)
-                    (replace)
-                    (let ((romacs-mail-changed-functions nil) (romacs-mail-reconnect-functions nil))
-                      (mapc #'index lists)
-                      (romacs-mail-disconnect))
-                    (setq romacs-mail--was-connected t)
-                    (romacs-mail-connect)
-                    (should (romacs-mail-e2e--wait (lambda () (and (romacs-mail-connected-p) (null (romacs-mail--conn-queued romacs-mail--conn))
-                                                                   (zerop (hash-table-count (romacs-mail--conn-pending romacs-mail--conn)))))))))
-               (ignore #'rebuild)
-               (save-window-excursion
+  `(romacs-mail-test-buffers--excursion
+     (let ((root (make-temp-file "rmail-identity-" t)) (romacs-mail-thread-view 'flat))
+       (unwind-protect
+           (romacs-mail-e2e--with-daemon root "allowed@example.org"
+             (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'always))
+               (cl-labels
+                   ((index (mails &optional count)
+                      (dolist (mail mails) (apply #'romacs-mail-e2e--message root mail))
+                      (romacs-mail-request "configure" (romacs-mail--configure-params))
+                      (romacs-mail-e2e--indexed (or count (length (directory-files-recursively root "")))))
+                    (replace ()
+                      (delete-process daemon-proc)
+                      (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-connected-p)))))
+                      (delete-directory data-dir t)
+                      (delete-directory root t)
+                      (delete-file sock)
+                      (setq daemon-proc (make-process :name "romacs-mail-e2e-daemon" :command (list prog "serve")
+                                                      :connection-type 'pipe :noquery t :buffer nil))
+                      (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)))))
+                    (rebuild (&rest lists)
+                      ;; First: the editor would find the daemon while it has no mail yet.
+                      (romacs-mail-disconnect)
+                      (replace)
+                      (let ((romacs-mail-changed-functions nil) (romacs-mail-reconnect-functions nil))
+                        (mapc #'index lists)
+                        (romacs-mail-disconnect))
+                      (setq romacs-mail--was-connected t)
+                      (romacs-mail-connect)
+                      (should (romacs-mail-e2e--wait (lambda () (and (romacs-mail-connected-p) (null (romacs-mail--conn-queued romacs-mail--conn))
+                                                                     (zerop (hash-table-count (romacs-mail--conn-pending romacs-mail--conn)))))))))
+                 (ignore #'rebuild)
                  (delete-other-windows)
                  (index ,mails)
-                 ,@body))))
-       (dolist (buffer (buffer-list)) ; Named for their subjects, some outlive the daemon's test.
-         (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
-                                        '(romacs-mail-show-mode romacs-mail-tree-mode romacs-mail-search-mode))
-           (kill-buffer buffer)))
-       (delete-directory root t))))
+                 ,@body)))
+         (delete-directory root t)))))
 
 (defun romacs-mail-identity-tests--rows (sql &rest args)
   "The rows of SQL with ARGS in the daemon's index."

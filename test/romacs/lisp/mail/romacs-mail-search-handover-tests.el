@@ -21,41 +21,42 @@
 
 (defun romacs-mail-handover--index (count run)
   "Index COUNT threads in a private daemon and call RUN."
-  (let* ((prog (romacs-mail-e2e--program))
-         (dir (romacs-test-socket-directory "handover-"))
-         (process-environment (copy-sequence process-environment))
-         (romacs-mail-root (expand-file-name "mail" dir))
-         (romacs-mail-program prog)
-         (romacs-mail-accounts '(("Work" :address "me@example.org" :maildir "Work")))
-         (romacs-mail--conn nil) (romacs-mail--was-connected nil) (romacs-mail--replaced nil)
-         (romacs-mail--reconnect-timer nil) (romacs-mail--reconnect-delay 0.25)
-         (romacs-mail--autostart-timer nil) (romacs-mail-autostart nil)
-         (romacs-mail-status-functions nil) (romacs-mail-reconnect-functions nil)
-         (romacs-mail-changed-functions nil) (romacs-mail-tags-functions nil)
-         (romacs-mail--tag-counts nil) (romacs-mail--folders nil) (romacs-mail--tags-stale t)
-         daemon)
-    (unwind-protect
-        ;; SMELL(test-stub): Never start a detached daemon outside the fixture.
-        (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'ignore)
-                  ((symbol-function 'romacs-layer-notify) #'ignore))
-          (dolist (key '("XDG_RUNTIME_DIR" "XDG_DATA_HOME" "XDG_STATE_HOME"))
-            (let ((path (expand-file-name key dir)))
-              (make-directory path)
-              (setenv key path)))
-          (dolist (mail (romacs-mail-search-field-tests--mails count))
-            (apply #'romacs-mail-e2e--message romacs-mail-root mail))
-          (setq daemon (make-process :name "mail-handover" :command (list prog "serve")
-                                     :connection-type 'pipe :noquery t :buffer nil))
-          (should (romacs-mail-e2e--wait (lambda () (file-exists-p (romacs-mail-socket-path)))))
-          (romacs-mail-e2e--indexed count)
-          (romacs-mail-handover--with-db run))
-      ;; A reconnect may have opened a second index while other views live.
-      (when-let* ((db (and romacs-mail--conn (romacs-mail--conn-db romacs-mail--conn))))
-        (setf (romacs-mail--conn-db romacs-mail--conn) nil)
-        (sqlite-close db))
-      (romacs-mail-disconnect)
-      (when (and daemon (process-live-p daemon)) (delete-process daemon))
-      (delete-directory dir t))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((prog (romacs-mail-e2e--program))
+           (dir (romacs-test-socket-directory "handover-"))
+           (process-environment (copy-sequence process-environment))
+           (romacs-mail-root (expand-file-name "mail" dir))
+           (romacs-mail-program prog)
+           (romacs-mail-accounts '(("Work" :address "me@example.org" :maildir "Work")))
+           (romacs-mail--conn nil) (romacs-mail--was-connected nil) (romacs-mail--replaced nil)
+           (romacs-mail--reconnect-timer nil) (romacs-mail--reconnect-delay 0.25)
+           (romacs-mail--autostart-timer nil) (romacs-mail-autostart nil)
+           (romacs-mail-status-functions nil) (romacs-mail-reconnect-functions nil)
+           (romacs-mail-changed-functions nil) (romacs-mail-tags-functions nil)
+           (romacs-mail--tag-counts nil) (romacs-mail--folders nil) (romacs-mail--tags-stale t)
+           daemon)
+      (unwind-protect
+          ;; SMELL(test-stub): Never start a detached daemon outside the fixture.
+          (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'ignore)
+                    ((symbol-function 'romacs-layer-notify) #'ignore))
+            (dolist (key '("XDG_RUNTIME_DIR" "XDG_DATA_HOME" "XDG_STATE_HOME"))
+              (let ((path (expand-file-name key dir)))
+                (make-directory path)
+                (setenv key path)))
+            (dolist (mail (romacs-mail-search-field-tests--mails count))
+              (apply #'romacs-mail-e2e--message romacs-mail-root mail))
+            (setq daemon (make-process :name "mail-handover" :command (list prog "serve")
+                                       :connection-type 'pipe :noquery t :buffer nil))
+            (should (romacs-mail-e2e--wait (lambda () (file-exists-p (romacs-mail-socket-path)))))
+            (romacs-mail-e2e--indexed count)
+            (romacs-mail-handover--with-db run))
+        ;; A reconnect may have opened a second index while other views live.
+        (when-let* ((db (and romacs-mail--conn (romacs-mail--conn-db romacs-mail--conn))))
+          (setf (romacs-mail--conn-db romacs-mail--conn) nil)
+          (sqlite-close db))
+        (romacs-mail-disconnect)
+        (when (and daemon (process-live-p daemon)) (delete-process daemon))
+        (delete-directory dir t)))))
 
 (defmacro romacs-mail-handover--with (count &rest body)
   "Run BODY in a unique list of COUNT indexed threads."
@@ -79,6 +80,9 @@
               (when (buffer-live-p destination) (kill-buffer destination))
               (when completions--background-update-timer
                 (cancel-timer completions--background-update-timer)))))))))
+
+(ert-deftest romacs-mail-handover-refuses-a-session-in-use ()
+  (romacs-mail-test-buffers--should-refuse (lambda (body) (romacs-mail-handover--with 1 (funcall body)))))
 
 (defun romacs-mail-handover--type (keys capture)
   "Type KEYS with an idle interval between keys, calling CAPTURE at F6."

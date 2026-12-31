@@ -3,16 +3,19 @@
 
 ;;; Commentary:
 ;; Shared helpers for mail place and identity tests: real-view navigation,
-;; key-loop driving, a fast in-process real-view harness (in-memory SQLite +
-;; real modes/keymaps/view-request), and shared-daemon E2E runners.
+;; key-loop driving, views on the daemon within the test
+;; (romacs-mail-wire-test-support.el), and shared-daemon E2E runners.
 
 ;;; Code:
 
 (require 'ert)
 (require 'cl-lib)
-(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-daemon-test-support)
-  (require 'romacs-mail-desktop-test-support))
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (file-name-directory file) load-path)))
+    (require 'romacs-mail-daemon-test-support)
+    (require 'romacs-mail-desktop-test-support)
+    (require 'romacs-mail-wire-test-support)))
 (require 'romacs-editing-style)
 
 (defconst romacs-mail-place-tests--twins '(("100" "one" "One") ("160" "two" "Two"))
@@ -147,18 +150,10 @@ Then what is at point goes, if any is.  Return whether it was said."
       (execute-kbd-macro (vector `(mouse-1 (,window ,at (0 . 0) 0 nil ,at)))))
     (should (eq window (selected-window)))))
 
-(defvar romacs-mail-place-test--active-state nil
-  "In-process fixture state while inside `romacs-mail-place-test--run-fast'.")
-
-(defun romacs-mail-place-tests--resolve-full-name (full state)
-  "Validate FULL canonical mail name and return its short ID.
-When STATE is non-nil, require an exact match against STATE's fixture names."
-  (if state
-      (let* ((msgs (mapcar (lambda (m) (cons (romacs-mail-place-test--name (cadr m)) (cadr m))) (plist-get state :msgs)))
-             (rows (mapcar (lambda (r) (cons (romacs-mail-place-test--name (cadr r)) (cadr r))) (plist-get state :rows)))
-             (hit (or (assoc full msgs) (assoc full rows))))
-        (unless hit (error "Unknown mail name in command target: %S" full))
-        (cdr hit))
+(defun romacs-mail-place-tests--resolve-full-name (full)
+  "The short name of the mail FULL, a canonical name.
+In a test with a wire, that must have the mail."
+  (if romacs-mail-wire-test--now (romacs-mail-wire-test--short romacs-mail-wire-test--now full)
     (unless (and (stringp full)
                  (string-match "\\`\\([a-z0-9]+\\)@example\\.org~[0-9a-f]\\{32\\}\\'" full))
       (error "Malformed canonical mail name in command target: %S" full))
@@ -172,28 +167,27 @@ When STATE is non-nil, require an exact match against STATE's fixture names."
     (dolist (term (split-string expr " or " t))
       (unless (string-match "\\`\\(?:id\\|thread\\):\"\\([^\"]+\\)\"\\'" term)
         (error "Unexpected tag target expression: %S" expr))
-      (push (romacs-mail-place-tests--resolve-full-name (match-string 1 term) nil) found))
+      (push (romacs-mail-place-tests--resolve-full-name (match-string 1 term)) found))
     (nreverse found)))
 
 (defun romacs-mail-place-tests--named-ids (named)
   "Validate captured RPCs and replies in NAMED and return unique short mail IDs."
-  (let ((state romacs-mail-place-test--active-state))
-    (delete-dups
-     (mapcan
-      (lambda (entry)
-        (pcase entry
-          (`("tags" . ,_) nil)
-          (`(reply . ,full) (list (romacs-mail-place-tests--resolve-full-name full state)))
-          (`("tag" . ,params)
-           (let ((expr (gethash "change" params)))
-             (if state (romacs-mail-place-test--resolve-target expr state)
-               (romacs-mail-place-tests--resolve-canonical expr))))
-          (`(,(or "show" "tree") . ,params)
-           (let ((target (or (gethash "thread" params) (gethash "message" params) (gethash "mail" params))))
-             (mapcar (lambda (full) (romacs-mail-place-tests--resolve-full-name full state))
-                     (if (vectorp target) (append target nil) (list target)))))
-          (_ (error "Unexpected command RPC in --act: %S" entry))))
-      (reverse named)))))
+  (delete-dups
+   (mapcan
+    (lambda (entry)
+      (pcase entry
+        (`("tags" . ,_) nil)
+        (`(reply . ,full) (list (romacs-mail-place-tests--resolve-full-name full)))
+        (`("tag" . ,params)
+         (let ((expr (gethash "change" params)))
+           (if romacs-mail-wire-test--now (romacs-mail-wire-test--target romacs-mail-wire-test--now expr)
+             (romacs-mail-place-tests--resolve-canonical expr))))
+        (`(,(or "show" "tree") . ,params)
+         (let ((target (or (gethash "thread" params) (gethash "message" params) (gethash "mail" params))))
+           (mapcar #'romacs-mail-place-tests--resolve-full-name
+                   (if (vectorp target) (append target nil) (list target)))))
+        (_ (error "Unexpected command RPC in --act: %S" entry))))
+    (reverse named))))
 
 (defun romacs-mail-place-tests--act (command window)
   "Do COMMAND by key in WINDOW as it is, and undo what it did here.
@@ -314,31 +308,38 @@ and find it again.  A list, which asks for its filter again, finds all there is.
     (romacs-mail-connect)
     (romacs-mail-place-test--wait-idle buf)))
 
+(defmacro romacs-mail-place-tests--with (mails &rest body)
+  "Run BODY as `romacs-mail-identity-tests--with' does with MAILS.
+What is indexed is waited for by the daemon's events, not by asking again."
+  (declare (indent 1) (debug t))
+  `(romacs-mail-test-buffers--excursion
+     (cl-letf (((symbol-function 'romacs-mail-e2e--wait-indexed) #'romacs-mail-place-test--wait-indexed))
+       (romacs-mail-identity-tests--with ,mails ,@body))))
+
 (defmacro romacs-mail-place-tests--with-view (view &rest body)
   "Run BODY with BUFFER showing VIEW, a `thread', a `tree' or a `list', whose
 first and second mails are ONE and TWO; (redraw) has it drawn again, with a
 mail more or, a list, from a new index with each other's numbers."
   (declare (indent 1) (debug t))
-  `(cl-letf (((symbol-function 'romacs-mail-e2e--wait-indexed) #'romacs-mail-place-test--wait-indexed))
-     (let* ((list (eq ,view 'list)) (one (if list "one" "start")) (two (if list "two" "reply")))
-       (romacs-mail-identity-tests--with (if list (list (car romacs-mail-place-tests--twins)) romacs-mail-identity-tests--mine)
-         (when list (index (cdr romacs-mail-place-tests--twins)))
-         (let ((buffer (if list (romacs-mail-identity-tests--search "*" 2)
-                         (romacs-mail-identity-tests--open "subject:plans" (eq ,view 'tree)))))
-           (cl-flet ((redraw ()
-                       (if list (rebuild (cdr romacs-mail-place-tests--twins) (list (car romacs-mail-place-tests--twins)))
-                         (index '(("002" "early" "Plans" "In-Reply-To: <start@example.org>"))))
-                       (romacs-mail-place-tests--settled buffer (if list 2 3)))
-                     (lose (gone)
-                       (delete-file (car (directory-files-recursively
-                                          root (concat "\\`" (pcase gone ("one" "100") ("two" "160") ("start" "100") (_ "101"))))))
-                       (index nil)
-                       (romacs-mail-place-tests--settled buffer 1)
-                       (when list
-                         (with-current-buffer buffer
-                           (romacs-mail-place-tests--drawn (lambda () (not (string-search (capitalize gone) (buffer-string)))))))))
-             (ignore one two #'redraw #'lose)
-             ,@body))))))
+  `(let* ((list (eq ,view 'list)) (one (if list "one" "start")) (two (if list "two" "reply")))
+     (romacs-mail-place-tests--with (if list (list (car romacs-mail-place-tests--twins)) romacs-mail-identity-tests--mine)
+       (when list (index (cdr romacs-mail-place-tests--twins)))
+       (let ((buffer (if list (romacs-mail-identity-tests--search "*" 2)
+                       (romacs-mail-identity-tests--open "subject:plans" (eq ,view 'tree)))))
+         (cl-flet ((redraw ()
+                     (if list (rebuild (cdr romacs-mail-place-tests--twins) (list (car romacs-mail-place-tests--twins)))
+                       (index '(("002" "early" "Plans" "In-Reply-To: <start@example.org>"))))
+                     (romacs-mail-place-tests--settled buffer (if list 2 3)))
+                   (lose (gone)
+                     (delete-file (car (directory-files-recursively
+                                        root (concat "\\`" (pcase gone ("one" "100") ("two" "160") ("start" "100") (_ "101"))))))
+                     (index nil)
+                     (romacs-mail-place-tests--settled buffer 1)
+                     (when list
+                       (with-current-buffer buffer
+                         (romacs-mail-place-tests--drawn (lambda () (not (string-search (capitalize gone) (buffer-string)))))))))
+           (ignore one two #'redraw #'lose)
+           ,@body)))))
 
 (defmacro romacs-mail-place-tests--holding (&rest body)
   "Run BODY in a real-daemon list of two threads, point on Subject One."
@@ -371,209 +372,30 @@ mail more or, a list, from a new index with each other's numbers."
            (ignore #'filter #'answer #'acts)
            ,@body)))))
 
-;;; Fast in-process real-view harness (zero daemon spawns)
-
-(defun romacs-mail-place-test--name (short)
-  "Synthetic canonical mail name for SHORT matching `romacs-mail-message-id'."
-  (format "%s@example.org~%032x" short (logand (sxhash-equal short) #xffffffff)))
+;;; Views on the daemon within the test (zero daemon spawns)
 
 (defun romacs-mail-place-test--kill-views ()
-  "Kill open mail view buffers, reset windows, and drain any release RPCs."
+  "Kill the test's mail views, reset windows, and drain any release RPCs."
   (delete-other-windows)
-  (dolist (buf (buffer-list))
-    (when (provided-mode-derived-p (buffer-local-value 'major-mode buf)
-                                   '(romacs-mail-show-mode romacs-mail-tree-mode romacs-mail-search-mode))
-      (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
-  (when (and romacs-mail--conn (romacs-mail-connected-p))
-    (romacs-mail-place-test--wait-idle)))
-
-(defun romacs-mail-place-test--make-db (rows)
-  "Create an in-memory SQLite index populated with thread ROWS: (ID SHORT SUBJ)."
-  (let ((db (sqlite-open)))
-    (sqlite-execute
-     db "create table threads (id integer primary key, newest integer not null, subject text not null,
-         authors text not null, total integer not null, unread integer not null, tags text not null,
-         attach integer not null, mail text not null, mails text not null)")
-    (sqlite-execute db "create index threads_newest on threads (newest desc, id asc)")
-    (pcase-dolist (`(,id ,short ,subj) rows)
-      (let ((name (romacs-mail-place-test--name short)))
-        (sqlite-execute db "insert into threads values (?, 1764900000, ?, 'Ann', 1, 0, 'inbox', 0, ?, ?)"
-                        (list id subj name (format "[\"%s\"]" name)))))
-    db))
-
-(defun romacs-mail-place-test--search-reply (query)
-  "Build a `search' reply for exact fixture QUERY over in-memory `threads'."
-  (let ((match (pcase (string-trim (or query ""))
-                 ((or "*" "a" "an" "ann") '(:null . []))
-                 ("subject:one" '("subject = ?" . ["One"]))
-                 ("subject:two" '("subject = ?" . ["Two"]))
-                 ("subject:zzz" '("subject = ?" . ["zzz"]))
-                 (other (error "Unexpected in-process search query: %S" other)))))
-    (romacs-agent-rpc-object
-     "from" "threads" "mail" "mail" "mails" "mails" "seen" "1.0000000000000001"
-     "thread" "select id from threads where mail = ?"
-     "where" (car match) "args" (cdr match))))
-
-(defun romacs-mail-place-test--make-msg (spec)
-  "Build a fresh message/tree hash table from SPEC.
-SPEC is (ID SHORT SUBJ PARENT DEPTH BODY TAGS)."
-  (pcase-let* ((`(,id ,short ,subj ,parent ,depth ,body ,tags) spec)
-               (name (romacs-mail-place-test--name short)))
-    (romacs-agent-rpc-object
-     "id" id "thread" 7 "mail" name "message_id" (concat short "@example.org")
-     "from" "Ann <ann@example.org>" "to" "Me <me@example.org>"
-     "subject" subj "date" (+ 1764900000 id) "parent" (or parent :null) "depth" (or depth 0)
-     "tags" (vconcat (or tags '("inbox"))) "body" (or body "Text.\n")
-     "snippet" (or body "Text.") "attachments" [])))
-
-(defun romacs-mail-place-test--default-specs ()
-  "Default two-message thread specs (`start' and `reply')."
-  (list (list 1 "start" "Plans" nil 0 "Text.\n" '("inbox"))
-        (list 2 "reply" "Re: Plans" 1 1 "Text.\n" '("inbox"))))
-
-(defun romacs-mail-place-test--resolve-target (expr state)
-  "Resolve canonical tag `change' EXPR against exact mail names in STATE."
-  (let ((msgs (mapcar (lambda (m) (cons (romacs-mail-place-test--name (cadr m)) (cadr m))) (plist-get state :msgs)))
-        (rows (mapcar (lambda (r) (cons (romacs-mail-place-test--name (cadr r)) (cadr r))) (plist-get state :rows)))
-        (found nil))
-    (unless (and (stringp expr) (not (string-empty-p expr)))
-      (error "Missing canonical tag `change' expression: %S" expr))
-    (dolist (term (split-string expr " or " t))
-      (cond
-       ((string-match "\\`id:\"\\([^\"]+\\)\"\\'" term)
-        (let* ((full (match-string 1 term)) (hit (or (assoc full msgs) (assoc full rows))))
-          (unless hit (error "Unknown mail name in tag `id:' target: %S" full))
-          (push (cdr hit) found)))
-       ((string-match "\\`thread:\"\\([^\"]+\\)\"\\'" term)
-        (let ((full (match-string 1 term)))
-          (cond ((assoc full msgs) (setq found (append (mapcar #'cdr msgs) found)))
-                ((assoc full rows) (push (cdr (assoc full rows)) found))
-                (t (error "Unknown mail name in tag `thread:' target: %S" full)))))
-       (t (error "Unexpected tag target expression: %S" expr))))
-    (sort (delete-dups found) #'string<)))
-
-(defun romacs-mail-place-test--tagged-ids (rpcs tag state)
-  "Resolve mail IDs from tag RPCS whose `add' vector includes TAG in STATE."
-  (sort (delete-dups
-         (cl-loop for (method . params) in rpcs
-                  when (and (equal method "tag") (seq-contains-p (gethash "add" params) tag #'equal))
-                  append (romacs-mail-place-test--resolve-target (gethash "change" params) state)))
-        #'string<))
-
-(defun romacs-mail-place-test--fast-reply (method params state)
-  "Build the in-process reply object for METHOD and PARAMS from STATE."
-  (pcase method
-    ("search" (romacs-mail-place-test--search-reply (gethash "query" params)))
-    ("tree" (romacs-agent-rpc-object
-             "thread" 7 "rows" (vconcat (mapcar #'romacs-mail-place-test--make-msg (plist-get state :msgs)))))
-    ("show" (romacs-agent-rpc-object
-             "thread" 7 "messages" (vconcat (mapcar #'romacs-mail-place-test--make-msg (plist-get state :msgs)))))
-    ("tag" (romacs-agent-rpc-object "messages" 1))
-    (_ (romacs-agent-rpc-object))))
-
-(defun romacs-mail-place-test--fast-open (view state)
-  "Open VIEW in-process and deliver its initial async reply once displayed."
-  (plist-put state :defer t)
-  (let ((buf (pcase view
-               ('list (romacs-mail-search "*"))
-               ('tree (romacs-mail-tree (romacs-mail-place-test--name "start")))
-               ('thread (romacs-mail-show-flat (romacs-mail-place-test--name "start") t)))))
-    (plist-put state :defer nil)
-    (dolist (pending (nreverse (plist-get state :deferred)))
-      (funcall (car pending) (cdr pending) nil))
-    (plist-put state :deferred nil)
-    (when (eq view 'list) (with-current-buffer buf (romacs-list-rows--freshen t)))
-    buf))
-
-(defun romacs-mail-place-test--fast-refresh (view buffer)
-  "Refresh BUFFER of VIEW in-process."
-  (with-current-buffer buffer
-    (pcase view
-      ('list (romacs-mail-search-refresh) (romacs-list-rows--freshen t))
-      ('tree (romacs-mail-tree-refresh))
-      ('thread (romacs-mail-show-refresh)))))
-
-(defun romacs-mail-place-test--fast-mutate (view state buffer kind &optional gone)
-  "Apply KIND (`redraw' or `lose' GONE) to in-process STATE and refresh BUFFER."
-  (if (eq view 'list)
-      (let* ((swapped (and (eq kind 'redraw) (not (plist-get state :swapped))))
-             (rows (if (eq kind 'redraw)
-                       (progn (plist-put state :swapped swapped)
-                              (if swapped '((2 "one" "One") (1 "two" "Two")) '((1 "one" "One") (2 "two" "Two"))))
-                     (cl-remove gone (plist-get state :rows) :key #'cadr :test #'equal)))
-             (db (romacs-mail-place-test--make-db rows)))
-        (plist-put state :rows rows)
-        (plist-put state :dbs (cons db (plist-get state :dbs)))
-        (setf (romacs-mail--conn-db (plist-get state :conn)) db))
-    (plist-put state :msgs
-               (if (eq kind 'redraw)
-                   (cons (list 3 "early" "Plans" 1 1 "Text.\n" '("inbox")) (plist-get state :msgs))
-                 (cl-remove gone (plist-get state :msgs) :key #'cadr :test #'equal))))
-  (romacs-mail-place-test--fast-refresh view buffer))
-
-(defun romacs-mail-place-test--fast-dispatch (state method params &optional callback _admit)
-  "Dispatch an in-process mail RPC for STATE, recording every outgoing method."
-  (let ((id (1+ (plist-get state :next-id))))
-    (plist-put state :next-id id)
-    (plist-put state :rpcs (cons (cons method params) (plist-get state :rpcs)))
-    (cond
-     ((and (plist-get state :holding) (equal method "search"))
-      (plist-put state :held (append (plist-get state :held) (list (list params callback)))))
-     ((equal method "cancel") nil)
-     (callback
-      (let ((reply (romacs-mail-place-test--fast-reply method params state)))
-        (if (plist-get state :defer)
-            (plist-put state :deferred (cons (cons callback reply) (plist-get state :deferred)))
-          (funcall callback reply nil)))))
-    id))
-
-(defun romacs-mail-place-test--run-fast (view specs body-fn)
-  "Set up an in-process real VIEW with SPECS and call BODY-FN."
-  (let* ((list-p (eq view 'list))
-         (rows '((1 "one" "One") (2 "two" "Two")))
-         (db (romacs-mail-place-test--make-db rows))
-         (conn (romacs-mail--conn-make :ready t :index-path ":memory:" :db db))
-         (state (list :rows rows :msgs (copy-sequence (or specs (romacs-mail-place-test--default-specs)))
-                      :dbs (list db) :conn conn :next-id 0 :rpcs nil :held nil :holding nil
-                      :swapped nil :defer nil :deferred nil))
-         (romacs-mail--conn conn) (romacs-mail-thread-view 'flat)
-         (romacs-mail-place-test--active-state state))
-    (unwind-protect
-        (save-window-excursion
-          (delete-other-windows)
-          (cl-letf (((symbol-function 'romacs-mail-connected-p) #'always)
-                    ((symbol-function 'romacs-mail-request)
-                     (lambda (m p &optional cb admit) (romacs-mail-place-test--fast-dispatch state m p cb admit)))
-                    ((symbol-function 'romacs-mail-find-capable-p) #'always))
-            (let ((buffer (romacs-mail-place-test--fast-open view state)))
-              (plist-put state :rpcs nil)
-              (funcall body-fn buffer (if list-p "one" "start") (if list-p "two" "reply")
-                       (lambda () (romacs-mail-place-test--fast-mutate view state buffer 'redraw))
-                       (lambda (gone) (romacs-mail-place-test--fast-mutate view state buffer 'lose gone))
-                       (lambda (tag) (romacs-mail-place-test--tagged-ids (plist-get state :rpcs) tag state))
-                       (lambda () (plist-get state :rpcs))
-                       (lambda () (plist-put state :rpcs nil))
-                       (lambda (flag) (plist-put state :holding flag))
-                       (lambda (n)
-                         (pcase-let ((`(,params ,cb) (nth n (plist-get state :held))))
-                           (funcall cb (romacs-mail-place-test--search-reply (gethash "query" params)) nil))
-                         (set-buffer buffer) (romacs-list-rows--freshen t))))))
-      (romacs-mail-place-test--kill-views)
-      (dolist (handle (plist-get state :dbs)) (ignore-errors (sqlite-close handle))))))
+  (romacs-mail-test-buffers--kill)
+  (when (romacs-mail-connected-p) (romacs-mail-place-test--wait-idle)))
 
 (defmacro romacs-mail-place-test--with-fast (view specs &rest body)
-  "Run BODY against a fast in-process real VIEW initialized with SPECS."
+  "Run BODY with BUFFER, a real VIEW on a wire that has the messages SPECS."
   (declare (indent 2) (debug t))
-  `(romacs-mail-place-test--run-fast
+  `(romacs-mail-wire-test--with-view
     ,view ,specs
-    (lambda (buffer one two redraw-fn lose-fn tagged-fn all-rpcs-fn clear-rpcs-fn hold-fn answer-fn)
-      (cl-flet ((redraw () (funcall redraw-fn))
-                (lose (gone) (funcall lose-fn gone))
-                (rpc-tagged (tag) (funcall tagged-fn tag))
-                (rpc-all () (funcall all-rpcs-fn))
-                (clear-rpcs () (funcall clear-rpcs-fn))
-                (set-holding (flag) (funcall hold-fn flag))
-                (answer (n) (funcall answer-fn n)))
+    (lambda (wire buffer one two)
+      (cl-flet ((redraw () (romacs-mail-wire-test--redraw wire buffer))
+                (lose (gone) (romacs-mail-wire-test--lose wire buffer gone))
+                (rpc-tagged (tag) (romacs-mail-wire-test--tagged wire tag))
+                (rpc-all () (romacs-mail-wire-test-sent wire))
+                (clear-rpcs () (setf (romacs-mail-wire-test-sent wire) nil))
+                (set-holding (flag) (setf (romacs-mail-wire-test-holding wire) flag))
+                (answer (n)
+                  (romacs-mail-wire-test--answer wire n)
+                  (set-buffer buffer)
+                  (romacs-list-rows--freshen t)))
         (ignore buffer one two #'redraw #'lose #'rpc-tagged #'rpc-all #'clear-rpcs #'set-holding #'answer)
         ,@body))))
 
@@ -752,39 +574,38 @@ SPEC is (ID SHORT SUBJ PARENT DEPTH BODY TAGS)."
 (defun romacs-mail-place-test--drawn-group (draw views seed)
   "Run DRAW across VIEWS using one shared real daemon seeded with SEED."
   (let ((did nil) (list-swapped nil) (list (equal views '(list))))
-    (cl-letf (((symbol-function 'romacs-mail-e2e--wait-indexed) #'romacs-mail-place-test--wait-indexed))
-      (romacs-mail-identity-tests--with (if list (list (car seed)) seed)
-        (when list (index (cdr seed)))
-        (dolist (beside '(nil t))
-          (dolist (view views)
-            (dolist (swapped '(nil t))
-              (romacs-mail-place-test--kill-views)
-              (romacs-mail-place-test--sync-seed root seed #'index)
-              (let* ((one (if list "one" "start")) (two (if list "two" "reply"))
-                     (id (if swapped two one)) (other (if swapped one two))
-                     (buffer (if list (romacs-mail-identity-tests--search "*" 2)
-                               (romacs-mail-identity-tests--open "subject:plans" (eq view 'tree)))))
-                (ert-info ((format "%s %s at %s, beside %s" draw view id beside))
-                  (delete-other-windows)
-                  (switch-to-buffer buffer)
-                  (romacs-mail-place-tests--go other)
-                  (when beside (romacs-mail-place-tests--type "C-x 2"))
-                  (romacs-mail-place-tests--go id)
-                  (let ((res (romacs-mail-place-test--apply-draw
-                              draw view buffer id other root list-swapped #'index #'replace #'rebuild)))
-                    (setq buffer (car res) list-swapped (cdr res)))
-                  (when (memq draw '(gone elsewhere cut))
-                    (romacs-mail-place-tests--settled buffer 1)
-                    (when list
-                      (with-current-buffer buffer
-                        (romacs-mail-place-tests--drawn (lambda () (= 1 (length (romacs-list-shown-rows))))))))
-                  (romacs-mail-place-test--wait-idle buffer)
-                  (set-buffer buffer)
-                  (unless (eq view 'thread) (romacs-list-rows--freshen t))
-                  (setq did (append (romacs-mail-place-tests--check
-                                     view (cons (cons (selected-window) id)
-                                                (and (cdr (window-list)) (list (cons (next-window) other)))))
-                                    did)))))))))
+    (romacs-mail-place-tests--with (if list (list (car seed)) seed)
+      (when list (index (cdr seed)))
+      (dolist (beside '(nil t))
+        (dolist (view views)
+          (dolist (swapped '(nil t))
+            (romacs-mail-place-test--kill-views)
+            (romacs-mail-place-test--sync-seed root seed #'index)
+            (let* ((one (if list "one" "start")) (two (if list "two" "reply"))
+                   (id (if swapped two one)) (other (if swapped one two))
+                   (buffer (if list (romacs-mail-identity-tests--search "*" 2)
+                             (romacs-mail-identity-tests--open "subject:plans" (eq view 'tree)))))
+              (ert-info ((format "%s %s at %s, beside %s" draw view id beside))
+                (delete-other-windows)
+                (switch-to-buffer buffer)
+                (romacs-mail-place-tests--go other)
+                (when beside (romacs-mail-place-tests--type "C-x 2"))
+                (romacs-mail-place-tests--go id)
+                (let ((res (romacs-mail-place-test--apply-draw
+                            draw view buffer id other root list-swapped #'index #'replace #'rebuild)))
+                  (setq buffer (car res) list-swapped (cdr res)))
+                (when (memq draw '(gone elsewhere cut))
+                  (romacs-mail-place-tests--settled buffer 1)
+                  (when list
+                    (with-current-buffer buffer
+                      (romacs-mail-place-tests--drawn (lambda () (= 1 (length (romacs-list-shown-rows))))))))
+                (romacs-mail-place-test--wait-idle buffer)
+                (set-buffer buffer)
+                (unless (eq view 'thread) (romacs-list-rows--freshen t))
+                (setq did (append (romacs-mail-place-tests--check
+                                   view (cons (cons (selected-window) id)
+                                              (and (cdr (window-list)) (list (cons (next-window) other)))))
+                                  did))))))))
     did))
 
 (defun romacs-mail-place-tests--drawn-by (draw)

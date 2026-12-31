@@ -19,6 +19,7 @@
 (require 'romacs-agent-core)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-events)
+(require 'romacs-agent-supervisor)
 
 (declare-function warm-restart-pending-file "warm-restart-paths" (server))
 
@@ -403,16 +404,6 @@ when writing it failed.  Sessions without a directory are local."
               ((romacs-agent-tools--host-pid-p pid host socket)))
     host))
 
-(defun romacs-agent--host-tracking (system tracked)
-  "How a supervisor started on SYSTEM is run and tracked.
-TRACKED is non-nil when the start must be tracked.  On macOS
-\(`darwin') it is `supervisor' when TRACKED: started directly, ready and
-stopped by its verified supervisor record; else `direct'.  Elsewhere it
-is `unit' when TRACKED: a user unit or no start; else `unit-or-setsid'."
-  (if (eq system 'darwin)
-      (if tracked 'supervisor 'direct)
-    (if tracked 'unit 'unit-or-setsid)))
-
 (defun romacs-agent--session-host-tracking (session)
   "How SESSION's supervisor is run and tracked (`romacs-agent--host-tracking')."
   (romacs-agent--host-tracking system-type (plist-get (romacs-agent-options session) :tracked)))
@@ -448,25 +439,10 @@ it before publishing a replacement."
           (not (romacs-agent--stop-current-p session relaunch))
           (romacs-agent--term-detached (gethash "pid" host) (gethash "harness" host))))))
 
-(defun romacs-agent--stop-action (cancelled attached state tries)
-  "Choose how to stop a supervisor in STATE, or nil to let the request expire.
-A CANCELLED task stays eligible after detaching.  An ordinary stop
-requires the original connection still ATTACHED, but can wait for the
-supervisor during startup.  TRIES is nil on the initial request."
-  (cond ((or cancelled attached) 'stop)
-        ((and (null tries) (eq state 'starting)) 'wait)))
-
 (defvar romacs-agent--pending-stops (make-hash-table :test #'eq :weakness 'key)
   "Map each session to its pending stop request ((TARGET . RELAUNCH) . TRIES).
 TARGET is `wait' for a starting supervisor, otherwise the original connection.
 A new launch or stop invalidates the timer by removing or replacing its pair.")
-
-(defun romacs-agent--next-stop-retry (tries expected limit)
-  "Return the next retry count, `exhausted', or nil to let the stop expire.
-Start with LIMIT tries only for an EXPECTED supervisor.  Once retrying,
-keep counting down TRIES even if the attachment disappears."
-  (cond ((eql tries 0) 'exhausted)
-        ((or tries expected) (1- (or tries limit)))))
 
 (defvar romacs-agent--settle-function nil
   "Settle a selection or dispatch for SESSION with optional LATER.
@@ -571,17 +547,15 @@ CHECK schedules a retry after an attempt, allowing time for attachment."
     (remhash session romacs-agent--pending-stops)
     (pcase-let ((`((,target . ,relaunch) . ,tries) request)
                 (live (and (process-live-p (romacs-agent-connection session)) (romacs-agent-connection session))))
-      (when (and (romacs-agent--stop-current-p session relaunch)
-                 (if live (or (eq target 'wait) (eq target live))
-                   (or (and (eq target 'wait) (not (eq check 'success)))
-                       (and (not check) (not (romacs-agent-unit session))))))
-        (cond (check (romacs-agent--schedule-stop session (or live target) tries t relaunch))
-              ((romacs-agent-unit session)
-               (romacs-agent--stop-unit session (romacs-agent-unit session) (or live target) tries))
-              ((not (eq target 'wait)) (romacs-agent--try-stop session target tries relaunch))
-              (live (romacs-agent--stop-harness session relaunch))
-              ((not (romacs-agent--stop-detached session relaunch))
-               (romacs-agent--schedule-stop session 'wait tries t relaunch)))))))
+      (when (romacs-agent--stop-current-p session relaunch)
+        (let ((unit (romacs-agent-unit session)))
+          (pcase (romacs-agent--stop-step target live check unit)
+            ('retry (romacs-agent--schedule-stop session (or live target) tries t relaunch))
+            ('unit (romacs-agent--stop-unit session unit (or live target) tries))
+            ('target (romacs-agent--try-stop session target tries relaunch))
+            ('attached (romacs-agent--stop-harness session relaunch))
+            ('detached (unless (romacs-agent--stop-detached session relaunch)
+                         (romacs-agent--schedule-stop session 'wait tries t relaunch)))))))))
 
 (defun romacs-agent--try-stop (session connection tries relaunch)
   "Stop SESSION on CONNECTION, with TRIES left or nil for a new request.

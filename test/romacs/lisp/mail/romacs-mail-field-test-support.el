@@ -5,8 +5,10 @@
 
 (require 'ert)
 (require 'cl-lib)
-(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-daemon-test-support))
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (file-name-directory file) load-path)))
+    (require 'romacs-mail-daemon-test-support)))
 (require 'romacs-mail-search-field)
 (require 'romacs-mail-search-typing)
 

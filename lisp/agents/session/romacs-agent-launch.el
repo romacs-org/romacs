@@ -272,14 +272,13 @@ come up."
   (when (romacs-agent--attempt-current-p session token)
     (let ((ran (nth 2 (gethash session romacs-agent--attempts))))
       (romacs-agent--attempt-over session)
-      (when (or (eq (romacs-agent-state session) 'starting)
-                (and (eq (romacs-agent-state session) 'detached) (not ran)))
+      (when-let* ((how (romacs-agent--overdue-launch (romacs-agent-state session) ran)))
         (remhash (romacs-agent-id session) romacs-agent--resuming)
         (romacs-agent--unstarted
-         session (format (if ran "its harness began but did not come up within %s s of its launch: stop it to try again"
+         session (format (if (eq how 'silent) "its harness began but did not come up within %s s of its launch: stop it to try again"
                            "no run of its harness began within %s s of its launch")
                          romacs-agent-start-deadline)
-         ran)))))
+         (eq how 'silent))))))
 
 (defun romacs-agent--unstarted (session why &optional running)
   "End SESSION unstarted and failed, WHY its reason: shown in its view,

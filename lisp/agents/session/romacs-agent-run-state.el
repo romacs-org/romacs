@@ -135,5 +135,17 @@ STOPPED is what its stop marker says, which goes first, or nil.  Between
 the runs of a PER-TURN harness it is idle."
   (or stopped (if per-turn 'idle 'ended)))
 
+(defun romacs-agent--contact-over-p (event draft settled)
+  "Whether EVENT ends the contact that the user's DRAFT granted.
+It does when it changes the session's role or starts other work.  SETTLED
+says the session is settled now.  A missed steer retried by the driver has
+no new queue request."
+  (pcase (plist-get event :type)
+    ('input (and (plist-get event :request)
+                 (not (plist-get event :steer))
+                 (not (equal (plist-get event :queued) draft))))
+    ('settled settled)
+    ((or 'exit 'unstarted 'renewed 'reparented 'rolled-back) t)))
+
 (provide 'romacs-agent-run-state)
 ;;; romacs-agent-run-state.el ends here
