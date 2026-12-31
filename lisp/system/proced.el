@@ -869,8 +869,7 @@ change the values of `proced-filter' and
 The sort order of Proced listings is defined by the variable `proced-sort'.
 Type \\[proced-sort-interactive] or click on a header in the header \
 line to change the sort scheme.
-The current sort scheme is indicated in the mode line, using
-\"+\" or \"-\" for ascending or descending sort order.
+The mode line names the sort column and direction.
 
 Type \\[proced-toggle-tree] to toggle whether the listing is displayed as process tree.
 
@@ -1567,7 +1566,7 @@ Prefix ARG controls sort order:
   adopt the sorting order defined for SCHEME in `proced-grammar-alist'.
 
 Set variable `proced-sort' to SCHEME.  The current sort scheme is displayed
-in the mode line, using \"+\" or \"-\" for ascending or descending order."
+in the mode line with its direction."
   (interactive
    (let* (choices
           (scheme (completing-read "Sort attribute: "
@@ -2080,23 +2079,16 @@ After updating a displayed Proced buffer run the normal hook
                 (set-window-point (car w-pos)
                                   (alist-get (car w-pos) win-points fallback)))
               window-pos-infos)))
-    ;; update mode line
-    ;; Does the long `mode-name' clutter the mode line?  It would be nice
-    ;; to have some other location for displaying the values of the various
-    ;; flags that affect the behavior of proced (flags one might want
-    ;; to change on the fly).  Where??
     (setq mode-name
           (concat "Proced"
-                  (if proced-filter
-                      (format ": %S" proced-filter)
-                    "")
-                  (if proced-sort
-                      (let* ((key (if (consp proced-sort) (car proced-sort)
-                                    proced-sort))
-                             (grammar (assq key proced-grammar-alist)))
-                        (concat " by " (if proced-descend "-" "+")
-                                (nth 1 grammar)))
-                    "")))
+                  (when proced-filter (format ": %S" proced-filter))
+                  (when proced-sort
+                    (let ((key (if (consp proced-sort) (car proced-sort) proced-sort)))
+                      (concat " by " (pcase key
+                                       ('pcpu "CPU")
+                                       ('pmem "memory")
+                                       (_ (nth 1 (assq key proced-grammar-alist))))
+                              (if proced-descend " descending" " ascending"))))))
     (force-mode-line-update)
     (romacs-list-highlight)
     ;; run `proced-post-display-hook' only for a displayed buffer.

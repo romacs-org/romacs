@@ -22,6 +22,7 @@
 
 (require 'package)
 (require 'cl-lib)
+(require 'romacs-list)
 (require 'romacs-replace-file)
 
 (defvar package-vc-selected-packages)
@@ -296,6 +297,90 @@ worker, whose errors are the caller's, and goes on when it has them."
       (message "Fetching the package lists...")
       (romacs-package--settled (isolate-await (romacs-package--refresh)))))
   (funcall original))
+
+;;;; The menu's columns
+
+(defconst romacs-package--description-room 20
+  "Columns the package menu's description has before another column goes.")
+
+(defun romacs-package--menu-width ()
+  "The columns of the package menu's narrowest window, in its text's size."
+  (apply #'min (mapcar (lambda (window) (window-body-width window 'remap))
+                       (or (romacs-list-windows (current-buffer)) '(nil)))))
+
+(defconst romacs-package--spare-columns '(3 1)
+  "The package menu's Archive and Version, in the order they go.")
+
+(defvar-local romacs-package--fitted-width nil
+  "Width last chosen automatically for this menu's Package column.")
+
+(defun romacs-package--size-menu (_remember suffix)
+  "Fit names and SUFFIX to the listing until the user resizes the column."
+  (let ((column (aref tabulated-list-format 0)))
+    (when (= (cadr column) (or romacs-package--fitted-width package-name-column-width))
+      ;; Leave a space and two cells for the sort triangle in a fallback font.
+      (let ((heading (+ (length "Package") 3 (if suffix (+ 2 (string-width suffix)) 0)))
+            (width 0))
+        (dolist (entry tabulated-list-entries)
+          (setq width (max width (string-width (symbol-name (package-desc-name (car entry)))))))
+        (setq romacs-package--fitted-width (max heading (min package-name-column-width width)))
+        (setf (cadr column) romacs-package--fitted-width))))
+  (romacs-package--fit-columns))
+
+(defun romacs-package--fit-columns ()
+  "Leave out the package menu's Archive, then its Version, for the description.
+They go where its window is too narrow, and are sorted and filtered by all
+the same.  One that is back is as wide as it was."
+  (setq romacs-list-drawn-width (romacs-package--menu-width))
+  (let ((spare (- romacs-list-drawn-width tabulated-list-padding romacs-package--description-room)))
+    (dolist (n romacs-package--spare-columns)
+      (let ((column (aref tabulated-list-format n)))
+        (when-let* ((shown (plist-get (nthcdr 3 column) :shown))) (setf (nthcdr 1 column) shown))))
+    (seq-doseq (column tabulated-list-format)
+      (unless (eql (nth 1 column) 0)
+        (cl-decf spare (+ (nth 1 column) (or (plist-get (nthcdr 3 column) :pad-right) 1)))))
+    (dolist (n romacs-package--spare-columns)
+      (when (< spare 0)
+        (let ((column (aref tabulated-list-format n)))
+          (cl-incf spare (1+ (nth 1 column)))
+          (setf (nthcdr 1 column) (list 0 (nth 2 column) :pad-right 0 :shown (nthcdr 1 column))))))))
+
+(defun romacs-package--marks ()
+  "The package menu's marked rows, a table of each one's mark by its ID."
+  (let ((marks (make-hash-table :test #'eq)))
+    (save-excursion
+      (dolist (overlay (overlays-in (point-min) (point-max)) marks)
+        (when (overlay-get overlay 'pkg-menu-ov)
+          (goto-char (overlay-start overlay))
+          (puthash (tabulated-list-get-id) (string (char-after)) marks))))))
+
+(defun romacs-package--mark-again (marks)
+  "Give the package menu's rows their MARKS (`romacs-package--marks') again."
+  (save-excursion
+    (goto-char (point-min))
+    (while (not (eobp))
+      (if-let* ((mark (gethash (tabulated-list-get-id) marks))) (package-menu--put-mark mark)
+        (forward-line)))))
+
+(defun romacs-package--fit ()
+  "Draw the package menu again if its window has room for other columns now.
+The marks stay, as a draw leaves them out."
+  (let ((shown (mapcar #'cadr tabulated-list-format)))
+    (romacs-package--fit-columns)
+    (unless (equal shown (mapcar #'cadr tabulated-list-format))
+      (let ((marks (romacs-package--marks)))
+        (tabulated-list-init-header)
+        (tabulated-list-print t)
+        (unless (hash-table-empty-p marks)
+          (romacs-package--mark-again marks)
+          (romacs-list-highlight))))))
+
+(defun romacs-package--follow-width ()
+  "Choose the package menu's columns again as its window's width changes."
+  (setq romacs-list-fit-function #'romacs-package--fit))
+
+(add-hook 'package-menu-mode-hook #'romacs-package--follow-width)
+(advice-add 'package-menu--display :before #'romacs-package--size-menu)
 
 (dolist (command '(package-install package-upgrade package-upgrade-all package-vc-install
                    package-menu--perform-transaction))

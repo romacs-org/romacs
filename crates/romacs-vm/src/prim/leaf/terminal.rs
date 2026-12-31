@@ -68,7 +68,7 @@ impl Leaf<'_> {
         if self.vm.terminal_binding_for_buffer(buffer).is_some() {
             return Err(Fault::Error("Buffer already owns a terminal".into()));
         }
-        let size = self.vm.terminal_size(columns, rows);
+        let size = self.vm.terminal_size(self.vm.selected_top_frame(), columns, rows).map_err(Fault::Error)?;
         let (session, value) = self
             .vm
             .ui.with_terminal(|host| {

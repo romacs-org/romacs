@@ -116,14 +116,14 @@ fn a_hairline_spans_the_right_align_room_short_of_either_end() {
     let column = tab_line_advance(&painted);
     assert!((x - (BAND_PAD + 7.0 * column + 8.0)).abs() < 0.01, "{x}");
     assert!((x + width - (300.0 - BAND_PAD - 2.0 * column - 8.0)).abs() < 0.01, "{width}");
-    // A room leaving a line under 56 pixels has none: no stray dash.
+    // Two cells for "vc" and four left between it and the name.
     let fit = std::iter::successors(Some(column), |w| Some(w + column)).take_while(|w| *w <= 300.0 - 2.0 * BAND_PAD).count();
+    let narrow = frame(vec![header(1, 0, 0, &"m".repeat(fit - 6)), header(2, 300, 1, &"m".repeat(fit - 5))]);
+    let lines = hairlines(&paint(&narrow));
+    assert_eq!(lines.iter().map(|l| l.0).collect::<Vec<_>>(), [DisplayWindowId::new(1)]);
+    assert!((4.0 * column..5.0 * column).contains(&(lines[0].2 + 16.0)));
     let full = frame(vec![header(1, 0, 0, &"m".repeat(fit - 2))]);
     assert!(hairlines(&paint(&full)).is_empty());
-    let inner = 300.0 - 2.0 * BAND_PAD;
-    let speck = (1..u16::try_from(fit).unwrap()).find(|&n| { let line = inner - f32::from(n + 2) * column - 2.0 * 8.0; line > 0.0 && line < 56.0 }).expect("a name leaving a dash");
-    assert!(hairlines(&paint(&frame(vec![header(1, 0, 0, &"m".repeat(usize::from(speck)))]))).is_empty(), "{speck}");
-    assert!(hairlines(&paint(&two_panes())).iter().all(|&(_, _, width)| width >= 56.0));
 }
 
 fn tab_line_advance(frame: &FrameGlyphBuffer) -> f32 {

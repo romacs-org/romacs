@@ -277,7 +277,7 @@ so it does not work when `delete-selection-save-to-register' is nil."
 		    (prefix-numeric-value current-prefix-arg))
 		   (setq this-command 'ignore)))))
     ;; If the user has quit here (for instance, if the user is
-    ;; presented with a "changed on disk; really edit the buffer?"
+    ;; presented with a "changed on disk; edit anyway?"
     ;; prompt, but hit `C-g'), just ding.
     (quit (ding))
     ;; If ask-user-about-supersession-threat signals an error,

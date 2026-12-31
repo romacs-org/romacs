@@ -73,7 +73,7 @@ keep that, and with leaders, a keyword format or category icons of your own
   "Make inherited face entries private before remapping them in place."
   (when-let* ((shared (default-value 'face-remapping-alist)))
     (setq-local face-remapping-alist
-                (mapcar (lambda (entry) (if (memq entry shared) (copy-tree entry) entry))
+                (mapcar (lambda (entry) (if (memq entry shared) (romacs-faces-copy-remapping entry) entry))
                         face-remapping-alist))))
 
 (defun org-display--line-mark ()

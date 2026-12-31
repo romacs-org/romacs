@@ -94,7 +94,7 @@
             ((symbol-function 'frame-pixel-height) (lambda (&rest _) 150))
             ((symbol-function 'frame-native-height) (lambda (&rest _) 150))
             ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 6))
-            ((symbol-function 'romacs-popup--padding) (lambda (&rest _) 12)))
+            ((symbol-function 'romacs-popup-padding) (lambda (&rest _) 12)))
     (should (= (cdr (romacs-attach--view-box)) 50)))
   ;; A narrow title gives up the bytes, then the dimensions, then the name.
   (let ((image '(:name "a-wide-map.png" :pixels (2160 . 544) :bytes 12)))

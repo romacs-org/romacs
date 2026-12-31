@@ -804,7 +804,7 @@ mod tests {
         vm.eval_source("(insert \"hello world\")").unwrap();
         let win = vm.selected_window_value().unwrap();
         let buf = vm.window(win).unwrap().buffer;
-        let mut binding = TerminalBinding::new(buf, 1, vm.terminal_size(80, 24));
+        let mut binding = TerminalBinding::new(buf, 1, crate::TerminalSize::default());
         binding.styles.replace(
             0..0,
             vec![TerminalStyleRun {

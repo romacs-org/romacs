@@ -39,6 +39,16 @@
 
 (define-error 'file-locked "File is locked" 'file-error)
 
+(defun userlock--ask-edit (edit-keys prompt choices)
+  "Return the key answering PROMPT, or `stale' for an invalidated edit.
+Only EDIT-KEYS in CHOICES continue the edit at its original positions."
+  (let* ((buffer (current-buffer)) (tick (buffer-chars-modified-tick))
+         (key (car (read-multiple-choice prompt choices))))
+    (when (eq buffer (current-buffer))
+      (if (and (memq key edit-keys) (/= tick (buffer-chars-modified-tick)))
+          'stale
+        key))))
+
 ;;;###autoload
 (defun ask-user-about-lock (file opponent)
   "Ask user what to do when he wants to edit FILE but it is locked by OPPONENT.
@@ -50,62 +60,29 @@ This function has a choice of three things to do:
 You can redefine this function to choose among those three alternatives
 in any way you like."
   (discard-input)
+  (when noninteractive
+    (signal 'file-locked (list file opponent "Cannot resolve lock conflict in batch mode")))
   (save-window-excursion
-    (let ((choices `(?s ?q ?p ?S ?Q ?P ?\C-g ?? ,help-char))
-          prompt short-opponent short-file answer)
-      (setq short-file
-	    (if (> (length file) 22)
-		(concat "..." (substring file (- (length file) 22)))
-	      file))
-      (setq short-opponent
-	    (if (> (length opponent) 25)
-		(save-match-data
-		  (string-match " (pid [0-9]+)" opponent)
-		  (concat (substring opponent 0 13) "..."
-			  (match-string 0 opponent)))
-	      opponent))
-      (setq prompt (format-message
-                    (substitute-command-keys
-                     "%s locked by %s: (\\`s', \\`q', \\`p', \\`?')? ")
-                    short-file short-opponent))
-      (while (null answer)
-	(when noninteractive
-          (signal 'file-locked (list file opponent "Cannot resolve lock conflict in batch mode")))
-        (let ((tem (prog1 (downcase (read-char-choice prompt choices t))
-		     (setq quit-flag nil))))
-	  (if (= tem help-char)
-	      (ask-user-about-lock-help)
-	    (setq answer (assoc tem '((?s . t)
-				      (?q . yield)
-				      (?\C-g . yield)
-				      (?p . nil)
-				      (?? . help))))
-	    (cond ((null answer)
-		   (beep)
-                   ;; FIXME: Why do we use "?" here and "C-h" below?
-                   (message (substitute-command-keys
-                             "Please type \\`q', \\`s', or \\`p'; or \\`?' for help"))
-		   (sit-for 3))
-		  ((eq (cdr answer) 'help)
-		   (ask-user-about-lock-help)
-		   (setq answer nil))
-		  ((eq (cdr answer) 'yield)
-		   (signal 'file-locked (list file opponent)))))))
-      (cdr answer))))
+    (pcase (condition-case nil
+               (userlock--ask-edit
+                '(?s ?p)
+                (format "%s is locked by %s; edit it?" (propertize (file-name-nondirectory file) 'rmc-name t)
+                        (propertize (userlock--short-opponent opponent) 'rmc-name "Locked by"))
+                '((?s "steal" "Take the lock; they lose it")
+                  (?p "proceed" "Edit anyway; last save wins")
+                  (?q "quit" "Change nothing")))
+             (quit (setq quit-flag nil)))
+      ('stale (signal 'file-locked (list file opponent "Buffer changed while asking about the edit")))
+      (?s t)
+      (?p nil)
+      (_ (signal 'file-locked (list file opponent))))))
 
-(defun ask-user-about-lock-help ()
-  (with-output-to-temp-buffer "*Help*"
-    (with-current-buffer standard-output
-      (insert
-       (substitute-command-keys
-        "It has been detected that you want to modify a file that someone else has
-already started modifying in Romacs.
-
-You can <\\`s'>teal the file; the other user becomes the
-  intruder if (s)he ever unmodifies the file and then changes it again.
-You can <\\`p'>roceed; you edit at your own (and the other user's) risk.
-You can <\\`q'>uit; don't modify this file."))
-      (help-mode))))
+(defun userlock--short-opponent (opponent)
+  "OPPONENT, who has a lock, in at most a few words."
+  (save-match-data
+    (if (and (> (length opponent) 25) (string-match " (pid [0-9]+)" opponent))
+        (concat (substring opponent 0 13) "..." (match-string 0 opponent))
+      opponent)))
 
 (defvar userlock-inhibit-questions nil
   "Non-nil means an edit of a buffer whose file changed on disk is an error.
@@ -228,50 +205,23 @@ The buffer in question is current when this function is called."
   "Ask whether to edit this buffer though FILENAME changed on disk.
 Return if so, else signal `file-supersession'."
   (save-window-excursion
-    (let ((prompt
-           ;; FIXME: Why do we use "C-h" here and "?" above?
-           (format (substitute-command-keys
-                    "%s changed on disk; \
-really edit the buffer? (\\`y', \\`n', \\`r' or \\`C-h') ")
-                   (file-name-nondirectory filename)))
-          (choices '(?y ?n ?r ?? ?\C-h))
-          answer)
-      (while (null answer)
-        (setq answer (read-char-choice prompt choices))
-        (cond ((memq answer '(?? ?\C-h))
-               (ask-user-about-supersession-help)
-               (setq answer nil))
-              ((eq answer ?r)
-               ;; Ask for confirmation if buffer modified
-               (revert-buffer nil (not (buffer-modified-p)))
-               (signal 'file-supersession
-                       (list "File reverted" filename)))
-              ((eq answer ?n)
-               (signal 'file-supersession
-                       (list "File changed on disk" filename)))
-              ((eq answer ?y))
-              (t (setq answer nil))))
-      (message
-       "File on disk now will become a backup file if you save these changes.")
-      (setq buffer-backed-up nil))))
-
-(defun ask-user-about-supersession-help ()
-  (with-output-to-temp-buffer "*Help*"
-    (with-current-buffer standard-output
-      (insert
-       (substitute-command-keys
-        "You want to modify a buffer whose disk file has changed
-since you last read it in or saved it with this buffer.
-
-If you say \\`y' to go ahead and modify this buffer,
-you risk ruining the work of whoever rewrote the file.
-If you say \\`r' to revert, the contents of the buffer are refreshed
-from the file on disk.
-If you say \\`n', the change you started to make will be aborted.
-
-Usually, you should type \\`r' to get the latest version of the
-file, then make the change again."))
-      (help-mode))))
+    (pcase (userlock--ask-edit
+            '(?y)
+            (format "%s changed on disk; edit it?" (propertize (file-name-nondirectory filename) 'rmc-name t))
+            '((?y "edit" "Keep your text; it wins on save")
+              (?n "cancel" "Change nothing")
+              (?r "revert" "Load the file; drops any edits")))
+      ('stale (signal 'file-supersession (list "Buffer changed while asking about the edit" filename)))
+      (?y)
+      (?r
+       ;; Ask for confirmation if buffer modified
+       (let ((reverted (revert-buffer nil (not (buffer-modified-p)))))
+         (signal 'file-supersession (list (if reverted "File reverted" "File changed on disk") filename))))
+      ;; Whatever ended the question without an answer said yes to nothing.
+      (_ (signal 'file-supersession (list "File changed on disk" filename))))
+    (message
+     "File on disk now will become a backup file if you save these changes.")
+    (setq buffer-backed-up nil)))
 
 ;;;###autoload
 (defun userlock--handle-unlock-error (error)

@@ -15,6 +15,11 @@
 
 (romacs-theme-define 'omarchy-matte-black "Matte Black, from Omarchy's palette."
   :family 'omarchy-matte-black :mode 'dark
+  :faces '((success :foreground fg-light)
+           (romacs-icons-red :foreground fg-light)
+           (romacs-icons-orange :foreground accent)
+           (romacs-icons-yellow :foreground fg)
+           (romacs-icons-magenta :foreground cyan))
   :palette '((accent "#e68e0d") (selection "#2a2a2a") (muted "#333333") (bg "#121212")
              (bg-dark "#0d0d0d") (bg-darker "#090909") (bg-alt "#1e1e1e") (fg "#bebebe")
              (fg-dim "#555555") (fg-light "#8a8a8d") (fg-bright "#bebebe") (red "#d35f5f")

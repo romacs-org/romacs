@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-key-hint)
+(require 'romacs-view-keys)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-status)
@@ -184,13 +185,13 @@ mode, its workers, and how full its context is."
 
 (defun romacs-agent-ui--header-join (parts)
   "The texts of the header's PARTS on one line."
-  (let ((text (mapconcat (pcase-lambda (`(,name . ,text)) (concat (if (eq name 'stops) " · " "  ") text)) parts)))
+  (let ((text (mapconcat (pcase-lambda (`(,name . ,text)) (concat (if (memq name '(stops keys)) " · " "  ") text)) parts)))
     (if (string-empty-p text) text (substring text 2))))
 
-(defconst romacs-agent-ui--header-yields '(stops short elapsed resume workers mode history effort state asks share)
+(defconst romacs-agent-ui--header-yields '(stops short elapsed resume workers mode history effort share state asks)
   "What a chat's header gives up in a window too narrow for all of it, in
 turn: `short', the words of its workers' counts, `effort', the chip's, the
-rest its parts.")
+rest its parts.  A transcript's `keys', its menu's, stay.")
 
 (defun romacs-agent-ui--without-effort (chip)
   "CHIP without the effort its model runs at."
@@ -282,7 +283,8 @@ user is said once: its count stands for the state."
                             (propertize (substitute-command-keys
                                          "\\<romacs-agent-history-text-map>\\[romacs-agent-history-resume-this]")
                                         'face 'romacs-agent-log-header-key)
-                            " resumes"))))
+                            " resumes"))
+        (keys . ,(romacs-view-keys-hints romacs-view-keys-menu nil))))
     (when elapsed
       `((elapsed . ,(propertize (romacs-duration elapsed) 'face 'romacs-agent-log-note))
         (stops . ,(romacs-key-hint "\\[romacs-agent-log-interrupt] stops" 'romacs-agent-log-note)))))))

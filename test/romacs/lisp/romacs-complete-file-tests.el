@@ -46,12 +46,11 @@
     (should (equal (romacs-complete--file-text "lib/" 30) "lib/"))))
 
 (ert-deftest romacs-complete-a-wide-annotation-leaves-the-name ()
-  (let ((romacs-complete--metadata '(metadata (category . file))) (romacs-complete--index 1)
-        (note "  -rw-r--r-- 1 someone someone 12345 Dec 28 15:30"))
+  (let ((note "  -rw-r--r-- 1 someone someone 12345 Dec 28 15:30"))
     (should (string-prefix-p "X importa…rt-2026.pdf  docs/  -rw"
-                             (romacs-complete--format-candidate "docs/important-report-2026.pdf" "X " note 0 40)))
+                             (romacs-complete--format-candidate "docs/important-report-2026.pdf" "X " note 0 40 1 nil nil 'file)))
     ;; A name that fits is whole, whatever follows it.
-    (should (string-prefix-p "X report.pdf  -rw" (romacs-complete--format-candidate "report.pdf" "X " note 0 40)))))
+    (should (string-prefix-p "X report.pdf  -rw" (romacs-complete--format-candidate "report.pdf" "X " note 0 40 1 nil nil 'file)))))
 
 (ert-deftest romacs-complete-ret-inside-a-file-name ()
   (let* ((dir (file-name-as-directory (make-temp-file "complete-ret" t)))

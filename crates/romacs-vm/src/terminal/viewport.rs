@@ -214,12 +214,12 @@ impl Vm {
             let Some(control) = self.controlling_window(buffer, &showing)? else { continue };
             if let Some((columns, rows)) = self.stable_window_body(control)? {
                 let b = &self.terminal_bindings.bindings[index];
-                let size = self.terminal_size(columns, rows);
+                let size = self.terminal_size(self.top_frame(self.window(control)?.frame), columns, rows)?;
                 // Provisional frame sizes must not displace a usable grid.
                 // Alacritty changes the row count at the old width first.
                 if b.size != size && super::check_terminal_size(b.size.columns.max(columns), rows).is_ok() {
                     let session = b.session;
-                    self.terminal_resize(session, columns, rows)?;
+                    self.terminal_resize(session, size)?;
                     self.terminal_bindings.bindings[index].size = size;
                 }
             }
@@ -254,6 +254,12 @@ impl Vm {
             self.set_marker_object(point_marker, wanted_point, buffer)?;
         }
         Ok(())
+    }
+
+    /// Whether BUFFER shows a live terminal's lines from a grid wider than the
+    /// one asked for: lines that are about to be replaced.
+    pub(crate) fn terminal_outdated(&self, buffer: Value) -> bool {
+        self.terminal_binding_for_buffer(buffer).is_some_and(|b| b.was_running && b.shown_columns > b.size.columns)
     }
 
     pub(crate) fn window_place(&mut self, window: Value, buffer: Value, selected: bool) -> Result<Option<(usize, usize)>, String> {

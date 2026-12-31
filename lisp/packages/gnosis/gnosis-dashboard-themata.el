@@ -141,7 +141,7 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
   (gnosis-dashboard--back))
 
 (keymap-popup-define gnosis-dashboard-themata-mode-map
-  "Themata"
+  "Themata" :exit-key keymap-popup-cancel-with-q
   :parent gnosis-dashboard-rows-common-map
   :description (lambda ()
                  (format "Themata (%s)"

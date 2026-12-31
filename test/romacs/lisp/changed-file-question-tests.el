@@ -29,8 +29,8 @@ Return the buffer's text and whether it is modified."
             (write-region nil nil file nil 'silent))
           (let ((noninteractive nil))
             (cl-letf (((symbol-function 'discard-input) #'ignore)
-                      ((symbol-function 'read-char-choice)
-                       (lambda (&rest _) (setq asked t) (funcall answer))))
+                      ((symbol-function 'read-multiple-choice)
+                       (lambda (&rest _) (setq asked t) (list (funcall answer)))))
               (condition-case nil (funcall command) (file-supersession nil))))
           (should asked)
           (list (buffer-string) (buffer-modified-p)))
@@ -77,6 +77,57 @@ Undo that was off stays off."
                     ?y))
                  '("alpha  gamma\n" t))))
 
+(defun changed-file-question--during-output (locked key)
+  "Answer a first-edit question with KEY after output changed the buffer."
+  (let* ((file (make-temp-file "question" nil ".txt" "old"))
+         (source (find-file-noselect file))
+         (create-lockfiles locked) (lock (make-lock-file-name file))
+         (read-char-choice-use-read-key nil) (use-short-answers t)
+         (output (lambda ()
+                   (with-current-buffer source
+                     (let ((buffer-undo-list t) (inhibit-modification-hooks t))
+                       (save-excursion (goto-char 1) (insert "output "))))))
+         failure)
+    (unwind-protect
+        (save-window-excursion
+          (switch-to-buffer source)
+          (if locked (make-symbolic-link "other@host.invalid.123" lock)
+            (with-temp-file file (insert "new file")))
+          (let ((noninteractive nil))
+            (minibuffer-with-setup-hook
+                (lambda () (timer-event-handler (run-at-time 0 nil output)))
+              (condition-case err
+                  (execute-kbd-macro (if (eq key ?r) "xry" (vector ?x key)))
+                ((file-error quit) (setq failure err)))))
+          (should (equal (buffer-string) (if (eq key ?r) "new file" "output old")))
+          (when locked
+            (should (equal (cadr failure) file))
+            (should (equal (caddr failure) "other@host.invalid (pid 123)")))
+          (when failure
+            (if locked (cons (car failure) (cdddr failure))
+              (list (car failure) (cadr failure)))))
+      (when (buffer-live-p source)
+        (with-current-buffer source (set-buffer-modified-p nil))
+        (kill-buffer source))
+      (when (file-symlink-p lock) (delete-file lock))
+      (delete-file file))))
+
+(ert-deftest changed-file-question-locked-during-output ()
+  (dolist (key '(?q ?\C-g ?s ?p))
+    (should (equal (changed-file-question--during-output t key)
+                   (if (memq key '(?s ?p)) '(file-locked "Buffer changed while asking about the edit")
+                     '(file-locked))))))
+
+(ert-deftest changed-file-question-changed-during-output ()
+  (dolist (key '(?r ?n ?y ?\C-g))
+    (should (equal (changed-file-question--during-output nil key)
+                   (pcase key
+                     (?r '(file-supersession "File reverted"))
+                     (?n '(file-supersession "File changed on disk"))
+                     (?y '(file-supersession "Buffer changed while asking about the edit"))
+                     ;; The command loop handles quit.
+                     (_ nil))))))
+
 (defun changed-file-question--save (failure)
   "Save an edited buffer over its changed file, answering yes.
 With FAILURE, a condition the first write signals, save again.
@@ -93,7 +144,7 @@ Return the questions asked, last first, and the text on disk."
           (let ((noninteractive nil))
             (cl-letf (((symbol-function 'discard-input) #'ignore)
                       ((symbol-function 'yes-or-no-p) (lambda (_) (push 'save asked) t))
-                      ((symbol-function 'read-char-choice) (lambda (&rest _) (push 'edit asked) ?y)))
+                      ((symbol-function 'read-multiple-choice) (lambda (&rest _) (push 'edit asked) '(?y))))
               (when failure
                 (cl-letf (((symbol-function 'write-region) (lambda (&rest _) (signal failure nil))))
                   (condition-case nil (save-buffer) ((error quit) nil))))
@@ -126,8 +177,8 @@ is modified and point."
           (with-temp-file file (insert changed-file-question--new))
           (let* ((noninteractive nil)
                  (failure (cl-letf (((symbol-function 'discard-input) #'ignore)
-                                    ((symbol-function 'read-char-choice)
-                                     (lambda (&rest _) (setq asked t) ?n)))
+                                    ((symbol-function 'read-multiple-choice)
+                                     (lambda (&rest _) (setq asked t) '(?n))))
                             (condition-case err (progn (funcall act file) nil)
                               (file-supersession (cadr err))))))
             (list failure asked (buffer-string) (buffer-modified-p) (point))))
@@ -191,7 +242,7 @@ Return what ACT does."
     (unwind-protect
         (cl-letf (((symbol-function 'discard-input) #'ignore)
                   ((symbol-function 'yes-or-no-p) (lambda (_) (push 'save changed-file-question--asked) t))
-                  ((symbol-function 'read-char-choice) (lambda (&rest _) (push 'edit changed-file-question--asked) ?y)))
+                  ((symbol-function 'read-multiple-choice) (lambda (&rest _) (push 'edit changed-file-question--asked) '(?y))))
           (with-current-buffer (find-file-noselect file)
             (buffer-enable-undo)
             (goto-char 7)

@@ -30,6 +30,14 @@
       (sleep-for 0.02))
     val))
 
+(ert-deftest romacs-browser-private-badge-reserves-the-key-state ()
+  (let ((romacs-browser-private-p t))
+    (dolist (state '(normal insert passthrough))
+      (let* ((romacs-browser-key-state state)
+             (badge (romacs-browser--badge))
+             (at (text-property-any 0 (length badge) 'romacs-pane-reserve t badge)))
+        (should (equal (substring badge 0 at) " Private · "))))))
+
 (ert-deftest romacs-browser-zoom-bindings-delta-and-badge-pure ()
   "Zoom chords preserve forwarded `0'/`-'; zoom-in/out send `:delta'; badge shows only != 100%."
   (should (eq (lookup-key romacs-browser-mode-map (kbd "C-+")) 'romacs-browser-zoom-in))

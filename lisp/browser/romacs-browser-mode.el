@@ -308,8 +308,7 @@ keymap follows when the next key sequence starts."
       (user-error "This buffer shows no live page")))
 
 (defun romacs-browser--eval (expression &optional timeout)
-  "Evaluate the JavaScript EXPRESSION in this buffer's page, waiting at most
-TIMEOUT seconds (10 by default); return its value."
+  "Evaluate EXPRESSION on this page within TIMEOUT seconds (default 10)."
   (plist-get (plist-get (romacs-browser-call (romacs-browser--page) "Runtime.evaluate"
                                              (list :expression expression :returnByValue t) (or timeout 10))
                         :result)
@@ -318,11 +317,12 @@ TIMEOUT seconds (10 by default); return its value."
 (defun romacs-browser--badge ()
   "Show privacy, key state, zoom, adblock and active downloads."
   (concat
-   (when romacs-browser-private-p (propertize " Private ·" 'face 'mode-line-emphasis))
-   (pcase romacs-browser-key-state
-     ('insert (propertize " Insert" 'face 'romacs-browser-insert-state))
-     ('passthrough (propertize " Pass" 'face 'romacs-browser-passthrough-state))
-     (_ (propertize " Normal" 'face 'romacs-browser-normal-state)))
+   (if romacs-browser-private-p (propertize " Private · " 'face 'mode-line-emphasis) " ")
+   (propertize (pcase romacs-browser-key-state
+                 ('insert (propertize "Insert" 'face 'romacs-browser-insert-state))
+                 ('passthrough (propertize "Pass" 'face 'romacs-browser-passthrough-state))
+                 (_ (propertize "Normal" 'face 'romacs-browser-normal-state)))
+               'romacs-pane-reserve romacs-browser-private-p)
    (romacs-browser--zoom-badge)
    (romacs-browser-adblock--badge)
    (romacs-browser-downloads-badge)))

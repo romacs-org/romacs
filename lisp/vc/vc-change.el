@@ -39,7 +39,7 @@
 (require 'romacs-sections)
 (require 'romacs-ui-faces)
 (require 'romacs-icons)
-(require 'romacs-key-hint)
+(require 'romacs-view-keys)
 (require 'vc-change-marks)
 (require 'vc-change-syntax)
 (require 'vc-change-hunk)
@@ -835,13 +835,12 @@ the view's own indentation and tiles (`buffer-substring--filter' with DELETE)."
 
 (defun vc-change--hints ()
   "The header line: the view's commands and the keys running them."
-  (romacs-key-hints-after " " `(,@vc-change-extra-hints
+  (romacs-view-keys-after " " `(,@vc-change-extra-hints
                                 ,@(when vc-change--commit '((vc-change-toggle-message . "message")))
                                 (vc-change-toggle-reviewed . "reviewed") (vc-change-next-unreviewed . "next unreviewed")
                                 (vc-change-visit . "visit") (romacs-sections-toggle . "fold")
                                 (vc-change-revert . "revert") (romacs-sections-toggle-all . "fold all")
-                                (vc-change-refresh . "refresh"))
-                          'shadow))
+                                (vc-change-refresh . "refresh"))))
 
 (defvar-keymap vc-change-files-mode-map
   :doc "Keys of `vc-change-files-mode': fold, move and visit."

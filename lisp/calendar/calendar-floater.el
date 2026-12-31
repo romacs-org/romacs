@@ -22,6 +22,8 @@
 (eval-when-compile (require 'cl-lib))
 (require 'calendar)
 (require 'holidays)
+(require 'romacs-ui)
+(require 'romacs-key-hint)
 
 (declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
@@ -56,11 +58,10 @@ after the floater closes.  The default shows that day's Org agenda."
   :group 'calendar)
 
 (defcustom calendar-floater-glyphs
-  '((previous . "‹") (next . "›") (holiday . "•") (separator . " · ") (rule . "─"))
-  "The month view's glyphs, by role: `previous' and `next' flank the
-month's title, `holiday' marks a holiday and leads the footer's holiday
-names, `separator' goes between names and hints, `rule' draws the line
-above the footer."
+  '((previous . "‹") (next . "›") (holiday . "•") (separator . " · "))
+  "The month view's glyphs.  While a prompt takes the keys, `previous'
+and `next' flank the month.  `holiday' marks a holiday and leads the
+footer's holiday names, with `separator' between them."
   :type '(alist :key-type symbol :value-type string)
   :group 'calendar)
 
@@ -79,7 +80,7 @@ without a prompt."
   "The month and year atop the month view."
   :group 'calendar)
 
-(defface calendar-weekday-header '((t :inherit romacs-popup-dim))
+(defface calendar-weekday-header '((t :inherit romacs-popup-also))
   "The weekday names over the month view's columns."
   :group 'calendar)
 
@@ -99,8 +100,8 @@ without a prompt."
   "A holiday's mark in the month view, and the names in its footer."
   :group 'calendar)
 
-(defface calendar-floater-dim '((t :inherit romacs-popup-dim))
-  "The month view's arrows, its rule, and its key hints' words."
+(defface calendar-floater-dim '((t :inherit romacs-popup-also))
+  "The month view's arrows and its key hints' words."
   :group 'calendar)
 
 ;;;; The month as text: pure
@@ -125,17 +126,25 @@ number, or nil before the first day and after the last."
     (cl-loop for i below 42
              collect (let ((day (- i lead -1))) (and (<= 1 day last) day)))))
 
-(defun calendar-floater--title (month year)
-  "The title row of MONTH in YEAR: its name between the arrows."
+(defun calendar-floater--side (role command hints width)
+  "Fill WIDTH with the key for COMMAND with HINTS, otherwise the glyph for ROLE."
+  (let* ((text (if hints
+                   (when-let* ((key (romacs-key-hint-key command)))
+                     (propertize (romacs-key-hint-description key) 'face 'help-key-binding))
+                 (propertize (calendar-floater--glyph role) 'face 'calendar-floater-dim)))
+         (space (- width (string-width (or text "")))))
+    (if (< space 1) (make-string width ?\s)
+      (let ((pad (make-string space ?\s)))
+        (if (eq role 'previous) (concat text pad) (concat pad text))))))
+
+(defun calendar-floater--title (month year hints)
+  "MONTH and YEAR between the month keys with HINTS, otherwise arrows."
   (let* ((name (format "%s %d" (calendar-month-name month) year))
-         (previous (calendar-floater--glyph 'previous))
-         (next (calendar-floater--glyph 'next))
-         (room (max 0 (- calendar-floater--width 2 (string-width name)
-                         (string-width previous) (string-width next))))
+         (room (max 0 (- calendar-floater--width 2 (string-width name))))
          (left (/ room 2)))
-    (concat " " (propertize previous 'face 'calendar-floater-dim) (make-string left ?\s)
-            (propertize name 'face 'calendar-month-header) (make-string (- room left) ?\s)
-            (propertize next 'face 'calendar-floater-dim))))
+    (concat " " (calendar-floater--side 'previous 'calendar-scroll-right hints left)
+            (propertize name 'face 'calendar-month-header)
+            (calendar-floater--side 'next 'calendar-scroll-left hints (- room left)))))
 
 (defun calendar-floater--weekdays ()
   "The weekday header row, from `calendar-week-start-day'."
@@ -176,10 +185,7 @@ of day and names) marked."
 (defun calendar-floater--footer (date holidays)
   "The rule, DATE written out, and its holidays' names from HOLIDAYS."
   (let ((names (cdr (assq (calendar-extract-day date) holidays))))
-    (concat " " (propertize (calendar-floater--fit
-                             (apply #'concat (make-list (- calendar-floater--width 2)
-                                                        (calendar-floater--glyph 'rule))))
-                            'face 'calendar-floater-dim)
+    (concat " " (romacs-ui-rule :width (- calendar-floater--width 2))
             "\n " (calendar-floater--fit (calendar-date-string date)) "\n "
             (propertize (calendar-floater--fit
                          (if names
@@ -190,21 +196,21 @@ of day and names) marked."
 
 (defun calendar-floater--hints ()
   "The keys of the floater's commands, as the keymap binds them."
-  (let ((pick (if (eq calendar-pick-function #'calendar-floater-agenda) "agenda" "pick")))
-    (concat " " (calendar-floater--fit
-                 (substitute-command-keys
-                  (format "\\<calendar-mode-map>\\[calendar-scroll-right] \\[calendar-scroll-left] %s  \\[calendar-floater-pick] %s"
-                          (propertize "month" 'face 'calendar-floater-dim)
-                          (propertize pick 'face 'calendar-floater-dim)))))))
+  (let* ((pick (if (eq calendar-pick-function #'calendar-floater-agenda) "agenda" "pick"))
+         (keys (list (cons 'calendar-floater-pick pick) '(romacs-mode-menu . "keys"))))
+    (while (> (string-width (romacs-key-hints keys 'calendar-floater-dim)) (- calendar-floater--width 2))
+      (pop keys))
+    (concat " " (calendar-floater--fit (romacs-key-hints keys 'calendar-floater-dim)))))
 
 (defun calendar-floater--text (date today holidays hints)
   "The month view of DATE, selected, with TODAY and HOLIDAYS (an alist of
 day and names) marked, and the key hints when HINTS."
-  (concat (calendar-floater--title (calendar-extract-month date) (calendar-extract-year date)) "\n"
-          (calendar-floater--weekdays) "\n"
-          (calendar-floater--weeks date today holidays) "\n"
-          (calendar-floater--footer date holidays)
-          (and hints (concat "\n" (calendar-floater--hints)))))
+  (let ((romacs-key-hint-maps (list (current-local-map))))
+    (concat (calendar-floater--title (calendar-extract-month date) (calendar-extract-year date) hints) "\n"
+            (calendar-floater--weekdays) "\n"
+            (calendar-floater--weeks date today holidays) "\n"
+            (calendar-floater--footer date holidays)
+            (and hints (concat "\n" (calendar-floater--hints))))))
 
 (defun calendar-floater--month-holidays (month year)
   "The holidays of MONTH in YEAR, as an alist of day and names."
@@ -325,7 +331,8 @@ prompt open, make it take its keys and show their hints."
   (remove-hook 'post-command-hook #'calendar-floater--take-keys)
   (when-let* ((buffer (get-buffer calendar-buffer)))
     (with-current-buffer buffer
-      (setq calendar-floater--hints nil))))
+      (setq calendar-floater--hints nil)
+      (calendar-floater--draw (calendar-floater--date)))))
 
 (defun calendar-floater--show (date)
   "Draw DATE's month and show the floater, when it can show."

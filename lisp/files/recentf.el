@@ -1111,7 +1111,7 @@ That is, remove a non kept file from the recent list."
 ;;
 (declare-function romacs-key-hint-key "romacs-key-hint" (command))
 (declare-function romacs-key-hint-description "romacs-key-hint" (key))
-(declare-function romacs-key-hints-after "romacs-key-hint" (prefix commands &optional face))
+(declare-function romacs-view-keys-after "romacs-view-keys" (prefix keys &optional all))
 (declare-function romacs-icons-for-file "romacs-icons" (file))
 
 (defface recentf-directory '((t :inherit romacs-ui-row-muted))
@@ -1193,15 +1193,14 @@ the one drawn needs no drawing."
 
 (defun recentf--header ()
   "The header line: how many files the list has, then hints."
-  (romacs-key-hints-after
+  (romacs-view-keys-after
    (concat " " (propertize (if recentf--marked (format "%d marked" (length recentf--marked))
                              (format "%d recent files" (length (or recentf--files recentf-list))))
                            'face 'bold)
            "   ")
    `((recentf-list-open . "open") (recentf-list-mark . "mark") (recentf-list-unmark . "unmark")
      (recentf-list-remove . "remove from list") (recentf-list-filter . "filter")
-     ,@(and recentf-menu-filter '((recentf-list-toggle . "fold"))) (quit-window . "quit"))
-   'shadow))
+     ,@(and recentf-menu-filter '((recentf-list-toggle . "fold"))) (quit-window . "quit"))))
 
 (defun recentf--empty ()
   "What the list says with no file."
@@ -1300,7 +1299,7 @@ typed (`romacs-match-rows')."
   "The recent files, most recent first.
 \\{recentf-dialog-mode-map}"
   :interactive nil
-  (require 'romacs-key-hint)
+  (require 'romacs-view-keys)
   (require 'romacs-icons)
   (setq-local romacs-list-redraw-function #'recentf--redraw
               romacs-list-line-function #'recentf--line

@@ -509,8 +509,8 @@ header line replace the pane header)."
          (when (fboundp 'romacs-chrome-apply) (romacs-chrome-apply))))
 
 (defcustom romacs-pane-header-name-width 48
-  "Most columns a header gives its buffer's name; a longer one is cut in
-its middle, or at its end where it starts with `*' or holds a space."
+  "Maximum number of columns for the buffer name in a pane header.
+Long names lose their middle, keeping the file extension when it fits."
   :type 'natnum :set (lambda (s v) (set-default-toplevel-value s v) (force-mode-line-update t)))
 
 (defcustom romacs-pane-header-segments
@@ -555,7 +555,7 @@ In a floating pill Rust omits the mode label from `tab'; any segment
 accepted by `romacs-pane-header-segments' may be added here."
   :type '(repeat sexp) :set #'romacs-pane-header--set-segments)
 
-(defcustom romacs-pane-header-column-modes '(tabulated-list-mode ibuffer-mode proced-mode ruler-mode)
+(defcustom romacs-pane-header-column-modes '(tabulated-list-mode romacs-list-rows-table-mode ibuffer-mode proced-mode ruler-mode)
   "Major modes, and minor `ruler-mode', whose buffers show both their
 column header line and the pane header (`romacs-pane-header' t)."
   :type '(repeat symbol))

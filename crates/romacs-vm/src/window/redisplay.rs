@@ -90,6 +90,7 @@ impl Vm {
         if self.window(window)?.viewport.suspended && old != Some(point) { self.window_mut(window)?.viewport.suspended = false; }
         self.set_window_old_point(window, Value::integer(point)?, buffer)?;
         if self.window(window)?.viewport.suspended || self.buffer_variable(buffer, "auto-hscroll-mode")? == Value::NIL { return Ok(false); }
+        if self.terminal_outdated(buffer) { return Ok(false); }
         // Only a truncated row needs scrolling: a window that continues its
         // lines and is not scrolled has none.
         if viewport.hscroll == 0 && self.window_line_wrap(window, buffer)? != romacs_layout_input::LineWrap::Truncate { return Ok(false); }
@@ -110,7 +111,14 @@ impl Vm {
         let margin = self.buffer_variable(buffer, "hscroll-margin")?.integer_value().unwrap_or(0);
         let step = self.buffer_variable(buffer, "hscroll-step")?;
         let step = Step::of(step.integer_value(), match self.object_if(step) { Some(Object::Float(f)) => Some(*f), _ => None });
-        let new = step.position(viewport, place, current_line, width, column, margin);
+        // A terminal is drawn from its left edge, so it goes back there once
+        // what is at point surely fits, even two cells wide.
+        let end = place.line_x + if place.at_eol { 0.0 } else { px::of(2 * column) };
+        let new = if end <= px::of(width) && self.terminal_binding_for_buffer(buffer).is_some() {
+            viewport.min_hscroll
+        } else {
+            step.position(viewport, place, current_line, width, column, margin)
+        };
         // Point's row in `current-line' mode can need the same amount
         // re-applied on another line: the snapshot places it by point.
         if new == viewport.hscroll { return Ok(false); }

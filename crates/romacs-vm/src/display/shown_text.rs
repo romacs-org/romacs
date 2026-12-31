@@ -322,7 +322,21 @@ impl Vm {
     /// no overlay has a string to show.
     pub(super) fn splice_mini_window(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<Option<Vec<mini_window::Segment>>> {
         let spliced = self.splice_overlay_strings(window, buffer, &shown.text.utf8)?;
+        self.apply_mini_strings(window, shown, spliced)
+    }
+
+    pub(super) fn apply_mini_strings(&mut self, window: Value, shown: &mut ShownText, spliced: mini_window::Spliced) -> Result<Option<Vec<mini_window::Segment>>> {
         if !spliced.has_strings() { return Ok(None); }
+        if !spliced.spaces.is_empty() {
+            let specs = self.list_value(&spliced.spaces.iter().map(|&(_, spec)| spec).collect::<Vec<_>>());
+            let column = self.default_cell(&shown.table)[1];
+            let widths = crate::prim::Leaf::new(self).band_stretches(window, specs, column).map_err(crate::forwarded::fault_text)?;
+            for (&(byte, _), width) in spliced.spaces.iter().zip(widths) {
+                if let Some(width) = width {
+                    shown.stretches.push(romacs_layout_input::Stretch { byte, width, tree: None, rule: None });
+                }
+            }
+        }
         let TextSlice { utf8, face_runs, raw, extends } = &shown.text;
         let mut strings = Vec::with_capacity(spliced.string_faces.len());
         for &(_, face) in &spliced.string_faces { self.note_read(face); }

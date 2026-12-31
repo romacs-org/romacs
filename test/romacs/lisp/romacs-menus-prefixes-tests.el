@@ -49,7 +49,7 @@
         (let* ((result (romacs-mode-menu--prefix-pages prefix 24 120))
                (first-page (string-join (cadr result) "\n"))
                (target (gethash (cons (key-parse prefix) nil)
-                                romacs-mode-menu--prefixes))
+                                (cdr romacs-mode-menu--prefixes)))
                (map (car (romacs-mode-menu--prefix-keymap prefix)))
                (raw (and map (keymap-popup--collect-descriptions map)))
                (groups (apply #'append

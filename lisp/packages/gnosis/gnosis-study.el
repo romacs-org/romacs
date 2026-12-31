@@ -692,7 +692,7 @@ With IF-AVAILABLE, visit only indexed notes and ignore absent sources."
         (gnosis-study-refresh)))))
 
 (keymap-popup-define gnosis-study-mode-map
-  "Topic study"
+  "Topic study" :description "Study" :exit-key keymap-popup-cancel-with-q
   :parent tabulated-list-mode-map
   :group "Study"
   "d" ("Review due" gnosis-study-due :if (lambda () gnosis-study--topic))

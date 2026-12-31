@@ -20,6 +20,24 @@
    "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" state "error" :null "last" 1764900300))
    "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
 
+(ert-deftest romacs-mail-home-percent-in-a-live-binding ()
+  (with-temp-buffer
+    (romacs-mail-home-mode)
+    (use-local-map (copy-keymap (current-local-map)))
+    (keymap-local-unset "s")
+    (keymap-local-set "%" #'romacs-mail-search)
+    (should (string-prefix-p " %% new search" (eval (cadar header-line-format))))))
+
+(ert-deftest romacs-mail-home-menu-hint-fits-whole ()
+  (romacs-mail-test-buffers--excursion
+    (with-temp-buffer
+      (romacs-mail-home-mode)
+      (dolist (width '(5 6 7))
+        (cl-letf (((symbol-function 'window-width) (lambda (&rest _) width)))
+          (let ((hint (eval (cadar header-line-format))))
+            (should (<= (string-width hint) width))
+            (when (= width 7) (should (equal hint " ? keys")))))))))
+
 (ert-deftest romacs-mail-home-shows-no-sync-of-a-daemon-that-left ()
   (romacs-mail-tests--with-daemon
       (lambda (method params id)

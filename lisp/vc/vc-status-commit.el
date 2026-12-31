@@ -10,7 +10,7 @@
 ;;; Code:
 
 (require 'log-edit)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'vc-change)
 (require 'vc-ops-core)
@@ -198,7 +198,7 @@ A draft left in the buffer stays, an old message nobody edited does not."
                                    ((null (car ids)) (message "No revision %s" revision))
                                    (t (vc-status--run-commit status nil (append (list how (car ids)) keys))))))))))))
 
-(keymap-popup-define vc-status-commit-map
+(romacs-mode-menu-define-default vc-status-commit-map
   "Commit"
   :group "Commit"
   "c" ("Commit" vc-status-commit)

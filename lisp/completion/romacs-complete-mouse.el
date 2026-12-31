@@ -12,7 +12,7 @@
 
 ;;; Code:
 
-(require 'romacs-complete-state)
+(require 'romacs-complete-rows)
 (require 'romacs-floater)
 
 (declare-function romacs-complete--rows "romacs-complete-panel" ())
@@ -20,6 +20,10 @@
 
 (defvar-local romacs-complete--shown nil
   "In a candidate buffer, the vector its rows show candidates of.")
+
+(defun romacs-complete-mouse--show ()
+  "Remember which candidates the current buffer shows."
+  (setq romacs-complete--shown romacs-complete--candidates))
 
 (defun romacs-complete-mouse--row (event)
   "The row EVENT is on, its candidate's index, or nil: also when it shows
@@ -29,15 +33,24 @@ one of candidates that are no longer the current buffer's, a prompt's."
          (eq romacs-complete--candidates (buffer-local-value 'romacs-complete--shown (window-buffer window)))
          (get-text-property at 'romacs-complete-index (window-buffer window)))))
 
+(defun romacs-complete-mouse--hold (event)
+  "Select and hold the row of EVENT if it is still shown."
+  (when-let* ((row (romacs-complete-mouse--row event)))
+    (romacs-complete--goto row)
+    (romacs-gesture-hold event row (list romacs-complete--candidates))))
+
+(defun romacs-complete-mouse--choose-p (event)
+  "Whether EVENT completes a click on the row originally pressed."
+  (romacs-gesture-choose-p event (romacs-complete-mouse--row event) romacs-complete--index
+                           (list romacs-complete--candidates)))
+
 (defun romacs-complete-mouse-press (event)
   "Select the row EVENT presses, if it still is the prompt's."
   (declare (completion ignore))
   (interactive "e")
   (when-let* ((prompt (active-minibuffer-window)))
     (select-window prompt)
-    (when-let* ((row (romacs-complete-mouse--row event)))
-      (romacs-complete--goto row)
-      (romacs-gesture-hold event row (list romacs-complete--candidates)))))
+    (romacs-complete-mouse--hold event)))
 
 (defun romacs-complete-mouse-choose (event)
   "Do what RET does when EVENT releases the button on the row it pressed."
@@ -45,8 +58,7 @@ one of candidates that are no longer the current buffer's, a prompt's."
   (interactive "e")
   (when-let* ((prompt (active-minibuffer-window)))
     (with-current-buffer (window-buffer prompt)
-      (when (romacs-gesture-choose-p event (romacs-complete-mouse--row event) romacs-complete--index
-                                     (list romacs-complete--candidates))
+      (when (romacs-complete-mouse--choose-p event)
         (select-window prompt)
         (setq this-command (key-binding (kbd "RET")))
         (call-interactively this-command)))))
@@ -58,27 +70,22 @@ The selection stays on its candidate while that is shown."
   (interactive "e")
   (when-let* ((prompt (active-minibuffer-window)) (from (selected-window)))
     (with-selected-window prompt
-      (let* ((romacs-complete-count (romacs-complete--rows))
-             (last (- romacs-complete--total romacs-complete-count))
-             (top (max 0 (min last (+ romacs-complete--scroll (romacs-floater-wheel-lines event)))))
-             (margin (max 0 (min romacs-complete-scroll-margin (/ (1- romacs-complete-count) 2))))
-             (index romacs-complete--index))
-        (when (> last 0)
-          (setq romacs-complete--scroll top)
-          (when (< top last) (setq index (min index (- (+ top romacs-complete-count) 1 margin))))
-          (when (> top 0) (setq index (max index (+ top margin))))
-          (romacs-complete--goto index)
-          ;; From a window beside the prompt its own hook shows nothing.
-          (unless (eq from prompt) (romacs-complete--exhibit)))))))
+      (when (romacs-complete--scroll-by (romacs-floater-wheel-lines event) (romacs-complete--rows))
+        ;; From a window beside the prompt its own hook shows nothing.
+        (unless (eq from prompt) (romacs-complete--exhibit))))))
 
-(defvar romacs-complete-mouse-map
+(defun romacs-complete-mouse--map (press choose wheel)
   (let ((map (make-sparse-keymap)))
     (define-key map [t] #'ignore)
     (dolist (times '("" "double-" "triple-") map)
-      (define-key map (vector (intern (concat times "down-mouse-1"))) #'romacs-complete-mouse-press)
-      (define-key map (vector (intern (concat times "mouse-1"))) #'romacs-complete-mouse-choose)
-      (define-key map (vector (intern (concat times "wheel-up"))) #'romacs-complete-mouse-wheel)
-      (define-key map (vector (intern (concat times "wheel-down"))) #'romacs-complete-mouse-wheel)))
+      (define-key map (vector (intern (concat times "down-mouse-1"))) press)
+      (define-key map (vector (intern (concat times "mouse-1"))) choose)
+      (define-key map (vector (intern (concat times "wheel-up"))) wheel)
+      (define-key map (vector (intern (concat times "wheel-down"))) wheel))))
+
+(defvar romacs-complete-mouse-map
+  (romacs-complete-mouse--map #'romacs-complete-mouse-press #'romacs-complete-mouse-choose
+                              #'romacs-complete-mouse-wheel)
   "What the mouse does on the panel's rows.  The window that shows them is
 never selected, so no key is looked up here.")
 

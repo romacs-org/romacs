@@ -11105,9 +11105,9 @@ for easier editing.")
 (custom-autoload 'grep-setup-hook "grep" t)
 (defvar grep-match-face 'match
 "Face name to use for grep matches.")
-(defconst grep-regexp-alist `((,(concat "^\\(?:" "\\(?1:[^\0\n]+\\)\\(?3:\0\\)\\(?2:[0-9]+\\):" "\\|" "\\(?1:" "\\(?:[a-zA-Z]:\\)?" "[^\n:]+?[^\n/:]\\):[\11 ]*\\(?2:[1-9][0-9]*\\)[\11 ]*:" "\\)") 1 2 (,(lambda nil (when grep-highlight-matches (let* ((beg (match-end 0)) (end (save-excursion (goto-char beg) (line-end-position))) (mbeg (text-property-any beg end 'font-lock-face grep-match-face))) (when mbeg (- mbeg beg))))) \, (lambda nil (when grep-highlight-matches (let* ((beg (match-end 0)) (end (save-excursion (goto-char beg) (line-end-position))) (mbeg (text-property-any beg end 'font-lock-face grep-match-face)) (mend (and mbeg (next-single-property-change mbeg 'font-lock-face nil end)))) (when mend (- mend beg 1)))))) nil nil (3 '(face nil display ":"))) ("^Binary file \\(.+\\) matches" 1 nil nil 0 1))
-"Regexp used to match grep hits.
-See `compilation-error-regexp-alist' for format details.")
+(defconst grep-regexp-alist `((,(concat "^\\(?:" "\\(?1:[^\0\n]+\\)\\(?3:\0\\)\\(?2:[0-9]+\\)" "\\|" "\\(?1:" "\\(?:[a-zA-Z]:\\)?" "[^\n:]+?[^\n/:]\\):[\11 ]*\\(?2:[1-9][0-9]*\\)[\11 ]*" "\\)\\(?4::\\)") 1 2 ,(let ((hit (lambda nil (when grep-highlight-matches (text-property-any (match-end 0) (pos-eol) 'font-lock-face grep-match-face))))) (cons (lambda nil (when-let* ((start (funcall hit))) (- start (match-end 0)))) (lambda nil (when-let* ((start (funcall hit))) (- (next-single-property-change start 'font-lock-face nil (pos-eol)) (match-end 0) 1))))) nil nil (3 '(face nil display ":")) (4 (grep--line-separator))) ("^Binary file \\(.+\\) matches" 1 nil nil 0 1))
+"Grep hits in `compilation-error-regexp-alist' format.")
+(autoload 'grep--line-separator "grep")
 (defvar grep-program "grep"
 "The default grep program for `grep-command' and `grep-find-command'.
 This variable's value takes effect when `grep-compute-defaults' is called.")

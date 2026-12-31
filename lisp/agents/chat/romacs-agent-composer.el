@@ -30,6 +30,7 @@
 (require 'romacs-agent-log-foot)
 (require 'romacs-agent-composer-tray)
 (autoload 'romacs-agent-complete-ui-setup "romacs-agent-complete-ui")
+(defvar romacs-agent-complete-ui--hint)
 
 (autoload 'romacs-agent-log--submit "romacs-agent-log-draft")
 (autoload 'romacs-agent-log-interrupt "romacs-agent-log")
@@ -327,9 +328,9 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
 
 (autoload 'romacs-agent-log-activity-cursor-setup "romacs-agent-log-activity")
 (autoload 'romacs-mode-menu "romacs-mode-menu" nil t)
-(declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-menu-registry" (mode target))
 (with-eval-after-load 'romacs-mode-menu
-  (romacs-mode-menu-register 'romacs-agent-composer-mode 'romacs-agent-composer-menu))
+  (romacs-mode-menu-register-default 'romacs-agent-composer-mode 'romacs-agent-composer-menu))
 
 (autoload 'romacs-markdown-insert-link "romacs-markdown-links" nil t)
 
@@ -608,7 +609,7 @@ window hooks run, each frame in turn is the selected one.")
            :sending (buffer-local-value 'romacs-agent-log--sending chat)
            :slash (and (buffer-live-p comp) (romacs-agent-composer-slash-match comp))
            :fx (buffer-local-value 'romacs-agent-composer--fx chat)
-           :menu (bound-and-true-p romacs-agent-complete-ui--rows)
+           :menu (and (buffer-live-p comp) romacs-agent-complete-ui--hint)
            :away (not romacs-agent-composer--focused)))))))
 
 (defun romacs-agent-composer-refresh-foot (chat)

@@ -2812,7 +2812,7 @@ or granting summary actions authority over a different current connection."
       (pop-to-buffer buf))))
 
 (keymap-popup-define gnosis-review-summary-mode-map
-  "Study summary"
+  "Study summary" :description "Review summary" :exit-key keymap-popup-cancel-with-q
   :parent special-mode-map
   :group "Batch"
   "r" ("Resume" gnosis-review-resume)

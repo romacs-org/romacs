@@ -1199,7 +1199,7 @@ This function makes `comint-dynamic-list-input-ring' obsolete."
              (ring-elements comint-input-ring)
            (user-error "No history available")))
         (completion-in-region-mode-predicate
-         (lambda () (minibuffer--completions-visible))))
+         #'completion-in-region-visible-p))
     (completion-in-region
      (comint-line-beginning-position) (point-max)
      (completion-table-with-metadata

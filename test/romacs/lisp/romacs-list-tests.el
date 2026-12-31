@@ -291,7 +291,7 @@ after the row, a selection: in each window that shows it, off a row none."
           (overlay-put mark 'romacs-list-marked t)
           (should (equal (funcall shown) '(romacs-list-row-marked-active two selection))))
         (goto-char (point-max))
-        (should (equal (funcall shown) '(romacs-list-row nil nil)))
+        (should (equal (funcall shown) '(nil nil nil)))
         (romacs-list-goto 'two))
       (let ((list (selected-window)))
         (select-window (split-window))

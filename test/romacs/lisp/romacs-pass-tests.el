@@ -681,15 +681,74 @@ is open."
     (romacs-pass)
     (with-current-buffer "*Password Store*"
       (should (equal (romacs-pass-menu--at) '(folder . "email/")))
-      (romacs-pass-menu-next 10)
+      (romacs-list-next 10)
       (should (equal (romacs-pass-menu--at) '(folder . "xmpp/")))
-      (romacs-pass-menu-previous 10)
+      (romacs-list-previous 10)
       (romacs-pass-menu-open)
       (should (equal (romacs-pass-menu--at) '(entry . "email/work")))
       (romacs-pass-menu-close)
       (should (equal (romacs-pass-menu--at) '(folder . "email/")))
       (should-not (string-search "work" (buffer-string)))
       (kill-buffer))))
+
+(ert-deftest romacs-pass-menu-acts-on-no-entry-that-is-gone ()
+  "Folding and unfolding read the store again, and an entry deleted outside while
+it shows is not edited: that would make a new one under its name."
+  (let* ((store (file-name-as-directory (make-temp-file "romacs-pass-" t)))
+         (auth-source-pass-filename store) edited)
+    (cl-flet ((file (name) (expand-file-name (concat name ".gpg") store)))
+      (unwind-protect
+          (save-window-excursion
+            (dolist (name '("alpha/mail/test" "alpha/mail/work" "forum"))
+              (make-directory (file-name-directory (file name)) t)
+              (let ((file-name-handler-alist nil)) (write-region "" nil (file name) nil 'silent)))
+            (cl-letf (((symbol-function 'romacs-pass-edit) (lambda (name) (push name edited))))
+              (romacs-pass)
+              (romacs-pass-menu-open)
+              (romacs-pass-menu-open)
+              (should (equal (romacs-pass-menu--at) '(entry . "alpha/mail/test")))
+              (romacs-pass-menu-close)
+              (delete-file (file "alpha/mail/test"))
+              (romacs-pass-menu-open)
+              (should (equal (romacs-pass-menu--at) '(entry . "alpha/mail/work")))
+              (delete-file (file "alpha/mail/work"))
+              (should-error (romacs-pass-menu-edit) :type 'user-error)
+              (should-not edited)
+              (should (equal (romacs-pass-menu--at) '(entry . "forum")))))
+        (when (get-buffer "*Password Store*") (kill-buffer "*Password Store*"))
+        (delete-directory store t)))))
+
+(ert-deftest romacs-pass-menu-is-a-list-like-the-others ()
+  "It keeps the row at point over a refresh, cuts a name to its window, and says
+what to do where there is none."
+  (let ((entries '("bank/a-name-longer-than-the-window-it-is-shown-in" "forum")) (store temporary-file-directory))
+    (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () entries))
+              ((symbol-function 'romacs-pass-directory) (lambda () store)))
+      (save-window-excursion
+        (romacs-pass)
+        (unwind-protect
+            (progn
+              (should (derived-mode-p 'romacs-list-mode))
+              (romacs-pass-menu-open)
+              (romacs-list-next)
+              (should (equal (romacs-pass-menu--at) '(entry . "forum")))
+              (push "atlas" entries)
+              (revert-buffer)
+              (should (equal (romacs-pass-menu--at) '(entry . "forum")))
+              ;; Two names that differ only at their end look different.
+              (let ((shown (mapcar (lambda (name) (romacs-pass-menu--line (list :id name :kind 'entry :depth 1) 20))
+                                   '("bank/harbour-service-account-prod" "bank/harbour-service-account-stage"))))
+                (should (string-suffix-p "-prod" (car shown)))
+                (should (string-suffix-p "stage" (cadr shown)))
+                (should (equal (get-text-property (1- (length (car shown))) 'help-echo (car shown))
+                               "bank/harbour-service-account-prod")))
+              (setq entries nil)
+              (revert-buffer)
+              (should (equal (string-trim (buffer-string)) "No passwords yet. Insert one or generate it."))
+              (setq store "/nowhere/store/")
+              (revert-buffer)
+              (should (equal (string-trim (buffer-string)) "No password store in /nowhere/store. Make one with pass init.")))
+          (kill-buffer "*Password Store*"))))))
 
 (ert-deftest romacs-pass-secrets-stay-out-of-session-images ()
   "A session image keeps the kill ring's other strings, not its secrets."

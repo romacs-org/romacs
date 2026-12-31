@@ -17,7 +17,8 @@
             (should (equal (concat file "\n 1:    (foo) and foo\n11:foo\n") (buffer-string)))
             (goto-char (point-min))
             (while (search-forward "foo" nil t)
-              (should (equal "   " (get-char-property (match-beginning 0) 'wrap-prefix)))
+              (should (equal ": " (get-char-property (+ (pos-bol) 2) 'display)))
+              (should (equal "    " (get-char-property (match-beginning 0) 'wrap-prefix)))
               ;; Text copied from here would take a text property along.
               (should-not (get-text-property (match-beginning 0) 'wrap-prefix)))))
       (when (get-buffer xref-buffer-name) (kill-buffer xref-buffer-name))

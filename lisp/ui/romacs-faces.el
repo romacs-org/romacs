@@ -66,6 +66,18 @@ one's bottom edge: its foreground.")
   "The landing's tutorial hint, the one a newcomer should see first: bold,
 in the theme's accent.")
 
+(defface romacs-ui-rule-label '((t :inherit shadow :slant normal))
+  "The label and meta text of a labelled rule.")
+
+(defface romacs-complete-name '((t))
+  "The name of a candidate on glass, stronger than its group label.")
+
+(defface romacs-complete-note '((t :inherit shadow))
+  "A completion annotation, legible on both glass and the selected row.")
+
+(defface romacs-complete-group-title '((t :inherit romacs-ui-rule-label))
+  "Title above a group of completion candidates.")
+
 (defface romacs-complete-current '((t :inherit romacs-layer-selection :extend t))
   "Face used to highlight the currently selected candidate.")
 
@@ -77,6 +89,15 @@ orderless's).")
 (defface romacs-complete-prompt '((t :inherit shadow))
   "Face of a completing prompt's label and count in the panel: the input
 is what the panel shows first.")
+
+(defun romacs-faces-copy-remapping (entry)
+  "Copy ENTRY for the in-place edits of `face-remap-add-relative'.
+Keep a bare property list together as one face and preserve the identity
+of individual specs so existing remapping cookies still work."
+  (let ((specs (cdr entry)))
+    (cons (car entry) (cond ((atom specs) specs)
+                            ((keywordp (car specs)) (list specs))
+                            (t (copy-sequence specs))))))
 
 (defun romacs-faces-derive (face attributes)
   "Make ATTRIBUTES, those with a value, FACE's default spec when that changed.

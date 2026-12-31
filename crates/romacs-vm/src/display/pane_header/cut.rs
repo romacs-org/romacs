@@ -1,6 +1,6 @@
 //! A pane header's text measured and cut in columns under the buffer's
 //! width rule (a wide character two, an icon in a private-use area one):
-//! a buffer's name cut in its middle or, a special one's, at its end, a
+//! a buffer's name cut in its middle, its extension kept when it fits, a
 //! status at its end, each with one `…` of its columns; a header line
 //! after its last whole segment that fits.
 use super::render::PieceOut;
@@ -35,47 +35,43 @@ fn fitting_tail(text: &str, room: usize, rule: Option<&WidthRule>) -> usize {
 /// environment that makes `…` wide.
 fn ellipsis(rule: Option<&WidthRule>) -> usize { char_columns('…', rule) }
 
-/// NAME cut in its middle to WIDTH columns under RULE, an ellipsis where
-/// it was cut; too narrow for one, its head alone.
+/// Keep both ends of a name. As in the completion panel, divide the
+/// stem around the ellipsis if its extension leaves room for both ends.
 pub(super) fn middle_cut<'a>(name: &'a str, width: usize, rule: Option<&WidthRule>) -> Cow<'a, str> {
     let ell = ellipsis(rule);
     if text_columns(name, rule) <= width { return Cow::Borrowed(name); }
     if width <= ell { return Cow::Borrowed(&name[..fitting(name, width, rule)]); }
     let room = width - ell;
-    let (head, tail) = (fitting(name, room - room / 2, rule), fitting_tail(name, room / 2, rule));
-    Cow::Owned(format!("{}…{}", &name[..head], &name[tail.max(head)..]))
-}
-
-/// NAME cut at its end to WIDTH columns under RULE (`word_cut`, back to a
-/// blank that keeps 78% of the room), an ellipsis after it: a special
-/// buffer's prose name keeps its readable start without dropping its tail
-/// identifier when a tight space snap would lose too much.
-pub(super) fn end_cut<'a>(name: &'a str, width: usize, rule: Option<&WidthRule>) -> Cow<'a, str> {
-    match ellipsis_cut(name, width, rule, 78) {
-        (cut, true) => Cow::Owned(format!("{}…", &name[..cut])),
-        (cut, false) => Cow::Borrowed(&name[..cut]),
-    }
+    let extension = name.rsplit_once('.')
+        .filter(|(stem, ext)| !stem.is_empty() && !stem.ends_with('/') && !ext.contains(['/', ' ', '…']))
+        .map_or(0, |(_, ext)| 1 + text_columns(ext, rule));
+    let stem = if extension + 2 <= room { room - extension } else { room };
+    let head = stem.div_ceil(2);
+    let (left, right) = (fitting(name, head, rule), fitting_tail(name, room - head, rule));
+    // A second cut can reach the first ellipsis if the extension no longer fits.
+    let prefix = name[..left].split('…').next().unwrap_or_default();
+    Cow::Owned(format!("{prefix}…{}", &name[right..]))
 }
 
 /// Where TEXT is cut to fit ROOM columns under RULE before an ellipsis:
 /// after its longest prefix that fits, back to the blank before a word it
-/// would split where that keeps KEEP percent of ROOM, and before any
+/// would split where that keeps 55 percent of ROOM, and before any
 /// blank or `·`, `:`, `-` or `,` it would leave dangling.
-fn word_cut(text: &str, room: usize, rule: Option<&WidthRule>, keep: usize) -> usize {
+fn word_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> usize {
     let gap = |c: char| matches!(c, ' ' | '·' | ':' | '-' | ',');
     let mut cut = fitting(text, room, rule);
     let split = text[cut..].chars().next().is_some_and(|c| !gap(c)) && text[..cut].chars().next_back().is_some_and(|c| !gap(c));
-    if split && let Some(blank) = text[..cut].rfind(' ') && text_columns(&text[..blank], rule) * 100 >= room * keep { cut = blank; }
+    if split && let Some(blank) = text[..cut].rfind(' ') && text_columns(&text[..blank], rule) * 100 >= room * 55 { cut = blank; }
     text[..cut].trim_end_matches(gap).len()
 }
 
 /// Where TEXT is cut to WIDTH columns under RULE, and whether an ellipsis
 /// follows: none where it fits, or where WIDTH holds no more than one.
-pub(super) fn ellipsis_cut(text: &str, width: usize, rule: Option<&WidthRule>, keep: usize) -> (usize, bool) {
+pub(super) fn ellipsis_cut(text: &str, width: usize, rule: Option<&WidthRule>) -> (usize, bool) {
     let ell = ellipsis(rule);
     if text_columns(text, rule) <= width { return (text.len(), false); }
     if width <= ell { return (fitting(text, width, rule), false); }
-    (word_cut(text, width - ell, rule, keep), true)
+    (word_cut(text, width - ell, rule), true)
 }
 
 /// Where TEXT, a header line of segments parted by two blanks or ` · `,
@@ -93,7 +89,7 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
         let whole = text[..at].trim_end_matches([' ', '·']);
         if !whole.trim_start().is_empty() { return (whole.len(), false); }
     }
-    let (cut, ell) = ellipsis_cut(text, room, rule, 55);
+    let (cut, ell) = ellipsis_cut(text, room, rule);
     if text_columns(text[..cut].trim_start(), rule) < 4 { (0, false) } else { (cut, ell) }
 }
 
@@ -158,6 +154,10 @@ fn budget(columns: usize, want: Widths, status: &str, menu: usize, rule: Option<
             have.line = menu;
             free -= menu;
         }
+    } else if !status.contains(GAP) {
+        // A free-form status can use even part of its request.
+        have.status = free.min(want.status);
+        free -= have.status;
     }
     // Leave a blank between the shortened tab and the outcome on a visit.
     if have.back > 0 && have.status > 0 && free > 0 && want.tab > have.tab + free { free -= 1; }
@@ -176,6 +176,11 @@ fn budget(columns: usize, want: Widths, status: &str, menu: usize, rule: Option<
     have
 }
 
+/// These pieces have their own budget even at a custom low priority.
+fn fits_separately(piece: &PieceOut) -> bool {
+    matches!(piece.name.as_deref(), Some("process" | "header-line" | "view-help"))
+}
+
 /// Reserve indicators above the counts in the usual drop order.
 /// Lower-ranked pieces (column shortcuts, branch) still yield to them.
 fn ranked_width(pieces: &[PieceOut], free: usize) -> usize {
@@ -183,8 +188,7 @@ fn ranked_width(pieces: &[PieceOut], free: usize) -> usize {
     let mut ranks = Vec::new();
     for (i, p) in pieces.iter().enumerate() {
         let Some(rank) = p.priority else { continue };
-        if rank <= super::spec::PROCESS_PRIORITY || p.width == 0
-            || matches!(p.name.as_deref(), Some("process" | "header-line" | "view-help")) { continue; }
+        if rank <= super::spec::PROCESS_PRIORITY || p.width == 0 || fits_separately(p) { continue; }
         total += p.width;
         ranks.push((rank, i));
     }
@@ -197,20 +201,35 @@ fn process_parts(piece: &PieceOut) -> Cow<'_, str> {
     let Some(at) = piece.reserve.filter(|&at| at > 0) else { return Cow::Borrowed(&piece.text) };
     let (counts, result) = piece.text.split_at(at);
     let lead = &counts[..counts.len() - counts.trim_start().len()];
-    Cow::Owned(format!("{lead}{result}{GAP}{}", counts.trim_start().trim_end_matches(GAP)))
+    // A browser can have zoom and download badges after the marked state.
+    let (word, tail) = result.split_at(result.find(' ').unwrap_or(result.len()));
+    Cow::Owned(format!("{lead}{word}{GAP}{}{tail}", counts.trim_start().trim_end_matches(GAP)))
+}
+
+fn view_action(piece: &PieceOut) -> bool {
+    matches!(piece.name.as_deref(), Some("view-first" | "view-second" | "view-third"))
 }
 
 /// A view menu may be a separate segment beside a column header or
 /// the last key on the embedded line. The line includes its opening gap.
-fn measure(pieces: &[PieceOut], columns: usize, rule: Option<&WidthRule>) -> (Widths, usize) {
+fn measure(pieces: &[PieceOut], columns: usize, rule: Option<&WidthRule>, name_without_mode: Option<&str>)
+    -> (Widths, usize, bool) {
     let mut want = Widths::default();
     let mut space = columns;
     let mut status = Cow::Borrowed("");
     let mut menu = 0;
+    let mut tab = None;
+    let mut used = 0;
+    let mut actions = false;
+    // Empty action slots still set the drop order. Without a ranked
+    // action the entire row has to fit before the label can return.
+    let lowest = pieces.iter().filter(|p| view_action(p)).filter_map(|p| p.priority).min().unwrap_or(i64::MIN);
     for p in pieces {
+        if p.priority.is_none_or(|rank| rank >= lowest) || fits_separately(p) { used += p.width; }
+        actions |= p.width > 0 && view_action(p);
         match p.name.as_deref() {
             Some("return") => want.back = p.width,
-            Some("tab") => want.tab = p.width,
+            Some("tab") => tab = Some(p),
             Some("process") => { want.status = p.width; status = process_parts(p); }
             Some("view-help") if !p.text.contains(GAP) && p.width > 0 => {
                 menu = p.width;
@@ -226,11 +245,19 @@ fn measure(pieces: &[PieceOut], columns: usize, rule: Option<&WidthRule>) -> (Wi
             _ => {}
         }
     }
-    if want.line == 0 && want.status == 0 && want.back == 0 { return (want, 0); }
+    // A label returns only once all the actions fit together. Filling
+    // gaps between actions would make it disappear again on widening.
+    let view = actions || menu > 0;
+    let hide = view && used > columns;
+    if let Some(tab) = tab {
+        want.tab = if hide { unlabelled_width(tab, name_without_mode, rule) } else { tab.width };
+    }
+    if view && !hide && want.status <= MAX_STATUS { return (want, menu, false); }
+    if want.line == 0 && want.status == 0 && want.back == 0 { return (want, 0, hide); }
     // The bare header line needs one column beyond right-align.
     if want.status == 0 && want.line > 0 { space = space.saturating_sub(super::embed::ROOM - 1); }
     want.status = want.status.min(MAX_STATUS);
-    (budget(space, want, &status, menu, rule, pieces), menu)
+    (budget(space, want, &status, menu, rule, pieces), menu, hide)
 }
 
 /// Replace a span within one piece, moving its faces and click boundaries
@@ -255,50 +282,75 @@ fn splice(p: &mut PieceOut, start: usize, end: usize, replacement: &str) {
     p.text.replace_range(start..end, replacement);
 }
 
-/// Give up the mode label first. Only the buffer name is elastic:
-/// keep the icon, modified or read-only glyph, narrowing mark and pads.
-fn fit_tab(p: &mut PieceOut, room: usize, rule: Option<&WidthRule>) {
-    if room == 0 { p.cut((0, false), None); return; }
+/// Byte span of the buffer name and start of the optional two-space
+/// mode suffix, before the tab's closing pad.
+fn tab_parts(p: &PieceOut) -> (Option<std::ops::Range<usize>>, Option<usize>) {
     let mut at = 0;
     let mut name = None;
     for &click in &p.clicks {
         match click {
             ClickPiece::BufferName(n) => name = Some(at..at + n),
-            ClickPiece::ModeName(_) => {
-                p.cut((at.saturating_sub(2), false), None);
-                p.push_plain(" ", None);
-                break;
-            }
+            ClickPiece::ModeName(_) => return (name, Some(at.saturating_sub(2))),
             _ => {}
         }
         at += click.len();
     }
+    (name, None)
+}
+
+/// The name may already have yielded columns to the mode at the
+/// embedded tab's limit. Count them again when the label goes.
+fn unlabelled_width(tab: &PieceOut, longer: Option<&str>, rule: Option<&WidthRule>) -> usize {
+    let (name, mode) = tab_parts(tab);
+    let Some(end) = mode else { return tab.width };
+    let width = text_columns(&tab.text[..end], rule) + 1;
+    match (name, longer) {
+        (Some(range), Some(full)) => width - text_columns(&tab.text[range], rule) + text_columns(full, rule),
+        _ => width,
+    }
+}
+
+/// Give up the mode label first. Only the buffer name is elastic:
+/// keep the icon, modified or read-only glyph, narrowing mark and pads.
+fn fit_tab(p: &mut PieceOut, room: usize, rule: Option<&WidthRule>, longer: Option<&str>) {
+    if room == 0 { p.cut((0, false), None); return; }
+    let (name, mode) = tab_parts(p);
+    if let Some(end) = mode {
+        p.cut((end, false), None);
+        p.push_plain(" ", None);
+    }
     let Some(range) = name else { p.cap(room, None, rule); return };
     let fixed = text_columns(&p.text[..range.start], rule) + text_columns(&p.text[range.end..], rule);
-    let text = &p.text[range.clone()];
-    let cut = if text.starts_with('*') || text.contains(' ') { end_cut } else { middle_cut };
-    match cut(text, room.saturating_sub(fixed), rule) {
-        Cow::Owned(short) => splice(p, range.start, range.end, &short),
-        Cow::Borrowed(prefix) => splice(p, range.start + prefix.len(), range.end, ""),
+    let limit = room.saturating_sub(fixed);
+    if let Some(full) = longer {
+        splice(p, range.start, range.end, &middle_cut(full, limit, rule));
+    } else {
+        match middle_cut(&p.text[range.clone()], limit, rule) {
+            Cow::Owned(short) => splice(p, range.start, range.end, &short),
+            Cow::Borrowed(prefix) => splice(p, range.start + prefix.len(), range.end, ""),
+        }
     }
 }
 
 /// Fit a pane after expansion, before optional pieces compete by rank.
-pub(super) fn fit(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRule>) {
-    let (room, menu) = measure(pieces, columns, rule);
+pub(super) fn fit(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRule>, name_without_mode: Option<&str>) {
+    let (room, menu, hide) = measure(pieces, columns, rule, name_without_mode);
+    let longer = name_without_mode.filter(|_| hide);
     for p in pieces {
         let face = p.runs.last().map(|r| r.face);
         match p.name.as_deref() {
             Some("return") if room.back == 0 => p.cut((0, false), None),
-            Some("tab") if p.width > room.tab => {
-                fit_tab(p, room.tab, rule);
-            }
+            Some("tab") if p.width > room.tab || longer.is_some() => fit_tab(p, room.tab, rule, longer),
             Some("process") => {
-                if p.width > room.status && let Some(at) = p.reserve {
-                    let lead = p.text.len() - p.text.trim_start().len();
-                    splice(p, lead.min(at), at, "");
+                if p.reserve.is_some() || p.text.contains(GAP) {
+                    if p.width > room.status && let Some(at) = p.reserve {
+                        let lead = p.text.len() - p.text.trim_start().len();
+                        splice(p, lead.min(at), at, "");
+                    }
+                    p.cut((fitting(&p.text, room.status, rule), false), None);
+                } else {
+                    p.cap(room.status, face, rule);
                 }
-                p.cut((fitting(&p.text, room.status, rule), false), None);
                 p.priority = None;
             }
             Some("view-help") if menu > 0 => {
@@ -334,6 +386,12 @@ fn fit_hints(p: &mut PieceOut, room: usize, menu: usize, rule: Option<&WidthRule
     if let Some(end) = p.reserve { splice(p, start.min(end), end, ""); }
 }
 
+/// A mode already named by the tab, alone or as its title before a colon.
+pub(super) fn repeats_mode(full: &str, label: &str) -> bool {
+    let name = full.trim_matches('*').trim();
+    label.eq_ignore_ascii_case(name) || name.split_once(':').is_some_and(|(title, _)| label.eq_ignore_ascii_case(title))
+}
+
 /// The columns a tab's buffer name may take beside an embedded header
 /// line, and whether its mode's name still shows: the whole tab, OVERHEAD
 /// columns of pads, icon and glyphs, NAME of its buffer's name and MODE of
@@ -350,7 +408,7 @@ pub(super) fn embedded_name_budget(columns: usize, overhead: usize, name: usize,
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickPiece, PieceOut, fit, kept_pieces, Widths, budget, embedded_name_budget, end_cut, middle_cut, segment_cut, word_cut};
+    use super::{ClickPiece, PieceOut, fit, kept_pieces, Widths, budget, embedded_name_budget, fit_tab, middle_cut, segment_cut, word_cut};
 
     fn piece(name: &str, text: &str, rank: Option<i64>, mark: Option<&str>) -> PieceOut {
         let mut p = PieceOut::new(Some(name.into()), rank);
@@ -367,9 +425,121 @@ mod tests {
             let mut status = piece("process", &text, Some(55), Some("failed"));
             status.cap(super::MAX_STATUS, None, None);
             status.width = super::text_columns(&status.text, None);
-            fit(std::slice::from_mut(&mut status), 35, None);
+            fit(std::slice::from_mut(&mut status), 35, None, None);
             assert_eq!(status.reserve, None);
             assert!(status.width <= 35);
+        }
+    }
+
+    #[test]
+    fn view_keys_precede_the_mode_label_at_every_width() {
+        for (name, line, mark, threshold) in [
+            ("view-first", "  RET open ·", None, 50),
+            ("header-line", "RET open · ? keys", Some("? keys"), 48),
+            ("header-line", "reading a long article", None, 32),
+        ] {
+            for columns in 24..=100 {
+                let mut tab = piece("tab", " λ *Packages* •  Package Menu ", None, None);
+                tab.clicks = vec![ClickPiece::Plain(" λ ".len()), ClickPiece::BufferName(10),
+                                  ClickPiece::Plain(" •  ".len()), ClickPiece::ModeName(12), ClickPiece::Plain(1)];
+                let mut row = vec![tab, PieceOut::blank(), piece(name, line, Some(45), mark)];
+                if name == "view-first" { row.push(piece("view-help", " ? keys", Some(30), None)); }
+                if super::needs_fit(&row, columns) { fit(&mut row, columns, None, None); }
+                let keep = kept_pieces(&row, columns);
+                let text: String = row.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p.text.as_str()).collect();
+                assert_eq!(text.contains("Package Menu"), columns >= threshold, "{columns}: {text}");
+                if name == "view-first" || mark.is_some() {
+                    assert!(text.ends_with("? keys"), "{columns}: {text}");
+                    if columns >= 36 { assert!(text.contains("*Packages* •") && text.contains("RET open"), "{columns}: {text}"); }
+                }
+                assert_eq!(row[0].clicks.iter().map(|c| c.len()).sum::<usize>(), row[0].text.len());
+            }
+        }
+    }
+
+    #[test]
+    fn a_clock_yields_before_the_label_even_without_a_menu_key() {
+        for menu in ["", " ? keys"] {
+            for clock in ["", " 12:34  Mail: 5"] {
+                for columns in 36..=100 {
+                    let mut tab = piece("tab", " P *Packages* L  Package Menu ", None, None);
+                    tab.clicks = vec![ClickPiece::Plain(3), ClickPiece::BufferName(10), ClickPiece::Plain(4),
+                                      ClickPiece::ModeName(12), ClickPiece::Plain(1)];
+                    let mut row = [
+                        tab, PieceOut::blank(), piece("global-mode", clock, Some(40), None),
+                        piece("view-first", "  RET open ·", Some(45), None),
+                        piece("view-second", " i mark ·", Some(44), None),
+                        piece("view-third", " x execute · S sort ·", Some(43), None),
+                        piece("view-help", menu, Some(50), None),
+                    ];
+                    if super::needs_fit(&row, columns) { fit(&mut row, columns, None, None); }
+                    let keep = kept_pieces(&row, columns);
+                    let all = 30 + 1 + 12 + 9 + 21 + menu.len();
+                    assert_eq!(row[0].text.contains("Package Menu"), columns >= all, "{clock} {menu} {columns}");
+                    assert!(keep[3] && keep[6], "{columns}");
+                    if columns >= all { assert!(keep[4] && keep[5]); }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_row_sets_the_rank_below_which_a_clock_yields() {
+        // Even an unused action slot counts. Without one the whole row counts.
+        for (rank, show) in [(Some(35), false), (Some(40), false), (Some(45), true), (None, false)] {
+            let mut tab = piece("tab", " *Help*  View ", None, None);
+            tab.clicks = vec![ClickPiece::Plain(1), ClickPiece::BufferName(6), ClickPiece::Plain(2),
+                              ClickPiece::ModeName(4), ClickPiece::Plain(1)];
+            let mut row = vec![tab, PieceOut::blank(), piece("global-mode", " 12:34", Some(40), None),
+                               piece("header-line", "RET visit · ? keys", Some(30), Some("? keys"))];
+            if rank.is_some() {
+                row.push(piece("view-first", "", Some(50), None));
+                row.push(piece("view-second", "", rank, None));
+            }
+            fit(&mut row, 34, None, None);
+            assert_eq!(row[0].text.contains("View"), show, "{rank:?}");
+            assert!(row[3].text.ends_with("? keys"));
+        }
+    }
+
+    #[test]
+    fn a_mode_can_already_title_the_buffer() {
+        for name in ["*STATUS*", "*status: /src/vc*", "Status:main"] {
+            assert!(super::repeats_mode(name, "Status"), "{name}");
+        }
+        for name in ["*status report*", "*StatusBar: A*", "*My Status: A*"] {
+            assert!(!super::repeats_mode(name, "Status"), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_absent_label_returns_its_columns_to_the_name() {
+        let name = "*Occur: romacs-pane-header-name*";
+        for (columns, width) in [(69, 27), (70, 27), (90, 32)] {
+            let (limit, label) = embedded_name_budget(columns, 6, name.len(), 7);
+            let shown = middle_cut(name, limit, None);
+            let mut tab = piece("tab", &format!(" O {shown} L"), None, None);
+            let face = romacs_layout_input::FaceHandle(7);
+            tab.runs.push(romacs_layout_input::FaceRun { bytes: 3..3 + shown.len(), face });
+            tab.clicks = vec![ClickPiece::Plain(3), ClickPiece::BufferName(shown.len()), ClickPiece::Plain(2)];
+            if label {
+                tab.push_plain("  ", None);
+                tab.text.push_str("Occur");
+                tab.clicks.push(ClickPiece::ModeName(5));
+            }
+            tab.push_plain(" ", None);
+            tab.width = tab.text.chars().count();
+            let line = "RET visit · e edit · n next · p previous · g refresh · ? keys";
+            let mut row = [tab, PieceOut::blank(), piece("header-line", line, Some(85), Some("? keys"))];
+            let longer = middle_cut(name, embedded_name_budget(columns, 6, name.len(), 0).0, None);
+            fit(&mut row, columns, None, label.then_some(longer.as_ref()));
+            let expected = middle_cut(name, width, None);
+            assert_eq!(row[0].text, format!(" O {expected} L "), "{columns}");
+            let run = &row[0].runs[0];
+            assert_eq!(run.face, face);
+            assert_eq!(&row[0].text[run.bytes.clone()], expected.as_ref());
+            assert_eq!(row[0].clicks.iter().map(|c| c.len()).sum::<usize>(), row[0].text.len());
+            assert!(row[2].text.ends_with("? keys"));
         }
     }
 
@@ -386,7 +556,7 @@ mod tests {
                     piece("process", "3 matches · failed", Some(55), Some("failed")),
                     piece("header-line", line, Some(85), marked.then_some("? keys")),
                 ];
-                fit(&mut row, columns, None);
+                fit(&mut row, columns, None, None);
                 let keep = kept_pieces(&row, columns);
                 let used: usize = row.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| p.width).sum();
                 assert!(used <= columns && row[0].text.ends_with(" • "), "{columns}");
@@ -443,6 +613,11 @@ mod tests {
         assert_eq!(middle_cut("abcdefghijkl", 7, None), "abc…jkl");
         assert_eq!(middle_cut("abcdefghijkl", 8, None), "abcd…jkl");
         assert_eq!(middle_cut("abc", 1, None), "a");
+        assert_eq!(middle_cut("chapter notes.tex", 10, None), "cha…es.tex");
+        assert_eq!(middle_cut("chapter notes.tex", 7, None), "c…s.tex");
+        assert_eq!(middle_cut("chapter notes.tex", 6, None), "cha…ex");
+        assert_eq!(middle_cut("c…s.tex", 6, None), "c…ex");
+        assert_eq!(middle_cut("init.el…ktree>", 13, None), "init.e…ktree>");
     }
 
     /// A header line is cut at a gap, its trailing blanks and `·` dropped,
@@ -450,24 +625,23 @@ mod tests {
     #[test]
     fn a_cut_header_line_ends_cleanly() {
         let text = "✦ gemini-4-neon · high  bypass  39%  24s";
-        let cut = |room| &text[..word_cut(text, room, None, 55)];
+        let cut = |room| &text[..word_cut(text, room, None)];
         assert_eq!(cut(38), "✦ gemini-4-neon · high  bypass  39%");
         assert_eq!(cut(22), "✦ gemini-4-neon · high");
         assert_eq!(cut(20), "✦ gemini-4-neon", "no word split, no `·` left");
         assert_eq!(cut(13), "✦ gemini-4-ne", "a long word cut in its middle");
-        assert_eq!(&"a-branch-name-with-no-gaps"[..word_cut("a-branch-name-with-no-gaps", 9, None, 55)], "a-branch", "no dangling `-`");
+        assert_eq!(&"a-branch-name-with-no-gaps"[..word_cut("a-branch-name-with-no-gaps", 9, None)], "a-branch", "no dangling `-`");
     }
 
-    /// A special buffer's prose name keeps its readable start, cut back to
-    /// a blank that keeps 78% of the room, preserving identifiers after `: `.
     #[test]
-    fn a_prose_name_is_cut_at_its_end() {
-        assert_eq!(end_cut("*agent: Romacs Status Bar*", 21, None), "*agent: Romacs Statu…");
-        assert_eq!(end_cut("*agent: Romacs Status Bar*", 17, None), "*agent: Romacs…");
-        assert_eq!(end_cut("*agent: Romacs Status Bar*", 26, None), "*agent: Romacs Status Bar*");
-        assert_eq!(end_cut("*vc-status: romacs*", 17, None), "*vc-status: roma…");
-        assert_eq!(end_cut("*Compilation: cargo test*", 20, None), "*Compilation: cargo…");
-        assert_eq!(end_cut("*abc*", 1, None), "*");
+    fn a_narrower_tab_keeps_the_worktree_and_marks() {
+        for suffix in ["alpha", "bravo"] {
+            let name = format!("*Log: project/worktrees/{suffix}*");
+            let mut tab = piece("tab", &format!(" {name} • "), None, None);
+            tab.clicks = vec![ClickPiece::Plain(1), ClickPiece::BufferName(name.len()), ClickPiece::Plain(5)];
+            fit_tab(&mut tab, 17, None, None);
+            assert_eq!(tab.text, format!(" *Log: …{suffix}* • "));
+        }
     }
 
     /// A header line drops its last whole segments, no `…`; a first

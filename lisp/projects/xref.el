@@ -1059,8 +1059,8 @@ point."
         #'xref--imenu-prev-index-position)
   (setq imenu-extract-index-name-function
         #'xref--imenu-extract-index-name)
-  (setq-local add-log-current-defun-function
-              #'xref--add-log-current-defun)
+  (romacs-list-select-results 'xref-item)
+  (setq-local add-log-current-defun-function #'xref--add-log-current-defun)
   (setq-local revert-buffer-function #'xref--revert-buffer)
   (setq-local outline-minor-mode-cycle t)
   (setq-local outline-minor-mode-use-buttons 'insert)
@@ -1206,7 +1206,7 @@ GROUP is a string for decoration purposes and XREF is an
                                              (xref-item-location xref)))
            for line-format = (and max-line
                                   (format
-                                   #("%%%dd:" 0 4 (face xref-line-number) 5 6 (face shadow))
+                                   #("%%%dd:" 0 4 (face xref-line-number) 5 6 (face shadow display ": "))
                                    (1+ (floor (log max-line 10)))))
            for start = (point)
            with item-text-props = (list 'mouse-face 'highlight
@@ -1241,7 +1241,7 @@ GROUP is a string for decoration purposes and XREF is an
                  (setq prev-line line
                        prev-group group))))
            (insert "\n")
-           (xref--indent-wrapped start (if line-format (length (format line-format 1)) 2)))
+           (xref--indent-wrapped start (if line-format (1+ (length (format line-format 1))) 2)))
   (add-to-invisibility-spec '(ellipsis . t))
   (save-excursion
     (goto-char (point-min))

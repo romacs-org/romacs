@@ -28,7 +28,7 @@
 (defvaralias 'romacs-popup-look 'romacs-floater-kinds
   "Each menu kind's look: corner radius and padding in pixels.")
 
-(defun romacs-popup--padding (kind)
+(defun romacs-popup-padding (kind)
   "The pixels between a KIND menu's edge and its text."
   (if romacs-layer-glass
       (plist-get (alist-get kind romacs-popup-look) :padding)
@@ -43,7 +43,7 @@ frame's columns and lines.  A `viewer' has the columns `center' grants, and
 the rows it leaves below the top chrome with as much free at the bottom, a
 fraction kept: its own gap is one."
   (let* ((root (romacs-chrome-root-frame))
-         (padding (romacs-popup--padding kind)) (top (romacs-chrome-top root)) (viewer (eq kind 'viewer))
+         (padding (romacs-popup-padding kind)) (top (romacs-chrome-top root)) (viewer (eq kind 'viewer))
          (width (if viewer (nth 2 (romacs-layer--placement 'center (frame-width root) 1 padding root))
                   (- (frame-text-width root) (* 2 (+ padding romacs-layer-margin))))))
     (cons (max 1 (/ width (frame-char-width root)))
@@ -56,7 +56,7 @@ fraction kept: its own gap is one."
   "The columns a KIND menu at WINDOW's bottom has for its text: what shows of
 the window's text area less the padding and `romacs-layer-margin' each side."
   (pcase-let ((`(,left ,_ ,right ,_) (romacs-chrome-window-edges window)))
-    (/ (- right left (* 2 (+ (romacs-popup--padding kind) romacs-layer-margin)))
+    (/ (- right left (* 2 (+ (romacs-popup-padding kind) romacs-layer-margin)))
        (frame-char-width (window-frame window)))))
 
 (defun romacs-popup-panel-columns ()

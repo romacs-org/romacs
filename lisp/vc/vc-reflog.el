@@ -15,7 +15,7 @@
 
 (require 'cl-lib)
 (require 'romacs-list-rows)
-(require 'romacs-key-hint)
+(require 'romacs-view-keys)
 (require 'vc-change)
 (require 'vc-request)
 (require 'vc-ops)
@@ -116,13 +116,13 @@ MESSAGE names shortened."
   "The commands the header hints at.")
 
 (defun vc-reflog--header ()
-  "The header line: whose reflog, where, then hints in what is left."
-  (let ((title (concat " " (propertize (format "Reflog of %s" (string-replace "%" "%%" (or vc-reflog--ref "")))
-                                       'face 'vc-change-title)
-                       (propertize (concat "  " (string-replace "%" "%%" (abbreviate-file-name (or vc-reflog--root ""))))
-                                   'face 'shadow)
-                       "   ")))
-    (romacs-key-hints-after title vc-reflog--hints 'shadow)))
+  "The header line: whose reflog, then hints in what is left.
+The pane's name tells the root."
+  (romacs-view-keys-after
+   (concat " " (propertize (format "Reflog of %s" (string-replace "%" "%%" (or vc-reflog--ref "")))
+                           'face 'vc-change-title)
+           (propertize " · " 'face 'shadow))
+   vc-reflog--hints))
 
 (defvar-keymap vc-reflog-mode-map
   :doc "Keys of a reflog."

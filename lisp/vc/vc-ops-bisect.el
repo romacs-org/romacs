@@ -17,6 +17,7 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'vc-ops-core)
 
 (declare-function vc-log-graph-show "vc-log-graph" (root scope &optional title))
@@ -173,7 +174,7 @@ without the good ones'."
   "Whether no bisect here has found its first bad commit yet."
   (not (plist-get (ignore-errors (vc-ops-bisect-state)) :first-bad)))
 
-(keymap-popup-define vc-ops-bisect-map
+(romacs-mode-menu-define-default vc-ops-bisect-map
   "Bisect"
   :group ("Start" :inapt-if #'vc-ops-bisecting-p)
   "B" ("Start: a bad and a good revision" vc-ops-bisect-start)

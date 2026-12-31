@@ -6,7 +6,7 @@
 
 ;;; Code:
 
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'romacs-surface)
 (defvar romacs-pane-header)
@@ -320,7 +320,7 @@ While it is on its way to another place, or still to be, that is from there."
   "g" #'revert-buffer
   "q" #'romacs-media-quit)
 
-(keymap-popup-annotate romacs-media-mode-map
+(romacs-mode-menu-annotate-default romacs-media-mode-map
   :description (lambda () (concat "Media " romacs-media--playback))
   :exit-key "C-g"
   :group "Playback"

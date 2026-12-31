@@ -11,9 +11,6 @@ use romacs_layout_input::{Face, FaceHandle, FaceRun, HeaderShape, PaneHeaderSnap
 /// either end of it.
 const HAIRLINE_INSET: f32 = 8.0;
 
-/// The shortest hairline drawn: a shorter one reads as a stray dash.
-const HAIRLINE_LEAST: f32 = 56.0;
-
 /// One header laid out: its characters' range in the shared list, their
 /// places, and each one's pill face slot.
 type Laid = (std::ops::Range<usize>, Vec<Option<(f32, f32)>>, Vec<Option<usize>>);
@@ -54,7 +51,7 @@ pub(crate) fn paint_pane_headers(frame: &mut FrameGlyphBuilder<'_>, headers: &Pa
         if let Some(rule) = header.rule {
             let index = offset + rule.0 as usize;
             match header.shape {
-                HeaderShape::Pill => hairline(frame, band, places, FaceId::new(base + u32::try_from(index).map_err(|e| e.to_string())?)),
+                HeaderShape::Pill => hairline(frame, band, places, realized[band.face].metrics.2, FaceId::new(base + u32::try_from(index).map_err(|e| e.to_string())?)),
                 HeaderShape::Strip => edge(frame, band, band.faces[index].foreground),
                 HeaderShape::Float => {}
             }
@@ -116,12 +113,11 @@ fn shifted(text: &TextSlice, offset: usize) -> TextSlice {
 
 /// A hairline in FACE's foreground across BAND's right-align room, as
 /// PLACES lay it out, short of either end by `HAIRLINE_INSET`, on the
-/// midline of its text box, where its pill's is; none under
-/// `HAIRLINE_LEAST` long.
-fn hairline(frame: &mut FrameGlyphBuilder<'_>, band: &Marked, places: &[Option<(f32, f32)>], face: FaceId) {
+/// midline of its text box. Leave gaps narrower than four cells empty.
+fn hairline(frame: &mut FrameGlyphBuilder<'_>, band: &Marked, places: &[Option<(f32, f32)>], cell: f32, face: FaceId) {
     let [_, _, _, right_marker, _] = band.marks.zones(band.text);
     let Some((x, width)) = places.get(right_marker.start).copied().flatten().filter(|_| !right_marker.is_empty()) else { return };
-    if width - 2.0 * HAIRLINE_INSET < HAIRLINE_LEAST { return; }
+    if width < 4.0 * cell || width <= 2.0 * HAIRLINE_INSET { return; }
     let (text_box, background) = (band.text_box(), band.faces[band.face].background);
     let look = StretchLook { rule: Some(RuleStyle::Hairline), ..StretchLook::default() };
     frame.add_stretch((text_box.x + x + HAIRLINE_INSET, text_box.y, frame.slot_row(text_box.y)), (width - 2.0 * HAIRLINE_INSET, text_box.height), color(background), face, look);

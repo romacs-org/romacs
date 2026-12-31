@@ -6,6 +6,15 @@
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-mail-daemon-test-support))
 
+(ert-deftest romacs-mail-show-keeps-the-menu-beside-a-long-subject ()
+  (with-temp-buffer
+    (romacs-mail-show-mode)
+    (dolist (width '(30 40 60 80 100))
+      (let ((line (romacs-mail-show--header-line (make-string 120 ?x) width)))
+        (should (<= (string-width (substring line 1)) width))
+        (should (string-suffix-p "? keys" line))
+        (when (>= width 40) (should (string-search "RET open or fold" line)))))))
+
 (defun romacs-mail-show-tests--hold (action)
   "Run ACTION and return the delayed show replies it requested."
   (let ((request (symbol-function 'romacs-mail-request)) (pending 0) replies)

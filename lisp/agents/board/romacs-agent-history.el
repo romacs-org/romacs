@@ -12,6 +12,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-menu-registry)
 (require 'romacs-agent)
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-ui)
@@ -84,7 +85,8 @@ an imported session's own turns know better."
   :doc "Keys of a harness transcript's text: a chat's, but read-only."
   :parent romacs-agent-log-transcript-map
   "<remap> <self-insert-command>" #'undefined
-  "?" #'describe-mode
+  "?" #'romacs-mode-menu
+  "h" #'describe-mode
   "g" #'romacs-agent-history-refresh
   "u" #'undefined
   "D" #'undefined
@@ -94,6 +96,22 @@ an imported session's own turns know better."
 (defvar-keymap romacs-agent-history-mode-map
   :doc "Keys of a harness transcript's view: its text's, wherever point is."
   :parent romacs-agent-history-text-map)
+
+(romacs-mode-menu-annotate-default romacs-agent-history-mode-map
+  :description "Agent history" :exit-key "C-g"
+  :group "Session" romacs-agent-history-resume-this "Resume as a session"
+  :group "Open" romacs-agent-log-open "Open at point"
+  romacs-agent-log-link "Inspect or open link"
+  romacs-agent-log-open-code "Open code block"
+  :group "Copy" romacs-agent-log-copy "Copy code or entry"
+  romacs-agent-log-copy-job-unit "Copy job's unit name"
+  :group "Move" romacs-agent-log-next "Next entry" romacs-agent-log-previous "Previous entry"
+  romacs-agent-log-next-prompt "Next prompt" romacs-agent-log-previous-prompt "Previous prompt"
+  :group "View" romacs-agent-log-earlier "Earlier turns"
+  romacs-agent-log-toggle-thinking "Change how reasoning shows"
+  romacs-markdown-toggle-link-display "Change how links show"
+  romacs-agent-history-refresh "Refresh transcript"
+  describe-mode "Describe mode" quit-window "Close view")
 
 (define-derived-mode romacs-agent-history-mode special-mode "Agent history"
   "A harness's own transcript, read-only, drawn as a chat's transcript

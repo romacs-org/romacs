@@ -657,6 +657,17 @@ nothing having been searched for that."
             (should (equal (list height keys over) (list height keys typed)))
             (should (eq (window-buffer) list))))))))
 
+(ert-deftest romacs-mail-search-field-filter-hints-fit ()
+  (with-temp-buffer
+    (romacs-mail-search-mode)
+    (let ((commands (cons 'romacs-mail-search-clear-filter romacs-mail-search--header-hints)))
+      (dotimes (room 20)
+        (let ((hints (romacs-mail-view-hints commands room t)))
+          (should (<= (string-width hints) room))
+          (should (equal hints (cond ((>= room 14) "L clear filter")
+                                     ((>= room 6) "? keys")
+                                     (t "")))))))))
+
 ;; Red when the header repeats what the field over the rows says, or nothing
 ;; says it once that is scrolled off.
 (ert-deftest romacs-mail-search-field-out-of-sight-is-said-above ()

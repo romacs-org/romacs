@@ -15,7 +15,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-sections)
 (require 'vc-change)
 (require 'vc-request)
@@ -457,7 +457,7 @@ changes when no commits are ahead, or open its status when clean."
   (interactive nil vc-status-mode)
   (vc-review))
 
-(keymap-popup-define vc-status-worktree-map
+(romacs-mode-menu-define-default vc-status-worktree-map
   "Worktrees"
   :group ("At point" :if #'vc-status-worktrees-at-point)
   "r" ("Review diff" vc-status-worktrees-review)

@@ -799,12 +799,7 @@ Return one of the entries in index-alist or nil."
     (when (stringp name)
       (setq name (or (imenu-find-default name prepared-index-alist) name)))
     (unless prompt
-      (setq prompt (format-prompt
-                    "Index item"
-	            (and name
-                         (imenu--in-alist name prepared-index-alist)
-                         ;; Default to `name' if it's in the alist.
-                         name))))
+      (setq prompt (format-prompt "Index item" (and name (imenu--in-alist name prepared-index-alist) name))))
     (minibuffer-with-setup-hook
         (lambda () (setq-local minibuffer-allow-text-properties t))
       (setq name (completing-read
@@ -815,16 +810,10 @@ Return one of the entries in index-alist or nil."
                      (display-sort-function . identity)
                      (cycle-sort-function . identity)
                      (eager-display . ,(not imenu-eager-completion-buffer))
-                     ,@(when (eq imenu-flatten 'annotation)
-                         `((annotation-function
-                            . ,(lambda (s) (get-text-property
-                                            0 'imenu-section s)))))
-                     ,@(when (eq imenu-flatten 'group)
-                         `((group-function
-                            . ,(lambda (s transform)
-                                 (if transform s
-                                   (get-text-property
-                                    0 'imenu-section s))))))))
+                     ,@(pcase imenu-flatten
+                         ('suffix '((affixation-function . imenu--affix-sections)))
+                         ('annotation '((annotation-function . imenu--section)))
+                         ('group '((group-function . imenu--section))))))
 		  nil t nil 'imenu--history-list name)))
 
     (when (stringp name)
@@ -851,9 +840,19 @@ Returns t for rescan and otherwise an element or subelement of INDEX-ALIST."
                                            menu)))))
     (popup-menu map event)))
 
+(defun imenu--section (name &optional transform)
+  (if transform name (get-text-property 0 'imenu-section name)))
+
+(defun imenu--affix-sections (names)
+  "Separate sections for display, keeping the complete names for matching."
+  (cl-loop for name in names for at = (text-property-any 0 (length name) 'imenu-section t name)
+           for copy = (copy-sequence name)
+           do (when at (put-text-property at (length copy) 'invisible t copy))
+           collect (list copy "" (when at (propertize (substring name at) 'face 'romacs-ui-muted)))))
+
 (defun imenu--name-in (name sections)
   "Return NAME followed by SECTIONS, the names of those it is in, dimmed."
-  (concat name (propertize (concat "  " sections) 'face 'romacs-ui-kv-label)))
+  (concat name (propertize (concat "  " sections) 'face 'romacs-ui-kv-label 'imenu-section t)))
 
 (defun imenu--flatten-index-alist (index-alist &optional concat-names prefix)
   ;; Takes a nested INDEX-ALIST and returns a flat index alist.

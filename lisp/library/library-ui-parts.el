@@ -12,7 +12,7 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'library)
 (require 'library-parts)
 (require 'library-ui-look)
@@ -437,7 +437,7 @@ text was given here.  With KILL, a prefix, this page goes."
   "q" #'library-ui-parts-quit
   "?" #'romacs-mode-menu)
 
-(keymap-popup-annotate library-ui-parts-mode-map
+(romacs-mode-menu-annotate-default library-ui-parts-mode-map
   :description "Episodes and parts"
   :exit-key "C-g"
   :group "Parts"
@@ -448,7 +448,7 @@ text was given here.  With KILL, a prefix, this page goes."
   library-ui-parts-refresh "Look again"
   library-ui-parts-quit "Back")
 
-(romacs-mode-menu-register 'library-ui-parts-mode 'library-ui-parts-mode-map)
+(romacs-mode-menu-register-default 'library-ui-parts-mode 'library-ui-parts-mode-map)
 
 (defun library-ui-parts--header ()
   "The header line: the keys to know."

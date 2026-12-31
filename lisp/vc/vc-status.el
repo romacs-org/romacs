@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; `vc-status' shows a repository's state in one buffer per root: a
-;; compact persistent header line (no key hints), a Magit-style header
+;; compact persistent header line, a Magit-style header
 ;; block with ref tags, then foldable sections of conflicts, untracked,
 ;; unstaged and staged files (with per-file diffstat bars), linked and
 ;; agent-owned worktrees, stashes, unpushed/unpulled commits and recent
@@ -14,7 +14,8 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
+(require 'romacs-view-keys)
 (require 'vc-change)
 (require 'vc-ops)
 (require 'romacs-desktop-view)
@@ -114,17 +115,34 @@ Recent commits exclude commits already listed in Unpushed."
       (vc-status--cache-tree-summary vc-status--data))
     (cddr vc-status--tree-summary)))
 
+(defun vc-status--hint-forms (stageable)
+  "Header suffixes from the menu alone up to Stage when STAGEABLE."
+  (let ((gap (propertize " · " 'face 'romacs-ui-muted))
+        (keys `((vc-status-visit . "visit") ,@(when stageable '((vc-status-stage . "stage"))))))
+    (cl-loop for n from 0 to (length keys)
+             collect (romacs-view-keys-after gap (take n keys) t))))
+
 (defun vc-status--header-line ()
-  "Compute the persistent status header line without key hints."
-  (vc-status-render-header-line (vc-status--root) vc-status--data
-                                (vc-status-worktrees-summary)
-                                (or vc-status--reading (vc-status-worktrees-busy-p))
-                                (vc-status--tree-summary)))
+  "Compute the persistent status header line, the menu's key its end."
+  (let ((tree (vc-status--tree-summary)))
+    (vc-status-render-header-line
+     (vc-status--root) vc-status--data (vc-status-worktrees-summary)
+     (or vc-status--reading (vc-status-worktrees-busy-p)) tree
+     (vc-status--hint-forms (plist-get tree :stageable)))))
+
+(defvar-local vc-status--header-keys nil
+  "Key hint generation of the displayed status header.")
+
+(defun vc-status--freshen-header (&rest _)
+  "Refresh the displayed actions after a binding changes."
+  (when (and vc-status--header-keys (not (eql vc-status--header-keys (romacs-key-hint-generation))))
+    (vc-status--show-header-line)))
 
 (defun vc-status--show-header-line ()
   "Make the header line say the buffer's state: a string of its own, for
 the pane's header chooses among its forms only then."
-  (setq header-line-format (vc-status--header-line))
+  (setq vc-status--header-keys (romacs-key-hint-generation)
+        header-line-format (vc-status--header-line))
   (force-mode-line-update))
 
 (defun vc-status--header (width)
@@ -642,7 +660,7 @@ a file's line, the full review dashboard, or toggle a section."
   (interactive nil vc-status-mode)
   (vc-log-graph-show (vc-status--root) '(:all t) "all refs"))
 
-(keymap-popup-define vc-status-log-map
+(romacs-mode-menu-define-default vc-status-log-map
   "Log"
   :group "Log"
   "l" ("Head log" vc-status-log-head)
@@ -653,7 +671,7 @@ a file's line, the full review dashboard, or toggle a section."
   :group ("Worktree" :if #'vc-status-worktrees-at-point)
   "w" ("Worktree branch log" vc-status-worktrees-log))
 
-(keymap-popup-define vc-status-diff-map
+(romacs-mode-menu-define-default vc-status-diff-map
   "Diff"
   :group "Working tree"
   "d" ("Unstaged" vc-status-diff-unstaged)
@@ -665,9 +683,9 @@ a file's line, the full review dashboard, or toggle a section."
 
 ;;;; The mode
 
-(keymap-popup-define vc-status-mode-map
+(romacs-mode-menu-define-default vc-status-mode-map
   "Status"
-  :description "VC status"
+  :description "VC status" :exit-key "C-g"
   :parent vc-change-files-mode-map
   :group "Stage"
   "s" ("Stage" vc-status-stage)
@@ -702,7 +720,7 @@ a file's line, the full review dashboard, or toggle a section."
   "RET" ("Visit / review" vc-status-visit)
   "g" ("Refresh" vc-status-refresh)
   "C-c C-k" ("Stop reading" vc-status-stop)
-  "q" ("Quit" quit-window))
+  "q" ("Close view" quit-window))
 
 (define-derived-mode vc-status-mode vc-change-files-mode "Status"
   "A repository's status: branch, files, worktrees, stashes and recent commits.
@@ -715,6 +733,7 @@ a file's line, the full review dashboard, or toggle a section."
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
   (romacs-fit-watch #'vc-status--fit)
+  (add-hook 'pre-redisplay-functions #'vc-status--freshen-header nil t)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)
   (vc-ops-refresh-when-shown #'vc-change-read-changed)

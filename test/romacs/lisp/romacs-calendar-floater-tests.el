@@ -6,6 +6,7 @@
 
 (require 'ert)
 (require 'calendar-floater)
+(require 'romacs-mode-menu)
 (require 'org)
 (require 'org-agenda)
 (require 'ox-icalendar)
@@ -103,7 +104,43 @@ and its holidays."
               (should (memq 'calendar-selected faces)))
             (should (memq 'calendar-today (nth 2 (romacs-calendar-floater-tests--cell '(12 3 2026)))))
             (should (string-search "Friday, December 25, 2026" (buffer-string)))
+            ;; The rule above it is the one Romacs draws, not a row of dashes.
+            (should (string-match " \\(─+\\)\n Friday" (buffer-string)))
+            (should (equal (get-text-property (match-beginning 1) 'display (buffer-string)) '(space :width 28 :rule hairline)))
             (should (string-search "Christmas" (buffer-string)))))))))
+
+(ert-deftest romacs-calendar-floater-hints-follow-the-menu ()
+  (require 'romacs-mode-menu)
+  (with-temp-buffer
+    (calendar-mode)
+    (dolist (key '("?" "C-c C-k"))
+      (use-local-map (copy-keymap calendar-mode-map))
+      (local-set-key "?" #'ignore)
+      (local-set-key (kbd key) #'romacs-mode-menu)
+      (keymap-unset (current-local-map) "<")
+      (keymap-set (current-local-map) "[" #'calendar-scroll-right)
+      (let* ((text (calendar-floater--text '(12 3 2026) '(12 3 2026) nil t))
+             (title (car (split-string text "\n")))
+             (footer (car (last (split-string text "\n")))))
+        (should (equal (string-trim footer) (concat "RET agenda · " key " keys")))
+        (should (string-prefix-p " [" title))
+        (should (string-suffix-p ">" title))
+        (should (eq (get-text-property 1 'face title) 'help-key-binding))
+        (should (< (string-width footer) calendar-floater--width))))))
+
+(ert-deftest romacs-calendar-floater-vim-uses-the-cards-own-keys ()
+  (require 'romacs-editing-style)
+  (require 'romacs-mode-menu)
+  (let ((style romacs-editing-style))
+    (unwind-protect
+        (progn
+          (romacs-set-editing-style 'vim)
+          (with-temp-buffer
+            (calendar-mode)
+            (let ((text (calendar-floater--text '(12 3 2026) '(12 3 2026) nil t)))
+              (should (string-search "RET agenda · ? keys" text))
+              (should (string-match-p "^ < +December 2026 +>$" text)))))
+      (romacs-set-editing-style style))))
 
 (ert-deftest romacs-calendar-floater-picks-the-day ()
   "RET closes the floater and gives the selected day to `calendar-pick-function'."
@@ -208,6 +245,91 @@ and the months either side."
       (should (equal (romacs-calendar-floater-tests--fields stamp "DTEND;VALUE=DATE") '("20261204")))
       (should (equal (romacs-calendar-floater-tests--fields newline "SUMMARY") '("Line 1\\nLine 2"))))))
 
+(ert-deftest romacs-calendar-floater-menu-keeps-taking-keys ()
+  "Opening the menu returns focus to the workspace, with the day actions still available."
+  (require 'romacs-popup)
+  (romacs-calendar-floater-tests--on (12 3 2026)
+    (save-window-excursion
+      (let ((home (selected-window))
+            (keymap-popup-persistent nil)
+            (romacs-floater-outside-display-function #'ignore)
+            (keymap-popup-backend #'keymap-popup-backend-side-window))
+        (calendar)
+        (set-window-buffer (split-window home) calendar-buffer)
+        (unwind-protect
+            (progn
+              (romacs-popup-take-keys (get-buffer calendar-buffer))
+              (execute-kbd-macro (kbd "?"))
+              (should (eq (selected-window) home))
+              (with-current-buffer (keymap-popup--popup-buffer)
+                (should (string-search "C-SPC  Mark date" (buffer-string)))
+                (should-not (string-search "C-@" (buffer-string))))
+              (execute-kbd-macro (kbd "C-f"))
+              (should (equal (calendar-cursor-to-date) '(12 4 2026)))
+              (should (eq (selected-window) home))
+              (execute-kbd-macro (kbd "?"))
+              (let* ((menu (keymap-popup--popup-buffer))
+                     (at (with-current-buffer menu
+                           (goto-char (point-min))
+                           (1- (search-forward "Next day"))))
+                     (pos (list (get-buffer-window menu) at '(2 . 1) 0)))
+                (execute-kbd-macro (vector (list 'down-mouse-1 pos) (list 'mouse-1 pos))))
+              (should (equal (calendar-cursor-to-date) '(12 5 2026)))
+              (should (eq (selected-window) home)))
+          (keymap-popup-dismiss)
+          (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
+
+(keymap-popup-define romacs-calendar-floater-tests--date-map
+  :group "Day"
+  "f" ("Tomorrow" calendar-forward-day :if (lambda () (derived-mode-p 'calendar-mode)))
+  "z" ("Document only" calendar-backward-day :if (lambda () (not (derived-mode-p 'calendar-mode))))
+  :group ("Week" :if (lambda () (derived-mode-p 'calendar-mode)))
+  "w" ("Next week" calendar-forward-week))
+
+(defun romacs-calendar-floater-tests--menu-move (map key label days &optional hidden)
+  "KEY and a click on LABEL in MAP each move DAYS.  HIDDEN must not move."
+  (require 'romacs-popup)
+  (romacs-calendar-floater-tests--on (12 3 2026)
+    (save-window-excursion
+      (let ((home (selected-window))
+            (romacs-floater-outside-display-function #'ignore)
+            (keymap-popup-backend #'keymap-popup-backend-side-window))
+        (calendar)
+        (set-window-buffer (split-window home) calendar-buffer)
+        (unwind-protect
+            (progn
+              (romacs-popup-take-keys (get-buffer calendar-buffer))
+              (with-current-buffer calendar-buffer (keymap-popup map))
+              (should (eq (selected-window) home))
+              (execute-kbd-macro (kbd key))
+              (should (equal (calendar-cursor-to-date) (list 12 (+ 3 days) 2026)))
+              (with-current-buffer calendar-buffer (keymap-popup map))
+              (let* ((menu (keymap-popup--popup-buffer))
+                     (at (with-current-buffer menu (goto-char (point-min)) (1- (search-forward label))))
+                     (pos (list (get-buffer-window menu) at '(2 . 1) 0)))
+                (execute-kbd-macro (vector (list 'down-mouse-1 pos) (list 'mouse-1 pos))))
+              (when hidden
+                (with-current-buffer calendar-buffer (keymap-popup map))
+                (execute-kbd-macro (kbd hidden)))
+              (should (equal (calendar-cursor-to-date) (list 12 (+ 3 days days) 2026)))
+              (should (eq (selected-window) home)))
+          (keymap-popup-dismiss)
+          (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
+
+(ert-deftest romacs-calendar-floater-menu-checks-conditions-at-the-date ()
+  (let ((map (make-sparse-keymap)))
+    (keymap-set map "f" #'calendar-forward-day)
+    (keymap-popup-attach map '("f" ("Tomorrow" calendar-forward-day
+                                     :if (lambda () (derived-mode-p 'calendar-mode))
+                                     :inapt-if (lambda () (not (derived-mode-p 'calendar-mode))))))
+    (romacs-calendar-floater-tests--menu-move map "f" "Tomorrow" 1)))
+
+(ert-deftest romacs-calendar-floater-menu-item-filter ()
+  (romacs-calendar-floater-tests--menu-move romacs-calendar-floater-tests--date-map "f" "Tomorrow" 1 "z"))
+
+(ert-deftest romacs-calendar-floater-menu-group-filter ()
+  (romacs-calendar-floater-tests--menu-move romacs-calendar-floater-tests--date-map "w" "Next week" 7))
+
 (ert-deftest romacs-calendar-floater-prefix-keys-through-popup ()
   "Prefix bindings (`C-x ]', `C-x [', `g d') run through popup key dispatch;
 an unbound completion (`C-x C-f') dismisses the floater and replays all keys."
@@ -258,7 +380,12 @@ normalizes before updating the floater."
   "Automatic popup dismissal removes hooks and leaves visibility checks side-effect free."
   (romacs-calendar-floater-tests--on (12 3 2026)
     (add-hook 'minibuffer-setup-hook #'calendar-floater--follow-prompt 90)
-    (calendar-floater--keys-ended)
+    (with-current-buffer (calendar-floater--buffer)
+      (setq calendar-floater--hints t)
+      (calendar-floater--draw '(12 3 2026))
+      (should (string-search "RET" (buffer-string)))
+      (calendar-floater--keys-ended)
+      (should-not (string-search "RET" (buffer-string))))
     (should-not (memq #'calendar-floater--follow-prompt minibuffer-setup-hook))
     (when (get-buffer calendar-buffer) (kill-buffer calendar-buffer))
     (should-not (calendar-floater--shown-p))

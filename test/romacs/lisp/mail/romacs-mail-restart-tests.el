@@ -520,4 +520,22 @@ Each time it is back as it was left: unmodified, under its name, sent."
      (should (equal (message-fetch-field "to") "\"'foo@example.org' via List\" <list@example.org>"))
      (should (string-match-p "bar@example\\.net" (message-fetch-field "cc"))))))
 
+;; Red when an error meets a toast that cannot show: a script ends, or its callbacks never run.
+(ert-deftest romacs-mail-a-refusal-in-batch-is-printed-and-answered ()
+  (romacs-mail-test-buffers--excursion
+    (let ((process-environment (cons "XDG_RUNTIME_DIR" process-environment))
+          (romacs-mail--conn nil) (romacs-mail--was-connected nil) (errors nil) (printed nil))
+      (skip-unless (not (eql (user-uid) (file-attribute-user-id (file-attributes "/usr")))))
+      (cl-letf (((symbol-function 'romacs-service-core-private-ancestors) (lambda (&rest _) '("/usr" "/usr/services")))
+                ((symbol-function 'romacs-layer-notify) (lambda (&rest _) (error "Unknown terminal type")))
+                ((symbol-function 'message) (lambda (format &rest args) (unless inhibit-message (push (apply #'format format args) printed)))))
+        (romacs-mail-request "status" nil (lambda (_ err) (push err errors)))
+        (should (length= errors 1))
+        (should (string-search "not owned" (romacs-mail-error-text (car errors))))
+        (should (seq-some (lambda (text) (string-search "not owned" text)) printed))
+        (let ((conn (setq romacs-mail--conn (romacs-mail--conn-make))))
+          (push (list "status" nil (lambda (_ err) (push err errors)) nil) (romacs-mail--conn-queued conn))
+          (romacs-mail--give-up conn "No answer")
+          (should (equal (romacs-mail-error-text (car errors)) "No answer")))))))
+
 ;;; romacs-mail-restart-tests.el ends here

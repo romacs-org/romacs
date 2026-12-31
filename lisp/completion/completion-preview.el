@@ -134,6 +134,8 @@
 
 ;;; Code:
 
+(require 'completion-region)
+
 (defgroup completion-preview nil
   "In-buffer completion preview."
   :group 'completion)
@@ -411,6 +413,7 @@ Completion Preview mode avoids updating the preview after these commands.")
                  completion-preview-overlay-priority)
     (overlay-put completion-preview--overlay 'window (selected-window)))
   (add-text-properties 0 1 '(cursor 1) string)
+  (overlay-put completion-preview--overlay 'revision (buffer-chars-modified-tick))
   (overlay-put completion-preview--overlay 'after-string string)
   (mapc #'face-remap-remove-relative completion-preview--face-remap-cookie-jar)
   (setq completion-preview--face-remap-cookie-jar
@@ -499,11 +502,7 @@ candidates or if there are multiple matching completions and
          (sort-fn (or (completion-metadata-get md 'cycle-sort-function)
                       (completion-metadata-get md 'display-sort-function)
                       completion-preview-sort-function))
-         (all (let (;; This is somewhat redundant since we also specify
-                    ;; non-nil `lazy-highlight' in
-                    ;; `completion-frontend-properties', but we keep it
-                    ;; for compatibility with backends that do not know
-                    ;; about `completion-frontend-properties' yet.
+         (all (let (;; Keep lazy highlighting for backends that ignore frontend properties.
                     (completion-lazy-hilit t)
                     ;; FIXME: This does not override styles prescribed
                     ;; by the completion category via
@@ -536,8 +535,10 @@ candidates or if there are multiple matching completions and
     (and (consp res)
          (not (functionp res))
          (seq-let (beg end table &rest plist) res
-           (or (when-let* ((data (completion-preview--try-table
-                                  table beg end plist)))
+           ;; Output during the lookup can invalidate both bounds and edits.
+           (or (when-let* ((tick (buffer-chars-modified-tick))
+                           (data (completion-preview--try-table table beg end plist))
+                           ((= tick (buffer-chars-modified-tick))))
                  `(,(+ beg (length (car data))) ,end ,plist ,@data))
                (unless (eq 'no (plist-get plist :exclusive))
                  ;; Return non-nil to exclude other capfs.
@@ -597,13 +598,7 @@ suggested candidate remains a valid completion for the text at
 point.  If so, update the preview according the new text at
 point, otherwise hide it."
   (when completion-preview-active-mode
-    ;; We were already showing a preview before this command, so we
-    ;; check if the text before point is still a prefix of the
-    ;; candidate that the preview suggested, and if so we first update
-    ;; existing preview according to the changes made by this command,
-    ;; and only then try to get a new candidate.  This ensures that we
-    ;; never display a stale preview and that the preview doesn't
-    ;; flicker, even with slow completion backends.
+    ;; Keep a matching prefix visible while waiting for the new candidate.
     (let* ((beg (completion-preview--get 'completion-preview-beg))
            (end (max (point) (overlay-start completion-preview--overlay)))
            (sufs (completion-preview--get 'completion-preview-suffixes))
@@ -661,6 +656,10 @@ point, otherwise hide it."
 
 (defun completion-preview--barf-if-no-preview ()
   "Signal a `user-error' if completion preview is not active."
+  (when (and completion-preview-active-mode
+             (not (eql (completion-preview--get 'revision) (buffer-chars-modified-tick))))
+    ;; Both the insertion point and the provider's edits belong to the old text.
+    (completion-preview-active-mode -1))
   (unless completion-preview-active-mode
     (user-error "No current completion preview")))
 
@@ -668,6 +667,10 @@ point, otherwise hide it."
   "Insert the completion candidate that the preview is showing."
   (interactive nil completion-preview-active-mode)
   (completion-preview--barf-if-no-preview)
+  (completion-preview--accept t))
+
+(defun completion-preview--accept (&optional insert)
+  "Finish the current candidate, inserting it first if INSERT is non-nil."
   (let* ((pre (completion-preview--get 'completion-preview-base))
          (end (completion-preview--get 'completion-preview-end))
          (ind (completion-preview--get 'completion-preview-index))
@@ -678,8 +681,9 @@ point, otherwise hide it."
          (aft (completion-preview--get 'after-string))
          (str (concat pre com (nth ind all))))
     (completion-preview-active-mode -1)
-    (goto-char end)
-    (insert-and-inherit (substring-no-properties aft))
+    (when insert
+      (goto-char end)
+      (completion-region--edit end end aft (lambda () (insert-and-inherit (substring-no-properties aft)))))
     (when (functionp efn) (funcall efn str 'finished))))
 
 (defun completion-preview-partial-insert (fun &rest args)
@@ -694,41 +698,27 @@ Beyond moving point, FUN should not modify the current buffer."
   (let* ((end (completion-preview--get 'completion-preview-end))
          (aft (completion-preview--get 'after-string))
          (eoc (+ end (length aft))))
-    ;; Keep region active, if it is already.  This lets commands that
-    ;; call this function interact correctly with `shift-select-mode'.
-    (let ((deactivate-mark nil))
-      ;; Partially insert current completion candidate.
+    ;; Keep the region active for shift selection.
+    (let ((deactivate-mark nil) rollback)
       (catch 'abort-atomic-change
-        (atomic-change-group
-          (let ((change-group (prepare-change-group)))
-            (save-excursion
-              (goto-char end)
-              ;; Temporarily insert the full completion candidate.
-              (insert-and-inherit (substring-no-properties aft)))
-            ;; Set point to the end of the prefix that we want to keep.
-            (apply fun args)
-            (unless (< end (point))
-              ;; Point didn't advance into the completion, so abort change
-              ;; to avoid littering `buffer-undo-list' with a nop entry.
-              (throw 'abort-atomic-change nil))
-            ;; Delete the rest.
-            (delete-region (min (point) eoc) eoc)
-            ;; Combine into one change group.
-            (undo-amalgamate-change-group change-group)))))
-    ;; Cleanup.
+        (unwind-protect
+            (completion-region--edit
+             end end aft
+             (lambda ()
+               (save-excursion
+                 (goto-char end)
+                 (insert-and-inherit (substring-no-properties aft))
+                 (setq rollback t)))
+             (lambda ()
+               (apply fun args)
+               (unless (< end (point)) (throw 'abort-atomic-change nil))
+               (delete-region (min (point) eoc) eoc)
+               (setq rollback nil)))
+          ;; Only our own rollback accounts for a new tick after a failed move.
+          (when (and rollback completion-preview--overlay)
+            (overlay-put completion-preview--overlay 'revision (buffer-chars-modified-tick))))))
     (cond
-     ;; If we kept the entire completion candidate, call :exit-function.
-     ((<= eoc (point))
-      (let* ((pre (completion-preview--get 'completion-preview-base))
-             (ind (completion-preview--get 'completion-preview-index))
-             (all (completion-preview--get 'completion-preview-suffixes))
-             (com (completion-preview--get 'completion-preview-common))
-             (efn (plist-get
-                   (completion-preview--get 'completion-preview-props)
-                   :exit-function)))
-        (completion-preview-active-mode -1)
-        (when (functionp efn) (funcall efn (concat pre com (nth ind all))
-                                       'finished))))
+     ((<= eoc (point)) (completion-preview--accept))
      ;; If we kept anything, update preview overlay accordingly.
      ((< end (point))
       (completion-preview--inhibit-update)
@@ -736,9 +726,7 @@ Beyond moving point, FUN should not modify the current buffer."
                     (point)
                     (completion-preview--propertize-for-mouse
                      (substring aft (- (point) end))))
-                   'completion-preview-end (point)))
-     ;; If we kept nothing, do nothing.
-     )))
+                   'completion-preview-end (point))))))
 
 (defun completion-preview-insert-word (&optional n)
   "Insert the first N words of the current completion preview candidate.
@@ -836,6 +824,7 @@ If N is negative, cycle -N candidates backward.  Interactively, N is the
 prefix argument and defaults to 1."
   (interactive "p" completion-preview-active-mode)
   (when completion-preview-active-mode
+    (completion-preview--barf-if-no-preview)
     (let* ((beg (completion-preview--get 'completion-preview-beg))
            (end (completion-preview--get 'completion-preview-end))
            (all (completion-preview--get 'completion-preview-suffixes))

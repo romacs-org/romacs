@@ -4,7 +4,7 @@
 ;;; Commentary:
 ;; `completion-at-point' in To, Cc and the like asks for a person of the mail
 ;; index, by name or address, and writes them in place of the entry at point.
-;; The daemon answers while its prompt is open, so the draft never waits.
+;; While the daemon answers, typing continues in the draft.
 ;; The addresses of a mail also say which account answers it.
 
 ;;; Code:
@@ -145,25 +145,34 @@ have changed that, and another account is not to send it."
           (skip-chars-backward " \t" origin)
           (cons start (point)))))))
 
-(defun romacs-mail-address--table (names)
-  "A completion table over people's addresses, for a minibuffer.
-NAMES, a hash table, is given the name of each address found."
+(defun romacs-mail-address--candidate (person names entries)
+  (let ((address (gethash "address" person)) (name (gethash "name" person)))
+    (puthash address name names)
+    (if (not entries) address
+      (let ((entry (romacs-mail-address-format name address)))
+        (puthash entry address entries)
+        entry))))
+
+(defun romacs-mail-address--table (names &optional entries)
+  "Record each address's name in NAMES.  With ENTRIES, offer whole
+header entries for insertion, mapped back to addresses for display."
   (let ((typed ""))
     (lambda (string pred action)
       (pcase action
         ('metadata
          `(metadata (category . romacs-mail-address)
+                    (completion-styles romacs-mail-address--style)
                     (display-sort-function . identity)
                     (affixation-function
-                     . ,(lambda (cands) (romacs-mail-find--people-rows cands names typed)))))
+                     . ,(lambda (cands)
+                         (when entries (setq cands (mapcar (lambda (c) (gethash c entries)) cands)))
+                         (romacs-mail-find--people-rows cands names typed)))))
         (`(boundaries . ,_) nil)
         (_
+         (when entries (add-hook 'completion-in-region-mode-hook #'romacs-mail-address--release nil t))
          (setq typed (string-trim string))
-         (let ((all (mapcar (lambda (person)
-                              (let ((address (gethash "address" person)))
-                                (puthash address (gethash "name" person) names)
-                                address))
-                            (romacs-mail-find--people nil typed (current-buffer)))))
+         (let ((all (mapcar (lambda (p) (romacs-mail-address--candidate p names entries))
+                            (romacs-mail-find--people nil typed))))
            (pcase action
              ('nil (if (member string all) t string))
              ('t (if pred (seq-filter pred all) all))
@@ -188,10 +197,34 @@ Return them as a header entry, or the text typed when it names nobody."
                                                  nil nil initial t)))))
     (romacs-mail-address-format (gethash chosen names) chosen)))
 
+(declare-function romacs-complete-at-point "completion-region" (start end table &optional pred))
+
+(defun romacs-mail-address--release ()
+  (unless completion-in-region-mode
+    (remove-hook 'completion-in-region-mode-hook #'romacs-mail-address--release t)
+    (romacs-mail-find-forget-people)))
+
+(defun romacs-mail-address--region (bounds)
+  "Keep lookup and replacement inside the current recipient."
+  (let ((table (romacs-mail-address--table (make-hash-table :test #'equal)
+                                           (make-hash-table :test #'equal)))
+        (completion-extra-properties nil)
+        (completion-in-region-mode-predicate
+         (lambda ()
+           (when-let* ((entry (romacs-mail-address--bounds)))
+             (and (= (car entry) (car completion-in-region--data))
+                  (= (cdr entry) (cadr completion-in-region--data)))))))
+    (completion-in-region (car bounds) (cdr bounds) table)))
+
 (defun romacs-mail-address--complete (bounds)
   "Replace the recipient at BOUNDS if the draft stays unchanged while reading.
 A mail alias before point expands instead.  Return t when done."
-  (unless (expand-abbrev)
+  (cond
+   ((expand-abbrev))
+   ((and (not noninteractive) (display-graphic-p) (eq (current-buffer) (window-buffer))
+         (eq completion-in-region-function #'romacs-complete-at-point))
+    (romacs-mail-address--region bounds))
+   (t
     (let* ((source (current-buffer))
            (tick (buffer-chars-modified-tick))
            (start (car bounds)) (end (cdr bounds))
@@ -203,13 +236,12 @@ A mail alias before point expands instead.  Return t when done."
           (user-error "Draft or recipient changed during completion"))
         (goto-char start)
         (delete-region start end)
-        (insert entry))))
+        (insert entry)))))
   t)
 
 (defun romacs-mail-address-at-point ()
   "Complete a recipient, for `completion-at-point-functions'.
-The answer is a function: only a command that asks to complete opens the
-prompt, never one that looks for a preview."
+Return a function so only an explicit request starts the lookup."
   (when-let* ((bounds (romacs-mail-address--bounds)))
     (lambda () (romacs-mail-address--complete bounds))))
 

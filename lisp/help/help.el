@@ -2096,12 +2096,12 @@ The `temp-buffer-window-setup-hook' hook is called."
         ;; generated, since `temp-buffer-resize-mode' may be enabled.
         (help-window-setup (temp-buffer-window-show (current-buffer)))))))
 
-;; Called from C, on encountering `help-char' when reading a char.
+;; By a question in the minibuffer it is in a card, which moves no window.
 ;; Don't print to *Help*; that would clobber Help history.
 (defun help-form-show ()
   "Display the output of a non-nil `help-form'."
   (let ((msg (eval help-form t)))
-    (if (stringp msg)
+    (if (and (stringp msg) (not (rmc-help-form msg)))
 	(with-output-to-temp-buffer " *Char Help*"
           ;; Use `insert' instead of `princ' so that keys in `help-form'
           ;; are displayed with `help-key-binding' face (bug#77118).

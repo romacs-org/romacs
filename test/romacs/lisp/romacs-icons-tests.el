@@ -133,18 +133,17 @@
 (ert-deftest romacs-icons-completion-rows-take-the-icon-before-their-prefix ()
   (romacs-icons-tests--shown
    (with-temp-buffer
-     (setq-local romacs-complete--metadata '(metadata (category . file)))
      (let* ((rows (list (list "a.el" "> " "") (list "b" "" " note")))
-           (shown (romacs-complete--icons rows)))
+           (shown (romacs-complete--icons rows 'file)))
        (should (equal (mapcar (lambda (row) (substring-no-properties (nth 1 row))) shown)
                       (list (concat (string (romacs-icons-glyph "nf-custom-emacs")) " > ")
                             (concat (string (romacs-icons-glyph "nf-md-file_outline")) " "))))
        ;; The table's own rows are left as they were.
        (should (equal rows '(("a.el" "> " "") ("b" "" " note"))))
        (let ((romacs-icons-surfaces '(dired)))
-         (should (eq (romacs-complete--icons rows) rows)))
+         (should (eq (romacs-complete--icons rows 'file) rows)))
        (dlet ((nerd-icons-completion-mode t))
-         (should (eq (romacs-complete--icons rows) rows)))))))
+         (should (eq (romacs-complete--icons rows 'file) rows)))))))
 
 (ert-deftest romacs-icons-dired-shows-an-icon-before-each-name ()
   (romacs-icons-tests--shown

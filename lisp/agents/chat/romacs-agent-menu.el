@@ -17,7 +17,7 @@
 (require 'romacs-link-commands)
 (require 'romacs-agent-selection)
 (require 'romacs-agent-glyphs)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-working)
 (require 'romacs-agent-log)
 (require 'romacs-agent-log-queue)
@@ -592,7 +592,7 @@ session takes no commands from here, read a file name with media previews."
   "The view menu entry for Markdown link display."
   (concat "Links: " (propertize (if romacs-markdown-link-descriptive "descriptive" "literal") 'face 'bold)))
 
-(keymap-popup-define romacs-agent-menu-map
+(romacs-mode-menu-define-default romacs-agent-menu-map
   "Actions of an agent chat: what waits on you, the turn, what it runs on,
 the session, the view."
   :popup-key "?"

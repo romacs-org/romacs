@@ -29,6 +29,125 @@ keymap.  Formatting and geometry are pure functions from state to strings or
 rectangles; imperative shells apply buffer writes and child-frame updates at
 batch boundaries.
 
+* The UI language
+
+One keymap drives a view.  Each item has one row.
+The main keys live in the pane header.  Press =?= for help.
+A module says what it has.  The shared parts show it.
+
+** Views
+
+- Main actions appear in the header.  Use =romacs-view-keys-register=
+  for hints and =romacs-mode-menu-register= for the menu.
+  Romacs's own views use =romacs-view-keys-register-default= and
+  =romacs-mode-menu-register-default=, so a user's or package's win.
+  From the nearest mode up, what is registered for that mode shows, else what
+  is attached to its own keymap, else ours.
+  A menu of ours on a keymap uses =romacs-mode-menu-annotate-default= or
+  =romacs-mode-menu-define-default=, a prefix's
+  =romacs-mode-menu-register-prefix-default=.
+- Outside column modes, a local =header-line-format= replaces registered hints.
+  Leave it unset or include live hints with =romacs-key-hints=.
+  Where the keys change with what is shown, =romacs-view-keys-after= keeps
+  =? keys= the last to go.
+- The way back, short tab, outcome and =? keys= fit in that order.
+  Even hints marked with =romacs-pane-reserve= go when space runs out.
+- More room restores the name, search, selection, editing state, counts
+  and finally whole shortcuts or header text.
+- Results appear in words.  Put “failed · 1 error” in =mode-line-process=.
+- Each item gets one line and the row at point has a box (=romacs-list-mode=).
+- Headings and prose have no box.  For =romacs-list-select-lines= return a
+  row ID on results and nil elsewhere.
+- An empty view says so in one line (=romacs-list-empty-function=).
+
+#+begin_src emacs-lisp
+(require 'romacs-list)
+(require 'romacs-mode-menu)
+(defun samples-open ()
+  (interactive nil samples-mode)
+  (if-let* ((row (romacs-list-row)))
+      (describe-function (plist-get row :id))
+    (user-error "No sample here")))
+(defvar-keymap samples-mode-map
+  :parent romacs-list-mode-map "RET" #'samples-open
+  "q" #'quit-window "?" #'romacs-mode-menu)
+(keymap-popup-annotate samples-mode-map
+  :description "Samples" :exit-key "C-g" samples-open "Open"
+  romacs-list-next "Next" romacs-list-previous "Previous" quit-window "Quit")
+(defun samples-draw (&optional _refresh)
+  (romacs-list-render (current-buffer) '((:id car) (:id cdr))))
+(define-derived-mode samples-mode romacs-list-mode "Samples"
+  (setq-local romacs-list-redraw-function #'samples-draw
+              romacs-list-line-function
+              (lambda (row width) (romacs-list-cell (symbol-name (plist-get row :id)) width))
+              romacs-list-empty-function (lambda () "No samples yet."))
+  (samples-draw))
+(romacs-mode-menu-register 'samples-mode 'samples-mode-map)
+(romacs-view-keys-register 'samples-mode '((samples-open . "open")))
+(switch-to-buffer (get-buffer-create "*Samples*"))
+(samples-mode)
+#+end_src
+
+** Questions
+
+- Every key that answers is on screen.  Give =read-multiple-choice= a
+  key and a name for each answer, with a description where helpful.
+  Where even the bare keys do not fit, the question names the key that
+  lists them.
+- Nobody confirms what they cannot see.  A question takes the rows it
+  needs, up to half of the frame, and its help has the rest.  A
+  =max-mini-window-height= of the user's own holds.  A cut one keeps its
+  start, its answer keys and the line that asks.  It says how many lines are
+  left out and names the key that shows them.  A name with the property
+  =rmc-name= gives way first.
+  Where that is a string, such as “Locked by”, the help says it before the name.
+  A single-key prompt with display text of its own is shown as given.
+- The question stands alone when the help table on this page shows every
+  choice.  Otherwise the choices stand named beside or below the question.
+  Only when no named form fits do the keys stand alone.
+- A wrong key shows “✗ not a choice” or just “✗” in place at the prompt.
+- Help hangs beside the innermost prompt.  Press =?= to open it and page ahead.
+  It shares one outline with its question, starts with what each key does and
+  repeats nothing that the question says, but for a line cut in its middle.
+  It has all that the question leaves out, on a later page if need be.
+- Help of more than one page ends in its count and the key that turns it,
+  “1/4 · ? next”.  While help shows, the question does not name that key.
+- Say what an answer does to the user's work, in a few words.
+- A menu under a question is dim until the question ends, however it does.
+- Prose wraps to the card's width.  A page never ends inside a choice.
+
+** Lists
+
+- Typing narrows the list in place.  Use =completing-read= for one answer
+  or =completing-read-multiple= for several from the same table.
+- The panel opens on a line boundary where it can.  The prompt stays put
+  as results change and the count stays at the far edge while it fits.
+- “No match” replaces the count only when the search has finished.
+- Each reader hears about a failure once per cause.
+- Long names shift only their own =annotation-function= or =affixation-function=
+  note.  =M-x= cuts the middle of long names to align notes when both ends fit.
+- A space before =…= means whole words were left out.  When the end
+  tells names apart, keep it with =romacs-truncate-middle=.
+- The first row in view keeps its heading if both fit.  Set =group-function=.
+- Paging and scrolling reach both ends without skipping rows.
+
+** Cards at point
+
+- Point and focus stay in the text.  =completion-in-region= keeps the line clear.
+- Cards fit names or widen for notes.  The last row shows the range if it fits.
+- The band means =RET= takes this row.  A mere offer leaves it alone.
+- A trigger such as the composer's slash chooses the first action with
+  =completion-region-offer=.  If no action appeared, Return sends the draft.
+  If a visible choice disappears without an edit to the token, the first
+  Return dismisses the trigger and the next sends.
+- Without a choice, =TAB= takes the first visible row, =C-n= chooses it
+  and =C-p= chooses the row before it, wrapping at the top.
+- The wheel scrolls without making a choice.  A choice disappears with
+  its row and a stale row cannot be taken.
+- When output or a failed search takes away a choice the user made, the
+  next Return only closes the card.  A shell never runs half a line.
+- Escape or =C-g= closes just the card and leaves the text as typed.
+
 * Vim editing with Evil
 
 The welcome screen offers three editing styles. Click a style or press
@@ -311,61 +430,37 @@ A layer that hosts the minibuffer has it as tall as its rows are drawn, zoomed
 text included, and keeps the pixels =romacs-input-room=, a frame parameter
 =(ABOVE . BELOW)=, free around it.
 
+On opening, the completion palette offers the default and recent choices
+first.  =M-x= then favours commands bound in the current mode's map.
+Direct lists and declared sorts keep their order, jumps follow the document,
+files sort by length then name and other tables sort by name.
+
 ** Unified pane headers (=romacs-pane-header=)
 
-Each live root-frame pane displays a native header in GNU's tab-line slot
-(=romacs-pane-header-style=: =pill= by default, =strip=, or =none=) while
-suppressing per-window mode lines.  How buffer-local =header-line-format=
-interacts with the pane header is governed by =romacs-pane-header-header-line=
-(published on the root frame by =romacs-chrome-apply=) and the buffer-local
-override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
-=float=, or =nil=):
+The pane header uses the tab line and replaces the mode line.
+=romacs-pane-header-style= selects =pill= (default), =strip= or =none=.
+For what fits, see [[*Views]].  Set =romacs-pane-header-header-line= globally
+or =romacs-pane-header= in the buffer to place =header-line-format=.
 
-- =embed= *(default)*: the built-in =header-line= segment (priority 85,
-  included in both =romacs-pane-header-segments= and
-  =romacs-pane-header-inactive-segments=) expands the buffer's
-  =header-line-format= into the right side of the pane header — squeezing
-  leading, trailing, and wide spaces, stripping =header-line*= background
-  faces while preserving semantic face runs (dimmed 45% toward the
-  background on inactive panes) and clickable =local-map=s (their
-  =[header-line mouse-1]= bindings answer the pane header's =tab-line=
-  clicks), and when narrow dropping its last whole segments (parted by
-  two spaces or =·=) without =…=, cutting a lone long segment with =…=
-  (a string that knows better names a narrower one as its first
-  character's =romacs-header-narrower=, and that one the next)
-  — and suppresses the separate =header-line= band
-  (=window-header-line-height= returns 0).  A segment list without
-  =header-line= shows no header line there and leaves the tab its usual
-  room.  Beside an embedded header line the whole tab keeps to 48% of the
-  pane, its mode's name kept where both fit.  The tab cuts a file's
-  buffer name in its middle with =…= (keeping its extension) and a
-  special or prose name (=*agent: Romacs*=) at its end, measured in
-  columns, so wide characters (and a wide =…=) fit.
-- =below= *(or buffer-local =t=)*: stacks =header-line-format= as a sub-bar
-  directly below the pane header.  Column-header modes in
-  =romacs-pane-header-column-modes= (=tabulated-list-mode=, =ibuffer-mode=,
-  =proced-mode=, =ruler-mode=) and =org-columns= opt into stacked headers
-  automatically.  In =pill= style, stacked sub-bars paint on the pane's own
-  canvas in =romacs-pane-header-sub= / =romacs-pane-header-sub-inactive=
-  (derived on =romacs-chrome-faces-functions= to >= 5.0:1 active and >= 4.5:1
-  after pane dimming) with a 1 px GPU bottom hairline in
-  =romacs-pane-header-rule=.
-- =replace=: lets =header-line-format= replace the pane header (also used
-  under =romacs-classic-chrome=).
-- =float=: reserves no top bar or header-line row (zero reflow on focus
-  change); while unfocused, paints a compact floating corner pill over the
-  pane body's top left showing =romacs-pane-header-float-segments= (default
-  ='(tab)=, omitting the mode label) in =romacs-pane-header-float= (derived to
-  >= 5.5:1 undimmed and >= 4.8:1 after pane dimming) with a 1 px outline in
-  =romacs-pane-header-float-border= (>= 2.2:1 on the pill), as one
-  contiguous pill whatever its segments (no alignment room), its row
-  measured apart so it never changes other headers' height.  Buffers whose
-  =romacs-pane-header= is =auto= and whose mode derives from one of
-  =romacs-pane-header-float-modes= (=romacs-browser-mode=, =documents-mode=,
-  =image-mode=, =pdf-view-mode=, =doc-view-mode=) float too, through the
-  internal =romacs-pane-header--derived= (=romacs-pane-header-sync-buffer=),
-  which never touches =romacs-pane-header= itself; a browser buffer showing
-  =romacs-browser-show-header-line= does not, so its URL header line embeds.
+- =embed= (default) puts the =header-line= segment on the right, keeping
+  semantic faces and =local-map= clicks while removing the separate band.
+  Give a string a shorter form on its first character with
+  =romacs-header-narrower=, or separate parts with two spaces or =·=.
+  Keep actions clickable with =[header-line mouse-1]= on their local map.
+  Both =romacs-pane-header-segments= and =romacs-pane-header-inactive-segments=
+  need the segment to show the line in both states.
+- =below= (locally also =t=) keeps column labels on a separate line in
+  =romacs-pane-header-sub= over a =romacs-pane-header-rule= hairline.
+  Modes in =romacs-pane-header-column-modes= and Org columns use this.
+  Column labels stay in place as shortcuts leave the tab line.
+- =replace= shows the buffer's header line instead of the pane header.
+- =float= reserves no space and shows =romacs-pane-header-float-segments=
+  in the top left of an unfocused pane, by default just the tab.
+- =auto= lets =romacs-pane-header-sync-buffer= choose for the mode without
+  changing the local option.  Modes in =romacs-pane-header-float-modes=
+  float unless the browser is showing its URL header.
+  Use =romacs-pane-header-float= and =romacs-pane-header-float-border=
+  for the pill and outline.
 
 ** Workspace window, focus and hiding
 
@@ -457,62 +552,24 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
 
 * Visual and interaction invariants
 
-Every Romacs UI surface holds to seven invariants:
-
-1. *Theme face roles only — zero raw hex.*  Surfaces inherit semantic faces
-   (=romacs-layer-glass=, =romacs-layer-glow=, =romacs-popup-*=,
-   =romacs-layer-selection=, =help-key-binding=, =shadow=, =success=, =warning=,
-   =error=).  Elevated input cards derive =romacs-input-surface= on
-   =romacs-chrome-faces-functions= (lifted toward foreground on dark themes,
-   toward white on light themes so a floating card never reads as sunken).
-   Foreground faces drawn on =romacs-input-surface= (=romacs-input-key=,
-   =romacs-input-badge=, =romacs-input-hint=) compute their contrast floor
-   against =romacs-input-surface='s realized background via
-   =romacs-color-legible= (4.5:1 for keys and badges, 3.0:1 for dim hints),
-   never assuming =romacs-popup='s darker glass background.
-2. *Live key hints only.*  UI text names commands, never literal keys.
-   Headers, footers, empty states, and pills resolve keys live from the active
-   keymaps via =romacs-key-hints= or =romacs-key-hint= (=lisp/ui/romacs-key-hint.el=),
-   dropping unbound commands gracefully and normalising =<escape>= to =ESC=.
-   Keys on input glass use =romacs-input-key=; labels use =romacs-input-hint=.
-   Mode-only commands declare =(interactive nil MODE)=.
-3. *Zero window-layout jump.*  Opening, resizing while typing, collapsing to a
-   pill, or dismissing a surface never changes =window-edges= of any root-frame
-   window.  Window-anchored inputs clamp *both* width and height to their
-   owning window's text rectangle (minus insets and borders) so a tall draft
-   in a short lower split never bleeds across the split above it.  The sole
-   exception is an already-open single-line prompt whose anchor shrinks to
-   =:too-small=: it drops its header and clamps 1 editable row to the anchor's
-   root frame so in-progress typed text stays visible instead of discarding
-   work mid-answer.
-4. *Consistent dismissal.*  Both =ESC= (=<escape>=) and =C-g= dismiss or cancel
-   every floating surface.  Where hints show the dismiss key, bind =C-g= to a
-   separate delegating command so =romacs-key-hints= displays =ESC= instead of
-   preferring the shorter =C-g=.  Single-line prompts signal =quit= on cancel
-   (matching =read-string=); multi-line composers hide and collapse to a draft
-   pill when non-empty.
-5. *Clean focus return.*  Non-input popups never steal focus.  An =input= layer
-   takes focus on open (=no-accept-focus nil=, =no-focus-on-map nil=,
-   =cursor-type bar=) and restores focus on close *only* when the input frame
-   still owns focus (or the caller explicitly requests return) — never
-   stealing focus if the user already switched elsewhere — and selects the
-   anchor window only if it is still live and still displays the owner buffer.
-6. *Multi-frame window tracking and teardown.*  Window-anchored surfaces
-   derive their parent frame, character metrics, and clamp bounds from the
-   validated anchor window's top-level frame, never =(selected-frame)=, and
-   hide or destroy their stored frame independently of frame selection.  They
-   follow =window-configuration-change-hook= and =window-size-change-functions=,
-   skip no-op resizes when geometry and rim are unchanged, keep global hooks
-   installed while any live session needs tracking (visible input, visible
-   pill, or hidden session with a pending pill to restore when its owner
-   re-enters a window), and tear down cleanly on owner =kill-buffer-hook=.
-7. *Graceful fallback.*  With =romacs-layer-glass= nil, multi-line composers
-   render as GNU's square 1px child frame, while single-line
-   =romacs-input-read-string= falls back directly to GNU =read-string=.  In
-   =--batch= or non-graphic displays, =romacs-input-read-string= falls back to
-   =read-string= (preserving input-method inheritance and history), and
-   multi-line sessions keep their companion buffer alive without creating child
-   frames so ERT suites run headlessly.
+1. Use theme roles and measure contrast on the surface that carries the
+   text with =romacs-color-legible=, as on =romacs-input-surface= for
+   keys and badges (4.5:1) and dim hints (3:1).  Status colour shows severity.
+2. Keys use =romacs-input-key= on input glass and =romacs-popup-key= elsewhere.
+   Two bindings appear as =k/x= in key popups and =k x label= with
+   =romacs-key-hints=.  Use =romacs-key-hint= in prose to follow live bindings.
+3. No floating surface moves root windows.  If its anchor shrinks too far,
+   =romacs-input= keeps one editable prompt row on the root frame.
+4. Escape and =C-g= cancel prompts or hide composers, keeping nonempty drafts.
+   To show =ESC= in hints, bind =C-g= to a separate command that calls
+   Escape's command, or the hint can show =C-g= instead.
+5. Passive layers leave focus alone, and =romacs-input= restores it only
+   if still held or explicitly requested and the anchor remains valid.
+6. Track the anchor's frame through window and size changes until the
+   last input or pending pill is gone, even if another frame is selected.
+7. With glass off, =romacs-input-read-string= uses =read-string= and a
+   composer uses a square child frame.  In batch the prompt still works
+   and the composer keeps its buffer without a frame.
 
 ** Selecting and pasting
 
@@ -785,24 +842,10 @@ Operations on a =romacs-input-session= struct:
 
 * Consumers
 
-- *Gnosis (=lisp/packages/gnosis/=):* =gnosis--read-string-with-input-method=
-  calls =romacs-input-read-string= with script-detected =:input-method= and a
-  concise prompt/placeholder, while keeping =gnosis--with-bottom-prompt=
-  (=romacs-complete-position 'bottom=) around it so the =read-string= fallback
-  (when =romacs-layer-glass= or =romacs-input-floating= is nil on a graphic
-  display, or in =--batch= tests) still places the completion panel at the
-  bottom instead of over the question.  =gnosis--with-bottom-prompt= likewise
-  remains for =completing-read= and =read-char-choice= prompts.  Long-form
-  =gnosis-agent-eval--read= may attach its disposable response buffer to a
-  =romacs-input-session= on graphic glass displays, keeping the question
-  unsplit above it.
-- *Agent composer (=lisp/agents/chat/romacs-agent-composer.el=):* delegates surface
-  face derivation, child-frame parameters, window-clamped wrapping geometry,
-  header alignment, placeholder overlays, pill lifecycle (including pending
-  draft/action pills across window switches), multi-frame window tracking, and
-  focus return to =romacs-input-session=, keeping only agent-domain concerns
-  (slash commands, permission-mode badges, queue editing, attachments, draft
-  admission).
+Gnosis uses =romacs-input-read-string= with a script-specific input method
+and =gnosis--with-bottom-prompt= to keep fallback prompts below the question.
+The agent composer uses =romacs-input-session= for its draft and pill and
+=completion-region-offer= for actions above the input.
 
 * In-buffer UI kit (=romacs-ui=)
 
@@ -1204,7 +1247,9 @@ red.
 - Text: =romacs-ui-{accent,info,success,warning,error,muted}= (4.5:1;
   muted 3.5:1), for state words and indicators outside a pill.
 - Rules: =romacs-ui-rule= (1.6:1), =romacs-ui-rule-accent= (3:1),
-  =romacs-ui-rule-label= (4.5:1).
+  =romacs-ui-rule-label= targets 4.5:1 or 85% of body text contrast,
+  whichever is lower.  On glass, bold completion group titles keep 4.5:1
+  and the names and input have stronger contrast.
 - Pills: =romacs-ui-pill= (a band off the background, text 7:1, inset a
   pixel all round in the background so pills on adjacent lines stand
   apart) and =romacs-ui-pill-{accent,info,success,warning,error,muted}=

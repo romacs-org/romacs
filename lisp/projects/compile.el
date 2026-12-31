@@ -962,7 +962,7 @@ you may also want to change `compilation-page-delimiter'.")
      (" --?o\\(?:utfile\\|utput\\)?[= ]\\(\\S +\\)" . 1)
      ("^Compilation \\(finished\\).*"
       (0 '(face nil compilation-message nil help-echo nil mouse-face nil) t)
-      (1 compilation-info-face))
+      (1 'compilation-mode-line-exit))
      ("^Compilation \\(exited abnormally\\|interrupt\\|killed\\|terminated\\|segmentation fault\\)\\(?:.*with code \\([0-9]+\\)\\)?.*"
       (0 '(face nil compilation-message nil help-echo nil mouse-face nil) t)
       (1 compilation-error-face)
@@ -2550,11 +2550,9 @@ Runs `compilation-mode-hook' with `run-mode-hooks' (which see).
 	mode-name (or name-of-mode "Compilation"))
   (setq-local page-delimiter compilation-page-delimiter)
   (compilation-setup)
-  ;; Turn off deferred fontifications in the compilation buffer, if
-  ;; the user turned them on globally.  This is because idle timers
-  ;; aren't re-run after receiving input from a subprocess, so the
-  ;; buffer is left unfontified after the compilation exits, until
-  ;; some other input event happens.
+  (romacs-list-select-lines (lambda () (text-property-not-all (point) (pos-eol) 'compilation-message nil)))
+  ;; Process output does not restart idle timers.  Fontify without
+  ;; waiting for another input event after the build exits.
   (setq-local jit-lock-defer-time nil)
   (setq buffer-read-only t)
   (run-mode-hooks 'compilation-mode-hook))

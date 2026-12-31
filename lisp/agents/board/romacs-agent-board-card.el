@@ -199,7 +199,7 @@ pixels.  Nil when no card worth showing fits."
     (romacs-agent-board-card--place
      (list (frame-native-width root) (romacs-chrome-bottom root) (frame-char-width root) (frame-char-height root))
      (list (car (frame-parameter frame 'romacs-popup-drawer)) (car at) (cdr at) (+ (car at) (frame-native-width frame)))
-     (romacs-popup--padding 'card))))
+     (romacs-popup-padding 'card))))
 
 ;;; Showing it
 

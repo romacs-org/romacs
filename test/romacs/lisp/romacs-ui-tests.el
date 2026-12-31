@@ -270,6 +270,7 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
 
 (ert-deftest romacs-ui-row-details-follow-the-muted-face ()
   (dolist (lib '(romacs-services-ui romacs-term-attention)) (require lib))
+  (should (eq (face-attribute 'romacs-services-ready :inherit) 'romacs-ui-success))
   (dolist (face '(romacs-services-stopped romacs-services-builtin romacs-services-detail romacs-term-attention-detail))
     (ert-info ((symbol-name face))
       (should (eq (face-attribute face :inherit) 'romacs-ui-row-muted)))))

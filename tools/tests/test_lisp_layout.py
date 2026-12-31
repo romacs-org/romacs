@@ -74,6 +74,7 @@ DERIVED_LISP = {
     'lisp/completion/romacs-complete.el': VERTICO_SOURCE,
     'lisp/completion/romacs-complete-state.el': VERTICO_SOURCE,
     'lisp/completion/romacs-complete-panel.el': VERTICO_SOURCE,
+    'lisp/completion/romacs-complete-rows.el': VERTICO_SOURCE,
     'lisp/ui/themes/romacs-theme.el': (
         ((';; Portions Copyright (C) 2010-2026 Free Software Foundation, Inc., from\n;; GNU Emacs lisp/color.el', None),),
         ()),

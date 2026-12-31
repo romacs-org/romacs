@@ -269,7 +269,53 @@ impl romacs_vm::LayoutHost for Fonts {
         Ok(measured)
     }
     fn lay_out(&mut self, frame: &romacs_layout_input::FrameSnapshot, columns: &dyn romacs_layout_input::Columns) -> Result<Vec<romacs_vm::WindowEnd>, String> { self.0.lay_out(frame, columns) }
-    fn query(&mut self, view: &dyn romacs_layout_input::TextView, ctx: &romacs_layout_input::WindowCtx<'_>, columns: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply, String> { self.0.query(view, ctx, columns, query) }
+    fn query(&mut self, view: &dyn romacs_layout_input::TextView, ctx: &romacs_layout_input::WindowCtx<'_>, columns: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply, String> {
+        let mut reply = self.0.query(view, ctx, columns, query)?;
+        // A fallback font extending four pixels above the ordinary baseline.
+        if let romacs_layout_input::Reply::RowsBetween(span) = &mut reply {
+            let mut chunks = Vec::new();
+            span.height = 0.0;
+            for row in &mut span.rows {
+                chunks.clear();
+                view.slices(row.start..view.newline_after(row.start, view.bounds().end).unwrap_or(view.bounds().end), &mut chunks);
+                if chunks.iter().any(|part| matches!(part, romacs_layout_input::Slice::Utf8(s) if !s.is_ascii())) {
+                    row.height += 4.0;
+                }
+                row.y = span.height;
+                span.height += row.height;
+            }
+        }
+        Ok(reply)
+    }
+}
+
+#[test]
+fn fallback_height_belongs_only_to_the_rows_using_it() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    eval(&mut vm, "(setq resize-mini-windows t)");
+    for (text, height) in [("書名 title: ", 24), ("Pick: 🙂", 24), ("First line\n書名 title: ", 44), ("Pick: ", 20)] {
+        show(&mut vm, text);
+        assert_eq!(mini(&mut vm).1, height, "{text}");
+    }
+}
+
+#[test]
+fn a_pixel_space_in_the_count_preserves_the_input_cursor() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    let input = "Pick: 🙂";
+    show(&mut vm, input);
+    eval(&mut vm, r#"(with-current-buffer (window-buffer (minibuffer-window))
+        (set-window-point (minibuffer-window) (point-max))
+        (overlay-put (make-overlay (point-min) (point-max)) 'after-string
+          (concat (propertize " " 'cursor t) (propertize " " 'display '(space :width (16))) "1/2")))"#);
+    let frame = vm.frame_snapshot(800, 400).unwrap();
+    let mini = &frame.windows.last().unwrap().snapshot;
+    assert_eq!(mini.point_byte, input.len());
+    assert_eq!(mini.stretches.len(), 1);
+    assert_eq!(mini.stretches[0].byte, input.len() + 1);
+    assert!(matches!(mini.stretches[0].width, romacs_layout_input::StretchWidth::Width { width: 16, .. }));
 }
 
 /// Have the minibuffer's buffer in the font FAMILY.

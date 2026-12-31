@@ -127,11 +127,9 @@ keep defaults or change values to customize the popup appearance."
   :group 'keymap-popup)
 
 (defcustom keymap-popup-persistent nil
-  "When non-nil, the popup stays open after every key press.
-All suffix commands execute and refresh the popup in place.
-Only the exit key and \\`C-g' dismiss it.
-Can also be set per-keymap via the `:persistent' keyword in
-`keymap-popup-define' or `keymap-popup-annotate'."
+  "When non-nil, refresh the popup after actions in its source buffer.
+The exit key, C-g or leaving the buffer dismisses it.  Override per
+keymap with `:persistent' in `keymap-popup-define' or `keymap-popup-annotate'."
   :type 'boolean
   :group 'keymap-popup)
 
@@ -144,11 +142,10 @@ packages that define popups.  Not applied by `keymap-popup-annotate'
   :type 'key
   :group 'keymap-popup)
 
-(defcustom keymap-popup-default-exit-key "q"
-  "Default key to dismiss the popup.
-Used as the fallback when the popup is shown and the keymap stores
-no explicit :exit-key, for both `keymap-popup-define' and
-`keymap-popup-annotate'."
+(defcustom keymap-popup-default-exit-key keymap-popup-cancel-with-q
+  "Fallback when a popup has no explicit :exit-key.
+By default C-g and q both dismiss the popup.  A map using C-g for a
+command keeps that command and shows q.  A custom key replaces both."
   :type 'key
   :group 'keymap-popup)
 
@@ -1191,7 +1188,8 @@ the label's text properties are kept."
              (raw-desc (car drawn)))
     (let* ((inapt (keymap-popup--inapt-active-p entry))
            (type (plist-get entry :type))
-           (desc (if (eq type 'keymap)
+           (cmd (plist-get entry :command))
+           (desc (if (or (eq type 'keymap) (and (symbolp cmd) (get cmd 'keymap-popup-launcher)))
                      (let ((d (concat raw-desc " ›")))
                        (add-face-text-property 0 (length d) 'keymap-popup-submenu t d) d)
                    raw-desc))
@@ -1231,7 +1229,8 @@ the label's text properties are kept."
            (key-width (cl-loop for entry in entries
                                maximize (keymap-popup--key-width (keymap-popup--display-key (plist-get entry :key)))))
            (header (and-let* ((name (car drawn)))
-                     (propertize name 'face (if group-inapt 'keymap-popup-inapt 'keymap-popup-group-header))))
+                     (propertize name 'romacs-grid-heading t
+                                 'face (if group-inapt 'keymap-popup-inapt 'keymap-popup-group-header))))
            (lines (cl-loop for entry in entries
                            when (keymap-popup--render-entry entry prefix-mode key-width)
                            collect it)))
@@ -1256,12 +1255,16 @@ Returns a list of ((col-lines ...) ...) per row, filtering empty groups."
                       row))
           rows))
 
-(defun keymap-popup--pages (rendered-rows rows columns &optional keymap)
-  "RENDERED-ROWS laid out in pages of at most ROWS lines (nil for one
-page) and COLUMNS columns (nil for no limit): a list of pages, each a
-list of lines.  Keep declared rows unless KEYMAP asks for flow."
-  (romacs-grid-pages (apply #'append rendered-rows) rows (or columns most-positive-fixnum)
-                     (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows))))
+(defun keymap-popup--pages (rendered-rows rows columns &optional keymap title)
+  "Fit RENDERED-ROWS in ROWS by COLUMNS, nil meaning unlimited.
+Keep declared rows unless KEYMAP asks for flow.  Omit a lone heading
+that repeats the card's TITLE."
+  (let ((groups (apply #'append rendered-rows)))
+    (when (and title (not (cdr groups)) (equal title (caar groups))
+               (get-text-property 0 'romacs-grid-heading (caar groups)))
+      (setq groups (list (cdar groups))))
+    (romacs-grid-pages groups rows (or columns most-positive-fixnum)
+                       (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows)))))
 
 (defun keymap-popup--render-columns (rendered-rows &optional max-width)
   "RENDERED-ROWS within MAX-WIDTH columns as one popup string."
@@ -1403,31 +1406,29 @@ one path.  Keep all candidates, including unresolved annotation keys."
                               when entry return (cons entry group)))))
 
 (defun keymap-popup--find-entry-by-key (descriptions key-str)
-  "Find the entry matching KEY-STR in DESCRIPTIONS.
-DESCRIPTIONS is a list of rows, each row a list of groups.
-Returns the entry plist, or nil."
+  "Return KEY-STR's entry plist in DESCRIPTIONS, or nil."
   (car (keymap-popup--find-entry-with-group descriptions key-str)))
 
 (defun keymap-popup--keep-popup-p (descriptions key-str)
-  "Return non-nil if KEY-STR should keep the popup open in DESCRIPTIONS.
-True for switches, stay-open suffixes, and :keymap entries with a
-target.  Inapt-key handling is folded into the keep-pred via
-`keymap-popup--inapt-key-p'."
+  "Whether KEY-STR keeps the popup open once past `keymap-popup--inapt-key-p'."
   (and-let* ((entry (keymap-popup--find-entry-by-key descriptions key-str)))
     (or (eq (plist-get entry :type) 'switch)
         (plist-get entry :stay-open)
         (and (eq (plist-get entry :type) 'keymap)
              (plist-get entry :target)))))
 
+(defun keymap-popup--source-buffer (buf)
+  "Where BUF's menu conditions run, even while a floater leaves focus elsewhere."
+  (let ((source (keymap-popup--session-get buf :source)))
+    (if (buffer-live-p source) source (current-buffer))))
+
 (defun keymap-popup--active-descriptions (buf)
   "Return BUF's descriptions resolved against current native bindings."
   (let* ((active (keymap-popup--session-get buf :active))
          (candidates (plist-get active :description-candidates))
-         (source (keymap-popup--session-get buf :source))
          (rows (if candidates
-                   (with-current-buffer (if (buffer-live-p source) source (current-buffer))
-                     (keymap-popup--resolve-descriptions
-                      candidates (plist-get active :keymap)))
+                   (with-current-buffer (keymap-popup--source-buffer buf)
+                     (keymap-popup--resolve-descriptions candidates (plist-get active :keymap)))
                  (plist-get active :descriptions)))
          (controls (delq nil (mapcar (lambda (control) (keymap-popup--key-events (car control)))
                                      (keymap-popup--core-overrides (plist-get active :exit-key))))))
@@ -1445,17 +1446,13 @@ target.  Inapt-key handling is folded into the keep-pred via
          (plist-get group :entries)))))))
 
 (defun keymap-popup--inapt-key-p (buf key-str)
-  "Return non-nil when KEY-STR is currently inapt in BUF's popup.
-Checks both the entry's own :inapt-if and its containing group's;
-group predicates are not merged into the descriptions tree.
-Returns nil when BUF is dead (the popup already closed)."
-  (and (buffer-live-p buf)
-       (pcase-let ((`(,entry . ,group)
-                     (keymap-popup--find-entry-with-group
-                      (keymap-popup--active-descriptions buf) key-str)))
-         (and entry
-              (or (keymap-popup--inapt-active-p entry)
-                  (keymap-popup--inapt-active-p group))))))
+  "Whether KEY-STR's entry or group in BUF is inapt in the source."
+  (when (buffer-live-p buf)
+    (with-current-buffer (keymap-popup--source-buffer buf)
+      (pcase-let ((`(,entry . ,group)
+                   (keymap-popup--find-entry-with-group (keymap-popup--active-descriptions buf) key-str)))
+        (and entry (or (keymap-popup--inapt-active-p entry)
+                       (keymap-popup--inapt-active-p group)))))))
 
 (defun keymap-popup--room (buf window)
   "The room BUF's popup has, (COLUMNS . ROWS): its backend's `:room'
@@ -1527,21 +1524,20 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
          (title (and (or (plist-get (keymap-popup--session-get buf :backend) :title)
                          (and window (zerop (window-mode-line-height window))))
                      (keymap-popup--title buf)))
-         ;; With a title, the exit hint goes right-aligned in its row
-         ;; where the row holds both (the title at least 10 columns, or
-         ;; whole), and the footer is only for paging.
+         ;; Keep the exit beside the title if at least ten columns of the
+         ;; title (or the whole title) fit.  Only paging then needs a footer.
          (hint (and title (keymap-popup--exit-hint buf)))
          (hint (and hint (or (null columns)
                              (>= (- columns 3 (string-width hint)) (min (string-width title) 10)))
                     hint))
+         ;; Reserve title, rule and footer.  Separate the footer only if a line remains.
+         (rows (and (cdr room) (max 1 (- (cdr room) (if title 2 0) 1))))
+         (menu (keymap-popup--active-get buf :keymap))
+         (pages (keymap-popup--pages rendered-rows rows columns menu title))
+         (height (apply #'max (mapcar #'length pages)))
+         (gap (if (and rows (>= height rows)) 0 1))
          (title (and title (romacs-grid-cut title (if columns (- columns (if hint (+ 3 (string-width hint)) 0))
                                                      most-positive-fixnum))))
-         ;; The chrome a page shares its rows with: the title and a blank
-         ;; line, a blank line and the footer.
-         (chrome (+ (if title 2 0) 2))
-         (rows (and (cdr room) (max 1 (- (cdr room) chrome))))
-         (menu (keymap-popup--active-get buf :keymap))
-         (pages (keymap-popup--pages rendered-rows rows columns menu))
          ;; Keep the page across refreshes of the same menu.
          (page (if (eq menu (keymap-popup--session-get buf :page-menu))
                    (min (or (keymap-popup--session-get buf :page) 0) (1- (length pages)))
@@ -1555,8 +1551,7 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
                                (number-sequence 0 (1- (length pages)))))))
     (keymap-popup--set-session buf :page-menu menu :page page :pages (length pages)
                                :size (cons width
-                                           (+ (apply #'max (mapcar #'length pages))
-                                              (if title 2 0) (if footer 2 0))))
+                                           (+ height (if title 2 0) (if footer (1+ gap) 0))))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -1579,8 +1574,8 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
                   "\n"))
         ;; Every page as tall as the tallest, so the footer stays put.
         (insert (string-join (nth page pages) "\n") "\n"
-                (make-string (- (apply #'max (mapcar #'length pages)) (length (nth page pages))) ?\n))
-        (when footer (insert "\n" footer "\n"))
+                (make-string (- height (length (nth page pages))) ?\n))
+        (when footer (insert (make-string gap ?\n) footer "\n"))
         (goto-char (point-min))
         (when window (set-window-start window (point-min)))))
     ;; A draw's record, once its rows are written: what a key acts on.
@@ -1591,10 +1586,8 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
     rendered-rows))
 
 (defun keymap-popup--refresh-buffer (buf descriptions &optional prefix-mode)
-  "Re-render popup BUF with DESCRIPTIONS, refit via backend.
-PREFIX-MODE toggles prefix argument highlighting.  When BUF is
-visible, flow groups within its window's usable text width.  Return
-the rendered columns so an initial display can reflow them unchanged."
+  "Refit BUF to DESCRIPTIONS with PREFIX-MODE highlighting.
+Return the columns for reflow on the first display."
   (keymap-popup--write-rendered
    buf (keymap-popup--rows-to-columns descriptions prefix-mode)))
 
@@ -1716,7 +1709,7 @@ when the whole map has no binding.  Only then remove duplicate keys."
 (defun keymap-popup--hide-side-window (buf)
   "Retire BUF's display, restoring a reused window natively."
   (when-let* ((window (keymap-popup--display-window buf)))
-    (quit-restore-window window 'killing)))
+    (save-selected-window (quit-restore-window window 'killing))))
 
 (defun keymap-popup--fit-frame (frame)
   "Fit FRAME to its buffer's text, and one column wider where its window
@@ -1797,6 +1790,8 @@ Frame parameters are taken from `keymap-popup-child-frame-parameters'."
 (declare-function romacs-popup-room "romacs-popup" (kind))
 (defvar romacs-popup-hints-inhibit)
 (defvar romacs-floater-own-keys)
+(declare-function romacs-floater-takes-keys-p "romacs-floater" (buffer))
+(declare-function romacs-floater-run-command "romacs-floater" (command window &optional help))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
 
 (defun keymap-popup--margins (buf)
@@ -1854,8 +1849,7 @@ wrap: a page is laid out to fit, so a row is a line."
 (defun keymap-popup--fit-layer (buf)
   "Refit BUF's panel to its pages once it shows (its first render runs
 before it does)."
-  (when-let* ((frame (keymap-popup--session-get buf :frame))
-              ((frame-live-p frame)))
+  (when (frame-live-p (keymap-popup--session-get buf :frame))
     (keymap-popup--place-layer buf)))
 
 (defun keymap-popup--hide-layer (buf)
@@ -2125,8 +2119,8 @@ This check runs no predicates or menu filters."
          (buffer-live-p source)
          (window-live-p window)
          (eq (window-buffer window) source)
-         (eq (selected-window) window)
-         (eq (current-buffer) source)
+         (or (keymap-popup--floater-p source)
+             (and (eq (window-buffer) source) (eq (current-buffer) source)))
          (eq wrapper (keymap-popup--active-get buf :wrapper-map)))))
 
 (defun keymap-popup--mouse-current-p (buf wrapper entry)
@@ -2135,20 +2129,21 @@ This check runs no predicates or menu filters."
         (key (plist-get entry :key)))
     (and entry
          (keymap-popup--mouse-owner-p buf wrapper session)
-         (pcase-let ((`(,current . ,group)
-                      (keymap-popup--find-entry-with-group
-                       (keymap-popup--active-descriptions buf) key)))
-           (and (equal entry current)
-                (keymap-popup--if-allows-p current)
-                (keymap-popup--if-allows-p group)
-                (not (keymap-popup--inapt-active-p current))
-                (not (keymap-popup--inapt-active-p group))
-                (keymap-lookup (keymap-popup--active-get buf :keymap) key)
-                (let* ((binding (key-binding (key-parse key)))
-                       (failure (and (symbolp binding)
-                                     (get binding 'keymap-popup--failure))))
-                  (when failure (signal (car failure) (cdr failure)))
-                  (commandp binding))))
+         (with-current-buffer (plist-get session :source)
+           (pcase-let ((`(,current . ,group)
+                        (keymap-popup--find-entry-with-group
+                         (keymap-popup--active-descriptions buf) key)))
+             (and (equal entry current)
+                  (keymap-popup--if-allows-p current)
+                  (keymap-popup--if-allows-p group)
+                  (not (keymap-popup--inapt-active-p current))
+                  (not (keymap-popup--inapt-active-p group))
+                  (keymap-lookup (keymap-popup--active-get buf :keymap) key)
+                  (let* ((binding (key-binding (key-parse key)))
+                         (failure (and (symbolp binding)
+                                       (get binding 'keymap-popup--failure))))
+                    (when failure (signal (car failure) (cdr failure)))
+                    (commandp binding)))))
          ;; Predicates and menu filters can run Lisp; recheck ownership.
          (keymap-popup--mouse-owner-p buf wrapper session))))
 
@@ -2227,6 +2222,7 @@ popup policy apply."
     (let* ((entry (keymap-popup--mouse-entry buf (event-start event)))
            (wrapper (keymap-popup--active-get buf :wrapper-map))
            (epoch (keymap-popup--session-get buf :mouse-epoch))
+           (source (keymap-popup--session-get buf :source))
            (window (keymap-popup--session-get buf :source-window)))
       (pcase (car event)
         ('down-mouse-1
@@ -2236,12 +2232,12 @@ popup policy apply."
          (when (and (keymap-popup--mouse-released-p buf event entry)
                     (not (active-minibuffer-window))
                     (window-live-p window)
-                    (eq (window-buffer window)
-                        (keymap-popup--session-get buf :source))
+                    (eq (window-buffer window) source)
                     (with-selected-window window
                       (keymap-popup--mouse-current-p buf wrapper entry))
                     (eq epoch (keymap-popup--session-get buf :mouse-epoch)))
-           (select-window window)
+           (unless (or (eq source (window-buffer)) (keymap-popup--floater-p source))
+             (select-window window))
            (keymap-popup--mouse-replay buf wrapper entry)))
         (_ (keymap-popup--set-session buf :mouse-press nil))))))
 
@@ -2309,7 +2305,7 @@ recursive edit it opens (a minibuffer) sees none."
       (keymap-popup--set-session buf :reentering nil)
       t)
      ((eq this-command #'keymap-popup--ignore-mouse) t)
-     ((active-minibuffer-window) t)
+     ((plist-get session :suspended-depth) t)
      ((plist-get session :reentering)
       (keymap-popup--set-session buf :reentering nil)
       t)
@@ -2329,15 +2325,30 @@ recursive edit it opens (a minibuffer) sees none."
               (keymap-popup--refuse-inapt buf))
             real-this-command this-command)
       t)
-     ((plist-get session :persistent)
-      ;; Settle presentation before native dispatch, even on failure.
-      (keymap-popup--consume-prefix buf)
-      t)
-     ((and (fboundp 'romacs-floater-spend-click) (romacs-floater-spend-click last-input-event))
+     ((and (not (plist-get session :persistent))
+           (fboundp 'romacs-floater-spend-click) (romacs-floater-spend-click last-input-event))
       (setq this-command #'ignore real-this-command this-command) nil)
-     ((keymap-popup--keep-popup-p (keymap-popup--active-descriptions buf) key-str)
-      (keymap-popup--consume-prefix buf)
-      t))))
+     (t (keymap-popup--prepare-action buf session key-str)))))
+
+(defun keymap-popup--floater-p (source)
+  "Whether SOURCE takes keys without keeping its window selected."
+  (and (fboundp 'romacs-floater-takes-keys-p) (romacs-floater-takes-keys-p source)))
+
+(defun keymap-popup--prepare-action (buf session key)
+  "Direct KEY to SESSION's source.  Return whether its action keeps BUF."
+  (let ((source (plist-get session :source)) (window (plist-get session :source-window))
+        (entry (keymap-popup-entry))
+        (keep (or (plist-get session :persistent)
+                  (keymap-popup--keep-popup-p (keymap-popup--active-descriptions buf) key))))
+    (unless (eq (plist-get entry :type) 'keymap)
+      (when (and entry (not (eq source (window-buffer)))
+                 (window-live-p window) (eq source (window-buffer window)))
+        (if (keymap-popup--floater-p source)
+            (let ((command this-command))
+              (setq this-command (lambda () (interactive) (romacs-floater-run-command command window))))
+          (select-window window)))
+      (when keep (keymap-popup--set-session buf :pending t)))
+    (when keep (keymap-popup--consume-prefix buf) t)))
 
 (defun keymap-popup--keep-live-command-p (buf session)
   "Keep BUF's popup for this command only while SESSION's display lives."
@@ -2390,16 +2401,16 @@ otherwise tears down completely."
                 (keymap-popup--refresh buf))
             (keymap-popup--teardown buf)))))))
 
-(defun keymap-popup--state-for-keymap (keymap &optional label)
-  "Derive navigation state from KEYMAP, using the parent row's LABEL
-as the title when KEYMAP has no description."
+(defun keymap-popup--state-for-keymap (keymap &optional label parent)
+  "Derive KEYMAP's state, defaulting to PARENT's row LABEL and cancel hint."
   (let ((candidates (keymap-popup--collect-descriptions keymap)))
     (keymap-popup--plist-with
      (keymap-popup--make-state
       keymap (keymap-popup--resolve-descriptions candidates keymap)
       (or (keymap-popup--meta keymap 'description) label)
       (or (keymap-popup--meta keymap 'exit-key)
-          keymap-popup-default-exit-key))
+          (keymap-popup--fallback-exit keymap keymap-popup-default-exit-key
+                                       (and parent (keymap-popup--meta (plist-get parent :keymap) 'exit-key)))))
      :description-candidates candidates)))
 
 (defun keymap-popup--resolve-submenu-target (target)
@@ -2418,7 +2429,7 @@ as the title when KEYMAP has no description."
          (label (plist-get (keymap-popup-entry) :description))
          (keymap (keymap-popup--resolve-submenu-target target)))
     (when (eq buf (keymap-popup--popup-buffer))
-      (let ((child (keymap-popup--state-for-keymap keymap label))
+      (let ((child (keymap-popup--state-for-keymap keymap label parent))
             (session (keymap-popup--session-state buf)))
         (when (and (eq buf (keymap-popup--popup-buffer))
                    (eq parent (plist-get session :active)))
@@ -2560,7 +2571,9 @@ binding instead of attempting navigation in the expired popup."
   "Return KEYMAP override for ENTRY in GROUP and BUF, or nil.
 Select the native winning entry from DESCRIPTIONS at lookup time."
   (and-let* ((key (plist-get entry :key))
-             ((keymap-popup--entry-needs-override-p entry group)))
+             ;; Look up :if in the source.  Only the native binding enforces it.
+             ((or (plist-get entry :if) (plist-get group :if)
+                  (keymap-popup--entry-needs-override-p entry group))))
     (cons key
           (list 'menu-item ""
                 (lambda ()
@@ -2574,23 +2587,21 @@ Select the native winning entry from DESCRIPTIONS at lookup time."
                 :filter
                 (lambda (binding)
                   (condition-case err
-                      (pcase-let ((`(,winner . ,owner)
-                                   (keymap-popup--find-entry-with-group
-                                    (keymap-popup--resolve-descriptions descriptions keymap)
-                                    key)))
-                        (cond
-                         ((or (null winner)
-                              (not (keymap-popup--entry-needs-override-p winner owner)))
-                          (keymap-lookup keymap key nil t))
-                         ((and (keymap-popup--if-allows-p owner)
-                               (keymap-popup--if-allows-p winner))
-                          ;; Native dispatch owns remapping, command identities,
-                          ;; disabled commands, macros and repeat.
-                          (if (or (eq (plist-get winner :type) 'keymap)
-                                  (keymap-popup--inapt-active-p owner)
-                                  (keymap-popup--inapt-active-p winner))
-                              binding
-                            (keymap-lookup keymap key nil t)))))
+                      (with-current-buffer (keymap-popup--source-buffer buf)
+                        (pcase-let ((`(,winner . ,owner)
+                                     (keymap-popup--find-entry-with-group
+                                      (keymap-popup--resolve-descriptions descriptions keymap) key)))
+                          (cond
+                           ((or (null winner) (not (keymap-popup--entry-needs-override-p winner owner)))
+                            (keymap-lookup keymap key nil t))
+                           ((and (keymap-popup--if-allows-p owner) (keymap-popup--if-allows-p winner))
+                            ;; Native dispatch owns remapping, command identities,
+                            ;; disabled commands, macros and repeat.
+                            (if (or (eq (plist-get winner :type) 'keymap)
+                                    (keymap-popup--inapt-active-p owner)
+                                    (keymap-popup--inapt-active-p winner))
+                                binding
+                              (keymap-lookup keymap key nil t))))))
                     ((error quit)
                      ;; Lookup must return a binding even on failure (mouse
                      ;; replay still needs its guard).  Never retry a failed
@@ -2664,25 +2675,19 @@ removes the popup display."
 (defun keymap-popup--make-session (keymap &optional active)
   "Derive a popup session for KEYMAP and the current buffer.
 Use ACTIVE instead of deriving the initial navigation state when non-nil."
-  (let ((source-live (list (make-symbol "keymap-popup-source"))))
-    (list :source (current-buffer)
-          :source-window (selected-window)
+  (let ((source-live (list (make-symbol "keymap-popup-source")))
+        (window (or (get-buffer-window (current-buffer) t) (selected-window))))
+    (list :source (current-buffer) :source-window window
+          :origin (window-buffer window)
           :source-live source-live
           :source-retire (lambda () (setcar source-live nil))
-          :mouse-press nil
           :mouse-epoch (make-symbol "mouse-navigation")
           :active (or active (keymap-popup--state-for-keymap keymap))
-          :stack nil
-          :prefix-mode nil
-          :reentering nil
-          :suspended-depth nil
-          :closing nil
           :persistent (pcase (keymap-popup--meta keymap 'persistent)
                         ('yes t)
                         ('no nil)
                         (_ keymap-popup-persistent))
-          :backend (funcall keymap-popup-backend)
-          :persistent-hook nil)))
+          :backend (funcall keymap-popup-backend))))
 
 (defun keymap-popup--init-session (buf session)
   "Install SESSION in BUF and arrange cleanup on buffer death."
@@ -2720,28 +2725,23 @@ Use ACTIVE instead of deriving the initial navigation state when non-nil."
         (keymap-popup--set-active buf :exit-function exit-function)))))
 
 (defun keymap-popup--install-persistent-hook (buf)
-  "Install a self-removing refresh hook for BUF's retained actions."
-  (let ((hook-fn (make-symbol "keymap-popup--persistent-refresh")))
+  "Check for departure after a retained action, never on return from opening BUF."
+  (let ((source (keymap-popup--session-get buf :source))
+        (hook-fn (make-symbol "keymap-popup--persistent-refresh")))
     (fset hook-fn
           (lambda ()
             (condition-case err
-                (if (buffer-live-p buf)
-                    (when (and (not (mouse-event-p last-input-event))
-                               (not (eq this-command #'keymap-popup--ignore-mouse))
-                               ;; Do not retry an already captured failure.
-                               (not (and (symbolp this-command)
-                                         (get this-command 'keymap-popup--failure)))
-                               (or (keymap-popup--session-get buf :persistent)
-                                   (keymap-popup--keep-popup-p
-                                    (keymap-popup--active-descriptions buf)
-                                    (key-description (this-command-keys-vector)))))
-                      (keymap-popup--refresh buf))
-                  (remove-hook 'post-command-hook hook-fn))
-              ((error quit)
-               ;; Qualification and rendering can fail for the first time
-               ;; after an accepted action.  Report without letting Emacs
-               ;; remove the hook, retrying callbacks or reviving a retired BUF.
-               (message "Popup refresh failed: %S" err)))))
+                (let ((session (keymap-popup--session-state buf)))
+                  (cond
+                   ((not session) (remove-hook 'post-command-hook hook-fn))
+                   ((plist-get session :suspended-depth) nil)
+                   ((not (buffer-live-p source)) (keymap-popup--cleanup buf))
+                   ((plist-get session :pending)
+                    (keymap-popup--set-session buf :pending nil)
+                    (if (or (eq (plist-get session :origin) (window-buffer)) (keymap-popup--floater-p source))
+                        (keymap-popup--refresh buf)
+                      (keymap-popup--cleanup buf)))))
+              ((error quit) (message "Popup refresh failed: %S" err)))))
     (keymap-popup--set-session buf :persistent-hook hook-fn)
     (add-hook 'post-command-hook hook-fn)))
 

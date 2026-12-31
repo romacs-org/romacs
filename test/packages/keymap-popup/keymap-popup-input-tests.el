@@ -67,6 +67,23 @@
         (should (string-match-p "First +Second" (buffer-string)))
         (should (string-search "C-g  cancel" (buffer-string)))))))
 
+(ert-deftest keymap-popup-input-short-room-has-no-blank-line-above-the-footer ()
+  "In a room of few rows that line is one more key's."
+  (keymap-popup-input--with-source
+    (dolist (rows '(5 12 13))
+      (let ((map (make-sparse-keymap)) (keys (mapcar #'char-to-string (number-sequence ?a ?t)))
+            (keymap-popup-backend #'keymap-popup-backend-side-window))
+        (dolist (key keys) (keymap-set map key #'ignore))
+        (keymap-popup-attach map (cons :group (cons "Keys" (mapcan (lambda (key) (list key (list (concat "Do " key) #'ignore))) keys)))
+                             :exit-key "C-g" :description "Menu")
+        (cl-letf (((symbol-function 'keymap-popup--room) (lambda (&rest _) (cons 20 rows))))
+          (keymap-popup map))
+        (with-current-buffer (keymap-popup--popup-buffer)
+          (goto-char (point-min))
+          (re-search-forward "^.*1/[0-9]+ ")
+          (should (<= (line-number-at-pos) rows))
+          (should (eq (= rows 13) (string-empty-p (buffer-substring (pos-bol 0) (pos-eol 0))))))))))
+
 (ert-deftest keymap-popup-input-native-prefix-control ()
   (keymap-popup-input--with-source
     (let ((observed nil) (map (make-sparse-keymap)))
@@ -181,6 +198,52 @@
 (ert-deftest keymap-popup-input-different-parent-submenu ()
   (keymap-popup-input--submenu-fallthrough "d"))
 
+(ert-deftest keymap-popup-input-default-exit-and-overrides ()
+  (keymap-popup-input--with-source
+    (let ((map (keymap-popup-input--suffix-map #'ignore nil)))
+      (dolist (key '("C-g" "q"))
+        (keymap-popup map)
+        (with-current-buffer (keymap-popup--popup-buffer)
+          (should (string-search "C-g  cancel" (buffer-string))))
+        (execute-kbd-macro (kbd key))
+        (should-not (keymap-popup--popup-buffer)))
+      ;; Like Window layout below C-x, a default child inherits q as back.
+      (let ((child (define-keymap "q" #'quit-window "a" #'ignore)))
+        (keymap-popup-attach child '("q" ("Quit window" quit-window) "a" ("Action" ignore)))
+        (keymap-popup-attach map (list "w" (list "Windows" :keymap child)))
+        (keymap-popup map)
+        (execute-kbd-macro (kbd "w"))
+        (should (eq (key-binding "q") #'ignore))
+        (execute-kbd-macro (kbd "q q"))
+        (should-not (keymap-popup--popup-buffer)))
+      (keymap-set map "C-g" #'forward-char)
+      (keymap-popup map)
+      (should (eq (key-binding (kbd "C-g")) #'forward-char))
+      (execute-kbd-macro (kbd "q"))
+      (let ((keymap-popup-default-exit-key "x"))
+        (keymap-popup map)
+        (execute-kbd-macro (kbd "x"))
+        (should-not (keymap-popup--popup-buffer))
+        (keymap-popup-attach map '("a" ("Action" ignore)) :exit-key "z")
+        (keymap-popup map)
+        (execute-kbd-macro (kbd "z"))
+        (should-not (keymap-popup--popup-buffer))))))
+
+(ert-deftest keymap-popup-input-single-group-named-by-title ()
+  (keymap-popup-input--with-source
+    (let ((keymap-popup-backend
+           (lambda () (plist-put (keymap-popup-backend-side-window) :title t)))
+          (map (define-keymap "a" #'ignore))
+          (title "Nodes"))
+      (keymap-popup-attach map '(:group "Nodes" "a" ("All" ignore)) :description (lambda () title))
+      (keymap-popup map)
+      (with-current-buffer (keymap-popup--popup-buffer)
+        (should (= (how-many "Nodes" (point-min) (point-max)) 1))
+        (should (string-search "All" (buffer-string)))
+        (setq title "Search")
+        (keymap-popup--refresh (current-buffer))
+        (should (string-search "Nodes" (buffer-string)))))))
+
 (ert-deftest keymap-popup-input-submenu-title-follows-the-drawn-row ()
   (keymap-popup-input--with-source
     (let* ((keymap-popup-backend
@@ -196,13 +259,35 @@
       (keymap-popup root)
       (setq label "Changed since display")
       (let ((buf (keymap-popup--popup-buffer)))
-        (dolist (step '(("d" "Diff +q  back") ("r" "Revision +q  back")
-                        ("q" "Diff +q  back") ("q" "Status +q  cancel")))
+        (dolist (step '(("d" "Diff +C-g  back") ("r" "Revision +C-g  back")
+                        ("q" "Diff +C-g  back") ("q" "Status +C-g  cancel")))
           (execute-kbd-macro (kbd (car step)))
           (keymap-popup--refresh buf)
           (with-current-buffer buf
             (goto-char (point-min))
             (should (looking-at (concat (cadr step) "$")))))))))
+
+(ert-deftest keymap-popup-input-submenu-keeps-the-parent-cancel-hint ()
+  (keymap-popup-input--with-source
+    (let* ((root (make-sparse-keymap))
+           (nodes (keymap-popup-input--suffix-map #'ignore nil))
+           (copy (make-sparse-keymap))
+           (queried nil)
+           (query (lambda () (interactive) (setq queried t))))
+      (keymap-set copy "q" query)
+      (keymap-popup-attach copy (list "q" (list "Query" query)) :exit-key "C-g")
+      (keymap-popup-attach root (list "n" (list "Nodes" :keymap nodes)
+                                      "c" (list "Copy" :keymap copy))
+                           :exit-key keymap-popup-cancel-with-q)
+      (keymap-popup root)
+      (dolist (back '("q" "C-g"))
+        (execute-kbd-macro (kbd "n"))
+        (with-current-buffer (keymap-popup--popup-buffer)
+          (should (string-search "C-g  back" (buffer-string))))
+        (execute-kbd-macro (kbd back))
+        (should (eq root (keymap-popup--active-get (keymap-popup--popup-buffer) :keymap))))
+      (execute-kbd-macro (kbd "c q"))
+      (should queried))))
 
 (ert-deftest keymap-popup-input-child-binding-wins ()
   (keymap-popup-input--with-source
@@ -313,6 +398,81 @@ not run, though it would show now."
       (keymap-popup-input--clean-p)
       (funcall command)
       (should-not (car seen)))))
+
+(ert-deftest keymap-popup-input-cancel-inside-minibuffer ()
+  "C-g dismisses a menu opened from the prompt and leaves the read active."
+  (keymap-popup-input--with-source
+    (let ((map (copy-keymap minibuffer-local-map))
+          (popup (keymap-popup-input--suffix-map #'ignore nil))
+          opened cancelled answer)
+      (keymap-set map "C-c C-p" (lambda () (interactive)
+                                (keymap-popup popup)
+                                (setq opened (keymap-popup--popup-buffer))))
+      (add-hook 'post-command-hook
+                (lambda ()
+                  (when (eq last-command-event ?\C-g)
+                    (setq cancelled (and (active-minibuffer-window)
+                                         (not (keymap-popup--popup-buffer)))))))
+      (local-set-key "b" (lambda () (interactive)
+                           (setq answer (read-from-minibuffer "Text: " nil map))))
+      (execute-kbd-macro (kbd "b x C-c C-p C-g y RET"))
+      (should opened)
+      (should cancelled)
+      (should (equal answer "xy")))))
+
+(ert-deftest keymap-popup-input-open-for-another-window ()
+  "A menu opened in a temporary selection belongs to that view."
+  (keymap-popup-input--with-source
+    (let ((other (split-window)) (map (keymap-popup-input--suffix-map #'forward-char t))
+          (keymap-popup-backend (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
+      (with-temp-buffer
+        (insert "abc")
+        (goto-char (point-min))
+        (set-window-buffer other (current-buffer))
+        (with-current-buffer source
+          (local-set-key "?" (lambda () (interactive)
+                              (with-selected-window other (keymap-popup map))))
+          (execute-kbd-macro (kbd "?"))
+          (should (eq source (window-buffer)))
+          (should (keymap-popup--popup-buffer))
+          (execute-kbd-macro (kbd "a"))
+          (should (= (window-point other) 2)))))))
+
+(ert-deftest keymap-popup-input-hidden-source-keeps-its-menu ()
+  "A menu opened from a hidden buffer can run more than one retained action."
+  (keymap-popup-input--with-source
+    (with-temp-buffer
+      (keymap-popup (keymap-popup-input--suffix-map #'ignore nil :stay-open t))
+      (execute-kbd-macro (kbd "a"))
+      (should (keymap-popup--popup-buffer)))))
+
+(ert-deftest keymap-popup-input-follow-same-buffer-in-another-window ()
+  "A persistent menu acts at the new point after switching windows."
+  (keymap-popup-input--with-source
+    (insert "abc")
+    (goto-char (point-min))
+    (let ((other (split-window-right)))
+      (set-window-point other 2)
+      (keymap-popup (keymap-popup-input--suffix-map #'forward-char t))
+      (execute-kbd-macro (kbd "C-x o a"))
+      (should (eq (selected-window) other))
+      (should (= (point) 3)))))
+
+(ert-deftest keymap-popup-input-closing-a-view-releases-its-keys ()
+  "The next a after ? q belongs to the exposed buffer, even for a retained row."
+  (dolist (persistent '(t nil))
+    (keymap-popup-input--with-source
+      (let ((keymap-popup-persistent persistent)
+            (map (define-keymap "q" #'quit-window "a" #'ignore)))
+        (keymap-popup-attach map (list "q" (list "Close view" #'quit-window :stay-open (not persistent))
+                                      "a" '("Action" ignore)) :exit-key "C-g")
+        (with-temp-buffer
+          (pop-to-buffer (current-buffer) '(display-buffer-pop-up-window (inhibit-same-window . t)))
+          (local-set-key "?" (lambda () (interactive) (keymap-popup map)))
+          (execute-kbd-macro (kbd "? q a"))
+          (should (eq source (window-buffer)))
+          (should (equal "a" (buffer-string)))
+          (keymap-popup-input--clean-p))))))
 
 (ert-deftest keymap-popup-input-reading-press-keeps-drawn-entry ()
   "A row whose command reads the minibuffer still sees its row after the

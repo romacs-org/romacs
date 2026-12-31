@@ -14,6 +14,7 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'vc-ops-core)
 (require 'vc-ops-branch)
 (require 'vc-ops-history)
@@ -22,7 +23,7 @@
 (require 'vc-ops-bisect)
 (require 'vc-rebase)
 
-(keymap-popup-define vc-ops-dispatch-map
+(romacs-mode-menu-define-default vc-ops-dispatch-map
   "Repository"
   :group "History"
   "b" ("Branch" :keymap vc-ops-branch-map)

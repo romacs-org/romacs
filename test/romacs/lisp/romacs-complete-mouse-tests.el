@@ -23,7 +23,7 @@ shown and `entered' counts what RET ran."
                   (romacs-complete-count 5) (romacs-complete-scroll-margin 1)
                   ((symbol-function 'romacs-complete--window-width) (lambda () 40)))
          (cl-labels ((draw ()
-                       (let ((lines (romacs-complete--arrange-candidates)) (shown romacs-complete--candidates))
+                       (let ((lines (romacs-complete--panel-lines)) (shown romacs-complete--candidates))
                          (with-current-buffer rows-buffer
                            (setq romacs-complete--shown shown)
                            (erase-buffer) (apply #'insert lines))))

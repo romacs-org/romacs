@@ -483,5 +483,13 @@ attention."
 (add-hook 'window-selection-change-functions #'romacs-term-attention--on-window-change)
 (add-hook 'window-buffer-change-functions #'romacs-term-attention--on-window-change)
 
+(declare-function romacs-view-keys-register-default "romacs-view-keys" (mode keys &optional menu))
+
+(with-eval-after-load 'romacs-mode-menu
+  (romacs-view-keys-register-default
+   'romacs-term-attention-mode '((romacs-term-attention-visit . "visit")
+                                 (romacs-term-attention-refresh . "refresh")
+                                 (romacs-term-attention-kill . "kill"))))
+
 (provide 'romacs-term-attention)
 ;;; romacs-term-attention.el ends here

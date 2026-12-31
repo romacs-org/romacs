@@ -11,7 +11,8 @@
   (require 'romacs-agent-log)
 
 (require 'romacs-agent-log-test-page)
-  (require 'romacs-agent-menu))
+  (require 'romacs-agent-menu)
+  (require 'romacs-agent-history))
 
 (defmacro romacs-agent-log-thinking-tests--with-chat (&rest body)
   "Run BODY in an agent chat buffer with default summary reasoning display."
@@ -280,6 +281,14 @@
         (draw :type 'tool-output :id "a" :text "six\nseven\n")
         (should-not (string-search "three" (buffer-string)))
         (should (< (point) romacs-agent-log--end))))))
+
+(ert-deftest romacs-agent-history-changes-how-reasoning-shows ()
+  (with-temp-buffer
+    (romacs-agent-history-mode)
+    (setq romacs-agent-log--session (romacs-agent--make :id "tides" :harness 'claude :state 'history))
+    (let ((romacs-agent-log-thinking-display 'full))
+      (call-interactively (key-binding "T"))
+      (should (invisible-p 'romacs-agent-log-thinking-all)))))
 
 (provide 'romacs-agent-log-thinking-tests)
 ;;; romacs-agent-log-thinking-tests.el ends here

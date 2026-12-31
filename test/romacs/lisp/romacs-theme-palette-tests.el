@@ -115,6 +115,15 @@
       (should (romacs-theme--document-hue ink))
       (should (>= (romacs-color-contrast ink bg) 4.5)))))
 
+(ert-deftest romacs-theme-matte-black-buffer-icons-are-not-alarms ()
+  (load-theme 'omarchy-matte-black t t)
+  (let* ((theme (romacs-theme-rows 'omarchy-matte-black))
+         (alarm (alist-get 'error (plist-get theme :palette))))
+    (should (romacs-color-grey-p (romacs-theme-test--fg (plist-get theme :faces) 'success)))
+    (dolist (face '(romacs-icons-magenta romacs-icons-red romacs-icons-yellow romacs-icons-orange))
+      (let ((icon (romacs-theme-test--fg (plist-get theme :faces) face)))
+        (should (or (romacs-color-grey-p icon) (romacs-color-hues-apart-p icon alarm)))))))
+
 (ert-deftest romacs-theme-warning-stays-apart-from-error ()
   ;; Matte Black's yellow is red.  Its terminal yellow must stay that way.
   (let* ((palette (append '((yellow "#b91c1c") (red "#d35f5f") (green "#ffc107")) romacs-theme-test-dark))

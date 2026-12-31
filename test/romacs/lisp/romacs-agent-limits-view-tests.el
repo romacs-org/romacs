@@ -174,7 +174,7 @@ in a private state root: claude2 spent with its token lapsed, claude at
             (should (commandp (keymap-lookup romacs-agent-limits-mode-map key))))
           (should (string-match-p "⏸ paused · checked 2h ago" (buffer-string)))
           (let ((noninteractive nil))
-            (should (string-match-p "check now" (format-mode-line header-line-format nil nil (current-buffer)))))
+            (should (string-match-p "refresh" (format-mode-line header-line-format nil nil (current-buffer)))))
           (advice-add 'romacs-agent-limits--redraw :before (lambda (&rest _) (cl-incf drawn)) '((name . count)))
           (unwind-protect
               (progn

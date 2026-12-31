@@ -32,11 +32,13 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'cl-lib)
 (require 'subr-x)
 (require 'vc)
 (require 'romacs-list)
 (require 'romacs-key-hint)
+(require 'romacs-view-keys)
 
 (require 'vc-change)
 (require 'vc-icon)
@@ -154,17 +156,22 @@ nothing is in flight."
 
 (defun vc-review--header ()
   "The header line: the repository, its trunk as a chip, and what the
-rows hold: worktrees, branches, and those with changes once known."
+rows hold: worktrees, branches, and those with changes once known; then
+the menu's key.  The others are over the rows (`vc-review--hints').  A pane
+without room for all leaves out whole parts between dots, the last first."
   (pcase-let ((`(,worktrees ,branches ,dirty) vc-review--tally))
-    (concat " " (vc-icon-space 'worktree 'vc-review-path)
-            (propertize (abbreviate-file-name (or vc-review--root "")) 'face 'vc-review-path)
-            (propertize "  against " 'face 'vc-review-hint)
-            (vc-icon-space 'vc-branch 'vc-review-chip)
-            (propertize (format " %s " (or vc-review--trunk "...")) 'face 'vc-review-chip)
-            (when worktrees
-              (propertize (concat (format "  %s · %s" (romacs-counted worktrees "worktree") (romacs-counted branches "branch" "branches"))
-                                  (and dirty (format " · %d dirty" dirty)))
-                          'face 'vc-review-hint)))))
+    (romacs-view-keys-after
+     (concat " " (vc-icon-space 'worktree 'vc-review-path)
+             (propertize (abbreviate-file-name (or vc-review--root "")) 'face 'vc-review-path)
+             (propertize " · against " 'face 'vc-review-hint)
+             (vc-icon-space 'vc-branch 'vc-review-chip)
+             (propertize (format " %s " (or vc-review--trunk "...")) 'face 'vc-review-chip)
+             (when worktrees
+               (propertize (concat (format " · %s · %s" (romacs-counted worktrees "worktree") (romacs-counted branches "branch" "branches"))
+                                   (and dirty (format " · %d dirty" dirty)))
+                           'face 'vc-review-hint))
+             (propertize " · " 'face 'vc-review-hint))
+     nil)))
 
 (defun vc-review--live-p (_rows)
   "Whether the banner moves: while the work is read or worktrees asked."
@@ -465,7 +472,7 @@ it no longer has the row's branch and commit out."
   (interactive nil vc-review-mode)
   (vc-status (vc-review--worktree-of (vc-review--row))))
 
-(keymap-popup-define vc-review-work-map
+(romacs-mode-menu-define-default vc-review-work-map
   "This work"
   :group "Land"
   "l" ("Land into the trunk" vc-review-land)
@@ -555,7 +562,7 @@ one this view shows; the list's point goes to its row."
         (dolist (window (get-buffer-window-list (current-buffer) nil t)) (set-window-point window (point)))
         (vc-review--show next)))))
 
-(keymap-popup-define vc-review-change-map
+(romacs-mode-menu-define-default vc-review-change-map
   "This work"
   :group "Land"
   "l" ("Land into the trunk" vc-review-change-land)

@@ -5,8 +5,9 @@
 ;;; Commentary:
 ;; UI text names commands, never keys: a key is looked up in the current
 ;; buffer's active keymaps when the text is drawn, so a hint shows what
-;; the buffer really runs: its own maps (minor modes, local, global), never a
-;; transient map or a map at point, which come and go while a hint shows.  `romacs-key-hints' makes a hint line from
+;; the buffer really runs.  Use minor, local and global maps by default.
+;; A transient UI can name its maps for the life of its own hints.
+;; `romacs-key-hints' makes a hint line from
 ;; commands, `romacs-key-hints-after' one that fits its window;
 ;; `romacs-key-hint' resolves the \\=\\[COMMAND] of a sentence.
 ;; Both keep their result per buffer until its keymaps change, for mode
@@ -29,11 +30,15 @@ workstations, which are bound beside the usual ones.")
 (defvar-local romacs-key-hint--kept nil
   "(GENERATION MAPS . TABLE): this buffer's hints since its keymaps changed.")
 
+(defvar romacs-key-hint-maps nil
+  "Bind to the maps of a transient UI to describe its own keys.")
+
 (defun romacs-key-hint--maps ()
   "The current buffer's own keymaps, in precedence order."
-  (let ((local (current-local-map)) (global (current-global-map)))
-    (nconc (current-minor-mode-maps)
-           (if local (list local global) (list global)))))
+  (or romacs-key-hint-maps
+      (let ((local (current-local-map)) (global (current-global-map)))
+        (nconc (current-minor-mode-maps)
+               (if local (list local global) (list global))))))
 
 (defvar-local romacs-key-hint--generation 0
   "Revision of this buffer's hint cache.")

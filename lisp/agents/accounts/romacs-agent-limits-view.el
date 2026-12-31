@@ -423,5 +423,13 @@ asked again."
     (pop-to-buffer buffer)
     (with-current-buffer buffer (romacs-agent-limits--redraw))))
 
+(declare-function romacs-view-keys-register-default "romacs-view-keys" (mode keys &optional menu))
+
+(with-eval-after-load 'romacs-mode-menu
+  (romacs-view-keys-register-default
+   'romacs-agent-limits-mode '((romacs-agent-limits-refresh . "refresh")
+                               (romacs-agent-limits-open . "open")
+                               (romacs-agent-limits-start . "start"))))
+
 (provide 'romacs-agent-limits-view)
 ;;; romacs-agent-limits-view.el ends here

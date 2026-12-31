@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'dired)
 (require 'image-mode)
 (require 'ibuffer)
@@ -34,7 +35,7 @@
 (declare-function eshell-interrupt-process "esh-proc" ())
 (declare-function eshell-kill-process "esh-proc" ())
 
-(keymap-popup-annotate image-mode-map
+(romacs-mode-menu-annotate-default image-mode-map
   :description "Image"
   :exit-key "C-g"
   :group "View"
@@ -58,7 +59,7 @@
   :parent dired-mode-map
   "C-x C-q" #'dired-toggle-read-only)
 
-(keymap-popup-annotate romacs-menus-dired-map
+(romacs-mode-menu-annotate-default romacs-menus-dired-map
   :description "Dired"
   :exit-key "C-g"
   :group "Navigate & Open"
@@ -93,7 +94,7 @@
   revert-buffer "Refresh listing"
   quit-window "Close view")
 
-(keymap-popup-annotate ibuffer-mode-map
+(romacs-mode-menu-annotate-default ibuffer-mode-map
   :description "Ibuffer"
   :exit-key "C-g"
   :group "Mark & Filter"
@@ -118,7 +119,7 @@
 (defvaralias 'romacs-menus-ibuffer-map 'ibuffer-mode-map
   "Curated menu on the Ibuffer keymap.")
 
-(keymap-popup-annotate diff-mode-map
+(romacs-mode-menu-annotate-default diff-mode-map
   :description "Diff"
   :exit-key "C-g"
   :group "Hunks & Files"
@@ -142,7 +143,7 @@
 (defvaralias 'romacs-menus-diff-map 'diff-mode-map
   "Curated menu on the Diff keymap.")
 
-(keymap-popup-annotate compilation-mode-map
+(romacs-mode-menu-annotate-default compilation-mode-map
   :description "Compilation"
   :exit-key "C-g"
   :group "Errors & Jump"
@@ -162,7 +163,7 @@
 (defvaralias 'romacs-menus-compilation-map 'compilation-mode-map
   "Curated menu on the Compilation keymap.")
 
-(keymap-popup-annotate grep-mode-map
+(romacs-mode-menu-annotate-default grep-mode-map
   :description "Grep"
   :exit-key "C-g"
   :group "Matches & Jump"
@@ -182,7 +183,7 @@
 (defvaralias 'romacs-menus-grep-map 'grep-mode-map
   "Curated menu on the Grep keymap.")
 
-(keymap-popup-annotate occur-mode-map
+(romacs-mode-menu-annotate-default occur-mode-map
   :description "Occur"
   :exit-key "C-g"
   :group "Matches & Jump"
@@ -197,7 +198,7 @@
 (defvaralias 'romacs-menus-occur-map 'occur-mode-map
   "Curated menu on the Occur keymap.")
 
-(keymap-popup-annotate help-mode-map
+(romacs-mode-menu-annotate-default help-mode-map
   :description "Help"
   :exit-key "C-g"
   :group "Navigate & History"
@@ -218,7 +219,7 @@
 (defvaralias 'romacs-menus-help-mode-map 'help-mode-map
   "Curated menu on the Help keymap.")
 
-(keymap-popup-annotate Info-mode-map
+(romacs-mode-menu-annotate-default Info-mode-map
   :description "Info"
   :exit-key "C-g"
   :group "Navigate & Nodes"
@@ -238,7 +239,7 @@
 (defvaralias 'romacs-menus-info-map 'Info-mode-map
   "Curated menu on the Info keymap.")
 
-(keymap-popup-define romacs-menus-eshell-map
+(romacs-mode-menu-define-default romacs-menus-eshell-map
   "Popup for commands from Eshell and its history, prompt, and process maps."
   :description "Eshell"
   :exit-key "C-g"
@@ -258,7 +259,7 @@
   "C-c C-o" ("Delete last output" eshell-delete-output)
   "C-c C-t" ("Truncate buffer" eshell-truncate-buffer))
 
-(keymap-popup-annotate comint-mode-map
+(romacs-mode-menu-annotate-default comint-mode-map
   :description "Shell Interaction"
   :exit-key "C-g"
   :group "History"
@@ -279,7 +280,7 @@
 (defvaralias 'romacs-menus-comint-map 'comint-mode-map
   "Curated menu on the Comint keymap.")
 
-(keymap-popup-annotate log-edit-mode-map
+(romacs-mode-menu-annotate-default log-edit-mode-map
   :description "Commit Message"
   :exit-key "C-g"
   :group "Commit & Abort"
@@ -296,7 +297,7 @@
 (defvaralias 'romacs-menus-log-edit-map 'log-edit-mode-map
   "Curated menu on the Log Edit keymap.")
 
-(keymap-popup-annotate vc-dir-mode-map
+(romacs-mode-menu-annotate-default vc-dir-mode-map
   :description "Version Control"
   :exit-key "C-g"
   :group "Mark & State"

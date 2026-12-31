@@ -24,7 +24,7 @@
 (autoload 'romacs-link-copy "romacs-link-commands" nil t)
 (autoload 'romacs-link-backlinks "romacs-link-commands" nil t)
 (require 'cl-lib)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'documents-store)
 (require 'documents-viewport)
 
@@ -670,7 +670,7 @@ A document no longer at FILE opens where it was opened since
   "<remap> <save-buffer>" #'documents-save-copy "<remap> <write-file>" #'documents-save-copy
   "<down-mouse-1>" #'ignore "<mouse-1>" #'ignore "<drag-mouse-1>" #'ignore "<double-mouse-1>" #'ignore)
 
-(keymap-popup-annotate documents-mode-map
+(romacs-mode-menu-annotate-default documents-mode-map
   :description "Document"
   :exit-key "C-g"
   :group "Pages"

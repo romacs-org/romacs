@@ -572,8 +572,8 @@ string, an overlay."
           (should-not (seq-some (lambda (parameter) (stringp (cdr parameter))) (window-parameters window)))
           (should (eq (buffer-local-value 'header-line-format (window-buffer window)) header-line-format)))))))
 
-;; Defect: a narrow window cut the line where it ended, its context first.
-(ert-deftest romacs-agent-header-gives-up-its-context-last ()
+;; A chat must keep its state ahead of the context share.
+(ert-deftest romacs-agent-header-keeps-state-longer-than-context ()
   (let* ((parts `((chip . "chip") (state . "Working") (mode . "bypass")
                   (workers . ,(propertize "2 subagents · 8 threads live" 'romacs-agent-ui-short "2 sub · 8 thr"))
                   (share . "44%") (elapsed . "3m") (stops . "C-c C-k stops")))
@@ -586,7 +586,7 @@ string, an overlay."
                      "chip  Working  bypass  2 sub · 8 thr  44%%"
                      "chip  Working  bypass  44%%"
                      "chip  Working  44%%"
-                     "chip  44%%"
+                     "chip  Working"
                      "chip")))))
 
 (ert-deftest romacs-agent-header-says-every-harness-s-mode-alike ()

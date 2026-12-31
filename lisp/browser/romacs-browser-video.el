@@ -17,7 +17,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'url-parse)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-browser)
 (require 'romacs-browser-downloads)
 
@@ -79,7 +79,7 @@ auto-download."
   "Prefix keymap for browser video commands (`C-c C-v').")
 (fset 'romacs-browser-video-map romacs-browser-video-map)
 
-(keymap-popup-annotate romacs-browser-video-map
+(romacs-mode-menu-annotate-default romacs-browser-video-map
   :description "Video" :exit-key "C-g" :group "Video"
   romacs-browser-video-download "Download video"
   romacs-browser-video-choose "Choose video and quality"

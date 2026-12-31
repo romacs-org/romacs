@@ -101,9 +101,9 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
         (when (and (eq trigger ?@) (romacs-agent-complete-pending-p state trigger))
           (list (list (concat "@" query) "Indexing files…" #'ignore))))))
 
-(defun romacs-agent-complete-candidates ()
+(defun romacs-agent-complete-candidates (&optional token)
   "Return completion rows for the current draft token."
-  (when-let* ((token (romacs-agent-complete--token))
+  (when-let* ((token (or token (romacs-agent-complete--token)))
               (trigger (cadr token))
               (source (alist-get trigger romacs-agent-complete-sources))
               (session (romacs-agent-complete--session trigger))

@@ -14,11 +14,12 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'vc-ops-core)
 
 ;;;; Fetch and pull
 
-(keymap-popup-define vc-ops-fetch-map
+(romacs-mode-menu-define-default vc-ops-fetch-map
   "Fetch"
   :group "Fetch"
   "f" ("From the upstream's remote" vc-ops-fetch)
@@ -40,7 +41,7 @@ says so."
   (vc-ops-act (vc-ops-root) "Fetching every remote" "fetched every remote" 'ops-fetch '(nil)
               (append '(:all t) (and vc-ops-fetch-prune '(:prune t))) t))
 
-(keymap-popup-define vc-ops-pull-map
+(romacs-mode-menu-define-default vc-ops-pull-map
   "Pull"
   :group "Pull"
   "F" ("From the upstream" vc-ops-pull)
@@ -55,7 +56,7 @@ repository is configured to."
 
 ;;;; Push
 
-(keymap-popup-define vc-ops-push-map
+(romacs-mode-menu-define-default vc-ops-push-map
   "Push"
   :group "Push"
   "P" ("To the upstream, set on first push" vc-ops-push)

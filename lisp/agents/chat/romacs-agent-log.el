@@ -457,11 +457,11 @@ the session."
     (setq romacs-agent-log--thinking-overrides nil)))
 
 (defun romacs-agent-log-toggle-thinking (&optional mode)
-  "Cycle this chat's reasoning display between `summary', `full' and `hide'.
+  "Cycle this transcript's reasoning between `summary', `full' and `hide'.
 When MODE is one of those symbols, set it directly."
   (interactive nil romacs-agent-log-mode)
-  (unless (derived-mode-p 'romacs-agent-log-mode)
-    (user-error "Not in an agent chat buffer"))
+  (unless romacs-agent-log--session
+    (user-error "No agent transcript in this buffer"))
   (let* ((current (or romacs-agent-log--thinking-display romacs-agent-log-thinking-display))
          (next (if (memq mode '(summary full hide)) mode
                  (pcase current ('summary 'full) ('full 'hide) (_ 'summary)))))
@@ -709,11 +709,11 @@ under C-c as well."
   "M-p" #'romacs-agent-log-history-previous
   "M-n" #'romacs-agent-log-history-next)
 
-(declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-menu-registry" (mode target))
 
 (with-eval-after-load 'romacs-mode-menu
-  (romacs-mode-menu-register 'romacs-agent-log-mode
-                             '(romacs-agent-menu . romacs-agent-menu-map)))
+  (romacs-mode-menu-register-default 'romacs-agent-log-mode
+                                     '(romacs-agent-menu . romacs-agent-menu-map)))
 
 (define-derived-mode romacs-agent-log-mode fundamental-mode "Agent"
   "An agent session's chat: its transcript, and below, the composer.

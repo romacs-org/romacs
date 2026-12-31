@@ -13,7 +13,7 @@
                  "Find file other window")))
 
 (ert-deftest romacs-mode-menu-register-and-inheritance ()
-  (let ((romacs-mode-menu--modes (make-hash-table :test 'eq))
+  (let ((romacs-mode-menu--modes (romacs-menu-registry-make))
         (parent-sym (make-symbol "test-parent-mode"))
         (child-sym (make-symbol "test-child-mode")))
     (put child-sym 'derived-mode-parent parent-sym)
@@ -25,6 +25,144 @@
     (with-temp-buffer
       (setq major-mode child-sym)
       (should (eq (romacs-mode-menu--registered-major) 'child-menu-target)))))
+
+(defun romacs-mode-menu-test--opened ()
+  "The keymap that the menu key opens here."
+  (let (menu)
+    (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+      (romacs-mode-menu))
+    menu))
+
+(define-derived-mode romacs-mode-menu-test-packages-mode package-menu-mode "Harbour")
+(define-derived-mode romacs-mode-menu-test-dired-mode dired-mode "Quay")
+
+(ert-deftest romacs-mode-menu-attached-menu-wins-over-ours ()
+  "In its mode and in derived ones, and one registered for the same mode wins."
+  (require 'package)
+  (require 'dired)
+  (dolist (mode '(romacs-mode-menu-test-packages-mode romacs-mode-menu-test-dired-mode))
+    (dolist (attach-to (list (get mode 'derived-mode-parent) mode))
+      (with-temp-buffer
+        (delay-mode-hooks (funcall mode))
+        (setq major-mode attach-to)
+        (use-local-map (copy-keymap (current-local-map)))
+        (keymap-popup-attach (current-local-map) '(:group "Harbour" "x" ("Unload cargo" ignore))
+                             :description "My menu" :exit-key "C-q")
+        (when (eq attach-to mode) (use-local-map (make-composed-keymap nil (current-local-map))))
+        (let ((menu (romacs-mode-menu-test--opened))
+              (romacs-mode-menu--modes (romacs-menu-registry-make)))
+          (should (equal (keymap-popup--meta menu 'description) "My menu"))
+          (should (equal (keymap-popup--meta menu 'exit-key) "C-q"))
+          (should (equal (keymap-popup-command-description menu 'ignore) "Unload cargo"))
+          (romacs-mode-menu-register attach-to (define-keymap "z" #'ignore))
+          (should (eq (keymap-lookup (romacs-mode-menu-test--opened) "z") 'ignore)))))))
+
+(defun romacs-mode-menu-test--check-reload (map library)
+  "Check that loading LIBRARY again writes its menu on MAP, or leaves another."
+  (let ((title (lambda () (keymap-popup--meta (symbol-value map) 'description))) ours)
+    (setq ours (funcall title))
+    (unwind-protect
+        (progn
+          (setf (keymap-popup--meta (symbol-value map) 'description) "Before the edit")
+          (load library nil t)
+          (should (equal (funcall title) ours))
+          (keymap-popup-attach (symbol-value map) '(:group "Harbour" "x" ("Unload cargo" ignore))
+                               :description "My menu" :exit-key "C-q")
+          (load library nil t)
+          (should (equal (funcall title) "My menu"))
+          (should (equal (keymap-popup--meta (symbol-value map) 'exit-key) "C-q"))
+          (should (equal (romacs-mode-menu-test--rows (symbol-value map)) '(ignore))))
+      (keymap-popup-attach (symbol-value map) nil)
+      (load library nil t))
+    (should (equal (funcall title) ours))))
+
+(ert-deftest romacs-mode-menu-attached-menu-stays-when-ours-load ()
+  "Our own is written again, as after an edit of its file."
+  (pcase-dolist (`(,map . ,library)
+                 '((ibuffer-mode-map . "romacs-menus-tools") (romacs-remote-mode-map . "romacs-remote-ui")
+                   (romacs-agent-history-mode-map . "romacs-agent-history")
+                   (romacs-agent-board-mode-map . "romacs-agent-board-mode") (vc-ops-stash-map . "vc-ops-stash")))
+    (require (intern library))
+    (ert-info (library) (romacs-mode-menu-test--check-reload map library))))
+
+;; Red when a new view's menu could take the place of a user's.
+(ert-deftest romacs-mode-menu-ours-are-all-guarded ()
+  "No file of ours but the registry writes a menu on a named keymap itself."
+  (let ((lisp (file-name-directory (directory-file-name (file-name-directory (directory-file-name (file-name-directory (locate-library "romacs-menu-registry.el"))))))))
+    (dolist (file (directory-files-recursively lisp "\\.el\\'" nil (lambda (dir) (not (string-suffix-p "/packages" dir)))))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (ert-info (file)
+          (should-not (re-search-forward "^ *(keymap-popup-\\(annotate\\|define\\|attach\\)[ \n]+[a-z-]+-map\\_>" nil t)))))))
+
+;; Red when a menu for a general mode takes the place of one for a nearer mode.
+(ert-deftest romacs-mode-menu-the-nearest-mode-has-its-menu ()
+  "Ours too, whatever is attached.  In a mode, what is registered comes first."
+  (dolist (lib '(package grep)) (require lib))
+  (pcase-dolist (`(,mode ,parent ,map ,ours) '((package-menu-mode tabulated-list-mode tabulated-list-mode-map "Packages")
+                                               (grep-mode compilation-mode compilation-mode-map "Grep")))
+    (let ((romacs-mode-menu--modes (cons (make-hash-table :test 'equal) (cdr romacs-mode-menu--modes)))
+          (attach (lambda (map title) (keymap-popup-attach map '(:group "Harbour" "x" ("Unload" ignore)) :description title)))
+          (own (symbol-value (intern (format "%s-map" mode)))))
+      (with-temp-buffer
+        (delay-mode-hooks (funcall mode))
+        (let ((title (lambda () (keymap-popup--meta (romacs-mode-menu-test--opened) 'description))) (old (cdr own)) (above (cdr (symbol-value map))))
+          (unwind-protect
+              (progn
+                (romacs-mode-menu-register parent (funcall attach (make-sparse-keymap) "General"))
+                (should (equal (funcall title) ours))
+                (funcall attach (symbol-value map) "Above")
+                (should (equal (funcall title) ours))
+                (funcall attach own "Mine")
+                (should (equal (funcall title) "Mine"))
+                (romacs-mode-menu-register mode (funcall attach (make-sparse-keymap) "Nearest"))
+                (should (equal (funcall title) "Nearest"))
+                (with-temp-buffer
+                  (delay-mode-hooks (funcall parent))
+                  (should (equal (funcall title) "General"))))
+            (setcdr own old) (setcdr (symbol-value map) above)))))))
+
+;; Red when a menu on an ancestor's keymap opens with that map's keys, not this view's.
+(ert-deftest romacs-mode-menu-inherited-menu-has-the-keys-of-the-view ()
+  (dolist (lib '(package compile checkdoc)) (require lib))
+  (pcase-dolist (`(,mode ,above ,command ,key) '((checkdoc-output-mode compilation-mode-map recompile "g")
+                                                 (romacs-mode-menu-test-packages-mode package-menu-mode-map package-menu-describe-package "RET")))
+    (let ((old (cdr (symbol-value above))))
+      (with-temp-buffer
+        (delay-mode-hooks (funcall mode))
+        (let ((own (current-local-map)))
+          (use-local-map (define-keymap :parent own "Z" command key #'ignore)))
+        (unwind-protect
+            (progn
+              (keymap-popup-attach (symbol-value above) (list :group "Harbour" key (list "Unload" command)))
+              (let ((menu (romacs-mode-menu-test--opened)))
+                (should (romacs-mode-menu--local-annotated-p menu))
+                (should (eq (keymap-lookup menu "Z") command))
+                (should (eq (keymap-lookup menu key) #'ignore))))
+          (setcdr (symbol-value above) old))))))
+
+(ert-deftest romacs-mode-menu-registered-prefix-wins-over-ours ()
+  "Whether it is registered before ours load or after ours were shown."
+  (let ((romacs-mode-menu--prefixes (romacs-menu-registry-make))
+        (mine (lambda (label) (keymap-popup-attach (define-keymap "x" #'ignore) `(:group "Harbour" "x" (,label ignore)) :description label)))
+        (title (lambda () (keymap-popup--meta (car (romacs-mode-menu--prefix-keymap "C-x")) 'description))))
+    (with-temp-buffer
+      (romacs-mode-menu-register-prefix "C-x" (funcall mine "Quay"))
+      (load "romacs-mode-menu" nil t)
+      (should (equal (funcall title) "Quay"))
+      (remhash (list (key-parse "C-x")) (car romacs-mode-menu--prefixes))
+      (should (equal (funcall title) "Workspace"))
+      (romacs-mode-menu-register-prefix "C-x" (funcall mine "Pier"))
+      (should (equal (funcall title) "Pier")))))
+
+(ert-deftest romacs-mode-menu-registered-first-stays-after-the-mode-loads ()
+  (require 'romacs-agent-board)
+  (let ((romacs-mode-menu--modes (romacs-menu-registry-make)) (map (define-keymap "z" #'ignore)))
+    (romacs-mode-menu-register 'romacs-agent-board-mode map)
+    (load "romacs-agent-board" nil t)
+    (with-temp-buffer
+      (setq major-mode 'romacs-agent-board-mode)
+      (should (eq (romacs-mode-menu--registered-major) map)))))
 
 (ert-deftest romacs-mode-menu-fallback-groups-local-bindings ()
   (require 'proced)
@@ -85,6 +223,82 @@
     (should (= (get-text-property 7 'romacs-grid-align line) 9))
     (dolist (keys '(("/" "s") ("C-/" "C-_") ("C-c /" "C-c ]") ("RET" "C-/")))
       (should (equal (keymap-popup--display-key (keymap-popup-alias-key keys)) (car keys))))))
+
+(ert-deftest romacs-mode-menu-mail-question-mark-opens-the-users-menu ()
+  (require 'romacs-mail-send)
+  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
+  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode
+                  romacs-mail-show-mode romacs-mail-compose-minor-mode))
+    (ert-info ((symbol-name mode))
+      (with-temp-buffer
+        (let ((compose (eq mode 'romacs-mail-compose-minor-mode))
+              (romacs-mode-menu--modes (romacs-menu-registry-make)) menu)
+          (if compose (progn (message-mode) (romacs-mail-compose-minor-mode 1)) (funcall mode))
+          (romacs-mode-menu-register mode (define-keymap "z" #'ignore))
+          (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+            (call-interactively (key-binding (kbd (if compose "C-c ?" "?")))))
+          (should (eq (keymap-lookup menu "z") 'ignore)))))))
+
+(ert-deftest romacs-mode-menu-mail-keeps-quit-for-the-view ()
+  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
+  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode romacs-mail-show-mode))
+    (with-temp-buffer
+      (funcall mode)
+      (let ((state (keymap-popup--state-for-keymap (romacs-mode-menu-test--opened))))
+        (should-not (keymap-popup--exits-p "q" state))
+        (should (string-search "q  Close view" (keymap-popup--render (plist-get state :descriptions))))))))
+
+(ert-deftest romacs-mode-menu-mail-home-uses-the-headers-keys ()
+  (require 'romacs-mail-home)
+  (with-temp-buffer
+    (romacs-mail-home-mode)
+    (use-local-map (copy-keymap (current-local-map)))
+    (let (menu)
+      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+        (dolist (key '("g" "z"))
+          (unless (equal key "g")
+            (keymap-unset (current-local-map) "g")
+            (keymap-set (current-local-map) key #'romacs-mail-home-refresh))
+          (call-interactively (key-binding "?"))
+          (let* ((state (keymap-popup--state-for-keymap menu))
+                 (text (keymap-popup--render (plist-get state :descriptions)))
+                 (header (romacs-key-hints romacs-mail-home--hints)))
+            (should (equal (plist-get state :docstring) "Mail"))
+            (should (equal (plist-get state :exit-key) "C-g"))
+            (should (string-suffix-p "? keys" header))
+            (should (string-search (concat key " refresh · G sync") header))
+            (should (string-search (concat key "  Refresh") text))
+            (should (string-search "G  Sync" text))
+            (should-not (string-match-p "=  Refresh\\|U  Sync" text))
+            (should (eq (keymap-lookup menu "=") 'romacs-mail-home-refresh))
+            (should (eq (keymap-lookup menu "U") 'romacs-mail-sync))))))))
+
+(defvar calendar-pick-function)
+
+(ert-deftest romacs-mode-menu-calendar-follows-the-date-action ()
+  (require 'calendar-floater)
+  (with-temp-buffer
+    (calendar-mode)
+    (rename-buffer "*Calendar*" t)
+    (use-local-map (copy-keymap (current-local-map)))
+    (keymap-unset (current-local-map) "c")
+    (cl-flet ((card (pick)
+                (let* ((calendar-pick-function pick)
+                       (map (romacs-mode-menu-test--opened))
+                       (state (keymap-popup--state-for-keymap map)))
+                  (should (equal (plist-get state :docstring) "Calendar"))
+                  (should (equal (plist-get state :exit-key) "C-g"))
+                  (keymap-popup--render (plist-get state :descriptions)))))
+      (let ((plain (card #'calendar-floater-agenda)))
+        (should (string-search "RET  Agenda for this day" plain))
+        (should (string-search "Previous month" plain))
+        (should-not (string-search "Pick date" plain)))
+      (should-not (string-search "RET" (card nil)))
+      (should-not (string-search "RET" (card #'ignore)))
+      (keymap-set (current-local-map) "c" #'org-calendar-goto-agenda)
+      (let ((picker (card #'identity)))
+        (should (string-search "RET  Pick date" picker))
+        (should (string-search "c  Agenda from this day" picker))))))
 
 (ert-deftest romacs-mode-menu-leads-with-the-header-key ()
   (require 'proced)
@@ -162,6 +376,149 @@
       (romacs-mode-menu--prefix-quit)
       (condition-case nil (call-interactively this-command) (quit nil))
       (should-not (region-active-p)))))
+
+(defun romacs-mode-menu-test--commands (map)
+  "The commands MAP's typed keys run, those under its prefixes too."
+  (mapcan (pcase-lambda (`(_ _ _ _ ,binding))
+            (if (keymapp binding) (romacs-mode-menu-test--commands binding) (list binding)))
+          (romacs-mode-menu--collect-entries map)))
+
+(declare-function recentf-digit-shortcut-command-name "recentf" (n))
+
+(defun romacs-mode-menu-test--rows (menu)
+  "The commands MENU names, those of its submenus too."
+  (cl-loop for group in (apply #'append (keymap-popup--collect-descriptions menu))
+           append (cl-loop for entry in (plist-get group :entries)
+                           for target = (plist-get entry :target)
+                           append (if target (romacs-mode-menu-test--rows target)
+                                    (list (plist-get entry :command))))))
+
+(ert-deftest romacs-mode-menu-vc-status-keeps-quit-for-the-view ()
+  (require 'vc-status)
+  (with-temp-buffer
+    (use-local-map vc-status-mode-map)
+    (setq major-mode 'vc-status-mode)
+    (let ((state (keymap-popup--state-for-keymap (romacs-mode-menu-test--opened))))
+      (should (equal (plist-get state :exit-key) "C-g")))))
+
+(ert-deftest romacs-mode-menu-written-gnosis-menus ()
+  "Each view has a titled card.  Both cancel keys leave its source alone."
+  (mapc #'require '(gnosis-dashboard gnosis-study gnosis-export-import gnosis-review gnosis-agent-review))
+  (dolist (mode '(gnosis-dashboard-mode gnosis-dashboard-nodes-mode gnosis-dashboard-tags-mode
+                  gnosis-dashboard-themata-mode gnosis-dashboard-weak-mode gnosis-import-diff-mode
+                  gnosis-agent-review-summary-mode gnosis-review-summary-mode gnosis-study-mode))
+    (ert-info ((symbol-name mode))
+      (with-temp-buffer
+        (setq major-mode mode)
+        (use-local-map (symbol-value (intern (format "%s-map" mode))))
+        (let* ((menu (romacs-mode-menu-test--opened))
+               (state (keymap-popup--state-for-keymap menu))
+               (exit (plist-get state :exit-key))
+               (wrapper (keymap-popup--build-wrapper-map menu (plist-get state :descriptions)
+                                                         (current-buffer) exit)))
+          (should (eq menu (current-local-map)))
+          (should (length> (keymap-popup--resolve-description (plist-get state :docstring)) 0))
+          (should (equal exit "C-g"))
+          (dolist (key '("C-g" "q"))
+            (should (eq (keymap-lookup wrapper key) 'ignore))
+            (should (keymap-popup--exits-p key state))))))))
+
+(ert-deftest romacs-mode-menu-written-menus-are-whole ()
+  "A written menu names each available command in the words its header uses."
+  (pcase-dolist (`(,mode ,feature . ,unnamed)
+                 '((package-menu-mode package) (romacs-remote-mode romacs-remote-ui)
+                   (recentf-dialog-mode recentf 0 2 3 4 5 6 7 8 9) ; The list shows these.
+                   (vc-log-graph-mode vc-log-graph) (vc-reflog-mode vc-reflog) (vc-review-mode vc-review)
+                   (vc-change-mode vc-change) (debugger-mode debug) (backtrace-mode backtrace)
+                   (romacs-agent-limits-mode romacs-agent-limits-view)
+                   (romacs-term-attention-mode romacs-term-attention)
+                   (romacs-services-mode romacs-services-ui)
+                   (romacs-pass-menu-mode romacs-pass-menu)
+                   (romacs-authenticator-mode romacs-authenticator)
+                   (romacs-agent-history-mode romacs-agent-history)))
+    (require feature)
+    (with-temp-buffer
+      (delay-mode-hooks (funcall mode))
+      (let* ((menu (romacs-mode-menu-test--opened))
+             (rows (romacs-mode-menu-test--rows menu))
+             (bound (seq-filter (lambda (command) (where-is-internal command (list (current-local-map)) t))
+                                (romacs-mode-menu-test--commands (current-local-map)))))
+        (ert-info ((symbol-name mode))
+          (should (romacs-mode-menu--registered-major))
+          (when (and (eq mode 'backtrace-mode) (zerop (recursion-depth)))
+            (setq bound (remq 'abort-recursive-edit bound)))
+          ;; A short hint such as "eval" can stand for "Evaluate expression".
+          (pcase-dolist (`(,command . ,hint) (romacs-view-keys--current))
+            (when-let* ((label (keymap-popup-command-description menu command))
+                        (word (car (split-string hint "[ /]"))))
+              (ert-info ((symbol-name command))
+                (should (string-match-p (concat "\\b" (regexp-quote word)) (downcase label))))))
+          (should-not (seq-difference rows bound))
+          (should-not (seq-difference bound (append (mapcar #'recentf-digit-shortcut-command-name unnamed)
+                                                    rows))))))))
+
+(ert-deftest romacs-mode-menu-filter-follows-rebound-keys ()
+  "Each filter stays in the menu, under the key it has now."
+  (require 'package)
+  (pcase-dolist (`(,keys . ,rows)
+                 '((nil ("/" . 10))
+                   (("C-c n") ("/ d" . "Filter: Description") ("C-c n" . "Filter: Name"))
+                   (("Z") ("Z" . "Filter: Name"))
+                   ;; None opens a menu at a key that others are deeper under, nor at two.
+                   (("C-c n" "C-c d" "C-c z a" "C-c z k") ("C-c n" . "Filter: Name") ("C-c z a" . "Filter: Archive"))
+                   (("C-c z n" "C-c z d") ("C-c z n" . "Filter: Name") ("/ a" . "Filter: Archive"))
+                   ;; The menu has keys of its own.
+                   (("C-c C-v" "C-c C-n") ("C-c C-v" . "Filter: Name"))
+                   (("/ C-v") ("/ C-v" . "Filter: Name"))))
+    (with-temp-buffer
+      (package-menu-mode)
+      (use-local-map (copy-keymap (current-local-map)))
+      (let ((old (list "/ n" "/ d" "/ a" "/ k")) (all (romacs-mode-menu-test--rows (romacs-mode-menu-test--opened))))
+        (local-set-key (kbd "/") (copy-keymap (key-binding "/")))
+        (dolist (key keys)
+          (let ((from (pop old)))
+            (keymap-local-set key (key-binding (kbd from)))
+            (keymap-local-unset from t)))
+        (let* ((menu (romacs-mode-menu-test--opened))
+               (entries (make-hash-table :test 'equal)))
+          (dolist (entry (keymap-popup--flatten-with-groups
+                          (keymap-popup--resolve-descriptions (keymap-popup--collect-descriptions menu) menu)))
+            (puthash (plist-get entry :key) entry entries))
+          (should-not (seq-difference all (romacs-mode-menu-test--rows menu)))
+          ;; What opening it does with the rows.
+          (let ((state (keymap-popup--state-for-keymap menu)))
+            (should (keymapp (keymap-popup--build-wrapper-map menu (plist-get state :descriptions)
+                                                              (current-buffer) (plist-get state :exit-key)))))
+          (pcase-dolist (`(,key . ,shown) rows)
+            (let ((entry (gethash key entries)))
+              (ert-info ((format "%s after %s" key keys))
+                (should (equal shown (if (stringp shown) (plist-get entry :description)
+                                       (length (romacs-mode-menu-test--rows (plist-get entry :target))))))))))))))
+
+(ert-deftest romacs-mode-menu-packages-on-a-short-frame ()
+  (with-temp-buffer
+    (package-menu-mode)
+    (let* ((map (romacs-mode-menu-test--opened))
+           (state (keymap-popup--state-for-keymap map))
+           (rows (keymap-popup--rows-to-columns (plist-get state :descriptions)))
+           (pages (keymap-popup--pages rows 8 53 map)))
+      (should (<= (length pages) 3))
+      (should (seq-some (lambda (page)
+                          (let ((text (string-join page "\n")))
+                            (and (string-search "Mark to install" text) (string-search "Execute" text))))
+                        pages))
+      (dolist (page (keymap-popup--pages rows 4 33 map))
+        (should (member (string-trim (car page)) '("Open" "Mark" "Show" "List")))))))
+
+(ert-deftest romacs-mode-menu-log-shows-launchers ()
+  (require 'vc-log-graph)
+  (with-temp-buffer
+    (vc-log-graph-mode)
+    (let* ((map (romacs-mode-menu-test--opened))
+           (text (keymap-popup--render (plist-get (keymap-popup--state-for-keymap map) :descriptions))))
+      (should (string-search "Branch ›" text))
+      (should (string-search "Search ›" text))
+      (should-not (string-search "Refresh log ›" text)))))
 
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
@@ -248,7 +605,7 @@
       (should-not this-command))))
 
 (ert-deftest romacs-mode-menu-curated-prefix-renders-grouped-pages ()
-  (let ((romacs-mode-menu--prefixes (make-hash-table :test 'equal))
+  (let ((romacs-mode-menu--prefixes (romacs-menu-registry-make))
         (prefix-map (make-sparse-keymap)))
     (keymap-set prefix-map "f" #'find-file)
     (keymap-set prefix-map "b" #'switch-to-buffer)
@@ -275,8 +632,8 @@
           (should (string-search "Switch buffer" text)))))))
 
 (ert-deftest romacs-mode-menu-strips-prefix-from-mode-map ()
-  (let ((romacs-mode-menu--modes (make-hash-table :test 'eq))
-        (romacs-mode-menu--prefixes (make-hash-table :test 'equal))
+  (let ((romacs-mode-menu--modes (romacs-menu-registry-make))
+        (romacs-mode-menu--prefixes (romacs-menu-registry-make))
         (mode-map (make-sparse-keymap))
         (test-mode (make-symbol "test-strip-mode")))
     (keymap-set mode-map "C-c C-t" #'forward-word)
@@ -414,8 +771,8 @@
     (should-not (string-search "<keymap-popup>" all))))
 
 (ert-deftest romacs-mode-menu-omits-shadowed-menu-key-from-prefix ()
-  (let ((romacs-mode-menu--modes (make-hash-table :test 'eq))
-        (romacs-mode-menu--prefixes (make-hash-table :test 'equal))
+  (let ((romacs-mode-menu--modes (romacs-menu-registry-make))
+        (romacs-mode-menu--prefixes (romacs-menu-registry-make))
         (mode-map (make-sparse-keymap))
         (test-mode (make-symbol "test-shadow-mode"))
         (was-on romacs-mode-menu-mode))

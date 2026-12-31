@@ -240,7 +240,7 @@ fn pill_and_strip_differ_only_in_their_marks() {
 #[test]
 fn a_click_finds_the_headers_string() {
     let mut vm = two_panes("pill");
-    eval(&mut vm, "(setq diagnostics (propertize \"E2\" 'local-map (make-sparse-keymap) 'help-echo \"Errors\"))");
+    eval(&mut vm, "(setq diagnostics (concat \"  \" (propertize \"E2\" 'local-map (make-sparse-keymap) 'help-echo \"Errors\")))");
     eval(&mut vm, "(setq romacs-pane-header-segments '(tab right-align (diagnostics :var diagnostics) vc))");
     eval(&mut vm, "(with-selected-window w1 (setq-local vc-mode (propertize \" Git:main\" 'local-map (make-sparse-keymap))))");
     let header = header_of(&mut vm, "w1").unwrap();
@@ -1180,7 +1180,7 @@ fn a_tab_with_no_header_line_segment_keeps_its_room() {
 const WIDTH_60: u32 = 630;
 
 /// A header line too long for its room drops its last whole segments, no
-/// `…`; a special buffer's prose name is cut at its end, its start kept.
+/// `…`; a special buffer's name keeps both ends.
 #[test]
 fn a_cut_header_line_drops_whole_segments() {
     let mut vm = session("pill");
@@ -1189,7 +1189,7 @@ fn a_cut_header_line_drops_whole_segments() {
         (setq-local mode-name \"Agent\" header-line-format \"✦ gemini-4-neon · high  bypass  39%%  24s · C-c TAB stops\"))");
     let header = vm.frame_snapshot(WIDTH_52, 876).unwrap().pane_headers.unwrap().headers.remove(0);
     let tab = header.marks.segments.iter().find(|s| s.name == "tab").unwrap();
-    assert_eq!(&header.text.utf8[tab.bytes.clone()], " *agent: Romacs Status… ", "{:?}", header.text.utf8);
+    assert_eq!(&header.text.utf8[tab.bytes.clone()], " *agent: Rom…tatus Bar* ", "{:?}", header.text.utf8);
     assert_eq!(embedded(&header).as_deref(), Some("✦ gemini-4-neon · high"), "{:?}", header.text.utf8);
 }
 

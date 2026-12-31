@@ -25,6 +25,44 @@
                     (should (equal (buffer-string) before)))))
             (when (get-buffer name) (kill-buffer name))))))))
 
+;; Red when an edit in Occur joins two lines, whose text then goes to one of them.
+;; What is copied out of the buffer is not protected with it.
+(ert-deftest occur-edit-keeps-lines-apart ()
+  (let ((source (generate-new-buffer "source")) (text "hit first\ntail second\nhit third\ntail fourth\n"))
+    (unwind-protect
+        (save-window-excursion
+          (with-current-buffer source (insert text) (occur "hit .*\ntail .*"))
+          (with-current-buffer "*Occur*"
+            (occur-edit-mode)
+            (goto-char (point-min)) (search-forward "1:")
+            (should-error (upcase-region (point) (search-forward "tail")) :type 'text-read-only)
+            (dolist (row '("first" "second"))
+              (goto-char (point-min)) (search-forward row)
+              (should-error (delete-char 1) :type 'text-read-only))
+            (goto-char (point-min)) (search-forward "1:hit") (insert "s")
+            (end-of-line) (insert "!")
+            (occur-cease-edit)
+            (should-not (get-text-property (pos-eol) 'read-only)))
+          (should (equal (with-current-buffer source (buffer-string))
+                         "hits first!\ntail second\nhit third\ntail fourth\n")))
+      (kill-buffer source)
+      (when (get-buffer "*Occur*") (kill-buffer "*Occur*")))))
+
+;; Red when the row of a blank line can be joined to the next.
+(ert-deftest occur-edit-keeps-a-blank-line-apart ()
+  (let ((source (generate-new-buffer "source")))
+    (unwind-protect
+        (save-window-excursion
+          (with-current-buffer source (insert "one\n\nthree\n") (occur "^"))
+          (with-current-buffer "*Occur*"
+            (occur-edit-mode)
+            (goto-char (point-min)) (search-forward "2:")
+            (should-error (delete-char 1) :type 'text-read-only)
+            (search-forward "three") (insert "!"))
+          (should (equal (with-current-buffer source (buffer-string)) "one\n\nthree!\n")))
+      (kill-buffer source)
+      (when (get-buffer "*Occur*") (kill-buffer "*Occur*")))))
+
 (ert-deftest occur-empty-match-boundaries ()
   "An empty match cannot start a row beyond the searched lines."
   (with-temp-buffer

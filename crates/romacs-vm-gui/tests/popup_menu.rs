@@ -83,9 +83,10 @@ fn popup_menus_answer_as_menu_c_does() {
         report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "n\r\r"));
         report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "n\rp\rp\r"));
         report.push(probe(&mut vm, "(x-popup-dialog t '(\"Really?\" (\"Yes\" . yes) nil (\"No\" . no)))", "n"));
-        // What the user reads, as the minibuffer has it.
+        // What the user reads, as the minibuffer has it, but for the room at its end.
         printed(&mut vm, "(progn (setq menu-probe-asked nil) (add-hook 'minibuffer-setup-hook
-            (lambda () (push (buffer-substring-no-properties (point-min) (point-max)) menu-probe-asked))))");
+            (lambda () (push (string-trim-right (string-replace \"\\u00a0\" \" \" (buffer-substring-no-properties (point-min) (point-max))))
+                             menu-probe-asked))))");
         for (ask, answer) in [
             ("(y-or-n-p \"Overwrite it?\")", "n"),
             ("(map-y-or-n-p \"Save %s? \" #'ignore '(\"one\") '(\"file\" \"files\" \"save\") '((?! ignore \"look at it\")))", "n"),
@@ -115,11 +116,11 @@ fn popup_menus_answer_as_menu_c_does() {
         "None (beta beta)",
         "None (alpha alpha)",
         "None (no nil)",
-        r#"None (nil nil) ("Overwrite it? (y) Yes  (n) No ")"#,
-        r#"None (0 nil) ("Save one? (y) Yes  (n) No  (!) Look At It  (s) Save This But No More  (a) Save All Files  (f) No For All ")"#,
-        r#"None ("later" nil) ("Recover it? (y) Yes  (n) No  (w) Later  (?) Help ")"#,
-        r#"None (115 nil) ("Connect? (a) Always  (s) Session Only ")"#,
-        r#"None (cancel nil) ("Unsaved (c) Close  (s) Save All  (a) Cancel ")"#,
+        r#"None (nil nil) ("Overwrite it?  y Yes · n No")"#,
+        r#"None (0 nil) ("Save one?  y Yes · n No · ! Look At It · s Save This But No More · a Save All Files · f No For All")"#,
+        r#"None ("later" nil) ("Recover it?  y Yes · n No · w Later · ? Help")"#,
+        r#"None (115 nil) ("Connect?  a Always · s Session Only · ? help")"#,
+        r#"None (cancel nil) ("Unsaved  c Close · s Save All · a Cancel")"#,
         r#"Some("quit")"#,
     ], "{report:#?}");
 }

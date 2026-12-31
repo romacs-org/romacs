@@ -18,6 +18,7 @@
 
 (require 'compile)
 (require 'keymap-popup)
+(require 'romacs-menu-registry)
 
 (autoload 'romacs-term-run-command "romacs-term-compat")
 (declare-function romacs-term-run-command "romacs-term-compat" (name program &rest args))
@@ -275,7 +276,7 @@ As \".\" Nix takes only the files Git tracks, not the whole directory."
     (user-error "Keep the lock file is on: turn it off to update"))
   (apply #'nix-flake--run '("flake" "update") "--" inputs))
 
-(keymap-popup-define nix-flake-map
+(romacs-mode-menu-define-default nix-flake-map
   "Nix flake commands."
   :description (lambda () (format "Flake %s" (abbreviate-file-name (nix-flake--root))))
   :group "Outputs"

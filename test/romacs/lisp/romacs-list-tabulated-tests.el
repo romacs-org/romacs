@@ -93,13 +93,25 @@
       (should (= marker (+ (point-min) 4)))
       (should (equal (romacs-list-tabulated-tests--ids) '(fig kiwi lime))))))
 
-(ert-deftest romacs-list-tabulated-a-printer-of-its-own-prints-no-rows ()
+;; Red when the row at point of such a list shows no highlight, focused or in another window.
+(ert-deftest romacs-list-tabulated-a-printer-of-its-own-prints-rows ()
   (romacs-list-tabulated-tests--with nil
     (setq tabulated-list-entries (romacs-list-tabulated-tests--fruit)
           tabulated-list-printer (lambda (id cols) (insert (format "%s:%s\n" id (aref cols 1)))))
     (tabulated-list-print)
     (should (equal (buffer-substring-no-properties (point-min) (point-max)) "apple:red\nfig:purple\nlime:green\n"))
-    (should-not (romacs-list-shown-rows))))
+    (should (equal (romacs-list-shown-rows) '((:id apple :kind entry) (:id fig :kind entry) (:id lime :kind entry))))
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (split-window)
+      (forward-line 1)
+      (romacs-list-highlight)
+      (should (eq (overlay-get hl-line-overlay 'face) 'romacs-list-row))
+      (should (eq (car (romacs-list-tabulated-tests--row-in (next-window))) 'romacs-list-row-inactive)))
+    ;; A printer that says its rows keeps them.
+    (setq tabulated-list-printer (lambda (id _) (insert (propertize "x\n" 'romacs-list-row (list :id id :kind 'mine)))))
+    (tabulated-list-print)
+    (should (equal (car (romacs-list-shown-rows)) '(:id apple :kind mine)))))
 
 ;;; Native printing: the same as Lisp's
 
@@ -160,6 +172,15 @@ rows LISP names take Lisp."
   (romacs-list-tabulated-tests--same
    [("Name" 4 t) ("Note" 3 nil)] 0
    (list (list 1 ["ab" "a long last column"]) (list 2 ["abcdefgh" "x"]))))
+
+(ert-deftest romacs-list-tabulated-a-column-of-no-width-shows-nothing ()
+  (let ((tabulated-list-padding 2))
+    (dolist (tabulated-list--native '(t nil))
+      (romacs-list-tabulated-tests--with nil
+        (setq tabulated-list-format [("Name" 6 t) ("Colour" 0 t :pad-right 0) ("Size" 0 t)]
+              tabulated-list-entries (list (list 'fig ["fig" "purple" "small"])))
+        (tabulated-list-print)
+        (should (equal (buffer-substring-no-properties (point-min) (point-max)) "  fig    small\n"))))))
 
 (ert-deftest romacs-list-tabulated-native-ellipses-and-dots ()
   (dolist (ellipsis '("…" "..." ""))
@@ -317,6 +338,28 @@ nil when WINDOW has none."
               (should-not romacs-list--inactive-ovs))))
       (kill-buffer list)
       (kill-buffer other))))
+
+(ert-deftest romacs-list-what-an-empty-list-says-is-no-selected-row ()
+  "Neither in the selected window nor in another one."
+  (let ((list (generate-new-buffer "list")))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (switch-to-buffer list)
+          (romacs-list-mode)
+          (setq-local romacs-list-empty-function (lambda () "  Nothing here yet.")
+                      romacs-list-line-function (lambda (row _width) (plist-get row :id)))
+          (let ((faces (lambda ()
+                         (romacs-list-highlight)
+                         (list (overlay-get hl-line-overlay 'face)
+                               (car (romacs-list-tabulated-tests--row-in (next-window)))))))
+            (split-window)
+            (romacs-list-render list nil)
+            (should (string-search "Nothing here yet." (buffer-string)))
+            (should (equal (funcall faces) '(nil nil)))
+            (romacs-list-render list '((:id "one" :kind row)))
+            (should (equal (funcall faces) '(romacs-list-row romacs-list-row-inactive)))))
+      (kill-buffer list))))
 
 (ert-deftest romacs-list-tabulated-a-list-printed-then-shown-is-focused ()
   ;; Printed while another buffer is selected, as `list-packages' prints
@@ -529,3 +572,65 @@ nil when WINDOW has none."
     (should-not romacs-measure)))
 
 ;;; romacs-list-tabulated-tests.el ends here
+
+;; Red when `S' where a list opens, in no column yet, says "Cannot sort by nil".
+(ert-deftest romacs-list-tabulated-sorts-by-the-column-near-point ()
+  (romacs-list-tabulated-tests--with (romacs-list-tabulated-tests--fruit)
+    (should (bolp))
+    (setq tabulated-list-sort-key (list "Name"))
+    (tabulated-list-sort)
+    (should (equal tabulated-list-sort-key '("Name" . t)))
+    (goto-char (point-min))
+    (search-forward "red")
+    (backward-char)
+    (tabulated-list-sort)
+    (should (equal (romacs-list-tabulated-tests--ids) '(lime fig apple))))
+  (romacs-list-tabulated-tests--with nil
+    (should (equal (cadr (should-error (tabulated-list-sort) :type 'user-error)) "Go to a column to sort by it"))))
+
+;; Red when a window cuts a row with nothing to say so.
+(ert-deftest romacs-list-tabulated-marks-a-cut-row ()
+  "Its text stays whole, to search and to copy."
+  (let ((about (make-string 400 ?x)))
+    (romacs-list-tabulated-tests--with (list (list 'apple (vector "apple" about)))
+      (should truncate-lines)
+      ;; The display has its mark in no window with a right fringe, and batch has no fringe.
+      (should (eql right-fringe-width 0))
+      (should (eql (char-table-extra-slot buffer-display-table 0) ?…))
+      (goto-char (point-min))
+      (should (search-forward about nil t))
+      (should (equal (substring-no-properties (filter-buffer-substring (match-beginning 0) (match-end 0))) about)))))
+
+;; Red when a list whose mode starts in a window that shows it has no room for the mark there.
+(ert-deftest romacs-list-tabulated-marks-cuts-where-it-shows-already ()
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (should-not (cdr (window-margins)))
+      (tabulated-list-mode)
+      (should (eql (cdr (window-margins)) 1)))))
+
+(ert-deftest romacs-list-tabulated-leaves-a-window-its-own-sides ()
+  "Its margins and fringes were set for it, for whatever it shows."
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (set-window-margins nil 4 5)
+      (tabulated-list-mode)
+      (should (equal (window-margins) '(4 . 5)))
+      (set-window-margins nil nil nil)
+      (let (set)
+        (cl-letf (((symbol-function 'display-graphic-p) #'always) ((symbol-function 'window-fringes) (lambda (&rest _) '(21 19 t t)))
+                  ((symbol-function 'set-window-fringes) (lambda (&rest args) (push args set))))
+          (tabulated-list-mode))
+        (should-not (or set (cdr (window-margins))))))))
+
+(ert-deftest romacs-list-tabulated-keeps-the-display-table ()
+  (let ((standard-display-table (romacs-layer-make-display-table 4 ?|)))
+    (aset standard-display-table ?E [?Z])
+    (with-temp-buffer
+      (tabulated-list-mode)
+      (should (equal (aref buffer-display-table ?E) [?Z]))
+      (should (eql (char-table-extra-slot buffer-display-table 4) ?|))
+      (should (eql (char-table-extra-slot buffer-display-table 0) ?…)))
+    (should-not (char-table-extra-slot standard-display-table 0))))

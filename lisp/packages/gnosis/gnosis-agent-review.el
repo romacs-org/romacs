@@ -928,7 +928,7 @@ Use native source-return lifetime machinery without querying thema links."
          (not (equal (plist-get local :phase) "done")))))
 
 (keymap-popup-define gnosis-agent-review-summary-mode-map
-  "Local practice summary"
+  "Local practice summary" :description "Agent review summary" :exit-key keymap-popup-cancel-with-q
   :popup-key "?"
   :parent special-mode-map
   :group "Session"

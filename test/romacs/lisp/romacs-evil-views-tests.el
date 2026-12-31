@@ -173,17 +173,22 @@
           (should (equal (substitute-command-keys "\\[romacs-mail-tag-jump]") "K")))))))
 
 (ert-deftest romacs-evil-views-mail-menus-reflect-displaced-keys ()
-  "Mail help popups route through `romacs-mode-menu' with J and K."
+  "Mail keeps ? for Keys beside Vim's J and K."
   (romacs-evil-views-tests--in-vim
-    (let (shown)
-      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq shown map))))
-        (with-temp-buffer
-          (romacs-mail-search-mode)
-          (call-interactively (key-binding "?"))
-          (should (keymapp shown))
+    (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode romacs-mail-show-mode))
+      (with-temp-buffer
+        (funcall mode)
+        (let (shown)
+          (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq shown map))))
+            (call-interactively (key-binding "?")))
           (should (eq (keymap-lookup shown "J") 'romacs-mail-jump))
-          (should (eq (keymap-lookup shown "K") 'romacs-mail-tag-jump))
-          (should (eq (keymap-lookup shown "G") 'romacs-mail-sync)))))))
+          (unless (eq mode 'romacs-mail-home-mode)
+            (should (eq (keymap-lookup shown "K") 'romacs-mail-tag-jump)))
+          (should (eq (keymap-lookup shown "G") 'romacs-mail-sync))
+          (pcase-dolist (`(,key . ,label) '(("?" . "Keys") ("g" . "Refresh") ("G" . "Sync")))
+            (let ((entry (romacs-evil-views-tests--menu-entry shown key)))
+              (should (equal (plist-get entry :description) label))
+              (should (equal (romacs-key-hint-key (plist-get entry :command)) (vconcat (kbd key)))))))))))
 
 (ert-deftest romacs-evil-views-agent-views ()
   "Agent board and limits views gain list navigation and move Stop to K."
@@ -685,14 +690,7 @@
 
 (defun romacs-evil-views-tests--menu-entry (menu key)
   "Return the resolved `keymap-popup' entry for KEY in MENU, or nil."
-  (let ((descs (plist-get (keymap-popup--state-for-keymap menu) :descriptions)))
-    (catch 'found
-      (dolist (row descs)
-        (dolist (group row)
-          (dolist (entry (plist-get group :entries))
-            (when (equal (plist-get entry :key) key)
-              (throw 'found entry)))))
-      nil)))
+  (keymap-popup--find-entry-by-key (plist-get (keymap-popup--state-for-keymap menu) :descriptions) key))
 
 (ert-deftest romacs-evil-views-dynamic-local-and-minor-mode-rebind ()
   "Late `local-set-key' and minor-mode bindings override `/' and `C-w' dynamically."

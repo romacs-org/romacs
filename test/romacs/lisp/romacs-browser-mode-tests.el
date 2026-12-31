@@ -183,7 +183,7 @@ group and title, and choosing one returns its URL."
 (defvar romacs-complete--metadata)
 (defvar romacs-complete--index)
 (defvar romacs-complete--allow-prompt)
-(declare-function romacs-complete--compute "romacs-complete" (input))
+(declare-function romacs-complete--reader-compute "romacs-complete" (input))
 
 (ert-deftest romacs-browser-prompt-preselects-the-typed-text ()
   "The URL prompt reads with the prompt itself selected, so RET opens
@@ -214,7 +214,7 @@ the typed text, not the first bookmark or history entry."
                   (romacs-complete-preselect 'prompt))
               (dolist (input '("" "h.example"))
                 (let ((state (let ((romacs-complete--metadata (completion-metadata input table nil)))
-                               (romacs-complete--compute (cons input (length input))))))
+                               (romacs-complete--reader-compute (cons input (length input))))))
                   (should (alist-get 'romacs-complete--candidates state))
                   (should (eql (alist-get 'romacs-complete--index state) -1))
                   (should (eq (alist-get 'romacs-complete--allow-prompt state) t)))))))))))

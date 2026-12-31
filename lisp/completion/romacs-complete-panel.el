@@ -38,12 +38,10 @@
 (require 'romacs-layer)
 (require 'romacs-popup)
 (require 'romacs-input-core)
-(require 'romacs-icons)
-(require 'romacs-complete-state)
+(require 'romacs-complete-rows)
 (require 'romacs-complete-mouse)
 (require 'romacs-complete-preview)
 (require 'romacs-key-hint)
-(require 'romacs-truncate)
 (require 'romacs-ui-card)
 
 ;; Romacs: one panel, as Zed's file finder shows one (its proportions:
@@ -73,35 +71,11 @@ a prompt alone is one line there and the panel grows upward."
   :group 'romacs-complete
   :type '(choice (const top) (const center) (const bottom) (const window) function))
 
-(defcustom romacs-complete-center-width 0.42
-  "Width of the centred panel, as a fraction of the frame's width."
+(defcustom romacs-complete-center-width nil
+  "Width of the centred panel, as a fraction of the frame's width.
+Nil fits 100 columns with notes, otherwise 42 percent with at least 60 columns."
   :group 'romacs-complete
-  :type 'number)
-
-(defgroup romacs-complete-faces nil
-  "Faces used by `romacs-complete-mode'."
-  :group 'romacs-complete
-  :group 'faces)
-
-(defface romacs-complete-multiline '((t :inherit shadow))
-  "Face used to highlight multiline replacement characters.")
-
-(defface romacs-complete-group-title '((t :inherit shadow :slant italic))
-  "Face used for the title text of the candidate group headlines.")
-
-(defface romacs-complete-group-separator '((t :inherit romacs-complete-group-title :strike-through t))
-  "Face used for the separator lines of the candidate groups.")
-
-;; Romacs: the look of a picker's rows, after Zed's file finder (crates/picker,
-;; crates/file_finder, crates/ui ListItem and HighlightedLabel at 5a5fbe79;
-;; Apache-2.0 or GPL-3.0; ideas and values only, no code): the selected row a
-;; subtle tinted band, rounded and inset (the host draws it from the
-;; `romacs-layer-selection' parameter), matched characters in the accent
-;; colour, a file's directory muted beside its name.  The row, match and
-;; prompt faces are romacs-faces.el's; a theme colours them.
-(defface romacs-complete-directory '((t :inherit shadow))
-  "Face of the directory part of a file candidate, shown after its name;
-the name keeps the default face.")
+  :type '(choice (const :tag "Automatic" nil) number))
 
 ;;;; Candidate rows
 
@@ -119,101 +93,12 @@ in, for their text to start where what is typed does.")
 (defvar-local romacs-complete--titles-above 0
   "How many lines above the first shown the group titles pushed out.")
 
-(defun romacs-complete--affixate (cands)
-  "Annotate CANDS using the table's affixes or annotations, then add icons."
-  (romacs-complete--icons
-   (if-let* ((aff (romacs-complete--metadata-get 'affixation-function)))
-       (funcall aff cands)
-     (let ((ann (romacs-complete--metadata-get 'annotation-function)))
-       (cl-loop for cand in cands
-                for text = (or (and ann (funcall ann cand)) "")
-                for suffix = (if (or (not ann) (text-property-not-all 0 (length text) 'face nil text))
-                                 text
-                               (propertize text 'face 'completions-annotations))
-                collect (list cand "" suffix))))))
-
-;; Romacs: icons, before the prefix the table's affixation gives.
-(defun romacs-complete--icons (rows)
-  "ROWS, each (CANDIDATE PREFIX SUFFIX), with each candidate's icon before
-its prefix, where its category has icons (`romacs-icons-for-completion').
-While nerd-icons-completion's mode is on, that package's show instead."
-  (if (or (not (romacs-icons-p 'completion)) (bound-and-true-p nerd-icons-completion-mode))
-      rows
-    (let ((category (romacs-complete--metadata-get 'category)))
-      (mapcar (lambda (row)
-                (if-let* ((icon (romacs-icons-for-completion category (car row))))
-                    (list (car row) (concat icon (nth 1 row)) (nth 2 row))
-                  row))
-              rows))))
-
-;; Romacs: a file candidate shown as a file finder shows it, its name
-;; first and its directory muted after it.  Only the display changes: the
-;; candidate itself is what RET and TAB take.
-(defun romacs-complete--file-text (cand room)
-  "CAND, a file name, shown as its last component (a trailing separator
-kept) then its directory in `romacs-complete-directory'.  Names can differ
-only at their ends, so one wider than ROOM columns is cut in its middle."
-  (let ((slash (and (string-search "/" cand) (string-match-p "/[^/]+/?\\'" cand))))
-    (if (not slash)
-        (romacs-truncate-middle cand room)
-      (let ((dir (substring cand 0 (1+ slash))))
-        (add-face-text-property 0 (length dir) 'romacs-complete-directory 'append dir)
-        (concat (romacs-truncate-middle (substring cand (1+ slash)) room) "  " dir)))))
-
-(defun romacs-complete--display-string (str)
-  "Return display STR without display and invisible properties."
-  (if (or (text-property-not-all 0 (length str) 'display nil str)
-          (text-property-not-all 0 (length str) 'invisible nil str))
-      (romacs-complete--expand-display str)
-    str))
-
-(defun romacs-complete--expand-display (str)
-  "Expand the display runs in STR and remove invisible text."
-  (let ((end (length str)) (pos 0) chunks)
-    (while (< pos end)
-      (let ((nextd (next-single-property-change pos 'display str end))
-            (disp (get-text-property pos 'display str)))
-        (if (stringp disp)
-            (let ((face (get-text-property pos 'face str)))
-              (when face
-                (add-face-text-property
-                 0 (length disp) face t (setq disp (concat disp))))
-              (setq pos nextd chunks (cons disp chunks)))
-          (pcase disp (`(space :align-to . ,_) (push " " chunks)))
-          (while (< pos nextd)
-            (let ((nexti
-                   (next-single-property-change pos 'invisible str nextd)))
-              (unless (get-text-property pos 'invisible str)
-                (push (substring str pos nexti) chunks))
-              (setq pos nexti))))))
-    (apply #'concat (nreverse chunks))))
-
 ;; Romacs: the rows are as wide as the layer's candidate window.
 (defun romacs-complete--window-width ()
   "The width of the window showing the candidates, in columns of their text."
   (let ((window (frame-root-window (romacs-complete--frame))))
     (if (romacs-complete--text) (/ (window-body-width window t) (default-font-width))
       (window-width window))))
-
-(defun romacs-complete--truncate-multiline (str max)
-  "Truncate multiline STR to MAX."
-  (let ((pos 0) (res ""))
-    (while (and (< (length res) (* 2 max)) (string-match "\\(\\S-+\\)\\|\\s-+" str pos))
-      (setq res (concat res (if (match-end 1) (match-string 0 str)
-                              (if (string-search "\n" (match-string 0 str))
-                                  (car romacs-complete-multiline) " ")))
-            pos (match-end 0)))
-    (truncate-string-to-width (string-trim res) max 0 nil (cdr romacs-complete-multiline))))
-
-(defun romacs-complete--format-group-title (title cand)
-  "Format group TITLE given the current CAND."
-  ;; Copy candidate highlighting if title is a prefix of the candidate.
-  (when (string-prefix-p title cand)
-    (setq title (substring cand 0 (length title)))
-    (romacs-complete--remove-face 0 (length title) 'completions-first-difference title))
-  (setq title (substring title))
-  (add-face-text-property 0 (length title) 'romacs-complete-group-title t title)
-  (format (concat romacs-complete-group-format "\n") title))
 
 (defun romacs-complete--display-count ()
   "Align the prompt with candidate names and the count with the right edge."
@@ -232,15 +117,6 @@ is a field, where such text would look marked."
         (add-face-text-property (minibuffer-prompt-end) (point-max) 'romacs-complete-current 'append)
       (romacs-complete--remove-face (minibuffer-prompt-end) (point-max) 'romacs-complete-current))))
 
-(defun romacs-complete--key-mark (row width)
-  "The key that takes the candidate shown as ROW, for after that, at the right
-where a field has its note, or nothing if there is none or it has no room in
-WIDTH columns."
-  (let ((key (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
-        (unit (if (romacs-complete--text) (list (default-font-width)) 1)))
-    (if (or (string-empty-p key) (> (+ (string-width row) 3 (string-width key)) width)) ""
-      (romacs-ui-at-right (propertize key 'face 'shadow) unit (cons 1 unit)))))
-
 (defun romacs-complete--offered-p ()
   "Whether a key takes the first candidate, none being selected: in a field."
   (and (< romacs-complete--index 0) (romacs-complete--given)))
@@ -252,70 +128,29 @@ WIDTH columns."
            (cl-position 0 romacs-complete--lines
                         :key (lambda (line) (get-text-property 0 'romacs-complete-index line))))))
 
-(defun romacs-complete--format-candidate (cand prefix suffix index width)
-  "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
-In a field it is `romacs-complete-indent' in."
-  ;; A kill can have a display string on each newline.
-  (when (string-search "\n" cand)
-    (setq cand (romacs-complete--truncate-multiline cand width)))
-  (setq cand (romacs-complete--display-string cand)
-        prefix (romacs-complete--display-string (or prefix ""))
-        suffix (romacs-complete--display-string (or suffix "")))
-  (let ((room (max 1 (- width (if (romacs-complete--given) romacs-complete-indent 0)
-                        (string-width prefix)))))
-    ;; File rows share the space with attributes.  Other annotations give
-    ;; way to the name and are clipped at the right edge.
-    (setq cand (if (memq (romacs-complete--metadata-get 'category) '(file project-file))
-                   (romacs-complete--file-text cand (max 1 (/ room 2) (- room (string-width suffix))))
-                 (romacs-truncate-middle cand room))))
-  (setq cand (concat prefix cand suffix))
-  (when (romacs-complete--given) (setq cand (concat (make-string romacs-complete-indent ?\s) cand)))
-  ;; In a field, where RET keeps what is typed, the row has the key that takes it.
-  (when (and (= index (max 0 romacs-complete--index)) (romacs-complete--given))
-    (setq cand (concat cand (romacs-complete--key-mark cand width))))
-  (setq cand (concat cand "\n"))
-  (when (or (= index romacs-complete--index) (and (= index 0) (romacs-complete--offered-p)))
-    ;; On a box in a field: the ground of its text would reach over the room there.
-    ;; Only a chosen one has an outline: RET takes that, and not what is offered.
-    (if (romacs-complete--given)
-        (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current :radius 7 :edge (= index romacs-complete--index)))
-      (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand)))
-  ;; The row a click is on (`romacs-complete-mouse-press').
-  (put-text-property 0 (length cand) 'romacs-complete-index index cand)
-  cand)
+(defun romacs-complete--has-notes-p ()
+  "Does this table supply notes for the panel?"
+  (or (romacs-complete--metadata-get 'annotation-function)
+      (romacs-complete--metadata-get 'affixation-function)))
 
-(defun romacs-complete--arrange-candidates ()
-  "Format visible candidates, keeping the selection among group titles.
-While a button is down on a row no row moves."
+(defun romacs-complete--panel-lines ()
+  "Prepare and fit the reader's visible rows, holding them still during a press."
   (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
-         (index (progn (unless held (romacs-complete--compute-scroll)) romacs-complete--scroll))
-         (group (and romacs-complete-group-format (romacs-complete--metadata-get 'group-function)))
-         (visible (cl-loop for i from index below (min romacs-complete--total (+ index romacs-complete-count))
-                           collect (romacs-complete--hilit (aref romacs-complete--candidates i))))
-         (curr-line 0) title lines)
-    (pcase-dolist ((and cand `(,str . ,_)) (romacs-complete--affixate visible))
-      (when-let* ((new-title (and group (funcall group str nil))))
-        (unless (equal title new-title)
-          (setq title new-title)
-          (push (romacs-complete--format-group-title title str) lines))
-        (setcar cand (funcall group str 'transform)))
-      (when (= index romacs-complete--index)
-        (setq curr-line (length lines)))
-      (push (cons index cand) lines)
-      (incf index))
-    (let* ((extra (max 0 (- (length lines) romacs-complete-count)))
-           (middle (/ (1- romacs-complete-count) 2))
-           (above (min extra (if held romacs-complete--titles-above
-                               (max 0 (- curr-line middle))))))
-      (setq romacs-complete--titles-above above
-            lines (nthcdr above (nreverse (nthcdr (- extra above) lines)))
-            romacs-complete--current-line (and (>= romacs-complete--index 0) (- curr-line above))))
-    (let ((width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1))))
-      (cl-loop for line on lines
-               do (pcase (car line)
-                    (`(,index ,cand ,prefix ,suffix)
-                     (setcar line (romacs-complete--format-candidate cand prefix suffix index width))))))
-    lines))
+         (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
+         (rows (romacs-complete--prepare-rows start romacs-complete-count romacs-complete--titles))
+         (width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
+         (indent (and (romacs-complete--given) romacs-complete-indent))
+         (hint (and indent
+                    (cons (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . "")))))
+                          (if (romacs-complete--text) (list (default-font-width)) 1))))
+         (layout (romacs-complete--layout
+                  rows romacs-complete-count romacs-complete--index width indent hint
+                  (and held romacs-complete--titles-above)
+                  (and (not (romacs-complete--cached-column width)) (romacs-complete--has-notes-p)
+                       romacs-complete--candidates))))
+    (setq romacs-complete--current-line (car layout)
+          romacs-complete--titles-above (cadr layout))
+    (cddr layout)))
 
 ;; Romacs: the rows go into the layer's candidate buffer; vertico puts
 ;; them in an overlay of the minibuffer and grows its window.
@@ -355,7 +190,7 @@ While a button is down on a row no row moves."
   (romacs-complete--display-candidates
    (let ((romacs-complete-count (romacs-complete--rows)))
      (cond ((zerop romacs-complete-count) nil)
-           (romacs-complete--candidates (romacs-complete--arrange-candidates))
+           (romacs-complete--candidates (romacs-complete--panel-lines))
            ((romacs-complete--unmatched-p) (list (romacs-complete--no-match)))))))
 
 ;;;; The minibuffer's layer (Romacs)
@@ -380,8 +215,9 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
   (let ((buffer (get-buffer-create (romacs-complete--candidates-name (minibuffer-depth))))
         (text (romacs-complete--text)))
     (with-current-buffer buffer
-      (unless (equal face-remapping-alist (and text (list text)))
-        (setq-local face-remapping-alist (and text (list text))))
+      (let ((faces (romacs-complete--row-faces text)))
+        (unless (equal face-remapping-alist faces)
+          (setq-local face-remapping-alist faces)))
       (use-local-map romacs-complete-mouse-map)
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil
@@ -410,12 +246,23 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
   (romacs-complete--look romacs-complete--layer)
   romacs-complete--layer)
 
+(defvar-local romacs-complete--panel-columns nil
+  "Preferred width decided by the opening metadata of this reader.")
+
+(defun romacs-complete--choose-width ()
+  "Size the layer before fitting its first rows, even after an interrupted opening."
+  (unless romacs-complete--panel-columns
+    (setq romacs-complete--panel-columns
+          (if (romacs-complete--has-notes-p) 100 60))
+    (when (and (minibufferp) (not (romacs-complete--given)) (romacs--minibuffer-host))
+      (romacs-complete--refit-panel (romacs-complete--frame) 0))))
+
 (defun romacs-complete--panel-width (room column)
-  "The panel's width for COLUMN-pixel characters, at least 60 columns
-where ROOM pixels allow."
-  (min room (max (* 60 column)
-                 (min (- room (* 4 column))
-                      (round (* romacs-complete-center-width room))))))
+  "Panel width for COLUMN-pixel characters within ROOM pixels."
+  (if (and (null romacs-complete-center-width) (eq romacs-complete--panel-columns 100)) (min room (* 100 column))
+    (min room (max (* 60 column)
+                   (min (- room (* 4 column))
+                        (round (* (or romacs-complete-center-width 0.42) room)))))))
 
 (defvar romacs-complete--prompt-width nil
   "The widest line of the shown prompt-only minibuffer, as painted, in
@@ -464,13 +311,30 @@ input from them is where the box ends."
 given: as many as its border has under the last."
   (if (romacs-complete--given) (romacs-complete--border frame) 0))
 
-(defun romacs-complete--row-cut (end)
-  "How many pixels under END, the bottom of a panel over a box it is given, the
-line of text ends that it would cut in the window under it: 0 for none."
-  (let* ((window (minibuffer-selected-window)) (y (- end (nth 1 (window-edges window nil nil t))))
-         (posn (and (< 0 y (window-pixel-height window)) (posn-at-x-y 0 y window)))
+(defun romacs-complete--row-cut (edge &optional above)
+  "Pixels from EDGE to the end of the line it cuts, or its start if ABOVE."
+  (let* ((source (minibuffer-selected-window))
+         (bounds (and source (window-pixel-edges source)))
+         ;; Keep the source column for side-by-side panes.  Across a split
+         ;; measure the line under the centre of the panel instead.
+         (crossed (and above bounds (not (<= (nth 1 bounds) edge (nth 3 bounds)))))
+         (window (if crossed (window-at-x-y (/ (frame-native-width) 2) edge) source))
+         (y (and window (- edge (nth 1 (if crossed (window-pixel-edges window) bounds)))))
+         (posn (and y (< 0 y (window-pixel-height window)) (posn-at-x-y 0 y window)))
          (in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))
-    (if (and in height (null (posn-area posn)) (< 0 in height)) (- height in) 0)))
+    (if (and in height (null (posn-area posn)) (< 0 in height))
+        (if above in (- height in))
+      0)))
+
+(defvar-local romacs-complete--snapped-top nil
+  "Requested and actual top, held while previews change the text underneath.")
+
+(defun romacs-complete--snap-top (top minimum)
+  "Move TOP up to a line boundary once, keeping the header clear."
+  (unless (eq top (car romacs-complete--snapped-top))
+    (let ((start (- top (romacs-complete--row-cut top t))))
+      (setq romacs-complete--snapped-top (cons top (if (>= start minimum) start top)))))
+  (cdr romacs-complete--snapped-top))
 
 (defun romacs-complete--cut-air (frame rows height)
   "`romacs-complete--air' of FRAME with ROWS as FRAME is HEIGHT pixels, less
@@ -595,11 +459,12 @@ input line so wrapping takes room from below without moving the prompt."
               (limit (cond ((not resize-mini-windows) ch)
                            ((integerp max-mini-window-height) (* ch max-mini-window-height))
                            (t (ceiling (* native (or max-mini-window-height 0.25)))))))
-         (min (- native borders (min (* 3 ch) (max ch limit)))
-              (if (< native (* 16 ch))
-                  (+ (romacs-chrome-top root) (/ ch 2))
-                (max (+ (romacs-chrome-top root) ch)
-                     (+ inset (max (* 2 ch) (round (* 0.11 height))))))))))))
+         (let* ((short (< native (* 16 ch)))
+                (minimum (+ (romacs-chrome-top root) (if short (/ ch 2) ch)))
+                (top (min (- native borders (min (* 3 ch) (max ch limit)))
+                          (if short minimum
+                            (max minimum (+ inset (max (* 2 ch) (round (* 0.11 height)))))))))
+           (romacs-complete--snap-top top minimum)))))))
 
 (defun romacs-complete--below (frame root)
   "The pixels in ROOT for the text of FRAME, the panel, under the top of the

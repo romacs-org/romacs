@@ -104,6 +104,14 @@ def theme_file(name, mode, palette, version, engine):
              '',
              f"(romacs-theme-define 'omarchy-{name} \"{title(name)}, from Omarchy's palette.\"",
              f"  :family 'omarchy-{FAMILIES.get(name, name)} :mode '{mode}"]
+    if name == 'matte-black':
+        # Its yellow, orange and magenta are reds. Reserve red for errors
+        # and keep ordinary success quieter than warnings.
+        lines += ["  :faces '((success :foreground fg-light)",
+                  "           (romacs-icons-red :foreground fg-light)",
+                  "           (romacs-icons-orange :foreground accent)",
+                  "           (romacs-icons-yellow :foreground fg)",
+                  "           (romacs-icons-magenta :foreground cyan))"]
     rows = [f'({slot} "{value}")' for slot, value in palette]
     for i in range(0, len(rows), 4):
         lead = "  :palette '(" if i == 0 else '             '

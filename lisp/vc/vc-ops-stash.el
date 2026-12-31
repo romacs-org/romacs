@@ -11,9 +11,10 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'vc-ops-core)
 
-(keymap-popup-define vc-ops-stash-map
+(romacs-mode-menu-define-default vc-ops-stash-map
   "Stash"
   :group "Stash"
   "z" ("Stash changes" vc-ops-stash)

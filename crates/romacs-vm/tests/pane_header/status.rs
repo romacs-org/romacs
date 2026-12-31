@@ -33,6 +33,18 @@ fn a_visit_keeps_the_return_status_and_menu() {
     }
 }
 
+#[test]
+fn column_keys_open_at_the_text_like_embedded_keys() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '(tab right-align
+        (view-first :var primary :priority 45) (view-help :var menu :priority 50)))
+        (setq-local primary "  m mark ·" menu " ? keys"))"#);
+    assert_eq!(segment_text(&mut vm, "view-first"), "m mark ·");
+    assert_eq!(segment_text(&mut vm, "view-help"), " ? keys");
+    eval(&mut vm, "(setq-local primary nil)");
+    assert_eq!(segment_text(&mut vm, "view-help"), "? keys");
+}
+
 /// A free-form status is capped. A build gives up whole counts before
 /// its outcome, while optional actions and the branch yield first.
 #[test]
@@ -42,6 +54,10 @@ fn a_long_process_status_never_takes_the_tab() {
                      (setq-local mode-name \"M\" vc-mode \" Git:main\" hints \"  RET open · ? keys\" mode-line-process (make-string 60 ?p)))");
     assert_eq!(segment_text(&mut vm, "process"), format!("{}…", "p".repeat(39)));
     assert!(shown(&mut vm).contains("RET open"));
+    eval(&mut vm, "(split-window-right 27)");
+    let text = shown(&mut vm);
+    assert!(text.ends_with("pppp…"), "{text}");
+    eval(&mut vm, "(delete-other-windows)");
     eval(&mut vm, r#"(progn (rename-buffer "*romacs-agent compilation*")
         (setq-local mode-name nil mode-line-process "running · 12 errors · 345 warnings"))"#);
     vm.set_frame_geometry(640, 876, 25, 10).unwrap();
@@ -92,6 +108,10 @@ fn a_menu_survives_whole_and_a_visit_url_yields() {
         (list :propertize (concat "3 matches · " (propertize "failed" 'romacs-pane-reserve t)) 'help-echo "Failed"))"#);
     let text = shown(&mut vm);
     assert!(text.ends_with("failed  ? keys") && !text.contains("matches"), "{text}");
+    eval(&mut vm, r#"(setq-local mode-line-process
+        (list " Private · " (propertize "Insert" 'romacs-pane-reserve t) " 150%% Ad:4"))"#);
+    let text = shown(&mut vm);
+    assert!(text.ends_with("Insert  ? keys"), "{text}");
     eval(&mut vm, r#"(progn (delete-other-windows) (split-window-right 72)
         (setq-local back "C-c C-c back  " mode-line-process " Normal"
                     header-line-format (concat "https://" (make-string 90 ?a))))"#);
@@ -124,4 +144,56 @@ fn a_key_face_does_not_make_cancel_the_menu() {
         (split-window-right 40))"#);
     let text = shown(&mut vm);
     assert!(text.ends_with("C-c C-c commit"), "{text}");
+}
+
+#[test]
+fn packages_keeps_its_actions_before_its_mode_label() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn
+        (setq romacs-pane-header-segments '(tab right-align (process :priority 40)
+               (view-first :var primary :priority 45) (view-second :var secondary :priority 44)
+               (view-third :var rest-keys :priority 43) (view-help :var menu :priority 50))
+              romacs-pane-header--icons ["" "" "L" "" "" "" ""])
+        (setq romacs-pane-header--icon-epoch (1+ (if (boundp 'romacs-pane-header--icon-epoch) romacs-pane-header--icon-epoch 0)))
+        (rename-buffer "*Packages*")
+        (setq-local mode-name "Package Menu" romacs-pane-header--mode-icon "P " buffer-read-only t
+                    primary "  RET open ·" secondary " i mark ·" rest-keys " x execute · S sort ·" menu " ? keys"))"#);
+    for (width, columns, actions) in [
+        (430, 40, "RET open · ? keys"),
+        (630, 60, "RET open · i mark · ? keys"),
+        (830, 80, "RET open · i mark · x execute · S sort · ? keys"),
+    ] {
+        vm.set_frame_geometry(width, 876, 25, 10).unwrap();
+        let header = vm.frame_snapshot(width, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+        assert_eq!(romacs_layout_input::band_columns(header.width, 10), columns);
+        let text = header.text.utf8;
+        assert!(text.contains("*Packages* L") && text.ends_with(actions), "{columns}: {text}");
+        assert_eq!(text.contains("Package Menu"), columns == 80, "{columns}: {text}");
+    }
+    // The label and actions alone fill 79 columns. Even a low-ranked
+    // process needs room before we can keep that label.
+    eval(&mut vm, r#"(setq-local mode-line-process "busy" primary " RET open ·")"#);
+    vm.set_frame_geometry(820, 876, 25, 10).unwrap();
+    let header = vm.frame_snapshot(820, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+    assert_eq!(romacs_layout_input::band_columns(header.width, 10), 79);
+    let text = header.text.utf8;
+    assert!(!text.contains("Package Menu") && text.ends_with("busy RET open · i mark · x execute · S sort · ? keys"), "{text}");
+}
+
+#[test]
+fn occur_recovers_the_mode_columns_for_its_name_at_seventy() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn
+        (setq romacs-pane-header-segments '(tab right-align header-line)
+              romacs-pane-header--icons ["" "" "L" "" "" "" ""])
+        (setq romacs-pane-header--icon-epoch (1+ (if (boundp 'romacs-pane-header--icon-epoch) romacs-pane-header--icon-epoch 0)))
+        (rename-buffer "*Match: romacs-pane-header-name*")
+        (setq-local mode-name "Occur" romacs-pane-header--mode-icon "O " buffer-read-only t
+                    header-line-format (list "RET visit · e edit · n next · p previous · g refresh · "
+                                             (propertize "? keys" 'romacs-pane-reserve t))))"#);
+    vm.set_frame_geometry(730, 876, 25, 10).unwrap();
+    let header = vm.frame_snapshot(730, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+    assert_eq!(romacs_layout_input::band_columns(header.width, 10), 70);
+    let text = header.text.utf8;
+    assert!(text.contains("O *Match: romac…-header-name* L") && text.ends_with("? keys"), "{text}");
 }

@@ -23,7 +23,7 @@ impl TerminalHost for Host {
     fn publication(&mut self, _: u64) -> Result<TerminalPublication, String> {
         let s = self.0.borrow();
         Ok(TerminalPublication::Delta(Box::new(TerminalBatch {
-            base: 0, revision: 1, alternate_screen: s.alternate, screen_gen: 0, cursor_shape: TerminalCursorShape::Block,
+            base: 0, revision: 1, alternate_screen: s.alternate, screen_gen: 0, cursor_shape: TerminalCursorShape::Block, columns: 80,
             default_colors: [None; 2], palette: std::sync::Arc::from([]), title: None, cwd: None, bell: 0, clipboard: None,
             sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: "$ ".into() }],

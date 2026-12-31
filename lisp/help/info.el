@@ -4125,7 +4125,6 @@ If FORK is non-nil, it is passed to `Info-goto-node'."
     (define-key map "8" 'Info-nth-menu-item)
     (define-key map "9" 'Info-nth-menu-item)
     (define-key map "0" 'undefined)
-    (define-key map "?" 'Info-summary)
     (define-key map "]" 'Info-forward-node)
     (define-key map "[" 'Info-backward-node)
     (define-key map "<" 'Info-top-node)

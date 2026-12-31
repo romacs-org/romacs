@@ -14,6 +14,7 @@
 (declare-function romacs-browser-scroll-right "romacs-browser-mode" ())
 (declare-function romacs-browser-back "romacs-browser-mode" ())
 (declare-function romacs-browser-forward "romacs-browser-mode" ())
+(declare-function romacs-browser-scroll-top "romacs-browser-mode" ())
 (declare-function romacs-browser-scroll-bottom "romacs-browser-mode" ())
 (declare-function romacs-browser-scroll-page-down "romacs-browser-mode" ())
 (declare-function romacs-browser-scroll-page-up "romacs-browser-mode" ())
@@ -32,6 +33,7 @@
   "l" #'romacs-browser-scroll-right
   "H" #'romacs-browser-back
   "L" #'romacs-browser-forward
+  "g g" #'romacs-browser-scroll-top
   "G" #'romacs-browser-scroll-bottom
   "C-d" #'romacs-browser-scroll-page-down
   "C-u" #'romacs-browser-scroll-page-up)

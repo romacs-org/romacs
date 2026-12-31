@@ -13,15 +13,15 @@ use std::ops::Range;
 use crate::{Form, Known, Result, Value, Vm};
 
 /// What a run of a header's bytes was made from, its length last: plain
-/// text, the buffer's or the mode's name, a `:var` segment's string, or a
-/// cached band (`SlowCache::bands`).
+/// text, the buffer's or the mode's name, a `:var` segment's string (slot and source offset),
+/// or a cached band (`SlowCache::bands`).
 #[derive(Clone, Copy)]
-pub(super) enum ClickPiece { Plain(usize), BufferName(usize), ModeName(usize), Var(usize, usize), Band(u8, usize) }
+pub(super) enum ClickPiece { Plain(usize), BufferName(usize), ModeName(usize), Var(usize, usize, usize), Band(u8, usize) }
 
 impl ClickPiece {
     /// How many of the header's bytes it covers.
     pub(super) fn len(self) -> usize {
-        match self { Self::Plain(n) | Self::BufferName(n) | Self::ModeName(n) | Self::Var(_, n) | Self::Band(_, n) => n }
+        match self { Self::Plain(n) | Self::BufferName(n) | Self::ModeName(n) | Self::Var(_, _, n) | Self::Band(_, n) => n }
     }
 
     /// The same piece over its first N bytes; what it projects past them
@@ -29,7 +29,7 @@ impl ClickPiece {
     pub(super) fn cut(self, n: usize) -> Self {
         match self {
             Self::Plain(_) => Self::Plain(n), Self::BufferName(_) => Self::BufferName(n), Self::ModeName(_) => Self::ModeName(n),
-            Self::Var(slot, _) => Self::Var(slot, n), Self::Band(idx, _) => Self::Band(idx, n),
+            Self::Var(slot, start, _) => Self::Var(slot, start, n), Self::Band(idx, _) => Self::Band(idx, n),
         }
     }
 }
@@ -47,14 +47,16 @@ impl HeaderBand {
 }
 
 impl Vm {
-    /// Non-nil properties of SRC's visible prefix, shifted to their
+    /// Non-nil properties of SRC's visible range, shifted to their
     /// destination in the band or in its clickable string.
-    fn click_spans<T>(&self, src: Value, offset: usize, len: usize,
+    fn click_spans<T>(&self, src: Value, offset: usize, visible: Range<usize>,
                        project: impl Fn(romacs_store::Key, &StoreVal, Value) -> Option<T>) -> Vec<(Range<usize>, Vec<T>)> {
         let Some(Object::String(s)) = self.object_if(src) else { return vec![] };
         if !s.properties.has_intervals() { return vec![]; }
-        s.properties.runs().iter(0..s.bytes().len().min(len)).filter_map(|(r, set)| {
-            let span = offset + r.start..offset + r.end.min(len);
+        let end = s.bytes().len().min(visible.end);
+        let start = visible.start.min(end);
+        s.properties.runs().iter(start..end).filter_map(|(r, set)| {
+            let span = offset + (r.start - start)..offset + (r.end - start);
             let props: Vec<_> = set.props().iter().filter_map(|p| {
                 let value = self.store_pool.resolve(&p.value);
                 if value == Value::NIL { return None; }
@@ -79,9 +81,9 @@ impl Vm {
                     }
                     n
                 }
-                ClickPiece::Var(variable, n) => {
+                ClickPiece::Var(variable, start, n) => {
                     if let Ok(src) = self.bar_var(variable, buf) {
-                        let spans = self.click_spans(src, at, n, |key, _, value| {
+                        let spans = self.click_spans(src, at, start..start + n, |key, _, value| {
                             keys.iter().find(|(_, id)| *id == key).map(|&(name, _)| (name, value))
                         });
                         for (range, properties) in spans {
@@ -175,10 +177,10 @@ impl Vm {
                     }
                     n
                 }
-                ClickPiece::Var(variable, n) => {
+                ClickPiece::Var(variable, start, n) => {
                     let live_buf = self.var(bslot);
                     if self.live_buffer_value(live_buf) && let Ok(src) = self.bar_var(variable, live_buf) {
-                        self.copy_click_props(root, at, n, src);
+                        self.copy_click_props(root, at, start..start + n, src);
                     }
                     n
                 }
@@ -242,9 +244,9 @@ impl Vm {
         self.alloc_cons(symbol, bindings)
     }
 
-    fn copy_click_props(&mut self, dst_root: usize, dst_byte: usize, dst_len: usize, src: Value) {
+    fn copy_click_props(&mut self, dst_root: usize, dst_byte: usize, visible: Range<usize>, src: Value) {
         let keys = ["local-map", "keymap", "help-echo"].map(|n| crate::store_val::store_key(self.intern_property_key(n)));
-        let spans = self.click_spans(src, dst_byte, dst_len, |key, value, _| {
+        let spans = self.click_spans(src, dst_byte, visible, |key, value, _| {
             keys.contains(&key).then(|| (key, value.clone(), romacs_store::Typed::None))
         });
         if let Ok(Object::String(dst)) = self.object_mut(self.var(dst_root)) {

@@ -29,7 +29,7 @@ impl FakeTerm {
     fn to_batch(&self) -> TerminalBatch {
         TerminalBatch {
             base: 0,
-            revision: self.revision,
+            revision: self.revision, columns: 80,
             alternate_screen: self.input.alternate_screen,
             screen_gen: u64::from(self.input.alternate_screen),
             cursor_shape: self.input.cursor_shape,
@@ -144,7 +144,7 @@ fn output_updates_only_owned_buffer_and_survives_moving_gc() {
         let mut s = state.borrow_mut();
         s.batch = Some(TerminalBatch {
             base: 1,
-            revision: 2,
+            revision: 2, columns: 80,
             alternate_screen: false,
             screen_gen: 0,
             cursor_shape: TerminalCursorShape::Block,
@@ -221,7 +221,7 @@ fn full_scrollback_keeps_positions_on_retained_lines() {
             let len = old_len - trim_bytes + appended.len();
             s.batch = Some(TerminalBatch {
                 base: 1,
-                revision: 2,
+                revision: 2, columns: 80,
                 alternate_screen: false,
                 screen_gen: 0,
                 cursor_shape: TerminalCursorShape::Block,
@@ -279,7 +279,7 @@ fn alternate_round_trip_keeps_buffer_identity_and_primary_view() {
     "#).unwrap();
     let batch = |base, alternate_screen, grids| TerminalBatch {
         base,
-        revision: base + 1,
+        revision: base + 1, columns: 80,
         alternate_screen,
         screen_gen: base,
         cursor_shape: TerminalCursorShape::Block,
@@ -1072,7 +1072,7 @@ fn indirect_clone_view_and_window_track_dormant_resize() {
         let mut s = state.borrow_mut();
         s.batch = Some(TerminalBatch {
             base: 1,
-            revision: 2,
+            revision: 2, columns: 80,
             alternate_screen: true,
             screen_gen: 1,
             cursor_shape: TerminalCursorShape::Block,
@@ -1099,7 +1099,7 @@ fn indirect_clone_view_and_window_track_dormant_resize() {
         let mut s = state.borrow_mut();
         s.batch = Some(TerminalBatch {
             base: 2,
-            revision: 3,
+            revision: 3, columns: 80,
             alternate_screen: true,
             screen_gen: 1,
             cursor_shape: TerminalCursorShape::Block,
@@ -1127,7 +1127,7 @@ fn indirect_clone_view_and_window_track_dormant_resize() {
         let mut s = state.borrow_mut();
         s.batch = Some(TerminalBatch {
             base: 3,
-            revision: 4,
+            revision: 4, columns: 80,
             alternate_screen: false,
             screen_gen: 2,
             cursor_shape: TerminalCursorShape::Block,
@@ -1173,7 +1173,7 @@ fn killing_indirect_clone_on_alternate_screen_detaches_its_annotations() {
         let mut s = state.borrow_mut();
         s.batch = Some(TerminalBatch {
             base: 1,
-            revision: 2,
+            revision: 2, columns: 80,
             alternate_screen: true,
             screen_gen: 1,
             cursor_shape: TerminalCursorShape::Block,
@@ -1207,7 +1207,7 @@ fn killing_indirect_clone_on_alternate_screen_detaches_its_annotations() {
         let mut s = state.borrow_mut();
         s.batch = Some(TerminalBatch {
             base: 2,
-            revision: 3,
+            revision: 3, columns: 80,
             alternate_screen: false,
             screen_gen: 2,
             cursor_shape: TerminalCursorShape::Block,

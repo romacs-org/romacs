@@ -226,7 +226,8 @@ fn wrapping_prompt(vm: &mut Vm, report: &mut Vec<String>) {
     // A prompt that wraps, at `bottom' over a short selected window:
     // the rows, the panel and paging all fit the room above its mode
     // line once the prompt wrapped. At 60 columns, the prompt alone
-    // fills three rows, leaving room for five candidates.
+    // fills three rows, leaving room for five candidates. A page shows
+    // the next five, with the choice two rows inside them.
     vm.eval_source("(defun rc-pick () (interactive)
             (minibuffer-with-setup-hook
                 (lambda () (add-hook 'post-command-hook
@@ -432,7 +433,7 @@ fn romacs_complete_is_the_default_on_a_window_system_and_return_takes_the_typed_
                         // lines, so `bottom' ends a line above the window's own bottom
                         // (VM2-PANE-HEADER).
                         "(788 ((top 330 93 600 80 t) (center 330 260 600 80 t) (bottom 330 668 600 80 t)))",
-                        "(200 7 0)", "(\"cand-06\" (5 5 60 180 200) 2 t)",
+                        "(200 7 0)", "(\"cand-08\" (5 7 60 180 200) 2 t)",
                         "((\"four\" \"three\" \"two\") t t nil)",
                         "((1 t \"second\") nil romacs-layer-toast-error romacs-layer-toast-error nil (t t t t) t)",
                         "(\"Wrote ~/…/session/romacs-defaults.el\" \"Open /tmp/long-directory/test.el or\\nhttps://example.org/tmp/long-directory/test.el\" \"Wrote\\n/…/aaaaaaaaaaaa…aaaaaaaaaaaaaaaaaaaa.txt\" \"abcdefghijk\\nlmnopqrstuv …\" \"line one\\nline two …\" \"Wrote\\n/…/界界界界界…界界界界界界界界界.txt\" \"aaaaaaa\\tbbbbbbb\\tccccccc\\tddddddd\\nlast row\" \"! aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nsecond\")",

@@ -28,7 +28,7 @@
 ;; slant or width is normal.
 (defconst romacs-theme-test-rum-divergences
   '(bookmark-menu-bookmark compilation-mode-line-exit compilation-mode-line-run
-    flymake-error flymake-note flymake-note-echo flymake-warning
+    completions-group-separator completions-group-title flymake-error flymake-note flymake-note-echo flymake-warning
     flymake-warning-echo flyspell-incorrect font-lock-comment-delimiter-face mode-line-active
     package-mark-delete-line package-mark-install-line package-mode-line-installed
     package-mode-line-new package-name package-status-avail-obso package-status-available
@@ -48,7 +48,8 @@ glyphs derived from the interface's error, warning and info colours by
 name, status and mark in the interface's own tones, and names in
 bookmarks and xref in bold alone, as code's colours are some themes'
 error red.  Running builds use muted text and successful ones inherit
-the compilation log's information face.")
+the compilation log's information face.  The titles of completion
+groups are the interface's rule labels, upright and quieter than the names.")
 
 (defun romacs-theme-test--normalise (attributes default)
   (let ((base (plist-get default :height)) out)

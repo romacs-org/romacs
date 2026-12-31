@@ -60,7 +60,19 @@ a blank line between bands."
     (should (equal (nth 4 page) "    f  Files"))
     (should (equal (get-text-property 5 'display (nth 4 page)) '(space :align-to 7)))
     (should (eq (get-text-property 3 'romacs-grid-align b) 5))
-    (should (equal (aref (romacs-grid--stack blocks 10) 4) b))))
+    ;; Not where that takes the longer label past the room.
+    (let ((long (concat "  f" (propertize "  " 'romacs-grid-align 5) "Files of a kind")))
+      (should (equal (nth 4 (car (romacs-grid-pages (list (list "Quick" a) (list "Navigate" long)) nil 20)))
+                     "  f  Files of a kind")))))
+
+(ert-deftest romacs-grid-aligns-keys-over-the-authors-rows ()
+  "Groups one above the other in declared rows have one key width too."
+  (let* ((entry (lambda (key at) (concat "  " key (propertize "  " 'romacs-grid-align at) "Label")))
+         (blocks (list (list "Move" (funcall entry "C-x C-q" 11)) (list "Mark" (funcall entry "m" 5))
+                       (list "Sort" (funcall entry "s" 5)) (list "Diff" (funcall entry "=" 5))))
+         (page (car (romacs-grid-pages blocks nil 60 '(2 2)))))
+    (should (string-prefix-p "  C-x C-q  Label" (nth 1 page)))
+    (should (string-prefix-p "        s  Label" (nth 4 page)))))
 
 (ert-deftest romacs-grid-flows-a-band-too-wide-into-aligned-columns ()
   "A band wider than the room flows its blocks column-major, in order;
@@ -145,9 +157,12 @@ as short as that count lets them be, so the last is not a remnant."
   "A fill's page count need not fall as its budget grows: the balance
 finds the least budget for the count, not one a halving search lands on."
   (let* ((blocks (cl-mapcar (lambda (h w) (make-list h (make-string w ?x))) '(3 5 2 3 3) '(9 2 1 8 4)))
-         (pages (romacs-grid-pages blocks 15 13)))
+         (pages (romacs-grid--flow-pages blocks 15 13)))
     (should (= (length pages) 2))
-    (should (<= (apply #'max (mapcar #'length pages)) 8))))
+    (should (<= (apply #'max (mapcar #'romacs-grid--page-height pages)) 8))
+    ;; The menu's own pages keep one place for each column, which costs a line
+    ;; or two of the budget and no page.
+    (should (equal (mapcar #'length (romacs-grid-pages blocks 15 13)) '(9 10)))))
 
 (ert-deftest romacs-grid-pages-share-column-starts ()
   "Every page puts its columns where the others do, so turning a page
@@ -159,6 +174,23 @@ moves nothing sideways."
                                          (string-match " \\(B\\|D\\)\\'" (substring-no-properties (car page)))))))
     (should (= (length pages) 2))
     (should (= (funcall second-column (car pages)) (funcall second-column (cadr pages))))))
+
+(ert-deftest romacs-grid-pages-keep-column-starts-where-no-two-fit-side-by-side ()
+  "In a room of few rows a wide label takes the page's width, and the columns of
+the other pages start where they do on each.  A title has a key below it."
+  (let* ((label (lambda (n) (concat "  k  " (make-string n ?x))))
+         (blocks (list (cons "Commands" (mapcar label '(14 16 12 8 10 28 9 11 7 12 13)))
+                       (cons "Rest" (mapcar label '(6 9 8)))))
+         (pages (romacs-grid-pages blocks 2 53))
+         (starts (seq-uniq (mapcan (lambda (page)
+                                     (mapcan (lambda (line)
+                                               (let ((at (string-match-p "  k  \\|Rest" line 5))) (and at (list at))))
+                                             (copy-sequence page)))
+                                   (copy-sequence pages)))))
+    (should (cdr pages))
+    (should (length= starts 1))
+    (dolist (page pages)
+      (should-not (string-match-p "\\(Commands\\|Rest\\)" (car (last page)))))))
 
 (ert-deftest romacs-grid-cuts-at-a-word ()
   "A line wider than the room is cut at a word, with the ellipsis; a

@@ -11,12 +11,12 @@
 
 (require 'romacs-pass)
 (require 'romacs-faces)
-(require 'romacs-key-hint)
 (require 'romacs-list)
 (require 'romacs-list-whole)
 (require 'romacs-truncate)
 (require 'romacs-ui)
 
+(declare-function romacs-view-keys-register-default "romacs-view-keys" (mode keys &optional menu))
 (defvar warm-restart-regenerable)
 
 (defgroup romacs-authenticator nil
@@ -241,15 +241,6 @@ prompt would drop the code asked for."
   "What the list says without an account."
   (propertize "  No accounts yet. Add a setup key or scan a QR image." 'face 'romacs-ui-muted))
 
-(defun romacs-authenticator--header ()
-  "The list's keys, those that fit."
-  (romacs-key-hints-after " " '((romacs-authenticator-copy . "copy")
-                                (romacs-authenticator-reveal . "show/hide")
-                                (romacs-authenticator-add . "add")
-                                (romacs-authenticator-scan . "scan QR")
-                                (revert-buffer . "reload"))
-                          'romacs-ui-muted))
-
 (defun romacs-authenticator--save (name uri)
   (let ((entry (concat "otp/" name))
         (buffer (current-buffer))
@@ -332,6 +323,12 @@ With a prefix argument, read a PNG from the clipboard instead."
   "a" #'romacs-authenticator-add
   "s" #'romacs-authenticator-scan)
 
+(with-eval-after-load 'romacs-mode-menu
+  (romacs-view-keys-register-default
+   'romacs-authenticator-mode '((romacs-authenticator-copy . "copy") (romacs-authenticator-reveal . "show/hide")
+                                (romacs-authenticator-add . "add") (romacs-authenticator-scan . "scan QR")
+                                (revert-buffer . "refresh"))))
+
 (define-derived-mode romacs-authenticator-mode romacs-list-mode "Authenticator"
   "Encrypted time-based accounts.  Search with isearch.
 \\{romacs-authenticator-mode-map}"
@@ -345,8 +342,7 @@ With a prefix argument, read a PNG from the clipboard instead."
   (add-hook 'post-command-hook #'romacs-authenticator--show-heading nil t)
   (add-hook 'kill-buffer-hook #'romacs-authenticator--hide nil t)
   (add-hook 'change-major-mode-hook #'romacs-authenticator--hide nil t)
-  (add-hook 'quit-window-hook #'romacs-authenticator--hide nil t)
-  (setq header-line-format '((:eval (romacs-authenticator--header)))))
+  (add-hook 'quit-window-hook #'romacs-authenticator--hide nil t))
 
 ;;;###autoload
 (defun romacs-authenticator ()

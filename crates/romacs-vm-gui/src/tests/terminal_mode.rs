@@ -53,7 +53,7 @@ impl TerminalHost for Host {
         let styles = if s.text.is_empty() { vec![] } else { vec![TerminalStyleRun { bytes:0..1, style }] };
         let clipboard = s.clipboard.take();
         Ok(TerminalPublication::Delta(Box::new(TerminalBatch {
-            base: 0, revision: s.revision, alternate_screen: s.input.alternate_screen, screen_gen: s.input.screen_gen, cursor_shape: TerminalCursorShape::Block,
+            base: 0, revision: s.revision, alternate_screen: s.input.alternate_screen, screen_gen: s.input.screen_gen, cursor_shape: TerminalCursorShape::Block, columns: 80,
             default_colors: [None; 2], palette: std::sync::Arc::from([]), title: s.title.clone(), cwd: None, bell: s.bell, clipboard,
             sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: s.text.clone() }],

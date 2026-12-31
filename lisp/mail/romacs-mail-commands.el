@@ -16,7 +16,7 @@
 (require 'subr-x)
 (require 'crm)
 (require 'romacs-mail-link)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
@@ -172,7 +172,7 @@ when its drawing was interrupted, or not yet the filter ASKED."
   (interactive)
   (romacs-mail--dispose '("deleted") '("inbox")))
 
-(keymap-popup-define romacs-mail-tag-jump-map
+(romacs-mode-menu-define-default romacs-mail-tag-jump-map
   "Tag"
   :group "Tag what is at point"
   "a" ("Archive" romacs-mail-archive)
@@ -250,7 +250,7 @@ A restored view not read yet cites the one it was left on."
   (interactive)
   (romacs-mail--stash :query))
 
-(keymap-popup-define romacs-mail-stash-map
+(romacs-mode-menu-define-default romacs-mail-stash-map
   "Copy"
   :exit-key "C-g"
   :group "Links"
@@ -460,8 +460,9 @@ query.  A NEW entry may not take an existing command or prefix."
                               append (list key (list (if (string-empty-p icon) name (concat icon " " name))
                                                      command)))))
     (keymap-popup-attach map (cl-list* :group "Saved searches" rows)
-                         :exit-key (if (keymap-lookup map keymap-popup-default-exit-key)
-                                       "C-g" keymap-popup-default-exit-key))))
+                         :exit-key (when (seq-some (lambda (key) (keymap-lookup map key))
+                                                   (keymap-popup--exit-keys keymap-popup-default-exit-key))
+                                     "C-g"))))
 
 (defun romacs-mail-jump-with (open)
   "Pick a saved search by its key from a menu and call OPEN on its query.

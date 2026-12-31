@@ -37,6 +37,19 @@
   "Whether the current line is a separator rule."
   (eq 'gnosis-face-separator (get-text-property (line-beginning-position) 'face)))
 
+(ert-deftest gnosis-test-dashboard-home-width ()
+  "The home page has no truncated rows needing a right margin."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((margins (window-margins)))
+        (gnosis-dashboard-mode)
+        (should (equal margins (window-margins)))
+        (gnosis-dashboard-weak-mode)
+        (should (cdr (window-margins)))
+        (gnosis-dashboard-mode)
+        (should (equal margins (window-margins)))))))
+
 (ert-deftest gnosis-test-dashboard-home-sections-own-lines ()
   "Dashboard has one rule under the title and blank lines between groups."
   (gnosis-test-with-db

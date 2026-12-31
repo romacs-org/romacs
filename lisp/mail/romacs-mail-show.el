@@ -8,8 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'romacs-mail-buffer)
 (require 'romacs-mail-commands)
@@ -220,20 +219,20 @@ and tag chips when collapsed."
                              (with-current-buffer buf (romacs-mail-show--fetch))))))))
 
 (defconst romacs-mail-show--header-hints
-  '(romacs-mail-show-open-or-toggle romacs-mail-show-help romacs-mail-show-reply
-    romacs-mail-show-reply-all romacs-mail-show-archive-then-next romacs-mail-show-forward)
+  '(romacs-mail-show-open-or-toggle romacs-mail-show-reply
+    romacs-mail-show-reply-all romacs-mail-show-archive-then-next romacs-mail-show-forward romacs-mail-show-help)
   "Commands the thread header line names as space permits, in order.")
 
 (defun romacs-mail-show--header-line (subject max-w)
   "The header line for SUBJECT and the key hints there is room for in MAX-W.
-SUBJECT is cut for the first of them alone."
+Give the menu and the first action room before the end of SUBJECT."
   (let* ((icon (romacs-mail-icon 'mail 'romacs-mail-section))
          (prefix (if (string-empty-p icon) " " (concat " " icon " ")))
          (avail (- max-w (string-width prefix)))
-         (first (romacs-key-hints (list (car romacs-mail-show--header-hints)) 'romacs-mail-muted))
-         (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width first)))))
-         (room (- avail (string-width subject) 3))
-         (hints (if (> room 6) (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room) "")))
+         (keys romacs-mail-show--header-hints)
+         (keep (romacs-mail-view-hints (cons (car keys) (last keys)) (- avail 3 8)))
+         (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width keep)))))
+         (hints (romacs-mail-view-hints keys (- avail (string-width subject) 3))))
     (romacs-mail-view-header
      (concat prefix (romacs-mail-message-subject-heading subject) (unless (string-empty-p hints) "   ") hints))))
 
@@ -671,8 +670,8 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
     (when romacs-mail-show--body-cache (clrhash romacs-mail-show--body-cache))
     (romacs-mail-show--fetch)))
 
-(keymap-popup-define romacs-mail-show-mode-map
-  "Mail Thread"
+(romacs-mode-menu-define-default romacs-mail-show-mode-map
+  "Mail Thread" :description "Mail Thread" :exit-key "C-g"
   :parent special-mode-map
   :group "Read"
   "n" ("Next message" romacs-mail-show-next)
@@ -708,18 +707,19 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
   "t" ("Search by tag" romacs-mail-search-by-tag)
   "j" ("Saved search" romacs-mail-jump)
   "G" ("Sync" romacs-mail-sync)
-  "=" ("Refresh" romacs-mail-show-refresh)
-  "?" ("Help" romacs-mail-show-help)
-  "q" ("Quit" romacs-mail-show-quit))
+  "g" ("Refresh" romacs-mail-show-refresh)
+  "?" ("Keys" romacs-mail-show-help)
+  "q" ("Close view" romacs-mail-show-quit))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-show-mode-map "N" #'romacs-mail-show-next)
 (keymap-set romacs-mail-show-mode-map "P" #'romacs-mail-show-previous)
-(keymap-set romacs-mail-show-mode-map "g" #'romacs-mail-show-refresh)
+(put 'romacs-mail-show-refresh :advertised-binding [?g])
+(keymap-set romacs-mail-show-mode-map "=" #'romacs-mail-show-refresh)
 
 (defun romacs-mail-show-help ()
   "Open the floating glass command menu for `romacs-mail-show-mode'."
   (interactive nil romacs-mail-show-mode)
-  (keymap-popup romacs-mail-show-mode-map))
+  (romacs-mode-menu))
 
 (define-derived-mode romacs-mail-show-mode special-mode "Mail-Show"
   "Major mode for viewing a mail thread.

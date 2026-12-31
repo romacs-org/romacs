@@ -165,8 +165,8 @@ row, the rest joining that one: rows stay narrow, in order."
          (first (car pages)))
     (should (equal (mapcar #'substring-no-properties pages)
                    '("   n  next  C-n\n<f2>  +files\n\n1/3 · ! next"
-                     "r  rename\np  previous\n\n2/3 · ! next"
-                     "C-s  search\n\n\n3/3 · ! first")))
+                     "   r  rename\n   p  previous\n\n2/3 · ! next"
+                     " C-s  search\n\n\n3/3 · ! first")))
     (should (equal (get-text-property 4 'display first) '(space :align-to 6)))
     (should (eq (get-text-property (string-search "C-n" first) 'face first) 'romacs-popup-also))
     (should (eq (get-text-property (string-search "+files" first) 'face first) 'romacs-popup-group))

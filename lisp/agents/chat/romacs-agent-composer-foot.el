@@ -85,7 +85,8 @@ SLASH or FX, a command to run or running; nil for a plain draft."
   "The key that matters now, (COMMAND . LABEL), or nil while SENDING: over
 an open MENU, for a BLANK draft, one to a RUNNING agent, one EDITING a queued
 message, one that is a SLASH command."
-  (cond (menu '(romacs-agent-complete-ui-choose . "choose"))
+  (cond ((eq menu 'held) nil)
+        (menu '(romacs-capf-accept . "choose"))
         (sending nil)
         (editing '(romacs-agent-composer-send . "save"))
         ((and blank running) '(romacs-agent-composer-interrupt . "stop"))
@@ -127,6 +128,7 @@ while the keys go elsewhere, AWAY."
                                 (romacs-agent-composer--mode-badge session)))
                 " · "))
          (left (if (member state '(nil "")) left (concat state "  " left)))
+         (romacs-key-hint-maps (and (keymapp menu) (list menu)))
          (key (unless away (romacs-agent-composer--key blank running editing sending slash menu))))
     (romacs-input-format-header
      left (romacs-agent-composer--key-hint key (- width (string-width left) 4)) width)))

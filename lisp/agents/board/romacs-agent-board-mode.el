@@ -13,7 +13,7 @@
 
 ;;; Code:
 (require 'cl-lib)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-agent-board-card)
@@ -619,7 +619,7 @@ it, and how full the thread's context is."
   (dolist (prefix '("" "double-" "triple-"))
     (keymap-set romacs-agent-board-mode-map (concat "<" prefix wheel ">") #'mwheel-scroll)))
 
-(keymap-popup-annotate romacs-agent-board-mode-map
+(romacs-mode-menu-annotate-default romacs-agent-board-mode-map
   :description "Agents" :exit-key "C-g"
   :group "Sessions" romacs-agent-board-open "Open" romacs-agent-board-new "New session"
   romacs-agent-board-resume "Resume" romacs-agent-board-history "History"

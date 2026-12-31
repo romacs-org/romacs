@@ -37,7 +37,7 @@
 (require 'romacs-desktop-view)
 (require 'romacs-rows)
 (require 'romacs-list-rows)
-(require 'romacs-key-hint)
+(require 'romacs-view-keys)
 (require 'vc-icon)
 (require 'romacs-quantity)
 (require 'vc-change)
@@ -340,15 +340,14 @@ every ref's name besides."
           (t ""))))
 
 (defun vc-log-graph--header ()
-  "The header line: the icon, title, root, active filters, then hints."
+  "The header line: the icon, title, active filters, then hints.
+The pane's name tells the root."
   (let* ((badges (vc-log-filter-badges vc-log-graph--scope))
          (title (concat " " (vc-icon-space 'commit)
                         (propertize (string-replace "%" "%%" (or vc-log-graph--title "")) 'face 'vc-change-title)
-                        (propertize (concat "  " (string-replace "%" "%%" (abbreviate-file-name (or vc-log-graph--root ""))))
-                                    'face 'vc-log-graph-hint)
                         (if badges (concat "  " badges) "")
-                        (vc-log-graph--status) "   ")))
-    (romacs-key-hints-after title vc-log-graph--hints 'vc-log-graph-hint)))
+                        (vc-log-graph--status) (propertize " · " 'face 'vc-log-graph-hint))))
+    (romacs-view-keys-after title vc-log-graph--hints)))
 
 (defun vc-log-graph--empty ()
   "What the log shows with no row: why, or that it is still listing."

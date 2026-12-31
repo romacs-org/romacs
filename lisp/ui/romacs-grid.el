@@ -40,21 +40,47 @@
   "The widest of LINES, in columns."
   (seq-reduce (lambda (w line) (max w (string-width line))) lines 0))
 
-(defvar romacs-grid--block-widths nil
-  "While `romacs-grid-pages' lays blocks out: each block's width, by the
-block, measured once however many layouts it is tried in.")
+(defvar romacs-grid--measures nil
+  "While `romacs-grid-pages' lays blocks out: each block's measure, by the
+block, taken once however many layouts it is tried in.")
 
-(defun romacs-grid--block-width (block)
-  "BLOCK's width (`romacs-grid--width'), from `romacs-grid--block-widths'
-when a layout is in progress."
-  (if romacs-grid--block-widths
-      (or (gethash block romacs-grid--block-widths)
-          (puthash block (romacs-grid--width block) romacs-grid--block-widths))
-    (romacs-grid--width block)))
+(defvar romacs-grid--slot nil
+  "While a layout keeps its columns at the same places on every page: their
+width.  A wider column takes several, with the gaps between them.")
+
+(defun romacs-grid--measure (block)
+  "BLOCK's (PLAIN STOP LABEL), in columns: its widest line without a key,
+where its labels start, 0 without keys, and its widest label from there."
+  (or (and romacs-grid--measures (gethash block romacs-grid--measures))
+      (let ((plain 0) (stop 0) (label 0))
+        (dolist (line block)
+          (let ((at (romacs-grid--key-stop line)) (width (string-width line)))
+            (if (not at) (setq plain (max plain width))
+              (setq stop (max stop at) label (max label (- width at))))))
+        (let ((measure (list plain stop label)))
+          (when romacs-grid--measures (puthash block measure romacs-grid--measures))
+          measure))))
+
+(defvar romacs-grid--room most-positive-fixnum
+  "The columns `romacs-grid-pages' lays blocks out in.")
+
+(defun romacs-grid--column-measure (column)
+  "The (WIDTH . STOP) of COLUMN, a list of blocks: all its labels start at
+STOP, beside its widest key.  STOP is 0, and each block keeps its own, where
+that takes more than the room."
+  (let ((plain 0) (stop 0) (label 0) (own 0))
+    (dolist (block column)
+      (pcase-let ((`(,p ,s ,l) (romacs-grid--measure block)))
+        (setq plain (max plain p) stop (max stop s) label (max label l) own (max own (+ s l)))))
+    (if (> (+ stop label) romacs-grid--room) (cons (min romacs-grid--room (max plain own)) 0)
+      (cons (max plain (+ stop label)) stop))))
 
 (defun romacs-grid--column-width (column)
-  "COLUMN's width: its widest block's."
-  (apply #'max 0 (mapcar #'romacs-grid--block-width column)))
+  "The width of COLUMN, a list of blocks: whole slots, where there are any."
+  (let ((width (car (romacs-grid--column-measure column))))
+    (if (not romacs-grid--slot) width
+      (let ((pitch (+ romacs-grid--slot romacs-grid-gap)))
+        (- (* pitch (ceiling (+ width romacs-grid-gap) pitch)) romacs-grid-gap)))))
 
 ;; The name keymap-popup.el and the menus call.
 (defalias 'romacs-grid-cut #'romacs-truncate-words)
@@ -165,7 +191,7 @@ list of columns, each a list of blocks."
   ;; Every k up to the most columns the narrowest blocks could fill: a
   ;; balanced band's width need not grow with k (its columns regroup),
   ;; so one too wide says nothing of the next.
-  (let* ((narrowest (apply #'min (mapcar #'romacs-grid--block-width blocks)))
+  (let* ((narrowest (apply #'min (mapcar (lambda (block) (romacs-grid--column-width (list block))) blocks)))
          (most (min (length blocks) (max 1 (/ (+ columns romacs-grid-gap) (+ (max 1 narrowest) romacs-grid-gap)))))
          (candidates (cl-loop for k from 1 to most
                               for band = (romacs-grid--balance blocks k)
@@ -188,20 +214,20 @@ list of columns, each a list of blocks."
   "BLOCKS set like a newspaper's: down a column while it stays within
 BUDGET rows (a blank line between two blocks), then the next column,
 then the next page once a column would pass COLUMNS.  A list of pages,
-each a list of columns, each a list of blocks.  Linear in the blocks."
+each a list of columns, each a list of blocks."
   (let (pages page column (height 0) (width 0) (used 0))
     (dolist (block blocks)
-      (let ((h (length block)) (w (romacs-grid--block-width block)))
+      (let ((h (length block)))
         (when (and column (> (+ height 1 h) budget))
           ;; The column is full: it joins the page.
           (setq used (+ used (if page romacs-grid-gap 0) width)
                 page (cons (nreverse column) page) column nil height 0 width 0))
-        (when (and page (> (+ used romacs-grid-gap (max width w)) columns))
+        (setq width (romacs-grid--column-width (cons block column)))
+        (when (and page (> (+ used romacs-grid-gap width) columns))
           ;; Its column would pass the width: the page is full.
           (push (nreverse page) pages)
           (setq page nil used 0))
         (setq height (if column (+ height 1 h) h)
-              width (max width w)
               column (cons block column))))
     (when column (push (nreverse column) page))
     (when page (push (nreverse page) pages))
@@ -234,14 +260,11 @@ its own column: a list of bands."
     (mapcar (lambda (n) (prog1 (mapcar #'list (seq-take rest n)) (setq rest (nthcdr n rest))))
             bands)))
 
-(defun romacs-grid--position-widths (page)
-  "One width per column position of PAGE's bands: the widest column at
-that position in any band."
-  (let ((widths (make-vector (apply #'max 0 (mapcar #'length page)) 0)))
-    (dolist (band page (append widths nil))
-      (seq-do-indexed (lambda (column i)
-                        (aset widths i (max (aref widths i) (romacs-grid--column-width column))))
-                      band))))
+(defun romacs-grid--positions (bands)
+  "The blocks at each column position of BANDS, one column over all of them."
+  (let ((positions (make-vector (apply #'max 0 (mapcar #'length bands)) nil)))
+    (dolist (band bands (append positions nil))
+      (seq-do-indexed (lambda (column i) (aset positions i (append (aref positions i) column))) band))))
 
 (defun romacs-grid--page-height (page)
   "PAGE's height: its bands' and a blank line between two."
@@ -292,22 +315,14 @@ spaces displayed as one stretch to TARGET."
         out)
     line))
 
-(defun romacs-grid--stack (blocks width)
-  "Share a key column across stacked BLOCKS when all labels fit WIDTH."
-  (let ((lines (romacs-grid--spaced blocks)))
-    (when (cdr blocks)
-      (let ((stop 0) (room width))
-        (dolist (line lines)
-          (when-let* ((at (romacs-grid--key-stop line)))
-            (setq stop (max stop at)
-                  room (min room (+ at (- width (string-width line)))))))
-        (when (and (> stop 0) (<= stop room))
-          (setq lines (mapcar (lambda (line) (romacs-grid--shift-key line stop)) lines)))))
-    (vconcat lines)))
+(defun romacs-grid--stack (blocks stop)
+  "The lines of stacked BLOCKS, their labels starting at STOP."
+  (vconcat (mapcar (lambda (line) (romacs-grid--shift-key line stop)) (romacs-grid--spaced blocks))))
 
-(defun romacs-grid--band-lines (band widths)
-  "BAND's lines, its columns WIDTHS wide, `romacs-grid-gap' apart."
-  (let* ((columns (cl-mapcar #'romacs-grid--stack band widths))
+(defun romacs-grid--band-lines (band widths stops)
+  "BAND's lines, its columns WIDTHS wide, `romacs-grid-gap' apart, their
+labels starting at STOPS."
+  (let* ((columns (cl-mapcar #'romacs-grid--stack band stops))
          (height (apply #'max 0 (mapcar #'length columns))))
     (cl-loop for row below height
              collect (let ((x 0) (line ""))
@@ -319,15 +334,46 @@ spaces displayed as one stretch to TARGET."
                                            x (+ x width romacs-grid-gap))))
                        (string-trim-right line)))))
 
-(defun romacs-grid--page-lines (page widths)
-  "PAGE's lines: its bands, each laid out on WIDTHS, a blank line apart."
-  (romacs-grid--spaced (mapcar (lambda (band) (romacs-grid--band-lines band widths)) page)))
+(defun romacs-grid--page-lines (page positions)
+  "PAGE's lines: its bands, a blank line apart, on the columns that hold
+POSITIONS, the blocks at each (`romacs-grid--positions')."
+  (let ((widths (mapcar #'romacs-grid--column-width positions))
+        (stops (mapcar (lambda (column) (cdr (romacs-grid--column-measure column))) positions)))
+    (romacs-grid--spaced (mapcar (lambda (band) (romacs-grid--band-lines band widths stops)) page))))
+
+(defun romacs-grid--fits-p (positions columns)
+  "Whether the columns that hold POSITIONS fit side by side in COLUMNS."
+  (<= (romacs-grid--band-width (mapcar #'romacs-grid--column-width positions)) columns))
+
+(defun romacs-grid--slotted (blocks rows columns most)
+  "BLOCKS in pages whose columns start at the same places on each, as lines.
+A page has at most MOST columns: of those that make the fewest pages, then the
+shortest, the most."
+  (let* ((stop (cdr (romacs-grid--column-measure blocks)))
+         (blocks (mapcar (lambda (block) (mapcar (lambda (line) (romacs-grid--shift-key line stop)) block)) blocks))
+         best least)
+    (cl-loop for n from most downto 1
+             do (let* ((romacs-grid--slot (max 1 (/ (- columns (* romacs-grid-gap (1- n))) n)))
+                       (pages (romacs-grid--flow-pages blocks rows columns))
+                       (size (+ (* (length pages) (1+ rows)) (apply #'max (mapcar #'romacs-grid--page-height pages)))))
+                  (when (or (null least) (< size least))
+                    (setq least size
+                          best (mapcar (lambda (page) (romacs-grid--page-lines page (romacs-grid--positions page))) pages)))))
+    best))
 
 ;;;; Entry
+
+(defun romacs-grid--split (block rows)
+  "Split BLOCK only if taller than ROWS, repeating a marked heading."
+  (if (and rows (> rows 1) (> (length block) rows) (get-text-property 0 'romacs-grid-heading (car block)))
+      (mapcar (lambda (chunk) (cons (car block) chunk))
+              (romacs-grid-chunks (cdr block) (1- rows) (lambda (_) 0)))
+    (romacs-grid-chunks block rows)))
 
 (defun romacs-grid-pages (blocks rows columns &optional bands height)
   "BLOCKS laid out in pages: a list of pages, each a list of lines.
 A block is a list of lines (a group: its title, then its keys).  Each
+heading marked `romacs-grid-heading' repeats when a group spans columns.  Each
 page is at most COLUMNS columns wide and, when ROWS is non-nil, at most
 ROWS lines tall; every line of BLOCKS is on one page, in order, a line
 wider than COLUMNS cut at a word (`romacs-grid-cut').  BANDS, how many
@@ -336,35 +382,31 @@ fits; otherwise the blocks flow in balanced columns (see the
 Commentary), on one page the fewest columns at most HEIGHT rows tall
 \(by default half of ROWS: a menu leaves the text it acts on in view).
 No blocks is one empty page."
-  (let* ((romacs-grid--block-widths (make-hash-table :test 'eq))
+  (let* ((romacs-grid--measures (make-hash-table :test 'eq))
          (columns (max 1 columns))
+         (romacs-grid--room columns)
          (blocks (mapcar (lambda (block) (romacs-grid--fit-block block columns))
                          (seq-remove #'null blocks)))
          (declared (and bands (= (apply #'+ bands) (length blocks))
                         (romacs-grid--declared blocks (remq 0 bands))))
-         (declared-widths (and declared (romacs-grid--position-widths declared))))
+         (positions (romacs-grid--positions declared)))
     (cond
      ((null blocks) (list nil))
-     ((and declared
-           (seq-every-p (lambda (band) (<= (romacs-grid--band-width (seq-take declared-widths (length band))) columns))
-                        declared)
+     ((and declared (romacs-grid--fits-p positions columns)
            (or (null rows) (<= (romacs-grid--page-height declared) rows)))
-      (list (romacs-grid--page-lines declared declared-widths)))
+      (list (romacs-grid--page-lines declared positions)))
      (t
-      (let ((chunks (mapcan (lambda (block) (romacs-grid-chunks block rows)) blocks)))
+      (let ((chunks (mapcan (lambda (block) (romacs-grid--split block rows)) blocks)))
         (let* ((height (or height (and rows (/ rows 2))))
                (pages (if (and rows (> (romacs-grid--band-height (romacs-grid--flow chunks nil columns)) rows))
                           (romacs-grid--flow-pages chunks rows columns)
                         (list (list (romacs-grid--flow chunks height columns)))))
-               ;; One column start per position on every page, each page
-               ;; taking those of its own columns where they fit: turning a
-               ;; page moves nothing.
-               (shared (romacs-grid--position-widths (apply #'append pages))))
-          (mapcar (lambda (page)
-                    (let ((own (seq-take shared (length (romacs-grid--position-widths page)))))
-                      (romacs-grid--page-lines page (if (<= (romacs-grid--band-width own) columns) own
-                                                      (romacs-grid--position-widths page)))))
-                  pages)))))))
+               ;; One column per position on every page: turning a page
+               ;; moves nothing.
+               (shared (romacs-grid--positions (apply #'append pages))))
+          (if (and (cdr pages) (not (romacs-grid--fits-p shared columns)))
+              (romacs-grid--slotted chunks rows columns (length shared))
+            (mapcar (lambda (page) (romacs-grid--page-lines page shared)) pages))))))))
 
 (defun romacs-grid-width (pages)
   "The widest line of PAGES, in columns."

@@ -400,7 +400,7 @@ Moves cursor to the beginning of the buffer after sorting."
      nil nil nil (lambda () (gnosis-dashboard--command-owner owner)))))
 
 (keymap-popup-define gnosis-dashboard-nodes-mode-map
-  "Nodes"
+  "Nodes" :exit-key keymap-popup-cancel-with-q
   :parent gnosis-dashboard-rows-common-map
   :description (lambda ()
                  (format "Nodes (%s)"
@@ -492,7 +492,7 @@ Weakest first, without rescheduling."
   (gnosis-dashboard-weak--start 'due))
 
 (keymap-popup-define gnosis-dashboard-weak-mode-map
-  "Weak notes"
+  "Weak notes" :exit-key keymap-popup-cancel-with-q
   :parent gnosis-dashboard-common-map
   :description (lambda ()
                  (format "Weak notes (%s)"

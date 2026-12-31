@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'romacs-key-hint)
+(require 'romacs-mail-view)
 (require 'romacs-list-rows)
 (require 'romacs-mail-find)
 (require 'romacs-mail-look)
@@ -91,13 +92,14 @@ BUSY that the daemon works."
          ;; From side to side of the window, past the page, and as large as the list.
          (width (if window (/ (+ (window-body-width window t) (window-measure-room window)) (default-font-width)) (frame-width)))
          (base (if (romacs-mail-search-field--named-p base width) "" base))
-         (clear (if filter (string-width (romacs-key-hints (take 1 commands) 'romacs-mail-muted width)) 0))
+         (keep (if filter (take 1 commands) (last commands)))
+         (reserved (string-width (romacs-key-hints keep 'romacs-mail-muted width)))
          (more (if asked (propertize " ..." 'face 'romacs-mail-count) "")) (mark (if busy (concat " " (romacs-working-mark 4)) ""))
          (lead (if (and window (romacs-list-rows-headed-p window)) (concat more mark)
                  (romacs-mail-search-field--above (romacs-mail-icon 'search 'romacs-mail-section) base filter (and pending 'romacs-mail-count)
-                                               more mark (max 0 (- width (if filter (+ clear 4) 4))))))
+                                               more mark (max 0 (- width reserved 4)))))
          (room (- width (string-width lead) 4))
-         (hints (if (> room 6) (romacs-key-hints commands 'romacs-mail-muted room) "")))
+         (hints (romacs-mail-view-hints commands room filter)))
     (romacs-key-hint-escape-percent
      (cond ((string-empty-p hints) lead) ((string-blank-p lead) (concat " " hints))
            (t (concat lead (propertize " · " 'face 'romacs-mail-muted) hints))))))

@@ -73,20 +73,28 @@
       (sleep-for 0.01)))
   (funcall pred))
 
-(defun romacs-mail-e2e--wait-indexed (count)
-  "Wait until the daemon has indexed COUNT messages and is done.
-On a busy machine an answer can come after the next question."
-  (let ((done nil))
-    (romacs-mail-e2e--wait
-     (lambda ()
-       (romacs-mail-request
-        "status" (romacs-agent-rpc-object)
-        (lambda (res _err)
-          (let ((index (and (hash-table-p res) (gethash "index" res))))
-            (when (and index (eql (gethash "messages" index) count) (eq (gethash "indexing" index) :null))
-              (setq done t)))))
-       (romacs-mail-e2e--wait (lambda () done) 0.3))
-     20)))
+(defun romacs-mail-e2e--wait-indexed (count &optional timeout)
+  "Wait up to TIMEOUT seconds (default 20) for COUNT messages and an idle index.
+Any request can confirm completion, even after we have asked again."
+  (let ((deadline (+ (float-time) (or timeout 20.0))) (done nil))
+    (while (and (not done) (< (float-time) deadline))
+      (let ((reply-deadline (min deadline (+ (float-time) 2.0))) (replied nil))
+        (romacs-mail-request
+         "status" (romacs-agent-rpc-object)
+         (lambda (res err)
+           (let ((index (and (hash-table-p res) (gethash "index" res))))
+             (when (and index (eql (gethash "messages" index) count) (eq (gethash "indexing" index) :null))
+               (setq done t)))
+           (setq replied (if err 'error t))))
+        (cl-loop for left = (- reply-deadline (float-time))
+                 while (and (not (or replied done)) (> left 0))
+                 do (accept-process-output nil (min left 0.01)))
+        ;; A refused connection can call back before the request returns.
+        (let ((left (- deadline (float-time))))
+          (when (and (not done) (> left 0))
+            (if (eq replied 'error) (sleep-for (min left 0.05))
+              (accept-process-output nil (min left 0.005)))))))
+    done))
 
 (defun romacs-mail-e2e--program ()
   "Check and return the named daemon or the one beside this host."

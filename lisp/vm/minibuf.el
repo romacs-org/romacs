@@ -74,7 +74,7 @@ innermost-loop checks, which need recursive minibuffers)."
     (throw 'exit nil)))
 (unless (fboundp 'abort-minibuffers)
   (defun abort-minibuffers ()
-    "Abort the current minibuffer (minibuf.c:472, single level only)."
+    "Abort the innermost minibuffer."
     (interactive "")
     (if (= romacs--minibuf-level 0) (error "Not in a minibuffer"))
     (minibuffer-quit-recursive-edit)))

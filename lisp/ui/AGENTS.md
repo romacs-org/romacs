@@ -1,7 +1,7 @@
 # lisp/ui
 
 Romacs's native UI layer: pane chrome, layers, popups, themes, key hints, lists,
-sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.org`.
+sections, icons and the in-buffer kit.  See “The UI language” and `7+1` in `doc/ui.org`.
 
 ## Boundary
 

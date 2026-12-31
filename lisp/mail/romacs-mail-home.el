@@ -11,7 +11,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
@@ -27,8 +27,8 @@
   "Name of the `romacs-mail' home buffer.")
 
 (defconst romacs-mail-home--hints
-  '(romacs-mail-search romacs-mail-home-help romacs-mail-jump romacs-mail-compose
-    romacs-mail-home-refresh romacs-mail-sync quit-window)
+  '(romacs-mail-search romacs-mail-jump romacs-mail-compose
+    romacs-mail-home-refresh romacs-mail-sync quit-window romacs-mail-home-help)
   "Commands the home view's header line names, in order: the menu names all
 that a narrow window has no room for.")
 
@@ -299,8 +299,8 @@ Then call DONE, if given, with the error or nil."
   (romacs-mail-home--fetch-status)
   (romacs-mail-home--fetch-mail done))
 
-(keymap-popup-define romacs-mail-home-mode-map
-  "Mail"
+(romacs-mode-menu-define-default romacs-mail-home-mode-map
+  "Mail" :description "Mail" :exit-key "C-g"
   :parent special-mode-map
   :group "Navigate"
   "RET" ("Open search or tag" romacs-page-open)
@@ -314,18 +314,19 @@ Then call DONE, if given, with the error or nil."
   "t" ("Search by tag" romacs-mail-search-by-tag)
   :group "Actions"
   "m" ("Compose" romacs-mail-compose)
-  "=" ("Refresh" romacs-mail-home-refresh)
+  "g" ("Refresh" romacs-mail-home-refresh)
   "G" ("Sync" romacs-mail-sync)
-  "?" ("Help" romacs-mail-home-help)
-  "q" ("Quit" quit-window))
-;; Keys that repeat another's command: bound, not listed in the menu.
-(keymap-set romacs-mail-home-mode-map "g" #'romacs-mail-home-refresh)
+  "?" ("Keys" romacs-mail-home-help)
+  "q" ("Close view" quit-window))
+(put 'romacs-mail-home-refresh :advertised-binding [?g])
+(put 'romacs-mail-sync :advertised-binding [?G])
+(keymap-set romacs-mail-home-mode-map "=" #'romacs-mail-home-refresh)
 (keymap-set romacs-mail-home-mode-map "U" #'romacs-mail-sync)
 
 (defun romacs-mail-home-help ()
   "Open the floating glass command menu for `romacs-mail-home-mode'."
   (interactive nil romacs-mail-home-mode)
-  (keymap-popup romacs-mail-home-mode-map))
+  (romacs-mode-menu))
 
 (define-derived-mode romacs-mail-home-mode special-mode "Mail"
   "Major mode for the `romacs-mail' home dashboard.
@@ -335,8 +336,12 @@ Then call DONE, if given, with the error or nil."
               romacs-mail-home--counts (make-hash-table :test #'equal)
               romacs-page-open-function #'romacs-mail-home--open
               romacs-page-draw-function #'romacs-mail-home--draw
-              header-line-format '((:eval (or (romacs-ui-field-keys 'romacs-ui-muted)
-                                               (romacs-key-hints-after " " romacs-mail-home--hints 'romacs-ui-muted))))
+              header-line-format
+              '((:eval (romacs-key-hint-escape-percent
+                        (or (romacs-ui-field-keys 'romacs-ui-muted)
+                            (let* ((room (1- (window-width)))
+                                   (hints (romacs-view-keys-hints romacs-mail-home--hints room)))
+                              (if (<= (string-width hints) room) (concat " " hints) ""))))))
               romacs-mail-context-function (lambda () (list :kind "home" :buffer (buffer-name)))
               revert-buffer-function (lambda (&rest _) (romacs-mail-home-refresh)))
   (romacs-set-page-default romacs-mail-find-measure)

@@ -1241,7 +1241,7 @@ DATA contains current and imported rows from `gnosis-import--content-rows'."
       (display-buffer buf))))
 
 (keymap-popup-define gnosis-import-diff-mode-map
-  "Import Review"
+  "Import Review" :exit-key keymap-popup-cancel-with-q
   :description "Import Review"
   :group (lambda ()
            (gnosis-import--menu-description))

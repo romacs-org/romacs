@@ -171,7 +171,7 @@ Keep marks on cancellation or mutation failure."
     (gnosis-dashboard-output-themata (gnosis-get-tag-themata tag))))
 
 (keymap-popup-define gnosis-dashboard-tags-mode-map
-  "Tags"
+  "Tags" :exit-key keymap-popup-cancel-with-q
   :parent gnosis-dashboard-rows-common-map
   :description (lambda ()
                  (format "Tags (%s)"

@@ -49,6 +49,25 @@
     (should (eq (get-text-property 6 'face (nth 2 names)) 'romacs-ui-kv-label))
     (should-not (get-text-property 0 'face (nth 2 names)))))
 
+(ert-deftest imenu-suffix-aligns-parents ()
+  (let ((imenu-flatten 'suffix) (imenu-space-replacement nil) (last-nonmenu-event ?i) rows)
+    (with-temp-buffer
+      (insert "* Garden\n** Sow\n** Harvest\n")
+      (org-mode)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_ table &rest _)
+                   (let ((minibuffer-completion-table table)
+                         (romacs-complete--metadata (completion-metadata "" table nil))
+                         (romacs-complete--candidates (vconcat (remove "*Rescan*" (all-completions "" table))))
+                         (romacs-complete--total 3))
+                     (let ((names (append romacs-complete--candidates nil)))
+                       (should (equal names (mapcar #'car (romacs-complete--affixate names)))))
+                     (setq rows (cddr (romacs-complete--arrange-candidates
+                                       (romacs-complete--prepare-rows 0 3) 3 0 40 nil nil)))
+                     (aref romacs-complete--candidates 1)))))
+        (imenu-choose-buffer-index))
+      (should (= (string-search "Garden" (nth 1 rows)) (string-search "Garden" (nth 2 rows)))))))
+
 (ert-deftest imenu-lists-a-note-in-its-order ()
   "A note's headings are offered as they come, a parent before its children."
   (let ((imenu-flatten 'suffix) (imenu-space-replacement nil) (last-nonmenu-event ?i) offered)

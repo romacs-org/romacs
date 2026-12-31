@@ -63,7 +63,6 @@ field stays where it is from one to the other.  A subject of 75 is whole there."
 ;;; Tags and folders the index has
 
 (defvar romacs-mail--tag-counts nil "Alist of (TAG . THREADS) for every tag, as the daemon's `tags' last said.")
-
 (defvar romacs-mail--folders nil "Every folder `folder:' takes, as the daemon's `tags' last said.")
 (defvar romacs-mail--tags-conn nil "The connection to the daemon that said so.")
 (defvar romacs-mail--tags-asked 0 "The last reading of the tags and folders asked for, each by its number.")
@@ -261,36 +260,37 @@ adds no column to it."
   "Cache RESULT or ERR for ASKED in TABLE.  Refresh MINI only for its own reply."
   (when (and (buffer-live-p mini) (eq table (buffer-local-value 'romacs-mail-find--people mini)))
     (with-current-buffer mini
+      (unless err (setq romacs-mail-reader-errors nil))
       (let ((people (and (not err) (hash-table-p result) (gethash "addresses" result))))
         (puthash asked (if (length> people 0) people (buffer-chars-modified-tick)) table))
       (when (or (car asked) (equal asked romacs-complete-loading))
-        (unless (car asked) (setq-local romacs-complete-loading nil))
+        (unless (car asked) (setq-local romacs-complete-loading (and err 'failed)))
+        (when err (romacs-mail-report-error err))
         (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh mini))))))
 
-(defun romacs-mail-find--people (field text minibuffer)
-  "People matching TEXT for FIELD (from, to or nil for any), or nil until
-the daemon answers and refreshes MINIBUFFER.  Retry misses on the next
-edit since the address book itself may still be loading."
-  (with-current-buffer minibuffer
-    (unless romacs-mail-find--people (setq romacs-mail-find--people (make-hash-table :test #'equal)))
-    (let* ((table romacs-mail-find--people) (asked (cons field text)) (found (gethash asked table))
-           (ready (or (vectorp found) (eql found (buffer-chars-modified-tick)))))
-      (unless field (setq-local romacs-complete-loading (unless ready asked)))
-      (unless (or ready (eq found 'wait))
-        (puthash asked 'wait table)
-        (let ((reply (apply-partially #'romacs-mail-find--people-reply minibuffer table asked))
-              (params (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
-          (condition-case err (romacs-mail-request "addresses" params reply)
-            (error (funcall reply nil err)))))
-      (when (vectorp found) (append found nil)))))
+(defun romacs-mail-find-forget-people ()
+  "Discard this reader's lookups and ignore its late replies."
+  (mapc #'kill-local-variable '(romacs-mail-reader-errors romacs-mail-find--people)))
 
+(defun romacs-mail-find--people (field text)
+  "Ask for TEXT in FIELD (from, to or nil).  Retry misses after an edit."
+  (unless romacs-mail-find--people
+    (setq-local romacs-mail-reader-errors nil romacs-mail-find--people (make-hash-table :test #'equal)))
+  (let* ((table romacs-mail-find--people) (asked (cons field text)) (found (gethash asked table))
+         (ready (or (vectorp found) (eql found (buffer-chars-modified-tick)))))
+    (unless field (setq-local romacs-complete-loading (unless ready asked)))
+    (unless (or ready (eq found 'wait))
+      (puthash asked 'wait table)
+      (let ((reply (apply-partially #'romacs-mail-find--people-reply (current-buffer) table asked))
+            (params (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
+        (condition-case err (romacs-mail-request "addresses" params reply)
+          (error (funcall reply nil (romacs-mail--error "addresses" (error-message-string err)))))))
+    (setq found (gethash asked table))
+    (when (vectorp found) (append found nil))))
 ;;; The completion table
 
 (defun romacs-mail-find--people-rows (cands names typed)
-  "CANDS as (CANDIDATE PREFIX SUFFIX) rows: a person's name first, in the
-text's face, padded so their addresses line up, then the candidate
-dimmed; TYPED marked in both, as any completion has it.  NAMES maps a
-candidate to its name."
+  "Prefix CANDS with aligned NAMES and mark TYPED in names and addresses."
   (let* ((labels (mapcar (lambda (c) (gethash (string-remove-suffix " " c) names "")) cands))
          (width (apply #'max 0 (mapcar #'string-width labels)))
          (terms (and (not (string-empty-p typed)) (list typed))))
@@ -345,7 +345,7 @@ that asks it."
                   (field (concat prefix term))
                   (key (romacs-mail-find--key field))
                   (text (romacs-mail-find--people-text field))
-                  (people (and text (romacs-mail-find--people key text (current-buffer))))
+                  (people (and text (romacs-mail-find--people key text)))
                   (tags (and (member key '("tag" "is")) (romacs-mail-known-tags)))
                   (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
              (setq all (mapcar (lambda (cand) (romacs-mail-find--quoted-as term (substring cand (length prefix)))) all))

@@ -175,5 +175,16 @@ No more of TEXT is read than WIDTH shows, however long it is."
                     (not (and whole (romacs--string-cut line width)))))))
     (romacs-truncate line width)))
 
+(defun romacs-layer-make-display-table (&rest slots)
+  "A display table with SLOTS, the index of an extra slot and its value, ….
+Made as disp-table.el's `make-display-table' makes one, without loading that
+file: it gives `standard-display-table' a value and so every window a display
+table to look through, its plain text too."
+  (unless (get 'display-table 'char-table-extra-slots)
+    (put 'display-table 'char-table-extra-slots 18))
+  (let ((table (make-char-table 'display-table nil)))
+    (while slots (set-char-table-extra-slot table (pop slots) (pop slots)))
+    table))
+
 (provide 'romacs-truncate)
 ;;; romacs-truncate.el ends here

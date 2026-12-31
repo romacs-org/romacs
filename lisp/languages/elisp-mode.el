@@ -968,12 +968,11 @@ It can be quoted, or be inside a quoted form."
 
 (defun elisp--company-doc-string (str)
   (let* ((symbol (shorthands-intern-soft str))
-         (doc (if (fboundp symbol)
-                  (documentation symbol t)
-                (documentation-property symbol 'variable-documentation t))))
-    (and (stringp doc)
-         (string-match ".*$" doc)
-         (match-string 0 doc))))
+         (def (ignore-errors (indirect-function symbol)))
+         (doc (cond ((autoloadp def) (nth 2 def))
+                    (def (ignore-errors (documentation symbol t)))
+                    (t (documentation-property symbol 'variable-documentation t)))))
+    (when (stringp doc) (substring doc 0 (string-search "\n" doc)))))
 
 ;; can't (require 'find-func) in a preloaded file
 (declare-function find-library-name "find-func" (library))
@@ -1019,6 +1018,19 @@ It can be quoted, or be inside a quoted form."
 
 (defun elisp--shorthand-aware-boundp (sym)
   (boundp (or (get sym 'elisp--longhand) sym)))
+
+(put 'elisp--shorthand-aware-boundp 'romacs-completion-pure t)
+(put 'elisp--shorthand-aware-fboundp 'romacs-completion-pure t)
+
+(defun elisp--function-completion ()
+  (list nil (elisp--completion-local-symbols)
+        :predicate #'elisp--shorthand-aware-fboundp
+        :annotation-function (lambda (s) (when-let* ((doc (elisp--company-doc-string s))) (concat "  " doc)))
+        :company-kind #'elisp--company-kind
+        :company-doc-buffer #'elisp--company-doc-buffer
+        :company-docsig #'elisp--company-doc-string
+        :company-location #'elisp--company-location
+        :company-deprecated #'elisp--company-deprecated))
 
 (defun elisp-completion-at-point ()
   "Function used for `completion-at-point-functions' in `emacs-lisp-mode'.
@@ -1075,14 +1087,7 @@ functions are annotated with \"<f>\" via the
                      (list t (elisp--completion-local-symbols)
                            :predicate #'error-type-p))
                     ((elisp--expect-function-p beg)
-                     (list nil (elisp--completion-local-symbols)
-                           :predicate
-                           #'elisp--shorthand-aware-fboundp
-                           :company-kind #'elisp--company-kind
-                           :company-doc-buffer #'elisp--company-doc-buffer
-                           :company-docsig #'elisp--company-doc-string
-                           :company-location #'elisp--company-location
-                           :company-deprecated #'elisp--company-deprecated))
+                     (elisp--function-completion))
                     (quoted
                      (list nil (elisp--completion-local-symbols)
                            ;; Don't include all symbols (bug#16646).
@@ -1175,14 +1180,7 @@ functions are annotated with \"<f>\" via the
                               :company-docsig #'elisp--company-doc-string
                               :company-location #'elisp--company-location
                               :company-deprecated #'elisp--company-deprecated))
-                       (_ (list nil (elisp--completion-local-symbols)
-                                :predicate #'elisp--shorthand-aware-fboundp
-                                :company-kind #'elisp--company-kind
-                                :company-doc-buffer #'elisp--company-doc-buffer
-                                :company-docsig #'elisp--company-doc-string
-                                :company-location #'elisp--company-location
-                                :company-deprecated #'elisp--company-deprecated
-                                ))))))))
+                       (_ (elisp--function-completion))))))))
           (nconc (list beg end)
                  (if (null (car table-etc))
                      (cdr table-etc)

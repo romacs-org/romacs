@@ -25,6 +25,8 @@ pub(crate) struct Segment {
 #[derive(Default)]
 pub(super) struct Spliced {
     pub text: String,
+    /// Display byte and specification of each explicit space in an overlay.
+    pub spaces: Vec<(usize, Value)>,
     /// The `face` property of each run of string text, in display bytes.
     pub string_faces: Vec<(Range<usize>, Value)>,
     pub segments: Vec<Segment>,
@@ -33,7 +35,26 @@ pub(super) struct Spliced {
     pub cursors: Vec<(usize, usize)>,
 }
 
+/// Keep whole rows starting at the end for ad hoc scrolling, otherwise
+/// at the beginning. A single oversized row gets the available room.
+fn fit_rows(rows: &[romacs_layout_input::Row], cell: u32, most: u32, tail: bool) -> (u32, Option<usize>) {
+    let mut height = 0u32;
+    for n in 0..rows.len() {
+        let i = if tail { rows.len() - 1 - n } else { n };
+        let pixels = romacs_display_protocol::px::extent(rows[i].height.ceil()).max(cell);
+        if height > 0 && pixels > most.saturating_sub(height) {
+            return (height, tail.then(|| rows[i + 1].start));
+        }
+        height += pixels.min(most);
+    }
+    (height.max(cell.min(most)), None)
+}
+
 impl Spliced {
+    fn needs_layout(&self) -> bool {
+        !self.spaces.is_empty() || !self.text.is_ascii() || self.text.contains('\n')
+    }
+
     pub fn has_strings(&self) -> bool {
         self.segments.iter().any(|s| s.string)
     }
@@ -326,6 +347,10 @@ impl Vm {
         let start = out.text.len();
         push_displayed_chunk(chunk, multibyte, &mut out.text);
         let end = out.text.len();
+        if chunk == b" " && set.is_some() {
+            let display = self.annotation_resolve(&plist, crate::properties::Key::DISPLAY.symbol())?;
+            if display != Value::NIL { out.spaces.push((start, display)); }
+        }
         match out.string_faces.last_mut() {
             Some((run, last)) if run.end == start && *last == value => run.end = end,
             _ => out.string_faces.push((start..end, value)),
@@ -416,20 +441,43 @@ impl Vm {
         Ok(out.into_iter().map(|(at, entries)| (at, overlay_order::display_order(entries))).collect())
     }
 
-    /// BUFFER's TEXT as MINI's rows are counted, and how it maps to the
-    /// buffer's: with its overlay strings, or, where some of it can be
-    /// hidden, what the display itself makes of it.
-    fn measured_text(&mut self, mini: Value, buffer: Value, text: &str) -> Result<(String, Vec<Segment>)> {
+    /// Wanted pixels and, when clipped, the buffer byte starting the last screen.
+    fn mini_fit(&mut self, mini: Value, buffer: Value, text: &str, width: u32, most: u32, adhoc: bool) -> Result<(u32, Option<usize>)> {
+        let table = self.display_faces_for(mini, buffer)?;
+        let [row, column] = self.default_cell(&table);
         let all = 0..text.len();
         let accessible = self.shown_text(buffer)?.accessible();
-        // The display is asked for accessible text alone: a narrowed buffer
-        // is measured whole.
-        if (accessible.start.0..accessible.end.0) == all && !self.char_property_absent(buffer, crate::properties::Key::INVISIBLE.symbol(), all.clone()) {
-            let shown = self.window_text_for_query(mini, all, None, None)?;
-            if let Some(segments) = shown.segments { return Ok((shown.text.utf8, segments)); }
+        let whole = (accessible.start.0..accessible.end.0) == all;
+        let mut strings = self.splice_overlay_strings(mini, buffer, text)?;
+        let hidden = whole && !self.char_property_absent(buffer, crate::properties::Key::INVISIBLE.symbol(), all.clone());
+        // The layout host sees accessible text only. Narrowed buffers are sized whole.
+        let measure = whole && self.ui.has_layout() && strings.needs_layout();
+        if hidden || measure {
+            let mut shown = self.window_text_for_query(mini, all, None, None)?;
+            if measure {
+                if !shown.has_segments() && strings.has_strings() {
+                    shown.segments = self.apply_mini_strings(mini, &mut shown, strings)?;
+                }
+                let query = romacs_layout_input::Query::RowsBetween {
+                    from: 0, to: shown.text.utf8.len(), row_start: true, y_limit: None,
+                };
+                let opts = crate::layout_view::QueryOpts { vscroll_px: Some(0), ..Default::default() };
+                if let Some(romacs_layout_input::Reply::RowsBetween(span)) = self.query_shown(mini, buffer, &shown, opts, query)? {
+                    let (height, start) = fit_rows(&span.rows, row, most, adhoc);
+                    return Ok((height, start.map(|at| shown.buffer_byte(at))));
+                }
+                return Err("mini-window row geometry unavailable".into());
+            }
+            if let Some(segments) = shown.segments {
+                strings.text = shown.text.utf8;
+                strings.segments = segments;
+            }
         }
-        let spliced = self.splice_overlay_strings(mini, buffer, text)?;
-        Ok((spliced.text, spliced.segments))
+        let starts = self.mini_row_starts(mini, buffer, (width, column), &strings.text)?;
+        let capacity = (most / row).max(1) as usize;
+        let start = (adhoc && starts.len() > capacity).then(|| buffer_of(&strings.segments, starts[starts.len() - capacity], text.len()));
+        let lines = u32::try_from(starts.len().min(capacity)).unwrap_or(u32::MAX);
+        Ok((lines.saturating_mul(row), start))
     }
 
     /// Reserve room for the continuation glyph when no right fringe can
@@ -497,29 +545,20 @@ impl Vm {
         let empty = b.accessible().is_empty();
         let range = coordinates::ByteOffset(0)..coordinates::ByteOffset(b.len_bytes());
         let text = b.slice_standing_in(range, &crate::text::COLUMN_STAND_INS)?.into_owned();
-        let (shown, segments) = self.measured_text(mini, buffer, &text)?;
-        let table = self.display_faces_for(mini, buffer)?;
-        let [row, column] = self.default_cell(&table);
         let most = self.most_mini_height(root)?;
-        let max_lines = (most / row).max(1);
-        let starts = self.mini_row_starts(mini, buffer, (width, column), &shown)?;
-        let lines = starts.len();
-        if lines > max_lines as usize && adhoc {
-            // Start at the screen row that shows the last MAX_LINES, a
-            // continuation row of a text line too (xdisp.c resize_mini_window).
-            let byte = buffer_of(&segments, starts[lines - max_lines as usize], text.len());
+        let (wanted, start) = self.mini_fit(mini, buffer, &text, width, most, adhoc)?;
+        if let Some(byte) = start {
             let Ok(b) = self.shown_text(buffer) else { return Err("text buffer required".into()) };
             let start = b.char_of_byte(coordinates::ByteOffset(byte))?.position();
             self.set_window_start_if_moved(marker, buffer, start)?;
         }
-        let lines = u32::try_from(lines).unwrap_or(max_lines).clamp(1, max_lines);
         let old = self.top_geometry(root)?.mini;
         // grow-only's shrink to one line, then the next cycle's growth
         // (window.c shrink_mini_window), in one step.
         let grows = mode == self.known_symbol(crate::known::Known::GrowOnly) && !empty;
         let prompt = if grows { self.open_prompt() } else { None };
         let line = self.window_state.line.max(1);
-        let new = old.refit(lines.saturating_mul(row), most, line, prompt);
+        let new = old.refit(wanted, most, line, prompt);
         if new != old { self.top_geometry_mut(root)?.mini = new; }
         // The window itself: LINE may have changed since it was laid out.
         Ok(new.pixels(line) != self.window(mini)?.height)
@@ -536,6 +575,23 @@ impl Vm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_plain_ascii_line_can_skip_the_row_query() {
+        for (text, query) in [("Pick: a", false), ("書名 title: ", true), ("Pick: 🙂", true), ("One\nTwo", true)] {
+            let shown = Spliced { text: text.into(), ..Spliced::default() };
+            assert_eq!(shown.needs_layout(), query);
+        }
+    }
+
+    #[test]
+    fn clipped_rows_fit_from_the_end_being_shown() {
+        use romacs_layout_input::Row;
+        let rows = [Row { start: 0, y: 0.0, height: 25.0 }, Row { start: 6, y: 25.0, height: 29.0 }];
+        assert_eq!(fit_rows(&rows, 25, 60, true), (54, None));
+        assert_eq!(fit_rows(&rows, 25, 50, true), (29, Some(6)));
+        assert_eq!(fit_rows(&rows, 25, 50, false), (25, None));
+    }
 
     #[test]
     fn overlay_controls_and_raw_bytes_keep_their_display_width() {
@@ -626,6 +682,7 @@ mod tests {
                 .map_or(ref_disp, |s| s.display);
             let sp = Spliced {
                 text: "x".repeat(29),
+                spaces: vec![],
                 string_faces: vec![],
                 segments: segments.clone(),
                 cursors: vec![(5, 6), (15, 23)],

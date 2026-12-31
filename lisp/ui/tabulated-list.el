@@ -685,7 +685,7 @@ Romacs: a whole print by the default printer is native where it can be."
                    saved-pt (point)))
         ;; If the buffer is empty, simply print each elt.
         (if (or (not update) (eobp))
-            (apply tabulated-list-printer elt)
+            (apply #'romacs-list-print-entry tabulated-list-printer elt)
           (while (let ((local-id (tabulated-list-get-id)))
                    ;; If we find id, then nothing to update.
                    (cond ((equal id local-id)
@@ -698,7 +698,7 @@ Romacs: a whole print by the default printer is native where it can be."
                                        ;; FIXME: Might be faster if
                                        ;; don't construct this list.
                                        (list local-id (tabulated-list-get-entry))))
-                          (apply tabulated-list-printer elt)
+                          (apply #'romacs-list-print-entry tabulated-list-printer elt)
                           nil)
                          ;; We find an entry that sorts before id,
                          ;; it needs to be deleted.
@@ -722,8 +722,8 @@ where Lisp prints: `tabulated-list--native' nil, or a negative :pad-right."
 
 (defun tabulated-list--columns ()
   "The columns of `tabulated-list-format', after `tabulated-list-padding',
-as `romacs-insert-rows' takes them for rows of `tabulated-list--row';
-nil where a column's :pad-right is negative."
+as `romacs-insert-rows' takes them for rows of `tabulated-list--row'.
+One of no width before the last shows nothing.  Nil if a :pad-right < 0."
   (let* ((n (length tabulated-list-format))
          (padding (max tabulated-list-padding 0))
          (x padding)
@@ -735,7 +735,7 @@ nil where a column's :pad-right is negative."
                (pad (or (plist-get (nthcdr 3 col) :pad-right) 1)))
           (when (< pad 0) (throw 'lisp nil))
           (setq x (+ x pad (nth 1 col)))
-          (push (tabulated-list--column i col (and (< i (1- n)) x)) columns)))
+          (unless (and (< i (1- n)) (eql (nth 1 col) 0)) (push (tabulated-list--column i col (and (< i (1- n)) x)) columns))))
       (vconcat (nreverse columns)))))
 
 (defun tabulated-list--column (i col next-x)
@@ -918,7 +918,7 @@ Return the column number after insertion."
 	       (> label-width available-space))
       (setq label (tabulated-list--elide label available-space)
             ;; Romacs: a cell cut without an ellipsis is as wide as what is left.
-	    label-width (if (get-text-property (1- (length label)) 'display label)
+	    label-width (if (get-text-property (max 0 (1- (length label))) 'display label)
                             available-space
                           (string-width label))))
     (setq label (bidi-string-mark-left-to-right label))
@@ -1065,11 +1065,11 @@ originally displayed in."
                          (gethash e2 tabulated-list--original-order)))))
         (setq tabulated-list-sort-key nil)
         (tabulated-list--print-sorted))
-    (let ((name (if n (car (aref tabulated-list-format n))
-                  (get-text-property (point) 'tabulated-list-column-name))))
+    (let* ((column (or n (tabulated-list--column-at-point)))
+           (name (and column (car (aref tabulated-list-format column)))))
       (if (nth 2 (assoc name (append tabulated-list-format nil)))
           (tabulated-list--sort-by-column-name name)
-        (user-error "Cannot sort by %s" name)))))
+        (user-error (if name "Cannot sort by %s" "Go to a column to sort by it") name)))))
 
 (defun tabulated-list--sort-by-column-name (name)
   (when (and name (derived-mode-p 'tabulated-list-mode))
@@ -1096,10 +1096,7 @@ originally displayed in."
 Interactively, N is the prefix numeric argument, and defaults to
 1."
   (interactive "p")
-  ;; Romacs: the column point is in, as its text says, else as GNU
-  ;; counts it from the widths.
-  (when-let* ((col-nb (let ((name (get-text-property (point) 'tabulated-list-column-name)))
-                        (if name (tabulated-list--column-number name) (tabulated-list--column-at-point)))))
+  (when-let* ((col-nb (tabulated-list--column-at-point)))
     ;; `tabulated-list-format' may be a constant (sharing list
     ;; structures), so copy it before mutating.
     (setq tabulated-list-format (copy-tree tabulated-list-format t))
@@ -1109,27 +1106,29 @@ Interactively, N is the prefix numeric argument, and defaults to
     (tabulated-list-init-header)))
 
 (defun tabulated-list--column-at-point ()
-  "The number of the column point's column is in, counted by the
-columns' widths and the entry's cells, or nil."
-  (let ((start (current-column))
-        (entry (tabulated-list-get-entry))
-        (nb-cols (length tabulated-list-format))
-        (col-nb 0)
-        (total-width 0)
-        (found nil))
-    (while (and (not found) (< col-nb nb-cols))
-      (if (>= start
-              (setq total-width
-                    (+ total-width
-                       (max (cadr (aref tabulated-list-format col-nb))
-                            (let ((desc (aref entry col-nb)))
-                              (string-width (if (stringp desc) desc (car desc)))))
-                       (or (plist-get (nthcdr 3 (aref tabulated-list-format col-nb))
-                                      :pad-right)
-                           1))))
-          (setq col-nb (1+ col-nb))
-        (setq found t)))
-    (and found col-nb)))
+  "The number of the column point is in, as its text says, or nil.
+Between columns it is counted by their widths and the entry's cells."
+  (if-let* ((name (get-text-property (point) 'tabulated-list-column-name)))
+      (tabulated-list--column-number name)
+    (let ((start (current-column))
+          (entry (tabulated-list-get-entry))
+          (nb-cols (length tabulated-list-format))
+          (col-nb 0)
+          (total-width 0)
+          (found nil))
+      (while (and entry (not found) (< col-nb nb-cols))
+        (if (>= start
+                (setq total-width
+                      (+ total-width
+                         (max (cadr (aref tabulated-list-format col-nb))
+                              (let ((desc (aref entry col-nb)))
+                                (string-width (if (stringp desc) desc (car desc)))))
+                         (or (plist-get (nthcdr 3 (aref tabulated-list-format col-nb))
+                                        :pad-right)
+                             1))))
+            (setq col-nb (1+ col-nb))
+          (setq found t)))
+      (and found col-nb))))
 
 (defun tabulated-list-narrow-current-column (&optional n)
   "Narrow the current tabulated list column by N chars.
@@ -1198,7 +1197,7 @@ printer is `tabulated-list-print-entry', but a mode that keeps
 data in an ewoc may instead specify a printer function (e.g., one
 that calls `ewoc-enter-last'), with `tabulated-list-print-entry'
 as the ewoc pretty-printer."
-  (setq-local truncate-lines t)
+  (romacs-list-mark-cuts)
   (setq-local buffer-undo-list t)
   (setq-local revert-buffer-function #'tabulated-list-revert)
   (setq-local glyphless-char-display

@@ -41,7 +41,7 @@
 (defvar-local romacs-help--candidates nil
   "Help's candidates in this minibuffer, as (KEY HISTORY ENTRY FOLDED),
 KEY comes from `romacs-help-completion--cache-key', HISTORY is the head
-of `load-history' then, ENTRY is (NAMES . LIST) where NAMES is a hash
+of `load-history' then, ENTRY is (NAMES LIST KINDS) where NAMES is a hash
 table of their names and LIST holds each name once, and FOLDED, once
 asked for, maps each downcased name to its spellings.  Local to the
 minibuffer, so each prompt lists them anew.")
@@ -57,10 +57,11 @@ command, a variable and a face that are nothing else."
 
 (defun romacs-help--indexed-p (entry kinds)
   "Whether ENTRY, an index entry, defines a kind of KINDS."
-  (seq-some (lambda (kind) (assq kind entry)) kinds))
+  (while (and entry (not (memq (caar entry) kinds))) (setq entry (cdr entry)))
+  entry)
 
 (defun romacs-help--names (pred)
-  "Return (TABLE . LIST) of candidate names for PRED.
+  "Return (TABLE LIST KINDS) of candidate names and indexed kinds for PRED.
 TABLE is an `equal' hash table of the names of the symbols PRED accepts,
 and of the indexed definitions of the kinds it accepts; LIST holds each
 name once.  Asks a worker for the index of definitions not loaded yet
@@ -77,12 +78,13 @@ name once.  Asks a worker for the index of definitions not loaded yet
     (when (and romacs-help-index kinds)
       (maphash (lambda (name entry)
                  (when (and (stringp name)
-                            (romacs-help--indexed-p entry kinds)
+                            (or (memq (caar entry) kinds)
+                                (and (cdr entry) (romacs-help--indexed-p (cdr entry) kinds)))
                             (not (gethash name names)))
                    (puthash name t names)
                    (push name list)))
                romacs-help-index))
-    (cons names (nreverse list))))
+    (list names (nreverse list) kinds)))
 
 (defun romacs-help-completion--cache-key (pred)
   "What decides help's candidates for PRED within a prompt, besides the
@@ -110,7 +112,7 @@ key, as a hash table: kept with the prompt's candidates, made once."
     (if (and (minibufferp) (nth 3 romacs-help--candidates))
         (nth 3 romacs-help--candidates)
       (let ((folded (make-hash-table :test 'equal :size (hash-table-count (car entry)))))
-        (dolist (name (cdr entry))
+        (dolist (name (cadr entry))
           (push name (gethash (downcase name) folded)))
         (when (minibufferp) (setcar (nthcdr 3 romacs-help--candidates) folded))
         folded))))
@@ -176,6 +178,19 @@ help prompt returns, not as it quits."
       (romacs-help--load-chosen value pred))
     value))
 
+(defvar romacs-help--orders nil
+  "Last (KINDS NAMES . SORTED) for each subset of the four indexed kinds.")
+
+(defun romacs-help-ordered-names (names)
+  "Return the read-only alphabetical order of the current help snapshot NAMES."
+  (let* ((entry (nth 2 romacs-help--candidates))
+         (kinds (and (eq names (cadr entry)) (nth 2 entry)))
+         (kept (alist-get kinds romacs-help--orders nil nil #'equal)))
+    (unless (equal names (car kept))
+      (setq kept (cons names (romacs-commands--by-name names)))
+      (setf (alist-get kinds romacs-help--orders nil nil #'equal) kept))
+    (cdr kept)))
+
 (defun romacs-help--snapshot (pred)
   "Return help's read-only candidate list for PRED, or nil when ineligible."
   (when (and romacs-help--table-fn
@@ -183,7 +198,7 @@ help prompt returns, not as it quits."
                  romacs-help--table-fn)
              (null completion-regexp-list)
              (or (null pred) (functionp pred)))
-    (list (cdr (romacs-help--entry pred)))))
+    (list (cadr (romacs-help--entry pred)))))
 
 (with-eval-after-load 'romacs-completion-candidates
   (romacs-completion-register-snapshot-function

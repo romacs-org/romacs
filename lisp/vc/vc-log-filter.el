@@ -16,7 +16,7 @@
 (require 'subr-x)
 (require 'vc)
 (require 'vc-change)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-ui)
 
 (defvar vc-log-graph--root)
@@ -179,7 +179,7 @@ When VALUE is nil or an empty string, KEY is omitted from the result."
   (vc-change-read-changed)
   (force-mode-line-update))
 
-(keymap-popup-define vc-log-filter-map
+(romacs-mode-menu-define-default vc-log-filter-map
   "Search & Filter Log"
   :group "Message"
   "m" ("Message" vc-log-filter-grep)

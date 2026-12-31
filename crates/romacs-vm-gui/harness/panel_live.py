@@ -443,7 +443,7 @@ def composer(p):
 
 
 def card(p):
-    name = 'agent completions'
+    name = 'completion at point'
     compose(p, '')
     p.server.keys('-M', 'ctrl', '-k', 'a', '-k', 'k', '-m', 'ctrl')
     p.server.keys('/')

@@ -16,6 +16,7 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'romacs-term)
 (require 'romacs-quantity)
 
@@ -25,8 +26,6 @@
 (declare-function romacs--term-marks "terminal.rs" (session))
 (declare-function romacs--term-paste "terminal.rs" (session text))
 (declare-function browse-url "browse-url" (url &rest args))
-(declare-function keymap-popup-attach "keymap-popup" (keymap bindings &rest opts))
-(declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
 
 ;;;; Status faces
 
@@ -365,17 +364,16 @@ terminal that has exited, first start a new one in
 (keymap-set romacs-term-mode-map "C-c C-n" #'romacs-term-next-prompt)
 (keymap-set romacs-term-mode-map "C-c C-o" #'romacs-term-copy-last-output)
 (setq romacs-term--mode-line-cue-function #'romacs-term--status-cue)
-(with-eval-after-load 'romacs-mode-menu
-  (keymap-popup-attach romacs-term-mode-map
-                       '(:group "Program" romacs-term-interrupt "Interrupt"
-                                romacs-term-send-next-key "Send next key"
-                         :group "Shell" romacs-term-previous-prompt "Previous prompt"
-                                romacs-term-next-prompt "Next prompt"
-                                romacs-term-copy-last-output "Copy last output"
-                                romacs-term-resume "Type resume command"
-                         :group "Buffer" romacs-term-leave "Toggle input mode")
-                       :description "Terminal" :exit-key "C-g")
-  (romacs-mode-menu-register 'romacs-term-mode 'romacs-term-mode-map))
+(romacs-mode-menu-annotate-default romacs-term-mode-map
+  :description "Terminal" :exit-key "C-g"
+  :group "Program" romacs-term-interrupt "Interrupt"
+  romacs-term-send-next-key "Send next key"
+  :group "Shell" romacs-term-previous-prompt "Previous prompt"
+  romacs-term-next-prompt "Next prompt"
+  romacs-term-copy-last-output "Copy last output"
+  romacs-term-resume "Type resume command"
+  :group "Buffer" romacs-term-leave "Toggle input mode")
+(romacs-mode-menu-register-default 'romacs-term-mode 'romacs-term-mode-map)
 
 (provide 'romacs-term-events)
 ;;; romacs-term-events.el ends here

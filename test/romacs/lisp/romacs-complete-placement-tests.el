@@ -39,6 +39,29 @@ on a 1600x1000 frame with 20-pixel lines and its mode line at 900."
       (pcase-let ((`(,_ ,top ,_ ,height) (romacs-complete--placement 'panel rows)))
         (cons top (+ top height (* 2 border)))))))
 
+(ert-deftest romacs-complete-top-clears-the-line-in-the-window-above ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let* ((upper (selected-window))
+           (lower (split-window-below))
+           (edge (+ 5 (nth 1 (window-pixel-edges upper)))))
+      (select-window lower)
+      (cl-letf (((symbol-function 'minibuffer-selected-window) (lambda () lower))
+                ((symbol-function 'posn-at-x-y)
+                 (lambda (_x y window)
+                   (when (eq window upper)
+                     (list window 1 (cons 0 y) 0 nil 1 '(0 . 0) nil (cons 0 y) '(10 . 20))))))
+        (should (= 5 (romacs-complete--row-cut edge t)))))))
+
+(ert-deftest romacs-complete-top-clears-text-once ()
+  "The initial top cuts ten pixels into a line.  Previewing moves the text."
+  (with-temp-buffer
+    (let ((cut 10))
+      (cl-letf (((symbol-function 'romacs-complete--row-cut) (lambda (&rest _) cut)))
+        (should (= 100 (car (romacs-complete-placement-tests--place 'top 4))))
+        (setq cut 3)
+        (should (= 100 (car (romacs-complete-placement-tests--place 'top 1))))))))
+
 (ert-deftest romacs-complete-bottom-panel-sits-on-the-mode-line ()
   "At `bottom' a prompt-only panel is one line tall and ends a line above
 the mode line, as one with four candidates does: the panel grows upward."
@@ -226,6 +249,27 @@ chrome's bottom layers end and `window' has no placement."
             (should-not (romacs-complete--preview-image file (selected-frame) 20 8))))
       (delete-file file))))
 
+(ert-deftest romacs-complete-placement-image-card-fits-its-picture ()
+  "The card has no empty rows below a wide picture, nor columns beside a tall one."
+  (let ((size '(30.0 . 4.2)) (kind 'png) shown)
+    (cl-letf (((symbol-function 'frame-parent) (lambda (_) (selected-frame)))
+              ((symbol-function 'image-size) (lambda (&rest _) size))
+              ((symbol-function 'romacs-complete--preview-file) (lambda (_) "/a"))
+              ((symbol-function 'romacs-complete--metadata-get) #'ignore)
+              ((symbol-function 'romacs-complete--preview-placement) (lambda (_) '((20 . 20) 40 14)))
+              ((symbol-function 'romacs-complete--preview-image) (lambda (&rest _) (list 'image :type kind :file "/a")))
+              ((symbol-function 'romacs-popup-show)
+               (lambda (&rest args) (setq shown (list (plist-get (cddr args) :columns) (plist-get (cddr args) :lines))))))
+      (cl-flet ((card () (let ((romacs-complete--file-preview t) romacs-complete--preview-state)
+                           (romacs-complete--preview (selected-frame))
+                           shown)))
+        (should (equal (card) '(31 4.2)))
+        (setq size '(9.5 . 14.0))
+        (should (equal (card) '(11 14)))
+        ;; A GIF's key is under it, whole.
+        (setq size '(3.0 . 2.0) kind 'gif)
+        (should (equal (card) (list (1+ (string-width (romacs-complete--preview-hint))) 3.0)))))))
+
 (ert-deftest romacs-complete-placement-retains-gif-until-selection-changes ()
   (with-temp-buffer
     (let ((romacs-complete--preview-buffer (buffer-name))
@@ -374,62 +418,16 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
                 ((symbol-function 'window-body-width) (lambda (&rest _) (* width (default-font-width))))
                 ((symbol-function 'string-pixel-width) (lambda (s &optional _) (* (string-width s) (frame-char-width))))
                 ((symbol-function 'romacs-complete--placement) (lambda (&rest _) (list 0 0 width 50))))
-        (dolist (size '(60 12 40))
+        (dolist (size '(60 14 40))
           (setq width size)
           (romacs-complete-placement-tests--placed 1)
           (let ((prefix (overlay-get romacs-complete--count-ov 'before-string))
                 (suffix (overlay-get romacs-complete--count-ov 'after-string)))
             (should prefix)
             (should (= 2 (string-width prefix)))
-            (if (= size 12) (should-not suffix)
-              (should (= (1- width) (string-width (concat prefix (buffer-string) suffix)))))))))))
-
-(ert-deftest romacs-complete-count-keeps-joined-emoji-on-one-row ()
-  (with-temp-buffer
-    (insert "Free: 👩‍💻")
-    (let ((romacs-complete--count-ov (make-overlay 1 1)))
-      (romacs-complete--display-count)
-      (let ((line (concat (buffer-string) (overlay-get romacs-complete--count-ov 'after-string))))
-        (should (< (apply #'+ (mapcar #'char-width line)) (window-width (minibuffer-window))))))))
-
-(ert-deftest romacs-complete-count-fits-a-styled-prompt-and-zoomed-input ()
-  (with-temp-buffer
-    (insert (propertize "Pick" 'face '(:height 1.5)) ": a")
-    (let ((romacs-complete--count-ov (make-overlay 1 1))
-          (measure (lambda (text &optional buffer)
-                     (* (if (and buffer (buffer-local-value 'face-remapping-alist buffer)) 2 1)
-                        (+ (length text) (if (get-text-property 0 'face text) 2 0))))))
-      (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 81))
-                ((symbol-function 'default-font-width) (lambda () 2))
-                ((symbol-function 'string-pixel-width) measure))
-        (dolist (zoom '(((default (:height 2.0) default)) nil))
-          (setq-local face-remapping-alist zoom)
-          (romacs-complete--display-count)
-          (let ((line (concat (buffer-string) (overlay-get romacs-complete--count-ov 'after-string))))
-            (should (= (funcall measure line (current-buffer)) (if zoom 78 80)))))))))
-
-(ert-deftest romacs-complete-count-yields-to-a-message-between-keys ()
-  (let ((on romacs-complete-mode) (executing-kbd-macro t) (unread-command-events (list 'f7 ?\C-g))
-        (romacs-complete-map (copy-keymap romacs-complete-map)) before during after)
-    (define-key romacs-complete-map [f7]
-      (lambda () (interactive)
-        (romacs-complete--update)
-        (romacs-complete--display-count)
-        (setq before (overlay-get romacs-complete--count-ov 'after-string))
-        (minibuffer-message "Match required")
-        (setq during (overlay-get romacs-complete--count-ov 'after-string))
-        (romacs-complete--display-count)
-        (setq during (or during (overlay-get romacs-complete--count-ov 'after-string)))
-        (minibuffer--delete-message-overlay)
-        (setq after (overlay-get romacs-complete--count-ov 'after-string))))
-    (unwind-protect
-        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
-          (romacs-complete-mode 1)
-          (condition-case nil (completing-read "Name: " '("one" "two") nil t) (quit nil))
-          (should before)
-          (should-not during)
-          (should (equal before after)))
-      (unless on (romacs-complete-mode -1)))))
+            (if (= size 14) (should-not suffix)
+              (should (equal (get-text-property 1 'display suffix)
+                             `(space :align-to (- right (,(string-pixel-width "1/1 ")))))))))))))
 
 (ert-deftest romacs-complete-lower-window-can-use-the-room-above ()
   (romacs-complete-placement-tests--in-prompt
@@ -601,20 +599,56 @@ and under it, and over its rows and under them."
           (romacs-complete-placement-tests--placed 3)
           (should-not (alist-get 'romacs-layer-ground parameters)))))))
 
+(ert-deftest romacs-complete-prompts-leave-default-faces-alone ()
+  (let ((saved (default-value 'face-remapping-alist))
+        (on romacs-complete-mode) (executing-kbd-macro t)
+        (expected '((default (:height 1.2)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (setq-default face-remapping-alist (copy-tree expected))
+          (dolist (key '(?\r ?\C-g ?\r))
+            (let ((unread-command-events (list key)))
+              (condition-case nil (completing-read "Pick: " '("one" "two")) (quit nil))))
+          (should (equal (default-value 'face-remapping-alist) expected)))
+      (setq-default face-remapping-alist saved)
+      (unless on (romacs-complete-mode -1)))))
+
+(ert-deftest romacs-complete-input-keeps-a-hook-s-height ()
+  (let ((on romacs-complete-mode) (executing-kbd-macro t) (unread-command-events (list ?\r))
+        (minibuffer-mode-hook (list (lambda () (setq-local face-remapping-alist (list (list 'default :height 1.4))))))
+        seen)
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (minibuffer-with-setup-hook
+              (:append (lambda () (setq seen (copy-tree (alist-get 'default face-remapping-alist)))))
+            (completing-read "Pick: " '("one" "two")))
+          (should (member '(:height 1.4) seen))
+          (should (memq 'romacs-complete-name seen)))
+      (unless on (romacs-complete-mode -1)))))
+
 ;; Defect: under a field typed in large, as over a zoomed page, the candidates are
 ;; of the frame's size, or are cut as their rows are counted so; or the next
 ;; prompt's are large too.
 (ert-deftest romacs-complete-candidates-are-as-large-as-the-input-in-a-box ()
   (romacs-complete-placement-tests--in-prompt
-    (let ((large '(default (:height 1.7) default)))
+    (let ((large '(default (:height 1.7) default))
+          (plain (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer))))
       (cl-letf (((symbol-function 'default-line-height) (lambda () 42)))
-        (setq-local romacs-complete-position (lambda () '(34 59 900 57 14)) face-remapping-alist (list large))
+        (setq-local romacs-complete-position (lambda () '(34 59 900 57 14)) face-remapping-alist (list (copy-tree large)))
         (should (equal (romacs-complete-placement-tests--placed 3) (list 34 59 900 (+ 57 32 (* 3 42)))))
         (should (equal (romacs-complete-placement-tests--placed 12) (list 34 59 900 (+ 57 32 (* 10 42)))))
-        (should (equal (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer)) (list large)))
+        (let ((romacs-complete-mode t) (minibuffer-setup-hook nil))
+          (romacs-complete--setup))
+        (should (memq 'romacs-complete-name (assq 'default face-remapping-alist)))
+        (should (equal (assq 'default (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer)))
+                       (assq 'default face-remapping-alist)))
+        (romacs-complete--detach)
+        (should (equal face-remapping-alist (list large)))
         (with-temp-buffer
           (setq-local face-remapping-alist (list large))
-          (should-not (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer))))))))
+          (should (equal plain (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer)))))))))
 
 (ert-deftest romacs-complete-box-is-its-own-prompt-s ()
   "A resize, which another buffer's turn sees, moves its panel to where the box

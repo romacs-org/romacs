@@ -368,7 +368,7 @@ Refuse to replace an unrelated buffer named *Gnosis History*."
   "m" ("Monkeytype" gnosis-monkeytype-start))
 
 (keymap-popup-define gnosis-dashboard-mode-map
-  "Gnosis Dashboard"
+  "Gnosis Dashboard" :exit-key keymap-popup-cancel-with-q
   :description "Gnosis Dashboard"
   :group "Navigate"
   "n" ("Nodes" :keymap gnosis-dashboard-nodes-map)
@@ -404,6 +404,8 @@ Refuse to replace an unrelated buffer named *Gnosis History*."
   "Major mode for displaying Gnosis dashboard."
   :keymap gnosis-dashboard-mode-map
   :interactive nil
+  ;; The home page has no table rows that need a margin for cut marks.
+  (romacs-list-cut-margin nil)
   (gnosis-dashboard--common-setup))
 
 (defun gnosis-dashboard-enable-mode ()

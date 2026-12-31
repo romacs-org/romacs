@@ -11,6 +11,38 @@
 
 (defvar desktop-buffer-major-mode)
 
+(ert-deftest romacs-mail-e2e-index-wait-ends-without-a-reply ()
+  "A silent daemon must not extend the HTML test's five-second limit."
+  (romacs-mail-test-buffers--excursion
+    (let ((now 0.0) (requests 0))
+      (cl-letf (((symbol-function 'float-time) (lambda () now))
+                ((symbol-function 'accept-process-output)
+                 (lambda (_process seconds) (cl-incf now seconds)))
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (&rest _) (cl-incf requests))))
+        (should-not (romacs-mail-e2e--wait-indexed 1 5.0))
+        (should (> requests 1))
+        (should (= now 5.0))))))
+
+(ert-deftest romacs-mail-e2e-index-wait-accepts-a-late-first-reply ()
+  "The first status arrives while the second request is still unanswered."
+  (romacs-mail-test-buffers--excursion
+    (let ((now 0.0) (first nil) (retried nil) (answered nil)
+          (status (romacs-agent-rpc-object
+                   "index" (romacs-agent-rpc-object "messages" 1 "indexing" :null))))
+      (cl-letf (((symbol-function 'float-time) (lambda () now))
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (_method _params callback)
+                   (if first (setq retried t) (setq first callback))))
+                ((symbol-function 'accept-process-output)
+                 (lambda (_process seconds)
+                   (cl-incf now seconds)
+                   (when retried
+                     (should-not answered)
+                     (setq answered t)
+                     (funcall first status nil)))))
+        (should (romacs-mail-e2e--wait-indexed 1))))))
+
 (ert-deftest romacs-mail-e2e-search-show-archive-fts-count ()
   (romacs-mail-test-buffers--excursion
     (let ((mail-root (make-temp-file "rmail-e2e-root-" t)))
@@ -268,18 +300,7 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
               (save-window-excursion
                 (romacs-mail-connect)
                 (should (romacs-mail-e2e--wait #'romacs-mail-connected-p 5.0))
-                (should (romacs-mail-e2e--wait
-                         (lambda ()
-                           (let ((done nil))
-                             (romacs-mail-request
-                              "status" (romacs-agent-rpc-object)
-                              (lambda (res _err)
-                                (when (and (hash-table-p res)
-                                           (eql (gethash "messages" (gethash "index" res)) 1)
-                                           (eq (gethash "indexing" (gethash "index" res)) :null))
-                                  (setq done t))))
-                             (romacs-mail-e2e--wait (lambda () done) 0.3)))
-                         5.0))
+                (should (romacs-mail-e2e--wait-indexed 1 5.0))
                 (romacs-mail-search "tag:inbox")
                 (let ((search-buf (get-buffer "*romacs-mail-search: tag:inbox*")))
                   (should (romacs-mail-e2e--wait

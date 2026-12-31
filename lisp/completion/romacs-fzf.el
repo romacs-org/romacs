@@ -52,6 +52,17 @@ Nil always scores on one thread.  The order is the same either way."
 (defface romacs-fzf-match '((t :inherit completions-common-part))
   "Face for the characters an fzf query matches.")
 
+(defvar romacs-fzf--tie-order nil
+  "Reader order for the visible matches, given prefix and a stable rank function.")
+(defvar romacs-fzf--snapshot-order nil
+  "Reader order for a snapshot and query before filtering.")
+
+(defvar romacs-fzf-source nil
+  "When a cons, keep the current search lists in its car across GC.
+A prompt already holds them in the VM.  A session outside a prompt
+can bind this to keep the native index until the next search.
+Always ask the table again: its answer may have changed.")
+
 (defvar romacs-fzf--last nil
   "(QUERY CASE TABLE) of the last `romacs-fzf-all-completions'.
 `romacs-fzf--adjust-metadata' ranks by it.")
@@ -68,20 +79,45 @@ environment variable's name."
   (if (eq table 'read-file-name-internal) (string-replace "$$" "$" query) query))
 
 (defun romacs-fzf--filter (prefix query case table pred)
+  "Match QUERY against TABLE, testing live Elisp bindings only for hits.
+For a selective query a pure predicate can run after ranking."
+  (if (and romacs-fzf-source (eq table obarray) (equal prefix "") (> (length query) 1)
+           (symbolp pred) (get pred 'romacs-completion-pure))
+      (seq-filter (lambda (name) (funcall pred (intern-soft name table)))
+                  (romacs-fzf--filter-list prefix query case table nil))
+    (romacs-fzf--filter-list prefix query case table pred)))
+
+(defun romacs-fzf--retry (prefix query case table pred)
+  "Ask a computed TABLE for QUERY after its initial listing missed."
+  ;; Eshell adds Lisp names only when the typed command misses.
+  (and (functionp table) (not (string-empty-p query))
+       (not (memq table '(read-file-name-internal completion-file-name-table)))
+       (not (gethash table romacs-completion--snapshots))
+       (romacs--fzf-filter (all-completions (concat prefix query) table pred)
+                           query case romacs-fzf-parallel-threshold)))
+
+(defun romacs-fzf--filter-list (prefix query case table pred)
   "TABLE's candidates for PREFIX and PRED that QUERY matches, best first.
 QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
   (let* ((completion-ignore-case (if (eq case 'smart) (string= query (downcase query)) case))
          (candidates (let ((romacs-completion--query query))
                        (romacs-completion-list prefix table pred))))
+    (when romacs-fzf-source (setcar romacs-fzf-source candidates))
     (condition-case err
-        (or (romacs--fzf-filter (car candidates) query case romacs-fzf-parallel-threshold
-                                (cdr candidates))
-            ;; Eshell adds Lisp names only when the typed command misses.
-            (and (functionp table) (not (string-empty-p query))
-                 (not (memq table '(read-file-name-internal completion-file-name-table)))
-                 (not (gethash table romacs-completion--snapshots))
-                 (romacs--fzf-filter (all-completions (concat prefix query) table pred)
-                                     query case romacs-fzf-parallel-threshold)))
+        (let* ((names (if (and romacs-fzf--snapshot-order (not (cdr candidates)))
+                          (funcall romacs-fzf--snapshot-order (car candidates) query)
+                        (car candidates)))
+               ;; A separate opening order won't be searched on the first
+               ;; letter.  Skip building its index, but give the reader a
+               ;; fresh spine for defaults and grouping.
+               (matches (if (and (string-empty-p query) (not (eq names (car candidates))))
+                            (copy-sequence names)
+                          (or (romacs--fzf-filter names query case romacs-fzf-parallel-threshold (cdr candidates))
+                              (romacs-fzf--retry prefix query case table pred)))))
+          (if (and romacs-fzf--tie-order (cdr matches) (not (cdr candidates)))
+              (funcall romacs-fzf--tie-order matches prefix
+                       (lambda (top) (romacs--fzf-sort top query case romacs-fzf-parallel-threshold)))
+            matches))
       (wrong-type-argument
        (unless (romacs-completion-snapshot-p prefix table pred (car candidates))
          (signal (car err) (cdr err)))

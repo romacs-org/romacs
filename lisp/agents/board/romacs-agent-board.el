@@ -14,7 +14,7 @@
 (require 'romacs-agent-history)
 (require 'romacs-agent-board-mode)
 
-(declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-menu-registry" (mode target))
 
 (cl-defmethod romacs-agent-board-source-new ((_source romacs-agent-log-local-source) cwd)
   (apply #'funcall-interactively #'romacs-agent-start
@@ -37,7 +37,7 @@
 (add-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)
 
 (with-eval-after-load 'romacs-mode-menu
-  (romacs-mode-menu-register 'romacs-agent-board-mode 'romacs-agent-board-mode-map))
+  (romacs-mode-menu-register-default 'romacs-agent-board-mode 'romacs-agent-board-mode-map))
 
 (provide 'romacs-agent-board)
 ;;; romacs-agent-board.el ends here

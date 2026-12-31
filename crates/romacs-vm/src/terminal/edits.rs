@@ -23,6 +23,8 @@ pub enum TerminalPublication {
 pub struct TerminalBatch {
     pub base: u64,
     pub revision: u64,
+    /// Columns of the grid the text was read from.
+    pub columns: u16,
     pub alternate_screen: bool,
     pub screen_gen: u64,
     pub cursor_shape: TerminalCursorShape,
@@ -44,6 +46,7 @@ impl TerminalBatch {
         Self {
             base: 0,
             revision,
+            columns: 0,
             alternate_screen: false,
             screen_gen: 0,
             cursor_shape: TerminalCursorShape::Block,

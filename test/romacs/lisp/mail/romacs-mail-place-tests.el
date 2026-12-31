@@ -548,7 +548,7 @@ A new command is one of these, or goes there with its reason."
         (lambda (body) (romacs-mail-e2e--with-seeded-tree root (funcall body)))
         (lambda (body) (romacs-mail-test-buffers--with-drafts (ignore dir) (funcall body))))
   "What calls a function with the fake daemon, the wire, the real daemon,
-that daemon waited for by its events, a tree on it and the drafts of a restart.")
+the place fixture, a tree and the drafts of a restart.")
 
 (defun romacs-mail-place-tests--draft (save)
   "Write a message, in its file too if SAVE, and return its buffer."

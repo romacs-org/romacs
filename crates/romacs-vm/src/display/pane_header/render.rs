@@ -9,7 +9,7 @@ use super::indicators::{BufferStatus, Indicators};
 use super::click::ClickPiece;
 use super::embed::{self, HEADER_LINE_BAND};
 use super::headers::LineDependency;
-use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, kept_pieces, middle_cut, needs_fit, text_columns, fit, MAX_STATUS};
+use super::cut::{ellipsis_cut, embedded_name_budget, kept_pieces, middle_cut, needs_fit, text_columns, fit, MAX_STATUS};
 use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin, header_items};
 use super::mode_line::{Band, Target};
 use crate::{data::Object, width_rule::WidthRule, Form, Known, Result, Value, Vm};
@@ -158,6 +158,8 @@ struct Render<'a> {
     palette: BarFaces,
     slow: &'a mut SlowCache,
     embedded: bool,
+    /// Original name and its limit if the mode yields to actions.
+    name_without_mode: Option<(String, usize)>,
     used: usize,
     right_text: bool,
     icons: &'a [String; 7],
@@ -169,7 +171,7 @@ impl Render<'_> {
     /// Columns left for the name and whether the mode still fits.
     fn tab_budget(&self, full: &str, fixed: &str, label: &str) -> (usize, bool) {
         let look = self.look.unwrap_or_default();
-        let mut show_mode = !look.floating() && !label.is_empty() && !label.eq_ignore_ascii_case(full.trim_matches('*').trim());
+        let mut show_mode = !look.floating() && !label.is_empty() && !super::cut::repeats_mode(full, label);
         let limit = if self.embedded {
             let mode_cols = if show_mode { 2 + text_columns(label, self.rule.as_ref()) } else { 0 };
             let (limit, keep_mode) = embedded_name_budget(self.columns, text_columns(fixed, self.rule.as_ref()), text_columns(full, self.rule.as_ref()), mode_cols);
@@ -193,6 +195,14 @@ impl PieceOut {
         self.text.push_str(t);
         if let Some(face) = f { self.runs.push(FaceRun { bytes: a..self.text.len(), face }); }
         self.clicks.push(ClickPiece::Plain(self.text.len() - a));
+    }
+
+    fn push_buffer_name(&mut self, shown: &str, face: Option<FaceHandle>) {
+        if shown.is_empty() { return; }
+        let at = self.text.len();
+        self.text.push_str(shown);
+        if let Some(face) = face { self.runs.push(FaceRun { bytes: at..self.text.len(), face }); }
+        self.clicks.push(ClickPiece::BufferName(shown.len()));
     }
 
     /// Append BAND after PREFIX, filling gaps between its own runs with
@@ -229,12 +239,12 @@ impl PieceOut {
     }
 
     /// How many blanks open its text where it opens a band's right side:
-    /// those its first plain pieces hold, none on a pill.
+    /// those in plain text and variable segments, none on a pill.
     fn opening_blank(&self) -> usize {
         if self.pill.is_some() { return 0; }
         let blank = self.text.len() - self.text.trim_start_matches(' ').len();
         let mut plain = 0;
-        for c in &self.clicks { match c { ClickPiece::Plain(n) if plain < blank => plain += n, _ => break } }
+        for c in &self.clicks { match c { ClickPiece::Plain(n) | ClickPiece::Var(_, _, n) if plain < blank => plain += n, _ => break } }
         blank.min(plain)
     }
 
@@ -242,7 +252,7 @@ impl PieceOut {
     /// ellipsis in FACE the last: a long process status never fills a
     /// header.
     pub(super) fn cap(&mut self, max: usize, face: Option<FaceHandle>, rule: Option<&WidthRule>) {
-        self.cut(ellipsis_cut(&self.text, max, rule, 55), face);
+        self.cut(ellipsis_cut(&self.text, max, rule), face);
     }
 
     /// Its text, reservation, runs and clicks cut at CUT, an ellipsis in FACE after
@@ -297,7 +307,10 @@ fn assemble(pieces: &[PieceOut], columns: usize, palette: Vec<Face>, rule: Optio
         clicks.extend(p.clicks.iter().filter_map(|&c| {
             let cut = left.min(c.len());
             left -= cut;
-            (c.len() > cut).then(|| c.cut(c.len() - cut))
+            (c.len() > cut).then(|| match c {
+                ClickPiece::Var(slot, start, n) => ClickPiece::Var(slot, start + cut, n - cut),
+                _ => c.cut(c.len() - cut),
+            })
         }));
     }
     HeaderBand { text: TextSlice { extends: vec![], utf8, face_runs, raw: vec![] }, faces: palette,
@@ -431,7 +444,7 @@ impl Vm {
         let icon = &bar.icons[ICON_BRANCH];
         if !icon.is_empty() { out.push_plain(&format!("{icon} "), dim); }
         out.text.push_str(&branch);
-        out.clicks.push(ClickPiece::Var(self.known_slot(Known::VcMode), branch.len()));
+        out.clicks.push(ClickPiece::Var(self.known_slot(Known::VcMode), 0, branch.len()));
         Ok(())
     }
 
@@ -579,15 +592,14 @@ impl Vm {
         out.push_plain(blank, None);
         out.push_plain(&glyph, icon);
         let shown = self.shown_buffer_name(&full, limit, bar.buffer, &mut bar.rule)?;
-        if !shown.is_empty() {
-            let at = out.text.len();
-            out.text.push_str(&shown);
-            if let Some(face) = name { out.runs.push(FaceRun { bytes: at..out.text.len(), face }); }
-            out.clicks.push(ClickPiece::BufferName(shown.len()));
-        }
+        out.push_buffer_name(&shown, name);
         if let Some((glyph, face)) = state { out.push_plain(" ", None); out.push_plain(glyph, face); }
         if let Some(glyph) = narrow { out.push_plain(" ", None); out.push_plain(glyph, dim); }
         if show_mode {
+            if bar.embedded && shown.as_ref() != full.as_str() {
+                let label_columns = 2 + text_columns(mode.text.trim(), bar.rule.as_ref());
+                bar.name_without_mode = Some((full, limit + label_columns));
+            }
             out.push_plain("  ", None);
             out.append(mode);
         }
@@ -596,15 +608,12 @@ impl Vm {
     }
 
     /// NAME cut to `romacs-pane-header-name-width` columns, and to at most
-    /// LIMIT, its columns under BUF's width rule, kept in RULE once read: a
-    /// special or prose name (`*agent: Romacs*`) at its end, its readable
-    /// start kept; a file's in its middle, its extension kept.
+    /// LIMIT, under BUF's width rule, kept in RULE once read.
     fn shown_buffer_name<'a>(&mut self, name: &'a str, limit: usize, buf: Value, rule: &mut Option<WidthRule>) -> Result<Cow<'a, str>> {
         let max_w = self.known_var(Known::RomacsPaneHeaderNameWidth).index_value().unwrap_or(48);
         let width = max_w.min(limit);
         if (!name.is_ascii() || name.len() > width) && rule.is_none() { *rule = Some(self.buffer_width_rule(buf)?); }
-        let cut = if name.starts_with('*') || name.contains(' ') { end_cut } else { middle_cut };
-        Ok(cut(name, width, rule.as_ref()))
+        Ok(middle_cut(name, width, rule.as_ref()))
     }
 
     /// A pane header's band for WINDOW at COLUMNS, from STATE's spec under
@@ -645,7 +654,7 @@ impl Vm {
         if matches!(which, Builtin::Buffer | Builtin::BufferName) {
             let full = self.buffer_state(bar.buffer)?.name.clone().unwrap_or_default();
             let shown = self.shown_buffer_name(&full, usize::MAX, bar.buffer, &mut None)?;
-            if !shown.is_empty() { out.text.push_str(&shown); out.clicks.push(ClickPiece::BufferName(shown.len())); }
+            out.push_buffer_name(&shown, None);
         }
         if matches!(which, Builtin::Buffer | Builtin::Narrow) && bar.indicators.narrow {
             out.push_plain(&format!(" {}", bar.icons[ICON_NARROW]), dim);
@@ -705,7 +714,7 @@ impl Vm {
                 let n = self.append_lisp_str(val, def, bar, &mut piece)?;
                 if n > 0 {
                     piece.pill = pill.as_deref().and_then(|bg| bar.palette.pill(self, self.face_table(bar.table), bg, pill_text.as_deref()));
-                    piece.clicks.push(ClickPiece::Var(*slot, n));
+                    piece.clicks.push(ClickPiece::Var(*slot, 0, n));
                 }
                 piece
             }
@@ -738,7 +747,7 @@ impl Vm {
         let palette = self.bar_faces(state.faces.take(), table, face_key, state.look)?;
         let mut bar = Render {
             owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, used: 0,
-            right_text: false, icons: &state.icons, indicators, rule: None,
+            name_without_mode: None, right_text: false, icons: &state.icons, indicators, rule: None,
         };
         let mut pieces = Vec::with_capacity(state.spec.len() + 2);
         let mut right = false;
@@ -756,7 +765,9 @@ impl Vm {
         if bar.look.is_some() && !floating && needs_fit(&pieces, columns) {
             // Even an ASCII line can acquire a double-width ellipsis.
             if bar.rule.is_none() { bar.rule = Some(self.buffer_width_rule(bar.buffer)?); }
-            fit(&mut pieces, columns, bar.rule.as_ref());
+            let longer = bar.name_without_mode.as_ref().map(|(name, limit)|
+                self.shown_buffer_name(name, *limit, bar.buffer, &mut bar.rule)).transpose()?;
+            fit(&mut pieces, columns, bar.rule.as_ref(), longer.as_deref());
         }
         Ok((pieces, bar.palette))
     }

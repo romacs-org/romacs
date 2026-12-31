@@ -5,16 +5,15 @@
 ;; One row per message in reply order (`tree', doc/mail-protocol.org).
 ;; RET opens and marks it read.  Moving in the tree never fetches messages.
 ;;
-;; Filters (`l', `/', `t', `O') retain ancestors as dim context.  The
-;; daemon matches author, subject and own lines as words are typed,
-;; replacing snippets with matching lines.  Searches show every row,
-;; dim nonmatches and select the newest hit.  See lisp/mail/AGENTS.md.
+;; Filters (`l', `/', `t', `O') retain dim ancestors.  As you type, the daemon
+;; matches words in author, subject and own lines, replacing snippets with hits.
+;; Searches dim nonmatches and select the newest hit.  See lisp/mail/AGENTS.md.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-mail-buffer)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
@@ -35,7 +34,7 @@
 
 (defconst romacs-mail-tree--header-hints
   '(romacs-mail-tree-show-message romacs-mail-tree-filter romacs-mail-tree-reply-sender
-    romacs-mail-tree-help romacs-mail-tree-toggle-subtree romacs-mail-tree-toggle-view)
+    romacs-mail-tree-toggle-subtree romacs-mail-tree-toggle-view romacs-mail-tree-help)
   "Commands the tree header line names as space permits, in order.")
 
 (defvar-local romacs-mail-tree--thread-id nil "Name of a mail in the thread this tree is of.")
@@ -85,12 +84,12 @@
   (if (<= room 6)
       ""
     (if (not clearable)
-        (romacs-key-hints romacs-mail-tree--header-hints 'romacs-mail-muted room)
+        (romacs-mail-view-hints romacs-mail-tree--header-hints room)
       (let* ((lead (romacs-mail-tree--clear-hint))
              (sep (propertize " · " 'face 'romacs-mail-muted))
              (rest-cmds (remq 'romacs-mail-tree-filter romacs-mail-tree--header-hints))
              (rest-room (- room (string-width lead) (string-width sep)))
-             (rest (if (> rest-room 6) (romacs-key-hints rest-cmds 'romacs-mail-muted rest-room) "")))
+             (rest (if (> rest-room 6) (romacs-mail-view-hints rest-cmds rest-room) "")))
         (cond ((> (string-width lead) room) "")
               ((string-empty-p rest) lead)
               (t (concat lead sep rest)))))))
@@ -113,8 +112,8 @@
          (avail (max 0 (- width clear-w (if (< width 50) 4 6))))
          (min-f (romacs-mail-find-min-badge-width (or (romacs-mail-tree--filter) (romacs-list-rows-filter-text))
                                                   (romacs-mail-tree--only) romacs-mail-tree--query-matches avail))
-         ;; The first four keys come before the end of a filter or subject and who wrote and when.
-         (first (seq-difference (take 4 romacs-mail-tree--header-hints) (and clearable '(romacs-mail-tree-filter))))
+         ;; The first three keys and the menu come before the end of a filter or subject and who wrote and when.
+         (first (seq-difference (append (take 3 romacs-mail-tree--header-hints) (last romacs-mail-tree--header-hints)) (and clearable '(romacs-mail-tree-filter))))
          (keep (+ (if clearable 3 0) (string-width (romacs-key-hints first 'romacs-mail-muted))))
          (beside (- avail keep 36)) ; Less than 20 would cut what narrows for keys that still do not fit.
          (filter (romacs-mail-tree--header-filter (max min-f (min 32 (- avail 38) (if (< beside 20) 32 beside)))))
@@ -652,8 +651,8 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (interactive nil romacs-mail-tree-mode)
   (romacs-mail-show-flat (romacs-mail-tree--thread) t))
 
-(keymap-popup-define romacs-mail-tree-mode-map
-  "Mail Tree"
+(romacs-mode-menu-define-default romacs-mail-tree-mode-map
+  "Mail Tree" :description "Mail Tree" :exit-key "C-g"
   :parent romacs-list-rows-mode-map
   :group "Move"
   "n" ("Next matching" romacs-mail-tree-next-matching)
@@ -674,7 +673,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "L" ("Clear filter" romacs-mail-tree-clear-filter)
   "t" ("Filter by tag" romacs-mail-tree-filter-by-tag)
   "O" ("Only this author" romacs-mail-tree-only-author)
-  "H" ("Fold replies" romacs-mail-tree-toggle-subtree)
+  "TAB" ("Fold replies" romacs-mail-tree-toggle-subtree)
   "T" ("Flat view" romacs-mail-tree-toggle-view)
   :group "Tag"
   "a" ("Archive, next" romacs-mail-archive)
@@ -700,19 +699,20 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "s" ("Search" romacs-mail-search)
   "j" ("Saved search" romacs-mail-jump)
   "G" ("Sync" romacs-mail-sync)
-  "=" ("Refresh" romacs-mail-tree-refresh)
-  "?" ("Help" romacs-mail-tree-help)
-  "q" ("Quit" quit-window))
-;; Keys that repeat another's command: bound, not listed in the menu.
+  "g" ("Refresh" romacs-mail-tree-refresh)
+  "?" ("Keys" romacs-mail-tree-help)
+  "q" ("Close view" quit-window))
+(put 'romacs-mail-tree-toggle-subtree :advertised-binding [9])
 (keymap-set romacs-mail-tree-mode-map "l" #'romacs-mail-tree-filter)
 (keymap-set romacs-mail-tree-mode-map "<remap> <isearch-forward>" #'isearch-forward)
-(keymap-set romacs-mail-tree-mode-map "g" #'romacs-mail-tree-refresh)
-(keymap-set romacs-mail-tree-mode-map "TAB" #'romacs-mail-tree-toggle-subtree)
+(put 'romacs-mail-tree-refresh :advertised-binding [?g])
+(keymap-set romacs-mail-tree-mode-map "=" #'romacs-mail-tree-refresh)
+(keymap-set romacs-mail-tree-mode-map "H" #'romacs-mail-tree-toggle-subtree)
 
 (defun romacs-mail-tree-help ()
   "Open the floating glass command menu for `romacs-mail-tree-mode'."
   (interactive nil romacs-mail-tree-mode)
-  (keymap-popup romacs-mail-tree-mode-map))
+  (romacs-mode-menu))
 
 (define-derived-mode romacs-mail-tree-mode romacs-list-rows-mode "Mail-Tree"
   "Major mode for viewing a mail thread as a tree.

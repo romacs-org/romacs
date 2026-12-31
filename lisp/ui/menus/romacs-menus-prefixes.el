@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'tab-bar)
 (require 'project)
 (require 'vc-hooks)
@@ -19,7 +20,7 @@
 
 (defvaralias 'romacs-menus-ctl-x-map 'ctl-x-map
   "Curated menu on the workspace prefix keymap.")
-(keymap-popup-annotate ctl-x-map
+(romacs-mode-menu-annotate-default ctl-x-map
   :description "Workspace"
   :group "Files"
   find-file "Find file"
@@ -64,7 +65,7 @@
 
 (defvaralias 'romacs-menus-help-map 'help-map
   "Curated menu on the help prefix keymap.")
-(keymap-popup-annotate help-map
+(romacs-mode-menu-annotate-default help-map
   :description "Help"
   :group "Describe"
   describe-key "Describe key"
@@ -94,7 +95,7 @@
 
 (defvaralias 'romacs-menus-project-map 'project-prefix-map
   "Curated menu on the project prefix keymap.")
-(keymap-popup-annotate project-prefix-map
+(romacs-mode-menu-annotate-default project-prefix-map
   :description "Project"
   :group "Files & Find"
   project-find-file "Find file"
@@ -120,7 +121,7 @@
 
 (defvaralias 'romacs-menus-vc-map 'vc-prefix-map
   "Curated menu on the version control prefix keymap.")
-(keymap-popup-annotate vc-prefix-map
+(romacs-mode-menu-annotate-default vc-prefix-map
   :description "Version control"
   :group "Status & Diff"
   vc-status-or-dir "Show status"
@@ -149,7 +150,7 @@
 
 (defvaralias 'romacs-menus-register-map 'ctl-x-r-map
   "Curated menu on the register prefix keymap.")
-(keymap-popup-annotate ctl-x-r-map
+(romacs-mode-menu-annotate-default ctl-x-r-map
   :description "Registers and bookmarks"
   :group "Registers"
   point-to-register "Store position"
@@ -176,7 +177,7 @@
 
 (defvaralias 'romacs-menus-window-map 'window-prefix-map
   "Curated menu on the window layout prefix keymap.")
-(keymap-popup-annotate window-prefix-map
+(romacs-mode-menu-annotate-default window-prefix-map
   :description "Window layout"
   :group "Layout & Switch"
   split-root-window-below "Split root below"
@@ -193,7 +194,7 @@
 
 (defvaralias 'romacs-menus-tab-map 'tab-prefix-map
   "Curated menu on the tab prefix keymap.")
-(keymap-popup-annotate tab-prefix-map
+(romacs-mode-menu-annotate-default tab-prefix-map
   :description "Tabs"
   :group "Switch & Open"
   tab-switch "Choose tab"
@@ -215,7 +216,7 @@
 
 (defvaralias 'romacs-menus-other-window-map 'ctl-x-4-map
   "Curated menu on the other-window prefix keymap.")
-(keymap-popup-annotate ctl-x-4-map
+(romacs-mode-menu-annotate-default ctl-x-4-map
   :description "Other window"
   :group "Files & Buffers"
   find-file-other-window "Find file"
@@ -232,7 +233,7 @@
 
 (defvaralias 'romacs-menus-frame-map 'ctl-x-5-map
   "Curated menu on the frame prefix keymap.")
-(keymap-popup-annotate ctl-x-5-map
+(romacs-mode-menu-annotate-default ctl-x-5-map
   :description "Frames"
   :group "Frames"
   make-frame-command "New frame"
@@ -251,7 +252,7 @@
 
 (defvaralias 'romacs-menus-narrow-map 'narrow-map
   "Curated menu on the narrowing prefix keymap.")
-(keymap-popup-annotate narrow-map
+(romacs-mode-menu-annotate-default narrow-map
   :description "Narrowing"
   :group "Narrow"
   narrow-to-region "Narrow to region"
@@ -262,7 +263,7 @@
 
 (defvaralias 'romacs-menus-buffer-map 'ctl-x-x-map
   "Curated menu on the buffer action prefix keymap.")
-(keymap-popup-annotate ctl-x-x-map
+(romacs-mode-menu-annotate-default ctl-x-x-map
   :description "Buffer actions"
   :group "Buffer state"
   revert-buffer-quick "Revert buffer"
@@ -276,7 +277,7 @@
 
 (defvaralias 'romacs-menus-search-map 'search-map
   "Curated menu on the search prefix keymap.")
-(keymap-popup-annotate search-map
+(romacs-mode-menu-annotate-default search-map
   :description "Search"
   :group "Search"
   isearch-forward-word "Search for word"
@@ -294,7 +295,7 @@
 
 (defvaralias 'romacs-menus-goto-map 'goto-map
   "Curated menu on the navigation prefix keymap.")
-(keymap-popup-annotate goto-map
+(romacs-mode-menu-annotate-default goto-map
   :description "Go to"
   :group "Navigate"
   goto-line "Go to line"

@@ -68,6 +68,21 @@ room beside the completion panel.  Playback starts only on request."
           (create-image file type nil :scale 1 :max-width width
                         :max-height (if (eq type 'gif) (- height (frame-char-height root)) height)))))))
 
+(defun romacs-complete--preview-hint ()
+  "The key that plays a recording or a GIF."
+  (romacs-key-hint "\\<romacs-complete-map>\\[romacs-complete-play-preview] play/pause"))
+
+(defun romacs-complete--preview-fit (image placement root)
+  "PLACEMENT on ROOT cut to the columns and height a still IMAGE takes.
+A GIF has its key below it; a recording keeps the room it plays in."
+  (if (not (eq (car image) 'image)) placement
+    (pcase-let* ((`(,anchor ,columns ,lines) placement)
+                 (`(,width . ,height) (image-size image nil root))
+                 (hint (if (eq (plist-get (cdr image) :type) 'gif) (romacs-complete--preview-hint) "")))
+      (list anchor
+            (min columns (1+ (max (ceiling width) (string-width hint))))
+            (min lines (+ height (if (string-empty-p hint) 0 1)))))))
+
 (defun romacs-complete--preview-draw (image placement)
   "Show IMAGE at PLACEMENT, or clear and release the card when IMAGE is nil."
   (when-let* ((buffer (if image (get-buffer-create romacs-complete--preview-buffer)
@@ -80,7 +95,7 @@ room beside the completion panel.  Playback starts only on request."
         (romacs-media-preview-clear)
         (erase-buffer)
         (when image
-          (let ((hint (romacs-key-hint "\\<romacs-complete-map>\\[romacs-complete-play-preview] play/pause")))
+          (let ((hint (romacs-complete--preview-hint)))
             (if (eq (car image) 'media)
                 (romacs-media-preview-insert (nth 1 image) (nth 2 image) (nth 3 image) hint)
               (romacs-media-preview-image image)
@@ -122,9 +137,8 @@ room beside the completion panel.  Playback starts only on request."
             (placement (romacs-complete--preview-placement panel)))
       (let ((state (list root file placement)))
         (unless (equal state romacs-complete--preview-state)
-          (romacs-complete--preview-draw
-           (romacs-complete--preview-image file root (nth 1 placement) (nth 2 placement))
-           placement)
+          (let ((image (romacs-complete--preview-image file root (nth 1 placement) (nth 2 placement))))
+            (romacs-complete--preview-draw image (romacs-complete--preview-fit image placement root)))
           (setq romacs-complete--preview-state state)))
     (romacs-complete--preview-clear)))
 

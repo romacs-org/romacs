@@ -1119,15 +1119,13 @@ See Info node `(octave)Function Files'."
         (let* ((func (buffer-substring name-start name-end))
                (file (file-name-sans-extension
                       (file-name-nondirectory buffer-file-name)))
-               (help-form (format-message "\
-a: Use function name `%s'
-b: Use file name `%s'
-q: Don't fix\n" func file))
                (c (unless (equal file func)
-                    (save-window-excursion
-                      (help-form-show)
-                      (read-char-choice
-                       "Which name to use? (a/b/q) " '(?a ?b ?q))))))
+                    (car (read-multiple-choice
+                          "Which name to use?"
+                          `((?a "function" ,(format-message "Use function name `%s'" func))
+                            (?b "file" ,(format-message "Use file name `%s'" file))
+                            (?q "neither" "Don't fix"))
+                          nil t)))))
           (pcase c
             (?a (let ((newname (expand-file-name
                                 (concat func (file-name-extension

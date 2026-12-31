@@ -878,10 +878,9 @@ followed by `backtrace-print-frame', once for each stack frame."
 	     . lisp-font-lock-syntactic-face-function))))
   (setq truncate-lines t)
   (buffer-disable-undo)
-  ;; In debug.el, from 1998 to 2009 this was set to nil, reason stated
-  ;; was because of bytecode. Since 2009 it's been set to t, but the
-  ;; default is t so I think this isn't necessary.
-  ;; (set-buffer-multibyte t)
+  (romacs-list-select-lines
+   #'backtrace-get-index
+   (lambda () (cons (backtrace-get-frame-start) (backtrace-get-frame-end))))
   (setq-local revert-buffer-function #'backtrace-revert)
   (setq-local filter-buffer-substring-function #'backtrace--filter-visible)
   (setq-local indent-line-function #'lisp-indent-line)

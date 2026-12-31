@@ -16,6 +16,7 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'vc-ops-core)
 (require 'romacs-quantity)
 
@@ -301,7 +302,7 @@ listed, the backend refuses unless ROW's commit still leaves TRUNK there."
   "COUNT commits as a question's aside, or nothing when none."
   (if (and count (> count 0)) (format " (%s)" (romacs-counted count "commit")) ""))
 
-(keymap-popup-define vc-ops-branch-map
+(romacs-mode-menu-define-default vc-ops-branch-map
   "Branch"
   :group "Check out"
   "b" ("Check out" vc-ops-checkout)

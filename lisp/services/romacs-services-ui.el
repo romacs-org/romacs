@@ -30,7 +30,7 @@
   :group 'romacs-service)
 
 (defface romacs-services-ready
-  '((t :inherit success))
+  '((t :inherit romacs-ui-success))
   "Face for ready services in `romacs-services-mode'."
   :group 'romacs-service)
 
@@ -272,6 +272,13 @@ Rows of daemons Romacs runs itself are read-only.
 (add-hook 'romacs-service-change-hook #'romacs-services--redraw-if-open)
 (add-hook 'romacs-service-registry-hook #'romacs-services--redraw-if-open)
 (add-hook 'romacs-service-activity-hook #'romacs-services--redraw-if-open)
+
+(declare-function romacs-view-keys-register-default "romacs-view-keys" (mode keys &optional menu))
+
+(with-eval-after-load 'romacs-mode-menu
+  (romacs-view-keys-register-default
+   'romacs-services-mode '((romacs-services-connect . "connect") (romacs-services-close . "disconnect")
+                           (romacs-services-restart . "restart"))))
 
 (provide 'romacs-services-ui)
 ;;; romacs-services-ui.el ends here

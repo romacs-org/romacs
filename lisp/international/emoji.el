@@ -534,7 +534,7 @@ Return nil if there are no choices."
       (keymap-popup-attach
        map (cl-loop for group in (seq-partition entries group-size)
                     append (cons :group (cons nil (apply #'append group))))
-       :description title :exit-key "<escape>" :persistent nil))))
+       :description title :exit-key "C-g" :persistent nil))))
 
 (defun emoji--show-popup (title glyphs done-derived)
   "Show the popup TITLE with GLYPHS for insertion in the current buffer.

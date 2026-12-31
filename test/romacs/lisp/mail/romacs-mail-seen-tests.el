@@ -424,19 +424,81 @@ Return what a command refused with."
 (ert-deftest romacs-mail-seen-what-works-the-menu-sees-nothing ()
   "Paging or dismissing a menu does not confirm the mail a draw put at point."
   (dolist (view romacs-mail-place-tests--views)
-    (dolist (keys '("C-v" "C-v M-v" "C-g" "q"))
+    (dolist (keys '("C-v" "C-v M-v" "C-g"))
       (ert-info ((format "%s in a %s" keys view))
         (romacs-mail-place-tests--with-view view
           (delete-other-windows)
           (switch-to-buffer buffer)
           (romacs-mail-place-tests--go one)
           (should (string-search "another mail"
-                                 (or (if (member keys '("C-g" "q"))
+                                 (or (if (equal keys "C-g")
                                          (progn (romacs-mail-seen-tests--under-menu keys two)
                                                 (romacs-mail-place-tests--type "d"))
                                        (romacs-mail-seen-tests--under-menu (concat keys " d") two))
                                      "deleted")))
           (should-not (romacs-mail-identity-tests--tagged "deleted")))))))
+
+(defun romacs-mail-seen-tests--tags ()
+  "All message tags after the daemon has processed pending requests."
+  (romacs-mail-identity-tests--tagged "deleted") ; Wait for the daemon.
+  (romacs-mail-identity-tests--rows "select message_id, tag from tags order by 1, 2"))
+
+(ert-deftest romacs-mail-seen-the-menu-closes-a-view-as-its-key-does ()
+  "Closing a view by either route leaves the same destination and all tags intact."
+  (dolist (view romacs-mail-place-tests--views)
+    (let ((left (mapcar (lambda (menu)
+                          (romacs-mail-place-tests--with-view view
+                            (delete-other-windows)
+                            (switch-to-buffer buffer)
+                            (romacs-mail-place-tests--go one)
+                            (let ((before (romacs-mail-seen-tests--tags)))
+                              (if menu (romacs-mail-seen-tests--under-menu "q" two)
+                                (romacs-mail-place-tests--type "q"))
+                              (should-not (eq (current-buffer) buffer))
+                              (should (equal before (romacs-mail-seen-tests--tags))))
+                            (list (buffer-name) (romacs-mail-place-tests--here))))
+                        '(nil t))))
+      (ert-info ((format "%s: %S" view left))
+        (should (equal (car left) (cadr left)))))))
+
+(ert-deftest romacs-mail-seen-quitting-a-thread-does-not-confirm-a-replacement ()
+  "After q or ? q, d refuses the mail that took the old row in the list."
+  (dolist (menu '(nil t))
+    (romacs-mail-place-test--with-fast 'list nil
+      (switch-to-buffer buffer)
+      (romacs-mail-place-tests--go one)
+      (let* ((origin (selected-window))
+             (thread (romacs-mail-wire-test--open wire 'thread)))
+        (switch-to-buffer buffer)
+        (romacs-mail-place-tests--go one)
+        (pop-to-buffer thread '(display-buffer-pop-up-window (inhibit-same-window . t)))
+        (should-not (eq origin (selected-window)))
+        (romacs-mail-place-tests--go "start")
+        (lose one)
+        (should (equal two (romacs-mail-place-tests--id origin)))
+        (clear-rpcs)
+        (let ((said (if menu (romacs-mail-seen-tests--under-menu "q d" "reply")
+                      (romacs-mail-place-tests--put (selected-window) "reply")
+                      (romacs-mail-place-tests--type "q d"))))
+          (should (eq origin (selected-window)))
+          (should-not (rpc-tagged "deleted"))
+          (should (string-search "another mail" (or said ""))))))))
+
+(ert-deftest romacs-mail-seen-a-thread-menu-leaves-with-the-thread ()
+  "Even with persistent menus, a after ? q belongs to the buffer underneath."
+  (romacs-mail-place-test--with-fast 'thread nil
+    (let ((keymap-popup-persistent t))
+      (with-temp-buffer
+        (let ((origin (current-buffer)))
+          (switch-to-buffer origin)
+          (pop-to-buffer buffer '(display-buffer-pop-up-window (inhibit-same-window . t)))
+          (unwind-protect
+              (progn
+                (should-not (romacs-mail-place-tests--type "? q a"))
+                (should (eq origin (window-buffer)))
+                (should (equal "a" (buffer-string)))
+                (should-not (rpc-tagged "archived")))
+            (keymap-popup-dismiss)))))))
 
 (ert-deftest romacs-mail-seen-a-move-from-the-menu-is-seen ()
   "Also when the menu stays open after it."

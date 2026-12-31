@@ -263,23 +263,6 @@ does with no mail marked."
                       (not (romacs-mail-view-asked-p "filter"))
                       (not (romacs-mail-view-asked-p "show"))))))))))
 
-(defun romacs-mail-place-test--wait-indexed (count)
-  "Wait until daemon reports COUNT messages indexed without 0.3s poll stalls."
-  (let ((deadline (+ (float-time) 20.0)) (done nil))
-    (while (and (not done) (< (float-time) deadline))
-      (let ((replied nil) (reply-deadline (+ (float-time) 2.0)))
-        (romacs-mail-request
-         "status" (romacs-agent-rpc-object)
-         (lambda (res _err)
-           (let ((index (and (hash-table-p res) (gethash "index" res))))
-             (when (and index (eql (gethash "messages" index) count) (eq (gethash "indexing" index) :null))
-               (setq done t)))
-           (setq replied t)))
-        (while (and (not replied) (< (float-time) reply-deadline))
-          (accept-process-output nil 0.01))
-        (unless done (accept-process-output nil 0.005))))
-    done))
-
 (defun romacs-mail-place-test--run-and-wait-changed (fn)
   "Call FN and wait until a `romacs-mail-changed-functions' event arrives."
   (let* ((got nil)
@@ -309,12 +292,10 @@ and find it again.  A list, which asks for its filter again, finds all there is.
     (romacs-mail-place-test--wait-idle buf)))
 
 (defmacro romacs-mail-place-tests--with (mails &rest body)
-  "Run BODY as `romacs-mail-identity-tests--with' does with MAILS.
-What is indexed is waited for by the daemon's events, not by asking again."
+  "Run BODY with MAILS on the private daemon in a saved window layout."
   (declare (indent 1) (debug t))
   `(romacs-mail-test-buffers--excursion
-     (cl-letf (((symbol-function 'romacs-mail-e2e--wait-indexed) #'romacs-mail-place-test--wait-indexed))
-       (romacs-mail-identity-tests--with ,mails ,@body))))
+     (romacs-mail-identity-tests--with ,mails ,@body)))
 
 (defmacro romacs-mail-place-tests--with-view (view &rest body)
   "Run BODY with BUFFER showing VIEW, a `thread', a `tree' or a `list', whose

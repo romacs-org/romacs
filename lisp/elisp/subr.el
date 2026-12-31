@@ -3707,8 +3707,8 @@ and INHIBIT-KEYBOARD-QUIT is passed to it."
       ;; logic based on 'last-command's value (example: 'kill-region'),
       ;; that could interfere with their logic.  So we let-bind
       ;; 'last-command' here to prevent that.
-      (let ((last-command last-command))
-        (read-char-from-minibuffer prompt chars))
+      (let ((last-command last-command) (read (lambda (asked) (read-char-from-minibuffer asked chars))))
+        (if (rmc-plain-p prompt) (rmc-read-answer prompt (mapcar #'list chars) read) (funcall read prompt)))
     (read-char-choice-with-read-key prompt chars inhibit-keyboard-quit)))
 
 (defun read-char-choice-with-read-key (prompt chars &optional inhibit-keyboard-quit)
@@ -3724,45 +3724,36 @@ while calling this function, then pressing `help-char'
 causes it to evaluate `help-form' and display the result."
   (unless (consp chars)
     (error "Called `read-char-choice' without valid char choices"))
-  (let (char done show-help (helpbuf " *Char Help*"))
+  (let (char done)
     (let ((cursor-in-echo-area t)
           (executing-kbd-macro executing-kbd-macro)
 	  (esc-flag nil))
-      (save-window-excursion	      ; in case we call help-form-show
-	(while (not done)
-	  (unless (get-text-property 0 'face prompt)
-	    (setq prompt (propertize prompt 'face 'minibuffer-prompt)))
-          ;; Display the on screen keyboard if it exists.
-          (frame-toggle-on-screen-keyboard (selected-frame) nil)
-	  (setq char (let ((inhibit-quit inhibit-keyboard-quit))
-		       (romacs-key-or-latin (read-key prompt) (lambda (key) (memq key chars)))))
-	  (and show-help (buffer-live-p (get-buffer helpbuf))
-	       (kill-buffer helpbuf))
+      (while (not done)
+	(unless (get-text-property 0 'face prompt)
+	  (setq prompt (propertize prompt 'face 'minibuffer-prompt)))
+        ;; Display the on screen keyboard if it exists.
+        (frame-toggle-on-screen-keyboard (selected-frame) nil)
+	(setq char (let ((inhibit-quit inhibit-keyboard-quit))
+		     (romacs-key-or-latin (rmc-read-key prompt (mapcar #'list chars)) (lambda (key) (memq key chars)))))
+	(cond
+	 ((not (numberp char)))
+	 ((memq char chars)
+	  (setq done t))
+	 ((not inhibit-keyboard-quit)
 	  (cond
-	   ((not (numberp char)))
-	   ;; If caller has set help-form, that's enough.
-	   ;; They don't explicitly have to add help-char to chars.
-	   ((and help-form
-		 (eq char help-char)
-		 (setq show-help t)
-		 (help-form-show)))
-	   ((memq char chars)
-	    (setq done t))
-	   ((not inhibit-keyboard-quit)
-	    (cond
-	     ((and (null esc-flag) (eq char ?\e))
-	      (setq esc-flag t))
-	     ((memq char '(?\C-g ?\e))
-	      (keyboard-quit))))
-	   (t
-	    (beep)
-	    (message "Please type %s"
-		     (substitute-command-keys
-		      (mapconcat (lambda (c)
-				   (format "\\`%s'"
-					   (single-key-description c)))
-				 chars ", ")))
-	    (sit-for 3))))))
+	   ((and (null esc-flag) (eq char ?\e))
+	    (setq esc-flag t))
+	   ((memq char '(?\C-g ?\e))
+	    (keyboard-quit))))
+	 (t
+	  (beep)
+	  (message "Please type %s"
+		   (substitute-command-keys
+		    (mapconcat (lambda (c)
+				 (format "\\`%s'"
+					 (single-key-description c)))
+			       chars ", ")))
+	  (sit-for 3)))))
     ;; Display the question with the answer.  But without cursor-in-echo-area.
     (message "%s%s" prompt (char-to-string char))
     char))
@@ -4064,15 +4055,16 @@ confusing to some users.")
 Return t if answer is \"y\" and nil if it is \"n\".
 
 PROMPT is the string to display to ask the question; `y-or-n-p'
-adds \"(y or n) \" to it.  If PROMPT is a non-empty string, and
-it ends with a non-space character, a space character will be
-appended to it.
+adds the keys that answer it and what they mean, as
+`read-multiple-choice' does, or in batch \"(y or n) \".  If PROMPT
+is a non-empty string, and it ends with a non-space character, a
+space character will be appended to it.
 
 If you bind the variable `help-form' to a non-nil value
 while calling this function, then pressing `help-char'
 causes it to evaluate `help-form' and display the result.
-PROMPT is also updated to show `help-char' like \"(y, n or C-h) \",
-where `help-char' is automatically bound to `help-form-show'.
+PROMPT is also updated to show `help-char', which is automatically
+bound to `help-form-show'.
 
 No confirmation of the answer is requested; a single character is
 enough.  SPC also means yes, and DEL means no.
@@ -4115,6 +4107,8 @@ like) while `y-or-n-p' is running)."
         ;; `y-or-n-p' (otherwise `repeat' will be repeating
         ;; `exit-minibuffer').
         (real-this-command real-this-command))
+    ;; It is preloaded, but not as early as this.
+    (unless noninteractive (require 'rmc))
     (cond
      (noninteractive
       (setq prompt (funcall padded prompt))
@@ -4133,7 +4127,7 @@ like) while `y-or-n-p' is running)."
       ;; ¡Beware! when I tried to edebug this code, Emacs got into a weird state
       ;; where all the keys were unbound (i.e. it somehow got triggered
       ;; within read-key, apparently).  I had to kill it.
-      (setq prompt (funcall padded prompt))
+      (setq prompt (funcall padded prompt t))
       (while
           (let* ((scroll-actions '(recenter scroll-up scroll-down
                                             scroll-other-window scroll-other-window-down))
@@ -4141,11 +4135,7 @@ like) while `y-or-n-p' is running)."
                   (let ((cursor-in-echo-area t))
                     (when minibuffer-auto-raise
                       (raise-frame (window-frame (minibuffer-window))))
-                    (read-key (propertize (if (memq answer scroll-actions)
-                                              prompt
-                                            (concat "Please answer y or n.  "
-                                                    prompt))
-                                          'face 'minibuffer-prompt)))))
+                    (rmc-read-key prompt (rmc-yes-no-choices query-replace-map 'act 'skip) (not (memq answer scroll-actions))))))
             (setq key (romacs-key-or-latin key (lambda (key) (lookup-key query-replace-map (vector key) t)))
                   answer (lookup-key query-replace-map (vector key) t))
             (cond
@@ -4166,7 +4156,7 @@ like) while `y-or-n-p' is running)."
         (ding)
         (discard-input)))
      (t
-      (setq prompt (funcall padded prompt))
+      (setq prompt (funcall padded prompt t))
       (let* ((enable-recursive-minibuffers t)
              (msg help-form)
              ;; Disable text conversion so that real Y or N events are
@@ -4191,9 +4181,10 @@ like) while `y-or-n-p' is running)."
                     ;; text conversion by hand.
                     (when (fboundp 'set-text-conversion-style)
                       (set-text-conversion-style text-conversion-style))
-                    (read-from-minibuffer
-                     prompt nil keymap nil
-                     (or y-or-n-p-history-variable t)))))
+                    (rmc-read-answer
+                     prompt (rmc-yes-no-choices keymap #'y-or-n-p-insert-y #'y-or-n-p-insert-n)
+                     (lambda (asked)
+                       (read-from-minibuffer asked nil keymap nil (or y-or-n-p-history-variable t)))))))
         (setq answer (if (member str '("y" "Y")) 'act 'skip)))))
     (let ((ret (eq answer 'act)))
       (unless noninteractive

@@ -13,7 +13,8 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'romacs-key-hint)
+(require 'romacs-menu-registry)
+(require 'romacs-view-keys)
 (require 'romacs-list)
 (require 'romacs-list-whole)
 (require 'romacs-truncate)
@@ -59,6 +60,25 @@
     map)
   "Keymap for `romacs-remote-mode'.")
 
+;; Not registered by mode: `romacs-remote-mode' is also a global option.
+(romacs-mode-menu-annotate-default romacs-remote-mode-map
+  :description "Remote" :exit-key "C-g"
+  :group "Open"
+  romacs-remote-ui-open "Open directory"
+  romacs-remote-ui-term "Open terminal"
+  :group "Host"
+  romacs-remote-ui-ping "Measure latency"
+  romacs-remote-ui-deploy "Deploy helper"
+  romacs-remote-ui-disconnect "Disconnect"
+  romacs-remote-disconnect-all "Disconnect all"
+  :group "Move"
+  romacs-list-next "Next host"
+  romacs-list-previous "Previous host"
+  :group "List"
+  romacs-remote-refresh "Refresh hosts"
+  describe-mode "Describe mode"
+  quit-window "Close view")
+
 (defvar-local romacs-remote--peers nil "The Tailscale peers last heard of.")
 (defvar-local romacs-remote--answered nil "Whether Tailscale answered when last asked.")
 (defvar-local romacs-remote--asking nil
@@ -80,13 +100,12 @@ A column that has no room is nil.")
 
 (defun romacs-remote--header ()
   "The dashboard's keys, those that fit."
-  (romacs-key-hints-after " " '((romacs-remote-ui-open . "open")
+  (romacs-view-keys-after " " '((romacs-remote-ui-open . "open")
                                 (romacs-remote-ui-term . "term")
                                 (romacs-remote-ui-ping . "ping")
                                 (romacs-remote-ui-deploy . "deploy")
                                 (romacs-remote-ui-disconnect . "disconnect")
-                                (romacs-remote-refresh . "refresh"))
-                          'romacs-remote-dim))
+                                (romacs-remote-refresh . "refresh"))))
 
 (defun romacs-remote--ui-row-target ()
   "The host's row on the current dashboard line, or signal."

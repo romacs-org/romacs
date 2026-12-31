@@ -15,12 +15,13 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'vc-ops-core)
 (require 'romacs-quantity)
 
 ;;;; Merge
 
-(keymap-popup-define vc-ops-merge-map
+(romacs-mode-menu-define-default vc-ops-merge-map
   "Merge"
   :group "Merge"
   "m" ("Merge" vc-ops-merge)
@@ -45,7 +46,7 @@ popup's no-fast-forward switch is on."
 
 ;;;; Rebase
 
-(keymap-popup-define vc-ops-rebase-map
+(romacs-mode-menu-define-default vc-ops-rebase-map
   "Rebase"
   :group "Rebase"
   "u" ("Onto upstream" vc-ops-rebase-upstream)
@@ -103,7 +104,7 @@ of each commit after BASE up to REVISION."
     (vc-ops-act (vc-ops-root) (format "Reverting %s" name) (format "reverted %s" name)
                 'ops-revert (list revision) (and base (list :base base)) t)))
 
-(keymap-popup-define vc-ops-cherry-pick-map
+(romacs-mode-menu-define-default vc-ops-cherry-pick-map
   "Cherry-pick"
   :group "Cherry-pick"
   "A" ("Pick" vc-ops-cherry-pick)
@@ -112,7 +113,7 @@ of each commit after BASE up to REVISION."
   "s" ("Skip" vc-ops-skip)
   "a" ("Abort" vc-ops-abort))
 
-(keymap-popup-define vc-ops-revert-map
+(romacs-mode-menu-define-default vc-ops-revert-map
   "Revert"
   :group "Revert"
   "V" ("Revert commit" vc-ops-revert)
@@ -210,7 +211,7 @@ untracked files or directories in the way of REVISION's are overwritten."
     (vc-ops-run root (format "Resetting to %s" revision) (format "reset hard to %s" revision)
                 (lambda (finish) (vc-ops--reset-hard-step root revision finish)))))
 
-(keymap-popup-define vc-ops-reset-map
+(romacs-mode-menu-define-default vc-ops-reset-map
   "Reset"
   :popup-key "?"
   :group "Reset to the commit"
@@ -242,7 +243,7 @@ MESSAGE."
   (vc-ops-act (vc-ops-root) (format "Deleting tag %s" name) (format "deleted tag %s" name)
               'ops-tag-delete (list name)))
 
-(keymap-popup-define vc-ops-tag-map
+(romacs-mode-menu-define-default vc-ops-tag-map
   "Tag"
   :group "Tag"
   "t" ("New" vc-ops-tag)
