@@ -6,7 +6,7 @@ use super::charset::character;
 use super::{Fault, Leaf, Value};
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::lstring::BYTE8_OFFSET;
-use romacs_store::Slice;
+use romacs_store::{Piece, Slice};
 
 /// Byte budget between quit polls while scanning chunks in `find_subst_hits`.
 const POLL_BYTES: usize = crate::quit::KERNEL_CHUNK;
@@ -14,22 +14,44 @@ const POLL_BYTES: usize = crate::quit::KERNEL_CHUNK;
 /// A character position (1-based) and its GNU internal byte offset.
 type SubstHit = (i64, usize);
 
+/// Quittably scanned hits paired with their prebuilt replacement piece.
+pub struct SubstPlan {
+    pub hits: Vec<SubstHit>,
+    span: std::ops::Range<ByteOffset>,
+    piece: Piece,
+}
+
 impl Leaf<'_> {
     /// `validate_region` and the characters' checks, then the `(pos, byte)`
-    /// hits of START..END holding FROM, and END.
-    pub fn subst_char_hits(&mut self, start: Value, end: Value, from: Value, to: Value) -> std::result::Result<(Vec<(i64, usize)>, i64), Fault> {
+    /// hits of START..END holding FROM, the prebuilt replacement piece, and END.
+    pub fn subst_char_hits(&mut self, start: Value, end: Value, from: Value, to: Value) -> std::result::Result<(Option<SubstPlan>, i64), Fault> {
         let (lo, hi) = self.validate_region(start, end)?;
         let (from_c, to_c) = (character(from)?, character(to)?);
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         let multibyte = self.vm.text_at(index).map_err(Fault::Error)?.multibyte();
-        if multibyte && crate::lstring::char_string(from_c, &mut [0; 5]) != crate::lstring::char_string(to_c, &mut [0; 5]) {
-            return Err(Fault::Error("Characters in \u{2018}subst-char-in-region\u{2019} have different byte-lengths".into()));
-        }
+        let mut encoded = [0; 5];
+        let width = if multibyte {
+            let from_len = crate::lstring::char_string(from_c, &mut [0; 5]);
+            let to_len = crate::lstring::char_string(to_c, &mut encoded);
+            if from_len != to_len {
+                return Err(Fault::Error("Characters in \u{2018}subst-char-in-region\u{2019} have different byte-lengths".into()));
+            }
+            to_len
+        } else {
+            encoded[0] = to_c.to_le_bytes()[0];
+            1
+        };
         let span = char_offsets(lo, hi)?;
         // A unibyte buffer compares bytes: FROMCHAR's low octet, as GNU's
         // `fromstr[0] = fromc'.
         let from_c = if multibyte { from_c } else { from_c & 0xff };
-        Ok((self.find_subst_hits(index, lo, span, from_c, multibyte)?, hi))
+        let hits = self.find_subst_hits(index, lo, span, from_c, multibyte)?;
+        let (Some(&(_, first_byte)), Some(&(_, last_byte))) = (hits.first(), hits.last()) else {
+            return Ok((None, hi));
+        };
+        let byte_span = ByteOffset(first_byte)..ByteOffset(last_byte + width);
+        let piece = self.build_subst_piece(index, &hits, first_byte, last_byte + width, &encoded[..width], multibyte)?;
+        Ok((Some(SubstPlan { hits, span: byte_span, piece }), hi))
     }
 
     /// A quit during this scan leaves the buffer untouched.
@@ -70,6 +92,53 @@ impl Leaf<'_> {
         Ok(hits)
     }
 
+    /// Build the rewritten piece chunk-by-chunk with quit polling so the
+    /// uninterruptible write inside `modify_text`'s bracket only swaps the
+    /// prepared chunks into the store.
+    fn build_subst_piece(
+        &mut self,
+        index: usize,
+        hits: &[SubstHit],
+        first_byte: usize,
+        end_byte: usize,
+        replacement: &[u8],
+        multibyte: bool,
+    ) -> std::result::Result<Piece, Fault> {
+        let mut cur_byte = first_byte;
+        let mut hit_idx = 0usize;
+        let mut pieces = Vec::new();
+        while cur_byte < end_byte {
+            let mut built = 0usize;
+            {
+                let text = self.vm.text_at(index).map_err(Fault::Error)?;
+                let chunks = text.store_text().chunks(cur_byte..end_byte)
+                    .map_err(|e| Fault::Error(format!("{e:?}")))?;
+                for (slice, chunk_start) in chunks {
+                    let mut buf = slice_internal_buf(&text, slice, chunk_start, multibyte)?;
+                    let chunk_end = chunk_start + buf.len();
+                    let start_hit = hit_idx;
+                    while hit_idx < hits.len() && hits[hit_idx].1 < chunk_end {
+                        hit_idx += 1;
+                    }
+                    substitute_hits(&mut buf, chunk_start, &hits[start_hit..hit_idx], replacement);
+                    let piece = if multibyte {
+                        Piece::from_internal(buf).map_err(|e| Fault::Error(format!("{e:?}")))?
+                    } else {
+                        Piece::from_raw(buf, false)
+                    };
+                    pieces.push(piece);
+                    built += chunk_end - chunk_start;
+                    cur_byte = chunk_end;
+                    if built >= POLL_BYTES { break; }
+                }
+            }
+            if built >= POLL_BYTES {
+                self.native_poll()?;
+            }
+        }
+        Ok(Piece::concat(pieces, multibyte))
+    }
+
     /// `modify_text`'s tail for a change of POS..END once its hooks ran: the
     /// first-change entry (none with NOUNDO, which turns undo off) and the
     /// modification count, which NOUNDO keeps from marking the buffer.
@@ -87,35 +156,22 @@ impl Leaf<'_> {
         Ok(())
     }
 
-    /// The rewrite of each character at HITS (`(pos, byte_off)`, ascending)
-    /// to TO, recorded as a deletion and an insertion (`record_change`) unless
+    /// The rewrite of each character in PLAN to its prebuilt replacement piece,
+    /// recorded as a deletion and an insertion (`record_change`) unless
     /// NOUNDO or `buffer-undo-list` is `t`: the records first, each reading
-    /// the character it replaces, then one overwrite from the first hit to the
-    /// last, as casing writes a region, which tree-sitter takes as one edit.
-    pub fn subst_char_write(&mut self, hits: &[(i64, usize)], to: Value, noundo: bool) -> std::result::Result<(), Fault> {
+    /// the character it replaces, then one store overwrite from the first hit
+    /// to the last, as casing writes a region, which tree-sitter takes as one edit.
+    pub fn subst_char_write(&mut self, plan: SubstPlan, noundo: bool) -> std::result::Result<(), Fault> {
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
-        let (Some(&(_, first_byte)), Some(&(_, last_byte))) = (hits.first(), hits.last()) else { return Ok(()) };
-        let to_c = character(to)?;
         if !noundo && self.vm.undo_list_of(index) != Value::TRUE {
             // NOPOLL: the hits' records; inside modify_text's bracket, which a
             // quit would leave without its after-change call.
-            for &(at, _) in hits {
+            for &(at, _) in &plan.hits {
                 self.vm.record_change(index, at).map_err(Fault::Error)?;
             }
         }
         let mut target = self.vm.text_at_mut(index).map_err(Fault::Error)?;
-        let text = target.read();
-        let multibyte = text.multibyte();
-        let mut encoded = [0; 5];
-        let width = if multibyte { crate::lstring::char_string(to_c, &mut encoded) } else {
-            // As for FROMCHAR above, GNU writes TOCHAR's low octet.
-            encoded[0] = to_c.to_le_bytes()[0];
-            1
-        };
-        let span = ByteOffset(first_byte)..ByteOffset(last_byte + width);
-        let mut bytes = text.internal_bytes(span.clone()).map_err(Fault::Error)?.into_owned();
-        substitute_hits(&mut bytes, first_byte, hits, &encoded[..width]);
-        target.overwrite(span, &bytes).map_err(Fault::Error)?;
+        target.overwrite_piece(plan.span, plan.piece).map_err(Fault::Error)?;
         self.vm.display_state.version += 1;
         Ok(())
     }
@@ -238,6 +294,27 @@ fn scan_verbatim(bytes: &[u8], from: u32, chunk_start: usize, char_pos: &mut i64
     bytes.len()
 }
 
+fn slice_internal_buf(
+    text: &crate::text_access::TextRef<'_>,
+    slice: Slice<'_>,
+    chunk_start: usize,
+    multibyte: bool,
+) -> std::result::Result<Vec<u8>, Fault> {
+    if !multibyte {
+        return Ok(slice.as_bytes().to_vec());
+    }
+    match slice {
+        Slice::Utf8(s) => Ok(s.as_bytes().to_vec()),
+        Slice::Verbatim(bytes) => Ok(bytes.to_vec()),
+        Slice::Raw(bytes) => {
+            let gnu_len = bytes.len() + count_high_bytes(bytes);
+            text.internal_bytes(ByteOffset(chunk_start)..ByteOffset(chunk_start + gnu_len))
+                .map(std::borrow::Cow::into_owned)
+                .map_err(Fault::Error)
+        }
+    }
+}
+
 /// BYTES, the text from BASE to the end of the last hit, with the character
 /// at each of HITS replaced by REPLACEMENT, as many bytes long.
 fn substitute_hits(bytes: &mut [u8], base: usize, hits: &[SubstHit], replacement: &[u8]) {
@@ -317,7 +394,14 @@ mod tests {
                 (insert "μλμλμ")
                 (subst-char-in-region 1 (point-max) ?λ ?Ω)
                 (string= (buffer-string) "μΩμΩμ"))
-              ;; Multi-byte Slice::Raw chunk with several raw bytes before the first hit.
+              ;; Multi-byte Slice::Raw chunk with raw bytes before an ASCII hit (valid boundary even if high-byte width is dropped) and raw-byte hits.
+              (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (insert (unibyte-string 129 130 ?a ?b ?c))
+                (set-buffer-multibyte t)
+                (subst-char-in-region 1 (point-max) ?c ?Z)
+                (equal (vconcat (buffer-string))
+                       [#x3fff81 #x3fff82 ?a ?b ?Z]))
               (with-temp-buffer
                 (set-buffer-multibyte nil)
                 (insert (unibyte-string 129 130 129 128 130 128))

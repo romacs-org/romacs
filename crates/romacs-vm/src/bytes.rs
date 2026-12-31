@@ -298,11 +298,31 @@ impl ByteBuffer {
             return Ok(());
         }
         if self.mirror.is_none() {
-            crate::text::apply_store_overwrite(&mut self.store, r.start.0..r.end.0, Piece::octets(replacement))?;
-            self.edited(r.start.0..r.end.0, replacement.len());
-            return Ok(());
+            return self.overwrite_piece(r, Piece::octets(replacement));
         }
         for (i, &byte) in replacement.iter().enumerate() {
+            self.set_byte(r.start.0 + i, byte)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: Piece) -> Result<()> {
+        if r.start > r.end || r.end.0 > self.len_bytes() {
+            return Err("index out of range".into());
+        }
+        if piece.len() != r.end.0 - r.start.0 {
+            return Err("overwrite length differs".into());
+        }
+        if piece.is_empty() {
+            return Ok(());
+        }
+        if self.mirror.is_none() {
+            let len = piece.len();
+            crate::text::apply_store_overwrite(&mut self.store, r.start.0..r.end.0, piece)?;
+            self.edited(r.start.0..r.end.0, len);
+            return Ok(());
+        }
+        let bytes = piece.to_internal();
+        for (i, &byte) in bytes.iter().enumerate() {
             self.set_byte(r.start.0 + i, byte)?;
         }
         Ok(())

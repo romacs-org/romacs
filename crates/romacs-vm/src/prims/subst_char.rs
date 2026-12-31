@@ -11,15 +11,16 @@ use super::{Leaf, Next, Step, Value};
 defsubr! { name = "subst-char-in-region", gnu = "editfns.c:2294", effect = Global,
 fn subst_char_in_region(cx, start: Value, end: Value, fromchar: Value, tochar: Value; optional noundo: Value) -> Next {
     // Quittable before the change starts, as the rescan after the hooks is.
-    let (hits, limit) = cx.quittable(|cx| cx.subst_char_hits(start, end, fromchar, tochar))?;
-    let Some(&(pos, _)) = hits.first() else { return Ok(Step::Done(Value::NIL)) };
+    let (plan, limit) = cx.quittable(|cx| cx.subst_char_hits(start, end, fromchar, tochar))?;
+    let Some(plan) = plan else { return Ok(Step::Done(Value::NIL)) };
+    let pos = plan.hits[0].0;
     let mut prepared = cx.prepare_change(pos, limit)?;
     // NOUNDO turns undo off around the change: no undo-auto call.
     if noundo != Value::NIL { prepared.drop_undo_notice(); }
     let caller = [start, end, fromchar, tochar, noundo, Value::expect_fixnum(pos), Value::expect_fixnum(limit)];
     match change::before(cx, pos, limit, None, &prepared, Resume::SubstEdit, &caller)? {
         Entered::Called(step) => Ok(step),
-        Entered::Done(_, overlays) => substitute(cx, &caller, &hits, overlays),
+        Entered::Done(_, overlays) => substitute(cx, &caller, Some(plan), overlays),
     }
 }}
 
@@ -28,17 +29,18 @@ fn subst_char_in_region(cx, start: Value, end: Value, fromchar: Value, tochar: V
 /// in the scan leaves the buffer, and `deactivate-mark`, as they were.
 pub(super) fn rescan(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
     let caller = &resumed[2..];
-    let (hits, _) = cx.quittable(|cx| cx.subst_char_hits(caller[0], caller[1], caller[2], caller[3]))?;
-    substitute(cx, caller, &hits, resumed[1])
+    let (plan, _) = cx.quittable(|cx| cx.subst_char_hits(caller[0], caller[1], caller[2], caller[3]))?;
+    substitute(cx, caller, plan, resumed[1])
 }
 
-fn substitute(cx: &mut Leaf<'_>, caller: &[Value], hits: &[(i64, usize)], overlays: Value) -> Next {
+fn substitute(cx: &mut Leaf<'_>, caller: &[Value], plan: Option<crate::prim::leaf::subst_char::SubstPlan>, overlays: Value) -> Next {
     let noundo = caller[4] != Value::NIL;
     let inhibited = cx.change_inhibited()?;
     cx.change_deactivates_mark(inhibited)?;
     cx.modify_text_tail(position(caller[5])?, position(caller[6])?, noundo)?;
-    let (Some(&(first, _)), Some(&(last, _))) = (hits.first(), hits.last()) else { return Ok(Step::Done(Value::NIL)) };
-    cx.subst_char_write(hits, caller[3], noundo)?;
+    let Some(plan) = plan else { return Ok(Step::Done(Value::NIL)) };
+    let (Some(&(first, _)), Some(&(last, _))) = (plan.hits.first(), plan.hits.last()) else { return Ok(Step::Done(Value::NIL)) };
+    cx.subst_char_write(plan, noundo)?;
     let end = last + 1;
     change::after_then(cx, first, end, end - first, overlays, Resume::Nil, &[])
 }
