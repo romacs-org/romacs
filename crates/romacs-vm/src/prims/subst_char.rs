@@ -12,7 +12,7 @@ defsubr! { name = "subst-char-in-region", gnu = "editfns.c:2294", effect = Globa
 fn subst_char_in_region(cx, start: Value, end: Value, fromchar: Value, tochar: Value; optional noundo: Value) -> Next {
     // Quittable before the change starts, as the rescan after the hooks is.
     let (hits, limit) = cx.quittable(|cx| cx.subst_char_hits(start, end, fromchar, tochar))?;
-    let Some(&pos) = hits.first() else { return Ok(Step::Done(Value::NIL)) };
+    let Some(&(pos, _)) = hits.first() else { return Ok(Step::Done(Value::NIL)) };
     let mut prepared = cx.prepare_change(pos, limit)?;
     // NOUNDO turns undo off around the change: no undo-auto call.
     if noundo != Value::NIL { prepared.drop_undo_notice(); }
@@ -32,12 +32,12 @@ pub(super) fn rescan(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
     substitute(cx, caller, &hits, resumed[1])
 }
 
-fn substitute(cx: &mut Leaf<'_>, caller: &[Value], hits: &[i64], overlays: Value) -> Next {
+fn substitute(cx: &mut Leaf<'_>, caller: &[Value], hits: &[(i64, usize)], overlays: Value) -> Next {
     let noundo = caller[4] != Value::NIL;
     let inhibited = cx.change_inhibited()?;
     cx.change_deactivates_mark(inhibited)?;
     cx.modify_text_tail(position(caller[5])?, position(caller[6])?, noundo)?;
-    let (Some(&first), Some(&last)) = (hits.first(), hits.last()) else { return Ok(Step::Done(Value::NIL)) };
+    let (Some(&(first, _)), Some(&(last, _))) = (hits.first(), hits.last()) else { return Ok(Step::Done(Value::NIL)) };
     cx.subst_char_write(hits, caller[3], noundo)?;
     let end = last + 1;
     change::after_then(cx, first, end, end - first, overlays, Resume::Nil, &[])
