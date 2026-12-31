@@ -241,13 +241,14 @@ fn scan_verbatim(bytes: &[u8], from: u32, chunk_start: usize, char_pos: &mut i64
 /// BYTES, the text from BASE to the end of the last hit, with the character
 /// at each of HITS replaced by REPLACEMENT, as many bytes long.
 fn substitute_hits(bytes: &mut [u8], base: usize, hits: &[SubstHit], replacement: &[u8]) {
-    // NOPOLL: the hits once, inside modify_text's bracket.
     if replacement.len() == 1 {
         let byte = replacement[0];
+        // NOPOLL: the hits once, inside modify_text's bracket.
         for &(_, byte_off) in hits {
             bytes[byte_off - base] = byte;
         }
     } else {
+        // NOPOLL: the hits once, inside modify_text's bracket.
         for &(_, byte_off) in hits {
             let at = byte_off - base;
             bytes[at..at + replacement.len()].copy_from_slice(replacement);
