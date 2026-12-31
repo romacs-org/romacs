@@ -312,6 +312,19 @@ mod tests {
                 (insert (string-to-multibyte (unibyte-string 97 128 98 128 99)))
                 (subst-char-in-region 1 (point-max) #x3fff80 #x3fff81)
                 (equal (vconcat (buffer-string)) [97 #x3fff81 98 #x3fff81 99]))
+              ;; Shared UTF-8 lead byte (λ=0xCE 0xBB vs μ=0xCE 0xBC): must not match μ.
+              (with-temp-buffer
+                (insert "μλμλμ")
+                (subst-char-in-region 1 (point-max) ?λ ?Ω)
+                (string= (buffer-string) "μΩμΩμ"))
+              ;; Multi-byte Slice::Raw chunk with several raw bytes before the first hit.
+              (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (insert (unibyte-string 129 130 129 128 130 128))
+                (set-buffer-multibyte t)
+                (subst-char-in-region 1 (point-max) #x3fff80 #x3fff83)
+                (equal (vconcat (buffer-string))
+                       [#x3fff81 #x3fff82 #x3fff81 #x3fff83 #x3fff82 #x3fff83]))
               (with-temp-buffer
                 (insert "hello")
                 (set-buffer-modified-p nil)

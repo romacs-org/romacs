@@ -379,19 +379,30 @@ mod tests {
     fn large_styled_format_polls_quit() -> crate::Result<()> {
         let mut vm = Vm::new();
         vm.install_lisp_prelude()?;
-        let template = vm.eval_source_raw(r#"
+        let styled = vm.eval_source_raw(r#"
             (let (parts)
               (dotimes (i 2500)
                 (push (propertize "ab" 'face (if (= (% i 2) 0) 'bold 'italic)) parts))
               (apply #'concat parts))"#)?;
+        let field_tpl = vm.eval_source_raw("\"%s\"")?;
         let signal = Arc::new(crate::quit::QuitSignal::new());
         vm.share_quit_signal(signal.clone());
         vm.enter_busy();
+        // Template-run poll site.
         assert!(signal.interrupt(), "busy evaluator takes the press");
-        let err = vm.inside_quit_scope(|vm| vm.format_values(&[template], None)).unwrap_err();
-        assert_eq!(err, crate::quit::ESCAPED, "styled format must poll and quit");
+        let err = vm.inside_quit_scope(|vm| vm.format_values(&[styled], None)).unwrap_err();
+        assert_eq!(err, crate::quit::ESCAPED, "styled template must poll and quit");
         vm.mutator.propagated_escape = None;
         vm.mutator.quit_ends();
+        // Direct field-run poll site (visit_field_runs) + outside_quit_scope safety.
+        assert!(signal.interrupt(), "busy evaluator takes the second press");
+        let err = vm.inside_quit_scope(|vm| vm.format_values(&[field_tpl, styled], None)).unwrap_err();
+        assert_eq!(err, crate::quit::ESCAPED, "styled field must poll and quit");
+        vm.mutator.propagated_escape = None;
+        vm.mutator.quit_ends();
+        assert!(signal.interrupt(), "outside_quit_scope leaves press pending");
+        let out = vm.outside_quit_scope(|vm| vm.format_values(&[field_tpl, styled], None))?;
+        assert!(out != crate::Value::NIL && signal.due());
         Ok(())
     }
 }

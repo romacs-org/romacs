@@ -191,7 +191,7 @@ impl Vm {
             if !walk.including_properties() || (x.properties.is_empty() && y.properties.is_empty()) {
                 return Ok(true);
             }
-            return self.string_properties_equal(Some(&x.properties), Some(&y.properties), x.bytes().len(), depth, walk);
+            return self.string_properties_equal(Some(&x.properties), Some(&y.properties), x.bytes().len(), walk);
         }
         self.equal_object_shape(a, b, depth, walk)
     }
@@ -210,7 +210,7 @@ impl Vm {
                 if lp.is_none_or(data::StringProperties::is_empty) && rp.is_none_or(data::StringProperties::is_empty) {
                     return Ok(true);
                 }
-                self.string_properties_equal(lp, rp, x.len(), depth, walk)?
+                self.string_properties_equal(lp, rp, x.len(), walk)?
             }
             (Shape::Vector(x), Shape::Vector(y))
             | (Shape::Record(x), Shape::Record(y)) => self.equal_items(x, y, depth, walk)?,
@@ -328,7 +328,6 @@ impl Vm {
         left: Option<&data::StringProperties>,
         right: Option<&data::StringProperties>,
         byte_len: usize,
-        depth: usize,
         walk: &mut EqualWalk,
     ) -> Hashed<bool> {
         if byte_len == 0 { return Ok(true); }
@@ -340,7 +339,7 @@ impl Vm {
         while pos < byte_len {
             let (l_set, l_end) = active_prop_set(left_cur.as_ref(), pos, byte_len, &empty_set);
             let (r_set, r_end) = active_prop_set(right_cur.as_ref(), pos, byte_len, &empty_set);
-            if !self.prop_sets_equal(l_set, r_set, depth, walk)? { return Ok(false); }
+            if !self.prop_sets_equal(l_set, r_set, walk)? { return Ok(false); }
             pos = l_end.min(r_end);
             if left_cur.as_ref().is_some_and(|(r, _)| r.end <= pos) { left_cur = left_it.next(); }
             if right_cur.as_ref().is_some_and(|(r, _)| r.end <= pos) { right_cur = right_it.next(); }
@@ -353,7 +352,6 @@ impl Vm {
         &self,
         left: &PropSet<StoreVal>,
         right: &PropSet<StoreVal>,
-        depth: usize,
         walk: &mut EqualWalk,
     ) -> Hashed<bool> {
         if left.same_repr(right) { return Ok(true); }
@@ -362,7 +360,7 @@ impl Vm {
         if a.len() != b.len() { return Ok(false); }
         if a.iter().zip(b).all(|(x, y)| x.key == y.key) {
             for (x, y) in a.iter().zip(b) {
-                if x.value != y.value && !self.equal_prop_value(&x.value, &y.value, depth, walk)? {
+                if x.value != y.value && !self.equal_prop_value(&x.value, &y.value, walk)? {
                     return Ok(false);
                 }
             }
@@ -371,7 +369,7 @@ impl Vm {
         if a.len() <= 16 {
             for x in a {
                 let Some(y) = right.get(x.key) else { return Ok(false) };
-                if x.value != y.value && !self.equal_prop_value(&x.value, &y.value, depth, walk)? {
+                if x.value != y.value && !self.equal_prop_value(&x.value, &y.value, walk)? {
                     return Ok(false);
                 }
             }
@@ -380,7 +378,7 @@ impl Vm {
         let by_key: rustc_hash::FxHashMap<_, _> = b.iter().map(|p| (p.key, &p.value)).collect();
         for x in a {
             let Some(&y) = by_key.get(&x.key) else { return Ok(false) };
-            if x.value != *y && !self.equal_prop_value(&x.value, y, depth, walk)? {
+            if x.value != *y && !self.equal_prop_value(&x.value, y, walk)? {
                 return Ok(false);
             }
         }
@@ -388,19 +386,18 @@ impl Vm {
     }
 
     /// GNU `compare_string_intervals` compares property values with plain `equal`
-    /// (NOT `equal-including-properties`), sharing depth and cycle tracking.
+    /// (NOT `equal-including-properties`), starting depth at 0 while sharing cycle tracking.
     fn equal_prop_value(
         &self,
         left: &StoreVal,
         right: &StoreVal,
-        depth: usize,
         walk: &mut EqualWalk,
     ) -> Hashed<bool> {
         let (a, b) = (self.store_pool.resolve(left), self.store_pool.resolve(right));
         if self.lisp_eq(a, b) { return Ok(true); }
         let saved = walk.walk.mode;
         walk.walk.mode = if walk.poll_including_props { Mode::Polled } else { Mode::Plain };
-        let result = self.equal_at(a, b, depth + 1, walk);
+        let result = self.equal_at(a, b, 0, walk);
         walk.walk.mode = saved;
         result
     }
@@ -534,6 +531,15 @@ mod tests {
                      (i 0))
                 (while (< i 11) (setq a (list a) b (list b) i (1+ i)))
                 (equal-including-properties a b))", "nil"),
+            // Property values start at depth 0 (matching GNU compare_string_intervals),
+            // so 199 outer vectors + 1-deep property value does not falsely overflow.
+            ("(let* ((s1 (copy-sequence \"x\"))
+                     (s2 (copy-sequence \"x\"))
+                     (a (progn (put-text-property 0 1 'p (vector 1) s1) s1))
+                     (b (progn (put-text-property 0 1 'p (vector 1) s2) s2))
+                     (i 0))
+                (while (< i 199) (setq a (vector a) b (vector b) i (1+ i)))
+                (equal-including-properties a b))", "t"),
         ] {
             assert_eq!(vm.eval_source(form).unwrap().display().unwrap(), expected, "{form}");
         }
