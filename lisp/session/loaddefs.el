@@ -15127,6 +15127,39 @@ the following form evaluates to nil:
 (register-definition-prefixes "let-alist" '("let-alist--"))
 
 
+;;; Generated autoloads from ../library/library-operations.el
+
+(autoload 'library-search "library-operations"
+"Find words or \"a phrase\". Repeat with next as cursor. Limit 1–50 (default 10).
+Use type:book,paper tag:study year:2010..2015 is:reading,done,new in:Source.
+A leading - negates a term.
+Return a request for `library-search-page'.
+
+(fn &optional QUERY LIMIT CURSOR)")
+(operation-register 'library "search" '(:function library-search :args ((query string) (limit integer) (cursor strings)) :required nil :reads t :wait library-search-page))
+(autoload 'library-get "library-operations"
+"Get an item by ID or PATH and a citation at the saved place.
+
+(fn &optional ID PATH)")
+(operation-register 'library "get" '(:function library-get :args ((id string) (path string)) :required nil))
+(autoload 'library-add-item "library-operations"
+"Add PATH with TITLE and TYPE, returning the catalog entry.
+
+(fn PATH TITLE TYPE &optional TAGS YEAR AUTHOR)")
+(operation-register 'library "add" '(:function library-add-item :args ((path string) (title string) (type string) (tags strings) (year integer) (author string)) :required (path title type) :name add))
+(autoload 'library-tag-item "library-operations"
+"ADD or REMOVE personal tags by ID or PATH.
+
+(fn &optional ID PATH ADD REMOVE)")
+(operation-register 'library "tag" '(:function library-tag-item :args ((id string) (path string) (add strings) (remove strings)) :required nil :name tag))
+(autoload 'library-open-item "library-operations"
+"Visit ID or PATH at its saved place or FIELDS such as page=7.
+
+(fn &optional ID PATH FIELDS)")
+(operation-register 'library "open" '(:function library-open-item :args ((id string) (path string) (fields string)) :required nil :name open :wait (library-open-result library-open-stop)))
+(register-definition-prefixes "library-operations" '("library-"))
+
+
 ;;; Generated autoloads from ../elisp/tools/lisp-mnt.el
 
 (register-definition-prefixes "lisp-mnt" '("lm-"))

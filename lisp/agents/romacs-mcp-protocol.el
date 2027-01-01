@@ -34,6 +34,8 @@ Setting an option, loading source Lisp, or running shells is evaluation.")
 (defvar romacs-mcp-tools nil
   "Plain alist of NAME and tool plist.
 Each plist has :description, :schema, :handler and optional :annotations.
+An optional :restricted entry replaces the tool without full access,
+or hides it when nil.  :usage gives help on a schema error.
 Use `romacs-mcp-register-tool' to replace an entry.  Handlers receive a JSON
 object hash table and return a JSON value.  Clients are told when the list
 changes (`romacs-mcp--tools-changed'), as the listChanged capability says.")
@@ -248,8 +250,11 @@ ARGUMENTS may be nil."
   "Return the registered tools that clients may currently list and call."
   (if romacs-mcp-full-access
       romacs-mcp-tools
-    (cl-remove-if (lambda (entry) (member (car entry) romacs-mcp--full-access-tools))
-                  romacs-mcp-tools)))
+    (cl-loop for entry in romacs-mcp-tools
+             unless (member (car entry) romacs-mcp--full-access-tools)
+             when (if (plist-member (cdr entry) :restricted)
+                      (plist-get (cdr entry) :restricted) entry)
+             collect it)))
 
 (defun romacs-mcp--normalize-schema (schema)
   "Return SCHEMA with every array node carrying an `items' schema.
@@ -324,6 +329,8 @@ A deferred result carries MODERN before its optional cleanup."
     (condition-case failure
         (romacs-mcp--arguments (plist-get tool :schema) arguments)
       (romacs-mcp-protocol-error
+       (when-let* ((usage (plist-get tool :usage)))
+         (setf (nth 2 failure) (concat (nth 2 failure) ". " (funcall usage arguments))))
        (romacs-mcp--failed (plist-get romacs-mcp--active :peer) (gethash "name" params) arguments (nth 2 failure) t)
        (signal (car failure) (cdr failure))))
     (let* ((failed nil)
