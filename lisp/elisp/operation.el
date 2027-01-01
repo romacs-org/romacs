@@ -5,6 +5,7 @@
 ;;; Commentary:
 ;; Put an autoload cookie on an ordinary defun.  Its interactive form
 ;; asks a person, its body takes values and returns a record or records.
+;; Anything that depends on the person's buffer, directory or selection belongs in `interactive'.
 ;;   (declare (operation document (note record) (text string)))
 ;; Arguments match the function in order, including optional ones.
 ;; :name overrides the name after the first dash.  :reads means no edits,

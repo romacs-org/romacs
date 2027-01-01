@@ -15131,9 +15131,9 @@ the following form evaluates to nil:
 
 (autoload 'library-search "library-operations"
 "Search the user's Library. Query: words or \"a phrase\", type:book,paper
-tag:study year:2010..2015 year:>2015 is:reading,done,new in:Source; a leading -
-negates. Limit 1–50 (default 10). For more, repeat the query with next as
-cursor. Pass path as file to document_read.
+tag:study year:2010..2015 year:2015.. year:>2015 is:reading,done,new in:Source.
+A leading - negates. Limit 1–50 (default 10). For more, repeat the query
+with next as cursor. Pass path as file to document_read.
 
 Return a request for `library-search-page'.
 

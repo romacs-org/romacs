@@ -483,18 +483,20 @@ Only tags added by hand can be removed."
 
 ;;;###autoload
 (defun library-ui-add (path title &optional type tags year author)
-  "Add a file, folder, URL or name at PATH with TITLE and optional TYPE.
+  "Add an item with TITLE and optional TYPE. PATH is a full path, a URL or a name.
 Use book, paper, course, series, audiobook, film, music, manual, web, video
 or a type of your own."
   (declare (operation library (path string) (title string) (type symbol)
                       (tags strings) (year integer) (author string) :name add))
-  (interactive (list (read-string "File, folder, or URL: ") (read-string "Title: ")
+  (interactive (list (let ((text (read-string "File, folder, or URL: ")))
+                       (if (or (string-blank-p text) (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" text))
+                           text (expand-file-name text)))
+                     (read-string "Title: ")
                      (let ((type (completing-read "Type (optional): "
                                                   (mapcar (lambda (type) (symbol-name (car type)))
                                                           library-types))))
                        (unless (string-empty-p type) (intern type))))
                library-ui-mode)
-  (setq path (if (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" path) path (expand-file-name path)))
   (let ((id (library-add path title :type type :tags tags :year year :author author)))
     (library-ui--changed)
     (library-get id)))

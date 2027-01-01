@@ -47,15 +47,18 @@
 (ert-deftest romacs-agent-library-help-keeps-the-query-language ()
   (let* ((tools (romacs-mcp--tool-list))
          (help (gethash "description" (seq-find (lambda (tool) (equal (gethash "name" tool) "library")) tools))))
-    (dolist (term '("type:book" "tag:" "year:>" "is:" "in:" "negates" "document_read" "film"))
+    (dolist (term '("type:book" "tag:" "year:>" "year:2015.." "is:" "in:" "negates" "document_read" "film"))
       (should (string-search term help)))))
 
 (ert-deftest romacs-agent-library-add-still-accepts-own-types-and-untitled-items ()
   (library-ui-tests--with (library-ui-tests--books 2)
     (library-ui-tests--keys "a demo:zine RET Zine RET zine RET")
     (should (eq (plist-get (library-item "demo:zine") :type) 'zine))
+    (library-ui-tests--keys "a local.pdf RET RET RET")
+    (should (library-item (expand-file-name "local.pdf")))
     (library-ui-tests--keys "a demo:blank RET RET RET")
-    (should (equal (plist-get (library-item "demo:blank") :title) ""))))
+    (should (equal (plist-get (library-item "demo:blank") :title) ""))
+    (should-error (library-ui-tests--keys "a RET Blank RET RET") :type 'user-error)))
 
 (ert-deftest romacs-agent-library-tag-refreshes-a-filtered-screen-after-empty-macro-answers ()
   (library-ui-tests--with (library-ui-tests--books 2 :tags '("topic"))
@@ -64,13 +67,21 @@
     (romacs-agent-library-tests--answer "action" "tag" "id" "demo:book-002" "remove" ["topic"])
     (library-ui-tests--settle)
     (should (equal (library-ui-tests--result-count) '(1)))
+    (should (equal (library-ui-tests--selected) "Book 001"))
+    (romacs-agent-library-tests--answer "action" "add" "path" "Gray Atlas" "title" "Atlas" "tags" ["topic"])
+    (library-ui-tests--settle)
+    (should (equal (library-ui-tests--result-count) '(2)))
     (should (equal (library-ui-tests--selected) "Book 001"))))
 
 (ert-deftest romacs-agent-library-catalog ()
   "Add and retag a book, then retrieve the hit from a partly unknown query."
   (romacs-agent-library-tests--catalog
+    (let ((err (should-error (romacs-agent-library-tests--answer
+                              "action" "tag" "id" "/missing.pdf" "add" ["old"]) :type 'user-error)))
+      (should (string-search "Use add" (error-message-string err))))
+    (should-error (romacs-agent-library-tests--answer "action" "add" "path" "  " "title" "Blank") :type 'user-error)
     (let* ((book (romacs-agent-library-tests--answer
-                  "action" "add" "path" "https://example.invalid/book" "title" "Title"
+                  "action" "add" "path" "Gray Atlas" "title" "Title"
                   "type" "book" "tags" ["old"] "author" "Smith" "year" 2014))
            (id (gethash "id" book))
            (after (romacs-agent-library-tests--answer
@@ -79,6 +90,8 @@
                   "action" "search" "query" "smith type:book year:2010..2015 tag:focus tag:unknown"))
            (hit (aref (gethash "items" page) 0))
            (read (romacs-agent-library-tests--answer "action" "get" "id" (gethash "path" hit))))
+      (should (equal "Gray Atlas" (gethash "path" book)))
+      (should (equal ["old"] (gethash "tags" book)))
       (should (equal ["focus"] (gethash "tags" after)))
       (should (equal ["tag:unknown"] (gethash "unknown" page)))
       (should (equal id (gethash "id" hit)))
