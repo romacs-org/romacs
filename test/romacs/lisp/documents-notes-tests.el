@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'ert-x)
 (require 'documents)
 (require 'documents-notes)
 (require 'romacs-complete)
@@ -116,6 +117,127 @@
         (should-not (plist-get (car (documents-store-notes "book")) :note))
         (documents-notes-tests--check-original)))))
 
+(ert-deftest documents-notes-lock-loser-retries-and-saves-places ()
+  "A busy first open must not leave the reader permanently unable to write."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((writer (sqlite-open documents-database)))
+      (unwind-protect
+          (progn
+            (sqlite-execute writer "BEGIN IMMEDIATE")
+            (should-error (documents-store-notes "book") :type 'sqlite-locked-error)
+            (should-not documents-store--connection)
+            (sqlite-rollback writer)
+            (should (documents-store--save-places '((token ("book" "/new" 22) "Book"))))
+            (should (= 22 (documents-store-page "book")))
+            (sqlite-execute writer "BEGIN IMMEDIATE")
+            (should-error (documents-store-add-note "book" 1 :note "locked") :type 'sqlite-locked-error))
+        (sqlite-close writer)))))
+
+(ert-deftest documents-notes-old-writer-cannot-erase-the-last-edit ()
+  "An unversioned update and delete must not revive stale text or reuse a version."
+  (documents-notes-tests--with-store
+    (documents-store-know "book" "/book" nil)
+    (documents-store-add-note "book" 1 :note "mine")
+    (documents-store-edit-note "book" (car (documents-store-notes "book")) "edited" "agent")
+    (let ((other (sqlite-open documents-database)))
+      (unwind-protect
+          (progn
+            (sqlite-execute other "UPDATE notes SET note='final' WHERE id=1")
+            (sqlite-execute other "DELETE FROM notes WHERE id=1"))
+        (sqlite-close other)))
+    (let ((last (car (documents-store-notes "book" t))))
+      (should (equal "final" (plist-get last :note)))
+      (should-not (plist-get last :author))
+      (documents-store-restore-note "book" last)
+      (let ((live (car (documents-store-notes "book"))))
+        (should (= 4 (plist-get live :version)))
+        (should (equal '("mine" "edited" "final")
+                       (mapcar (lambda (n) (plist-get n :note))
+                               (documents-store-note-versions "book" live))))))))
+
+(ert-deftest documents-notes-old-move-keeps-earlier-text-accessible ()
+  "Changing a document id from an older session must carry the edit history."
+  (documents-notes-tests--with-store
+    (documents-store-know "book" "/book" nil)
+    (documents-store-know "moved" "/moved" nil)
+    (documents-store-add-note "book" 1 :note "mine")
+    (documents-store-edit-note "book" (car (documents-store-notes "book")) "edited" "agent")
+    (sqlite-execute (documents-store--database) "UPDATE notes SET document='moved' WHERE document='book'")
+    (let ((live (car (documents-store-notes "moved"))))
+      (should (equal "agent" (plist-get live :author)))
+      (should (equal '("mine" "edited")
+                     (mapcar (lambda (n) (plist-get n :note))
+                             (documents-store-note-versions "moved" live)))))))
+
+(ert-deftest documents-notes-orphan-and-missing-path-survive-upgrade ()
+  "A missing parent must not block the rebuild or cause early path backfill."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((db (sqlite-open documents-database)))
+      (unwind-protect
+          (progn
+            (sqlite-execute db "PRAGMA foreign_keys=OFF")
+            (sqlite-execute db "DELETE FROM paths WHERE file='/new'")
+            (sqlite-execute db "UPDATE notes SET document='missing' WHERE id=9"))
+        (sqlite-close db)))
+    (let ((orphan (car (documents-store-notes "missing"))))
+      (should (equal "text" (plist-get orphan :note)))
+      (should (equal 1 (plist-get orphan :version))))
+    (should (equal '(("book")) (sqlite-select (documents-store--database)
+                                              "SELECT document FROM paths WHERE file='/new'")))))
+
+(ert-deftest documents-notes-backup-excludes-writers ()
+  "A deferred transaction lets another session write while the copy is made."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((other (sqlite-open documents-database))
+          (execute (symbol-function 'sqlite-execute)) locked)
+      (unwind-protect
+          (cl-letf (((symbol-function 'sqlite-execute)
+                     (lambda (db sql &rest args)
+                       (when (string-prefix-p "VACUUM INTO" sql)
+                         (condition-case nil
+                             (progn (funcall execute other "BEGIN IMMEDIATE") (sqlite-rollback other))
+                           (sqlite-locked-error (setq locked t))))
+                       (apply execute db sql args))))
+            (sqlite-pragma other "busy_timeout = 0")
+            (documents-store--database)
+            (should locked))
+        (sqlite-close other)))))
+
+(ert-deftest documents-notes-compare-saved-places-before-drop ()
+  "A rebuild that silently changes a place must roll back even if notes match."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((execute (symbol-function 'sqlite-execute)))
+      (cl-letf (((symbol-function 'sqlite-execute)
+                 (lambda (db sql &rest args)
+                   (prog1 (apply execute db sql args)
+                     (when (string-match-p "FROM old_notes" sql)
+                       (funcall execute db "UPDATE documents SET page=1"))))))
+        (should (= 17 (documents-store-page "book")))
+        (documents-notes-tests--check-original)))))
+
+(ert-deftest documents-notes-reuse-only-an-unchanged-copy ()
+  "A crash after publication must not duplicate a copy or discard an older one."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((db (sqlite-open documents-database))
+          (old (concat documents-database ".before-old.sqlite"))
+          (same (concat documents-database ".before-same.sqlite")))
+      (unwind-protect
+          (progn
+            (sqlite-execute db "VACUUM INTO ?" (list old))
+            (sqlite-execute db "UPDATE notes SET note='later' WHERE id=9")
+            (sqlite-execute db "VACUUM INTO ?" (list same)))
+        (sqlite-close db))
+      (ert-with-message-capture notice
+        (should (equal 1 (plist-get (car (documents-store-notes "book")) :version)))
+        (should (string-match-p (regexp-quote same) notice))
+        (should (string-match-p "documents-database" notice)))
+      (should (equal (list old same) (directory-files dir t "\\.before-.*\\.sqlite\\'"))))))
+
 (ert-deftest documents-notes-migration-rolls-back-and-retries ()
   (documents-notes-tests--with-store
     (documents-notes-tests--legacy)
@@ -134,6 +256,7 @@
                                     (throw 'stop 'interrupted))))))
                      (documents-store--database)))))
             (should-not documents-store--connection)
+            (should-not (directory-files dir nil "\\.before-"))
             (should (equal before (documents-notes-tests--contents reader)))
             (should-not (sqlite-select reader "SELECT name FROM pragma_table_info('notes') WHERE name='version'"))
             (should (equal '(4 9) (mapcar (lambda (n) (plist-get n :id)) (documents-store-notes "book"))))
