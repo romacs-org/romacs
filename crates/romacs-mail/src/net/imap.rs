@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::{self, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -6,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::auth::resolve_password;
 use super::config::{ImapConfig, SecretString, TlsMode};
 use super::imap_parse::{
-    AppendUid, IdleEvent, ImapResponse, MailboxInfo, MessageHeaderInfo, ResponseCode,
+    AppendUid, IdleEvent, ImapResponse, ImapValue, MailboxInfo, MessageHeaderInfo, ResponseCode,
     SelectedMailbox, StatusKind, Untagged, UntaggedEvent, fetch_items_to_body,
     fetch_items_to_header_info, parse_raw_line, read_raw_line, untagged_to_event,
 };
@@ -287,20 +288,45 @@ impl<S: Read + Write> ImapClient<S> {
     ///
     /// # Errors
     ///
-    /// Returns `Network` or `Imap` errors on transport or server failure.
+    /// Returns `ImapRefused` if a UID has no FLAGS list or the command is refused,
+    /// and `Network` or `Imap` on transport or protocol failure.
     pub fn uid_fetch_flags(
         &mut self,
         sequence_set: &str,
     ) -> Result<Vec<MessageHeaderInfo>, NetError> {
         let cmd = format!("UID FETCH {sequence_set} (UID FLAGS)");
         let (untagged, _) = self.run_simple(&cmd)?;
-        Ok(untagged
-            .iter()
-            .filter_map(|item| match item {
-                Untagged::Fetch { items, .. } => fetch_items_to_header_info(items),
-                _ => None,
-            })
-            .collect())
+        let mut rows = Vec::new();
+        let mut missing = HashSet::new();
+        for item in untagged {
+            let Untagged::Fetch { items, .. } = item else {
+                continue;
+            };
+            let has_flags = items.iter().any(|(key, value)| {
+                key.eq_ignore_ascii_case("FLAGS")
+                    && matches!(value, ImapValue::List(flags) if flags.iter().all(|f| f.as_bytes().is_some()))
+            });
+            if let Some(info) = fetch_items_to_header_info(&items) {
+                if has_flags {
+                    rows.push(info);
+                } else {
+                    missing.insert(info.uid);
+                }
+            }
+        }
+        // An unsolicited UID-only FETCH can precede or follow the complete row.
+        if !missing.is_empty() {
+            for row in &rows {
+                missing.remove(&row.uid);
+            }
+            if let Some(uid) = missing.into_iter().min() {
+                return Err(NetError::new(
+                    ErrorKind::ImapRefused,
+                    format!("server returned no FLAGS list for UID {uid}"),
+                ));
+            }
+        }
+        Ok(rows)
     }
 
     /// Execute `UID FETCH <uid> (BODY.PEEK[])` and return the raw message bytes.

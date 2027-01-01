@@ -6,7 +6,7 @@ use romacs_mail::model::MailError;
 use romacs_mail::net::{ErrorKind, FlagOp, ImapClient, NetError, SyncMode};
 use romacs_mail::sync::SyncHost;
 use romacs_mail::sync::folder::{FolderError, FolderJob, Run, sync_folder};
-use romacs_mail::sync::store::{CommitOutcome, SYNC_SCHEMA, SyncCommit};
+use romacs_mail::sync::store::{CommitOutcome, SYNC_SCHEMA, SyncCommit, load_folder};
 use rusqlite::Connection;
 use std::io::Write;
 use std::net::Shutdown;
@@ -71,20 +71,78 @@ fn a_refused_command_is_told_from_a_broken_reply() {
     assert_eq!(error.kind, ErrorKind::Imap, "done before the message was asked for");
 }
 
+fn folders(root: &std::path::Path) -> (FolderJob, FolderJob) {
+    let job = |name: &str| FolderJob {
+        account: "A".into(),
+        server: name.into(),
+        local_rel: name.into(),
+        dir: root.join(name),
+        mode: SyncMode::TwoWay,
+        announce: false,
+    };
+    (job("Shared"), job("Inbox"))
+}
+
+#[test]
+fn missing_flags_are_not_empty_in_either_duplicate_order() {
+    let (mut client, _server) = scripted(
+        "* 1 FETCH (UID 10)\r\n\
+         * 2 FETCH (UID 11 FLAGS (\\Seen))\r\n\
+         * 1 FETCH (UID 10 FLAGS ())\r\n\
+         * 2 FETCH (UID 11)\r\n\
+         * 1 FETCH (UID 10 flags (\\Flagged))\r\n\
+         A0001 OK flags\r\n\
+         * 1 FETCH (UID 10 FLAGS NIL)\r\nA0002 OK flags\r\n\
+         * 1 FETCH (UID 10 FLAGS (()))\r\nA0003 OK flags\r\n",
+    );
+    let rows = client.uid_fetch_flags("10:*").expect("both UIDs have flags");
+    let flags: Vec<_> = rows.into_iter().map(|row| (row.uid, row.flags)).collect();
+    assert_eq!(
+        flags,
+        [(11, vec!["\\Seen".to_owned()]), (10, vec![]), (10, vec!["\\Flagged".to_owned()])]
+    );
+    for malformed in ["FLAGS NIL", "FLAGS (())"] {
+        let missing = client.uid_fetch_flags("10").expect_err(malformed);
+        assert_eq!(missing.kind, ErrorKind::ImapRefused);
+    }
+}
+
+#[test]
+fn missing_flags_are_not_empty() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let db = Connection::open_in_memory().expect("db");
+    db.execute_batch(SYNC_SCHEMA).expect("schema");
+    db.execute_batch(
+        "INSERT INTO sync_folders VALUES ('A', 'Shared', 7, 10);
+         INSERT INTO sync_files VALUES ('A', 'Shared', 'old', 10, 'S');",
+    )
+    .expect("seen pair");
+    let (shared, inbox) = folders(tmp.path());
+    let seen = deliver(&shared.dir, "old", "S", b"old").expect("seen");
+    let state = || load_folder(&db, "A", "Shared").expect("load").expect("stored");
+    let before = state();
+    let opened = "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n";
+    let (mut client, _server) = scripted(&format!(
+        "{opened}A0001 OK opened\r\n* 1 FETCH (UID 10)\r\nA0002 OK flags\r\n\
+         {opened}A0003 OK opened\r\n* 1 FETCH (UID 4 FLAGS ())\r\nA0004 OK flags\r\n\
+         * 1 FETCH (UID 4 BODY[] {{3}}\r\none)\r\nA0005 OK body\r\n"
+    ));
+    let commits = Commits::default();
+    let refused = sync_folder(&mut client, &db, &shared, &Run::Real(&commits));
+    assert!(matches!(refused, Err(FolderError::Folder(_))), "{refused:?}");
+    assert!(commits.0.lock().expect("commits").is_empty());
+    assert_eq!(state(), before);
+    assert!(seen.is_file());
+    sync_folder(&mut client, &db, &inbox, &Run::Real(&commits)).expect("the next folder");
+    assert_eq!(commits.0.lock().expect("commits").last(), Some(&vec![4]));
+}
+
 #[test]
 fn a_refused_store_stops_its_folder_and_not_the_next() {
     let tmp = tempfile::tempdir().expect("tmp");
     let db = Connection::open_in_memory().expect("db");
     db.execute_batch(SYNC_SCHEMA).expect("schema");
-    let job = |name: &str| FolderJob {
-        account: "A".into(),
-        server: name.into(),
-        local_rel: name.into(),
-        dir: tmp.path().join(name),
-        mode: SyncMode::TwoWay,
-        announce: false,
-    };
-    let (shared, inbox) = (job("Shared"), job("Inbox"));
+    let (shared, inbox) = folders(tmp.path());
     // Read here since the state was written, so the pass stores \Seen.
     deliver(&shared.dir, "old,U=1", "S", b"old").expect("old");
     std::fs::write(shared.dir.join(".mbsyncstate"), "FarUidValidity 7\nMaxPulledUid 10\n\n10 1 \n").expect("state");
