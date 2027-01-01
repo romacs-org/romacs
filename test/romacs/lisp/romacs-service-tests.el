@@ -1115,6 +1115,93 @@ immediately even when an earlier `stop-timeout' left `keeper-stopping' set."
       (when (and server (process-live-p server)) (delete-process server))
       (ignore-errors (delete-directory dir t)))))
 
+(defun romacs-service-test--quit-during-failure (event)
+  "Fail a pending gate request and a queued request with EVENT."
+  (romacs-service-test--with-keeper nil
+    (let ((seen nil))
+      (setf (romacs-service-state svc) (romacs-service-state-make :phase 'configuring))
+      (puthash 1 (list :on-err
+                       (lambda (err)
+                         (push (plist-get err :kind) seen)
+                         (let ((romacs-service-activity-hook nil))
+                           (romacs-service-request svc "new" nil #'ignore nil 0))
+                         (signal 'quit nil)))
+               (romacs-service-pending svc))
+      (romacs-service-request svc "old" nil #'ignore (lambda (_) (push 'old seen)) 0)
+      (let ((romacs-service-activity-hook (list (lambda (_) (push 'activity seen)))))
+        (should (eq 'quit (romacs-service-test--quits
+                           (lambda () (romacs-service--step svc event))))))
+      (should (zerop (hash-table-count (romacs-service-pending svc))))
+      (should (equal (mapcar (lambda (entry) (plist-get entry :method))
+                             (romacs-service-queue svc))
+                     '("new")))
+      (nreverse seen))))
+
+(ert-deftest romacs-service-failures-finish-detached-callbacks-before-propagating-quit ()
+  (should (equal (mapcar #'romacs-service-test--quit-during-failure
+                         '((close) (fail protocol . "Bad greeting") (disconnect . "EOF")))
+                 '((closed old activity) (protocol old activity) (disconnected old activity)))))
+
+(ert-deftest romacs-service-disconnect-keeps-queued-requests-for-reconnect ()
+  "Losing the gate request leaves the unsent requests in their original order."
+  (let* ((svc (romacs-service--make
+               :spec (romacs-service-core-make-spec 'test-retry '(:reconnect t))
+               :state (romacs-service-state-make :phase 'configuring)
+               :pending (make-hash-table :test #'eql)))
+         (failures nil))
+    (unwind-protect
+        (progn
+          (puthash 1 (list :on-err (lambda (err) (push (plist-get err :kind) failures)))
+                   (romacs-service-pending svc))
+          (romacs-service-request svc "first" nil #'ignore nil 0)
+          (romacs-service-request svc "second" nil #'ignore nil 0)
+          (let* ((queue (romacs-service-queue svc))
+                 (first (car queue))
+                 (second (cadr queue)))
+            (romacs-service--step svc '(disconnect . "EOF"))
+            (should (eq (romacs-service-test--phase svc) 'reconnecting))
+            (should (equal failures '(disconnected)))
+            (should (zerop (hash-table-count (romacs-service-pending svc))))
+            (should (eq queue (romacs-service-queue svc)))
+            (should (eq first (car queue)))
+            (should (eq second (cadr queue)))
+            (should (= (length queue) 2))))
+      (romacs-service-close svc))))
+
+(defun romacs-service-test--quit-in-activity (event)
+  "Record delivery of EVENT when the activity hook quits."
+  (let* ((svc (romacs-service--make
+               :spec (romacs-service-core-make-spec 'test-quit nil)
+               :state (romacs-service-state-make :phase 'configuring)
+               :pending (make-hash-table :test #'eql)))
+         (seen nil)
+         (ok (lambda (value) (push value seen)))
+         (err (lambda (failure) (push (plist-get failure :kind) seen))))
+    (pcase event
+      ('queued (romacs-service-request svc "queued" nil ok err 0))
+      ('send nil)
+      (_ (puthash 1 (list :on-ok ok :on-err err) (romacs-service-pending svc))))
+    (let ((romacs-service-activity-hook
+           (list (lambda (_) (push 'activity seen) (signal 'quit nil))))
+          (deliver
+           (lambda ()
+             (pcase event
+               ('close (romacs-service-close svc))
+               ('reply (romacs-service--handle-reply svc 1 t 'result))
+               ('error (romacs-service--handle-reply svc 1 nil '(:kind rejected)))
+               ('send (romacs-service-handshake-request svc "gate" nil ok err 0))
+               ('pending (romacs-service--timeout-request svc 1 1))
+               ('queued (romacs-service--timeout-queued svc (car (romacs-service-queue svc)) 1))))))
+      (should (eq 'quit (romacs-service-test--quits deliver))))
+    (should (zerop (hash-table-count (romacs-service-pending svc))))
+    (should-not (romacs-service-queue svc))
+    (nreverse seen)))
+
+(ert-deftest romacs-service-detached-request-settles-before-quitting-activity-hook ()
+  (should (equal (mapcar #'romacs-service-test--quit-in-activity '(close reply error send pending queued))
+                 '((closed activity) (result activity) (rejected activity) (send-failed activity)
+                   (timeout activity) (timeout activity)))))
+
 (ert-deftest romacs-services-ui-live-registry-and-counts ()
   "The `romacs-services' buffer updates on registry changes and active requests."
   (dolist (width '(80 120))
