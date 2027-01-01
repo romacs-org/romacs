@@ -133,20 +133,6 @@ fn handled(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     Ok(Step::Done(value))
 }
 
-/// Whether the buffer that R was to save still holds edits to the file R
-/// locked. After a failure the lock is theirs, as it was before the save.
-pub(super) fn still_edited(cx: &mut Leaf<'_>, r: &[Value]) -> std::result::Result<bool, Fault> {
-    use super::write_coding as w;
-    if r[w::BEFORE] != cx.current_buffer()? { return Ok(false); }
-    let state = cx.buffer_modification(Value::NIL)?;
-    if state.modiff <= state.save_modiff { return Ok(false); }
-    for name in ["buffer-file-truename", "buffer-file-name"] {
-        let visited = cx.variable_or_nil(name)?;
-        if same_name(cx, r[w::LOCKNAME], visited)? { return Ok(true); }
-    }
-    Ok(false)
-}
-
 /// After the unlock: the write's error, else the visit's bookkeeping.
 /// SAVED: the registers, then the error's condition (nil when none) and
 /// its data, or the visited file's modtime.

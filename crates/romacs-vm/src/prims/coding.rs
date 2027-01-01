@@ -241,23 +241,6 @@ fn encode_coding_string(cx, string: Value, coding: Value; optional nocopy: Value
     convert_string(cx, true, string, coding, nocopy, buffer)
 }}
 
-// (romacs--encode-for-file STRING CODING): STRING's bytes as `write-region' puts
-// them in a file. Where `encode-coding-string' replaces a character that CODING
-// cannot write, this signals an error that names it.
-defsubr! { name = "romacs--encode-for-file", gnu = "romacs:files", effect = Global,
-fn encode_for_file(cx, string: Value, coding: Value) -> Next {
-    cx.string_shape(string)?;
-    let coding = if coding == Value::NIL { cx.intern("no-conversion") } else { coding };
-    let saved = vec![string, coding];
-    if cx.kind(coding) == Kind::Symbol && cx.coding_spec(coding)? == Value::NIL {
-        return realize(cx, coding, saved, encoded_for_file);
-    }
-    encoded_for_file(cx, Value::NIL, &saved)
-}}
-fn encoded_for_file(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    cx.quittable(|cx| cx.encode_string_for_file(saved[0], saved[1])).map(Step::Done)
-}
-
 defsubr! { name = "decode-coding-string", gnu = "coding.c:10487", effect = Global,
 fn decode_coding_string(cx, string: Value, coding: Value; optional nocopy: Value, buffer: Value) -> Next {
     convert_string(cx, false, string, coding, nocopy, buffer)

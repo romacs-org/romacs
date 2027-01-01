@@ -397,8 +397,6 @@ fn write_visit_expanded(cx: &mut Leaf<'_>, visit_file: Value, saved: &[Value]) -
         let args = vec![operation, start, end, name, append, visit, lock, mustbenew];
         return write_visit::handler(cx, f, args, visit, visit_file);
     }
-    // A nil START widens and means BEGV..ZV; else the validated region.
-    let shape = cx.buffer_shape()?;
     let region = if start != Value::NIL && !cx.is_string(start) {
         let (b, e) = (cx.fixnum_or_marker(start)?, cx.fixnum_or_marker(end)?);
         Some((b.min(e), b.max(e)))
@@ -416,10 +414,9 @@ fn write_visit_expanded(cx: &mut Leaf<'_>, visit_file: Value, saved: &[Value]) -
     if !cx.is_string(start) && cx.variable_or_nil("selective-display")? == Value::TRUE {
         return Err(Fault::unsupported("write-region with selective-display t"));
     }
-    // A nil START widens (fileio.c:5593) and then means BEGV..ZV.
-    let (b, e) = match region { Some(r) => r, None => (1, shape.z) };
+    // A nil START widens (fileio.c:5593), and the body takes the whole buffer.
     let widen = start == Value::NIL;
-    let (start, end) = if cx.is_string(start) { (start, end) } else { (checked_fixnum(b)?, checked_fixnum(e)?) };
+    let (start, end) = match region { Some((b, e)) => (checked_fixnum(b)?, checked_fixnum(e)?), None => (start, end) };
     // fileio.c:5583 save_restriction_save holds from here through the coding
     // choice and the write, across its Lisp calls and non-local exits. The
     // arguments reach the body live, not quoted: `eval' copies constants.
@@ -453,12 +450,7 @@ defsubr! { name = "romacs--write-region-body", gnu = "fileio.c:5617", effect = G
 #[expect(clippy::too_many_arguments, reason = "a fixed-arity primitive: its parameters are its Lisp arguments")]
 fn write_region_body(cx, start: Value, end: Value, filename: Value, append: Value, visit: Value, lockname: Value, mustbenew: Value, visit_file: Value) -> Next {
     use super::write_coding as w;
-    if !cx.is_string(start) {
-        for v in [start, end] { if v.integer_value().is_none() { return Err(Fault::Wrong("fixnump", v)); } }
-    }
-    let mut r = vec![Value::NIL; w::REGISTERS];
-    r[..w::VAL].copy_from_slice(&[start, end, filename, append, visit, lockname, mustbenew, visit_file]);
-    r[w::FLAGS] = Value::expect_fixnum(0);
+    let mut r = w::registers(cx, &[start, end, filename, append, visit, lockname, mustbenew, visit_file], 0)?;
     if write_visit::visiting(cx, visit) {
         r[w::BEFORE..].copy_from_slice(&write_visit::begin(cx, visit_file)?);
     }
@@ -486,11 +478,10 @@ pub(super) fn numeric_append(cx: &Leaf<'_>, append: Value) -> bool {
     append.integer_value().is_some() || cx.kind(append) == Kind::Float
 }
 
-/// The rest of `write_region` once the coding system R[VAL] is chosen
-/// (fileio.c:5623 onwards): validate, lock, stream-encode to file, sync, unlock, visit.
-pub(super) fn write_chosen(cx: &mut Leaf<'_>, r: &[Value]) -> Next {
+/// What can be refused of R's text and coding system before a lock is taken.
+pub(super) fn check_chosen(cx: &mut Leaf<'_>, r: &[Value]) -> Result<(), Fault> {
     use super::write_coding as w;
-    let (start, end, append, coding) = (r[w::START], r[w::END], r[w::APPEND], r[w::VAL]);
+    let (start, end, coding) = (r[w::START], r[w::END], r[w::VAL]);
     let lcsu = cx.intern("last-coding-system-used");
     cx.store_variable(lcsu, coding)?;
     if !cx.is_string(start) {
@@ -500,7 +491,15 @@ pub(super) fn write_chosen(cx: &mut Leaf<'_>, r: &[Value]) -> Next {
         if !(1 <= b && b <= e && e <= shape.z) { return Err(Fault::Range(start, end)); }
     }
     refuse_write_conversion(cx, coding)?;
-    cx.fileio_validate_write_coding(start, end, coding)?;
+    cx.fileio_validate_write_coding(start, end, coding)
+}
+
+/// The rest of `write_region` once the coding system R[VAL] is chosen
+/// (fileio.c:5623 onwards): validate, lock, stream-encode to file, sync, unlock, visit.
+pub(super) fn write_chosen(cx: &mut Leaf<'_>, r: &[Value]) -> Next {
+    use super::write_coding as w;
+    check_chosen(cx, r)?;
+    let append = r[w::APPEND];
     // NUMBERP (append): an offset to seek to (fileio.c:5638).
     if numeric_append(cx, append) { file_offset(cx, append)?; }
     // fileio.c:5629: Flock_file (LOCKNAME) before the file is opened, but
@@ -517,11 +516,14 @@ pub(super) fn lock_output(cx: &mut Leaf<'_>, r: &[Value]) -> Step {
 
 /// The open, stream-encode, sync and close, then `Funlock_file` (LOCKNAME), which
 /// GNU calls after the write and before reporting its error (fileio.c:5652,
-/// 5667, 5821). SAVED: the registers.
-fn write_locked(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+/// 5667, 5821). LOCK: `lock-file`'s answer. SAVED: the registers.
+fn write_locked(cx: &mut Leaf<'_>, lock: Value, saved: &[Value]) -> Next {
     use super::write_coding as w;
-    let r = &saved[..w::REGISTERS];
-    let (mut file, prepared) = match prepare_output(cx, r) {
+    let mut r = saved[..w::REGISTERS].to_vec();
+    r[w::LOCK] = lock;
+    let ready = w::return_to_text(cx, &mut r).and_then(|()| prepare_output(cx, &r));
+    let r = &r[..];
+    let (mut file, prepared) = match ready {
         Ok(pair) => pair,
         Err(fault) => return write_complete(cx, r, Err(fault)),
     };
@@ -556,8 +558,10 @@ pub(super) fn write_complete(cx: &mut Leaf<'_>, r: &[Value], result: Result<std:
             saved.extend([condition, data]);
         }
     }
+    // A failed write gives back only the lock it took. One that was there
+    // before guards edits that are still unsaved, in this buffer or another.
     let failed = saved[w::REGISTERS] != Value::NIL;
-    if auto_saving(cx)?.is_some() || (failed && write_visit::still_edited(cx, r)?) {
+    if auto_saving(cx)?.is_some() || (failed && r[w::LOCK] == cx.intern(super::filelock::NOT_TAKEN)) {
         return write_visit::unlocked(cx, Value::NIL, &saved);
     }
     Ok(Step::Call { f: cx.intern("unlock-file"), args: vec![r[w::LOCKNAME]], then: write_visit::unlocked, saved })

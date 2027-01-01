@@ -356,7 +356,7 @@ impl Leaf<'_> {
     ) -> std::result::Result<PreparedWrite, Fault> {
         let lcsu = self.intern("last-coding-system-used");
         self.store_variable(lcsu, coding)?;
-        if let Some(plan) = self.plain_write_plan(start, coding)? {
+        if let Some(plan) = self.plain_write_plan(coding)? {
             if self.is_string(start) {
                 if self.vm.str_view(start).is_none() {
                     return Err(Fault::Wrong("stringp", start));
@@ -406,7 +406,7 @@ impl Leaf<'_> {
         }
     }
 
-    fn plain_write_plan(&mut self, start: Value, coding: Value) -> std::result::Result<Option<PlainWritePlan>, Fault> {
+    fn plain_write_plan(&mut self, coding: Value) -> std::result::Result<Option<PlainWritePlan>, Fault> {
         let system = self.string_coding(coding, Value::NIL)?;
         for idx in [6i64, 7, 9, 10] {
             if self.vector_get(system.attrs, Value::integer(idx).map_err(Fault::Error)?)? != Value::NIL {
@@ -417,15 +417,6 @@ impl Leaf<'_> {
         let utf8 = kind == self.intern("utf-8");
         if !utf8 && kind != self.intern("raw-text") && kind != self.intern("undecided") {
             return Ok(None);
-        }
-        if utf8 {
-            let unibyte_non_ascii = if let Some(view) = self.vm.str_view(start) {
-                !view.multibyte && !view.bytes.is_ascii()
-            } else {
-                let text = self.vm.current_text().map_err(Fault::Error)?;
-                !text.multibyte() && text.store_text().has_raw()
-            };
-            if unibyte_non_ascii { return Ok(None); }
         }
         let eol = if system.inhibit_eol { EolMode::Unix }
             else if system.eol == self.intern("dos") { EolMode::Dos }

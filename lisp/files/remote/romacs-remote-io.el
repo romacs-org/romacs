@@ -13,7 +13,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 
-(declare-function romacs--encode-for-file "coding.rs" (string coding))
+(declare-function romacs--write-region-bytes "write_bytes.rs" (start end filename &optional append visit lockname))
 (declare-function romacs--remote-read-file "remote.rs" (filename &optional offset max-bytes))
 (declare-function romacs--remote-read-file-text "remote.rs" (filename &optional offset max-bytes try-utf8))
 (declare-function romacs--remote-write-file "remote.rs" (filename bytes &optional offset append atomic mode))
@@ -146,31 +146,15 @@ Point inside the change keeps its relative place."
       (unless (zerop inserted) (after-insert-file-set-coding inserted visit)))
     (list expanded inserted)))
 
-(defun romacs-remote--safe-coding (start end filename)
-  "A coding system that can encode START to END for FILENAME, asking if need be."
-  (let ((coding (or (and (local-variable-p 'buffer-file-coding-system) buffer-file-coding-system)
-                    (cdr (find-operation-coding-system 'write-region start end filename))
-                    buffer-file-coding-system
-                    'utf-8-unix)))
-    (if (not (fboundp select-safe-coding-system-function)) coding
-      (funcall select-safe-coding-system-function
-               (or start (point-min)) (if start end (point-max)) coding nil filename))))
+(defun romacs-remote--encode-region (start end filename append visit lockname)
+  "The bytes a write of START..END (or string START) puts in FILENAME.
+They are what `write-region' would put in a local file, and it signals what
+that would signal.  APPEND, VISIT and LOCKNAME help choose the coding system."
+  (save-restriction
+    (unless start (widen))
+    (romacs--write-region-bytes start end filename append visit lockname)))
 
-(defun romacs-remote--encode-region (start end filename)
-  "Encode region START..END (or string START) for remote FILENAME.
-Signal an error if the coding system cannot write all of it."
-  ;; The choice can run Lisp that edits the buffer: take the text after it.
-  (let* ((coding (or coding-system-for-write
-                     (romacs-remote--safe-coding start end filename)))
-         (raw (cond ((stringp start) start)
-                    ((null start) (buffer-substring-no-properties (point-min) (point-max)))
-                    (t (buffer-substring-no-properties start end)))))
-    (prog1 (if (or (multibyte-string-p raw) (and (not (stringp start)) enable-multibyte-characters))
-               (romacs--encode-for-file raw coding)
-             raw)
-      (setq last-coding-system-used coding))))
-
-(defun romacs-remote--write-region (start end filename &optional append visit _lockname mustbenew)
+(defun romacs-remote--write-region (start end filename &optional append visit lockname mustbenew)
   "Stream buffer region START..END directly to remote FILENAME."
   (let* ((expanded (expand-file-name filename))
          (offset (and (integerp append) append))
@@ -179,7 +163,7 @@ Signal an error if the coding system cannot write all of it."
                (or (eq mustbenew 'excl)
                    (not (y-or-n-p (romacs-icons-question 'delete (format "File %s exists; overwrite? " expanded))))))
       (signal 'file-already-exists (list "File exists" expanded)))
-    (let* ((bytes (romacs-remote--encode-region start end expanded))
+    (let* ((bytes (romacs-remote--encode-region start end expanded append visit lockname))
            (res (romacs--remote-write-file expanded bytes offset append-flag (and (not append) (null offset))))
            (attr (cdr res)))
       ;; The caller publishes the visited name and clean flag.  This

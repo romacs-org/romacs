@@ -7,12 +7,13 @@
 //! the define form of a lazily defined coding system (`CHECK_CODING_SYSTEM` ->
 //! `Fcheck_coding_system`). Each is a `Step::Call`; the choice so far waits in
 //! the registers below and the walk resumes at its recorded stage.
-use super::{Fault, Kind, Leaf, Next, Step, Value};
+use super::{Fault, Kind, Leaf, Next, Step, Value, checked_fixnum};
 use super::fileio::write_chosen;
 
 // Registers: write-region's arguments as GNU passes them on (START and END
 // resolved to positions or the string, FILENAME expanded, LOCKNAME
-// defaulted to VISIT-FILE), then VISIT-FILE, the choice VAL and FLAGS.
+// defaulted to VISIT-FILE), then VISIT-FILE, the choice VAL, FLAGS, the
+// buffer the text is in, and what `lock-file` answered.
 pub(super) const START: usize = 0;
 pub(super) const END: usize = 1;
 pub(super) const FILENAME: usize = 2;
@@ -23,14 +24,21 @@ pub(super) const MUSTBENEW: usize = 6;
 pub(super) const VISIT_FILE: usize = 7;
 pub(super) const VAL: usize = 8;
 pub(super) const FLAGS: usize = 9;
-pub(super) const BEFORE: usize = 10;
+const SOURCE: usize = 10;
+pub(super) const LOCK: usize = 11;
+pub(super) const BEFORE: usize = 12;
 pub(super) const REGISTERS: usize = BEFORE + super::write_visit::WIDTH;
 
-// FLAGS: GNU's two locals and the stage. write-region runs this inside its
-// save-restriction extent (fileio.rs), widened for a nil START.
+// FLAGS: GNU's two locals, two facts about the request and the stage.
+// write-region runs this inside its save-restriction extent (fileio.rs),
+// widened for a nil START.
 const FORCE_RAW_TEXT: i64 = 1;
 const USING_DEFAULT: i64 = 2;
-const STAGE: i64 = 4;
+/// START was nil: the text is the buffer's, all of it, when it is taken.
+const WHOLE: i64 = 4;
+/// The caller wants the bytes, not a written file (`write_bytes.rs`).
+pub(super) const BYTES: i64 = 8;
+const STAGE: i64 = 16;
 
 /// Where the walk resumes.
 #[derive(Clone, Copy)]
@@ -56,7 +64,33 @@ fn at(r: &mut [Value], stage: Stage) {
     r[FLAGS] = Value::integer(rest + stage as i64 * STAGE).unwrap();
 }
 
-/// Start the choice for registers R (FLAGS zero).
+/// Registers for a write of ARGS, as many as are known, with BITS in FLAGS.
+pub(super) fn registers(cx: &mut Leaf<'_>, args: &[Value], bits: i64) -> Result<Vec<Value>, Fault> {
+    let mut r = vec![Value::NIL; REGISTERS];
+    r[..args.len()].copy_from_slice(args);
+    let whole = r[START] == Value::NIL;
+    if whole {
+        r[START] = Value::expect_fixnum(1);
+        r[END] = checked_fixnum(cx.buffer_shape()?.z)?;
+    } else if !cx.is_string(r[START]) {
+        for v in [r[START], r[END]] { if v.integer_value().is_none() { return Err(Fault::Wrong("fixnump", v)); } }
+    }
+    r[FLAGS] = Value::expect_fixnum(if whole { bits | WHOLE } else { bits });
+    r[SOURCE] = cx.current_buffer()?;
+    Ok(r)
+}
+
+/// Lisp called since may have left another buffer current, which would be
+/// written in place of this one, or have added text to a whole-buffer write.
+/// A string needs no buffer, and its write outlives the one it began in.
+pub(super) fn return_to_text(cx: &mut Leaf<'_>, r: &mut [Value]) -> Result<(), Fault> {
+    if cx.is_string(r[START]) { return Ok(()); }
+    cx.select_buffer(r[SOURCE])?;
+    if flags(r) & WHOLE != 0 { r[END] = checked_fixnum(cx.buffer_shape()?.z)?; }
+    Ok(())
+}
+
+/// Start the choice for registers R, as `registers` makes them.
 pub(super) fn choose(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     debug_assert_eq!(r.len(), REGISTERS);
     // fileio.c:5355: an auto-save other than into the visited file writes
@@ -123,6 +157,7 @@ fn realized(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 
 /// Run the walk from the stage in FLAGS until it calls Lisp or finishes.
 fn advance(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
+    return_to_text(cx, &mut r)?;
     loop {
         let flags = flags(&r);
         let stage = flags / STAGE;
@@ -197,6 +232,7 @@ fn finish(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     };
     if let Err(name) = need(cx, val)? { return realize(cx, name, r); }
     r[VAL] = val;
+    if flags(&r) & BYTES != 0 { return super::write_bytes::chosen(cx, &r); }
     write_chosen(cx, &r)
 }
 
