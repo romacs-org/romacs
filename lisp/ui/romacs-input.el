@@ -3,6 +3,13 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
+;; A floating input exists so that people can write to a session (an agent, a
+;; chat, whatever owns it) without disturbing what they are looking at.  They
+;; need not go to the end of the buffer to type.  Opening it, typing, growing
+;; and hiding it leave the owner's window where its reader put it: same text,
+;; same point.  Only a window already at the end stays at the end.  An owner
+;; may move its window once the input is sent, never because of a key in it.
+;;
 ;; Public entry point for window-anchored floating glass inputs (doc/ui.org).
 ;; Re-exports `romacs-input-core' (faces, pure geometry/formatting) and
 ;; `romacs-input-read' (synchronous single-line `romacs-input-read-string'),

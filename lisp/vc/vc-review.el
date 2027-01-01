@@ -95,7 +95,7 @@ branch and the trunk then.")
 (defun vc-review--branch-line (row width counts)
   "Render branch ROW at WIDTH with COUNTS widths."
   (romacs-list-cells (vc-review--branch-columns width counts vc-review--progress-width)
-                     row width (vc-review--head row 'vc-branch)))
+                     row width (vc-review--head row 'branch)))
 
 (defun vc-review--line (row width)
   "ROW as a line WIDTH wide."
@@ -158,9 +158,9 @@ nothing is in flight."
   "Keep the change key ahead of the trunk, path and row counts."
   (pcase-let* ((`(,worktrees ,branches ,dirty) vc-review--tally)
                (trunk (concat (propertize "against " 'face 'vc-review-hint)
-                              (vc-icon-space 'vc-branch 'vc-review-chip)
+                              (vc-icon-space 'branch 'vc-review-chip-icon)
                               (propertize (string-replace "%" "%%" (or vc-review--trunk "...")) 'face 'vc-review-chip)))
-               (repo (concat (vc-icon-space 'worktree 'vc-review-path)
+               (repo (concat (vc-icon-space 'worktree 'romacs-icons-cyan)
                              (propertize (string-replace "%" "%%" (abbreviate-file-name (or vc-review--root "")))
                                          'face 'vc-review-path)
                              "  " trunk)))
@@ -448,6 +448,7 @@ when the trunk has commits the work lacks."
 worktree with any changes there, and its branch with its commits."
   (interactive nil vc-review-mode)
   (vc-review--drop (vc-review--row)))
+(put 'vc-review-drop 'romacs-danger t)
 
 (defun vc-review--drop (row)
   "Drop ROW's work, its worktree and branch, after one question."
@@ -461,11 +462,13 @@ it no longer has the row's branch and commit out."
   (let ((row (vc-review--row)))
     (vc-ops-worktree-remove (vc-review--linked-worktree row)
                             (list :branch (plist-get row :branch) :head (plist-get row :head)))))
+(put 'vc-review-remove-worktree 'romacs-danger t)
 
 (defun vc-review-delete-branch ()
   "Delete the row's branch, refused while a worktree has it out."
   (interactive nil vc-review-mode)
   (vc-ops-branch-delete (or (vc-review--branch-of (vc-review--row)) (user-error "No branch on this line"))))
+(put 'vc-review-delete-branch 'romacs-danger t)
 
 (defun vc-review-status ()
   "Show the status of the row's worktree."
@@ -550,6 +553,7 @@ after one question listing what goes."
   (interactive nil vc-change-mode)
   (let ((row (vc-review--origin-row)))
     (with-current-buffer (vc-review--origin-list) (vc-review--drop row))))
+(put 'vc-review-change-drop 'romacs-danger t)
 
 (defun vc-review-next ()
   "Open the change of the review list's next work to review, after the
@@ -612,9 +616,10 @@ the next work to review.
               romacs-list-banner t
               romacs-list-live-function #'vc-review--live-p
               vc-review--timers (cons nil nil))
+  (vc-icon-watch (lambda () (when vc-review--work (romacs-list-keep-narrowing #'vc-review--draw))))
   (romacs-view-keys-live-header
    #'vc-review--header
-   (lambda () (list vc-review--root vc-review--trunk vc-review--tally (vc-icon 'worktree) (vc-icon 'vc-branch))))
+   (lambda () (list vc-review--root vc-review--trunk vc-review--tally (vc-icon 'worktree) (vc-icon 'branch))))
   (add-hook 'window-scroll-functions #'vc-review--scrolled nil t)
   (add-hook 'keymap-popup-open-hook #'vc-review--note-row nil t)
   (add-hook 'kill-buffer-hook #'vc-review--stop nil t))

@@ -16,6 +16,8 @@
 (require 'romacs-browser)
 (require 'romacs-quantity)
 
+(declare-function romacs-browser--clicked-permit "romacs-browser-menu" (action &optional noerror))
+(declare-function romacs-browser-menu-edit "romacs-browser-menu" (action value))
 (declare-function romacs-browser--focus "prims/browser.rs" (id flag))
 (declare-function romacs-browser--key "prims/browser.rs" (id event &optional editing))
 (declare-function romacs-browser--text "prims/browser.rs" (id string))
@@ -115,7 +117,9 @@
 (defun romacs-browser--copy-url (url)
   "Copy URL, keeping private links out of the message log."
   (romacs-browser--kill-new url)
-  (if romacs-browser-private-p (message "Copied private link") (message "Copied %s" url)))
+  (cond (romacs-browser-private-p (message "Copied private link"))
+        ((> (length url) 120) (message "Copied %s…" (substring url 0 119)))
+        (t (message "Copied %s" url))))
 
 (defun romacs-browser--kill-message (fmt &rest args)
   "Display kill-ring feedback formatted from FMT and ARGS.
@@ -144,10 +148,14 @@ Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
 (defun romacs-browser-yank ()
   "Focus the browser page and insert the latest kill into its focused field."
   (interactive nil romacs-browser-mode)
-  (let ((page (romacs-browser--page))
-        (text (current-kill 0)))
-    (romacs-browser--focus page t)
-    (romacs-browser--text page text)))
+  (let ((from-menu (and romacs-browser-clicked t))
+        (page (romacs-browser--page)))
+    (when from-menu (romacs-browser--clicked-permit 'paste))
+    (let ((text (current-kill 0)))
+      (if from-menu
+          (romacs-browser-menu-edit :paste text)
+        (romacs-browser--focus page t)
+        (romacs-browser--text page text)))))
 
 (defun romacs-browser-yank-from-kill-ring (&optional text)
   "Focus the browser page and insert TEXT chosen from `kill-ring'."
@@ -161,7 +169,8 @@ Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
   "Copy the active selection in the browser page to `kill-ring'.
 Reports only the copied character count so secret text is never echoed."
   (interactive nil romacs-browser-mode)
-  (let ((text (romacs-browser--eval romacs-browser--kill-save-js)))
+  (let ((text (if romacs-browser-clicked (romacs-browser--clicked-permit 'copy)
+                (romacs-browser--eval romacs-browser--kill-save-js))))
     (if (and (stringp text) (not (string-empty-p text)))
         (progn
           (romacs-browser--kill-new text)
@@ -173,7 +182,11 @@ Reports only the copied character count so secret text is never echoed."
 When the selection is non-editable, copies it without mutating the page.
 Reports only the character count so secret text is never echoed."
   (interactive nil romacs-browser-mode)
-  (let* ((res (romacs-browser--eval romacs-browser--kill-region-js))
+  (let* ((res (if romacs-browser-clicked
+                  (if-let* ((cut (romacs-browser--clicked-permit 'cut t)))
+                      (progn (romacs-browser-menu-edit :delete t) (list :status "killed" :text cut))
+                    (list :status "copied" :text (romacs-browser--clicked-permit 'copy)))
+                (romacs-browser--eval romacs-browser--kill-region-js)))
          (status (plist-get res :status))
          (text (plist-get res :text)))
     (cond

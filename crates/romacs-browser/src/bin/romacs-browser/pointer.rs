@@ -5,6 +5,18 @@
 use cef::{BrowserHost, ImplBrowserHost, MouseButtonType, MouseEvent};
 use romacs_browser_proto::{Button, Mouse};
 
+#[derive(Default)]
+pub struct Pointer {
+    /// The mouse buttons down on the page, as CEF's event flags.
+    pub buttons: u32,
+    /// Last context click, identified by its helper serial and Chromium frame.
+    pub menu: Option<(u64, String)>,
+    /// Misspelled word reported for the last context click.
+    pub misspelling: String,
+    /// Frame whose editable node last gained focus in the renderer.
+    pub focused: Option<String>,
+}
+
 /// CEF's flag of BUTTON held down (`EVENTFLAG_*_MOUSE_BUTTON`).
 fn held_flag(button: Button) -> u32 {
     match button {

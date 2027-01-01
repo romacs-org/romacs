@@ -325,11 +325,11 @@ Prompt for the regexp to match the database entries to be removed."
                             data)))
     (if (length= elems 0)
         (message "No matching entries for %s" match)
-      (when (yes-or-no-p (format "Delete %s matching ecomplete %s? "
-                                 (length elems)
-                                 (if (length= elems 1)
-                                     "entry"
-                                   "entries")))
+      (when (yes-or-no-p (romacs-icons-question 'delete (format "Delete %s matching ecomplete %s? "
+                                                                (length elems)
+                                                                (if (length= elems 1)
+                                                                    "entry"
+                                                                  "entries"))))
         (dolist (elem elems)
           (ecomplete--remove-item type (car elem)))
         (ecomplete-save)

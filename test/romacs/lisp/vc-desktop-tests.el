@@ -154,6 +154,19 @@ has what it was restored from."
       (should (= reads 1))
       (should (string-search "b.txt" (with-current-buffer buffer (buffer-string)))))))
 
+(ert-deftest vc-desktop-status-finds-a-namesake-after-the-first-closes ()
+  (vc-desktop-tests--with-repo
+    (let ((other (expand-file-name "../side/repo/" root))
+          (first (vc-status-tests--open root)))
+      (vc-status-tests--git root "worktree" "add" "-q" "-b" "side" other)
+      (let ((second (vc-desktop-tests--restart (vc-status-tests--open other))))
+        (should (equal (buffer-name first) "Status · repo"))
+        (should (equal (buffer-name second) (format "Status · repo <%s>" (abbreviate-file-name other))))
+        (kill-buffer first)
+        (should (eq second (vc-status other)))
+        (vc-status-tests--settle second)
+        (should (equal other (buffer-local-value 'default-directory second)))))))
+
 (ert-deftest vc-desktop-commands-open-unseen-views ()
   (vc-desktop-tests--with-repo
     (vc-status-tests--write root "b.txt" "bees\n")
@@ -473,6 +486,141 @@ restored, unseen."
       (should-not (romacs-desktop-view-recipe)))))
 
 ;;;; Logs
+
+(defun vc-desktop-tests--commit (pane)
+  "Wait for PANE's read, then return the id of the commit it shows."
+  (with-current-buffer pane
+    (let ((deadline (+ (float-time) 10)))
+      (while (and vc-commit--reading (< (float-time) deadline))
+        (accept-process-output nil 0.02)))
+    (should-not vc-commit--reading)
+    (plist-get vc-commit--info :id)))
+
+(ert-deftest vc-desktop-commit-returns-in-its-window-and-follows-the-log ()
+  (vc-desktop-tests--with-repo
+    (vc-status-tests--git root "commit" "-q" "--allow-empty" "-m" "second")
+    (let ((log (vc-log-graph-show root nil)) id pane)
+      (vc-log-graph-tests--settle log)
+      (setq id (with-current-buffer log (vc-log-graph--commit-at-point))
+            pane (save-window-excursion (vc-commit-show root 'Git id nil nil log)))
+      (should (equal id (vc-desktop-tests--commit pane)))
+      (setq pane (vc-desktop-tests--restart pane)
+            log (vc-desktop-tests--restart log))
+      (vc-desktop-tests--show log)
+      (vc-log-graph-tests--settle log)
+      (let ((window (split-window-below)))
+        (vc-desktop-tests--reading 1 'commit-info
+          (with-selected-window window (vc-desktop-tests--show pane))
+          (should (equal id (vc-desktop-tests--commit pane)))
+          (vc-log-graph--follow-update log vc-log-graph--feed))
+        (should (eq (vc-log-graph--inspector-window) window))
+        (should-not (with-current-buffer pane (romacs-desktop-view-recipe)))
+        (forward-line 1)
+        (vc-log-graph--follow-update log vc-log-graph--feed)
+        (should (equal (vc-desktop-tests--commit pane) (vc-log-graph--commit-at-point)))
+        (should (string-search "one" (with-current-buffer pane (buffer-string))))
+        (should (eq (window-buffer window) pane))))))
+
+(defun vc-desktop-tests--follow ()
+  "Let the Log follow point with room for an automatic pane."
+  (let ((width (frame-width)) (height (frame-height)))
+    (unwind-protect
+        (progn
+          (delete-other-windows)
+          (set-frame-size nil 137 37)
+          (should (vc-log-graph--preview-room))
+          (vc-log-graph--follow-update (current-buffer) vc-log-graph--feed))
+      (set-frame-size nil width height))))
+
+(ert-deftest vc-desktop-log-closes-only-its-own-restored-pane ()
+  (dolist (manual '(nil t))
+    (vc-desktop-tests--with-repo
+      (let ((log (vc-log-graph-show root nil)) pane)
+        (set-buffer log)
+        (vc-log-graph-tests--settle log)
+        (if manual (vc-log-graph-describe)
+          (vc-desktop-tests--follow))
+        (setq pane (window-buffer (vc-log-graph--inspector-window)))
+        (should (vc-desktop-tests--commit pane))
+        (setq log (vc-desktop-tests--restart log)
+              pane (vc-desktop-tests--restart pane))
+        (delete-other-windows)
+        (with-selected-window (split-window-below) (vc-desktop-tests--show pane))
+        (vc-desktop-tests--show log)
+        (vc-log-graph-tests--settle log)
+        (should (get-buffer-window pane))
+        (kill-buffer log)
+        (should (eq (and (get-buffer-window pane) t) manual))))))
+
+(ert-deftest vc-desktop-log-keeps-a-closed-pane-closed ()
+  (vc-desktop-tests--with-repo
+    (let ((log (vc-log-graph-show root nil)))
+      (set-buffer log)
+      (vc-log-graph-tests--settle log)
+      (vc-log-graph-describe)
+      (should (vc-log-graph--inspector-window))
+      (vc-log-graph-describe)
+      (should-not (vc-log-graph--inspector-window))
+      (setq log (vc-desktop-tests--restart log))
+      (vc-desktop-tests--show log)
+      (vc-log-graph-tests--settle log)
+      (vc-desktop-tests--follow)
+      (should-not (vc-log-graph--inspector-window)))))
+
+(ert-deftest vc-desktop-commit-quit-during-restore-reads-on-next-display ()
+  (vc-desktop-tests--with-repo
+    (let* ((id (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
+           (pane (save-window-excursion (vc-commit-show root 'Git id))))
+      (should (equal id (vc-desktop-tests--commit pane)))
+      (setq pane (vc-desktop-tests--restart pane))
+      (cl-letf (((symbol-function 'vc-git-commit-info) (lambda (&rest _) #'ignore)))
+        (vc-desktop-tests--show pane)
+        (should vc-commit--reading)
+        ;; Following the same selection must not discard the pending recipe.
+        (should (eq pane (vc-commit-show root 'Git id)))
+        (quit-window)
+        (should-not (get-buffer-window pane))
+        (vc-desktop-tests--starting 0 (romacs--run-window-change-functions))
+        (should-not (buffer-local-value 'vc-commit--reading pane)))
+      (vc-desktop-tests--reading 1 'commit-info
+        (vc-desktop-tests--show pane)
+        (should (equal id (vc-desktop-tests--commit pane))))
+      (should-not (romacs-desktop-view-recipe)))))
+
+(ert-deftest vc-desktop-commit-opened-before-first-display-reads-only-the-new-selection ()
+  (vc-desktop-tests--with-repo
+    (let* ((id (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
+           (pane (save-window-excursion (vc-commit-show root 'Git id))))
+      (should (equal id (vc-desktop-tests--commit pane)))
+      (setq pane (vc-desktop-tests--restart pane))
+      (vc-status-tests--git root "commit" "-q" "--allow-empty" "-m" "second")
+      (setq id (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
+      (vc-desktop-tests--reading 1 'commit-info
+        (should (eq pane (vc-commit-show root 'Git id)))
+        (romacs--run-window-change-functions)
+        (should (equal id (vc-desktop-tests--commit pane)))))))
+
+(ert-deftest vc-desktop-commit-survives-a-missing-root-or-object ()
+  (vc-desktop-tests--with-repo
+    (let* ((moved (expand-file-name "moved" scratch))
+           (id (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
+           (pane (save-window-excursion (vc-commit-show root 'Git id))))
+      (should (equal id (vc-desktop-tests--commit pane)))
+      (setq pane (vc-desktop-tests--restart pane))
+      (rename-file (directory-file-name root) moved)
+      (vc-desktop-tests--starting 0 (vc-desktop-tests--show pane))
+      (vc-desktop-tests--explained pane "no longer exists")
+      (make-directory root)
+      (vc-status-tests--git root "init" "-q" "-b" "main")
+      (vc-commit-refresh)
+      (should-not (vc-desktop-tests--commit pane))
+      (should (string-search "failed" (vc-commit--header-line)))
+      (should-error (vc-commit-copy-id) :type 'user-error)
+      (rename-file (directory-file-name root) (expand-file-name "empty" scratch))
+      (rename-file moved (directory-file-name root))
+      (vc-commit-refresh)
+      (should (equal id (vc-desktop-tests--commit pane)))
+      (should-not (romacs-desktop-view-recipe)))))
 
 (ert-deftest vc-desktop-log-keeps-its-scope-and-commit ()
   (vc-desktop-tests--with-repo

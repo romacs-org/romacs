@@ -1351,8 +1351,7 @@ by the user at will."
                                                    new-collection
                                                    predicate
                                                    hist mb-default
-                                                   (unless (equal common-parent-directory "")
-                                                     common-parent-directory)))
+                                                   common-parent-directory))
          (absname (expand-file-name relname common-parent-directory)))
     absname))
 
@@ -1572,7 +1571,8 @@ This function is intended to be used as the value of
                 (symbol-value hist))))
     (minibuffer-with-setup-hook
         (lambda ()
-          (setq-local minibuffer-default-add-function
+          (setq-local default-directory (if common-parent-directory abs-cpd default-directory)
+                      minibuffer-default-add-function
                       (lambda ()
                         (let ((minibuffer-default mb-default))
                           (minibuffer-default-add-completions)))))

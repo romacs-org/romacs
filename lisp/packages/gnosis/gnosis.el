@@ -260,7 +260,7 @@ Optional VALIDATE checks caller ownership before and after confirmation.
 Return t when deletion completes, or nil when confirmation is declined.
 Errors and quits propagate without reporting completion."
   (when validate (funcall validate))
-  (when (or verification (y-or-n-p "Delete thema?"))
+  (when (or verification (y-or-n-p (romacs-icons-question 'delete "Delete thema?")))
     (when validate (funcall validate))
     (gnosis-delete-themata (list id))))
 

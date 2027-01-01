@@ -4,6 +4,12 @@ use crate::Value;
 use crate::fringe::Indicator;
 use crate::prim::Leaf;
 
+#[derive(Default)]
+pub(super) struct DisplaySpec {
+    pub(super) replacement: Option<Replacement>,
+    pub(super) skipped_condition: bool,
+}
+
 impl Leaf<'_> {
     /// Whether SPEC shows a replacement over invisible text. Unsupported
     /// specifications do not override invisibility during point motion.
@@ -11,10 +17,10 @@ impl Leaf<'_> {
         if spec == Value::NIL { return false; }
         if self.vm.str_view(spec).is_some() { return true; }
         let syms = Syms::new(self);
-        self.display_spec(&syms, spec, None).is_ok_and(|r| r.is_some())
+        self.display_spec(&syms, spec, None).is_ok_and(|r| r.replacement.is_some())
     }
 
-    pub(super) fn display_spec(&mut self, s: &Syms, spec: Value, overlay: Option<&View>) -> R<Option<Replacement>> {
+    pub(super) fn display_spec(&mut self, s: &Syms, spec: Value, overlay: Option<&View>) -> R<DisplaySpec> {
         let mut spec = spec;
         let mut conditions = true;
         if let Some((head, tail)) = self.pair(spec) && head == s.disable_eval {
@@ -29,25 +35,28 @@ impl Leaf<'_> {
             Some((head, _)) if simple(self, head) => self.vm.list_values(spec).unwrap_or_default(),
             _ => self.vector_values(spec).unwrap_or_else(|_| vec![spec]),
         };
-        let mut found = None;
+        let mut found = DisplaySpec::default();
         // `(slice X Y WIDTH HEIGHT)' beside an image picks its part (it->slice).
         let mut slice = Value::NIL;
         for item in items {
             if let Some((head, tail)) = self.pair(item) && head == s.slice { slice = tail; }
-            let Some(r) = self.single_display_spec(s, item, conditions, overlay.is_some())? else { continue };
+            let single = self.single_display_spec(s, item, conditions, overlay.is_some())?;
+            found.skipped_condition |= single.skipped_condition;
+            let Some(r) = single.replacement else { continue };
             if let Some(view) = overlay {
                 // Keep the placeholder out of the text even when the
                 // requested side has no room and no alternative follows.
                 if let Replacement::Indicator(indicator) = r && !self.indicator_fits(view, indicator)? {
-                    found.get_or_insert(r);
+                    found.replacement.get_or_insert(r);
                     continue;
                 }
-                found = Some(r);
+                found.replacement = Some(r);
                 break;
             }
-            found.get_or_insert(r);
+            found.replacement.get_or_insert(r);
         }
-        Ok(found.map(|r| match r { Replacement::Image(spec, text_area, _) => Replacement::Image(spec, text_area, slice), r => r }))
+        if let Some(Replacement::Image(_, _, part)) = &mut found.replacement { *part = slice; }
+        Ok(found)
     }
 
     fn indicator_fits(&self, view: &View, indicator: Indicator) -> R<bool> {
@@ -60,16 +69,20 @@ impl Leaf<'_> {
     /// A leaf cannot invoke Lisp. For unknown conditions only accept a
     /// side indicator on an overlay string. Never hide buffer text or
     /// choose an inline replacement on the strength of an unevaluated form.
-    fn single_display_spec(&mut self, s: &Syms, spec: Value, conditions: bool, overlay: bool) -> R<Option<Replacement>> {
+    fn single_display_spec(&mut self, s: &Syms, spec: Value, conditions: bool, overlay: bool) -> R<DisplaySpec> {
         let mut spec = spec;
         let mut conditional = false;
         if let Some((head, rest)) = self.pair(spec) && head == s.when {
-            let Some((form, value)) = self.pair(rest) else { return Ok(None) };
-            if !conditions || form == Value::NIL { return Ok(None); }
+            let Some((form, value)) = self.pair(rest) else { return Ok(DisplaySpec::default()) };
+            if !conditions || form == Value::NIL || value == Value::NIL { return Ok(DisplaySpec::default()); }
             conditional = form != Value::TRUE;
-            if conditional && !overlay { return Ok(None); }
             spec = value;
         }
+        let replacement = if conditional && !overlay { None } else { self.display_body(s, spec, conditional)? };
+        Ok(DisplaySpec { replacement, skipped_condition: conditional && replacement.is_none() })
+    }
+
+    fn display_body(&mut self, s: &Syms, spec: Value, side_only: bool) -> R<Option<Replacement>> {
         if let Some((head, rest)) = self.pair(spec) {
             let has_arg = self.pair(rest).is_some();
             if has_arg && [s.height, s.space_width, s.raise].contains(&head) { return Ok(None); }
@@ -79,7 +92,7 @@ impl Leaf<'_> {
                 return Ok(Some(Replacement::Indicator(Indicator::Fringe { right: head == s.right_fringe, bitmap, face })));
             }
         }
-        self.display_replacement(s, spec, conditional)
+        self.display_replacement(s, spec, side_only)
     }
 
     fn display_replacement(&mut self, s: &Syms, spec: Value, side_only: bool) -> R<Option<Replacement>> {

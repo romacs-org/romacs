@@ -391,9 +391,8 @@ in place of the page; a page a page opened that closed itself leaves
                       (romacs-browser--set-key-state (if romacs-browser--editable-focus 'insert 'normal))))))
 
 (defun romacs-browser--kill ()
-  "Free this buffer's surface and close its page as the buffer dies or
-changes mode."
-  (ignore-errors (romacs-browser-view-close)))
+  "Free the surface and close the page on buffer death or mode change."
+  (romacs-browser-menu-revoke (current-buffer)) (ignore-errors (romacs-browser-view-close)))
 
 ;;;; The mode
 
@@ -404,6 +403,7 @@ Keys go to commands in Normal, else to the page; the mode line names the state.
 
 \\{romacs-browser-mode-map}"
   (romacs-set-page-default nil)
+  (romacs-browser-menu-setup)
   (setq-local mode-line-process '(:eval (romacs-browser--badge))
               header-line-format (and romacs-browser-show-header-line romacs-browser--header-line-format)
               bookmark-make-record-function #'romacs-browser-bookmark-make-record

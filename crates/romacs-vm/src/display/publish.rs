@@ -628,6 +628,24 @@ mod tests {
     use super::{Conversion, Value, Vm};
 
     #[test]
+    fn conditional_display_only_reports_the_published_part_of_a_kept_walk() {
+        let mut vm = Vm::new();
+        vm.eval_source(r#"
+            (insert (propertize "a\nb" 'display '(when (identity t) . "ignored")))
+            (set-window-start nil 3)
+        "#).unwrap();
+        let window = vm.selected_window_value().unwrap();
+        vm.display_state.conversion = Some(Conversion::new(vm.selected_window_id().unwrap()));
+        let query = vm.window_text_for_query(window, 0..3, None, None).unwrap();
+        assert_eq!(query.text.utf8, "a\nb");
+        assert!(vm.take_display_diagnostics().is_empty());
+        let before = vm.display_state.stats.texts;
+        assert_eq!(vm.window_text(window, 640, 480).unwrap().text.utf8, "b");
+        assert_eq!(vm.display_state.stats.texts, before, "the publication reused the measured rows");
+        assert_eq!(vm.take_display_diagnostics().len(), 1);
+    }
+
+    #[test]
     fn nested_redisplay_preserves_reads_until_a_collection_invalidates_them() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(400, 200, 20, 10).unwrap();

@@ -27,7 +27,8 @@
 (defun keymap-popup-descriptions-test--popup (map check)
   "Open MAP in a disposable popup, then call CHECK with its buffer.
 Only the display backend is replaced; session and wrapper setup are real."
-  (let ((keymap-popup--buffer-name " *keymap-popup-description-test*")
+  (let ((romacs-icons-mode nil)
+        (keymap-popup--buffer-name " *keymap-popup-description-test*")
         (keymap-popup-backend
          (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
     (unwind-protect
@@ -310,7 +311,7 @@ Only the display backend is replaced; session and wrapper setup are real."
   (let* ((group '(:entries ((:key "界" :description "Wide")
                            (:key "é" :description "Combining")
                            (:key "a" :description "ASCII"))))
-         (lines (keymap-popup--render-group-lines group)))
+         (lines (caar (keymap-popup--rows-to-columns (list (list group))))))
     (should (equal
              (cl-mapcar (lambda (line label)
                           (string-width (substring line 0 (string-match label line))))

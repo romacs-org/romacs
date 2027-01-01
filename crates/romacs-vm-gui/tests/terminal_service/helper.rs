@@ -36,7 +36,7 @@ impl Helper {
             cwd: b"/tmp".to_vec(),
             umask: 0o022,
             setsid: true,
-            fds: vec![(0, End::Null), (1, End::Null), (2, End::Null), (3, End::Socket)],
+            fds: vec![(0, End::Socket), (1, End::Null), (2, End::Null)],
             ..Spec::default()
         };
         let mut child = spawn::spawn(&spec).unwrap();

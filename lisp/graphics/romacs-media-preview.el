@@ -26,6 +26,35 @@ visited file is checked against it before that."
   :type '(repeat string)
   :group 'romacs-media)
 
+(defun romacs-media-preview--coding (_name size)
+  "Read coding declarations as data.  Never let the file select a converter."
+  (let* ((auto-coding-alist nil)
+         (auto-coding-regexp-alist nil)
+         (auto-coding-functions '(sgml-xml-auto-coding-function sgml-html-meta-auto-coding-function))
+         (coding (car (ignore-errors (find-auto-coding "" size)))))
+    (if (and coding (coding-system-p coding)
+             (or (eq (coding-system-type coding) 'charset) (memq coding '(euc-jp euc-kr gb2312 big5)))
+             (not (coding-system-get coding :post-read-conversion)))
+        coding
+      'undecided)))
+
+(defun romacs-media-preview-insert-text (file bytes)
+  "Insert at most BYTES of local FILE without format or conversion hooks.
+In an empty buffer return the number of bytes read before decoding."
+  (let* ((count 0)
+         (coding-system-for-read nil)
+         (set-auto-coding-function (lambda (name size)
+                                     (setq count size)
+                                     (romacs-media-preview--coding name size)))
+         (file-coding-system-alist nil)
+         (file-name-handler-alist nil)
+         (format-alist nil)
+         (after-insert-file-functions nil))
+    (insert-file-contents file nil 0 bytes)
+    (when (eq (char-after) ?\ufeff) (delete-char 1))
+    (goto-char (point-max))
+    count))
+
 (defun romacs-media-preview-file-p (file)
   "Whether FILE has a configured local audio or video extension."
   (and (stringp file)

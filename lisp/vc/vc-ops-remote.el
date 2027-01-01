@@ -59,9 +59,9 @@ repository is configured to."
 (romacs-mode-menu-define-default vc-ops-push-map
   "Push"
   :group "Push"
-  "P" ("To the upstream, set on first push" vc-ops-push)
+  "P" ((lambda () (if vc-ops-push-force "Force push to upstream" "To the upstream, set on first push")) vc-ops-push)
   "t" ("Tags" vc-ops-push-tags)
-  "f" ("Force with lease" :switch vc-ops-push-force)
+  "f" ("Force with lease" :switch vc-ops-push-force :danger t :icon danger)
   :group ("Running" :if #'vc-ops-running-p)
   "k" ("Stop it" vc-ops-cancel))
 
@@ -101,6 +101,8 @@ last fetched; the switch then turns off."
     (vc-ops-run root (if force "Force pushing" "Pushing") (if force "force pushed" "pushed")
                 (lambda (finish) (vc-ops--push-step root force finish))
                 t)))
+
+(put 'vc-ops-push 'romacs-danger 'vc-ops-push-force)
 
 (defun vc-ops-push-tags (remote)
   "Push every tag to REMOTE."

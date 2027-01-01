@@ -5,6 +5,8 @@
 //! GPU. The values a model exchanges with the display (`ModelView`,
 //! `ModelChange`, `ModelEvent`) stay in `romacs_display_protocol::model`.
 
+#![forbid(unsafe_code)]
+
 pub mod camera;
 pub mod obj;
 pub mod scene;

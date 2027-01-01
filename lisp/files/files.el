@@ -2185,8 +2185,8 @@ killed."
     (user-error "Aborted"))
   (and (buffer-modified-p) buffer-file-name
        (not (yes-or-no-p
-             (format-message "Kill and replace buffer `%s' without saving it? "
-                             (buffer-name))))
+             (romacs-icons-question 'delete (format-message "Kill and replace buffer `%s' without saving it? "
+                                                            (buffer-name)))))
        (user-error "Aborted"))
   (let ((obuf (current-buffer))
 	(ofile buffer-file-name)
@@ -2646,19 +2646,19 @@ the various files."
                               " and discard your edits"
                             "")))
 			((yes-or-no-p
-			  (if (string= (file-name-nondirectory filename)
-				       (buffer-name buf))
-			      (format
-			       (if (buffer-modified-p buf)
-				   "File %s changed on disk.  Discard your edits? "
-				 "File %s changed on disk.  Reread from disk? ")
-			       (file-name-nondirectory filename))
-			    (format
-			     (if (buffer-modified-p buf)
-				 "File %s changed on disk.  Discard your edits in %s? "
-			       "File %s changed on disk.  Reread from disk into %s? ")
-			     (file-name-nondirectory filename)
-			     (buffer-name buf))))
+			  (romacs-icons-question
+			   (if (buffer-modified-p buf) 'delete 'file)
+			   (if (string= (file-name-nondirectory filename) (buffer-name buf))
+			       (format
+				(if (buffer-modified-p buf)
+				    "File %s changed on disk.  Discard your edits? "
+				  "File %s changed on disk.  Reread from disk? ")
+				(file-name-nondirectory filename))
+			     (format
+			      (if (buffer-modified-p buf)
+				  "File %s changed on disk.  Discard your edits in %s? "
+				"File %s changed on disk.  Reread from disk into %s? ")
+			      (file-name-nondirectory filename) (buffer-name buf)))))
 			 (with-current-buffer buf
 			   (revert-buffer t t)))))
 	      (with-current-buffer buf
@@ -2709,9 +2709,9 @@ Do you want to save the file, and visit it normally instead? ")))
 			    (find-file-noselect-1 buf filename nowarn
 						  rawfile truename number))
 			(if (y-or-n-p
-			     (if rawfile "\
+			     (romacs-icons-question 'delete (if rawfile "\
 Do you want to discard your changes, and visit the file literally now? " "\
-Do you want to discard your changes, and visit the file normally now? "))
+Do you want to discard your changes, and visit the file normally now? ")))
 			    (find-file-noselect-1 buf filename nowarn
 						  rawfile truename number)
 			  (error (if rawfile "File already visited non-literally"
@@ -2730,9 +2730,9 @@ You have asked to visit it normally,
 but Romacs can visit a file in only one way at a time.")
 				(file-name-nondirectory filename))))
 			  (y-or-n-p
-			   (if rawfile "\
+			   (romacs-icons-question 'file (if rawfile "\
 Do you want to revisit the file literally now? " "\
-Do you want to revisit the file normally now? ")))
+Do you want to revisit the file normally now? "))))
 			(find-file-noselect-1 buf filename nowarn
 					      rawfile truename number)
 		      (error (if rawfile "File already visited non-literally"
@@ -5277,8 +5277,8 @@ Interactively, confirmation is required unless you supply a prefix argument."
 	       (not (and (eq (framep-on-display) 'ns)
 		         (listp last-nonmenu-event)
 		         use-dialog-box))
-	       (or (y-or-n-p (format-message
-                              "File `%s' exists; overwrite? " filename))
+	       (or (y-or-n-p (romacs-icons-question 'delete (format-message
+							   "File `%s' exists; overwrite? " filename)))
 		   (user-error "Canceled")))
 	  (set-visited-file-name filename (not confirm))))
     (set-buffer-modified-p t)
@@ -5388,8 +5388,8 @@ BACKUPNAME is the backup file name, which is the old file renamed."
 			 (booleanp delete-old-versions)
 			 (or delete-old-versions
 			     (y-or-n-p
-			      (format "Delete excess backup versions of %s? "
-				      real-file-name)))
+			      (romacs-icons-question 'delete (format "Delete excess backup versions of %s? "
+								     real-file-name))))
 			 targets))
 		   (modes (file-modes buffer-file-name))
 		   (extended-attributes
@@ -6033,8 +6033,8 @@ change.  The version AGREED is not asked about again."
         (when (bound-and-true-p userlock-inhibit-questions)
           (userlock--signal-changed buffer-file-name "save"))
         (unless (yes-or-no-p
-                 (format "%s has changed since visited or saved.  Save anyway? "
-                         (file-name-nondirectory buffer-file-name)))
+                 (romacs-icons-question 'delete (format "%s has changed since visited or saved.  Save anyway? "
+						      (file-name-nondirectory buffer-file-name))))
           (user-error "Save not confirmed"))
         ;; What is there now has no backup, whatever had one before.
         (setq buffer-backed-up nil))
@@ -6098,9 +6098,9 @@ Before and after saving the buffer, this function runs
                             ;; Signal an error if the user specified the name of an
                             ;; existing directory.
                             (error "%s is a directory" filename)
-                          (unless (y-or-n-p (format-message
-                                             "File `%s' exists; overwrite? "
-                                             filename))
+                          (unless (y-or-n-p (romacs-icons-question 'delete (format-message
+									  "File `%s' exists; overwrite? "
+									  filename)))
                             (error "Canceled"))))
                     (set-visited-file-name filename)))
               ;; Support VC version backups.
@@ -6184,10 +6184,10 @@ Before and after saving the buffer, this function runs
 	    (if (not (file-exists-p buffer-file-name))
 		(error "Directory %s write-protected" dir)
 	      (if (yes-or-no-p
-		   (format
-		    "File %s is write-protected; try to save anyway? "
-		    (file-name-nondirectory
-		     buffer-file-name)))
+		   (romacs-icons-question 'lock (format
+						 "File %s is write-protected; try to save anyway? "
+						 (file-name-nondirectory
+						  buffer-file-name))))
 		  (setq tempsetmodes t)
 		(error "Attempt to save to a file that you aren't allowed to write"))))))
     (with-demoted-errors
@@ -6459,13 +6459,13 @@ after saving the buffers."
                                (buffer-name buffer)))
                              ;; The buffer name is similar to the file
                              ;; name.
-                             (format "Save file %s? "
-                                     (buffer-file-name buffer))
+                             (romacs-icons-question 'file (format "Save file %s? "
+								  (buffer-file-name buffer)))
                            ;; The buffer and file names are dissimilar;
                            ;; display both.
-                           (format "Save file %s (buffer %s)? "
-                                   (buffer-file-name buffer)
-                                   (buffer-name buffer)))
+                           (romacs-icons-question 'file (format "Save file %s (buffer %s)? "
+								(buffer-file-name buffer)
+								(buffer-name buffer))))
                        ;; No file name.
                        (format "Save buffer %s? " (buffer-name buffer)))))
                  (lambda (buffer)
@@ -6711,8 +6711,8 @@ RECURSIVE if DIRECTORY is nonempty."
      (list dir
 	   (if (directory-files	dir nil directory-files-no-dot-files-regexp)
 	       (y-or-n-p
-		(format-message "Directory `%s' is not empty, really %s? "
-                                dir (if (file-goes-to-trash-p dir (null current-prefix-arg)) "trash" "delete")))
+		(romacs-icons-question 'delete (format-message "Directory `%s' is not empty, really %s? "
+							       dir (if (file-goes-to-trash-p dir (null current-prefix-arg)) "trash" "delete"))))
 	     nil)
 	   (null current-prefix-arg))))
   ;; If default-directory is a remote directory, make sure we find its
@@ -7131,8 +7131,8 @@ Non-file buffers need a custom `revert-buffer-function'; see
                              (recent-auto-save-p)
                              buffer-auto-save-file-name
                              (file-readable-p buffer-auto-save-file-name)
-                             (y-or-n-p "Buffer has been auto-saved recently.  \
-Revert from auto-save file? ")))
+                             (y-or-n-p (romacs-icons-question 'file "Buffer has been auto-saved recently.  \
+Revert from auto-save file? "))))
            (file-name (if auto-save-p
                           buffer-auto-save-file-name
                         buffer-file-name))
@@ -7146,10 +7146,10 @@ Revert from auto-save file? ")))
                           (when (string-match regexp file-name)
                             (throw 'found t)))))
                  (yes-or-no-p
-                  (format (if (buffer-modified-p)
-                              "Discard edits and reread from %s? "
-                            "Revert buffer from file %s? ")
-                          file-name)))
+                  (romacs-icons-question
+                   (if (buffer-modified-p) 'delete 'file)
+                   (format (if (buffer-modified-p) "Discard edits and reread from %s? " "Revert buffer from file %s? ")
+                           file-name))))
              (run-hooks 'before-revert-hook)
              ;; If file was backed up but has changed since,
              ;; we should make another backup.
@@ -7518,7 +7518,7 @@ This command is used in the special Dired buffer created by
 	  ;; or is empty if the buffer was not visiting a file.
 	  ;; The second line is the auto-save file name.
 	  (if files
-	      (map-y-or-n-p  "Recover %s? "
+	      (map-y-or-n-p  (romacs-icons-question 'file "Recover %s? ")
 			     (lambda (file)
 			       (condition-case nil
 				   (save-excursion (recover-file file))
@@ -7533,10 +7533,10 @@ This command is used in the special Dired buffer created by
 
 (defun kill-buffer-ask (buffer)
   "Kill BUFFER if confirmed."
-  (when (yes-or-no-p (format "Buffer %s %s.  Kill? "
-			     (buffer-name buffer)
-			     (if (buffer-modified-p buffer)
-				 "HAS BEEN EDITED" "is unmodified")))
+  (when (yes-or-no-p (romacs-icons-question
+		      (and (buffer-modified-p buffer) 'delete)
+		      (format "Buffer %s %s.  Kill? " (buffer-name buffer)
+			      (if (buffer-modified-p buffer) "HAS BEEN EDITED" "is unmodified"))))
     (kill-buffer buffer)))
 
 (defun kill-some-buffers (&optional list)
@@ -8492,7 +8492,7 @@ If RESTART, restart Romacs after killing the current process."
                                      (buffer-modified-p buf)))
                               (buffer-list))))
          (progn (setq confirm nil)
-                (yes-or-no-p "Modified buffers exist; exit anyway? ")))
+                (yes-or-no-p (romacs-icons-question 'delete "Modified buffers exist; exit anyway? "))))
      (or (not confirm-kill-processes)
          (let ((processes (process-list))
                active)

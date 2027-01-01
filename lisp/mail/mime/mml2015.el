@@ -201,6 +201,7 @@ If set, it overrides the setting of `mml2015-sign-with-sender'."
 	(unless (car result)
 	  (mm-sec-error 'gnus-info "Failed")
 	  (throw 'error handle))
+	(put-text-property (point-min) (point-max) 'romacs-secret t)
 	(setq handles (mm-dissect-buffer t)))
       (mm-destroy-parts handle)
       (mm-sec-status
@@ -277,7 +278,9 @@ If set, it overrides the setting of `mml2015-sign-with-sender'."
 	     (mm-sec-error 'gnus-details "Quit.")
 	     nil)))
     (if (car result)
-	(mm-sec-status 'gnus-info "OK")
+	(progn
+          (put-text-property (point-min) (point-max) 'romacs-secret t)
+          (mm-sec-status 'gnus-info "OK"))
       (mm-sec-error 'gnus-info "Failed"))))
 
 (defun mml2015-fix-micalg (alg)
@@ -571,6 +574,7 @@ If set, it overrides the setting of `mml2015-sign-with-sender'."
 	(goto-char (point-min))
 	(while (search-forward "\r\n" nil t)
 	  (replace-match "\n" t t))
+	(put-text-property (point-min) (point-max) 'romacs-secret t)
 	(setq handles (mm-dissect-buffer t))
 	(mm-destroy-parts handle)
 	(if (epg-context-result-for context 'verify)
@@ -612,6 +616,7 @@ If set, it overrides the setting of `mml2015-sign-with-sender'."
       (goto-char (point-min))
       (while (search-forward "\r\n" nil t)
 	(replace-match "\n" t t))
+      (put-text-property (point-min) (point-max) 'romacs-secret t)
       (mm-sec-status 'gnus-info "OK")
       (if (epg-context-result-for context 'verify)
 	  (mm-sec-status

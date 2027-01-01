@@ -127,11 +127,15 @@
       (should-not completion-in-region-mode))))
 
 (ert-deftest romacs-capf-wheel-keeps-return-with-the-text-until-a-choice ()
+  (require 'pixel-scroll)
   (romacs-capf-tests--with-source
     (setq completion-at-point-functions
           (list (lambda () (list (line-beginning-position) (point) '("alpha" "bravo" "charlie" "delta" "echo" "foxtrot")))))
     (execute-kbd-macro (kbd "C-M-i"))
     (cl-flet ((wheel ()
+                (with-current-buffer (car shown)
+                  (let ((pixel-scroll-precision-mode t))
+                    (should (eq (key-binding [wheel-down]) #'romacs-capf-mouse-wheel))))
                 (romacs-capf-mouse-wheel (list 'wheel-down (list (selected-window) 1 '(0 . 0) 0) 1 1)))
               (check (top choice)
                 (should (eq (key-binding (kbd "RET")) (if choice #'romacs-capf-accept #'newline)))

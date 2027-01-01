@@ -93,10 +93,11 @@ on the stash of that id, wherever it is now, refused once it is gone."
 (defun vc-ops-stash-drop (stash)
   "Drop STASH after asking."
   (interactive (let ((stash (vc-ops--read-stash "Drop stash: ")))
-                 (unless (y-or-n-p (format "Drop %s (%s)? " (plist-get stash :name) (plist-get stash :subject)))
+                 (unless (y-or-n-p (romacs-icons-question 'delete (format "Drop %s (%s)? " (plist-get stash :name) (plist-get stash :subject))))
                    (user-error "Left alone"))
                  (list stash)))
   (vc-ops--use-stash 'drop stash "Dropping" "dropped"))
+(put 'vc-ops-stash-drop 'romacs-danger t)
 
 (defun vc-ops-stash-show (stash)
   "Show what STASH holds, by its name and subject: its change from the

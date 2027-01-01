@@ -475,6 +475,10 @@ fn call(page: u64, request: u64, method: &str, params: &str) {
         adblock_cef::handle_rpc(page, request, method, params);
         return;
     }
+    if method == "Romacs.page.menu" {
+        crate::menu::reply(page, request, params);
+        return;
+    }
     if method == "Romacs.page.zoom" {
         page_zoom(page, request, params);
         return;

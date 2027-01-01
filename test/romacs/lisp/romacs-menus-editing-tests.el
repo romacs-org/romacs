@@ -65,7 +65,7 @@
 
 (defun romacs-menus-editing-tests--prefix (title)
   "Return text of the rendered C-c pages and check TITLE."
-  (let ((pages (romacs-mode-menu--prefix-pages (kbd "C-c") 24 100)))
+  (let* ((romacs-icons-mode nil) (pages (romacs-mode-menu--prefix-pages (kbd "C-c") 24 100)))
     (should (equal (car pages) title))
     (string-join (apply #'append (cdr pages)) "\n")))
 

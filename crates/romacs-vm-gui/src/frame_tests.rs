@@ -226,4 +226,9 @@ fn a_kept_paint_keeps_its_window_ends() {
     let next = frame(&mut vm);
     assert!(changed_frame(&mut vm, &shown, next, 1, false).unwrap().is_none(), "the frame did not change");
     assert_eq!(vm.eval_source("(window-end)").unwrap().display().unwrap(), end);
+
+    vm.eval_source(r#"(overlay-put (make-overlay 1 2) 'display '(when (identity t) . "ignored"))"#).unwrap();
+    let next = frame(&mut vm);
+    assert!(changed_frame(&mut vm, &shown, next, 1, false).unwrap().is_none());
+    assert!(vm.take_display_diagnostics().is_empty(), "a kept paint must deliver the overlay warning");
 }

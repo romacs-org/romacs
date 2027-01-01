@@ -45,6 +45,13 @@
         (should (equal (romacs-agent-glyph 'skill) "S!"))
         (should (string-match-p "\\`[[:ascii:]]+\\'" (romacs-agent-glyph 'thinking)))))))
 
+(ert-deftest romacs-agent-glyphs-a-role-with-nothing-to-show-has-the-shipped-sign ()
+  (let ((roles romacs-icons-roles) (romacs-icons-ascii t))
+    (unwind-protect
+        (progn (setopt romacs-icons-roles '((search "nf-oct-star" nil nil)))
+               (should (equal (romacs-agent-glyph 'search) "/")))
+      (setopt romacs-icons-roles roles))))
+
 (ert-deftest romacs-agent-glyphs-a-change-draws-at-once ()
   ;; No reload: what is drawn next reads the table, and the views drawn
   ;; ahead are told.

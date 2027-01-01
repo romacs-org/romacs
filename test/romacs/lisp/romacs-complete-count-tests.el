@@ -9,6 +9,36 @@
 (require 'ert)
 (require 'romacs-complete)
 
+(ert-deftest romacs-complete-prompt-clears-the-library-icon ()
+  (with-temp-buffer
+    (insert "Library: ")
+    (let ((romacs-complete--count-ov (make-overlay 1 1))
+          (romacs-complete--metadata '(metadata (category . library-item)))
+          (romacs-icons-mode t)
+          (romacs-icons-surfaces '(completion)))
+      (romacs-complete--display-count)
+      (should (equal (overlay-get romacs-complete--count-ov 'before-string)
+                     (concat " " (romacs-icons-cell nil 'completion)))))))
+
+(ert-deftest romacs-complete-icon-stays-inside-the-band ()
+  (with-temp-buffer
+    (let ((romacs-complete--count-ov (make-overlay 1 1))
+          (romacs-complete--metadata '(metadata (category . file)))
+          (romacs-complete--total 2) (romacs-complete--candidates ["menus/" "tools/"])
+          (romacs-complete-count 2) (romacs-icons--font t) (romacs-icons-ascii nil)
+          (romacs-icons-source 'romacs) (romacs-icons-surfaces '(completion)))
+      (dolist (romacs-complete--preview-limit '(18 nil))
+        (dolist (romacs-icons-mode '(t nil))
+          (romacs-complete--display-count)
+          (dolist (romacs-complete--index '(0 1))
+            (let* ((line (car (romacs-complete--panel-lines 40)))
+                   (prompt (overlay-get romacs-complete--count-ov 'before-string)))
+              ;; The layer samples the first character to paint its band.
+              (should (eq (eq (get-text-property 0 'face line) 'romacs-complete-current)
+                          (zerop romacs-complete--index)))
+              (should (string-prefix-p (if romacs-icons-mode " " "menus/") line))
+              (should (= (length prompt) (string-search "menus/" line))))))))))
+
 (ert-deftest romacs-complete-count-keeps-the-pixel-remainder ()
   (with-temp-buffer
     (insert "Pick: 🙂")

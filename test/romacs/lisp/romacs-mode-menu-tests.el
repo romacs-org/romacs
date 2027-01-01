@@ -167,7 +167,7 @@
 (ert-deftest romacs-mode-menu-fallback-groups-local-bindings ()
   (require 'proced)
   (with-temp-buffer
-    (let ((map (make-sparse-keymap))
+    (let ((romacs-icons-mode nil) (map (make-sparse-keymap))
           (noninteractive nil)
           (mode-name "Proced: user by -%CPU")
           (this-command 'proced-help))
@@ -243,7 +243,7 @@
   (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode romacs-mail-show-mode))
     (with-temp-buffer
       (funcall mode)
-      (let ((state (keymap-popup--state-for-keymap (romacs-mode-menu-test--opened))))
+      (let ((romacs-icons-mode nil) (state (keymap-popup--state-for-keymap (romacs-mode-menu-test--opened))))
         (should-not (keymap-popup--exits-p "q" state))
         (should (string-search "q  Close view" (keymap-popup--render (plist-get state :descriptions))))))))
 
@@ -252,7 +252,7 @@
   (with-temp-buffer
     (romacs-mail-home-mode)
     (use-local-map (copy-keymap (current-local-map)))
-    (let (menu)
+    (let (menu (romacs-icons-mode nil))
       (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
         (dolist (key '("g" "z"))
           (unless (equal key "g")
@@ -311,7 +311,7 @@
       (should (string-search (concat key " mark") (romacs-view-keys--header)))
       (dolist (map (list (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major))
                          (romacs-mode-menu--fallback-keymap)))
-        (let* ((rows (keymap-popup--collect-descriptions map))
+        (let* ((romacs-icons-mode nil) (rows (keymap-popup--collect-descriptions map))
                (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
           (should (string-search (concat key " / d  Mark") text)))))))
 
@@ -525,7 +525,7 @@
   (require 'bookmark)
   (with-temp-buffer
     (bookmark-bmenu-mode)
-    (let* ((map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
+    (let* ((romacs-icons-mode nil) (map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
            (rows (keymap-popup--collect-descriptions map))
            (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
       (should (string-search "RET / f  Open bookmark" text))
@@ -543,7 +543,7 @@
     (use-local-map (copy-keymap (current-local-map)))
     (keymap-unset (current-local-map) "C-o")
     (keymap-set (current-local-map) "v" #'xref-show-location-at-point)
-    (let* ((map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
+    (let* ((romacs-icons-mode nil) (map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
            (rows (keymap-popup--collect-descriptions map))
            (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
       (should (string-search "v  Preview match" text))

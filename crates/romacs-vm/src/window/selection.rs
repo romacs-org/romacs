@@ -2,7 +2,7 @@
 //! minibuffer lookup, and window-list / cycling queries.
 use crate::quit::Steps;
 use super::{Out, SELECTED, Windows, internal};
-use crate::{Result, Value, Vm, data::Object, known::Known, prim::Fault};
+use crate::{Result, Value, Vm, data::Object, known::Known, prim::Fault, tails::TailWalk};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MiniScope {
@@ -76,12 +76,52 @@ impl Vm {
         Ok(())
     }
 
+    fn discard_key(&self, element: Value, alist: bool) -> Value {
+        if alist { self.cons_pair(element).map_or(Value::NIL, |(k, _)| k) } else { element }
+    }
+
     /// LIST without the elements that are BUFFER (or, with ALIST, whose car is).
     pub(crate) fn discard_buffer_from_list(&mut self, buffer: Value, list: Value, alist: bool) -> Result<Value> {
         let (mut head, mut previous, mut tail) = (list, None::<Value>, list);
+        let mut walk = TailWalk::new(list);
         while let Ok((element, rest)) = self.cons_pair(tail) {
-            let key = if alist { self.cons_pair(element).map_or(Value::NIL, |(k, _)| k) } else { element };
-            if key == buffer {
+            if self.discard_key(element, alist) == buffer {
+                match previous {
+                    None => head = rest,
+                    Some(cell) => {
+                        let at = self.writable_cons(cell)?;
+                        self.conses.set_cdr(at, rest);
+                    }
+                }
+            } else {
+                previous = Some(tail);
+            }
+            if walk.cycle(rest) {
+                return self.discard_buffer_from_cyclic_list(buffer, head, alist);
+            }
+            tail = rest;
+        }
+        Ok(head)
+    }
+
+    /// Cold path of [`Self::discard_buffer_from_list`] once a cycle is reached:
+    /// walk each unique cons once, splice out BUFFER, and sever the back-edge.
+    #[cold]
+    fn discard_buffer_from_cyclic_list(&mut self, buffer: Value, list: Value, alist: bool) -> Result<Value> {
+        let (mut head, mut previous, mut tail) = (list, None::<Value>, list);
+        let mut seen = crate::HashSet::default();
+        while let Ok((element, rest)) = self.cons_pair(tail) {
+            if !seen.insert(tail.0) {
+                match previous {
+                    None => head = Value::NIL,
+                    Some(cell) => {
+                        let at = self.writable_cons(cell)?;
+                        self.conses.set_cdr(at, Value::NIL);
+                    }
+                }
+                break;
+            }
+            if self.discard_key(element, alist) == buffer {
                 match previous {
                     None => head = rest,
                     Some(cell) => {
@@ -580,15 +620,16 @@ impl Windows<'_> {
             }
             _ => {
                 let mut tail = self.vm.frame_list_head();
-                for _ in 0..self.vm.list_limit() {
-                    let Some((frame, rest)) = self.vm.cons_pair_if(tail) else { break };
-                    tail = rest;
+                let mut walk = TailWalk::new(tail);
+                while let Some((frame, rest)) = self.vm.cons_pair_if(tail) {
                     if steps.tick() { self.vm.native_poll()?; }
                     if self.frame_admits(frame, query.frames)? {
                         self.visit_frame_candidates(frame, query, &mut steps, &mut visit)?;
                     } else if frame == query.own {
                         visit(VisitStep::ExcludedSource);
                     }
+                    if walk.cycle(rest) { break; }
+                    tail = rest;
                 }
             }
         }

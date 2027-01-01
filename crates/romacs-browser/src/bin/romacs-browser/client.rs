@@ -5,7 +5,7 @@
 //! turn of the loop, by one posted flush.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use arc_swap::ArcSwap;
 // cef-rs's wrap macros name its traits and types unqualified.
@@ -15,6 +15,10 @@ use romacs_browser::adblock::{BlockerState, host_of_url};
 use romacs_browser_proto::{PageEvent, PageState, Push};
 
 use crate::{adblock_cef, state, video};
+
+pub(crate) fn identifier(frame: &Frame) -> String {
+    CefString::from(&frame.identifier()).to_string()
+}
 
 /// The client of the page called PAGE.
 pub fn client(
@@ -92,6 +96,7 @@ wrap_client! {
         frames: Option<video::Frames>,
     }
     impl Client {
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(crate::menu::Menu::new(self.page)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new(self.page)) }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifespan::new(self.page, self.private)) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(Load::new(self.page, self.frames.clone())) }
@@ -119,8 +124,17 @@ wrap_client! {
                 }
                 return 1;
             }
+            if crate::menu::answered(message) { return 1 }
             let Some(editable) = crate::render::focus_message(message) else { return 0 };
-            update(self.page, |state| state.editable_focus = editable);
+            let id = frame.as_deref().map(identifier).filter(|s| !s.is_empty());
+            change(self.page, |entry| {
+                entry.update(|state| state.editable_focus = editable);
+                if editable {
+                    entry.pointer.focused = id;
+                } else if entry.pointer.focused == id {
+                    entry.pointer.focused = None;
+                }
+            });
             1
         }
     }
@@ -173,17 +187,7 @@ wrap_load_handler! {
             if !main { return }
             let host = host_of_url(&url).unwrap_or_default();
             let mut document = None;
-            change(self.page, |entry| {
-                entry.dirty |= entry.loads.started(&url);
-                entry.blocked_count.store(0, Ordering::Relaxed);
-                entry.host.store(Arc::new(host));
-                // The new document has focused nothing yet.
-                entry.dirty |= std::mem::take(&mut entry.state.editable_focus);
-                // Nor is a button down on it.
-                entry.buttons = 0;
-                entry.video.epoch += 1;
-                document = Some(entry.video.epoch);
-            });
+            change(self.page, |entry| document = Some(entry.start_document(&url, host)));
             if let Some(document) = document { crate::requests::document_started(self.page, document); }
         }
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: ::std::os::raw::c_int) {
@@ -353,7 +357,8 @@ wrap_request_handler! {
             state::with(|helper| {
                 helper.fail_calls(self.page, &format!("page {} crashed", self.page));
                 if let Some(entry) = helper.pages.get_mut(&self.page) {
-                    entry.buttons = 0;
+                    entry.pointer.buttons = 0;
+                    entry.pointer.focused = None;
                 }
                 helper.event(self.page, PageEvent::Crashed, status);
             });

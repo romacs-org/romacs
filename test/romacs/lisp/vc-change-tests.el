@@ -729,17 +729,17 @@ the refusal.  MEANWHILE runs before the answer."
   (should (eq (get-text-property 0 'face (vc-change--hunk-heading "@@ -1 +1 @@")) 'vc-change-hunk-heading)))
 
 (ert-deftest vc-change-file-icons-by-name ()
-  (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t)))
-    (let* ((rows (vc-file-rows nil))
-           (rust (vc-change--file-heading `(:file "crates/x/src/lib.rs" :status modified :added 1 :deleted 0 :rows ,rows)))
-           (lisp (vc-change--file-heading `(:file "lisp/vc/vc-change.el" :status modified :added 1 :deleted 0 :rows ,rows))))
-      (should (romacs-icons-for-file "lib.rs"))
-      (should (string-search (romacs-icons-for-file "lib.rs") rust))
-      (should (string-search (romacs-icons-for-file "vc-change.el") lisp))
-      (should-not (equal (romacs-icons-for-file "lib.rs") (romacs-icons-for-file "vc-change.el")))
-      ;; The status glyph is colored, with no box behind it.
-      (let ((at (string-search "M " rust)))
-        (should (eq (get-text-property at 'face rust) 'vc-change-modified))))))
+  (cl-letf (((symbol-function 'romacs-icons-font-p) #'always))
+    (should-not (equal (romacs-icons-for-file "lib.rs") (romacs-icons-for-file "vc-change.el")))
+    (dolist (file '("crates/x/src/lib.rs" "lisp/vc/vc-change.el"))
+      (with-temp-buffer
+        (let ((entry `(:file ,file :status modified :added 1 :deleted 0 :rows ,(vc-change-file-rows nil 80))))
+          (save-excursion (insert (vc-change--file-heading entry)))
+          (vc-change--draw-row entry (pos-eol))
+          (let ((status (get-text-property (text-property-any 1 (pos-eol) 'vc-file-part 'status) 'display)))
+            (should (equal (substring-no-properties status) (concat (romacs-icons-for-file file) " M")))
+            ;; The status is colored, with no box behind it.
+            (should (eq (get-text-property 2 'face status) 'vc-change-modified))))))))
 
 (ert-deftest vc-change-colors-code-as-its-mode ()
   (vc-change-tests--with-repo

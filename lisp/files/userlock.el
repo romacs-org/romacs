@@ -66,8 +66,8 @@ in any way you like."
     (pcase (condition-case nil
                (userlock--ask-edit
                 '(?s ?p)
-                (format "%s is locked by %s; edit it?" (propertize (file-name-nondirectory file) 'rmc-name t)
-                        (propertize opponent 'rmc-name "Locked by"))
+                (romacs-icons-question 'lock (format "%s is locked by %s; edit it?" (propertize (file-name-nondirectory file) 'rmc-name t)
+                                                     (propertize opponent 'rmc-name "Locked by")))
                 '((?s "steal" "Take their lock")
                   (?p "proceed" "Last save wins")
                   (?q "quit" "Change nothing")))
@@ -200,7 +200,7 @@ Return if so, else signal `file-supersession'."
   (save-window-excursion
     (pcase (userlock--ask-edit
             '(?y)
-            (format "%s changed on disk; edit it?" (propertize (file-name-nondirectory filename) 'rmc-name t))
+            (romacs-icons-question 'file (format "%s changed on disk; edit it?" (propertize (file-name-nondirectory filename) 'rmc-name t)))
             '((?y "edit" "Keep your text; it wins on save")
               (?n "cancel" "Change nothing")
               (?r "revert" "Load the file; drops any edits")))

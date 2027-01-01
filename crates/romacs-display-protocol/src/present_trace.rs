@@ -182,16 +182,10 @@ pub fn init() {
 
 #[cfg(target_os = "linux")]
 fn clock_ns(clock: libc::clockid_t) -> Option<u64> {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // HOST(libc::clock, pure): GUI presentation tracing shares the compositor's Linux clock.
-    // SAFETY: clock_gettime writes to this valid, initialized timespec.
-    // UNSAFE(clock_gettime): the trace needs the raw platform clock ID and timestamp.
-    if unsafe { libc::clock_gettime(clock, &raw mut time) } != 0 {
-        return None;
-    }
+    let clock = rustix::time::ClockId::try_from(clock).ok()?;
+    // The dynamic call reports a failure, where `clock_gettime` panics.
+    // HOST(rustix::query, pure): GUI presentation tracing shares the compositor's Linux clock.
+    let time = rustix::time::clock_gettime_dynamic(rustix::time::DynamicClockId::Known(clock)).ok()?;
     u64::try_from(time.tv_sec)
         .ok()?
         .checked_mul(1_000_000_000)?

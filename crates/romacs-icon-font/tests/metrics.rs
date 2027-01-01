@@ -1,6 +1,6 @@
 //! The built font's metrics: every advance one column of a half-em font,
-//! an icon's ink centred on it at 1.3 times the 480 units it used to fit,
-//! none past the ascent or descent, so an icon makes no row taller.
+//! an icon's ink centred on it and at most 780 units wide and tall, none
+//! past the ascent or descent, so an icon makes no row taller.
 use allsorts::binary::read::ReadScope;
 use allsorts::font_data::FontData;
 use allsorts::tables::glyf::{BoundingBox, LocaGlyf};
@@ -37,14 +37,14 @@ fn icons_are_one_column_centred_and_within_the_line() {
     for (codes, b) in &glyphs {
         assert!(b.y_min >= -DESCENT && b.y_max <= ASCENT, "{codes:X?} {b:?} past the line");
         if codes.contains(&ROMACS) { continue; }
-        // The ink is at most 624 wide and 780 tall; these bounds count the
+        // The ink is at most 780 wide and tall; these bounds count the
         // off-curve points too, which may stand a little past it.
-        assert!(b.x_max - b.x_min <= 624 + 40 && b.y_max - b.y_min <= 780 + 40, "{codes:X?} {b:?} too big");
+        assert!(b.x_max - b.x_min <= 780 + 50 && b.y_max - b.y_min <= 780 + 50, "{codes:X?} {b:?} too big");
     }
-    // A square icon, all lines: 1.3 times the 480 it used to be, centred
-    // on the column's middle and 315 above the baseline.
+    // A wide icon, all lines: the full 780, centred on the column's middle
+    // and 315 above the baseline.
     let folder = glyphs.iter().find(|(codes, _)| codes.contains(&0xF024B)).unwrap().1;
-    assert!((623..=625).contains(&(folder.x_max - folder.x_min)), "md-folder {folder:?}");
+    assert!((779..=781).contains(&(folder.x_max - folder.x_min)), "md-folder {folder:?}");
     assert!((i32::from(folder.x_min) + i32::from(folder.x_max) - 500).abs() <= 1, "md-folder {folder:?}");
     assert!((i32::from(folder.y_min) + i32::from(folder.y_max) - 630).abs() <= 1, "md-folder {folder:?}");
 }

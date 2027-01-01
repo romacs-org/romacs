@@ -269,3 +269,52 @@ fn a_launch_beside_prunes_restores_a_whole_world_or_boots_from_source() {
     assert!(broken.is_empty(), "{broken:?}");
     assert!(restored > 0 && met(), "{restored} restored, {deleted:?} pruned: {said:?}");
 }
+
+/// The launcher hands off only stdin. Neither another live descriptor
+/// nor a malformed marker may select a lock or request a fresh one.
+#[test]
+fn the_builder_accepts_only_the_stdin_handoff() {
+    use std::os::unix::ffi::OsStrExt;
+    use rustix::fs::{flock, FlockOperation::NonBlockingLockExclusive};
+    const TEST: &str = "the_builder_accepts_only_the_stdin_handoff";
+    const MARKER: &str = "ROMACS_WORLD_LOCK_FD";
+    if let Some(store) = std::env::var_os(STORE) {
+        let store = PathBuf::from(store);
+        let world = World::new(store.clone(), recipe("handoff")).unwrap();
+        let before = rustix::io::fcntl_getfd(std::io::stderr()).unwrap();
+        let result = world.begin_build();
+        assert_eq!(rustix::io::fcntl_getfd(std::io::stderr()).unwrap(), before);
+        match std::env::var(ROLE).unwrap().as_str() {
+            "invalid" => assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput),
+            "busy" => assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Other),
+            role => {
+                result.unwrap();
+                if role == "handed" {
+                    assert!(rustix::io::fcntl_getfd(std::io::stdin()).unwrap().contains(rustix::io::FdFlags::CLOEXEC));
+                }
+                let lock = store.join(format!("{}.lock", hex(&world.key)));
+                let other = std::fs::File::open(&lock).unwrap();
+                assert_eq!(flock(&other, NonBlockingLockExclusive), Err(rustix::io::Errno::WOULDBLOCK));
+                let status = Command::new("sh").args(["-c", r#"for f in /proc/self/fd/*; do if test "$f" -ef "$1"; then exit 1; fi; done; exit 0"#, "sh"])
+                    .arg(lock).status().unwrap();
+                assert!(status.success(), "a lock survived exec");
+            }
+        }
+        println!("WORLD-LOCK true");
+        return;
+    }
+    let (_temp, store) = scratch("stdin");
+    let world = World::new(store.clone(), recipe("handoff")).unwrap();
+    let path = store.join(format!("{}.lock", hex(&world.key)));
+    let open = || std::fs::File::options().create(true).truncate(false).write(true).open(&path).unwrap();
+    for value in [b"x".as_slice(), b"00", b"2", b"\xff"] {
+        assert_eq!(outcome("invalid", child(TEST, "invalid", &store).env(MARKER, std::ffi::OsStr::from_bytes(value)).stdin(open())), true);
+    }
+    let held = open();
+    flock(&held, NonBlockingLockExclusive).unwrap();
+    assert_eq!(outcome("busy", child(TEST, "busy", &store).env(MARKER, "0").stdin(open())), true);
+    assert_eq!(outcome("handed", child(TEST, "handed", &store).env(MARKER, "0").stdin(held)), true);
+    assert_eq!(outcome("unheld", child(TEST, "handed", &store).env(MARKER, "0").stdin(open())), true);
+    assert_eq!(outcome("owned", child(TEST, "owned", &store).env_remove(MARKER)), true);
+    flock(open(), NonBlockingLockExclusive).unwrap();
+}

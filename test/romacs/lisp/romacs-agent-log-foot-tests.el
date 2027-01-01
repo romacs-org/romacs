@@ -72,9 +72,9 @@
         (apply #'draw event)
         (should (equal (cons what (blank-rows)) (cons what 1)))))))
 
-;; A reader who scrolled up and types is back at the end; a draft a program
-;; puts there while they read is not theirs.
-(ert-deftest romacs-agent-log-foot-typing-goes-back-to-the-end ()
+;; Defect: each key typed in the composer took a reader who had scrolled up
+;; to the chat's end.  They go there once what they wrote is sent.
+(ert-deftest romacs-agent-log-foot-typing-stays-and-sending-goes-to-the-end ()
   (let ((config (current-window-configuration))
         (chat (generate-new-buffer " *foot-typed*")))
     (unwind-protect
@@ -90,12 +90,17 @@
           (romacs-agent-log--separator t)
           (let ((window (selected-window)) (composer (romacs-agent-composer-buffer chat)))
             (goto-char 1)
-            (with-current-buffer composer (insert "put"))
-            (should (= (window-point window) 1))
             (select-window (split-window))
             (switch-to-buffer composer)
             (insert "x")
-            (should (= (window-point window) (with-current-buffer chat (point-max))))))
+            (should (equal (list (window-start window) (window-point window)) '(1 1)))
+            (cl-flet ((answered (status)
+                        (with-current-buffer chat (setq romacs-agent-log--sending "d"))
+                        (romacs-agent-log--draft-answered chat (list :draft-id "d" :status status :message "no" :queued t))))
+              (answered 'refused)
+              (should (= (window-point window) 1))
+              (answered 'accepted)
+              (should (= (window-point window) (with-current-buffer chat (point-max)))))))
       (set-window-configuration config)
       (kill-buffer chat))))
 
@@ -201,10 +206,10 @@
             (romacs-agent-log-foot-cover (selected-window) 40)
             (stays)
             (should (= (overlay-end romacs-agent-log-foot--overlay) (1+ (buffer-size))))
-            (romacs-agent-composer--to-end chat)
+            (romacs-agent-composer-to-end chat)
             (stays)
             (widen)
-            (romacs-agent-composer--to-end chat)
+            (romacs-agent-composer-to-end chat)
             (should (= (point) (point-max)))))
       (set-window-configuration config)
       (kill-buffer chat))))

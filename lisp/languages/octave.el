@@ -1132,7 +1132,7 @@ See Info node `(octave)Function Files'."
                                               buffer-file-name t)))))
                   (when (or (not (file-exists-p newname))
                             (yes-or-no-p
-                             (format "Target file %s exists; proceed? " newname)))
+                             (romacs-icons-question 'delete (format "Target file %s exists; proceed? " newname))))
                     (when (file-exists-p buffer-file-name)
                       (rename-file buffer-file-name newname t))
                     (set-visited-file-name newname))))

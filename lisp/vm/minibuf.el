@@ -363,6 +363,9 @@ with no minibuffer and no history (read_minibuf_noninteractive)."
   "minibuf.c Fminibuffer_prompt."
   (copy-sequence (car romacs--minibuf-prompts)))
 
+(defvar buffer-name-history nil
+  "History of the buffer names read in the minibuffer.")
+
 (defun romacs--read-buffer (prompt def require-match predicate)
   "minibuf.c Fread_buffer: complete a buffer name, or call `read-buffer-function'."
   (when (bufferp def) (setq def (buffer-name def)))

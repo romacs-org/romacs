@@ -731,7 +731,10 @@ attach."
           (should (equal (mapcar #'car (romacs-agent-unconfirmed-messages s)) (list text)))
           (puthash id s romacs-agent--sessions)
           (romacs-agent-mark id 'queued t)
-          (cl-letf (((symbol-function 'yes-or-no-p) #'always)
+          (cl-letf (((symbol-function 'yes-or-no-p)
+                     ;; Only the answer that loses the message is marked so.
+                     (lambda (question) (should (eq (string-prefix-p "delete:" question) (eq action 'discard))) t))
+                    ((symbol-function 'romacs-icons-question) (lambda (kind question) (if kind (format "%s:%s" kind question) question)))
                     ((symbol-function 'completing-read)
                      (lambda (_ choices &rest _args)
                        (cond ((equal choices '("discard" "resend")) (symbol-name action))

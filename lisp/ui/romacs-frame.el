@@ -129,22 +129,49 @@ one display, whose record holds the height; signal an error without a
 graphic display or for another display's name."
   (romacs--x-display-get terminal :pixel-height))
 
-(defun romacs--display-mm (display select key)
-  "DISPLAY's size in millimeters: SELECT of `display-mm-dimensions-alist',
-else the record's KEY, on a graphic display only."
-  (and (romacs-display-get :graphic)
-       (or (funcall select (cdr (assoc (or display (frame-parameter nil 'display))
-                                       display-mm-dimensions-alist)))
-           (funcall select (cdr (assoc t display-mm-dimensions-alist)))
-           (romacs-display-get key))))
+(defun romacs--known-mm (named default reported)
+  "Prefer positive NAMED and DEFAULT overrides to the REPORTED dimension."
+  (cond ((and (numberp named) (> named 0)) named)
+        ((and (numberp default) (> default 0)) default)
+        ((and (numberp reported) (> reported 0)) reported)))
+
+(defun romacs--display-mm (display)
+  "Return DISPLAY's known (WIDTH . HEIGHT) in mm, or nil in batch.
+Leave unknown dimensions nil until the pixel geometry is known."
+  (when (display-graphic-p)
+    (let* ((name (and display-mm-dimensions-alist
+                      (or (and (stringp display) display)
+                          (and (or (null display) (framep display))
+                               (frame-parameter display 'display))
+                          (terminal-name display))))
+           (named (cdr (assoc name display-mm-dimensions-alist)))
+           (default (cdr (assq t display-mm-dimensions-alist))))
+      (cons (romacs--known-mm (car-safe named) (car-safe default)
+                              (romacs-display-get :mm-width))
+            (romacs--known-mm (cdr-safe named) (cdr-safe default)
+                              (romacs-display-get :mm-height))))))
+
+(defun romacs--dimension-mm (known pixels)
+  "Use KNOWN millimeters or estimate from editor PIXELS at 96 dpi.
+Wayland geometry is already scaled to editor pixels.  X11 uses physical
+pixels.  Neither needs another scale factor."
+  (or known (max 1 (round (* pixels 25.4) 96))))
 
 (defun display-mm-height (&optional display)
-  "Return the height of DISPLAY's screen in millimeters, or nil."
-  (romacs--display-mm display #'cdr :mm-height))
+  "Return DISPLAY's height in millimeters, or nil in batch.
+Use `display-mm-dimensions-alist' or the reported height, else estimate
+from `display-pixel-height' at 96 dpi.  For individual monitor sizes
+see `display-monitor-attributes-list'."
+  (let ((mm (romacs--display-mm display)))
+    (and mm (romacs--dimension-mm (cdr mm) (display-pixel-height display)))))
 
 (defun display-mm-width (&optional display)
-  "Return the width of DISPLAY's screen in millimeters, or nil."
-  (romacs--display-mm display #'car :mm-width))
+  "Return DISPLAY's width in millimeters, or nil in batch.
+Use `display-mm-dimensions-alist' or the reported width, else estimate
+from `display-pixel-width' at 96 dpi.  For individual monitor sizes
+see `display-monitor-attributes-list'."
+  (let ((mm (romacs--display-mm display)))
+    (and mm (romacs--dimension-mm (car mm) (display-pixel-width display)))))
 
 (defun display-backing-store (&optional _display)
   "Return the backing store capability of DISPLAY's screen."
@@ -201,8 +228,15 @@ request to quit, even if the command that made it hid its old frame."
 
 (define-key special-event-map [romacs-window-failed] #'romacs-frame--window-failed)
 
+(defun romacs-frame--monitor-mm (mm geometry)
+  "Fill in unknown dimensions of MM from the monitor's GEOMETRY."
+  (if mm
+      (list (romacs--dimension-mm (car mm) (nth 2 geometry))
+            (romacs--dimension-mm (cdr mm) (nth 3 geometry)))
+    (list nil nil)))
+
 (defun romacs-frame--monitor-attributes (monitors frames mm)
-  "Group FRAMES by native root on MONITORS, using MM for display dimensions.
+  "Group FRAMES by native root on MONITORS, using MM for known dimensions.
 Until a root enters an output, list it and its children on the first one."
   (let ((by-root (make-hash-table :test #'eql))
         outputs)
@@ -212,7 +246,7 @@ Until a root enters an output, list it and its children on the first one."
              (members (list 'frames)))
         (push `(,@(when name (list (cons 'name name)))
                 (geometry . ,geometry) (workarea . ,geometry)
-                (mm-size . ,mm) ,members)
+                (mm-size . ,(romacs-frame--monitor-mm mm geometry)) ,members)
               outputs)
         (dolist (id (nth 2 monitor)) (puthash id members by-root))))
     (setq outputs (nreverse outputs))
@@ -228,9 +262,16 @@ Until a root enters an output, list it and its children on the first one."
 Each monitor lists its geometry and frames, including child frames of its
 native windows.  The work area defaults to the whole monitor.  A frame with
 no location yet belongs to the first monitor.  Until the first native report,
-and in batch, use the display's geometry."
-  (let ((mm (list (display-mm-width display) (display-mm-height display)))
-        (frames (frames-on-display-list display))
+and in batch, use the display's geometry.  For `mm-size', use the display's
+overrides or known dimensions, otherwise estimate each monitor's size at
+96 dpi from its editor pixels.  In batch both dimensions are nil."
+  (let ((mm (romacs--display-mm display))
+        ;; A frame can lack a `display' parameter even on a named terminal.
+        (frames (frames-on-display-list
+                 (if (and (stringp display) (display-graphic-p)
+                          (equal display (terminal-name)))
+                     (frame-terminal)
+                   display)))
         (monitors (romacs--native-monitors)))
     (if monitors
         (romacs-frame--monitor-attributes monitors frames mm)
@@ -238,7 +279,7 @@ and in batch, use the display's geometry."
                             (display-pixel-height display))))
         `(((geometry . ,geometry)
            (workarea . ,geometry)
-           (mm-size . ,mm)
+           (mm-size . ,(romacs-frame--monitor-mm mm geometry))
            (frames . ,frames)))))))
 
 ;;;; faces.el: colors.

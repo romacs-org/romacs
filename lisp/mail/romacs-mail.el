@@ -564,7 +564,7 @@ It answers what it was asked first.  One too old for that is ended at once,
 so this asks before: a message it is sending could be cut short."
   (interactive)
   (when (or (romacs-mail-connected-p)
-            (y-or-n-p "A message the mail daemon is sending now could be lost or arrive twice.  End it? "))
+            (y-or-n-p (romacs-icons-question 'delete "A message the mail daemon is sending now could be lost or arrive twice.  End it? ")))
     (romacs-mail-ensure-runtime-dirs)
     (make-process
      :name "romacs-mail-stop" :command (list (romacs-mail--program) "stop" "--socket" (romacs-mail-socket-path))

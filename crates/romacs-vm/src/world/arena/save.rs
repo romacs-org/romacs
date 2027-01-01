@@ -365,8 +365,9 @@ pub unsafe fn write_live(fields: ImageFields) -> std::io::Result<std::fs::File> 
         SaveBacking::File(fd) => super::write::copy_extents(fd.as_fd(), out.as_fd(), image.len)?,
         // UNSAFE(raw arena bytes, some never initialized, leave by a raw copy)
         // SAFETY: the pass's copy is done, so nothing writes the arena's
-        // DATA bytes, which stay mapped while it is held.
-        SaveBacking::Private => unsafe { super::write::copy_mapped(image.base, image.data, out.as_fd(), image.len) }?,
+        // DATA bytes, which stay mapped while it is held. Only this
+        // writer holds the fresh file of image.len bytes.
+        SaveBacking::Private => unsafe { map::Shared::write_from(image.base, image.data, out.as_fd(), image.len) }?,
     }
     super::sys::seal(out.as_fd())?;
     Ok(std::fs::File::from(out))

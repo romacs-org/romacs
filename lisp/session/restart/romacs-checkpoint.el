@@ -608,8 +608,8 @@ Return how many were deleted."
   (interactive)
   (let ((stale (append (romacs-checkpoint-stale) (romacs-checkpoint--kept))))
     (if (and stale (or (not (called-interactively-p 'any))
-                       (yes-or-no-p (format "Delete %d stale checkpoint%s and the text in them? "
-                                            (length stale) (if (cdr stale) "s" "")))))
+                       (yes-or-no-p (romacs-icons-question 'delete (format "Delete %d stale checkpoint%s and the text in them? "
+                                                                           (length stale) (if (cdr stale) "s" ""))))))
         (progn (warm-restart-locally (mapc (lambda (file) (ignore-error file-missing (delete-file file))) stale))
                (length stale))
       0)))

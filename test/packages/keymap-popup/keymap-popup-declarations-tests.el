@@ -29,6 +29,17 @@
         (with-current-buffer keymap-popup--buffer-name (buffer-string)))
     (keymap-popup-dismiss)))
 
+(ert-deftest keymap-popup-declarations-stacked-groups-align ()
+  "Only groups stacked in the same column share the longest key."
+  (let ((map (make-sparse-keymap)))
+    (keymap-popup-attach map '(:group "First" "C-c C-c" ("One" ignore)
+                               :group "Side" "s" ("Short" ignore)
+                               :row :group "Second" "f" ("Two" ignore)))
+    (let* ((text (keymap-popup--render (keymap-popup--collect-descriptions map)))
+           (lines (split-string text "\n")))
+      (should (= (string-search "One" (nth 1 lines)) (string-search "Two" (car (last lines 2)))))
+      (should (= 5 (- (string-search "Short" (nth 1 lines)) (string-search "Side" (car lines))))))))
+
 (ert-deftest keymap-popup-declarations-test-add-submenu ()
   "A runtime submenu has both native prefix dispatch and popup navigation."
   (keymap-popup-declarations-test--with-popup

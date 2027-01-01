@@ -12,6 +12,8 @@
 //!
 //! Nothing here reads a clock, draws, or knows a buffer.
 
+#![forbid(unsafe_code)]
+
 mod cast;
 pub mod curve;
 mod film;

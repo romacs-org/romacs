@@ -174,7 +174,7 @@ Point inside the change keeps its relative place."
          (append-flag (and append (not (integerp append)))))
     (when (and mustbenew (romacs-remote--visited-attributes expanded)
                (or (eq mustbenew 'excl)
-                   (not (y-or-n-p (format "File %s exists; overwrite? " expanded)))))
+                   (not (y-or-n-p (romacs-icons-question 'delete (format "File %s exists; overwrite? " expanded))))))
       (signal 'file-already-exists (list "File exists" expanded)))
     (let* ((bytes (romacs-remote--encode-region start end expanded))
            (res (romacs--remote-write-file expanded bytes offset append-flag (and (not append) (null offset))))
@@ -225,7 +225,7 @@ An integer asks only if TO already exists."
   (cond ((and ok (not (integerp ok))) t)
         ((not (or (file-exists-p to) (file-symlink-p to))) nil)
         ((and (integerp ok)
-              (yes-or-no-p (format "File %s already exists; overwrite anyway? " to))) t)
+              (yes-or-no-p (romacs-icons-question 'delete (format "File %s already exists; overwrite anyway? " to)))) t)
         (t (signal 'file-already-exists (list "File already exists" to)))))
 
 (defun romacs-remote--put (put from to replace loses-p)

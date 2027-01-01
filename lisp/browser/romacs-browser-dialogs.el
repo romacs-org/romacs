@@ -184,7 +184,7 @@ it picks, and the page's filters."
   "Read the name to save as with PROMPT in DIR, offering DEFAULT's name;
 an existing file is replaced only if the user says so, else nil."
   (let ((file (expand-file-name (read-file-name prompt dir nil nil (and default (file-name-nondirectory default))))))
-    (and (or (not (file-exists-p file)) (y-or-n-p (format "%s exists; replace it? " file)))
+    (and (or (not (file-exists-p file)) (y-or-n-p (romacs-icons-question 'delete (format "%s exists; replace it? " file))))
          file)))
 
 (defun romacs-browser-dialogs--read-files (prompt dir)

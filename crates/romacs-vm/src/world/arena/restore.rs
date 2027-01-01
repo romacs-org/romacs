@@ -131,7 +131,7 @@ fn live_source(fd: BorrowedFd<'_>, stat: &rustix::fs::Stat) -> Result<map::Share
         return Err(Restore::Format);
     }
     let len = usize::try_from(stat.st_size).map_err(|_| Restore::Format)?;
-    map::Shared::map(fd, len, false).map_err(|_| Restore::Unreadable)
+    map::Shared::read_only(fd, len).map_err(|_| Restore::Unreadable)
 }
 
 /// Whether HEADER, read from a file of SIZE bytes, is a whole image of
@@ -364,11 +364,16 @@ mod live {
     fn a_live_image_round_trips_through_fresh_shared_memory_by_copies() {
         let page = map::os_page();
         let (len, data, key) = (4 * page, 2 * page + 64, [9; 32]);
-        let source = image(len, data, key);
-        let shm = romacs_record::fixed_file(len as u64).unwrap();
-        // UNSAFE(the writers take raw arena addresses)
-        // SAFETY: SOURCE's bytes are this test's, and nothing writes them.
-        unsafe { write::copy_mapped(source.as_ptr() as usize, write::touched(source.as_ptr() as usize, source.as_ptr() as usize + data, len), shm.as_fd(), len) }.unwrap();
+        let mut source = image(len, data, key);
+        let shm = super::super::sys::live_file(len as u64).unwrap();
+        let base = source.as_ptr() as usize;
+        let touched = write::touched(base, base + data, len);
+        source[touched..].fill(0xCC);
+        // UNSAFE(the writer takes a raw arena address)
+        // SAFETY: this test owns both the stable source and the fresh LEN-byte file.
+        unsafe { map::Shared::write_from(base, touched, shm.as_fd(), len) }.unwrap();
+        super::super::sys::seal(shm.as_fd()).unwrap();
+        source[touched..].fill(0);
         let stat = rustix::fs::fstat(&shm).unwrap();
         assert_eq!(usize::try_from(stat.st_size).unwrap(), len, "sized exactly once");
         let shared = live_source(shm.as_fd(), &stat).ok().unwrap();

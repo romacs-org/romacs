@@ -962,7 +962,7 @@ in order to only add another reference in the same cite command."
     (find-file-other-window file)
     (if (> (buffer-size) 0)
         (unless (yes-or-no-p
-                 (format "Overwrite non-empty file %s? " file))
+                 (romacs-icons-question 'delete (format "Overwrite non-empty file %s? " file)))
           (error "Abort")))
     (erase-buffer)
     (setq all (delq nil
@@ -1328,7 +1328,7 @@ created files in the variables `reftex-create-bibtex-header' or
     (find-file-other-window bibfile)
     (if (> (buffer-size) 0)
         (unless (yes-or-no-p
-                 (format "Overwrite non-empty file %s? " bibfile))
+                 (romacs-icons-question 'delete (format "Overwrite non-empty file %s? " bibfile)))
           (error "Abort")))
     (erase-buffer)
     (if reftex-create-bibtex-header (insert reftex-create-bibtex-header "\n\n"))

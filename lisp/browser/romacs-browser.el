@@ -98,12 +98,14 @@ starts to load.")
 (autoload 'romacs-browser-dialogs-forget "romacs-browser-dialogs")
 (autoload 'romacs-browser-downloads-update "romacs-browser-downloads")
 (autoload 'romacs-browser-popup-open "romacs-browser-popup")
+(autoload 'romacs-browser-menu-handle "romacs-browser-menu")
 
 (defvar romacs-browser-event-handlers
   '((prompt . romacs-browser-dialogs-handle)
     (prompt-gone . romacs-browser-dialogs-forget)
     (download . romacs-browser-downloads-update)
     (popup . romacs-browser-popup-open)
+    (context-menu . romacs-browser-menu-handle)
     (mailto . romacs-browser-mailto))
   "The function that handles each page event type that needs an answer
 or a record, called with (PAGE PLIST) before
@@ -118,6 +120,12 @@ wants to be shown as WHERE says (romacs-browser-popup.el); a `mailto'
 
 (defvar romacs-browser--buffers (make-hash-table)
   "The buffer that owns each page by id, or nil while its view closes.")
+
+(defvar-local romacs-browser-clicked nil
+  "Targets of the current browser context menu, nil outside that menu.
+The plist includes :page, :document, :serial, :link, :raw-link, :image,
+:selection, :editable, :edit-flags, :misspelling and :suggestions.
+A target over 1 MiB is empty and its name is in :omitted.")
 
 (defvar-local romacs-browser-private-p nil
   "Non-nil in a browser buffer whose pages use private storage.")

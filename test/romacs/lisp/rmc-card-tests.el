@@ -592,22 +592,27 @@ SAY takes how it is said, of PROMPT and CHOICES."
                 (romacs-layer-question nil)))
           (kill-buffer card))))))
 
-;; Red when a question under a prompt's long list touches the frame's bottom.
+;; Below the list, leave the bottom margin.  Over it, clear the prompt's counter.
 (ert-deftest rmc-question-keeps-the-margin-below-a-long-list ()
   (rmc-card-tests--short-pane
-    (let* ((list (get-buffer-create " *list*")) (floor (* 4 plain)) host (height (symbol-function 'frame-native-height)))
+    (let* ((list (get-buffer-create " *list*")) (floor (* 4 plain)) host prompt
+           (pixels (symbol-function 'window-pixel-height)) (height (symbol-function 'frame-native-height)))
       (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda (&rest _) host))
+                ((symbol-function 'window-pixel-height)
+                 (lambda (window) (if (eq window (minibuffer-window)) prompt (funcall pixels window))))
                 ((symbol-function 'frame-native-height)
                  (lambda (&optional frame) (if (and frame (frame-parent frame)) (funcall height frame) floor))))
         (unwind-protect
-            (pcase-dolist (`(,end . ,over) `((60) (,(- floor 30) . t)))
-              (setq host nil)
+            (pcase-dolist (`(,end ,lines) `((60 nil) (,(- floor 30) 1) (,(- floor 30) 2)))
+              (setq host nil prompt (* (or lines 1) (frame-char-height)))
               (setq host (romacs-layer-show list :position '(pixel 0 30) :columns (frame-width) :lines (/ (- end 30) (float (frame-char-height)))))
               (romacs-layer-question "Go on?")
               (romacs-layer-toast "Go on?")
               (pcase-let ((`(,_ ,top ,_ ,bottom) (romacs-layer--box (romacs-layer--frame-of (caar romacs-layer--toasts) (romacs-chrome-root-frame)))))
                 (should (<= bottom (- floor romacs-layer-margin)))
-                (should (if over (= top romacs-layer-margin) (> top (nth 3 (romacs-layer--box host))))))
+                (if lines
+                    (should (= top (+ (nth 1 (romacs-layer--box host)) prompt romacs-layer-margin)))
+                  (should (> top (nth 3 (romacs-layer--box host))))))
               (romacs-layer-question nil))
           (kill-buffer list))))))
 

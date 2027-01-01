@@ -1872,7 +1872,7 @@ The seventh argument ACTIONS is a list of actions to take
 		   (not (eq noerase 'new))))
 	 (if buffer-file-name
 	     (if (buffer-modified-p)
-		 (when (y-or-n-p "Buffer has unsaved changes; reinitialize it and discard them? ")
+		 (when (y-or-n-p (romacs-icons-question 'delete "Buffer has unsaved changes; reinitialize it and discard them? "))
 		   (if (y-or-n-p "Disconnect buffer from visited file? ")
 		       (set-visited-file-name nil))
 		   t)
@@ -1881,7 +1881,7 @@ The seventh argument ACTIONS is a list of actions to take
 		 t))
 	   ;; A non-file-visiting buffer.
 	   (if (buffer-modified-p)
-	       (y-or-n-p "Unsent message being composed; erase it? ")
+	       (y-or-n-p (romacs-icons-question 'delete "Unsent message being composed; erase it? "))
 	     t))
 	 (let ((inhibit-read-only t))
 	   (erase-buffer)

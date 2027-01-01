@@ -7,7 +7,7 @@ const SUB_ROWS: u32 = 8;
 
 /// Draws a Powerline separator (`U+E0B0..=U+E0B3`) onto `canvas`.
 pub(super) fn draw(cp: u32, canvas: &mut Canvas) {
-    let metrics = StrokeMetrics::for_cell(canvas.width(), canvas.height());
+    let metrics = StrokeMetrics::for_cell(canvas);
     match cp {
         0xE0B0 => draw_solid_triangle(canvas, true),
         0xE0B1 => draw_thin_chevron(canvas, px::of(metrics.light), true),

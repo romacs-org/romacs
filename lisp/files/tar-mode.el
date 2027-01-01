@@ -1150,7 +1150,7 @@ This does not modify the disk image; you must save the tar file itself
 for this to be permanent."
   (interactive)
   (if (or noconfirm
-	  (y-or-n-p "Expunge files marked for deletion? "))
+	  (y-or-n-p (romacs-icons-question 'delete "Expunge files marked for deletion? ")))
       (let ((n 0))
 	(save-excursion
 	  (goto-char (point-min))

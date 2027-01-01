@@ -3,13 +3,10 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; `vc-status' shows a repository's state in one buffer per root: a
-;; compact persistent header line, a Magit-style header
-;; block with ref tags, then foldable sections of conflicts, untracked,
-;; unstaged and staged files (with per-file diffstat bars), linked and
-;; agent-owned worktrees, stashes, unpushed/unpulled commits and recent
-;; commits.  Rendering lives in `vc-status-render.el' and worktree
-;; queries and review actions in `vc-status-worktrees.el'.
+;; `vc-status' shows one buffer per repository root.  Sections cover
+;; files and hunks, worktrees, stashes and recent commits.  Rendering
+;; lives in `vc-status-render.el', worktree queries and review actions
+;; in `vc-status-worktrees.el'.
 
 ;;; Code:
 
@@ -28,7 +25,6 @@
 (declare-function vc-log-graph-range "vc-log-graph" (base target))
 (declare-function vc-log-graph-search "vc-log-filter" (pattern &optional all))
 (declare-function vc-reflog "vc-reflog" ())
-(defvar vc-review-owner-functions)
 
 (defcustom vc-status-slow-after 5
   "Seconds a status read may take before the buffer says what it waits on."
@@ -93,11 +89,6 @@ Recent commits exclude commits already listed in Unpushed."
                (seq-remove (lambda (c) (member (plist-get c :id) unpushed))
                            (plist-get vc-status--data :recent))))))
 
-(defun vc-status--owner ()
-  "Return the live agent owning this worktree, or nil."
-  (when (and vc-status--data (boundp 'vc-review-owner-functions))
-    (run-hook-with-args-until-success 'vc-review-owner-functions (vc-status--root))))
-
 (defun vc-status--cache-tree-summary (data)
   "Compute and cache the working-tree header summary for DATA."
   (setq vc-status--tree-summary
@@ -147,7 +138,7 @@ the pane's header chooses among its forms only then."
 (defun vc-status--header (width)
   "Render the header block above the sections, within WIDTH columns."
   (vc-status-render-header vc-status--data vc-status--error
-                           vc-status--slow vc-status--waiting (vc-status--owner)
+                           vc-status--slow vc-status--waiting (and vc-status--data (vc-status-worktrees-owner (vc-status--root)))
                            (float-time) width))
 
 (defun vc-status--insert-commits (spec kind commits now width)
@@ -553,7 +544,7 @@ before its own delete.  One refused or failing then says what is gone."
         ((not (vc-change--current-p status change)))
         ((null files) (message "No untracked file in %s" directory))
         (t (let ((entries (mapcar (lambda (file) (vc-change-fingerprint (list :file file :change change) root)) files)))
-             (when (y-or-n-p (format "Delete the %d untracked %s in %s? " (length files) (if (cdr files) "files" "file") directory))
+             (when (y-or-n-p (romacs-icons-question 'delete (format "Delete the %d untracked %s in %s? " (length files) (if (cdr files) "files" "file") directory)))
                (vc-status--delete status change root entries directory))))))
 
 (defun vc-status--discard-untracked (entry)
@@ -563,7 +554,7 @@ before its own delete.  One refused or failing then says what is gone."
         (root (file-truename (vc-status--root)))
         (change vc-change--change))
     (cond ((not (string-suffix-p "/" file))
-           (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change root (list entry))))
+           (when (y-or-n-p (romacs-icons-question 'delete (format "Delete %s? " file))) (vc-status--delete status change root (list entry))))
           (t (message "Listing the untracked files in %s..." file)
              (vc-call-backend (vc-change-backend-name change) 'untracked-files (vc-status--root) file
                               (lambda (files error)
@@ -584,6 +575,7 @@ path, or a worktree and its branch."
                                    (format (if hunk "Discard this hunk of %s? " "Discard the changes of %s? ")
                                            (plist-get entry :file))
                                    "discarded" :index (eq kind 'staged)))))))
+(put 'vc-status-discard 'romacs-danger t)
 
 ;;;; Visiting, diffs, logs and copy
 
@@ -731,6 +723,7 @@ a file's line, the full review dashboard, or toggle a section."
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
   (romacs-fit-watch #'vc-status--fit)
+  (vc-icon-watch (lambda () (vc-change-redraw-icons (lambda () (romacs-fit-draw #'vc-status--fit)))))
   (add-hook 'pre-redisplay-functions #'vc-status--freshen-header nil t)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)
@@ -764,13 +757,22 @@ a file's line, the full review dashboard, or toggle a section."
          (root (vc-call-backend backend 'root directory)))
     (cons (file-name-as-directory (expand-file-name root)) backend)))
 
+(defun vc-status--buffer (root)
+  "Reuse ROOT's status, even while a restored view awaits its first read."
+  (or (seq-find (lambda (buffer)
+                  (and (buffer-live-p buffer)
+                       (with-current-buffer buffer (equal root (or (vc-status--root) (caar (romacs-desktop-view-recipe)))))))
+                vc-status--buffers)
+      (let ((name (concat "Status · " (file-name-nondirectory (directory-file-name root)))))
+        (generate-new-buffer (if (get-buffer name) (format "%s <%s>" name (abbreviate-file-name root)) name)))))
+
 ;;;###autoload
 (defun vc-status (&optional directory)
   "Show the status of DIRECTORY's repository, by default `default-directory''s.
 One buffer per repository root; showing it again reads the status again."
   (interactive)
   (pcase-let* ((`(,root . ,backend) (vc-status--repository (or directory default-directory)))
-               (buffer (get-buffer-create (format "*status: %s*" (abbreviate-file-name (directory-file-name root))))))
+               (buffer (vc-status--buffer root)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'vc-status-mode)
         (vc-status-mode)

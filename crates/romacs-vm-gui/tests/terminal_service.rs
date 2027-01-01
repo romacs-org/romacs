@@ -496,7 +496,7 @@ fn a_helper_runs_its_shell_on_the_pty_its_spawner_made() {
         env: vec![b"PATH=/usr/bin:/bin".to_vec()],
         cwd: b"/".to_vec(),
         umask: 0o022,
-        fds: vec![(0, End::Null), (1, End::Null), (2, End::Null), (3, End::Socket), (4, End::Pty)],
+        fds: vec![(0, End::Socket), (1, End::Pty), (2, End::Null)],
         ..Spec::default()
     };
     let mut child = spawn::spawn(&spec).unwrap();
@@ -505,18 +505,38 @@ fn a_helper_runs_its_shell_on_the_pty_its_spawner_made() {
     let mut service = Service::new();
     let id = service.adopt(control, Some(master), size(60, 6)).unwrap();
     let mut view = View::new();
-    service.send(id, b"tty; echo TTY-DONE\n").unwrap();
+    // /dev/tty opens only where the shell has a controlling terminal.
+    service.send(id, b"tty; : </dev/tty && echo TTY-DONE\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.lines().any(|l| l == "TTY-DONE"));
     let ws = rustix::termios::tcgetwinsize(&kept).unwrap();
     assert_eq!((ws.ws_xpixel, ws.ws_ypixel), (480, 96));
     let name = rustix::pty::ptsname(&kept, Vec::new()).unwrap();
     assert!(view.text.lines().any(|l| l.as_bytes() == name.to_bytes()), "shell on wrong pty:\n{}", view.text);
+    // The helper lives on after its shell and must not hold the pty open.
+    service.send(id, b"exit\n").unwrap();
+    wait(&mut service, id, &mut view, |v| !v.state.running);
+    // Darwin reports a hangup only to a poll that asks for one.
+    let mut hangup = [rustix::event::PollFd::new(&kept, rustix::event::PollFlags::HUP)];
+    let timeout = rustix::event::Timespec { tv_sec: 5, tv_nsec: 0 };
+    assert_eq!(rustix::event::poll(&mut hangup, Some(&timeout)).unwrap(), 1, "the pty outlived its shell");
+    assert!(hangup[0].revents().contains(rustix::event::PollFlags::HUP), "{:?}", hangup[0].revents());
+    assert!(!spawn::wait(&child.pidfd).is_some_and(spawn::Status::ended));
     service.close(id).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !spawn::wait(&child.pidfd).is_some_and(spawn::Status::ended) {
         assert!(Instant::now() < deadline, "the helper did not end at its close");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Whoever starts a helper by hand gets an error, not a lost descriptor.
+#[test]
+fn a_helper_refuses_a_standard_input_that_is_no_socket() {
+    let host = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("romacs-vm-gui");
+    let ended = std::process::Command::new(host).args(["--terminal-helper", "/bin/sh"])
+        .stdin(std::process::Stdio::null()).output().unwrap();
+    assert_eq!(ended.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&ended.stderr).contains("control socket"), "{ended:?}");
 }
 
 #[test]
@@ -528,7 +548,7 @@ fn an_attach_paints_the_screen_before_it_has_the_history() {
         env: vec![b"PATH=/usr/bin:/bin".to_vec()],
         cwd: b"/".to_vec(),
         umask: 0o022,
-        fds: vec![(0, End::Null), (1, End::Null), (2, End::Null), (3, End::Socket)],
+        fds: vec![(0, End::Socket), (1, End::Null), (2, End::Null)],
         ..Spec::default()
     };
     let mut child = spawn::spawn(&spec).unwrap();

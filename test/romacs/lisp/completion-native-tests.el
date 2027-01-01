@@ -4,6 +4,8 @@
 (require 'ert)
 (require 'romacs-fzf)
 
+(defvar buffer-name-history)
+
 (ert-deftest completion-prefix-and-exact-results ()
   (should (equal (try-completion "al" '("alpha" "alpine" "beta")) "alp"))
   (should (eq (try-completion "alpha" '("alpha" "beta")) t))
@@ -20,6 +22,12 @@
                                t))
             '("ab" "ac")))
     (should (equal calls '("ac" "ab")))))
+
+(ert-deftest completion-buffer-history-takes-a-name-before-any-prompt ()
+  "A package's own buffer reader adds to the history no prompt has used yet."
+  (should (boundp 'buffer-name-history))
+  (let ((buffer-name-history nil))
+    (should (equal (add-to-history 'buffer-name-history "notes") '("notes")))))
 
 (ert-deftest completion-fzf-filters-computed-names-on-either-listing ()
   (let ((completion-styles '(fzf)) (completion-ignore-case t))

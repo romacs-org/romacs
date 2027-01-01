@@ -169,6 +169,7 @@ With prefix argument ARG, remove tag from file at point."
         (setq files (list (dired-get-filename)))
       (setq files (dired-get-marked-files)))
     (image-dired-remove-tag files tag)))
+(put 'image-dired-delete-tag 'romacs-danger t) ; Its database is saved at once.
 
 (defun image-dired-write-comments (file-comments)
   "Write file comments specified by FILE-COMMENTS comments to database.

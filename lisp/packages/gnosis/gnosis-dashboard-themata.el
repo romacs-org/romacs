@@ -63,11 +63,12 @@ Retain marks if confirmation is declined or the operation fails."
   (interactive nil gnosis-dashboard-themata-mode)
   (let ((owner (gnosis-dashboard--command-owner))
         (ids (gnosis-dashboard--target-ids)))
-    (when (y-or-n-p (format "Delete %d themata?" (length ids)))
+    (when (y-or-n-p (romacs-icons-question 'delete (format "Delete %d themata?" (length ids))))
       (gnosis-dashboard--command-owner owner)
       (gnosis-delete-themata ids)
       (gnosis-dashboard--clear-marks)
       (gnosis-dashboard--remove-entries ids))))
+(put 'gnosis-dashboard-delete 'romacs-danger t)
 
 (defun gnosis-dashboard-search-thema (&optional str)
   "Search for themata with STR."

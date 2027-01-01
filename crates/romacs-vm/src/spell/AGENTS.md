@@ -24,7 +24,8 @@ that loads dictionaries and checks.
 - The thread (`service`) keeps every dictionary it loaded; a failed load
   is reported in each answer's `problems`, never as flagged words.
 - A check's answer arrives in a `SpellAnswer` slot, plain data the VM's text
-  holds (and a world image may copy), never a channel. A word accepted
+  holds (and a world image may copy), never a channel. A caller that waits
+  for it keeps the receiver of its wake (`arrival`) to itself. A word accepted
   (`accept`) bumps `accepted()`, which every text compares to know its
   marks are stale.
 - `Marks::edit` costs the errors after the edit, shifted in place, as

@@ -220,7 +220,7 @@ what is typed after it is no part of it."
       (skip-chars-forward " \t\n\r")
       (eobp))))
 
-(defun romacs-agent-composer--to-end (chat)
+(defun romacs-agent-composer-to-end (chat)
   "Put the window CHAT's composer is over at the chat's end if it left it.
 Where a narrowing hides that the window stays."
   (when-let* ((window (romacs-agent-composer--window-for chat)))
@@ -243,8 +243,6 @@ not, or another slash command."
       (romacs-agent-log--composer-plain beg end length)
       (with-current-buffer chat
         (romacs-agent-log--draft-emptied beg end length))
-      ;; Typed, not put there by a program: the reader is back at the end.
-      (when (eq (window-buffer) comp) (romacs-agent-composer--to-end chat))
       (when (and changed (romacs-agent-composer--open-p))
         (romacs-agent-composer-refresh-foot chat)))))
 

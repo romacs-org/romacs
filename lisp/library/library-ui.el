@@ -145,10 +145,6 @@ as it was left, or the start, or from there the card of an item, its id."
           (t (mapc #'romacs-page-start (or (get-buffer-window-list nil nil t) '(nil))))))
   (when (stringp places) (romacs-page-goto-from (romacs-page-places) 'continue (cons 'card places))))
 
-(defun library-ui--pick-start-p (text)
-  "Whether TEXT is the empty search in a link picker."
-  (and library-ui-picking (string-blank-p text)))
-
 (defun library-ui--draw-results (places)
   "Draw results at PLACES.  With `left', keep the views saved before the
 search and show results from the start."
@@ -159,11 +155,7 @@ search and show results from the start."
                        (stored (library-ui--screen-stored library-ui--now)))
     ;; None while it fails: what the query says is not what the rows before are of.
     (setf source nil query (library-query text))
-    (let ((recent (and (library-ui--pick-start-p text) (library-ui-results-recent))))
-      ;; A vector position and a title key cannot restore each other.
-      (unless (eq (and recent t) (eq stored 'recent)) (setq places nil))
-      (setf source (or recent (library-ui-results-source query))
-            stored (if recent 'recent (library-count-stored query))))
+    (setf source (library-ui-results-source query) stored (library-count-stored query))
     (setq library-ui--headed nil)
     (romacs-list-rows-show source nil (unless (eq places 'left) places))
     ;; No row was found yet, or the list would have said how many.
@@ -183,8 +175,7 @@ were of TEXT's results."
   (pcase-let* (((cl-struct library-ui--screen text query stored at) library-ui--now)
                (head (list text query (library-ui-width) at
                            (if (romacs-list-rows-dim-p) "searching…"
-                             (library-ui-results-count stored (library-ui--at-least held text)
-                                                       (library-ui--pick-start-p text)))
+                             (library-ui-results-count stored (library-ui--at-least held text)))
                            (setq library-ui--uneven (and (library-ui-uneven-p) t)))))
     (unless (equal head (cdr library-ui--headed))
       (let ((drawn (apply #'library-ui-search-head head)))
@@ -219,7 +210,7 @@ Home, its windows at PLACES (`library-ui--draw-home')."
     (pcase-let (((cl-struct library-ui--screen results text query source) library-ui--now))
       ;; That a part is done is no part of the item the preview tells of.
       (setf (library-ui--screen-facts library-ui--now) nil library-ui--told nil)
-      (if (not (and id results source (not (library-ui--pick-start-p text)) (equal query (library-query text))))
+      (if (not (and id results source (equal query (library-query text))))
           (library-ui--draw (library-ui--places))
         (setf (library-ui--screen-stored library-ui--now) (library-count-stored query))
         (romacs-rows-changed source (list id))))))
@@ -345,10 +336,9 @@ WHOLE is `library-ui-preview-lines''s."
   (when item
     (library-ui-preview-lines
      item (max 20 (library-ui-inner width))
-     (unless library-ui-picking
-       `(,@(and (directory-name-p (plist-get item :path))
+     `(,@(and (directory-name-p (plist-get item :path))
                 `((library-ui-episodes . ,(library-ui-parts-noun item))))
-         (romacs-link-copy . "cite") (library-ui-done . "done") (library-ui-tag . "tag")))
+         (romacs-link-copy . "cite") (library-ui-done . "done") (library-ui-tag . "tag"))
      whole)))
 
 ;;;; Searching
@@ -361,7 +351,7 @@ WHOLE is `library-ui-preview-lines''s."
     (cond ((or (romacs-desktop-view-recipe) (not (equal search before)))
            (setf (library-ui--screen-text library-ui--now) text)
            (setf (library-ui--screen-results library-ui--now)
-                 (or library-ui-picking (not (string-empty-p search))))
+                 (not (string-empty-p search)))
            (unless (library-ui--results-p) (library-ui--facts t))
            (library-ui--draw 'left))
           ((library-ui--results-p)
@@ -452,11 +442,7 @@ A show, or another item of many parts, opens on the page of those."
                  library-ui-search-line-map))
         (progn (mouse-set-point event) (library-ui-open))
       (select-window window)
-      (if library-ui-picking
-          (when-let* ((read (cdr (assq window romacs-ui-field-readings)))
-                      (prompt (get-buffer-window read t)))
-            (select-window prompt))
-        (library-ui-filter)))))
+      (library-ui-filter))))
 
 (defun library-ui-toggle-preview ()
   "Tell of the item selected, also over many results, or tell of it no more."
@@ -595,14 +581,13 @@ line: the name's icon, lock and box, and the gaps between them.")
 which are the search's while that is typed."
   (let ((hints (or (romacs-ui-field-keys 'library-ui-muted)
                    (romacs-key-hints-after " " (library-ui--keys) 'library-ui-muted))))
-    (if-let* ((search (and (not library-ui-picking) (library-ui--header-search hints))))
+    (if-let* ((search (library-ui--header-search hints)))
         (concat " " search "  " hints)
       hints)))
 
 (defun library-ui--selection-box (row window)
-  "The box of ROW selected in WINDOW, hidden during ordinary filtering.
-A picker keeps the selection active while typing."
-  (when (or library-ui-picking (not (romacs-ui-field-typed-p window))) (library-ui-results-box row)))
+  "The box of ROW selected in WINDOW, hidden during filtering."
+  (unless (romacs-ui-field-typed-p window) (library-ui-results-box row)))
 
 (defun library-ui--search-typed ()
   "Show that this screen's search is typed, or no more."

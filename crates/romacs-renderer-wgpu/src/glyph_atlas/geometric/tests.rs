@@ -1,4 +1,15 @@
-use super::{GeometricBitmap, is_geometric_char, rasterize_geometric_sprite};
+use super::{GeometricBitmap, GeometricCellBox, is_geometric_char};
+
+fn rasterize_geometric_sprite(c: char, width: u32, height: u32) -> Option<GeometricBitmap> {
+    let cell = GeometricCellBox {
+        width,
+        height,
+        stroke: super::stroke_width(romacs_display_protocol::px::of(width)),
+        bearing_x: 0,
+        ascent: 0,
+    };
+    super::rasterize_geometric_sprite(c, cell)
+}
 
 const TEST_SIZES: [(u32, u32); 4] = [(8, 16), (9, 19), (14, 28), (20, 40)];
 
@@ -54,7 +65,7 @@ fn degenerate_dimensions_return_none() {
 
 #[test]
 fn every_geometric_codepoint_rasterizes_cleanly_within_bounds() {
-    let ranges = [0x2500..=0x257F, 0x2580..=0x259F, 0x2800..=0x28FF, 0xE0B0..=0xE0B3];
+    let ranges = [0x2500..=0x257F, 0x2580..=0x259F, 0x2800..=0x28FF, 0xE0B0..=0xE0B3, 0xF5EE..=0xF612];
     for &(w, h) in &TEST_SIZES {
         for range in &ranges {
             for cp in range.clone() {
@@ -379,6 +390,124 @@ fn half_blocks_and_quadrants_share_exact_midpoint_on_odd_cells() {
             assert_eq!(u16::from(upper_right.pixels[i]) + u16::from(lower_right.pixels[i]), u16::from(right_half.pixels[i]));
             assert_eq!(u16::from(upper_left.pixels[i]) + u16::from(upper_right.pixels[i]), u16::from(upper_half.pixels[i]));
             assert_eq!(u16::from(lower_left.pixels[i]) + u16::from(lower_right.pixels[i]), u16::from(lower_half.pixels[i]));
+        }
+    }
+}
+
+#[test]
+fn branch_nodes_meet_the_rail_without_drawing_through_a_ring() {
+    for (w, h) in TEST_SIZES {
+        let draw = |ch| rasterize_geometric_sprite(ch, w, h).unwrap();
+        let rail = draw('│');
+        let dot = draw('\u{F5FA}');
+        let ring = draw('\u{F605}');
+        for bm in [&dot, &ring] {
+            for y in [0, h - 1] {
+                assert_eq!(row_lit_cols(bm, y), row_lit_cols(&rail, y));
+            }
+        }
+        assert_eq!(col_lit_rows(&ring, w - 1), col_lit_rows(&draw('─'), 0));
+        assert_eq!(pixel(&dot, w / 2, h / 2), 255);
+        let x = row_lit_cols(&rail, 0)[0];
+        let y = col_lit_rows(&draw('─'), 0)[0];
+        assert_eq!(pixel(&ring, x, y), 0);
+    }
+}
+
+#[test]
+fn adjacent_rails_cover_each_device_row_exactly_once() {
+    use super::snap_pixel;
+    use romacs_display_protocol::{px, types::Rect};
+
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        let snap = |y| px::position(snap_pixel(y * scale));
+        for start in [-1.0, 0.0, 1.0, 2.0] {
+            let mut rows = Vec::new();
+            for (ch, y) in [('│', start), ('\u{F5FA}', start + 25.0)] {
+                let cell = Rect::new(0.0, y, 10.0, 25.0);
+                let baseline = y + 17.0;
+                let b = GeometricCellBox::for_char_inset(ch, cell, baseline, (0.0, 0.0, 0.0), scale).unwrap();
+                let bitmap = super::rasterize_geometric_sprite(ch, b).unwrap();
+                let top = snap(baseline) - b.ascent;
+                let x = row_lit_cols(&bitmap, 0)[0];
+                rows.extend(col_lit_rows(&bitmap, x).into_iter().map(|dy| top + i32::try_from(dy).unwrap()));
+            }
+            assert_eq!(rows, (snap(start)..snap(start + 50.0)).collect::<Vec<_>>(), "{scale}x at {start}");
+        }
+    }
+}
+
+#[test]
+fn a_crossing_leaves_two_pixels_clear_on_either_side_of_the_edge() {
+    for (w, h) in TEST_SIZES {
+        let draw = |ch| rasterize_geometric_sprite(ch, w, h).unwrap();
+        let bridge = draw('\u{F60E}');
+        let rail = draw('│');
+        let line = col_lit_rows(&draw('─'), 0);
+        assert_eq!(col_lit_rows(&bridge, 0), line);
+        for y in 0..h {
+            if line.contains(&y) {
+                assert_eq!(row_lit_cols(&bridge, y).len(), w as usize);
+            } else if line.iter().any(|r| r.abs_diff(y) <= 2) {
+                assert!(row_lit_cols(&bridge, y).is_empty());
+            } else {
+                assert_eq!(row_lit_cols(&bridge, y), row_lit_cols(&rail, y));
+            }
+        }
+    }
+}
+
+#[test]
+fn omitted_parents_have_dots_below_the_node_and_keep_the_child_edge() {
+    for (w, h) in TEST_SIZES {
+        let rail = rasterize_geometric_sprite('│', w, h).unwrap();
+        let x = row_lit_cols(&rail, 0)[0];
+        for ch in ['\u{F60F}', '\u{F610}', '\u{F611}', '\u{F612}'] {
+            let bm = rasterize_geometric_sprite(ch, w, h).unwrap();
+            assert_eq!(pixel(&bm, x, 0) > 0, ch >= '\u{F611}');
+            let starts = (h / 2 + 1..h).filter(|&y| pixel(&bm, x, y - 1) == 0 && pixel(&bm, x, y) > 0);
+            assert_eq!(starts.count(), if matches!(ch, '\u{F610}' | '\u{F612}') { 3 } else { 2 });
+        }
+    }
+}
+
+#[test]
+fn horizontal_strokes_keep_one_weight_across_snapped_columns() {
+    use romacs_display_protocol::types::Rect;
+
+    for (width, scale, weight) in [(9.0, 1.25, 1), (13.0, 1.5, 2), (11.0, 1.75, 2)] {
+        let mut previous = None;
+        for col in [0.0, 1.0, 2.0, 3.0] {
+            let rect = Rect::new(col * width, 0.0, width, 25.0);
+            let cell = GeometricCellBox::for_char_inset('─', rect, 17.0, (0.0, 0.0, 0.0), scale).unwrap();
+            let bitmap = super::rasterize_geometric_sprite('─', cell).unwrap();
+            let rows = col_lit_rows(&bitmap, 0);
+            assert_eq!(rows.len(), weight, "{width}px at {scale}x column {col}");
+            if let Some(last) = previous {
+                assert_eq!(rows, last);
+            }
+            previous = Some(col_lit_rows(&bitmap, cell.width - 1));
+        }
+    }
+}
+
+#[test]
+fn coloured_bridge_edge_covers_exactly_the_horizontal_pixels() {
+    use romacs_display_protocol::{Rect, px};
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        for start in [0.0, 1.0, 2.0, 3.0] {
+            let rect = Rect::new(start, start, 10.0, 25.0);
+            let baseline = start + 18.0;
+            let cell = GeometricCellBox::for_char_inset('\u{F60E}', rect, baseline, (0.0, 0.0, 0.0), scale).unwrap();
+            let edge = cell.bridge_edge(rect.x, baseline, scale);
+            let rows = col_lit_rows(&super::rasterize_geometric_sprite('─', cell).unwrap(), 0);
+            let origin = super::snap_pixel(start * scale);
+            let top = origin + px::of(rows[0]);
+            let bottom = origin + px::of(rows.last().unwrap() + 1);
+            for (bound, expected) in [(edge.x, origin), (edge.right(), origin + px::of(cell.width)),
+                                      (edge.y, top), (edge.bottom(), bottom)] {
+                assert!((bound * scale - expected).abs() < 0.001, "{scale}x at {start}");
+            }
         }
     }
 }

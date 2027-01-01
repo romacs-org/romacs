@@ -1762,8 +1762,8 @@ and `dired-compress-files-alist'."
             out-file))
           ((and (file-exists-p out-file)
                 (not (y-or-n-p
-                      (format "%s exists, overwrite?"
-                              (abbreviate-file-name out-file)))))
+                      (romacs-icons-question 'delete (format "%s exists, overwrite?"
+                                                           (abbreviate-file-name out-file))))))
            (message "Compression aborted"))
           (t
            (when (zerop
@@ -1792,7 +1792,7 @@ Both at once: a name may hold a \"%o\" of its own."
 (defun dired--compress-over-p (file)
   "Whether a compressed file may go to FILE: it is new, or the user says so."
   (or (not (file-exists-p file))
-      (y-or-n-p (format "File %s already exists.  Really compress? " file))))
+      (y-or-n-p (romacs-icons-question 'delete (format "File %s already exists.  Really compress? " file)))))
 
 ;;;###autoload
 (defun dired-compress-file (file)
@@ -2393,7 +2393,7 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
         (vc-rename-file file newname
                         (if (integerp ok-if-already-exists)
                             (and (file-exists-p newname)
-                                 (yes-or-no-p (format "File %s already exists; rename to it anyway? " newname)))
+                                 (yes-or-no-p (romacs-icons-question 'delete (format "File %s already exists; rename to it anyway? " newname))))
                           ok-if-already-exists))
       ;; error is caught in -create-files
       (rename-file file newname ok-if-already-exists))
@@ -2607,8 +2607,8 @@ Type \\`SPC' or \\`y' to overwrite file `%s',
 \\`DEL' or \\`n' to skip to next,
 \\`ESC' or \\`q' to not overwrite any of the remaining files,
 \\`!' to overwrite all remaining files with no more questions.") to)))
-                           (dired-query 'overwrite-query
-                                        "Overwrite `%s'?" to))))
+                           (dired-query 'overwrite-query "%s"
+                                        (romacs-icons-question 'delete (format-message "Overwrite `%s'?" to))))))
                    ;; must determine if FROM is marked before file-creator
                    ;; gets a chance to delete it (in case of a move).
                    (actual-marker-char

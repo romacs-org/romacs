@@ -7,7 +7,7 @@ use romacs_display_protocol::font::{
     CharFontTable, FontAdvancePx, ResolvedCharGlyph, ResolvedFont, ResolvedFontAdvance, ResolvedFontId,
     ResolvedFontTable, ResolvedGlyphId, ShapedClusterTable,
 };
-use romacs_display_protocol::types::FaceId;
+use romacs_display_protocol::types::{FaceId, Rect};
 use romacs_display_protocol::{BoxVerticalEdges, FrameFaceMap};
 
 fn cell_font(id: ResolvedFontId, name: &str, width: f32) -> ResolvedFont {
@@ -83,7 +83,7 @@ fn geometric_sprites_rasterize_pixel_exact_cell_bitmaps_for_monospace_faces() {
     );
     // Layout's cell is filled whatever the font: fontconfig calls the
     // shipped one dual width, not monospaced.
-    let cell = GlyphKey::for_cell('│', prop_face.id, 0, (None, BoxVerticalEdges::default()), (9.0, 25.0, 17.0, 2.0)).cell_box;
+    let cell = GlyphKey::for_cell('│', prop_face.id, 0, (None, BoxVerticalEdges::default()), (Rect::new(0.0, 0.0, 9.0, 25.0), 17.0, 2.0)).cell_box;
     let bar = atlas.try_rasterize_geometric_char('│', Some(&prop_face), cell).expect("a bar the cell's height");
     assert_eq!((bar.width, bar.height), (18, 50));
 
@@ -145,7 +145,7 @@ fn geometric_sprites_use_layout_cell_box_and_distinct_cache_keys_for_fallback_ro
             face_id,
             face.font_size.to_bits(),
             (Some(&face), BoxVerticalEdges::default()),
-            (10.0, height, ascent, 1.0),
+            (Rect::new(0.0, 0.0, 10.0, height), ascent, 1.0),
         )
     };
     // The fallback row is taller than the face's own line.
@@ -202,7 +202,7 @@ fn boxed_face_trailing_geometric_glyph_stays_inside_right_and_horizontal_borders
         face_id,
         16.0_f32.to_bits(),
         (Some(&boxed_face), BoxVerticalEdges::Right),
-        (12.0, 23.0, 16.0, 1.0),
+        (Rect::new(0.0, 0.0, 12.0, 23.0), 16.0, 1.0),
     );
     let trailing = atlas
         .get_or_create_atlas(
@@ -226,7 +226,7 @@ fn boxed_face_trailing_geometric_glyph_stays_inside_right_and_horizontal_borders
         face_id,
         16.0_f32.to_bits(),
         (Some(&boxed_face), BoxVerticalEdges::Both),
-        (10.0, 19.0, 14.0, 1.0),
+        (Rect::new(0.0, 0.0, 10.0, 19.0), 14.0, 1.0),
     );
     assert_ne!(trailing_key.identity(0), inside_both_key.identity(0));
     let inside = atlas

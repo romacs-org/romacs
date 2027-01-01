@@ -8,8 +8,9 @@
 
 ;;; Code:
 
-(defface romacs-icon '((t))
-  "Icons, over the face of the text they are in."
+(defface romacs-icon '((t :weight normal))
+  "Icons, over the face of the text they are in: beside bold words too, where
+the font has no bold glyph and a smeared one would look like another icon."
   :group 'romacs-icons)
 
 (defface romacs-icons-red

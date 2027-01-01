@@ -2,7 +2,18 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'romacs-agent-log-blocks)
+
+(ert-deftest romacs-agent-log-stream-copy-raw-byte ()
+  (with-temp-buffer
+    (setq romacs-agent-log--end (copy-marker (point-min) t))
+    (romacs-agent-log--stream-root 'text (concat "α" (unibyte-string 168) "β") 17)
+    (romacs-agent-log--close-stream)
+    (should (equal (buffer-substring-no-properties (point-min) (point-max)) "α�β\n"))
+    (should (equal (get-text-property (1+ (point-min)) 'romacs-agent-log-at) 17))
+    (should (json-serialize (romacs-agent-log--undecorated (buffer-string))))))
 
 (ert-deftest romacs-agent-log-stream-subagent-partial-lines ()
   (with-temp-buffer

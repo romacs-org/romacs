@@ -81,6 +81,70 @@
           (should-not (directory-files temporary-file-directory nil directory-files-no-dot-files-regexp)))
       (delete-directory temporary-file-directory t))))
 
+(ert-deftest secret-writers-decrypted-region-keeps-its-mark-through-copy ()
+  (require 'epa)
+  (let ((file (make-temp-file "region"))
+        (kill-ring nil) (kill-ring-yank-pointer nil)
+        (interprogram-cut-function nil) (interprogram-paste-function nil)
+        (epa-replace-original-text t))
+    (unwind-protect
+        ;; SMELL(test-stub): only the external decryption is replaced.
+        (cl-letf (((symbol-function 'epg-decrypt-string) (lambda (_context _cipher) "private-value")))
+          (with-temp-buffer
+            (insert "note\n-----BEGIN PGP MESSAGE-----\nexample\n-----END PGP MESSAGE-----")
+            (set-mark (point-min))
+            (call-interactively #'epa-decrypt-armor-in-region)
+            (should (equal (buffer-string) "note\nprivate-value"))
+            (copy-region-as-kill (point-min) (point-max)))
+          (with-temp-buffer
+            (yank)
+            (write-region (point-min) (point-max) file nil 'silent)
+            (should (equal (secret-writers-tests--marked) "private-value")))
+          (with-temp-buffer
+            (insert-file-contents file)
+            (should (equal (buffer-string) "note\nprivate-value"))))
+      (delete-file file))))
+
+(ert-deftest secret-writers-decrypted-smime ()
+  (require 'mm-view)
+  (require 'mml-smime)
+  (let ((mm-security-handle (list (copy-sequence "application/pkcs7-mime")))
+        (mml-smime-use 'epg))
+    (with-temp-buffer
+      (insert (base64-encode-string "example"))
+      (let ((handle (list (current-buffer) '("application/pkcs7-mime"))))
+        (with-temp-buffer
+          ;; SMELL(test-stub): the test has no certificates or real mail.
+          (cl-letf (((symbol-function 'epg-decrypt-string) (lambda (_context _part) "private-value\r\n")))
+            (mm-view-pkcs7-decrypt handle))
+          (should (equal (buffer-string) "private-value\n"))
+          (should (equal (secret-writers-tests--marked) (buffer-string))))))))
+
+(ert-deftest secret-writers-decrypted-pgp-mime ()
+  (require 'mml2015)
+  (require 'romacs-mail-message)
+  (dolist (plain (list "Content-Type: text/plain\r\n\r\nprivate-value\r\n"
+                       (concat "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                               (base64-encode-string "<p>private-value</p>"))))
+    (dolist (backend '(epg mailcrypt))
+      (let ((mml2015-use backend) (mm-decrypt-option 'always) handles
+            (mml2015-decrypt-function
+             (lambda () (erase-buffer) (insert (string-replace "\r\n" "\n" plain)) '(t))))
+        (with-temp-buffer
+          (insert "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=x\n\n"
+                  "--x\nContent-Type: application/pgp-encrypted\n\nVersion: 1\n"
+                  "--x\nContent-Type: application/octet-stream\n\nexample\n--x--\n")
+          (unwind-protect
+              ;; SMELL(test-stub): supply the plaintext returned by GPG.
+              (cl-letf (((symbol-function 'epg-decrypt-string) (lambda (_context _part) plain)))
+                (setq handles (mm-dissect-buffer t))
+                (let ((body (plist-get (romacs-mail-show--extract-parts handles) :text)))
+                  (should (string-search "private-value" body))
+                  (with-temp-buffer
+                    (romacs-mail-show--insert-body body)
+                    (should (string-search "private-value" (secret-writers-tests--marked))))))
+            (when handles (mm-destroy-parts handles))))))))
+
 ;; A copy that skips the buffer's filter, as a rectangle's, has the mark too.
 (ert-deftest secret-writers-text-typed-in-a-decrypted-file-is-secret ()
   (with-temp-buffer

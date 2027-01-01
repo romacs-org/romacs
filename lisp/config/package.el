@@ -2620,16 +2620,16 @@ argument, don't ask for confirmation to install packages."
   (when (or noconfirm
             package-selected-packages
             (yes-or-no-p
-             (format-message
-              "`package-selected-packages' is empty! Really remove ALL packages? ")))
+             (romacs-icons-question 'delete (format-message
+                                             "`package-selected-packages' is empty! Really remove ALL packages? "))))
     (let ((removable (package--removable-packages)))
       (if removable
           (when (or noconfirm
                     (y-or-n-p
-                     (format "Packages to delete: %d (%s), proceed? "
-                             (length removable)
-                             (mapconcat #'package-desc-full-name
-                              removable ", "))))
+                     (romacs-icons-question 'delete (format "Packages to delete: %d (%s), proceed? "
+                                                            (length removable)
+                                                            (mapconcat #'package-desc-full-name
+                                                             removable ", ")))))
             (dolist (desc removable) (package-delete desc 'force 'nosave)))
         (message "Nothing to autoremove")))))
 
@@ -3088,8 +3088,8 @@ Used for the `action' property of buttons in the buffer created by
 Used for the `action' property of buttons in the buffer created by
 `describe-package'."
   (let ((pkg-desc (button-get button 'package-desc)))
-    (when (y-or-n-p (format-message "Delete package `%s'? "
-                                    (package-desc-full-name pkg-desc)))
+    (when (y-or-n-p (romacs-icons-question 'delete (format-message "Delete package `%s'? "
+                                                                   (package-desc-full-name pkg-desc))))
       (package-delete pkg-desc)
       (describe-package (package-desc-name pkg-desc)))))
 

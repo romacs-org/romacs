@@ -111,7 +111,8 @@ The digest is its file's: copies of a mail can differ.")
     (insert html)
     (let ((shr-width 78) (shr-max-width 78) (shr-use-fonts nil) (shr-inhibit-images t))
       (shr-render-region (point-min) (point-max)))
-    (string-trim (buffer-string))))
+    (let ((text (string-trim (buffer-string))))
+      (if (romacs-secret-in 0 (length html) html) (propertize text 'romacs-secret t) text))))
 
 (defun romacs-mail-show--find-part-by-prefix (handle prefix)
   "Find the first MIME leaf handle in HANDLE whose media type starts with PREFIX."
@@ -130,7 +131,11 @@ The digest is its file's: copies of a mail can differ.")
 (defun romacs-mail-show--decode-part (part)
   "Return decoded UTF-8 text of MIME leaf handle PART, or nil."
   (when-let* ((raw (and part (mm-get-part part))) ((stringp raw)))
-    (if (multibyte-string-p raw) raw (decode-coding-string raw 'utf-8))))
+    ;; Transfer and character decoding both replace the original bytes.
+    (let ((text (if (multibyte-string-p raw) raw (decode-coding-string raw 'utf-8))))
+      (if (with-current-buffer (car part) (romacs-secret-in (point-min) (point-max)))
+          (propertize text 'romacs-secret t)
+        text))))
 
 (defun romacs-mail-show--extract-parts (handles)
   "Extract (:text TEXT :html HTML) from MIME HANDLES."

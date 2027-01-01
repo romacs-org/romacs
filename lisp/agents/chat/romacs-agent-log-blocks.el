@@ -23,6 +23,7 @@
 (require 'romacs-markdown-links)
 (require 'romacs-quantity)
 (require 'romacs-truncate)
+(require 'vc-file-row)
 
 ;;; Streaming and reasoning
 
@@ -342,8 +343,8 @@ shows all of it.  A bounded part of TEXT is read, its end for the outcome."
       (let ((outcome (romacs-agent-log--outcome (substring text (- size (min size limit))) limit)))
         (concat (string-trim-right (truncate-string-to-width row (- limit (string-width outcome) 1))) "…" outcome)))))
 
-(defconst romacs-agent-log--outcome-regexp " · [^·\n\r]+\\'\\| +\\+[0-9]+\\(?: −[0-9]+\\)?\\(?: [^ [:alnum:]]+\\)?\\'"
-  "What a row says last: its lines, or those changed and their bar.")
+(defconst romacs-agent-log--outcome-regexp " · [^·\n\r]+\\'\\| +\\+[0-9]+\\(?: −[0-9]+\\)?\\'"
+  "What a row says last: its lines, or those changed.")
 
 (defun romacs-agent-log--outcome (row limit)
   "What ROW, cut to LIMIT columns, says last: its outcome, unless that is long."
@@ -377,7 +378,22 @@ shows all of it.  A bounded part of TEXT is read, its end for the outcome."
 
 (defun romacs-agent-log--fit-row (at width)
   "Fit the tool's row at AT, its outcome in it, to WIDTH and return its end."
-  (romacs-agent-log--fit-cut at width #'romacs-agent-log--row-cut))
+  (if-let* ((file (get-text-property at 'romacs-agent-log-file)))
+      (romacs-agent-log--fit-file at width (car file) (cdr file))
+    (romacs-agent-log--fit-cut at width #'romacs-agent-log--row-cut)))
+
+(defun romacs-agent-log--fit-file (at width entry rows)
+  "Keep ENTRY's counts and bar aligned with ROWS when fitting AT to WIDTH."
+  (save-excursion
+    (goto-char at)
+    (let ((beg (pos-bol)) (end (pos-eol)))
+      (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows (1- width)))
+      (unless (equal (vc-file-rows-layout rows) (get-text-property beg 'romacs-agent-log-file-layout))
+        (romacs-agent-log--writing
+          (remove-list-of-text-properties (text-property-any beg end 'vc-file-part 'path) end '(display))
+          (vc-file-row-fit entry rows 0 beg end)
+          (put-text-property beg end 'romacs-agent-log-file-layout (vc-file-rows-layout rows))))
+      end)))
 
 (defun romacs-agent-log--fit-cut (at width out)
   "Fit the line at AT to WIDTH and return its end: an ellipsis over what OUT

@@ -14,24 +14,25 @@ impl World {
     /// # Errors
     /// Fails if the builder cannot hold the exclusive world lock or clear abandoned files.
     pub fn begin_build(&self) -> std::io::Result<()> {
-        use std::os::fd::FromRawFd;
-        // The launcher's lock, handed on; taking it again on the same open
-        // file only confirms it.
-        let handed = host::take_marker(LOCK_ENV).and_then(|fd| fd.to_str()?.parse::<i32>().ok());
-        let lock = if let Some(fd) = handed {
-            // UNSAFE(a descriptor inherited by number has no safe owner: from_raw_fd is unsafe)
-            // SAFETY: the launcher handed this process the world's lock at FD,
-            // named in LOCK_ENV, which is read once and removed above, so no
-            // other owner in this process holds it.
-            let lock = unsafe { std::fs::File::from_raw_fd(fd) };
-            // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-            host::lock(&lock, host::Flock::TryExclusive)?.then_some(lock)
-        } else {
-            self.builder_lock()?
-        }.ok_or_else(|| std::io::Error::other("another builder holds the lock"))?;
-        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-        host::close_on_exec(&lock)?;
-        std::mem::forget(lock);
+        let busy = || std::io::Error::other("another builder holds the lock");
+        match host::take_marker(LOCK_ENV).as_deref() {
+            // start_builder hands the open file to stdin. Confirm the lock
+            // there without claiming ownership of a standard descriptor.
+            Some(marker) if marker == "0" => {
+                let lock = rustix::stdio::stdin();
+                // HOST(thread): the builder runs before any segment.
+                if !host::lock(lock, host::Flock::TryExclusive)? { return Err(busy()); }
+                // HOST(thread): the builder runs before any segment.
+                host::close_on_exec(lock)?;
+            }
+            Some(_) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "expected world lock on stdin")),
+            None => {
+                let lock = self.builder_lock()?.ok_or_else(busy)?;
+                // HOST(thread): the builder runs before any segment.
+                host::close_on_exec(&lock)?;
+                std::mem::forget(lock);
+            }
+        }
         self.remove_abandoned()?;
         let seed = std::array::from_fn(|i| self.key[i]);
         // The runtime tree is searched for once, here, before the record starts:

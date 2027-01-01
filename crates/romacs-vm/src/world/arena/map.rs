@@ -265,31 +265,35 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// FD's first LEN bytes, writable when WRITE.
-    pub(super) fn map(fd: BorrowedFd<'_>, len: usize, write: bool) -> std::io::Result<Self> {
+    pub(super) fn read_only(fd: BorrowedFd<'_>, len: usize) -> std::io::Result<Self> {
+        Self::map(fd, len, ProtFlags::READ)
+    }
+
+    fn map(fd: BorrowedFd<'_>, len: usize, prot: ProtFlags) -> std::io::Result<Self> {
         if len == 0 {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
-        let prot = if write { ProtFlags::READ | ProtFlags::WRITE } else { ProtFlags::READ };
         // UNSAFE(rustix's mmap is unsafe)
         // SAFETY: no address is asked for, so the kernel replaces nothing.
         let at = unsafe { rustix::mm::mmap(std::ptr::null_mut(), len, prot, MapFlags::SHARED, fd, 0) }?;
         Ok(Shared { at: at as usize, len })
     }
 
-    /// Copy LEN bytes from FROM to the mapping's start.
+    /// Copy the touched prefix of a private image into a fresh memory file.
+    /// Darwin's shared memory takes no write(2).
     ///
     /// # Safety
-    /// FROM..FROM+LEN is mapped readable in this process, and nothing writes
-    /// it meanwhile; the mapping is writable.
-    // UNSAFE(only the caller knows FROM's range is mapped and stable)
-    pub(super) unsafe fn copy_in(&mut self, from: usize, len: usize) {
-        assert!(len <= self.len, "a copy into a shared mapping fits it");
-        // UNSAFE(raw bytes, some never initialized: a slice of them would be undefined behaviour)
-        // SAFETY: by the contract FROM's LEN bytes are readable, and this
-        // writable mapping holds LEN bytes; the two never overlap, as the
-        // kernel placed this one where nothing was.
-        unsafe { std::ptr::copy_nonoverlapping(from as *const u8, self.at as *mut u8, len) }
+    /// FROM's DATA bytes are readable and stable. FD is a fresh file of
+    /// LEN bytes whose size cannot change during the copy.
+    // UNSAFE(only the caller knows the arena range and the output file)
+    pub(super) unsafe fn write_from(from: usize, data: usize, fd: BorrowedFd<'_>, len: usize) -> std::io::Result<()> {
+        if data == 0 { return Ok(()); }
+        let window = Self::map(fd, len, ProtFlags::READ | ProtFlags::WRITE)?;
+        // UNSAFE(arena bytes include uninitialized padding, so cannot form a slice)
+        // SAFETY: the count fits both the stable source and the fresh
+        // writable mapping, placed by the kernel where nothing was mapped.
+        unsafe { std::ptr::copy_nonoverlapping(from as *const u8, window.at as *mut u8, data.min(len)) };
+        Ok(())
     }
 
     /// Copy LEN bytes from the mapping's start to TO.
@@ -325,10 +329,8 @@ impl Shared {
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        // UNSAFE(rustix's munmap is unsafe)
-        // SAFETY: the range is this mapping, which nothing refers to once
-        // it drops: its bytes left only by copies.
-        let _ = unsafe { rustix::mm::munmap(self.at as *mut _, self.len) };
+        // A kernel-chosen address never replaced a reservation.
+        unmap_or_reserve(self.at, self.len, false);
     }
 }
 
