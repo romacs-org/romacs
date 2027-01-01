@@ -90,7 +90,7 @@
                     &optional
                     info first-match no-recursion
                     with-affiliated no-undefer))
-(declare-function org-element-property "org-element-ast" (property node))
+(declare-function org-element-property "org-element-ast" (property node &optional dflt force-undefer))
 (declare-function org-element-type-p "org-element-ast" (node types))
 (declare-function org-element-contents "org-element-ast" (node))
 
@@ -811,12 +811,12 @@ Return chosen style as a string."
                        org-cite-basic-column-separator (plist-get row :title))))
     (when (eq org-cite-basic-complete-key-crm-separator 'dynamic)
       (setq text (replace-regexp-in-string ";+" "; " text)))
-    (concat text "  [" key "]")))
+    (propertize (concat text "  [" key "]") 'org-cite-key key)))
 
 (defun org-cite-basic--choice (choice)
-  (cond ((string-match "  \\[\\(.+\\)\\]\\'" choice)
-         (match-string 1 choice))
-        ((org-string-nw-p choice) choice)))
+  (or (get-text-property 0 'org-cite-key choice)
+      (and (string-match "^.*  \\[\\(.+\\)\\]\\'" choice) (match-string 1 choice))
+      (org-string-nw-p choice)))
 
 (defun org-cite-basic--annotate (matches)
   ;; fzf scores the table's answer again.  A long title must not demote
