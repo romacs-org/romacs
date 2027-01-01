@@ -97,12 +97,11 @@ impl Vm {
     fn write_field(&mut self, out: &mut Output, spec: &FormatSpec, value: Value) -> Result<()> {
         let string = self.str_view(value);
         if let Some(view) = string && view.is_multibyte() {
-            // A precision may hide the character that required text.
-            out.note(if spec.counts_columns() && view.len() != view.bytes().len() {
-                JoinKind::of(view.bytes(), true)
-            } else {
-                JoinKind::AsciiText
-            });
+            // Precision can hide a character that requires text. Only
+            // octets that survive printing and truncation count as bytes.
+            let text = spec.counts_columns() && view.len() != view.bytes().len()
+                && JoinKind::encoded(view.bytes()) == JoinKind::Text;
+            out.note(if text { JoinKind::Text } else { JoinKind::AsciiText });
         }
         if spec.conversion == 's' && let Some(view) = string {
             let styled = self.format_style(value).map(|_| value);
@@ -133,8 +132,10 @@ impl Vm {
         let len = lstring::char_string(code, &mut encoded);
         let rule = spec.counts_columns().then(|| self.width_rule()).transpose()?;
         let bytes = &encoded[..len];
-        let kind = JoinKind::encoded(bytes);
-        Ok((spec.character(bytes.to_vec(), code, rule.as_ref()), kind))
+        let text = JoinKind::encoded(bytes) == JoinKind::Text;
+        let field = spec.character(bytes.to_vec(), code, rule.as_ref());
+        let kind = if text { JoinKind::Text } else { JoinKind::encoded(&field) };
+        Ok((field, kind))
     }
 
     fn printed_field(&mut self, spec: &FormatSpec, value: Value) -> Result<(Vec<u8>, JoinKind)> {
@@ -147,8 +148,10 @@ impl Vm {
         };
         let bytes = crate::symkey::to_internal(&printed).unwrap_or_else(|| printed.into_bytes());
         let rule = spec.counts_columns().then(|| self.width_rule()).transpose()?;
-        let kind = JoinKind::encoded(&bytes);
-        Ok((spec.text(bytes, true, rule.as_ref()), kind))
+        let text = JoinKind::encoded(&bytes) == JoinKind::Text;
+        let field = spec.text(bytes, true, rule.as_ref());
+        let kind = if text { JoinKind::Text } else { JoinKind::encoded(&field) };
+        Ok((field, kind))
     }
 
     fn numeric_field(&self, spec: &FormatSpec, value: Value) -> Result<String> {

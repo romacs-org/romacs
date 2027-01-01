@@ -69,7 +69,7 @@ impl Output {
     /// Keep byte8 in the same ranges as raw fields until we know whether
     /// a later field requires promotion.
     fn octets(&mut self, bytes: &[u8], raw: bool) {
-        self.kind = self.kind.max(JoinKind::Octets);
+        self.note(JoinKind::Octets);
         let start = self.bytes.len();
         if raw {
             self.bytes.extend_from_slice(bytes);
