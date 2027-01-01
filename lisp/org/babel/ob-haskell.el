@@ -326,6 +326,9 @@ base-name is the name of the current Org file.
 Note that all standard Babel literate programming
 constructs (header arguments, no-web syntax etc...) are ignored."
   (interactive "P")
+  (org-with-output nil (org-babel-haskell--export-to-lhs arg)))
+
+(defun org-babel-haskell--export-to-lhs (arg)
   (let* ((contents (buffer-string))
          (haskell-regexp
           (concat "^\\([ \t]*\\)#\\+begin_src[ \t]haskell*\\(.*\\)[\r\n]"
@@ -377,12 +380,13 @@ constructs (header arguments, no-web syntax etc...) are ignored."
               (replace-match (save-match-data (org-remove-indentation (match-string 0)))
                              t t))
             ;; save org exported latex to a .lhs file
-            (write-region nil nil lhs-file))
+            (org-with-output lhs-file (write-region nil nil lhs-file)))
         (delete-file tmp-tex-file)))
     (if (not arg)
         (find-file lhs-file)
       ;; process .lhs file with lhs2tex
-      (message "running %s" command) (shell-command command) (find-file tex-file))))
+      (message "running %s" command) (org-with-output tex-file (shell-command command))
+      (find-file tex-file))))
 
 (provide 'ob-haskell)
 

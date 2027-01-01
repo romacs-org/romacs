@@ -249,6 +249,10 @@ export file for all source blocks.  Optional argument LANG-RE can
 be used to limit the exported source code blocks by languages
 matching a regular expression."
   (interactive "P")
+  (org-with-output nil (org-babel--tangle arg target-file lang-re)))
+
+(defun org-babel--tangle (arg target-file lang-re)
+  "Tangle as `org-babel-tangle' does with ARG, TARGET-FILE and LANG-RE."
   (run-hooks 'org-babel-pre-tangle-hook)
   ;; Possibly Restrict the buffer to the current code block
   (save-restriction
@@ -276,7 +280,7 @@ matching a regular expression."
 	     (when file-name
                (let ((lspecs (cdr by-fn))
 		     (fnd (file-name-directory file-name))
-		     modes make-dir she-banged lang)
+		     mode make-dir she-banged lang)
 	         ;; drop source-blocks to file
 	         ;; We avoid append-to-file as it does not work with tramp.
 	         (with-temp-buffer
@@ -295,8 +299,8 @@ matching a regular expression."
 		        ;; if file contains she-bangs, then make it executable
 		        (when she-bang
 			  (unless tangle-mode (setq tangle-mode #o755)))
-		        (when tangle-mode
-			  (add-to-list 'modes (org-babel-interpret-file-mode tangle-mode)))
+		        (when (and tangle-mode (not mode))
+                          (setq mode (org-babel-interpret-file-mode tangle-mode)))
 		        ;; Possibly create the parent directories for file.
 		        (let ((m (funcall get-spec :mkdirp)))
 			  (and m fnd (not (string= m "no"))
@@ -338,17 +342,18 @@ matching a regular expression."
                      ;; This behavior is modified using
                      ;; `org-babel-tangle-remove-file-before-write' to
                      ;; tangle to read-only files.
-                     (when (and
-			    (file-exists-p file-name)
-                            (pcase org-babel-tangle-remove-file-before-write
-                              (`auto (not (file-writable-p file-name)))
-                              (`t t)
-                              (`nil nil)
-                              (_ (error "Invalid value of `org-babel-tangle-remove-file-before-write': %S"
-					org-babel-tangle-remove-file-before-write))))
-                       (delete-file file-name))
-                     (write-region nil nil file-name)
-		     (mapc (lambda (mode) (set-file-modes file-name mode)) modes))
+                     (org-with-output file-name
+                       (when (and
+                              (file-exists-p file-name)
+                              (pcase org-babel-tangle-remove-file-before-write
+                                (`auto (not (file-writable-p file-name)))
+                                (`t t)
+                                (`nil nil)
+                                (_ (error "Invalid value of `org-babel-tangle-remove-file-before-write': %S"
+                                          org-babel-tangle-remove-file-before-write))))
+                         (delete-file file-name))
+                       (write-region nil nil file-name)
+                       (when mode (set-file-modes file-name mode))))
                    (push file-name path-collector))))))
 	 (if (equal arg '(4))
 	     (org-babel-tangle-single-block 1 t)
@@ -362,13 +367,14 @@ matching a regular expression."
                        (and (org-src-edit-buffer-p)
                             (org-src-source-buffer))))))
 	;; run `org-babel-post-tangle-hook' in all tangled files
-	(when org-babel-post-tangle-hook
-	  (mapc
-	   (lambda (file)
-	     (org-babel-with-temp-filebuffer file
-	       (run-hooks 'org-babel-post-tangle-hook)))
-	   path-collector))
-        (run-hooks 'org-babel-tangle-finished-hook)
+        (org-with-output path-collector
+          (when org-babel-post-tangle-hook
+            (mapc
+             (lambda (file)
+               (org-babel-with-temp-filebuffer file
+                 (run-hooks 'org-babel-post-tangle-hook)))
+             path-collector))
+          (run-hooks 'org-babel-tangle-finished-hook))
 	path-collector))))
 
 (defun org-babel-interpret-file-mode (mode)

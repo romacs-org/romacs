@@ -18304,6 +18304,11 @@ With a numeric prefix, show all headlines up to that level.
 (register-definition-prefixes "org-num" '("org-num-"))
 
 
+;;; Generated autoloads from ../org/org-output.el
+
+(register-definition-prefixes "org-output" '("org-"))
+
+
 ;;; Generated autoloads from ../org/org-pcomplete.el
 
 (register-definition-prefixes "org-pcomplete" '("org-" "pcomplete/org-mode/"))

@@ -7450,10 +7450,10 @@ and `org-export-to-file' for more specialized functions."
   ;; buffer to a temporary file, as it may be too long for program
   ;; args in `start-process'.
   (with-temp-message "Initializing asynchronous export process"
-    (let ((copy-fun (org-element--generate-copy-script
-                     ;; Text properties may contain unreadable Elisp
-                     ;; objects. Avoid them.
-                     (current-buffer) :drop-text-properties t))
+    (let ((copy-args (org-element--generate-copy-script
+                      ;; Text properties may contain unreadable Elisp
+                      ;; objects. Avoid them.
+                      (current-buffer) :drop-text-properties t))
           (temp-file (make-temp-file "org-export-process")))
       (let ((coding-system-for-write 'emacs-internal))
         (write-region
@@ -7471,10 +7471,10 @@ and `org-export-to-file' for more specialized functions."
                     ;; Initialize export framework.
                     (require 'ox)
                     ;; Re-create current buffer there.
-                    (funcall ',copy-fun)
+                    (apply #'org-element--restore-copy ',copy-args)
                     (restore-buffer-modified-p nil)
                     ;; Sexp to evaluate in the buffer.
-                    (print ,body)))
+                    (let ((org-output--notes 'stream)) (print ,body))))
          nil temp-file nil 'silent))
       ;; Start external process.
       (let* ((process-connection-type nil)
@@ -7489,33 +7489,35 @@ and `org-export-to-file' for more specialized functions."
 		      "--batch")
 		(if org-export-async-init-file
 		    (list "-Q" "-l" org-export-async-init-file)
-		  (list "-l" user-init-file))
+		  (if user-init-file (list "-l" user-init-file) (list "-Q")))
 		(list "-l" temp-file)))))
-        ;; Register running process in stack.
-        (org-export-add-to-stack (get-buffer proc-buffer) nil process)
-        ;; Set-up sentinel in order to catch results.
-        (let ((handler fun))
+        (let ((handler fun) (source (get-buffer proc-buffer)))
+          (org-export-add-to-stack source nil process)
           (set-process-sentinel
            process
            (lambda (p _status)
-             (let ((proc-buffer (process-buffer p)))
-               (when (eq (process-status p) 'exit)
+             (when (memq (process-status p) '(exit signal))
+               (let* ((proc-buffer (process-buffer p))
+                      (live (buffer-live-p proc-buffer))
+                      (notes (and live (org-output-notes-in proc-buffer))))
                  (unwind-protect
-                     (if (zerop (process-exit-status p))
+                     (if (and live (eq (process-status p) 'exit) (zerop (process-exit-status p)))
                          (unwind-protect
                              (let ((results
                                     (with-current-buffer proc-buffer
                                       (goto-char (point-max))
                                       (backward-sexp)
                                       (read (current-buffer)))))
-                               (funcall handler results))
+                               (funcall handler results)
+                               (org-output-report notes))
                            (unless org-export-async-debug
                              (and (get-buffer proc-buffer)
                                   (kill-buffer proc-buffer))))
-                       (org-export-add-to-stack proc-buffer nil p)
+                       (if live (org-export-add-to-stack proc-buffer nil p)
+                         (org-export-stack-remove source))
                        (ding)
-                       (message "Process `%s' exited abnormally" p))
-                   (unless org-export-async-debug
+                       (org-output-report notes (format "Process `%s' exited abnormally. " p)))
+                   (unless (and live org-export-async-debug)
                      (delete-file temp-file))))))))))))
 
 ;;;###autoload
@@ -7633,36 +7635,25 @@ or FILE."
           (org-export-async-start
 	      (lambda (file)
 		(org-export-add-to-stack (expand-file-name file) backend))
-	    `(let ((output
-		    (org-export-as
-		     ',backend ,subtreep ,visible-only ,body-only
-		     ',ext-plist)))
-	       (with-temp-buffer
-		 (insert output)
-                 ;; Ensure final newline.  This is what was done
-                 ;; historically, when we used `write-file'.
-                 ;; Note that adding a newline is only safe for
-                 ;; non-binary data.
-                 (unless (bolp) (insert "\n"))
-		 (let ((coding-system-for-write ',encoding))
-		   (write-region nil nil ,file)))
-	       (or (ignore-errors (funcall ',post-process ,file)) ,file)))
+            `(let ((org-export-coding-system ',encoding))
+               (when (and (symbolp ',backend) (not (org-export-get-backend ',backend)))
+                 (require (intern (format "ox-%s" ',backend))))
+               (org-export-to-file ',backend ,file nil ,subtreep ,visible-only
+                                   ,body-only ',ext-plist ',post-process)))
         (let ((output (org-export-as
                        backend subtreep visible-only body-only ext-plist)))
-          (with-temp-buffer
-            (insert output)
-            ;; Ensure final newline.  This is what was done
-            ;; historically, when we used `write-file'.
-            ;; Note that adding a newline is only safe for
-            ;; non-binary data.
-            (unless (bolp) (insert "\n"))
-            (let ((coding-system-for-write encoding))
-	      (write-region nil nil file)))
-          (when (and (org-export--copy-to-kill-ring-p) (org-string-nw-p output))
-            (org-kill-new output))
-          ;; Get proper return value.
-          (or (and (functionp post-process) (funcall post-process file))
-	      file))))))
+          (org-with-output nil
+            (with-temp-buffer
+              (insert output)
+              ;; Historically, `write-file' ensured a final newline for text.
+              (unless (bolp) (insert "\n"))
+              (let ((coding-system-for-write encoding))
+                (org-with-output file (write-region nil nil file))))
+            (when (and (org-export--copy-to-kill-ring-p) (org-string-nw-p output))
+              (org-kill-new output))
+            ;; Get proper return value.
+            (or (and (functionp post-process) (funcall post-process file))
+                file)))))))
 
 (defun org-export-output-file-name (extension &optional subtreep pub-dir)
   "Return output file's name according to buffer specifications.
