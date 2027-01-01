@@ -170,6 +170,45 @@
         (documents-store-restore-note "target" deleted)
         (should (= 3 (length (documents-store-notes "target"))))))))
 
+(ert-deftest documents-notes-preserve-authors-and-restore-only-the-last-version ()
+  "An edit must not erase the person's text or make its history restorable as a deletion."
+  (documents-notes-tests--with-store
+    (documents-store-know "book" "/book" nil)
+    (documents-store-add-note "book" 1 :note "mine")
+    (let ((first (car (documents-store-notes "book"))))
+      (documents-store-edit-note "book" first "agent text" "session")
+      (let ((second (car (documents-store-notes "book"))))
+        (should (equal "session" (plist-get second :author)))
+        (documents-store-edit-note "book" second "mine again")
+        (should-not (documents-store-notes "book" t))
+        (let ((third (car (documents-store-notes "book"))))
+          (should-not (plist-get third :author))
+          (documents-store-delete-note "book" third)
+          (documents-notes-tests--close)
+          (should (equal (list third) (documents-store-notes "book" t)))
+          (should (equal (list first second) (documents-store-note-versions "book" third)))
+          (should-error (documents-store-restore-note "book" second) :type 'user-error)
+          (documents-store-restore-note "book" third)
+          (should-error (documents-store-restore-note "book" third) :type 'user-error)
+          (let ((restored (car (documents-store-notes "book"))))
+            (documents-store--move "book" "target")
+            (should-not (documents-store-notes "target" t))
+            (should (equal (list first second third restored)
+                           (documents-store-note-versions "target" (car (documents-store-notes "target")))))))))))
+
+(ert-deftest documents-notes-failed-edit-leaves-no-phantom-version ()
+  "An aborted update must not reserve its version and prevent a retry."
+  (documents-notes-tests--with-store
+    (documents-store-know "book" "/book" nil)
+    (documents-store-add-note "book" 1 :note "mine")
+    (let ((db (documents-store--database)) (first (car (documents-store-notes "book"))))
+      (sqlite-execute db "CREATE TRIGGER reject BEFORE UPDATE ON notes BEGIN SELECT RAISE(ABORT,'reject'); END")
+      (should-error (documents-store-edit-note "book" first "failed"))
+      (should-not (sqlite-select db "SELECT id FROM deleted_notes"))
+      (sqlite-execute db "DROP TRIGGER reject")
+      (documents-store-edit-note "book" first "retried")
+      (should (equal (list first) (documents-store-note-versions "book" (car (documents-store-notes "book"))))))))
+
 (ert-deftest documents-notes-guard-owner-and-version ()
   (documents-notes-tests--with-store
     (documents-store-know "book" "/book" nil)
@@ -236,7 +275,7 @@
             (documents-restore-note)
             (documents-notes-tests--close)
             (should-error (documents-store-delete-note "book" seen) :type 'user-error)
-            (should (equal '((4 "book" 3 "iii" "α" "corrected" "((1 2 3 4))" "agent" 2.5))
+            (should (equal '((4 "book" 3 "iii" "α" "corrected" "((1 2 3 4))" nil 2.5))
                            (sqlite-select (documents-store--database)
                                           "SELECT id,document,page,label,quote,note,areas,author,created
                                              FROM notes WHERE id=4")))
