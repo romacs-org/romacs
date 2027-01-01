@@ -64,6 +64,25 @@
                    (should-not (file-exists-p (concat file "-new")))))))))
        (should (= sent 0))))))
 
+(ert-deftest romacs-lossy-write-utf16-incomplete-units ()
+  "Keep lone surrogates intact and never expand an odd byte on save."
+  (romacs-lossy-write-tests--with-file
+   (pcase-dolist (`(,coding ,bytes)
+                  '((utf-16le-unix "A\0=\330B\0\0\336=\330")
+                    (utf-16be-with-signature-unix "\376\377\0A\330=\0B\336\0\330=")))
+     (let ((coding-system-for-write 'no-conversion))
+       (write-region bytes nil file nil 'silent))
+     (with-temp-buffer
+       (let ((coding-system-for-read coding) (coding-system-for-write coding))
+         (insert-file-contents file)
+         (should (equal (string-to-list (buffer-string)) '(65 #xd83d 66 #xde00 #xd83d)))
+         (write-region (point-min) (point-max) file nil 'silent)
+         (should (equal (romacs-lossy-write-tests--bytes file) bytes))
+         (should-error (decode-coding-string (concat bytes "b") coding))
+         (let ((odd (decode-coding-string (concat bytes "\377") coding)))
+           (should-error (write-region odd nil file nil 'silent))
+           (should (equal (romacs-lossy-write-tests--bytes file) bytes))))))))
+
 (ert-deftest romacs-lossy-write-is-refused-by-every-encoder ()
   "Each kind of coding system writes what it has and refuses the rest."
   (romacs-lossy-write-tests--with-file

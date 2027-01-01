@@ -620,14 +620,13 @@ impl Leaf<'_> {
         Ok(acc)
     }
 
-    /// coding.c `decode_coding_utf_16`: 16-bit units in the coding system's
-    /// byte order after an optional BOM; a surrogate pair is one character,
-    /// a broken one yields its two bytes as characters (and, as in GNU, a
-    /// non-surrogate after it leaves the high half pending); an odd final
-    /// byte stays a raw byte and a final pending high surrogate is dropped.
+    /// Keep lone surrogates as code units. An odd high byte is a raw
+    /// character that strict writes refuse. Refuse an odd ASCII byte here
+    /// before it becomes indistinguishable from a complete ASCII unit.
     fn coding_decode_utf16(&mut self, attrs: Value, bom: Value, tokens: &[CodingToken], pass: &mut Pass) -> R<Vec<CodingToken>> {
         let big = self.vector_get(attrs, Value::expect_fixnum(25))? == self.intern("big");
-        Ok(coding_safe::decode_utf16_tokens(tokens, big, bom == Value::TRUE, pass))
+        coding_safe::decode_utf16_tokens(tokens, big, bom == Value::TRUE, pass)
+            .map_err(|byte| Fault::Error(format!("Incomplete UTF-16 code unit at end of input (#x{byte:02X})")))
     }
 
     /// coding.c `encode_coding_utf_16`: a BOM unless the system has none,
