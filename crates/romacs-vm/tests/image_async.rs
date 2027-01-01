@@ -4,6 +4,7 @@
 //! lays the windows out again at GNU's placeholder and logs the loader's
 //! message to *Messages*.
 use romacs_core::{Step, TurnId, Woke};
+use romacs_display_protocol::{ImageEmbeddedMetadata, ImageFrameDelay};
 use romacs_vm::Vm;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,6 +28,11 @@ fn facts(id: u64, pending: bool) -> romacs_vm::ImageFacts {
                             metadata: romacs_display_protocol::ImageEmbeddedMetadata::EMPTY, background: None, pending }
 }
 
+fn decoded(id: u64, mask: bool) -> romacs_vm::ImageFacts {
+    let metadata = ImageEmbeddedMetadata::animation(3, ImageFrameDelay::UseDefault);
+    romacs_vm::ImageFacts { mask, metadata, background: (!mask).then_some(0x12_34_56), ..facts(id, false) }
+}
+
 impl romacs_vm::DisplayHost for AsyncDisplay {
     fn window_system(&self) -> &'static str { "pgtk" }
     fn display_name(&self) -> String { String::new() }
@@ -47,7 +53,7 @@ impl romacs_vm::DisplayHost for AsyncDisplay {
         self.log.borrow_mut().waited += 1;
         let wait = *self.wait.borrow();
         match wait {
-            Wait::Finish => Ok(facts(id, false)),
+            Wait::Finish => Ok(decoded(id, false)),
             Wait::Fail => Err("corrupt after its header".into()),
             Wait::Slow => {
                 for _ in 0..60 {
@@ -95,6 +101,67 @@ fn session_of(wait: Wait, spec: &str) -> (Vm, Rc<RefCell<Log>>) {
 fn shown(vm: &mut Vm) -> (i64, i64) {
     let image = vm.frame_snapshot(800, 600).unwrap().windows[0].snapshot.images[0];
     (image.width, image.ascent + image.descent)
+}
+
+fn window(vm: &mut Vm) -> Arc<romacs_layout_input::WindowSnapshot> {
+    vm.frame_snapshot(800, 600).unwrap().windows[0].snapshot.clone()
+}
+
+#[test]
+fn blocking_decode_keeps_the_window_without_relief() {
+    let (mut vm, log) = session_of(Wait::Finish, r#"'(image :type webp :data "header")"#);
+    let before = window(&mut vm);
+    let version = vm.display_version();
+    assert_eq!(eval(&mut vm, "(list (image-mask-p im-spec) (image-metadata im-spec))"), "(nil (count 3))");
+    assert_eq!(log.borrow().waited, 1);
+    assert_eq!(vm.display_version(), version, "opaque corners without relief");
+    assert!(Arc::ptr_eq(&before, &window(&mut vm)));
+    // A later edit must build the same glyph from the settled cache entry.
+    eval(&mut vm, "(with-current-buffer (window-buffer (selected-window)) (insert \"c\"))");
+    let fresh = window(&mut vm);
+    assert!(!Arc::ptr_eq(&before, &fresh));
+    assert_eq!(fresh.images, before.images);
+}
+
+#[test]
+fn blocking_decode_rebuilds_the_window_for_a_new_relief_color() {
+    let (mut vm, log) = session_of(Wait::Finish, r#"'(image :type webp :data "header" :relief 2)"#);
+    let before = window(&mut vm);
+    assert_eq!(before.images[0].relief_background, None);
+    let version = vm.display_version();
+    assert_eq!(eval(&mut vm, "(image-metadata im-spec)"), "(count 3)");
+    assert_eq!(log.borrow().waited, 1);
+    assert!(vm.display_version() > version, "blocking decode must invalidate the relief");
+    let after = window(&mut vm);
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert_eq!(after.images[0].relief_background, Some(0x12_34_56));
+}
+
+#[test]
+fn parked_decode_rebuilds_only_for_a_visible_relief_change() {
+    for (relief, mask, rebuild) in [(0_i64, true, false), (0, false, false), (2, true, false),
+                                    (2, false, true), (-2, false, true), (-40_000, false, true)] {
+        let spec = format!(r#"'(image :type webp :data "header" :relief {relief})"#);
+        let (mut vm, log) = session_of(Wait::Hang(0), &spec);
+        vm.set_host_parking(true);
+        vm.enter_busy();
+        let before = window(&mut vm);
+        assert_eq!(before.images[0].relief, relief.clamp(-32_767, 32_767));
+        assert_eq!(before.images[0].relief_background, None);
+        parked(&vm.run_turn(TurnId(1), "(setq masked (image-mask-p im-spec))").unwrap());
+        let version = vm.display_version();
+        log.borrow_mut().finished.push((1, Ok(decoded(1, mask))));
+        assert!(vm.land_images().unwrap(), "the host must repaint even with a reused layout");
+        assert_eq!(vm.display_version() != version, rebuild, "relief {relief}, mask {mask}");
+        let after = window(&mut vm);
+        assert_eq!(!Arc::ptr_eq(&before, &after), rebuild, "relief {relief}, mask {mask}");
+        assert_eq!(after.images[0].image, 1);
+        assert_eq!(after.images[0].relief_background, rebuild.then_some(0x12_34_56));
+        assert_eq!(wake(&mut vm, 1), Step::Done);
+        assert_eq!(eval(&mut vm, "masked"), if mask { "t" } else { "nil" });
+        assert_eq!(eval(&mut vm, "(image-metadata im-spec)"), "(count 3)");
+        assert_eq!(log.borrow().waited, 0);
+    }
 }
 
 #[test]
@@ -152,6 +219,7 @@ fn a_failure_as_large_as_its_header_still_reflows() {
     log.borrow_mut().finished.push((1, Err("corrupt after its header".into())));
     assert!(vm.land_images().unwrap());
     assert_eq!(shown(&mut vm), (40, 24));
+    assert_eq!(window(&mut vm).images[0].image, 0);
 }
 
 #[test]
@@ -242,6 +310,7 @@ fn queries_park_until_the_host_lands_the_decode() {
     assert!(ready(&again), "one query cannot consume the other’s wake");
     assert_eq!(wake(&mut vm, 1), Step::Done);
     assert_eq!(eval(&mut vm, "(list t-a t-b)"), "((50 . 30) (nil (50 . 30)))");
+    assert_eq!(shown(&mut vm), (50, 30));
     let log = log.borrow();
     assert_eq!((log.begun, log.waited, log.decoded), (1, 0, 0));
 }
