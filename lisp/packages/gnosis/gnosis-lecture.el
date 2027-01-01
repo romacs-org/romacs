@@ -452,8 +452,7 @@ content export, never the original document."
     (unwind-protect
         (pcase-let* ((`(,resolved ,resolved-page ,document)
                       (gnosis-lecture--read-source file page))
-                     (reader (and document (documents-reader resolved)))
-                     (source (if reader (documents-reader-file reader) resolved)))
+                     (reader (and document (documents-reader resolved))))
           (gnosis-lecture--check job)
           (when (and document (not (and (integerp resolved-page) (> resolved-page 0))))
             (user-error "Physical page must be a positive integer"))
@@ -461,7 +460,8 @@ content export, never the original document."
                 (plist-get job :page) resolved-page
                 (plist-get job :document) document
                 (plist-get job :reader) reader
-                (plist-get job :digest) (gnosis-lecture--digest source document)
+                (plist-get job :digest) (gnosis-lecture--digest (if reader (documents-reader-file reader) resolved)
+                                                               document)
                 (plist-get job :directory) (make-temp-file "gnosis-lecture-" t))
           (let ((image (if document
                            (gnosis-lecture--render-page reader resolved-page

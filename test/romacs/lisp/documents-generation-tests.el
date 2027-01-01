@@ -3,6 +3,8 @@
 
 (require 'ert)
 (require 'documents-test-fixture)
+(require 'romacs-agent-test-state)
+(require 'romacs-agent-documents)
 
 (ert-deftest documents-reload-rejects-late-draws-and-close-during-staging ()
   (documents-tests--with-pdf file
@@ -79,7 +81,7 @@
 (ert-deftest documents-opening-queries-retry-the-title-and-adopt-the-renderers-file ()
   (documents-tests--with-pdf file
     (with-temp-buffer
-      (setq buffer-file-name file documents--id 23)
+      (setq buffer-file-name file documents--id 23 documents--generation (documents--public file))
       (let ((documents--views (list (cons 23 (current-buffer)))))
         (cl-letf (((symbol-function 'romacs-document-query) (lambda (&rest _) (signal 'document-error '("retry")))))
           (should (equal (documents--title) (file-name-base file)))
@@ -99,24 +101,26 @@
 (ert-deftest documents-opening-queries-survive-the-first-clone-but-not-a-reload ()
   (documents-tests--with-pdf file
     (with-temp-buffer
-      (setq buffer-file-name file documents--id 23)
+      (setq buffer-file-name file documents--id 23 documents--generation (documents--public file))
       (let ((reader (documents-reader file (current-buffer)))
             (clone (documents-make-generation file))
             (query (symbol-function 'romacs-document-query)))
         (unwind-protect
-            (cl-letf (((symbol-function 'romacs-document-query)
+            (cl-letf (((symbol-function 'romacs-document--goto) #'ignore)
+                      ((symbol-function 'romacs-document--marks) #'ignore)
+                      ((symbol-function 'romacs-document-query)
                        (lambda (path password request)
                          (prog1 (funcall query path password request)
-                           (setq documents--generation clone)))))
+                           (documents--opened (list :file (plist-get clone :file) :pages 3))))))
               (should (string-search "Third page" (documents-query '(text 3))))
               (should (string-search "Second" (documents-query-file reader '(text 2))))
-              (setq documents--id 24)
+              (setq documents--generation (documents--public file))
               (should-error (documents-query-file reader '(text 1)) :type 'document-error))
           (documents--drop clone))))))
 
 (ert-deftest documents-query-rejects-a-result-after-publication ()
   (with-temp-buffer
-    (setq buffer-file-name "book.pdf" documents--password "secret")
+    (setq buffer-file-name "book.pdf" documents--password "secret" documents--generation (documents--public "book.pdf"))
     (cl-letf (((symbol-function 'romacs-document-query)
                (lambda (_file password _query)
                  (should (equal password "secret"))
@@ -243,5 +247,115 @@
               (should (equal freed '(10 13 12 11)))
               (should-not (file-exists-p (plist-get live :file)))
               (should-not (file-exists-p (plist-get paper :file))))))))))
+
+(defmacro documents-tests--pin-during (file request before after &rest body)
+  "Run BODY, pinning FILE during REQUEST with BEFORE and AFTER around the pin."
+  (declare (indent 4))
+  `(documents-tests--with-pdf ,file
+     (let* ((buffer (find-file-noselect ,file))
+            (documents--views (list (cons 77 buffer)))
+            (query (symbol-function 'romacs-document-query))
+            (clone (concat ,file ".pinned.pdf")) pinned)
+       (cl-letf (((symbol-function 'romacs-document--marks) #'ignore)
+                 ((symbol-function 'romacs-document--goto) #'ignore)
+                 ((symbol-function 'romacs-surface-destroy) #'ignore)
+                 ((symbol-function 'romacs-document-query)
+                  (lambda (path password question)
+                    (when (and (not pinned) (eq (car question) ,request))
+                      (setq pinned t)
+                      ,before
+                      (copy-file ,file clone)
+                      (documents--event (list 'romacs-document 77 'ready (list :file clone :pages 3)))
+                      ,after)
+                    (funcall query path password question))))
+         (unwind-protect
+             (with-current-buffer buffer
+               (setq documents--id 77 documents--size '(600 . 800) documents--problem nil)
+               ,@body
+               (should pinned))
+           (kill-buffer buffer))))))
+
+(ert-deftest documents-note-survives-pinning-during-the-label-query ()
+  (documents-tests--pin-during file 'labels nil nil
+    (documents-keep-note 2 :note "once")
+    (let ((notes (documents-store-notes (documents-store-identity file))))
+      (should (equal '("once") (mapcar (lambda (note) (plist-get note :note)) notes)))
+      (should (equal "1" (plist-get (car notes) :label))))))
+
+(ert-deftest documents-note-cannot-follow-a-rewrite-before-pinning ()
+  (documents-tests--pin-during file 'labels (documents-tests--pdf file t) nil
+    (let ((old (documents-store-identity file)))
+      (should-error (documents-keep-note 1 :quote "First page" :note "old") :type 'document-error)
+      (should-not (equal old documents--identity))
+      (should-not (documents-store-notes old))
+      (should-not (documents-store-notes documents--identity)))))
+
+(ert-deftest documents-public-question-overtaken-by-pinning-uses-the-clone ()
+  (documents-tests--pin-during file 'text nil (documents-tests--pdf file t)
+    (let ((reader (documents-reader file)))
+      (should (string-search "First page" (documents-query-file reader '(text 1))))
+      (should (string-search "First page" (documents-query-file reader '(text 1)))))))
+
+(ert-deftest documents-first-pin-cannot-supersede-an-in-flight-revert ()
+  (documents-tests--pin-during file 'snapshot nil nil
+    (cl-letf (((symbol-function 'romacs-document--create) (lambda (&rest _) 78))
+              ((symbol-function 'romacs-document--stage) #'ignore))
+      (revert-buffer t t)
+      (should (= 78 (documents--stage-id documents--candidate))))))
+
+(ert-deftest documents-an-unpinned-note-rejects-a-changed-source-before-ready ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (documents-kept-notes)
+            (documents-tests--pdf file t)
+            (should-error (documents-keep-note 1 :note "unseen") :type 'document-error)
+            (should-not (documents-store-notes documents--identity)))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-context-rejects-a-replacement-between-label-and-title ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (label (symbol-function 'documents-label)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (cl-letf (((symbol-function 'documents-label)
+                       (lambda (page)
+                         (prog1 (funcall label page)
+                           (setq documents--generation (documents--public file))))))
+              (should-error (documents-context) :type 'document-error)))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-agent-view-reads-text-only-from-the-edition-it-described ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (state (symbol-function 'romacs-agent-documents--state)))
+      (unwind-protect
+          (save-window-excursion
+            (switch-to-buffer buffer)
+            ;; SMELL(test-stub): Replace the edition after the real state call and before the text read.
+            (cl-letf (((symbol-function 'romacs-agent-documents--state)
+                       (lambda (&rest args)
+                         (prog1 (apply state args)
+                           (with-current-buffer buffer
+                             (setq documents--generation (documents--public file)))))))
+              (should-error (romacs-agent-documents--view nil) :type 'document-error)))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-agent-never-paints-a-hit-after-a-replacement ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file))
+          (query (symbol-function 'romacs-agent-documents--query)) painted)
+      (unwind-protect
+          (with-current-buffer buffer
+            ;; SMELL(test-stub): Deliver a replacement between the real search result and painting its hits.
+            (cl-letf (((symbol-function 'romacs-agent-documents--query)
+                       (lambda (source request)
+                         (prog1 (funcall query source request)
+                           (setq documents--generation (documents--public file)))))
+                      ((symbol-function 'documents-mark) (lambda (hits) (setq painted hits))))
+              (should-error (romacs-agent-documents--point-at (documents-reader file) 2 "kidney")
+                            :type 'document-error)
+              (should-not painted)))
+        (kill-buffer buffer)))))
 
 ;;; documents-generation-tests.el ends here

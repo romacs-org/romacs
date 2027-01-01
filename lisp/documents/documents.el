@@ -100,38 +100,34 @@ Prefer a buffer that holds a password when more than one matches."
             (setq match buffer)))))))
 
 (cl-defstruct (documents-reader (:constructor documents--reader))
-  "One edition and the credentials needed for a sequence of document queries."
-  file buffer view generation password revision)
-
-(defun documents--revision (file)
-  "Identity and change times of the public FILE when no clone is available."
-  (let ((attributes (file-attributes (file-truename file))))
-    (list (file-attribute-device-number attributes) (file-attribute-inode-number attributes)
-          (file-attribute-size attributes) (file-attribute-modification-time attributes)
-          (file-attribute-status-change-time attributes))))
+  "One edition and the credentials for a sequence of questions about it."
+  buffer generation password revision)
 
 (defun documents-reader (file &optional buffer)
   "Name one edition for an operation on FILE or its viewing BUFFER.
 Queries each lease this edition on the worker.  If the view goes away
 between questions, report a stale operation instead of switching editions."
   (let* ((view (or buffer (documents-find-buffer file)))
-         (generation (and view (with-current-buffer view (documents-generation)))))
-    (documents--reader :file (or (plist-get generation :file) file) :buffer view
-                       :view (and view (buffer-local-value 'documents--id view))
-                       :generation generation :password (and view (buffer-local-value 'documents--password view))
-                       :revision (unless generation (documents--revision file)))))
+         (generation (if view (buffer-local-value 'documents--generation view) (documents--public file))))
+    (documents--reader :buffer view :generation generation
+                       ;; An unpinned view can start a fresh read of a changed file.
+                       :revision (if (and view (plist-get generation :revision))
+                                     (documents--revision (plist-get generation :file))
+                                   (plist-get generation :revision))
+                       :password (and view (buffer-local-value 'documents--password view)))))
+
+(defun documents-reader-file (reader)
+  "Where the bytes of READER's edition are now."
+  (plist-get (documents-reader-generation reader) :file))
 
 (defun documents-check-reader (reader)
   "Signal a document error if READER no longer names the same edition."
-  (let ((buffer (documents-reader-buffer reader)) (revision (documents-reader-revision reader)))
-    (unless (and (or (not revision) (equal revision (documents--revision (documents-reader-file reader))))
-                 (or (not buffer)
-                     (and (buffer-live-p buffer)
-                          (with-current-buffer buffer
-                            (let ((generation (documents-reader-generation reader)))
-                              (or (eq generation (documents-generation))
-                                  (documents--first-clone-p (documents-reader-view reader) generation)))))))
-      (signal 'document-error '("Document generation changed during operation")))))
+  (let ((generation (documents-reader-generation reader)) (buffer (documents-reader-buffer reader)))
+    (when buffer
+      (unless (buffer-live-p buffer) (signal 'document-error '("The document was closed meanwhile")))
+      (with-current-buffer buffer (documents--check generation)))
+    (unless (documents--holds-p generation (documents-reader-revision reader))
+      (signal 'document-error '("The document changed on disk meanwhile, ask again")))))
 
 (defun documents-query-file (file query)
   "QUERY of local document FILE or a reader made by `documents-reader'.
@@ -139,7 +135,7 @@ Read the generation of a live buffer visiting FILE with its password."
   (cond
    ((documents-reader-p file)
     (documents-check-reader file)
-    (prog1 (romacs-document-query (documents-reader-file file) (documents-reader-password file) query)
+    (prog1 (documents--ask (documents-reader-generation file) (documents-reader-password file) query)
       (documents-check-reader file)))
    (t (if-let* ((buffer (documents-find-buffer file)))
           (with-current-buffer buffer (documents-query query))
@@ -260,8 +256,8 @@ CENTER shows Y a third of the way down the window rather than at its top."
   (if (or documents--pending documents--pages) (documents-current-page)
     (or (documents-store-page (documents-store-identity (documents--file))) 1)))
 
-(defun documents-context ()
-  "What this document's buffer shows, as a plist.
+(defun documents-context (&optional reader)
+  "What this document shows, checked against READER if given.
 :file its file and :title its title; :page the page shown (to be shown
 once it opens, else where it was left) and :label what the document
 calls it; :pages how many it has; :selection the text selected with the
@@ -269,12 +265,16 @@ pointer, (:page :text :rects), or nil; :problem why it is not shown, or
 nil; :notes how many notes are kept on it.  What it lacks, the page
 count or the notes, it reads and keeps; nothing shown changes.
 `documents-shown' reads nothing."
-  (let ((context (documents-shown)) (page (documents--context-page)))
+  (let ((reader (or reader (documents-reader buffer-file-name (current-buffer))))
+        (context (documents-shown)) (page (documents--context-page)))
+    (documents-check-reader reader)
     (plist-put context :page page)
     (plist-put context :label (documents-label page))
     (plist-put context :title (documents--title))
     (plist-put context :pages (or documents--pages (plist-get (documents-query '(info)) :pages)))
-    (plist-put context :notes (length (documents-kept-notes)))))
+    (plist-put context :notes (length (documents-kept-notes)))
+    (documents-check-reader reader)
+    context))
 
 (defun documents-shown ()
   "What this document's buffer holds now, as `documents-context' says it.

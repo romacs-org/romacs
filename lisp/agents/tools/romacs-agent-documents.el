@@ -31,7 +31,6 @@
 (declare-function documents-keep-note "documents" (page &rest note))
 (declare-function documents-label-page "documents" (label labels))
 (declare-function documents-label "documents" (page))
-(declare-function documents-query "documents" (query))
 (declare-function documents-query-file "documents" (file query))
 (declare-function documents-reader "documents" (file &optional buffer))
 (declare-function documents-reader-buffer "documents" (reader))
@@ -40,7 +39,7 @@
 (declare-function documents-store-page "documents-store" (id))
 (declare-function documents-store-identity "documents-store" (file))
 (declare-function documents-parse-pages "documents" (text pages))
-(declare-function documents-context "documents" ())
+(declare-function documents-context "documents" (&optional reader))
 (declare-function documents-shown "documents" ())
 (declare-function documents-kept-notes "documents" ())
 (declare-function romacs-agent-register-context-provider "romacs-agent-context" (name fn))
@@ -80,10 +79,6 @@
     (or (car (romacs-agent-documents--seen))
         (user-error "The user is looking at no document; give a file"))))
 
-(defun romacs-agent-documents--context (buffer)
-  "What BUFFER's document shows (`documents-context')."
-  (with-current-buffer buffer (documents-context)))
-
 (defun romacs-agent-documents--live-context ()
   "The document the user looks at, for `romacs_context', or nil.
 Only what its buffer holds (`documents-shown'): nothing is opened or
@@ -94,10 +89,6 @@ read, and nil without loading documents.el when no document was opened."
 
 (with-eval-after-load 'romacs-agent-context
   (romacs-agent-register-context-provider 'documents #'romacs-agent-documents--live-context))
-
-(defun romacs-agent-documents--page (buffer arguments)
-  "The page ARGUMENTS name in BUFFER's document, the one shown if none."
-  (romacs-agent-documents--source-page (romacs-agent-documents--buffer-source buffer) arguments))
 
 ;;;; Sources: a document read where it lies
 
@@ -154,13 +145,16 @@ Its buffer reads nothing (`documents-shown')."
 
 ;;;; Results
 
-(defun romacs-agent-documents--state (buffer &optional page)
-  "What BUFFER's document is, at PAGE or the page it shows."
-  (let* ((context (romacs-agent-documents--context buffer))
-         (page (or page (plist-get context :page))))
+(defun romacs-agent-documents--state (source &optional page)
+  "What SOURCE's document is, at PAGE or the page it shows."
+  (let* ((buffer (documents-reader-buffer source))
+         (context (with-current-buffer buffer (documents-context source)))
+         (page (or page (plist-get context :page)))
+         (label (with-current-buffer buffer (documents-label page))))
+    (documents-check-reader source)
     (romacs-mcp--object
      "file" (plist-get context :file) "title" (plist-get context :title)
-     "page" page "label" (or (with-current-buffer buffer (documents-label page)) :null)
+     "page" page "label" (or label :null)
      "pages" (plist-get context :pages)
      "problem" (or (plist-get context :problem) :null)
      "selection" (or (plist-get (plist-get context :selection) :text) :null)
@@ -176,11 +170,12 @@ Its buffer reads nothing (`documents-shown')."
     (when (string-match (regexp-quote (replace-regexp-in-string "[ \t\n]+" " " sought)) flat)
       (substring flat (max 0 (- (match-beginning 0) 80)) (min (length flat) (+ (match-end 0) 120))))))
 
-(defun romacs-agent-documents--point-at (buffer page text)
-  "Point at TEXT on PAGE of BUFFER's document, or go to PAGE.
+(defun romacs-agent-documents--point-at (source page text)
+  "Point at TEXT on PAGE of SOURCE's document, or go to PAGE.
 Answer how often TEXT is there."
-  (with-current-buffer buffer
-    (let ((hits (and text (documents-query (list 'search page page text)))))
+  (with-current-buffer (documents-reader-buffer source)
+    (let ((hits (and text (romacs-agent-documents--query source (list 'search page page text)))))
+      (documents-check-reader source)
       (if hits (documents-mark hits) (documents-goto-page page))
       (length hits))))
 
@@ -189,22 +184,24 @@ Answer how often TEXT is there."
 (defun romacs-agent-documents--open (arguments)
   "Show the page ARGUMENTS name, and the passage they quote on it."
   (let* ((buffer (romacs-agent-documents--buffer arguments))
-         (page (romacs-agent-documents--page buffer arguments))
+         (source (romacs-agent-documents--buffer-source buffer))
+         (page (romacs-agent-documents--source-page source arguments))
          (named (or (romacs-mcp-arg arguments "page") (romacs-mcp-arg arguments "label")
                     (romacs-mcp-arg arguments "mark")))
-         (marked (and named (romacs-agent-documents--point-at buffer page (romacs-mcp-arg arguments "mark")))))
+         (marked (and named (romacs-agent-documents--point-at source page (romacs-mcp-arg arguments "mark")))))
     (romacs-display-buffer-beside buffer)
-    (let ((state (romacs-agent-documents--state buffer page)))
+    (let ((state (romacs-agent-documents--state source page)))
       (puthash "marked" (if (romacs-mcp-arg arguments "mark") marked :null) state)
       state)))
 
 (defun romacs-agent-documents--view (_arguments)
   "What documents the user sees, and the text of the page in the first."
   (require 'documents)
-  (let ((states (mapcar #'romacs-agent-documents--state (romacs-agent-documents--seen))))
+  (let* ((sources (mapcar #'romacs-agent-documents--buffer-source (romacs-agent-documents--seen)))
+         (states (mapcar #'romacs-agent-documents--state sources)))
     (when states
-      (with-current-buffer (car (romacs-agent-documents--seen))
-        (puthash "text" (documents-query (list 'text (gethash "page" (car states)))) (car states))))
+      (puthash "text" (romacs-agent-documents--query (car sources) (list 'text (gethash "page" (car states))))
+               (car states)))
     (romacs-mcp--object "documents" (vconcat states))))
 
 (defun romacs-agent-documents--chunk (range offset labels read-page field value)
@@ -357,13 +354,14 @@ words around TEXT."
 
 (defun romacs-agent-documents--mark (arguments)
   "Point at the text ARGUMENTS quote, or at nothing."
-  (let ((buffer (romacs-agent-documents--buffer arguments))
-        (text (romacs-mcp-arg arguments "text")))
+  (let* ((buffer (romacs-agent-documents--buffer arguments))
+         (source (romacs-agent-documents--buffer-source buffer))
+         (text (romacs-mcp-arg arguments "text")))
     (if (null text)
-        (progn (with-current-buffer buffer (documents-cancel)) (romacs-agent-documents--state buffer))
-      (let* ((page (romacs-agent-documents--page buffer arguments))
-             (marked (romacs-agent-documents--point-at buffer page text))
-             (state (romacs-agent-documents--state buffer page)))
+        (progn (with-current-buffer buffer (documents-cancel)) (romacs-agent-documents--state source))
+      (let* ((page (romacs-agent-documents--source-page source arguments))
+             (marked (romacs-agent-documents--point-at source page text))
+             (state (romacs-agent-documents--state source page)))
         (puthash "marked" marked state)
         state))))
 
