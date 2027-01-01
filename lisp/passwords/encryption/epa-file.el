@@ -321,19 +321,24 @@ Return the new length.  The handler needs a file, which never outlives this."
 (defvar files--save-coding)
 (declare-function files--refresh-save-coding "files" (locked))
 
+(defun epa-file--settled-coding (start visit)
+  "Return the settled save coding for a whole-buffer visiting write, or nil."
+  (and (null start)
+       (or (eq visit t) (stringp visit))
+       (null coding-system-for-write)
+       (boundp 'files--save-coding)
+       (eq (car-safe files--save-coding) (current-buffer))
+       (let ((tick (nth 1 files--save-coding)))
+         (if (and tick (/= tick (buffer-chars-modified-tick)))
+             (files--refresh-save-coding nil)
+           (nth 2 files--save-coding)))))
+
 (defun epa-file-write-region (start end file &optional append visit lockname
 				    mustbenew)
   (if append
       (error "Can't append to the file"))
   (setq file (expand-file-name file))
-  (let* ((settled (and (not (stringp start))
-                       (boundp 'files--save-coding)
-                       (eq (car-safe files--save-coding) (current-buffer))
-                       (let ((tick (nth 1 files--save-coding)))
-                         (if (and tick (/= tick (buffer-chars-modified-tick)))
-                             (files--refresh-save-coding nil)
-                           (nth 2 files--save-coding)))))
-	 (coding-system (or settled
+  (let* ((coding-system (or (epa-file--settled-coding start visit)
 			    coding-system-for-write
 			    ;; This is needed because `auto-coding-alist' has
 			    ;; `no-conversion' for *.gpg files, which would
@@ -344,7 +349,6 @@ Return the new length.  The handler needs a file, which never outlives this."
 			      (select-safe-coding-system
 			       (point-min) (point-max)))))
 	 (context (epg-make-context))
-	 (coding-system-for-write 'binary)
 	 string entry
 	 (recipients
 	  (cond
@@ -398,9 +402,10 @@ If no one is selected, symmetric encryption will be performed.  "
        (if (setq entry (assoc file epa-file-passphrase-alist))
 	   (setcdr entry nil))
        (signal 'file-error (cons "Opening output file" (cdr error)))))
-    (epa-file-run-real-handler
-     #'write-region
-     (list string nil file append visit lockname mustbenew))
+    (let ((coding-system-for-write 'binary))
+      (epa-file-run-real-handler
+       #'write-region
+       (list string nil file append visit lockname mustbenew)))
     (if (boundp 'last-coding-system-used)
 	(setq last-coding-system-used coding-system))
     (if (eq visit t)
