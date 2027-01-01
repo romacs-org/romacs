@@ -63,6 +63,128 @@
       (kill-buffer source)
       (when (get-buffer "*Occur*") (kill-buffer "*Occur*")))))
 
+(defun occur-tests--edit (source regexp edit)
+  (unwind-protect
+      (save-window-excursion
+        (with-current-buffer source (occur regexp))
+        (with-current-buffer "*Occur*"
+          (occur-edit-mode)
+          (goto-char (point-min))
+          (funcall edit source)))
+    (when (get-buffer "*Occur*") (kill-buffer "*Occur*"))))
+
+(ert-deftest occur-edit-deleted-line ()
+  (with-temp-buffer
+    (insert "one\nfoo alpha\nthree\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (with-current-buffer src
+         (goto-char (point-min)) (forward-line) (delete-region (point) (pos-bol 2)))
+       (search-forward "foo alpha") (insert "!")
+       (should (equal (with-current-buffer src (buffer-string)) "one\nthree\n"))))))
+
+(ert-deftest occur-edit-reverted-file ()
+  "A revert can strand the marker on an unrelated line."
+  (let* ((file (make-temp-file "occur" nil ".txt" "one\nfoo alpha\nthree\n"))
+         (source (find-file-noselect file))
+         (new "zero\none\nfoo alpha\nthree\nlast\n"))
+    (unwind-protect
+        (occur-tests--edit
+         source "foo"
+         (lambda (src)
+           (write-region new nil file)
+           (with-current-buffer src (revert-buffer t t))
+           (search-forward "foo alpha") (insert "!")
+           (should (member (with-current-buffer src (buffer-string))
+                           (list new "zero\none\nfoo alpha!\nthree\nlast\n")))))
+      (with-current-buffer source (set-buffer-modified-p nil))
+      (kill-buffer source)
+      (delete-file file))))
+
+(ert-deftest occur-edit-counts-unwritten-rows-after-replace ()
+  (with-temp-buffer
+    (insert "foo a\nfoo b\nfoo c\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (with-current-buffer src
+         (goto-char (point-min)) (search-forward "foo b") (insert " newer"))
+       (forward-line)
+       (perform-replace "foo" "bar" nil nil nil)
+       (should (equal (with-current-buffer src (buffer-string)) "bar a\nfoo b newer\nbar c\n"))
+       (goto-char (point-min))
+       (should (search-forward "bar b"))
+       (let (said)
+         (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+           (occur-cease-edit))
+         (should (string-match-p "1 row.*not written" said)))))))
+
+(ert-deftest occur-edit-protected-text-refuses-the-whole-change ()
+  (with-temp-buffer
+    (insert "foo abc\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (search-forward "foo abc")
+       (with-current-buffer src (put-text-property 1 3 'read-only t))
+       (upcase-region (- (point) 7) (point))
+       (should (equal (with-current-buffer src (buffer-string)) "foo abc\n"))))))
+
+(ert-deftest occur-edit-checks-after-display-and-undo-clears-the-count ()
+  (with-temp-buffer
+    (insert "foo a\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (search-forward "foo a")
+       (undo-boundary)
+       (let ((display (symbol-function 'display-buffer)) said)
+         (cl-letf (((symbol-function 'display-buffer)
+                    (lambda (&rest args)
+                      (prog1 (apply display args)
+                        (with-current-buffer src (goto-char (point-min)) (end-of-line) (insert "!"))))))
+           (insert "?"))
+         (should (equal (with-current-buffer src (buffer-string)) "foo a!\n"))
+         (undo-boundary)
+         (let ((last-command nil)) (undo))
+         (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+           (occur-cease-edit))
+         (should-not (string-search "not written" said)))))))
+
+(ert-deftest occur-edit-refusal-leaves-the-next-row-writable ()
+  (dolist (reason '(blank killed protected retry))
+    (with-temp-buffer
+      (insert "first\n\nthird\n")
+      (let ((other (generate-new-buffer "other")))
+        (unwind-protect
+            (save-window-excursion
+              (with-current-buffer other (insert "good\n"))
+              (occur-1 "^" nil (list (current-buffer) other) "*Occur*")
+              (let ((src (current-buffer)) said)
+                (with-current-buffer "*Occur*"
+                  (occur-edit-mode)
+                  (goto-char (point-min))
+                  (search-forward (if (eq reason 'blank) "2:" "first"))
+                  (with-current-buffer src
+                    (pcase reason
+                      ('killed (kill-buffer src))
+                      ('protected (put-text-property 1 6 'read-only t))
+                      ('retry (setq buffer-read-only t))))
+                  (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+                    (insert "!")
+                    (should (string-match-p "Not written" said))
+                    (when (eq reason 'retry)
+                      (with-current-buffer src (setq buffer-read-only nil))
+                      (insert "?")
+                      (should (equal (with-current-buffer src (buffer-string)) "first!?\n\nthird\n")))
+                    (goto-char (point-min)) (search-forward "good") (insert "!")
+                    (should (equal (with-current-buffer other (buffer-string)) "good!\n"))
+                    (occur-cease-edit)
+                    (should (eq (eq reason 'retry) (not (string-search "not written" said))))))))
+          (kill-buffer other)
+          (when (get-buffer "*Occur*") (kill-buffer "*Occur*")))))))
+
 (ert-deftest occur-empty-match-boundaries ()
   "An empty match cannot start a row beyond the searched lines."
   (with-temp-buffer
