@@ -13,8 +13,8 @@
 ;;
 ;; A window follows the chat's end while its point is there.  A reader who
 ;; scrolls up, however little, takes point off it, and what the chat says
-;; meanwhile leaves the window alone, and so does typing in the composer.
-;; Scrolling down until all of the end shows, sending a message and the
+;; meanwhile leaves the window alone, and so do typing in the composer and
+;; sending from it.  Scrolling down until all of the end shows and the
 ;; commands that go there put point back.
 
 ;;; Code:

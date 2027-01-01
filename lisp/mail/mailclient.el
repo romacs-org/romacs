@@ -101,6 +101,19 @@ supported."
 (declare-function clipboard-kill-ring-save "menu-bar.el"
 		  (beg end &optional region))
 
+(defun mailclient--decode-body (encoding coding-system)
+  "Undo transfer ENCODING and decode the resulting bytes with CODING-SYSTEM."
+  (set-buffer-multibyte nil)
+  (pcase encoding
+    ("base64" (base64-decode-region (point-min) (point-max)))
+    ("quoted-printable"
+     (mail-unquote-printable-region (point-min) (point-max) nil nil t))
+    (_ (error "Unsupported Content-Transfer-Encoding: %s" encoding)))
+  (let ((text (decode-coding-string (buffer-string) coding-system)))
+    (erase-buffer)
+    (set-buffer-multibyte t)
+    (insert text)))
+
 ;;;###autoload
 (defun mailclient-send-it ()
   "Pass current buffer on to the system's mail client.
@@ -185,20 +198,8 @@ The mail client is taken to be the handler of mailto URLs."
 	  (mailclient-url-delim) "body="
 	  (progn
 	    (delete-region (point-min) delimline)
-	    (unless (null character-coding)
-	      ;; mailto: and clipboard need UTF-8 and cannot deal with
-	      ;; Content-Transfer-Encoding or Content-Type.
-	      ;; FIXME: There is code duplication here with rmail.el.
-	      (set-buffer-multibyte nil)
-	      (cond
-	       ((string= character-coding "base64")
-		(base64-decode-region (point-min) (point-max)))
-	       ((string= character-coding "quoted-printable")
-		(mail-unquote-printable-region (point-min) (point-max)
-					       nil nil t))
-               (t (error "Unsupported Content-Transfer-Encoding: %s"
-			 character-coding)))
-	      (decode-coding-region (point-min) (point-max) coding-system))
+	    (when character-coding
+	      (mailclient--decode-body character-coding coding-system))
 	    (mailclient-encode-string-as-url
 	     (if mailclient-place-body-on-clipboard-flag
 		 (progn

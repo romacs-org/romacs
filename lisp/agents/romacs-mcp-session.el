@@ -112,7 +112,10 @@ before- and after-strings appear.  Returns (TEXT . RUNS), each run
                    (while (and (< next end) (invisible-p next))
                      (setq next (next-single-char-property-change next 'invisible nil end))))
                   ((stringp display) (emit display))
-                  ((eq (car-safe display) 'space) (emit " "))
+                  ((eq (car-safe display) 'space)
+                   ;; Padding shown as one stretch is as many blanks as it holds.
+                   (let ((text (buffer-substring-no-properties position next)))
+                     (emit (if (string-match-p "\\` +\\'" text) text " "))))
                   ((eq (car-safe display) 'image) (emit "<image>"))
                   (t (emit (buffer-substring-no-properties position next) nil position next)))
             (setq position (max next (1+ position)))))))

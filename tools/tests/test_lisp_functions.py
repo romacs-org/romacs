@@ -186,8 +186,14 @@ class RisesTest(unittest.TestCase):
         (grown,) = lf.rises(base, lf.long_functions(self.found(a=51, b=45)))
         self.assertTrue(grown.startswith('long_functions: lisp/ui/a.el:1: a grew to 51 code lines from 50; fix: '), grown)
         (new,) = lf.rises(base, lf.long_functions(self.found(a=50, b=45, c=41)))
-        self.assertIn('long_functions: 3 over 40 code lines, above the 2', new)
-        self.assertIn('new: c (lisp/ui/a.el:96)', new)
+        self.assertIn('long_functions: lisp/ui/a.el:96: c is new at 41 code lines, over 40', new)
+
+    def test_removing_a_long_function_does_not_pay_for_an_unrelated_one(self):
+        base = lf.long_functions(self.found(old=41))
+        tree = lf.long_functions(self.found(other=41))
+        self.assertEqual(lf.rises(base, tree), [
+            'long_functions: lisp/ui/a.el:1: other is new at 41 code lines, over 40; '
+            f'fix: split it into functions of one job, or {lf.DECLARE}'])
 
 
 class GitTest(unittest.TestCase):

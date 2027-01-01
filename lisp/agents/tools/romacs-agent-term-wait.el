@@ -220,7 +220,7 @@ Keep one extra boundary for the optional trailing newline."
 
 (defun romacs-agent-term-read-snapshot (buffer source lines)
   "Read terminal BUFFER text according to SOURCE and line limit LINES.
-Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
+Returns a plist `(:text STR :note STR-OR-NIL)'."
   (with-current-buffer buffer
     (save-restriction
       (widen)
@@ -238,7 +238,7 @@ Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
                             (buffer-substring-no-properties (car bounds) (cdr bounds))
                           (setq note "No OSC 133 command output marks recorded yet")
                           ""))))))
-        (list :text text :lines (romacs-agent-term-wait--line-count text) :note note)))))
+        (list :text text :note note)))))
 
 ;;;; Watch parsing, matching and answer shaping
 

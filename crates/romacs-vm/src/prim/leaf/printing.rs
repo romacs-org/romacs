@@ -139,7 +139,7 @@ impl Leaf<'_> {
         }
     }
 
-    fn print_buffer(&self, stream: Value) -> std::result::Result<Option<Value>, Fault> {
+    pub(crate) fn print_buffer(&self, stream: Value) -> std::result::Result<Option<Value>, Fault> {
         let buffer = match self.vm.object_if(stream) {
             Some(data::Object::Marker(marker)) => {
                 if marker.buffer == Value::NIL {
@@ -188,6 +188,9 @@ impl Leaf<'_> {
     /// `insert` does; its `signal_after_change` runs even for empty TEXT.
     pub(crate) fn print_runs_lisp(&mut self, text: Value, stream: Value) -> std::result::Result<bool, Fault> {
         let buffer = self.print_buffer(stream)?.unwrap();
+        if self.kind(buffer) == Kind::ByteBuffer {
+            self.check_byte_text(text)?;
+        }
         let current = self.current_buffer()?;
         self.vm.set_buffer_cell(buffer);
         let runs = self.insertion_runs_lisp(text, stream);
@@ -203,6 +206,8 @@ impl Leaf<'_> {
             if at < begv || at > zv {
                 return Err(Fault::Error("Marker is outside the accessible part of the buffer".into()));
             }
+            // The Lisp path clips point, so check the marker before choosing it.
+            if !self.buffer_multibyte()? { return Ok(true); }
             at
         } else { point };
         if self.string_view(text)?.bytes().is_empty() { return self.vm.after_change_runs(false, false); }
@@ -263,9 +268,7 @@ impl Leaf<'_> {
         let hooks = self.intern("inhibit-modification-hooks");
         let multibyte = self.buffer_multibyte()?;
         let bytes = if !multibyte && view.is_multibyte() {
-            // A raw-byte character goes in as its byte (CHAR_TO_BYTE8).
-            view.chars().map(|code| u8::try_from(code.checked_sub(crate::lstring::BYTE8_OFFSET).unwrap_or(code))
-                .map_err(|_| Fault::NotUnicode(text))).collect::<std::result::Result<Vec<_>, _>>()?
+            view.chars().map(crate::insdel::text_octet).collect::<crate::Result<Vec<_>>>().map_err(Fault::Error)?
         } else { view.bytes().to_vec() };
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         let buffer = self.current_buffer()?;

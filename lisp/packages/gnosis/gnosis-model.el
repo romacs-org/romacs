@@ -731,18 +731,17 @@ A version 2 scene's authored targets come first, then an object target
 for each mesh that no authored whole-object target covers and whose ID
 no authored target holds, so every structure stays nameable."
   (let ((authored (gnosis-model--authored-targets scene)))
-    (append authored
-            (and (equal (alist-get 'version scene) 2)
-                 (mapcar #'gnosis-model--object-target
-                         (seq-remove
-                          (lambda (o)
-                            (let ((id (alist-get 'id o)))
-                              (seq-some (lambda (target)
-                                          (or (equal id (alist-get 'id target))
-                                              (and (equal id (alist-get 'mesh target))
-                                                   (equal "object" (alist-get 'kind target)))))
-                                        authored)))
-                          (alist-get 'objects scene)))))))
+    (if (not (equal (alist-get 'version scene) 2)) authored
+      (let ((covered (make-hash-table :test #'equal)))
+        (dolist (target authored)
+          (puthash (alist-get 'id target) t covered)
+          (when (equal "object" (alist-get 'kind target))
+            (puthash (alist-get 'mesh target) t covered)))
+        (append authored
+                (mapcar #'gnosis-model--object-target
+                        (seq-remove (lambda (object)
+                                      (gethash (alist-get 'id object) covered))
+                                    (alist-get 'objects scene))))))))
 
 (defun gnosis-model-target (scene id)
   "Return target ID from validated SCENE or signal an error."

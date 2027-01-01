@@ -21,30 +21,22 @@ impl RemoteManager {
         }
     }
 
-    /// Have the host of the files CHANGED do OP, which changes them.
-    fn change(&self, op: Request, changed: &[&RemotePath], quit: &mut Quit<'_>) -> Result<(), RpcError> {
-        let Some(remote) = changed.first() else { return Ok(()) };
-        let conn = self.get_or_connect(remote, quit)?;
-        let done = conn.ask(op, quit);
-        // On an error too: after a quit it may well have been done.
-        let mut cache = lock(&conn.cache);
-        for path in changed {
-            cache.invalidate_path(&path.localname);
-        }
-        done.map(drop)
+    /// Have the host of REMOTE do OP, which changes files there.
+    fn change(&self, op: Request, remote: &RemotePath, quit: &mut Quit<'_>) -> Result<(), RpcError> {
+        self.get_or_connect(remote, quit)?.ask(op, quit).map(drop)
     }
 
     pub fn mkdir(&self, remote: &RemotePath, parents: bool, mode: Option<u32>, quit: &mut Quit<'_>) -> Result<(), RpcError> {
-        self.change(Request::Mkdir { path: remote.localname.clone(), parents, mode }, &[remote], quit)
+        self.change(Request::Mkdir { path: remote.localname.clone(), parents, mode }, remote, quit)
     }
 
     pub fn remove(&self, remote: &RemotePath, recursive: bool, is_dir: bool, quit: &mut Quit<'_>) -> Result<(), RpcError> {
-        self.change(Request::Remove { path: remote.localname.clone(), recursive, is_dir }, &[remote], quit)
+        self.change(Request::Remove { path: remote.localname.clone(), recursive, is_dir }, remote, quit)
     }
 
     pub fn rename(&self, from: &RemotePath, to: &RemotePath, replace: bool, quit: &mut Quit<'_>) -> Result<(), RpcError> {
         let op = Request::Rename { from: from.localname.clone(), to: to.localname.clone(), replace };
-        self.change(op, &[from, to], quit)
+        self.change(op, from, quit)
     }
 
     pub fn copy(
@@ -56,22 +48,21 @@ impl RemoteManager {
         quit: &mut Quit<'_>,
     ) -> Result<(), RpcError> {
         let op = Request::Copy { from: from.localname.clone(), to: to.localname.clone(), replace, preserve_time };
-        self.change(op, &[to], quit)
+        self.change(op, to, quit)
     }
 
     pub fn symlink(&self, target: &str, link: &RemotePath, replace: bool, quit: &mut Quit<'_>) -> Result<(), RpcError> {
         let op = Request::Symlink { target: target.to_owned(), link_path: link.localname.clone(), replace };
-        self.change(op, &[link], quit)
+        self.change(op, link, quit)
     }
 
     pub fn hard_link(&self, target: &str, link: &RemotePath, replace: bool, quit: &mut Quit<'_>) -> Result<(), RpcError> {
         let op = Request::HardLink { target: target.to_owned(), link_path: link.localname.clone(), replace };
-        // What is cached of TARGET holds only while it has a single name.
-        self.change(op, &[link, &link.with_localname(target)], quit)
+        self.change(op, link, quit)
     }
 
     pub fn set_modes(&self, remote: &RemotePath, mode: u32, quit: &mut Quit<'_>) -> Result<(), RpcError> {
-        self.change(Request::SetModes { path: remote.localname.clone(), mode }, &[remote], quit)
+        self.change(Request::SetModes { path: remote.localname.clone(), mode }, remote, quit)
     }
 
     pub fn set_times(
@@ -84,7 +75,7 @@ impl RemoteManager {
         quit: &mut Quit<'_>,
     ) -> Result<(), RpcError> {
         let path = remote.localname.clone();
-        self.change(Request::SetTimes { path, atime_sec, atime_nsec, mtime_sec, mtime_nsec }, &[remote], quit)
+        self.change(Request::SetTimes { path, atime_sec, atime_nsec, mtime_sec, mtime_nsec }, remote, quit)
     }
 
     pub fn resolve_exec_path(&self, remote: &RemotePath, extra: Vec<String>, quit: &mut Quit<'_>) -> Result<Vec<String>, RpcError> {

@@ -2171,9 +2171,14 @@ and Eglot will set this variable automatically.")
       (let ((goal-byte (+ bol-bytes n)))
         (goto-char bol)
         (while (and (< (position-bytes (point)) goal-byte) (< (point) eol))
-          ;; raw bytes take 2 bytes in the buffer
-          (when (>= (char-after) #x3fff80) (setq goal-byte (1+ goal-byte)))
-          (forward-char 1))))
+          (skip-chars-forward "\0-\x3fff7f"
+                              (min eol (or (and (fixnump goal-byte)
+                                                (byte-to-position goal-byte))
+                                           eol)))
+          (when (and (< (position-bytes (point)) goal-byte) (< (point) eol))
+            ;; raw bytes take 2 bytes in the buffer
+            (when (>= (char-after) #x3fff80) (setq goal-byte (1+ goal-byte)))
+            (forward-char 1)))))
     (point)))
 
 (defun eglot-move-to-utf-16-linepos (n)

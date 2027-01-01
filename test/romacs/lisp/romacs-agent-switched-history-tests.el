@@ -137,6 +137,104 @@ its journal holds, though that begins past record 1; Claude's come before."
     (list (romacs-agent-switched-tests--rows text)
           (gethash (list (romacs-agent-harness session) "unreadable") romacs-agent--audit-counts 0))))
 
+(defun romacs-agent-switched-tests--switch (session harness native)
+  "Apply the renewal before committing HARNESS and NATIVE, as a host does."
+  (let ((target (list :provider (symbol-name harness) :harness harness)))
+    (romacs-agent--apply-renewed-event session (list :harness harness :to native))
+    (romacs-agent-renew--commit-switch session target native)
+    (romacs-agent-renew--switch-to session target)
+    (romacs-agent--manifest session nil)))
+
+(defun romacs-agent-switched-tests--refused (dir)
+  "Leave the journal of a failed Antigravity sign-in and switch in DIR."
+  (let ((records
+         (list (list "note" (romacs-mcp--object "type" "run" "harness" "agy"))
+               (list "in" (romacs-agent--agy-initialize 1)) (list "written" 2)
+               (list "out" (romacs-mcp--object "id" "initialize:1" "result" (romacs-mcp--object "protocolVersion" 1)))
+               (list "in" (romacs-agent--agy-request "session/new" 2 (romacs-mcp--object "cwd" dir "mcpServers" [])))
+               (list "written" 5)
+               (list "out" (romacs-mcp--object "id" "session/new:2" "error" (romacs-mcp--object "code" -32000)))
+               (list "exit" 1)
+               (list "note" (romacs-mcp--object "type" "renew" "from" "first" "to" :null "harness" "codex")))))
+    (with-temp-file (expand-file-name "journal.jsonl" dir)
+      (cl-loop for (key value) in records for seq from 1 do
+               (insert (json-serialize (romacs-mcp--object key value "seq" seq "t" 1.0)) "\n")))))
+
+(defun romacs-agent-switched-tests--late-note (dir saved)
+  "Reopen SAVED after a notes-only host replaced the ring host in DIR."
+  (romacs-agent--write-json (expand-file-name "status.json" dir)
+                            (romacs-mcp--object "state" "idle" "seq" 40 "doneSeq" 30))
+  (romacs-agent--write-json (expand-file-name "host.json" dir) (romacs-mcp--object "notesOnly" t))
+  (let ((note (romacs-mcp--object "type" "resume" "state" "cancelled")))
+    (write-region (concat (json-serialize (romacs-mcp--object "seq" 41 "t" 2.0 "note" note)) "\n")
+                  nil (expand-file-name "journal.jsonl" dir) t 'silent))
+  (let ((session (romacs-agent--of-manifest dir saved))
+        (romacs-agent-loaded-functions nil))
+    (romacs-agent--load-rest session saved)
+    (should-not (romacs-agent-renewing session))
+    (should (eq (romacs-agent-harness session) 'codex))
+    (should (equal (romacs-agent-harness-session session) "thread"))
+    (should (equal (romacs-agent-switched-tests--rows (romacs-agent-switched-tests--remote session 41))
+                   '("Turn 1")))))
+
+(ert-deftest romacs-agent-switched-before-first-id ()
+  "The first Codex conversation survives an earlier harness failing to start."
+  (dolist (start '(claude agy))
+    (let* ((dir (make-temp-file "ring-first-id" t))
+           (file (expand-file-name "manifest.json" dir))
+           (log (expand-file-name "sessions/2027/01/01/rollout-test-thread.jsonl" dir))
+           (romacs-agent-providers (list (cons "codex" dir)))
+           (session (romacs-agent--make :id "first" :dir dir :cwd dir :harness start
+                                        :provider (symbol-name start) :state 'ended))
+           (romacs-agent-log--chats (make-hash-table :test #'equal)))
+      (unwind-protect
+          (progn
+            (make-directory (file-name-directory log) t)
+            (with-temp-file log
+              (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Turn 1\"}}\n"))
+            (romacs-agent--manifest session nil)
+            (when (eq start 'agy) (romacs-agent-switched-tests--refused dir))
+            (romacs-agent-switched-tests--switch session 'codex nil)
+            (romacs-agent--write-json (expand-file-name "host.json" dir) (romacs-mcp--object "ring" t))
+            (romacs-agent--apply-session-event session '(:harness-session "thread"))
+            (let ((saved (romacs-agent--read-json file)))
+              (should (equal (gethash "harnessSession" saved) "thread"))
+              (should (equal (gethash "id" (aref (gethash "segments" saved) 0)) "thread"))
+              (dolist (reader '(chat task remote))
+                (let ((restored (romacs-agent--of-manifest dir saved)))
+                  (should (equal (if (eq reader 'remote)
+                                     (romacs-agent-switched-tests--rows (romacs-agent-switched-tests--remote restored 40))
+                                   (car (romacs-agent-switched-tests--read restored reader)))
+                                 '("Turn 1")))))
+              (when (eq start 'agy) (romacs-agent-switched-tests--late-note dir saved))
+              ;; Older writers kept only the id. Never displace an ambiguous journal.
+              (remhash "segments" saved)
+              (romacs-agent--write-json file saved)
+              (let ((restored (romacs-agent--of-manifest dir saved)))
+                (if (eq start 'agy)
+                    (should-not (romacs-agent--derive-legacy-segments restored))
+                  (should (equal (car (romacs-agent-switched-tests--read restored 'chat)) '("Turn 1")))))))
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-switched-twice-before-first-id ()
+  "The preallocated Claude id must never be assigned to Codex."
+  (dolist (start '(codex claude))
+    (let* ((dir (make-temp-file "switch-twice" t))
+           (romacs-agent-providers (list (cons "codex" dir) (cons "claude" dir)))
+           (session (romacs-agent--make :id "first" :dir dir :cwd dir :harness start
+                                        :provider (symbol-name start) :state 'ended)))
+      (unwind-protect
+          (progn
+            (romacs-agent--manifest session nil)
+            (romacs-agent--write-json (expand-file-name "host.json" dir) (romacs-mcp--object "ring" t))
+            (when (eq start 'claude) (romacs-agent-switched-tests--switch session 'codex nil))
+            (romacs-agent-switched-tests--switch session 'claude "new-id")
+            (let ((segments (gethash "segments" (romacs-agent--manifest-of session))))
+              (should (= (length segments) 1))
+              (should (equal (gethash "harness" (aref segments 0)) "claude"))
+              (should (equal (gethash "id" (aref segments 0)) "new-id"))))
+        (delete-directory dir t)))))
+
 (defun romacs-agent-switched-tests--runs (root harness bad state)
   "Write three HARNESS logs under ROOT with BAD in STATE, returning their session."
   (let ((session (romacs-agent--make :id "neighbours" :harness harness :config-dir root

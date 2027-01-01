@@ -7,8 +7,10 @@
 ;; chat, whatever owns it) without disturbing what they are looking at.  They
 ;; need not go to the end of the buffer to type.  Opening it, typing, growing
 ;; and hiding it leave the owner's window where its reader put it: same text,
-;; same point.  Only a window already at the end stays at the end.  An owner
-;; may move its window once the input is sent, never because of a key in it.
+;; same point.  So does sending.  Only a window already at the end stays at
+;; the end.  Code that moves a reader's point from here is a bug.
+;; A module that makes an input adds itself to romacs-input-stays-tests.el,
+;; which holds it to this.
 ;;
 ;; Public entry point for window-anchored floating glass inputs (doc/ui.org).
 ;; Re-exports `romacs-input-core' (faces, pure geometry/formatting) and

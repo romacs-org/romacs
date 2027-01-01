@@ -4913,28 +4913,21 @@ as belonging to the node that ends before POS (by subtracting 1 from POS)."
 ;;; Activating tree-sitter
 
 (defun treesit-ready-p (language &optional quiet)
-  "Check whether tree-sitter is ready to be used for LANGUAGE.
+  "Return non-nil if tree-sitter can use LANGUAGE in the current buffer.
+LANGUAGE is a language symbol or list of symbols.  An empty list
+checks only tree-sitter and the buffer, before installing grammars.
+The buffer must be multibyte and within `treesit-max-buffer-size'.
 
-LANGUAGE is the language symbol to check for availability.
-It can also be a list of language symbols.
-
-It checks that tree-sitter available, the language(s) grammar are
-available, and the current buffer's size isn't too
-large (`treesit-max-buffer-size').
-
-If tree-sitter is not ready, emit a warning and return nil.  If
-the user has chosen to activate tree-sitter for LANGUAGE and
-tree-sitter is ready, return non-nil.  If QUIET is t, don't emit
-a warning in either case; if quiet is `message', display a message
-instead of emitting a warning."
-  (let ((language-list (if (consp language)
-                           language
-                         (list language)))
+Otherwise return nil and emit a warning.  If QUIET is `message',
+display a message instead.  If QUIET is t, stay silent."
+  (let ((language-list (if (listp language) language (list language)))
         msg)
-    ;; Check for each condition and set MSG.
     (catch 'term
       (when (not (treesit-available-p))
         (setq msg "tree-sitter library is not available or failed to load")
+        (throw 'term nil))
+      (unless enable-multibyte-characters
+        (setq msg "the current buffer is unibyte")
         (throw 'term nil))
       (when (> (position-bytes (max (point-min) (1- (point-max))))
                treesit-max-buffer-size)
@@ -4951,7 +4944,6 @@ instead of emitting a warning."
                                        (cdr err))
                                " ")))
             (throw 'term nil)))))
-    ;; Decide if all conditions met and whether emit a warning.
     (if (not msg)
         t
       (setq msg (concat "Cannot activate tree-sitter, because " msg))

@@ -1,6 +1,7 @@
 //! The structural query compiler and matcher for tree-sitter grammars.
 mod analysis;
 mod compile;
+mod decisions;
 mod execute;
 mod ffi;
 mod model;
@@ -49,7 +50,8 @@ impl Query {
     }
 
     /// Whether SOURCE compiles for LANGUAGE to the same program, or the same
-    /// error, with GRAPHS as without.
+    /// error, with GRAPHS's tables as without, and with the decisions GRAPHS
+    /// holds, written and read back.
     #[cfg(feature = "test-hooks")]
     pub(crate) fn sharing_agrees(language: &Language, source: &[u8], graphs: &mut GrammarGraphs) -> bool {
         if !Self::readable(language) {
@@ -57,9 +59,13 @@ impl Query {
         }
         let grammar = CGrammar::new(language.binding());
         // REENTRY(compile, clean): the tree-sitter compiler uses only query bytes and grammar tables
-        let shared = compile::compile(source, &grammar, Some(graphs));
+        let alone = compile::compile(source, &grammar, None);
+        let decided = std::mem::take(&mut graphs.decisions).encode();
         // REENTRY(compile, clean): the tree-sitter compiler uses only query bytes and grammar tables
-        shared == compile::compile(source, &grammar, None)
+        let shared = compile::compile(source, &grammar, Some(graphs));
+        graphs.decisions = decisions::Decisions::decode(&decided).0;
+        // REENTRY(compile, clean): the tree-sitter compiler uses only query bytes and grammar tables
+        shared == alone && compile::compile(source, &grammar, Some(graphs)) == alone
     }
 
     /// What compiling JOINED gives, made from PARTS, each a query compiled

@@ -92,6 +92,20 @@ its checkpoint directory its own."
     (should (equal (rcb--saved) "first"))
     (should (equal (rcb--files) (list (file-name-nondirectory romacs-checkpoint--file))))))
 
+(ert-deftest romacs-checkpoint-background-hold-replaces-a-pending-namesake ()
+  (rcb--with
+    (should (eq (plist-get (romacs-checkpoint-now t) :status) 'writing))
+    (let ((id (with-current-buffer rcb-draft (warm-restart--buffer-id))))
+      (with-current-buffer rcb-draft (set-buffer-modified-p nil))
+      (kill-buffer rcb-draft)
+      (setq rcb-draft (generate-new-buffer "rcb-draft"))
+      (rcb--type "other")
+      (with-current-buffer rcb-draft (warm-restart--take-id id)))
+    (should (equal (nth 2 romacs-checkpoint--writing)
+                   (romacs-checkpoint--keys (plist-get (romacs-checkpoint--scan) :entries))))
+    (should (romacs-checkpoint--hold (list rcb-draft)))
+    (should (equal (rcb--saved) "other"))))
+
 (ert-deftest romacs-checkpoint-background-an-exit-waits-and-writes-the-newest-text ()
   (rcb--with
     (rcb--on-a-slow-disk

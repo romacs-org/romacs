@@ -101,32 +101,69 @@ Consult the package alist after activation, which can run package code."
            unless (equal dir (and desc (package-desc-dir desc)))
            collect dir))
 
+(defun romacs-package--failures (name function &rest args)
+  "Call FUNCTION on ARGS: nil, or a list of how NAME failed if it signals an error.
+A quit goes on to the caller."
+  (condition-case err (progn (apply function args) nil)
+    (error (list (format "%s: %s" name (error-message-string err))))))
+
+(defun romacs-package--read-descriptors ()
+  "Read the installed packages again, or leave `package-alist' as it was.
+A list cut short would pass for packages removed, now and the next time."
+  (let ((before package-alist) (whole nil))
+    (setq package-alist nil)
+    (unwind-protect (progn (package-load-all-descriptors) (setq whole t))
+      (unless whole (setq package-alist before)))))
+
+(defun romacs-package--infer-selected ()
+  "Infer a migrated installation's selection, without creating its file.
+Autoremove can run before a menu status lookup infers it."
+  (when (and package-alist (null package-selected-packages)
+             (not (file-exists-p (romacs-package--selected-file))))
+    (setq package-selected-packages (package--find-non-dependencies))))
+
+(defun romacs-package--activate (desc old)
+  "Activate DESC, then load from it what was loaded from the directory OLD, if any."
+  (unless (package-activate-1 desc nil t)
+    (error "Could not be activated"))
+  (when old (romacs-package--reload old desc)))
+
+(defun romacs-package--take-installed (before)
+  "Activate what changed since BEFORE, names with their last directories.
+Return what failed.  One package's error leaves the others to go on."
+  (nconc
+   (romacs-package--failures "Selected packages" #'romacs-package--infer-selected)
+   (cl-loop for (desc . old) in (romacs-package--activations before package-alist)
+            nconc (romacs-package--failures (package-desc-name desc)
+                                            #'romacs-package--activate desc old))
+   (dolist (dir (romacs-package--obsolete-dirs before package-alist))
+     (setq load-path (delete (directory-file-name dir)
+                             (delete (file-name-as-directory dir) load-path))))))
+
+(defun romacs-package--refresh-menu ()
+  "Show in an open package menu the lists just read.
+With no archive contents, counting the upgrades would fetch them."
+  (package-menu--post-refresh)
+  (when package-archive-contents (package-menu--set-mode-line-format)))
+
 (defun romacs-package--settled (&optional changes)
   "The session takes in what a worker left on disk: the descriptors and the
 archives' contents, and CHANGES to the selected packages, as (ADDED . REMOVED).
 A package with a new directory activates and loads from it what the old one had
-loaded; a directory gone leaves `load-path'."
-  (let ((before (cl-loop for (name desc) in package-alist
-                         collect (cons name (package-desc-dir desc)))))
-    (when (or (car changes) (cdr changes))
-      (romacs-package--save-selected
-       (romacs-package--merge-selection package-selected-packages changes)))
-    (setq package-alist nil)
-    (package-read-all-archive-contents)
-    (package-load-all-descriptors)
-    ;; Autoremove can run before a menu status lookup infers the selection.
-    ;; For a migrated installation, infer it without creating a selection file.
-    (when (and package-alist (null package-selected-packages)
-               (not (file-exists-p (romacs-package--selected-file))))
-      (setq package-selected-packages (package--find-non-dependencies)))
-    (pcase-dolist (`(,desc . ,old) (romacs-package--activations before package-alist))
-      (package-activate-1 desc nil t)
-      (when old (romacs-package--reload old desc)))
-    (dolist (dir (romacs-package--obsolete-dirs before package-alist))
-      (setq load-path (delete (directory-file-name dir)
-                              (delete (file-name-as-directory dir) load-path))))
-    (package-menu--post-refresh)
-    (package-menu--set-mode-line-format)))
+loaded; a directory gone leaves `load-path'.  Return what failed, as strings."
+  (let* ((before (cl-loop for (name desc) in package-alist
+                          collect (cons name (package-desc-dir desc))))
+         (unsaved (when (or (car changes) (cdr changes))
+                    (romacs-package--failures
+                     "Selected packages" #'romacs-package--save-selected
+                     (romacs-package--merge-selection package-selected-packages changes))))
+         (unlisted (romacs-package--failures "Package lists" #'package-read-all-archive-contents))
+         (unread (romacs-package--failures "Installed packages" #'romacs-package--read-descriptors)))
+    (append unsaved unlisted unread
+            (unless unread (romacs-package--take-installed before))
+            ;; The menu reads a missing list itself: a part of one, or a new fetch.
+            (unless (or unlisted unread)
+              (romacs-package--failures "Package menu" #'romacs-package--refresh-menu)))))
 
 (defun romacs-package--crossing (argument)
   "Encode descriptors in ARGUMENT by name, version and directory or archive."
@@ -208,10 +245,12 @@ toast that outlasts their typing."
 the package directory and the selected list.")
 
 (defvar romacs-package--running nil
-  "A worker future, `review' during a foreground job, or nil.")
+  "A worker's future until the session has settled it, `review' during a
+foreground job, or nil.")
 
 (defun romacs-package--next ()
-  "Start the next waiting job, unless one is running."
+  "Start the next waiting job, unless one is running.
+An error in starting it, or in a foreground job, is the caller's."
   (when (and romacs-package--queue (not romacs-package--running))
     (pcase-let ((`(,command ,prefix ,original ,policy . ,args) (pop romacs-package--queue)))
       ;; Only package-unpack knows which dependencies need review.  Give
@@ -222,29 +261,46 @@ the package directory and the selected list.")
                 (package-review-policy (or policy package-review-policy)))
             (setq romacs-package--running 'review)
             (unwind-protect (apply original args)
-              (setq romacs-package--running nil)
-              (romacs-package--next)))
+              (setq romacs-package--running nil)))
         (setq romacs-package--running (romacs-package--spawn command args prefix))
         (isolate-on-done romacs-package--running
                          (lambda (done) (romacs-package--finish done command args)))))))
 
+(defun romacs-package--failed-message (command args failures)
+  "What the session says when COMMAND on ARGS ended with FAILURES, strings."
+  (format "%s failed: %s" (cond ((eq command 'package-menu--perform-transaction) "Package transaction")
+                                (args (romacs-package--subject (car args)))
+                                (t command))
+          (string-join failures "; ")))
+
+(defun romacs-package--advance ()
+  "Go on to the next waiting job after one ended.
+Whoever asked for it is gone: its error is reported, and the job after it
+starts, as it does when a foreground job quits."
+  (when (and romacs-package--queue (not romacs-package--running))
+    (let ((job (car romacs-package--queue)))
+      (unwind-protect
+          (condition-case err (romacs-package--next)
+            (error (romacs-package--notify
+                    (romacs-package--failed-message (car job) (nthcdr 4 job)
+                                                    (list (error-message-string err)))
+                    'error)))
+        (romacs-package--advance)))))
+
 (defun romacs-package--finish (done command args)
   "DONE, the future of COMMAND on ARGS, ended: take in the disk, whatever it
-left, and say how it went."
-  (setq romacs-package--running nil)
-  (condition-case err
-      (let ((changes (isolate-await done)))
-        (romacs-package--settled changes)
-        (romacs-package--notify (romacs-package--done-message command args)))
-    (error
-     (ignore-errors (romacs-package--settled))
-     (romacs-package--notify
-      (format "%s failed: %s" (cond ((eq command 'package-menu--perform-transaction) "Package transaction")
-                                    (args (romacs-package--subject (car args)))
-                                    (t command))
-              (error-message-string err))
-      'error)))
-  (romacs-package--next))
+left, and say how it went.  The next job starts after that, or after a quit:
+DONE stays `romacs-package--running' while packages load, as they can wait."
+  (unwind-protect
+      (let* ((changes nil)
+             (failed (condition-case err (ignore (setq changes (isolate-await done)))
+                       (error (list (error-message-string err)))))
+             (failures (append failed (romacs-package--settled changes))))
+        (if failures
+            (romacs-package--notify (romacs-package--failed-message command args failures) 'error)
+          (romacs-package--notify (romacs-package--done-message command args))))
+    (setq romacs-package--running nil)
+    (romacs-package--advance)))
 
 (defun romacs-package--session-p ()
   "Whether this is a running session's main VM, where a worker can take a job."
@@ -267,7 +323,8 @@ left, and say how it went."
     (setq romacs-package--queue
           (append romacs-package--queue
                   (list (cl-list* command current-prefix-arg original package-review-policy args))))
-    (romacs-package--next)
+    (unwind-protect (romacs-package--next)
+      (romacs-package--advance))
     ;; A nil return tells the menu to report success and count orphans now.
     (and (eq command 'package-menu--perform-transaction)
          romacs-package--running 'pending)))
@@ -295,7 +352,8 @@ worker, whose errors are the caller's, and goes on when it has them."
     (unless package--initialized (package-initialize))
     (unless package-archive-contents
       (message "Fetching the package lists...")
-      (romacs-package--settled (isolate-await (romacs-package--refresh)))))
+      (when-let* ((failures (romacs-package--settled (isolate-await (romacs-package--refresh)))))
+        (error "%s" (string-join failures "; ")))))
   (funcall original))
 
 ;;;; The menu's columns

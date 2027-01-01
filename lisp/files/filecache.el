@@ -280,37 +280,80 @@ files in each directory, not to the directory list itself."
   "Add FILES (a list of file names) to the file cache.
 If called interactively, read the file names one by one."
   (interactive (list (file-cache--read-list t "Add")))
-  (dolist (f files)
-    (file-cache-add-file f))
+  (file-cache--add-files files)
   (let ((n (length files)))
     (message "Filecache: cached %d file name%s."
 	     n (if (= n 1) "" "s"))))
 
-;; Workhorse function
+;; Adding has two steps.  A file check can wait and let another turn change
+;; the cache, so nothing read from the cache is kept across one: first every
+;; file is checked, then all of them are added without a file call between.
+
+(defun file-cache--entry (file)
+  "Return a new cache entry (NAME DIRECTORY) for FILE.
+Signal an error if FILE does not exist."
+  (let ((true-name (file-truename file)))
+    (unless (file-exists-p true-name)
+      (error "Filecache: file %s does not exist" true-name))
+    (list (file-name-nondirectory true-name)
+          (file-name-directory true-name))))
+
+(defun file-cache--merge-entry (new old)
+  "Add NEW, an entry for one file, to the cache.
+OLD is the entry the cache has for that name, or nil.
+Return nil if OLD already has the directory of NEW."
+  (cond ((null old) (push new file-cache-alist))
+        ((not (member (cadr new) (cdr old)))
+         (setcdr old (cons (cadr new) (cdr old))))))
+
+(defun file-cache--index ()
+  "Return a hash table from each name in the cache to its first entry."
+  (let ((index (make-hash-table :test #'equal)))
+    (dolist (entry file-cache-alist index)
+      ;; `assoc-string' finds a unibyte name by its multibyte spelling.
+      (let ((name (string-to-multibyte (car entry))))
+        (unless (gethash name index)
+          (puthash name entry index))))))
+
+(defun file-cache--merge-entries (entries)
+  "Add ENTRIES, each for one file, to the cache."
+  ;; Building the index costs about as much as ten lookups without it.
+  (let ((index (and (length> entries 10)
+                    (not file-cache-ignore-case)
+                    (file-cache--index))))
+    (dolist (new entries)
+      (let* ((name (string-to-multibyte (car new)))
+             (old (if index
+                      (gethash name index)
+                    (assoc-string name file-cache-alist
+                                  file-cache-ignore-case))))
+        (file-cache--merge-entry new old)
+        (when (and index (null old))
+          (puthash name new index))))))
+
+(defun file-cache--add-files (files &optional skip-p)
+  "Add FILES to the cache, except those for which SKIP-P returns non-nil.
+If a file check fails or is quit, still add the files before it."
+  (let (entries)
+    (unwind-protect
+        (dolist (file files)
+          (unless (and skip-p (funcall skip-p file))
+            (push (file-cache--entry file) entries)))
+      (file-cache--merge-entries (nreverse entries)))))
 
 ;;;###autoload
 (defun file-cache-add-file (file)
   "Add FILE to the file cache."
   (interactive "fAdd File: ")
-  (setq file (file-truename file))
-  (unless (file-exists-p file)
-    (error "Filecache: file %s does not exist" file))
-  (let* ((file-name (file-name-nondirectory file))
-	 (dir-name  (file-name-directory file))
-	 (the-entry (assoc-string file-name file-cache-alist
-				  file-cache-ignore-case)))
-    (cond ((null the-entry)
-	   ;; If the entry wasn't in the cache, add it.
-	   (push (list file-name dir-name) file-cache-alist)
-	   (if (called-interactively-p 'interactive)
-	       (message "Filecache: cached file name %s." file)))
-	  ((not (member dir-name (cdr the-entry)))
-	   (setcdr the-entry (cons dir-name (cdr the-entry)))
-	   (if (called-interactively-p 'interactive)
-	       (message "Filecache: cached file name %s." file)))
-	  (t
-	   (if (called-interactively-p 'interactive)
-	       (message "Filecache: %s is already cached." file))))))
+  (let* ((new (file-cache--entry file))
+         (added (file-cache--merge-entry
+                 new (assoc-string (car new) file-cache-alist
+                                   file-cache-ignore-case))))
+    (if (called-interactively-p 'interactive)
+        (message (if added
+                     "Filecache: cached file name %s."
+                   "Filecache: %s is already cached.")
+                 (concat (cadr new) (car new))))))
 
 ;;;###autoload
 (defun file-cache-add-directory-using-find (directory)
@@ -342,16 +385,15 @@ If the optional REGEXP argument is non-nil, only files which match it
 will be added to the cache.  Note that the REGEXP is applied to the
 files in each directory, not to the directory list itself."
   (interactive "DAdd directory: ")
-  (mapcar
+  (file-cache--add-files
+   (find-lisp-find-files dir (or regexp "^"))
    (lambda (file)
      (or (file-directory-p file)
          (let (filtered)
            (dolist (regexp file-cache-filter-regexps)
              (and (string-match regexp file)
                   (setq filtered t)))
-           filtered)
-         (file-cache-add-file file)))
-   (find-lisp-find-files dir (or regexp "^"))))
+           filtered)))))
 
 (defun file-cache--add-from-buffer ()
   "Add any entries found in the current buffer.
@@ -361,8 +403,10 @@ or the optional REGEXP argument."
     (goto-char (point-min))
     (delete-matching-lines elt))
   (goto-char (point-min))
-  (while (re-search-forward file-cache-buffer-default-regexp nil t)
-    (file-cache-add-file (match-string-no-properties 0))))
+  (let (files)
+    (while (re-search-forward file-cache-buffer-default-regexp nil t)
+      (push (match-string-no-properties 0) files))
+    (file-cache--add-files (nreverse files))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Functions to delete from the cache
@@ -400,11 +444,12 @@ message reporting the number of file names deleted."
 (defun file-cache-delete-file-regexp (regexp)
   "Delete files matching REGEXP from the file cache."
   (interactive "sRegexp: ")
-  (let ((delete-list))
-    (dolist (elt file-cache-alist)
-      (and (string-match regexp (car elt))
-           (push (car elt) delete-list)))
-    (file-cache-delete-file-list delete-list)))
+  (let (kept)
+    (dolist (entry file-cache-alist)
+      (unless (string-match regexp (car entry))
+        (push entry kept)))
+    (setq file-cache-alist (nreverse kept))
+    nil))
 
 (defun file-cache-delete-directory (directory)
   "Delete DIRECTORY from the file cache."

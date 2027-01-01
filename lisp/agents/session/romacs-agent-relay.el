@@ -292,24 +292,24 @@ and that nothing answers at."
 
 (defun romacs-agent--supervisor-listens-p (session)
   "Whether SESSION's supervisor answers at its socket, as a server's load
-of its record asks.  A socket of this user's nothing answers at is one an
-ended supervisor left (a unit stop ends it before it removes its socket):
-it is dead, and removed, so SESSION and every later start load from what
-it kept, as with no socket, instead of replaying its whole journal each
-time.  One a supervisor starting now has bound there since it was looked
-at is another file, and stays.  A session whose attachment just ended
-looks again by the socket's presence (`romacs-agent--reattach-later'): its
-supervisor may be starting again."
+of its record asks.  A socket of this user's that refuses a connection is
+one an ended supervisor left (a unit stop ends it before it removes its
+socket): it is dead, and removed, so SESSION and every later start load
+from what it kept, as with no socket, instead of replaying its whole
+journal each time.  Any other failure, such as no descriptor left to probe
+with, proves no death, and the socket stays.  So does one a supervisor
+starting now has bound there since it was looked at: it is another file.
+A session whose attachment just ended looks again by the socket's presence
+\(`romacs-agent--reattach-later'): its supervisor may be starting again."
   (let* ((socket (romacs-agent-host-socket session))
-         (seen (file-attributes socket 'integer)))
-    (cond ((null seen) nil)
-          ((romacs-agent--listening-p socket) t)
-          (t (let ((now (file-attributes socket 'integer)) (delete-by-moving-to-trash nil))
-               (when (and now (eql (file-attribute-inode-number now) (file-attribute-inode-number seen))
-                          (eql (file-attribute-user-id now) (user-uid))
-                          (string-prefix-p "s" (file-attribute-modes now)))
-                 (ignore-errors (delete-file socket))))
-             nil))))
+         ;; Before any probe: one bound since may refuse until it listens.
+         (seen (romacs-mcp--owned-socket-snapshot socket)))
+    (and (file-exists-p socket)
+         (or (romacs-agent--listening-p socket)
+             (ignore-errors
+               (when (equal seen (romacs-mcp--stale-socket-id socket))
+                 (romacs-mcp--delete-probed-socket socket seen))
+               nil)))))
 
 (defun romacs-agent-host-count ()
   "How many loaded sessions have a live connection to their host now.
@@ -618,9 +618,8 @@ next run takes the unit's name; at once when it ran detached."
 ;;; Segments and journal reading
 
 (defun romacs-agent--derive-legacy-segments (session)
-  "Derive exact segments for legacy SESSION from `manifest.json' and `renew' notes.
-Returns nil when SESSION switched harnesses (`startHarness' or `run' note),
-lost its conversation on rehome, or has a `renew' note with a null id."
+  "Recover known segments for legacy SESSION from its manifest and notes.
+A switched ring may retain only its current id.  Never infer earlier ids."
   (or (romacs-agent-segments session)
       (let* ((manifest (romacs-agent--manifest-of session))
              (start (or (and manifest (romacs-agent--value (gethash "startHarness" manifest)))
@@ -631,24 +630,29 @@ lost its conversation on rehome, or has a `renew' note with a null id."
                         (romacs-agent-harness session)))
              (config-dir (or (and manifest (romacs-agent--value (gethash "configDir" manifest)))
                              (romacs-agent-config-dir session)))
-             (current-id (or (and manifest (romacs-agent--value (gethash "harnessSession" manifest)))
-                             (romacs-agent-harness-session session))))
-        (when (and (not start) harness (stringp current-id) (not (string-empty-p current-id)))
-          (unless (or (cl-some (lambda (n) (eq (gethash "lost" n) t))
-                               (romacs-agent--journal-notes session "cwd"))
-                      (cl-some (lambda (n)
-                                 (let ((h (romacs-agent--value (gethash "harness" n))))
-                                   (and (stringp h) (not (eq (intern h) harness)))))
-                               (romacs-agent--journal-notes session "run")))
-            (romacs-agent--legacy-chain
-             (romacs-agent--journal-notes session "renew") harness config-dir current-id))))))
+             ;; A renewed event installs the next id before the harness changes.
+             (current-id (if harness-name (romacs-agent--value (gethash "harnessSession" manifest))
+                           (romacs-agent-harness-session session))))
+        (when (and harness (stringp current-id) (not (string-empty-p current-id)))
+          (if start
+              (when (and (romacs-agent--ring-host-p session) (zerop (romacs-agent--journal-end session)))
+                (romacs-agent--legacy-chain nil harness config-dir current-id))
+            (unless (or (cl-some (lambda (n) (eq (gethash "lost" n) t))
+                                 (romacs-agent--journal-notes session "cwd"))
+                        (cl-some (lambda (n)
+                                   (let ((h (romacs-agent--value (gethash "harness" n))))
+                                     (and (stringp h) (not (eq (intern h) harness)))))
+                                 (romacs-agent--journal-notes session "run")))
+              (romacs-agent--legacy-chain
+               (romacs-agent--journal-notes session "renew") harness config-dir current-id)))))))
 
 (defun romacs-agent--seed-segments (session)
   "Seed SESSION's segments from on-disk `manifest.json' or exact `renew' notes."
   (unless (romacs-agent-segments session)
     (when-let* ((manifest (romacs-agent--manifest-of session))
-                (seed (or (romacs-agent--segments-of (gethash "segments" manifest))
-                          (romacs-agent--derive-legacy-segments session)))
+                (seed (let ((raw (gethash "segments" manifest)))
+                        (if (vectorp raw) (romacs-agent--segments-of raw)
+                          (romacs-agent--derive-legacy-segments session))))
                 ((not (romacs-agent-segments session))))
       (romacs-agent--set-segments session seed))))
 

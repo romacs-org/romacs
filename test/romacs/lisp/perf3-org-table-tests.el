@@ -299,6 +299,63 @@
 
 ;;; 4. org-table-recalculate & org-table-sort-lines parity
 
+(ert-deftest perf3-org-table-range-preserves-copy ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "| 4 |   | red  |\n| 9 |   | blue |\n#+TBLFM: $2='(+ @1$1..@2$1);N\n")
+    (goto-char (point-min))
+    (let* (org-table-clip
+           (saved (org-table-copy-region (search-forward "red") (search-forward "blue"))))
+      (should (eq saved org-table-clip))
+      (goto-char (point-min))
+      (org-table-analyze)
+      (should (equal (org-table-get-range "@1$1..@2$1") '("4" "9")))
+      (should (eq saved org-table-clip))
+      (org-table-recalculate 'all)
+      (should (eq saved org-table-clip))
+      (goto-char (point-min))
+      (org-table-goto-column 1)
+      (org-table-paste-rectangle)
+      (should (equal (org-table-to-lisp) '(("red" "13" "red") ("blue" "13" "blue"))))
+      (should (eq saved org-table-clip))
+      (org-table-goto-column 2)
+      (org-table-cut-region (point) (point))
+      (should-not (eq saved org-table-clip))
+      (should (equal (org-trim (caar org-table-clip)) "13"))
+      (goto-char (point-min))
+      (should (equal (org-trim (org-table-get-field 2)) "")))))
+
+(ert-deftest perf3-org-table-range-without-clipboard ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+NAME: source\n| 1 |   |\n|-\n| 3 | 4 |\n")
+    (goto-char (point-min))
+    (forward-line)
+    (org-table-analyze)
+    (let ((values '("1" "" "3" "4")) org-table-clip)
+      (unwind-protect
+          (should (equal (org-table-get-range "@2$2..@1$1" nil nil t) values))
+        (org-table-remove-rectangle-highlight))
+      (should-not org-table-clip)
+      (should (equal (org-table-get-remote-range "source" "@1$1..@2$2") values))
+      (should-not org-table-clip))))
+
+(ert-deftest perf3-org-table-range-unwinds-copy ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "| a | b |\n")
+    (goto-char (point-min))
+    (org-table-analyze)
+    (let* ((saved '(("keep")))
+           (org-table-clip saved)
+           (copy (symbol-function 'org-table-copy-region)))
+      (cl-letf (((symbol-function 'org-table-copy-region)
+                 (lambda (beg end)
+                   (funcall copy beg end)
+                   (user-error "Interrupted after copying"))))
+        (should-error (org-table-get-range "$1..$2") :type 'user-error))
+      (should (eq saved org-table-clip)))))
+
 (ert-deftest perf3-org-table-recalculate-and-sort-parity ()
   "Verify `org-table-recalculate' (column & range) and `org-table-sort-lines'."
   ;; Column formulas + duplicate range target error.

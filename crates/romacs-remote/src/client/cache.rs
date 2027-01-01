@@ -3,7 +3,13 @@
 //! An answer the agent calls `watched` stays valid until a pushed
 //! `CacheInvalidate` or `CacheUnwatched`, or a local mutating RPC. Only the
 //! agent knows what it watches, so anything else expires after `soft_ttl`.
-//! An answer that a push overtook is not kept at all.
+//! An answer that a push or such an RPC overtook is not kept at all, nor any
+//! while an RPC that changes something is unanswered, given up on or not.
+//!
+//! A change made here may reach a file by another name, through a link or a
+//! linked directory, and no agent need tell. So it ends all that is known of
+//! what names lead to, and every listing, which would tell of that again. One
+//! made elsewhere may too, so a listing's word on that has no promise.
 //!
 //! The promise is about names: the agent watches the directory it read, not
 //! those above it. Renaming one of those gives the names to other files
@@ -44,14 +50,19 @@ pub struct CachedFile {
 
 pub struct RemoteCache {
     soft_ttl: Duration,
-    stats: HashMap<(String, bool), Cached<Option<FileAttr>>>,
+    /// The attributes of each name itself.
+    lstats: HashMap<String, Cached<Option<FileAttr>>>,
+    /// The attributes of what each name leads to.
+    followed: HashMap<String, Cached<Option<FileAttr>>>,
     dirs: HashMap<String, Cached<CachedDir>>,
     truenames: HashMap<String, Cached<String>>,
     probes: HashMap<String, Cached<OpenProbeResult>>,
     files: HashMap<String, Cached<CachedFile>>,
     files_bytes: usize,
-    /// How often the agent has pushed a change.
-    pushes: u64,
+    /// How often the agent has pushed a change, or the client made one.
+    changes: u64,
+    /// The calls changing something that the agent has not answered.
+    changing: HashSet<u64>,
     hits: AtomicU64,
     misses: AtomicU64,
 }
@@ -60,41 +71,64 @@ impl RemoteCache {
     pub fn new(soft_ttl: Duration) -> Self {
         Self {
             soft_ttl,
-            stats: HashMap::new(),
+            lstats: HashMap::new(),
+            followed: HashMap::new(),
             dirs: HashMap::new(),
             truenames: HashMap::new(),
             probes: HashMap::new(),
             files: HashMap::new(),
             files_bytes: 0,
-            pushes: 0,
+            changes: 0,
+            changing: HashSet::new(),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
         }
     }
 
-    /// The pushes so far.
-    pub fn pushes(&self) -> u64 {
-        self.pushes
+    /// The changes so far, pushed or made here.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Whether an answer to what was asked after CHANGES changes still holds.
+    pub fn is_current(&self, changes: u64) -> bool {
+        self.changing.is_empty() && self.changes == changes
+    }
+
+    /// The client has call ID change PATHS, some time before it is answered.
+    pub fn begin_change(&mut self, id: u64, paths: &[String]) {
+        self.changing.insert(id);
+        for path in paths {
+            self.invalidate_path(path);
+        }
+    }
+
+    /// Call ID is answered. What was asked before may be from before its change.
+    pub fn end_change(&mut self, id: u64) {
+        if self.changing.remove(&id) {
+            self.changes += 1;
+        }
     }
 
     /// The agent saw PATHS change.
     pub fn pushed_changes(&mut self, paths: &[String]) {
-        self.pushes += 1;
+        self.changes += 1;
         for path in paths {
-            self.invalidate_path(path);
+            self.forget_name(path);
         }
     }
 
     /// The agent stopped watching DIRS, and with them everything kept on the
     /// promise of a push: each directory and what it holds.
     pub fn pushed_unwatched(&mut self, dirs: &[String]) {
-        self.pushes += 1;
+        self.changes += 1;
         let dirs: HashSet<&Path> = dirs.iter().map(Path::new).collect();
         let lost = |path: &str| {
             let path = Path::new(path);
             dirs.contains(path) || path.parent().is_some_and(|parent| dirs.contains(parent))
         };
-        self.stats.retain(|(path, _), _| !lost(path));
+        self.lstats.retain(|path, _| !lost(path));
+        self.followed.retain(|path, _| !lost(path));
         self.dirs.retain(|path, _| !lost(path));
         self.probes.retain(|path, _| !lost(path));
         self.truenames.retain(|path, _| !lost(path));
@@ -107,7 +141,8 @@ impl RemoteCache {
     }
 
     pub fn get_stat(&self, path: &str, follow: bool) -> Option<Option<FileAttr>> {
-        if let Some(entry) = self.stats.get(&(path.to_owned(), follow))
+        let stats = if follow { &self.followed } else { &self.lstats };
+        if let Some(entry) = stats.get(path)
             && self.is_fresh(entry)
         {
             self.hits.fetch_add(1, Ordering::Relaxed);
@@ -118,10 +153,8 @@ impl RemoteCache {
     }
 
     pub fn put_stat(&mut self, path: &str, follow: bool, attr: Option<FileAttr>, watched: bool) {
-        self.stats.insert(
-            (path.to_owned(), follow),
-            Cached { value: attr, inserted: Instant::now(), watched },
-        );
+        let stats = if follow { &mut self.followed } else { &mut self.lstats };
+        stats.insert(path.to_owned(), Cached { value: attr, inserted: Instant::now(), watched });
     }
 
     pub fn get_dir(&self, path: &str) -> Option<CachedDir> {
@@ -135,12 +168,16 @@ impl RemoteCache {
         None
     }
 
+    /// Keep LISTING of PATH, and with its attributes those of each name in it.
+    /// A name that is no link leads to itself, and a directory has its name with
+    /// a slash too, which is how completion asks.
     pub fn put_dir(&mut self, path: &str, listing: CachedDir) {
         let now = Instant::now();
         let watched = listing.watched;
         let base = path.trim_end_matches('/');
         for entry in &listing.entries {
-            if entry.name == "." || entry.name == ".." {
+            // One that is no UTF-8 comes with U+FFFD, and so as no file's name.
+            if entry.name == "." || entry.name == ".." || entry.name.contains('\u{FFFD}') {
                 continue;
             }
             if let Some(ref attr) = entry.attr {
@@ -152,10 +189,14 @@ impl RemoteCache {
                 // What a directory holds changes its own times unseen from here,
                 // and so does a write to a file by another name.
                 let watched = watched && attr.kind != FileKind::Directory && attr.nlinks == 1;
-                self.stats.insert(
-                    (child, false),
-                    Cached { value: Some(attr.clone()), inserted: now, watched },
-                );
+                let kept = Cached { value: Some(attr.clone()), inserted: now, watched: false };
+                if attr.kind == FileKind::Directory {
+                    self.followed.insert(format!("{child}/"), kept.clone());
+                }
+                if attr.kind != FileKind::Symlink {
+                    self.followed.insert(child.clone(), kept.clone());
+                }
+                self.lstats.insert(child, Cached { watched, ..kept });
             }
         }
         // With attributes it tells those of directories too, `..` at least.
@@ -232,23 +273,27 @@ impl RemoteCache {
         );
     }
 
+    /// The client changed PATH.
     pub fn invalidate_path(&mut self, path: &str) {
+        self.changes += 1;
+        self.followed.clear();
+        self.dirs.clear();
+        self.forget_name(path);
+    }
+
+    /// Forget what is known of PATH, with and without a slash at its end, and
+    /// the listing it is in: the agent told of a change, or the client doubts it.
+    pub fn forget_name(&mut self, path: &str) {
         let norm = path.trim_end_matches('/');
-        self.stats.remove(&(path.to_owned(), false));
-        self.stats.remove(&(path.to_owned(), true));
-        self.stats.remove(&(norm.to_owned(), false));
-        self.stats.remove(&(norm.to_owned(), true));
-        self.dirs.remove(path);
-        self.dirs.remove(norm);
-        self.truenames.remove(path);
-        self.truenames.remove(norm);
-        self.probes.remove(path);
-        self.probes.remove(norm);
-        if let Some(old) = self.files.remove(path) {
-            self.files_bytes = self.files_bytes.saturating_sub(old.value.data.len());
-        }
-        if let Some(old) = self.files.remove(norm) {
-            self.files_bytes = self.files_bytes.saturating_sub(old.value.data.len());
+        for name in [path, norm, &format!("{norm}/")] {
+            self.lstats.remove(name);
+            self.followed.remove(name);
+            self.dirs.remove(name);
+            self.truenames.remove(name);
+            self.probes.remove(name);
+            if let Some(old) = self.files.remove(name) {
+                self.files_bytes = self.files_bytes.saturating_sub(old.value.data.len());
+            }
         }
         if let Some(parent) = Path::new(norm).parent().and_then(|p| p.to_str()) {
             self.dirs.remove(parent);
@@ -281,6 +326,22 @@ mod tests {
         assert!(cache.get_file_fresh("/a/watched").is_some());
         assert!(cache.get_stat("/a/not", false).is_none(), "a watched neighbour promises nothing");
         assert!(cache.get_file_fresh("/a/not").is_none());
+    }
+
+    #[test]
+    fn an_answer_holds_unless_something_changed_since_it_was_asked_for() {
+        let mut cache = RemoteCache::new(Duration::ZERO);
+        let before = cache.changes();
+        assert!(cache.is_current(before));
+        cache.begin_change(1, &["/a/f".to_owned()]);
+        cache.begin_change(2, &["/a/g".to_owned()]);
+        let during = cache.changes();
+        cache.end_change(1);
+        assert!(!cache.is_current(cache.changes()), "the other is unanswered");
+        cache.end_change(2);
+        assert_eq!([before, during, cache.changes()].map(|asked| cache.is_current(asked)), [false, false, true]);
+        cache.end_change(3);
+        assert!(cache.is_current(cache.changes()));
     }
 
     #[test]

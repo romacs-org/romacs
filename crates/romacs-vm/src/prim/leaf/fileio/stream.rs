@@ -1,6 +1,7 @@
 //! Zero-copy streaming file read/write and coding helpers for `prim::leaf::fileio`.
 use super::super::{Fault, Leaf, Value, data};
 use crate::coordinates::{ByteOffset, CharOffset};
+use crate::lstring::OwnedStr;
 use crate::text_access::TextRef;
 use std::ops::Range;
 use romacs_core::file_encoding::{EolMode, Utf8StreamScan, encode_eol_slice, encode_internal_slice, scan_ascii_special};
@@ -355,7 +356,7 @@ impl Leaf<'_> {
     ) -> std::result::Result<PreparedWrite, Fault> {
         let lcsu = self.intern("last-coding-system-used");
         self.store_variable(lcsu, coding)?;
-        if let Some(plan) = self.plain_write_plan(start, coding)? {
+        if let Some(plan) = self.plain_write_plan(coding)? {
             if self.is_string(start) {
                 if self.vm.str_view(start).is_none() {
                     return Err(Fault::Wrong("stringp", start));
@@ -405,7 +406,7 @@ impl Leaf<'_> {
         }
     }
 
-    fn plain_write_plan(&mut self, start: Value, coding: Value) -> std::result::Result<Option<PlainWritePlan>, Fault> {
+    fn plain_write_plan(&mut self, coding: Value) -> std::result::Result<Option<PlainWritePlan>, Fault> {
         let system = self.string_coding(coding, Value::NIL)?;
         for idx in [6i64, 7, 9, 10] {
             if self.vector_get(system.attrs, Value::integer(idx).map_err(Fault::Error)?)? != Value::NIL {
@@ -416,15 +417,6 @@ impl Leaf<'_> {
         let utf8 = kind == self.intern("utf-8");
         if !utf8 && kind != self.intern("raw-text") && kind != self.intern("undecided") {
             return Ok(None);
-        }
-        if utf8 {
-            let unibyte_non_ascii = if let Some(view) = self.vm.str_view(start) {
-                !view.multibyte && !view.bytes.is_ascii()
-            } else {
-                let text = self.vm.current_text().map_err(Fault::Error)?;
-                !text.multibyte() && text.store_text().has_raw()
-            };
-            if unibyte_non_ascii { return Ok(None); }
         }
         let eol = if system.inhibit_eol { EolMode::Unix }
             else if system.eol == self.intern("dos") { EolMode::Dos }
@@ -474,31 +466,15 @@ impl Leaf<'_> {
     }
 
     fn encode_write_fallback(&mut self, start: Value, end: Value, coding: Value) -> std::result::Result<Vec<u8>, Fault> {
-        let (bytes, chars, multibyte) = if let Some(view) = self.vm.str_view(start) {
-            (view.bytes.to_vec(), view.chars, view.multibyte)
+        let source = if let Some(view) = self.vm.str_view(start) {
+            OwnedStr::copy(view)
         } else {
             let text = self.vm.current_text().map_err(Fault::Error)?;
-            let (bytes, chars) = write_bounds(text, start, end)?;
-            let raw = text.internal_bytes(bytes).map_err(Fault::Error)?.into_owned();
-            (raw, chars, text.multibyte())
+            let (range, chars) = write_bounds(text, start, end)?;
+            let bytes = text.internal_bytes(range).map_err(Fault::Error)?.into_owned();
+            OwnedStr { bytes, chars, multibyte: text.multibyte() }
         };
         let system = self.string_coding(coding, Value::NIL)?;
-        let ascii_compat = self.vector_get(system.attrs, Value::integer(5).map_err(Fault::Error)?)? != Value::NIL;
-        if bytes.is_ascii() && ascii_compat && (system.inhibit_eol || system.eol == self.intern("unix") || !bytes.contains(&b'\n')) {
-            return Ok(bytes);
-        }
-        let source = crate::lstring::StrView { bytes: &bytes, chars, multibyte };
-        let stop = if bytes.len() > super::super::coding::CHUNK { self.native_stop() } else { crate::quit::NativeStop::never() };
-        let mut pass = super::super::coding::Pass::new(stop);
-        loop {
-            match self.coding_convert(system, source, true, &mut pass)? {
-                super::super::coding::Conversion::Stopped => {
-                    self.native_poll()?;
-                    pass = super::super::coding::Pass::new(crate::quit::NativeStop::never());
-                }
-                super::super::coding::Conversion::Complete { bytes, .. } => return Ok(bytes),
-                super::super::coding::Conversion::Detected(_) => return Ok(bytes),
-            }
-        }
+        self.encode_for_file(system, source)
     }
 }

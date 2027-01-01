@@ -1,6 +1,6 @@
 //! A nonblocking write can park in the middle of any encoded character.
 //! Keep the pending octets separate from the next source position.
-use super::{EolMode, Fault, Leaf, OUTPUT_BATCH, PreparedWrite, UTF8_BOM};
+use super::{EolMode, Fault, Leaf, OUTPUT_BATCH, PreparedWrite, UTF8_BOM, Value};
 use super::{encode_buffer_slice, encode_string_batch, slice_gnu_len, write_some};
 use std::io::{self, IoSlice};
 use std::ops::Range;
@@ -39,6 +39,19 @@ impl Leaf<'_> {
         if bom { pending.extend_from_slice(UTF8_BOM); }
         Ok(WriteCursor { source, pending, sent: 0, written: 0 })
     }
+
+    /// Every byte a write of the region puts out. A quit can stop it between
+    /// two batches.
+    pub(crate) fn fileio_region_bytes(&mut self, start: Value, end: Value, coding: Value) -> Result<Vec<u8>, Fault> {
+        let prepared = self.fileio_prepare_write(start, end, coding)?;
+        let WriteCursor { mut source, pending: mut bytes, .. } = self.fileio_cursor(prepared)?;
+        loop {
+            let before = bytes.len();
+            source.fill(&mut bytes);
+            if bytes.len() == before { return Ok(bytes); }
+            self.native_poll()?;
+        }
+    }
 }
 
 impl Source {
@@ -49,10 +62,11 @@ impl Source {
                 *at += encode_string_batch(&bytes[*at..], *multibyte, *eol, out);
             }
             Self::Buffer { text, rest, eol } => {
+                let start = out.len();
                 for (slice, pos) in text.cursor().chunks_in(rest.clone()) {
                     encode_buffer_slice(slice, *eol, out);
                     rest.start = pos + slice_gnu_len(slice, text.is_multibyte());
-                    if out.len() >= OUTPUT_BATCH { break; }
+                    if out.len() - start >= OUTPUT_BATCH { break; }
                 }
             }
         }

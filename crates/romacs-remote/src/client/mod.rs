@@ -157,11 +157,12 @@ impl RemoteManager {
         out
     }
 
+    /// Ask anew about REMOTE, which may have changed.
     pub fn invalidate(&self, remote: &RemotePath) {
         let key = remote.connection_key();
         if let Some(conn) = lock(&self.conns).get(&key)
         {
-            lock(&conn.cache).invalidate_path(&remote.localname);
+            lock(&conn.cache).forget_name(&remote.localname);
         }
     }
 
@@ -285,16 +286,11 @@ impl RemoteManager {
     ) -> Result<(u64, Option<FileAttr>), RpcError> {
         let conn = self.get_or_connect(remote, quit)?;
         let path = remote.localname.clone();
-        let ((), asked) = conn.recall(|_| ());
         let resp = conn.ask_within(Request::WriteFile { path, data, offset, append, atomic, mode }, LONG_CALL, quit);
-        lock(&conn.cache).invalidate_path(&remote.localname);
         match resp? {
-            Response::WriteOk { written, attr } => {
-                if let Some(ref a) = attr {
-                    conn.keep(asked, |cache| cache.put_stat(&remote.localname, false, Some(a.clone()), false));
-                }
-                Ok((written, attr))
-            }
+            // The attributes are of what was written to, which a link only names,
+            // and nothing tells which of the two REMOTE is. So none are kept.
+            Response::WriteOk { written, attr } => Ok((written, attr)),
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected write reply: {other:?}"))),
         }
     }

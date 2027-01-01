@@ -168,9 +168,9 @@ fn the_last_a_narrowed_chat_shows_is_not_its_end() {
     assert_eq!(h.eval("(list (window-start) (window-vscroll nil t) (point))"), "(741 0 761)");
 }
 
-/// How a reader who had scrolled up is back at the end: sending from the
-/// composer, or the chat drawn afresh with its end showing.
-const SENT: &str = "(progn (setq this-command 'self-insert-command) (romacs-agent-log-foot-show-end (selected-window)))";
+/// How a reader who had scrolled up is back at the end: the chat shows it,
+/// as when it opens, or is drawn afresh with its end showing.
+const SHOWN: &str = "(progn (setq this-command 'self-insert-command) (romacs-agent-log-foot-show-end (selected-window)))";
 const REFILLED: &str = r"(let* ((_ (progn (setq this-command 'self-insert-command) (romacs-agent-log-foot-show-end (selected-window))))
     (saved (romacs-agent-log--save-windows)) (end (- romacs-agent-log--end 1)) (input (- romacs-agent-log--input 1)) (text (buffer-string)))
     (erase-buffer) (insert text)
@@ -182,7 +182,7 @@ const REFILLED: &str = r"(let* ((_ (progn (setq this-command 'self-insert-comman
 /// its row hold point as that leaves the bottom.
 #[test]
 fn a_scroll_up_from_an_end_taller_than_the_window_leaves_it() {
-    for back in [SENT, REFILLED] {
+    for back in [SHOWN, REFILLED] {
         let mut h = chat(900);
         scrolls(&mut h, "(romacs-scroll-pixels -9000)");
         h.eval(back);
@@ -199,7 +199,7 @@ fn a_scroll_up_from_an_end_taller_than_the_window_leaves_it() {
 /// above it: point stays where the reader put it.
 #[test]
 fn a_scroll_up_after_the_chat_went_to_its_end_leaves_point() {
-    for back in [SENT, REFILLED] {
+    for back in [SHOWN, REFILLED] {
         let mut h = chat(90);
         scrolls(&mut h, "(romacs-scroll-pixels -9000)");
         h.eval(back);

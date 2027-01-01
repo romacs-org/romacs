@@ -646,6 +646,32 @@
   (let ((obj (romacs-mcp--object "text" "one" "lines" 1)))
     (cl-letf (((symbol-function 'romacs-agent-term-wait--line-count) (lambda (_) (ert-fail "recount"))))
       (should (= 1 (gethash "lines" (romacs-agent-term-wait--fit obj)))))))
+
+(ert-deftest romacs-agent-term-only-reads-count-lines ()
+  (let* ((buf (romacs-agent-term-tests--make-term "*agent-lines*" 714 "one\ntwo\n"))
+         (args (romacs-mcp--object "buffer" (buffer-name buf)))
+         (watch (list :buffer buf :name (buffer-name buf) :source "recent" :lines 10
+                      :deadline (+ (float-time) 60) :match "later"))
+         (romacs-agent-term--watches nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs--term-running-p) #'always)
+                  ((symbol-function 'romacs--term-state) (lambda (_) '(:running t))))
+          ;; SMELL(test-stub): A wait response never exposes a wasted count.
+          (cl-letf (((symbol-function 'romacs-agent-term-wait--line-count)
+                     (lambda (_) (ert-fail "Wait counted lines"))))
+            (should-not (romacs-agent-term-wait--poll watch))
+            (plist-put watch :match "two")
+            (should (equal "match" (gethash "reason" (car (romacs-agent-term-wait--poll watch))))))
+          (should (= 2 (gethash "lines" (romacs-agent-term--read args))))
+          (with-current-buffer buf
+            (let ((inhibit-read-only t))
+              (goto-char (point-max))
+              (insert (make-string (1+ romacs-mcp--output-limit) ?x))))
+          (let ((tail (romacs-agent-term--read args)))
+            (should (gethash "note" tail))
+            (should (= 1 (gethash "lines" tail)))))
+      (romacs-agent-term-tests--kill (list buf)))))
+
 (ert-deftest romacs-agent-term-wire-id ()
   (let* ((id (make-string 1022 ?a))
          (romacs-mcp--active (list :message (romacs-mcp--object "id" id)))

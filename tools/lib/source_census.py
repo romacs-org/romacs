@@ -61,7 +61,7 @@ def summary(rust, lisp):
 
 
 def rises(base, tree):
-    """Where TREE exceeds BASE, both summaries."""
+    """Compare TREE with BASE, pairing moved functions before reporting each new or growing long one."""
     return long_files.rises(base['long_files'], tree['long_files']) \
         + lisp_functions.rises(base['long_functions'], tree['long_functions'], base['lisp_keys'], tree['lisp_keys']) \
         + rust_functions.rises(base['rust'], tree['rust']) \

@@ -20936,6 +20936,8 @@ line is inserted at a point vertically under point, etc.
 RECTANGLE should be a list of strings.
 After this command, the mark is at the upper left corner
 and point is at the lower right corner.
+In a byte buffer, text that it cannot hold in any line is refused before
+anything changes.
 
 (fn RECTANGLE)")
 (autoload 'open-rectangle "rect"

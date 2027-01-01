@@ -100,10 +100,11 @@ class ReviewCasesTest(unittest.TestCase):
 
     def test_each_new_long_function_is_a_finding_and_names_the_rust_marker(self):
         body = '    x();\n' * 60
-        base = rf.summary(rf.census([('crates/a/src/lib.rs', f'fn old() {{\n{body}}}\n')]))
-        tree = rf.summary(rf.census([('crates/a/src/lib.rs', f'fn new() {{\n{body}{body}}}\n')]))
-        (new,) = rf.rises(base, tree)
+        base = rf.summary(rf.census([('crates/a/src/lib.rs', f'fn old() {{\n{body}}}\nfn gone() {{\n{body}}}\n')]))
+        tree = rf.summary(rf.census([('crates/a/src/lib.rs', f'fn new() {{\n{body}{body}}}\nfn another() {{\n{body}}}\n')]))
+        new, another = rf.rises(base, tree)
         self.assertTrue(new.startswith('long_rust_functions: crates/a/src/lib.rs:1: new is new at 120 code lines'), new)
+        self.assertIn('another is new at 60 code lines, over 50', another)
         self.assertIn('`// SMELL(long-function): reason`', new)
 
     def test_the_marker_is_above_attributes_however_many_lines(self):

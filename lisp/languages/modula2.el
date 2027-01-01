@@ -105,89 +105,90 @@
   ;; An official definition can be found as "M2R10.pdf".  This grammar does
   ;; not really follow it, for lots of technical reasons, but it can still be
   ;; useful to refer to it.
-  (smie-prec2->grammar
-   (smie-merge-prec2s
-    (smie-bnf->prec2
-     '((range) (id) (epsilon)
-       (fields (fields ";" fields) (ids ":" type))
-       (proctype (id ":" type))
-       (type ("RECORD" fields "END")
-             ("POINTER" "TO" type)
-             ;; The PROCEDURE type is indistinguishable from the beginning
-             ;; of a PROCEDURE definition, so we need a "PROCEDURE-type" to
-             ;; prevent SMIE from trying to find the matching END.
-             ("PROCEDURE-type" proctype)
-             ;; OF's right hand side should bind tighter than ; for array
-             ;; types, but should bind less tight than | which itself binds
-             ;; less tight than ;.  So we use two distinct OFs.
-             ("SET" "OF-type" id)
-             ("ARRAY" range "OF-type" type))
-       (args ("(" fargs ")"))
-       ;; VAR has lower precedence than ";" in formal args, but not
-       ;; in declarations.  So we use "VAR-arg" for the formal arg case.
-       (farg (ids ":" type) ("CONST-arg" farg) ("VAR-arg" farg))
-       (fargs (fargs ";" fargs) (farg))
-       ;; Handling of PROCEDURE in decls is problematic: we'd want
-       ;; TYPE/CONST/VAR/PROCEDURE's parent to be any previous
-       ;; CONST/TYPE/VAR/PROCEDURE, but we also want PROCEDURE to be an opener
-       ;; (so that its END has PROCEDURE as its parent).  So instead, we treat
-       ;; the last ";" in those blocks as a separator (we call it ";-block").
-       ;; FIXME: This means that "TYPE \n VAR" is not indented properly
-       ;; because there's no ";-block" between the two.
-       (decls (decls ";-block" decls)
-              ("TYPE" typedecls) ("CONST" constdecls) ("VAR" vardecls)
-              ;; END is usually a closer, but not quite for PROCEDURE...END.
-              ;; We could use "END-proc" for the procedure case, but
-              ;; I preferred to just pretend PROCEDURE's END is the closer.
-              ("PROCEDURE" decls "BEGIN" insts "END") ;END-proc id
-              ("PROCEDURE" decls "BEGIN" insts "FINALLY" insts "END")
-              ("PROCEDURE" decls "FORWARD")
-              ;; ("IMPLEMENTATION" epsilon "MODULE" decls
-              ;;  "BEGIN" insts "FINALLY" insts "END")
-              )
-       (typedecls (typedecls ";" typedecls) (id "=" type))
-       (ids (ids "," ids))
-       (vardecls (vardecls ";" vardecls) (ids ":" type))
-       (constdecls (constdecls ";" constdecls) (id "=" exp))
-       (exp (id "-anchor-" id) ("(" exp ")"))
-       (caselabel (caselabel ".." caselabel) (caselabel "," caselabel))
-       ;; : for types binds tighter than ;, but the : for case labels binds
-       ;; less tight, so have to use two different :.
-       (cases (cases "|" cases) (caselabel ":-case" insts))
-       (forspec (exp "TO" exp))
-       (insts (insts ";" insts)
-              (id ":=" exp)
-              ("CASE" exp "OF" cases "END")
-              ("CASE" exp "OF" cases "ELSE" insts "END")
-              ("LOOP" insts "END")
-              ("WITH" exp "DO" insts "END")
-              ("REPEAT" insts "UNTIL" exp)
-              ("WHILE" exp "DO" insts "END")
-              ("FOR" forspec "DO" insts "END")
-              ("IF" exp "THEN" insts "END")
-              ("IF" exp "THEN" insts "ELSE" insts "END")
-              ("IF" exp "THEN" insts
-               "ELSIF" exp "THEN" insts "ELSE" insts "END")
-              ("IF" exp "THEN" insts
-               "ELSIF" exp "THEN" insts
-               "ELSIF" exp "THEN" insts "ELSE" insts "END"))
-       ;; This category is not used anywhere, but it adds some constraints that
-       ;; try to reduce the harm when an OF-type is not properly recognized.
-       (error-OF ("ARRAY" range "OF" type) ("SET" "OF" id)))
-     '((assoc ";")) '((assoc ";-block")) '((assoc "|"))
-     ;; For case labels.
-     '((assoc ",") (assoc ".."))
-     ;; '((assoc "TYPE" "CONST" "VAR" "PROCEDURE"))
-     )
-    (smie-precs->prec2
-     '((nonassoc "-anchor-" "=")
-       (nonassoc "<" "<=" ">=" ">" "<>" "#" "IN")
-       (assoc "OR" "+" "-")
-       (assoc "AND" "MOD" "DIV" "REM" "*" "/" "&")
-       (nonassoc "NOT" "~")
-       (left "." "^")
-       ))
-    )))
+  (eval-when-compile
+    (smie-prec2->grammar
+     (smie-merge-prec2s
+      (smie-bnf->prec2
+       '((range) (id) (epsilon)
+         (fields (fields ";" fields) (ids ":" type))
+         (proctype (id ":" type))
+         (type ("RECORD" fields "END")
+               ("POINTER" "TO" type)
+               ;; The PROCEDURE type is indistinguishable from the beginning
+               ;; of a PROCEDURE definition, so we need a "PROCEDURE-type" to
+               ;; prevent SMIE from trying to find the matching END.
+               ("PROCEDURE-type" proctype)
+               ;; OF's right hand side should bind tighter than ; for array
+               ;; types, but should bind less tight than | which itself binds
+               ;; less tight than ;.  So we use two distinct OFs.
+               ("SET" "OF-type" id)
+               ("ARRAY" range "OF-type" type))
+         (args ("(" fargs ")"))
+         ;; VAR has lower precedence than ";" in formal args, but not
+         ;; in declarations.  So we use "VAR-arg" for the formal arg case.
+         (farg (ids ":" type) ("CONST-arg" farg) ("VAR-arg" farg))
+         (fargs (fargs ";" fargs) (farg))
+         ;; Handling of PROCEDURE in decls is problematic: we'd want
+         ;; TYPE/CONST/VAR/PROCEDURE's parent to be any previous
+         ;; CONST/TYPE/VAR/PROCEDURE, but we also want PROCEDURE to be an opener
+         ;; (so that its END has PROCEDURE as its parent).  So instead, we treat
+         ;; the last ";" in those blocks as a separator (we call it ";-block").
+         ;; FIXME: This means that "TYPE \n VAR" is not indented properly
+         ;; because there's no ";-block" between the two.
+         (decls (decls ";-block" decls)
+                ("TYPE" typedecls) ("CONST" constdecls) ("VAR" vardecls)
+                ;; END is usually a closer, but not quite for PROCEDURE...END.
+                ;; We could use "END-proc" for the procedure case, but
+                ;; I preferred to just pretend PROCEDURE's END is the closer.
+                ("PROCEDURE" decls "BEGIN" insts "END") ;END-proc id
+                ("PROCEDURE" decls "BEGIN" insts "FINALLY" insts "END")
+                ("PROCEDURE" decls "FORWARD")
+                ;; ("IMPLEMENTATION" epsilon "MODULE" decls
+                ;;  "BEGIN" insts "FINALLY" insts "END")
+                )
+         (typedecls (typedecls ";" typedecls) (id "=" type))
+         (ids (ids "," ids))
+         (vardecls (vardecls ";" vardecls) (ids ":" type))
+         (constdecls (constdecls ";" constdecls) (id "=" exp))
+         (exp (id "-anchor-" id) ("(" exp ")"))
+         (caselabel (caselabel ".." caselabel) (caselabel "," caselabel))
+         ;; : for types binds tighter than ;, but the : for case labels binds
+         ;; less tight, so have to use two different :.
+         (cases (cases "|" cases) (caselabel ":-case" insts))
+         (forspec (exp "TO" exp))
+         (insts (insts ";" insts)
+                (id ":=" exp)
+                ("CASE" exp "OF" cases "END")
+                ("CASE" exp "OF" cases "ELSE" insts "END")
+                ("LOOP" insts "END")
+                ("WITH" exp "DO" insts "END")
+                ("REPEAT" insts "UNTIL" exp)
+                ("WHILE" exp "DO" insts "END")
+                ("FOR" forspec "DO" insts "END")
+                ("IF" exp "THEN" insts "END")
+                ("IF" exp "THEN" insts "ELSE" insts "END")
+                ("IF" exp "THEN" insts
+                 "ELSIF" exp "THEN" insts "ELSE" insts "END")
+                ("IF" exp "THEN" insts
+                 "ELSIF" exp "THEN" insts
+                 "ELSIF" exp "THEN" insts "ELSE" insts "END"))
+         ;; This category is not used anywhere, but it adds some constraints that
+         ;; try to reduce the harm when an OF-type is not properly recognized.
+         (error-OF ("ARRAY" range "OF" type) ("SET" "OF" id)))
+       '((assoc ";")) '((assoc ";-block")) '((assoc "|"))
+       ;; For case labels.
+       '((assoc ",") (assoc ".."))
+       ;; '((assoc "TYPE" "CONST" "VAR" "PROCEDURE"))
+       )
+      (smie-precs->prec2
+       '((nonassoc "-anchor-" "=")
+         (nonassoc "<" "<=" ">=" ">" "<>" "#" "IN")
+         (assoc "OR" "+" "-")
+         (assoc "AND" "MOD" "DIV" "REM" "*" "/" "&")
+         (nonassoc "NOT" "~")
+         (left "." "^")
+         ))
+      ))))
 
 (defun m2-smie-refine-colon ()
   (let ((res nil))

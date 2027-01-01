@@ -98,21 +98,40 @@ pub(super) struct Attributes {
     group: Option<Vec<u8>>,
 }
 
+#[derive(Default)]
+pub(super) struct ListingNames {
+    users: rustc_hash::FxHashMap<u32, Option<String>>,
+    groups: rustc_hash::FxHashMap<u32, Option<String>>,
+}
+
 /// PATH's row, not following a symlink; NAMES looks up both account names.
 pub(super) fn read_attributes(path: &std::path::Path, names: bool, stop: &dyn Fn() -> bool) -> Option<Attributes> {
-    let metadata = crate::host::symlink_metadata(path).ok()?;
-    let link = if metadata.file_type().is_symlink() { Some(crate::host::read_link(path).ok()?) } else { None };
-    let mut row = Attributes { metadata, link, user: None, group: None };
+    let mut row = Attributes::read(path)?;
     if names { row.lookup_names(stop); }
     Some(row)
 }
 
 impl Attributes {
-    /// Keep a listing's hits and resolve only the IDs it lacks.
+    pub(super) fn read(path: &std::path::Path) -> Option<Self> {
+        let metadata = crate::host::symlink_metadata(path).ok()?;
+        let link = if metadata.file_type().is_symlink() { Some(crate::host::read_link(path).ok()?) } else { None };
+        Some(Self { metadata, link, user: None, group: None })
+    }
+
+    /// A single file may already have one name from the Lisp tables.
     pub(super) fn lookup_names(&mut self, stop: &dyn Fn() -> bool) {
+        let _ = self.resolve(None, || if stop() { Err(()) } else { Ok(()) });
+    }
+
+    pub(super) fn resolve<E>(&mut self, names: Option<&mut ListingNames>, mut poll: impl FnMut() -> Result<(), E>) -> Result<(), E> {
         use std::os::unix::fs::MetadataExt;
-        if self.user.is_none() { self.user = Leaf::identity_name(self.metadata.uid(), false, stop); }
-        if self.group.is_none() { self.group = Leaf::identity_name(self.metadata.gid(), true, stop); }
+        let (users, groups) = match names {
+            Some(names) => (Some(&mut names.users), Some(&mut names.groups)),
+            None => (None, None),
+        };
+        if self.user.is_none() { self.user = Leaf::identity_name(self.metadata.uid(), false, users, &mut poll)?; }
+        if self.group.is_none() { self.group = Leaf::identity_name(self.metadata.gid(), true, groups, poll)?; }
+        Ok(())
     }
 }
 
@@ -391,5 +410,90 @@ mod case_tests {
         for errno in [libc::EACCES, libc::ENOENT, libc::ENOSYS] {
             assert!(!classify_case(error(errno).ok(), unasked), "{errno}");
         }
+    }
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::super::directory::wait_tests::{corpus, text, vm};
+    use crate::host::{Since, as_evaluator, take_blocked_by};
+
+    fn nss_calls(vm: &mut crate::Vm, form: &str) -> [u64; 2] {
+        let calls = as_evaluator(None, || {
+            let _ = take_blocked_by(Since::Take);
+            if let Err(error) = vm.eval_source(form) { panic!("{form}: {error}"); }
+            take_blocked_by(Since::Take)
+        });
+        ["getpwuid", "getgrgid"].map(|api| calls.iter().filter(|t| t.api == api).map(|t| t.calls).sum())
+    }
+
+    /// Exercise both cache outcomes even on a host with no account for the build user.
+    #[test]
+    fn cached_names_are_private_to_each_row_and_absences_stay_numeric() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir()?;
+        let metadata = dir.path().metadata()?;
+        let (uid, gid) = (metadata.uid(), metadata.gid());
+        let mut vm = vm();
+        let mut cx = super::Leaf::new(&mut vm);
+        let mut row = |names: &mut super::ListingNames| {
+            let mut entry = super::Attributes::read(dir.path()).expect("fixture directory");
+            entry.resolve(Some(names), || Err("unexpected NSS lookup")).expect("cached IDs");
+            let attrs = super::attribute_list(&mut cx, Some(entry), None).ok().expect("attributes");
+            let fields = cx.list_elements(attrs).ok().expect("attribute list");
+            [fields[2], fields[3]]
+        };
+        let mut names = super::ListingNames::default();
+        names.users.insert(uid, None);
+        names.groups.insert(gid, None);
+        assert_eq!(row(&mut names), [uid, gid].map(super::Value::expect_fixnum));
+        names.users.insert(uid, Some("alice".into()));
+        names.groups.insert(gid, Some("staff".into()));
+        let first = row(&mut names);
+        let second = row(&mut names);
+        for (i, expected) in ["alice", "staff"].into_iter().enumerate() {
+            assert!(cx.fill_string(first[i], u32::from(b'x')).is_ok());
+            assert_eq!(cx.string_text(second[i]).ok().as_deref(), Some(expected));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn directory_names_are_looked_up_once_per_listing_and_copied_per_row() -> std::io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("listing");
+        let mut vm = vm();
+        text(&mut vm, &format!("(setq dir {})", corpus(&path)));
+        std::os::unix::fs::symlink("a", path.join("link"))?;
+        let plain = r#"(setq files (directory-files dir t "^[^.]" t 3))"#;
+        let numeric = r#"(setq rows (directory-files-and-attributes dir t "^[^.]" t 'integer 3))"#;
+        let named = r#"(setq rows (directory-files-and-attributes dir t "^[^.]" nil 'string))"#;
+        assert_eq!(nss_calls(&mut vm, plain), [0, 0]);
+        assert_eq!(nss_calls(&mut vm, numeric), [0, 0]);
+        assert_eq!(text(&mut vm, "(list (length rows) (equal files (mapcar 'car rows)))"), "(3 t)");
+        // A single account can need several NSS calls as its buffer grows.
+        let baseline = nss_calls(&mut vm, r#"(file-attributes (concat dir "/a") 'string)"#);
+        assert!(baseline.into_iter().all(|calls| calls >= 1));
+        for _ in 0..2 {
+            // Reading a link can advance its atime. The listing stats it before readlink.
+            use std::os::unix::fs::MetadataExt;
+            let link = std::fs::symlink_metadata(path.join("link"))?;
+            let atime = super::super::time_value::nanos(link.atime(), link.atime_nsec());
+            text(&mut vm, &format!("(setq current-time-list nil link-atime '({atime} . 1000000000))"));
+            assert_eq!(nss_calls(&mut vm, named), baseline);
+            assert_eq!(text(&mut vm, r#"(let ((expected (mapcar (lambda (f) (cons f (file-attributes f 'string)))
+                                                       (directory-files dir t "^[^.]"))))
+                (setcar (nthcdr 5 (assoc (concat dir "/link") expected)) link-atime)
+                (or (equal rows expected)
+                    (mapcar (lambda (r) (list (cdr r) (cdr (assoc (car r) expected)))) rows)))"#), "t");
+            assert_eq!(text(&mut vm, "(mapcar (lambda (i)
+                (let ((a (nth i (car rows))) (b (nth i (car (cdr rows)))))
+                  (if (and (stringp a) (> (length a) 0))
+                      (let ((original (copy-sequence b)))
+                        (aset a 0 (if (= (aref a 0) 88) 89 88))
+                        (and (not (equal a b)) (equal b original)))
+                    (equal a b)))) '(3 4))"), "(t t)");
+        }
+        Ok(())
     }
 }

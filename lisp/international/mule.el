@@ -2181,6 +2181,8 @@ which, when called, returns such a cons cell."
 		   (cons (cons regexp coding-system)
 			 network-coding-system-alist)))))))
 
+(declare-function romacs--decode-file-region "coding.rs" (start end coding))
+
 (defun decode-coding-inserted-region (from to filename
 					   &optional visit beg end replace)
   "Decode the region between FROM and TO as if it is read from file FILENAME.
@@ -2190,46 +2192,32 @@ of the function `insert-file-contents'.
 Part of the job of this function is setting `buffer-undo-list' appropriately."
   (save-excursion
     (save-restriction
-      (let ((coding coding-system-for-read)
-	    undo-list-saved)
+      (let ((coding coding-system-for-read) undo-list-saved)
+	;; Suspend undo for a visit or replace the insertion's undo entry.
 	(if visit
-	    ;; Temporarily turn off undo recording, if we're decoding the
-	    ;; text of a visited file.
 	    (setq buffer-undo-list t)
-	  ;; Otherwise, if we can recognize the undo elt for the insertion,
-	  ;; remove it and get ready to replace it later.
-	  ;; In the mean time, turn off undo recording.
 	  (let ((last (car-safe buffer-undo-list)))
-	    (if (and (consp last) (eql (car last) from) (eql (cdr last) to))
-		(setq undo-list-saved (cdr buffer-undo-list)
-		      buffer-undo-list t))))
+	    (when (and (consp last) (eql (car last) from) (eql (cdr last) to))
+	      (setq undo-list-saved (cdr buffer-undo-list) buffer-undo-list t))))
 	(narrow-to-region from to)
 	(goto-char (point-min))
-	(or coding
-	    (setq coding (funcall set-auto-coding-function
-				  filename (- (point-max) (point-min)))))
-	(or coding
-	    (setq coding (car (find-operation-coding-system
-			       'insert-file-contents
-			       (cons filename (current-buffer))
+	(setq coding (or coding
+			 (funcall set-auto-coding-function filename (- (point-max) (point-min)))
+			 (car (find-operation-coding-system
+			       'insert-file-contents (cons filename (current-buffer))
 			       visit beg end replace))))
 	(if (coding-system-p coding)
-	    (or enable-multibyte-characters
-		(setq coding
-		      (coding-system-change-text-conversion coding 'raw-text)))
+	    (unless enable-multibyte-characters
+	      (setq coding (coding-system-change-text-conversion coding 'raw-text)))
 	  (setq coding nil))
-	(if coding
-	    (decode-coding-region (point-min) (point-max) coding)
-	  (setq last-coding-system-used coding))
-	;; If we're decoding the text of a visited file,
-	;; the undo list should start out empty.
-	(if visit
-	    (setq buffer-undo-list nil)
-	  ;; If we decided to replace the undo entry for the insertion,
-	  ;; do so now.
-	  (if undo-list-saved
-	      (setq buffer-undo-list
-		    (cons (cons from (point-max)) undo-list-saved))))))))
+	(cond
+	 ((not coding) (setq last-coding-system-used nil))
+	 ((eq (coding-system-type coding) 'undecided)
+	  (romacs--decode-file-region (point-min) (point-max) coding))
+	 (t (decode-coding-region (point-min) (point-max) coding)))
+	(cond (visit (setq buffer-undo-list nil))
+	      (undo-list-saved
+	       (setq buffer-undo-list (cons (cons from (point-max)) undo-list-saved))))))))
 
 (defun recode-region (start end new-coding coding)
   "Re-decode the region (previously decoded by CODING) by NEW-CODING."

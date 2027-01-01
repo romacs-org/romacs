@@ -83,8 +83,8 @@ struct ViewFaces<'a> {
     /// Shared by every row a query tries to certify.
     // CELL(Plain)
     until_poll: std::cell::Cell<usize>,
-    /// Whether the buffer has overlays to read, and those read last.
-    overlaid: bool,
+    /// Whether the buffer has overlays, and the face-overlay query mask (0 if none).
+    overlaid: bool, face_overlay_mask: u64,
     // CELL(Plain)
     overlays: RefCell<(Range<usize>, OverlayCursor)>,
     // CELL(Plain)
@@ -144,9 +144,11 @@ impl<'a> ViewFaces<'a> {
             (Some(Key::FONT_LOCK_FACE), None) => Cow::Borrowed(&[Key::FONT_LOCK_FACE]),
             (first, second) => Cow::Owned(first.into_iter().chain(second).chain(keys_of_face).collect()),
         };
+        let face_bit = romacs_store::props::key_bit(store_key(Key::of(keys[0]).unwrap_or(Key::FACE)));
+        let face_overlay_mask = if text.store().overlays().prop_mask(text.overlay_owner) & face_bit != 0 { face_bit } else { 0 };
         Ok(Self {
             vm, text, table, window, keys, aliases, spell, until_poll: std::cell::Cell::new(4096),
-            overlaid: !text.overlay_values.is_empty(),
+            overlaid: !text.overlay_values.is_empty(), face_overlay_mask,
             props: RefCell::default(), overlays: RefCell::default(), missing: RefCell::default(), seen: RefCell::default(),
         })
     }
@@ -223,7 +225,7 @@ impl<'a> ViewFaces<'a> {
     /// either side so nearby rows share the same overlay visit.
     fn overlays_over(&self, range: &Range<usize>) -> Option<std::cell::RefMut<'_, OverlayCursor>> {
         const AROUND: usize = 512;
-        if !self.overlaid { return None; }
+        if self.face_overlay_mask == 0 { return None; }
         let mut read = self.overlays.borrow_mut();
         if !(read.0.start <= range.start && range.end <= read.0.end) {
             let span = range.start.saturating_sub(AROUND)..range.end.saturating_add(AROUND).min(self.text.len_bytes());
@@ -237,17 +239,14 @@ impl<'a> ViewFaces<'a> {
     /// since a plain view's overlays have no `category' and no
     /// `char-property-alias-alist' renames one (`Vm::is_plain_for_query`).
     fn overlays_in(&self, range: Range<usize>) -> OverlayCursor {
-        let (text, mut out) = (self.text, vec![]);
-        let [face, window, priority] = self.keys;
-        text.store().overlays().visit_in(text.overlay_owner, range.start, range.end, false, range.end == text.len_bytes(), &mut |id, start, end| {
-            let Some(o) = text.overlay_values.get(&id).and_then(|&overlay| Some((overlay, self.vm.overlay(overlay).ok()?))) else { return };
-            let (overlay, o) = o;
+        let (text, mut out, [face, window, priority]) = (self.text, vec![], self.keys);
+        text.store().overlays().visit_in_masked(text.overlay_owner, range.start, range.end, false, range.end == text.len_bytes(), self.face_overlay_mask, &mut |id, start, end| {
+            let Some((overlay, o)) = text.overlay_values.get(&id).and_then(|&overlay| Some((overlay, self.vm.overlay(overlay).ok()?))) else { return };
             let get = |key: Value| o.properties.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |&(_, v)| v);
-            let shown_in = get(window);
-            if start >= end || matches!(self.vm.object_if(shown_in), Some(Object::Window(_))) && shown_in != self.window { return; }
+            let (face_val, shown_in) = (get(face), get(window));
+            if start >= end || face_val == Value::NIL || matches!(self.vm.object_if(shown_in), Some(Object::Window(_))) && shown_in != self.window { return; }
             let (priority, secondary) = self.vm.sort_priority(get(priority));
-            let item = crate::overlay_order::SortItem { overlay, start, end, priority, secondary, inserted: o.inserted };
-            out.push((item, get(face)));
+            out.push((crate::overlay_order::SortItem { overlay, start, end, priority, secondary, inserted: o.inserted }, face_val));
         });
         OverlayCursor::new(out)
     }

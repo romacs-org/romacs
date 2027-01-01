@@ -4,12 +4,22 @@
 //! change: `next_change` is GNU's `next-property-change` over these runs.
 
 mod samples;
+#[cfg(test)]
+mod slice_tests;
 pub use samples::Samples;
 
 #[cfg(test)]
 use crate::live::Seen;
 use crate::tree::{Branch, Item, MonoidSummary, SubtreeDecision, Summarized, Summary, Tree};
 use std::ops::Range;
+
+/// The most runs a slice copies instead of sharing. A copy costs a node per
+/// run, sharing two paths now and more for later edits.
+const COPIED_RUNS: usize = 32;
+
+/// The longest slice copied. A whole buffer's string shares the root, where a
+/// copy would compare the property sets of neighbours again.
+const COPIED_BYTES: usize = 4096;
 
 /// A value and the byte run it covers.
 pub(crate) type RunView<'a, V> = (&'a V, Range<usize>);
@@ -312,9 +322,17 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
         self.tree.update_len(at, delta, |r| r.len = r.len.wrapping_add_signed(delta));
     }
 
-    /// Slice RANGE into a new `Runs`. Single-run and short slices build fresh
-    /// nodes (sharing `V` only) so extracting substrings never pins the
-    /// buffer's tree nodes onto COW paths.
+    /// RANGE's runs in nodes of their own (sharing `V` only), unless there are
+    /// more than `COPIED_RUNS`.
+    fn copied(&self, range: Range<usize>) -> Option<Self> {
+        let mut runs = self.iter(range);
+        let few: Vec<_> = runs.by_ref().take(COPIED_RUNS).collect();
+        runs.next().is_none().then(|| Self::from_coalesced(few.into_iter().map(|(r, v)| (r.len(), v.clone()))))
+    }
+
+    /// Slice RANGE into a new `Runs`. A short slice of few runs is copied, so a
+    /// small substring never puts the buffer's next edits on COW paths. Any
+    /// other shares its subtrees in O(log n).
     #[must_use]
     pub fn slice(&self, range: Range<usize>) -> Self {
         if range.is_empty() { return Self::default(); }
@@ -322,13 +340,10 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
         if let Some((val, run)) = self.at(range.start) && run.end >= range.end {
             return Self::new(range.len(), val.clone());
         }
-        if range.len() <= 4096 {
-            return Self::from_runs(self.iter(range).map(|(r, v)| (r.len(), v.clone())));
+        if range.len() <= COPIED_BYTES && let Some(copy) = self.copied(range.clone()) {
+            return copy;
         }
-        let mut copy = self.tree.clone();
-        let mut mid = copy.split_off(range.start);
-        let _ = mid.split_off(range.len());
-        Self { tree: mid }
+        Self { tree: self.tree.slice(range) }
     }
 
     /// Insert RUNS at AT.

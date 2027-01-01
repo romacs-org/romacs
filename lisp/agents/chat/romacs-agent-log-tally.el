@@ -33,6 +33,20 @@
           (romacs-agent-log-tally--diff-lines diff ?+) (romacs-agent-log-tally--diff-lines diff ?-)
           (equal (romacs-agent-rows--field (romacs-agent-rows--get change "kind") "type") "add"))))
 
+(defun romacs-agent-log-tally--write (path input output content)
+  "A write to PATH with INPUT, OUTPUT and CONTENT, as
+`romacs-agent-log-tally--change' has it.  Only a known create or append
+knows its line counts; an overwrite has none."
+  (let* ((overwrite (eq (romacs-agent-rows--get input "overwrite") t))
+         (append (eq (romacs-agent-rows--get input "append") t))
+         (created (and (not overwrite) (not append)
+                       (or (eq (romacs-agent-rows--get input "created") t)
+                           (and (stringp output)
+                                (string-match-p "\\`\\(?:File created\\|Created file\\)" output))))))
+    (if (or created append)
+        (list path (romacs-agent-rows--lines content) 0 created)
+      (list path nil nil nil))))
+
 (defun romacs-agent-log-tally--edits (input output)
   "The files a call with INPUT that answered OUTPUT edited, as
 `romacs-agent-log-tally--change' has them."
@@ -41,8 +55,7 @@
     (cl-flet ((lines (part pairs) (apply #'+ (mapcar (lambda (pair) (romacs-agent-rows--lines (funcall part pair))) pairs))))
       (cond ((vectorp changes) (mapcar #'romacs-agent-log-tally--change changes))
             ((null path) nil)
-            (content (list (list path (romacs-agent-rows--lines content) 0
-                                 (and (stringp output) (string-match-p "\\`File created" output)))))
+            (content (list (romacs-agent-log-tally--write path input output content)))
             ((or (vectorp edits) (romacs-agent-rows--field input "old_string"))
              (let ((pairs (mapcar #'romacs-agent-rows--pair (if (vectorp edits) edits (list input)))))
                (list (list path (lines #'cdr pairs) (lines #'car pairs) nil))))))))
@@ -53,8 +66,11 @@
                (file (seq-find (lambda (file) (equal (plist-get file :file) path)) files)))
     (if (not file)
         (cons (list :file path :status (if created 'added 'modified) :added added :deleted removed) files)
-      (cl-incf (plist-get file :added) added)
-      (cl-incf (plist-get file :deleted) removed)
+      (if (and (numberp (plist-get file :added)) (numberp added))
+          (progn (cl-incf (plist-get file :added) added)
+                 (cl-incf (plist-get file :deleted) removed))
+        (setf (plist-get file :added) nil
+              (plist-get file :deleted) nil))
       files)))
 
 (defun romacs-agent-log-tally-call (tally input output)
@@ -86,8 +102,10 @@ whether anything did."
       t))
 
 (defun romacs-agent-log-tally-counts (tally)
-  "The lines TALLY's files had added and removed, or nil for no file."
-  (when-let* ((files (romacs-agent-log-tally-files tally)))
+  "The lines TALLY's files had added and removed, or nil when none or any
+is unknown."
+  (when-let* ((files (romacs-agent-log-tally-files tally))
+              ((cl-every (lambda (file) (numberp (plist-get file :added))) files)))
     (vc-file-row-counts (apply #'+ (mapcar (lambda (file) (plist-get file :added)) files))
                         (apply #'+ (mapcar (lambda (file) (plist-get file :deleted)) files)))))
 

@@ -1,0 +1,1 @@
+self-insert-command tells romacs--self-insert whether the character was typed and which selection it replaces.

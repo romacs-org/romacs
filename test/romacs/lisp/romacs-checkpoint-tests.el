@@ -119,6 +119,11 @@
       (let ((modtime (file-attribute-modification-time (file-attributes file))))
         (should (eq (plist-get (romacs-checkpoint-now) :status) 'skipped))
         (should (time-equal-p modtime (file-attribute-modification-time (file-attributes file)))))
+      ;; The same draft still needs a checkpoint if the file disappeared.
+      (delete-file file)
+      (should (eq (plist-get (romacs-checkpoint-now) :status) 'written))
+      (pcase-let ((`(,form . ,blobs) (warm-restart--read file)))
+        (should (equal (aref blobs (plist-get (car (plist-get form :buffers)) :blob)) "first")))
       ;; An edit writes it again.
       (with-current-buffer draft (insert " second"))
       (should (eq (plist-get (romacs-checkpoint-now) :status) 'written))
@@ -128,6 +133,24 @@
       (should (eq (plist-get (romacs-checkpoint-now) :status) 'cleared))
       (should-not (file-exists-p file))
       (should-not (rct--directory-files)))))
+
+(ert-deftest romacs-checkpoint-tests-a-failed-removal-clears-after-external-deletion ()
+  (skip-unless (/= (user-uid) 0))
+  (rct--with
+    (let* ((draft (rct--text "rct-draft" "typed"))
+           (file (plist-get (romacs-checkpoint-now) :file)))
+      (with-current-buffer draft (set-buffer-modified-p nil))
+      (set-file-modes romacs-checkpoint-directory #o500)
+      (unwind-protect
+          (should (eq (plist-get (romacs-checkpoint-now) :status) 'failed))
+        (set-file-modes romacs-checkpoint-directory #o700))
+      (should (equal romacs-checkpoint--file file))
+      (should-not romacs-checkpoint--last-signature)
+      (should romacs-checkpoint--failure)
+      (delete-file file)
+      (should (eq (plist-get (romacs-checkpoint-now) :status) 'cleared))
+      (should-not (plist-get (romacs-checkpoint-status) :file))
+      (should-not romacs-checkpoint--failure))))
 
 (ert-deftest romacs-checkpoint-tests-a-save-a-mode-off-and-an-exit-delete-it ()
   (rct--with
@@ -782,6 +805,35 @@ kept: (CLAIM . IMAGE)."
       (should-not (file-exists-p image))
       (should (equal (rct--claims) (list claim)))
       (should (equal (rct--bytes claim) before)))))
+
+(ert-deftest romacs-checkpoint-tests-keeping-an-older-view-names-the-surviving-file ()
+  (rct--with
+    (let* ((source (rct--file "s.image" "typed"))
+           (image (romacs-checkpoint--image source))
+           (state '(:records ((:id "view" :name "rct-view" :strategy handler :misc (:field "typed")))))
+           (rename (symbol-function 'rename-file)))
+      (set-file-modes source #o600)
+      (let ((claim (romacs-checkpoint--claim image)))
+        (should claim)
+        (cl-letf (((symbol-function 'rename-file) (lambda (&rest _) (error "Keep failed"))))
+          (let ((problem (warm-restart--settle image state)))
+            (should (equal (plist-get problem :reason) "Keep failed"))
+            (should (equal (plist-get problem :image) claim))))
+        (should (equal (rct--bytes claim) "typed"))
+        ;; Retry, with a C-g just as the rename succeeds.
+        (let ((inhibit-quit nil) (quit-flag nil))
+          (cl-letf (((symbol-function 'rename-file)
+                     (lambda (&rest args)
+                       (apply rename args)
+                       (setq quit-flag t)
+                       (romacs--maybe-quit))))
+            (condition-case nil
+                (progn (warm-restart--settle image state) (romacs--maybe-quit))
+              (quit nil))))
+        (should-not (file-exists-p claim))
+        (let ((kept (romacs-checkpoint--image-file image)))
+          (should (equal (romacs-checkpoint--kept) (list kept)))
+          (should (equal (rct--bytes kept) "typed")))))))
 
 (ert-deftest romacs-checkpoint-tests-a-claim-cut-short-names-where-the-image-is ()
   (let ((rename (symbol-function 'rename-file)))

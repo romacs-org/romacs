@@ -1510,8 +1510,8 @@ text properties: the forms its copy can be made in at once."
                    (= (following-char) ?\`))
               (insert "'")
               (delete-char 1))
-             ;; 3. Nothing to do -- next character.
-             (t (forward-char 1)))))
+             ;; 3. Consume even an unchanged quote, then skip plain text.
+             (t (forward-char 1) (skip-chars-forward "^\\\\`'")))))
         (buffer-string)))))
 
 (defun substitute-quotes (string)

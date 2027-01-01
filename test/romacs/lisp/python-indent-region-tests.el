@@ -24,5 +24,33 @@
     (search-forward "\nz")
     (should (eq t (nth 3 (syntax-ppss))))))
 
+(ert-deftest python-mode-registers-dedent-in-active-eldoc-table ()
+  (let ((python-indent-guess-indent-offset nil)
+        (command 'python-indent-dedent-line-backspace)
+        (parent (symbol-function 'prog-mode))
+        (complete (symbol-function 'all-completions))
+        (scans 0))
+    (dolist (local '(nil t))
+      (with-temp-buffer
+        (let ((eldoc-message-commands (obarray-make))
+              (table (obarray-make)))
+          (cl-letf (((symbol-function 'prog-mode)
+                     (lambda ()
+                       (funcall parent)
+                       (when local (setq-local eldoc-message-commands table))))
+                    ((symbol-function 'all-completions)
+                     (lambda (prefix &rest args)
+                       (when (equal prefix (symbol-name command)) (cl-incf scans))
+                       (apply complete prefix args))))
+            (dolist (mode '(python-mode python-ts-mode))
+              (funcall mode)
+              (when local
+                (should (local-variable-p 'eldoc-message-commands))
+                (should (eq table eldoc-message-commands)))
+              (should (intern-soft (symbol-name command) eldoc-message-commands))
+              (eldoc-remove-command command)
+              (should-not (intern-soft (symbol-name command) eldoc-message-commands)))))))
+    (should (zerop scans))))
+
 (provide 'python-indent-region-tests)
 ;;; python-indent-region-tests.el ends here

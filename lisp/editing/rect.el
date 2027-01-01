@@ -370,8 +370,22 @@ RECTANGLE's first line is inserted at point, its second
 line is inserted at a point vertically under point, etc.
 RECTANGLE should be a list of strings.
 After this command, the mark is at the upper left corner
-and point is at the lower right corner."
-  (let ((lines rectangle)
+and point is at the lower right corner.
+In a byte buffer, text that it cannot hold in any line is refused before
+anything changes."
+  (rectangle--insert-rows (if enable-multibyte-characters
+                              rectangle
+                            (rectangle--prepare rectangle nil))))
+
+(defun rectangle--prepare (strings replacing)
+  "Prepare each of STRINGS, the lines of a rectangle, by `yank--prepare'.
+REPLACING is as there."
+  (mapcar (lambda (string) (yank--prepare string replacing)) strings))
+
+(defun rectangle--insert-rows (rows)
+  "Insert ROWS as `insert-rectangle' does.
+Each is a string, or the list of strings that `yank--prepare' made of one."
+  (let ((lines rows)
 	(insertcolumn (current-column))
 	(first t))
     (push-mark)
@@ -382,7 +396,9 @@ and point is at the lower right corner."
 	   (or (bolp) (insert ?\n))
 	   (move-to-column insertcolumn t)))
       (setq first nil)
-      (insert-for-yank (car lines))
+      (if (listp (car lines))
+          (yank--insert-segments (car lines))
+        (insert-for-yank (car lines)))
       (setq lines (cdr lines)))))
 
 ;;;###autoload
@@ -867,10 +883,22 @@ Ignores `line-move-visual'."
    (t
     (funcall #'insert-rectangle strings))))
 
+(defun rectangle--prepare-yank (strings replacing)
+  "The `yank-handler-prepare' of `rectangle--insert-for-yank'."
+  (list #'rectangle--insert-rows-for-yank
+        (rectangle--prepare strings replacing)))
+
+(put 'rectangle--insert-for-yank 'yank-handler-prepare #'rectangle--prepare-yank)
+
 (defun rectangle--insert-for-yank (strs)
+  (rectangle--insert-rows-for-yank
+   (if enable-multibyte-characters strs (rectangle--prepare strs nil))))
+
+(defun rectangle--insert-rows-for-yank (rows)
+  "Insert ROWS as `rectangle--insert-rows', for `yank-pop' to undo."
   (push (point) buffer-undo-list)
   (let ((undo-at-start buffer-undo-list))
-    (insert-rectangle strs)
+    (rectangle--insert-rows rows)
     (setq yank-undo-function
           (lambda (_start _end)
             (undo-start)

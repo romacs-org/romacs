@@ -125,6 +125,32 @@ PNG files in a fresh directory, and `composer' its draft's text."
       (delete-char -1)
       (should (equal (composer) "plain (draft) tex")))))
 
+(ert-deftest romacs-agent-log-attach-point-redraw-leaves-sync-to-timer ()
+  (romacs-agent-log-attach-tests--with
+    (let ((timer-list nil) (timer-idle-list nil))
+      (insert (link a))
+      (romacs--timer-check)
+      (let ((id (plist-get (car romacs-attach-items) :id))
+            (chips (romacs-attach-tray-string))
+            (write (symbol-function 'romacs-agent-log-attach--write))
+            (links (symbol-function 'romacs-agent-log-attach--links))
+            (writes 0) (reads 0))
+        (should id)
+        ;; SMELL(test-stub): A redundant write can leave the draft unchanged.
+        (cl-letf (((symbol-function 'romacs-agent-log-attach--write)
+                   (lambda () (cl-incf writes) (funcall write)))
+                  ;; SMELL(test-stub): Count even scans that find no new links.
+                  ((symbol-function 'romacs-agent-log-attach--links)
+                   (lambda () (cl-incf reads) (funcall links))))
+          (romacs-attach-point-to id)
+          (should-not (eq chips (romacs-attach-tray-string)))
+          (insert " " (link b))
+          (romacs-attach-point-to nil)
+          (should (equal (list writes reads) '(0 0))))
+        (should (equal (files) (list a)))
+        (romacs--timer-check)
+        (should (equal (files) (list a b)))))))
+
 (ert-deftest romacs-agent-log-attach-composer-edits-update-chips-and-images ()
   (romacs-agent-log-attach-tests--with
     (let ((scan (symbol-function 'romacs-agent-log-images-links))

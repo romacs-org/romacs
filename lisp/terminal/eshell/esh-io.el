@@ -322,21 +322,11 @@ describing the mode, e.g. for using with `eshell-get-target'.")
 
 (defun eshell-create-handles
   (stdout output-mode &optional stderr error-mode)
-  "Create a new set of file handles for a command.
-The default target for standard output and standard error will
-go to STDOUT and STDERR, respectively.  OUTPUT-MODE and
-ERROR-MODE are either `overwrite', `append' or `insert'; a nil
-value of mode defaults to `insert'.
-
-The result is a vector of file handles.  Each handle is of the form:
-
-  ((TARGETS . REF-COUNT) DEFAULT)
-
-TARGETS is a list of destinations for output.  REF-COUNT is the
-number of references to this handle (initially 1); see
-`eshell-protect-handles' and `eshell-close-handles'.  DEFAULT is
-non-nil if handle has its initial default value (always t after
-calling this function)."
+  "Return a vector of handles for STDOUT and STDERR (default STDOUT).
+OUTPUT-MODE and ERROR-MODE are `overwrite', `append' or `insert' (default).
+Each handle ((TARGETS . REF-COUNT) DEFAULT) starts with one reference
+per descriptor and DEFAULT set to t until redirected.  See
+`eshell-protect-handles' and `eshell-close-handles'."
   (let* ((handles (make-vector eshell-number-of-handles nil))
          (output-target
           (let ((target (eshell-get-target stdout output-mode)))
@@ -352,15 +342,9 @@ calling this function)."
     handles))
 
 (defun eshell-duplicate-handles (handles &optional steal-p)
-  "Create a duplicate of the file handles in HANDLES.
-This uses the targets of each handle in HANDLES, incrementing its
-reference count by one.  These targets are shared between the original
-set of handles and the new one, so the targets are only closed when the
-reference count drops to 0 (see `eshell-close-handles').
-
-This function also sets the DEFAULT field for each handle to
-t (see `eshell-create-handles').  Unlike the targets, this value
-is not shared with the original handles."
+  "Duplicate HANDLES with fresh DEFAULT flags and shared targets.
+Increment reference counts unless STEAL-P, so targets close only
+after the last reference is released by `eshell-close-handles'."
   (declare (advertised-calling-convention (handles) "31.1"))
   (let ((dup-handles (make-vector eshell-number-of-handles nil)))
     (dotimes (idx eshell-number-of-handles)
@@ -415,13 +399,9 @@ be a non-nil value on successful termination."
       (setcar (car handle) nil))))
 
 (defun eshell-set-output-handle (index mode &optional target handles)
-  "Set handle INDEX for the current HANDLES to point to TARGET using MODE.
-If HANDLES is nil, use `eshell-current-handles'.
-
-If the handle is currently set to its default value (see
-`eshell-create-handles'), this will overwrite the targets with
-the new target.  Otherwise, it will append the new target to the
-current list of targets."
+  "Redirect handle INDEX to TARGET using MODE.
+HANDLES defaults to `eshell-current-handles'.
+Replace default targets, otherwise append to the existing targets."
   (when target
     (let* ((handles (or handles eshell-current-handles))
            (handle (or (aref handles index)
@@ -597,6 +577,12 @@ This is mainly useful for creating virtual targets (see
   "An Eshell target that calls an OUTPUT-FUNCTION."
   output-function close-function)
 
+(cl-defstruct (eshell--capture (:include eshell-generic-target)) chunks)
+
+(defun eshell--capture-value (target)
+  (let ((chunks (eshell--capture-chunks target)))
+    (if (cdr chunks) (apply #'concat (reverse chunks)) (car chunks))))
+
 (cl-defgeneric eshell-get-target (raw-target &optional _mode)
   "Convert RAW-TARGET, which is a raw argument, into a valid output target.
 MODE is either `overwrite', `append' or `insert'; if it is omitted or nil,
@@ -650,22 +636,25 @@ This returns RAW-TARGET, with its value initialized to nil if MODE is
     (set raw-target nil))
   raw-target)
 
+(cl-defmethod eshell-get-target ((target eshell--capture) &optional _mode)
+  target)
+
 (cl-defmethod eshell-get-target ((raw-target process) &optional _mode)
-  "Convert a process RAW-TARGET into a valid output target.
-This just returns RAW-TARGET."
+  "Return RAW-TARGET unchanged."
   raw-target)
 
 (cl-defmethod eshell-get-target ((raw-target marker) &optional _mode)
-  "Convert a marker RAW-TARGET into a valid output target.
-This just returns RAW-TARGET."
+  "Return RAW-TARGET unchanged."
   raw-target)
 
 (cl-defgeneric eshell-close-target (target status)
   "Close an output TARGET, passing STATUS as the result.
 STATUS should be non-nil on successful termination of the output.")
 
+(cl-defmethod eshell-close-target ((_target eshell--capture) _status)
+  nil)
+
 (cl-defmethod eshell-close-target ((_target symbol) _status)
-  "Close a symbol TARGET."
   nil)
 
 (cl-defmethod eshell-close-target ((target marker) status)
@@ -720,6 +709,17 @@ Returns what was actually sent, or nil if nothing was sent.")
   "Output OBJECT to the display."
   (setq object (eshell-stringify object))
   (eshell-interactive-print object))
+
+(cl-defmethod eshell-output-object-to-target (object (target eshell--capture))
+  ;; The first value is live until a second write snapshots both strings.
+  (let ((chunks (eshell--capture-chunks target)))
+    (when chunks
+      (setq object (eshell-stringify object))
+      (unless (cdr chunks)
+        (setcar chunks (copy-sequence (eshell-stringify (car chunks))))))
+    (when (or chunks object)
+      (push (if chunks (copy-sequence object) object) (eshell--capture-chunks target))))
+  object)
 
 (cl-defmethod eshell-output-object-to-target (object (target symbol))
   "Output OBJECT to the value of the symbol TARGET."

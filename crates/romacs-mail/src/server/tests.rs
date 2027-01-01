@@ -137,6 +137,7 @@ fn rpc_an_existing_reader_sees_the_write_after_changed_and_disconnect_is_local()
 fn rpc_stop_releases_the_index_after_the_last_client() {
     let tmp = tempfile::tempdir().unwrap();
     let handle = serve(tmp.path());
+    let _client = connect(&handle);
     let state = Arc::downgrade(&handle.shared);
     handle.stop();
     assert!(

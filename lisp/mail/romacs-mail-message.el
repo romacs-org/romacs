@@ -190,11 +190,12 @@ Normalizes CRLF to LF and returns (:text :html :sig-status :sig-info)."
     (require 'mm-decode)
     (condition-case nil
         (with-temp-buffer
+          (let ((coding-system-for-read 'raw-text-dos) (inhibit-eol-conversion nil))
+            (insert-file-contents path))
+          ;; The verifier decodes its own output using the read coding system.
+          (setq buffer-file-coding-system 'no-conversion)
           (let ((coding-system-for-read 'no-conversion) (mm-verify-option 'always)
                 (mm-decrypt-option 'always) (handles nil))
-            (insert-file-contents path)
-            (goto-char (point-min))
-            (while (search-forward "\r\n" nil t) (replace-match "\n" t t))
             (unwind-protect
                 (progn
                   (setq handles (mm-dissect-buffer t))
