@@ -15130,34 +15130,51 @@ the following form evaluates to nil:
 ;;; Generated autoloads from ../library/library-operations.el
 
 (autoload 'library-search "library-operations"
-"Find words or \"a phrase\". Repeat with next as cursor. Limit 1–50 (default 10).
-Use type:book,paper tag:study year:2010..2015 is:reading,done,new in:Source.
-A leading - negates a term.
+"Search the user's Library. Query: words or \"a phrase\", type:book,paper
+tag:study year:2010..2015 year:>2015 is:reading,done,new in:Source; a leading -
+negates. Limit 1–50 (default 10). For more, repeat the query with next as
+cursor. Pass path as file to document_read.
+
 Return a request for `library-search-page'.
 
 (fn &optional QUERY LIMIT CURSOR)")
 (operation-register 'library "search" '(:function library-search :args ((query string) (limit integer) (cursor strings)) :required nil :reads t :wait library-search-page))
 (autoload 'library-get "library-operations"
-"Get an item by ID or PATH and a citation at the saved place.
+"Return one item, by id or path, with a link citing its saved place.
 
 (fn &optional ID PATH)")
 (operation-register 'library "get" '(:function library-get :args ((id string) (path string)) :required nil))
-(autoload 'library-add-item "library-operations"
-"Add PATH with TITLE and TYPE, returning the catalog entry.
+ (put 'library-ui-add 'operation-choices '(type . library-types))
+(autoload 'library-ui-add "library-operations"
+"Add a file or URL.
 
-(fn PATH TITLE TYPE &optional TAGS YEAR AUTHOR)")
-(operation-register 'library "add" '(:function library-add-item :args ((path string) (title string) (type string) (tags strings) (year integer) (author string)) :required (path title type) :name add))
-(autoload 'library-tag-item "library-operations"
-"ADD or REMOVE personal tags by ID or PATH.
+(fn PATH TITLE TYPE &optional TAGS YEAR AUTHOR)" '(library-ui-mode))
+(operation-register 'library "add" '(:function library-ui-add :args ((path string) (title string) (type string) (tags strings) (year integer) (author string)) :required (path title type) :name add))
+(autoload 'library-ui-tag "library-operations"
+"Add or remove the user's own tags on one item, by id or path.
 
-(fn &optional ID PATH ADD REMOVE)")
-(operation-register 'library "tag" '(:function library-tag-item :args ((id string) (path string) (add strings) (remove strings)) :required nil :name tag))
-(autoload 'library-open-item "library-operations"
-"Visit ID or PATH at its saved place or FIELDS such as page=7.
+(fn &optional ID ADD REMOVE PATH)" '(library-ui-mode))
+(operation-register 'library "tag" '(:function library-ui-tag :args ((id string) (add strings) (remove strings) (path string)) :required nil :name tag))
+(autoload 'library-visit "library-operations"
+"Show the item to the user at its saved place, or at fields such as page=7.
 
 (fn &optional ID PATH FIELDS)")
-(operation-register 'library "open" '(:function library-open-item :args ((id string) (path string) (fields string)) :required nil :name open :wait (library-open-result library-open-stop)))
+(operation-register 'library "open" '(:function library-visit :args ((id string) (path string) (fields string)) :required nil :name open :wait (library-open-result library-open-stop)))
 (register-definition-prefixes "library-operations" '("library-"))
+
+
+;;; Generated autoloads from ../library/library-query.el
+
+(defvar library-types '((book :label "Book" :plural "Books" :icon library-book) (paper :label "Paper" :plural "Papers" :icon library-paper :names ("article")) (course :label "Course" :plural "Courses" :icon library-course :parts ("folder" "lesson") :page t) (series :label "Series" :plural "Series" :icon library-series :names ("show" "tv") :parts ("season" "episode") :page t) (audiobook :label "Audiobook" :plural "Audiobooks" :icon library-audiobook :parts ("folder" "chapter")) (film :label "Film" :plural "Films" :icon library-film :names ("movie")) (music :label "Music" :plural "Music" :icon library-music :names ("album") :parts ("folder" "track")) (manual :label "Manual" :plural "Manuals" :icon library-manual) (web :label "Web page" :plural "Web pages" :icon library-web :names ("page")) (video :label "Video" :plural "Videos" :icon library-video :names ("clip")))
+"The types of items, in the order they are shown: each (TYPE . PLIST).
+:label and :plural name it, :icon is an icon role or a string such as an
+emoji, and :names are other names a search may use for it.  Its label and
+plural are names of it too.  :parts is for one whose folders hold many things
+to play: what the folders in it, and those things, are called, one of each.
+Such an item goes on with the next of them once one is done.
+With :page such an item opens on a page of them, and else goes on at once.")
+(custom-autoload 'library-types "library-query" t)
+(register-definition-prefixes "library-query" '("library-"))
 
 
 ;;; Generated autoloads from ../elisp/tools/lisp-mnt.el

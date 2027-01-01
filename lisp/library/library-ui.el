@@ -466,28 +466,19 @@ A show, or another item of many parts, opens on the page of those."
   (library-done id undo)
   (library-ui--changed id))
 
-(defun library-ui-tag (id add remove)
-  "Tag the item ID, the one selected, with ADD, and no more with REMOVE.
-Only tags given by hand can go, and it asks for those if there are any."
-  (interactive (let* ((id (library-ui--id)) (own (library-own-tags id)))
-                 (list id (split-string (read-string "Add tags (space-separated): ") nil t)
-                       (and own (split-string (read-string (format "Remove tags (of %s): " (string-join own " "))) nil t))))
-               library-ui-mode)
-  (library-tag id add remove)
-  (library-ui--changed id))
+(defun library-ui-read-tags ()
+  "Read the selected id before asking which tags to add and remove."
+  (let* ((id (library-ui--id)) (own (library-own-tags id)))
+    (list id (split-string (read-string "Add tags (space-separated): ") nil t)
+          (and own (split-string (read-string (format "Remove tags (of %s): " (string-join own " "))) nil t)))))
 
-(defun library-ui-add (path title &optional type)
-  "Add PATH, a file, a folder, a URL or a name, called TITLE and of TYPE."
-  (interactive (list (read-string "File, folder, or URL: ") (read-string "Title: ")
-                     (let ((type (completing-read "Type (optional): "
-                                                  (mapcar (lambda (type) (symbol-name (car type)))
-                                                          library-types))))
-                       (unless (string-empty-p type) (intern type))))
-               library-ui-mode)
-  (library-add (if (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" path) path
-                 (expand-file-name path))
-               title :type type)
-  (library-ui--changed))
+(defun library-ui-read-item ()
+  "Read a file, folder or URL, its title and optional type."
+  (let* ((path (read-string "File, folder, or URL: "))
+         (title (read-string "Title: "))
+         (type (completing-read "Type (optional): " (mapcar (lambda (entry) (symbol-name (car entry))) library-types))))
+    (list (if (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" path) path (expand-file-name path))
+          title (unless (string-empty-p type) type))))
 
 (defun library-ui-refresh ()
   "Look for what is new in `library-sources', in the background."

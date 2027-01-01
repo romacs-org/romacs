@@ -11,14 +11,17 @@
 (require 'library)
 (require 'romacs-rows)
 (require 'subr-x)
+(declare-function library-ui-read-tags "library-ui" ())
+(declare-function library-ui-read-item "library-ui" ())
+(declare-function library-ui--changed "library-ui" (&optional id))
 (declare-function org-link-make-string "ol" (link &optional description))
 
 (defun library--record (item link)
   "Return ITEM with its readable place and LINK."
   (list :id (plist-get item :id) :path (plist-get item :path) :title (plist-get item :title)
-        :type (plist-get item :type) :source (plist-get item :source)
-        :year (plist-get item :year) :tags (vconcat (plist-get item :tags))
-        :place (library-place-text item) :link link))
+        :type (or (plist-get item :type) :null) :source (or (plist-get item :source) :null)
+        :year (or (plist-get item :year) :null) :tags (vconcat (plist-get item :tags))
+        :place (or (library-place-text item) :null) :link link))
 
 (defun library--hit (row)
   "Link to ROW without requesting identification on disk."
@@ -28,9 +31,11 @@
 
 ;;;###autoload
 (defun library-search (&optional query limit cursor)
-  "Find words or \"a phrase\". Repeat with next as cursor. Limit 1–50 (default 10).
-Use type:book,paper tag:study year:2010..2015 is:reading,done,new in:Source.
-A leading - negates a term.
+  "Search the user's Library. Query: words or \"a phrase\", type:book,paper
+tag:study year:2010..2015 year:>2015 is:reading,done,new in:Source; a leading -
+negates. Limit 1–50 (default 10). For more, repeat the query with next as
+cursor. Pass path as file to document_read.
+
 Return a request for `library-search-page'."
   (declare (operation library (query string) (limit integer) (cursor strings)
                       :reads t :wait library-search-page))
@@ -71,7 +76,7 @@ Return a request for `library-search-page'."
 
 ;;;###autoload
 (defun library-get (&optional id path)
-  "Get an item by ID or PATH and a citation at the saved place."
+  "Return one item, by id or path, with a link citing its saved place."
   (declare (operation library (id string) (path string)))
   (let ((item (library--target id path)))
     (library--record item (library-link (plist-get item :id)))))
@@ -80,29 +85,35 @@ Return a request for `library-search-page'."
   "Refuse blank TAGS before changing the catalog."
   (when (seq-some #'string-blank-p tags) (user-error "Give nonempty tag names")))
 
+;;;###autoload (put 'library-ui-add 'operation-choices '(type . library-types))
 ;;;###autoload
-(defun library-add-item (path title type &optional tags year author)
-  "Add PATH with TITLE and TYPE, returning the catalog entry."
+(defun library-ui-add (path title type &optional tags year author)
+  "Add a file or URL."
   (declare (operation library (path string) (title string) (type string)
                       (tags strings) (year integer) (author string) :name add))
-  (unless (assq (intern-soft type) library-types) (user-error "Unknown Library type: %s" type))
+  (interactive (progn (require 'library-ui) (library-ui-read-item)) library-ui-mode)
+  (when (and type (not (assq (intern-soft type) library-types))) (user-error "Unknown Library type: %s" type))
   (when (or (string-blank-p path) (string-blank-p title)) (user-error "Give a nonempty path and title"))
   (library--check-tags tags)
-  (library-get (library-add path title :type (intern-soft type) :tags (append tags nil) :year year :author author)))
-
-;;;###autoload
-(defun library-tag-item (&optional id path add remove)
-  "ADD or REMOVE personal tags by ID or PATH."
-  (declare (operation library (id string) (path string) (add strings) (remove strings) :name tag))
-  (unless (or (length> add 0) (length> remove 0)) (user-error "Give tags to add or remove"))
-  (library--check-tags (append add remove))
-  (let ((key (plist-get (library--target id path) :id)))
-    (library-tag key (append add nil) (append remove nil))
+  (let ((key (library-add path title :type (and type (intern-soft type)) :tags tags :year year :author author)))
+    (when (featurep 'library-ui) (library-ui--changed))
     (library-get key)))
 
 ;;;###autoload
-(defun library-open-item (&optional id path fields)
-  "Visit ID or PATH at its saved place or FIELDS such as page=7."
+(defun library-ui-tag (&optional id add remove path)
+  "Add or remove the user's own tags on one item, by id or path."
+  (declare (operation library (id string) (add strings) (remove strings) (path string) :name tag))
+  (interactive (progn (require 'library-ui) (library-ui-read-tags)) library-ui-mode)
+  (unless (or (length> add 0) (length> remove 0) (called-interactively-p 'interactive)) (user-error "Give tags to add or remove"))
+  (library--check-tags (append add remove nil))
+  (let ((key (plist-get (library--target id path) :id)))
+    (library-tag key add remove)
+    (when (featurep 'library-ui) (library-ui--changed key))
+    (library-get key)))
+
+;;;###autoload
+(defun library-visit (&optional id path fields)
+  "Show the item to the user at its saved place, or at fields such as page=7."
   (declare (operation library (id string) (path string) (fields string)
                       :name open :wait (library-open-result library-open-stop)))
   (let* ((key (plist-get (library--target id path) :id))
