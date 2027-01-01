@@ -149,6 +149,10 @@
                         "<?xml version=\"1.0\"?>\n\351" no-conversion)
                        ;; The cookie that made it Latin-1 is gone.
                        (";; -*- coding: latin-1 -*-\ncaf\351\n" nil "caf\351\n" nil "caf\351\n" no-conversion)
+                       ;; Odd-length UTF-16 BOM tails switch to bytes on both revert commands.
+                       ("plain\n" nil "\377\376a\0b" nil "\377\376a\0b" no-conversion)
+                       ("\377\376a\0" nil "\377\376a\0b" nil "\377\376a\0b" no-conversion)
+                       ("plain\n" nil "\376\377\0ab" nil "\376\377\0ab" no-conversion)
                        ("\351\n" iso-latin-1 "\350\n" t "è\n" iso-latin-1)))
         (ert-info ((format "%s %S to %S" revert before after))
           (romacs-byte-visit--with "f" before asked
@@ -157,6 +161,10 @@
             (should (equal (romacs-byte-visit--state) state))
             (should-not (buffer-modified-p))
             (should (verify-visited-file-modtime))))))
+    (pcase-dolist (`(,asked ,expected) '((dos undecided-dos) (prefer-utf-8 prefer-utf-8-dos)))
+      (romacs-byte-visit--with "esc" "a\e$B$\"\e(Bb\r\n" asked
+        (should (eq buffer-file-coding-system expected))
+        (should (equal (buffer-string) "a\e$B$\"\e(Bb\n"))))
     (romacs-byte-visit--with "f" "\0" nil
       (romacs-byte-visit--put file "" 1000)
       (revert-buffer t t)

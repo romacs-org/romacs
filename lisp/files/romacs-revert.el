@@ -138,19 +138,21 @@ replaced, or nil, changing nothing, if only a whole read can show the file."
   (let ((buffer (current-buffer))
         (coding-system-for-read (romacs-revert--asked-coding)))
     (with-temp-buffer
-      (insert-file-contents file-name)
-      (let* ((source (current-buffer)) (used last-coding-system-used)
-             (text (and (romacs-revert--unicode-p)
-                        (romacs-revert--visit-agrees-p file-name used))))
-        (with-current-buffer buffer
-          (when (and text (romacs-revert--same-coding-p used))
-            (save-excursion
-              (save-restriction
-                (widen)
-                (let ((buffer-file-name nil))
-                  (list (replace-region-contents
-                         (point-min) (point-max) source
-                         revert-buffer-with-fine-grain-max-seconds)))))))))))
+      (when (if coding-system-for-read
+                (insert-file-contents file-name)
+              (ignore-errors (insert-file-contents file-name)))
+        (let* ((source (current-buffer)) (used last-coding-system-used)
+               (text (and (romacs-revert--unicode-p)
+                          (romacs-revert--visit-agrees-p file-name used))))
+          (with-current-buffer buffer
+            (when (and text (romacs-revert--same-coding-p used))
+              (save-excursion
+                (save-restriction
+                  (widen)
+                  (let ((buffer-file-name nil))
+                    (list (replace-region-contents
+                           (point-min) (point-max) source
+                           revert-buffer-with-fine-grain-max-seconds))))))))))))
 
 (defun revert-buffer-insert-file-contents-delicately (file-name auto-save-p)
   "Optional function for `revert-buffer-insert-file-contents-function'.

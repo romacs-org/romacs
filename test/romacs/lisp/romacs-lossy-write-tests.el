@@ -65,11 +65,19 @@
        (should (= sent 0))))))
 
 (ert-deftest romacs-utf16-exact-file-position-inside-a-unit ()
-  "An odd offset in a complete file does not create an incomplete unit."
+  "An odd offset or surrogate midpoint refers to the enclosing character."
   (with-temp-buffer
     (insert "ab")
     (should (= (filepos-to-bufferpos 3 'exact 'utf-16le-unix) 2))
-    (should (= (filepos-to-bufferpos 5 'exact 'utf-16be-with-signature-unix) 2))))
+    (should (= (filepos-to-bufferpos 5 'exact 'utf-16be-with-signature-unix) 2))
+    (erase-buffer)
+    (insert "😀a")
+    (should (= (filepos-to-bufferpos 2 'exact 'utf-16le-unix) 1))
+    (should (= (filepos-to-bufferpos 3 'exact 'utf-16le-unix) 1))
+    (should (= (filepos-to-bufferpos 4 'exact 'utf-16le-unix) 2))
+    (erase-buffer)
+    (insert (char-to-string #xd83d) "a")
+    (should (= (filepos-to-bufferpos 2 'exact 'utf-16le-unix) 2))))
 
 (ert-deftest romacs-lossy-write-utf16-incomplete-units ()
   "Keep lone surrogates intact and never expand an odd byte on save."

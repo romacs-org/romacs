@@ -366,12 +366,12 @@ impl Leaf<'_> {
     pub(in crate::prim) fn coding_detect_file(&mut self, bytes: &[u8], coding: Value) -> Out {
         let spec = self.coding_required(coding)?;
         let attrs = self.vector_get(spec, Value::expect_fixnum(0))?;
-        let mut pass = Pass::new(self.native_stop());
+        let mut pass = Pass { origin: super::Origin::File, ..Pass::new(self.native_stop()) };
         loop {
             let found = self.coding_detected_system_pass(spec, attrs, bytes, &mut pass)?;
             if !pass.stopped { return Ok(found.unwrap_or(coding)); }
             self.native_poll()?;
-            pass = Pass::new(crate::quit::NativeStop::never());
+            pass = Pass { origin: super::Origin::File, ..Pass::new(crate::quit::NativeStop::never()) };
         }
     }
 

@@ -346,9 +346,18 @@ language environment LANG-ENV."
             ;; unless the buffer ends first.
             (encode-coding-region pm (min (point-max) (+ pm byte))
                                   coding-system tmp-buf)))
-        (+ pm (length (decode-coding-region (point-min)
-                                            (min (point-max) (+ pm byte))
-                                            coding-system t)))))))
+        (let* ((decoded (decode-coding-region (point-min)
+                                              (min (point-max) (+ pm byte))
+                                              coding-system t))
+               (len (length decoded))
+               (pos (+ pm len)))
+          (if (and (eq type 'utf-16) (> len 0)
+                   (<= #xd800 (aref decoded (1- len)) #xdbff)
+                   (let ((ch (with-current-buffer buf
+                               (save-restriction (widen) (char-after (1- pos))))))
+                     (and ch (>= ch #x10000))))
+              (1- pos)
+            pos))))))
 
 ;;;###autoload
 (defun filepos-to-bufferpos (byte &optional quality coding-system)
