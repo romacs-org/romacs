@@ -236,22 +236,21 @@ impl Vm {
         }
         Ok(bytes)
     }
-    /// Each character contributes its low byte (insdel.c's `CHAR_TO_BYTE8`).
+    /// Check again at mutation because a hook can change the source or target.
     /// Map each string's properties to the same unibyte offsets.
     pub(crate) fn unibyte_insertion(&self, args: &[Value]) -> Result<(Vec<u8>, data::StringProperties)> {
         let (mut bytes, mut properties) = (Vec::new(), data::StringProperties::default());
         for &v in args {
             if let Some(c) = v.integer_value() {
-                if !(0..=i64::from(lstring::MAX_CHAR)).contains(&c) { return Err("invalid octet".into()); }
-                bytes.push(c.to_le_bytes()[0]);
+                bytes.push(crate::insdel::integer_octet(u32::try_from(c).map_err(|_| "invalid octet")?)?);
                 continue;
             }
             match self.object(v)? {
                 Object::Bytes(b) => bytes.extend_from_slice(b),
                 Object::String(s) | Object::RawString(s) => {
                     append_properties(&mut properties, bytes.len(), s, false);
-                    if s.is_multibyte() && !s.bytes().is_ascii() {
-                        bytes.extend(s.view().chars().map(|c| c.to_le_bytes()[0]));
+                    if s.is_multibyte() && s.len() != s.bytes().len() {
+                        for code in s.view().chars() { bytes.push(crate::insdel::text_octet(code)?); }
                     } else {
                         bytes.extend_from_slice(s.bytes());
                     }

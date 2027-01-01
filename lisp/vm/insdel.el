@@ -126,18 +126,20 @@ again nor after it."
                                          nil nil nil nil))))))
   nil)
 
+(declare-function romacs--insertion-character "prims/insdel.rs" (character))
+
 (defun romacs--self-insert (n c)
   "The rest of cmds.c `self-insert-command' once N and C are checked:
-`undo-auto-amalgamate' for a single character, then a character C is
-translated by `translation-table-for-input' and inserted N times, and a
-non-character calls `ding'."
-  (if (and (< n 2) (fboundp 'undo-auto-amalgamate)) (undo-auto-amalgamate))
-  (if (not (characterp c))
-      (ding)
-    ;; translate_char: a character the table gives replaces C.
-    (let* ((translated (if (char-table-p translation-table-for-input)
-                           (aref translation-table-for-input c)))
-           (character (if (characterp translated) translated c)))
+Translate C by `translation-table-for-input' and validate it before
+undo amalgamation, then insert N copies.  A non-character calls `ding'."
+  (let* ((translated (if (and (characterp c) (char-table-p translation-table-for-input))
+                         (aref translation-table-for-input c)))
+         (character (if (characterp translated) translated c)))
+    (when (and (> n 0) (characterp character))
+      (romacs--insertion-character character))
+    (if (and (< n 2) (fboundp 'undo-auto-amalgamate)) (undo-auto-amalgamate))
+    (if (not (characterp character))
+        (ding)
       (if (eq (romacs--internal-self-insert character n) 2)
           (setq undo-auto--this-command-amalgamating nil))))
   nil)
@@ -193,13 +195,13 @@ it might not have been simple."
             (if (/= tick (buffer-modified-tick)) (setq hairy 2))))
       (if overwrite
           ;; GNU's replace_range clips the end to the accessible text.
-          (let ((string (make-string n c))
+          (let ((string (make-string n (romacs--insertion-character c)))
                 (end (min (+ (point) (car overwrite)) (point-max))))
             (if (/= (cdr overwrite) 0)
                 (setq string (concat string (make-string (cdr overwrite) ?\s))))
             (romacs--replace-range (point) end string nil)
             (forward-char n))
-        (if (> n 0) (insert-and-inherit (make-string n c))))
+        (if (> n 0) (insert-and-inherit (make-string n (romacs--insertion-character c)))))
       (when (and (if (char-table-p auto-fill-chars)
                      (aref auto-fill-chars c)
                    (memq c '(?\s ?\n)))
@@ -268,9 +270,13 @@ Return the runs to change, last first, or t if comparison was abandoned."
                      (t (signal 'wrong-type-argument (list 'integerp max-costs))))))
     (romacs--replace-runs beg end source limit (and max-secs (float-time max-secs)))))
 
+(declare-function romacs--check-replacement "prims/insdel.rs" (source))
+
 (defun romacs--apply-replace-runs (runs source inherit)
   "Apply RUNS from SOURCE with INHERIT, leaving hooks to the whole change."
   (let ((inhibit-modification-hooks t))
+    ;; A hook can change even the source for the last run applied.
+    (romacs--check-replacement source)
     (dolist (run runs)
       (romacs--replace-range
        (car run) (nth 1 run)
@@ -295,7 +301,7 @@ replacement inherits no properties, and INHERIT moves the match data."
                    (save-restriction
                      (narrow-to-region beg end)
                      (funcall source)))))
-  (let* ((source (romacs--replace-source source))
+  (let* ((source (romacs--check-replacement (romacs--replace-source source)))
          (old-length (- end beg))
          (new-length (if (stringp source) (length source)
                        (- (aref source 2) (aref source 1))))

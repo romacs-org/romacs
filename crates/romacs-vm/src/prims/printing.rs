@@ -88,6 +88,11 @@ fn write_char(cx, character: Value; optional stream: Value) -> Next {
     }
     let code = u32::try_from(number).ok().filter(|&c| c <= crate::lstring::MAX_CHAR)
         .ok_or_else(|| Fault::Error("write-char outside the supported character range".into()))?;
+    if cx.print_buffer(stream)?.is_some_and(|b| cx.kind(b) == leaf::Kind::ByteBuffer) {
+        let byte = crate::insdel::integer_octet(code).map_err(Fault::Error)?;
+        let text = cx.byte_string(&[byte]);
+        return output(cx, character, text, stream);
+    }
     let mut bytes = [0; 5];
     let n = crate::lstring::char_string(code, &mut bytes);
     let text = cx.make_string(bytes[..n].to_vec(), true);

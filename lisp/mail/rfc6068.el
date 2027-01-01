@@ -34,7 +34,7 @@ string instead of decoding as utf-8."
            (insert string)
            (goto-char (point-min))
            (while (re-search-forward "%\\([[:xdigit:]]\\{2\\}\\)" nil t)
-             (replace-match (string (string-to-number (match-string 1) 16))
+             (replace-match (byte-to-string (string-to-number (match-string 1) 16))
                             t t))
            (buffer-string))))
     (if inhibit-decode

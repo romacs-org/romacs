@@ -52,6 +52,17 @@ fn lisp_operation(cx: &mut Leaf<'_>, name: &str, args: &[Value], then: Then) -> 
 const ARGS: usize = 5;
 
 fn insert_family(cx: &mut Leaf<'_>, kind: i64, args: &[Value]) -> Next {
+    if !args.is_empty() && !cx.buffer_multibyte()? {
+        for &arg in args {
+            if let Some(code) = super::str::char_code(arg) {
+                crate::insdel::integer_octet(code).map_err(Fault::Error)?;
+            } else if cx.is_readable_string(arg) {
+                cx.check_byte_text(arg)?;
+            } else {
+                return Err(Fault::Wrong("char-or-string-p", arg));
+            }
+        }
+    }
     let mut saved = cx.step_vec(&[Value::expect_fixnum(kind), Value::expect_fixnum(0), Value::NIL, Value::NIL, Value::NIL]);
     saved.extend_from_slice(args);
     insert_from(cx, saved)
@@ -286,9 +297,10 @@ fn self_insert_command(cx, n: Value; optional c: Value) -> Next {
     let event = cx.known_symbol(Known::LastCommandEvent);
     let c = if c == Value::NIL { cx.variable_value(event)?.unwrap_or(Value::NIL) } else { cx.store_variable(event, c)?; c };
     if count < 0 { return Err(Fault::Error(format!("Negative repetition argument {count}"))); }
-    let character = c.integer_value().is_some_and(|c| (0..=i64::from(crate::lstring::MAX_CHAR)).contains(&c));
+    let character = super::str::char_code(c);
     let table = cx.known_symbol(Known::TranslationTableForInput);
-    if count == 1 && character && cx.variable_value(table)?.unwrap_or(Value::NIL) == Value::NIL {
+    if count == 1 && let Some(code) = character && cx.variable_value(table)?.unwrap_or(Value::NIL) == Value::NIL {
+        insertion_character(cx, code)?;
         if !amalgamate(cx)? {
             return Ok(Step::Call { f: cx.known_symbol(Known::UndoAutoAmalgamate), args: vec![], then: self_insert_char, saved: vec![c] });
         }
@@ -297,6 +309,19 @@ fn self_insert_command(cx, n: Value; optional c: Value) -> Next {
     with_half(cx, &[n, c], |cx, _, args| {
         Ok(lisp_operation(cx, "romacs--self-insert", args, super::RETURN_NIL))
     })
+}}
+
+/// Keep the integer's byte meaning when make-string or insert-char
+/// packs repetitions into a multibyte string.
+pub(super) fn insertion_character(cx: &mut Leaf<'_>, code: u32) -> std::result::Result<u32, Fault> {
+    if code < 128 || cx.buffer_multibyte()? { return Ok(code); }
+    let byte = crate::insdel::integer_octet(code).map_err(Fault::Error)?;
+    Ok(romacs_regex::emacs_char::unibyte_to_char(byte))
+}
+
+defsubr! { name = "romacs--insertion-character", gnu = "romacs:insdel", effect = Reads,
+fn checked_insertion_character(cx, character: Value) {
+    Ok(Value::expect_fixnum(insertion_character(cx, super::str::character(character)?)?))
 }}
 
 /// cmds.c's call of `undo-auto-amalgamate', done here while it and its
@@ -481,9 +506,24 @@ fn signal_change(cx, beg: Value, end: Value, length: Value; optional behind: Val
 defsubr! { name = "romacs--replace-range", gnu = "insdel.c:1463", effect = Global,
 fn replace_range(cx, from: Value, to: Value, source: Value, adjust: Value) -> Next {
     let (start, end) = (position(from)?, position(to)?);
+    check_replacement(cx, source)?;
     let prepared = cx.prepare_change(start, end)?;
     let caller = [Value::expect_fixnum(end - start), source, adjust, prepared.behind, prepared.in_front];
     change::before_then(cx, start, end, Some(start), &prepared, Resume::ReplaceEdit, &caller)
+}}
+
+fn check_replacement(cx: &mut Leaf<'_>, source: Value) -> std::result::Result<(), Fault> {
+    if !cx.buffer_multibyte()? {
+        let text = replacement_text(cx, source)?;
+        cx.check_byte_text(text)?;
+    }
+    Ok(())
+}
+
+defsubr! { name = "romacs--check-replacement", gnu = "romacs:insdel", effect = Reads,
+fn validate_replacement(cx, source: Value) {
+    check_replacement(cx, source)?;
+    Ok(source)
 }}
 
 /// The text a replacement inserts: SOURCE itself, or BUFFER's BEG..END.

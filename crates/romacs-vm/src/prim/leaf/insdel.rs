@@ -84,6 +84,28 @@ impl Leaf<'_> {
 }
 
 impl Leaf<'_> {
+    /// Validate a borrowed source before the first change, without
+    /// materializing its bytes. Byte strings and ASCII need no scan.
+    pub(crate) fn check_byte_text(&mut self, text: Value) -> std::result::Result<(), Fault> {
+        let view = self.string_ref(text).ok_or_else(|| Fault::Wrong("stringp", text))?;
+        if !view.is_multibyte() || view.len() == view.bytes().len() { return Ok(()); }
+        let mut offset = 0;
+        loop {
+            let view = self.string_ref(text).ok_or_else(|| Fault::Wrong("stringp", text))?;
+            let rest = &view.bytes()[offset..];
+            let Some(part) = crate::lstring::byte_parts(rest, true, crate::quit::KERNEL_CHUNK).next() else { break };
+            if !part.is_ascii() {
+                for code in crate::lstring::chars_of(part, true) {
+                    crate::insdel::text_octet(code).map_err(Fault::Error)?;
+                }
+            }
+            if part.len() == rest.len() { break; }
+            offset += part.len();
+            self.quittable(Self::native_poll)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_change(&mut self, start: i64, end: i64) -> std::result::Result<Prepared, Fault> {
         self.vm.prepare_change(start, end)
     }
