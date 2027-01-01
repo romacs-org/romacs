@@ -146,13 +146,16 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
                      (funcall await future))))
           (should-error (package--archives-initialize) :type 'file-error))
         (should (= (length jobs) 1))
-        ;; The next attempt succeeds, reading the fixture's local archive.
+        ;; A list that cannot be read is the caller's error too.  The next
+        ;; attempt succeeds, reading the fixture's local archive.
         (cl-letf (((symbol-function 'isolate-await)
                    (lambda (future)
                      (romacs--isolate-resolve future 'done nil)
                      (funcall await future))))
+          (let ((package-read-archive-hook (list (lambda (_) (error "Cut short")))))
+            (should-error (package--archives-initialize)))
           (package--archives-initialize))
-        (should (= (length jobs) 2))
+        (should (= (length jobs) 3))
         (should (assq 'simple-single package-archive-contents))))))
 
 (ert-deftest romacs-package-settling-twice-leaves-one-descriptor ()
@@ -539,19 +542,63 @@ the narrowing as they were."
 
 (defvar romacs-package-tests--autoloads nil)
 
-(defun romacs-package-tests--write (name version result)
-  "An installed package NAME at VERSION whose function NAME returns RESULT."
+(defun romacs-package-tests--write (name version result &optional form requirements)
+  "An installed package NAME at VERSION whose function NAME returns RESULT.
+Its library evaluates FORM first.  The package needs REQUIREMENTS."
   (let ((dir (expand-file-name (format "%s-%s" name version) package-user-dir)))
     (make-directory dir t)
     (with-temp-file (expand-file-name (format "%s-pkg.el" name) dir)
-      (prin1 `(define-package ,(symbol-name name) ,version "doc" nil) (current-buffer)))
+      (prin1 `(define-package ,(symbol-name name) ,version "doc" ',requirements) (current-buffer)))
     (with-temp-file (expand-file-name (format "%s-autoloads.el" name) dir)
       (prin1 `(push ,version romacs-package-tests--autoloads) (current-buffer))
       (prin1 '(add-to-list 'load-path (directory-file-name (file-name-directory load-file-name)))
              (current-buffer)))
     (with-temp-file (expand-file-name (format "%s.el" name) dir)
-      (prin1 `(progn (defun ,name () ',result) (provide ',name)) (current-buffer)))
+      (prin1 `(progn ,form (defun ,name () ',result) (provide ',name)) (current-buffer)))
     dir))
+
+(defun romacs-package-tests--loaded-pair ()
+  "Two independent packages at 1.0, both loaded, in the order they activate."
+  (let* ((base (format "rp-pair-%d" (random 1000000)))
+         (names (list (intern (concat base "-a")) (intern (concat base "-b")))))
+    (dolist (name names) (romacs-package-tests--write name "1.0" 'one))
+    (romacs-package--settled)
+    (mapc #'require names)
+    (let ((ordered (mapcar #'car package-alist)))
+      (should (equal (sort (copy-sequence ordered) #'string<) names))
+      (dolist (name names)
+        (push (file-name-as-directory (romacs-package-tests--dir name "1.0")) load-path))
+      ordered)))
+
+(defun romacs-package-tests--dir (name version)
+  (expand-file-name (format "%s-%s" name version) package-user-dir))
+
+(defun romacs-package-tests--upgrade (name &optional form requirements)
+  "Replace NAME 1.0 on disk with 2.0, as a worker does.
+FORM and REQUIREMENTS are as in `romacs-package-tests--write'."
+  (romacs-package-tests--write name "2.0" 'two form requirements)
+  (delete-directory (romacs-package-tests--dir name "1.0") t))
+
+(defun romacs-package-tests--future (state value)
+  (let ((future (romacs--isolate-future nil 0 nil)))
+    (romacs--isolate-resolve future state value)
+    future))
+
+(defun romacs-package-tests--finish (state value)
+  "End an upgrade of everything as STATE with VALUE; the (TEXT KIND) it reported."
+  (let ((romacs-package--queue nil) (romacs-package--running nil) said)
+    (cl-letf (((symbol-function 'romacs-package--notify)
+               (lambda (text &optional kind) (push (list text kind) said))))
+      (romacs-package--finish (romacs-package-tests--future state value) 'package-upgrade-all nil))
+    (should (= (length said) 1))
+    (car said)))
+
+(defun romacs-package-tests--should-retire (names)
+  "Neither spelling of the directories NAMES had at 1.0 is searched."
+  (dolist (name names)
+    (let ((dir (romacs-package-tests--dir name "1.0")))
+      (should-not (member dir load-path))
+      (should-not (member (file-name-as-directory dir) load-path)))))
 
 (ert-deftest romacs-package-autoremove-after-restart ()
   (romacs-package-tests--with-archive
@@ -644,6 +691,118 @@ the narrowing as they were."
         (should (equal romacs-package-tests--autoloads '("2.0" "1.0")))
         (should-not (member old load-path))
         (should-not (member (directory-file-name old) load-path))))))
+
+(defun romacs-package-tests--broken-upgrade (state value)
+  "Settle two upgrades, the first broken, and return the one report's text.
+Their worker ended as STATE with VALUE."
+  (let* ((after-init-time (current-time)) (romacs-package-tests--autoloads nil)
+         (names (romacs-package-tests--loaded-pair)))
+    (romacs-package-tests--upgrade (car names) '(error "Broken library"))
+    (romacs-package-tests--upgrade (cadr names))
+    (pcase-let ((`(,text ,kind) (romacs-package-tests--finish state value)))
+      (should (eq (funcall (cadr names)) 'two))
+      (should (member (romacs-package-tests--dir (cadr names) "2.0") load-path))
+      (romacs-package-tests--should-retire names)
+      (should (eq kind 'error))
+      (should (string-search (format "%s: Broken library" (car names)) text))
+      (should-not (string-search (symbol-name (cadr names)) text))
+      text)))
+
+(ert-deftest romacs-package-a-broken-upgrade-leaves-the-next-one-whole ()
+  (romacs-package-tests--with-archive
+    (let ((replace (symbol-function 'romacs-replace-file)) (saves 0))
+      (cl-letf (((symbol-function 'romacs-replace-file)
+                 (lambda (&rest args) (cl-incf saves) (apply replace args))))
+        (romacs-package-tests--broken-upgrade 'done '((chosen) . nil)))
+      (should (= saves 1))
+      (should (memq 'chosen package-selected-packages)))))
+
+(ert-deftest romacs-package-a-failed-worker-still-hands-over-its-upgrades ()
+  (romacs-package-tests--with-archive
+    (should (string-search "Archive offline"
+                           (romacs-package-tests--broken-upgrade 'error '(error ("Archive offline")))))))
+
+(ert-deftest romacs-package-an-upgrade-that-cannot-activate-is-not-reloaded ()
+  "A missing requirement leaves the loaded code alone, and is reported."
+  (romacs-package-tests--with-archive
+    (let* ((romacs-package-tests--autoloads nil) (names (romacs-package-tests--loaded-pair)))
+      (romacs-package-tests--upgrade (car names) nil '((rp-no-such-package "1")))
+      (romacs-package-tests--upgrade (cadr names))
+      (let ((said (romacs-package-tests--finish 'done nil)))
+        (should (eq (funcall (car names)) 'one))
+        (should (eq (funcall (cadr names)) 'two))
+        (romacs-package-tests--should-retire names)
+        (should (eq (cadr said) 'error))
+        (should (string-search (symbol-name (car names)) (car said)))))))
+
+(ert-deftest romacs-package-an-unreadable-descriptor-retires-nothing ()
+  "Installed packages stay as they were until the whole list can be read."
+  (romacs-package-tests--with-archive
+    (let* ((romacs-package-tests--autoloads nil) (names (romacs-package-tests--loaded-pair))
+           (path load-path) (installed package-alist)
+           (broken (expand-file-name "aa-broken-1.0" package-user-dir)))
+      (make-directory broken)
+      (write-region "(define-package" nil (expand-file-name "aa-broken-pkg.el" broken) nil 'silent)
+      (mapc #'romacs-package-tests--upgrade names)
+      (should (eq (cadr (romacs-package-tests--finish 'done nil)) 'error))
+      (should (equal load-path path))
+      (should (eq package-alist installed))
+      (delete-directory broken t)
+      (should-not (cadr (romacs-package-tests--finish 'done nil)))
+      (should (equal (mapcar #'funcall names) '(two two)))
+      (romacs-package-tests--should-retire names))))
+
+(defvar romacs-package-tests--on-load nil "What a reloaded library calls.")
+
+(defun romacs-package-tests--jobs (function)
+  "Call FUNCTION in a session whose workers are futures it resolves.
+Its argument returns the futures of the jobs started so far, oldest first."
+  (let ((romacs-package--queue nil) (romacs-package--running nil) (package-review-policy nil) started)
+    (cl-letf (((symbol-function 'romacs-package--session-p) #'always)
+              ((symbol-function 'romacs-package--notify) #'ignore)
+              ((symbol-function 'romacs-package--spawn)
+               (lambda (&rest _) (car (push (romacs--isolate-future nil 0 nil) started)))))
+      (with-temp-buffer (funcall function (lambda () (reverse started)))))))
+
+(ert-deftest romacs-package-a-job-asked-for-while-settling-waits-its-turn ()
+  "The menu dispatches from a reloading library: pending, behind the job before it."
+  (romacs-package-tests--with-archive
+    (let ((romacs-package-tests--autoloads nil) (name (car (romacs-package-tests--loaded-pair))) during)
+      (romacs-package-tests--upgrade name '(funcall romacs-package-tests--on-load))
+      (romacs-package-tests--jobs
+       (lambda (jobs)
+         (package-menu--perform-transaction '(first) nil)
+         (package-menu--perform-transaction '(second) nil)
+         (let ((romacs-package-tests--on-load
+                (lambda ()
+                  (setq during (list (package-menu--perform-transaction '(third) nil)
+                                     (length (funcall jobs))
+                                     (eq romacs-package--running (car (funcall jobs))))))))
+           (romacs--isolate-resolve (car (funcall jobs)) 'done nil))
+         (should (equal during '(pending 1 t)))
+         (should (= (length (funcall jobs)) 2))
+         (should (eq romacs-package--running (cadr (funcall jobs))))
+         (should (equal (mapcar (lambda (job) (nth 4 job)) romacs-package--queue) '((third))))
+         (romacs--isolate-resolve (cadr (funcall jobs)) 'done nil)
+         (romacs--isolate-resolve (nth 2 (funcall jobs)) 'done nil)
+         (should-not romacs-package--running)
+         (should (= (length (funcall jobs)) 3)))))))
+
+(ert-deftest romacs-package-a-quit-starts-one-waiting-job ()
+  "The quit of a cancelled worker, or of a library as it reloads, goes on."
+  (dolist (state '(cancelled done))
+    (romacs-package-tests--with-archive
+      (let ((romacs-package-tests--autoloads nil))
+        (romacs-package-tests--upgrade (car (romacs-package-tests--loaded-pair)) '(signal 'quit nil))
+        (romacs-package-tests--jobs
+         (lambda (jobs)
+           (dolist (name '(first second third)) (package-menu--perform-transaction (list name) nil))
+           (should (eq (condition-case nil (romacs--isolate-resolve (car (funcall jobs)) state nil)
+                         (quit 'quit))
+                       'quit))
+           (should (= (length (funcall jobs)) 2))
+           (should (eq romacs-package--running (cadr (funcall jobs))))
+           (should (equal (mapcar (lambda (job) (nth 4 job)) romacs-package--queue) '((third))))))))))
 
 (ert-deftest romacs-package-merging-a-worker-selection-is-idempotent ()
   (let* ((selected (list 'kept 'dropped))
