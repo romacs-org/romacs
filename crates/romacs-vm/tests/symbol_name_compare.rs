@@ -229,3 +229,35 @@ fn symbol_names_compare_as_gnu_compares_them() {
     }).collect();
     assert!(wrong.is_empty(), "{} of {} cases differ from GNU:\n{}", wrong.len(), CASES.len(), wrong.join("\n"));
 }
+
+/// Names whose characters or bytes look alike are symbols of their own in
+/// the initial obarray and in a private one, taken out one at a time. A
+/// buffer's name is registered apart from both.
+#[test]
+fn names_that_look_alike_are_symbols_of_their_own_in_both_obarrays() {
+    const NAMES: &str = r##"(list (unibyte-string 255) (string #x3fffff) (string #x10ffff) (string #x10ff80) "ÿ"
+        (unibyte-string 195 169) "é" (string #xfdd0 #xf0800) (string #xfdd0 #xf07ff #xf07ff) "#:vm2-buffer:x")"##;
+    let mut vm = Vm::new();
+    vm.set_collection_floor(1);
+    for table in ["obarray", "(obarray-make)"] {
+        let source = format!("(let* ((table {table}) (names {NAMES}) (buffers (mapcar (lambda (name) (get-buffer-create name)) names))
+                (symbols (mapcar (lambda (name) (intern name table)) names))
+                (own (lambda () (let ((ok t) (i 0))
+                       (while (< i (length names))
+                         (if (eq (intern-soft (nth i names) table) (nth i symbols)) nil (setq ok (cons i ok)))
+                         (setq i (1+ i)))
+                       ok)))
+                (whole (funcall own)))
+           (garbage-collect)
+           (list whole (funcall own) (equal (mapcar (lambda (s) (symbol-name s)) symbols) names)
+                 (progn (unintern (car names) table) (funcall own))
+                 (equal (mapcar (lambda (name) (get-buffer name)) names) buffers)))");
+        assert_eq!(eval_display(&mut vm, &source).unwrap(), "(t t t (0 . t) t)", "{table}");
+    }
+    let cleared = format!("(let ((table (obarray-make)) (names {NAMES}))
+        (mapcar (lambda (name) (intern name table)) names)
+        (obarray-clear table)
+        (list (delq nil (mapcar (lambda (name) (intern-soft name table)) names))
+              (length (delq nil (mapcar (lambda (name) (get-buffer name)) names)))))");
+    assert_eq!(eval_display(&mut vm, &cleared).unwrap(), "(nil 10)");
+}

@@ -364,6 +364,24 @@ fn prefix_test_across_byte_domains_and_candidate_kinds() {
     assert_eq!(value.display().unwrap(), "t");
 }
 
+/// Buffer names match by their characters, where a unibyte name's bytes are
+/// raw bytes, and are left out by exact name.
+#[test]
+fn buffer_names_match_by_character_and_are_excluded_by_name() {
+    check(
+        r#"(let* ((bytes (unibyte-string 255 ?a)) (raw (string #x3fffff ?a)) (latin "ÿa") (last (string #x10ffff ?a))
+                  (ids (list (cons bytes 'bytes) (cons raw 'raw) (cons latin 'latin) (cons last 'last)))
+                  (found (lambda (string except) (mapcar (lambda (name) (cdr (assoc name ids))) (romacs--buffer-name-completions string except)))))
+             (mapcar (lambda (entry) (get-buffer-create (car entry))) ids)
+             (list (funcall found (unibyte-string 255) nil) (funcall found (string #x3fffff) nil)
+                   (funcall found "ÿ" nil) (funcall found (string #x10ffff) nil)
+                   (funcall found (unibyte-string 255) bytes) (funcall found (unibyte-string 255) raw)
+                   (let ((completion-ignore-case t)) (funcall found (unibyte-string 255 ?A) nil))
+                   (let ((completion-regexp-list (list (concat "\\`" (string #x3fffff) "a")))) (funcall found "" nil))))"#,
+        "((bytes raw) (bytes raw) (latin) (last) (raw) (bytes) (bytes raw) (bytes raw))",
+    );
+}
+
 /// fzf compares decoded character codes. Orderless falls back to its
 /// regexp for raw bytes, whether in a component or in a candidate.
 #[test]

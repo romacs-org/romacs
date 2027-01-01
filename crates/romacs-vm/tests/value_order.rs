@@ -200,6 +200,10 @@ fn mutable_objects_use_live_state_and_distinct_basic_types() {
             r"(t nil)",
         ),
         (
+            r#"(let ((buffers (mapcar (lambda (name) (get-buffer-create name)) (list "gone" "a" (unibyte-string 255) "ÿ" (string #x10ffff) (string #x3fffff))))) (kill-buffer (car buffers)) (mapcar (lambda (a) (mapcar (lambda (b) (value< a b)) buffers)) buffers))"#,
+            "((nil t t t t t) (nil nil t t t t) (nil nil nil nil t t) (nil nil nil nil t t) (nil nil nil nil nil t) (nil nil nil nil nil nil))",
+        ),
+        (
             r#"(let ((a (make-marker)) (b (make-marker))) (set-marker b 1 (get-buffer-create "value-order-live")) (list (value< a b) (value< b a) (value< (make-marker) (make-marker))))"#,
             r"(t nil nil)",
         ),

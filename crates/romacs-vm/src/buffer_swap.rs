@@ -20,7 +20,7 @@ use std::sync::LazyLock;
 
 /// What stays with a buffer when its text leaves.
 struct Identity {
-    name: Option<String>,
+    name: Option<crate::buffer::BufferName>,
     name_slot: Option<usize>,
     display_id: u64,
     live: bool,
