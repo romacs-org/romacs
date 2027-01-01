@@ -221,16 +221,6 @@ impl Engine {
         self.0.shared.registry.attach(id, copy)
     }
 
-    /// Release a pin held by the previous path-based query protocol.
-    pub fn release_snapshot(&self, id: DocId, path: &Path) {
-        if let Ok(entry) = self.entry(id)
-            && entry.source.path == path && entry.artifact.get().is_some()
-            && self.0.shared.registry.unpin(id)
-        {
-            self.0.shared.reap_soon();
-        }
-    }
-
     /// End all document work immediately before process exit. The VM and
     /// display must have ended. No caller can use this engine again.
     pub fn shutdown(&self) {

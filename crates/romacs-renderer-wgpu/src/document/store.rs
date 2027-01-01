@@ -16,7 +16,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use romacs_display_protocol::px;
-use romacs_display_protocol::document::{DocumentChange, DocumentEvent, DocumentFit, DocumentMark, DocumentPlace, PageRect};
+use romacs_display_protocol::document::{DocumentChange, DocumentEvent, DocumentFit, DocumentMark, DocumentPlace, EditionHandle, PageRect};
 
 use super::layout::{self, Column};
 use super::{DocumentDraw, DocumentGpuHost, PageKey, PlacedPage, Tint};
@@ -58,8 +58,8 @@ pub trait Pending: Send {
 /// engine threads; `link_at` and `select` may wait, and are made off the
 /// render thread.
 pub trait PageSource: Send + Sync {
-    /// The private file held by this view when an initial PDF opens.
-    fn snapshot(&self) -> Option<String> { None }
+    /// The engine's edition, when backed by a document.
+    fn edition(&self) -> Option<Arc<EditionHandle>> { None }
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending>;
     fn link_at(&self, page: u32, x: f32, y: f32) -> Option<DocumentEvent>;
     /// Extract the selected text and highlight rectangles between `from` and `to`.
@@ -525,14 +525,14 @@ impl DocumentStore {
                 self.events.push((id, DocumentEvent::Failed { error: "Document has no pages".into(), password: false }));
             }
             Ok(Opening { source, pages, first_page }) => {
-                let file = source.snapshot();
+                let edition = source.edition();
                 doc.source = Some(source);
                 doc.sizes = vec![first_page; pages as usize];
                 doc.relayout();
                 if let Some((page, y, center)) = doc.goal {
                     doc.goto(page, y, center);
                 }
-                self.events.push((id, DocumentEvent::Ready { pages, file }));
+                self.events.push((id, DocumentEvent::Ready { pages, edition }));
             }
             Err((error, password)) => {
                 doc.failed = true;

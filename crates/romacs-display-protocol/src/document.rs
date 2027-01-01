@@ -87,14 +87,43 @@ impl DrawTicket {
     }
 }
 
+/// The engine's hold on exactly the bytes it opened. Each ready event,
+/// question and surface owns a reference independently. The display
+/// protocol knows the metadata, but never needs to link the PDF engine.
+pub struct EditionHandle {
+    pub doc: u64,
+    pub file: String,
+    pub identity: String,
+    pub private: bool,
+    _owner: Box<dyn Send + Sync>,
+}
+
+impl EditionHandle {
+    pub fn new(doc: u64, file: String, identity: String, private: bool, owner: impl Send + Sync + 'static) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self { doc, file, identity, private, _owner: Box::new(owner) })
+    }
+}
+
+impl std::fmt::Debug for EditionHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Edition").field(&self.doc).finish()
+    }
+}
+
+impl PartialEq for EditionHandle {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 /// What the render thread reports about one document view.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentEvent {
     /// The entire settled viewport was drawn at this revision.
     Staged { revision: u32, pages: u32, place: DocumentPlace, ticket: DrawTicket },
     Presented,
-    /// Page count and, on initial PDF open, the private file the view holds.
-    Ready { pages: u32, file: Option<String> },
+    /// Page count and the edition actually supplying the pages.
+    Ready { pages: u32, edition: Option<std::sync::Arc<EditionHandle>> },
     /// Could not be opened. Terminal. `password` when it needs one.
     Failed { error: String, password: bool },
     /// The view moved or answered a jump, even one to the same place.
@@ -127,8 +156,10 @@ impl DocumentEvent {
 pub enum DocumentQuery {
     /// Capture a stable private PDF on a worker.
     Snapshot,
-    /// Drop only the matching snapshot's generation lease.
-    Release(u64),
+    /// Open with the same clone-or-public policy as a surface.
+    Edition,
+    /// Ask about an existing edition, retaining it while the answer runs.
+    Of(std::sync::Arc<EditionHandle>, Box<Self>),
     /// Its page count and title.
     Info,
     /// Every page's label, in order.
@@ -161,7 +192,7 @@ pub enum LinkTarget {
 /// The engine's answer to a [`DocumentQuery`], in the same order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentAnswer {
-    Snapshot { id: u64, file: String },
+    Edition(std::sync::Arc<EditionHandle>),
     Info { pages: u32, title: Option<String> },
     Labels(Vec<Option<String>>),
     /// (LEVEL TITLE PAGE) each.

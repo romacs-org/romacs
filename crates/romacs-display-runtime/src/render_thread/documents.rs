@@ -9,10 +9,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use romacs_display_protocol::document::{DocumentChange, DocumentEvent, PageRect};
+use romacs_display_protocol::document::{DocumentChange, DocumentEvent, EditionHandle, PageRect};
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_protocol::modifier_policy::EventKind;
-use romacs_documents::{DocId, Engine, Priority, RenderJob, Target, edition::Edition};
+use romacs_documents::{DocId, Engine, Priority, RenderJob, Target};
 use romacs_renderer_wgpu::WgpuRenderer;
 use romacs_renderer_wgpu::document::{DocumentGpuHost, Message, Opened, Opening, PageKey, PageSource, Pending, Picture};
 use romacs_renderer_wgpu::document::store::MAX_PICTURE;
@@ -27,12 +27,12 @@ const ENGINE_POLL: std::time::Duration = std::time::Duration::from_millis(8);
 /// it to the engine's idle list.
 struct Source {
     engine: &'static Engine,
-    edition: Edition,
+    edition: Arc<EditionHandle>,
 }
 
 impl Source {
     fn doc(&self) -> DocId {
-        self.edition.id()
+        DocId(self.edition.doc)
     }
 }
 
@@ -45,8 +45,8 @@ impl Pending for Job {
 }
 
 impl PageSource for Source {
-    fn snapshot(&self) -> Option<String> {
-        self.edition.is_private().then(|| self.edition.file().to_string_lossy().into_owned())
+    fn edition(&self) -> Option<Arc<EditionHandle>> {
+        Some(self.edition.clone())
     }
 
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending> {
@@ -87,6 +87,7 @@ fn open(path: &std::path::Path, password: Option<&str>) -> Opened {
     let engine = Engine::global();
     let edition = engine.view(path, password).map_err(|e| (e.to_string(), needs_password(&e)))?;
     let (pages, first_page) = (edition.info().pages, edition.info().first_page);
+    let edition = crate::host_types::document_edition(edition);
     Ok(Opening { source: Arc::new(Source { engine, edition }), pages, first_page })
 }
 

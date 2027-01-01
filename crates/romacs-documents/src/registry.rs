@@ -265,15 +265,6 @@ impl Registry {
         drop(all);
     }
 
-    pub(crate) fn unpin(&self, id: DocId) -> bool {
-        let mut table = lock(&self.table);
-        let Some(slot) = table.slots.get_mut(&id) else { return false };
-        slot.pinned = false;
-        if slot.leases != 0 { return false; }
-        table.idle.push_back(id);
-        true
-    }
-
     pub(crate) fn forget(&self, id: DocId) {
         let gone = lock(&self.table).remove(id);
         drop(gone);

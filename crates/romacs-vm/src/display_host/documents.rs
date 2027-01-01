@@ -22,9 +22,9 @@ impl Vm {
                     items.push((":top", self.allocate_float(f64::from(place.top))));
                 }
             }
-            DocumentEvent::Ready { pages, file } => {
+            DocumentEvent::Ready { pages, edition } => {
                 items.push((":pages", Value::expect_fixnum(*pages)));
-                if let Some(file) = file { items.push((":file", self.event_text(file))); }
+                if let Some(handle) = edition { items.extend(Leaf::new(self).doc_edition(handle.clone())); }
             }
             DocumentEvent::Failed { error, password } => {
                 items.push((":error", self.event_text(error)));

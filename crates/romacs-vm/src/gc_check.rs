@@ -274,7 +274,7 @@ impl Pending {
             Object::Overlay(o) => o.visit_values(&mut push),
             Object::Obarray(t) => t.visit_values(&mut push),
             Object::Float(_) | Object::Bignum(_) | Object::BoolVector(_) | Object::Bytes(..)
-            | Object::FileChunks(_) | Object::Sqlite(_) | Object::Backing(_) | Object::Free => {}
+            | Object::FileChunks(_) | Object::DocumentEdition(_) | Object::Sqlite(_) | Object::Backing(_) | Object::Free => {}
         }
     }
 

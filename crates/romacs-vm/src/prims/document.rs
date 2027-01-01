@@ -60,10 +60,17 @@ fn romacs_document_background(cx, id: Value, color: Value) { cx.document_backgro
 defsubr! { name = "romacs-document--unselect", gnu = "romacs:documents", effect = Global,
 fn romacs_document_unselect(cx, id: Value) { cx.document_update(id, DocumentChange::Unselect) }}
 
-// Ask the document engine QUERY about the document in PATH (PASSWORD nil
-// for none), without showing it.  QUERY and its answer: (info) gives
-// (:pages N :title TITLE); (snapshot) makes a checked private PDF and
-// returns (:id ID :file FILE). Use (release ID) on FILE after its last use.
+// Release this reference to EDITION. A surface or a running question
+// retains its own reference. Repeated release has no effect.
+defsubr! { name = "romacs-document-release", gnu = "romacs:documents", effect = Global,
+fn romacs_document_release(cx, edition: Value) { cx.document_release(edition) }}
+
+// Ask QUERY about PATH (PASSWORD nil for none) or an edition handle.
+// (info) gives (:pages N :title TITLE). (edition) opens as a view would,
+// (snapshot) makes a checked private PDF. Both return (:edition HANDLE
+// :doc ID :identity DIGEST :private BOOL :file FILE). Pass HANDLE in place
+// of PATH for subsequent questions. Release it with `romacs-document-release'.
+// A changed public file signals `document-error'.
 // (labels) every page's label; (outline) the
 // headings, each (:level N :title TITLE :page PAGE); (text PAGE) its text;
 // (links PAGE) each ((X0 Y0 X1 Y1) :page N :y Y) or (RECT :uri URI);

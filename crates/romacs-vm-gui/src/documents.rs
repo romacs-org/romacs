@@ -46,53 +46,44 @@ impl romacs_vm::DocumentHost for Host {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<DocumentAnswer, DocumentHostError> {
         let engine = &self.0;
-        if let DocumentQuery::Release(id) = query {
-            engine.release_snapshot(DocId(id), Path::new(path));
-            return Ok(DocumentAnswer::Text(String::new()));
-        }
-        if query == DocumentQuery::Snapshot {
-            let edition = engine.snapshot_until(Path::new(path), password, cancelled)
-                .map_err(|e| DocumentHostError::Failed(e.to_string()))?;
-            let file = edition.file().to_path_buf();
-            let id = engine.open(&file, password).map_err(|e| DocumentHostError::Failed(e.to_string()))?.id;
-            if cancelled() {
-                engine.release_snapshot(id, &file);
-                return Err(DocumentHostError::Cancelled);
+        let failed = |e: romacs_documents::Error| DocumentHostError::Failed(e.to_string());
+        if cancelled() { return Err(DocumentHostError::Cancelled); }
+        match query {
+            DocumentQuery::Edition | DocumentQuery::Snapshot => {
+                let edition = if query == DocumentQuery::Snapshot {
+                    engine.snapshot_until(Path::new(path), password, cancelled)
+                } else {
+                    engine.view(Path::new(path), password)
+                }.map_err(failed)?;
+                Ok(DocumentAnswer::Edition(romacs_display_runtime::host_types::document_edition(edition)))
             }
-            return Ok(DocumentAnswer::Snapshot { id: id.0, file: file.to_string_lossy().into_owned() });
+            DocumentQuery::Of(handle, query) => {
+                let info = engine.check(DocId(handle.doc)).map_err(failed)?;
+                answer(engine, &info, *query, cancelled)
+            }
+            query => {
+                let lease = engine.lease(Path::new(path), password).map_err(failed)?;
+                answer(engine, lease.info(), query, cancelled)
+            }
         }
-        let lease = engine
-            .lease(Path::new(path), password)
-            .map_err(|e| DocumentHostError::Failed(e.to_string()))?;
-        if cancelled() {
-            return Err(DocumentHostError::Cancelled);
-        }
-        let info = lease.info();
-        answer(engine, info.id, info.pages, info.title.clone(), query, cancelled)
     }
 }
 
 fn answer(
     engine: &Engine,
-    id: DocId,
-    pages: u32,
-    title: Option<String>,
+    info: &romacs_documents::DocInfo,
     query: DocumentQuery,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<DocumentAnswer, DocumentHostError> {
+    let (id, pages) = (info.id, info.pages);
     let text = |e: romacs_documents::Error| DocumentHostError::Failed(e.to_string());
     Ok(match query {
-        DocumentQuery::Snapshot | DocumentQuery::Release(_) =>
+        DocumentQuery::Snapshot | DocumentQuery::Edition | DocumentQuery::Of(..) =>
             return Err(DocumentHostError::Failed("Expected a page query".into())),
-        DocumentQuery::Info => DocumentAnswer::Info { pages, title },
+        DocumentQuery::Info => DocumentAnswer::Info { pages, title: info.title.clone() },
         DocumentQuery::Labels => DocumentAnswer::Labels(engine.labels(id).map_err(text)?),
         DocumentQuery::Outline => DocumentAnswer::Outline(
-            engine
-                .outline(id)
-                .map_err(text)?
-                .into_iter()
-                .map(|h| (h.level, h.title, h.page))
-                .collect(),
+            engine.outline(id).map_err(text)?.into_iter().map(|h| (h.level, h.title, h.page)).collect(),
         ),
         DocumentQuery::Text { page } => DocumentAnswer::Text(engine.text(id, page).map_err(text)?),
         DocumentQuery::Links { page } => DocumentAnswer::Links(

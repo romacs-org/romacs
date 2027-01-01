@@ -2,9 +2,9 @@
 //! the display, and questions asked of the document engine
 //! (`crate::document_host`). Lisp's values are checked and turned into the
 //! protocol's here; answers come back as plain lists.
-use super::{Fault, Leaf, Value};
+use super::{Fault, Leaf, Value, data};
 use crate::prim::{Next, Out, Step};
-use romacs_display_protocol::document::{DocumentAnswer, DocumentChange, DocumentFit, DocumentMark, DocumentQuery, LinkTarget, PageRect};
+use romacs_display_protocol::document::{DocumentAnswer, DocumentChange, DocumentFit, DocumentMark, DocumentQuery, EditionHandle, LinkTarget, PageRect};
 
 type R<T> = std::result::Result<T, Fault>;
 
@@ -118,18 +118,31 @@ impl Leaf<'_> {
         self.document_update(id, DocumentChange::Background(color))
     }
 
-    /// `romacs-document-query` PATH PASSWORD QUERY: the question, open
-    /// included, answered on a document worker (`document_host::start`)
-    /// while the turn parks on its ticket (`Step::Park`), so other turns
-    /// run meanwhile; where the engine may not park, the same wait is made
-    /// in place. An isolate worker, which must hold no thread and is off
-    /// the main VM already, asks in place. Releasing a registry pin needs
-    /// no document worker and must not wait behind queued searches.
+    /// Release only this Lisp reference. The surface and queued reads
+    /// retain theirs. Releasing twice is harmless and never parks.
+    pub(crate) fn document_release(&mut self, value: Value) -> Out {
+        let data::Object::DocumentEdition(handle) = self.object_mut(value)? else {
+            return Err(error("Expected a document edition"));
+        };
+        *handle = None;
+        Ok(Value::NIL)
+    }
+
+    /// Convert a query into an owned request before the turn parks.
     pub(crate) fn document_query(&mut self, path: Value, password: Value, query: Value) -> Next {
-        let path = self.string_text(path)?;
-        let password = if password == Value::NIL { None } else { Some(self.string_text(password)?) };
         let query = self.doc_query(query)?;
-        if matches!(query, DocumentQuery::Release(_)) || self.vm.isolate_has_parent() {
+        let password = if password == Value::NIL { None } else { Some(self.string_text(password)?) };
+        let (path, query) = match self.vm.object_if(path) {
+            Some(data::Object::DocumentEdition(Some(handle))) =>
+                (String::new(), DocumentQuery::Of(handle.clone(), Box::new(query))),
+            Some(data::Object::DocumentEdition(None)) =>
+                return Err(self.document_host_fault(crate::DocumentHostError::Failed("Document edition released".into()))),
+            _ => (self.string_text(path)?, query),
+        };
+        if self.vm.isolate_has_parent() {
+            if matches!(query, DocumentQuery::Edition | DocumentQuery::Snapshot | DocumentQuery::Of(..)) {
+                return Err(error("An isolate cannot hold a document edition"));
+            }
             return self.document_query_in_place(&path, password.as_deref(), query).map(Step::Done);
         }
         let ticket = crate::document_host::start(path, password, query).map_err(|err| self.document_host_fault(err))?;
@@ -168,8 +181,7 @@ impl Leaf<'_> {
         let n = |i: usize| items.get(i).copied().ok_or_else(|| error("Too few arguments in a document query"));
         Ok(match head.as_str() {
             "snapshot" => DocumentQuery::Snapshot,
-            "release" => DocumentQuery::Release(n(1)?.integer_value().and_then(|v| u64::try_from(v).ok())
-                .ok_or_else(|| error("Expected a document generation id"))?),
+            "edition" => DocumentQuery::Edition,
             "info" => DocumentQuery::Info,
             "labels" => DocumentQuery::Labels,
             "outline" => DocumentQuery::Outline,
@@ -217,12 +229,21 @@ impl Leaf<'_> {
         text.map_or(Value::NIL, |text| self.doc_string(text))
     }
 
+    pub(crate) fn doc_edition(&mut self, handle: std::sync::Arc<EditionHandle>) -> Vec<(&'static str, Value)> {
+        let file = self.doc_string(&handle.file);
+        let identity = self.doc_string(&handle.identity);
+        let private = Value::from_bool(handle.private);
+        let doc = Value::expect_fixnum(handle.doc);
+        let edition = self.vm.allocate_object(data::Object::DocumentEdition(Some(handle)));
+        vec![(":edition", edition), (":doc", doc), (":identity", identity), (":private", private), (":file", file)]
+    }
+
     fn doc_answer(&mut self, answer: DocumentAnswer) -> Value {
         let natural = doc_natural;
         match answer {
-            DocumentAnswer::Snapshot { id, file } => {
-                let file = self.doc_string(&file);
-                self.doc_plist(vec![(":id", Value::expect_fixnum(id)), (":file", file)])
+            DocumentAnswer::Edition(handle) => {
+                let fields = self.doc_edition(handle);
+                self.doc_plist(fields)
             }
             DocumentAnswer::Info { pages, title } => {
                 let title = self.doc_optional_string(title.as_deref());
