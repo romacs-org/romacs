@@ -1467,26 +1467,26 @@ If FORCE is t setup comment for PHP.  Depends on
 
 ;;;###autoload
 (define-derived-mode php-ts-mode prog-mode
-  '("PHP"
-    (:eval (let ((lang (treesit-language-at (point))))
-	     (cond ((eq lang 'html) "+HTML")
-		   ((eq lang 'javascript) "+HTML+JS")
-		   ((eq lang 'css) "+HTML+CSS")))))
+  '("PHP" (:eval (when treesit-primary-parser
+                   (pcase (treesit-language-at (point))
+                     ('html "+HTML")
+                     ('javascript "+HTML+JS")
+                     ('css "+HTML+CSS")))))
   "Major mode for editing PHP, powered by tree-sitter."
   :syntax-table php-ts-mode--syntax-table
 
   ;; TODO: wouldn't better to delegate the check and the
   ;; init of the mhtml parser to mhtml-ts-mode?
-  (if (not (and
-	    (treesit-ensure-installed 'php)
-	    (treesit-ensure-installed 'phpdoc)
-	    (treesit-ensure-installed 'html)
-	    (treesit-ensure-installed 'javascript)
-	    (treesit-ensure-installed 'jsdoc)
-	    (treesit-ensure-installed 'css)))
+  (when (treesit-ready-p nil)
+    (unless (and (treesit-ensure-installed 'php)
+                 (treesit-ensure-installed 'phpdoc)
+                 (treesit-ensure-installed 'html)
+                 (treesit-ensure-installed 'javascript)
+                 (treesit-ensure-installed 'jsdoc)
+                 (treesit-ensure-installed 'css))
       (error "Tree-sitter for PHP isn't
     available.  You can install the parsers with M-x
-    `php-ts-mode-install-parsers'")
+    `php-ts-mode-install-parsers'"))
 
     ;; phpdoc is a local parser, don't create a parser for it
     ;; create the parser needed by mhtml-ts-mode

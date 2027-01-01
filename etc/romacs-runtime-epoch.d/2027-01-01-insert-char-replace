@@ -1,0 +1,1 @@
+insert-char calls romacs--insert-char-replace for a claimed selection, then inserts by itself.

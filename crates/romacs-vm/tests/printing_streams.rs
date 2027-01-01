@@ -39,6 +39,22 @@ fn printing_to_buffers_and_markers_matches_gnu() {
 }
 
 #[test]
+fn printing_to_a_narrowed_byte_marker_cannot_insert_at_the_clipped_point() {
+    let mut vm = Vm::new();
+    let form = r#"(with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert "abcd")
+        (let ((m (copy-marker 1)) (tick (buffer-modified-tick)))
+          (narrow-to-region 2 4)
+          (goto-char 3)
+          (list (condition-case err (write-char 200 m) (error (car err)))
+                (condition-case err (princ "x" m) (error (car err)))
+                (point) (marker-position m) (= tick (buffer-modified-tick))
+                (progn (widen) (buffer-string)))))"#;
+    assert_eq!(eval_display(&mut vm, form).unwrap(), r#"(error error 3 1 t "abcd")"#);
+}
+
+#[test]
 fn printing_callbacks_survive_collection_and_errors() {
     let mut vm = Vm::new();
     vm.set_collection_floor(1);

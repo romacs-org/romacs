@@ -83,7 +83,56 @@ impl Leaf<'_> {
     }
 }
 
+fn check_octets(bytes: &[u8]) -> std::result::Result<(), Fault> {
+    if !bytes.is_ascii() {
+        for code in crate::lstring::chars_of(bytes, true) {
+            crate::insdel::text_octet(code).map_err(Fault::Error)?;
+        }
+    }
+    Ok(())
+}
+
 impl Leaf<'_> {
+    /// Validate a borrowed source before the first change, without
+    /// materializing its bytes. Byte strings and ASCII need no scan.
+    pub(crate) fn check_byte_text(&mut self, text: Value) -> std::result::Result<(), Fault> {
+        let view = self.string_ref(text).ok_or_else(|| Fault::Wrong("stringp", text))?;
+        if !view.is_multibyte() || view.len() == view.bytes().len() { return Ok(()); }
+        let mut offset = 0;
+        loop {
+            let view = self.string_ref(text).ok_or_else(|| Fault::Wrong("stringp", text))?;
+            let rest = &view.bytes()[offset..];
+            let Some(part) = crate::lstring::byte_parts(rest, true, crate::quit::KERNEL_CHUNK).next() else { break };
+            check_octets(part)?;
+            if part.len() == rest.len() { break; }
+            offset += part.len();
+            self.quittable(Self::native_poll)?;
+        }
+        Ok(())
+    }
+
+    /// Check only the replacement span. Never build a Lisp string or copy
+    /// properties here, including when a hook requires a second check.
+    pub(crate) fn check_byte_region(&mut self, buffer: Value, mut from: i64, to: i64) -> std::result::Result<(), Fault> {
+        use crate::coordinates::text_count;
+        let text = self.vm.text(buffer).map_err(Fault::Error)?;
+        let mut start = text.byte_of_position(from).map_err(Fault::Error)?;
+        let end = text.byte_of_position(to).map_err(Fault::Error)?;
+        if start > end || end.0 > text.len_bytes() {
+            return Err(Fault::Error("index out of range".into()));
+        }
+        if !text.multibyte() || text_count(end.0 - start.0) == to - from { return Ok(()); }
+        loop {
+            let text = self.vm.text(buffer).map_err(Fault::Error)?;
+            from = to.min(from.saturating_add(text_count(crate::quit::KERNEL_CHUNK)));
+            let next = text.byte_of_position(from).map_err(Fault::Error)?;
+            check_octets(&text.internal_bytes(start..next).map_err(Fault::Error)?)?;
+            if from == to { return Ok(()); }
+            start = next;
+            self.quittable(Self::native_poll)?;
+        }
+    }
+
     pub(crate) fn prepare_change(&mut self, start: i64, end: i64) -> std::result::Result<Prepared, Fault> {
         self.vm.prepare_change(start, end)
     }

@@ -29,6 +29,57 @@ fn message_logs_and_collapses_repeats() {
 }
 
 #[test]
+fn byte_log_preserves_the_original_error_and_its_utf8_bytes() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let source = r#"
+        (with-current-buffer (get-buffer-create "*Messages*")
+          (let ((inhibit-message t) (message-log-max 1))
+            (set-buffer-multibyte nil)
+            (list (condition-case err
+                      (unwind-protect (signal 'error '("λβ")) (message "%s" "λβ"))
+                    (error (car (cdr err))))
+                  (append (buffer-string) nil))))"#;
+    assert_eq!(eval(&mut vm, source), r#"("λβ" (206 187 206 178 10))"#);
+}
+
+#[test]
+fn byte_log_collapses_parts_and_trims_only_real_lines() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let source = r#"
+        (with-current-buffer (get-buffer-create "*Messages*")
+          (let ((inhibit-message t) (message-log-max 2))
+            (set-buffer-multibyte nil)
+            (message "old")
+            (message "%s" "λβ")
+            (romacs--message-dolog "λ" t)
+            (romacs--message-dolog "β" 'extend)
+            (message nil)
+            (narrow-to-region 5 9)
+            (goto-char 7)
+            (message "Ċ")
+            (list (point-min) (point) (point-max)
+                  (progn (widen) (append (buffer-string) nil)))))"#;
+    assert_eq!(eval(&mut vm, source), "(1 3 5 (206 187 206 178 32 91 50 32 116 105 109 101 115 93 10 196 138 10))");
+}
+
+#[test]
+fn byte_log_preserves_octets_and_byte8_among_unicode_characters() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let source = r#"
+        (with-current-buffer (get-buffer-create "*Messages*")
+          (let ((inhibit-message t) (message-log-max t))
+            (set-buffer-multibyte nil)
+            (romacs--message-dolog (unibyte-string 128 255) t)
+            (romacs--message-dolog (string ?λ #x3fffff ?é) 'extend)
+            (message nil)
+            (append (buffer-string) nil)))"#;
+    assert_eq!(eval(&mut vm, source), "(128 255 206 187 255 195 169 10)");
+}
+
+#[test]
 fn message_log_max_and_inhibit_message() {
     let mut vm = Vm::new();
     eval(&mut vm, "(let ((message-log-max nil)) (message \"unlogged\"))");
