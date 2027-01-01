@@ -688,8 +688,12 @@ impl Leaf<'_> {
     /// waiting turn has one call, and four such turns stop the scans.
     pub(crate) fn directory_job(&mut self, work: impl FnOnce(Stop<'_>) -> Answer + Send + 'static,
                                 args: &[Value]) -> crate::prim::Next {
+        self.file_job(Self::directory_pool(), work, Answer::failed, args)
+    }
+
+    pub(super) fn directory_pool() -> Option<&'static Pool> {
         static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
-        self.file_job(POOL.get_or_init(|| Pool::new("directory", 4)).as_ref(), work, Answer::failed, args)
+        POOL.get_or_init(|| Pool::new("directory", 4)).as_ref()
     }
 
     pub(crate) fn temp_file_job(&mut self, work: impl FnOnce(Stop<'_>) -> Created + Send + 'static,

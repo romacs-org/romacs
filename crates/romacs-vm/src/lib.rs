@@ -492,6 +492,10 @@ pub struct Vm {
     // GC_CLASS(Free)
     // CELL(Plain)
     fsrs_jobs: worker_jobs::JobTickets<prim::prims::fsrs::Fitted>,
+    #[snapshot(at_rest)]
+    // GC_CLASS(Free)
+    // CELL(Plain)
+    references: prim::prims::references::References,
     // GC_CLASS(Free)
     scan_ids: syntax_index::ScanIds,
     // An alias names a symbol slot, a Value in all but type.

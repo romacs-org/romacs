@@ -265,7 +265,7 @@ fn myers_word(eq: u64, pv: &mut u64, mv: &mut u64, plus_in: u64, minus_in: u64) 
     out
 }
 
-fn myers_single_u8(pat: &[u8], txt: &[u8]) -> usize {
+pub(super) fn myers_single_u8(pat: &[u8], txt: &[u8]) -> usize {
     let mut peq = [0u64; 256];
     for (i, &c) in pat.iter().enumerate() {
         peq[usize::from(c)] |= 1u64 << i;
