@@ -341,10 +341,6 @@ impl GuiFrameWindowState {
         changed
     }
 
-    pub(super) fn show_child_frame(&mut self, frame_id: u64) -> bool {
-        self.render.show_child_frame(frame_id)
-    }
-
     pub fn native_size(&self) -> (u32, u32) {
         self.lifecycle.native_size()
     }
