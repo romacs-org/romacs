@@ -632,6 +632,7 @@ read-only stay in the buffer for another save."
                  (if (= tick (buffer-chars-modified-tick))
                      (kill-buffer buffer)
                    (set-buffer-modified-p t)
+                   (set-visited-file-modtime (current-time))
                    (setq report (format "Stored an earlier revision of %s. Newer edits remain unsaved" entry))))))
            (message "%s" (or report (format "Stored %s" entry)))))
       ((error quit)
