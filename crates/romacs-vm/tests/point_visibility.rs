@@ -146,14 +146,32 @@ fn a_collection_changes_no_recorded_display() {
     replay_stressed(include_str!("pre_redisplay.el"), include_str!("pre_redisplay.gnu"), 30, 100);
 }
 
-/// A session whose `end-of-buffer` leaves the two rows below the end that the
-/// recordings have. Romacs's own leaves none under `scroll-conservatively`
-/// over 100 (`romacs-input-long-draft-fills-the-window` tests that). These
-/// replays test what the paint and later commands make of the start it chose.
+/// A session for the recordings, whose `end-of-buffer` leaves two rows below
+/// the end whatever `scroll-conservatively` is. Romacs leaves none over 100
+/// (`the_end_of_the_buffer_takes_the_last_row_where_scrolling_is_conservative`),
+/// and every later step of a sequence follows from the start chosen here. Up
+/// to 100 the command runs as it is.
 fn recorded_session() -> Session {
     let mut s = session();
-    eval(&mut s, "(advice-add 'end-of-buffer :around (lambda (end &rest args) (let ((scroll-conservatively 0)) (apply end args))))");
+    eval(&mut s, "(advice-add 'end-of-buffer :around (lambda (end &rest args) (let ((scroll-conservatively (min scroll-conservatively 100))) (apply end args))))");
     s
+}
+
+/// Romacs's own rule, over the layout that paints: `end-of-buffer` shows the
+/// end on the window's last row with `scroll-conservatively` over 100, and
+/// two rows above it otherwise.
+#[test]
+fn the_end_of_the_buffer_takes_the_last_row_where_scrolling_is_conservative() {
+    let mut s = session();
+    eval(&mut s, r#"(progn (switch-to-buffer (get-buffer-create "end")) (dotimes (i 200) (insert (format "line %d\n" i))) (insert "end"))"#);
+    for (conservatively, below) in [(101, "0"), (100, "2"), (0, "2")] {
+        eval(&mut s, &format!("(progn (setq scroll-conservatively {conservatively}) (goto-char (point-min)))"));
+        s.paint();
+        eval(&mut s, "(call-interactively 'end-of-buffer)");
+        let (outside, shown) = s.paint();
+        assert!(shown && outside.is_empty(), "{conservatively}: {outside:?}");
+        assert_eq!(eval(&mut s, "(- (window-body-height) (count-lines (window-start) (point-max)))"), below, "scroll-conservatively {conservatively}");
+    }
 }
 
 /// Replay PROBE's forms, painting at each `pv-step`, against GNU's
