@@ -81,9 +81,9 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
                      for row = (gethash id known)
                      when row collect row and append (reverse (gethash id after))))))
 
-(defun romacs-agent-board--picking-p ()
-  "Whether the user pressed a key in this board just now, a prefix too."
-  (or (< (- (float-time) romacs-agent-board--key-at) romacs-agent-board-still-seconds)
+(defun romacs-agent-board--picking-p (now)
+  "Whether the user pressed a key in this board just before NOW, a prefix too."
+  (or (< (- now romacs-agent-board--key-at) romacs-agent-board-still-seconds)
       (and (eq (window-buffer (selected-window)) (current-buffer))
            (when-let* ((idle (current-idle-time)))
              (< (float-time idle) romacs-agent-board-still-seconds)))))
@@ -92,11 +92,11 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
   "Note a command run in this board: its rows stay put a while longer."
   (setq romacs-agent-board--key-at (float-time)))
 
-(defun romacs-agent-board--may-move-p (moved-at)
-  "Whether rows last moved at MOVED-AT may move again now."
+(defun romacs-agent-board--may-move-p (moved-at now)
+  "Whether rows last moved at MOVED-AT may move again at NOW."
   (or (<= romacs-agent-board-still-seconds 0)
-      (and (>= (- (float-time) moved-at) romacs-agent-board-still-seconds)
-           (not (romacs-agent-board--picking-p)))))
+      (and (>= (- now moved-at) romacs-agent-board-still-seconds)
+           (not (romacs-agent-board--picking-p now)))))
 
 (defun romacs-agent-board--turn-finished-p (summary)
   "Whether SUMMARY has a result for the latest prompt."
@@ -134,10 +134,13 @@ it follows in ROWS; what needs the user is always first."
     (append (and (memq 'needs names) '(needs))
             (mapcar (lambda (row) (plist-get row :id)) (romacs-agent-board--held rows held)))))
 
-(defun romacs-agent-board--in-order (rows view)
-  "ROWS, sorted, in the order this board's VIEW keeps, each with the
-:section it shows in; moves due happen now, others in a while."
-  (pcase-let* ((`(,held-view ,moved-at ,places . ,sections) romacs-agent-board--order)
+(defun romacs-agent-board--ordered (order rows view now may-move)
+  "Put ROWS, sorted, in the order VIEW keeps, drawn last at ORDER.
+ORDER is as `romacs-agent-board--order' has it.  Rows that changed group
+move at NOW if MAY-MOVE.  Return (SHOWN NEXT RETRY): SHOWN the rows, each
+with the :section it shows in, NEXT the order they make, and RETRY whether
+a move was held back."
+  (pcase-let* ((`(,held-view ,moved-at ,places . ,sections) order)
                (held (and places (equal held-view view)))
                (was (make-hash-table :test #'equal))
                (still (if held (romacs-agent-board--held rows (mapcar #'car places)) rows))
@@ -147,15 +150,25 @@ it follows in ROWS; what needs the user is always first."
               (kept (row) (or (gethash (plist-get row :id) was) (romacs-agent-board--own-section row))))
       (let* ((moves (and held (or (not (cl-every #'eq still grouped))
                                   (cl-some (lambda (row) (not (equal (own row) (kept row)))) still))))
-             (move (or (not held) (and moves (romacs-agent-board--may-move-p moved-at))))
+             (move (or (not held) (and moves may-move)))
              (shown (mapcar (lambda (row) (append row (list :section (if move (own row) (kept row)))))
                             (if move grouped still))))
-        (when (and moves (not move)) (romacs-agent-board--move-later))
-        (setq romacs-agent-board--order
-              (cl-list* view (if (and held (not move)) moved-at (float-time))
+        (list shown
+              (cl-list* view (if (and held (not move)) moved-at now)
                         (mapcar (lambda (row) (cons (plist-get row :id) (plist-get row :section))) shown)
-                        (romacs-agent-board--sections-of shown (and held sections))))
-        shown))))
+                        (romacs-agent-board--sections-of shown (and held sections)))
+              (and moves (not move)))))))
+
+(defun romacs-agent-board--in-order (rows view now)
+  "ROWS, sorted, in the order this board's VIEW keeps, each with the
+:section it shows in; moves due at NOW happen, others in a while."
+  (pcase-let* ((order romacs-agent-board--order)
+               (`(,shown ,next ,retry)
+                (romacs-agent-board--ordered order rows view now
+                                             (and order (romacs-agent-board--may-move-p (cadr order) now)))))
+    (when retry (romacs-agent-board--move-later))
+    (setq romacs-agent-board--order next)
+    shown))
 
 (defun romacs-agent-board--sections ()
   "The sections of the rows ordered last, in their order."
@@ -188,22 +201,28 @@ it follows in ROWS; what needs the user is always first."
         (plist-get before :return-at)
       (+ now romacs-agent-board--return-seconds))))
 
-(defun romacs-agent-board--returns (rows previous)
+(defun romacs-agent-board--hold-returns (rows previous now)
+  "Show newly finished threads in ROWS as at work until they may return.
+PREVIOUS indexes the last draw.  Change ROWS, made for this draw, in place.
+Return when the first held is due, or nil when none is at NOW."
+  (let (first)
+    (dolist (row rows first)
+      (when-let* ((before (gethash (plist-get row :id) previous))
+                  (at (romacs-agent-board--return-at row before now))
+                  ((> at now)))
+        (setq first (if first (min first at) at))
+        (setf (plist-get row :key) 'working
+              (plist-get row :age) nil
+              (plist-get row :return-at) at)))))
+
+(defun romacs-agent-board--returns (rows previous now)
   "Keep newly finished threads in ROWS at work across short automatic wakes.
-PREVIOUS indexes the last draw.  Only the displayed rows carry deadlines:
-resuming, asking or failing clears one on the next draw."
-  (when (and previous (> romacs-agent-board--return-seconds 0))
-    (let ((now (float-time)) first)
-      (dolist (row rows)
-        (when-let* ((before (gethash (plist-get row :id) previous))
-                    (at (romacs-agent-board--return-at row before now))
-                    ((> at now)))
-          (setq first (if first (min first at) at))
-          (setf (plist-get row :key) 'working
-                (plist-get row :age) nil
-                (plist-get row :return-at) at)))
-      (when first
-        (romacs-agent-board--timer 'romacs-agent-board--return-timer (- first now) romacs-list-redraw-function))))
+PREVIOUS indexes the last draw, NOW is the time of this one.  Only the
+displayed rows carry deadlines: resuming, asking or failing clears one on
+the next draw."
+  (when-let* ((first (and previous (> romacs-agent-board--return-seconds 0)
+                          (romacs-agent-board--hold-returns rows previous now))))
+    (romacs-agent-board--timer 'romacs-agent-board--return-timer (- first now) romacs-list-redraw-function))
   rows)
 
 (defun romacs-agent-board--move-later ()
