@@ -809,26 +809,32 @@ Return chosen style as a string."
       (`(,style) style)
       (_ (completing-read "Style (\"\" for default): " styles nil t)))))
 
+(defvar romacs-completion--query)
+
 (defun org-cite-basic--candidate (row)
-  (let ((text (concat
-               (let ((author (or (plist-get row :author) "")))
-                 (concat author (make-string (max 0 (- org-cite-basic-author-column-end
-                                                       (string-width author))) ?\s)))
-               org-cite-basic-column-separator
-               (format "%4s" (or (plist-get row :year) ""))
-               org-cite-basic-column-separator
-               (plist-get row :title))))
-    (concat (if (eq org-cite-basic-complete-key-crm-separator 'dynamic)
-                (replace-regexp-in-string ";+" "; " text)
-              text)
-            "  [" (plist-get row :key) "]")))
+  (let* ((key (plist-get row :key))
+         (author (or (plist-get row :author) ""))
+         (pad (max 0 (- org-cite-basic-author-column-end (string-width author))))
+         (text (concat author (make-string pad ?\s) org-cite-basic-column-separator
+                       (format "%4s" (or (plist-get row :year) ""))
+                       org-cite-basic-column-separator (plist-get row :title))))
+    (when (eq org-cite-basic-complete-key-crm-separator 'dynamic)
+      (setq text (replace-regexp-in-string ";+" "; " text)))
+    (concat text "  [" key "]")))
 
 (defun org-cite-basic--choice (choice)
   (cond ((string-match "  \\[\\(.+\\)\\]\\'" choice)
          (match-string 1 choice))
         ((org-string-nw-p choice) choice)))
 
-(defvar romacs-completion--query)
+(defun org-cite-basic--annotate (matches)
+  ;; fzf scores the table's answer again.  A long title must not demote
+  ;; an exact key, so show the other columns as its annotation.
+  (let ((key (bound-and-true-p romacs-completion--query)))
+    (if (and key matches (equal key (org-cite-basic--choice (car matches))))
+        (let ((info (string-remove-suffix (concat "  [" key "]") (car matches))))
+          (cons (propertize key 'org-cite-annotation (concat "  " info)) (cdr matches)))
+      matches)))
 
 (defun org-cite-basic--key-completion-table ()
   "Return a dynamic table of matching rows, including keys for tied titles."
@@ -838,7 +844,8 @@ Return chosen style as a string."
         ;; Flex and substring send the input with their boundaries request.
         ;; fzf supplies it separately and asks for an empty prefix.
         (cond
-         ((eq action 'metadata) nil)
+         ((eq action 'metadata)
+          `(metadata (annotation-function . ,(lambda (s) (get-text-property 0 'org-cite-annotation s)))))
          ((eq (car-safe action) 'boundaries)
           (setq input (concat text (cdr action))) nil)
          (t
@@ -855,7 +862,8 @@ Return chosen style as a string."
             (cond
              ((and (eq action 'lambda) (or (not pred) (funcall pred text))
                    (seq-some (lambda (s) (references-lookup s text)) sources)) t)
-             (action (complete-with-action action matches (if (eq action t) "" text) pred))
+             ((eq action t) (all-completions "" (org-cite-basic--annotate matches) pred))
+             (action (complete-with-action action matches text pred))
              (t
               (let ((choices (all-completions "" matches pred)))
                 (cond ((cdr choices) text)
@@ -884,16 +892,10 @@ keys, until one of them is nil.  Then return the list of
 reference strings selected.
 
 Raise an error when no bibliography is set in the buffer."
-  (let* ((table
-          (or (org-cite-basic--key-completion-table)
-              (user-error "No bibliography set")))
-         (prompt-single
-          (lambda (text) (completing-read text table nil t)))
-         (choice-to-citation #'org-cite-basic--choice))
+  (let ((table (or (org-cite-basic--key-completion-table)
+                   (user-error "No bibliography set"))))
     (cond
-     ((null multiple)
-      (funcall choice-to-citation
-               (completing-read "Key: " table nil t)))
+     ((null multiple) (org-cite-basic--choice (completing-read "Key: " table nil t)))
      (org-cite-basic-complete-key-crm-separator
       (let*
           ((crm-separator
@@ -903,12 +905,8 @@ Raise an error when no bibliography is set in the buffer."
               (`dynamic
                (propertize "[ \t]*;;[ \t]*" 'separator ";;"))))
            (prompt (org-cite-basic--crm-indicate-prompt "Keys: ")))
-        ;; FIXME: Use `seq-keep' after we drop Emacs 28 support.
-        (delq
-         nil
-         (seq-map
-          choice-to-citation
-          (completing-read-multiple prompt table nil t)))))
+        (delq nil (mapcar #'org-cite-basic--choice
+                          (completing-read-multiple prompt table nil t)))))
      (t
       (let* ((keys nil)
              (build-prompt
@@ -917,11 +915,11 @@ Raise an error when no bibliography is set in the buffer."
                     (format "Key (empty input exits) %s: "
                             (mapconcat #'identity (reverse keys) ";"))
                   "Key (empty input exits): "))))
-        (let ((key (funcall prompt-single (funcall build-prompt))))
+        (let ((key (completing-read (funcall build-prompt) table nil t)))
           (while (org-string-nw-p key)
             (push (org-cite-basic--choice key) keys)
             (setq key
-                  (funcall prompt-single (funcall build-prompt)))))
+                  (completing-read (funcall build-prompt) table nil t))))
         keys)))))
 
 

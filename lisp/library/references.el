@@ -86,13 +86,14 @@
 
 (defun references--json-page (source start query)
   (let* ((pages (plist-get (cdr source) :pages))
-         (end (min (+ start 64) (length pages))) rows)
-    (while (< start end)
-      (let ((row (aref pages start)))
-        (when (or (equal query "") (string-match-p (regexp-quote query) (references--name row)))
-          (push row rows)))
-      (setq start (1+ start)))
-    (cons (and (< end (length pages)) end) (nreverse rows))))
+         (end (min (+ start 64) (length pages)))
+         (rows (append (seq-subseq pages start end) nil)))
+    (cons (and (< end (length pages)) end)
+          (if (equal query "") rows
+            (seq-filter (lambda (row)
+                          (let ((key (plist-get row :key)))
+                            (string-match-p (regexp-quote query) (format "%s %s" key (references-lookup source key)))))
+                        rows)))))
 
 ;; Per native slot, keep a true name and (for CSL only) the projection.
 (defvar references--cache (make-hash-table :test #'equal))

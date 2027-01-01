@@ -341,6 +341,7 @@
       (delete-file file))))
 
 (ert-deftest references-exact-key-does-not-hide-names-or-longer-keys ()
+  (require 'romacs-fzf)
   (let* ((file (make-temp-file "refs-" nil ".bib"
                                "@book{knuth84,author={Smith, Ann and Jones, Bob}}\n@book{knuth,title={K}}"))
          (org-cite-global-bibliography (list file)))
@@ -357,7 +358,14 @@
               (dotimes (i 92) (insert (format "@book{knuth%d,author={Knuth, Don}}\n" i)))
               (insert "@book{knuth,title={Very long title without a matching author}}"))
             (references-open (list file))
-            (should (equal "knuth" (org-cite-basic--choice (car (all-completions "knuth" table)))))))
+            (should (equal "knuth" (org-cite-basic--choice (car (all-completions "knuth" table)))))
+            (let* ((completion-styles '(fzf))
+                   (matches (completion-all-completions "knuth" table nil 5))
+                   (metadata (completion-metadata "knuth" table nil)))
+              (should (equal "knuth" (org-cite-basic--choice (car matches))))
+              (should (string-search "Very long title"
+                                     (funcall (completion-metadata-get metadata 'annotation-function)
+                                              (car matches)))))))
       (delete-file file))))
 
 (ert-deftest references-utf8-ignores-cookie-and-keeps-raw-edits ()
