@@ -186,7 +186,9 @@ impl Leaf<'_> {
     /// a control or escape sequence, a raw byte, a no-break character, a
     /// glyphless character; or whether a display table maps characters or
     /// sets the escape or control glyph.
-    pub(crate) fn text_shows_glyphs(&mut self, spans: &[std::ops::Range<usize>]) -> R<bool> {
+    /// PLAIN_LEN is the length in bytes of all SPANS where the caller has
+    /// proved them plain (`plain_bytes`): only the settings are then read.
+    pub(crate) fn text_shows_glyphs(&mut self, spans: &[std::ops::Range<usize>], plain_len: Option<usize>) -> R<bool> {
         let look = Look::new(self)?;
         if look.characters.is_some() || look.display_table.is_some_and(|table| match self.vm.object_if(table) {
             Some(Object::CharTable(t)) => t.extras().get(2..4).is_some_and(|s| s.iter().any(|&v| v != Value::NIL)),
@@ -201,16 +203,22 @@ impl Leaf<'_> {
         // during a poll. GNU codes preserve raw bytes (not Unicode).
         let text = b.store_text().clone();
         let stop = self.native_stop();
+        let poll = |leaf: &mut Self| {
+            if stop.due() { leaf.native_poll()?; }
+            romacs_layout_input::cancel::check().map_err(Fault::Error)
+        };
+        // plain_bytes proved one character per byte, each skipped below.
+        if let Some(bytes) = plain_len {
+            for _ in 0..bytes / crate::quit::POLL_STEPS as usize { poll(self)?; }
+            return Ok(false);
+        }
         // Many short lines can together exceed the poll interval.
         let mut steps = crate::quit::Steps::default();
         for span in spans {
             let range = span.start.min(len)..span.end.min(len);
             let codes = text.chars(range).map_err(|_| Fault::Error("index out of range".into()))?;
             for c in codes {
-                if steps.tick() {
-                    if stop.due() { self.native_poll()?; }
-                    romacs_layout_input::cancel::check().map_err(Fault::Error)?;
-                }
+                if steps.tick() { poll(self)?; }
                 if (0x20..0x7f).contains(&c) || c == 0x0a || c == 0x09 { continue; }
                 let category = char::from_u32(c).map(get_general_category);
                 let nobreak = look.nobreak != NoBreak::Literal
