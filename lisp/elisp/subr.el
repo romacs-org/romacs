@@ -4820,21 +4820,62 @@ is an error when REPLACING says that it is to take the place of bytes."
                          (append checked (nthcdr 2 handler)) segment))
     segment))
 
+(defun yank--own-undo-p (segment)
+  "Whether SEGMENT, of one `yank-handler', may need its own way to be undone."
+  (let ((handler (and (> (length segment) 0)
+                      (get-text-property 0 'yank-handler segment))))
+    (or (car handler) (nth 3 handler))))
+
+(defun yank--mixed-p (segments)
+  "Whether no one `yank-undo-function' takes back all of SEGMENTS.
+Only that of the last is kept, and what another put in, such as a rectangle,
+need not be all that is between the start and the end."
+  (and (cdr segments) (seq-some #'yank--own-undo-p segments)))
+
+(defun yank--transform (string)
+  "STRING as `yank-transform-functions' alter it for the current buffer.
+A byte buffer stays current, whichever they select."
+  (let ((buffer (unless enable-multibyte-characters (current-buffer))))
+    (run-hook-wrapped 'yank-transform-functions
+                      (lambda (f)
+                        (setq string (funcall f string))
+                        (when buffer (set-buffer buffer))
+                        nil)))
+  string)
+
+(defun yank--prepare-bytes (string replacing)
+  "Do the work of `yank--prepare' for the current byte buffer."
+  ;; What runs here may yank elsewhere, and the previous yank keeps its undo.
+  (let* ((yank-undo-function nil)
+         (segments (mapcar (lambda (segment)
+                             (save-current-buffer
+                               (yank--checked-segment (copy-sequence segment) replacing)))
+                           (yank--segments (yank--without-boxes (yank--transform string))))))
+    (when (and replacing (yank--mixed-p segments))
+      (user-error "This text has parts that cannot be taken back together: paste it without replacing any"))
+    segments))
+
 (defun yank--prepare (string &optional replacing)
-  "The strings that `insert-for-yank-1' is to insert at point for STRING.
+  "The strings that `yank--insert-segments' is to insert at point for STRING.
 Run `yank-transform-functions' on it.  In a byte buffer also check the whole
 of it, before any of it is inserted, and copy it, so that what is inserted is
 what was checked.  REPLACING means that it will replace some bytes: see
-`yank--checked-segment'."
-  ;; Allow altering the yank string.
-  (run-hook-wrapped 'yank-transform-functions
-                    (lambda (f) (setq string (funcall f string)) nil))
-  (let ((segments (yank--segments (yank--without-boxes string))))
-    (if enable-multibyte-characters
-        segments
-      (mapcar (lambda (segment)
-                (yank--checked-segment (copy-sequence segment) replacing))
-              segments))))
+`yank--checked-segment' and `yank--mixed-p'."
+  (if enable-multibyte-characters
+      (yank--segments (yank--without-boxes (yank--transform string)))
+    (yank--prepare-bytes string replacing)))
+
+(defun yank--refuse-undo (_start _end)
+  "The `yank-undo-function' of text that `yank--mixed-p' says has no one undo."
+  (user-error "This yank cannot be taken back in one piece: undo it instead"))
+
+(defun yank--insert-segments (segments)
+  "Insert SEGMENTS, which `yank--prepare' made.
+`yank-pop' then refuses to replace them in a byte buffer if it would delete
+bytes between them."
+  (mapc #'insert-for-yank-1 segments)
+  (when (and (not enable-multibyte-characters) (yank--mixed-p segments))
+    (setq yank-undo-function #'yank--refuse-undo)))
 
 (defun insert-for-yank (string)
   "Insert STRING at point for the `yank' command.
@@ -4844,7 +4885,7 @@ This function is like `insert', except it honors the variables
 `yank-handler' text property, in the way that `yank' does.
 
 It also runs the string through `yank-transform-functions'."
-  (mapc #'insert-for-yank-1 (yank--prepare string)))
+  (yank--insert-segments (yank--prepare string)))
 
 (defun insert-for-yank-1 (string)
   "Helper for `insert-for-yank', which see."

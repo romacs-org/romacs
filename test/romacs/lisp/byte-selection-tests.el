@@ -12,6 +12,7 @@
 (require 'ert)
 (require 'delsel)
 (require 'menu-bar)
+(require 'org)
 (unless (fboundp 'romacs-delete-selection-before-command)
   (load "romacs-editing"))
 
@@ -127,6 +128,11 @@ Nor does one that the electric functions keep the selection for."
     (local-set-key "q" #'byte-selection-tests--alias)
     (execute-kbd-macro "q")
     (should (equal (byte-selection-tests--bytes) '(?a ?q ?z))))
+  (byte-selection-tests--with 'loop
+    (set-buffer-multibyte t)
+    (local-set-key "q" #'byte-selection-tests--alias)
+    (execute-kbd-macro "q")
+    (should (equal (buffer-string) "aqz")))
   (dolist (case (list (cons (lambda () (interactive) (self-insert-command 1 233)) 233)
                       (cons (lambda () (interactive) (call-interactively 'self-insert-command)) ?q)))
     (byte-selection-tests--with 'hook
@@ -150,6 +156,78 @@ Nor does one that the electric functions keep the selection for."
                    ?A)))
         (should-error (execute-kbd-macro [?\C-x ?8 return]) :type 'user-error))
       (should (equal (byte-selection-tests--bytes) '(?a 206 ?! 177 255 ?z))))))
+
+(defalias 'byte-selection-tests--own-alias #'self-insert-command)
+(put 'byte-selection-tests--own-alias 'delete-selection t)
+
+(ert-deftest byte-selection-alias-with-a-policy-of-its-own ()
+  "An alias that says itself to delete the selection still checks first.
+A policy function that supersedes the command deletes, and inserts nothing."
+  (dolist (policy '(hook loop))
+    (byte-selection-tests--with policy
+      (local-set-key [233] #'byte-selection-tests--own-alias)
+      (byte-selection-tests--should-refuse [233])))
+  (let ((calls 0))
+    (cl-letf (((get 'byte-selection-tests--own-alias 'delete-selection)
+               (lambda () (cl-incf calls) 'supersede)))
+      (byte-selection-tests--with 'hook
+        (local-set-key "q" #'byte-selection-tests--own-alias)
+        (execute-kbd-macro "q")
+        (should (equal (byte-selection-tests--bytes) '(?a ?z)))
+        (should (= calls 1))))))
+
+(ert-deftest byte-selection-replacement-expands-no-abbrev ()
+  "No abbrev before the selection expands, whose text could be refused."
+  (let ((table (make-abbrev-table)))
+    (define-abbrev table "wd" "α")
+    (byte-selection-tests--with 'hook
+      (erase-buffer)
+      (insert "wd" (unibyte-string 206 177) "z")
+      (goto-char 5)
+      (push-mark 3 t t)
+      (setq-local local-abbrev-table table abbrev-mode t)
+      (execute-kbd-macro " ")
+      (should (equal (buffer-string) "wd z"))
+      (should abbrev-mode))))
+
+(defmacro byte-selection-tests--in-org (policy kills &rest body)
+  "Run BODY under POLICY in an Org byte buffer with a selection and KILLS."
+  (declare (indent 2) (debug t))
+  `(let* ((kill-ring ,kills)
+          (kill-ring-yank-pointer kill-ring)
+          (interprogram-paste-function nil)
+          (interprogram-cut-function nil)
+          (org-mode-hook nil)
+          (org-inhibit-startup t))
+     (byte-selection-tests--with ,policy
+       (org-mode)
+       (goto-char 5)
+       (push-mark 2 t t)
+       (setq buffer-undo-list nil)
+       ,@body)))
+
+(ert-deftest byte-selection-org-checks-what-it-forwards ()
+  "Org's own typing and yanking commands refuse before they delete."
+  (dolist (policy '(hook loop))
+    (dolist (keys '([233] [?\C-u ?2 233] [?\C-y] [?\C-u ?\C-y]))
+      (ert-info ((format "%s %S" policy keys))
+        (byte-selection-tests--in-org policy (list "α")
+          (should (eq (key-binding [?\C-y]) 'org-yank))
+          (should (eq (key-binding [233]) 'org-self-insert-command))
+          (let ((before (byte-selection-tests--state)))
+            (should-error (execute-kbd-macro keys))
+            (should (equal (byte-selection-tests--state) before)))))))
+  (dolist (case '(("x" . "axz") ([?\C-u ?2 ?x] . "axxz") ([?\C-y] . "a* kz")))
+    (byte-selection-tests--in-org 'hook (list "* k")
+      (execute-kbd-macro (car case))
+      (should (equal (buffer-string) (cdr case)))))
+  ;; Orgtbl mode binds its command in a map that it leaves for the next one.
+  (byte-selection-tests--with 'hook
+    (setq-local orgtbl-mode t
+                minor-mode-overriding-map-alist
+                '((orgtbl-mode keymap (remap keymap (self-insert-command . orgtbl-self-insert-command)))))
+    (should (eq (key-binding "x") 'orgtbl-self-insert-command))
+    (byte-selection-tests--should-refuse [233])))
 
 ;;; Yanking
 
@@ -275,6 +353,84 @@ The next kill then takes its place, and no clipboard is read."
       (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?o ?l ?d ?z)))
       (should (equal (list undone reads (car kill-ring-yank-pointer)) '(1 0 "old"))))))
 
+(ert-deftest byte-selection-yank-checks-for-the-buffer-it-goes-to ()
+  "A transform that selects a text buffer does not have its text go unchecked."
+  (with-temp-buffer
+    (let ((other (current-buffer)))
+      (byte-selection-tests--with-kills (list "ok")
+        (setq yank-transform-functions (list (lambda (_) (set-buffer other) "α")))
+        (byte-selection-tests--should-refuse [?\C-y]))
+      (byte-selection-tests--with-kills (list "ok")
+        (setq yank-transform-functions (list (lambda (string) (set-buffer other) string)))
+        (execute-kbd-macro [?\C-y])
+        (should (equal (buffer-string) "aokz")))
+      (should (= (buffer-size other) 0)))))
+
+(ert-deftest byte-selection-refused-clipboard-text-stays-new ()
+  "Refused clipboard text goes on no kill ring, and a text buffer still gets it."
+  (let ((romacs-clipboard-last-text "before"))
+    (cl-letf (((symbol-function 'romacs--clipboard-text) (lambda () "α")))
+      (dolist (command '(yank clipboard-yank))
+        (byte-selection-tests--with-kills (list "QQ" "old")
+          (setq interprogram-paste-function #'romacs-clipboard-selection-value
+                kill-ring-yank-pointer (cdr kill-ring))
+          (local-set-key "q" command)
+          (let ((pointer kill-ring-yank-pointer)
+                (before (byte-selection-tests--state)))
+            (should-error (execute-kbd-macro "q"))
+            (should (equal (byte-selection-tests--state) before))
+            (should (eq kill-ring-yank-pointer pointer))
+            (should (equal kill-ring '("QQ" "old"))))
+          (with-temp-buffer
+            (yank)
+            (should (equal (buffer-string) "α")))
+          (setq romacs-clipboard-last-text "before"))))))
+
+(ert-deftest byte-selection-yank-makes-what-it-inserted-current ()
+  "The kill ring turns to the kill that was inserted, and only then."
+  (dolist (keys '([?\C-u ?2 ?\C-y] [?\C-u ?1 ?\C-y]))
+    (byte-selection-tests--with-kills (list "QQ" "old")
+      (setq yank-transform-functions
+            (list (lambda (string) (kill-new "newer") string)))
+      (execute-kbd-macro keys)
+      (should (equal (buffer-substring 2 (1- (point-max))) (car kill-ring-yank-pointer)))
+      (should (equal kill-ring '("newer" "QQ" "old")))))
+  (byte-selection-tests--with-kills (list "QQ" "old")
+    (setq yank-transform-functions
+          (list (lambda (string) (setcar (cdr kill-ring) "changed") string)))
+    (let ((before (byte-selection-tests--state)))
+      (should-error (execute-kbd-macro [?\C-u ?2 ?\C-y]) :type 'user-error)
+      (should (equal (byte-selection-tests--state) before))))
+  (byte-selection-tests--with-kills (list "QQ" "old")
+    (let ((inhibit-modification-hooks t) (pointer kill-ring-yank-pointer))
+      (put-text-property 3 4 'read-only t)
+      (should-error (execute-kbd-macro [?\C-u ?2 ?\C-y]) :type 'text-read-only)
+      (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?z)))
+      (should (eq kill-ring-yank-pointer pointer)))))
+
+(ert-deftest byte-selection-yank-keeps-its-signature ()
+  "Advice for the arguments yank has always had works, in text and in bytes."
+  (let* ((calls nil)
+         (advice (lambda (yank &optional arg) (push arg calls) (funcall yank arg))))
+    (advice-add 'yank :around advice)
+    (unwind-protect
+        (progn
+          (byte-selection-tests--with-kills (list "QQ")
+            (execute-kbd-macro [?\C-y])
+            (should (equal (buffer-string) "aQQz")))
+          (byte-selection-tests--with-kills (list "QQ")
+            (set-buffer-multibyte t)
+            (setq mark-active nil)
+            (let ((command-history nil))
+              (execute-kbd-macro [?\C-y])
+              (call-interactively 'yank t)
+              (should (equal command-history '((yank nil))))))
+          (should (equal calls '(nil nil nil))))
+      (advice-remove 'yank advice)))
+  (should (equal (mapcar #'func-arity
+                         '(quoted-insert yank-pop yank-from-kill-ring clipboard-yank insert-register))
+                 '((1 . 1) (0 . 1) (1 . 2) (0 . 0) (1 . 2)))))
+
 ;;; Rectangles and registers
 
 (require 'rect)
@@ -331,6 +487,53 @@ The next kill takes the place of all its lines."
   (byte-selection-tests--with-register (list "ab" "cd")
     (execute-kbd-macro "q")
     (should (equal (buffer-string) "aabz\n cd"))))
+
+(ert-deftest byte-selection-yank-pop-undoes-the-yank-before-it ()
+  "A yank that a transform makes elsewhere does not take the place of the last.
+A rectangle is then still taken back line by line, or kept if refused."
+  (dolist (next '("old" "α"))
+    (byte-selection-tests--with-kills
+        (list (byte-selection-tests--rectangle "ab" "cd") next)
+      (erase-buffer)
+      (insert "12\n34")
+      (goto-char 2)
+      (setq mark-active nil)
+      (execute-kbd-macro [?\C-y])
+      (should (equal (buffer-string) "1ab2\n3cd4"))
+      (undo-boundary)
+      (setq yank-transform-functions
+            (list (lambda (string)
+                    (let ((yank-transform-functions nil))
+                      (with-temp-buffer (insert-for-yank "elsewhere")))
+                    string)))
+      (let ((undo yank-undo-function))
+        (setq this-command 'yank)
+        (condition-case nil (execute-kbd-macro [?\M-y]) (error nil))
+        (if (equal next "old")
+            (should (equal (buffer-string) "1old2\n34"))
+          (should (equal (buffer-string) "1ab2\n3cd4"))
+          (should (eq yank-undo-function undo)))))))
+
+(ert-deftest byte-selection-rectangle-with-text-after-it ()
+  "A rectangle and text in one kill replace nothing, as M-y could not undo them.
+They still go in beside the bytes, which M-y then leaves alone."
+  (let ((kill (concat (byte-selection-tests--rectangle "ab" "cd") "!")))
+    (byte-selection-tests--with-kills (list kill "old")
+      (let ((before (byte-selection-tests--state)))
+        (should-error (execute-kbd-macro [?\C-y]) :type 'user-error)
+        (should (equal (byte-selection-tests--state) before)))
+      (erase-buffer)
+      (insert "12\n34")
+      (goto-char 2)
+      (setq mark-active nil)
+      (execute-kbd-macro [?\C-y])
+      (should (equal (buffer-string) "1ab2\n3cd!4"))
+      (let ((pointer kill-ring-yank-pointer))
+        (dotimes (_ 2)
+          (setq this-command 'yank)
+          (should-error (execute-kbd-macro [?\M-y]) :type 'user-error))
+        (should (equal (buffer-string) "1ab2\n3cd!4"))
+        (should (eq kill-ring-yank-pointer pointer))))))
 
 (cl-defstruct byte-selection-tests--value)
 

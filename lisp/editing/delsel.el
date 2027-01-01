@@ -328,7 +328,7 @@ property on their symbol; commands which insert text but don't
 have this property won't delete the selection.
 See `delete-selection-helper'.
 In a byte buffer a command with the `replaces-selection' property
-deletes the selection itself (`romacs-selection-claim')."
+deletes the selection itself (`romacs--claim-selection')."
   (when (delete-selection--eligible-p)
     (let ((type (delete-selection--command-type)))
       (unless (and (not enable-multibyte-characters)
@@ -338,13 +338,14 @@ deletes the selection itself (`romacs-selection-claim')."
 
 (defun delete-selection-policy ()
   "How `this-command' is to delete the selection itself, or nil to keep it.
-The value is (TYPE DELETE): TYPE as in `delete-selection-helper', and
-DELETE a function of no arguments that deletes the selection."
+The value is (TYPE DELETE): TYPE as in `delete-selection-helper', but no
+policy function, and DELETE a function of no arguments that deletes the
+selection.  A TYPE of `supersede' is not for the command to carry out."
   (when (delete-selection--eligible-p)
     (let ((type (delete-selection--command-type)))
       (while (and (functionp type) (not (memq type '(kill yank supersede))))
         (setq type (funcall type)))
-      (and type (not (eq type 'supersede))
+      (and type
            (list type (lambda () (delete-selection--delete type)))))))
 
 (defun delete-selection-uses-region-p ()

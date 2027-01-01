@@ -16,9 +16,8 @@ pub(super) fn subr_intspec(subr: Value) -> Option<Spec> {
     Some(match crate::prim::name(subr)? {
         "forward-char" | "backward-char" | "beginning-of-line" | "end-of-line" | "forward-line" | "forward-word" => Spec::Codes("^p"),
         "delete-char" | "delete-backward-char" => Spec::Codes("p\nP"),
-        // A byte buffer is given no C, so that the event is text, and the
-        // selection to replace (simple.el, which a bare VM lacks).
-        "self-insert-command" => Spec::Form("(cons (prefix-numeric-value current-prefix-arg) (if enable-multibyte-characters (list last-command-event) (let ((selection (and (fboundp 'romacs-selection-claim) (romacs-selection-claim)))) (and selection (list nil selection)))))"),
+        // A byte buffer is given no C: the event is text there (insdel.rs).
+        "self-insert-command" => Spec::Form("(cons (prefix-numeric-value current-prefix-arg) (if enable-multibyte-characters (list last-command-event)))"),
         "transpose-regions" => Spec::Form("(if (< (length mark-ring) 2) (error \"Other region must be marked before transposing two regions\") (let* ((num (if current-prefix-arg (prefix-numeric-value current-prefix-arg) 0)) (ring-length (length mark-ring)) (eltnum (mod num ring-length)) (eltnum2 (mod (1+ num) ring-length))) (list (point) (mark) (elt mark-ring eltnum) (elt mark-ring eltnum2))))"),
         "goto-char" => Spec::Form("(goto-char--read-natnum-interactive \"Go to char: \")"),
         "replace-region-contents" => Spec::Form("(list (if (use-region-p) (region-beginning) (point-min)) (if (use-region-p) (region-end) (point-max)) (get-buffer (read-buffer-to-switch \"Source buffer: \")))"),

@@ -122,6 +122,7 @@ known! {
     CallInteractively = "call-interactively",
     RomacsDeleteSelectionBeforeCommand = "romacs-delete-selection-before-command",
     DeleteSelection = "delete-selection",
+    SelectionClaim = "romacs--selection-claim",
     Disabled = "disabled",
     ByteObsoleteInfo = "byte-obsolete-info",
     DebugOnNextCall = "debug-on-next-call",

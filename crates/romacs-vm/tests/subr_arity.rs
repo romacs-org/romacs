@@ -28,7 +28,6 @@ fn subr_arity_reports_current_native_handler_bounds() {
         ("buffer-size", "(0 . 1)"),
         ("search-forward", "(1 . 4)"),
         ("copy-marker", "(0 . 2)"),
-        ("self-insert-command", "(1 . 3)"),
         ("overlays-at", "(1 . 2)"),
         ("set-window-vscroll", "(2 . 4)"),
         ("local-variable-if-set-p", "(1 . 2)"),

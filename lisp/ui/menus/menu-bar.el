@@ -595,16 +595,14 @@ in the tool bar will close the current window where possible."
                         (not buffer-read-only)))))
 
 (put 'clipboard-yank 'replaces-selection t)
-(defun clipboard-yank (&optional selection)
-  "Insert the clipboard contents, or the last stretch of killed text.
-SELECTION is as in `yank'."
-  (interactive (progn (barf-if-buffer-read-only)
-                      (list (romacs-selection-claim))))
+(defun clipboard-yank ()
+  "Insert the clipboard contents, or the last stretch of killed text."
+  (interactive "*")
   (let ((select-enable-clipboard t)
         ;; Ensure that we defeat the DWIM logic in `gui-selection-value'
         ;; (i.e., that gui--clipboard-selection-unchanged-p returns nil).
         (gui--last-selected-text-clipboard nil))
-    (yank nil selection)))
+    (yank)))
 
 (defun clipboard-kill-ring-save (beg end &optional region)
   "Copy region to kill ring, and save in the GUI's clipboard.

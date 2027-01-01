@@ -287,11 +287,11 @@ const SELF_INSERT: i64 = 8;
 // inserted here: `undo-auto-amalgamate', then internal_self_insert's
 // insertion with inheritance and `post-self-insert-hook', when nothing in
 // between is a choice Lisp makes (`plain_self_insert'). Repetition counts
-// other than 1, a translation table, non-characters and a SELECTION to
-// replace take the Lisp half's `romacs--self-insert'. An omitted C is the
-// character typed: text, where an integer C can name a byte.
+// other than 1, a translation table, non-characters and a selection of
+// bytes to replace take the Lisp half's `romacs--self-insert'. An omitted C
+// is the character typed: text, where an integer C can name a byte.
 defsubr! { name = "self-insert-command", gnu = "cmds.c:263", effect = Global,
-fn self_insert_command(cx, n: Value; optional c: Value, selection: Value) -> Next {
+fn self_insert_command(cx, n: Value; optional c: Value) -> Next {
     let count = n.integer_value().ok_or_else(|| Fault::Wrong("fixnump", n))?;
     // The claim of the text before the undo amalgamation writes anything.
     claim_text(cx)?;
@@ -301,7 +301,7 @@ fn self_insert_command(cx, n: Value; optional c: Value, selection: Value) -> Nex
     if count < 0 { return Err(Fault::Error(format!("Negative repetition argument {count}"))); }
     let character = super::str::char_code(c);
     let table = cx.known_symbol(Known::TranslationTableForInput);
-    if count == 1 && selection == Value::NIL && let Some(code) = character
+    if count == 1 && let Some(code) = character && !selection_claimed(cx)?
         && cx.variable_value(table)?.unwrap_or(Value::NIL) == Value::NIL {
         if typed { typed_character(cx, code)?; } else { insertion_character(cx, code)?; }
         if !amalgamate(cx)? {
@@ -310,10 +310,16 @@ fn self_insert_command(cx, n: Value; optional c: Value, selection: Value) -> Nex
         return self_insert_char(cx, Value::NIL, &[c]);
     }
     let typed = if typed { Value::TRUE } else { Value::NIL };
-    with_half(cx, &[n, c, typed, selection], |cx, _, args| {
+    with_half(cx, &[n, c, typed], |cx, _, args| {
         Ok(lisp_operation(cx, "romacs--self-insert", args, super::RETURN_NIL))
     })
 }}
+
+/// Whether the command being run may have a selection of bytes to replace
+/// here (simple.el `romacs--selection-claim'), which the Lisp then settles.
+pub(super) fn selection_claimed(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
+    Ok(!super::command_twins::nil(cx, Known::SelectionClaim)? && !cx.buffer_multibyte()?)
+}
 
 /// Refuse a typed character that the current buffer cannot hold as text.
 fn typed_character(cx: &mut Leaf<'_>, code: u32) -> std::result::Result<(), Fault> {

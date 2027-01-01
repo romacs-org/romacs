@@ -13364,11 +13364,7 @@ After insertion, `internal-auto-fill' is called if
 a non-nil value for the inserted character.  At the end, it runs
 `post-self-insert-hook'.
 
-Without C the character is `last-command-event', which a byte buffer takes
-only as text: ASCII or a raw byte.  An integer C from 128 to 255 names a byte.
-SELECTION, a `romacs-selection-claim', is what the character replaces.
-
-(fn N &optional C SELECTION)Vpost-self-insert-hook
+(fn N &optional C)Vpost-self-insert-hook
 Hook run at the end of `self-insert-command'.
 This is run after inserting a character.
 The hook can access the inserted character via `last-command-event'.Scasetab.o

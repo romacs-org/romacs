@@ -16997,6 +16997,9 @@ Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
 (put 'org-delete-char 'delete-selection 'supersede)
 (put 'org-delete-backward-char 'delete-selection 'supersede)
 (put 'org-yank 'delete-selection 'yank)
+;; What these call replaces a selection of bytes, once it has checked the text.
+(dolist (command '(org-self-insert-command orgtbl-self-insert-command org-yank))
+  (put command 'replaces-selection t))
 (put 'org-return 'delete-selection t)
 
 ;; Make `flyspell-mode' delay after some commands
@@ -21086,12 +21089,13 @@ plainly yank the text as it is.
 
 This function implements the behavior described in the `org-yank'
 documentation.  However, it has been generalized to work for any
-interactive command with similar behavior."
+interactive command with similar behavior.  What replaces a selection of
+bytes is yanked plainly: only COMMAND checks it first."
 
   ;; pretend to be command COMMAND
   (setq this-command command)
 
-  (if arg
+  (if (or arg (romacs-selection-claimed-p))
       (call-interactively command)
 
     (let ((subtreep ; is kill a subtree, and the yank position appropriate?

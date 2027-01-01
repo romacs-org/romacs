@@ -853,7 +853,7 @@ Second argument VERBOSE means produce a more detailed description."
       (princ "the empty string")))))
 
 (put 'insert-register 'replaces-selection t)
-(defun insert-register (register &optional arg selection)
+(defun insert-register (register &optional arg)
   "Insert contents of REGISTER at point.
 REGISTER is a character, the name of the register.
 Normally puts point before and mark after the inserted text, but
@@ -862,19 +862,17 @@ point after.  Interactively, ARG is nil if prefix arg is supplied,
 and t otherwise.
 
 In a byte buffer, text that it cannot hold is refused before anything
-changes.  SELECTION is the `romacs-selection-claim' of an interactive call:
-the contents replace that selection.
+changes, the selection that it was to replace included.
 
 Interactively, prompt for REGISTER using `register-read-with-preview'."
   (interactive (progn
 		 (barf-if-buffer-read-only)
-                 (let ((selection (romacs-selection-claim)))
-		   (list (register-read-with-preview
-		          "Insert register: "
-		          #'register--insertable-p)
-		         (not current-prefix-arg)
-                         selection))))
-  (let* ((val (get-register register))
+		 (list (register-read-with-preview
+		        "Insert register: "
+		        #'register--insertable-p)
+		       (not current-prefix-arg))))
+  (let* ((selection (romacs-take-selection))
+         (val (get-register register))
          (insert (if enable-multibyte-characters
                      (lambda () (register-val-insert val))
                    (save-excursion
@@ -895,7 +893,7 @@ can check, when REPLACING says that it is to take the place of bytes."
   (cond
    ((stringp val)
     (let ((segments (yank--prepare val replacing)))
-      (lambda () (mapc #'insert-for-yank-1 segments))))
+      (lambda () (yank--insert-segments segments))))
    ((stringp (car-safe val))
     (require 'rect)
     (let ((rows (rectangle--prepare val replacing)))

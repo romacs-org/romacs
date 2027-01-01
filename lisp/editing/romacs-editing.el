@@ -41,7 +41,7 @@ a kill was published: the kill is newer."
              (if (fboundp 'delete-selection--eligible-p)
                  (delete-selection--eligible-p)
                (and delete-selection-mode (use-region-p))))
-    (car (memq (get command 'delete-selection) '(t supersede)))))
+    (car (memq (function-get command 'delete-selection) '(t supersede)))))
 
 (defun romacs--delete-selection ()
   "Delete the selection.  Plain deletion never adds text to the kill ring."
@@ -65,7 +65,7 @@ Programmatic edits are unchanged.  In a byte buffer a command with the
     (when (and action
                (or enable-multibyte-characters
                    (eq action 'supersede)
-                   (not (get command 'replaces-selection))))
+                   (not (function-get command 'replaces-selection))))
       (let ((empty (= (region-beginning) (region-end))))
         (romacs--delete-selection)
         (and (eq action 'supersede) (not empty))))))

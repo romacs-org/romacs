@@ -397,7 +397,7 @@ Each is a string, or the list of strings that `yank--prepare' made of one."
 	   (move-to-column insertcolumn t)))
       (setq first nil)
       (if (listp (car lines))
-          (mapc #'insert-for-yank-1 (car lines))
+          (yank--insert-segments (car lines))
         (insert-for-yank (car lines)))
       (setq lines (cdr lines)))))
 

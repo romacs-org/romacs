@@ -102,7 +102,8 @@ fn call_interactively(cx, function: Value; optional record_flag: Value, keys: Va
                 let prefix = spec_variable(cx, Known::CurrentPrefixArg)?;
                 let count = prefix_numeric(cx, prefix);
                 let event = spec_variable(cx, Known::LastCommandEvent)?;
-                let values = cx.list(&[count, event]);
+                // As in intspec.rs: no C where the event is text.
+                let values = if cx.buffer_multibyte()? { cx.list(&[count, event]) } else { cx.list(&[count]) };
                 return got_values(cx, values, &saved);
             }
             if let Some(spec) = plain_subr_spec(cx, target) {
@@ -140,10 +141,9 @@ fn plain_subr_spec(cx: &Leaf<'_>, target: Value) -> Option<&'static [u8]> {
 }
 
 /// Whether TARGET is `self-insert-command`, whose Lisp spec is answered
-/// here while the functions it calls are the primitives. In a byte buffer
-/// the spec does more: it claims the selection.
+/// here while the functions it calls are the primitives.
 fn self_insert_spec(cx: &mut Leaf<'_>, target: Value) -> std::result::Result<bool, Fault> {
-    if crate::prim::name(target) != Some("self-insert-command") || !cx.buffer_multibyte()? {
+    if crate::prim::name(target) != Some("self-insert-command") {
         return Ok(false);
     }
     for (name, symbol) in [("eval", Known::Eval), ("list", Known::List), ("prefix-numeric-value", Known::PrefixNumericValue)] {

@@ -987,14 +987,17 @@ Supported radix values are 8, 10 and 16."
 ;; Replacing the selection in a byte buffer.  Such a buffer refuses text it
 ;; cannot hold, so a command that may be given some checks all of it before it
 ;; deletes the selection.  The `replaces-selection' property says that a
-;; command does: the selection policies then leave the selection to it, and
-;; its `interactive' form claims the selection for it.
+;; command does, or that the one it calls does: the selection policies then
+;; leave the selection to it, and the command loop claims it for that command
+;; (`romacs--execute-claiming').  Whichever function puts the text in takes
+;; the claim and replaces the selection.
 
 (dolist (command '(self-insert-command quoted-insert insert-char
                    yank yank-pop yank-from-kill-ring))
   (put command 'replaces-selection t))
 
 (declare-function delete-selection-policy "delsel" ())
+(declare-function delete-selection-helper "delsel" (type))
 (declare-function romacs-selection-policy "romacs-editing" (command))
 (declare-function romacs--check-replacement "prims/insdel.rs" (source))
 (declare-function romacs--insertion-character "prims/insdel.rs" (character))
@@ -1015,30 +1018,50 @@ Supported radix values are 8, 10 and 16."
         (and (memq t pre-command-hook)
              (memq hook (default-value 'pre-command-hook))))))
 
-(defun romacs-selection-claim ()
+(defvar romacs--selection-claim nil
   "The selection that the command being run is to replace itself, or nil.
-Call it in the `interactive' form of a command with the
-`replaces-selection' property, before anything there waits, and give the
-value to `romacs-selection-replace'.  It is nil outside a byte buffer, and
-for a command that the command loop did not choose: one called by another,
-or by \\[execute-extended-command].
-The value is (TYPE DELETE . PLACE), by `delete-selection-policy'."
-  (when (and mark-active
-             (not enable-multibyte-characters)
-             (function-get this-command 'replaces-selection)
-             (or (eq this-command this-original-command)
-                 (eq this-command (command-remapping this-original-command))))
+The value is (TYPE DELETE LEVEL . PLACE): TYPE and DELETE as in
+`delete-selection-policy', LEVEL the `recursion-depth' of the command, and
+PLACE its `romacs-edit-place'.  It is only ever bound around one command, so
+that nothing else that runs while the command waits is given the claim.
+Rust's self-insert-command and insert-char read it.")
+
+(defun romacs--claim-selection ()
+  "Claim the selection for `this-command', if it is to replace it.
+A policy that supersedes the command is carried out instead."
+  (when (function-get this-command 'replaces-selection)
     (let ((policy (cond ((simple--delete-selection-hook-p)
                          (delete-selection-policy))
                         ((fboundp 'romacs-selection-policy)
                          (romacs-selection-policy this-command)))))
-      (and policy (append policy (romacs-edit-place))))))
+      (if (eq (car policy) 'supersede)
+          (progn (delete-selection-helper 'supersede) nil)
+        (and policy
+             (append policy (list (recursion-depth)) (romacs-edit-place)))))))
+
+(defun romacs--execute-claiming ()
+  "Execute `this-command', holding its claim to the selection."
+  (let ((romacs--selection-claim (romacs--claim-selection)))
+    (command-execute this-command)))
+
+(defun romacs-selection-claimed-p ()
+  "Whether the command being run has yet to replace the selection here."
+  (and romacs--selection-claim
+       (eql (nth 2 romacs--selection-claim) (recursion-depth))
+       (eq (nth 3 romacs--selection-claim) (current-buffer))))
+
+(defun romacs-take-selection ()
+  "Take over the command's claim to the selection: its value, or nil.
+Give it to `romacs-selection-replace' once the replacement is known to fit."
+  (when (romacs-selection-claimed-p)
+    (prog1 romacs--selection-claim
+      (setq romacs--selection-claim nil))))
 
 (defun romacs-selection-replace (claim)
   "Delete the selection of CLAIM, leaving point where its replacement goes.
 Signal a `user-error' instead when anything has changed since the claim.
 Check the replacement before."
-  (romacs-check-edit-place (nthcdr 2 claim))
+  (romacs-check-edit-place (nthcdr 3 claim))
   (unless mark-active
     (user-error "The selection is gone, nothing replaced"))
   (funcall (nth 1 claim)))
@@ -1051,14 +1074,20 @@ An integer names a byte, a character a person typed does not."
 
 (defun simple--insert-char-arguments ()
   "Read the arguments of `insert-char' in a byte buffer.
-Replace the selection once the character is known to fit."
-  (let* ((selection (romacs-selection-claim))
-         (count (prefix-numeric-value current-prefix-arg))
-         (character (read-char-by-name
-                     "Insert character (Unicode name or hex): ")))
+The character is text, which the buffer may refuse."
+  (let ((character (read-char-by-name "Insert character (Unicode name or hex): "))
+        (count (prefix-numeric-value current-prefix-arg)))
     (when (> count 0) (simple--check-typed-character character))
-    (when selection (romacs-selection-replace selection))
     (list character count t)))
+
+(defun romacs--insert-char-replacing (character count inherit)
+  "The rest of `insert-char' while the command has a claim to the selection."
+  (let* ((selection (romacs-take-selection))
+         (romacs--selection-claim nil))
+    (when selection
+      (when (> (or count 1) 0) (romacs--insertion-character character))
+      (romacs-selection-replace selection))
+    (insert-char character count inherit)))
 
 (defun read-quoted-char (&optional prompt)
   "Like `read-char', but do not allow quitting.
@@ -1146,7 +1175,7 @@ See `simple--read-quoted-char'."
           (simple--read-quoted-char nil)
         (cons (read-char) t)))))
 
-(defun quoted-insert (arg &optional selection)
+(defun quoted-insert (arg)
   "Read next input character and insert it.
 This is useful for inserting control characters.
 With argument, insert ARG copies of the character.
@@ -1172,12 +1201,10 @@ In binary overwrite mode, this function does overwrite, and octal
 is intended to be useful for editing binary files.
 
 In a byte buffer a code names a byte, and a character typed as itself is
-refused unless it is one.  SELECTION is the `romacs-selection-claim' of an
-interactive call: the character replaces that selection."
-  (interactive (progn (barf-if-buffer-read-only)
-                      (list (prefix-numeric-value current-prefix-arg)
-                            (romacs-selection-claim))))
-  (pcase-let ((`(,char . ,typed) (simple--read-quoted-insert)))
+refused unless it is one."
+  (interactive "*p")
+  (pcase-let* ((selection (romacs-take-selection))
+               (`(,char . ,typed) (simple--read-quoted-insert)))
     ;; This used to assume character codes 0240 - 0377 stand for
     ;; characters in some single-byte character set, and converted them
     ;; to Emacs characters.  But in 23.1 this feature is deprecated
@@ -6647,18 +6674,81 @@ Normally set from the UNDO element of a yank-handler; see `insert-for-yank'.")
 
 ;; Yanking into a byte buffer.  The kill may hold text that bytes cannot, so
 ;; it is prepared (`yank--prepare') before the selection, the previous yank,
-;; the mark or the kill ring's pointer changes.
+;; the mark or the kill ring changes.
 
-(defun yank--peek (n skip)
-  "The Nth kill and how far to rotate the kill ring for it, as (KILL . MOVE).
-The ring has not been rotated.  Only an N of 0 reads the clipboard, whose new
-text goes on the ring.  Without any, SKIP passes over one kill."
-  (let* ((pointer kill-ring-yank-pointer)
-         (kill (current-kill n t)))
-    (if (not (and skip (eq pointer kill-ring-yank-pointer)))
-        (cons kill n)
-      (let ((interprogram-paste-function nil))
-        (cons (current-kill (1+ n) t) (1+ n))))))
+(defconst yank--clipboard-variables
+  '(romacs-clipboard-last-text
+    gui--last-selected-text-clipboard gui--last-selection-timestamp-clipboard
+    gui--last-selected-text-primary gui--last-selection-timestamp-primary
+    gui-last-cut-in-clipboard gui-last-cut-in-primary)
+  "Where the values of `interprogram-paste-function' note text they gave out.")
+
+(defun yank--clipboard-state ()
+  "The `yank--clipboard-variables' that are in use, each with its value."
+  (mapcar (lambda (variable) (cons variable (symbol-value variable)))
+          (seq-filter #'boundp yank--clipboard-variables)))
+
+(defun yank--unread-clipboard (before after)
+  "Have clipboard text that was read but not yanked count as new again.
+BEFORE and AFTER are the `yank--clipboard-state' around the reading."
+  (dolist (old before)
+    (when (eq (symbol-value (car old)) (alist-get (car old) after))
+      (set (car old) (cdr old)))))
+
+(defun yank--clipboard-kills (text)
+  "The kills that `current-kill' makes of clipboard TEXT, the latest first.
+TEXT is a value of `interprogram-paste-function'."
+  (delq nil (mapcar (or kill-transform-function #'identity) (ensure-list text))))
+
+(defun yank--kill-cell (n)
+  "The cell of the kill ring that is N kills on from the yanking point."
+  (or kill-ring (error "Kill ring is empty"))
+  (nthcdr (mod (- n (length kill-ring-yank-pointer)) (length kill-ring))
+          kill-ring))
+
+(defun yank--kill-cell-p (cell kill)
+  "Whether CELL is still one of the kill ring, and holds KILL."
+  (let ((tail kill-ring))
+    (while (and tail (not (eq tail cell))) (setq tail (cdr tail)))
+    (and tail (eq (car tail) kill))))
+
+(defun yank--publish-kills (kills)
+  "Put KILLS, the latest first, on the kill ring as they are."
+  (let ((interprogram-cut-function nil)
+        (interprogram-paste-function nil)
+        (kill-transform-function nil))
+    (mapc #'kill-new (reverse kills))))
+
+(defun yank--move-to-cell (cell moved)
+  "Make CELL the yanking point, MOVED kills on, as `current-kill' does."
+  (setq kill-ring-yank-pointer cell)
+  (when (and yank-pop-change-selection interprogram-cut-function (> moved 0))
+    (funcall interprogram-cut-function (car cell))))
+
+(defun yank--with-kill (n skip prepare replace)
+  "Yank the Nth kill, by PREPARE and then REPLACE, and make it the current one.
+PREPARE is given the kill and returns what REPLACE is given.  The kill ring
+only changes once both have returned.  Until then new clipboard text, which
+an N of 0 reads once, is not on it, and a refusal leaves that text to be read
+again.  Without any, SKIP passes over one kill."
+  (let* ((before (yank--clipboard-state))
+         (text (and (zerop n) interprogram-paste-function
+                    (funcall interprogram-paste-function)))
+         (after (and text (yank--clipboard-state)))
+         (yanked nil))
+    (unwind-protect
+        (let* ((kills (yank--clipboard-kills text))
+               (moved (if skip (1+ n) n))
+               (cell (unless kills (yank--kill-cell moved)))
+               (kill (car (or kills cell)))
+               (prepared (funcall prepare kill)))
+          (unless (or kills (yank--kill-cell-p cell kill))
+            (user-error "The kill ring changed meanwhile, nothing replaced"))
+          (funcall replace prepared)
+          (setq yanked t)
+          (cond (kills (yank--publish-kills kills))
+                ((yank--kill-cell-p cell kill) (yank--move-to-cell cell moved))))
+      (when (and text (not yanked)) (yank--unread-clipboard before after)))))
 
 (defun yank--selected-kill-p (selection)
   "Whether the mouse selection of the claim SELECTION is the latest kill.
@@ -6677,32 +6767,39 @@ To yank it in place of itself would do nothing."
   "Insert the prepared SEGMENTS in place of SELECTION, setting the mark."
   (when selection (romacs-selection-replace selection))
   (push-mark)
-  (mapc #'insert-for-yank-1 segments))
+  (yank--insert-segments segments))
 
-(defun yank--into-bytes (n selection)
-  "Insert the Nth kill in this byte buffer, in place of SELECTION if non-nil."
-  (pcase-let* ((`(,kill . ,move) (yank--peek n (yank--selected-kill-p selection)))
-               (segments (yank--prepare-in-place kill selection)))
-    (when selection (romacs-check-edit-place (nthcdr 2 selection)))
-    (unless (zerop move) (current-kill move))
-    (yank--insert-prepared segments selection)))
+(defun yank--into-bytes (n)
+  "Insert the Nth kill in this byte buffer, in place of a claimed selection."
+  (let ((selection (romacs-take-selection)))
+    (yank--with-kill n (yank--selected-kill-p selection)
+                     (lambda (kill) (yank--prepare-in-place kill selection))
+                     (lambda (segments) (yank--insert-prepared segments selection)))))
 
-(defun yank-pop--prepare (n)
-  "Prepare the Nth kill to replace the previous yank in this byte buffer.
-Rotate the kill ring to it once it is known to fit."
-  (let* ((place (romacs-edit-place))
-         (kill (yank--peek n nil))
-         (segments (save-excursion
-                     (goto-char (min (point) (mark t)))
-                     (yank--prepare (car kill) t))))
-    (romacs-check-edit-place place)
-    (unless (zerop n)
-      (current-kill n)
-      ;; It can run `interprogram-cut-function'.
-      (romacs-check-edit-place place))
-    segments))
+(defun yank-pop--remove (before undo)
+  "Remove the previous yank by its UNDO function; BEFORE says point starts it."
+  (if before
+      (funcall (or undo 'delete-region) (point) (mark t))
+    (funcall (or undo 'delete-region) (mark t) (point)))
+  (setq yank-undo-function nil)
+  (set-marker (mark-marker) (point) (current-buffer)))
 
-(defun yank-pop (&optional arg selection)
+(defun yank-pop--into-bytes (n before)
+  "Replace the previous yank in this byte buffer by the Nth kill.
+BEFORE is as in `yank-pop--remove'."
+  (let ((undo yank-undo-function)
+        (place (romacs-edit-place)))
+    (yank--with-kill n nil
+                     (lambda (kill)
+                       (save-excursion
+                         (goto-char (min (point) (mark t)))
+                         (yank--prepare kill t)))
+                     (lambda (segments)
+                       (romacs-check-edit-place place)
+                       (yank-pop--remove before undo)
+                       (yank--insert-segments segments)))))
+
+(defun yank-pop (&optional arg)
   "Replace just-yanked stretch of killed text with a different stretch.
 The main use of this command is immediately after a `yank' or a
 `yank-pop'.  At such a time, the region contains a stretch of
@@ -6726,26 +6823,19 @@ This command honors the `yank-handled-properties' and
 `yank-excluded-properties' variables, and the `yank-handler' text
 property, in the way that `yank' does.
 
-SELECTION is as in `yank'.  In a byte buffer, a kill that it cannot hold
-leaves the previous yank in place."
-  (interactive (list (prefix-numeric-value current-prefix-arg)
-                     (romacs-selection-claim)))
+In a byte buffer, a kill that it cannot hold leaves the previous yank in
+place."
+  (interactive "p")
   (if (not (eq last-command 'yank))
       (yank-from-kill-ring (read-from-kill-ring "Yank from kill-ring: ")
-                           current-prefix-arg selection)
+                           current-prefix-arg)
     (setq this-command 'yank)
     (unless arg (setq arg 1))
-    (let* ((inhibit-read-only t)
-           (before (< (point) (mark t)))
-           (segments (unless enable-multibyte-characters
-                       (yank-pop--prepare arg))))
-      (if before
-          (funcall (or yank-undo-function 'delete-region) (point) (mark t))
-        (funcall (or yank-undo-function 'delete-region) (mark t) (point)))
-      (setq yank-undo-function nil)
-      (set-marker (mark-marker) (point) (current-buffer))
-      (if segments
-          (mapc #'insert-for-yank-1 segments)
+    (let ((inhibit-read-only t)
+          (before (< (point) (mark t))))
+      (if (not enable-multibyte-characters)
+          (yank-pop--into-bytes arg before)
+        (yank-pop--remove before yank-undo-function)
         (insert-for-yank (current-kill arg)))
       ;; Set the window start back where it was in the yank command,
       ;; if possible.
@@ -6758,7 +6848,7 @@ leaves the previous yank in place."
                        (set-marker (mark-marker) (point) (current-buffer))))))
     nil))
 
-(defun yank (&optional arg selection)
+(defun yank (&optional arg)
   "Reinsert (\"paste\") the last stretch of killed text.
 More precisely, reinsert the most recent kill, which is the stretch of
 text most recently killed OR yanked, as returned by `current-kill' (which
@@ -6802,12 +6892,10 @@ UNDO, if present and non-nil, should be a function to be called
  may set `yank-undo-function' to override UNDO.
 
 In a byte buffer, text that it cannot hold is refused before anything
-changes.  SELECTION is the `romacs-selection-claim' of an interactive call:
-the yank replaces that selection.
+changes, the selection that it was to replace included.
 
 See also the command `yank-pop' (\\[yank-pop])."
-  (interactive (progn (barf-if-buffer-read-only)
-                      (list current-prefix-arg (romacs-selection-claim))))
+  (interactive "*P")
   (setq yank-window-start (window-start))
   ;; If we don't get all the way thru, make last-command indicate that
   ;; for the following command.
@@ -6816,7 +6904,7 @@ See also the command `yank-pop' (\\[yank-pop])."
                  ((eq arg '-) -2)
                  (t (1- arg)))))
     (if (not enable-multibyte-characters)
-        (yank--into-bytes n selection)
+        (yank--into-bytes n)
       (push-mark)
       (insert-for-yank (current-kill n))))
   (if (consp arg)
@@ -6986,7 +7074,7 @@ If non-nil, the kill ring is rotated after selecting previously killed text."
   :group 'killing
   :version "28.1")
 
-(defun yank-from-kill-ring (string &optional arg selection)
+(defun yank-from-kill-ring (string &optional arg)
   "Select a stretch of previously killed text and insert (\"paste\") it.
 This command allows you to select one of the stretches of text
 killed or yanked by previous commands, which are recorded in
@@ -7006,14 +7094,13 @@ inserting it.
 With \\[universal-argument] as argument, this command puts point at
 beginning of the inserted text and mark at the end, like `yank' does.
 
-When called from Lisp, insert STRING like `insert-for-yank' does.
-SELECTION is as in `yank'."
-  (interactive (let ((selection (romacs-selection-claim)))
-                 (list (read-from-kill-ring "Yank from kill-ring: ")
-                       current-prefix-arg selection)))
+When called from Lisp, insert STRING like `insert-for-yank' does."
+  (interactive (list (read-from-kill-ring "Yank from kill-ring: ")
+                     current-prefix-arg))
   (setq yank-window-start (window-start))
   (if (not enable-multibyte-characters)
-      (yank--insert-prepared (yank--prepare-in-place string selection) selection)
+      (let ((selection (romacs-take-selection)))
+        (yank--insert-prepared (yank--prepare-in-place string selection) selection))
     (push-mark)
     (insert-for-yank string))
   (when yank-from-kill-ring-rotate
