@@ -128,6 +128,8 @@
 (defvar bibtex-autokey-year-length)
 (defvar bibtex-autokey-year-title-separator)
 (defvar bibtex-entry-type)
+(defvar imenu-case-fold-search)
+(defvar imenu-generic-expression)
 (defvar org-agenda-overriding-header)
 (defvar org-agenda-search-view-always-boolean)
 (defvar org-bibtex-description nil)
@@ -361,7 +363,9 @@ and `org-tags-exclude-from-inheritance'."
 (defun org-bibtex--ensure-dialect ()
   "Initialize the entry regexps when parsing outside BibTeX mode."
   (require 'bibtex)
-  (unless bibtex-entry-type (bibtex-set-dialect)))
+  (unless bibtex-entry-type
+    (let (imenu-generic-expression imenu-case-fold-search)
+      (bibtex-set-dialect))))
 
 (defun org-bibtex-get (property)
   (let ((it (let ((org-special-properties
