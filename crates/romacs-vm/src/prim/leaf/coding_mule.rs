@@ -6,7 +6,7 @@
 //! `consume_chars` do. Composition sequences signal (ledger/divergences
 //! VM2-CODING-COMPOSITION).
 use super::{Fault, Leaf, Value};
-use super::coding::{CHUNK, CodingToken, Decoded, Pass, Runs};
+use super::coding::{CHUNK, CodingToken, Decoded, EncodeFrom, Pass, Runs};
 
 mod encode;
 
@@ -541,8 +541,9 @@ mod tests {
                 assert!(made.is_ok_and(|made| stop.is_some() || made >= 3 * CHUNK), "{name}");
             }
         };
+        let from = super::EncodeFrom::String(leaf.make_string(vec![b'a'; chars.len()], true));
         // A line is read once for its designations and once for its characters.
-        check("iso-2022 encoder", 4, &mut |pass| Ok(leaf.coding_encode_iso_2022(iso, &chars, false, pass)?.len()));
+        check("iso-2022 encoder", 4, &mut |pass| Ok(leaf.coding_encode_iso_2022(iso, &chars, from, 0, pass)?.len()));
         check("emacs-mule encoder", 2, &mut |pass| Ok(leaf.coding_encode_emacs_mule(mule, &chars, pass)?.len()));
         check("big5 encoder", 2, &mut |pass| Ok(leaf.coding_encode_double(big5, &chars, false, pass)?.len()));
         check("iso-2022 decoder", 2, &mut |pass| Ok(leaf.coding_decode_iso_2022(iso, &bytes, pass)?.0.len()));
