@@ -237,11 +237,13 @@ fn symbol_names_compare_as_gnu_compares_them() {
 fn names_that_look_alike_are_symbols_of_their_own_in_both_obarrays() {
     const NAMES: &str = r##"(list (unibyte-string 255) (string #x3fffff) (string #x10ffff) (string #x10ff80) "ÿ"
         (unibyte-string 195 169) "é" (string #xfdd0 #xf0800) (string #xfdd0 #xf07ff #xf07ff) "#:vm2-buffer:x")"##;
+    const MAP: &str = "(lambda (f xs) (let (out) (while xs (setq out (cons (funcall f (car xs)) out) xs (cdr xs))) (nreverse out)))";
     let mut vm = Vm::new();
     vm.set_collection_floor(1);
     for table in ["obarray", "(obarray-make)"] {
-        let source = format!("(let* ((table {table}) (names {NAMES}) (buffers (mapcar (lambda (name) (get-buffer-create name)) names))
-                (symbols (mapcar (lambda (name) (intern name table)) names))
+        let source = format!("(let* ((map {MAP}) (table {table}) (names {NAMES})
+                (buffers (funcall map (lambda (name) (get-buffer-create name)) names))
+                (symbols (funcall map (lambda (name) (intern name table)) names))
                 (own (lambda () (let ((ok t) (i 0))
                        (while (< i (length names))
                          (if (eq (intern-soft (nth i names) table) (nth i symbols)) nil (setq ok (cons i ok)))
@@ -249,15 +251,15 @@ fn names_that_look_alike_are_symbols_of_their_own_in_both_obarrays() {
                        ok)))
                 (whole (funcall own)))
            (garbage-collect)
-           (list whole (funcall own) (equal (mapcar (lambda (s) (symbol-name s)) symbols) names)
+           (list whole (funcall own) (equal (funcall map (lambda (s) (symbol-name s)) symbols) names)
                  (progn (unintern (car names) table) (funcall own))
-                 (equal (mapcar (lambda (name) (get-buffer name)) names) buffers)))");
+                 (equal (funcall map (lambda (name) (get-buffer name)) names) buffers)))");
         assert_eq!(eval_display(&mut vm, &source).unwrap(), "(t t t (0 . t) t)", "{table}");
     }
-    let cleared = format!("(let ((table (obarray-make)) (names {NAMES}))
-        (mapcar (lambda (name) (intern name table)) names)
+    let cleared = format!("(let ((map {MAP}) (table (obarray-make)) (names {NAMES}))
+        (funcall map (lambda (name) (intern name table)) names)
         (obarray-clear table)
-        (list (delq nil (mapcar (lambda (name) (intern-soft name table)) names))
-              (length (delq nil (mapcar (lambda (name) (get-buffer name)) names)))))");
+        (list (delq nil (funcall map (lambda (name) (intern-soft name table)) names))
+              (length (delq nil (funcall map (lambda (name) (get-buffer name)) names)))))");
     assert_eq!(eval_display(&mut vm, &cleared).unwrap(), "(nil 10)");
 }

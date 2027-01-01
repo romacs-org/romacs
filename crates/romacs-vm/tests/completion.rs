@@ -369,10 +369,11 @@ fn prefix_test_across_byte_domains_and_candidate_kinds() {
 #[test]
 fn buffer_names_match_by_character_and_are_excluded_by_name() {
     check(
-        r#"(let* ((bytes (unibyte-string 255 ?a)) (raw (string #x3fffff ?a)) (latin "ÿa") (last (string #x10ffff ?a))
+        r#"(let* ((map (lambda (f xs) (let (out) (while xs (setq out (cons (funcall f (car xs)) out) xs (cdr xs))) (nreverse out))))
+                  (bytes (unibyte-string 255 ?a)) (raw (string #x3fffff ?a)) (latin "ÿa") (last (string #x10ffff ?a))
                   (ids (list (cons bytes 'bytes) (cons raw 'raw) (cons latin 'latin) (cons last 'last)))
-                  (found (lambda (string except) (mapcar (lambda (name) (cdr (assoc name ids))) (romacs--buffer-name-completions string except)))))
-             (mapcar (lambda (entry) (get-buffer-create (car entry))) ids)
+                  (found (lambda (string except) (funcall map (lambda (name) (cdr (assoc name ids))) (romacs--buffer-name-completions string except)))))
+             (funcall map (lambda (entry) (get-buffer-create (car entry))) ids)
              (list (funcall found (unibyte-string 255) nil) (funcall found (string #x3fffff) nil)
                    (funcall found "ÿ" nil) (funcall found (string #x10ffff) nil)
                    (funcall found (unibyte-string 255) bytes) (funcall found (unibyte-string 255) raw)
