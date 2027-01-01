@@ -187,16 +187,18 @@ entry; a slow one goes on the usage log's record
       (delete-process process))
     (kill-buffer buffer)))
 
-(defun romacs-pass-with-entry (entry function)
+(defun romacs-pass-with-entry (entry function &optional on-error)
   "Call FUNCTION with ENTRY's decrypted text once gpg has it, then wipe it.
 Return at once: gpg runs, and its passphrase prompt waits, without
-blocking; the echo area says so meanwhile.  A failure is reported there."
+blocking; the echo area says so meanwhile.  If gpg fails, call ON-ERROR
+with no arguments when supplied and report the failure there."
   (message "Decrypting %s..." entry)
   (romacs-pass--gpg entry (lambda (text why)
-                            (if (null text)
-                                (message "%s" why)
-                              (unwind-protect (funcall function text)
-                                (clear-string text))))))
+                            (if text
+                                (unwind-protect (funcall function text)
+                                  (clear-string text))
+                              (when on-error (funcall on-error))
+                              (message "%s" why)))))
 
 (defun romacs-pass-read (entry)
   "ENTRY's decrypted text, waiting for gpg; the caller wipes it.
@@ -605,9 +607,9 @@ nothing.  TEXT is wiped."
     (when text (clear-string text))))
 
 (defun romacs-pass-edit-save ()
-  "Store the buffer's whole text as its entry, and kill the buffer.
-The buffer is read-only while pass stores it, so what is stored is
-what it shows."
+  "Store the buffer's whole text and kill the buffer if still unchanged.
+The buffer is read-only while pass stores it.  Edits made by overriding
+read-only stay in the buffer for another save."
   (interactive nil romacs-pass-edit-mode)
   (when romacs-pass--decrypting
     (user-error "%s is still being decrypted" romacs-pass--edited))
@@ -615,18 +617,24 @@ what it shows."
     (user-error "A save is already in progress"))
   (let ((buffer (current-buffer))
         (entry romacs-pass--edited)
+        (tick (buffer-chars-modified-tick))
         (text (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max)))))
     (setq romacs-pass--saving t buffer-read-only t)
     (condition-case err
         (romacs-pass--write
          entry text
-         (lambda (why)
+         (lambda (report)
            (clear-string text)
            (when (buffer-live-p buffer)
              (with-current-buffer buffer
                (setq romacs-pass--saving nil buffer-read-only nil)
-               (unless why (kill-buffer buffer))))
-           (message "%s" (or why (format "Stored %s" entry)))))
+               (unless report
+                 (if (= tick (buffer-chars-modified-tick))
+                     (kill-buffer buffer)
+                   (set-buffer-modified-p t)
+                   (set-visited-file-modtime (current-time))
+                   (setq report (format "Stored an earlier revision of %s. Newer edits remain unsaved" entry))))))
+           (message "%s" (or report (format "Stored %s" entry)))))
       ((error quit)
        (clear-string text)
        (setq romacs-pass--saving nil buffer-read-only nil)
