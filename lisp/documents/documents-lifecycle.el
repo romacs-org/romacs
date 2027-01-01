@@ -131,10 +131,19 @@ The returned plist owns its private :file.  Keep it while reading."
 
 ;;;; Asking the engine
 
+(defun documents--first-clone-p (view generation)
+  "Whether VIEW adopted its first clone since we read GENERATION."
+  (and view (eql view documents--id) (not generation) documents--generation))
+
 (defun documents-query (query)
   "QUERY of this buffer's document, as `romacs-document-query' takes it."
-  (let* ((generation documents--generation)
+  (let* ((view documents--id)
+         (generation documents--generation)
          (answer (romacs-document-query (documents--file) documents--password query)))
+    ;; A ready event can arrive while a public query is on the worker.
+    (when (documents--first-clone-p view generation)
+      (setq generation documents--generation
+            answer (romacs-document-query (documents--file) documents--password query)))
     (unless (eq generation documents--generation)
       (signal 'document-error '("Document generation changed during query")))
     answer))
@@ -435,8 +444,9 @@ Only an identified view may save its place.  Leave it unidentified until
 both reads succeed and the requested page is known."
   (when (or opening (not documents--identity))
     (let ((generation documents--generation)
-          (identity (or documents--identity (documents--store-id))))
+          (identity documents--identity))
       (setq documents--identity nil)
+      (unless identity (setq identity (documents--store-id)))
       (let ((notes (documents-store-notes identity))
             (saved (and documents--pages (documents-store-page identity))))
         (unless (eq generation documents--generation)
@@ -596,7 +606,7 @@ Each is (:id :page :label :quote :note :areas :author)."
 
 (defun documents-toggle-invert ()
   "Show pages dark, their colours' lightness inverted and hues kept, or not."
-  (interactive nil documents-mode)
+  (interactive)
   (romacs-document--invert (documents--live) (setq documents--inverted (not documents--inverted)))
   (documents--retarget))
 
@@ -604,7 +614,7 @@ Each is (:id :page :label :quote :note :areas :author)."
 
 (defun documents-cancel ()
   "Stop the search, and drop the marks and the selection."
-  (interactive nil documents-mode)
+  (interactive)
   (documents--discard "cancelled")
   (setq documents--seeking nil documents--marks nil documents--selection nil)
   (when documents--id (romacs-document--unselect documents--id))

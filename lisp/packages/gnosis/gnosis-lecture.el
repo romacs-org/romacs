@@ -374,12 +374,16 @@ Pass VALIDATE to the document navigation."
 (defun gnosis-lecture--publish (job image)
   "Publish IMAGE and append it to JOB's original Parathema."
   (gnosis-lecture--check job)
+  (when-let* ((reader (plist-get job :reader))) (documents-check-reader reader))
   (unless (equal (plist-get job :digest)
-                 (gnosis-lecture--digest (plist-get job :file) (plist-get job :document)))
+                 (gnosis-lecture--digest (if-let* ((reader (plist-get job :reader)))
+                                             (documents-reader-file reader)
+                                           (plist-get job :file)) (plist-get job :document)))
     (user-error "Lecture source changed; attach again"))
   (let* ((citation (gnosis-lecture--source-citation (plist-get job :file) (plist-get job :page)))
          (reference (gnosis-image-import image nil citation)))
     (gnosis-lecture--check job)
+    (when-let* ((reader (plist-get job :reader))) (documents-check-reader reader))
     (with-current-buffer (plist-get job :buffer)
       (save-excursion
         (save-restriction
@@ -428,7 +432,7 @@ Return (FILE PAGE DOCUMENT-P)."
                    :database (gnosis--ensure-db)
                    :tick (buffer-chars-modified-tick)
                    :position (gnosis-lecture--draft-position)
-                   :directory nil :file nil :page nil :document nil :digest nil)))
+                   :directory nil :file nil :page nil :document nil :reader nil :digest nil)))
     (setq gnosis-lecture--job job)
     (add-hook 'kill-buffer-hook #'gnosis-lecture-cancel nil t)
     (add-hook 'change-major-mode-hook #'gnosis-lecture-cancel nil t)
@@ -446,18 +450,21 @@ content export, never the original document."
   (interactive nil gnosis-edit-mode)
   (let ((job (gnosis-lecture--begin-job)))
     (unwind-protect
-        (pcase-let ((`(,resolved ,resolved-page ,document)
-                     (gnosis-lecture--read-source file page)))
+        (pcase-let* ((`(,resolved ,resolved-page ,document)
+                      (gnosis-lecture--read-source file page))
+                     (reader (and document (documents-reader resolved)))
+                     (source (if reader (documents-reader-file reader) resolved)))
           (gnosis-lecture--check job)
           (when (and document (not (and (integerp resolved-page) (> resolved-page 0))))
             (user-error "Physical page must be a positive integer"))
           (setf (plist-get job :file) resolved
                 (plist-get job :page) resolved-page
                 (plist-get job :document) document
-                (plist-get job :digest) (gnosis-lecture--digest resolved document)
+                (plist-get job :reader) reader
+                (plist-get job :digest) (gnosis-lecture--digest source document)
                 (plist-get job :directory) (make-temp-file "gnosis-lecture-" t))
           (let ((image (if document
-                           (gnosis-lecture--render-page resolved resolved-page
+                           (gnosis-lecture--render-page reader resolved-page
                                                         (plist-get job :directory))
                          (gnosis-lecture--stage-image job))))
             (gnosis-lecture--publish job image)

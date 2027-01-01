@@ -96,6 +96,24 @@
           (documents--event (list 'romacs-document 23 'ready (list :file file :pages 3)))
           (should-not (documents-generation)))))))
 
+(ert-deftest documents-opening-queries-survive-the-first-clone-but-not-a-reload ()
+  (documents-tests--with-pdf file
+    (with-temp-buffer
+      (setq buffer-file-name file documents--id 23)
+      (let ((reader (documents-reader file (current-buffer)))
+            (clone (documents-make-generation file))
+            (query (symbol-function 'romacs-document-query)))
+        (unwind-protect
+            (cl-letf (((symbol-function 'romacs-document-query)
+                       (lambda (path password request)
+                         (prog1 (funcall query path password request)
+                           (setq documents--generation clone)))))
+              (should (string-search "Third page" (documents-query '(text 3))))
+              (should (string-search "Second" (documents-query-file reader '(text 2))))
+              (setq documents--id 24)
+              (should-error (documents-query-file reader '(text 1)) :type 'document-error))
+          (documents--drop clone))))))
+
 (ert-deftest documents-query-rejects-a-result-after-publication ()
   (with-temp-buffer
     (setq buffer-file-name "book.pdf" documents--password "secret")

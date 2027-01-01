@@ -99,12 +99,51 @@ Prefer a buffer that holds a password when more than one matches."
           (when (or (null match) documents--password)
             (setq match buffer)))))))
 
+(cl-defstruct (documents-reader (:constructor documents--reader))
+  "One edition and the credentials needed for a sequence of document queries."
+  file buffer view generation password revision)
+
+(defun documents--revision (file)
+  "Identity and change times of the public FILE when no clone is available."
+  (let ((attributes (file-attributes (file-truename file))))
+    (list (file-attribute-device-number attributes) (file-attribute-inode-number attributes)
+          (file-attribute-size attributes) (file-attribute-modification-time attributes)
+          (file-attribute-status-change-time attributes))))
+
+(defun documents-reader (file &optional buffer)
+  "Name one edition for an operation on FILE or its viewing BUFFER.
+Queries each lease this edition on the worker.  If the view goes away
+between questions, report a stale operation instead of switching editions."
+  (let* ((view (or buffer (documents-find-buffer file)))
+         (generation (and view (with-current-buffer view (documents-generation)))))
+    (documents--reader :file (or (plist-get generation :file) file) :buffer view
+                       :view (and view (buffer-local-value 'documents--id view))
+                       :generation generation :password (and view (buffer-local-value 'documents--password view))
+                       :revision (unless generation (documents--revision file)))))
+
+(defun documents-check-reader (reader)
+  "Signal a document error if READER no longer names the same edition."
+  (let ((buffer (documents-reader-buffer reader)) (revision (documents-reader-revision reader)))
+    (unless (and (or (not revision) (equal revision (documents--revision (documents-reader-file reader))))
+                 (or (not buffer)
+                     (and (buffer-live-p buffer)
+                          (with-current-buffer buffer
+                            (let ((generation (documents-reader-generation reader)))
+                              (or (eq generation (documents-generation))
+                                  (documents--first-clone-p (documents-reader-view reader) generation)))))))
+      (signal 'document-error '("Document generation changed during operation")))))
+
 (defun documents-query-file (file query)
-  "QUERY of local document FILE, as `romacs-document-query' takes it.
+  "QUERY of local document FILE or a reader made by `documents-reader'.
 Read the generation of a live buffer visiting FILE with its password."
-  (if-let* ((buffer (documents-find-buffer file)))
-      (with-current-buffer buffer (documents-query query))
-    (romacs-document-query file nil query)))
+  (cond
+   ((documents-reader-p file)
+    (documents-check-reader file)
+    (prog1 (romacs-document-query (documents-reader-file file) (documents-reader-password file) query)
+      (documents-check-reader file)))
+   (t (if-let* ((buffer (documents-find-buffer file)))
+          (with-current-buffer buffer (documents-query query))
+        (romacs-document-query file nil query)))))
 
 (defun documents-goto-page (page &optional y center)
   "Go to PAGE, its number in the file, Y points down it; `documents-back' returns.
@@ -118,6 +157,9 @@ CENTER shows Y a third of the way down the window rather than at its top."
                documents-mode)
   (documents-goto-page (or (documents-label-page label (documents-labels))
                            (user-error "No page is labelled %s" label))))
+
+(dolist (command '(documents-back documents-forward documents-cancel documents-toggle-invert))
+  (function-put command 'command-modes '(documents-mode)))
 
 (defun documents-next-page (&optional count)
   "Go COUNT pages on."

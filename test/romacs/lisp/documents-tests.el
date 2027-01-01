@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'documents)
+(require 'romacs-agent-test-state)
 (require 'romacs-agent-documents)
 (require 'documents-study)
 (defvar org-id-locations-file)
@@ -353,6 +354,25 @@ database is not made, and the selected window and current buffer stay."
          (should-not (file-exists-p documents-database))
          (should (eq window (selected-window)))
          (should (eq current (current-buffer)))))))
+
+(ert-deftest documents-agent-never-combines-pages-or-note-areas-across-a-reload ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file))
+          (query (symbol-function 'documents-query-file))
+          (args (documents-tests--arguments "file" file "pages" "1-3" "page" 2 "quote" "kidney" "note" "n")))
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq documents--generation (documents-make-generation file))
+            (cl-letf (((symbol-function 'documents-query-file)
+                       (lambda (source request)
+                         (prog1 (funcall query source request)
+                           (when (memq (car request) '(text search))
+                             (with-current-buffer buffer
+                               (setq documents--generation (documents-make-generation file))))))))
+              (should-error (romacs-agent-documents--read args) :type 'document-error)
+              (should-error (romacs-agent-documents--note args) :type 'document-error)
+              (should-not (documents-kept-notes))))
+        (kill-buffer buffer)))))
 
 (ert-deftest documents-agent-picture-quit-removes-file ()
   (let (path)

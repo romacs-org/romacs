@@ -33,7 +33,10 @@
 (declare-function documents-label "documents" (page))
 (declare-function documents-query "documents" (query))
 (declare-function documents-query-file "documents" (file query))
-(declare-function documents-find-buffer "documents" (file))
+(declare-function documents-reader "documents" (file &optional buffer))
+(declare-function documents-reader-buffer "documents" (reader))
+(declare-function documents-reader-file "documents" (reader))
+(declare-function documents-check-reader "documents" (reader))
 (declare-function documents-store-page "documents-store" (id))
 (declare-function documents-store-identity "documents-store" (file))
 (declare-function documents-parse-pages "documents" (text pages))
@@ -99,24 +102,23 @@ read, and nil without loading documents.el when no document was opened."
 ;;;; Sources: a document read where it lies
 
 (defun romacs-agent-documents--source (arguments)
-  "The document ARGUMENTS name, or the one the user looks at: (FILE . BUFFER).
-BUFFER is the `documents-mode' buffer viewing FILE, or nil: a named file
-is read where it lies, never visited."
+  "A reader for the document ARGUMENTS name or the one the user looks at.
+A named file is read where it lies, never visited."
   (require 'documents)
   (if-let* ((file (romacs-mcp-arg arguments "file")))
       (let ((file (expand-file-name file)))
         (unless (documents-viewable-p file) (user-error "Not a document Romacs views: %s" file))
-        (cons file (documents-find-buffer file)))
+        (documents-reader file))
     (romacs-agent-documents--buffer-source
      (or (car (romacs-agent-documents--seen)) (user-error "The user is looking at no document; give a file")))))
 
 (defun romacs-agent-documents--buffer-source (buffer)
   "The source of the document BUFFER views."
-  (cons (buffer-local-value 'buffer-file-name buffer) buffer))
+  (documents-reader (buffer-local-value 'buffer-file-name buffer) buffer))
 
 (defun romacs-agent-documents--query (source query)
   "QUERY of SOURCE's document, with the password the user gave its buffer."
-  (documents-query-file (car source) query))
+  (documents-query-file source query))
 
 (defun romacs-agent-documents--labels (source)
   "SOURCE's pages' labels, a list in page order."
@@ -134,8 +136,9 @@ A database that does not exist yet is not made."
 (defun romacs-agent-documents--default-page (source)
   "The page SOURCE's buffer shows or will show, else where its file was left.
 Its buffer reads nothing (`documents-shown')."
-  (or (and (buffer-live-p (cdr source)) (plist-get (with-current-buffer (cdr source) (documents-shown)) :page))
-      (romacs-agent-documents--left-page (car source))))
+  (let ((buffer (documents-reader-buffer source)))
+    (or (and (buffer-live-p buffer) (plist-get (with-current-buffer buffer (documents-shown)) :page))
+        (romacs-agent-documents--left-page (documents-reader-file source)))))
 
 (defun romacs-agent-documents--source-page (source arguments)
   "The page ARGUMENTS name in SOURCE's document, its default page if none."
@@ -372,10 +375,13 @@ words around TEXT."
 (defun romacs-agent-documents--note (arguments)
   "Keep the note ARGUMENTS hold."
   (let* ((buffer (romacs-agent-documents--buffer arguments))
-         (page (romacs-agent-documents--page buffer arguments))
+         (source (romacs-agent-documents--buffer-source buffer))
+         (page (romacs-agent-documents--source-page source arguments))
          (quoted (romacs-mcp-arg arguments "quote")))
     (with-current-buffer buffer
-      (let ((areas (and quoted (romacs-agent-documents--first-hit (documents-query (list 'search page page quoted))))))
+      (let ((areas (and quoted (romacs-agent-documents--first-hit
+                                (romacs-agent-documents--query source (list 'search page page quoted))))))
+        (documents-check-reader source)
         (romacs-mcp--object
          "id" (documents-keep-note page :quote quoted :areas areas :author "agent"
                                    :note (romacs-mcp-arg arguments "note"))
