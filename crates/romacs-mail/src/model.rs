@@ -188,19 +188,26 @@ impl MailConfig {
     /// Find the typed `net::AccountConfig` whose `address` matches `from`.
     ///
     /// # Errors
-    /// Returns `MailError::Invalid` if `from` is invalid, an account fails to parse,
-    /// or no configured account owns `from`.
+    /// Returns `MailError::Invalid` if `from` is invalid, the first account with its
+    /// address fails to parse, as another could send it elsewhere, or no configured
+    /// account owns `from`.
     pub fn find_account_by_from(&self, from: &str) -> Result<crate::net::AccountConfig, MailError> {
         let target = crate::mime::normalize_address(from)
             .ok_or_else(|| MailError::Invalid(format!("invalid sender address: {from:?}")))?;
-        for raw in &self.accounts {
-            let acc: crate::net::AccountConfig = serde_json::from_value(raw.clone())?;
-            if crate::mime::normalize_address(&acc.address).as_deref() == Some(&target) {
-                return Ok(acc);
+        let owns = |address: &str| crate::mime::normalize_address(address).as_ref() == Some(&target);
+        let mut unread = String::new();
+        for (raw, account) in self.accounts.iter().zip(self.parsed_accounts()) {
+            match account {
+                Ok(account) if owns(&account.address) => return Ok(account),
+                Ok(_) => {}
+                Err(bad) if raw["address"].as_str().is_some_and(owns) => {
+                    return Err(MailError::Invalid(format!("{}: {}", bad.name, bad.error)));
+                }
+                Err(bad) => unread = format!("{unread}; {}: {}", bad.name, bad.error),
             }
         }
         Err(MailError::Invalid(format!(
-            "no configured account for sender '{target}'"
+            "no configured account for sender '{target}'{unread}"
         )))
     }
 
@@ -387,4 +394,44 @@ pub struct StatusPayload {
     pub accounts: Vec<AccountStatus>,
     /// Index statistics and active progress.
     pub index: IndexStatus,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MailConfig;
+    use serde_json::{Value, json};
+
+    /// Who sends for `a@example.test`, or why nobody does.
+    fn sender(accounts: &[Value]) -> Result<String, String> {
+        let config = MailConfig { accounts: accounts.to_vec(), ..MailConfig::default() };
+        config.find_account_by_from("A <a@example.test>").map(|a| a.name).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn sender_lookup_respects_first_owner() {
+        let account = |name: &str, address: &str| json!({ "name": name, "address": address });
+        // Lisp sends any symbol by its name, `ssl` too.
+        let bad = |name: &str, address: &str| {
+            let smtp = json!({ "host": "smtp.test", "port": 465, "user": "u", "tls": "ssl" });
+            json!({ "name": name, "address": address, "smtp": smtp })
+        };
+        let (own, other) = (account("own", "a@example.test"), bad("other", "b@example.test"));
+        let found = [
+            sender(&[other.clone(), own.clone(), account("second", "a@example.test")]),
+            sender(&[json!(7), own.clone()]),
+            sender(&[bad("first", "Mine <A@Example.TEST>"), own]),
+            sender(&[other, json!(7)]),
+        ]
+        .map(|found| found.map_err(|why| why.split(", expected").next().unwrap().to_owned()));
+        let why = "bad account: unknown variant `ssl`";
+        assert_eq!(
+            found,
+            [
+                Ok("own".to_owned()),
+                Ok("own".to_owned()),
+                Err(format!("first: {why}")),
+                Err(format!("no configured account for sender 'a@example.test'; other: {why}")),
+            ]
+        );
+    }
 }
