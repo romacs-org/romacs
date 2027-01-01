@@ -251,6 +251,8 @@ The width leaves a column for the line's end, which would truncate it."
          (file (plist-get generation :file))
          (identity (documents-store-identity file))
          (notes (documents-store-notes identity)))
+    ;; Keep the live viewport, but never overwrite an unread saved place.
+    (documents-store-page identity)
     (when (eq stage documents--candidate)
       (let ((id (romacs-document--create file documents--password (car documents--size) (cdr documents--size))))
         (setf (documents--stage-id stage) id
@@ -358,12 +360,7 @@ unclaimed generation go without restoring the view."
   "The document is open, with PAGES pages: go where it was left."
   (documents--reset-viewport documents--id pages documents--pending)
   (setq documents--problem nil)
-  (documents--identify)
-  (pcase (or documents--pending (and documents--identity (cons (documents-store-page documents--identity) 0)))
-    (`(,(and page (pred integerp)) . ,top)
-     (documents--goto page (and (numberp top) (> top 0) top) nil)))
-  (documents--paint-marks)
-  (force-mode-line-update))
+  (documents--identify t))
 
 (defun documents--failed (plist)
   "The document could not be opened: say why PLIST does.
@@ -395,18 +392,34 @@ Where it was to open stays if a password can still open it there."
 
 (defvar documents--place-timer nil "The timer that records places, or nil.")
 
-(defun documents--identify ()
-  "Know the document by its identity, and read its notes."
-  (unless documents--identity
-    (setq documents--identity (documents-store-identity (documents--file)))
+(defun documents--store-id ()
+  "Find this view's identity and adopt any legacy records."
+  (let ((identity (documents-store-identity (documents--file))))
     ;; Legacy identities used the link's length and the target's bytes.
     (if (and documents--generation (file-symlink-p buffer-file-name))
         (let* ((size (file-attribute-size (file-attributes buffer-file-name)))
                (old (documents-store--digest (documents--file) size)))
-          (unless (equal old documents--identity)
-            (documents-store--move old documents--identity)))
-      (unless documents--generation (documents-store-adopt buffer-file-name documents--identity)))
-    (setq documents--notes (documents-store-notes documents--identity))))
+          (unless (equal old identity) (documents-store--move old identity)))
+      (unless documents--generation (documents-store-adopt buffer-file-name identity)))
+    identity))
+
+(defun documents--identify (&optional opening)
+  "Load notes and resume the stored place on OPENING or after a failed read.
+Only an identified view may save its place.  Leave it unidentified until
+both reads succeed and the requested page is known."
+  (when (or opening (not documents--identity))
+    (let ((identity (or documents--identity (documents--store-id))))
+      (setq documents--identity nil)
+      (let ((notes (documents-store-notes identity))
+            (saved (and documents--pages (documents-store-page identity))))
+        (when documents--pages
+          (pcase (or documents--pending (cons saved 0))
+            (`(,(and page (pred integerp)) . ,top)
+             (documents--goto page (and (numberp top) (> top 0) top) nil))))
+        (setq documents--notes notes documents--identity identity)
+        (when documents--pages
+          (when (or opening notes) (documents--paint-marks))
+          (force-mode-line-update))))))
 
 (defun documents--leave (&optional buffers)
   "Save changed places in BUFFERS, defaulting to this document."

@@ -58,6 +58,21 @@
     (documents--leave)
     (should (= 42 (documents-store-page documents--identity)))))
 
+(ert-deftest documents-places-retry-after-a-failed-store-read ()
+  (documents-places-tests--opening nil nil
+    (with-temp-file buffer-file-name (insert "book"))
+    (let ((id (documents-store-identity buffer-file-name)))
+      (documents-store-visit id buffer-file-name documents--title 42)
+      (documents-store-add-note id 42 :note "Read again")
+      (setq documents--identity nil)
+      (cl-letf (((symbol-function 'documents-store-notes)
+                 (lambda (_) (error "Database locked"))))
+        (should-error (documents--ready 50)))
+      (documents--leave)
+      (should (= 42 (documents-store-page id)))
+      (should (equal "Read again" (plist-get (car (documents-kept-notes)) :note)))
+      (should (= 42 (documents-current-page))))))
+
 (ert-deftest documents-places-leave-before-the-jump-lands ()
   (documents-places-tests--opening 42 17
     (documents--ready 50)
