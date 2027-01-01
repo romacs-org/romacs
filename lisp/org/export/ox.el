@@ -7491,18 +7491,17 @@ and `org-export-to-file' for more specialized functions."
 		    (list "-Q" "-l" org-export-async-init-file)
 		  (if user-init-file (list "-l" user-init-file) (list "-Q")))
 		(list "-l" temp-file)))))
-        ;; Register running process in stack.
-        (org-export-add-to-stack (get-buffer proc-buffer) nil process)
-        ;; Set-up sentinel in order to catch results.
-        (let ((handler fun))
+        (let ((handler fun) (source (get-buffer proc-buffer)))
+          (org-export-add-to-stack source nil process)
           (set-process-sentinel
            process
            (lambda (p _status)
              (when (memq (process-status p) '(exit signal))
                (let* ((proc-buffer (process-buffer p))
-                      (notes (org-output-notes-in proc-buffer)))
+                      (live (buffer-live-p proc-buffer))
+                      (notes (and live (org-output-notes-in proc-buffer))))
                  (unwind-protect
-                     (if (and (eq (process-status p) 'exit) (zerop (process-exit-status p)))
+                     (if (and live (eq (process-status p) 'exit) (zerop (process-exit-status p)))
                          (unwind-protect
                              (let ((results
                                     (with-current-buffer proc-buffer
@@ -7514,10 +7513,11 @@ and `org-export-to-file' for more specialized functions."
                            (unless org-export-async-debug
                              (and (get-buffer proc-buffer)
                                   (kill-buffer proc-buffer))))
-                       (org-export-add-to-stack proc-buffer nil p)
+                       (if live (org-export-add-to-stack proc-buffer nil p)
+                         (org-export-stack-remove source))
                        (ding)
                        (org-output-report notes (format "Process `%s' exited abnormally. " p)))
-                   (unless org-export-async-debug
+                   (unless (and live org-export-async-debug)
                      (delete-file temp-file))))))))))))
 
 ;;;###autoload

@@ -251,6 +251,18 @@
           (should (equal "42\n" (org-output-tests-get "new.el")))
           (should (equal "manual" (org-output-tests-get copy))))))))
 
+(ert-deftest org-output-killed-async-buffer-leaves-no-script-or-stack-entry ()
+  (org-output-tests-with
+    (let ((temporary-file-directory default-directory)
+          (kill-buffer-query-functions nil))
+      (org-latex-export-to-latex t)
+      (let ((process (nth 2 (car org-export-stack-contents))))
+        (kill-buffer (process-buffer process))
+        (while (process-live-p process) (accept-process-output process 0.1))
+        (accept-process-output process 0.1))
+      (should-not (directory-files default-directory nil "org-export-process"))
+      (should-not org-export-stack-contents))))
+
 (ert-deftest org-output-compares-large-files-outside-the-vm ()
   (org-output-tests-with
     (let* ((data (make-string 8000001 ?x)) (sha (secure-hash 'sha256 data)))
