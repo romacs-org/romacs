@@ -2,8 +2,6 @@ use super::{
     CONSECUTIVE_SURFACE_LOST_THRESHOLD, DeviceLossDetector, Fault, MAX_FAILED_RECOVERIES,
     SurfaceLostStreak, fault,
 };
-use crate::render_thread::render_pass::surface::{FrameRenderFailure, classify_acquisition};
-use wgpu::CurrentSurfaceTexture;
 
 #[test]
 fn take_drains_the_latch_once() {
@@ -24,15 +22,6 @@ fn shared_flag_feeds_take() {
     lost(wgpu::DeviceLostReason::Unknown, "driver reset".into());
     assert!(detector.take());
     assert!(!detector.take());
-}
-
-/// One acquisition of STREAK's window that got no texture.
-fn refused(
-    detector: &DeviceLossDetector,
-    streak: &mut SurfaceLostStreak,
-    answer: CurrentSurfaceTexture,
-) -> Option<FrameRenderFailure> {
-    classify_acquisition(answer, streak, detector, 1).err()
 }
 
 #[test]
@@ -79,9 +68,14 @@ fn a_window_that_draws_ends_only_its_own_streak() {
     }
     assert!(!detector.take(), "two windows below the threshold make no device loss");
     a.end();
-    assert!(!detector.record_surface_lost(&mut a), "its own streak starts again");
-    assert!(!detector.take());
     assert!(detector.record_surface_lost(&mut b), "its peer's goes on");
+    assert!(detector.take());
+
+    for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
+        assert!(!detector.record_surface_lost(&mut a), "its own starts again from none");
+    }
+    assert!(!detector.take(), "no latch below the threshold");
+    assert!(detector.record_surface_lost(&mut a));
     assert!(detector.take());
 }
 
@@ -97,25 +91,6 @@ fn windows_lost_together_ask_for_one_rebuild() {
     }
     assert_eq!(detector.recovery(false, now), Recovery::Rebuild);
     assert_eq!(detector.recovery(false, now), Recovery::Continue);
-}
-
-/// An outdated surface is configured anew: it neither counts as a loss nor
-/// ends a streak of them.
-#[test]
-fn an_outdated_surface_leaves_the_streak_as_it_is() {
-    let mut detector = DeviceLossDetector::new();
-    let mut streak = SurfaceLostStreak::default();
-    for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
-        let failure = refused(&detector, &mut streak, CurrentSurfaceTexture::Lost);
-        assert_eq!(failure, Some(FrameRenderFailure::SurfaceLost));
-    }
-    for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD {
-        let failure = refused(&detector, &mut streak, CurrentSurfaceTexture::Outdated);
-        assert_eq!(failure, Some(FrameRenderFailure::SurfaceOutdated));
-    }
-    assert!(!detector.take(), "outdated is no loss");
-    refused(&detector, &mut streak, CurrentSurfaceTexture::Lost);
-    assert!(detector.take(), "the losses still count in a row");
 }
 
 fn validation(description: &str) -> wgpu::Error {

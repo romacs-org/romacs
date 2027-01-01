@@ -21,7 +21,7 @@ use crate::render_thread::frame_sched::SubmissionResult;
 /// coordinator consumes them.  In particular, missing editor content is not a
 /// GPU timeout and must not manufacture an expose-retry loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::render_thread) enum FrameRenderFailure {
+pub(super) enum FrameRenderFailure {
     AwaitingContent,
     WindowNotReady,
     SurfaceLost,
@@ -87,7 +87,7 @@ pub(super) fn acquire_current_texture(
 
 /// What the answer TEXTURE means for the frame. Only a `Lost` counts in
 /// STREAK: an outdated surface is configured anew, and waiting is no loss.
-pub(in crate::render_thread) fn classify_acquisition(
+fn classify_acquisition(
     texture: wgpu::CurrentSurfaceTexture,
     streak: &mut SurfaceLostStreak,
     device_lost: &DeviceLossDetector,
@@ -138,3 +138,29 @@ pub(in crate::render_thread) fn classify_acquisition(
 #[cfg(test)]
 #[path = "tests/surface_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod streak_tests {
+    use super::*;
+    use wgpu::CurrentSurfaceTexture::{Lost, Outdated};
+
+    /// An outdated surface is configured anew: it neither counts as a loss
+    /// nor ends a streak of them.
+    #[test]
+    fn an_outdated_surface_leaves_the_streak_as_it_is() {
+        let mut detector = DeviceLossDetector::new();
+        let mut streak = SurfaceLostStreak::default();
+        for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
+            let failure = classify_acquisition(Lost, &mut streak, &detector, 1).err();
+            assert_eq!(failure, Some(FrameRenderFailure::SurfaceLost));
+        }
+        for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD {
+            let failure = classify_acquisition(Outdated, &mut streak, &detector, 1).err();
+            assert_eq!(failure, Some(FrameRenderFailure::SurfaceOutdated));
+        }
+        assert!(!detector.take(), "outdated is no loss");
+        let failure = classify_acquisition(Lost, &mut streak, &detector, 1).err();
+        assert_eq!(failure, Some(FrameRenderFailure::SurfaceLost));
+        assert!(detector.take(), "the losses still count in a row");
+    }
+}
