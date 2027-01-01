@@ -523,10 +523,11 @@ given, runs just before resume.  MESSAGE is as in `romacs-agent-resume'."
             (condition-case err
                 (romacs-agent--stop-then
                  session (lambda () (romacs-agent--resume-when-gone session romacs-agent--exit-tries before token)))
-              (error (when (eq token (gethash session romacs-agent--relaunching))
-                       (remhash session romacs-agent--relaunching)
-                       (romacs-agent--not-stopped session))
-                     (signal (car err) (cdr err))))))))))
+              ((error quit)
+               (when (eq token (gethash session romacs-agent--relaunching))
+                 (remhash session romacs-agent--relaunching)
+                 (romacs-agent--not-stopped session))
+               (signal (car err) (cdr err))))))))))
 
 (defun romacs-agent--resume-relaunch (session token before)
   "Resume SESSION if TOKEN still owns the relaunch after BEFORE.
