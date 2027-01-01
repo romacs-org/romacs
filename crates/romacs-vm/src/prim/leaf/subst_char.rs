@@ -394,12 +394,13 @@ mod tests {
                 (insert "μλμλμ")
                 (subst-char-in-region 1 (point-max) ?λ ?Ω)
                 (string= (buffer-string) "μΩμΩμ"))
-              ;; Multi-byte Slice::Raw chunk with raw bytes before an ASCII hit (valid boundary even if high-byte width is dropped) and raw-byte hits.
+              ;; Mixed raw+ASCII Slice::Raw chunk via `set-buffer-multibyte 'to`:
+              ;; dropping high-byte width lands at valid boundary `?a` instead of `?c`.
               (with-temp-buffer
                 (set-buffer-multibyte nil)
                 (insert (unibyte-string 129 130 ?a ?b ?c))
-                (set-buffer-multibyte t)
-                (subst-char-in-region 1 (point-max) ?c ?Z)
+                (set-buffer-multibyte 'to)
+                (subst-char-in-region 1 (point-max) ?c ?Z t)
                 (equal (vconcat (buffer-string))
                        [#x3fff81 #x3fff82 ?a ?b ?Z]))
               (with-temp-buffer
