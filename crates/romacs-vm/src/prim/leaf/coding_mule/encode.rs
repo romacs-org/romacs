@@ -255,9 +255,11 @@ impl Leaf<'_> {
                 CodingToken::Byte(b) => u32::from(b),
                 CodingToken::Character(c) => c,
             };
-            let encoded = match self.charset_code_in_list(&list, c)? {
-                Some(encoded) => Some(encoded),
-                None => { pass.may_substitute(c)?; self.charset_code_in_list(&list, default)? }
+            let encoded = if let Some(encoded) = self.charset_code_in_list(&list, c)? {
+                Some(encoded)
+            } else {
+                pass.may_substitute(c)?;
+                self.charset_code_in_list(&list, default)?
             };
             let Some((id, code)) = encoded else { out.push(b'?'); continue };
             let [_, _, high, low] = code.to_be_bytes();
