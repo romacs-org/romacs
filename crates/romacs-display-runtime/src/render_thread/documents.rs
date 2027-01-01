@@ -12,7 +12,7 @@ use std::sync::Arc;
 use romacs_display_protocol::document::{DocumentChange, DocumentEvent, PageRect};
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_protocol::modifier_policy::EventKind;
-use romacs_documents::{DocId, Engine, Lease, Priority, RenderJob, Target};
+use romacs_documents::{DocId, Engine, Priority, RenderJob, Target, edition::Edition};
 use romacs_renderer_wgpu::WgpuRenderer;
 use romacs_renderer_wgpu::document::{DocumentGpuHost, Message, Opened, Opening, PageKey, PageSource, Pending, Picture};
 use romacs_renderer_wgpu::document::store::MAX_PICTURE;
@@ -27,13 +27,12 @@ const ENGINE_POLL: std::time::Duration = std::time::Duration::from_millis(8);
 /// it to the engine's idle list.
 struct Source {
     engine: &'static Engine,
-    lease: Lease,
-    file: Option<PathBuf>,
+    edition: Edition,
 }
 
 impl Source {
     fn doc(&self) -> DocId {
-        self.lease.info().id
+        self.edition.id()
     }
 }
 
@@ -47,7 +46,7 @@ impl Pending for Job {
 
 impl PageSource for Source {
     fn snapshot(&self) -> Option<String> {
-        self.file.as_ref().map(|file| file.to_string_lossy().into_owned())
+        self.edition.is_private().then(|| self.edition.file().to_string_lossy().into_owned())
     }
 
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending> {
@@ -86,9 +85,9 @@ fn needs_password(error: &romacs_documents::Error) -> bool {
 /// size, or why not. Every page's size is asked for later, by the store.
 fn open(path: &std::path::Path, password: Option<&str>) -> Opened {
     let engine = Engine::global();
-    let (lease, file) = engine.view(path, password).map_err(|e| (e.to_string(), needs_password(&e)))?;
-    let (pages, first_page) = (lease.info().pages, lease.info().first_page);
-    Ok(Opening { source: Arc::new(Source { engine, lease, file }), pages, first_page })
+    let edition = engine.view(path, password).map_err(|e| (e.to_string(), needs_password(&e)))?;
+    let (pages, first_page) = (edition.info().pages, edition.info().first_page);
+    Ok(Opening { source: Arc::new(Source { engine, edition }), pages, first_page })
 }
 
 /// RENDERER as the store's GPU, borrowed apart from the store.

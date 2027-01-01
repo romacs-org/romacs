@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod artifact;
+pub mod edition;
 mod engine;
 mod error;
 mod geometry;

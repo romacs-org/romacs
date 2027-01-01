@@ -609,13 +609,12 @@ fn an_encrypted_file_needs_its_password() {
     let engine = private_engine(2);
     assert_eq!(engine.open(&locked, None), Err(Error::NeedsPassword));
     assert_eq!(engine.open(&locked, Some("wrong")), Err(Error::NeedsPassword));
-    let (view, copy) = engine.view(&locked, Some("secret")).unwrap();
-    let doc = view.info().id;
+    let view = engine.view(&locked, Some("secret")).unwrap();
+    let (doc, copy) = (view.id(), view.file().to_path_buf());
     drop(view);
     assert!(matches!(engine.view(&locked, Some("wrong")), Err(Error::NeedsPassword)));
-    let (again, reopened) = engine.view(&locked, Some("secret")).unwrap();
-    assert_eq!(again.info().id, doc);
-    assert_eq!(reopened, copy);
+    let again = engine.view(&locked, Some("secret")).unwrap();
+    assert_eq!((again.id(), again.file()), (doc, copy.as_path()));
     // Another worker opens its own handle with the same password.
     let texts: Vec<_> = (0..4).map(|_| engine.text(doc, 2)).collect();
     assert!(texts.iter().all(|text| text.as_ref().is_ok_and(|t| t.contains("Target"))));
@@ -723,7 +722,7 @@ fn churn(engine: &Engine, name: &str, count: usize) -> DocId {
 
 #[test]
 fn a_released_lease_stays_warm_until_many_others_follow_it() {
-    let engine = Engine::with_workers(2);
+    let engine = Engine::with_workers(1);
     let path = fixture("lease-warm");
     let first = engine.lease(&path, None).expect("lease").info().id;
     let again = engine.lease(&path, None).expect("lease again");
@@ -731,6 +730,7 @@ fn a_released_lease_stays_warm_until_many_others_follow_it() {
     assert_eq!(again.info().pages, 3);
     drop(again);
     let latest = churn(&engine, "lease-churn", 20);
+    engine.text(latest, 1).unwrap(); // the one worker reaps before it answers
     assert_eq!(engine.text(first, 1), Err(Error::NotOpen(first)));
     assert!(engine.text(latest, 1).expect("the latest stays open").contains("Hello"));
     let reopened = engine.lease(&path, None).expect("lease after eviction");
@@ -816,8 +816,8 @@ fn snapshot_refuses_partial_and_repaired_pdfs() {
 fn leaving_removes_every_copy_and_allows_no_later_one() {
     let path = fixture("snapshot-leaving");
     let engine = private_engine(1);
-    let (_, file) = engine.snapshot(&path, None).unwrap();
-    let session = file.parent().unwrap().to_path_buf();
+    let held = engine.snapshot(&path, None).unwrap();
+    let session = held.file().parent().unwrap().to_path_buf();
     // A worker still copying has made its file, and no reader knows it.
     let mut writer = std::fs::File::create(session.join("copy-Half01.pdf")).unwrap();
     std::io::Write::write_all(&mut writer, b"%PDF-1.7").unwrap();
@@ -825,20 +825,19 @@ fn leaving_removes_every_copy_and_allows_no_later_one() {
     std::io::Write::write_all(&mut writer, b"still running").unwrap();
     assert!(!session.exists());
     assert!(engine.snapshot(&path, None).is_err());
+    assert_eq!(engine.text(held.id(), 1), Err(Error::NotOpen(held.id())));
 }
 
 #[test]
 fn a_cache_cleared_under_the_session_costs_no_later_open_or_reload() {
     let path = fixture("snapshot-cleared");
     let engine = private_engine(1);
-    let (view, _) = engine.view(&path, None).unwrap();
-    let (_, file) = engine.snapshot(&path, None).unwrap();
-    drop(view);
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
-    let (view, _) = engine.view(&path, None).unwrap();
-    assert!(engine.text(view.info().id, 1).unwrap().contains("Hello World"));
-    let (_, again) = engine.snapshot(&path, None).unwrap();
-    assert!(again.exists());
+    drop(engine.view(&path, None).unwrap());
+    let copy = engine.snapshot(&path, None).unwrap();
+    std::fs::remove_dir_all(copy.file().parent().unwrap()).unwrap();
+    let view = engine.view(&path, None).unwrap();
+    assert!(engine.text(view.id(), 1).unwrap().contains("Hello World"));
+    assert!(engine.snapshot(&path, None).unwrap().file().exists());
 }
 
 #[test]
@@ -846,8 +845,8 @@ fn reopening_finds_the_same_edition_warm_and_never_another() {
     let path = fixture("view-again");
     let engine = private_engine(1);
     let read = || {
-        let (view, _) = engine.view(&path, None).unwrap();
-        (view.info().id, engine.text(view.info().id, 1).unwrap())
+        let view = engine.view(&path, None).unwrap();
+        (view.id(), engine.text(view.id(), 1).unwrap())
     };
     let (first, text) = read();
     assert!(text.contains("Hello World"));
@@ -857,58 +856,92 @@ fn reopening_finds_the_same_edition_warm_and_never_another() {
     std::fs::write(&path, &later).unwrap();
     std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
     assert!(read().1.contains("Later World"));
-    let other = path.with_extension("new");
-    std::fs::write(&other, pdf_bytes()).unwrap();
-    std::fs::File::options().write(true).open(&other).unwrap().set_modified(time).unwrap();
-    std::fs::rename(other, &path).unwrap();
+    replace(&path, &pdf_bytes());
     assert!(read().1.contains("Hello World"));
 }
 
-#[test]
-fn exit_releases_uncollected_answers_and_abandoned_renderer_work() {
-    let path = fixture("snapshot-exit");
-    let engine = private_engine(1);
-    let (_, waiting) = engine.snapshot(&path, None).unwrap();
-    let (id, staged) = engine.snapshot(&path, None).unwrap();
-    let (view, _) = engine.view(&staged, None).unwrap();
-    engine.release_snapshot(id, &staged);
-    assert!(staged.exists());
-    engine.shutdown();
-    assert!(!waiting.exists());
-    assert!(!staged.exists());
-    assert_eq!(engine.text(view.info().id, 1), Err(Error::NotOpen(id)));
-    assert!(path.exists());
+/// Put `bytes` in the place of `path`, as an atomic save does.
+fn replace(path: &Path, bytes: &[u8]) {
+    let other = path.with_extension("new");
+    std::fs::write(&other, bytes).unwrap();
+    std::fs::rename(other, path).unwrap();
+}
+
+/// A PDF on a file system that cannot clone into the cache.
+fn unclonable() -> (tempfile::TempDir, PathBuf, Engine) {
+    let dir = if cfg!(target_os = "linux") {
+        tempfile::tempdir_in("/dev/shm").unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
+    let path = dir.path().join("book.pdf");
+    std::fs::write(&path, pdf_bytes()).unwrap();
+    // Force the same fallback on APFS by giving it a non-directory.
+    let engine = if cfg!(target_os = "linux") {
+        private_engine(1)
+    } else {
+        Engine::with_cache(1, Some(path.clone()))
+    };
+    (dir, path, engine)
 }
 
 #[test]
-fn snapshot_keeps_an_unseen_page_and_search_on_the_same_revision() {
+fn an_id_never_answers_from_another_edition() {
+    let (_dir, path, engine) = unclonable();
+    let view = engine.view(&path, None).unwrap();
+    let identity = view.identity().to_owned();
+    // No worker has opened its own handle yet: it would open the later file.
+    let later = String::from_utf8(pdf_bytes()).unwrap().replace("Hello World", "Later World");
+    replace(&path, later.as_bytes());
+    assert_eq!(engine.text(view.id(), 1), Err(Error::Changed));
+    assert_eq!(render_now(&engine, job(view.id(), 1, 60, Priority::Visible)), Err(Error::Changed));
+    assert_eq!(view.identity(), identity);
+    let next = engine.view(&path, None).unwrap();
+    assert_ne!((next.id(), next.identity()), (view.id(), view.identity()));
+    assert!(engine.text(next.id(), 1).unwrap().contains("Later World"));
+    engine.labels(next.id()).unwrap();
+    std::fs::write(&path, pdf_bytes()).unwrap();
+    assert_eq!(engine.text(next.id(), 1), Err(Error::Changed));
+    assert_eq!(engine.labels(next.id()), Err(Error::Changed));
+}
+
+#[test]
+fn an_answer_nobody_collects_takes_its_copy_along() {
+    let cache = tempfile::tempdir().unwrap();
+    let engine = Engine::with_cache(1, Some(cache.path().into()));
+    let doc = open(&engine, &fixture("uncollected-other"));
+    let (ticket, answer) = channel();
+    ticket.send(engine.snapshot(&fixture("uncollected"), None).unwrap()).unwrap();
+    let file = answer.recv().unwrap().file().to_path_buf();
+    ticket.send(engine.snapshot(&fixture("uncollected"), None).unwrap()).unwrap();
+    let session = file.parent().unwrap().to_path_buf();
+    drop(answer);
+    engine.text(doc, 1).unwrap(); // the one worker reaps before it answers
+    assert!(!file.exists());
+    assert_eq!(std::fs::read_dir(session).unwrap().count(), 1, "only the lock");
+}
+
+#[test]
+fn a_copy_lives_through_its_last_queued_reader() {
     let path = fixture("snapshot");
     let Held { engine, doc, release } = held("deferred");
-    let (id, file) = engine.snapshot(&path, None).unwrap();
-    let (view, _) = engine.view(&file, None).unwrap();
-    let (other, second) = engine.snapshot(&file, None).unwrap();
-    assert_ne!(second, file);
-    engine.release_snapshot(other, &second);
-    assert!(!second.exists());
-    assert_eq!(view.info().id, id);
-    let (staged, copy) = engine.view(&file, None).unwrap();
-    assert!(copy.is_none());
-    assert_eq!(staged.info().id, id);
-    drop(staged);
+    let copy = engine.snapshot(&path, None).unwrap();
+    let file = copy.file().to_path_buf();
+    let view = engine.view(&file, None).unwrap();
+    assert_eq!((view.id(), view.file()), (copy.id(), copy.file()));
     std::fs::write(&path, b"being rebuilt").unwrap();
-    engine.release_snapshot(id, &file);
-    engine.release_snapshot(id, &file);
-    assert!(file.exists(), "double release consumed the viewer's lease");
+    drop(copy);
     let (pixels, result) = channel();
-    engine.render(job(view.info().id, 3, 300, Priority::Ahead), Box::new(move |p| pixels.send(p).unwrap()));
+    engine.render(job(view.id(), 3, 300, Priority::Ahead), Box::new(move |p| pixels.send(p).unwrap()));
     let (tx, rx) = channel();
-    let _job = engine.search_pages(id, &[2], "Target", move |_, hits| tx.send(hits).unwrap());
+    let _job = engine.search_pages(view.id(), &[2], "Target", move |_, hits| tx.send(hits).unwrap());
     drop(view);
     assert!(file.exists(), "a queued reader still needs the file");
     release.send(()).unwrap();
     drain(&engine, doc);
     assert!(!rx.recv_timeout(WAIT).unwrap().unwrap().is_empty());
     assert_eq!(result.recv_timeout(WAIT).unwrap().unwrap().height, 400);
+    engine.text(doc, 1).unwrap();
     assert!(!file.exists());
     assert_eq!(std::fs::read(path).unwrap(), b"being rebuilt");
 }
@@ -920,40 +953,45 @@ fn an_ordinary_view_can_fall_back_but_a_replacement_needs_a_complete_trailer() {
     let mut bytes = pdf_bytes();
     bytes.extend_from_slice(b"\0\0printer job ends here");
     std::fs::write(&path, &bytes).unwrap();
-    let (id, file) = engine.snapshot(&path, None).unwrap();
-    engine.release_snapshot(id, &file);
-    assert!(!file.exists());
+    assert!(engine.snapshot(&path, None).is_ok());
     let trailer = bytes.windows(9).position(|w| w == b"startxref").unwrap();
     bytes.truncate(trailer);
     bytes.extend_from_slice(b"startxref\n9999999\n%%EOF");
     std::fs::write(&path, bytes).unwrap();
     assert!(engine.snapshot(&path, None).is_err());
-    let (view, file) = engine.view(&path, None).unwrap();
-    assert!(file.is_none());
+    let view = engine.view(&path, None).unwrap();
+    assert!(!view.is_private());
     assert_eq!(view.info().pages, 3);
 }
 
 #[test]
 fn first_view_uses_the_public_source_when_cloning_is_unavailable() {
-    // tmpfs cannot clone into the cache. A byte copy would silently give
-    // this ordinary view a second path and a different engine identity.
-    let root = if cfg!(target_os = "linux") {
-        PathBuf::from("/dev/shm")
-    } else {
-        std::env::temp_dir()
-    };
-    let dir = root.join(format!("romacs-first-view-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let path = dir.join("book.pdf");
-    std::fs::write(&path, pdf_bytes()).unwrap();
-    let engine = private_engine(1);
-    let (view, copy) = engine.view(&path, None).unwrap();
-    if cfg!(target_os = "linux") {
-        assert!(copy.is_none());
-    }
-    let file = copy.as_deref().unwrap_or(&path);
-    assert_eq!(view.info().id, engine.lease(file, None).unwrap().info().id);
+    let (_dir, path, engine) = unclonable();
+    let view = engine.view(&path, None).unwrap();
+    assert!(!view.is_private());
+    assert_eq!(view.id(), engine.lease(view.file(), None).unwrap().info().id);
     drop(view);
-    assert_eq!(std::fs::read(path).unwrap(), pdf_bytes());
-    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), pdf_bytes());
+}
+
+#[test]
+fn same_volume_clone_keeps_the_original_bytes_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = fixture("same-volume");
+    let engine = Engine::with_cache(1, Some(path.parent().unwrap().into()));
+    let edition = engine.view(&path, None).unwrap();
+    if edition.is_private() {
+        assert_ne!(edition.file(), path);
+        assert_eq!(edition.file().metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        replace(&path, b"being rebuilt");
+        assert!(engine.text(edition.id(), 1).unwrap().contains("Hello World"));
+        let file = edition.file().to_path_buf();
+        drop(edition);
+        engine.text(open(&engine, &fixture("clone-join")), 1).unwrap();
+        assert!(!file.exists());
+    } else {
+        assert_eq!(edition.file(), path.canonicalize().unwrap());
+        replace(&path, b"being rebuilt");
+        assert_eq!(engine.text(edition.id(), 1), Err(Error::Changed));
+    }
 }

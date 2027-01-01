@@ -11,11 +11,11 @@ use mupdf::Page;
 
 use crate::artifact::{Artifact, Session};
 use crate::queue::Lane;
-use crate::registry::{Entry, Hold, IDLE_KEEP, Source, lock};
+use crate::registry::{Entry, Hold, Source, lock};
 use crate::select::select;
 use crate::worker::{self, Handles, Job, Shared};
 use crate::{
-    DocId, DocInfo, Error, Heading, Link, Pixels, Rect, RenderJob, Selection, Word, mupdf_doc,
+    DocId, DocInfo, Error, Heading, Link, Pixels, Rect, RenderJob, Selection, Word, edition::Edition, mupdf_doc,
     render,
 };
 
@@ -91,9 +91,14 @@ impl Engine {
         }))
     }
 
-    fn submit(&self, lane: Lane, doc: Option<DocId>, mut job: Job) {
+    fn start(&self) {
         let pool = &self.0;
         pool.started.call_once(|| spawn_workers(&pool.shared, pool.workers));
+    }
+
+    fn submit(&self, lane: Lane, doc: Option<DocId>, mut job: Job) {
+        self.start();
+        let pool = &self.0;
         if let Some(info) = doc.and_then(|id| pool.shared.registry.hold_artifact(id)) {
             let lease = Lease { engine: self.clone(), info };
             let work = job.work;
@@ -169,11 +174,14 @@ impl Engine {
     }
 
     /// A private copy of `path` as it is now, if one is open.
-    pub(crate) fn existing_copy(&self, path: &Path, password: Option<&str>) -> Option<(Lease, PathBuf)> {
-        let info = self.0.shared.registry.find(&Self::source(path, password), Hold::Lease)?;
+    pub(crate) fn existing_copy(&self, path: &Path, password: Option<&str>) -> Result<Option<Edition>, Error> {
+        let Some(info) = self.0.shared.registry.find(&Self::source(path, password), Hold::Lease) else { return Ok(None) };
         let lease = Lease { engine: self.clone(), info };
-        let file = self.entry(lease.info.id).ok()?.artifact.get()?.path.to_path_buf();
-        Some((lease, file))
+        let entry = self.entry(lease.info.id)?;
+        if entry.artifact.get().is_none() {
+            return Ok(None);
+        }
+        Edition::new(lease, &entry).map(Some)
     }
 
     /// Allocate a session lazily, or again if the cache was cleared.
@@ -201,25 +209,25 @@ impl Engine {
         if let Some(info) = registry.find(&source, hold) {
             return Ok(info);
         }
-        let summary = catch_panic(|| mupdf_doc::summary(&mupdf_doc::open(&source)?))?;
+        let summary = catch_panic(|| mupdf_doc::summary(&mupdf_doc::open(&source)?));
+        if (source.revision.is_none() && summary.is_ok()) || source.has_changed() {
+            return Err(Error::Changed);
+        }
+        let summary = summary?;
         Ok(registry.register(source, summary, hold).0)
     }
 
-    pub(crate) fn attach(&self, id: DocId, copy: Artifact) -> Result<(), Error> {
+    pub(crate) fn attach(&self, id: DocId, copy: Artifact) -> Result<bool, Error> {
         self.0.shared.registry.attach(id, copy)
     }
 
-    pub(crate) fn pin_snapshot(&self, source: &Source) {
-        self.0.shared.registry.find(source, Hold::Pin);
-    }
-
-    /// Relinquish the generation's lease, leaving views and questions intact.
+    /// Release a pin held by the previous path-based query protocol.
     pub fn release_snapshot(&self, id: DocId, path: &Path) {
         if let Ok(entry) = self.entry(id)
             && entry.source.path == path && entry.artifact.get().is_some()
             && self.0.shared.registry.unpin(id)
         {
-            self.0.shared.drop_doc(id);
+            self.0.shared.reap_soon();
         }
     }
 
@@ -232,8 +240,11 @@ impl Engine {
     }
 
     fn release(&self, id: DocId) {
-        for gone in self.0.shared.registry.release(id, IDLE_KEEP) {
-            self.0.shared.drop_doc(gone);
+        // Any thread may drop a lease, the display's too: a worker looks at
+        // the disk and removes files.
+        if self.0.shared.registry.release(id) {
+            self.start();
+            self.0.shared.reap_soon();
         }
     }
 
@@ -244,10 +255,18 @@ impl Engine {
         self.0.shared.drop_doc(id);
     }
 
+    /// Revalidate a public handle before answering even from cached metadata.
+    pub fn check(&self, id: DocId) -> Result<DocInfo, Error> {
+        let entry = self.entry(id)?;
+        entry.unchanged()?;
+        Ok(entry.info.clone())
+    }
+
     /// Every page's (width, height) in points, computed once.
     pub fn page_sizes(&self, id: DocId) -> Result<Arc<Vec<(f32, f32)>>, Error> {
         let entry = self.entry(id)?;
         if let Some(sizes) = entry.sizes.get() {
+            entry.unchanged()?;
             return Ok(Arc::clone(sizes));
         }
         let sizes = Arc::new(self.doc_query(id, mupdf_doc::page_sizes)?);
@@ -270,6 +289,7 @@ impl Engine {
     fn cached_labels(&self, id: DocId) -> Result<Arc<Vec<Option<String>>>, Error> {
         let entry = self.entry(id)?;
         if let Some(labels) = entry.labels.get() {
+            entry.unchanged()?;
             return Ok(Arc::clone(labels));
         }
         let labels = Arc::new(self.doc_query(id, mupdf_doc::labels)?);

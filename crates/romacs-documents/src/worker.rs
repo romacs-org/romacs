@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use mupdf::Document;
 
 use crate::queue::{Lane, Queue};
-use crate::registry::{Registry, lock};
+use crate::registry::{IDLE_KEEP, Registry, lock};
 use crate::{DocId, Error, mupdf_doc};
 
 /// What a job does, given the handles of the worker that runs it.
@@ -24,6 +24,8 @@ pub(crate) struct Job {
 pub(crate) struct State {
     pub(crate) queue: Queue<Job>,
     pub(crate) stopping: bool,
+    /// A document lost its last holder since a worker last reaped.
+    released: bool,
     /// How many documents were closed: a worker that saw them all has no
     /// handle to drop.
     closed: u64,
@@ -52,6 +54,17 @@ impl Shared {
         };
         drop(dropped);
         self.wake.notify_all();
+    }
+
+    pub(crate) fn reap_soon(&self) {
+        lock(&self.state).released = true;
+        self.wake.notify_one();
+    }
+
+    fn reap(&self) {
+        for gone in self.registry.reap(IDLE_KEEP) {
+            self.drop_doc(gone);
+        }
     }
 
     pub(crate) fn stop(&self) {
@@ -85,10 +98,15 @@ impl Handles {
         id: DocId,
         f: impl FnOnce(&mut Handles) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        catch_unwind(AssertUnwindSafe(|| f(self))).unwrap_or_else(|panic| {
+        let entry = self.registry.entry(id)?;
+        entry.unchanged()?;
+        let answer = catch_unwind(AssertUnwindSafe(|| f(self))).unwrap_or_else(|panic| {
             self.docs.remove(&id);
             Err(Error::Panicked(panic_message(panic.as_ref())))
-        })
+        });
+        // Unchanged after the read means every byte of it was this edition's.
+        entry.unchanged()?;
+        answer
     }
 
     /// Drops the documents closed since the last time, if any of `closed` were.
@@ -146,6 +164,12 @@ fn next_job(shared: &Shared, handles: &mut Handles) -> Option<Job> {
     loop {
         if state.stopping {
             return None;
+        }
+        if std::mem::take(&mut state.released) {
+            drop(state);
+            shared.reap();
+            state = lock(&shared.state);
+            continue;
         }
         match next(state.queue.pop(), state.closed, handles.seen_closed) {
             Next::Run(job) => return Some(job),
