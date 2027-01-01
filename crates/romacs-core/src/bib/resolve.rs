@@ -1,5 +1,6 @@
 //! Org exports raw, whitespace-normalized fields. Human-readable rows also
 //! follow crossrefs, put given names first and compose TeX accents.
+use super::tex::tex;
 use super::{Bibliography, Entry, Reader};
 use std::ops::Range;
 
@@ -11,11 +12,7 @@ impl Bibliography {
     }
 
     fn expand(&self, span: Range<usize>, output: &mut String, budget: &mut usize, depth: usize) {
-        let mut reader = Reader {
-            bytes: &self.bytes,
-            i: span.start,
-            latin1: self.latin1,
-        };
+        let mut reader = Reader::new(&self.bytes, span.start, None, &|| false);
         while reader.i < span.end && *budget > 0 {
             *budget -= 1;
             let bare = !matches!(reader.peek(), Some(b'{' | b'"'));
@@ -26,6 +23,8 @@ impl Bibliography {
                 && let Some(value) = self.strings.get(&text.to_ascii_lowercase())
             {
                 self.expand(value.clone(), output, budget, depth + 1);
+            } else if bare && let Some(month) = month(&text) {
+                output.push_str(month);
             } else {
                 output.push_str(&text);
             }
@@ -37,10 +36,13 @@ impl Bibliography {
     }
 
     fn parents<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = &'a Entry> {
-        std::iter::successors(Some(entry), |item| {
+        let mut visited = Vec::new();
+        std::iter::successors(Some(entry), move |item| {
+            visited.push(item.span.start);
             let field = item.fields.iter().find(|f| f.name == "crossref")?;
             self.entries
                 .get(self.lookup(&self.value(field.value.clone()))?)
+                .filter(|parent| !visited.contains(&parent.span.start))
         })
         .take(32)
     }
@@ -51,6 +53,25 @@ impl Bibliography {
         self.parents(entry).find_map(|e| {
             let f = e.fields.iter().find(|f| f.name == name)?;
             Some(display(name, &self.value(f.value.clone())))
+        })
+    }
+
+    /// Prefer a local date over a year inherited through crossref.
+    #[must_use]
+    pub fn year(&self, entry: &Entry) -> Option<String> {
+        self.parents(entry).find_map(|e| {
+            let local = |name| {
+                e.fields
+                    .iter()
+                    .find(|f| f.name == name)
+                    .map(|f| self.value(f.value.clone()))
+            };
+            local("year").or_else(|| {
+                let date = local("date")?;
+                date.get(..4)
+                    .filter(|s| s.bytes().all(|c| c.is_ascii_digit()))
+                    .map(str::to_owned)
+            })
         })
     }
 
@@ -118,64 +139,24 @@ fn person(text: &str) -> String {
     }
 }
 
-fn combining_mark(command: char) -> Option<char> {
-    Some(match command {
-        '"' => '\u{308}',
-        '\'' => '\u{301}',
-        '\x60' => '\u{300}',
-        '^' => '\u{302}',
-        '~' => '\u{303}',
-        '=' => '\u{304}',
-        '.' => '\u{307}',
-        'c' => '\u{327}',
-        'v' => '\u{30c}',
-        'u' => '\u{306}',
-        'H' => '\u{30b}',
-        'r' => '\u{30a}',
-        _ => return None,
-    })
-}
-
-fn tex(text: &str) -> String {
-    let mut chars = text.chars().peekable();
-    let mut out = String::new();
-    while let Some(c) = chars.next() {
-        match c {
-            '{' | '}' => continue,
-            '\\' => {}
-            _ => {
-                out.push(c);
-                continue;
-            }
-        }
-        let Some(&next) = chars.peek() else {
-            out.push(c);
-            break;
-        };
-        if matches!(next, '&' | '%' | '_' | '#' | '$' | '{' | '}') {
-            out.push(next);
-            chars.next();
-            continue;
-        }
-        let Some(mark) = combining_mark(next) else {
-            out.push(c);
-            continue;
-        };
-        let mut rest = chars.clone();
-        rest.next();
-        if next.is_alphabetic() && rest.peek().is_some_and(|x| x.is_alphabetic()) {
-            out.push(c);
-            continue;
-        }
-        rest.next_if_eq(&' ');
-        rest.next_if_eq(&'{');
-        if let Some(base) = rest.next() {
-            out.push(base);
-            out.push(mark);
-            chars = rest;
-        }
-    }
-    icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
-        .normalize(&out)
-        .into_owned()
+fn month(name: &str) -> Option<&'static str> {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    (name.len() == 3).then(|| {
+        MONTHS
+            .into_iter()
+            .find(|m| m[..3].eq_ignore_ascii_case(name))
+    })?
 }

@@ -26,10 +26,12 @@ end}}
 
 #[test]
 fn original_offsets_across_encodings_and_dialects() {
-    let bytes = b"% caf\xe9\r\n@online{x,title={caf\xe9}}\r\n";
+    let invalid = Bibliography::parse(b"@book{x,title={caf\xe9}}".to_vec(), Dialect::BibTex);
+    assert_eq!(invalid.problems, [1]);
+    let bytes = "% café\r\n@online{x,title={café}}\r\n".as_bytes();
     let book = Bibliography::parse(bytes.to_vec(), Dialect::BibLatex);
     let entry = &book.entries[0];
-    assert_eq!((entry.line, entry.span.start), (2, 8));
+    assert_eq!((entry.line, entry.span.start), (2, 9));
     assert_eq!(book.field(entry, "title").as_deref(), Some("café"));
     assert!(
         Bibliography::parse(bytes.to_vec(), Dialect::BibTex)
@@ -63,8 +65,14 @@ fn recover_only_at_real_entry_boundaries() {
     assert_eq!(book.entries.len(), 3);
     assert_eq!(book.entries[0].key, "10.1016/S0140-6736(20)30183-5");
     assert_eq!(book.entries[1].key, "a#=\"b");
-    assert_eq!(book.field(&book.entries[1], "title").as_deref(), Some("Use } safely"));
-    assert_eq!(book.field(&book.entries[1], "year").as_deref(), Some("2001"));
+    assert_eq!(
+        book.field(&book.entries[1], "title").as_deref(),
+        Some("Use } safely")
+    );
+    assert_eq!(
+        book.field(&book.entries[1], "year").as_deref(),
+        Some("2001")
+    );
     assert_eq!(book.field(&book.entries[2], "note").as_deref(), Some("n"));
 }
 
@@ -77,10 +85,14 @@ fn resolve_display_without_leaking_parent_fields_into_export() {
 "#;
     let book = Bibliography::parse(input.to_vec(), Dialect::BibTex);
     let child = &book.entries[1];
+    assert_eq!(book.year(child).as_deref(), Some("2020"));
     let raw = book.fields(child, true);
     assert!(!raw.iter().any(|(name, _)| name == "publisher"));
     assert_eq!(book.field(child, "publisher").as_deref(), Some("Romacs"));
     assert_eq!(book.field(child, "missing"), None);
-    assert_eq!(book.field(child, "title").as_deref(), Some("Martínez ø ß Å ~"));
+    assert_eq!(
+        book.field(child, "title").as_deref(),
+        Some("Martínez ø ß Å ~")
+    );
     assert_eq!(book.field(child, "month").as_deref(), Some("3~March"));
 }
