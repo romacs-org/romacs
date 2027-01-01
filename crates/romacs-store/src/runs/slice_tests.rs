@@ -1,8 +1,10 @@
-use super::{COPIED_RUNS, Masked, Runs};
+use super::{COPIED_RUNS, DiffMasked, Masked, Runs};
 use crate::live::Seen;
 use crate::props::tests::{V, assert_canonical_and_summaries};
 use crate::{Key, PropSet, Typed};
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 type Sets = Runs<PropSet<V>>;
 
@@ -78,6 +80,38 @@ fn a_slice_of_many_runs_shares_their_subtrees() {
         assert_eq!(slice.count(), k);
         assert!(new < k && new <= 6 * log, "{new} new nodes for {k} runs");
         assert!(slice.depth() <= 6 * log, "depth {} for {k} runs", slice.depth());
+    }
+}
+
+/// A value that counts the comparisons summaries make with a large one (2 up).
+#[derive(Clone, Default, PartialEq)]
+struct Watched(u32, Rc<Cell<usize>>);
+
+impl Masked for Watched {
+    fn mask(&self) -> u64 {
+        1
+    }
+}
+
+impl DiffMasked for Watched {
+    fn diff_mask(&self, other: &Self) -> u64 {
+        self.1.set(self.1.get() + usize::from(self.0.max(other.0) >= 2));
+        u64::from(self.0 != other.0)
+    }
+}
+
+#[test]
+fn a_slice_never_compares_the_runs_it_leaves_out() {
+    let small: Vec<u32> = (0..45).map(|i| i % 2).collect();
+    for (values, range) in [([&small[..], &[2, 3]].concat(), 0..45), ([&[2, 3], &small[..]].concat(), 2..47)] {
+        // Each build draws another shape, so the large pair meets the cut in many ways.
+        for _ in 0..100 {
+            let compared = Rc::new(Cell::new(0));
+            let source = Runs::from_runs(values.iter().map(|&v| (1, Watched(v, Rc::clone(&compared)))));
+            compared.set(0);
+            let slice = source.slice(range.clone());
+            assert_eq!((slice.count(), compared.get()), (45, 0), "slicing {range:?}");
+        }
     }
 }
 

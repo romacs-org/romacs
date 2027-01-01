@@ -14,7 +14,7 @@ use crate::tree::{Branch, Item, MonoidSummary, SubtreeDecision, Summarized, Summ
 use std::ops::Range;
 
 /// The most runs a slice copies instead of sharing. A copy costs a node per
-/// run, sharing two paths now and more for later edits: about even here.
+/// run, sharing two paths now and more for later edits.
 const COPIED_RUNS: usize = 32;
 
 /// The longest slice copied. A whole buffer's string shares the root, where a
@@ -343,10 +343,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
         if range.len() <= COPIED_BYTES && let Some(copy) = self.copied(range.clone()) {
             return copy;
         }
-        let mut copy = self.tree.clone();
-        let mut mid = copy.split_off(range.start);
-        let _ = mid.split_off(range.len());
-        Self { tree: mid }
+        Self { tree: self.tree.slice(range) }
     }
 
     /// Insert RUNS at AT.
