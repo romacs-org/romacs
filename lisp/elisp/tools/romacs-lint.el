@@ -50,6 +50,8 @@
   (require 'romacs-lint-pure (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-reach (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-operation.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-operation (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-match.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-match (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-restore.el" (file-name-directory load-file-name)))))
@@ -669,6 +671,7 @@ functions and own definitions."
     (append (romacs-lint-modules-source-findings forms)
             (romacs-lint-own-stubs flat text root file)
             (romacs-lint-reach-findings flat)
+            (romacs-lint-operation-findings flat text file root)
             (romacs-lint-match-findings flat)
             (romacs-lint-restore-findings flat special))))
 
@@ -771,9 +774,10 @@ is an error or a warning.  Before the files, `--base REVISION' names the
 git revision struct layouts are held to, `--root DIRECTORY' the source tree
 of files kept outside it, and `--nodes FILE' what the tree's files own."
   (let (base)
-    (while (member (car command-line-args-left) '("--base" "--root" "--nodes"))
+    (while (member (car command-line-args-left) '("--base" "--root" "--nodes" "--siblings-at"))
       (pcase (pop command-line-args-left)
         ("--base" (setq base (pop command-line-args-left)))
+        ("--siblings-at" (setq romacs-lint-operation-base (pop command-line-args-left)))
         ("--nodes" (setq romacs-lint-modules-nodes-file (pop command-line-args-left)))
         ("--root" (setq romacs-lint-root (file-name-as-directory (expand-file-name (pop command-line-args-left)))))))
     (let ((files command-line-args-left))

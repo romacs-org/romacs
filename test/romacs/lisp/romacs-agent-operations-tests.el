@@ -1,0 +1,65 @@
+;;; romacs-agent-operations-tests.el --- Operation contracts -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Code:
+
+(require 'ert)
+(require 'romacs-agent-test-state)
+(require 'romacs-agent-tools)
+(require 'romacs-lint)
+
+(ert-deftest romacs-agent-operations-restricted-action-cannot-leak-or-run ()
+  "Adding an operation after startup updates the tool and both access modes."
+  (let ((operations nil) (romacs-mcp-tools nil) (romacs-mcp--catalog-cache nil)
+        (romacs-mcp-full-access t))
+    (eval '(defun sample-echo (item &optional flags)
+             "Echo ITEM."
+             (declare (operation sample (item record) (flags strings) :reads t))
+             (interactive (list (read-string "Item: ")))
+             (list :item item :flags flags :quiet inhibit-interaction)) t)
+    (eval '(defun sample-run (program)
+             "Run PROGRAM."
+             (declare (operation sample (program string) :runs t))
+             (error "Reached %s" program)) t)
+    (let* ((item (romacs-mcp--object "value" 7 "active" :false "tags" []))
+           (args (romacs-mcp--object "action" "echo" "item" item "flags" ["a"]))
+           (params (romacs-mcp--object "name" "sample" "arguments" args))
+           (full (romacs-mcp-tool-catalog))
+           (romacs-mcp-full-access nil)
+           (descriptor (romacs-mcp--json-text (romacs-mcp--tool-list))))
+      (should-not (equal full (romacs-mcp-tool-catalog)))
+      (should (string-search "Echo ITEM" descriptor))
+      (should-not (string-match-p "program\\|run" descriptor))
+      (let ((reply (json-parse-string (gethash "text" (aref (gethash "content" (romacs-mcp--call params t)) 0)))))
+        (should (eq (gethash "quiet" reply) t))
+        (should (equal (gethash "flags" reply) ["a"]))
+        (should (equal (gethash "tags" (gethash "item" reply)) []))
+        (should (eq (gethash "active" (gethash "item" reply)) :false))
+        (should (= (gethash "value" (gethash "item" reply)) 7)))
+      (puthash "flags" [1] args)
+      (should (string-search "echo(item, flags?)" (romacs-mcp--json-text (romacs-mcp--call params t))))
+      (puthash "arguments" (romacs-mcp--object "action" "run") params)
+      (let ((reply (romacs-mcp--call params t)))
+        (should (eq t (gethash "isError" reply)))
+        (should-not (string-search "program" (romacs-mcp--json-text reply)))))))
+
+(ert-deftest romacs-agent-operations-lint-follows-writes-and-prompts-through-helpers ()
+  "A command may move the view and ask, but only an operation may write."
+  (let* ((text "(defun k-write () (interactive) (k-store))
+(defun k-view () (interactive) (forward-line))
+(defun k-store () (write-region nil nil \"x\"))
+(defun k-read () (declare (operation k :reads t)) (k-store) (k-ask))
+(defun k-ask () (read-string \"oops\"))
+(defun k-save (x) (declare (operation k (x string))) (interactive (list (k-ask))) (k-store))
+(defun k-through () (interactive) (k-save \"x\"))
+(defun k-render () (interactive) (let ((inhibit-read-only t)) (insert \"row\")))")
+         (hits (romacs-lint-operation-findings (car (romacs-lint-read text)) text "sample.el" nil))
+         (messages (mapconcat #'caddr hits "\n")))
+    (should (= 3 (length hits)))
+    (should (string-search "k-write -> k-store -> write-region" messages))
+    (should (string-search "k-read -> k-store -> write-region" messages))
+    (should (string-search "k-read -> k-ask -> read-string" messages))))
+
+(provide 'romacs-agent-operations-tests)
+;;; romacs-agent-operations-tests.el ends here
