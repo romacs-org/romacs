@@ -183,8 +183,8 @@ fn reap(root: &Path) -> io::Result<()> {
                 remove_session(&dir);
             } else if lock
                 .metadata()
-                .is_ok_and(|m| m.len() == 0 && m.mode() & 0o077 == 0)
-                && dir.metadata().is_ok_and(|m| m.mode() & 0o077 == 0)
+                .is_ok_and(|m| m.len() == 0 && m.mode() & 0o777 == 0o600)
+                && dir.metadata().is_ok_and(|m| m.mode() & 0o777 == 0o700)
                 && fs::read_dir(&dir).is_ok_and(|mut entries| entries.nth(1).is_none())
             {
                 // A crash before writing the marker cannot have made any copies.
