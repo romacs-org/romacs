@@ -6,7 +6,7 @@ use super::job_wait::Parked;
 use crate::prim::{Next, Step};
 use crate::host;
 use crate::text::FrozenText;
-use crate::worker_jobs::{JobTickets, Ticket, Stop};
+use crate::worker_jobs::{JobTickets, Pool, Stop, Ticket};
 use romacs_core::bib::{Bibliography, Dialect};
 use std::collections::HashMap;
 use std::io;
@@ -15,6 +15,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use romacs_core::fzf::Corpus;
+
+// A blocked open must leave directory work (including shutdown) runnable.
+fn bibliography_pool() -> Option<&'static Pool> {
+    static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| Pool::new("bibliography", 2)).as_ref()
+}
 
 #[derive(Default)]
 pub(crate) struct References {
@@ -229,7 +235,7 @@ enum Outcome {
 
 impl Slot {
     fn accept(&mut self, asked: i64, wanted: Option<Source>, answer: Answer) -> Outcome {
-        let outcome = match answer.0 {
+        match answer.0 {
             _ if self.asked > asked => Outcome::Done(None),
             Ok(Read::Same(stamp) | Read::Decode(stamp)) if self.source == Some(Source::File(stamp)) =>
                 self.reuse(asked),
@@ -237,11 +243,7 @@ impl Slot {
             Ok(Read::Decode(stamp)) => Outcome::Decode(asked, stamp),
             Ok(Read::Ready(source, edition)) => self.publish(asked, source, edition),
             Err(error) => self.fail(asked, wanted, error.to_string(), vec![]),
-        };
-        if matches!(outcome, Outcome::Done(_)) && self.background.as_ref().is_some_and(|job| job.asked < asked) {
-            self.background = None;
         }
-        outcome
     }
 
     // A hit on an unchanged stamp is a successful check too. An older
@@ -351,18 +353,15 @@ impl Leaf<'_> {
         let path = self.file_name_path(file)?;
         if !passive {
             let id = Value::integer(asked).map_err(Fault::Error)?;
-            return self.file_job(Self::directory_pool(), move |stop| input.read(&path, stop), Answer::panicked, &[file, id]);
+            return self.file_job(bibliography_pool(), move |stop| input.read(&path, stop), Answer::panicked, &[file, id]);
         }
         if asked <= self.vm.references.evicted { return Ok(Step::Done(Value::NIL)); }
         let slot = self.reference_slot(file)?;
-        if slot.asked > asked || slot.background.as_ref().is_some_and(|job| job.asked > asked) {
-            return Ok(Step::Done(Value::NIL));
-        }
         let wanted = match input {
             Input::Text { source: source @ Source::Buffer(..), .. } => Some(source),
             _ => None,
         };
-        let pool = Self::directory_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
+        let pool = bibliography_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
         let ticket = pool.start(move |stop| input.read(&path, stop), Answer::panicked).map_err(|e| Fault::Error(e.to_string()))?;
         slot.background = Some(Background { asked, wanted, ticket });
         Ok(Step::Done(Value::NIL))
@@ -454,7 +453,7 @@ impl Leaf<'_> {
                 }
             }
             Index::Empty => {
-                let pool = Self::directory_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
+                let pool = bibliography_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
                 let ticket = pool.start(move |stop| build(&content, stop), || None)
                     .map_err(|e| Fault::Error(e.to_string()))?;
                 slot.index = Index::Building(ticket);

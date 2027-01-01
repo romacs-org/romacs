@@ -130,19 +130,17 @@
         (and alias (not (equal alias path)) (get-truename-buffer alias)))))
 
 (defun references--decode (path asked stamp coding background)
-  (condition-case err
-      (let ((before (references--attributes path)))
-        (with-temp-buffer
-          (insert-file-contents path)
-          (unless (equal before (references--attributes path))
-            (error "Bibliography changed during read"))
-          ;; Flag unmarked Latin-1 fallback, including JabRef's % Encoding:.
-          (romacs--references-decoded
-           path asked stamp (current-buffer)
-           (and (eq (coding-system-base last-coding-system-used) 'iso-latin-1)
-                (not coding) (not (looking-at-p ".*-\\*-.*coding:.*-\\*-")))
-           background)))
-    (error (romacs--references-decoded path asked nil (error-message-string err)))))
+  (let ((before (references--attributes path)))
+    (with-temp-buffer
+      (insert-file-contents path)
+      (unless (equal before (references--attributes path))
+        (error "Bibliography changed during read"))
+      ;; Flag unmarked Latin-1 fallback, including JabRef's % Encoding:.
+      (romacs--references-decoded
+       path asked stamp (current-buffer)
+       (and (eq (coding-system-base last-coding-system-used) 'iso-latin-1)
+            (not coding) (not (looking-at-p ".*-\\*-.*coding:.*-\\*-")))
+       background))))
 
 (defun references--read (path mode handler)
   "Check PATH explicitly, or advance one passive read in MODE poll or refresh."
@@ -156,7 +154,8 @@
                (buffer (references--buffer path (not (or handler (eq mode 'poll)))))
                (answer (romacs--references-read path asked buffer id stamp mode)))
           (when (consp answer)
-            (setq answer (references--decode path (car answer) (cdr answer) coding mode)))
+            (setq asked (car answer)
+                  answer (references--decode path asked (cdr answer) coding mode)))
           (if (and (not mode) (eq answer t)) (references--read path nil handler) answer))
       (error (romacs--references-decoded path asked nil (error-message-string err))))))
 
@@ -173,11 +172,6 @@
          (buffer (unless handler (if (eq mode 'cached) (get-file-buffer path)
                                    (references--buffer path nil))))
          (state (romacs--references-state path buffer)))
-    ;; A draft changed during a wait. Read it and collect the whole
-    ;; list again so a later publication cannot invalidate an earlier one.
-    (when (and (not mode) (not handler) (not (cdr source)) (plist-get state :changed))
-      (setcdr source (references--read path nil nil))
-      (throw 'references--changed nil))
     (unless mode (plist-put state :error (cdr source)))
     (when (or handler (not mode)) (plist-put state :pending nil))
     (when (and handler (zerop (plist-get state :revision)) (not (plist-get state :error)))
@@ -197,9 +191,15 @@ takes ready answers.  Only an explicit call (nil MODE) waits or uses
 file name handlers.  Its text is as new as the call, or has :error."
   (let* ((reads (mapcar (lambda (file) (references--source file mode)) files))
          sources)
-    (while (and reads (not sources))
-      (setq sources (catch 'references--changed
-                      (mapcar (lambda (read) (references--published read mode)) reads))))
+    ;; Catch edits made during a wait once.  Keep collecting nonblocking
+    ;; even if typing continues while we parse the new draft.
+    (unless mode
+      (dolist (read reads)
+        (let ((path (car read)))
+          (when (and (not (cdr read)) (not (find-file-name-handler path 'insert-file-contents))
+                     (plist-get (romacs--references-state path (references--buffer path nil)) :changed))
+            (setcdr read (references--read path nil nil))))))
+    (setq sources (mapcar (lambda (read) (references--published read mode)) reads))
     (unless (or (eq mode 'cached) (references-pending-p sources))
       (references--trim (* 32 1024 1024) 60))
     sources))

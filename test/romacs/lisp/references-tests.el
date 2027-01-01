@@ -17,7 +17,6 @@
     (unwind-protect
         (with-temp-buffer
           (org-mode)
-          (should (member "child" (org-cite-basic--all-keys)))
           (let* ((files (list file))
                  (rows (plist-get (references-rows files) :rows))
                  (child (references-entry files "child")))
@@ -706,5 +705,46 @@
       (with-current-buffer buffer (set-buffer-modified-p nil))
       (kill-buffer buffer)
       (delete-file file))))
+
+(ert-deftest references-refresh-after-save-and-successive-draft-edits ()
+  (let* ((file (make-temp-file "refs-" nil ".bib" "@book{k,title={Disk}}"))
+         (files (list file))
+         (buffer (find-file-noselect file))
+         (make-backup-files nil))
+    (unwind-protect
+        (with-current-buffer buffer
+          (references-open files)
+          (dolist (title '("Saved" "First" "Second"))
+            (erase-buffer)
+            (insert (format "@book{k,title={%s}}" title))
+            (when (equal title "Saved") (save-buffer))
+            (let ((sources (references-open files 'refresh))
+                  (deadline (+ (float-time) 5)))
+              (while (and (references-pending-p sources) (< (float-time) deadline))
+                (setq sources (references-open files 'poll)))
+              (should-not (references-pending-p sources))
+              (should (equal title (alist-get 'title (references-lookup (car sources) "k")))))))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
+
+(ert-deftest references-explicit-reader-keeps-its-own-result ()
+  ;; The file disappears after the first read, while opening the second.
+  (let* ((file (make-temp-file "refs-" nil ".bib" "@book{k,title={Disk}}"))
+         (other (make-temp-file "refs-" nil ".bib" "@book{x,title={Other}}"))
+         (read-file (symbol-function 'romacs--references-read)) later)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs--references-read)
+                   (lambda (path &rest args)
+                     (when (equal path other)
+                       (delete-file file)
+                       (setq later (car (references-open (list file)))))
+                     (apply read-file path args))))
+          (let ((first (car (references-open (list file other)))))
+            (should (plist-get (cdr later) :error))
+            (should-not (plist-get (cdr first) :error))
+            (should (equal "Disk" (alist-get 'title (references-lookup first "k"))))))
+      (when (file-exists-p file) (delete-file file))
+      (delete-file other))))
 
 ;;; references-tests.el ends here

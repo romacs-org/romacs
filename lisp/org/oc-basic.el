@@ -250,10 +250,6 @@ INFO is the export state, as a property list."
                (org-cite-basic--sorted-key-numbers info))
     (org-cite-key-number key info)))
 
-(defun org-cite-basic--all-keys ()
-  "List all keys available in current bibliography."
-  (seq-mapcat #'references-keys (org-cite-basic--sources)))
-
 (defun org-cite-basic--get-entry (key &optional info)
   "Return the entry for KEY in export state INFO or this buffer."
   (seq-some (lambda (source) (references-lookup source key t))
