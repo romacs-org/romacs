@@ -1,5 +1,5 @@
-//! One outstanding read per file. A replacement drops its predecessor's
-//! ticket before taking an answer, even when the previous job has finished.
+//! Readers share one outstanding read per file. A changed buffer takes
+//! precedence, and a fresh check never trusts a completed, abandoned ticket.
 use super::{Fault, Leaf, Out, Value};
 use crate::host;
 use crate::text::FrozenText;
@@ -82,11 +82,54 @@ fn buffer_text(text: &FrozenText, fallback: bool, stop: Stop<'_>) -> io::Result<
     Ok((result, damaged))
 }
 
+// A JabRef "% Encoding:" comment is not a file-local coding setting.
+fn coding_cookie(bytes: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+    let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
+    let fields = |line: &str| line.split(';').any(|f| f.trim_start().starts_with("coding:"));
+    head.lines().take(2).any(|line| line.split("-*-").nth(1).is_some_and(fields))
+        || tail.split_once("Local Variables:").is_some_and(|(_, vars)| {
+            vars.lines().any(|line| line.trim_start_matches(['%', ' ', '\t']).starts_with("coding:"))
+        })
+}
+
+// Count characters, not bytes, as evidence for keeping the intact UTF-8.
+// Record replacements here so a literal U+FFFD never counts as damage.
+fn repair_utf8(bytes: &[u8], stop: Stop<'_>) -> io::Result<Option<(String, Vec<usize>)>> {
+    let mut text = String::with_capacity(bytes.len());
+    let mut lines = Vec::new();
+    let (mut line, mut valid, mut bad) = (1, 0, 0);
+    for chunk in bytes.utf8_chunks() {
+        if stop() { return Err(cancelled()); }
+        for (i, ch) in chunk.valid().chars().enumerate() {
+            if i.is_multiple_of(16384) && stop() { return Err(cancelled()); }
+            valid += usize::from(!ch.is_ascii());
+            if ch == '\0' && lines.last() != Some(&line) { lines.push(line); }
+            text.push(if ch == '\0' { char::REPLACEMENT_CHARACTER } else { ch });
+            line += usize::from(ch == '\n');
+        }
+        if !chunk.invalid().is_empty() {
+            if lines.last() != Some(&line) { lines.push(line); }
+            bad += chunk.invalid().len();
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    Ok((bad == 0 || valid > bad).then_some((text, lines)))
+}
+
 fn read_disk(path: &Path, previous: Option<Source>, coding: Option<i64>, stop: Stop<'_>) -> Answer {
     let Some((source, bytes)) = disk_bytes(path, previous, coding, |p| host::read_file(p))? else { return Ok(Read::Same) };
-    if coding.is_some() || bytes.contains(&0) || bytes.contains(&27) { return Ok(Read::Decode(source)); }
-    let Ok(text) = String::from_utf8(bytes) else { return Ok(Read::Decode(source)) };
-    index(path, source, text, vec![], stop)
+    if coding.is_some() || bytes.contains(&27) { return Ok(Read::Decode(source)); }
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => return index(path, source, text, vec![], stop),
+        Ok(text) => text.into_bytes(),
+        Err(e) if coding_cookie(e.as_bytes()) => return Ok(Read::Decode(source)),
+        Err(e) => e.into_bytes(),
+    };
+    match repair_utf8(&bytes, stop)? {
+        Some((text, damaged)) => index(path, source, text, damaged, stop),
+        None => Ok(Read::Decode(source)),
+    }
 }
 
 fn index(path: &Path, source: Source, text: String, damaged: Vec<usize>, stop: Stop<'_>) -> Answer {
@@ -166,15 +209,19 @@ impl Slot {
     }
 
     fn needs_read(&mut self, wanted: Option<Source>, refresh: bool) -> bool {
-        if refresh || self.pending.as_ref().is_some_and(|(source, _)| *source != wanted) {
+        if self.pending.as_ref().is_some_and(|(source, _)| *source != wanted) {
             self.pending = None;
-            self.decode = None;
         }
-        if let Some(answer) = self.pending.as_ref().and_then(|(_, ticket)| ticket.take()) {
+        if let Some((_, ticket)) = &self.pending {
+            let Some(answer) = ticket.take() else { return false };
+            if refresh && matches!(answer, Ok(Read::Decode(_))) {
+                self.pending = None;
+                return true;
+            }
             self.accept(answer);
-            return false;
+            if !refresh { return false; }
         }
-        self.pending.is_none() && (refresh || !self.current(wanted))
+        refresh || !self.current(wanted)
     }
 
     fn start(&mut self, path: PathBuf, wanted: Option<Source>, coding: Option<i64>,
@@ -203,6 +250,7 @@ impl Leaf<'_> {
         if total <= bytes { return Ok(Value::NIL); }
         let now = host::monotonic();
         let mut oldest: Vec<_> = files.iter().filter_map(|(file, slot)| {
+            if slot.decode.is_some() { return None; }
             let time = slot.touched?;
             (now.duration_since(time).as_secs() >= idle)
                 .then(|| (time, file.clone(), slot.good.as_ref().map_or(0, |e| e.bytes)))
@@ -236,18 +284,25 @@ impl Leaf<'_> {
         let text = (decoded || mode != Value::NIL && wanted.is_some()).then(|| self.frozen_buffer_text(buffer)).transpose()?;
         let slot = self.vm.references.files.entry(path.clone()).or_default();
         slot.touched = Some(host::monotonic());
+        // Only the caller that received Decode may perform file I/O.
+        // Another turn can enter during insert-file-contents and must wait
+        // for its owner to publish the snapshot or report an error.
+        let decoding = slot.decode.is_some();
         if let Some(error) = failure {
             slot.pending = None;
             slot.accept(Err(io::Error::other(error)));
-        } else if handler && refresh {
+        } else if decoded {
+            slot.start(path, None, None, text, coding == Value::TRUE)?;
+        } else if !decoding && handler && refresh {
             let source = coding.integer_value().map(Source::Handler);
-            slot.pending = None;
-            slot.decode = source.filter(|s| slot.source != Some(*s));
-        } else if decoded || (mode != Value::NIL && slot.needs_read(wanted, refresh)) {
-            slot.start(path, wanted, coding.integer_value(), text, coding == Value::TRUE)?;
+            if slot.needs_read(None, true) {
+                slot.decode = source.filter(|s| slot.source != Some(*s));
+            }
+        } else if !decoding && mode != Value::NIL && slot.needs_read(wanted, refresh) {
+            slot.start(path, wanted, coding.integer_value(), text, false)?;
         }
         let pending = slot.pending.is_some() || slot.decode.is_some() || !slot.current(wanted);
-        let decode = Value::from_bool(slot.decode.is_some());
+        let decode = Value::from_bool(!decoding && slot.decode.is_some());
         let revision = Value::integer(slot.revision()).map_err(Fault::Error)?;
         let damaged = Value::from_bool(slot.good.as_ref().is_some_and(|e| !e.damaged.is_empty()));
         let error = slot.error.clone().map_or(Value::NIL, |s| self.string(&s));

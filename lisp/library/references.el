@@ -71,7 +71,7 @@
                      :file file :line nil) rows))
        table)
       (setq rows (nreverse rows))
-      (list :json table :rows rows :names (mapcar #'references--name rows)
+      (list :json table :published revision :rows rows :names (mapcar #'references--name rows)
             :pages (vconcat rows)))))
 
 (defun references--json-source (file state cache)
@@ -81,7 +81,12 @@
               (cons revision
                     (condition-case err (references--json-index file revision)
                       (error (plist-put (or (cddr cache) (list :json nil)) :error (error-message-string err)))))))
-    (when (plist-get (cddr cache) :error) (plist-put state :error (plist-get (cddr cache) :error)))
+    ;; Remember the failed attempt in CACHE, but publish the revision
+    ;; belonging to the retained rows and their IDs.
+    (when-let* ((issue (plist-get (cddr cache) :error)))
+      (unless (plist-get state :error) (plist-put state :error issue))
+      (setq state (plist-put state :decoded revision))
+      (plist-put state :revision (or (plist-get (cddr cache) :published) 0)))
     (append state (or (cddr cache) '(:json nil)))))
 
 (defun references--json-page (source start query)
@@ -121,16 +126,22 @@
                  path buffer (cond (before 'handler) (refresh 'refresh) (t 'poll))
                  (or before (and coding (sxhash-equal coding))))))
     (if (not (plist-get state :decode)) state
-      (with-temp-buffer
-        (insert-file-contents path)
-        (when (and before (not (equal before (references--attributes path))))
-          (error "Bibliography changed during read"))
-        ;; An unmarked Latin-1 fallback is readable, but flag the first
-        ;; non-ASCII line so a single damaged byte is visible to the caller.
-        (romacs--references-sync
-         path (current-buffer) 'decoded
-         (and (eq (coding-system-base last-coding-system-used) 'iso-latin-1)
-              (not coding) (not (looking-at-p ".*coding:"))))))))
+      (let (finished)
+        (unwind-protect
+            (setq finished (references--decode path before coding))
+          (unless finished
+            (romacs--references-sync path "Bibliography read interrupted" 'failed)))))))
+
+(defun references--decode (path before coding)
+  (with-temp-buffer
+    (insert-file-contents path)
+    (when (and before (not (equal before (references--attributes path))))
+      (error "Bibliography changed during read"))
+    ;; Flag unmarked Latin-1 fallback, including JabRef's % Encoding:.
+    (romacs--references-sync
+     path (current-buffer) 'decoded
+     (and (eq (coding-system-base last-coding-system-used) 'iso-latin-1)
+          (not coding) (not (looking-at-p ".*-\\*-.*coding:.*-\\*-"))))))
 
 (defun references--source (file mode)
   (let* ((handler (find-file-name-handler file 'insert-file-contents))
@@ -178,8 +189,17 @@ file name handlers.  Recheck unsaved buffers after each wait."
   "Reopen missing files in REVISIONS.  Only COMPLETION follows edits."
   (let* ((files (mapcar #'car revisions))
          (sources (references-open files 'cached)))
-    (when (seq-some (lambda (s) (zerop (plist-get (cdr s) :revision))) sources)
-      (setq sources (references-open files)))
+    ;; Reopen evicted snapshots only.  An unavailable source stays
+    ;; unavailable until the next explicit read, even across eviction.
+    (let ((previous revisions) missing)
+      (dolist (source sources)
+        (when (and (> (cdr (pop previous)) 0)
+                   (zerop (plist-get (cdr source) :revision))
+                   (not (plist-get (cdr source) :error)))
+          (push (car source) missing)))
+      (when missing
+        (references-open missing)
+        (setq sources (references-open files 'cached))))
     (unless (or completion (equal revisions (references-revisions sources)))
       (user-error "Bibliography changed, list it again"))
     sources))
@@ -262,7 +282,8 @@ EXACT asks for substring matching instead of fuzzy matching."
   "Return one bounded page of entries in FILES matching QUERY in file order.
 QUERY is text, nil, or the :cursor of a previous page.  A page has
 :revision (file revisions), :rows and :cursor (nil at end).  Even
-an empty page may have a cursor.  Each row has :id, :key, :type,
+an empty page may have a cursor.  A non-nil :stale gives the failure
+that forced reuse of an earlier reading.  Each row has :id, :key, :type,
 :author, :year, :title, :file and :line.  Duplicates retain distinct ids."
   (let* ((cursor (and (consp query) query))
          (sources (if cursor (references-current (plist-get cursor :remaining))
@@ -273,6 +294,7 @@ an empty page may have a cursor.  Each row has :id, :key, :type,
          (page (and sources (references--page (car sources) (or (plist-get cursor :start) 0) text)))
          (next (if (car page) remaining (cdr remaining))))
     (list :revision revision :rows (cdr page)
+          :stale (and (cdr page) (plist-get (cdar sources) :error))
           :cursor (and next (list :remaining next :start (or (car page) 0)
                                   :text text :revision revision)))))
 
@@ -284,7 +306,7 @@ an empty page may have a cursor.  Each row has :id, :key, :type,
         (when (plist-get state :error)
           (push (list :file file :line nil :message (plist-get state :error)) problems))
         (when (plist-get state :damaged)
-          (dolist (line (romacs--references-source file (plist-get state :revision) t))
+          (dolist (line (romacs--references-source file (or (plist-get state :decoded) (plist-get state :revision)) t))
             (push (list :file file :line line :message "Check bibliography encoding") problems)))
         (unless (plist-member state :json)
           (dolist (line (romacs--references-source file (plist-get state :revision)))
