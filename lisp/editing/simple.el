@@ -6677,50 +6677,9 @@ the value of the mark and point; it is guaranteed that START <= END.
 Normally set from the UNDO element of a yank-handler; see `insert-for-yank'.")
 
 ;; Yanking into a byte buffer.  The kill may hold text that bytes cannot, so
-;; it is prepared (`yank--prepare') before the selection, the previous yank,
-;; the mark or the kill ring changes.
-
-(defconst yank--clipboard-variables
-  '(romacs-clipboard-last-text
-    gui--last-selected-text-clipboard gui--last-selection-timestamp-clipboard
-    gui--last-selected-text-primary gui--last-selection-timestamp-primary
-    gui-last-cut-in-clipboard gui-last-cut-in-primary)
-  "Where the values of `interprogram-paste-function' note text they gave out.")
-
-(defun yank--clipboard-state ()
-  "The `yank--clipboard-variables' that are in use, each with its value."
-  (mapcar (lambda (variable) (cons variable (symbol-value variable)))
-          (seq-filter #'boundp yank--clipboard-variables)))
-
-(defun yank--set-clipboard-state (from to)
-  "Put the `yank--clipboard-state' TO where FROM still holds."
-  (dolist (old from)
-    (when (eq (symbol-value (car old)) (cdr old))
-      (set (car old) (alist-get (car old) to)))))
-
-(defun yank--read-clipboard ()
-  "New clipboard text as (KILLS BEFORE AFTER), or nil.
-KILLS are what `current-kill' would make of it, the latest first.  The text
-still counts as new, and is on no kill ring, until `yank--publish-clipboard'
-puts AFTER, the `yank--clipboard-state' that reading it left, for BEFORE."
-  (let* ((before (yank--clipboard-state))
-         (text (and interprogram-paste-function
-                    (funcall interprogram-paste-function)))
-         (after (and text (yank--clipboard-state))))
-    (when text
-      (yank--set-clipboard-state after before)
-      (list (delq nil (mapcar (or kill-transform-function #'identity)
-                              (ensure-list text)))
-            before after))))
-
-(defun yank--publish-clipboard (clipboard)
-  "Put CLIPBOARD, a value of `yank--read-clipboard', on the kill ring."
-  (pcase-let ((`(,kills ,before ,after) clipboard))
-    (yank--set-clipboard-state before after)
-    (let ((interprogram-cut-function nil)
-          (interprogram-paste-function nil)
-          (kill-transform-function nil))
-      (mapc #'kill-new (reverse kills)))))
+;; it is prepared (`yank--prepare') before the selection, the previous yank or
+;; the mark changes, or the kill ring turns.  New clipboard text goes on the
+;; ring first, as ever, so that a text buffer can have what bytes refuse.
 
 (defun yank--kill-cell (n)
   "The cell of the kill ring that is N kills on from the yanking point."
@@ -6740,27 +6699,38 @@ puts AFTER, the `yank--clipboard-state' that reading it left, for BEFORE."
   (when (and yank-pop-change-selection interprogram-cut-function (> moved 0))
     (funcall interprogram-cut-function (car cell))))
 
+(defun yank--find-kill (n skip)
+  "The cell of the Nth kill and how far on it is, as (CELL . MOVED).
+An N of 0 reads the clipboard once, and new text there is the kill, whether
+or not the kill ring had it.  Without any, SKIP passes over one kill.  The
+kill ring does not turn otherwise."
+  (let* ((new nil)
+         (paste interprogram-paste-function)
+         (interprogram-paste-function
+          (and paste (lambda () (setq new (funcall paste))))))
+    (when (zerop n) (current-kill 0 t))
+    (if new
+        (cons kill-ring 0)
+      (let ((moved (if skip (1+ n) n)))
+        (cons (yank--kill-cell moved) moved)))))
+
 (defun yank--with-kill (n skip prepare replace)
   "Yank the Nth kill, by PREPARE and then REPLACE, and make it the current one.
-PREPARE is given the kill and returns what REPLACE is given.  The kill ring
-only changes once both have returned, and new clipboard text, which an N of 0
-reads once, only then goes on it.  Without any, SKIP passes over one kill.
+PREPARE is given the kill and returns what REPLACE is given.  N and SKIP are
+as in `yank--find-kill', and the kill ring only turns once both have returned.
 What runs besides REPLACE may yank elsewhere, which leaves
 `yank-undo-function' alone."
-  (let ((moved (if skip (1+ n) n))
-        clipboard cell kill prepared)
+  (let (found kill prepared)
     (let ((yank-undo-function nil))
-      (setq clipboard (and (zerop n) (yank--read-clipboard))
-            cell (unless (car clipboard) (yank--kill-cell moved))
-            kill (car (or (car clipboard) cell))
+      (setq found (yank--find-kill n skip)
+            kill (caar found)
             prepared (funcall prepare kill)))
-    (unless (or (null cell) (yank--kill-cell-p cell kill))
+    (unless (yank--kill-cell-p (car found) kill)
       (user-error "The kill ring changed meanwhile, nothing replaced"))
     (funcall replace prepared)
     (let ((yank-undo-function yank-undo-function))
-      (when clipboard (yank--publish-clipboard clipboard))
-      (when (and cell (yank--kill-cell-p cell kill))
-        (yank--move-to-cell cell moved)))))
+      (when (yank--kill-cell-p (car found) kill)
+        (yank--move-to-cell (car found) (cdr found))))))
 
 (defun yank--selected-kill-p (selection)
   "Whether the mouse selection of the claim SELECTION is the latest kill.
@@ -7025,44 +6995,10 @@ PROMPT is a string to prompt with.
 Return the entry as a string."
   ;; `current-kill' updates `kill-ring' with a possible interprogram-paste
   (current-kill 0)
-  (yank--read-from-kills prompt kill-ring
-                         (- (length kill-ring) (length kill-ring-yank-pointer))))
-
-(defvar yank--picked (make-hash-table :test #'eq :weakness 'key)
-  "The `yank--read-clipboard' that a string was picked from, by the string.
-It goes on the kill ring once the string is in a byte buffer.")
-
-(defun yank--kills-with (new)
-  "The kill ring as it will be once NEW, the latest first, is published.
-A kill that `kill-ring-max' then drops is not one to offer."
-  (let ((kills kill-ring))
-    (dolist (kill (reverse new))
-      (unless (and kill-do-not-save-duplicates
-                   (equal-including-properties kill (car kills)))
-        (push kill kills)))
-    (if new (seq-take kills kill-ring-max) kills)))
-
-(defun yank--read-kill ()
-  "Read a kill for `yank-from-kill-ring', as `read-from-kill-ring' does.
-For a byte buffer, which may refuse it, the kill ring stays as it is."
-  (let ((prompt "Yank from kill-ring: ")
-        (romacs--selection-claim nil))
-    (if enable-multibyte-characters
-        (read-from-kill-ring prompt)
-      (let* ((clipboard (yank--read-clipboard))
-             (new (car clipboard))
-             (string (yank--read-from-kills
-                      prompt
-                      (or (yank--kills-with new) (error "Kill ring is empty"))
-                      (if new 0 (- (length kill-ring) (length kill-ring-yank-pointer))))))
-        (when clipboard (puthash string clipboard yank--picked))
-        string))))
-
-(defun yank--read-from-kills (prompt kills position)
-  "Read one of KILLS with PROMPT, starting from the one at POSITION.
-KILLS and its strings are left as they are."
   (let* ((history-add-new-input nil)
-         (history-pos (when yank-from-kill-ring-rotate position))
+         (history-pos (when yank-from-kill-ring-rotate
+                        (- (length kill-ring)
+                           (length kill-ring-yank-pointer))))
          (ellipsis (if (char-displayable-p ?…) "…" "..."))
          ;; Remove keymaps from text properties of copied string,
          ;; because typing RET in the minibuffer might call
@@ -7076,7 +7012,7 @@ KILLS and its strings are left as they are."
                        read-only button category help-args)
                      s)
                     s)
-                  (mapcar #'copy-sequence kills)))
+                  (mapcar #'copy-sequence kill-ring)))
          (completions
           (mapcar (lambda (s)
                     (let* ((s (query-replace-descr s))
@@ -7113,6 +7049,12 @@ KILLS and its strings are left as they are."
                  (if (zerop history-pos) history-pos (1+ history-pos)))
          'read-from-kill-ring-history)))))
 
+(defun yank--read-kill ()
+  "Read a kill for `yank-from-kill-ring'.
+What runs meanwhile is not to replace the selection for it."
+  (let ((romacs--selection-claim nil))
+    (read-from-kill-ring "Yank from kill-ring: ")))
+
 (defcustom yank-from-kill-ring-rotate t
   "Whether using `yank-from-kill-ring' should rotate `kill-ring-yank-pointer'.
 If non-nil, the kill ring is rotated after selecting previously killed text."
@@ -7143,15 +7085,11 @@ beginning of the inserted text and mark at the end, like `yank' does.
 When called from Lisp, insert STRING like `insert-for-yank' does."
   (interactive (list (yank--read-kill) current-prefix-arg))
   (setq yank-window-start (window-start))
-  ;; Forget it even if STRING is refused: `command-history' may keep STRING.
-  (let ((clipboard (prog1 (gethash string yank--picked)
-                     (remhash string yank--picked))))
-    (if (not enable-multibyte-characters)
-        (let ((selection (romacs-take-selection 'yank-from-kill-ring)))
-          (yank--insert-prepared (yank--prepare-in-place string selection) selection)
-          (when clipboard (yank--publish-clipboard clipboard)))
-      (push-mark)
-      (insert-for-yank string)))
+  (if (not enable-multibyte-characters)
+      (let ((selection (romacs-take-selection 'yank-from-kill-ring)))
+        (yank--insert-prepared (yank--prepare-in-place string selection) selection))
+    (push-mark)
+    (insert-for-yank string))
   (when yank-from-kill-ring-rotate
     (let ((pos (seq-position kill-ring string)))
       (if pos
