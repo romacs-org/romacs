@@ -178,13 +178,20 @@ One whose place is not known has none, and comes last."
     ("Code" 4 t)
     ("Message" 0 t)])
 
+(defun romacs-problems--position (problem)
+  "Where PROBLEM is in a buffer showing problems, even for an empty range."
+  (let ((mark (romacs-problem-overlay problem)))
+    (if mark (overlay-start mark) (romacs-problem-beg problem))))
+
 (defun romacs-problems--listing-place (diag)
   "Where DIAG is now, (LINE . COL), or nil when that is not known."
-  (let ((overlay (romacs-problem-overlay diag)))
-    (cond ((and overlay (overlay-buffer overlay))
-           (with-current-buffer (overlay-buffer overlay)
+  (let* ((overlay (romacs-problem-overlay diag))
+         (locus (romacs-problem-locus diag))
+         (buffer (if overlay (overlay-buffer overlay) (and (buffer-live-p locus) locus))))
+    (cond ((and buffer (integerp (romacs-problem-beg diag)))
+           (with-current-buffer buffer
              (save-excursion
-               (goto-char (overlay-start overlay))
+               (goto-char (romacs-problems--position diag))
                (cons (line-number-at-pos) (- (point) (line-beginning-position))))))
           ;; Not annotated, maybe foreign.
           ((car-safe (romacs-problem-beg diag)) (romacs-problem-beg diag))
@@ -360,31 +367,69 @@ A buried list can keep old rows until shown.  Lisp callers should use
   (add-hook 'kill-buffer-hook #'romacs-problems--cancel-list-refresh nil t)
   (add-hook 'change-major-mode-hook #'romacs-problems--cancel-list-refresh nil t))
 
+(defun romacs-problems--collect-unmarked (problems keys shown files)
+  "Add one source's unplaced PROBLEMS to FILES, once per finding in KEYS.
+In SHOWN files a live mark already supplies the row, and a dead one
+means the text was deleted.  No mark means the range could not be placed."
+  (dolist (problem problems)
+    (let* ((locus (romacs-problem-locus problem))
+           (file (if (stringp locus) locus (and (buffer-live-p locus) (buffer-file-name locus)))))
+      (when (and file (not (and (romacs-problem-overlay problem) (gethash file shown))))
+        (let* ((place (if (gethash file shown)
+                          (cons (romacs-problem-beg problem) (romacs-problem-end problem))
+                        (romacs-problem-given problem)))
+               (key (cons file (romacs-problems--key problem (car place) (cdr place)))))
+          (unless (gethash key keys)
+            (puthash key t keys)
+            (push problem (gethash file files))))))))
+
+(defun romacs-problems--collect-homes (buffers shown files)
+  "Add unmarked findings from BUFFERS to FILES alongside marks in SHOWN."
+  (let ((seen (make-hash-table :test #'eq)))
+    (dolist (buffer buffers)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (dolist (source (romacs-problems-sources))
+            (romacs-problems--collect-unmarked
+             (romacs-problems-found source)
+             (with-memoization (gethash source seen) (make-hash-table :test #'equal))
+             shown files)))))))
+
+(defun romacs-problems--project-position (problem buffer)
+  "Sort PROBLEM by position in BUFFER, or by its given place if closed.
+After a rename, a report for the new name can still have line and
+column coordinates alongside marks that moved with the buffer."
+  (if buffer
+      (let ((beg (romacs-problems--position problem)))
+        (if (consp beg)
+            (with-current-buffer buffer
+              (save-restriction (widen) (car (romacs-problems--place beg))))
+          beg))
+    (let ((beg (car (romacs-problem-given problem))))
+      (if (consp beg) (list (car beg) (or (cdr beg) 0)) (list beg 0)))))
+
 (cl-defun romacs-problems-project-diagnostics (&optional (project (project-current)))
-  "Get all known relevant diagnostics for PROJECT."
+  "Get diagnostics for PROJECT, listing each finding once in file order."
   (let ((root (expand-file-name (project-root project)))
-        (visited-buffers (cl-remove-if-not #'buffer-file-name (project-buffers project)))
-        (annotated-diag-files (make-hash-table :test #'equal))
+        (buffers (project-buffers project))
+        (shown (make-hash-table :test #'equal))
+        (listed (make-hash-table :test #'equal))
         groups)
-    (dolist (buf visited-buffers)
-      (let ((diags (with-current-buffer buf (romacs-problems))))
-        (when diags
-          (puthash (buffer-file-name buf) t annotated-diag-files)
-          (push (cl-sort diags #'< :key #'romacs-problem-beg) groups))))
-    (cl-loop
-     for buf in visited-buffers
-     do (with-current-buffer buf
-          (when flymake-mode
-            ;; FIXME: This is not right if more than one visited
-            ;; source targets the same foreign file.
-            (pcase-dolist (`(,file . ,diags) (romacs-problems-elsewhere))
-              (unless (gethash file annotated-diag-files)
-                (puthash file t annotated-diag-files)
-                (push diags groups))))))
-    (pcase-dolist (`(,file-name . ,diags) romacs-problems-list-only)
-      (when (and (string-prefix-p root file-name)
-                 (not (gethash file-name annotated-diag-files)))
-        (push diags groups)))
+    (dolist (buffer buffers)
+      (when-let* ((file (buffer-file-name buffer)) ((romacs-problems--shown-p buffer)))
+        (puthash file buffer shown)
+        (when-let* ((problems (with-current-buffer buffer (romacs-problems))))
+          (puthash file (nreverse problems) listed))))
+    (romacs-problems--collect-homes buffers shown listed)
+    (maphash (lambda (file problems)
+               (let ((buffer (gethash file shown)))
+                 (push (sort (nreverse problems)
+                             :key (lambda (problem) (romacs-problems--project-position problem buffer)))
+                       groups)))
+             listed)
+    (pcase-dolist (`(,file . ,problems) romacs-problems-list-only)
+      (when (and (string-prefix-p root file) (not (gethash file listed)))
+        (push problems groups)))
     (apply #'append (nreverse (cons nil groups)))))
 
 (defun romacs-problems--project-list-buffer (root)
