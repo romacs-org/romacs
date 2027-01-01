@@ -6163,14 +6163,29 @@ A nil tick means an unchecked override for a literal or byte save.")
 
 (defun files--check-save-coding-p (forced)
   (and enable-multibyte-characters
-       (not (or find-file-literally files--contents-buffer
-                (string-suffix-p ".gpg" buffer-file-name)))
+       (not (or find-file-literally files--contents-buffer))
        (or forced
            (and (local-variable-p 'buffer-file-coding-system)
                 buffer-file-coding-system
                 (not (memq (coding-system-base buffer-file-coding-system)
                            '(undecided us-ascii)))))
        (not (eq (coding-system-type (or forced buffer-file-coding-system)) 'raw-text))))
+
+(defun files--save-coding-name (file)
+  "Use the name of the text inside a compressed FILE."
+  (save-match-data
+    (let ((info (and (fboundp 'jka-compr-get-compression-info)
+                     (jka-compr-get-compression-info file))))
+      (cond
+       (info
+        (if (jka-compr-info-strip-extension info)
+            (substring file 0 (string-match (jka-compr-info-regexp info)
+                                            (file-name-sans-versions file)))
+          file))
+       ;; Legacy .bz has an auto-coding entry but no built-in handler.
+       ((or (string-suffix-p ".gz" file) (string-suffix-p ".bz" file))
+        (file-name-sans-extension file))
+       (t file)))))
 
 (defun files--select-save-coding (forced)
   "Select once for the logical file, before any staging name exists."
@@ -6182,7 +6197,24 @@ A nil tick means an unchecked override for a literal or byte save.")
         (save-excursion
           (funcall select-safe-coding-system-function
                    (point-min) (point-max) (if forced (list t forced) local) nil
-                   (string-remove-suffix ".gz" buffer-file-name)))))))
+                   (files--save-coding-name buffer-file-name)))))))
+
+(defun files--save-coding-error (err)
+  "Locate the character refused by the file encoder in ERR.
+The encoder can preserve raw bytes that `unencodable-char-position'
+would flag before the character it actually refused."
+  (let ((message (error-message-string err)) (case-fold-search nil))
+    (save-match-data
+      (when (string-match
+             "\\`Coding system [^ ]+ cannot encode \\(?:\\(?:‘.’ (\\)?U[+]\\|the character #x\\)\\([[:xdigit:]]+\\)"
+             message)
+        (let ((char (string-to-number (match-string 1 message) 16)))
+          (save-excursion
+            (goto-char (point-min))
+            (when (and (< char #x3fff80) (search-forward (char-to-string char) nil t))
+              (user-error "%s.  See position %d and use set-buffer-file-coding-system"
+                          message (1- (point))))))))
+    (signal (car err) (cdr err))))
 
 (defun files--settle-save-coding (forced &optional locked)
   "Remember a choice for this text only.  Return its coding system.
@@ -6191,47 +6223,39 @@ After a lock callback, return the resolved coding including its EOL."
     (widen)
     (let* ((tick (buffer-chars-modified-tick))
            (coding (files--select-save-coding forced))
+           (record (list (current-buffer) tick coding forced))
            (last-coding-system-used nil))
       (unless (= tick (buffer-chars-modified-tick))
         (error "Buffer changed while selecting its coding system"))
-      (widen)
-      (setq files--save-coding (list (current-buffer) tick coding forced))
-      ;; The actual file encoder knows which raw bytes are lossless.
-      ;; Ordinary UTF-8 saves need no second pass over the buffer.
-      (if (and (not locked)
-               (or (memq (coding-system-base coding) '(utf-8 utf-8-with-signature))
-                   (eq (coding-system-type coding) 'raw-text)))
-          coding
-        (condition-case err
-            (romacs--write-region-bytes nil nil buffer-file-name nil t)
-          (error
-           (let ((pos (unencodable-char-position (point-min) (point-max) coding)))
-             (if pos
-                 (user-error "%s.  See position %d and use set-buffer-file-coding-system"
-                             (error-message-string err) pos)
-               (signal (car err) (cdr err))))))
-        last-coding-system-used))))
+      ;; Only publish the record to the writer after the dry run succeeds.
+      (when (or locked
+                (not (or (memq (coding-system-base coding) '(utf-8 utf-8-with-signature))
+                         (eq (coding-system-type coding) 'raw-text))))
+        (widen)
+        (let ((files--save-coding record))
+          (condition-case err
+              (romacs--write-region-bytes nil nil buffer-file-name nil t)
+            (error (files--save-coding-error err)))))
+      (setq files--save-coding record)
+      (or last-coding-system-used coding))))
 
 (defun files--refresh-save-coding (locked)
-  "Choose again after an edit during backup or locking.
-Return a condition to the locked writer so it can release its lock."
+  "Choose again after an edit during backup or locking."
   (let ((forced (nth 3 files--save-coding)))
     (setq files--save-coding nil)
-    (condition-case err
-        (files--settle-save-coding forced locked)
-      ((error quit) (if locked err (signal (car err) (cdr err)))))))
+    (files--settle-save-coding forced locked)))
 
 (defun basic-save-buffer-1 ()
   (let* ((forced (or save-buffer-coding-system coding-system-for-write))
-         (check (files--check-save-coding-p forced))
-         ;; A caller's override belongs to this save, not a nested one.
-         (coding-system-for-write (unless check coding-system-for-write))
+         ;; EPA reads the override itself.  Other saves keep it buffer-specific.
+         (encrypted (string-suffix-p ".gpg" buffer-file-name))
+         (coding-system-for-write (and encrypted forced))
          (files--save-coding nil))
     (unwind-protect
         (progn
-          (cond (check (files--settle-save-coding forced))
-                (save-buffer-coding-system
-                 (setq files--save-coding (list (current-buffer) nil save-buffer-coding-system))))
+          (unless encrypted
+            (cond ((files--check-save-coding-p forced) (files--settle-save-coding forced))
+                  (forced (setq files--save-coding (list (current-buffer) nil forced)))))
           (prog1 (basic-save-buffer-2)
             (when buffer-file-coding-system-explicit
               (setcar buffer-file-coding-system-explicit last-coding-system-used))))

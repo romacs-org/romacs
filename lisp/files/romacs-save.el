@@ -133,13 +133,16 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
   "Replace the visited file and return MODES or the attributes to restore."
   (let* ((file (copy-sequence buffer-file-name))
          (target (romacs-save--target file))
-         (temp (make-temp-file (concat target ".tmp"))))
+         (temp (make-temp-file (concat target ".tmp")))
+         pending)
     (unwind-protect
-        (let* ((pending (romacs-save--stage temp file))
-               (attributes (or modes (romacs-save--modes file))))
-          (romacs-save--install pending temp file target)
-          attributes)
-      (when (and (buffer-modified-p) (equal buffer-file-name file))
+        (progn
+          (setq pending (romacs-save--stage temp file))
+          (let ((attributes (or modes (romacs-save--modes file))))
+            (romacs-save--install pending temp file target)
+            attributes))
+      ;; A failed stage already kept the original lock, if any.
+      (when (and pending (buffer-modified-p) (equal buffer-file-name file))
         (with-demoted-errors "Cannot restore file lock: %s" (lock-buffer))))))
 
 (provide 'romacs-save)

@@ -831,11 +831,12 @@ or specify any other coding system (and risk losing\n\
       (save-restriction
         (widen)
         (goto-char from)
-        (let ((auto (find-auto-coding (or file buffer-file-name "") (- to from))))
+        (let* ((name (or file buffer-file-name "buffer"))
+               (auto (find-auto-coding name (- to from))))
           (cond
            ((or (null auto) (coding-system-p (car auto))) (car auto))
            ((select-safe-coding-system--no-questions-p)
-            (user-error "Invalid coding system %s in %s" (car auto) file))
+            (user-error "Invalid coding system %s in %s" (car auto) name))
            (t
             (display-warning
              'mule
@@ -893,9 +894,12 @@ It is highly recommended to fix it before writing to a file."
                    (if string (unencodable-char-position 0 (length string) coding nil string)
                      (unencodable-char-position from to coding)))))
     (if pos
-        (let ((char (if string (aref string pos) (char-after pos))))
-          (user-error "Coding system %s cannot encode ‘%c’ (U+%04X) at position %d.  Use set-buffer-file-coding-system"
-                      coding char char pos))
+        (let* ((char (if string (aref string pos) (char-after pos)))
+               (what (cond ((>= char #x3fff80) (format "raw byte #x%02X" (logand char #xff)))
+                           ((or (< char 32) (<= 127 char 159)) (format "U+%04X" char))
+                           (t (format "‘%c’ (U+%04X)" char char)))))
+          (user-error "Coding system %s cannot encode %s at position %d.  Use set-buffer-file-coding-system"
+                      coding what pos))
       (user-error "No acceptable coding system.  Use set-buffer-file-coding-system"))))
 
 (defun select-safe-coding-system--choose (from to codings defaults accept)

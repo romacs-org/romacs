@@ -96,8 +96,10 @@ pub(super) enum SaveCoding {
     Changed,
 }
 
-/// Only saves of this buffer use its choice. Compression writes the source
-/// to an intermediate file with VISIT set to dont.
+/// Only whole writes of the saving buffer with VISIT t (including the
+/// byte check), a visited name (rename), or 'dont (the compression
+/// handler's intermediate write) consume its choice. Other handlers
+/// must preserve one of those visit modes to reuse the settlement.
 pub(super) fn save_coding(cx: &mut Leaf<'_>, r: &[Value]) -> Result<SaveCoding, Fault> {
     if flags(r) & WHOLE == 0 { return Ok(SaveCoding::Other); }
     let record = cx.variable_or_nil("files--save-coding")?;

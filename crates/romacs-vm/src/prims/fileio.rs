@@ -12,7 +12,7 @@
 //! Coding systems and their limits are described in VM2-FILEIO1.
 //! Decoding follows the detection priorities in coding.c, then uses the
 //! string decoder. Encoding uses the same coding types as `encode-coding-string`.
-use super::{Fault, Leaf, Next, Out, Step, Value, checked_fixnum};
+use super::{Fault, Guard, Leaf, Next, Out, Protect, Step, Value, checked_fixnum};
 use crate::prim::leaf::Kind;
 use crate::forwarded::VisitedModtime;
 use crate::prim::leaf::{metadata_modtime, visited_modtime_matches};
@@ -525,19 +525,29 @@ fn write_locked(cx: &mut Leaf<'_>, lock: Value, saved: &[Value]) -> Next {
         Err(fault) => write_complete(cx, &r, Err(fault)),
         Ok(w::SaveCoding::Changed) => {
             let f = cx.intern("files--refresh-save-coding");
-            Ok(Step::Call { f, args: vec![Value::TRUE], then: rechecked, saved: r })
+            Ok(Step::Protected { f, args: vec![Value::TRUE], protect: &RECHECK, saved: r })
         }
         Ok(_) => emit_locked(cx, &r),
     }
 }
 
-/// A failed second choice must give back exactly the lock we took.
+/// A selector can throw out of the save as well as signal or quit.
+const RECHECK: Protect = Protect {
+    guard: Guard::NONE,
+    then: rechecked,
+    caught: rechecked,
+    thrown: rechecked,
+    unwound: Some(|cx, _, r| {
+        if !should_unlock(cx, r, true)? { return Ok(Step::Done(Value::NIL)); }
+        let name = r[super::write_coding::LOCKNAME];
+        Ok(Step::Call { f: cx.intern("unlock-file"), args: vec![name], then: super::RETURN_NIL, saved: vec![] })
+    }),
+    frame: crate::step_call::CallFrame::Ordinary,
+};
+
 fn rechecked(cx: &mut Leaf<'_>, answer: Value, saved: &[Value]) -> Next {
     use super::write_coding as w;
     let mut r = saved.to_vec();
-    if let Some((condition, data)) = cx.pair(answer) {
-        return write_complete(cx, &r, Err(Fault::Signal(condition, data)));
-    }
     r[w::VAL] = answer;
     if let Err(fault) = w::return_to_text(cx, &mut r).and_then(|()| check_chosen(cx, &r)) {
         return write_complete(cx, &r, Err(fault));
@@ -570,6 +580,13 @@ fn emit_locked(cx: &mut Leaf<'_>, r: &[Value]) -> Next {
     write_complete(cx, r, result)
 }
 
+/// A failed write gives back only the lock it took. A pre-existing lock
+/// guards edits that are still unsaved, in this buffer or another.
+fn should_unlock(cx: &mut Leaf<'_>, r: &[Value], failed: bool) -> Result<bool, Fault> {
+    Ok(auto_saving(cx)?.is_none()
+        && (!failed || r[super::write_coding::LOCK] != cx.intern(super::filelock::NOT_TAKEN)))
+}
+
 /// All output paths close before unlocking. Even on a quit the caller
 /// must get the same lock cleanup and no successful publication.
 pub(super) fn write_complete(cx: &mut Leaf<'_>, r: &[Value], result: Result<std::fs::File, Fault>) -> Next {
@@ -583,10 +600,8 @@ pub(super) fn write_complete(cx: &mut Leaf<'_>, r: &[Value], result: Result<std:
             saved.extend([condition, data]);
         }
     }
-    // A failed write gives back only the lock it took. One that was there
-    // before guards edits that are still unsaved, in this buffer or another.
     let failed = saved[w::REGISTERS] != Value::NIL;
-    if auto_saving(cx)?.is_some() || (failed && r[w::LOCK] == cx.intern(super::filelock::NOT_TAKEN)) {
+    if !should_unlock(cx, r, failed)? {
         return write_visit::unlocked(cx, Value::NIL, &saved);
     }
     Ok(Step::Call { f: cx.intern("unlock-file"), args: vec![r[w::LOCKNAME]], then: write_visit::unlocked, saved })
