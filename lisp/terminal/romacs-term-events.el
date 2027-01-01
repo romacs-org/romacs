@@ -102,10 +102,14 @@ A plist: `:state' (`normal', `error', `indeterminate' or `paused') and
   (and (buffer-live-p buffer) (buffer-local-value 'romacs-term-session buffer)))
 
 (defun romacs-term--run-hook (buffer what hook &rest args)
-  "Run HOOK with ARGS while BUFFER owns a session, reporting errors as WHAT."
+  "Run HOOK's functions with ARGS in BUFFER, reporting errors as WHAT.
+Each starts in BUFFER, wherever the one before it went.  Once BUFFER owns
+no session, the rest of HOOK and of the event's news is dropped."
   (when (romacs-term--live-session-p buffer)
-    (condition-case err (apply #'run-hook-with-args hook args)
-      (error (message "Terminal %s hook error: %s" what (error-message-string err))))))
+    (condition-case err
+        (apply #'romacs-term--run-here #'romacs-term--live-session-p hook args)
+      (error (message "Terminal %s hook error: %s" what (error-message-string err)))))
+  (unless (romacs-term--live-session-p buffer) (throw 'romacs-term--event-ended nil)))
 
 (defun romacs-term--follow-directory (directory)
   "Make DIRECTORY `default-directory' when tracked and it is a directory."
@@ -131,7 +135,7 @@ file name handlers, so a report that reads as a remote name stays inert."
     (error nil)))
 
 (defun romacs-term--apply-metadata (buffer props)
-  "Apply PROPS' title, directory, bell, clipboard and attach failure to BUFFER."
+  "Apply PROPS' title, directory, bell and clipboard to BUFFER."
   (when (plist-member props :cwd)
     (romacs-term--apply-directory (plist-get props :cwd) (plist-get props :cwd-host)))
   (when (plist-member props :title)
@@ -139,17 +143,21 @@ file name handlers, so a report that reads as a remote name stays inert."
     (romacs-term--run-hook buffer "title" 'romacs-term-title-functions romacs-term-title))
   (when (and (plist-get props :bell) (functionp romacs-term-bell-function)
              (romacs-term--live-session-p buffer))
-    (condition-case err (funcall romacs-term-bell-function)
+    (condition-case err (save-current-buffer (funcall romacs-term-bell-function))
       (error (message "Terminal bell error: %s" (error-message-string err)))))
   (let ((clip (plist-get props :clipboard)))
     (when (and romacs-term-osc52-clipboard (stringp clip)
                (romacs-term--live-session-p buffer))
       (condition-case err (kill-new clip)
-        (error (message "Terminal clipboard error: %s" (error-message-string err))))))
-  (let ((fail (plist-get props :attach-failed)))
-    (when (and (stringp fail) (buffer-live-p buffer))
+        (error (message "Terminal clipboard error: %s" (error-message-string err)))))))
+
+(defun romacs-term--report-attach-failure (buffer fail)
+  "Run the attach failure hook with FAIL, a message or nil, in BUFFER.
+BUFFER need not own a session any more."
+  (when (and (stringp fail) (buffer-live-p buffer))
+    (with-current-buffer buffer
       (condition-case err
-          (run-hook-with-args 'romacs-term-attach-failed-functions fail)
+          (romacs-term--run-here #'buffer-live-p 'romacs-term-attach-failed-functions fail)
         (error (message "Terminal attach hook error: %s" (error-message-string err)))))))
 
 (defun romacs-term--set-status (buffer status)
@@ -208,10 +216,12 @@ An error it reported stays, and so does that it was done."
 (defun romacs-term--apply-event (buffer props)
   "Apply one drained metadata event plist PROPS to terminal BUFFER."
   (when (romacs-term--live-session-p buffer)
-    (with-current-buffer buffer
-      (romacs-term--apply-metadata buffer props)
-      (when (romacs-term--live-session-p buffer)
-        (romacs-term--apply-sideband buffer props)))))
+    (catch 'romacs-term--event-ended
+      (with-current-buffer buffer (romacs-term--apply-metadata buffer props)))
+    (romacs-term--report-attach-failure buffer (plist-get props :attach-failed))
+    (when (romacs-term--live-session-p buffer)
+      (catch 'romacs-term--event-ended
+        (with-current-buffer buffer (romacs-term--apply-sideband buffer props))))))
 
 (defun romacs-term--deliver (entries)
   "Deliver ENTRIES in order.  One left early still lets the rest be delivered."
