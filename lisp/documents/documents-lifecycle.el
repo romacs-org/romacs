@@ -361,20 +361,16 @@ request may replace the displayed view, after a complete offscreen draw."
           (documents--discard))))))
 
 (cl-defun documents--accept (generation identity &key (id nil replace) pending place stage problem)
-  "Bind GENERATION and IDENTITY to this view.
-Supply ID (even nil) to replace the edition, resetting its caches and
-drawing its surface at PLACE, or opening with a PENDING jump or PROBLEM.
-Without ID, update only the binding, as when identifying the same bytes."
+  "Bind GENERATION and IDENTITY.  Supplying ID, even nil, replaces the view.
+Show STAGE at PLACE, open with a PENDING jump or display PROBLEM."
   (when replace
-    (documents--accept-place place pending)
-    (when stage
-      (push (cons documents--id documents--generation) documents--retired)
-      (setq documents--views (assq-delete-all documents--id documents--views)
-            documents--candidate nil))
-    (setq documents--id id documents--pages (and id documents--pages)
-          documents--problem problem documents--saved-place nil
-          documents--title (and stage (documents--stage-title stage))
-          documents--outline 'unknown documents--labels 'unknown
+    (let ((old documents--id))
+      (documents--accept-place id place pending)
+      (when stage
+        (push (cons old documents--generation) documents--retired)
+        (setq documents--views (assq-delete-all old documents--views) documents--candidate nil)))
+    (setq documents--problem problem documents--title (and stage (documents--stage-title stage))
+          documents--outline 'unknown documents--labels 'unknown documents--saved-place nil
           documents--selection nil documents--marks nil documents--seeking nil))
   (setq documents--generation generation documents--identity identity)
   (when replace
@@ -452,7 +448,8 @@ Only an unchanged public revision lets us keep the opening edition."
 
 (defun documents--ready (pages)
   "The document is open, with PAGES pages: go where it was left."
-  (setq documents--pages pages documents--problem nil)
+  (documents--set-pages pages)
+  (setq documents--problem nil)
   (documents--identify t))
 
 (defun documents--failed (plist)
