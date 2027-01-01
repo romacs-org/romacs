@@ -250,7 +250,7 @@
       (should (equal (list sha) (org-output--digests (list (expand-file-name "large")))))
       (let ((exec-path nil)) (should (equal (list sha) (org-output--digests (list (expand-file-name "large")))))))
     (cl-letf (((symbol-function 'insert-file-contents-literally)
-               (if (ignore-errors (process-lines "cksum" "-a" "sha256" "--untagged" "large"))
+               (if (or (executable-find "sha256sum") (executable-find "shasum"))
                    (lambda (&rest _) (error "Read a large file"))
                  (symbol-function 'insert-file-contents-literally))))
       (org-with-output "large" (copy-file "same" "large" t))

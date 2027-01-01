@@ -20,28 +20,41 @@
     (with-file-modes #o700 (make-directory (file-name-directory path) t))
     path))
 
+(defun org-output--host-digests (files)
+  "Ask the common host of FILES for their SHA-256 digests in order."
+  (let ((default-directory (file-name-directory (car files)))
+        (args (mapcar #'file-local-name files)))
+    (with-temp-buffer
+      (catch 'digests
+        (dolist (command '(("sha256sum") ("shasum" "-a" "256")))
+          (erase-buffer)
+          (when (ignore-errors
+                  (zerop (apply #'process-file (car command) nil t nil (append (cdr command) args))))
+            (let ((lines (split-string (buffer-string) "\n" t)))
+              (when (and (= (length lines) (length files))
+                         (seq-every-p (lambda (s) (string-match-p "\\`[0-9a-f]\\{64\\} " s)) lines))
+                (throw 'digests (mapcar (lambda (s) (substring s 0 64)) lines))))))))))
+
 (defun org-output--digests (files)
-  "Return SHA-256 for each of FILES, nil for missing or special files.
-Read large local files together outside the VM where GNU cksum is available."
-  (let* ((regular (mapcar (lambda (f) (and f (file-regular-p f) f)) files))
-         (large (seq-filter
-                 (lambda (f)
-                   (and f (not (file-remote-p f))
-                        (> (file-attribute-size (file-attributes (file-truename f))) 8000000)))
-                 regular))
-         (lines (and large (let ((default-directory "/"))
-                             (ignore-errors (apply #'process-lines "cksum" "-a" "sha256" "--untagged" large))))))
-    (mapcar (lambda (file)
-              (when file
-                (or (when (eq file (car large))
-                      (pop large)
-                      (when-let* ((line (pop lines)) ((string-match "\\`[0-9a-f]\\{64\\} " line)))
-                        (substring line 0 64)))
-                    (with-temp-buffer
-                      (set-buffer-multibyte nil)
-                      (insert-file-contents-literally file)
-                      (secure-hash 'sha256 (current-buffer))))))
-            regular)))
+  "Return SHA-256 for each nonempty regular file in FILES, nil otherwise."
+  (let ((hashes (make-hash-table :test #'equal)) external)
+    (dolist (file files)
+      (when (and file (file-regular-p file))
+        (let ((size (file-attribute-size (file-attributes (file-truename file)))))
+          (when (> size 0)
+            (if (or (file-remote-p file) (> size 8000000)) (push file external)
+              (puthash file (org-output--read-digest file) hashes))))))
+    (let ((hosts (seq-group-by #'file-remote-p external)))
+      (while-let ((batch (cdr (pop hosts))))
+        (let ((sums (org-output--host-digests batch)))
+          (dolist (file batch) (puthash file (or (pop sums) (org-output--read-digest file)) hashes)))))
+    (mapcar (lambda (file) (gethash file hashes)) files)))
+
+(defun org-output--read-digest (file)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (secure-hash 'sha256 (current-buffer))))
 
 (defun org-output--marker (file digest)
   "Identify DIGEST at FILE, resolving directory aliases but not the final link."
