@@ -141,12 +141,16 @@ more of it than this."
 
 (defun romacs-lint-live--common-suffix (old new limit)
   "How many characters, at most LIMIT, OLD and NEW both end with."
-  (let ((low 0) (high limit))
+  ;; A single insertion or deletion leaves the entire remainder equal.
+  (let ((low 0) (high limit) (size limit)
+        (a (length old)) (b (length new)))
     (while (< low high)
-      (let ((middle (/ (+ low high 1) 2)))
-        (if (eq t (compare-strings old (- (length old) middle) nil new (- (length new) middle) nil))
-            (setq low middle)
-          (setq high (1- middle)))))
+      (let ((result (compare-strings old (- a size) (- a low)
+                                     new (- b size) (- b low))))
+        (if (eq t result)
+            (setq low size)
+          (setq high (- size (abs result)))))
+      (setq size (/ (+ low high 1) 2)))
     low))
 
 (defun romacs-lint-live--mover (old new)

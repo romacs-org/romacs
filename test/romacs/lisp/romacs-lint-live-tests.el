@@ -349,6 +349,8 @@
                   ("abc def" "abc xdef" (5 8) nil)
                   ("abc def" "abc" (5 8) nil)
                   ("abc def" "" (1 4) nil)
+                  ("a b c d (e)" "x b c yy (e)" (9 12) (10 13))
+                  ("a b c d (e)" "x b c y (e)" (9 12) (9 12))
                   ("aa aa aa" "aa aa" (7 9) nil)
                   ("(a)\n(b)\n(c)" "(b)\n(c)" (10 11) (6 7))))
     (pcase-let ((`(,old ,new ,range ,moved) case))
