@@ -1,4 +1,4 @@
-;;; ethio-util.el --- utilities for Ethiopic	-*- coding: utf-8-emacs; lexical-binding: t; -*-
+;;; ethio-util.el --- utilities for Ethiopic	-*- coding: utf-8; lexical-binding: t; -*-
 
 ;; Copyright (C) 1997-1998, 2002-2026 Free Software Foundation, Inc.
 ;; Copyright (C) 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005,
@@ -30,12 +30,9 @@
 
 ;;; Commentary:
 
-;; Note: This file includes several codepoints outside of the Unicode
-;; 0..#x10FFFF range, which are characters that were not unified into
-;; Unicode.  Therefore, this file is encoded in utf-8-emacs, because
-;; UTF-8 cannot encode such codepoints.  We include these codepoints
-;; literally in the file to have them displayed by suitable fonts,
-;; which makes maintenance easier.
+;; Private Ethiopic codes #x1A01C1â€“#x1A01C9 and #x1A01CBâ€“#x1A01CF
+;; have no verified Unicode equivalents.  Keep them as numeric literals
+;; and hex escapes in strings for existing documents.
 
 ;;; Code:
 
@@ -826,18 +823,18 @@ The 2nd and 3rd arguments BEGIN and END specify the region."
 ;;;###autoload
 (defun ethio-input-special-character (arg)
   "This function is deprecated."
-  (interactive "*cInput number: 1.ö ‡  2.ö ‡‚  3.ö ‡ƒ  4.ö ‡„  5.ö ‡€")
+  (interactive "*cInput number: 1.\x1A01C1  2.\x1A01C2  3.\x1A01C3  4.\x1A01C4  5.á ")
   (cond
    ((eq arg ?1)
-    (insert "ö ‡"))
+    (insert "\x1A01C1"))
    ((eq arg ?2)
-    (insert "ö ‡‚"))
+    (insert "\x1A01C2"))
    ((eq arg ?3)
-    (insert "ö ‡ƒ"))
+    (insert "\x1A01C3"))
    ((eq arg ?4)
-    (insert "ö ‡„"))
+    (insert "\x1A01C4"))
    ((eq arg ?5)
-    (insert "ö ‡€"))
+    (insert "á "))
    (t
     (error ""))))
 
@@ -856,7 +853,7 @@ FIDEL is the Amharic/Ethiopic alphabet."
     ;; Special treatment for geminated characters.
     ;; Geminated characters la", etc. change into \geminateG{\laG}, etc.
     (goto-char (point-min))
-    (while (re-search-forward "áŸ\\|ö ‡Š" nil t)
+    (while (search-forward "áŸ" nil t)
       (setq comp (find-composition (match-beginning 0)))
       (if (null comp)
 	  (replace-match "\\\\geminateG{}" t)
@@ -1084,7 +1081,7 @@ many Ethiopic word separators."
    ((save-excursion
       (skip-chars-backward " ")
       (memq (preceding-char)
-	    '(?á¡ ?á¢ ?á£ ?á¤ ?á¥ ?á¦ ?á§ ?á¨ ?ö ‡‹ ?ö ‡Œ ?ö ‡ ?ö ‡Ž ?ö ‡)))
+	    '(?á¡ ?á¢ ?á£ ?á¤ ?á¥ ?á¦ ?á§ ?á¨ #x1A01CB #x1A01CC #x1A01CD #x1A01CE #x1A01CF)))
     (insert-char 32 arg))
    (t
     (insert-char ?á¡ arg))))
@@ -1103,7 +1100,7 @@ With ARG, insert that many delimiters."
 ;;;###autoload
 (defun ethio-composition-function (pos _to _font-object string _direction)
   (setq pos (1- pos))
-  (let ((pattern "\\ce\\(áŸ\\|ö ‡Š\\)"))
+  (let ((pattern "\\ceáŸ"))
     (if string
 	(if (and (>= pos 0)
 		 (eq (string-match pattern string pos) pos))
@@ -1124,10 +1121,10 @@ mark."
   (interactive "*")
   (let ((ch (preceding-char)))
     (cond
-     ((and (= ch ?ö ‡Š) (find-composition (1- (point))))
+     ((and (= ch ?áŸ) (find-composition (1- (point))))
       (decompose-region (- (point) 2) (point)))
      ((and (>= ch #x1200) (<= ch #x137f))
-      (insert "ö ‡Š")
+      (insert "áŸ")
       (compose-region (- (point) 2) (point)))
      (t
       (error "")))))
@@ -1996,162 +1993,81 @@ representation of Ethiopic script."
  ;; reserved
  ;; reserved
 
- ;;
- ;; private extension
- ;;
+ ;; Robin keeps both reverse mappings.  Put the Unicode rule last
+ ;; for each TeX command so forward conversion emits Unicode.
+ ("\\ornamentG" #x1A01C0) ("\\ornamentG" ?á )
+ ("\\yWaG" #x1A00EF) ("\\yWaG" ?á‹¯)
+ ("\\GWaG" #x1A011F) ("\\GWaG" ?áŒŸ)
+ ("\\MWeG" #x1A0188) ("\\MWeG" ?áŽ€)
+ ("\\mWiG" #x1A0198) ("\\mWiG" ?áŽ)
+ ("\\mWEG" #x1A01A8) ("\\mWEG" ?áŽ‚)
+ ("\\mWG" #x1A01B8) ("\\mWG" ?áŽƒ)
+ ("\\bWeG" #x1A0189) ("\\bWeG" ?áŽ„)
+ ("\\bWiG" #x1A0199) ("\\bWiG" ?áŽ…)
+ ("\\bWEG" #x1A01A9) ("\\bWEG" ?áŽ†)
+ ("\\bWG" #x1A01B9) ("\\bWG" ?áŽ‡)
+ ("\\fWeG" #x1A018B) ("\\fWeG" ?áŽˆ)
+ ("\\fWiG" #x1A019B) ("\\fWiG" ?áŽ‰)
+ ("\\fWEG" #x1A01AB) ("\\fWEG" ?áŽŠ)
+ ("\\fWG" #x1A01BB) ("\\fWG" ?áŽ‹)
+ ("\\pWeG" #x1A018C) ("\\pWeG" ?áŽŒ)
+ ("\\pWiG" #x1A019C) ("\\pWiG" ?áŽ)
+ ("\\pWEG" #x1A01AC) ("\\pWEG" ?áŽŽ)
+ ("\\pWG" #x1A01BC) ("\\pWG" ?áŽ)
+ ("\\GWeG" #x1A018A) ("\\GWeG" ?â¶“)
+ ("\\GWiG" #x1A019A) ("\\GWiG" ?â¶”)
+ ("\\GWEG" #x1A01AA) ("\\GWEG" ?â¶•)
+ ("\\GWG" #x1A01BA) ("\\GWG" ?â¶–)
+ ("\\qqeG" #x1A0180) ("\\qqeG" ?â·€)
+ ("\\qquG" #x1A0181) ("\\qquG" ?â·)
+ ("\\qqiG" #x1A0182) ("\\qqiG" ?â·‚)
+ ("\\qqaG" #x1A0183) ("\\qqaG" ?â·ƒ)
+ ("\\qqEG" #x1A0184) ("\\qqEG" ?â·„)
+ ("\\qqG" #x1A0185) ("\\qqG" ?â·…)
+ ("\\qqoG" #x1A0186) ("\\qqoG" ?â·†)
+ ("\\kkeG" #x1A0190) ("\\kkeG" ?â·ˆ)
+ ("\\kkuG" #x1A0191) ("\\kkuG" ?â·‰)
+ ("\\kkiG" #x1A0192) ("\\kkiG" ?â·Š)
+ ("\\kkaG" #x1A0193) ("\\kkaG" ?â·‹)
+ ("\\kkEG" #x1A0194) ("\\kkEG" ?â·Œ)
+ ("\\kkG" #x1A0195) ("\\kkG" ?â·)
+ ("\\kkoG" #x1A0196) ("\\kkoG" ?â·Ž)
+ ("\\XeG" #x1A01A0) ("\\XeG" ?â·)
+ ("\\XuG" #x1A01A1) ("\\XuG" ?â·‘)
+ ("\\XiG" #x1A01A2) ("\\XiG" ?â·’)
+ ("\\XaG" #x1A01A3) ("\\XaG" ?â·“)
+ ("\\XEG" #x1A01A4) ("\\XEG" ?â·”)
+ ("\\XG" #x1A01A5) ("\\XG" ?â·•)
+ ("\\XoG" #x1A01A6) ("\\XoG" ?â·–)
+ ("\\ggeG" #x1A01B0) ("\\ggeG" ?â·˜)
+ ("\\gguG" #x1A01B1) ("\\gguG" ?â·™)
+ ("\\ggiG" #x1A01B2) ("\\ggiG" ?â·š)
+ ("\\ggaG" #x1A01B3) ("\\ggaG" ?â·›)
+ ("\\ggEG" #x1A01B4) ("\\ggEG" ?â·œ)
+ ("\\ggG" #x1A01B5) ("\\ggG" ?â·)
+ ("\\ggoG" #x1A01B6) ("\\ggoG" ?â·ž)
 
- ("\\yWaG" ?ö ƒ¯)				; U+1A00EF (was U+12EF)
-
- ("\\GWaG" ?ö „Ÿ)				; U+1A011F (was U+131F)
-
- ("\\qqeG" ?ö †€)				; U+1A0180 .. (was U+1380 ..)
- ("\\qquG" ?ö †)
- ("\\qqiG" ?ö †‚)
- ("\\qqaG" ?ö †ƒ)
- ("\\qqEG" ?ö †„)
- ("\\qqG" ?ö †…)
- ("\\qqoG" ?ö ††)
- ;; unused
- ("\\MWeG" ?ö †ˆ)
- ("\\bWeG" ?ö †‰)
- ("\\GWeG" ?ö †Š)
- ("\\fWeG" ?ö †‹)
- ("\\pWeG" ?ö †Œ)
- ;; unused
- ;; unused
- ;; unused
-
- ("\\kkeG" ?ö †)				; U+1A0190 .. (was U+1390 ..)
- ("\\kkuG" ?ö †‘)
- ("\\kkiG" ?ö †’)
- ("\\kkaG" ?ö †“)
- ("\\kkEG" ?ö †”)
- ("\\kkG" ?ö †•)
- ("\\kkoG" ?ö †–)
- ;; unused
- ("\\mWiG" ?ö †˜)
- ("\\bWiG" ?ö †™)
- ("\\GWiG" ?ö †š)
- ("\\fWiG" ?ö †›)
- ("\\pWiG" ?ö †œ)
- ;; unused
- ;; unused
- ;; unused
-
- ("\\XeG" ?ö † )				; U+1A01A0 .. (was U+13A0 ..)
- ("\\XuG" ?ö †¡)
- ("\\XiG" ?ö †¢)
- ("\\XaG" ?ö †£)
- ("\\XEG" ?ö †¤)
- ("\\XG" ?ö †¥)
- ("\\XoG" ?ö †¦)
- ;; unused
- ("\\mWEG" ?ö †¨)
- ("\\bWEG" ?ö †©)
- ("\\GWEG" ?ö †ª)
- ("\\fWEG" ?ö †«)
- ("\\pWEG" ?ö †¬)
- ;; unused
- ;; unused
- ;; unused
-
- ("\\ggeG" ?ö †°)				; U+1A01B0 .. (was U+13B0 ..)
- ("\\gguG" ?ö †±)
- ("\\ggiG" ?ö †²)
- ("\\ggaG" ?ö †³)
- ("\\ggEG" ?ö †´)
- ("\\ggG" ?ö †µ)
- ("\\ggoG" ?ö †¶)
- ;; unused
- ("\\mWG" ?ö †¸)
- ("\\bWG" ?ö †¹)
- ("\\GWG" ?ö †º)
- ("\\fWG" ?ö †»)
- ("\\pWG" ?ö †¼)
- ;; unused
- ;; unused
- ;; unused
-
- ("\\ornamentG" ?ö ‡€)			; U+1A01C0 .. (was U+FDF0 ..)
- ("\\flandG" ?ö ‡)
- ("\\iflandG" ?ö ‡‚)
- ("\\africaG" ?ö ‡ƒ)
- ("\\iafricaG" ?ö ‡„)
- ("\\wWeG" ?ö ‡…)
- ("\\wWiG" ?ö ‡†)
- ("\\wWaG" ?ö ‡‡)
- ("\\wWEG" ?ö ‡ˆ)
- ("\\wWG" ?ö ‡‰)
- ;; Gemination (ö ‡Š) is handled in a special way.
- ("\\slaqG" ?ö ‡‹)
+ ;; Private characters without verified Unicode equivalents.
+ ("\\flandG" #x1A01C1)
+ ("\\iflandG" #x1A01C2)
+ ("\\africaG" #x1A01C3)
+ ("\\iafricaG" #x1A01C4)
+ ("\\wWeG" #x1A01C5)
+ ("\\wWiG" #x1A01C6)
+ ("\\wWaG" #x1A01C7)
+ ("\\wWEG" #x1A01C8)
+ ("\\wWG" #x1A01C9)
+ ;; Gemination (áŸ) is handled in a special way.
+ ("\\slaqG" #x1A01CB)
 
  ;; Assign reverse conversion to Fidel chars.
  ;; Then override forward conversion with ASCII chars.
  ;; ASCII chars should not have reverse conversions.
- ("\\dotG" ?ö ‡Œ) ("\\dotG" ".")
- ("\\lquoteG" ?ö ‡) ("\\lquoteG" "Â«")
- ("\\rquoteG" ?ö ‡Ž) ("\\rquoteG" "Â»")
- ("\\qmarkG" ?ö ‡) ("\\qmarkG" "?")
+ ("\\dotG" #x1A01CC) ("\\dotG" ".")
+ ("\\lquoteG" #x1A01CD) ("\\lquoteG" "Â«")
+ ("\\rquoteG" #x1A01CE) ("\\rquoteG" "Â»")
+ ("\\qmarkG" #x1A01CF) ("\\qmarkG" "?")
 
- ;;
- ;; New characters in Unicode 4.1.
- ;;
- ;; In forward conversion, these characters override the old private
- ;; extensions above.  The old private extensions still keep their
- ;; reverse conversion.
- ;;
-
- ("\\ornamentG" ?á )
- ("\\yWaG" ?á‹¯)
- ("\\GWaG" ?áŒŸ)
- ("\\MWeG" ?áŽ€)
- ("\\mWiG" ?áŽ)
- ("\\mWEG" ?áŽ‚)
- ("\\mWG" ?áŽƒ)
- ("\\bWeG" ?áŽ„)
- ("\\bWiG" ?áŽ…)
- ("\\bWEG" ?áŽ†)
- ("\\bWG" ?áŽ‡)
- ("\\fWeG" ?áŽˆ)
- ("\\fWiG" ?áŽ‰)
- ("\\fWEG" ?áŽŠ)
- ("\\fWG" ?áŽ‹)
- ("\\pWeG" ?áŽŒ)
- ("\\pWiG" ?áŽ)
- ("\\pWEG" ?áŽŽ)
- ("\\pWG" ?áŽ)
- ("\\GWeG" ?â¶“)
- ("\\GWiG" ?â¶”)
- ("\\GWEG" ?â¶•)
- ("\\GWG" ?â¶–)
- ("\\qqeG" ?â·€)
- ("\\qquG" ?â·)
- ("\\qqiG" ?â·‚)
- ("\\qqaG" ?â·ƒ)
- ("\\qqEG" ?â·„)
- ("\\qqG" ?â·…)
- ("\\qqoG" ?â·†)
- ("\\kkeG" ?â·ˆ)
- ("\\kkuG" ?â·‰)
- ("\\kkiG" ?â·Š)
- ("\\kkaG" ?â·‹)
- ("\\kkEG" ?â·Œ)
- ("\\kkG" ?â·)
- ("\\kkoG" ?â·Ž)
- ("\\XeG" ?â·)
- ("\\XuG" ?â·‘)
- ("\\XiG" ?â·’)
- ("\\XaG" ?â·“)
- ("\\XEG" ?â·”)
- ("\\XG" ?â·•)
- ("\\XoG" ?â·–)
- ("\\ggeG" ?â·˜)
- ("\\gguG" ?â·™)
- ("\\ggiG" ?â·š)
- ("\\ggaG" ?â·›)
- ("\\ggEG" ?â·œ)
- ("\\ggG" ?â·)
- ("\\ggoG" ?â·ž)
  )
 
 ;; The ethiopic-tex package is not used for keyboard input, therefore

@@ -53,6 +53,15 @@ so that any of them finds it (`romacs-mail-desktop-buffer').")
     (`(,what . ,how) (pcase (romacs-mail-desktop-names what)
                        (`(,thread) (cons thread (plist-get how :members)))))))
 
+(defun romacs-mail-desktop-thread-names (thread mails)
+  "What to ask for a view's thread by: the name THREAD and those of its MAILS.
+A string when there is one, else a vector: the thread is found by any of them,
+so it outlives each.  A restored view adds the mail point was on."
+  (let ((names (delete-dups `(,thread
+                              ,@(mapcar #'romacs-mail-name mails)
+                              ,@(when-let* ((row (plist-get (cdr (romacs-desktop-view-recipe)) :row))) (list row))))))
+    (if (cdr names) (vconcat names) (car names))))
+
 (defun romacs-mail-desktop--member-p (thread names)
   "Whether the mail THREAD, a name or a Message-ID, is one of NAMES."
   (let ((of (romacs-mail-reference thread)))
@@ -75,7 +84,7 @@ thread: each has a view, and keeps it."
   "Say that this view's mail could not be read, by ERR.
 Return non-nil when that took the place of the view's text: its mail is
 gone, or it has none SHOWN."
-  (let ((gone (equal (gethash "kind" (gethash "data" err)) "not_found"))
+  (let ((gone (equal (romacs-mail-error-kind err) "not_found"))
         (why (romacs-mail-error-text err)))
     (if (and shown (not gone))
         (progn (romacs-mail--notify (format "Mail could not be read: %s" why) 'error) nil)

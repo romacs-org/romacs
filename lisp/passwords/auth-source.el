@@ -1608,7 +1608,10 @@ See `auth-source-search' for details on SPEC."
   "Save a line ADD in FILE, prompting along the way.
 Respects `auth-source-save-behavior'.  Uses
 `auth-source-netrc-cache' to avoid prompting more than once."
-  (let* ((key (format "%s %s" file (rfc2104-hash 'md5 64 16 file add)))
+  (let* ((key (format "%s %s" file
+                      (rfc2104-hash 'md5 64 16
+                                    (encode-coding-string file 'utf-8)
+                                    (encode-coding-string add 'utf-8))))
          (cached (assoc key auth-source-netrc-cache)))
 
     (if cached
