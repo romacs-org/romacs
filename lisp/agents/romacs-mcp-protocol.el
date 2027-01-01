@@ -34,6 +34,7 @@ Setting an option, loading source Lisp, or running shells is evaluation.")
 (defvar romacs-mcp-tools nil
   "Plain alist of NAME and tool plist.
 Each plist has :description, :schema, :handler and optional :annotations.
+An optional :usage gives help on a schema error.
 Use `romacs-mcp-register-tool' to replace an entry.  Handlers receive a JSON
 object hash table and return a JSON value.  Clients are told when the list
 changes (`romacs-mcp--tools-changed'), as the listChanged capability says.")
@@ -85,6 +86,8 @@ replaces the old entry."
 
 (defvar romacs-mcp--catalog-cache nil
   "Registry, access mode and digest of advertised names and input schemas.")
+
+(defvar romacs-mcp-tool-source #'ignore "Function returning additional entries in the format of `romacs-mcp-tools'.")
 
 (defun romacs-mcp--tools-changed (&rest _)
   "Tell clients that the tools changed, once the running command ends: a
@@ -246,10 +249,9 @@ ARGUMENTS may be nil."
 
 (defun romacs-mcp--available-tools ()
   "Return the registered tools that clients may currently list and call."
-  (if romacs-mcp-full-access
-      romacs-mcp-tools
-    (cl-remove-if (lambda (entry) (member (car entry) romacs-mcp--full-access-tools))
-                  romacs-mcp-tools)))
+  (let ((tools (append romacs-mcp-tools (funcall romacs-mcp-tool-source))))
+    (if romacs-mcp-full-access tools
+      (cl-remove-if (lambda (entry) (member (car entry) romacs-mcp--full-access-tools)) tools))))
 
 (defun romacs-mcp--normalize-schema (schema)
   "Return SCHEMA with every array node carrying an `items' schema.
@@ -324,6 +326,8 @@ A deferred result carries MODERN before its optional cleanup."
     (condition-case failure
         (romacs-mcp--arguments (plist-get tool :schema) arguments)
       (romacs-mcp-protocol-error
+       (when-let* ((usage (plist-get tool :usage)))
+         (setf (nth 2 failure) (concat (nth 2 failure) ". " (funcall usage arguments))))
        (romacs-mcp--failed (plist-get romacs-mcp--active :peer) (gethash "name" params) arguments (nth 2 failure) t)
        (signal (car failure) (cdr failure))))
     (let* ((failed nil)

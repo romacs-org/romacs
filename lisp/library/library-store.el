@@ -306,7 +306,9 @@ It has :id, :path, :title, :type, a symbol or nil, :year, :source, :tags,
 
 (defun library--item-or-lose (id-or-path)
   "`library-item' of ID-OR-PATH, which must be one."
-  (or (library-item id-or-path) (user-error "The Library has no item %s" id-or-path)))
+  (or (library-item id-or-path)
+      (user-error "The Library has no item %s%s" id-or-path
+                  (if (file-name-absolute-p id-or-path) ". Use add first" ""))))
 
 (defun library-continue (limit)
   "The LIMIT items opened last, the last first, but for those done."
@@ -520,11 +522,17 @@ ASKED is what it was looked for by."
   "The id of the item with the id or at the path ID-OR-PATH, now kept."
   (library--kept id-or-path (library--select "SELECT id, path, digest FROM items WHERE id = ?1 OR path = ?1" id-or-path)))
 
+(defun library-check-path (path)
+  "Return PATH or refuse a blank Library address."
+  (when (string-blank-p path) (user-error "Give a path, a URL or a name"))
+  path)
+
 (defun library-add (path title &rest plist)
   "Make PATH, a file, folder (ending in /), URL or name, an item; its id.
 PLIST may have :type, :year, :author, :tags, kept as the user's own, :source
 and :place, a bookmark record's alist to begin at.  An item that is there
 gains the :tags alone."
+  (library-check-path path)
   (let ((entry (library-scan-entry (append (list path title :tags nil) plist) (list (plist-get plist :source) :subjects library-subjects))))
     (unless (library-item path) (with-sqlite-transaction (library--database) (library--write-entry entry)))
     (let ((id (library-id path)))
