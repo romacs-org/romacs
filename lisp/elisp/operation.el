@@ -17,6 +17,10 @@
 ;; limit.  Return :count or :items when the caller can omit limit.
 ;; :wait ASK or (ASK STOP) uses bare function names.  ASK takes the initial
 ;; result until :state is no longer running.  STOP withdraws that request.
+;; The tool binds `inhibit-interaction' during the call, ASK and STOP.
+;; For agent-only work, record the result in the callback and act in ASK.
+;; If a person's command shares the callback, carry the guard in its request
+;; and rebind it when acting, as `library-open' does.
 ;;
 ;; Redefining without the clause keeps the action.  Withdraw it with (operation-declare 'FN nil).
 ;; Loading the defining library declares a withdrawn action again.
@@ -26,8 +30,9 @@
 ;;; Code:
 
 (defvar operations nil
-  "Functions declared as operations, the newest first.
-Each function's `operation' property describes its action.  Newer names win.")
+  "Functions declared as operations, the newest claim first.
+Each function's `operation' property describes its action.  Of two that claim
+one action the newer claim is called, the older if that is withdrawn.")
 
 (defvar operation-change-hook nil "Run when a declaration is new or differs.")
 
@@ -77,12 +82,14 @@ Each function's `operation' property describes its action.  Newer names win.")
 (defun operation-declare (function operation)
   "Make FUNCTION the OPERATION, (SUBJECT NAME . PROPERTIES), or none if nil.
 Saying the same again, as loading its file does, changes nothing."
-  (unless (and (eq (null operation) (not (memq function operations)))
-               (equal operation (function-get function 'operation)))
-    (function-put function 'operation operation)
-    (if operation (unless (memq function operations) (push function operations))
-      (setq operations (delq function operations)))
-    (run-hooks 'operation-change-hook)))
+  (let ((old (and (memq function operations) (function-get function 'operation))))
+    (unless (equal operation old)
+      (function-put function 'operation operation)
+      ;; A new name is a new claim.  Changed arguments keep their turn.
+      (unless (equal (take 2 operation) (take 2 old))
+        (when old (setq operations (remq function operations)))
+        (when operation (push function operations)))
+      (run-hooks 'operation-change-hook))))
 
 (defun operation-groups ()
   "The operations that can be called now, as (SUBJECT (NAME . PROPERTIES)...)."

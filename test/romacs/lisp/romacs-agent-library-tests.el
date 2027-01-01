@@ -147,6 +147,78 @@
       (let ((two (romacs-agent-library-tests--answer "action" "search" "cursor" (gethash "next" one))))
         (should (equal (format "item%02d" n) (gethash "path" (aref (gethash "items" two) 0))))))))
 
+(ert-deftest romacs-agent-library-a-name-cannot-claim-the-current-buffer ()
+  (romacs-agent-library-tests--catalog
+    (let* ((default-directory (file-name-as-directory dir)) (id (library-add "Gray Atlas" "Atlas")) told)
+      ;; A missing file and a file beside this buffer are both unrelated.
+      (dolist (beside '(nil t))
+        (when beside (with-temp-file "Gray Atlas" (insert "Other notes")))
+        (let ((agent (should-error (romacs-agent-library-tests--answer "action" "open" "id" id))))
+          (setq told nil)
+          (library-open id nil (lambda (&rest result) (setq told result)))
+          (should-not (car told))
+          (should (equal (error-message-string agent) (cadr told)))))
+      (should-not library--item)
+      (should-not (plist-get (library-item id) :opened)))))
+
+(defun romacs-agent-library-tests--finish-open ()
+  "Deliver the worker callback outside the agent's guarded poll."
+  (with-timeout (90 (ert-fail "Library open did not finish"))
+    (while (not (library--request-done library--awaited))
+      (isolate-poll)
+      (sit-for 0.01))))
+
+(ert-deftest romacs-agent-library-file-vanishing-after-probe-is-not-tracked ()
+  (romacs-agent-library-tests--catalog
+    (let ((isolate-boot 'source) (file (expand-file-name "gone.txt" dir)) told)
+      (with-temp-file file (insert "Here"))
+      (let ((id (library-add file "Gone")))
+        (library-open id nil (lambda (&rest result) (setq told result))
+                      (lambda () (delete-file file) t))
+        (romacs-agent-library-tests--finish-open)
+        (should-not (file-exists-p file))
+        (should (and (null (car told)) (stringp (cadr told))))
+        (should-not library--item)
+        (should-not (plist-get (library-item id) :opened))))))
+
+(ert-deftest romacs-agent-library-manual-and-url-reach-their-viewers ()
+  (romacs-agent-library-tests--catalog
+    (save-window-excursion
+      (dolist (item '(("info:(x)Top" ((handler . Info-bookmark-jump) (info-node . "Top"))) ("https://example.org/a" nil)))
+        (with-temp-buffer
+          (let* ((buffer (current-buffer)) seen (viewer (lambda (_) (setq seen t) (set-buffer buffer)))
+                 (id (library-add (car item) "Item" :place (cadr item))) shown)
+            (cl-letf (((symbol-function 'Info-bookmark-jump) viewer)
+                      ((symbol-function 'romacs-browser-bookmark-jump) viewer))
+              (library-open id nil (lambda (opened _) (setq shown opened))))
+            (should seen)
+            (should (eq shown buffer))))))))
+
+(ert-deftest romacs-agent-library-late-open-may-ask-only-for-a-person ()
+  (romacs-agent-library-tests--catalog
+    (let ((isolate-boot 'source) (file (expand-file-name "book.txt" dir)) (prompts 0) shown)
+      (with-temp-file file (insert "A sample"))
+      (let ((buffer (find-file-noselect file)) (id (library-add file "Test")))
+        (unwind-protect
+            (save-window-excursion
+              (with-current-buffer buffer (goto-char (point-max)) (insert " with edits"))
+              (with-temp-file file (insert "An external update on disk"))
+              (set-file-times file (- (float-time) 60))
+              (cl-letf (((symbol-function 'yes-or-no-p)
+                         (lambda (&rest _) (if inhibit-interaction (signal 'inhibited-interaction nil) (cl-incf prompts) nil))))
+                (let ((reply (romacs-agent-library-tests--request "action" "open" "id" id "fields" "position=1")))
+                  (should-not (library--request-done library--awaited))
+                  (romacs-agent-library-tests--finish-open)
+                  (should (zerop prompts))
+                  (should-error (funcall (cadr reply)) :type 'user-error)
+                  (should (equal (with-current-buffer buffer (buffer-string)) "A sample with edits")))
+                (library-open id "position=1" (lambda (opened _) (setq shown opened)))
+                (romacs-agent-library-tests--finish-open)
+                (should (> prompts 0))
+                (should (eq shown buffer))))
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer))))))
+
 (ert-deftest romacs-agent-library-cancel-owned-probe ()
   "A dropped MCP request cannot leave a late open or cancel another caller's."
   (romacs-agent-library-tests--catalog
