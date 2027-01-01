@@ -1,7 +1,7 @@
 //! Choose a streaming path for `insert-file-contents`. Return to the ordinary
 //! decoder when the bytes or coding system require more than a direct insert.
 use super::{checked_fixnum, Fault, Leaf, Value};
-use romacs_core::file_encoding::{SPECIAL_CR, SPECIAL_ISO, SPECIAL_NUL};
+use romacs_core::file_encoding::{SPECIAL_CR, SPECIAL_NUL};
 
 #[derive(Clone, Copy)]
 enum StreamKind {
@@ -18,9 +18,8 @@ fn stream_plan_undecided(
     inhibit_eol: bool,
 ) -> std::result::Result<Option<(StreamKind, Value)>, Fault> {
     let Some((is_ascii, has_lf)) = cx.file_piece_summary(bytes) else { return Ok(None) };
-    let (inhibit_nbd, inhibit_ied) = cx.coding_detection_inhibitors(attrs)?;
+    let (inhibit_nbd, _) = cx.coding_detection_inhibitors(attrs)?;
     let forbid = (if inhibit_nbd { 0 } else { SPECIAL_NUL })
-        | (if inhibit_ied { 0 } else { SPECIAL_ISO })
         | (if inhibit_eol { 0 } else { SPECIAL_CR });
     if is_ascii {
         if cx.vector_get(attrs, checked_fixnum(5)?)? == Value::NIL { return Ok(None); }
@@ -148,25 +147,7 @@ pub(super) fn text_as_read(cx: &mut Leaf<'_>, bytes: Value, coding: Value) -> st
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn streaming_write_region_and_undecided_round_trip_multi_chunk() {
-        let dir = std::env::temp_dir().join(format!("romacs-stream-rw-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("src.txt");
-        let out_unix = dir.join("out-unix.txt");
-        let out_dos = dir.join("out-dos.txt");
-        let out_bom = dir.join("out-bom.txt");
-        let out_raw = dir.join("out-raw.bin");
-
-        // > 96 KiB UTF-8 file spanning 3+ chunks with split multi-byte chars.
-        let mut payload = vec![b'a'; 32 * 1024 - 1];
-        payload.extend_from_slice("é\n".as_bytes());
-        payload.resize(64 * 1024 - 1, b'b');
-        payload.extend_from_slice("日\n".as_bytes());
-        payload.resize(96 * 1024 - 2, b'c');
-        payload.extend_from_slice("😀\n".as_bytes());
-        std::fs::write(&src, &payload).unwrap();
-
+    fn streaming_vm() -> crate::Vm {
         let mut vm = crate::Vm::new();
         vm.install_lisp_prelude().unwrap();
         vm.eval_source_raw(
@@ -179,7 +160,29 @@ mod tests {
                (defun format-decode (_format length &optional _visit) length))",
         )
         .unwrap();
+        vm
+    }
 
+    #[test]
+    fn streaming_write_region_and_undecided_round_trip_multi_chunk() {
+        let dir = std::env::temp_dir().join(format!("romacs-stream-rw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.txt");
+        let out_unix = dir.join("out-unix.txt");
+        let out_dos = dir.join("out-dos.txt");
+        let out_bom = dir.join("out-bom.txt");
+        let out_raw = dir.join("out-raw.bin");
+
+        // > 96 KiB UTF-8 file spanning 3+ chunks with split multi-byte chars.
+        let mut payload = vec![b'a'; 32 * 1024 - 1];
+        payload.extend_from_slice("é\n\x1b$B$\"\x1b(B".as_bytes());
+        payload.resize(64 * 1024 - 1, b'b');
+        payload.extend_from_slice("日\n".as_bytes());
+        payload.resize(96 * 1024 - 2, b'c');
+        payload.extend_from_slice("😀\n".as_bytes());
+        std::fs::write(&src, &payload).unwrap();
+
+        let mut vm = streaming_vm();
         let form = format!(
             "(with-temp-buffer
                (insert-file-contents {src:?} t)

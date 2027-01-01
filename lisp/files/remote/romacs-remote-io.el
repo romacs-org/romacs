@@ -49,14 +49,33 @@ CONTENTS are bytes, or text that was UTF-8."
 CONTENTS are bytes, or with UTF-8 the text of UTF-8 ones, which is right
 as it is unless CODING, the coding system asked for or nil, or a byte
 that takes part in detection says otherwise."
-  (cond ((and utf-8 (or (eq coding 'utf-8-unix)
-                        (and (memq coding '(nil undecided prefer-utf-8 utf-8))
-                             (not (string-search "\r" contents)) (not (string-search "\0" contents)))))
-         (cons contents 'utf-8-unix))
-        (t (let ((bytes (if (multibyte-string-p contents) (encode-coding-string contents 'utf-8-unix) contents)))
-             (if (or (eq coding 'no-conversion) (not enable-multibyte-characters)) (cons bytes coding)
-               (let ((text (decode-coding-string bytes (or coding 'undecided))))
-                 (cons text last-coding-system-used)))))))
+  (let ((system (or coding 'undecided)))
+    (if (and utf-8
+             (or (eq system 'utf-8-unix)
+                 (and (memq system '(undecided prefer-utf-8 utf-8))
+                      (not (string-search "\r" contents))
+                      (not (string-search "\0" contents))
+                      (or (eq system 'utf-8)
+                          (/= (length contents) (string-bytes contents))
+                          (not (string-search "\e" contents))))))
+        (cons contents 'utf-8-unix)
+      (let ((bytes (if (multibyte-string-p contents)
+                       (encode-coding-string contents 'utf-8-unix)
+                     contents)))
+        (cond
+         ((or (eq system 'no-conversion) (not enable-multibyte-characters))
+          (cons bytes coding))
+         ((eq (coding-system-type system) 'undecided)
+          (let ((text (let ((inhibit-iso-escape-detection t))
+                        (decode-coding-string bytes system))))
+            ;; The ASCII copy path skips both NUL and LF detection.
+            (cons text
+                  (if (and (eq last-coding-system-used 'undecided) (string-search "\e" bytes))
+                      (cond ((and (not inhibit-null-byte-detection) (string-search "\0" bytes)) 'no-conversion)
+                            ((and (not inhibit-eol-conversion) (string-search "\n" bytes)) 'undecided-unix)
+                            (t system))
+                    last-coding-system-used))))
+         (t (cons (decode-coding-string bytes system) last-coding-system-used)))))))
 
 (defun romacs-remote--visited-attributes (file)
   "Read fresh target attributes for FILE even when its link is cached."

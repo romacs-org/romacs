@@ -648,17 +648,29 @@ fn decode(cx: &mut Leaf<'_>, r: &[Value]) -> std::result::Result<Option<(Value, 
     // insert-file-contents sets only once the text is in (fileio.c:5171).
     let lcsu = cx.intern("last-coding-system-used");
     let old = cx.variable_or_nil("last-coding-system-used")?;
+    let (spec, attrs) = super::fileio::input_coding(cx, r[CODING])?;
+    let undecided = cx.vector_get(attrs, Value::expect_fixnum(3))? == cx.intern("undecided");
+    // Both the initial scan and decode_with (e.g. undecided-dos) detect.
+    // Restore the caller's flag even when the native pass quits or fails.
+    let restore = if undecided {
+        let inhibit = cx.intern("inhibit-iso-escape-detection");
+        let prior = cx.variable_value(inhibit)?.unwrap_or(Value::UNBOUND);
+        cx.store_variable(inhibit, Value::TRUE)?;
+        Some((inhibit, prior))
+    } else { None };
     // The text is decoded into a string before any of it goes in, so the
     // decode quits per pass. The change's hooks have run, as GNU's read,
     // which quits, runs after them (fileio.c prepare_to_modify_buffer).
-    let decoded = cx.quittable(|cx| decode_bytes(cx, r));
+    let decoded = cx.quittable(|cx| decode_bytes(cx, r, spec, attrs, undecided));
+    if let Some((inhibit, prior)) = restore { cx.store_variable(inhibit, prior)?; }
     cx.store_variable(lcsu, old)?;
     decoded
 }
 
-fn decode_bytes(cx: &mut Leaf<'_>, r: &[Value]) -> std::result::Result<Option<(Value, Value)>, Fault> {
+fn decode_bytes(
+    cx: &mut Leaf<'_>, r: &[Value], spec: Value, attrs: Value, undecided: bool,
+) -> std::result::Result<Option<(Value, Value)>, Fault> {
     let (bytes, coding) = (cx.file_chunks_into_string(r[BYTES]), r[CODING]);
-    let (spec, attrs) = super::fileio::input_coding(cx, coding)?;
     let octets = cx.string_view(bytes)?.bytes().to_vec();
     // detect_coding, then decode_coding_gap's ASCII optimization for a
     // system that detected nothing: check_ascii's EOL picks the subsidiary.
@@ -668,7 +680,7 @@ fn decode_bytes(cx: &mut Leaf<'_>, r: &[Value]) -> std::result::Result<Option<(V
         Some(found) => found,
         None => coding,
     };
-    if coding == r[CODING] && cx.vector_get(attrs, Value::expect_fixnum(3))? != cx.intern("undecided")
+    if coding == r[CODING] && !undecided
         && cx.kind(eols) == crate::prim::leaf::Kind::Vector
         && let Some(index) = cx.coding_ascii_eol(&octets, attrs)? {
         coding = cx.vector_get(eols, checked_fixnum(index)?)?;
