@@ -7032,6 +7032,16 @@ Return the entry as a string."
   "The `yank--read-clipboard' that a string was picked from, by the string.
 It goes on the kill ring once the string is in a byte buffer.")
 
+(defun yank--kills-with (new)
+  "The kill ring as it will be once NEW, the latest first, is published.
+A kill that `kill-ring-max' then drops is not one to offer."
+  (let ((kills kill-ring))
+    (dolist (kill (reverse new))
+      (unless (and kill-do-not-save-duplicates
+                   (equal-including-properties kill (car kills)))
+        (push kill kills)))
+    (if new (seq-take kills kill-ring-max) kills)))
+
 (defun yank--read-kill ()
   "Read a kill for `yank-from-kill-ring', as `read-from-kill-ring' does.
 For a byte buffer, which may refuse it, the kill ring stays as it is."
@@ -7043,7 +7053,7 @@ For a byte buffer, which may refuse it, the kill ring stays as it is."
              (new (car clipboard))
              (string (yank--read-from-kills
                       prompt
-                      (or (append new kill-ring) (error "Kill ring is empty"))
+                      (or (yank--kills-with new) (error "Kill ring is empty"))
                       (if new 0 (- (length kill-ring) (length kill-ring-yank-pointer))))))
         (when clipboard (puthash string clipboard yank--picked))
         string))))
@@ -7133,15 +7143,15 @@ beginning of the inserted text and mark at the end, like `yank' does.
 When called from Lisp, insert STRING like `insert-for-yank' does."
   (interactive (list (yank--read-kill) current-prefix-arg))
   (setq yank-window-start (window-start))
-  (if (not enable-multibyte-characters)
-      (let ((selection (romacs-take-selection 'yank-from-kill-ring))
-            (clipboard (gethash string yank--picked)))
-        (yank--insert-prepared (yank--prepare-in-place string selection) selection)
-        (when clipboard
-          (remhash string yank--picked)
-          (yank--publish-clipboard clipboard)))
-    (push-mark)
-    (insert-for-yank string))
+  ;; Forget it even if STRING is refused: `command-history' may keep STRING.
+  (let ((clipboard (prog1 (gethash string yank--picked)
+                     (remhash string yank--picked))))
+    (if (not enable-multibyte-characters)
+        (let ((selection (romacs-take-selection 'yank-from-kill-ring)))
+          (yank--insert-prepared (yank--prepare-in-place string selection) selection)
+          (when clipboard (yank--publish-clipboard clipboard)))
+      (push-mark)
+      (insert-for-yank string)))
   (when yank-from-kill-ring-rotate
     (let ((pos (seq-position kill-ring string)))
       (if pos

@@ -445,7 +445,8 @@ Until then new clipboard text is only offered, and no kill loses properties."
             (should (equal (byte-selection-tests--state) before))
             (should (eq kill-ring-yank-pointer pointer))
             (should (equal kill-ring '("QQ" "old")))
-            (should (equal romacs-clipboard-last-text "before")))
+            (should (equal romacs-clipboard-last-text "before"))
+            (should (= (hash-table-count yank--picked) 0)))
           (setq picked "old")
           (execute-kbd-macro "q")
           (should (equal (buffer-string) "aoldz"))
@@ -453,6 +454,27 @@ Until then new clipboard text is only offered, and no kill loses properties."
           (should (equal (car kill-ring-yank-pointer) "old"))
           (should (get-text-property 0 'button (nth 2 kill-ring)))
           (should (equal romacs-clipboard-last-text "α")))))))
+
+(ert-deftest byte-selection-picker-offers-what-the-ring-keeps ()
+  "A kill that new clipboard text pushes off a full kill ring is not offered.
+Yanked, it would be a new kill, and take the place of the clipboard text."
+  (dolist (case '((nil "α" ("α" "QQ")) (t "α" ("α" "QQ")) (t "QQ" ("QQ" "old"))))
+    (pcase-let ((`(,kill-do-not-save-duplicates ,text ,expected) case)
+                (offered nil) (cuts nil))
+      (byte-selection-tests--with-kills (list "QQ" "old")
+        (let ((kill-ring-max 2))
+          (setq interprogram-paste-function (lambda () text)
+                interprogram-cut-function (lambda (text) (push text cuts)))
+          (local-set-key "q" #'yank-from-kill-ring)
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_prompt table &rest _)
+                       (setq offered (all-completions "" table))
+                       (copy-sequence (car (last offered))))))
+            (execute-kbd-macro "q"))
+          (should (equal offered expected))
+          (should (equal kill-ring expected))
+          (should (equal (car kill-ring-yank-pointer) (cadr expected)))
+          (should-not cuts))))))
 
 (ert-deftest byte-selection-yank-makes-what-it-inserted-current ()
   "The kill ring turns to the kill that was inserted, and only then."

@@ -10,6 +10,7 @@ fn fixnum(value: Value) -> std::result::Result<i64, Fault> {
 defsubr! { name = "insert-char", gnu = "editfns.c:1444", effect = Global,
 fn insert_char(cx, character: Value; optional count: Value, inherit: Value) -> Next {
     super::str::character(character)?;
+    if count != Value::NIL { fixnum(count)?; }
     let args = [character, count, inherit];
     if super::insdel::selection_claimed(cx)? {
         let f = cx.intern("romacs--insert-char-replace");
