@@ -51,6 +51,30 @@
     (should-error (make-process :name "unknown" :command '("true") :coding coding)
                   :type 'coding-system-error)))
 
+(ert-deftest subprocess-child-keeps-ascii-arguments-verbatim ()
+  (let* ((arg (string-to-multibyte "a\nb"))
+         (command (list "test" arg "=" (string-to-unibyte arg))))
+    (dolist (coding '(utf-16le-unix utf-8-dos))
+      (let ((child (make-process :name "argv" :command command :connection-type 'pipe
+                                 :coding coding :noquery t)))
+        (unwind-protect
+            (progn
+              (with-timeout (5 (ert-fail "Child did not exit"))
+                (while (process-live-p child) (accept-process-output child 0.05)))
+              (should (zerop (process-exit-status child))))
+          (delete-process child))))))
+
+(ert-deftest subprocess-call-keeps-ascii-arguments-verbatim ()
+  (let ((arg (string-to-multibyte "a\nb"))
+        (subprocess-tests--lookups nil)
+        (process-coding-system-alist '(("printf" . subprocess-tests--coding)))
+        (coding-system-for-read 'binary))
+    (dolist (coding-system-for-write '(nil utf-8-dos))
+      (with-temp-buffer
+        (should (zerop (call-process "printf" nil t nil "%s" arg)))
+        (should (equal (buffer-string) arg))
+        (should-not subprocess-tests--lookups)))))
+
 (ert-deftest subprocess-call-shares-the-argument-lookup-with-the-output-buffer ()
   (with-temp-buffer
     (let ((subprocess-tests--lookups nil)

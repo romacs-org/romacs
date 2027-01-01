@@ -603,8 +603,9 @@ time for keys, timers and redisplay between rounds."
 SYSTEMS is t until `find-operation-coding-system' sees ALL-ARGS."
   (let ((systems t) must-encode coding)
     (when args
-      (dolist (arg args) (or (stringp arg) (signal 'wrong-type-argument (list 'stringp arg))))
-      (dolist (arg args) (when (multibyte-string-p arg) (setq must-encode t)))
+      (dolist (arg args)
+        (or (stringp arg) (signal 'wrong-type-argument (list 'stringp arg)))
+        (when (romacs--process-argument-needs-encoding-p arg) (setq must-encode t)))
       (setq coding (cond (coding-system-for-write)
                          ((not must-encode) 'raw-text)
                          (t (setq systems (apply #'find-operation-coding-system 'call-process all-args))
@@ -644,7 +645,9 @@ A nil ERROR-FILE discards standard error, t sends it with standard output."
   (let* ((path (romacs--find-program program))
          (argv (list (romacs--encode-file (romacs--remove-slash-colon path)))))
     (dolist (arg args)
-      (push (if (and coding (multibyte-string-p arg)) (encode-coding-string arg coding t) arg)
+      (push (if (and coding (romacs--process-argument-needs-encoding-p arg))
+                (encode-coding-string arg coding t)
+              arg)
             argv))
     (nreverse argv)))
 
