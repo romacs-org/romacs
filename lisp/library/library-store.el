@@ -306,7 +306,9 @@ It has :id, :path, :title, :type, a symbol or nil, :year, :source, :tags,
 
 (defun library--item-or-lose (id-or-path)
   "`library-item' of ID-OR-PATH, which must be one."
-  (or (library-item id-or-path) (user-error "The Library has no item %s. Use add first" id-or-path)))
+  (or (library-item id-or-path)
+      (user-error "The Library has no item %s%s" id-or-path
+                  (if (file-name-absolute-p id-or-path) ". Use add first" ""))))
 
 (defun library-continue (limit)
   "The LIMIT items opened last, the last first, but for those done."
