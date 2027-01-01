@@ -467,6 +467,11 @@ A show, or another item of many parts, opens on the page of those."
   (library-done id undo)
   (library-ui--changed id))
 
+(defun library-ui--check-tags (tags)
+  "Require nonblank TAGS before changing any item."
+  (when (or (null tags) (seq-some (lambda (tag) (string-empty-p (library-query-tag tag))) tags))
+    (user-error "Give nonblank tags to add or remove")))
+
 ;;;###autoload
 (defun library-ui-tag (id &optional add remove)
   "Add or remove personal tags on one item by ID or path.
@@ -476,9 +481,7 @@ Only tags added by hand can be removed."
                  (list id (split-string (read-string "Add tags (space-separated): ") nil t)
                        (and own (split-string (read-string (format "Remove tags (of %s): " (string-join own " "))) nil t))))
                library-ui-mode)
-  (let ((tags (append add remove)))
-    (when (or (null tags) (seq-some (lambda (tag) (string-empty-p (library-query-tag tag))) tags))
-      (user-error "Give nonblank tags to add or remove")))
+  (library-ui--check-tags (append add remove))
   (let ((id (library-tag id add remove)))
     (library-ui--changed id)
     (library-get id)))
@@ -499,6 +502,7 @@ music, manual, web, video or a type of your own."
                                                           library-types))))
                        (unless (string-empty-p type) (intern type))))
                library-ui-mode)
+  (when tags (library-ui--check-tags tags))
   (let ((id (library-add path title :type type :tags tags :year year :author author)))
     (library-ui--changed)
     (library-get id)))

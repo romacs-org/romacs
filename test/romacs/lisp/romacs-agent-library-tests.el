@@ -157,6 +157,9 @@
                               "action" "tag" "id" "/missing.pdf" "add" ["old"]) :type 'user-error)))
       (should (string-search "Use add" (error-message-string err))))
     (should-error (romacs-agent-library-tests--answer "action" "add" "path" "  " "title" "Blank") :type 'user-error)
+    (should-error (romacs-agent-library-tests--answer
+                   "action" "add" "path" "New" "title" "New" "tags" ["old" " "]) :type 'user-error)
+    (should-not (library-item "New"))
     (let* ((book (romacs-agent-library-tests--answer
                   "action" "add" "path" "Gray Atlas" "title" "Title"
                   "type" "book" "tags" ["old"] "author" "Smith" "year" 2014))
@@ -178,6 +181,8 @@
 (ert-deftest romacs-agent-library-search-resumes-after-sparse-slice ()
   "No early EOF on an empty slice, and no skipped hit on the next page."
   (romacs-agent-library-tests--catalog
+    (dolist (limit '(0 51))
+      (should-error (romacs-agent-library-tests--request "action" "search" "limit" limit) :type 'user-error))
     (library-add "first" "Absent")
     (let* ((id (library-add "a" "Found" :type 'book :place '((page . 7))))
            (_ (library-add "b" "Found" :type 'book))
@@ -189,6 +194,8 @@
       (should (equal "a" (gethash "path" item)))
       (should (equal id (gethash "id" item)))
       (should (equal "p. 7" (gethash "place" item)))
+      (let ((entry (romacs-agent-library-tests--answer "action" "get" "id" id)))
+        (should (string-search (concat "library:" id "::page=7") (gethash "link" entry))))
       (should (string-search (concat "[[library:" id) (gethash "link" item)))
       (should (equal "b" (gethash "path" (aref (gethash "items" next) 0))))
       (should-not (gethash "next" next)))))
