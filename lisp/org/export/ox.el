@@ -7474,7 +7474,7 @@ and `org-export-to-file' for more specialized functions."
                     (apply #'org-element--restore-copy ',copy-args)
                     (restore-buffer-modified-p nil)
                     ;; Sexp to evaluate in the buffer.
-                    (print ,body)))
+                    (let ((org-output--notes 'stream)) (print ,body))))
          nil temp-file nil 'silent))
       ;; Start external process.
       (let* ((process-connection-type nil)
@@ -7498,11 +7498,11 @@ and `org-export-to-file' for more specialized functions."
           (set-process-sentinel
            process
            (lambda (p _status)
-             (when (eq (process-status p) 'exit)
+             (when (memq (process-status p) '(exit signal))
                (let* ((proc-buffer (process-buffer p))
                       (notes (org-output-notes-in proc-buffer)))
                  (unwind-protect
-                     (if (zerop (process-exit-status p))
+                     (if (and (eq (process-status p) 'exit) (zerop (process-exit-status p)))
                          (unwind-protect
                              (let ((results
                                     (with-current-buffer proc-buffer

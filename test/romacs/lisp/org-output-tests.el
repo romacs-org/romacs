@@ -12,6 +12,7 @@
 (require 'ob-haskell)
 (require 'ox-org)
 
+(defvar org-output-tests-failure nil)
 (defvar org-output-tests-notes nil "Lists of lines reported, newest first.")
 
 (defmacro org-output-tests-with (&rest body)
@@ -20,8 +21,10 @@
   `(let* ((default-directory (file-name-as-directory (make-temp-file "org-output" t)))
           (org-publish-timestamp-directory (expand-file-name "stamps/"))
           (org-publish-cache nil) (org-export-stack-contents nil)
-          (make-backup-files nil) (org-output-tests-notes nil)
-          (report (lambda (notes &optional _failure) (when notes (push notes org-output-tests-notes)))))
+          (make-backup-files nil) (org-output-tests-notes nil) (org-output-tests-failure nil)
+          (report (lambda (notes &optional failure)
+                    (setq org-output-tests-failure failure)
+                    (when notes (push notes org-output-tests-notes)))))
      (advice-add 'org-output-report :before report)
      (unwind-protect
          (with-environment-variables (("XDG_STATE_HOME" (expand-file-name "state")))
@@ -47,6 +50,7 @@
 
 (defun org-output-tests-wait ()
   (let ((process (nth 2 (car org-export-stack-contents))))
+    (process-send-eof process)
     (while (process-live-p process) (accept-process-output process 0.1))
     (accept-process-output process 0.1)))
 
@@ -189,17 +193,45 @@
           (should-not (equal file (org-output-tests-get file)))
           (should (member file (org-output-tests-kept))))))))
 
+(ert-deftest org-output-async-displayed-buffer-uses-chosen-name-and-returns-calendars ()
+  (org-output-tests-with
+    (setq-local org-display--active t)
+    (let ((user-init-file nil) (org-export-async-init-file nil)
+          (org-agenda-files (list buffer-file-name)))
+      (write-region nil nil buffer-file-name nil 'silent)
+      (let ((buffer-file-name nil))
+        (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) (expand-file-name "chosen.odt"))))
+          (org-odt-export-to-odt t))
+        (org-output-tests-wait)
+        (should (file-exists-p "chosen.odt")))
+      (org-icalendar-export-agenda-files t)
+      (org-output-tests-wait)
+      (should (equal (caar org-export-stack-contents) (expand-file-name "paper.ics")))
+      (should (string-search "BEGIN:VCALENDAR" (org-output-tests-get "paper.ics"))))))
+
 (ert-deftest org-output-async-failure-still-reports ()
   (org-output-tests-with
-    (setq-local org-export-async-init-file (expand-file-name "init.el"))
+    (setq-local org-display--active t org-export-async-init-file (expand-file-name "init.el"))
     (org-output-tests-put org-export-async-init-file
-                          "(require 'ox-latex) (setq org-latex-pdf-process '(\"false\"))")
+                          "(setq org-latex-pdf-process '(\"false\"))
+                           (add-hook 'org-export-before-processing-hook
+                             (lambda (_) (when org-display--active (error \"Inherited display state\"))))")
     (org-output-tests-put "paper.tex" "manual")
-    (org-latex-export-to-pdf t)
+    (let ((org-export-coding-system 'utf-8-dos)) (org-latex-export-to-pdf t))
     (org-output-tests-wait)
-    (should (string-search "Heading" (org-output-tests-get "paper.tex")))
+    (should (string-search "exited abnormally" org-output-tests-failure))
+    (with-temp-buffer
+      (insert-file-contents-literally "paper.tex")
+      (should (string-search "\r\n" (buffer-string))))
     (should (equal '("manual") (org-output-tests-kept)))
     (should (equal '(1) (mapcar #'length org-output-tests-notes)))))
+
+(ert-deftest org-output-refuses-a-corrupt-copy ()
+  (org-output-tests-with
+    (org-output-tests-put "paper.tex" "manual")
+    (cl-letf (((symbol-function 'copy-file) (lambda (_from to &rest _) (org-output-tests-put to "broken"))))
+      (should-error (org-latex-export-to-latex))
+      (should (equal "manual" (org-output-tests-get "paper.tex"))))))
 
 (ert-deftest org-output-without-state-never-replaces ()
   (org-output-tests-with

@@ -12,7 +12,7 @@
 (declare-function romacs-layer-notify "romacs-layer" (text &optional kind))
 
 (defvar org-output--notes 'none
-  "What the running command replaced, a line each, or `none' outside one.")
+  "Replacement notes, `none' outside a command or `stream' in an async child.")
 
 (defun org-output--path (name)
   "Return the path of NAME in Org's output state, making its directory."
@@ -84,7 +84,9 @@ Read large local files together outside the VM where GNU cksum is available."
   "Note COPY if FILE changed, otherwise drop it."
   (if (equal before after)
       (when copy (delete-directory (file-name-directory copy) t))
-    (when copy (push (format "Org replaced %s, earlier version in %s" file copy) org-output--notes))
+    (when copy
+      (let ((note (format "Org replaced %s, earlier version in %s" file copy)))
+        (if (eq org-output--notes 'stream) (message "%s" note) (push note org-output--notes))))
     (when after
       (with-demoted-errors "Cannot remember Org output: %S"
         (write-region "" nil (org-output--marker file after) nil 'silent)))))
