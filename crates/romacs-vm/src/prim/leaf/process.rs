@@ -5,7 +5,7 @@
 use super::{Fault, Leaf, Value, Vm, data};
 use romacs_store::Bias;
 use crate::annotations::Marker;
-use crate::lstring::StrView;
+use crate::lstring::{BYTE8_OFFSET, StrView};
 use crate::names::key_of;
 use crate::prim::Out;
 use crate::subprocess::{self as sp, Channel, Process, Slot, Writer};
@@ -432,14 +432,18 @@ impl Leaf<'_> {
         Fault::Signal(self.intern(condition), data)
     }
 
+    /// PROC's name for an error message (`shown_name`).
+    pub(super) fn process_shown_name(&self, proc: Value) -> Result<String> {
+        let name = self.process(proc)?.get(Slot::Name);
+        self.string_ref(name).map(shown_name).ok_or_else(|| Fault::Wrong("stringp", name))
+    }
     /// The pid of a live real process (`process_send_signal`'s checks).
     fn signal_target(&mut self, proc: Value) -> Result<()> {
-        let name = self.process(proc)?.get(Slot::Name);
+        self.process(proc)?;
         let real = self.process_type_is(proc, "real");
         if real && self.process_infd(proc) { return Ok(()); }
         let problem = if real { "not active" } else { "not a subprocess" };
-        // Only the message needs the name as text, which a raw-byte name is not.
-        Err(Fault::Error(format!("Process {} is {problem}", self.string_text(name)?)))
+        Err(Fault::Error(format!("Process {} is {problem}", self.process_shown_name(proc)?)))
     }
     /// `process_send_signal`. `CURRENT_GROUP` is nil, t or `lambda`. Returns t
     /// when SIGCONT made the status `run` (the caller runs `status_notify`).
@@ -521,6 +525,18 @@ impl Leaf<'_> {
 /// same in either representation, and other unibyte names are never text.
 fn name_key(name: StrView<'_>) -> Cow<'_, [u8]> {
     key_of(name.bytes, name.multibyte)
+}
+
+/// A process name as message text: a raw byte as `\NNN`, and a character
+/// beyond Unicode as U+FFFD.
+fn shown_name(name: StrView<'_>) -> String {
+    name.chars().map(|code| {
+        let byte = if name.multibyte { code.checked_sub(BYTE8_OFFSET) } else { Some(code) };
+        match byte {
+            Some(byte @ 0x80..) => format!("\\{byte:03o}"),
+            _ => char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER).to_string(),
+        }
+    }).collect()
 }
 
 /// Parse a canonical `<N>` suffix (`N >= 1`, no leading zeros or sign).
@@ -675,6 +691,32 @@ mod tests {
                 (delete-process (get-process "é"))
                 (list names found after kept (get-process "é")))))"#).and_then(crate::Local::display);
         assert_eq!(result.as_deref(), Ok("((t t) (t t) (signal run) (nil t) nil)"));
+    }
+
+    /// A pty process with a raw-byte name takes input and its terminal's
+    /// interrupt. Once it is gone, errors name it with its bytes in octal.
+    #[test]
+    fn a_raw_byte_name_is_text_only_in_error_messages() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let result = vm.eval_source(r#"(let* ((out "") (name (unibyte-string 195 169))
+              (failure (lambda (f &rest args) (condition-case e (apply f args) (error (error-message-string e)))))
+              (p (make-process :name name :connection-type 'pty :noquery t :command '("/bin/cat")
+                   :filter (lambda (_p s) (setq out (concat out s)))))
+              (pipe (make-pipe-process :name (unibyte-string 255) :noquery t))
+              (tries 0))
+            (process-send-string p "hi\n")
+            (while (and (not (string-match "hi" out)) (< (setq tries (1+ tries)) 100)) (accept-process-output p 0.1))
+            (interrupt-process p t)
+            (while (and (eq (process-status p) 'run) (< (setq tries (1+ tries)) 200)) (accept-process-output p 0.1))
+            (let ((ended (list (and (string-match "hi" out) t) (process-status p) (process-exit-status p))))
+              (delete-process p)
+              (prog1 (list ended
+                       (equal (funcall failure 'interrupt-process p) "Process \\303\\251 is not active")
+                       (string-prefix-p "Process \\303\\251 not running: " (funcall failure 'process-send-string p "x"))
+                       (equal (funcall failure 'interrupt-process pipe) "Process \\377 is not a subprocess"))
+                (delete-process pipe))))"#).and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok("((t signal 2) t t t)"));
     }
 
     /// Each of the two takes its own suffixes, and ASCII is one name in
