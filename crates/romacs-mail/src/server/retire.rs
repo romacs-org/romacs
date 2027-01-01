@@ -101,17 +101,13 @@ pub(super) struct Session {
 }
 
 /// Take nothing new from `sessions` and wait until they have their answers.
-fn answer_all(sessions: Vec<Session>) {
-    for session in &sessions {
+fn answer_all(sessions: &[Session]) {
+    for session in sessions {
         let _ = session.stream.shutdown(Shutdown::Read);
     }
     let end = Instant::now() + UNREAD_GRACE;
     while Instant::now() < end && sessions.iter().any(|s| !s.thread.is_finished()) {
         thread::sleep(POLL);
-    }
-    for session in sessions {
-        hang_up(&session.stream);
-        let _ = session.thread.join();
     }
 }
 
@@ -137,7 +133,13 @@ impl ServerHandle {
         let sessions = self.accept_thread.join().unwrap_or_default();
         let _ = std::fs::remove_file(&shared.paths.socket_path);
         if answer {
-            answer_all(sessions);
+            answer_all(&sessions);
+        }
+        for session in &sessions {
+            hang_up(&session.stream);
+        }
+        for session in sessions {
+            let _ = session.thread.join();
         }
         shared.shutdown.store(true, Ordering::SeqCst);
         let _ = shared.writer_tx.send(WriteCmd::Shutdown);

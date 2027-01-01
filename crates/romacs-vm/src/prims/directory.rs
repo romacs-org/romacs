@@ -7,7 +7,7 @@
 use super::filename::Filter;
 use super::{Fault, Leaf, Next, Step, Value};
 use super::file_error::io_fault;
-use super::savejourney::{Attributes, attribute_list, attributes_read, read_attributes};
+use super::savejourney::{Attributes, ListingNames, attribute_list, attributes_read, read_attributes};
 use romacs_regex as regex;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -49,7 +49,8 @@ trait Scan {
     fn stopped(&self) -> bool;
     /// What a listing's batch ends for: a quit this scan polls for.
     fn quit(&self) -> NativeStop;
-    fn poll(&mut self, seen: usize) -> Result<(), Failed<Self::Error>>;
+    fn poll(&mut self) -> Result<(), Failed<Self::Error>>;
+    fn poll_row(&mut self, _: usize) -> Result<(), Failed<Self::Error>> { self.poll() }
     fn matches(&mut self, name: &[u8]) -> Result<bool, Self::Error>;
 }
 
@@ -67,7 +68,7 @@ impl Scan for Worker<'_> {
     type Error = GaveUp;
     fn stopped(&self) -> bool { (self.stop)() }
     fn quit(&self) -> NativeStop { NativeStop::never() }
-    fn poll(&mut self, _: usize) -> Result<(), Failed<GaveUp>> {
+    fn poll(&mut self) -> Result<(), Failed<GaveUp>> {
         if self.stopped() { Err(Failed::Stopped) } else { Ok(()) }
     }
     fn matches(&mut self, name: &[u8]) -> Result<bool, GaveUp> {
@@ -95,8 +96,9 @@ impl Scan for InPlace<'_, '_> {
     type Error = Fault;
     fn stopped(&self) -> bool { false }
     fn quit(&self) -> NativeStop { self.cx.native_stop() }
-    fn poll(&mut self, seen: usize) -> Result<(), Failed<Fault>> {
-        if seen.is_multiple_of(POLL) { self.cx.native_poll().map_err(Failed::Own) } else { Ok(()) }
+    fn poll(&mut self) -> Result<(), Failed<Fault>> { self.cx.native_poll().map_err(Failed::Own) }
+    fn poll_row(&mut self, seen: usize) -> Result<(), Failed<Fault>> {
+        if seen.is_multiple_of(POLL) { self.poll() } else { Ok(()) }
     }
     fn matches(&mut self, name: &[u8]) -> Result<bool, Fault> {
         if self.pattern == Value::NIL { return Ok(true); }
@@ -121,7 +123,7 @@ impl Listing {
         let entries = crate::host::read_dir(&self.path).map_err(Failed::Open)?.at_least(self.limit.saturating_sub(1), scan.quit());
         let dots = [OsString::from("."), OsString::from("..")].into_iter().map(Ok);
         for (seen, raw) in dots.chain(entries.map(|entry| entry.map(|e| e.file_name()))).enumerate() {
-            scan.poll(seen)?;
+            scan.poll_row(seen)?;
             let raw = raw.map_err(Failed::Read)?;
             // DECODE_FILE: a name that is not UTF-8 keeps its bytes as
             // raw-byte characters.
@@ -141,9 +143,12 @@ impl Listing {
             self.hits.sort_by_cached_key(|entry| std::cmp::Reverse(crate::lstring::chars_of(&entry.name, true).collect::<Vec<_>>()));
         }
         let Some(named) = self.named else { return Ok(self) };
+        let mut accounts = ListingNames::default();
         for (seen, entry) in self.hits.iter_mut().enumerate() {
-            scan.poll(seen)?;
-            entry.attributes = read_attributes(&self.path.join(&entry.raw), named, &|| scan.stopped()).map(Box::new);
+            scan.poll_row(seen)?;
+            let Some(mut row) = Attributes::read(&self.path.join(&entry.raw)) else { continue };
+            if named { row.resolve(Some(&mut accounts), || scan.poll())?; }
+            entry.attributes = Some(Box::new(row));
         }
         Ok(self)
     }
@@ -493,6 +498,37 @@ pub(super) mod wait_tests {
                 assert_eq!(asked, if each { pressed } else { read }, "{call}, C-g during entry {pressed}");
             }
         }
+    }
+
+    /// A quit during user lookup must reach the scan before it asks for
+    /// the group. The first result poll would otherwise hide the delay.
+    #[test]
+    fn a_quit_in_place_during_user_lookup_prevents_group_lookup() -> std::io::Result<()> {
+        use crate::host::{Since, as_evaluator, blocking_now, take_blocked_by};
+        use crate::quit::query_polls;
+        fn teardown() {
+            if blocking_now().is_some_and(|call| call.api == "getpwuid") {
+                // Trigger the single probe armed by query_polls::press.
+                assert!(super::NativeStop::never().due());
+            }
+        }
+
+        let dir = tempfile::tempdir()?;
+        let mut vm = vm();
+        // COUNT takes just the synthetic dot, so no directory read probes for quit.
+        let form = format!("(length (directory-files-and-attributes {:?} nil nil nil 'string 1))", dir.path());
+        let (answer, calls) = as_evaluator(Some(teardown), || {
+            let _ = take_blocked_by(Since::Take);
+            let (answer, _) = query_polls::press(&vm.quit_signal(), 1, || {
+                text(&mut vm, &format!("(condition-case nil {form} (quit 'quit))"))
+            });
+            (answer, take_blocked_by(Since::Take))
+        });
+        assert_eq!(answer, "quit");
+        let count = |api| calls.iter().filter(|t| t.api == api).map(|t| t.calls).sum::<u64>();
+        assert_eq!([count("getpwuid"), count("getgrgid")], [1, 0]);
+        assert_eq!(text(&mut vm, &form), "1");
+        Ok(())
     }
 
     #[test]

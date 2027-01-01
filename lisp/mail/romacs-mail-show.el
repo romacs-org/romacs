@@ -352,10 +352,8 @@ stay where they were in their own message while it is there."
   "Request this message or the thread by its known members."
   (if romacs-mail-show--message-id
       (romacs-agent-rpc-object "message" romacs-mail-show--message-id)
-    (let ((names (delete-dups `(,romacs-mail-show--thread-id
-                                ,@(mapcar #'romacs-mail-name romacs-mail-show--messages)
-                                ,@(when-let* ((row (plist-get (cdr (romacs-desktop-view-recipe)) :row))) (list row))))))
-      (romacs-agent-rpc-object "thread" (if (cdr names) (vconcat names) (car names))))))
+    (romacs-agent-rpc-object
+     "thread" (romacs-mail-desktop-thread-names romacs-mail-show--thread-id romacs-mail-show--messages))))
 
 (defun romacs-mail-show--fetch (&optional mark-read)
   "Ask for this view's mail.  MARK-READ begins a visit that a refresh can finish."

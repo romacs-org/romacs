@@ -30,6 +30,16 @@ fn invalid_match_range(start: usize, end: usize) -> Fault {
     }
 }
 
+/// Convert before interpreting backslashes so a text character can never
+/// alias an escape or a group number through its low byte.
+fn replacement_codes(view: crate::lstring::StrView<'_>, multibyte: bool) -> std::result::Result<Vec<u32>, Fault> {
+    if view.is_multibyte() == multibyte { return Ok(view.chars().collect()); }
+    if multibyte {
+        return Ok(view.bytes().iter().copied().map(romacs_regex::emacs_char::unibyte_to_char).collect());
+    }
+    view.chars().map(|c| crate::insdel::text_octet(c).map(u32::from).map_err(Fault::Error)).collect()
+}
+
 impl Leaf<'_> {
     /// The registers of match group N, if it matched.
     pub(crate) fn match_group(&self, n: usize) -> Option<(usize, usize)> {
@@ -157,13 +167,8 @@ impl Leaf<'_> {
         if literal != Value::NIL || !replacement.bytes.contains(&b'\\') {
             return Ok((sub, start, end, case, newtext));
         }
-        let index = self.vm.buffer_index().map_err(Fault::Error)?;
-        let multibyte = matches!(self.vm.objects[index], data::Object::Buffer(_));
-        // Each character of NEWTEXT as the buffer holds it (copy_text's
-        // conversion): a unibyte buffer holds bytes.
-        let as_buffer = |c: u32| if multibyte { if !replacement.multibyte && c >= 128 { c + crate::lstring::BYTE8_OFFSET } else { c } }
-            else if c >= crate::lstring::BYTE8_OFFSET { c - crate::lstring::BYTE8_OFFSET } else { c & 0xff };
-        let chars: Vec<u32> = replacement.chars().map(as_buffer).collect();
+        let multibyte = self.buffer_multibyte()?;
+        let chars = replacement_codes(replacement.view(), multibyte)?;
         let register_count = self.vm.mutator.regexp.groups.len();
         let mut out = Vec::with_capacity(chars.len());
         let mut i = 0;
@@ -194,7 +199,9 @@ impl Leaf<'_> {
                 bytes.extend_from_slice(&encoded[..n]);
             }
             bytes
-        } else { out.into_iter().map(|c| c.to_le_bytes()[0]).collect() };
+        } else {
+            out.into_iter().map(crate::insdel::integer_octet).collect::<crate::Result<_>>().map_err(Fault::Error)?
+        };
         Ok((sub, start, end, case, self.make_string(bytes, multibyte)))
     }
 

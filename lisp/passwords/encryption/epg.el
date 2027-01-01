@@ -1811,14 +1811,14 @@ If RECIPIENTS is nil, it performs symmetric encryption."
   (let ((input-file
 	 (unless (or (not sign)
 		     (eq (epg-context-protocol context) 'CMS))
-	   (make-temp-file "epg-input")))
-	(coding-system-for-write 'binary))
+	   (make-temp-file "epg-input"))))
     (unwind-protect
 	(progn
 	  (setf (epg-context-output-file context)
                 (make-temp-file "epg-output"))
-	  (if input-file
-	      (write-region plain nil input-file nil 'quiet))
+	  (when input-file
+	    (let ((coding-system-for-write 'binary))
+	      (write-region plain nil input-file nil 'quiet)))
 	  (epg-start-encrypt context
 			     (if input-file
 				 (epg-make-data-from-file input-file)

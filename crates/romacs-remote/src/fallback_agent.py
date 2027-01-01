@@ -10,6 +10,8 @@ FLAG_DEFLATE = 1
 MAX_FRAME = 16 * 1024 * 1024
 PROC_WINDOW = 1024 * 1024
 COMPRESS_THRESH = 65536
+SEARCHED_BYTES = 4 * 1024 * 1024  # a longer file is not searched
+BINARY_PROBE = 512  # a NUL this early tells a binary file
 VC_MARKERS = ((".git", "Git"), (".hg", "Hg"), (".svn", "SVN"), (".bzr", "Bzr"))
 
 _write_lock = threading.Lock()
@@ -508,6 +510,22 @@ def _go_on(cancel_ev):
         raise _Cancelled
 
 
+def _read_text(f):
+    """What the unbuffered F holds, or None if it is binary or too long to search.
+    Of a binary file no more is read than tells it."""
+    raw = bytearray()
+    while len(raw) <= SEARCHED_BYTES:
+        probing = len(raw) < BINARY_PROBE
+        most = BINARY_PROBE if probing else SEARCHED_BYTES + 1
+        more = f.read(min(256 * 1024, most - len(raw)))
+        if not more:
+            return raw
+        if probing and b"\x00" in more:
+            return None
+        raw += more
+    return None
+
+
 def _handle_grep(root, pattern, ci, max_matches, cancel_ev):
     needle = pattern.lower() if ci else pattern
     matches = []
@@ -519,11 +537,11 @@ def _handle_grep(root, pattern, ci, max_matches, cancel_ev):
             full = os.path.join(dp, fn)
             try:
                 st = os.lstat(full)
-                if not stat.S_ISREG(st.st_mode) or st.st_size > 4 * 1024 * 1024:
+                if not stat.S_ISREG(st.st_mode) or st.st_size > SEARCHED_BYTES:
                     continue
-                with open(full, "rb") as f:
-                    raw = f.read()
-                if b"\x00" in raw[:512]:
+                with open(full, "rb", buffering=0) as f:
+                    raw = _read_text(f)
+                if raw is None:
                     continue
                 text = raw.decode("utf-8", errors="ignore")
             except OSError:

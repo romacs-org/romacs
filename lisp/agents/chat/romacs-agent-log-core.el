@@ -445,16 +445,16 @@ the oldest first, `romacs-agent-log-ask's."
 
 (defun romacs-agent-log--sealed (text)
   "Read-only Unicode copy of TEXT with the transcript's keys and no sticky tail."
-  (let* ((raw-byte "[\x3fff80-\x3fffff]")
-         (text (if (not (string-match-p raw-byte text)) (copy-sequence text)
-                 (replace-regexp-in-string raw-byte
-                                           (lambda (byte) (apply #'propertize "�" (text-properties-at 0 byte))) text))))
+  ;; Only raw bytes shrink from two bytes in multibyte text to one as octets.
+  (let ((last-coding-system-used nil) (position 0) (size (string-bytes (string-to-multibyte text))))
+    (setq text (if (= size (length (encode-coding-string text 'utf-8-unix))) (copy-sequence text)
+                 (replace-regexp-in-string "[\x3fff80-\x3fffff]"
+                                           (lambda (byte) (apply #'propertize "�" (text-properties-at 0 byte))) text)))
     (add-text-properties 0 (length text) '(read-only t front-sticky (read-only) rear-nonsticky t) text)
-    (let ((position 0))
-      (while (setq position (text-property-any position (length text) 'keymap nil text))
-        (let ((end (next-single-property-change position 'keymap text (length text))))
-          (put-text-property position end 'keymap (or romacs-agent-log--text-map romacs-agent-log-transcript-map) text)
-          (setq position end))))
+    (while (setq position (text-property-any position (length text) 'keymap nil text))
+      (let ((end (next-single-property-change position 'keymap text (length text))))
+        (put-text-property position end 'keymap (or romacs-agent-log--text-map romacs-agent-log-transcript-map) text)
+        (setq position end)))
     text))
 
 (defun romacs-agent-log--shift-undo-entry (entry start delta)

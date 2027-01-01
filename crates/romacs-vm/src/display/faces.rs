@@ -1,12 +1,13 @@
 //! Face tables, face realization from Lisp lface vectors, and attribute
 //! conversion to layout `Face` values.
-use crate::{Result, Value, Vm, data::{self, Object}};
+use crate::{NameMap, Result, Value, Vm, data::{self, Object}};
 use romacs_face::{
     Attribute, BoundedDatum, FaceDef, LispGraph, LiveView, NodeView,
     Slot as FaceSlot, Value as FaceValue,
 };
 use romacs_display_protocol::px;
 use romacs_layout_input::{Face, FaceHandle, Faces};
+use rustc_hash::FxHashMap;
 
 mod attributes;
 mod overlays;
@@ -14,6 +15,7 @@ mod tables;
 pub(super) use overlays::FaceOverlay;
 pub(crate) use overlays::OverlayCursor;
 pub(crate) use tables::{TableRef, Tables};
+use tables::LayeredCache;
 pub(super) use attributes::face_of_attrs;
 
 /// Measurements shared by windows with the same realised face table.
@@ -45,19 +47,19 @@ pub(crate) struct FaceTable {
     pub(super) faces: std::cell::RefCell<Vec<Face>>,
     /// Each name asked for: its handle, or None for no such face.
     // CELL(Plain)
-    index: std::cell::RefCell<std::collections::HashMap<String, Option<u32>>>,
+    index: std::cell::RefCell<NameMap<String, Option<u32>>>,
     /// Each band's face asked for, then each name shown over it: its handle.
     // CELL(Plain)
-    over: std::cell::RefCell<std::collections::HashMap<String, std::collections::HashMap<String, Option<u32>>>>,
+    over: std::cell::RefCell<NameMap<String, NameMap<String, Option<u32>>>>,
     /// The faces merged for text, by content: windows share one index
     /// space, since a band's handle outlives the window text it came with.
     // CELL(Plain)
-    merged: std::cell::RefCell<std::collections::HashMap<u64, Vec<u32>>>,
+    merged: std::cell::RefCell<FxHashMap<u64, Vec<u32>>>,
     /// The faces of the face reference lists text and overlays show, by
     /// the lists as data (`Vm::known_face`), for a query, which cannot
     /// make a face.
     // CELL(Plain)
-    layered: std::cell::RefCell<std::collections::HashMap<String, u32>>,
+    layered: std::cell::RefCell<LayeredCache>,
     /// The definitions and the buffer's `face-remapping-alist` its faces
     /// realize through (xfaces.c `lookup_basic_face`, `get_lface_attributes`).
     // CELL(Plain)
@@ -77,7 +79,7 @@ pub(crate) struct FaceTable {
     /// by window id (`Tables::note_shown`), and their sum: it keeps room for
     /// twice that (`DisplayState::table_serves`), which falls as their text leaves view.
     // CELL(Plain)
-    shown: std::cell::RefCell<(std::collections::HashMap<u64, usize>, usize)>,
+    shown: std::cell::RefCell<(FxHashMap<u64, usize>, usize)>,
     /// The list last published from FACES (`WindowFaces::published`).
     // CELL(Plain)
     #[snapshot(fresh)]
@@ -103,7 +105,7 @@ impl FaceTable {
     /// FACE's handle, made once for equal faces.
     pub(super) fn add(&self, face: Face) -> FaceHandle {
         use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = rustc_hash::FxHasher::default();
         (face.foreground, face.background, &face.family, face.pixel_size.to_bits(), face.weight, face.italic, face.width, face.decor).hash(&mut hasher);
         let mut merged = self.merged.borrow_mut();
         let bucket = merged.entry(hasher.finish()).or_default();
@@ -181,6 +183,14 @@ impl LispGraph for Graph<'_> {
     }
 }
 
+pub(super) fn layers_datums(graph: &Graph<'_>, layers: &[Value]) -> Option<Vec<BoundedDatum>> {
+    let mut out = Vec::with_capacity(layers.len());
+    for layer in layers {
+        out.push(BoundedDatum::from_graph(graph, layer.0).ok()?);
+    }
+    Some(out)
+}
+
 impl Vm {
     /// The handle TABLE holds for the face references LAYERS (no nil
     /// among them), as `layered_face` makes it, or None while it holds
@@ -188,48 +198,46 @@ impl Vm {
     /// while TABLE's rows are lent to it (`layout_view::ViewFaces`).
     pub(crate) fn known_face(&self, table: &FaceTable, layers: &[Value]) -> Option<FaceHandle> {
         if layers.is_empty() { return Some(FaceHandle(0)); }
-        if let [one] = layers && let NodeView::Symbol(name) | NodeView::Str(name) = Graph(self).view(one.0) {
+        let graph = Graph(self);
+        if let [one] = layers && let NodeView::Symbol(name) | NodeView::Str(name) = graph.view(one.0) {
             return table.index.borrow().get(name).map(|known| FaceHandle(known.unwrap_or(0)));
         }
-        match self.layers_key(layers) {
-            Some(key) => table.layered.borrow().get(&key).map(|&handle| FaceHandle(handle)),
-            None => Some(FaceHandle(0)),
-        }
+        table.layered.borrow().lookup(&graph, layers)
     }
     /// Make in TABLE the face `known_face` lacked for LAYERS.
     pub(crate) fn realize_face(&self, table: &FaceTable, layers: &[Value]) {
-        if let [one] = layers && let NodeView::Symbol(name) | NodeView::Str(name) = Graph(self).view(one.0) {
+        if layers.is_empty() { return; }
+        let graph = Graph(self);
+        if let [one] = layers && let NodeView::Symbol(name) | NodeView::Str(name) = graph.view(one.0) {
             self.named(table, name);
-        } else if let Some(key) = self.layers_key(layers) {
-            let handle = self.layers_face(table, layers);
-            table.layered.borrow_mut().insert(key, handle.0);
+        } else if let Some(datums) = layers_datums(&graph, layers) {
+            let handle = self.datums_face(table, &datums);
+            table.layered.borrow_mut().insert(datums, handle);
         }
     }
-    /// LAYERS' face references as data, the key `known_face` finds their
-    /// face by: None where one is no face reference.
-    fn layers_key(&self, layers: &[Value]) -> Option<String> {
-        use std::fmt::Write;
-        let graph = Graph(self);
-        let mut key = String::new();
-        for layer in layers {
-            let datum = BoundedDatum::from_graph(&graph, layer.0).ok()?;
-            let _ = write!(key, "{:?}\u{1}", *datum);
+    fn datum_face(&self, table: &FaceTable, datum: &BoundedDatum) -> FaceHandle {
+        romacs_face::remap::parse_face_ref(datum).ok()
+            .and_then(|face_ref| face_of_attrs(&self.realized_ref(table, &face_ref), "merged face").ok())
+            .map_or(FaceHandle(0), |face| table.add(face))
+    }
+    fn datums_face(&self, table: &FaceTable, datums: &[BoundedDatum]) -> FaceHandle {
+        if let [one] = datums { self.datum_face(table, one) } else {
+            let items = datums.iter().map(|d| (**d).clone()).collect();
+            BoundedDatum::new(&romacs_face::Datum::List(items)).ok()
+                .map_or(FaceHandle(0), |datum| self.datum_face(table, &datum))
         }
-        Some(key)
     }
     /// The face of the face references LAYERS (one, or several, the
     /// first taking precedence), made in TABLE; the default's handle where
     /// they make no face.
     pub(super) fn layers_face(&self, table: &FaceTable, layers: &[Value]) -> FaceHandle {
         let graph = Graph(self);
-        let datum = match layers {
-            [one] => BoundedDatum::from_graph(&graph, one.0).ok(),
-            _ => layers.iter().map(|v| BoundedDatum::from_graph(&graph, v.0).ok().map(|d| (*d).clone())).collect::<Option<Vec<_>>>()
-                .and_then(|items| BoundedDatum::new(&romacs_face::Datum::List(items)).ok()),
-        };
-        datum.and_then(|datum| romacs_face::remap::parse_face_ref(&datum).ok())
-            .and_then(|face_ref| face_of_attrs(&self.realized_ref(table, &face_ref), "merged face").ok())
-            .map_or(FaceHandle(0), |face| table.add(face))
+        match layers {
+            [one] => BoundedDatum::from_graph(&graph, one.0).ok()
+                .map_or(FaceHandle(0), |datum| self.datum_face(table, &datum)),
+            _ => layers_datums(&graph, layers)
+                .map_or(FaceHandle(0), |datums| self.datums_face(table, &datums)),
+        }
     }
     /// The row of FACES for a `face` property VALUE: a face symbol's or name's own
     /// row, and for a list of faces or an attribute list a row merged as

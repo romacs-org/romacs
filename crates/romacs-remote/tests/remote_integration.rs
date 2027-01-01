@@ -3,6 +3,7 @@
 //! 2. Zero-dependency Python 3 fallback agent over real pipes
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -228,4 +229,99 @@ while data := sys.stdin.buffer.read(16384):
     assert_eq!(result.exit_code, Some(0));
     assert!(result.stdout == bytes);
     assert!(result.stderr.iter().copied().eq(bytes.into_iter().map(|byte| !byte)));
+}
+
+fn python_agent() -> Arc<RemoteConn> {
+    let mut child = Command::new("python3")
+        .args(["-u", "-c", FALLBACK_PYTHON_AGENT])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("python3");
+    let (stdin, stdout) = (child.stdin.take().expect("stdin"), child.stdout.take().expect("stdout"));
+    let link = Link::child(child);
+    RemoteConn::from_streams("py3".into(), "py3".into(), stdout, stdin, link, Duration::ZERO, Arc::new(|_| {})).expect("greeting")
+}
+
+/// What either agent finds of NEEDLE under ROOT: the native one's, then the
+/// Python one's. A walk has no order between files.
+fn found_by_both(root: &Path, needle: &str, limit: u32) -> [Vec<(String, u32, u32)>; 2] {
+    let remote = parse_remote_path(&format!("/mock:grep:{}", root.display())).expect("remote name");
+    let native = RemoteManager::default().grep(&remote, needle.into(), false, limit, &mut || false).expect("native grep");
+    let agent = python_agent();
+    let ask = Request::Grep { root: remote.localname, pattern: needle.into(), case_insensitive: false, max_matches: limit };
+    let Response::GrepMatches(python) = agent.call(ask).expect("python grep") else { panic!("no matches") };
+    agent.close();
+    [native, python].map(|found| {
+        let mut found: Vec<_> = found.into_iter().map(|one| (one.path, one.line, one.column)).collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    })
+}
+
+#[test]
+fn a_search_reads_text_up_to_its_limit_and_no_binary_file() {
+    const NEEDLE: &str = "βελόνα";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let after = |before: &[u8]| [before, NEEDLE.as_bytes()].concat();
+    let long = 4 * 1024 * 1024 - NEEDLE.len() - 1;
+    let long = |more: usize| after(&[&vec![b'x'; long + more][..], b"\n"].concat());
+    for (name, holds) in [
+        ("empty", Vec::new()),
+        ("short", after(b"")),
+        ("nul-first", after(b"\0")),
+        ("nul-at-511", after(&[&[b'x'; 511][..], b"\0\n"].concat())),
+        ("nul-at-512", after(&[&[b'x'; 512][..], b"\0\n"].concat())),
+        ("across-512", after(&[b'x'; 511])),
+        ("not-utf-8", after(&[&[b'x'; 600][..], b"\xff\n"].concat())),
+        ("most", long(0)),
+        ("too-long", long(1)),
+    ] {
+        fs::write(dir.path().join(name), holds).expect("write");
+    }
+    let [native, python] = found_by_both(dir.path(), NEEDLE, 99);
+    let at = |name: &str, line, column| (name.to_owned(), line, column);
+    let text = [at("across-512", 1, 512), at("most", 2, 1), at("nul-at-512", 2, 1), at("short", 1, 1)];
+    assert_eq!(native, text);
+    // It leaves out what is no text, and so finds the rest.
+    assert_eq!(python, [&text[..2], &[at("not-utf-8", 2, 1)], &text[2..]].concat());
+}
+
+#[test]
+fn a_search_tells_the_first_matches_of_a_file_in_order() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("f"), "needle\n\n needle\nneedle\n").expect("write");
+    let first = vec![("f".to_owned(), 1, 1), ("f".to_owned(), 3, 2)];
+    assert_eq!(found_by_both(dir.path(), "needle", 2), [first.clone(), first]);
+}
+
+/// The twin of `a_file_is_read_as_far_as_it_is_searched` in `server/fs.rs`:
+/// files that grew or shrank since they were measured, read in small pieces.
+#[test]
+fn the_python_agent_reads_a_file_as_far_as_it_searches_it() {
+    let script = r#"
+import io, sys
+agent = {"__name__": "agent"}
+exec(sys.argv[1], agent)
+class Dribble(io.BytesIO):
+    def read(self, n):
+        return super().read(min(n, 1 + self.tell() // 2))
+MOST = 4 * 1024 * 1024
+x = b"x"
+for held, found, cost in [
+    (b"", True, 0), (x * 700, True, 700), (x * MOST, True, MOST),
+    (b"\0" + x * 2000, False, 1), (x * 511 + b"\0" + x * 2000, False, 512),
+    (x * 512 + b"\0" + x * 2000, True, 2513),
+]:
+    f = Dribble(held)
+    got = agent["_read_text"](f)
+    assert (got == held if found else got is None), (len(held), got and len(got))
+    assert f.tell() == cost, (len(held), f.tell())
+f = Dribble(x * (2 * MOST))
+assert agent["_read_text"](f) is None
+assert f.tell() == MOST + 1, f.tell()
+"#;
+    // With `-I` no `PYTHONOPTIMIZE` drops what it asserts.
+    let out = Command::new("python3").args(["-I", "-c", script, FALLBACK_PYTHON_AGENT]).output().expect("python3");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

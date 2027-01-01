@@ -24,6 +24,10 @@ pub(crate) struct Grid {
     pub links: Vec<(Range<usize>, usize)>,
     /// Each stretch of the source's own text, and where in the source it is.
     pub pieces: Vec<(Range<usize>, usize)>,
+    /// Each run of blanks after text that may paint wider or narrower than
+    /// its columns (an emoji, a fallback font's dash), and the column it
+    /// ends at.
+    pub stops: Vec<(Range<usize>, usize)>,
 }
 
 /// The table read: its columns' alignments, and its rows, header first.
@@ -111,14 +115,19 @@ struct Out {
 }
 
 impl Out {
-    fn blanks(&mut self, columns: usize) {
+    /// COLUMNS blanks up to the column END, a stop when the line's text so
+    /// far is UNEVEN: not ASCII, so maybe not as wide as its columns.
+    fn blanks(&mut self, columns: usize, end: usize, uneven: bool) {
+        let start = self.grid.text.len();
         self.grid.text.extend(std::iter::repeat_n(' ', columns));
+        if uneven && columns > 0 {
+            self.grid.stops.push((start..self.grid.text.len(), end));
+        }
     }
 
-    /// The line from START, BLANKS short of its panel's edge, ruled below:
-    /// no other line has blanks at its end.
-    fn rule(&mut self, start: usize, blanks: usize) {
-        self.blanks(blanks);
+    /// The line from START ruled below, its blanks up to its panel's edge
+    /// written: no other line has blanks at its end.
+    fn rule(&mut self, start: usize) {
         self.grid.rules.push(start..self.grid.text.len());
     }
 
@@ -167,7 +176,7 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
         for l in 0..=last {
             let start = out.grid.text.len();
             // Blanks wait for the text after them.
-            let mut blanks = 0;
+            let (mut blanks, mut left, mut uneven) = (0, 0, false);
             for (k, &w) in widths.iter().enumerate() {
                 let (cell, piece) = (row.get(first + k), lines[k].get(l));
                 let room = w.saturating_sub(cell.zip(piece).map_or(0, |(cell, piece)| text_width(&cell.text[piece.clone()], columns)));
@@ -178,13 +187,16 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
                 };
                 blanks += before;
                 if let Some((cell, piece)) = cell.zip(piece).filter(|(_, piece)| !piece.is_empty()) {
-                    out.blanks(std::mem::take(&mut blanks));
+                    out.blanks(std::mem::take(&mut blanks), left + before, uneven);
                     out.piece(cell, piece, &mut cursors[k], r == 0);
+                    uneven |= !cell.text[piece.clone()].is_ascii();
                 }
                 blanks += room - before + GAP;
+                left += w + GAP;
             }
             if l == last && (r == 0 || r + 1 < table.rows.len()) {
-                out.rule(start, blanks - GAP);
+                out.blanks(blanks - GAP, left - GAP, uneven);
+                out.rule(start);
             }
             out.grid.text.push('\n');
         }

@@ -1,5 +1,6 @@
 //! GNU search.c match-register translation, in character coordinates.
 use super::{Fault, Leaf, Next, Step, Value};
+use crate::lstring::StrView;
 use crate::regexp::{register_position, register_value};
 
 defsubr! { name = "match-data--translate", gnu = "search.c:3062", effect = Global,
@@ -84,10 +85,7 @@ fn string_search(cx, needle: Value, haystack: Value; optional start_pos: Value) 
     } else {
         needle.bytes().into()
     };
-    // The haystack from START, found through its own cursor, so a scan at
-    // increasing STARTs reads each character once; a match's position counts
-    // the characters before it with the canonical GNU decoder (raw-byte
-    // characters, surrogates and five-byte characters are characters here).
+    // Keep the haystack cursor at START for successive searches.
     let rest = cx.string_view_from(haystack, start)?;
     let found = match *pattern {
         [byte] => memchr::memchr(byte, rest.bytes()),
@@ -95,14 +93,77 @@ fn string_search(cx, needle: Value, haystack: Value; optional start_pos: Value) 
     };
     Ok(match found {
         None => Value::NIL,
-        Some(offset) => {
-            let before = crate::lstring::StrView { bytes: &rest.bytes()[..offset], chars: 0, multibyte };
-            Value::expect_fixnum(start + before.chars().count())
-        }
+        Some(offset) => Value::expect_fixnum(start + character_offset(rest, offset)),
     })
 }}
+
+// A reconciled pattern starts on a character boundary. Even byte8,
+// surrogates and five-byte characters have one non-continuation byte.
+fn character_offset(rest: StrView<'_>, offset: usize) -> usize {
+    let bytes = rest.bytes();
+    if rest.chars == bytes.len() { return offset; }
+    let heads = |part: &[u8]| part.iter().filter(|&&b| b & 0xc0 != 0x80).count();
+    if offset <= bytes.len() - offset {
+        heads(&bytes[..offset])
+    } else {
+        rest.chars - heads(&bytes[offset..])
+    }
+}
 
 defsubr! { name = "set-match-data", gnu = "search.c:2949", effect = Global,
 fn set_match_data(cx, list: Value; optional reseat: Value) {
     cx.set_match_data(list, reseat)
 }}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lstring::{char_string, chars_of};
+
+    #[test]
+    fn string_search_counts_internal_characters_from_every_start() {
+        let mut vm = crate::Vm::new();
+        let mut cx = Leaf::new(&mut vm);
+        let mut seed = 7_u32;
+        for _ in 0..32 {
+            let mut bytes = vec![];
+            let mut offsets = vec![0];
+            for _ in 0..32 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let code = [97, 955, 0xd800, 0x1_f642, 0x20_0000, 0x3f_ff7f, 0x3f_ff80, 0x3f_ffff][(seed >> 29) as usize];
+                let mut encoded = [0; 5];
+                let width = char_string(code, &mut encoded);
+                bytes.extend_from_slice(&encoded[..width]);
+                offsets.push(bytes.len());
+            }
+            bytes.push(b'!'); // Every nonempty suffix has exactly one hit.
+            offsets.push(bytes.len());
+            let text = cx.make_string(bytes.clone(), true);
+            for &hit in &offsets {
+                let needle = cx.make_string(bytes[hit..].to_vec(), true);
+                for (start, &from) in offsets.iter().enumerate() {
+                    let expected = if hit == bytes.len() {
+                        Value::expect_fixnum(start)
+                    } else if from <= hit {
+                        Value::expect_fixnum(start + chars_of(&bytes[from..hit], true).count())
+                    } else {
+                        Value::NIL
+                    };
+                    assert_eq!(string_search(&mut cx, needle, text, Value::expect_fixnum(start)).ok(), Some(expected));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn string_search_reconciles_raw_bytes_without_changing_match_data() {
+        let mut vm = crate::Vm::new();
+        let result = vm.eval_source(r#"(progn
+            (string-match "b" "abc")
+            (list (string-search (unibyte-string 255) (string 955 255 4194303) 1)
+                  (string-search (string 4194176) (unibyte-string 255 128))
+                  (string-search (string 955) (unibyte-string 187))
+                  (match-beginning 0) (match-end 0)))"#).and_then(crate::Local::display);
+        assert_eq!(result.as_deref().ok(), Some("(2 1 nil 1 2)"));
+    }
+}

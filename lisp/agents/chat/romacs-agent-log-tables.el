@@ -31,6 +31,10 @@ LABELS, LINKS and the pieces of SOURCE on `romacs-agent-log-table'."
       (let ((grid (propertize grid 'romacs-agent-log-fit #'romacs-agent-log-tables--fit 'romacs-agent-log-table
                               (list source (cons natural (and (< width natural) width))
                                     (length grid) romacs-markdown-link-descriptive labels links pieces))))
+        ;; Its stretches count columns of the default font, which is not the
+        ;; table's where prose has one of its own: plain blanks do there.
+        (when (memq 'romacs-agent-log-prose (ensure-list (cdr (assq 'default face-remapping-alist))))
+          (remove-text-properties 0 (length grid) '(display nil) grid))
         (pcase-dolist (`(,beg . ,end) rules grid)
           (put-text-property beg end 'romacs-block (romacs-ui-ruled-row) grid))))))
 
@@ -215,13 +219,18 @@ drawn ends, if any."
 
 (defun romacs-agent-log-tables-source (text)
   "Restore complete grids in TEXT to their original Markdown.
-A selection covering only part of a grid keeps the selected characters."
+A selection covering only part of a grid keeps the selected characters,
+its blanks as they are: a stretch to a column is for the grid's own line."
   (let ((at 0) (start 0) pieces)
     (while (setq at (text-property-not-all start (length text) 'romacs-agent-log-table nil text))
       (let ((end (next-single-property-change at 'romacs-agent-log-table text (length text))))
         (pcase-let ((`(,source ,_ ,length . ,_) (get-text-property at 'romacs-agent-log-table text)))
           (push (substring text start at) pieces)
-          (push (if (= (- end at) length) source (substring text at end)) pieces))
+          (push (if (= (- end at) length) source
+                  (let ((part (substring text at end)))
+                    (remove-text-properties 0 (length part) '(display nil) part)
+                    part))
+                pieces))
         (setq start end)))
     (if pieces (apply #'concat (nreverse (cons (substring text start) pieces))) text)))
 

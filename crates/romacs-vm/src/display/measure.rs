@@ -83,20 +83,29 @@ impl ElementFaces {
 }
 
 impl Vm {
-    /// The overlays over BUFFER's bytes SPAN that WINDOW shows, each with its face.
-    pub(super) fn face_overlays(&mut self, window: Value, buffer: Value, span: std::ops::Range<usize>) -> Result<Vec<super::faces::FaceOverlay>> {
-        let face = self.known_symbol(crate::known::Known::Face);
-        let mut covering = vec![];
-        if span.start < span.end {
-            self.visit_overlays_in(buffer, ByteOffset(span.start)..ByteOffset(span.end), |overlay, range| covering.push((overlay, range)))?;
-        }
+    /// The overlays over BUFFER's bytes SPAN that WINDOW shows, each with its non-nil face.
+    pub(super) fn face_overlays(&self, window: Value, buffer: Value, span: std::ops::Range<usize>) -> Result<Vec<super::faces::FaceOverlay>> {
+        if span.start >= span.end { return Ok(vec![]); }
+        let mask = self.keys_overlay_mask(buffer, &[Key::FACE]);
+        if mask == 0 { return Ok(vec![]); }
+        let face = Key::FACE.symbol();
         let mut overlays = vec![];
-        for (overlay, range) in covering {
-            let value = self.overlay_get(overlay, face)?;
-            if range.start < range.end && self.overlay_applies_to(overlay, window) {
-                overlays.push((self.overlay_item_in(overlay, range.start.0, range.end.0)?, value));
+        let mut err = None;
+        self.visit_overlays_in_masked(buffer, ByteOffset(span.start)..ByteOffset(span.end), mask, |overlay, range| {
+            if err.is_some() || range.start >= range.end { return; }
+            match self.overlay_get(overlay, face) {
+                Ok(Value::NIL) => {}
+                Ok(value) if self.overlay_applies_to(overlay, window) => {
+                    match self.overlay_item_in(overlay, range.start.0, range.end.0) {
+                        Ok(item) => overlays.push((item, value)),
+                        Err(e) => err = Some(e),
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => err = Some(e),
             }
-        }
+        })?;
+        if let Some(e) = err { return Err(e); }
         Ok(overlays)
     }
     /// A host measurement with the same font choices as displayed text.

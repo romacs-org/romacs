@@ -62,30 +62,33 @@ fn tested(cx: &mut Leaf<'_>, matched: Value, saved: &[Value]) -> Next {
 }
 
 defsubr! { name = "plist-get", gnu = "fns.c:2609", effect = Calls,
-fn plist_get(cx, plist: Value, prop: Value; optional predicate: Value) -> Step {
+fn plist_get(cx, plist: Value, prop: Value; optional predicate: Value) -> Next {
     get_scan(cx, prop, predicate, plist, plist, 0)
 }}
 
 // GNU Fplist_get: FOR_EACH_TAIL_SAFE over PROP VALUE pairs, so a dotted
 // or circular PLIST ends the walk with nil instead of signalling. A
 // predicate's cursor lives in traced continuation registers.
-fn get_scan(cx: &Leaf<'_>, prop: Value, predicate: Value,
-            mut tail: Value, mut tortoise: Value, mut steps: i64) -> Step {
+fn get_scan(cx: &mut Leaf<'_>, prop: Value, predicate: Value,
+            mut tail: Value, mut tortoise: Value, mut steps: i64) -> Next {
     while let Some((key, rest)) = cx.pair(tail) {
         let Some((value, cdr)) = cx.pair(rest) else { break };
         if predicate != Value::NIL {
-            return Step::Call {
+            return Ok(Step::Call {
                 f: predicate,
                 args: vec![key, prop],
                 then: get_tested,
                 saved: vec![prop, predicate, tail, tortoise, Value::expect_fixnum(steps)],
-            };
+            });
         }
-        if cx.eq(key, prop) { return Step::Done(value); }
+        if cx.eq(key, prop) { return Ok(Step::Done(value)); }
         let Some(next) = next_tail(cdr, tortoise, steps) else { break };
         (tail, tortoise, steps) = next;
+        if crate::tails::tail_poll_due(steps) {
+            cx.quittable(Leaf::native_poll)?;
+        }
     }
-    Step::Done(Value::NIL)
+    Ok(Step::Done(Value::NIL))
 }
 
 fn get_tested(cx: &mut Leaf<'_>, matched: Value, saved: &[Value]) -> Next {
@@ -101,7 +104,7 @@ fn get_tested(cx: &mut Leaf<'_>, matched: Value, saved: &[Value]) -> Next {
     let Some((tail, tortoise, steps)) = next_tail(cdr, tortoise, steps) else {
         return Ok(Step::Done(Value::NIL));
     };
-    Ok(get_scan(cx, prop, predicate, tail, tortoise, steps))
+    get_scan(cx, prop, predicate, tail, tortoise, steps)
 }
 
 #[cfg(test)]
@@ -122,5 +125,23 @@ mod tests {
                           (eq key wanted))))";
         assert_eq!(vm.eval_source(form).unwrap().as_integer().unwrap(), 5);
         assert!(vm.heap_stats().collections > 0);
+    }
+
+    #[test]
+    fn plist_get_polls_quit_on_long_plist() {
+        use crate::{prim::{Body, Fault, Leaf, generated}, quit::QuitSignal};
+        use std::sync::Arc;
+        let mut vm = Vm::new();
+        let signal = Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let quit = vm.intern("quit");
+        let missing = vm.intern("missing");
+        let plist = vm.eval_source_raw("(make-list 20000 'a)").unwrap();
+        let Body::Call(f) = generated(vm.eval_source_raw("(symbol-function 'plist-get)").unwrap()).unwrap().body else { panic!("plist-get") };
+        assert!(signal.interrupt());
+        let res = f(&mut Leaf::new(&mut vm), &[plist, missing]);
+        assert!(matches!(res, Err(Fault::Signal(c, _)) if c == quit));
+        assert!(!signal.due());
     }
 }

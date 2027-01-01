@@ -379,5 +379,29 @@
     (should (memq 'romacs-markdown-code (ensure-list (get-text-property (1- (point)) 'face))))
     (should (invisible-p (point)))))
 
+;; Defects: part of a grid yanked elsewhere stretches to the grid's columns;
+;; an agent reads uneven rows with one blank for each gap; and where prose has
+;; a font of its own, whose columns are not the table's, cells run together.
+(ert-deftest romacs-agent-log-cards-table-stretches-stay-on-the-page ()
+  (let ((table "| K | V | W |\n|---|---|---|\n| a | ✅ | end |\n"))
+    (romacs-agent-log-cards-tests--with
+      (draw :type 'delta :text table)
+      (draw :type 'message-end)
+      (goto-char (point-min))
+      (search-forward "✅")
+      (should (eq (car-safe (get-text-property (point) 'display)) 'space))
+      (let ((part (filter-buffer-substring (1- (point)) (pos-eol))))
+        (should (string-match-p "\\`✅ +end\\'" part))
+        (should-not (text-property-not-all 0 (length part) 'display nil part)))
+      (should (string-search (buffer-substring-no-properties (pos-bol) (pos-eol))
+                             (car (romacs-mcp-session--display-text (pos-bol) (pos-eol) nil)))))
+    (romacs-agent-log-cards-tests--with
+      (setq-local face-remapping-alist '((default romacs-agent-log-prose default)))
+      (draw :type 'delta :text table)
+      (draw :type 'message-end)
+      (let ((grid (text-property-not-all (point-min) romacs-agent-log--end 'romacs-agent-log-table nil)))
+        (should (get-text-property grid 'romacs-agent-log-table))
+        (should-not (text-property-not-all grid romacs-agent-log--end 'display nil))))))
+
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here

@@ -246,36 +246,42 @@ impl Leaf<'_> {
         }
         let aliases = self.intern("char-property-alias-alist");
         let aliases = self.variable_value(aliases)?.unwrap_or(Value::NIL);
-        let mut entries = aliases;
-        let mut seen_entries = Vec::new();
-        while self.kind(entries) == Kind::Cons {
-            if seen_entries.contains(&entries) { break }
-            seen_entries.push(entries);
-            let (entry, tail) = self.vm.cons_pair(entries).map_err(Fault::Error)?;
-            entries = tail;
-            if self.kind(entry) != Kind::Cons { continue }
-            let (property, mut alternatives) = self.vm.cons_pair(entry).map_err(Fault::Error)?;
-            if property != symbol { continue }
-            let mut seen_alternatives = Vec::new();
-            while self.kind(alternatives) == Kind::Cons {
-                if seen_alternatives.contains(&alternatives) { break }
-                seen_alternatives.push(alternatives);
-                let (alias, tail) = self.vm.cons_pair(alternatives).map_err(Fault::Error)?;
-                alternatives = tail;
-                let Some(alias) = Key::of(alias) else { continue };
-                let index = self.vm.buffer_index().map_err(Fault::Error)?;
-                if let data::Object::Buffer(t) = &self.vm.objects[index]
-                    && let Some(p) = t.store().props_ref_at(at.0).and_then(|(s, _)| s.get(crate::store_val::store_key(alias)))
-                {
-                    let value = self.vm.store_pool.resolve(&p.value);
-                    if value != Value::NIL { return Ok(value) }
-                }
-            }
-            break;
+        if let Some(value) = self.alias_text_property(index, at, symbol, aliases)? {
+            return Ok(value);
         }
         let defaults = self.intern("default-text-properties");
         let defaults = self.variable_value(defaults)?.unwrap_or(Value::NIL);
         Ok(self.vm.plist_lookup(defaults, symbol))
+    }
+
+    fn alias_text_property(&self, index: usize, at: ByteOffset, symbol: Value, aliases: Value) -> std::result::Result<Option<Value>, Fault> {
+        let mut entries = aliases;
+        let mut entries_walk = crate::tails::TailWalk::new(entries);
+        while self.kind(entries) == Kind::Cons {
+            let (entry, tail) = self.vm.cons_pair(entries).map_err(Fault::Error)?;
+            entries = tail;
+            if self.kind(entry) == Kind::Cons {
+                let (property, mut alternatives) = self.vm.cons_pair(entry).map_err(Fault::Error)?;
+                if property == symbol {
+                    let mut alt_walk = crate::tails::TailWalk::new(alternatives);
+                    while self.kind(alternatives) == Kind::Cons {
+                        let (alias, tail) = self.vm.cons_pair(alternatives).map_err(Fault::Error)?;
+                        alternatives = tail;
+                        if let Some(alias) = Key::of(alias)
+                            && let data::Object::Buffer(t) = &self.vm.objects[index]
+                            && let Some(p) = t.store().props_ref_at(at.0).and_then(|(s, _)| s.get(crate::store_val::store_key(alias)))
+                        {
+                            let value = self.vm.store_pool.resolve(&p.value);
+                            if value != Value::NIL { return Ok(Some(value)) }
+                        }
+                        if alt_walk.cycle(alternatives) { break }
+                    }
+                    break;
+                }
+            }
+            if entries_walk.cycle(entries) { break }
+        }
+        Ok(None)
     }
 
     pub fn fileio_property_at_point(&mut self, key: Key) -> std::result::Result<Value, Fault> {
@@ -286,7 +292,17 @@ impl Leaf<'_> {
     }
 
     fn fileio_memq(&self, value: Value, list: Value) -> std::result::Result<bool, Fault> {
-        Ok(self.vm.list_values(list).map_err(Fault::Error)?.contains(&value))
+        let mut tail = list;
+        let mut walk = crate::tails::TailWalk::new(tail);
+        while tail != Value::NIL {
+            let (head, next) = self.vm.cons_pair(tail).map_err(Fault::Error)?;
+            if head == value { return Ok(true); }
+            tail = next;
+            if walk.cycle(tail) {
+                return Err(Fault::Error("circular list".into()));
+            }
+        }
+        Ok(false)
     }
 
     /// GNU `verify_interval_modification`'s insertion boundary checks, including

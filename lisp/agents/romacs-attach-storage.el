@@ -22,8 +22,9 @@
     (when (plist-get item :owned) (ignore-errors (delete-file (plist-get item :path))))))
 
 (defun romacs-attach-cache-directory ()
-  "Where the attach cache lives: $XDG_CACHE_HOME/romacs/attach/."
-  (expand-file-name "romacs/attach/" (or (getenv "XDG_CACHE_HOME") (expand-file-name "~/.cache"))))
+  "Return the attachment directory under `xdg-cache-home'."
+  (require 'xdg)
+  (expand-file-name "romacs/attach/" (xdg-cache-home)))
 
 (defun romacs-attach-staging-directory ()
   "This process's staging directory, for owned files of hosts without

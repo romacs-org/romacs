@@ -13,6 +13,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(declare-function romacs--write-region-bytes "write_bytes.rs" (start end filename &optional append visit lockname))
 (declare-function romacs--remote-read-file "remote.rs" (filename &optional offset max-bytes))
 (declare-function romacs--remote-read-file-text "remote.rs" (filename &optional offset max-bytes try-utf8))
 (declare-function romacs--remote-write-file "remote.rs" (filename bytes &optional offset append atomic mode))
@@ -44,19 +45,28 @@ CONTENTS are bytes, or text that was UTF-8."
         (goto-char (point-min))
         (save-excursion (funcall set-auto-coding-function filename (buffer-size)))))))
 
+(declare-function romacs--decode-file-string "coding.rs" (string coding))
+
 (defun romacs-remote--decode (contents utf-8 coding)
-  "CONTENTS as text, and the coding system they were in, as a cons.
-CONTENTS are bytes, or with UTF-8 the text of UTF-8 ones, which is right
-as it is unless CODING, the coding system asked for or nil, or a byte
-that takes part in detection says otherwise."
-  (cond ((and utf-8 (or (eq coding 'utf-8-unix)
-                        (and (memq coding '(nil undecided prefer-utf-8 utf-8))
-                             (not (string-search "\r" contents)) (not (string-search "\0" contents)))))
-         (cons contents 'utf-8-unix))
-        (t (let ((bytes (if (multibyte-string-p contents) (encode-coding-string contents 'utf-8-unix) contents)))
-             (if (or (eq coding 'no-conversion) (not enable-multibyte-characters)) (cons bytes coding)
-               (let ((text (decode-coding-string bytes (or coding 'undecided))))
-                 (cons text last-coding-system-used)))))))
+  "Return the decoded text of CONTENTS and the selected coding as a cons.
+With UTF-8, CONTENTS already holds UTF-8 text.  An undecided CODING
+still needs the original bytes for detection."
+  (let ((system (or coding 'undecided)))
+    (if (and utf-8 enable-multibyte-characters
+             (or (eq system 'utf-8-unix)
+                 (and (eq system 'utf-8)
+                      (not (string-search "\r" contents))
+                      (not (string-search "\0" contents)))))
+        (cons contents 'utf-8-unix)
+      (let ((bytes (if (multibyte-string-p contents)
+                       (encode-coding-string contents 'utf-8-unix)
+                     contents)))
+        (cond
+         ((or (eq system 'no-conversion) (not enable-multibyte-characters))
+          (cons bytes coding))
+         ((eq (coding-system-type system) 'undecided)
+          (cons (romacs--decode-file-string bytes system) last-coding-system-used))
+         (t (cons (decode-coding-string bytes system) last-coding-system-used)))))))
 
 (defun romacs-remote--visited-attributes (file)
   "Read fresh target attributes for FILE even when its link is cached."
@@ -145,29 +155,15 @@ Point inside the change keeps its relative place."
       (unless (zerop inserted) (after-insert-file-set-coding inserted visit)))
     (list expanded inserted)))
 
-(defun romacs-remote--safe-coding (start end filename)
-  "A coding system that can encode START to END for FILENAME, asking if need be."
-  (let ((coding (or (and (local-variable-p 'buffer-file-coding-system) buffer-file-coding-system)
-                    (cdr (find-operation-coding-system 'write-region start end filename))
-                    buffer-file-coding-system
-                    'utf-8-unix)))
-    (if (not (fboundp select-safe-coding-system-function)) coding
-      (funcall select-safe-coding-system-function
-               (or start (point-min)) (if start end (point-max)) coding nil filename))))
+(defun romacs-remote--encode-region (start end filename append visit lockname)
+  "The bytes a write of START..END (or string START) puts in FILENAME.
+They are what `write-region' would put in a local file, and it signals what
+that would signal.  APPEND, VISIT and LOCKNAME help choose the coding system."
+  (save-restriction
+    (unless start (widen))
+    (romacs--write-region-bytes start end filename append visit lockname)))
 
-(defun romacs-remote--encode-region (start end filename)
-  "Encode region START..END (or string START) for remote FILENAME."
-  (let* ((raw (cond ((stringp start) start)
-                    ((null start) (buffer-substring-no-properties (point-min) (point-max)))
-                    (t (buffer-substring-no-properties start end))))
-         (coding (or coding-system-for-write
-                     (romacs-remote--safe-coding start end filename))))
-    (prog1 (if (or (multibyte-string-p raw) (and (not (stringp start)) enable-multibyte-characters))
-               (encode-coding-string raw coding)
-             raw)
-      (setq last-coding-system-used coding))))
-
-(defun romacs-remote--write-region (start end filename &optional append visit _lockname mustbenew)
+(defun romacs-remote--write-region (start end filename &optional append visit lockname mustbenew)
   "Stream buffer region START..END directly to remote FILENAME."
   (let* ((expanded (expand-file-name filename))
          (offset (and (integerp append) append))
@@ -176,7 +172,8 @@ Point inside the change keeps its relative place."
                (or (eq mustbenew 'excl)
                    (not (y-or-n-p (romacs-icons-question 'delete (format "File %s exists; overwrite? " expanded))))))
       (signal 'file-already-exists (list "File exists" expanded)))
-    (let* ((bytes (romacs-remote--encode-region start end expanded))
+    (let* ((bytes (romacs-remote--encode-region start end expanded append visit lockname))
+           (used last-coding-system-used)
            (res (romacs--remote-write-file expanded bytes offset append-flag (and (not append) (null offset))))
            (attr (cdr res)))
       ;; The caller publishes the visited name and clean flag.  This
@@ -185,6 +182,7 @@ Point inside the change keeps its relative place."
         (set-visited-file-modtime (file-attribute-modification-time attr)))
       (unless (or (eq visit 'silent) (and (not (eq visit t)) (not (null visit))))
         (message "Wrote %s" expanded))
+      (setq last-coding-system-used used)
       nil)))
 
 (defun romacs-remote--insert-directory (filename switches &optional wildcard full-directory-p)
@@ -373,14 +371,21 @@ FILE goes into NEWNAME when that is a directory name."
     (romacs--remote-symlink target link (romacs-remote--replace-p link ok-if-already-exists))))
 
 (defun romacs-remote--file-local-copy (filename)
-  "Stream remote FILENAME to a local temporary file and return its path."
+  "Copy remote FILENAME verbatim to a local temporary file.
+Return its path.  The caller is responsible for deleting it."
   (let* ((expanded (expand-file-name filename))
          (ext (file-name-extension expanded t))
-         (tmp (make-temp-file "romacs-remote-" nil ext))
-         (res (romacs--remote-read-file expanded))
-         (coding-system-for-write 'no-conversion))
-    (write-region (car res) nil tmp nil 'silent)
-    tmp))
+         (bytes (car (romacs--remote-read-file expanded)))
+         tmp ok)
+    (unwind-protect
+        (progn
+          (setq tmp (make-temp-file "romacs-remote-" nil ext))
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region bytes nil tmp nil 'silent))
+          (setq ok t)
+          tmp)
+      (when (and tmp (not ok))
+        (ignore-errors (delete-file tmp))))))
 
 (defun romacs-remote--load (file &optional noerror nomessage nosuffix must-suffix)
   "Load remote Lisp FILE by streaming it into a temporary local copy."

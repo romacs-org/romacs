@@ -33,14 +33,18 @@ pub(super) const LONG_CALL: Duration = Duration::from_mins(5);
 /// Ends the message of a change that got no answer.
 pub const MAYBE_DONE: &str = "it may have been done all the same";
 
-/// Whether OP changes a file.
-fn changes(op: &Request) -> bool {
+/// The files that OP changes.
+fn changed(op: &Request) -> Vec<String> {
     use Request::{Copy, HardLink, Mkdir, Remove, Rename, SetModes, SetTimes, Symlink, WriteFile};
-    matches!(
-        op,
-        WriteFile { .. } | Mkdir { .. } | Remove { .. } | Rename { .. } | Copy { .. }
-            | Symlink { .. } | HardLink { .. } | SetModes { .. } | SetTimes { .. }
-    )
+    match op {
+        WriteFile { path, .. } | Mkdir { path, .. } | Remove { path, .. } | SetModes { path, .. }
+            | SetTimes { path, .. } | Copy { to: path, .. } | Symlink { link_path: path, .. } => vec![path.clone()],
+        // What is cached of TARGET holds only while it has a single name.
+        HardLink { target: path, link_path: other, .. } | Rename { from: path, to: other, .. } => {
+            vec![path.clone(), other.clone()]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The calls awaiting a reply, or `None` once the connection is closed: a
@@ -157,6 +161,7 @@ impl RemoteConn {
         W: Write + Send + 'static,
     {
         let (codec, live) = (self.codec, Arc::clone(&self.live));
+        let cache = Arc::clone(&self.cache);
         spawn("romacs-rc-tx", move || {
             while let Ok(frame) = rx.recv() {
                 match write_frame_with_hint(&mut writer, &frame, codec, compress, compress) {
@@ -164,6 +169,7 @@ impl RemoteConn {
                     Err(FrameError::Io(_)) => break,
                     Err(unsent) => {
                         if let Frame::Request { id, .. } = frame {
+                            lock(&cache).end_change(id);
                             live.calls.finish(id, Response::Error(RpcError::new(ErrorCode::Io, unsent.to_string())));
                         }
                     }
@@ -187,7 +193,12 @@ impl RemoteConn {
         spawn("romacs-rc-rx", move || {
             while let Ok(frame) = read_frame(&mut reader, codec) {
                 match frame {
-                    Frame::Response { id, res } => live.calls.finish(id, res),
+                    Frame::Response { id, res } => {
+                        // First, so that what the caller asks next can be kept.
+                        // It comes also for a call that was given up on.
+                        lock(&cache).end_change(id);
+                        live.calls.finish(id, res);
+                    }
                     Frame::Event(Event::CacheInvalidate { paths }) => lock(&cache).pushed_changes(&paths),
                     Frame::Event(Event::CacheUnwatched { dirs }) => lock(&cache).pushed_unwatched(&dirs),
                     Frame::Event(ev) => {
@@ -214,14 +225,15 @@ impl RemoteConn {
     /// [`Self::keep`] with the answer to a call.
     pub(super) fn recall<T>(&self, get: impl FnOnce(&RemoteCache) -> T) -> (T, u64) {
         let cache = lock(&self.cache);
-        (get(&cache), cache.pushes())
+        (get(&cache), cache.changes())
     }
 
     /// PUT the answer to a call made at ASKED into the cache. If the agent has
-    /// pushed a change since, the answer may be older than that, and is not kept.
+    /// pushed a change since, or the client made one or still does, the answer
+    /// may be older than that, and is not kept.
     pub(super) fn keep(&self, asked: u64, put: impl FnOnce(&mut RemoteCache)) {
         let mut cache = lock(&self.cache);
-        if cache.pushes() == asked {
+        if cache.is_current(asked) {
             put(&mut cache);
         }
     }
@@ -244,13 +256,16 @@ impl RemoteConn {
 
     /// [`Self::ask_within`], as call ID.
     pub(super) fn ask_as(&self, id: u64, op: Request, timeout: Duration, quit: &mut Quit<'_>) -> Result<Response, RpcError> {
-        let changes = changes(&op);
+        let changed = changed(&op);
+        if !changed.is_empty() {
+            lock(&self.cache).begin_change(id, &changed);
+        }
         let answer = self.request(id, op)?;
         let start = Instant::now();
         let answer = wait(&answer, timeout, quit).map_err(|mut unanswered| {
             self.live.calls.forget(id);
             let _ = self.tx.send(Frame::Cancel { id });
-            if changes {
+            if !changed.is_empty() {
                 unanswered.message = format!("{}; {MAYBE_DONE}", unanswered.message);
             }
             unanswered
@@ -363,7 +378,12 @@ fn read_initial_hello(reader: &mut impl Read, codec: Codec) -> Result<HelloOk, R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::{Exit, Launch};
+    use crate::client::cache::CachedDir;
+    use crate::client::{Exit, Launch, RemoteManager};
+    use crate::server::fs as files;
+    use romacs_remote_proto::frame::{MAX_FRAME_LEN, write_frame};
+    use romacs_remote_proto::path::parse_remote_path;
+    use std::path::Path;
     use std::process::{Command, Stdio};
 
     fn connect<R, W>(reader: R, writer: W, link: Link) -> Arc<RemoteConn>
@@ -436,5 +456,98 @@ mod tests {
             conn.keep(asked, |cache| cache.put_stat(path, false, None, false));
             assert_eq!(lock(&conn.cache).get_stat(path, false).is_some(), !overtaken, "{path}");
         }
+    }
+
+    /// A listing read before a write, by an agent that tells of no change, is
+    /// not kept after it, whatever name the write was made by.
+    #[test]
+    fn a_listing_that_a_change_made_here_overtook_is_not_kept() {
+        let (conn, dir) = (python(), tempfile::tempdir().expect("tempdir"));
+        let at = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let (root, target, link) = (at(""), at("target"), at("link"));
+        std::fs::write(&target, "old").expect("write");
+        std::os::unix::fs::symlink("target", &link).expect("symlink");
+        let ((), asked) = conn.recall(|_| ());
+        let listing = conn.call(Request::ReadDir { path: root.clone(), with_attrs: true, watch: true });
+        let Ok(Response::DirListing { entries, uid_names, gid_names, watched }) = listing else { panic!("no listing") };
+        let write = Request::WriteFile { path: link.clone(), data: b"newer".to_vec(), offset: None, append: false, atomic: true, mode: None };
+        conn.call(write).expect("write");
+        conn.keep(asked, |cache| cache.put_dir(&root, CachedDir { entries, uid_names, gid_names, watched }));
+        let cache = lock(&conn.cache);
+        let kept = [true, false].map(|follow| cache.get_stat(&target, follow).flatten().map(|attr| attr.size));
+        assert_eq!((kept, cache.get_dir(&root).is_some()), ([None; 2], false));
+    }
+
+    /// The agent never hears of a write too large to send, nor answers it.
+    #[test]
+    fn answers_are_kept_after_a_write_that_could_not_be_sent() {
+        let conn = native();
+        let write = Request::WriteFile { path: "/a/f".into(), data: vec![0; MAX_FRAME_LEN + 1], offset: None, append: false, atomic: true, mode: None };
+        conn.call(write).expect_err("too large");
+        let ((), asked) = conn.recall(|_| ());
+        conn.keep(asked, |cache| cache.put_stat("/a/f", false, None, false));
+        assert_eq!(lock(&conn.cache).get_stat("/a/f", false), Some(None));
+    }
+
+    /// An agent that makes a write only once it is pinged, and answers it then.
+    fn late_writer() -> Arc<RemoteConn> {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        thread::spawn(move || {
+            let (mut reader, mut writer) = (theirs.try_clone().expect("clone"), theirs);
+            write_handshake(&mut writer, Codec::Postcard).expect("greeting");
+            let (_, codec) = read_handshake(&mut reader).expect("greeting");
+            let mut answer = |id, res| write_frame(&mut writer, &Frame::Response { id, res }, codec).expect("answer");
+            answer(0, Response::Hello(native().hello.clone()));
+            let (ids, mut late) = (files::IdNames::load(), None);
+            while let Ok(frame) = read_frame(&mut reader, codec) {
+                let Frame::Request { id, op } = frame else { continue };
+                match op {
+                    Request::WriteFile { path, data, .. } => late = Some((id, path, data)),
+                    Request::Ping => {
+                        if let Some((id, path, data)) = late.take() {
+                            answer(id, files::write_file(Path::new(&path), &data, None, false, true, None).expect("write"));
+                        }
+                        answer(id, Response::Pong);
+                    }
+                    Request::ReadDir { path, .. } => {
+                        answer(id, files::read_dir(Path::new(&path), true, false, &ids).expect("listing"));
+                    }
+                    Request::Stat { path, follow_links } => {
+                        let attr = files::stat_path(Path::new(&path), follow_links).expect("stat");
+                        answer(id, Response::Stat { attr, watched: false });
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+        });
+        let (reader, link) = (ours.try_clone().expect("clone"), Link::socket(&ours).expect("link"));
+        connect(reader, ours, link)
+    }
+
+    /// The agent may make a change long after its caller quit, and no listing
+    /// from before is to outlast it. From then on answers are kept again.
+    #[test]
+    fn a_write_that_was_given_up_on_is_seen_once_it_is_made() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("target"), "old").expect("write");
+        std::os::unix::fs::symlink("target", dir.path().join("link")).expect("symlink");
+        let root = parse_remote_path(&format!("/mock:late:{}", dir.path().display())).expect("remote name");
+        let at = |name: &str| root.with_localname(format!("{}/{name}", root.localname));
+        let (mgr, conn) = (RemoteManager::default(), late_writer());
+        lock(&mgr.conns).insert(root.connection_key(), Arc::clone(&conn));
+        let size = |name: &str| mgr.stat(&at(name), true, &mut || false).expect("stat").map(|attr| attr.size);
+        let list = || mgr.read_dir(&root, true, &mut || false).expect("listing");
+
+        let quit = mgr.write_file(&at("link"), b"newer".to_vec(), None, false, true, None, &mut || true);
+        assert_eq!(quit.map_err(|error| error.code), Err(ErrorCode::Cancelled));
+        list();
+        assert_eq!(size("target"), Some(3), "it is not made yet");
+        assert_eq!(conn.call(Request::Ping), Ok(Response::Pong));
+        assert_eq!(["target", "link"].map(size), [Some(5); 2]);
+
+        list();
+        let sent = conn.rpcs_sent.load(Ordering::Relaxed);
+        assert_eq!(size("target"), Some(5));
+        assert_eq!(conn.rpcs_sent.load(Ordering::Relaxed), sent);
     }
 }

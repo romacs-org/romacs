@@ -96,15 +96,16 @@ levels."
 ;;;
 ;;; NTLM authentication interface functions
 
+(defconst ntlm--signature (string-to-unibyte "NTLMSSP\0")
+  "The eight bytes every NTLM message starts with.")
+
 (defun ntlm-build-auth-request (user &optional domain)
   "Return the NTLM authentication request string for USER and DOMAIN.
 USER is a string representing a user name to be authenticated and
 DOMAIN is a NT domain.  USER can include a NT domain part as in
 user@domain where the string after @ is used as the domain if DOMAIN
 is not given."
-  (let ((request-ident (concat "NTLMSSP" (make-string 1 0)))
-	(request-msgType (concat (make-string 1 1) (make-string 3 0)))
-					;0x01 0x00 0x00 0x00
+  (let ((request-msgType (unibyte-string 1 0 0 0))
 	(request-flags (unibyte-string #x07 #x82 #x08 #x00))
 	)
     (when (and user (string-match "@" user))
@@ -120,7 +121,7 @@ is not given."
            (off-u 32)           ;offset to the string 'user
            (off-d (+ 32 lu)))   ;offset to the string 'domain
     ;; pack the request struct in a string
-    (concat request-ident			;8 bytes
+    (concat ntlm--signature			;8 bytes
 	    request-msgType			;4 bytes
 	    request-flags			;4 bytes
 	    (md4-pack-int16 lu)			;user field, count field
@@ -129,8 +130,8 @@ is not given."
 	    (md4-pack-int16 ld)			;domain field, count field
 	    (md4-pack-int16 ld)			;domain field, max count field
 	    (md4-pack-int32 (cons 0 off-d))	;domain field, offset field
-	    user				;buffer field
-	    domain				;buffer field
+	    (and user (string-to-unibyte user))	;buffer field
+	    (and domain (string-to-unibyte domain)) ;buffer field
 	    ))))
 
 ;; Poor man's bignums: natural numbers represented as lists of bytes
@@ -297,12 +298,11 @@ of (list (ntlm-smb-passwd-hash password) (ntlm-md4hash password))"
 						 domain (length domain)))
 					(cadr password-hashes)))
 		 (nonce (ntlm-generate-nonce))
-		 (blob (concat (make-string 2 1)
-			       (make-string 2 0)	;blob signature
-			       (make-string 4 0)	;reserved value
+		 (blob (concat (unibyte-string 1 1 0 0)	;blob signature
+			       (unibyte-string 0 0 0 0)	;reserved value
 			       (ntlm-compute-timestamp)	;timestamp
 			       nonce			;client nonce
-			       (make-string 4 0)	;unknown
+			       (unibyte-string 0 0 0 0)	;unknown
 			       targetInfo))		;target info
 		 ;; for reference: LMv2 interim calculation
 		 (lm-interim (hmac-md5 (concat challengeData nonce)
@@ -324,7 +324,8 @@ of (list (ntlm-smb-passwd-hash password) (ntlm-md4hash password))"
 					   (concat challengeData randomString)
 					   nil nil t)))
 	    (setq sessionHash (substring sessionHash 0 8))
-	    (setq lmRespData (concat randomString (make-string 16 0)))
+	    (setq lmRespData (concat randomString
+				     (string-to-unibyte (make-string 16 0))))
 	    (setq ntRespData (ntlm-smb-owf-encrypt
 			      (cadr password-hashes) sessionHash)))
 	;; generate response data
@@ -345,7 +346,7 @@ of (list (ntlm-smb-passwd-hash password) (ntlm-md4hash password))"
            (off-lm (+ off-w (* 2 lw)))	;offset to string 'lmResponse
            (off-nt (+ off-lm ll)))      ;offset to string 'ntResponse
     ;; pack the response struct in a string
-    (concat "NTLMSSP\0"				;response ident field, 8 bytes
+    (concat ntlm--signature			;response ident field, 8 bytes
 	    (md4-pack-int32 '(0 . 3))		;response msgType field, 4 bytes
 
 	    ;; lmResponse field, 8 bytes
@@ -408,7 +409,7 @@ of (list (ntlm-smb-passwd-hash password) (ntlm-md4hash password))"
   "Convert an ASCII string STR of length LEN into a NT Unicode string.
 NT Unicode strings are little-endian utf16."
   ;; FIXME: Can't we use encode-coding-string with a `utf-16le' coding system?
-  (let ((utf (make-string (* 2 len) 0))
+  (let ((utf (string-to-unibyte (make-string (* 2 len) 0)))
         (i 0)
         val)
     (while (and (< i len)
@@ -433,7 +434,7 @@ PASSWD is truncated to 14 bytes if longer."
   (let ((len (min (length passwd) 14)))
     (ntlm-smb-des-e-p16
      (concat (substring (upcase passwd) 0 len) ;fill top 14 bytes with passwd
-	     (make-string (- 15 len) 0)))))
+	     (string-to-unibyte (make-string (- 15 len) 0))))))
 
 (defun ntlm-smb-owf-encrypt (passwd c8)
   "Return response string of 24 bytes long for PASSWD based on DES encryption.
@@ -441,7 +442,7 @@ PASSWD is of at most 14 bytes long and the challenge string C8 of
 8 bytes long."
   (let* ((len (min (length passwd) 16))
          (p22 (concat (substring passwd 0 len) ;Fill top 16 bytes with passwd.
-		      (make-string (- 22 len) 0))))
+		      (string-to-unibyte (make-string (- 22 len) 0)))))
     (ntlm-smb-des-e-p24 p22 c8)))
 
 (defun ntlm-smb-des-e-p24 (p22 c8)
@@ -461,7 +462,7 @@ PASSWD is of at most 14 bytes long and the challenge string C8 of
 (defun ntlm-smb-hash (in key forw)
   "Return hash string of length 8 for IN of length 8 and KEY of length 8.
 FORW is t or nil."
-  (let ((out (make-string 8 0))
+  (let ((out (string-to-unibyte (make-string 8 0)))
 	(inb (make-string 64 0))
 	(keyb (make-string 64 0))
 	(key2 (ntlm-smb-str-to-key key))
@@ -485,7 +486,7 @@ FORW is t or nil."
 
 (defun ntlm-smb-str-to-key (str)
   "Return a string of length 8 for the given string STR of length 7."
-  (let ((key (make-string 8 0))
+  (let ((key (string-to-unibyte (make-string 8 0)))
 	(i 7))
     (aset key 0 (ash (aref str 0) -1))
     (aset key 1 (logior

@@ -52,13 +52,16 @@ pub(super) fn read(language: &Language) -> Vec<u8> {
 pub(super) fn append(language: &Language, records: &[u8]) {
     let Some(path) = file(language) else { return };
     let Some(engine) = path.parent() else { return };
-    if !engine.is_dir() {
+    if !host::probe(host::Probe::IsDir, engine) {
         // HOST(via publish): reached from the store's entry
         if host::create_dir_all(engine).is_err() { return }
         prune(engine);
     }
     // HOST(via publish): reached from the store's entry
-    let _ = host::open_store_file(&path, host::StoreOpen::Append).and_then(|mut file| file.write_all(records));
+    if let Ok(mut file) = host::open_store_file(&path, host::StoreOpen::Append) {
+        // HOST(escape): appends records to the query store's file
+        let _ = file.write_all(records);
+    }
 }
 
 /// Forget LANGUAGE's records.

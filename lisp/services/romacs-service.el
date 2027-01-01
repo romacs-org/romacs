@@ -249,13 +249,17 @@ A failed connect's process is deleted too, so none stays in `process-list'."
     (set-process-sentinel proc nil)
     (delete-process proc)))
 
-(defun romacs-service--fail-entries (entries kind message)
-  "Invoke error callbacks on pending or queued ENTRIES with KIND and MESSAGE."
-  (let ((err (list :kind kind :message message)))
-    (dolist (entry entries)
-      (when-let* ((timer (plist-get entry :timer)))
-        (cancel-timer timer))
-      (romacs-service--safe-call (plist-get entry :on-err) err))))
+(defun romacs-service--settle (svc callbacks)
+  "Deliver detached (FUNCTION . ARGUMENT) pairs in CALLBACKS, then notify SVC.
+Propagate a callback's quit only after all deliveries and the activity hook."
+  (let (interrupted)
+    (dolist (call callbacks)
+      (condition-case err
+          (romacs-service--safe-call (car call) (cdr call))
+        (quit (setq interrupted err))))
+    (unwind-protect
+        (romacs-service--notify-activity svc)
+      (when interrupted (signal (car interrupted) (cdr interrupted))))))
 
 (defun romacs-service--detach-entries (svc include-queue)
   "Detach pending (and optionally queued) requests from SVC and cancel timers."
@@ -281,14 +285,12 @@ reconnects."
   (let ((kept nil)
         (detached nil))
     (dolist (effect effects)
-      (pcase effect
-        (`(fail-pending ,kind ,msg)
-         (let ((items (romacs-service--detach-entries svc nil)))
-           (when items (push (list kind msg items) detached))))
-        (`(fail-all ,kind ,msg)
-         (let ((items (romacs-service--detach-entries svc t)))
-           (when items (push (list kind msg items) detached))))
-        (_ (push effect kept))))
+      (if (memq (car effect) '(fail-pending fail-all))
+          (let ((err (list :kind (cadr effect) :message (caddr effect)))
+                (items (romacs-service--detach-entries svc (eq (car effect) 'fail-all))))
+            (dolist (entry items)
+              (push (cons (plist-get entry :on-err) err) detached)))
+        (push effect kept)))
     (cons (nreverse kept) (nreverse detached))))
 
 (defun romacs-service--apply-effect (svc effect)
@@ -325,10 +327,7 @@ transport effects via `step-seq'."
             (unless (eql seq (romacs-service-step-seq svc))
               (throw 'superseded nil))
             (romacs-service--apply-effect svc effect)))
-      (when settlements
-        (romacs-service--notify-activity svc)
-        (dolist (batch settlements)
-          (romacs-service--fail-entries (nth 2 batch) (nth 0 batch) (nth 1 batch)))))
+      (when settlements (romacs-service--settle svc settlements)))
     next-state))
 
 (defun romacs-service--notify-state (svc old new)
@@ -545,10 +544,7 @@ A child that ended before its sentinel ran is let go of first."
     (remhash id (romacs-service-pending svc))
     (when-let* ((timer (plist-get entry :timer)))
       (cancel-timer timer))
-    (romacs-service--notify-activity svc)
-    (if ok
-        (romacs-service--safe-call (plist-get entry :on-ok) payload)
-      (romacs-service--safe-call (plist-get entry :on-err) payload))))
+    (romacs-service--settle svc (list (cons (plist-get entry (if ok :on-ok :on-err)) payload)))))
 
 ;;; Outbound sending and bounded request queue
 
@@ -595,27 +591,23 @@ A child that ended before its sentinel ran is let go of first."
           (when (gethash id (romacs-service-pending svc))
             (remhash id (romacs-service-pending svc))
             (when timer (cancel-timer timer))
-            (romacs-service--notify-activity svc)
-            (romacs-service--safe-call on-err (list :kind 'send-failed :message "Failed to write service request"))))
+            (let ((err (list :kind 'send-failed :message "Failed to write service request")))
+              (romacs-service--settle svc (list (cons on-err err))))))
         id))))
 
 (defun romacs-service--timeout-request (svc id timeout)
   "Expire pending request ID on SVC after TIMEOUT seconds."
   (when-let* ((entry (gethash id (romacs-service-pending svc))))
     (remhash id (romacs-service-pending svc))
-    (romacs-service--notify-activity svc)
-    (romacs-service--safe-call
-     (plist-get entry :on-err)
-     (list :kind 'timeout :message (format "Service request %s timed out after %.1fs" id timeout)))))
+    (let ((err (list :kind 'timeout :message (format "Service request %s timed out after %.1fs" id timeout))))
+      (romacs-service--settle svc (list (cons (plist-get entry :on-err) err))))))
 
 (defun romacs-service--timeout-queued (svc entry timeout)
   "Expire queued request ENTRY on SVC after TIMEOUT seconds."
   (when (memq entry (romacs-service-queue svc))
     (setf (romacs-service-queue svc) (delq entry (romacs-service-queue svc)))
-    (romacs-service--notify-activity svc)
-    (romacs-service--safe-call
-     (plist-get entry :on-err)
-     (list :kind 'timeout :message (format "Queued service request timed out after %.1fs" timeout)))))
+    (let ((err (list :kind 'timeout :message (format "Queued service request timed out after %.1fs" timeout))))
+      (romacs-service--settle svc (list (cons (plist-get entry :on-err) err))))))
 
 (defun romacs-service--enqueue-request (svc method params on-ok on-err timeout)
   "Queue a request on SVC with an enqueue-time deadline and bounded length."
@@ -660,16 +652,22 @@ A child that ended before its sentinel ran is let go of first."
 (defun romacs-service-connect (name-or-svc)
   "Connect NAME-OR-SVC, spawning it first when configured and not listening.
 While a stopped keeper daemon's exit is unconfirmed (a restart, or a
-`romacs-service-set-supervise' leaving `keeper'), the wait connects."
+`romacs-service-set-supervise' leaving `keeper'), the wait connects.
+Retrying a failure during this wait reports `stopped' until exit is known."
   (let* ((svc (romacs-service--resolve name-or-svc))
          (spec (romacs-service-spec svc))
          (phase (romacs-service-state-phase (romacs-service-state svc))))
     (cond
      ((memq phase '(starting connecting handshaking configuring ready))
       (romacs-service-state svc))
-     ((and (eq phase 'stopped) (romacs-service-keeper-stopping svc))
+     ((and (memq phase '(stopped failed)) (romacs-service-keeper-stopping svc))
       (unless (romacs-service-reconnect-timer svc)
-        (funcall (plist-get (alist-get 'keeper romacs-service-supervisors) :restart) svc))
+        (funcall (plist-get (alist-get 'keeper romacs-service-supervisors) :restart) svc)
+        (when (eq phase 'failed)
+          ;; Publish the same wait as a restart, without closing queued requests.
+          (setf (romacs-service-state svc)
+                (romacs-service-core--with (romacs-service-state svc) :phase 'stopped :last-error nil))
+          (romacs-service--notify-state svc phase 'stopped)))
       (romacs-service-state svc))
      (t
       (let ((socket (romacs-service-socket-path svc)))

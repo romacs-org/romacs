@@ -546,6 +546,83 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (should (eq (plist-get (romacs-live-tests--row report "lisp/rlt-mcb.el") :action) 'dependent))
       (should (= (funcall 'rlt-mcb-f) 2)))))
 
+(ert-deftest romacs-live-callback-failure-keeps-the-first-report ()
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-cb.el" . ,(romacs-live-tests--file "rlt-cb" "(defun rlt-cb-f () nil)")))
+    (require 'rlt-cb)
+    (let ((noninteractive t)
+          (source (list :kind 'worktree :directory (plist-get fx :src)))
+          (romacs-live-last-source nil))
+      (dolist (failure '((error "callback failed") (quit)))
+        (romacs-live-tests--edit fx "lisp/rlt-cb.el"
+                                 (romacs-live-tests--file "rlt-cb" (format "(defun rlt-cb-f () '%s)" (car failure))))
+        (dolist (plan-only '(t nil))
+          (ert-info ((format "%S plan-only %S" failure plan-only))
+            (let (reports caught)
+              (condition-case err
+                  (romacs-live-start source
+                                     (lambda (report)
+                                       (push report reports)
+                                       (unless (cdr reports) (signal (car failure) (cdr failure))))
+                                     :plan-only plan-only)
+                ((error quit) (setq caught err)))
+              (should (= (length reports) 1))
+              (should (equal caught failure))
+              (should (eq romacs-live-last-report (car reports)))
+              (should (eq (plist-get romacs-live-last-report :plan) plan-only))
+              (should (eq (plist-get (romacs-live-tests--row romacs-live-last-report "lisp/rlt-cb.el") :action) 'load))
+              (should-not romacs-live--running))))))))
+
+(ert-deftest romacs-live-callback-quit-leaves-its-successor-running ()
+  (require 'isolate)
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-next.el" . ,(romacs-live-tests--file "rlt-next")))
+    (let ((noninteractive t)
+          (source (list :kind 'worktree :directory (plist-get fx :src)))
+          (future (romacs--isolate-future nil 0 nil)))
+      (should
+       (condition-case nil
+           (romacs-live-start
+            source (lambda (_report)
+                     (let ((noninteractive nil))
+                       (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) future)))
+                         (romacs-live-start source #'ignore :plan-only t)))
+                     (signal 'quit nil)))
+         (quit t)))
+      (should (eq romacs-live--running source))
+      (should-error (romacs-live-start source #'ignore) :type 'user-error)
+      (romacs--isolate-resolve future 'done '(:label "successor"))
+      (should (plist-get romacs-live-last-report :plan))
+      (should-not romacs-live--running))))
+
+(ert-deftest romacs-live-the-tool-answers-a-json-error-once-from-poll ()
+  (require 'romacs-mcp)
+  (require 'isolate)
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-json.el" . ,(romacs-live-tests--file "rlt-json")))
+    (let ((noninteractive nil)
+          (args (make-hash-table :test #'equal))
+          (future (romacs--isolate-future nil 0 nil))
+          replies)
+      (puthash "source" (plist-get fx :src) args)
+      (puthash "plan" t args)
+      (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) future))
+                ;; SMELL(test-stub): Count actual poll replies without a connected peer.
+                ((symbol-function 'romacs-mcp--send) (lambda (_request reply) (push (gethash "result" reply) replies))))
+        (let* ((poll (nth 1 (romacs-live-mcp-update args)))
+               (entry (list (list :message (make-hash-table)) 1 poll nil nil nil)))
+          (romacs-mcp--poll-one entry)
+          (should-not replies)
+          (romacs--isolate-resolve future 'done '(:label "survey"))
+          ;; SMELL(test-stub): Fail conversion only during polling, after the worker returned.
+          (cl-letf (((symbol-function 'romacs-live--json) (lambda (_) (error "bad report JSON"))))
+            (romacs-mcp--poll-one entry)
+            (romacs-mcp--poll-one entry))
+          (should (= (length replies) 1))
+          (should (eq (gethash "isError" (car replies)) t))
+          (should (equal (gethash "text" (aref (gethash "content" (car replies)) 0)) "bad report JSON"))
+          (should (plist-get romacs-live-last-report :plan)))))))
+
 (ert-deftest romacs-live-the-tool-answers-with-the-report-as-json ()
   (require 'romacs-mcp)
   (romacs-live-tests--with fx

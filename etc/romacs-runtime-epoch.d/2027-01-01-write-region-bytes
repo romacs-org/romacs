@@ -1,0 +1,1 @@
+Remote writes get their bytes from the new primitive romacs--write-region-bytes, which chooses the coding system and refuses text as write-region does.

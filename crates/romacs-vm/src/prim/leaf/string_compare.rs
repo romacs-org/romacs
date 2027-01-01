@@ -88,8 +88,8 @@ fn shared_bytes(a: &[u8], b: &[u8]) -> usize {
     a.len().min(low + PIECE * pieces)
 }
 
-/// Skip shared bytes before decoding only when both texts start at
-/// character zero and use the same representation.
+/// Skip shared bytes before decoding only when neither view has
+/// characters left to skip and both use the same representation.
 fn view_parting(
     (mut a, sa, na): (StrView<'_>, usize, usize),
     (mut b, sb, nb): (StrView<'_>, usize, usize),

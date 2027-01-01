@@ -572,7 +572,8 @@ Optional fourth arg IDX is the starting offset into RAW."
   (let* ((bindat-idx (or idx 0))
          (bindat-raw
           (or raw
-              (make-string (+ bindat-idx (bindat-length spec struct)) 0))))
+              (string-to-unibyte
+               (make-string (+ bindat-idx (bindat-length spec struct)) 0)))))
     (bindat--pack-group struct spec)
     (if raw nil bindat-raw)))
 
