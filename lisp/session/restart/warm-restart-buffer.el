@@ -112,15 +112,47 @@ takes none of its shell's, only a header naming it."
             (with-demoted-errors "warm-restart: %S" (funcall handler locals)))))
       (pcase-dolist (`(,var . ,value) locals) (set (make-local-variable var) value)))))
 
-(defun warm-restart--put-coding (record)
-  "Give the current buffer RECORD's coding system, what a save writes with.
+(defun warm-restart--recorded-coding (record)
+  "(:coding CODING ...) of RECORD, or nil when it has none.
 An older image has it among the locals, but for a file's."
-  (let* ((recorded (or (plist-member record :coding)
-                       (when-let* ((local (assq 'buffer-file-coding-system (plist-get record :locals))))
-                         (list :coding (cdr local)))))
-         (coding (cadr recorded)))
+  (or (plist-member record :coding)
+      (when-let* ((local (assq 'buffer-file-coding-system (plist-get record :locals))))
+        (list :coding (cdr local)))))
+
+(defun warm-restart--put-coding (record)
+  "Give the current buffer RECORD's coding system, what a save writes with."
+  (let* ((recorded (warm-restart--recorded-coding record)) (coding (cadr recorded)))
     (when (and recorded (coding-system-p coding))
       (setq buffer-file-coding-system coding))))
+
+(defun warm-restart--coding-to-visit-with (record literal)
+  "The coding system to read RECORD's file with, or nil for it to decide.
+It is the one the user asked for.  An older image says only which one was
+used, so a LITERAL visit, or one the file decides, is left out."
+  (if (plist-member record :coding-explicit)
+      (let ((asked (car (plist-get record :coding-explicit)))) (and (coding-system-p asked) asked))
+    (and (not literal) (romacs-revert-recorded-coding (cadr (warm-restart--recorded-coding record))))))
+
+(defun warm-restart--visit-file (record literal final)
+  "Return the buffer visiting RECORD's file, LITERAL or not.
+FINAL says its text is final, so that modes need not wait for it."
+  (let* ((file (plist-get record :file)) (before (buffer-list))
+         (coding-system-for-read (warm-restart--coding-to-visit-with record literal))
+         (buffer (if final
+                     (find-file-noselect file t)
+                   ;; Unseen, literal, transcript, or carried text: modes wait for final text.
+                   (let ((auto-mode-alist nil) (magic-mode-alist nil) (magic-fallback-mode-alist nil)
+                         (interpreter-mode-alist nil) (enable-local-variables nil) (find-file-hook nil))
+                     (find-file-noselect file t literal)))))
+    (unless (memq buffer before)
+      (unless (file-remote-p file) (setq warm-restart--made buffer))
+      (when (plist-member record :coding-explicit)
+        ;; (READ . WRITE), a copy, as `set-buffer-file-coding-system' changes it.
+        (let ((explicit (plist-get record :coding-explicit)))
+          (with-current-buffer buffer
+            (setq buffer-file-coding-system-explicit
+                  (and explicit (cons (car explicit) (cdr explicit))))))))
+    buffer))
 
 (defun warm-restart--apply-common (record)
   "Apply RECORD's positions, directory and read-only flag."
@@ -192,18 +224,13 @@ still visiting it: with neither, it is reported, not restored empty."
          (literal (if (plist-member record :literal) (plist-get record :literal)
                     (and (plist-get record :unibyte) (eq (plist-get record :mode) 'fundamental-mode))))
          (file-mode (not (or literal (plist-get record :transcript-of))))
-         (before (buffer-list))
-         (buffer (if (and (not warm-restart--defer) (not text) file-mode)
-                     (find-file-noselect (plist-get record :file) t)
-                   ;; Unseen, literal, transcript, or carried text: modes wait for final text.
-                   (let ((auto-mode-alist nil) (magic-mode-alist nil) (magic-fallback-mode-alist nil)
-                         (interpreter-mode-alist nil) (enable-local-variables nil) (find-file-hook nil))
-                     (find-file-noselect (plist-get record :file) t literal)))))
-    (unless (or (memq buffer before) (file-remote-p (plist-get record :file))) (setq warm-restart--made buffer))
+         (buffer (warm-restart--visit-file record literal (and (not warm-restart--defer) (not text) file-mode))))
     (unless (buffer-local-value 'buffer-file-name buffer)
       (error "%s is no file now: %s" (plist-get record :file) (buffer-local-value 'major-mode buffer)))
     (with-current-buffer buffer
-      (warm-restart--put-coding record)
+      ;; The visit settled what a clean file is now; only carried text
+      ;; needs the coding system it had.
+      (when text (warm-restart--put-coding record))
       (when (and warm-restart--defer (plist-get record :file-view) (not text))
         (set-buffer-multibyte nil))
       (when text

@@ -389,13 +389,13 @@ pub(super) fn decode_utf16_tokens(
     big: bool,
     bom: bool,
     pass: &mut coding::Pass,
-) -> Vec<coding::CodingToken> {
+) -> Result<Vec<coding::CodingToken>, u8> {
     use coding::CodingToken::{self, Byte};
     let unit = |a, b| u32::from(if big { u16::from_be_bytes([a, b]) } else { u16::from_le_bytes([a, b]) });
     let mut at = 0;
     if bom && pass.stream.as_ref().is_none_or(|s| !s.state.utf16_bom_checked) {
         if let Some(s) = pass.stream.as_mut() {
-            if !s.last && tokens.len() < 2 { s.carryover = tokens.len(); return Vec::new(); }
+            if !s.last && tokens.len() < 2 { s.carryover = tokens.len(); return Ok(Vec::new()); }
             s.state.utf16_bom_checked = true;
         }
         if let [Byte(a), Byte(b), ..] = tokens && unit(*a, *b) == 0xFEFF { at = 2; }
@@ -404,32 +404,40 @@ pub(super) fn decode_utf16_tokens(
     let mut out = Vec::with_capacity(tokens.len() / 2);
     let mut next_poll = at + coding::CHUNK;
     while at < tokens.len() {
-        // A stopped pass is thrown away whole (`Conversion::Stopped`).
-        if at >= next_poll { next_poll += coding::CHUNK; if !pass.check() { return out; } }
-        let Byte(a) = tokens[at] else { out.push(tokens[at]); at += 1; continue };
-        let Some(&second) = tokens.get(at + 1) else {
-            if let Some(s) = pass.stream.as_mut().filter(|s| !s.last) { s.carryover = 1; } else { out.push(Byte(a)); }
-            break;
+        if !pass.goes_on(at, &mut next_poll) { return Ok(out); }
+        let [Byte(a), Byte(b), ..] = &tokens[at..] else {
+            if let [Byte(a)] = &tokens[at..] {
+                if let Some(s) = pass.stream.as_mut().filter(|s| !s.last) {
+                    s.carryover = 1;
+                    break;
+                }
+                // ASCII has no distinct raw-byte character. Only process
+                // filters can accept this tail as ordinary ASCII.
+                if *a < 128 && pass.stream.is_none() { return Err(*a); }
+            }
+            if high != 0 { out.push(CodingToken::Character(std::mem::take(&mut high))); }
+            out.push(tokens[at]);
+            at += 1;
+            continue;
         };
         at += 2;
-        let Byte(b) = second else { out.extend([Byte(a), second]); continue };
-        let code = unit(a, b);
+        let code = unit(*a, *b);
         if high != 0 {
+            let pending = std::mem::take(&mut high);
             if (0xDC00..=0xDFFF).contains(&code) {
-                let scalar = 0x10000 + ((high - 0xD800) << 10) + (code - 0xDC00);
+                let scalar = 0x10000 + ((pending - 0xD800) << 10) + (code - 0xDC00);
                 out.push(CodingToken::Character(scalar));
-                high = 0;
                 continue;
             }
-            // GNU emits the high half's bytes as characters but keeps it pending.
-            let (msb, lsb) = (high >> 8, high & 0xFF);
-            let bytes = if big { [msb, lsb] } else { [lsb, msb] };
-            out.extend(bytes.map(CodingToken::decoded));
+            out.push(CodingToken::Character(pending));
         }
         if (0xD800..=0xDBFF).contains(&code) { high = code; } else { out.push(CodingToken::decoded(code)); }
     }
-    if let Some(s) = pass.stream.as_mut() { s.state.utf16_surrogate = if s.last { 0 } else { high }; }
-    out
+    if high != 0 && pass.stream.is_none_or(|s| s.last) {
+        out.push(CodingToken::Character(std::mem::take(&mut high)));
+    }
+    if let Some(s) = pass.stream.as_mut() { s.state.utf16_surrogate = high; }
+    Ok(out)
 }
 
 /// coding.c `encode_coding_utf_16`'s units for TOKENS, after a BOM when
@@ -521,46 +529,98 @@ mod stream_tests {
         assert!(matches!(range(fix(3), fix(2)), Err(Fault::Range3(..))));
     }
 
+    fn utf16_input(units: &[u16], big: bool, bom: bool) -> Vec<u8> {
+        bom.then_some(0xFEFF_u16).into_iter().chain(units.iter().copied())
+            .flat_map(|u| if big { u.to_be_bytes() } else { u.to_le_bytes() })
+            .collect()
+    }
+
     #[test]
-    fn utf16_stream_preserves_bom_surrogates_and_odd_bytes() {
+    fn utf16_pairs_only_adjacent_surrogates() -> Result<(), u8> {
+        for (big, bom) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut pass = coding::Pass::new(crate::quit::NativeStop::never());
+            for (units, expected) in [
+                (vec![65, 0xD83D], vec![65, 0xD83D]),
+                (vec![0xD83D, 66, 0xDE00], vec![0xD83D, 66, 0xDE00]),
+                (vec![0xD83D, 0xDE00], vec![0x1F600]),
+                (vec![0xD83D, 0xD83D, 0xDE00], vec![0xD83D, 0x1F600]),
+            ] {
+                let input = utf16_input(&units, big, bom);
+                let out = decode_utf16_tokens(&bytes(&input), big, bom, &mut pass)?;
+                assert_eq!(out.iter().map(|t| t.character()).collect::<Vec<_>>(), expected);
+                let mut encoded = Vec::new();
+                assert!(encode_utf16_tokens(&out, (big, 32, bom), 0, &mut encoded, &mut pass).is_ok());
+                assert_eq!(encoded, input);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn utf16_final_read_consumes_pending_high_once() -> Result<(), u8> {
+        use CodingToken::{Byte, Character};
+        for (big, bom) in [(false, false), (true, false), (false, true), (true, true)] {
+            let high = bytes(&utf16_input(&[0xD83D], big, bom));
+            for tail in [vec![], vec![Byte(98)], vec![Byte(255)], bytes(&utf16_input(&[0xDE00], big, false))] {
+                let mut pass = coding::Pass::new(crate::quit::NativeStop::never());
+                pass.stream = Some(StreamPass { state: crate::subprocess::StreamDecodeState::default(), last: false, carryover: 0 });
+                assert!(decode_utf16_tokens(&high, big, bom, &mut pass)?.is_empty());
+                let Some(stream) = &mut pass.stream else { panic!("missing stream") };
+                stream.last = true;
+                let out = decode_utf16_tokens(&tail, big, bom, &mut pass)?;
+                match tail.as_slice() {
+                    [] => assert!(matches!(out.as_slice(), [Character(0xD83D)])),
+                    [Byte(b)] => assert!(matches!(out.as_slice(), [Character(0xD83D), Byte(a)] if a == b)),
+                    _ => assert!(matches!(out.as_slice(), [Character(0x1F600)])),
+                }
+                assert!(pass.stream.is_some_and(|s| s.state.utf16_surrogate == 0));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn utf16_stream_preserves_bom_surrogates_and_odd_bytes() -> Result<(), u8> {
         // Split BOM (FF | FE), mid-stream literal U+FEFF, split surrogate pair (U+1F600 = D83D DE00) on odd byte.
         let mut st = crate::subprocess::StreamDecodeState::default();
         let mut pass = coding::Pass::new(crate::quit::NativeStop::never());
         pass.stream = Some(StreamPass { state: st, last: false, carryover: 0 });
-        let out1 = decode_utf16_tokens(&bytes(&[0xFF]), false, true, &mut pass);
+        let out1 = decode_utf16_tokens(&bytes(&[0xFF]), false, true, &mut pass)?;
         assert!(out1.is_empty() && pass.stream.unwrap().carryover == 1);
         st = pass.stream.unwrap().state;
 
         pass.stream = Some(StreamPass { state: st, last: false, carryover: 0 });
-        let out2 = decode_utf16_tokens(&bytes(&[0xFF, 0xFE, 0xFF, 0xFE, 0x3D, 0xD8, 0x00]), false, true, &mut pass);
+        let out2 = decode_utf16_tokens(&bytes(&[0xFF, 0xFE, 0xFF, 0xFE, 0x3D, 0xD8, 0x00]), false, true, &mut pass)?;
         assert_eq!(out2.len(), 1);
         assert!(matches!(out2[0], CodingToken::Character(0xFEFF)));
         assert_eq!(pass.stream.unwrap().carryover, 1);
         st = pass.stream.unwrap().state;
 
         pass.stream = Some(StreamPass { state: st, last: true, carryover: 0 });
-        let out3 = decode_utf16_tokens(&bytes(&[0x00, 0xDE]), false, true, &mut pass);
+        let out3 = decode_utf16_tokens(&bytes(&[0x00, 0xDE]), false, true, &mut pass)?;
         assert_eq!(out3.len(), 1);
         assert!(matches!(out3[0], CodingToken::Character(0x1F600)));
         assert_eq!(pass.stream.unwrap().state.utf16_surrogate, 0);
+        Ok(())
     }
 
     /// Both UTF-16 loops after tokenization ask their pass once a chunk: a
     /// press stops each after its first, and the pass says so.
     #[test]
-    fn utf16_loops_stop_at_a_press() {
+    fn utf16_loops_stop_at_a_press() -> Result<(), u8> {
         use crate::quit::{NativeStop, QuitSignal};
         let signal = std::sync::Arc::new(QuitSignal::new());
         signal.set_busy(true);
         assert!(signal.interrupt(), "a busy evaluator takes the press");
         let tokens = bytes(&[b'a', 0].repeat(4 * coding::CHUNK));
         let mut pass = coding::Pass::new(NativeStop::with_test_signal(signal.clone()));
-        let decoded = decode_utf16_tokens(&tokens, false, false, &mut pass);
+        let decoded = decode_utf16_tokens(&tokens, false, false, &mut pass)?;
         assert_eq!((decoded.len(), pass.check()), (coding::CHUNK / 2, false));
         let mut pass = coding::Pass::new(NativeStop::with_test_signal(signal));
         let mut encoded = Vec::new();
         assert!(encode_utf16_tokens(&tokens, (false, 32, false), 0, &mut encoded, &mut pass).is_ok());
         assert_eq!((encoded.len(), pass.check()), (2 * coding::CHUNK, false));
+        Ok(())
     }
 
     #[test]

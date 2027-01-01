@@ -66,6 +66,10 @@ text if it was at or after the marker."
         (set-marker stream (point))
         (goto-char (if (>= old start) (+ old (- (point) start)) old))))))
 
+(defvar romacs--visit-decides-coding nil
+  "Whether `set-auto-coding-function' is called to visit a file, which
+settles text or bytes strictly, not for another read or a save.")
+
 (defvar romacs--combined-changes nil
   "insdel.c combine_after_change_list: the deferred changes, newest first,
 each (UNCHANGED-AT-BEGINNING UNCHANGED-AT-END GROWTH) in characters.")

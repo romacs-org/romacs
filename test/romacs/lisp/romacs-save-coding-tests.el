@@ -26,7 +26,9 @@
                       (let ((coding-system-for-write 'no-conversion))
                         (write-region ,bytes nil file nil 'silent)
                         (write-region "OLD" nil backup nil 'silent))
-                      (find-file-noselect file))))
+                      ;; Nothing in the file says that it is Latin-1.
+                      (let ((coding-system-for-read (and (string-search "\351" ,bytes) 'iso-latin-1)))
+                        (find-file-noselect file)))))
        (unwind-protect
            (with-current-buffer buffer
              (setq-local backup-inhibited nil require-final-newline nil)

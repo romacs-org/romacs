@@ -1,14 +1,80 @@
 //! ISO-2022 invocation and designation, Mule leading bytes, Shift-JIS and Big5.
 use super::{
-    CHUNK, CodingToken, DESIGNATE_AT_BOL, DESIGNATION, Designation, FULL_SUPPORT, Fault, INIT_AT_BOL, IsoState,
+    CHUNK, CodingToken, DESIGNATE_AT_BOL, DESIGNATION, Designation, EncodeFrom, FULL_SUPPORT, Fault, INIT_AT_BOL, IsoState,
     LONG_FORM, LOCKING_SHIFT, Leaf, Pass, RESET_AT_CNTL, RESET_AT_EOL, REVISION, SAFE, SEVEN_BITS,
     SINGLE_SHIFT, USE_OLDJIS, USE_ROMAN, Value,
 };
 
+use super::super::coding::CharsetRun;
+use crate::coordinates::ByteOffset;
+
+/// Source positions count a DOS CRLF as one character. Lookahead at the
+/// beginning of a line walks a copy of the same cursor.
+#[derive(Clone, Copy)]
+struct IsoCursor<'a> {
+    runs: &'a [CharsetRun],
+    position: usize,
+    mode: usize,
+}
+
+impl IsoCursor<'_> {
+    fn advance(&mut self, token: CodingToken) -> Option<usize> {
+        let at = self.position;
+        if self.mode != 1 || !matches!(token, CodingToken::Byte(b'\n')) { self.position += 1; }
+        while let Some(&(start, end, id)) = self.runs.first() {
+            if at < end { return (at >= start).then_some(id); }
+            self.runs = &self.runs[1..];
+        }
+        None
+    }
+}
+
 impl Leaf<'_> {
+    /// Clip to the source before converting absolute store bytes to relative
+    /// character indices. A retry builds the same runs with a fresh cursor.
+    fn iso_source_runs(
+        &self, from: EncodeFrom, iso: &IsoState, list: &[usize], pass: &mut Pass,
+    ) -> Result<Vec<CharsetRun>, Fault> {
+        let Some(key) = self.vm.property_key("charset").map(crate::store_val::store_key) else { return Ok(Vec::new()) };
+        let object = match from {
+            EncodeFrom::String(string) => string,
+            EncodeFrom::BufferBytes { .. } | EncodeFrom::Region { .. } => self.vm.buffer_cell(),
+        };
+        let Some(props) = self.vm.object_prop_runs(object).filter(|runs| runs.has_prop_key(key)) else { return Ok(Vec::new()) };
+        let text = self.vm.property_text(object)?;
+        let span = match from {
+            EncodeFrom::String(_) => 0..usize::MAX,
+            EncodeFrom::BufferBytes { start, end } => start..end,
+            EncodeFrom::Region { from, to } => text.byte(from).map_err(Fault::Error)?.0..text.byte(to).map_err(Fault::Error)?.0,
+        };
+        let base = text.position(ByteOffset(span.start)).map_err(Fault::Error)?;
+        let relative = |byte| {
+            let at = text.position(ByteOffset(byte)).map_err(Fault::Error)?;
+            usize::try_from(at - base).map_err(|_| Fault::Error("Invalid charset property position".into()))
+        };
+        let mut runs = super::Runs::default();
+        let mut end = 0;
+        let mut next = CHUNK;
+        for (i, (range, set)) in props.iter(span).enumerate() {
+            if !pass.goes_on(i, &mut next) { break; }
+            let Some(prop) = set.get(key) else { continue };
+            let name = self.vm.store_pool.resolve(&prop.value);
+            let Some(index) = self.vm.charsets.lookup(name) else { continue };
+            let id = self.vm.charsets.records[index].id();
+            if self.vm.charsets.ids.get(id) != Some(&index) || !list.contains(&id) || !iso.can_reach(id) { continue; }
+            let start = relative(range.start)?;
+            if start != end { runs.end(end); }
+            runs.record(start, id);
+            end = relative(range.end)?;
+        }
+        Ok(runs.finish(end))
+    }
+
     /// coding.c `encode_coding_iso_2022` over TOKENS whose line ends
-    /// `consume_chars` already converted (MAC: CR ends a line).
-    pub(in crate::prim::leaf) fn coding_encode_iso_2022(&mut self, attrs: Value, tokens: &[CodingToken], mac: bool, pass: &mut Pass) -> std::result::Result<Vec<u8>, Fault> {
+    /// `consume_chars` already converted (mode 2: CR ends a line).
+    pub(in crate::prim::leaf) fn coding_encode_iso_2022(
+        &mut self, attrs: Value, tokens: &[CodingToken], from: EncodeFrom, mode: usize, pass: &mut Pass,
+    ) -> Result<Vec<u8>, Fault> {
         let mut iso = self.iso_state(attrs)?;
         let flags = iso.flags;
         let ascii = self.named_charset_id("ascii")?;
@@ -17,6 +83,8 @@ impl Leaf<'_> {
         } else {
             self.coding_charset_ids(attrs)?
         };
+        let runs = self.iso_source_runs(from, &iso, &list, pass)?;
+        let mut cursor = IsoCursor { runs: &runs, position: 0, mode };
         let ascii_compatible = self.vector_get(attrs, Value::expect_fixnum(5))? != Value::NIL && flags & (DESIGNATION | LOCKING_SHIFT) == 0;
         let default = self.coding_replacement(attrs)?;
         let mut out = Vec::with_capacity(tokens.len());
@@ -25,9 +93,10 @@ impl Leaf<'_> {
         for (at, &token) in tokens.iter().enumerate() {
             if !pass.goes_on(at, &mut next) { break }
             if bol_designation {
-                self.iso_designate_at_bol(&mut iso, &list, &tokens[at..], &mut out, pass)?;
+                self.iso_designate_at_bol(&mut iso, &list, &tokens[at..], cursor, &mut out, pass)?;
                 bol_designation = false;
             }
+            let preferred = cursor.advance(token);
             let c = match token {
                 CodingToken::Byte(b) if b >= 128 => { out.push(b); continue }
                 CodingToken::Byte(b) => u32::from(b),
@@ -36,7 +105,7 @@ impl Leaf<'_> {
             if let Ok(byte @ ..=127) = u8::try_from(c)
                 && (byte.is_ascii_control() || ascii_compatible)
             {
-                if byte == b'\n' || (byte == b'\r' && mac) {
+                if byte == b'\n' || (byte == b'\r' && mode == 2) {
                     if flags & RESET_AT_EOL != 0 { self.iso_reset(&mut iso, &mut out); }
                     if flags & INIT_AT_BOL != 0 { iso.designation = iso.initial; }
                     bol_designation = flags & DESIGNATE_AT_BOL != 0;
@@ -45,7 +114,7 @@ impl Leaf<'_> {
                 }
                 out.push(byte);
             } else {
-                let (id, code) = self.iso_character(&list, c, flags, (ascii, default), pass)?;
+                let (id, code) = self.iso_character(&list, c, preferred, flags, (ascii, default), pass)?;
                 let id = self.iso_written_charset(flags, id, ascii);
                 // No reader of this system takes the escape that would announce it.
                 if !iso.can_reach(id) { pass.may_substitute(c)?; }
@@ -56,11 +125,23 @@ impl Leaf<'_> {
         Ok(out)
     }
 
-    fn iso_character(&mut self, list: &[usize], c: u32, flags: i64, (ascii, default): (usize, u32), pass: &Pass)
-        -> Result<(usize, u32), Fault>
-    {
+    fn iso_source_code(
+        &mut self, list: &[usize], c: u32, preferred: Option<usize>,
+    ) -> Result<Option<(usize, u32)>, Fault> {
+        if c >= 128 && let Some(id) = preferred
+            && let Some(code) = self.charset_encode(self.vm.charsets.ids[id], c)?
+        {
+            return Ok(Some((id, code)));
+        }
+        self.charset_code_in_list(list, c)
+    }
+
+    fn iso_character(
+        &mut self, list: &[usize], c: u32, preferred: Option<usize>, flags: i64,
+        (ascii, default): (usize, u32), pass: &Pass,
+    ) -> Result<(usize, u32), Fault> {
         if c >= 128 {
-            if let Some(encoded) = self.charset_code_in_list(list, c)? { return Ok(encoded); }
+            if let Some(encoded) = self.iso_source_code(list, c, preferred)? { return Ok(encoded); }
             pass.may_substitute(c)?;
         }
         let fallback = if c < 128 {
@@ -175,15 +256,18 @@ impl Leaf<'_> {
 
     /// `encode_designation_at_bol`: the designations the line starting at
     /// TOKENS requests, before its first character.
-    fn iso_designate_at_bol(&mut self, iso: &mut IsoState, list: &[usize], tokens: &[CodingToken], out: &mut Vec<u8>, pass: &mut Pass) -> std::result::Result<(), Fault> {
+    fn iso_designate_at_bol(
+        &mut self, iso: &mut IsoState, list: &[usize], tokens: &[CodingToken], mut cursor: IsoCursor<'_>,
+        out: &mut Vec<u8>, pass: &mut Pass,
+    ) -> Result<(), Fault> {
         let mut r = [None; 4];
         let mut found = 0;
         let mut next = CHUNK;
         for (at, &token) in tokens.iter().enumerate() {
             if found >= 4 || !pass.goes_on(at, &mut next) { break }
             let c = token.character();
-            if c == u32::from(b'\n') { break }
-            let Some((id, _)) = self.charset_code_in_list(list, c)? else { continue };
+            if c == u32::from(b'\n') || (cursor.mode == 2 && c == u32::from(b'\r')) { break }
+            let Some((id, _)) = self.iso_source_code(list, c, cursor.advance(token))? else { continue };
             if let Some(reg) = iso.request(id) && r[reg].is_none() {
                 r[reg] = Some(id);
                 found += 1;
