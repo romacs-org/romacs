@@ -11,6 +11,7 @@
 (require 'gnosis-nodes)
 (require 'romacs-link-read)
 (require 'library-ui-tests)
+(require 'library-ui-pick)
 (require 'romacs-agent-test-state)
 (require 'romacs-agent-test-stored)
 (require 'romacs-agent)
@@ -180,25 +181,14 @@
       (execute-kbd-macro (kbd "C-c C-l https://wrong.test RET C-a C-k guide RET"))
       (should (string-suffix-p "[[https://wrong.test][guide]]" (buffer-string))))))
 
-;; A click on the field starts a nested read, or release chooses row one.
-(ert-deftest library-link-pick-click ()
-  (library-ui-tests--with (library-ui-tests--books 2)
+(ert-deftest library-link-pick-remembers-search ()
+  (library-ui-tests--with (library-ui-tests--books 5)
     (switch-to-buffer (generate-new-buffer " *Note*"))
     (org-mode)
-    (let ((unread-command-events nil)
-          (minibuffer-setup-hook
-           (cons (lambda ()
-                   (when (eq minibuffer-completion-table #'library-ui-search--table)
-                     (with-selected-window (minibuffer-selected-window)
-                       (dolist (at (list (save-excursion (goto-char (point-min)) (search-forward "Book 002"))
-                                         (point-min)))
-                         (let ((pos (list (selected-window) at '(90 . 20) 0 nil at '(9 . 1))))
-                           (dolist (key '(mouse-1 down-mouse-1))
-                             (put key 'event-kind 'mouse-click)
-                             (push (list key pos) unread-command-events)))))))
-                 minibuffer-setup-hook)))
-      (execute-kbd-macro (kbd "C-c C-l Library RET")))
-    (should (equal (buffer-string) (format "[[library:%s][Book 002]]" (library-ui-tests--id "demo:book-002"))))))
+    (let (library-ui-search-history)
+      (execute-kbd-macro (kbd "C-c C-l Library RET 0 0 3 RET"))
+      (should (string-match-p "Book 003" (buffer-string)))
+      (should (equal (car library-ui-search-history) "003")))))
 
 ;; A sparse hit beyond the first stretch is reported as an empty result.
 (ert-deftest library-link-pick-still-looking ()
@@ -237,15 +227,6 @@
                    (format "[[library:%s][Maps]] [[library:%s][Atlas]] [[library:%s::page=12][Voyages]]"
                            (library-ui-tests--id "demo:maps") (library-ui-tests--id "demo:atlas")
                            (library-ui-tests--id "demo:voyages"))))))
-
-(ert-deftest library-link-pick-whole-rows ()
-  (require 'library-ui-pick)
-  ;; One pixel less loses a row.  The top reservation minus its excess
-  ;; must still match the field, including after a change of text scale.
-  (should (equal (library-ui-pick--layout 419 89 33) '(10 3 10)))
-  (should (equal (library-ui-pick--layout 418 89 33) '(9 3 10)))
-  (should (equal (library-ui-pick--layout 397 106 40) '(7 3 14)))
-  (should (equal (library-ui-pick--layout 119 89 33) '(1 3 10))))
 
 ;; Typed-ahead RET must accept a row even with completion display off.
 (ert-deftest library-link-pick-inline-tab ()
@@ -291,8 +272,12 @@
     (org-mode)
     (let ((minibuffer-setup-hook
            (cons (lambda ()
-                   (when (eq minibuffer-completion-table #'library-ui-search--table)
-                     (sqlite-execute (library--database) "DELETE FROM items WHERE path = 'demo:a'")))
+                   (when (eq minibuffer-completion-table #'library-ui-pick--table)
+                     (add-hook 'pre-command-hook
+                               (lambda ()
+                                 (when (eq this-command 'library-ui-pick-accept)
+                                   (sqlite-execute (library--database) "DELETE FROM items WHERE path = 'demo:a'")))
+                               nil t)))
                  minibuffer-setup-hook)))
       (ert-with-message-capture answer
         (execute-kbd-macro (kbd "C-c C-l Library RET C-n RET RET"))

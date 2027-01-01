@@ -2552,7 +2552,7 @@ To work around that, do:
     (when (file-directory-p file)
       (user-error "%s is a directory" file))
     (when (and (file-exists-p file)
-               (not (yes-or-no-p (format "%s exists; overwrite?" file))))
+               (not (yes-or-no-p (romacs-icons-question 'delete (format "%s exists; overwrite?" file)))))
       (user-error "%s exists" file))
     (let ((coding-system-for-write 'emacs-internal))
       (with-temp-file file

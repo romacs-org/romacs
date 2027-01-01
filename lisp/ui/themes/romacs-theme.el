@@ -49,6 +49,12 @@ Only the foreground moves."
     (or (gethash key romacs-color--memo)
         (romacs-color--remember key (romacs-color--floor-on fg backgrounds minimum)))))
 
+(defun romacs-color-floor-vivid (fg backgrounds)
+  "FG as text on BACKGROUNDS that still shows its hue: at 4.5:1, or where
+that leaves it nearly white or black, at 4:1, else 3.5:1."
+  (let ((inks (mapcar (lambda (least) (romacs-color-floor-on fg backgrounds least)) '(4.5 4.0 3.5))))
+    (or (seq-find (lambda (ink) (>= (nth 1 (romacs-color--lch ink)) 0.06)) inks) (car inks))))
+
 (defun romacs-color-floor (fg bg minimum)
   "FG floored at the contrast MINIMUM on BG (`romacs-color-floor-on')."
   (romacs-color-floor-on fg (list bg) minimum))
@@ -317,7 +323,8 @@ derived by `romacs-theme-rules'."
     (dired-flagged :foreground (text red))
     (dired-header :foreground (text accent))
     ;; Icons' hues (romacs-icons.el): the palette's, sized by `romacs-icon'
-    ;; as their defface specs are, which a theme's spec replaces.
+    ;; as their defface specs are, which a theme's spec replaces.  The quiet
+    ;; one is made readable on glass too (romacs-ui-faces.el).
     (romacs-icons-red :inherit romacs-icon :foreground (text red))
     (romacs-icons-orange :inherit romacs-icon :foreground (text orange))
     (romacs-icons-yellow :inherit romacs-icon :foreground (text yellow))
@@ -325,7 +332,6 @@ derived by `romacs-theme-rules'."
     (romacs-icons-cyan :inherit romacs-icon :foreground (text cyan))
     (romacs-icons-blue :inherit romacs-icon :foreground (text blue))
     (romacs-icons-magenta :inherit romacs-icon :foreground (text magenta))
-    (romacs-icons-dim :inherit romacs-icon :foreground (dim fg-muted))
     (org-todo :foreground (text bright-green))
     (org-done :foreground (dim fg-muted))
     (org-date :foreground (text cyan) :underline t)

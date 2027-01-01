@@ -57,7 +57,7 @@ the settled ones are still dots."
 
 (defun romacs-ui-showcase--badges ()
   "Insert the Pills and chips section's body, the hue wheel and an overflow."
-  (let ((icons '((accent . vc-branch) (info . note) (success . check)
+  (let ((icons '((accent . branch) (info . note) (success . check)
                  (warning . warning) (error . error) (muted . tag))))
     (insert "    " (mapconcat (lambda (tone) (romacs-ui-pill (symbol-name tone) :tone tone
                                                            :icon (alist-get tone icons)))
@@ -67,7 +67,7 @@ the settled ones are still dots."
             "\n\n    " (mapconcat (lambda (i) (propertize (format "● hue %d" i) 'face (aref romacs-ui-hue-faces i)))
                                   (number-sequence 0 (1- (length romacs-ui-hue-faces))) "  ")
             "\n\n    " (romacs-ui-showcase--muted "Fitted to 36 columns  ")
-            (romacs-ui-fit-chips (mapcar (lambda (ref) (concat (romacs-ui-chip ref :tone 'accent :icon 'vc-branch) " "))
+            (romacs-ui-fit-chips (mapcar (lambda (ref) (concat (romacs-ui-chip ref :tone 'accent :icon 'branch) " "))
                                          '("main" "beta" "feat/ui-kit" "v0.1.1" "origin/main" "review"))
                                  36)
             "\n")))
@@ -78,7 +78,7 @@ the settled ones are still dots."
            (lambda (line) (concat "    " line "\n"))
            (split-string
             (romacs-ui-kv-block
-            (list (cons "Head" (concat (romacs-ui-pill "feat/ui-kit" :tone 'accent :icon 'vc-branch)
+            (list (cons "Head" (concat (romacs-ui-pill "feat/ui-kit" :tone 'accent :icon 'branch)
                                        "  Shared romacs-ui kit"))
                   (cons "Upstream" (concat (romacs-ui-pill "origin/beta" :tone 'info) "  "
                                            (romacs-ui-showcase--muted "↑2 ↓0")))

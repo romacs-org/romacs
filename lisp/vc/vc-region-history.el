@@ -157,23 +157,17 @@
         (seq-filter (lambda (c) (vc-region-history-matches-p c vc-region-history--filter)) all)
       all)))
 
-(defun vc-region-history--insert-header ()
-  "Insert the buffer's header block at point."
-  (insert (vc-region-history--header vc-region-history--file vc-region-history--spec
-                                     (car vc-region-history--counts) (cdr vc-region-history--counts)
-                                     vc-region-history--done vc-region-history--error
-                                     vc-region-history--filter)))
+(defun vc-region-history--header-text ()
+  "The buffer's header block as it is now."
+  (vc-region-history--header vc-region-history--file vc-region-history--spec
+                             (car vc-region-history--counts) (cdr vc-region-history--counts)
+                             vc-region-history--done vc-region-history--error
+                             vc-region-history--filter))
 
 (defun vc-region-history--replace-header ()
   "Redraw the buffer's header block above the commit sections."
-  (let ((inhibit-read-only t)
-        (end (if-let* ((first (car (romacs-sections-roots))))
-                 (marker-position (romacs-section-start first))
-               (point-max))))
-    (save-excursion
-      (goto-char (point-min))
-      (vc-region-history--insert-header)
-      (delete-region (point) (+ (point) (- end (point-min)))))))
+  (let ((end (if-let* ((first (car (romacs-sections-roots)))) (romacs-section-start first) (point-max))))
+    (romacs-sections-replace-text 1 (max 1 (1- end)) (substring (vc-region-history--header-text) 0 -1))))
 
 (defun vc-region-history--render ()
   "Render the full region history buffer from retained commits."
@@ -185,7 +179,7 @@
     (romacs-sections-reset)
     (vc-change-forget-refined)
     (setq vc-region-history--counts (cons (length visible) (length vc-region-history--commits)))
-    (vc-region-history--insert-header)
+    (insert (vc-region-history--header-text))
     (dolist (commit visible)
       (vc-region-history--insert-commit commit now (< idx vc-region-history-expand-initial)
                                         vc-region-history--filter)
@@ -347,7 +341,8 @@ text the view was opened on where the file had another."
   (setq-local header-line-format '((:eval (vc-region-history--header-line)))
               revert-buffer-function (lambda (&rest _) (vc-region-history-refresh))
               truncate-lines nil
-              word-wrap t))
+              word-wrap t)
+  (vc-icon-watch #'vc-region-history--replace-header))
 
 ;;;; Entry points
 

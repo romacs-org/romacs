@@ -167,7 +167,6 @@ shows: what is at point then is what its rows were drawn for.")
   "Buffer owning the current popup session, or nil.")
 
 ;;; Faces
-
 (defface keymap-popup-key
   '((t :inherit romacs-popup-key :weight bold))
   "Face for key bindings in the popup: the theme's accent, bold.")
@@ -175,7 +174,6 @@ shows: what is at point then is what its rows were drawn for.")
 (defface keymap-popup-title
   '((t :inherit romacs-popup-title))
   "Face for the popup's title, its menu's description.")
-
 
 (defface keymap-popup-group-header
   '((t :inherit romacs-popup-group-title))
@@ -272,7 +270,7 @@ Returns KEYMAP."
 ;;; Parsers
 
 (defconst keymap-popup--entry-properties
-  '(:if :inapt-if :stay-open :c-u)
+  '(:if :inapt-if :stay-open :c-u :icon :danger)
   "Properties accepted by popup entries.")
 
 (defconst keymap-popup--group-properties
@@ -358,9 +356,10 @@ The :stay-open property may omit its value."
         ((or :if :inapt-if)
          (unless (keymap-popup--valid-function-value-p (cadr rest) runtime)
            (keymap-popup--invalid context "%S needs a function" (car rest))))
-        (:stay-open
+        ((or :stay-open :danger)
          (when (and runtime (not (memq (cadr rest) '(nil t))))
-           (keymap-popup--invalid context ":stay-open needs a boolean")))
+           (keymap-popup--invalid context "%S needs a boolean" (car rest))))
+        (:icon (unless (symbolp (cadr rest)) (keymap-popup--invalid context ":icon needs a role")))
         (:c-u
          (unless (keymap-popup--valid-string-value-p (cadr rest) runtime)
            (keymap-popup--invalid context ":c-u needs a string"))))
@@ -384,6 +383,7 @@ the type-specific payload and optional predicates."
         :description description
         :type type
         :command (plist-get properties :command)
+        :icon (plist-get properties :icon) :danger (plist-get properties :danger)
         :variable (plist-get properties :variable)
         :target (plist-get properties :target)
         :if (plist-get properties :if)
@@ -679,6 +679,7 @@ COMMANDS maps entries to variables holding their evaluated commands."
       ,(plist-get entry :description)
       ',type
       :command ,command-form
+      :icon ',(plist-get entry :icon) :danger ,(plist-get entry :danger)
       :variable ,variable-form
       :target ,target-form
       :if ,(plist-get entry :if)
@@ -710,19 +711,16 @@ MAP-NAME and COMMANDS are passed down to the entry forms."
                    rows)))
 
 (defun keymap-popup--build-switch-forms (map-name entries)
-  "Build `defvar-local' + toggle `defun' forms for switch ENTRIES in MAP-NAME."
-  (mapcan (lambda (e)
-            (let* ((var (plist-get e :variable))
-                   (toggle (keymap-popup--toggle-name map-name var)))
-              `((defvar-local ,var nil
-                  ,(format "Buffer-local switch state.\nToggled by `%s'."
-                           toggle))
-                (defun ,toggle ()
-                  ,(format "Toggle the buffer-local switch.\nSets `%s' in the current buffer." var)
-                  (interactive)
-                  (setq ,var (not ,var))
-                  (message "%s: %s" ',var (if ,var "on" "off"))))))
-          entries))
+  "Build the local variables and toggle commands for switch ENTRIES in MAP-NAME."
+  (cl-loop for entry in entries
+           for var = (plist-get entry :variable)
+           for toggle = (keymap-popup--toggle-name map-name var)
+           append `((defvar-local ,var nil ,(format "Buffer-local switch toggled by `%s'." toggle))
+                    (defun ,toggle ()
+                      ,(format "Toggle `%s' in the current buffer." var)
+                      (interactive)
+                      (setq ,var (not ,var))
+                      (message "%s: %s" (or (keymap-popup-command-description ,map-name #',toggle) ',var) (if ,var "on" "off"))))))
 
 (defun keymap-popup--build-enter-forms (map-name entries)
   "Build sub-menu enter defun forms for keymap ENTRIES in MAP-NAME."
@@ -795,7 +793,8 @@ Signal an error instead of replacing an existing local binding."
     (when (and local (not (eq local command)))
       (error "keymap-popup: Popup key %S is already bound" key)))
   (when (symbolp command)
-    (put command 'keymap-popup-launcher t))
+    (put command 'keymap-popup-launcher t)
+    (setf (keymap-popup--meta keymap 'launcher) command))
   (keymap-set keymap key command))
 
 (defun keymap-popup--build-declaration-forms (map-name parent entries)
@@ -1139,10 +1138,6 @@ ENTRIES, by its normalized key.  With MODE `replay', a repaint draws just
 what LABELS holds, with its labels: it runs no description and shows no
 other row.")
 
-(defun keymap-popup--key-name (key)
-  "KEY, a key description, normalized: \"C-m\" as \"RET\"."
-  (key-description (key-parse key)))
-
 (defun keymap-popup--drawn-label (plist resolve)
   "PLIST's label, a group's or an entry's, in a list, or nil when it is
 not drawn: with `keymap-popup--draw' replaying, as recorded; else from
@@ -1177,83 +1172,85 @@ the label's text properties are kept."
     (and collapsed
          (romacs-grid-cut collapsed keymap-popup--max-description-width))))
 
-(defun keymap-popup--render-entry (entry &optional prefix-mode key-width)
-  "Render ENTRY into a formatted line, or nil if :if hides it."
-  (and-let* ((drawn (keymap-popup--drawn-label
-                      entry (lambda ()
-                              (and (keymap-popup--if-allows-p entry)
-                                   (and-let* ((desc (keymap-popup--resolve-description
-                                                     (plist-get entry :description))))
-                                     (list desc))))))
-             (raw-desc (car drawn)))
-    (let* ((inapt (keymap-popup--inapt-active-p entry))
-           (type (plist-get entry :type))
-           (cmd (plist-get entry :command))
-           (desc (if (or (eq type 'keymap) (and (symbolp cmd) (get cmd 'keymap-popup-launcher)))
-                     (let ((d (concat raw-desc " ›")))
-                       (add-face-text-property 0 (length d) 'keymap-popup-submenu t d) d)
-                   raw-desc))
-           (c-u-desc (plist-get entry :c-u))
-           (shown-key (keymap-popup--display-key (plist-get entry :key)))
-           (kw (max (or key-width 0) (keymap-popup--key-width shown-key)))
-           (lead (make-string (- kw (keymap-popup--key-width shown-key)) ?\s))
-           (mouse-props (unless inapt (list 'keymap-popup--entry entry 'mouse-face 'highlight)))
-           (click-key (apply #'propertize shown-key mouse-props))
-           (key-str (concat lead click-key
-                            (propertize "  " 'romacs-grid-align (+ 4 kw))))
-           (value-str (cond ((not (eq type 'switch)) "")
-                            ((symbol-value (plist-get entry :variable))
-                             (propertize " [on]" 'face 'keymap-popup-value))
-                            (t (propertize " [off]" 'face 'romacs-popup-also))))
-           (c-u-str (and c-u-desc (propertize (format " (%s)" c-u-desc)
-                                              'face (if prefix-mode 'warning 'shadow))))
-           (line (concat "  " key-str
-                         (apply #'propertize
-                                (concat (propertize desc 'romacs-grid-align-offset (+ 4 kw))
-                                        value-str (or c-u-str ""))
-                                mouse-props))))
-      (keymap-popup--note-drawn entry raw-desc)
-      (cond (inapt (propertize line 'face 'keymap-popup-inapt))
-            ((and prefix-mode (not c-u-desc)) (propertize line 'face 'shadow))
-            (t line)))))
+(defun keymap-popup--row-command (entry)
+  "The command represented by ENTRY, using the destination of a submenu."
+  (let ((target (plist-get entry :target)))
+    (cond ((and target (symbolp target)) (keymap-popup--launcher-name target))
+          ((keymapp target) (keymap-popup--meta target 'launcher))
+          (t (plist-get entry :command)))))
 
-(defun keymap-popup--render-group-lines (group &optional prefix-mode)
-  "Render GROUP into a list of lines (strings), or nil if hidden/empty."
-  (and-let* ((drawn (keymap-popup--drawn-label
-                     group (lambda ()
-                             (and (keymap-popup--if-allows-p group)
-                                  (list (and-let* ((raw-name (plist-get group :name)))
-                                          (keymap-popup--resolve-description raw-name))))))))
-    (let* ((group-inapt (keymap-popup--inapt-active-p group))
-           (entries (plist-get group :entries))
-           (key-width (cl-loop for entry in entries
-                               maximize (keymap-popup--key-width (keymap-popup--display-key (plist-get entry :key)))))
-           (header (and-let* ((name (car drawn)))
-                     (propertize name 'romacs-grid-heading t
-                                 'face (if group-inapt 'keymap-popup-inapt 'keymap-popup-group-header))))
-           (lines (cl-loop for entry in entries
-                           when (keymap-popup--render-entry entry prefix-mode key-width)
-                           collect it)))
-      (and lines
-           (let ((result (if header (cons header lines) lines)))
-             (if group-inapt
-                 (mapcar (lambda (line)
-                           (propertize line 'face 'keymap-popup-inapt 'keymap-popup--entry nil 'mouse-face nil))
-                         result)
-               result))))))
+(defun keymap-popup--render-entry (entry raw-desc prefix-mode key-width)
+  "Render visible ENTRY with RAW-DESC, PREFIX-MODE and the group's KEY-WIDTH."
+  (let* ((inapt (keymap-popup--inapt-active-p entry))
+         (type (plist-get entry :type))
+         (cmd (keymap-popup--row-command entry))
+         (submenu (or (eq type 'keymap) (and (symbolp cmd) (get cmd 'keymap-popup-launcher))))
+         (desc (romacs-menu-row cmd raw-desc submenu entry))
+         (c-u-desc (plist-get entry :c-u))
+         (shown-key (keymap-popup--display-key (plist-get entry :key)))
+         (lead (make-string (- key-width (keymap-popup--key-width shown-key)) ?\s))
+         (mouse-props (unless inapt (list 'keymap-popup--entry entry 'mouse-face 'highlight)))
+         (click-key (apply #'propertize shown-key mouse-props))
+         (key-str (concat lead click-key
+                          (propertize "  " 'romacs-grid-align (+ 4 key-width))))
+         (value-str (cond ((not (eq type 'switch)) "")
+                          ((symbol-value (plist-get entry :variable))
+                           (propertize " [on]" 'face 'keymap-popup-value))
+                          (t (propertize " [off]" 'face 'romacs-popup-also))))
+         (c-u-str (and c-u-desc (propertize (format " (%s)" c-u-desc)
+                                            'face (if prefix-mode 'warning 'shadow))))
+         (line (concat "  " key-str
+                       (apply #'propertize
+                              (concat (propertize desc 'romacs-grid-align-offset
+                                                 (+ 4 key-width (if romacs-menu-icon-column 2 0)))
+                                      value-str (or c-u-str ""))
+                              mouse-props))))
+    (when submenu (add-face-text-property (+ 2 (length key-str)) (length line) 'keymap-popup-submenu t line))
+    (keymap-popup--note-drawn entry raw-desc)
+    (cond (inapt (propertize line 'face 'keymap-popup-inapt))
+          ((and prefix-mode (not c-u-desc)) (propertize line 'face 'shadow))
+          (t line))))
 
-;; Layout is romacs-grid.el's: blocks of lines in columns and pages that
-;; fit the room, the author's rows kept while they fit.
+(defun keymap-popup--visible (item field)
+  "The label of ITEM's FIELD, wrapped so nil group headings keep their rows."
+  (keymap-popup--drawn-label
+   item (lambda ()
+          (when (keymap-popup--if-allows-p item)
+            (let ((label (keymap-popup--resolve-description (plist-get item field))))
+              (and (or label (eq field :name)) (list label)))))))
 
-(defun keymap-popup--rows-to-columns (rows &optional prefix-mode)
-  "Render each row of ROWS into its list of column line-lists.
-When PREFIX-MODE is non-nil, pass it to group rendering.
-Returns a list of ((col-lines ...) ...) per row, filtering empty groups."
-  (mapcar (lambda (row)
-            (seq-keep (lambda (group)
-                        (keymap-popup--render-group-lines group prefix-mode))
-                      row))
-          rows))
+(defun keymap-popup--visible-group (group)
+  "Resolve GROUP once, before measuring keys or deciding on an icon column."
+  (when-let* ((name (keymap-popup--visible group :name))
+              (entries (cl-loop for entry in (plist-get group :entries)
+                                for label = (keymap-popup--visible entry :description)
+                                when label collect (cons entry (car label)))))
+    (list :name (car name) :inapt-if (plist-get group :inapt-if) :entries entries)))
+
+(defun keymap-popup--render-group-lines (group prefix-mode)
+  "Render a visible GROUP into lines in PREFIX-MODE."
+  (let* ((inapt (keymap-popup--inapt-active-p group))
+         (entries (plist-get group :entries))
+         (width (cl-loop for (entry . _) in entries
+                         maximize (keymap-popup--key-width (keymap-popup--display-key (plist-get entry :key)))))
+         (header (and-let* ((name (plist-get group :name)))
+                   (propertize name 'romacs-grid-heading t 'face 'keymap-popup-group-header)))
+         (lines (cl-loop for (entry . label) in entries
+                         collect (keymap-popup--render-entry entry label prefix-mode width))))
+    (when header (push header lines))
+    (if inapt
+        (mapcar (lambda (line)
+                  (propertize line 'face 'keymap-popup-inapt 'keymap-popup--entry nil 'mouse-face nil)) lines)
+      lines)))
+
+(defun keymap-popup--rows-to-columns (rows &optional prefix-mode shared)
+  "Render ROWS in PREFIX-MODE, keeping the caller’s icon column if SHARED."
+  (let* ((shown (mapcar (lambda (row) (seq-keep #'keymap-popup--visible-group row)) rows))
+         (romacs-menu-icon-column
+          (if shared romacs-menu-icon-column
+            (romacs-menu-icons (keymap-popup--flatten-with-groups shown)
+              (pcase-lambda (`(,entry . ,_)) (romacs-menu-icon (keymap-popup--row-command entry) entry))))))
+    (keymap-popup--map-groups shown (lambda (group) (keymap-popup--render-group-lines group prefix-mode)))))
 
 (defun keymap-popup--pages (rendered-rows rows columns &optional keymap title)
   "Fit RENDERED-ROWS in ROWS by COLUMNS, nil meaning unlimited.
@@ -1263,8 +1260,8 @@ that repeats the card's TITLE."
     (when (and title (not (cdr groups)) (equal title (caar groups))
                (get-text-property 0 'romacs-grid-heading (caar groups)))
       (setq groups (list (cdar groups))))
-    (romacs-grid-pages groups rows (or columns most-positive-fixnum)
-                       (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows)))))
+    (romacs-grid-menu-pages groups rows (or columns most-positive-fixnum)
+                            (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows)))))
 
 (defun keymap-popup--render-columns (rendered-rows &optional max-width)
   "RENDERED-ROWS within MAX-WIDTH columns as one popup string."

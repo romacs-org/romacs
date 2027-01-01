@@ -74,6 +74,11 @@ The selection stays on its candidate while that is shown."
         ;; From a window beside the prompt its own hook shows nothing.
         (unless (eq from prompt) (romacs-complete--exhibit))))))
 
+(defun romacs-complete-mouse--install (map)
+  "Use MAP for row clicks and wheel events, even in precision scroll mode."
+  (use-local-map map)
+  (setq-local minor-mode-overriding-map-alist (list (cons 'pixel-scroll-precision-mode map))))
+
 (defun romacs-complete-mouse--map (press choose wheel)
   (let ((map (make-sparse-keymap)))
     (define-key map [t] #'ignore)

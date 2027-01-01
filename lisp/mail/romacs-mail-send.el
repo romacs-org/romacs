@@ -48,7 +48,7 @@ DRAFT is its buffer and TEXT what that had, not encoded yet.  Named as
   "Ask once before leaving queued mail or losing a send's reply."
   (or noninteractive
       (not (romacs-mail-sending-p))
-      (yes-or-no-p "Mail is still being sent and may be lost. Quit Romacs anyway? ")))
+      (yes-or-no-p (romacs-icons-question 'delete "Mail is still being sent and may be lost. Quit Romacs anyway? "))))
 
 (add-hook 'kill-emacs-query-functions #'romacs-mail-send--query-exit)
 

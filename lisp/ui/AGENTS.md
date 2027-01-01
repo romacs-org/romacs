@@ -57,4 +57,4 @@ sections, icons and the in-buffer kit.  See “The UI language” and `7+1` in `
 
 ## Decisions
 
-- One floating input (`romacs-input`) replaces per-package child frames.
+- One floating input (`romacs-input`) replaces per-package child frames. It is there to write to a session without disturbing the visible window: opening it or typing in it never scrolls its owner or moves point there.

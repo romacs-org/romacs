@@ -444,9 +444,11 @@ the oldest first, `romacs-agent-log-ask's."
 ;;; Drawing
 
 (defun romacs-agent-log--sealed (text)
-  "TEXT as the transcript holds it: read-only, with the transcript's keys,
-passing nothing to what is typed after it."
-  (let ((text (copy-sequence text)))
+  "Read-only Unicode copy of TEXT with the transcript's keys and no sticky tail."
+  (let* ((raw-byte "[\x3fff80-\x3fffff]")
+         (text (if (not (string-match-p raw-byte text)) (copy-sequence text)
+                 (replace-regexp-in-string raw-byte
+                                           (lambda (byte) (apply #'propertize "�" (text-properties-at 0 byte))) text))))
     (add-text-properties 0 (length text) '(read-only t front-sticky (read-only) rear-nonsticky t) text)
     (let ((position 0))
       (while (setq position (text-property-any position (length text) 'keymap nil text))

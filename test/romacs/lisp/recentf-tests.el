@@ -30,6 +30,13 @@
           '("/tmp/src/a.el" "/tmp/src/b.py" "/tmp/doc/c.el"))
   "More files than have a digit.")
 
+(ert-deftest recentf-hides-url-passwords ()
+  (let ((url "https://demo:invented@example.invalid/page"))
+    (recentf-tests--with-list (list url)
+      (should (string-search "example" (buffer-string)))
+      (should-not (string-search "invented" (buffer-string)))
+      (should (equal (recentf-tests--shown) (list url))))))
+
 (ert-deftest recentf-list-opens-the-file-at-point-and-by-digit ()
   (recentf-tests--with-list recentf-tests--files
     (should (equal (recentf-tests--shown) recentf-tests--files))

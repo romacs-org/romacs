@@ -1393,7 +1393,6 @@ non-nil."
       (image-dired-track-original-file))
   (image-dired--update-header-line))
 
-
 
 ;;; Dired marks and tags
 
@@ -1433,6 +1432,7 @@ for deletion instead."
               (setq deletions t))))))
     (if deletions
         (image-dired--line-up-with-method))))
+(put 'image-dired-do-flagged-delete 'romacs-danger t)
 
 (defun image-dired--thumb-update-mark-at-point (&optional sources)
   (let* ((file (image-dired-original-file-name))

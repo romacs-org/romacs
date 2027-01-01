@@ -659,6 +659,7 @@ If MODE is not set, try to find mode automatically."
   (goto-char (point-min))
   (while (search-forward "\r\n" nil t)
     (replace-match "\n"))
+  (put-text-property (point-min) (point-max) 'romacs-secret t)
   (goto-char (point-min)))
 
 (provide 'mm-view)

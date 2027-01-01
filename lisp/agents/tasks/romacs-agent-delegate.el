@@ -635,8 +635,8 @@ whether to take it over."
          (old (romacs-agent-tools--parent-id child)))
     (list child parent
           (and old (not (equal old parent))
-               (y-or-n-p (format "%s belongs to %s.  Take it over? "
-                                 (romacs-agent-tools--name child) (romacs-agent-tools--name old)))))))
+               (y-or-n-p (romacs-icons-question 'agent (format "%s belongs to %s.  Take it over? "
+                                                               (romacs-agent-tools--name child) (romacs-agent-tools--name old))))))))
 
 (defun romacs-agent-adopt (child parent &optional steal)
   "Make session PARENT the parent of session CHILD, both ids

@@ -4271,7 +4271,7 @@ extension of the given file name, and finally on the variable
     (unless file
       (setq file (read-file-name "Export table to: "))
       (unless (or (not (file-exists-p file))
-		  (y-or-n-p (format "Overwrite file %s? " file)))
+		  (y-or-n-p (romacs-icons-question 'delete (format "Overwrite file %s? " file))))
 	(user-error "File not written")))
     (when (file-directory-p file)
       (user-error "This is a directory path, not a file"))

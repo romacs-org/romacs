@@ -48,7 +48,7 @@ the notes' titles.")
                (dot (library-ui--muted " · "))
                (told (string-join (mapcar #'library-ui--muted fields) dot))
                (told (if (and fields tags) (concat told dot) told))
-               (told (romacs-truncate told width)))
+               (told (romacs-truncate (romacs-mask-url-passwords told) width)))
     (and (or fields tags)
          (concat told (and tags (library-ui-preview--named
                                  (library-ui--short-first tags)
@@ -92,7 +92,8 @@ the notes' titles.")
 
 (defun library-ui-preview--title (title icon width whole)
   "Head lines for TITLE with ICON in WIDTH columns.  A fixed WHOLE card has one."
-  (let* ((room (max 8 (- width 3)))
+  (let* ((title (romacs-mask-url-passwords title))
+         (room (max 8 (- width 3)))
          (cut (and (not whole) (romacs--string-cut title room)))
          (split (and cut (string-match-p " [^ ]*\\'" (substring title 0 (1+ cut))))))
     (list (romacs-ui-card-head (if split (substring title 0 split) (romacs-truncate title room))

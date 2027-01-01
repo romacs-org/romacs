@@ -254,8 +254,7 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
          ((romacs-media-preview-file-p path)
           (romacs-media-preview-insert path width height (plist-get item :mime)))
          ((string-prefix-p "text/" (plist-get item :mime))
-          (insert-file-contents path nil 0 romacs-attach-view-text-bytes)
-          (goto-char (point-max)))
+          (romacs-media-preview-insert-text path romacs-attach-view-text-bytes))
          (t (romacs-attach--card item)))
         (when romacs-attach--view
           (plist-put romacs-attach--view :image pixels)

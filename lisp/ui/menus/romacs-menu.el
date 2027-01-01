@@ -17,6 +17,64 @@
 (declare-function rmc-help-choice "rmc-answers" (taken when))
 (declare-function rmc-read-answer "rmc" (prompt choices read))
 
+(autoload 'romacs-icons-for-command "romacs-icons")
+(autoload 'romacs-icons-command-role "romacs-icons-commands")
+
+;; Built-in deletion commands can occur in click menus before a view loads.
+;; Those of an image's or a model's draft lose what nothing else keeps.
+(dolist (command '(delete-file delete-directory dired-do-delete dired-do-flagged-delete
+                   bookmark-delete bookmark-delete-all bookmark-bmenu-execute-deletions
+                   archive-expunge tar-expunge gnosis-image-delete-target gnosis-image-delete-region
+                   gnosis-model-author-remove vc-revert vc-restore vc-revert-or-delete-revision process-menu-delete-process
+                   ibuffer-do-delete ibuffer-do-kill-on-deletion-marks ibuffer-do-revert))
+  (put command 'romacs-danger t))
+
+(defvar romacs-menu-icon-column nil
+  "Icons measured for the current menu, or nil when the column is hidden.")
+
+(defun romacs-menu--danger-p (command entry)
+  "Whether COMMAND or its menu ENTRY warrants a warning now."
+  (let ((risk (or (plist-get entry :danger) (and (symbolp command) (get command 'romacs-danger)))))
+    (or (eq risk t) (and risk (boundp risk) (symbol-value risk)))))
+
+(defun romacs-menu--icon (command entry)
+  "Show what COMMAND does, giving a warning precedence over a harmless icon."
+  (let ((role (plist-get entry :icon)))
+    (cond ((romacs-menu--danger-p command entry)
+           (let ((action (or role (and (symbolp command) (romacs-icons-command-role command t)))))
+             (romacs-icons-for-role (if (eq action 'delete) 'delete 'danger))))
+          (role (romacs-icons-for-role role))
+          ((and command (symbolp command)) (romacs-icons-for-command command t)))))
+
+(defun romacs-menu-icon (command &optional entry)
+  "Keep the icon of COMMAND for this layout, separately for rows with overrides."
+  (let* ((key (if (or (plist-get entry :icon) (plist-get entry :danger)) entry command))
+         (found (gethash key romacs-menu-icon-column 'unknown)))
+    (if (eq found 'unknown)
+        (puthash key (romacs-menu--icon command entry) romacs-menu-icon-column)
+      found)))
+
+(defun romacs-menu-icons (rows icon)
+  "Keep the icons when they distinguish rows and cover at least half of ROWS.
+ICON calls `romacs-menu-icon' for a row."
+  (when (and rows (romacs-icons-show-p 'menu))
+    (let* ((romacs-menu-icon-column (make-hash-table :test 'eq))
+           (icons (mapcar icon rows)))
+      (and (seq-some (lambda (item) (not (equal item (car icons)))) (cdr icons))
+           (>= (* 2 (length (delq nil icons))) (length rows))
+           romacs-menu-icon-column))))
+
+(defun romacs-menu-row (command label &optional submenu entry)
+  "Return the action part of a menu row for COMMAND with LABEL.
+SUBMENU is its trailing mark or t for the usual mark.  A popup ENTRY
+can supply :icon and :danger for a switch.  The `romacs-danger' property
+of a command is t or the variable that makes the command destructive."
+  (let* ((icon (and romacs-menu-icon-column (romacs-icons-cell (romacs-menu-icon command entry) 'menu)))
+         (text (concat label (when submenu (if (stringp submenu) (concat " " submenu) " ›")))))
+    (concat icon (if (romacs-menu--danger-p command entry)
+                     (propertize text 'face 'romacs-menu-danger)
+                   text))))
+
 ;; What the key reader gives a click bound to a keymap.
 (autoload 'romacs-click-menu "romacs-click-menu" "Show the clicked keymap as a menu." t)
 

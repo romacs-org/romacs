@@ -89,7 +89,7 @@ const ARM_TABLE: [u8; 128] = [
 
 /// Draws a Box Drawing character (`U+2500..=U+257F`) onto `canvas`.
 pub(super) fn draw(cp: u32, canvas: &mut Canvas) {
-    let metrics = StrokeMetrics::for_cell(canvas.width(), canvas.height());
+    let metrics = StrokeMetrics::for_cell(canvas);
     match cp {
         0x2504 => draw_dash_horizontal(canvas, metrics.hy_light, 3),
         0x2505 => draw_dash_horizontal(canvas, metrics.hy_heavy, 3),

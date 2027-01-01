@@ -70,8 +70,7 @@
 
 (ert-deftest romacs-theme-the-stock-theme-text-reads ()
   (let* ((resolved (romacs-theme-palette 'default)) (bg (cdr (assq 'bg resolved)))
-         (dim '(shadow line-number mode-line-inactive font-lock-comment-face romacs-comment completions-annotations org-done
-               romacs-icons-dim)))
+         (dim '(shadow line-number mode-line-inactive font-lock-comment-face romacs-comment completions-annotations org-done)))
     (dolist (row (romacs-theme-faces resolved))
       (let* ((attributes (cdr (car (car (cdr row)))))
              (fg (plist-get attributes :foreground)) (on (or (plist-get attributes :background) bg)))

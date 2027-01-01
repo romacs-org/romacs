@@ -152,11 +152,14 @@ plan of seq 43."
     (with-temp-buffer
       (romacs-agent-log-mode)
       (romacs-agent-log--set-session session)
-      (let ((menu (keymap-popup--render (keymap-popup--meta romacs-agent-menu-map 'descriptions))))
-        (should (string-match-p "Waits on you" menu))
-        (should (string-match-p "y +Allow" menu))
-        (dolist (entry '("Allow for this session" "Deny" "Go to it"))
-          (should-not (string-search entry menu)))))))
+      (should (eq (keymap-lookup romacs-agent-menu-map "y") #'romacs-agent-log-allow))
+      (dolist (romacs-icons-mode '(t nil))
+        (let ((menu (keymap-popup--render (keymap-popup--meta romacs-agent-menu-map 'descriptions)))
+              (case-fold-search nil))
+          (should (string-match-p "Waits on you" menu))
+          (should (string-match-p "\\(?:^\\| \\)y +\\(?:[^ \n]+ +\\)?Allow\\b" menu))
+          (dolist (entry '("Allow for this session" "Deny" "Go to it"))
+            (should-not (string-search entry menu))))))))
 
 (provide 'romacs-agent-plan-offer-rules-tests)
 ;;; romacs-agent-plan-offer-rules-tests.el ends here

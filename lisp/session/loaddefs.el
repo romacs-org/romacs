@@ -3791,6 +3791,11 @@ list.")
 (register-definition-prefixes "completion-preview" '("completion-preview-"))
 
 
+;;; Generated autoloads from ../completion/completion-region.el
+
+(register-definition-prefixes "completion-region" '("completion-region-" "romacs-c"))
+
+
 ;;; Generated autoloads from ../elisp/cond-star.el
 
 (push '(cond-star 1 0) package--builtin-versions)
@@ -11134,8 +11139,7 @@ This variable's value takes effect when `grep-compute-defaults' is called.")
 (defvar grep-find-history nil
 "History list for `grep-find'.")
 (autoload 'grep-process-setup "grep"
-"Setup compilation variables and buffer for `grep'.
-Set up `compilation-exit-message-function' and run `grep-setup-hook'.")
+"Set up colours and exit reporting for `grep', then run `grep-setup-hook'.")
 (autoload 'grep-compute-defaults "grep"
 "Compute the defaults for the `grep' command.
 The value depends on `grep-command', `grep-template',
@@ -11246,6 +11250,11 @@ command before it's run.
 (fn REGEXP &optional FILES DIR CONFIRM TEMPLATE)" t)
 (defalias 'rzgrep #'zrgrep)
 (register-definition-prefixes "grep" '("grep-" "kill-grep" "rgrep-"))
+
+
+;;; Generated autoloads from ../search/grep-edit.el
+
+(register-definition-prefixes "grep-edit" '("grep-"))
 
 
 ;;; Generated autoloads from ../projects/gud.el
@@ -12679,7 +12688,7 @@ disabled.
 
 (fn &optional COUNT)" t)
 (autoload 'ibuffer-backward-filter-group "ibuf-ext"
-"Move point backwards by COUNT filtering groups.
+"Move point backwards by COUNT filtering groups, wrapping at the first.
 
 (fn &optional COUNT)" t)
  (autoload 'ibuffer-do-shell-command-pipe "ibuf-ext")
@@ -13016,6 +13025,8 @@ values are:
   buffer's modification flag.
 DANGEROUS is a boolean which should be set if the user should be
 prompted before performing this operation.
+QUESTION is the role of that prompt's icon (`romacs-icons-question'),
+`delete' where what is lost does not come back; nil for a plain prompt.
 OPSTRING is a string which will be displayed to the user after the
 operation is complete, in the form:
  \"Operation complete; OPSTRING x buffers\"
@@ -13036,7 +13047,7 @@ BODY define the operation; they are forms to evaluate per each
 marked buffer.  BODY is evaluated with `buf' bound to the
 buffer object.
 
-(fn OP ARGS DOCUMENTATION (&key INTERACTIVE MARK MODIFIER-P DANGEROUS OPSTRING ACTIVE-OPSTRING BEFORE AFTER COMPLEX) &rest BODY)" nil t)
+(fn OP ARGS DOCUMENTATION (&key INTERACTIVE MARK MODIFIER-P DANGEROUS QUESTION OPSTRING ACTIVE-OPSTRING BEFORE AFTER COMPLEX) &rest BODY)" nil t)
 (function-put 'define-ibuffer-op 'doc-string-elt 3)
 (autoload 'define-ibuffer-filter "ibuf-macs"
 "Define a filter named NAME.
@@ -17213,7 +17224,7 @@ COMMAND must be a symbol.  To keep this past an image reset, put
 =`(put ='COMMAND ='disabled t)' in your init.
 
 (fn COMMAND)" t)
-(register-definition-prefixes "novice" '("en/disable-command"))
+(register-definition-prefixes "novice" '("disabled-command--" "en/disable-command"))
 
 
 ;;; Generated autoloads from ../text/nroff-mode.el
@@ -27548,7 +27559,7 @@ The buffer in question is current when this function is called.
 "Report an ERROR that occurred while unlocking a file.
 
 (fn ERROR)")
-(register-definition-prefixes "userlock" '("ask-user-about-" "file-" "userlock-"))
+(register-definition-prefixes "userlock" '("file-" "userlock-"))
 
 
 ;;; Generated autoloads from ../international/utf-7.el
@@ -28660,6 +28671,11 @@ Interactively, the revision at point in a log, else one read.
 (register-definition-prefixes "vc-commit" '("vc-commit-"))
 
 
+;;; Generated autoloads from ../vc/vc-commit-message.el
+
+(register-definition-prefixes "vc-commit-message" '("vc-commit-"))
+
+
 ;;; Generated autoloads from ../vc/vc-dir.el
 
 (autoload 'vc-dir-root "vc-dir"
@@ -28915,6 +28931,16 @@ show the log of the current fileset (`vc-print-log'), with its prompts.
 
 (fn BASE TARGET)" t)
 (register-definition-prefixes "vc-log-graph" '("vc-log-graph-"))
+
+
+;;; Generated autoloads from ../vc/vc-log-lanes.el
+
+(register-definition-prefixes "vc-log-lanes" '("vc-log-lanes-"))
+
+
+;;; Generated autoloads from ../vc/vc-log-track.el
+
+(register-definition-prefixes "vc-log-track" '("vc-log-"))
 
 
 ;;; Generated autoloads from ../vc/vc-ops.el

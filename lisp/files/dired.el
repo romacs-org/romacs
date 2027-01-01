@@ -4399,11 +4399,11 @@ TRASH non-nil means to trash the file instead of deleting, provided
            (if (and recursive (not empty-dir-p))
                (unless (eq recursive 'always)
                  (let ((prompt
-                        (format "Recursively %s %s? "
-				(if (file-goes-to-trash-p file trash)
-				    "trash"
-				  "delete")
-				(dired-make-relative file))))
+                        (romacs-icons-question 'delete (format "Recursively %s %s? "
+							       (if (file-goes-to-trash-p file trash)
+								   "trash"
+								 "delete")
+							       (dired-make-relative file)))))
                    (pcase (read-answer
                            prompt
                            '(("yes"  ?y "delete recursively the current directory")
@@ -4540,9 +4540,9 @@ only the marked files, or none if no files are marked."
     (setq files (mapcar #'dired-make-relative files))
     (if (dired-mark-pop-up
 	 " *Deletions*" 'delete files dired-deletion-confirmer
-	 (format "%s %s "
-		 (if trashing "Trash" "Delete")
-		 (dired-mark-prompt arg files)))
+	 (romacs-icons-question 'delete (format "%s %s "
+						(if trashing "Trash" "Delete")
+						(dired-mark-prompt arg files))))
 	(save-excursion
           (let ((cur-buf (current-buffer))
                 (pending (and (> count 8) (make-hash-table :test #'eq))))
@@ -5592,8 +5592,8 @@ Ask means pop up a menu for the user to select one of copy, move or link."
 	    ((memq action '(copy private move link))
 	     (let ((overwrite (and (file-exists-p to)
 				   (y-or-n-p
-				    (format-message
-				     "Overwrite existing file `%s'? " to))))
+				    (romacs-icons-question 'delete (format-message
+								  "Overwrite existing file `%s'? " to)))))
 		   ;; Binding dired-overwrite-confirmed to nil makes
 		   ;; dired-handle-overwrite a no-op.  We instead use
 		   ;; y-or-n-p, which pops a graphical menu.

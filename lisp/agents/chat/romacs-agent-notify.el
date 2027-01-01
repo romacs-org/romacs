@@ -76,7 +76,7 @@ frames lack focus."
               (text (format "%s — %s" (nth 2 (romacs-agent-ui--state-of key))
                             (or (romacs-agent-title session) (romacs-agent-id session)))))
     (when (memq 'toast channels)
-      (romacs-agent--call-guarded "agent toast" #'romacs-layer-notify text (and (eq key 'failed) 'error)))
+      (romacs-agent--call-guarded "agent toast" #'romacs-layer-notify text (if (eq key 'failed) 'error 'agent)))
     (when (and (memq 'desktop channels) (romacs-agent-notify--unfocused-p))
       (romacs-agent--call-guarded "desktop notification" #'romacs-agent-notify--desktop text))))
 

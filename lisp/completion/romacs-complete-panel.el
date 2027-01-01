@@ -96,18 +96,44 @@ in, for their text to start where what is typed does.")
 ;; Romacs: the rows are as wide as the layer's candidate window.
 (defun romacs-complete--window-width ()
   "The width of the window showing the candidates, in columns of their text."
-  (let ((window (frame-root-window (romacs-complete--frame))))
+  ;; A batch reader still prepares the rows, including their affixes.
+  (let ((window (if (display-graphic-p) (frame-first-window (romacs-complete--frame))
+                  (minibuffer-window))))
     (if (romacs-complete--text) (/ (window-body-width window t) (default-font-width))
       (window-width window))))
 
+(defun romacs-complete--icon-column-p ()
+  "Whether the panel keeps a column for icons, even on rows without one."
+  (let ((category (romacs-complete--metadata-get 'category)))
+    (and (romacs-icons-show-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
+         (or (memq category '(library-item romacs-link))
+             (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
+                                                       (aref romacs-complete--candidates 0) ""))))))
+
+(defun romacs-complete-toggle-preview ()
+  "Toggle previews for this and subsequent readers."
+  (interactive nil minibuffer-mode)
+  (let ((shown (window-live-p romacs-complete--preview-window)))
+    (customize-set-variable 'romacs-complete-file-preview (not romacs-complete-file-preview))
+    (romacs-complete--preview-resize)
+    (unless (or shown (window-live-p romacs-complete--preview-window))
+      (message (if romacs-complete--provider "No room for a preview" "No preview for this list")))))
+
+(defun romacs-complete--toggle-hint ()
+  "The preview key on input glass, only for readers with a provider."
+  (when-let* ((label (if romacs-complete--preview-limit "hide preview" "preview"))
+              (hint (romacs-key-hints (list (cons 'romacs-complete-toggle-preview label)) 'romacs-complete-note))
+              ((not (string-empty-p hint))))
+    (let ((line (copy-sequence hint)))
+      (put-text-property 0 (next-single-property-change 0 'face line) 'face 'romacs-input-key line)
+      line)))
+
 (defun romacs-complete--display-count ()
   "Align the prompt with candidate names and the count with the right edge."
-  (let ((category (romacs-complete--metadata-get 'category)))
-    (romacs-complete--align-count
-     (and (romacs-icons-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
-          (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
-                                                    (aref romacs-complete--candidates 0) ""))
-          "  "))))
+  (when (and romacs-complete--provider (not (romacs-layer-question-reads-p)))
+    (setq romacs-complete-count-hint (romacs-complete--toggle-hint)))
+  (romacs-complete--align-count
+   (and (romacs-complete--icon-column-p) (if (romacs-complete--given) "  " "   "))))
 
 (defun romacs-complete--prompt-selection ()
   "Highlight the prompt if selected, but for one in a box it was given: that
@@ -133,23 +159,33 @@ is a field, where such text would look marked."
   (or (romacs-complete--metadata-get 'annotation-function)
       (romacs-complete--metadata-get 'affixation-function)))
 
-(defun romacs-complete--panel-lines ()
-  "Prepare and fit the reader's visible rows, holding them still during a press."
-  (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
-         (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
-         (rows (romacs-complete--prepare-rows start romacs-complete-count romacs-complete--titles))
-         (width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
+(defun romacs-complete--row-width ()
+  (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
+
+(defun romacs-complete--panel-layout (start held width inset)
+  "Fit the rows from START, keeping the headings still while HELD."
+  (let* ((rows (romacs-complete--prepare-rows start romacs-complete-count romacs-complete--titles))
          (indent (and (romacs-complete--given) romacs-complete-indent))
          (hint (and indent
                     ;; Without its key the row of a field still looks as one.
                     (cons (if (romacs-layer-question-reads-p) ""
                             (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
-                          (if (romacs-complete--text) (list (default-font-width)) 1))))
-         (layout (romacs-complete--layout
-                  rows romacs-complete-count romacs-complete--index width indent hint
-                  (and held romacs-complete--titles-above)
-                  (and (not (romacs-complete--cached-column width)) (romacs-complete--has-notes-p)
-                       romacs-complete--candidates))))
+                          (if (romacs-complete--text) (list (default-font-width)) 1)))))
+    (romacs-complete--layout
+     rows romacs-complete-count romacs-complete--index width (or indent inset) hint
+     (and held romacs-complete--titles-above)
+     (and (not romacs-complete--preview-limit) (not (romacs-complete--cached-column width))
+          (romacs-complete--has-notes-p) romacs-complete--candidates))))
+
+(cl-defun romacs-complete--panel-lines (&optional (width (romacs-complete--row-width)))
+  "Prepare the visible rows at WIDTH, holding them still during a press."
+  (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
+         (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
+         ;; An icon can paint beyond its cell.  A field supplies its own inset.
+         (inset (and (not (romacs-complete--given)) (romacs-complete--icon-column-p) romacs-complete--list-inset))
+         (layout (or (and romacs-complete--preview-limit
+                          (romacs-complete--preview-page start romacs-complete-count width inset))
+                     (romacs-complete--panel-layout start held width inset))))
     (setq romacs-complete--current-line (car layout)
           romacs-complete--titles-above (cadr layout))
     (cddr layout)))
@@ -191,6 +227,8 @@ Under a question that has the next key it names none."
 (defun romacs-complete--lay-out ()
   "Show as many candidates as the panel has room for, the current one of them."
   (setq romacs-complete--current-line nil)
+  (when romacs-complete--preview-limit
+    (romacs-complete--preview-open (romacs-complete--frame)))
   (romacs-complete--display-candidates
    (let ((romacs-complete-count (romacs-complete--rows)))
      (cond ((zerop romacs-complete-count) nil)
@@ -222,7 +260,7 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
       (let ((faces (romacs-complete--row-faces text)))
         (unless (equal face-remapping-alist faces)
           (setq-local face-remapping-alist faces)))
-      (use-local-map romacs-complete-mouse-map)
+      (romacs-complete-mouse--install romacs-complete-mouse-map)
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil
                   ;; A truncated candidate ends in the layer's one-cell `›', not `$'.
@@ -256,10 +294,17 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
 (defun romacs-complete--choose-width ()
   "Size the layer before fitting its first rows, even after an interrupted opening."
   (unless romacs-complete--panel-columns
-    (setq romacs-complete--panel-columns
-          (if (romacs-complete--has-notes-p) 100 60))
+    (romacs-complete--preview-provider)
+    (setq romacs-complete--panel-columns (if (romacs-complete--has-notes-p) 100 60))
     (when (and (minibufferp) (not (romacs-complete--given)) (romacs--minibuffer-host))
       (romacs-complete--refit-panel (romacs-complete--frame) 0))))
+
+(defun romacs-complete--preview-width (room column)
+  "Total width of a two-pane picker in ROOM pixels, or nil."
+  (when (and romacs-complete-file-preview romacs-complete--provider
+             (memq romacs-complete-position '(top center))
+             (>= room (* 90 column)))
+    (min (* 142 column) (- room (* 2 column)))))
 
 (defun romacs-complete--panel-width (room column)
   "Panel width for COLUMN-pixel characters within ROOM pixels."
@@ -339,12 +384,15 @@ Return nil without a layout, so the next placement measures again."
   "Requested and actual top, held while previews change the text underneath.")
 
 (defun romacs-complete--snap-top (top minimum)
-  "Move TOP up to a line boundary once, keeping the header clear."
+  "Align TOP once.  Clear an ordinary line below the header, never chase a banner."
   (unless (eq top (car romacs-complete--snapped-top))
     (setq romacs-complete--snapped-top
           (when-let* ((cut (romacs-complete--row-cut top t))
                       (start (- top cut)))
-            (cons top (if (>= start minimum) start top)))))
+            (cond ((>= start minimum) (cons top start))
+                  ((< top minimum) (cons top top))
+                  (t (when-let* ((rest (romacs-complete--row-cut top)))
+                       (cons top (if (< rest (* 2 (frame-char-height))) (+ top rest) top))))))))
   (or (cdr romacs-complete--snapped-top) top))
 
 (defvar-local romacs-complete--snapped-bottom nil
@@ -451,9 +499,15 @@ With RESIZE, let the visible minibuffer wrap before recording its height."
 
 (defun romacs-complete--refit-panel (panel rows)
   "Place PANEL for ROWS candidates, refitting if the minibuffer height changes."
+  (when (or romacs-complete--provider romacs-complete--preview-window)
+    (let* ((root (frame-parent panel))
+           (room (- (frame-text-width root) (* 2 (romacs-complete--border panel)))))
+      (romacs-complete--preview-rows root (romacs-complete--preview-width room (frame-char-width root)))
+      (if romacs-complete--preview-limit (setq rows (romacs-complete--rows))
+        (romacs-complete--preview-clear))))
   (romacs-complete--place panel rows)
   (when (romacs--resize-mini-window)
-    (romacs-complete--place panel rows)))
+    (romacs-complete--place panel (if romacs-complete--preview-limit (romacs-complete--rows) rows))))
 
 (defun romacs-complete--mode-line-top (root)
   "The top of the mode line of the window the minibuffer was entered
@@ -513,7 +567,11 @@ box it is given: in the window that is in, whose last one is its outline."
         (let* ((ch (romacs-complete--row-height root))
                (room (- (romacs-complete--room frame root ch)
                         (romacs-complete--input-height frame 1) (romacs-complete--over-rows frame))))
-          (max 0 (min romacs-complete-count (/ room ch)))))
+          (when (and romacs-complete--snapped-top (eq romacs-complete-position 'top)
+                     (> (cdr romacs-complete--snapped-top) (car romacs-complete--snapped-top))
+                     (>= room (+ (* 3 ch) romacs-layer-margin)))
+            (cl-decf room romacs-layer-margin))
+          (max 0 (min (or romacs-complete--preview-limit romacs-complete-count) (/ room ch)))))
     romacs-complete-count))
 
 (defun romacs-complete--window-placement (frame rows)
@@ -559,7 +617,7 @@ its input stays put.  At `bottom' grow upward from the mode line."
          (ch (frame-char-height root)) (cw (frame-char-width root))
          (mini (window-pixel-height (minibuffer-window root)))
          (room (- (frame-text-width root) (* 2 border)))
-         (normal (romacs-complete--panel-width room cw))
+         (normal (or (romacs-complete--preview-width room cw) (romacs-complete--panel-width room cw)))
          ;; A prompt with no candidates (notmuch-jump, a long y-or-n-p) was
          ;; laid out for a minibuffer as wide as the frame, as GNU's is.
          (prompt (and (= rows 0) romacs-complete--prompt-width))
@@ -645,8 +703,9 @@ show, of a mark or a selected row."
 (defun romacs-complete--show (buffer rows &optional selection)
   "Show the minibuffer's layer with BUFFER's ROWS candidate rows, SELECTION
 the current one's, running `romacs-floater-show-functions' when shown anew."
-  (let* ((frame (romacs-complete--frame))
-         (window (frame-root-window frame)))
+  (when-let* (((display-graphic-p))
+              (frame (romacs-complete--frame))
+              (window (frame-first-window frame)))
     (unless (eq (frame-parameter frame 'romacs-layer-selection) selection)
       (set-frame-parameter frame 'romacs-layer-selection selection))
     (unless (eq (window-buffer window) buffer) (set-window-buffer window buffer))
@@ -682,7 +741,7 @@ FRAME, by default the selected one, had a window change size or move."
         ;; The rows are cut to its width, and to what its input leaves them.
         (romacs-complete--refit-panel panel (min (length romacs-complete--lines) (romacs-complete--rows)))
         (romacs-complete--lay-out)
-        (when romacs-complete--file-preview
+        (when romacs-complete-file-preview
           (romacs-complete--preview panel)))))))
 
 (provide 'romacs-complete-panel)

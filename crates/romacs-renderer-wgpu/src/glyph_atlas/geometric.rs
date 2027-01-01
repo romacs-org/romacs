@@ -1,14 +1,17 @@
 //! Pure, zero-wgpu procedural rasterizer for terminal and UI geometric sprites.
 //!
 //! Rasterizes Box Drawing (`U+2500..=U+257F`), Block Elements (`U+2580..=U+259F`),
-//! Braille Patterns (`U+2800..=U+28FF`), and Powerline Separators (`U+E0B0..=U+E0B3`)
+//! Braille Patterns (`U+2800..=U+28FF`), Powerline Separators (`U+E0B0..=U+E0B3`),
+//! and branch nodes, crossings and gaps (`U+F5EE..=U+F612`)
 //! into pixel-exact 8-bit grayscale coverage bitmaps aligned to exact cell edges.
 
+use romacs_display_protocol::types::Rect;
 use romacs_display_protocol::{Color, px};
 
 mod blocks;
 mod box_drawing;
 mod braille;
+mod branch;
 mod powerline;
 
 #[cfg(test)]
@@ -24,47 +27,62 @@ const MAX_CELL_DIMENSION: u32 = 4096;
 pub(crate) struct GeometricCellBox {
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) stroke: u32,
     pub(crate) bearing_x: i32,
     pub(crate) ascent: i32,
 }
 
+/// V's nearest whole pixel, a half rounding up: moved by whole pixels, it
+/// moves by as many (`f32::round` takes a negative half away from zero,
+/// so a row drawn from its own origin would snap apart from the frame).
+pub(crate) fn snap_pixel(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
+/// Neighbouring cells may snap to different widths but share one pen.
+pub(super) fn stroke_width(device_width: f32) -> u32 {
+    cell_size((device_width / 8.0).round()).max(1)
+}
+
 impl GeometricCellBox {
-    /// Converts logical layout cell dimensions minus `(left, right, vertical)`
-    /// box-border insets into a discrete physical-pixel cell box so procedural
-    /// geometric sprites stay inside a face's `:box` border.
+    /// Recolour the bridge's horizontal stroke in exactly its rasterized
+    /// pixels, using the same snapped pen origin as the atlas quad.
+    pub(crate) fn bridge_edge(self, x: f32, baseline: f32, scale: f32) -> Rect {
+        let line = Span::centered(self.height, self.stroke.min(self.width));
+        let left = snap_pixel(x * scale) + px::signed(i64::from(self.bearing_x));
+        let top = snap_pixel(baseline * scale) - px::signed(i64::from(self.ascent));
+        Rect::new(left / scale, (top + px::of(line.start)) / scale,
+                  px::of(self.width) / scale, px::of(line.end - line.start) / scale)
+    }
+
+    /// Snap the edges in the same coordinates as the pen. A 25px row at
+    /// 1.25x spans 31 or 32 device pixels depending on where it starts.
     #[must_use]
     pub(crate) fn for_char_inset(
         c: char,
-        logical_cell: (f32, f32, f32),
+        cell: Rect,
+        baseline: f32,
         box_insets: (f32, f32, f32),
-        scale_factor: f32,
+        scale: f32,
     ) -> Option<Self> {
-        let (logical_width, logical_height, logical_ascent) = logical_cell;
-        let (left_inset, right_inset, vert_inset) = box_insets;
-        if !is_geometric_char(c)
-            || !scale_factor.is_finite()
-            || scale_factor <= 0.0
-            || !logical_width.is_finite()
-            || !logical_height.is_finite()
-            || !logical_ascent.is_finite()
-        {
+        if !is_geometric_char(c) || !scale.is_finite() || scale <= 0.0 || !baseline.is_finite() {
             return None;
         }
-        let inner_width = logical_width - left_inset - right_inset;
-        let inner_height = logical_height - 2.0 * vert_inset;
-        let inner_ascent = logical_ascent - vert_inset;
-        let width = cell_size((inner_width * scale_factor).round());
-        let height = cell_size((inner_height * scale_factor).round());
+        let (left_inset, right_inset, vertical) = box_insets;
+        let edge = |v| snap_pixel(v * scale);
+        let left = edge(cell.x + left_inset);
+        let top = edge(cell.y + vertical);
+        let width = cell_size(edge(cell.right() - right_inset) - left);
+        let height = cell_size(edge(cell.bottom() - vertical) - top);
         if width == 0 || height == 0 {
             return None;
         }
-        let bearing_x = cell_offset(left_inset * scale_factor);
-        let ascent = cell_offset(inner_ascent * scale_factor);
         Some(Self {
             width,
             height,
-            bearing_x,
-            ascent,
+            stroke: stroke_width((cell.width - left_inset - right_inset) * scale),
+            bearing_x: cell_offset(left - edge(cell.x)),
+            ascent: cell_offset(edge(baseline) - top),
         })
     }
 }
@@ -74,7 +92,7 @@ impl GeometricCellBox {
 pub(crate) const fn is_geometric_char(c: char) -> bool {
     matches!(
         c as u32,
-        0x2500..=0x257F | 0x2580..=0x259F | 0x2800..=0x28FF | 0xE0B0..=0xE0B3
+        0x2500..=0x257F | 0x2580..=0x259F | 0x2800..=0x28FF | 0xE0B0..=0xE0B3 | 0xF5EE..=0xF612
     )
 }
 
@@ -90,14 +108,16 @@ pub(crate) struct GeometricBitmap {
 pub(super) struct Canvas {
     width: u32,
     height: u32,
+    stroke: u32,
     pixels: Vec<u8>,
 }
 
 impl Canvas {
-    pub(super) fn new(width: u32, height: u32) -> Self {
+    pub(super) fn new(width: u32, height: u32, stroke: u32) -> Self {
         Self {
             width,
             height,
+            stroke,
             pixels: vec![0; (width as usize).saturating_mul(height as usize)],
         }
     }
@@ -248,11 +268,10 @@ pub(super) struct StrokeMetrics {
 }
 
 impl StrokeMetrics {
-    pub(super) fn for_cell(width: u32, height: u32) -> Self {
+    pub(super) fn for_cell(canvas: &Canvas) -> Self {
+        let (width, height) = (canvas.width, canvas.height);
         let min_dim = width.min(height).max(1);
-        let light = cell_size((px::of(width) / 8.0).round())
-            .max(1)
-            .min(min_dim);
+        let light = canvas.stroke.min(min_dim);
         let heavy = (light.saturating_mul(2)).min(min_dim);
         Self {
             light,
@@ -269,21 +288,21 @@ impl StrokeMetrics {
 /// Rasterizes a supported single geometric character into a `width x height`
 /// 8-bit coverage bitmap, or returns `None` if unsupported or dimensions are invalid.
 #[must_use]
-pub(crate) fn rasterize_geometric_sprite(
-    c: char,
-    width: u32,
-    height: u32,
-) -> Option<GeometricBitmap> {
+pub(crate) fn rasterize_geometric_sprite(c: char, cell: GeometricCellBox) -> Option<GeometricBitmap> {
+    let (width, height) = (cell.width, cell.height);
     if width == 0 || height == 0 || width > MAX_CELL_DIMENSION || height > MAX_CELL_DIMENSION {
         return None;
     }
     let cp = c as u32;
-    let mut canvas = Canvas::new(width, height);
+    let mut canvas = Canvas::new(width, height, cell.stroke);
     match cp {
         0x2500..=0x257F => box_drawing::draw(cp, &mut canvas),
         0x2580..=0x259F => blocks::draw(cp, &mut canvas),
         0x2800..=0x28FF => braille::draw(cp, &mut canvas),
         0xE0B0..=0xE0B3 => powerline::draw(cp, &mut canvas),
+        0xF5EE..=0xF60D => branch::draw(cp, &mut canvas),
+        0xF60E => branch::bridge(&mut canvas),
+        0xF60F..=0xF612 => branch::gap(cp, &mut canvas),
         _ => return None,
     }
     Some(canvas.into_bitmap())

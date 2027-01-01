@@ -113,7 +113,7 @@ def chat_wheel(engine):
 
 
 def library_picker(engine):
-    """Scroll, shrink the drawer, wheel and insert the row under the pointer."""
+    """Scroll, shrink the panel, wheel and insert the row under the pointer."""
     engine.ask("""(progn
       (require 'library-ui-pick)
       (delete-other-windows)
@@ -124,12 +124,21 @@ def library_picker(engine):
       (pixel-scroll-precision-mode 1)
       (setq mouse-wheel-scroll-amount '(2))
       (defun wheel-live-picker ()
-        (when-let* ((w (get-buffer-window " *Pick from Library*" t)))
-          (with-selected-window w
-            (when-let* ((row (library-ui-results-item)) (pos (posn-at-point)))
-              (list (plist-get row :title) (frame-edges (window-frame w))
-                    (+ (cadr (window-edges w t nil t)) (cdr (posn-x-y pos)) 5)
-                    (save-excursion (goto-char (window-start w)) (plist-get (library-ui-results-item) :title)))))))
+        (when-let* ((mini (active-minibuffer-window)) (frame romacs-complete--layer)
+                    ((frame-visible-p frame)) (w (frame-first-window frame)))
+          (with-current-buffer (window-buffer mini)
+            (when-let* (((eq minibuffer-completion-table 'library-ui-pick--table))
+                        (names romacs-complete--candidates) (index romacs-complete--index)
+                        ((>= index 0)))
+              (with-current-buffer (window-buffer w)
+                (when-let* (((eq names romacs-complete--shown))
+                            (at (text-property-any (point-min) (point-max) 'romacs-complete-index index))
+                            (first (get-text-property (point-min) 'romacs-complete-index))
+                            (pos (posn-at-point at w)) (top (posn-at-point (point-min) w)))
+                  (let ((y (+ (cadr (window-inside-pixel-edges w)) 5)))
+                    (list (aref names index) (frame-edges frame)
+                          (+ y (cdr (posn-x-y pos))) (aref names first)
+                          (+ y (cdr (posn-x-y top)))))))))))
       t)""")
 
     def state():
@@ -137,31 +146,26 @@ def library_picker(engine):
 
     def open_picker():
         engine.keys(("-M", "ctrl", "-k", "c", "-k", "l", "-m", "ctrl", "library:", "-k", "Return"))
-        return parity_live.wait(state, 5, "Library drawer")
+        return parity_live.wait(state, 5, "Library panel")
 
     def scroll():
         engine.keys(("-M", "ctrl", *(["-k", "n"] * 28), "-m", "ctrl"))
         parity_live.wait(lambda: (state() or [None])[0] == "Book 28", 5, "scroll past the edge")
 
-    def inside():
-        _, (left, _, right, _), _, _ = state()
-        field = engine.ask("(frame-edges romacs-complete--layer)")
-        return right > 1800 and left <= field[0] < field[2] <= right
-
     engine.randr(1920, 1080)
-    _, _, first_y, _ = open_picker()
-    parity_live.wait(inside, 5, "input inside the drawer on a wide frame")
+    open_picker()
+    assert engine.ask("(window-live-p romacs-complete--preview-window)"), "no wide preview"
     scroll()
     size = 830, 500
     engine.randr(*size)
 
     def resized():
         if row := state():
-            _, (_, top, right, bottom), y, _ = row
+            _, (_, top, right, bottom), y, _, _ = row
             if right <= size[0] and top + y < bottom <= size[1]:
                 return row
 
-    title, (left, top, _, _), y, _ = parity_live.wait(resized, 5, "drawer and selection fit")
+    title, (left, top, _, _), y, _, first_y = parity_live.wait(resized, 5, "panel and selection fit")
     assert title == "Book 28", title
     pointer = Pointer(engine.env)
 
@@ -180,8 +184,10 @@ def library_picker(engine):
 
     try:
         point_at(y)
+        first = state()[3]
         pointer.wheel(1)
-        parity_live.wait(lambda: state()[0] == "Book 30", 5, "precision mode respects the wheel step")
+        expected = f"Book {int(first.split()[1]) + 2:02d}"
+        parity_live.wait(lambda: state()[3] == expected, 5, "precision mode respects the wheel step")
         click(first_y, state()[3])
         engine.ask('(with-current-buffer "Atlas.org" (erase-buffer) t)')
         open_picker()

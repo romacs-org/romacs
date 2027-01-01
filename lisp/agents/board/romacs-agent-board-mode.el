@@ -177,7 +177,7 @@ Questions and calls that arrived since the row was drawn open there too."
   "Stop this thread's harness."
   (interactive nil romacs-agent-board-mode)
   (let ((session (romacs-agent-board--session)))
-    (when (yes-or-no-p (format "Stop %s? " (romacs-agent-title session)))
+    (when (yes-or-no-p (romacs-icons-question 'agent (format "Stop %s? " (romacs-agent-title session))))
       (romacs-agent-stop session))))
 
 (defun romacs-agent-board-resume ()

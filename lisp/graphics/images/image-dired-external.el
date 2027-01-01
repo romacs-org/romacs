@@ -418,7 +418,7 @@ The new file will be named THUMBNAIL-FILE."
         (image-dired-display-image image-dired-temp-rotate-image-file)
         (if (or (and image-dired-rotate-original-ask-before-overwrite
                      (y-or-n-p
-                      "Rotate to temp file OK.  Overwrite original image? "))
+                      (romacs-icons-question 'delete "Rotate to temp file OK.  Overwrite original image? ")))
                 (not image-dired-rotate-original-ask-before-overwrite))
             (progn
               (copy-file image-dired-temp-rotate-image-file file t)

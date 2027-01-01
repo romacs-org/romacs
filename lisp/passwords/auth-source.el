@@ -1138,8 +1138,8 @@ Note that the MAX parameter is used so we can exit the parse early."
                   (setq epa-file-encrypt-to auth-source-gpg-encrypt-to)))
 
             ;; ask AFTER we've successfully opened the file
-            (when (y-or-n-p (format "Save file %s? (%d deletions)"
-                                    file modified))
+            (when (y-or-n-p (romacs-icons-question 'file (format "Save file %s? (%d deletions)"
+                                                                 file modified)))
               (write-region (point-min) (point-max) file nil 'silent)
               (auth-source-do-debug
                "auth-source-netrc-parse: modified %d lines in %s"
@@ -2187,8 +2187,8 @@ point is moved into the passwords (see `authinfo-hide-elements').
 
 \\{authinfo-mode-map}"
   (font-lock-add-keywords nil authinfo--keywords)
-  (setq-local comment-start "#")
-  (setq-local comment-end "")
+  (setq-local comment-start "#" comment-end ""
+              romacs-preview-private t)
   (when authinfo-hide-elements
     (authinfo--hide-passwords (point-min) (point-max))
     (reveal-mode)))

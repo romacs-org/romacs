@@ -468,7 +468,7 @@ last told of a newer one.")
           (let ((inhibit-message t)) (message "%s" text))
           (if (fboundp 'romacs-layer-toast)
               ;; Long enough to read: it is said once.
-              (let ((romacs-layer-toast-timeout 15)) (romacs-layer-toast text))
+              (let ((romacs-layer-toast-timeout 15)) (romacs-layer-toast text 'romacs))
             (message "%s" text)))))))
 
 (defun romacs-server--watch-build ()

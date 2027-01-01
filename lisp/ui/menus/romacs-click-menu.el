@@ -23,6 +23,7 @@
 (require 'romacs-menu)
 (require 'romacs-truncate)
 (require 'romacs-ui)
+(require 'romacs-ui-card)
 
 (defvar romacs--kbd-macro-events)
 
@@ -56,9 +57,10 @@
 ;;;; What a menu says: its rows
 
 (cl-defstruct (romacs-click-menu-row (:constructor romacs-click-menu--row))
-  "A row: KIND `item', `submenu', `back', `title', `note' or `rule'.
-An item's CONTENT is its value, a submenu's its keymap; its PATH, the
-events that lead to it.  ANSWER is the character that chooses it, or nil."
+  "A row: KIND `item', `submenu', `back', `title', `note' or `rule'.  A
+keymap row keeps its command or submenu in CONTENT and returns the events
+in PATH.  For a list menu PATH is nil and CONTENT is the value to return.
+ANSWER is the character that chooses it, or nil."
   kind label content path keys on help (enabled t) answer)
 
 (defun romacs-click-menu--ask (form)
@@ -85,7 +87,8 @@ events that lead to it.  ANSWER is the character that chooses it, or nil."
   (let ((map (and definition (keymapp definition) (indirect-function definition)))
         (state (cdr-safe (plist-get properties :button))))
     (romacs-click-menu--row
-     :kind (cond (map 'submenu) (definition 'item) (t 'note)) :label label :content (or map path) :path path
+     :kind (cond (map 'submenu) (definition 'item) (t 'note))
+     :label label :content (or map definition) :path path
      :keys (and (not map) (romacs-click-menu--keys definition properties))
      :on (and state (romacs-click-menu--ask state))
      :help (let ((help (romacs-click-menu--ask (plist-get properties :help)))) (and (stringp help) help))
@@ -164,42 +167,46 @@ nobody can choose, or a rule, \"--\" or nil."
 
 ;;;; The menu as text
 
-(defun romacs-click-menu--mark (row marks)
-  "What stands before ROW's label: its state where MARKS, some row having one."
-  (let ((on (alist-get 'on romacs-click-menu-glyphs "")))
-    (cond ((not marks) "")
-          ((romacs-click-menu-row-on row) (concat on " "))
-          (t (make-string (1+ (string-width on)) ?\s)))))
-
 (defun romacs-click-menu--tail (row)
-  "What stands at ROW's right: its keys, or the sign of a submenu."
-  (pcase (romacs-click-menu-row-kind row)
-    ('submenu (propertize (alist-get 'submenu romacs-click-menu-glyphs "") 'face 'romacs-complete-note))
-    (_ (propertize (or (romacs-click-menu-row-keys row) "")
-                   'face (if (romacs-click-menu-row-enabled row) 'romacs-complete-note 'romacs-click-menu-disabled)))))
+  "ROW's keys and check mark, at its right edge."
+  (propertize (string-join (delq nil (list (romacs-click-menu-row-keys row)
+                                           (and (romacs-click-menu-row-on row) (alist-get 'on romacs-click-menu-glyphs)))) " ")
+              'face (if (romacs-click-menu-row-enabled row) 'romacs-popup-key 'romacs-click-menu-disabled)))
 
-(defun romacs-click-menu--head (row marks)
-  "ROW's own words, after a margin and, where MARKS, its state."
-  (propertize (concat " " (romacs-click-menu--mark row marks) (romacs-click-menu-row-label row))
-              'face (cond ((eq (romacs-click-menu-row-kind row) 'title) 'romacs-popup-title)
-                          ((eq (romacs-click-menu-row-kind row) 'note) 'romacs-popup-also)
-                          ((romacs-click-menu-row-enabled row) 'romacs-complete-name)
-                          (t 'romacs-click-menu-disabled))))
+(defun romacs-click-menu-row-command (row)
+  "The binding at ROW's path, nil for a literal menu value."
+  (and (romacs-click-menu-row-path row) (romacs-click-menu-row-content row)))
 
-(defun romacs-click-menu--measured (row marks)
-  "ROW and its two texts as painted, (ROW HEAD PIXELS TAIL PIXELS), with
-MARKS as `romacs-click-menu--head'; a rule has none."
+(defun romacs-click-menu--icon-entry (row)
+  "Role of an anonymous submenu or action, by event, independent of its label."
+  (when (memq (romacs-click-menu-row-kind row) '(item submenu))
+    (unless (symbolp (romacs-click-menu-row-command row))
+      (alist-get (car (last (romacs-click-menu-row-path row)))
+                 '((paste-from-menu :icon paste) (select-paste :icon paste) (select-region :icon region)
+                   (send :icon send) (org :icon org) (table :icon table) (headings :icon heading)
+                   (show :icon view) (hide :icon hide) (text :icon text))))))
+
+(defun romacs-click-menu--head (row)
+  "ROW's margin, icon and label."
+  (let ((kind (romacs-click-menu-row-kind row)) (label (romacs-click-menu-row-label row)))
+    (concat " " (if (eq kind 'title) (propertize label 'face 'romacs-popup-title)
+                  (let ((text (romacs-menu-row (romacs-click-menu-row-command row)
+                                               (propertize label 'face (if (eq kind 'note) 'romacs-popup-also 'romacs-popup-description))
+                                               (and (eq kind 'submenu) (alist-get 'submenu romacs-click-menu-glyphs))
+                                               (romacs-click-menu--icon-entry row))))
+                    (if (or (eq kind 'note) (romacs-click-menu-row-enabled row)) text (propertize text 'face 'romacs-click-menu-disabled)))))))
+
+(defun romacs-click-menu--measured (row)
+  "ROW with (HEAD PIXELS TAIL PIXELS) unless it is a rule."
   (if (eq (romacs-click-menu-row-kind row) 'rule) (list row)
-    (let ((head (romacs-click-menu--head row (and marks (not (eq (romacs-click-menu-row-kind row) 'title)))))
-          (tail (romacs-click-menu--tail row)))
+    (let ((head (romacs-click-menu--head row)) (tail (romacs-click-menu--tail row)))
       (list row head (string-pixel-width head) tail (if (string-empty-p tail) 0 (string-pixel-width tail))))))
 
 (defun romacs-click-menu--cut (text pixels cell)
   "TEXT, painted wider than PIXELS, cut to them with an ellipsis in its face.
 CELL is a column's pixels."
-  (let ((face (get-text-property 0 'face text)))
-    (romacs-truncate-painted (lambda (columns) (propertize (romacs-truncate text columns) 'face face))
-                             (min (/ pixels cell) (1- (string-width text))) pixels)))
+  (romacs-truncate-painted (lambda (columns) (romacs-truncate-words text columns))
+                           (min (/ pixels cell) (1- (string-width text))) pixels))
 
 (defun romacs-click-menu--line (measured width cell inset)
   "MEASURED, a row's (HEAD PIXELS TAIL PIXELS), as WIDTH columns
@@ -227,10 +234,13 @@ of CELL pixels, starting INSET pixels from the window's left."
   "ROWS as the menu's text, at most MOST columns wide, and its width.
 The last column, reserved for continuation, is the right margin.
 With EDGES leave room either side for a two-cell scroll mark."
-  (let* ((marks (seq-some #'romacs-click-menu-row-on rows))
+  (let* ((romacs-menu-icon-column
+          (romacs-menu-icons
+           (seq-filter (lambda (r) (memq (romacs-click-menu-row-kind r) '(item submenu))) rows)
+           (lambda (r) (romacs-menu-icon (romacs-click-menu-row-command r) (romacs-click-menu--icon-entry r)))))
          (cell (frame-char-width (romacs-chrome-root-frame)))
          ;; Each row is measured once: a menu can have hundreds.
-         (measured (mapcar (lambda (row) (romacs-click-menu--measured row marks)) rows))
+         (measured (mapcar #'romacs-click-menu--measured rows))
          ;; A mark replaces one blank but can paint two cells.
          (pad (if edges "  " ""))
          (inset (* cell (length pad)))
@@ -294,7 +304,8 @@ its items ask about the buffer, they ask of that one.")
   "Put the selection on the row at point."
   (unless (overlayp romacs-click-menu--selection)
     (setq romacs-click-menu--selection (make-overlay (point) (point)))
-    (overlay-put romacs-click-menu--selection 'face 'romacs-click-menu-row))
+    (overlay-put romacs-click-menu--selection 'romacs-block
+                 (romacs-ui-box :id 'current :face 'romacs-click-menu-row :radius 5)))
   (if (romacs-click-menu--here)
       (move-overlay romacs-click-menu--selection (pos-bol) (1+ (pos-eol)))
     (delete-overlay romacs-click-menu--selection)))
@@ -434,7 +445,7 @@ when ORIGIN, what they are about, is gone or shows another buffer."
 
 (defun romacs-click-menu--take (row)
   "Choose ROW, an item, which closes the menu."
-  (setq romacs-click-menu--choice (list (romacs-click-menu-row-content row)))
+  (setq romacs-click-menu--choice (list (or (romacs-click-menu-row-path row) (romacs-click-menu-row-content row))))
   (romacs-popup-dismiss (current-buffer)))
 
 (defun romacs-click-menu-quit ()

@@ -1178,11 +1178,11 @@ the one drawn needs no drawing."
 
 (defun recentf--line (row width)
   "ROW of the list of recent files as a line WIDTH columns wide."
-  (let* ((id (plist-get row :id)) (name (plist-get row :name))
-         (indent (make-string (* 2 (plist-get row :depth)) ?\s)))
+  (pcase-let* (((map :id :name :kind :depth :open) row) (indent (make-string (* 2 depth) ?\s)))
     (propertize
-     (if (eq (plist-get row :kind) 'group)
-         (concat "  " indent (romacs-ui-section-heading (car id) :open (plist-get row :open)))
+     (if (eq kind 'group)
+         (concat "  " indent (romacs-ui-section-heading (romacs-mask-url-passwords (car id)) :open open))
+       (setq id (romacs-mask-url-passwords id) name (romacs-mask-url-passwords name))
        (romacs-list-cells
         `((,(lambda (_) (if (equal name id) (file-name-nondirectory (directory-file-name id)) name))
            . ,(max 12 (min 40 (/ width 2))))

@@ -429,7 +429,7 @@ is enabled."
       (when-let* ((k (plist-get entry :key)))
         (puthash k t seen)))))
 
-(defun romacs-mode-menu--render-entry-line (key label prefix-p key-width)
+(defun romacs-mode-menu--render-entry-line (key label prefix-p key-width &optional command)
   "Format one prefix menu line with right-aligned KEY, LABEL, PREFIX-P, KEY-WIDTH."
   (let* ((shown (keymap-popup--display-key key))
          (width (keymap-popup--key-width shown))
@@ -437,9 +437,7 @@ is enabled."
          (lead (make-string (- kw width) ?\s))
          (key-str (concat lead shown
                           (propertize "  " 'romacs-grid-align (+ 4 kw))))
-         (text (if prefix-p
-                   (propertize (concat label " ›") 'face 'keymap-popup-submenu)
-                 (propertize label 'face 'romacs-popup-description))))
+         (text (romacs-menu-row command (propertize label 'face 'romacs-popup-description) prefix-p)))
     (concat "  " key-str text)))
 
 (defun romacs-mode-menu--render-winner-block (title winners)
@@ -460,7 +458,7 @@ is enabled."
                                        (concat (upcase (substring raw 0 1))
                                                (substring raw 1))))))
                        (romacs-mode-menu--render-entry-line
-                        (car e) (romacs-grid-cut label 22) (nth 2 e) kw)))
+                        (car e) (romacs-grid-cut label 22) (nth 2 e) kw (nth 5 e))))
                    winners)))
       (cons header lines))))
 
@@ -527,13 +525,14 @@ live replacements for any curated entry shadowed by a different command."
   (let* ((raw (keymap-popup--resolve-descriptions
                (keymap-popup--collect-descriptions map) map))
          (winners (romacs-mode-menu--prefix-winners prefix))
+         (romacs-menu-icon-column (romacs-popup-menu-icons winners))
          (stripped (if strip-prefix
                        (romacs-mode-menu--strip-prefix-rows raw strip-prefix)
                      raw))
          (filtered (romacs-mode-menu--filter-live-rows stripped prefix))
          (rows (car filtered))
          (overrides (cdr filtered))
-         (rendered-rows (keymap-popup--rows-to-columns rows nil))
+         (rendered-rows (keymap-popup--rows-to-columns rows nil t))
          (primary (apply #'append rendered-rows))
          (shown (romacs-mode-menu--rows-keys rows))
          (unshown (seq-remove (lambda (e)
@@ -560,6 +559,7 @@ live replacements for any curated entry shadowed by a different command."
 (defun romacs-mode-menu--auto-prefix-layout (prefix)
   "Build (TITLE PRIMARY-BLOCKS nil nil) by auto-grouping PREFIX bindings."
   (let* ((entries (romacs-mode-menu--prefix-winners prefix))
+         (romacs-menu-icon-column (romacs-popup-menu-icons entries))
          (mode-items (seq-filter (lambda (e) (and (eq (nth 3 e) 'mode) (not (nth 2 e)))) entries))
          (submenus (seq-filter (lambda (e) (nth 2 e)) entries))
          (globals (seq-filter (lambda (e) (and (not (eq (nth 3 e) 'mode)) (not (nth 2 e)))) entries))
