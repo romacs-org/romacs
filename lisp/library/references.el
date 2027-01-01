@@ -88,10 +88,11 @@ By default wait for the worker, rechecking visiting buffers after waits."
   (let* ((action (unless (eq mode 'cached) (or mode 'refresh)))
          (sources (mapcar (lambda (file) (references--source file action)) files)))
     (unless mode
-      (let ((deadline (+ (float-time) 10)))
+      (let ((deadline (+ (float-time) 10)) (delay 0.002))
         (while (references-pending-p sources)
           (when (> (float-time) deadline) (error "Bibliography read timed out"))
-          (sleep-for 0.002)
+          (sleep-for delay)
+          (setq delay (min 0.016 (* 2 delay)))
           (setq sources (references-open files 'poll)))))
     sources))
 

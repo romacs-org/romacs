@@ -278,7 +278,8 @@ Throw an error if the field value is non-string and non-nil."
       (error "Non-string bibliography field value: %S" value))
     (if (and value
              (not raw)
-             (and info (org-export-derived-backend-p (plist-get info :back-end) 'latex)))
+             info
+             (org-export-derived-backend-p (plist-get info :back-end) 'latex))
         (org-export-raw-string value)
       value)))
 
