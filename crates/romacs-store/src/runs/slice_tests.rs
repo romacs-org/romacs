@@ -1,6 +1,6 @@
 use super::{COPIED_RUNS, Masked, Runs};
 use crate::live::Seen;
-use crate::props::tests::V;
+use crate::props::tests::{V, assert_canonical_and_summaries};
 use crate::{Key, PropSet, Typed};
 use std::ops::Range;
 
@@ -34,26 +34,37 @@ fn addresses(runs: &Sets) -> Vec<usize> {
     found
 }
 
-/// K whole runs of LEN bytes, less a byte at each end.
-fn inside(k: usize, len: usize) -> Range<usize> {
-    let start = 5_000 * len;
-    start + 1..start + k * len - 1
+/// K whole runs of four bytes, less a byte at each end.
+fn inside(k: usize) -> Range<usize> {
+    20_001..20_000 + 4 * k - 1
 }
 
 #[test]
 fn a_kept_slice_of_few_runs_leaves_edits_in_place() {
-    for (k, len) in [(2, 4), (5, 4), (COPIED_RUNS, 4), (COPIED_RUNS, 4_000)] {
-        let mut source = striped(10_000, len);
-        let range = inside(k, len);
+    // Whole runs first: no cut copies a node there, so sharing would keep both.
+    for (runs, range) in [(2, 0..8), (10_000, inside(2)), (10_000, inside(5)), (10_000, inside(COPIED_RUNS))] {
+        let mut source = striped(runs, 4);
         let kept = source.slice(range.clone());
-        assert_eq!(kept.count(), k);
+        let edited = range.start / 4..range.end.div_ceil(4);
+        assert_eq!(kept.count(), edited.len());
         let before = addresses(&source);
-        for at in range.step_by(len) {
-            source.map(at - 1..at - 1 + len, |_, _| set(&[(1, 2), (2, at.try_into().expect("small"))]));
+        for i in edited {
+            source.map(4 * i..4 * i + 4, |_, _| set(&[(1, 2), (2, i.try_into().expect("small"))]));
         }
         let moved = before.iter().zip(addresses(&source)).filter(|&(a, b)| *a != b).count();
-        assert_eq!(moved, 0, "nodes copied by edits, {k} runs of {len} bytes");
+        assert_eq!(moved, 0, "nodes copied by edits in {range:?} of {runs} runs");
     }
+}
+
+#[test]
+fn a_long_slice_of_few_runs_compares_no_property_sets() {
+    // Two plists equal in opposite orders: a rebuilt node would search one for
+    // each property of the other.
+    let pairs: Vec<_> = (1..=64).map(|k| (k, k)).collect();
+    let reversed: Vec<_> = pairs.iter().rev().copied().collect();
+    let source = Runs::from_runs([(4_096, set(&pairs)), (4_096, set(&reversed))]);
+    assert_eq!(source.count(), 2);
+    assert_eq!(addresses(&source.slice(0..8_192)), addresses(&source));
 }
 
 #[test]
@@ -62,7 +73,7 @@ fn a_slice_of_many_runs_shares_their_subtrees() {
     for k in [COPIED_RUNS + 1, 100, 500, 1_000] {
         let mut seen = Seen::default();
         new_nodes(&mut seen, &source);
-        let slice = source.slice(inside(k, 4));
+        let slice = source.slice(inside(k));
         let (new, log) = (new_nodes(&mut seen, &slice), k.ilog2() as usize);
         assert_eq!(slice.count(), k);
         assert!(new < k && new <= 6 * log, "{new} new nodes for {k} runs");
@@ -78,7 +89,9 @@ struct Modelled {
 
 impl Modelled {
     fn slice(&self, range: Range<usize>) -> Self {
-        Self { runs: self.runs.slice(range.clone()), bytes: self.bytes[range].to_vec() }
+        let runs = self.runs.slice(range.clone());
+        assert_canonical_and_summaries(&runs);
+        Self { runs, bytes: self.bytes[range].to_vec() }
     }
 
     fn splice(&mut self, range: Range<usize>, pieces: &[(usize, usize)], palette: &[PropSet<V>]) {
@@ -123,6 +136,7 @@ fn slices_and_their_source_never_see_each_others_edits() {
             let end = at + pick((edited.bytes.len() - at).min(8) + 1);
             let pieces: Vec<_> = (0..pick(5)).map(|_| (1 + pick(4), pick(palette.len()))).collect();
             edited.splice(at..end, &pieces, &palette);
+            assert_canonical_and_summaries(&edited.runs);
         }
         source.check(&palette);
         for slice in &kept {
