@@ -1,6 +1,6 @@
 //! Hash tables whose test is two functions of the user's
-//! (`define-hash-table-test`): run in place where they are plain reads, else
-//! called from the table's Lisp half (lisp/vm/hash.el).
+//! (`define-hash-table-test`): run in place where they are plain reads or call
+//! functions that are, else called from the table's Lisp half (lisp/vm/hash.el).
 use romacs_vm::Vm;
 include!("support/eval.rs");
 
@@ -8,7 +8,7 @@ fn eval(vm: &mut Vm, source: &str) -> String {
     eval_display(vm, source).unwrap_or_else(|error| format!("<error: {error}>"))
 }
 
-/// `by-cdr` runs in place; `folded` calls a function that never does.
+/// `by-cdr` runs in place; `folded` calls a primitive that never does.
 fn session() -> Vm {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
@@ -159,6 +159,63 @@ fn a_redefined_function_is_used_from_the_next_lookup() {
             (let ((h (table 'renamed '(a . 1) 1)))
               (define-hash-table-test 'renamed 'fold-same 'fold-hash)
               (list (gethash '(b . 1) h) (gethash \"A\" (table 'renamed \"a\" 2)))))", "(1 2)")]);
+}
+
+/// A table by what `outer` gives of a key, which calls `inner`, and lookups
+/// of two keys: one alike in its cdr, one in its car.
+const CALLEES: &str = "(progn
+    (defun inner (x) (cdr x)) (defun outer (x) (inner x)) (defun other (x) (car x))
+    (defun outer-same (a b) (equal (outer a) (outer b)))
+    (define-hash-table-test 'by-outer 'outer-same (lambda (_) 1))
+    (setq h (table 'by-outer '(1 . 2) 'found))
+    (defun finds () (list (gethash '(9 . 2) h) (gethash '(1 . 9) h)))
+    t)";
+
+/// What the functions call, and what that calls, is as much the test as they
+/// are: a change of either, or of an alias on the way, holds at once.
+#[test]
+fn a_changed_callee_is_used_from_the_next_lookup() {
+    let mut vm = session();
+    eval(&mut vm, CALLEES);
+    let (same_rest, same_first) = ("(found nil)", "(nil found)");
+    let wrong: Vec<_> = [
+        ("nil", same_rest),
+        ("(defun outer (x) (car x))", same_first), ("(defun outer (x) (inner x))", same_rest),
+        ("(defun inner (x) (car x))", same_first), ("(defun inner (x) (cdr x))", same_rest),
+        ("(defalias 'outer 'other)", same_first), ("(defalias 'other 'inner)", same_rest),
+        ("(defun inner (x) (car x))", same_first), ("(defalias 'other 'cdr)", same_rest),
+    ].into_iter().filter_map(|(change, expected)| {
+        let found = eval(&mut vm, &format!("(progn (finds) (finds) {change} (finds))"));
+        (found != expected).then(|| format!("{change}: {found}"))
+    }).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What a call cannot answer, it signals, from the frames of that call. A
+/// test that makes a list, which only Lisp can, is the control.
+#[test]
+fn a_callee_that_fails_signals_as_its_call_does() {
+    let mut vm = session();
+    eval(&mut vm, CALLEES);
+    eval(&mut vm, "(defun outcome (key) (let (frames)
+        (condition-case e
+            (handler-bind-1 (lambda () (gethash key h)) '(error)
+              (lambda (_) (mapbacktrace (lambda (_ f args _) (setq frames (cons (cons f (if (eq f 'gethash) nil args)) frames))))))
+          (error (list e (memq 'gethash (mapcar #'car frames)) frames)))))");
+    for (change, key, error) in [
+        ("nil", "\"s\"", "((wrong-type-argument listp \"s\") (gethash outer-same outer inner cdr"),
+        ("(defun outer (x) (inner x x))", "'(1 . 2)", "((wrong-number-of-arguments "),
+        ("(fset 'inner (cons 'macro (lambda (x) x)))", "'(1 . 2)", "((invalid-function "),
+        ("(fmakunbound 'inner)", "'(1 . 2)", "((void-function inner) (gethash outer-same outer"),
+    ] {
+        eval(&mut vm, CALLEES);
+        let run = format!("(progn (finds) (finds) {change} (list (outcome {key}) (outcome {key})))");
+        let translated = eval(&mut vm, &run);
+        eval(&mut vm, CALLEES);
+        eval(&mut vm, "(defun outer-same (a b) (equal (outer a) (if (list a) (outer b))))");
+        assert_eq!(translated, eval(&mut vm, &run), "{change}");
+        assert!(translated.starts_with(&format!("({error}")), "{change}: {translated}");
+    }
 }
 
 /// `eval` makes a `let` of a variable that may yet become special: dynamic
