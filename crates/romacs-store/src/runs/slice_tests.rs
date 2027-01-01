@@ -1,0 +1,136 @@
+use super::{COPIED_RUNS, Masked, Runs};
+use crate::live::Seen;
+use crate::props::tests::V;
+use crate::{Key, PropSet, Typed};
+use std::ops::Range;
+
+type Sets = Runs<PropSet<V>>;
+
+fn set(pairs: &[(u32, u32)]) -> PropSet<V> {
+    let pairs: Vec<_> = pairs.iter().map(|&(k, v)| (Key(k), V::N(v), Typed::None)).collect();
+    PropSet::from_pairs(&pairs)
+}
+
+fn striped(runs: usize, len: usize) -> Sets {
+    let sets = [set(&[(1, 0)]), set(&[(1, 1)])];
+    Runs::from_runs((0..runs).map(|i| (len, sets[i % 2].clone())))
+}
+
+/// The nodes of RUNS that SEEN has not met.
+fn new_nodes(seen: &mut Seen, runs: &Sets) -> usize {
+    let mut n = 0;
+    runs.walk_new(seen, &mut |_| n += 1);
+    n
+}
+
+/// Where each node of RUNS lives, parents first.
+fn addresses(runs: &Sets) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut left: Vec<_> = runs.root_branch().into_iter().collect();
+    while let Some(node) = left.pop() {
+        found.push(node.address());
+        left.extend(node.children());
+    }
+    found
+}
+
+/// K whole runs of LEN bytes, less a byte at each end.
+fn inside(k: usize, len: usize) -> Range<usize> {
+    let start = 5_000 * len;
+    start + 1..start + k * len - 1
+}
+
+#[test]
+fn a_kept_slice_of_few_runs_leaves_edits_in_place() {
+    for (k, len) in [(2, 4), (5, 4), (COPIED_RUNS, 4), (COPIED_RUNS, 4_000)] {
+        let mut source = striped(10_000, len);
+        let range = inside(k, len);
+        let kept = source.slice(range.clone());
+        assert_eq!(kept.count(), k);
+        let before = addresses(&source);
+        for at in range.step_by(len) {
+            source.map(at - 1..at - 1 + len, |_, _| set(&[(1, 2), (2, at.try_into().expect("small"))]));
+        }
+        let moved = before.iter().zip(addresses(&source)).filter(|&(a, b)| *a != b).count();
+        assert_eq!(moved, 0, "nodes copied by edits, {k} runs of {len} bytes");
+    }
+}
+
+#[test]
+fn a_slice_of_many_runs_shares_their_subtrees() {
+    let source = striped(10_000, 4);
+    for k in [COPIED_RUNS + 1, 100, 500, 1_000] {
+        let mut seen = Seen::default();
+        new_nodes(&mut seen, &source);
+        let slice = source.slice(inside(k, 4));
+        let (new, log) = (new_nodes(&mut seen, &slice), k.ilog2() as usize);
+        assert_eq!(slice.count(), k);
+        assert!(new < k && new <= 6 * log, "{new} new nodes for {k} runs");
+        assert!(slice.depth() <= 6 * log, "depth {} for {k} runs", slice.depth());
+    }
+}
+
+/// Runs beside the palette index of each byte they cover.
+struct Modelled {
+    runs: Sets,
+    bytes: Vec<usize>,
+}
+
+impl Modelled {
+    fn slice(&self, range: Range<usize>) -> Self {
+        Self { runs: self.runs.slice(range.clone()), bytes: self.bytes[range].to_vec() }
+    }
+
+    fn splice(&mut self, range: Range<usize>, pieces: &[(usize, usize)], palette: &[PropSet<V>]) {
+        self.runs.splice(range.clone(), Runs::from_runs(pieces.iter().map(|&(len, i)| (len, palette[i].clone()))));
+        self.bytes.splice(range, pieces.iter().flat_map(|&(len, i)| std::iter::repeat_n(i, len)));
+    }
+
+    #[track_caller]
+    fn check(&self, palette: &[PropSet<V>]) {
+        let expected: Vec<_> = self.bytes.chunk_by(|a, b| a == b).map(|run| (run.len(), &palette[run[0]])).collect();
+        let found: Vec<_> = self.runs.runs().collect();
+        assert_eq!(found.len(), expected.len());
+        assert!(found.iter().zip(&expected).all(|(a, b)| a.0 == b.0 && a.1.same_order(b.1)));
+    }
+}
+
+#[test]
+fn slices_and_their_source_never_see_each_others_edits() {
+    // The second and third are equal in another order, so they stay apart.
+    let palette = [PropSet::default(), set(&[(1, 1), (2, 2)]), set(&[(2, 2), (1, 1)]), set(&[(1, 3)])];
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut pick = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).expect("31 bits") % n
+    };
+    let mut source = Modelled { runs: Sets::default(), bytes: Vec::new() };
+    let first: Vec<_> = (0..600).map(|_| (1 + pick(4), pick(palette.len()))).collect();
+    source.splice(0..0, &first, &palette);
+    let mut kept: Vec<Modelled> = Vec::new();
+    for _ in 0..400 {
+        let len = source.bytes.len();
+        let start = pick(len);
+        // Half the slices are short, to fall on both sides of the limit.
+        let most = if pick(2) == 0 { 60.min(len - start) } else { len - start };
+        kept.push(source.slice(start..start + pick(most + 1)));
+        if kept.len() > 12 {
+            kept.swap_remove(pick(12));
+        }
+        let slot = pick(kept.len());
+        for edited in [&mut source, &mut kept[slot]] {
+            let at = pick(edited.bytes.len() + 1);
+            let end = at + pick((edited.bytes.len() - at).min(8) + 1);
+            let pieces: Vec<_> = (0..pick(5)).map(|_| (1 + pick(4), pick(palette.len()))).collect();
+            edited.splice(at..end, &pieces, &palette);
+        }
+        source.check(&palette);
+        for slice in &kept {
+            slice.check(&palette);
+        }
+    }
+    drop(source);
+    for slice in &kept {
+        slice.check(&palette);
+    }
+}
