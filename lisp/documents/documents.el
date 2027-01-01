@@ -28,18 +28,9 @@
 (require 'documents-store)
 (require 'documents-viewport)
 
-(declare-function romacs-document--create "prims/document.rs" (path password width height))
 (declare-function romacs-document--scroll "prims/document.rs" (id lines pages))
 (declare-function romacs-document--fit "prims/document.rs" (id fit))
 (declare-function romacs-document--zoom "prims/document.rs" (id factor))
-(declare-function romacs-document--invert "prims/document.rs" (id flag))
-(declare-function romacs-document--marks "prims/document.rs" (id marks))
-(declare-function romacs-document--resize "prims/document.rs" (id width height))
-(declare-function romacs-document--background "prims/document.rs" (id color))
-(declare-function romacs-document--unselect "prims/document.rs" (id))
-(declare-function romacs-document-query "prims/document.rs" (path password query))
-(declare-function romacs-surface-destroy "prims/surface.rs" (id))
-;; Commands of its parts, autoloaded: they run in its buffers.
 (declare-function documents-search "documents-search" (text))
 (declare-function documents-search-again "documents-search" ())
 (declare-function documents-search-back "documents-search" ())
@@ -49,11 +40,11 @@
 (declare-function documents-add-note "documents-notes" (note))
 (declare-function documents-goto-note "documents-notes" ())
 (declare-function documents-point-to-register "documents-places" (register))
-(declare-function documents-bookmark-record "documents-places" ())
-
 (define-error 'document-error "Document error")
 
 (defgroup documents nil "Viewing documents." :group 'files :prefix "documents-")
+
+(require 'documents-lifecycle)
 
 ;;;###autoload
 (defcustom documents-extensions
@@ -67,43 +58,6 @@ visited file is checked against it before that."
 (defconst documents-unviewable-extensions
   '("djvu" "dvi" "odt" "ods" "odp" "odg" "odf" "docx" "xlsx" "pptx" "hwpx")
   "Document formats Romacs visits as plain files rather than in the viewer.")
-
-(defcustom documents-fit 'width
-  "How large pages are shown at first: to the window's width, whole, or a scale."
-  :type '(choice (const width) (const page) (number :tag "Logical pixels per point")))
-
-(defcustom documents-invert nil
-  "Whether pages are shown dark: each colour's lightness inverted, its hue kept."
-  :type 'boolean)
-
-(defface documents-mark '((t :background "#ffd75f"))
-  "A passage a search or an agent points at: its background tints the page.")
-(defface documents-note '((t :background "#87d7af"))
-  "A passage with a note: its background tints the page.")
-(defface documents-title '((t :inherit mode-line-buffer-id)) "The document's title.")
-(defface documents-page '((t :inherit shadow)) "The page's number and label.")
-(defface documents-problem '((t :inherit error)) "Why a document is not shown.")
-
-(defvar-local documents--password nil "The document's password, or nil.")
-(defvar-local documents--title nil "The document's title, once known.")
-(defvar-local documents--labels 'unknown "The pages' labels, or `unknown'.")
-(defvar-local documents--outline 'unknown "The document's outline, or `unknown'.")
-(defvar-local documents--saved-place nil "Last committed (ID FILE PAGE) for this view.")
-(defvar-local documents--identity nil "The document's identity in the notes store.")
-(defvar-local documents--notes nil "The document's notes.")
-(defvar-local documents--marks nil "Passages pointed at: each (PAGE RECT), in points.")
-(defvar-local documents--selection nil "The text selected with the pointer: (:page :text :rects).")
-(defvar-local documents--problem nil "Why the document is not shown, or nil.")
-(defvar-local documents--size nil "The view's size, (WIDTH . HEIGHT).")
-(defvar-local documents--back nil "Pages left by a jump, latest first.")
-(defvar-local documents--forward nil "Pages left by going back, latest first.")
-(defvar-local documents--sought nil "The text last searched for, or nil.")
-(defvar-local documents--seeking nil "The search running, or nil.")
-
-(defvar documents--views nil "Each live view's (ID . BUFFER).")
-
-(defvar documents-moved-functions nil
-  "Called with no argument in a document's buffer after its view moves.")
 
 ;;;; Pure parts
 
@@ -127,20 +81,6 @@ visited file is checked against it before that."
 (defun documents-label-page (label labels)
   "The page whose label among LABELS is LABEL, or nil."
   (when-let* ((index (cl-position label labels :test #'equal))) (1+ index)))
-
-(defun documents--color (face)
-  "FACE's background as (R G B A), A the alpha a tint is drawn with."
-  (append (or (color-name-to-rgb (or (face-background face nil t) "yellow")) '(1.0 1.0 0.0)) '(0.4)))
-
-(defun documents--background ()
-  "The background pages are shown on: the default face's, as (R G B)."
-  (or (color-name-to-rgb (or (face-background 'default nil t) "gray50")) '(0.5 0.5 0.5)))
-
-;;;; Asking the engine
-
-(defun documents-query (query)
-  "QUERY of this buffer's document, as `romacs-document-query' takes it."
-  (romacs-document-query buffer-file-name documents--password query))
 
 (defun documents-find-buffer (file)
   "Return a live `documents-mode' buffer visiting local FILE, or nil.
@@ -167,234 +107,21 @@ one is open."
          (password (and buffer (buffer-local-value 'documents--password buffer))))
     (romacs-document-query file password query)))
 
-(defun documents-labels ()
-  "The pages' labels, read once."
-  (when (eq documents--labels 'unknown)
-    (setq documents--labels (documents-query '(labels))))
-  documents--labels)
-
-(defun documents-outline ()
-  "The document's headings, read once: each (:level :title :page)."
-  (when (eq documents--outline 'unknown)
-    (setq documents--outline (documents-query '(outline))))
-  documents--outline)
-
-(defun documents-label (page)
-  "PAGE's label, or nil."
-  (nth (1- page) (documents-labels)))
-
-;;;; The view
-
-(defun documents--window ()
-  "The window this buffer is shown in, or nil."
-  (if (eq (window-buffer) (current-buffer)) (selected-window) (get-buffer-window nil t)))
-
-(defun documents--window-size (window)
-  "WINDOW's text area, (WIDTH . HEIGHT) in pixels.
-The width leaves a column for the line's end, which would truncate it."
-  (cons (max 32 (- (window-body-width window t) (frame-char-width (window-frame window))))
-        (max 32 (window-body-height window t))))
-
-(defun documents--draw ()
-  "Show the view in the buffer, or why there is none."
-  (let ((inhibit-read-only t))
-    (with-silent-modifications
-      (erase-buffer)
-      (if (and documents--id (not documents--problem))
-          (insert (propertize " " 'display `(surface :id ,documents--id :width ,(car documents--size)
-                                                     :height ,(cdr documents--size))))
-        (insert (propertize (or documents--problem "Opening...") 'face
-                            (if documents--problem 'documents-problem 'documents-page))))
-      (goto-char (point-min)))))
-
-(defvar bookmark-make-record-function)
-
-(defun documents--open (&optional place)
-  "Show this buffer's document in a new view, resuming at PLACE if given."
-  (documents--close)
-  (setq documents--pending place)
-  (setq-local bookmark-make-record-function #'documents-bookmark-record)
-  (if (display-graphic-p)
-      (documents--show)
-    (setq documents--problem "Documents are shown on a graphical display; the agent tools still read them")
-    (documents--draw)))
-
-(defvar-local documents--inverted nil "Whether pages are shown inverted.")
-
-(defun documents--show ()
-  "Make this buffer's view, the size of its window."
-  (let ((size (documents--window-size (or (documents--window) (selected-window)))))
-    (setq documents--size size
-          documents--problem nil
-          documents--id (romacs-document--create buffer-file-name documents--password (car size) (cdr size)))
-    (push (cons documents--id (current-buffer)) documents--views)
-    (romacs-document--background documents--id (documents--background))
-    (romacs-document--fit documents--id documents-fit)
-    (setq documents--inverted documents-invert)
-    (when documents--inverted (romacs-document--invert documents--id t))
-    (documents--draw)))
-
-(defun documents--close ()
-  "Let go of this buffer's view."
-  (setq documents--pending nil documents--sequence 0 documents--pages nil documents--saved-place nil)
-  (when documents--id
-    (setq documents--views (assq-delete-all documents--id documents--views))
-    (romacs-surface-destroy documents--id)
-    (setq documents--id nil)))
-
-(defun documents--resized (window)
-  "Fit the view displayed in WINDOW without changing focus."
-  (with-current-buffer (window-buffer window)
-    (when (and documents--id (eq window (documents--window)))
-      (let ((size (documents--window-size window)))
-        (unless (equal size documents--size)
-          (setq documents--size size)
-          (romacs-document--resize documents--id (car size) (cdr size))
-          (documents--draw))))))
-
-;;;; Events
-
-(defun documents--event (event)
-  "Run EVENT, (romacs-document ID TYPE PLIST), in its view's buffer."
-  (interactive "e")
-  (pcase-let* ((`(,_ ,id ,type ,plist) event)
-               (buffer (cdr (assq id documents--views))))
-    (when (buffer-live-p buffer)
-      (with-current-buffer buffer
-        (pcase type
-          ('ready (documents--ready (plist-get plist :pages)))
-          ('failed (documents--failed plist))
-          ('moved (documents--moved plist))
-          ('link (documents--follow plist))
-          ('selected (setq documents--selection plist)
-                     (message "%s" (substitute-command-keys "Selected: \\<documents-mode-map>\\[documents-copy] copies it"))))))))
-
-(define-key special-event-map [romacs-document] #'documents--event)
-
-(defun documents--ready (pages)
-  "The document is open, with PAGES pages: go where it was left."
-  (setq documents--pages pages documents--problem nil)
-  (documents--identify)
-  (pcase (or documents--pending (and documents--identity (cons (documents-store-page documents--identity) 0)))
-    (`(,(and page (pred integerp)) . ,top)
-     (documents--goto page (and (numberp top) (> top 0) top) nil)))
-  (documents--paint-marks)
-  (force-mode-line-update))
-
-(defun documents--failed (plist)
-  "The document could not be opened: say why PLIST does.
-Where it was to open stays if a password can still open it there."
-  (let ((place (and (plist-get plist :password) documents--pending)))
-    (documents--close)
-    (setq documents--pending place))
-  ;; A failed load has no place to save over the last good bookmark.
-  (setq-local bookmark-make-record-function (lambda () (user-error "%s" documents--problem)))
-  (setq documents--problem
-        (if (plist-get plist :password)
-            (substitute-command-keys "It needs a password: \\<documents-mode-map>\\[documents-password]")
-          (plist-get plist :error)))
-  (documents--draw))
-
-(defun documents--moved (plist)
-  "The view moved where PLIST says."
-  (documents--report-place plist)
-  (documents--leave-soon)
-  (run-hooks 'documents-moved-functions)
-  (force-mode-line-update))
-
-(defun documents--follow (plist)
-  "Follow the link PLIST names."
-  (cond ((plist-get plist :uri) (browse-url (plist-get plist :uri)))
-        ((plist-get plist :page) (documents-goto-page (plist-get plist :page) (plist-get plist :y)))))
-
-;;;; Places and notes
-
-(defvar documents--place-timer nil "The timer that records places, or nil.")
-
-(defun documents--identify ()
-  "Know the document by its identity, and read its notes."
-  (unless documents--identity
-    (setq documents--identity (documents-store-identity buffer-file-name))
-    (documents-store-adopt buffer-file-name documents--identity)
-    (setq documents--notes (documents-store-notes documents--identity))))
-
-(defun documents--leave (&optional buffers)
-  "Save changed places in BUFFERS, defaulting to this document."
-  (let (pending)
-    (dolist (buffer (or buffers (list (current-buffer))))
-      (when (buffer-live-p buffer)
-        (with-current-buffer buffer
-          (when (and documents--identity documents--pages buffer-file-name)
-            (let ((place (list documents--identity buffer-file-name (documents-current-page))))
-              (unless (equal place documents--saved-place)
-                (push (list buffer place (documents--title) documents-database) pending)))))))
-    (pcase-dolist (`(,documents-database . ,visits) (seq-group-by #'cadddr (nreverse pending)))
-      (dolist (visit (documents-store--save-places visits))
-        (when (buffer-live-p (car visit))
-          (with-current-buffer (car visit) (setq documents--saved-place (cadr visit))))))))
-
-(defun documents--leave-all ()
-  "Record the page each document is at."
-  (setq documents--place-timer nil)
-  (documents--leave (buffer-list)))
-
-(defun documents--leave-soon ()
-  "Record the pages documents are at once Romacs is idle."
-  (unless documents--place-timer
-    (setq documents--place-timer (run-with-idle-timer 2 nil #'documents--leave-all))))
-
-(add-hook 'kill-emacs-hook #'documents--leave-all)
-
-(defun documents--paint-marks ()
-  "Tint the marks and the passages with notes."
-  (when documents--id
-    (romacs-document--marks
-     documents--id
-     (append (cl-loop with color = (documents--color 'documents-note)
-                      for note in documents--notes
-                      append (cl-loop for rect in (plist-get note :areas)
-                                      collect (list (plist-get note :page) rect color)))
-             (cl-loop with color = (documents--color 'documents-mark)
-                      for (page rect) in documents--marks collect (list page rect color))))))
-
-(defun documents-mark (hits)
-  "Point at HITS, each (PAGE RECT), going to the first."
-  (setq documents--marks hits)
-  (documents--paint-marks)
-  (when hits
-    (documents-goto-page (caar hits) (nth 1 (cadar hits)) t)))
-
-(defun documents-keep-note (page &rest note)
-  "Keep NOTE on PAGE, `documents-store-add-note''s keywords: its id."
-  (documents--identify)
-  (documents-store-know documents--identity buffer-file-name (documents--title))
-  (prog1 (apply #'documents-store-add-note documents--identity page :label (documents-label page) note)
-    (setq documents--notes (documents-store-notes documents--identity))
-    (documents--paint-marks)))
-
-(defun documents-kept-notes ()
-  "The document's notes, read once.
-Each is (:id :page :label :quote :note :areas :author)."
-  (documents--identify)
-  documents--notes)
-
-;;;; Going about
-
-(defun documents--navigation-page ()
-  "Return the last requested page or the reported viewport page."
-  (documents-current-page))
-
 (defun documents-goto-page (page &optional y center)
   "Go to PAGE, its number in the file, Y points down it; `documents-back' returns.
 CENTER shows Y a third of the way down the window rather than at its top."
   (interactive (list (read-number "Page: " (documents--navigation-page))) documents-mode)
-  (if (not documents--pages)
-      (setq documents--pending (cons page (or y 0)))
-    (setq page (max 1 (min page documents--pages)))
-    (unless (= page (documents--navigation-page))
-      (push (documents--navigation-page) documents--back)
-      (setq documents--forward nil))
-    (documents--goto page y center)))
+  (documents--goto-page page y center))
+
+(defun documents-back ()
+  "Go to the page the last jump left."
+  (interactive nil documents-mode)
+  (documents--back))
+
+(defun documents-forward ()
+  "Go to the page `documents-back' left."
+  (interactive nil documents-mode)
+  (documents--forward))
 
 (defun documents-goto-label (label)
   "Go to the page the document labels LABEL."
@@ -419,20 +146,6 @@ CENTER shows Y a third of the way down the window rather than at its top."
   "Go to the last page."
   (interactive nil documents-mode)
   (documents-goto-page (or documents--pages 1)))
-
-(defun documents-back ()
-  "Go to the page the last jump left."
-  (interactive nil documents-mode)
-  (let ((page (or (pop documents--back) (user-error "No jump to go back from"))))
-    (push (documents--navigation-page) documents--forward)
-    (documents--goto page nil nil)))
-
-(defun documents-forward ()
-  "Go to the page `documents-back' left."
-  (interactive nil documents-mode)
-  (let ((page (or (pop documents--forward) (user-error "No jump to go forward to"))))
-    (push (documents--navigation-page) documents--back)
-    (documents--goto page nil nil)))
 
 (defun documents-scroll-down-page (&optional count)
   "Scroll COUNT windowfuls on."
@@ -469,20 +182,6 @@ CENTER shows Y a third of the way down the window rather than at its top."
   (interactive nil documents-mode)
   (romacs-document--zoom (documents--live) (or factor 1.25)))
 (defun documents-shrink () "Show pages smaller." (interactive nil documents-mode) (documents-enlarge 0.8))
-(defun documents-toggle-invert ()
-  "Show pages dark, their colours' lightness inverted and hues kept, or not."
-  (interactive nil documents-mode)
-  (romacs-document--invert (documents--live) (setq documents--inverted (not documents--inverted))))
-
-;;;; Dropping marks and the selection
-
-(defun documents-cancel ()
-  "Stop the search, and drop the marks and the selection."
-  (interactive nil documents-mode)
-  (setq documents--seeking nil documents--marks nil documents--selection nil)
-  (when documents--id (romacs-document--unselect documents--id))
-  (documents--paint-marks))
-
 (defun documents-quit-or-cancel ()
   "Drop the search, marks and selection, or quit as usual when there are none."
   (interactive nil documents-mode)
@@ -517,16 +216,6 @@ CENTER shows Y a third of the way down the window rather than at its top."
   (documents-goto-page page))
 
 ;;;; Citing and Org links
-
-(defun documents--title ()
-  "The document's title, or its file's name."
-  (unless documents--title
-    (setq documents--title (or (ignore-errors (plist-get (documents-query '(info)) :title)) "")))
-  (if (string-blank-p documents--title) (file-name-base (or buffer-file-name (buffer-name))) documents--title))
-
-(defun documents-current-page ()
-  "Return the requested or shown physical page in this document, from 1."
-  (car (documents--place)))
 
 (defun documents--context-page ()
   "The page this document shows, will show once open, or was left at."
@@ -693,45 +382,25 @@ A document no longer at FILE opens where it was opened since
   documents-add-note "Add note"
   documents-goto-note "Go to note")
 
+(defun documents-toggle-invert ()
+  "Show pages dark, their colours' lightness inverted and hues kept, or not."
+  (interactive nil documents-mode)
+  (documents--toggle-invert))
+
+(defun documents-cancel ()
+  "Stop the search, and drop the marks and the selection."
+  (interactive nil documents-mode)
+  (documents--cancel))
+
 (defun documents-password (password)
   "Open this document with PASSWORD."
   (interactive (list (read-passwd "Password: ")) documents-mode)
-  (setq documents--password password)
-  (documents--open documents--pending))
+  (documents--password password))
 
 (defun documents-save-copy (file)
   "Copy this document into FILE; the document itself is never written."
   (interactive "FCopy document to: " documents-mode)
   (copy-file buffer-file-name file 1))
-
-(defun documents--refuse-save ()
-  "Refuse to write this buffer over its document, whatever mode it is in."
-  (user-error "A document is viewed, not saved"))
-
-(defun documents--forget ()
-  "Record this document's place, and let go of its view."
-  (unwind-protect (documents--leave) (documents--close)))
-
-(defun documents--revert (&rest _)
-  "Show this document as its file is now."
-  (set-visited-file-modtime)
-  (setq documents--outline 'unknown documents--labels 'unknown documents--title nil
-        documents--identity nil documents--notes nil documents--selection nil documents--marks nil documents--seeking nil)
-  (documents--open (documents--place)))
-
-(defun documents--guard ()
-  "Keep this buffer from being written over its document, or read into."
-  (setq buffer-read-only t)
-  (auto-save-mode -1)
-  (setq-local revert-buffer-function #'documents--revert)
-  (add-hook 'write-file-functions #'documents--refuse-save nil t)
-  (add-hook 'write-contents-functions #'documents--refuse-save nil t))
-
-(defun documents--renamed ()
-  "Go on viewing the document under the name it has now."
-  (documents--guard)
-  (set-buffer-modified-p nil)
-  (documents--open (documents--place)))
 
 (define-derived-mode documents-mode special-mode "Document"
   "View a document.

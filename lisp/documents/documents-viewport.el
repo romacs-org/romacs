@@ -54,5 +54,44 @@
   (pcase-let ((`(,page . ,top) (documents--place)))
     (list :page page :top top)))
 
+(defvar-local documents--back nil "Pages left by a jump, latest first.")
+(defvar-local documents--forward nil "Pages left by going back, latest first.")
+(defun documents-current-page ()
+  "Return the requested or shown physical page in this document, from 1."
+  (car (documents--place)))
+
+;;;; Going about
+
+(defun documents--navigation-page ()
+  "Return the last requested page or the reported viewport page."
+  (documents-current-page))
+
+(defun documents--goto-page (page &optional y center)
+  "Go to PAGE, its number in the file, Y points down it; `documents-back' returns.
+CENTER shows Y a third of the way down the window rather than at its top."
+  (if (not documents--pages)
+      (setq documents--pending (cons page (or y 0)))
+    (setq page (max 1 (min page documents--pages)))
+    (unless (= page (documents--navigation-page))
+      (push (documents--navigation-page) documents--back)
+      (setq documents--forward nil))
+    (documents--goto page y center)))
+
+(defun documents--back ()
+  "Go to the page the last jump left."
+  (let ((page (or (pop documents--back) (user-error "No jump to go back from"))))
+    (push (documents--navigation-page) documents--forward)
+    (documents--goto page nil nil)))
+
+(defun documents--forward ()
+  "Go to the page `documents-back' left."
+  (let ((page (or (pop documents--forward) (user-error "No jump to go forward to"))))
+    (push (documents--navigation-page) documents--back)
+    (documents--goto page nil nil)))
+
+(defun documents--reset-viewport (id pages place)
+  "Start view ID with PAGES and pending PLACE, or clear it."
+  (setq documents--id id documents--pages pages documents--pending place documents--sequence 0))
+
 (provide 'documents-viewport)
 ;;; documents-viewport.el ends here
