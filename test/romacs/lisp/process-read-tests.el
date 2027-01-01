@@ -137,6 +137,27 @@ os.read(0, 1)"))
                  (list (string ?😀 (unibyte-char-to-multibyte #o376)) nil)))
   (should (equal (process-read-tests--decode 'utf-8-dos '("a\r" "\nb")) '("a\nb" nil))))
 
+(ert-deftest process-read-undecided-detects-utf16-on-split-chunks ()
+  "Undecided process decoding detects UTF-16 on odd or UTF-8-trimmed chunks."
+  (dolist (case '(("\377\376a\0b" "\0c\0" "abc")
+                  ("\377\376a\0H\305" "b\0" "a\uC548b")))
+    (pcase-let ((`(,part1 ,part2 ,expected) case))
+      (let* ((got nil)
+             (process (process-read-tests--cat 'undecided (lambda (_p text) (push text got)))))
+        (unwind-protect
+            (progn
+              (process-send-string process part1)
+              (process-read-tests--until process (lambda () (equal (apply #'concat (reverse got)) "a")))
+              (should (eq (coding-system-base (car (process-coding-system process)))
+                          'utf-16le-with-signature))
+              (process-send-string process part2)
+              (process-send-eof process)
+              (process-read-tests--until process (lambda () (not (process-live-p process))))
+              (while (accept-process-output process 0))
+              (should (equal (apply #'concat (reverse got)) expected))
+              (should-not (delq t (mapcar #'multibyte-string-p got))))
+          (delete-process process))))))
+
 (ert-deftest process-read-takes-at-most-the-limit ()
   ;; No text is longer than the limit its process was made with, whatever
   ;; an earlier process read; what the limit cuts arrives all the same.
