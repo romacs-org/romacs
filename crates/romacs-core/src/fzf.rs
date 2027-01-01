@@ -470,9 +470,13 @@ impl Search {
 
     /// A positive fuzzy term can only lose matches as characters are
     /// appended. Rescore survivors using their original indexes for ties.
-    /// A stale pass does not replace the previous ranking.
+    /// The same query again has the same ranking. A stale pass does not
+    /// replace the previous ranking.
     pub fn rank(&mut self, query: Query, parallel: Option<usize>, stale: &(dyn Fn() -> bool + Sync))
         -> Option<&[usize]> {
+        if self.last.as_ref().is_some_and(|(previous, _)| same_query(previous, &query)) {
+            return if stale() { None } else { self.last.as_ref().map(|(_, hits)| hits.as_slice()) };
+        }
         let subset = self.last.as_ref().and_then(|(previous, hits)| {
             let old = fuzzy_term(previous)?;
             let new = fuzzy_term(&query)?;
@@ -481,6 +485,28 @@ impl Search {
         let hits = rank_subset(&query, &self.corpus, subset, parallel, stale)?;
         Some(&self.last.insert((query, hits)).1)
     }
+}
+
+/// Whether A and B rank every corpus alike. This and [`same_term`] name each
+/// field, so that a new one does not compile until it is decided on here.
+fn same_query(a: &Query, b: &Query) -> bool {
+    let Query { sets, sortable, typed } = a;
+    let same_typed = match (typed, &b.typed) {
+        (None, None) => true,
+        (Some(a), Some(b)) => same_query(a, b),
+        _ => false,
+    };
+    let same_set = |a: &Vec<Term>, b: &Vec<Term>| same_all(a, b, same_term);
+    *sortable == b.sortable && same_typed && same_all(sets, &b.sets, same_set)
+}
+
+fn same_term(a: &Term, b: &Term) -> bool {
+    let Term { kind, inverse, text, sensitive } = a;
+    *kind == b.kind && *inverse == b.inverse && *sensitive == b.sensitive && *text == b.text
+}
+
+fn same_all<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
 }
 
 fn fuzzy_term(query: &Query) -> Option<&Term> {

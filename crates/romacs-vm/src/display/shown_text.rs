@@ -609,9 +609,9 @@ impl Vm {
     /// through a category or an alias, or an overlay there has one, or a
     /// string to show.
     fn shows_elements(&mut self, window: Value, buffer: Value, shown: std::ops::Range<usize>) -> Result<bool> {
-        use crate::known::Known;
-        let display = [Known::Display, Known::Invisible].map(|k| self.known_symbol(k));
-        let keys = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].map(|k| self.known_symbol(k));
+        use crate::properties::Key;
+        let display = [Key::DISPLAY.symbol(), Key::INVISIBLE.symbol()];
+        let prop_keys = [Key::DISPLAY, Key::INVISIBLE, Key::BEFORE_STRING, Key::AFTER_STRING];
         if self.text_shows_elements(buffer, &shown) { return Ok(true); }
         let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
         // An overlay ending at the start shows its after-string there, one
@@ -624,29 +624,33 @@ impl Vm {
             if self.cons_pair(entry).is_ok_and(|(key, _)| display.contains(&key)) { return Ok(true); }
         }
         if defaults != Value::NIL { return Ok(true); }
-        let mut found = false;
-        let mut overlays = vec![];
-        self.visit_overlays_in(buffer, around, |overlay, _| overlays.push(overlay))?;
-        for overlay in overlays {
-            if !self.overlay_applies_to(overlay, window) { continue; }
-            for key in keys { found |= self.overlay_get(overlay, key)? != Value::NIL; }
+        let mask = self.keys_overlay_mask(buffer, &prop_keys);
+        if mask != 0 {
+            let mut found = Ok(false);
+            self.visit_overlays_in_masked(buffer, around, mask, |overlay, _| {
+                if !matches!(found, Ok(false)) || !self.overlay_applies_to(overlay, window) { return; }
+                for key in prop_keys {
+                    match self.overlay_get(overlay, key.symbol()) {
+                        Ok(Value::NIL) => {}
+                        Ok(_) => { found = Ok(true); return; }
+                        Err(err) => { found = Err(err); return; }
+                    }
+                }
+            })?;
+            if found? { return Ok(true); }
         }
         // A character GNU shows as an escape, a control sequence, a box or a
         // display table's glyphs: the elements carry them, each glyph in
         // its own face, for the host to paint and measure as GNU shows them.
-        if !found {
-            // The glyph scan skips ordinary ASCII. Honor its explicit
-            // substitutions even if no other byte needs the iterator.
-            if self.glyphless_override(buffer, true)? { return Ok(true); }
-            let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
-            let plain = b.store_text().chunks(shown.clone()).is_ok_and(|mut it| {
-                it.all(|(slice, _)| plain_bytes(slice.as_bytes()))
-            });
-            if !plain || self.display_table_shows(buffer)? {
-                found = self.glyph_substitution(buffer, std::slice::from_ref(&shown))?.unwrap_or(false);
-            }
+        if self.glyphless_override(buffer, true)? { return Ok(true); }
+        let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
+        let plain = b.store_text().chunks(shown.clone()).is_ok_and(|mut it| {
+            it.all(|(slice, _)| plain_bytes(slice.as_bytes()))
+        });
+        if !plain || self.display_table_shows(buffer)? {
+            return Ok(self.glyph_substitution(buffer, std::slice::from_ref(&shown))?.unwrap_or(false));
         }
-        Ok(found)
+        Ok(false)
     }
 }
 

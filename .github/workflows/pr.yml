@@ -53,6 +53,8 @@ jobs:
           ROMACS_DISPLAY_TOOLS: /usr/bin
       # The helper's own tests need a CEF: macos.yml runs them.
       - run: cargo test --locked -p romacs-browser --lib
+      # macos.yml runs romacs-remote too; here its cache tests reach Linux inotify and non-UTF-8 paths.
+      - run: cargo test --locked -p romacs-remote --test cache
       # A worker's interrupted parse loads the C grammar Romacs ships.
       - name: Build the pinned C grammar for the VM tests
         run: |

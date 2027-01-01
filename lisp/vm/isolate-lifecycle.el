@@ -78,14 +78,17 @@ then the futures' callbacks (RESOLVED's first, from
 `romacs--isolate-mark-resolved') and the hooks, every one whatever an
 earlier one signals.  Inside a batch's effects, it joins that batch.  The
 first transition's value (`romacs--isolate-step')."
+  (romacs--isolate-call-batched (lambda () (romacs--isolate-run-items queue resolved))))
+
+(defun romacs--isolate-call-batched (function)
+  "FUNCTION's value, the callbacks it leads to run once it is done: in a
+batch of its own, or the one running (`romacs--isolate-batch')."
   (if romacs--isolate-batch
-      (romacs--isolate-run-items queue resolved)
-    (let ((batch (list nil)) (value nil))
+      (funcall function)
+    (let ((batch (list nil)))
       (unwind-protect
-          (let ((romacs--isolate-batch batch))
-            (setq value (romacs--isolate-run-items queue resolved)))
-        (romacs--isolate-each #'funcall (car batch)))
-      value)))
+          (let ((romacs--isolate-batch batch)) (funcall function))
+        (romacs--isolate-each #'funcall (car batch))))))
 
 (defun romacs--isolate-run-items (queue resolved)
   "Carry out QUEUE's transitions into the running batch, RESOLVED's

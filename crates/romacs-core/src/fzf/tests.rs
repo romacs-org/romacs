@@ -357,6 +357,91 @@ fn a_pass_superseded_in_its_last_chunk_returns_no_results() {
     }
 }
 
+/// The query as completion reads it: without accents, and as typed.
+fn loose(q: &str) -> Query {
+    let typed = query(q);
+    typed.accentless().typed_as(typed)
+}
+
+/// ITEMS with their case folded, and without accents too where they have any.
+fn accented(items: &[&str]) -> Corpus {
+    let mut c = Corpus::default();
+    let mut kept = Folded::default();
+    for item in items {
+        c.original.extend(codes(item));
+        c.folded.extend(codes(&item.to_lowercase()));
+        let lower = |code| Ok::<_, std::convert::Infallible>(codes(&char::from_u32(code).unwrap().to_lowercase().to_string())[0]);
+        c.strip(Some((&mut kept, lower))).unwrap();
+        c.end();
+    }
+    c.classify();
+    c
+}
+
+/// A SEARCH's ranking, and how often it asked whether it is stale.
+fn counted(search: &mut Search, query: Query, parallel: Option<usize>) -> (Vec<usize>, usize) {
+    let checks = std::sync::atomic::AtomicUsize::new(0);
+    let fresh = || { checks.fetch_add(1, Ordering::Relaxed); false };
+    let order = search.rank(query, parallel, &fresh).unwrap().to_vec();
+    (order, checks.into_inner())
+}
+
+/// Scoring asks at least once for its first candidates and once at its end.
+#[test]
+fn a_repeated_query_scores_nothing() {
+    let mut items = synthetic(1_000);
+    items.extend(["café/core.go", "cafe/core.go", "x core y"].map(String::from));
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    for parallel in [None, Some(1)] {
+        let mut search = Search::new(accented(&refs));
+        for q in ["co", "s c", "'core", "'core'", "!py", "!'py", "^src", ".go$", "^src/main.go$", "'core ^src !txt",
+                  "re | ma .go$", "c", "Co", "café", "nothing-has-this", ""] {
+            let expected = rank(&loose(q), &accented(&refs), None, &|| false).unwrap();
+            let (first, scored) = counted(&mut search, loose(q), parallel);
+            assert!(first == expected && scored > 1, "{q:?} {parallel:?}");
+            assert_eq!(counted(&mut search, loose(q), parallel), (expected, 1), "{q:?} {parallel:?}");
+        }
+    }
+}
+
+#[test]
+fn a_stale_repeat_keeps_the_ranking() {
+    let mut search = Search::new(accented(&["xco", "co", "other", "core"]));
+    for parallel in [None, Some(1)] {
+        let (first, _) = counted(&mut search, loose("'co"), parallel);
+        assert_eq!(search.rank(loose("'co"), parallel, &|| true), None);
+        assert_eq!(counted(&mut search, loose("'co"), parallel), (first, 1));
+    }
+}
+
+/// Queries A and B, which rank ITEMS differently, each rank them afresh
+/// after the other.
+#[track_caller]
+fn rescores(a: impl Fn() -> Query, b: impl Fn() -> Query) {
+    let items = ["CORE", "x core y", "xco", "co", "disco", "c-o", "oc", "cafè", "café", "cafe", "c", "o"];
+    let afresh = |query: Query| rank(&query, &accented(&items), None, &|| false).unwrap();
+    let (first, second) = (afresh(a()), afresh(b()));
+    assert_ne!(first, second, "the two must differ here");
+    let mut search = Search::new(accented(&items));
+    for (query, expected) in [(a(), &first), (b(), &second), (a(), &first)] {
+        assert_eq!(&counted(&mut search, query, None).0, expected);
+    }
+}
+
+#[test]
+fn a_query_that_differs_in_anything_is_scored() {
+    for (a, b) in [
+        ("co", "Co"), ("co", "'co"), ("'co", "'co'"), ("'co", "^co"), ("^co", "^co$"), ("co$", "^co$"), ("c 'o", "c !o"),
+        ("c o", "c | o"), ("c o", "c"), ("c | o", "c"), ("'x c", "'x o"),
+        // The same but for what was typed.
+        ("cafe", "café"), ("café", "cafè"),
+    ] {
+        rescores(|| loose(a), || loose(b));
+    }
+    let cased = |sensitive: bool| parse(&codes("'co"), Mode::Fuzzy, &|_| sensitive);
+    rescores(|| cased(false), || cased(true));
+}
+
 /// Every string of up to MOST of LETTERS.
 fn words(letters: &str, most: usize) -> Vec<String> {
     let mut all = vec![String::new()];

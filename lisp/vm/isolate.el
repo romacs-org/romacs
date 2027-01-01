@@ -446,9 +446,7 @@ other features; else `queued', to wait for one to end.  A worker the
 pool makes runs one job and ends (`romacs--isolate-submit'), so no
 pooled job sees what another left.  FRESH asks for a new worker outside
 the pool's bound."
-  (romacs--isolate-refuse-degraded
-   (romacs--isolate-degradation-for 'pool (and (eq isolate-boot 'world) isolate-world)
-                                    (romacs--isolate-zygote-key require) nil))
+  (romacs--isolate-refuse-pool-degraded require)
   (romacs--isolate-recycle)
   (let ((key (romacs--isolate-zygote-key require))
         (live (romacs--isolate-pooled)))
@@ -459,6 +457,14 @@ the pool's bound."
                 (not (romacs--isolate-make-room 'start key)))
            'queued)
           (t (romacs--isolate-acquire-pooled require (length live))))))
+
+(defun romacs--isolate-admit (require)
+  "A worker for a new pooled job requiring REQUIRE, or `queued': behind
+the jobs waiting already, so a callback that spawns cannot keep the room
+from them."
+  (if (null romacs--isolate-waiting) (romacs--isolate-acquire require nil)
+    (romacs--isolate-refuse-pool-degraded require)
+    'queued))
 
 (defun romacs--isolate-acquire-pooled (require count)
   "Find or start a worker with REQUIRE's features, given COUNT pooled workers.
@@ -690,8 +696,8 @@ FUNCTION is a symbol the worker calls its own definition of, or a lambda
 form whose free variables come from :bindings, an alist of (SYMBOL . VALUE).
 A closure object is refused.  The keyword tail of ARGS: :name, :bindings,
 :require FEATURES, :directory, :isolate ISOLATE (run there), :fresh t (a
-new worker).  With no room in the pool the job waits:
-its future has no isolate until it is dispatched.
+new worker).  With no room in the pool, or others waiting
+for it, the job waits: its future has no isolate until it is dispatched.
 
 A pooled job's worker sees the session as its last live image held it
 \(lisp/vm/live-image.el), not what was set or changed since: live data
@@ -712,7 +718,9 @@ as without an image."
   "Submit FUNCTION with PLAIN arguments and KEYS, or the prepared future PREPARED."
   (let* ((require (plist-get keys :require))
          (chosen (plist-get keys :isolate))
-         (isolate (or chosen (romacs--isolate-acquire require (plist-get keys :fresh)))))
+         (isolate (cond (chosen)
+                        ((plist-get keys :fresh) (romacs--isolate-acquire require t))
+                        (t (romacs--isolate-admit require)))))
     (if (eq isolate 'queued)
         (romacs--isolate-enqueue function plain (plist-get keys :bindings) require (plist-get keys :directory) prepared)
       (let* ((degraded (romacs--isolate-refuse-degraded (romacs--isolate-degradation isolate chosen)))
@@ -754,5 +762,12 @@ without one) and prepared with FEATURES, a zygote's key
   (when (and degraded isolate-refuse-degraded)
     (signal 'isolate-degraded degraded))
   degraded)
+
+(defun romacs--isolate-refuse-pool-degraded (require)
+  "Signal as `romacs--isolate-refuse-degraded' does when the pool would
+run a job requiring REQUIRE degraded."
+  (romacs--isolate-refuse-degraded
+   (romacs--isolate-degradation-for 'pool (and (eq isolate-boot 'world) isolate-world)
+                                    (romacs--isolate-zygote-key require) nil)))
 
 ;;; isolate.el ends here

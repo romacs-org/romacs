@@ -318,7 +318,7 @@ impl<'l, 'a> Source<'l, 'a> {
                 let (end, ellipsis) = self.skip_invisible(p, invisible == 2)?;
                 self.move_to(end)?;
                 self.stop_due = true;
-                if overlay == Value::NIL && self.has_overlay_strings(p)? {
+                if overlay == Value::NIL {
                     self.overlay_strings(p, end)?;
                 }
                 if ellipsis { self.ellipsis(Origin { charpos: end, string: Value::NIL, strpos: None, from_display: false,
@@ -364,21 +364,27 @@ impl<'l, 'a> Source<'l, 'a> {
     /// Overlay boundaries at P in descending tree order: later starts first,
     /// then older insertions first for overlays sharing a start.
     fn overlays_at(&mut self, p: i64) -> R<Vec<(Value, i64, i64, u64)>> {
+        use crate::properties::Key;
+        let keys = [Key::of(self.syms.before).unwrap_or(Key::BEFORE_STRING), Key::of(self.syms.after).unwrap_or(Key::AFTER_STRING)];
+        let mask = self.leaf.vm.keys_overlay_mask(self.view.buffer, &keys);
+        if mask == 0 { return Ok(vec![]); }
+        let p_byte = self.leaf.buffer_byte(self.view.buffer, p)?;
         let lo = self.leaf.buffer_byte(self.view.buffer, (p - 1).max(self.view.begv))?;
         let hi = self.leaf.buffer_byte(self.view.buffer, (p + 1).min(self.view.zv))?;
         let mut found = vec![];
-        self.leaf.vm.visit_overlays_in(self.view.buffer, ByteOffset(lo)..ByteOffset(hi), |overlay, _| found.push(overlay))
-            .map_err(Fault::Error)?;
-        let mut out = vec![];
-        for overlay in found {
+        self.leaf.vm.visit_overlays_in_masked(self.view.buffer, ByteOffset(lo)..ByteOffset(hi), mask, |overlay, span| {
+            if span.start.0 == p_byte || span.end.0 == p_byte { found.push((overlay, span)); }
+        }).map_err(Fault::Error)?;
+        let mut out = Vec::with_capacity(found.len());
+        for (overlay, span) in found {
             if !self.leaf.vm.overlay_applies_to(overlay, self.view.window) { continue; }
-            if let Some((start, end)) = self.leaf.vm.overlay_positions(overlay).map_err(Fault::Error)?
-                && (start == p || end == p) && !out.iter().any(|(o, _, _, _)| *o == overlay) {
-                let inserted = self.leaf.vm.overlay(overlay).map_err(Fault::Error)?.inserted;
-                out.push((overlay, start, end, inserted));
-            }
+            let start = if span.start.0 == p_byte { p } else { self.text().char_of_byte(span.start).map_err(Fault::Error)?.position() };
+            let end = if span.end.0 == p_byte { p } else { self.text().char_of_byte(span.end).map_err(Fault::Error)?.position() };
+            let inserted = self.leaf.vm.overlay(overlay).map_err(Fault::Error)?.inserted;
+            out.push((overlay, start, end, inserted));
         }
-        out.sort_by_key(|&(_, start, _, inserted)| (std::cmp::Reverse(start), inserted));
+        out.sort_by_key(|&(overlay, start, _, inserted)| (std::cmp::Reverse(start), inserted, overlay.0));
+        out.dedup_by_key(|entry| entry.0);
         Ok(out)
     }
 
@@ -402,12 +408,12 @@ impl<'l, 'a> Source<'l, 'a> {
     fn nonempty_string(&self, v: Value) -> bool {
         self.leaf.vm.str_view(v).is_some_and(|s| s.chars > 0)
     }
-    fn has_overlay_strings(&mut self, p: i64) -> R<bool> { Ok(!self.overlay_string_list(p)?.is_empty()) }
-
     /// The overlay strings at P, delivered at buffer position CHARPOS.
     fn overlay_strings(&mut self, p: i64, charpos: i64) -> R<()> {
+        let strings = self.overlay_string_list(p)?;
+        if strings.is_empty() { return Ok(()); }
         let under = self.buffer_whitespace(charpos)?;
-        for string in self.overlay_string_list(p)? {
+        for string in strings {
             self.string(string, Origin { charpos, string, strpos: None, from_display: false, text_area: true, whitespace_under: under })?;
         }
         Ok(())

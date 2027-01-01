@@ -58,7 +58,18 @@ loops, and nests only past an exit."
 and had not retired get SIGHUP to their groups (what its own shutdown would
 have sent), its futures settle, the event is reported, and it is forgotten
 \(`romacs--isolate-transition')."
-  (romacs--isolate-step isolate (list 'death event data)))
+  (romacs--isolate-step-and-drain isolate (list 'death event data)))
+
+(defun romacs--isolate-step-and-drain (isolate event)
+  "Carry out EVENT on ISOLATE (`romacs--isolate-step') and give the room
+it frees to the jobs waiting."
+  (romacs--isolate-drain-after (lambda () (romacs--isolate-step isolate event))))
+
+(defun romacs--isolate-drain-after (function)
+  "FUNCTION's value, the room it frees given to the jobs waiting before
+any callback runs: one that spawns waits behind them."
+  (romacs--isolate-call-batched
+   (lambda () (prog1 (funcall function) (romacs--isolate-drain-waiting)))))
 
 (defun romacs--isolate-memory-error (budget)
   "A job's reply when its child ended for growing past BUDGET bytes."
@@ -78,8 +89,8 @@ could not adopt its world, is refused without waiting for it
   (romacs--isolate-put isolate :hello t)
   (let ((mismatch (romacs--isolate-hello-check text))
         (refusal (romacs--isolate-hello-refusal text)))
-    (cond (mismatch (romacs--isolate-step isolate (list 'hello-refused (list mismatch text))))
-          (refusal (romacs--isolate-step isolate (list 'world-refused refusal (romacs--isolate-get isolate :world))))
+    (cond (mismatch (romacs--isolate-step-and-drain isolate (list 'hello-refused (list mismatch text))))
+          (refusal (romacs--isolate-step-and-drain isolate (list 'world-refused refusal (romacs--isolate-get isolate :world))))
           ((eq (romacs--isolate-get isolate :role) 'zygote)
            (let ((zygote (gethash (romacs--isolate-get isolate :require) romacs--isolate-zygotes)))
              (when (and zygote (eq (aref zygote 1) isolate))
@@ -133,7 +144,7 @@ identity (`romacs--isolate-hello-check' held it to this process's)."
            ((memq kind '(result error))
             ;; Resolved, and its worker's end begun, by one transition: a
             ;; callback sees a spent worker retired.
-            (romacs--isolate-step isolate (list 'answered kind generation value)))
+            (romacs--isolate-step-and-drain isolate (list 'answered kind generation value)))
            ((eq kind 'message)
             (run-hook-with-args 'isolate-message-functions isolate value))
            ;; A text frame, or a message that could not be read: the frame.
@@ -145,10 +156,12 @@ identity (`romacs--isolate-hello-check' held it to this process's)."
             ;; `isolate-memory-exhausted', and its end no news. Only a job's
             ;; child sends it.
             (when (eq (romacs--isolate-get isolate :role) 'job)
-              (romacs--isolate-step isolate (list 'memory (romacs--isolate-memory-error (aref (romacs--isolate-get isolate :zygote) 13))))))
+              (romacs--isolate-step-and-drain isolate (list 'memory (romacs--isolate-memory-error (aref (romacs--isolate-get isolate :zygote) 13))))))
            ((eq kind 'died)
             (romacs--isolate-dead isolate 'isolate-died value)))))))
-  (romacs--isolate-drain-waiting))
+  ;; Batched: the callback of a job that cannot start may spawn another,
+  ;; which this drain would take in turn without end.
+  (romacs--isolate-call-batched #'romacs--isolate-drain-waiting))
 
 (defun romacs--isolate-check-deadlines ()
   "End a worker whose interrupted job has not stopped in time, its calls
@@ -164,7 +177,7 @@ later wait point.  Never waits."
           (let ((deadline (romacs--isolate-get isolate :deadline))
                 (end (romacs--isolate-end-due-at isolate)))
             (cond ((and deadline (< (cdr deadline) now) (assq (car deadline) (romacs--isolate-get isolate :pending)))
-                   (romacs--isolate-end isolate))
+                   (romacs--isolate-drain-after (lambda () (romacs--isolate-end-overdue isolate))))
                   ((and end (< end now))
                    (romacs--isolate-step isolate '(deadline))))))
       (let ((next nil))
@@ -175,6 +188,17 @@ later wait point.  Never waits."
             (when (and at (or (null next) (< at next))) (setq next at))))
         (setq romacs--isolate-next-deadline next)
         (when next (romacs--isolate-wake-at next))))))
+
+(defun romacs--isolate-end-overdue (isolate)
+  "End ISOLATE, whose interrupted job did not stop, inside a batch: an
+`isolate-error' its own callbacks signal is no news to whoever waits,
+where those of the jobs dispatched in its place are heard."
+  (let ((own (list nil)))
+    (let ((romacs--isolate-batch own)) (romacs--isolate-end isolate))
+    (romacs--isolate-defer
+     (lambda ()
+       (condition-case nil (romacs--isolate-each #'funcall (car own))
+         (isolate-error nil))))))
 
 (defun romacs--isolate-end-due-at (isolate)
   "When retired ISOLATE is next to be signalled for not ending, or nil: a
@@ -305,7 +329,7 @@ the children's signals, an alist of (PID . OUTCOME).  A job child its
 zygote has not reported is killed without waiting, its calls settled at
 once, and its death delivered at a later wait point: nil
 \(`romacs--isolate-transition')."
-  (let ((value (romacs--isolate-step isolate '(kill))))
+  (let ((value (romacs--isolate-step-and-drain isolate '(kill))))
     (and (listp value) value)))
 
 (defun isolate-retire (isolate)

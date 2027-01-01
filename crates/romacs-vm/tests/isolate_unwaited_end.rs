@@ -2,7 +2,7 @@
 //! ignores its signals (stopped here) holds neither the pump that finds it
 //! overdue nor the submission that replaces it, and is killed at a later
 //! wait point. Jobs sent back meanwhile wait in the order they were
-//! submitted.
+//! submitted, and a new one waits behind them.
 //!
 //! Linux's: the zygote needs fork and pidfds, and the tests read /proc.
 #![cfg(target_os = "linux")]
@@ -132,6 +132,105 @@ fn jobs_a_retired_worker_sends_back_wait_in_the_order_they_were_submitted() {
               (mapcar (lambda (future) (nth 0 (thaw (nth 1 (aref future 6))))) romacs--isolate-waiting)))");
     assert_eq!(out, "(t (b c d later))");
     eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// A callback that spawns as its job's slot frees does not take it from the
+/// jobs waiting already, and a full queue takes its job once one of them has
+/// the slot, whether the job answered, died, was killed or overran an interrupt.
+#[test]
+fn a_job_spawned_by_a_callback_runs_after_those_already_waiting() {
+    // It reports once no quit can end it: an interrupt before that could
+    // find the worker at its preparation.
+    let endless = "'(lambda () (let ((inhibit-quit t)) (isolate-send 'parent 'ready) (while t)))";
+    let crash = "'(lambda () (signal-process (emacs-pid) 9) (while t))";
+    let ends = [("'list", "nil", "done"), (crash, "nil", "isolate-died"),
+                (endless, "(isolate-kill (isolate-future-isolate a))", "isolate-killed"),
+                (endless, "(isolate-interrupt (isolate-future-isolate a))", "isolate-killed")];
+    for (zygotes, (job, end, state)) in ["nil", "t"].into_iter().flat_map(|z| ends.map(|e| (z, e))) {
+        let mut vm = vm(zygotes);
+        let out = eval(&mut vm, &format!("(progn
+            (setq isolate-pool-size 1 isolate-interrupt-timeout 0 order nil refused nil ready nil
+                  isolate-message-functions (list (lambda (_ message) (setq ready message)))
+                  note (lambda (future) (push (car (isolate-await future 0)) order))
+                  a (isolate-spawn {job}))
+            (when (quote {end}) (pump-until (lambda () ready)))
+            (isolate-on-done a (lambda (_)
+                                 (push 'a order)
+                                 (condition-case err (isolate-on-done (isolate-spawn 'list 'resubmitted) note)
+                                   (error (setq refused err)))))
+            (isolate-on-done (isolate-spawn 'list 'b) note)
+            (isolate-on-done (isolate-spawn 'list 'c) note)
+            (setq isolate-queue-limit 2)
+            {end}
+            (pump-until (lambda () (or refused (= (length order) 4))))
+            (list refused (aref a 3) (reverse order)))"));
+        assert_eq!(out, format!("(nil {state} (a b c resubmitted))"), "isolate-zygotes {zygotes}, {end}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
+}
+
+/// A prepared worker that fits a new job is no way past a job that waits
+/// for its room.
+#[test]
+fn a_job_a_prepared_worker_fits_waits_behind_one_it_does_not() {
+    let mut vm = vm("nil");
+    let out = eval(&mut vm, "(progn
+        (setq isolate-pool-size 1 order nil
+              note (lambda (future) (push (car (isolate-await future 0)) order)))
+        (isolate-warm '(isolate))
+        (isolate-on-done (isolate-spawn 'list 'other) note)
+        (isolate-on-done (isolate-spawn 'list 'fits :require '(isolate)) note)
+        (pump-until (lambda () (= (length order) 2)))
+        (reverse order))");
+    assert_eq!(out, "(other fits)");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// Jobs that cannot start, whose callbacks spawn again, end the pump that
+/// tried them.
+#[test]
+fn waiting_jobs_that_cannot_start_and_respawn_do_not_hold_the_pump() {
+    let mut vm = vm("nil");
+    let out = eval(&mut vm, "(progn
+        (setq isolate-pool-size 1 busy (isolate-spawn '(lambda () (while t))) heard 0)
+        ;; The reply to its preparation would drain them by another way.
+        (pump-until (lambda () (= 1 (isolate-pending (isolate-future-isolate busy)))))
+        ;; A bound of its own, so a pump that goes on fails here, not hangs.
+        (setq again (lambda (_)
+                      (setq heard (1+ heard))
+                      (when (< heard 50) (isolate-on-done (isolate-spawn 'list) again))))
+        (isolate-on-done (isolate-spawn 'list) again)
+        (isolate-on-done (isolate-spawn 'list) again)
+        (setq isolate-pool-size 2 isolate-worker-program \"/nonexistent\")
+        (condition-case nil (romacs--isolate-pump 0) (error nil))
+        (list heard (length romacs--isolate-waiting)))");
+    assert_eq!(out, "(2 0)");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// What the callback of an overdue job signals ends no other wait; what
+/// that of a job dispatched in its place signals does.
+#[test]
+fn an_overdue_jobs_callback_errors_stay_its_own() {
+    // With a queue limit of 1 a new worker's preparation leaves no place
+    // for its job, which fails.
+    for (limit, heard) in [("nil", "t"), ("1", "isolate-queue-full")] {
+        let mut vm = vm("nil");
+        let out = eval(&mut vm, &format!("(progn
+            (setq isolate-pool-size 1 isolate-interrupt-timeout 0 ready nil
+                  isolate-message-functions (list (lambda (_ message) (setq ready message)))
+                  a (isolate-spawn '(lambda () (let ((inhibit-quit t)) (isolate-send 'parent 'ready) (while t))))
+                  b (isolate-spawn 'list 'b))
+            (isolate-on-done a (lambda (future) (isolate-await future 0)))
+            (isolate-on-done b (lambda (future) (isolate-await future 0)))
+            (pump-until (lambda () ready))
+            (setq isolate-queue-limit {limit})
+            (isolate-interrupt (isolate-future-isolate a))
+            (list (condition-case err (pump-until (lambda () (isolate-future-done-p b))) (error (car err)))
+                  (aref a 3)))"));
+        assert_eq!(out, format!("({heard} isolate-killed)"), "isolate-queue-limit {limit}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
 }
 
 /// The session's end is the host's, after the close was accepted: it kills
