@@ -713,7 +713,7 @@ mod tests {
               (delete-process p)
               (prog1 (list ended
                        (equal (funcall failure 'interrupt-process p) "Process \\303\\251 is not active")
-                       (string-prefix-p "Process \\303\\251 not running: " (funcall failure 'process-send-string p "x"))
+                       (equal 0 (string-search "Process \\303\\251 not running: " (funcall failure 'process-send-string p "x")))
                        (equal (funcall failure 'interrupt-process pipe) "Process \\377 is not a subprocess"))
                 (delete-process pipe))))"#).and_then(crate::Local::display);
         assert_eq!(result.as_deref(), Ok("((t signal 2) t t t)"));
