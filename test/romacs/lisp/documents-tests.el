@@ -470,10 +470,10 @@ database is not made, and the selected window and current buffer stay."
         (setq passwords nil)
         (let ((buffer (find-file-noselect file)))
           (unwind-protect
-              (progn (with-current-buffer buffer (setq documents--password "top-secret"))
+              (progn (with-current-buffer buffer (documents--open "top-secret"))
                      (romacs-agent-documents--search (documents-tests--arguments "file" file "text" "kidney"))
                      (should passwords)
-                     (should (equal '("top-secret") (delete-dups passwords))))
+                     (should (equal '("top-secret") (delq nil passwords))))
             (kill-buffer buffer)))))))
 
 (ert-deftest documents-agent-oversized-page-resumes-before-reading-the-book ()
@@ -665,10 +665,10 @@ database is not made, and the selected window and current buffer stay."
       (unwind-protect
           (progn
             (with-current-buffer buffer
-              (setq documents--password "top-secret"))
+              (documents--open "top-secret"))
             (cl-letf (((symbol-function 'romacs-document-query)
                        (lambda (path password query)
-                         (setq seen (list path password query))
+                         (when (eq (car query) 'edition) (setq seen (list path password query)))
                          (funcall real-query path nil query))))
               (should (= 3 (plist-get (documents-query-file file '(info)) :pages)))
               (should (equal (nth 1 seen) "top-secret"))))
@@ -760,7 +760,7 @@ database is not made, and the selected window and current buffer stay."
       (unwind-protect
           (with-temp-buffer
             (setq buffer-file-name file documents--identity "book"
-                  documents--pages 3 documents--title "Book")
+                  documents--pages 3 documents--page 1 documents--title "Book")
             (sqlite-pragma db "foreign_keys = ON")
             (sqlite-execute db "CREATE TABLE missing (id TEXT REFERENCES documents(id) DEFERRABLE INITIALLY DEFERRED)")
             (sqlite-execute db "CREATE TRIGGER broken AFTER INSERT ON documents BEGIN INSERT INTO missing VALUES ('other'); END")
@@ -810,7 +810,7 @@ database is not made, and the selected window and current buffer stay."
                       buffer-file-name (nth 1 pair)
                       documents--id (nth 2 pair)
                       documents--identity (nth 1 pair)
-                      documents--pages 3
+                      documents--pages 3 documents--page 1
                       documents--title "Book")
                 (add-hook 'kill-buffer-hook #'documents--forget nil t)))
             ;; Exit hook saves the healthy buffer even when the first errors.

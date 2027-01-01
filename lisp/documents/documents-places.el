@@ -32,7 +32,7 @@
 (defun documents-point-to-register (register)
   "Keep the place shown in REGISTER, for \\[jump-to-register]."
   (interactive (list (register-read-with-preview "Place to register: ")) documents-mode)
-  (pcase-let ((`(,page . ,top) (documents--place)))
+  (pcase-let ((`(,page . ,top) (or (documents--place) '(1 . 0))))
     (set-register register (documents--make-register :file buffer-file-name :page page :top top))))
 
 (defun documents-visit-place (file page top)
@@ -55,7 +55,7 @@
 (defun documents-bookmark-record ()
   "A bookmark of the place shown, or of the one the view is still on its way to.
 Until the document is open its file names it, for its title is long to wait for."
-  (pcase-let ((`(,page . ,top) (documents--place)))
+  (pcase-let ((`(,page . ,top) (or (documents--place) '(1 . 0))))
     `(,(format "%s, p. %d" (if documents--pages (documents--title) (file-name-base buffer-file-name)) page)
       (filename . ,buffer-file-name) (page . ,page) (top . ,top) (pages . ,documents--pages)
       (handler . documents-bookmark-jump))))

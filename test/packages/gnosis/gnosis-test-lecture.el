@@ -146,6 +146,10 @@ tall portrait (200x1200)."
    (let* ((pdf (gnosis-test-lecture--pdf))
           (real-query (symbol-function 'romacs-document-query))
           job)
+     ;; Leave the trailer outside the clone check so the reader uses PDF
+     ;; directly even on a volume that supports clones.
+     (when (eq fault 'drift)
+       (write-region (make-string 4097 32) nil pdf t 'silent))
      (gnosis-test-lecture--draft
       (let ((before (buffer-string)))
         (cl-letf (((symbol-function 'romacs-document-query)
@@ -159,11 +163,11 @@ tall portrait (200x1200)."
                               (prog1 (funcall real-query path password query)
                                 (with-temp-buffer
                                   (set-buffer-multibyte nil)
-                                  (insert-file-contents-literally path)
+                                  (insert-file-contents-literally pdf)
                                   (goto-char (point-max))
                                   (insert "\n% modified\n")
                                   (let ((coding-system-for-write 'binary))
-                                    (write-region (point-min) (point-max) path nil 'silent)))))))
+                                    (write-region (point-min) (point-max) pdf nil 'silent)))))))
                        (funcall real-query path password query)))))
           (should
            (eq (pcase fault ('quit 'quit) ('drift 'user-error))
@@ -500,13 +504,14 @@ tall portrait (200x1200)."
          (progn
            (with-current-buffer doc-buf
              (should (derived-mode-p 'documents-mode))
-             (setq documents--password "secret-pass")
+             (documents-password "secret-pass")
              (documents-goto-page 2))
            (gnosis-test-lecture--draft
             (cl-letf (((symbol-function 'romacs-document-query)
                        (lambda (path password query)
                          (push (list (car query) password) seen-passwords)
-                         (unless (equal password "secret-pass")
+                         (unless (if (eq (car query) 'edition) (equal password "secret-pass")
+                                   (and (null password) (eq (type-of path) 'document-edition)))
                            (signal 'document-error '("document requires a password")))
                          (funcall real-query path nil query))))
               (call-interactively #'gnosis-lecture-attach-from-document)
@@ -515,8 +520,7 @@ tall portrait (200x1200)."
                 (should (= 1 (length references)))
                 (should (assoc 'info seen-passwords))
                 (should (assoc 'picture seen-passwords))
-                (should (cl-every (lambda (entry) (equal (cadr entry) "secret-pass"))
-                                  seen-passwords))))))
+                (should (equal "secret-pass" (cadr (assq 'edition seen-passwords))))))))
        (when (buffer-live-p doc-buf) (kill-buffer doc-buf))))))
 
 (provide 'gnosis-test-lecture)

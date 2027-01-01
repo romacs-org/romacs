@@ -1,27 +1,17 @@
-;;; document-generations.el --- Look up one retained paper  -*- lexical-binding: t -*-
+;;; document-generations.el --- Notes shared across document views  -*- lexical-binding: t -*-
 
 (require 'scaling-probes
          (expand-file-name "../probes.el" (file-name-directory load-file-name)))
+(require 'documents)
 
-(require 'documents-test-fixture
-         (expand-file-name "../../../../../test/romacs/lisp/documents-test-fixture.el"
-                           (file-name-directory load-file-name)))
-
-;; One paper among 256 and 4096.  A 15 percent increase over this
-;; range gives an exponent of 0.05, well below a scan of all outputs.
+;; Keep each cell live as a view would. Finding one among 4096 should
+;; cost about what it does among 256 (15 percent growth gives 0.05).
 (scaling-probe document-generations :n 256 :k 16 :budget 0.05
-  :setup (progn
-           (documents-tests--with-pdf file
-             (dotimes (_ 4)
-               (with-temp-buffer
-                 (setq documents--generation (documents-make-generation file))
-                 (let ((private (plist-get documents--generation :file)))
-                   (documents--close)
-                   (when (file-exists-p private)
-                     (error "A closed document retained %s" private))))))
+  :setup (let (views)
            (dotimes (i n)
-             (puthash (cons (format "/paper/%d" i) "paper.pdf") (list :id i) documents--accepted))
-           (format "/paper/%d" (1- n)))
-  :body (dotimes (_ 600)
-          (unless (eql (1- n) (plist-get (documents-accepted-generation it "paper.pdf") :id))
-            (error "Lost the last accepted generation"))))
+             (push (documents--note-cell (number-to-string i)) views))
+           views)
+  :body (let ((identity (number-to-string (1- n))))
+          (dotimes (_ 600)
+            (unless (eq (car it) (documents--note-cell identity))
+              (error "Lost the shared note cell")))))

@@ -20,10 +20,10 @@
 (declare-function romacs-document--resize "prims/document.rs" (id width height))
 (declare-function romacs-document--background "prims/document.rs" (id color))
 (declare-function romacs-document-query "prims/document.rs" (path password query))
+(declare-function romacs-document-release "prims/document.rs" (edition))
 (declare-function romacs-surface-destroy "prims/surface.rs" (id))
 (declare-function romacs-document--invert "prims/document.rs" (id flag))
 (declare-function romacs-document--unselect "prims/document.rs" (id))
-(declare-function documents-cache-notes "documents-notes" (notes))
 (declare-function documents-refresh-notes "documents-notes" (&optional identity))
 (declare-function documents-bookmark-record "documents-places" ())
 
@@ -43,13 +43,15 @@
 (defface documents-page '((t :inherit shadow)) "The page's number and label.")
 (defface documents-problem '((t :inherit error)) "Why a document is not shown.")
 
-(defvar-local documents--password nil "The document's password, or nil.")
 (defvar-local documents--title nil "The document's title, once known.")
 (defvar-local documents--labels 'unknown "The pages' labels, or `unknown'.")
 (defvar-local documents--outline 'unknown "The document's outline, or `unknown'.")
 (defvar-local documents--saved-place nil "Last committed (ID FILE PAGE) for this view.")
 (defvar-local documents--identity nil "The document's identity in the notes store.")
-(defvar-local documents--notes nil "The document's notes.")
+(defvar-local documents--notes nil "The notes on view: a cell of `documents--note-cells'.")
+(defvar documents--note-cells (make-hash-table :test 'equal :weakness 'value)
+  "One (KEY . NOTES) cell per edition.  KEY is (DATABASE . IDENTITY).
+Views share the cell itself, so none can hold an older list.")
 (defvar-local documents--marks nil "Passages pointed at: each (PAGE RECT), in points.")
 (defvar-local documents--selection nil "The text selected with the pointer: (:page :text :rects).")
 (defvar-local documents--problem nil "Why the document is not shown, or nil.")
@@ -74,97 +76,60 @@
 
 (defvar-local documents--generation nil
   "The edition this buffer displays from opening until replacement.
-While :revision is set, :file is the public name and :revision the proof
-that it still holds this edition.  Once pinned, :file is private.")
+Its :edition is the engine's hold on the exact bytes: every answer comes
+from them or is an error.  It is nil only until the first view or query
+opens the file.")
 (defvar documents--serial 0 "Generation order, assigned before the first wait.")
-(defvar documents--leases (make-hash-table :test 'eq :weakness 'key)
-  "Keep a worker lease while any consumer holds the generation's file.")
 
 (defun documents-generation ()
   "The edition on view, or nil after close.
-Keep the object across related queries.  Its :file can change once as
-the renderer pins the same bytes in a private copy."
+Keep the object across related queries.  Its :edition names the bytes
+the renderer opened, even when the public file has since changed."
   documents--generation)
 
-(defun documents--revision (file)
-  "What changes when the public FILE does: its device, inode, size and times."
-  (let ((attributes (file-attributes (file-truename file))))
-    (list (file-attribute-device-number attributes) (file-attribute-inode-number attributes)
-          (file-attribute-size attributes) (file-attribute-modification-time attributes)
-          (file-attribute-status-change-time attributes))))
+(defun documents--generation (file password)
+  "A new generation of FILE with PASSWORD, naming no edition yet."
+  (list :id (cl-incf documents--serial) :file file :password password :modtime nil
+        :edition nil :doc nil :identity nil :private nil :users 0))
 
-(defun documents--public (file)
-  "Name the public edition of FILE before the renderer starts opening it."
-  (list :id (cl-incf documents--serial) :paper nil :file file :sync nil
-        :cwd (file-name-directory file) :inputs nil :origins nil :made (current-time)
-        :revision (documents--revision file) :captured nil))
+(defun documents--bind (generation opened)
+  "Let GENERATION name the edition OPENED, as a query or the view reports it."
+  (dolist (key '(:edition :doc :identity :private :file) generation)
+    (setf (plist-get generation key) (plist-get opened key))))
 
-(defun documents--holds-p (generation &optional revision)
-  "Whether GENERATION is pinned or its public file still has REVISION.
-Use the revision at opening unless a reader supplied its own."
-  (or (not (plist-get generation :revision))
-      (equal (or revision (plist-get generation :revision))
-             (documents--revision (plist-get generation :file)))))
+(defun documents--edition (generation)
+  "GENERATION's edition, opened now if its view has not reported one."
+  (or (plist-get generation :edition)
+      (let ((opened (romacs-document-query (plist-get generation :file) (plist-get generation :password) '(edition))))
+        ;; The view can report while this waits.
+        (if-let* ((bound (plist-get generation :edition)))
+            (progn (romacs-document-release (plist-get opened :edition)) bound)
+          (plist-get (documents--bind generation opened) :edition)))))
 
-(defun documents--ask (generation password query)
-  "Ask QUERY of GENERATION with PASSWORD, following a first clone."
-  (let* ((file (plist-get generation :file))
-         (answer (condition-case err
-                     (romacs-document-query file password query)
-                   (document-error
-                    (when (eq file (plist-get generation :file))
-                      (when (documents--missing-p generation)
-                        (signal 'document-error '("PDF cache cleared during the query. Try again.")))
-                      (signal (car err) (cdr err)))))))
-    (if (eq file (plist-get generation :file)) answer
-      (romacs-document-query (plist-get generation :file) password query))))
+(defun documents--ask (generation query)
+  "Ask QUERY of the exact bytes GENERATION names."
+  (romacs-document-query (documents--edition generation) nil query))
 
 (defun documents--check (generation)
   "Signal a document error unless this buffer still shows GENERATION."
   (unless (eq generation documents--generation)
     (signal 'document-error '("The document changed meanwhile, ask again"))))
 
-(cl-defstruct (documents--lease (:constructor documents--lease-create))
-  modtime release (users 0) finalizer)
-
-(defun documents--lease (file id modtime)
-  "Keep ID for FILE until the last view or accepted output releases it."
-  (let* ((path (copy-sequence file))
-         (release (lambda ()
-                    (when id
-                      (romacs-document-query path nil (list 'release id))
-                      (setq id nil)))))
-    ;; An unused producer result may be abandoned before staging.
-    (puthash file (documents--lease-create
-                   :modtime modtime :release release
-                   :finalizer (make-finalizer (lambda () (when id (run-with-timer 0 nil release)))))
-             documents--leases)))
-
 (defun documents--drop (generation)
-  "Release one use of GENERATION.  Initial clones belong to the renderer."
-  (when-let* ((file (plist-get generation :file))
-              (lease (gethash file documents--leases)))
-    (when (<= (cl-decf (documents--lease-users lease)) 0)
-      (remhash file documents--leases)
-      (let ((inhibit-quit t)) (funcall (documents--lease-release lease))))))
+  "End one use of GENERATION, letting its private copy go with the last."
+  (when-let* ((handle (plist-get generation :edition)))
+    (if (> (plist-get generation :users) 1)
+        (cl-decf (plist-get generation :users))
+      (romacs-document-release handle))))
 
-(cl-defun documents-make-generation (file &key password paper sync cwd inputs origins)
+(cl-defun documents-make-generation (file &key password)
   "Capture and check PDF FILE, with PASSWORD if needed.
-PAPER is the canonical root or nil for a standalone PDF.  SYNC names
-an optional private sidecar owned by the producer.  CWD resolves its
-names.  INPUTS pairs paths with revisions and ORIGINS maps exported text.
-The returned plist owns its private :file.  Keep it while reading."
-  (pcase-let* ((number (cl-incf documents--serial))
-               (source (expand-file-name file))
-               (revision (documents--revision source))
-               (modtime (nth 3 revision))
-               (copy (romacs-document-query source password '(snapshot)))
-               (path (plist-get copy :file))
-               (id (plist-get copy :id)))
-    (documents--lease path id modtime)
-    (list :id number :paper paper :file path :revision nil :captured revision
-          :sync sync :cwd (or cwd (file-name-directory source))
-          :inputs inputs :origins origins :made (current-time))))
+The returned generation holds its private copy until its last use."
+  (let* ((source (expand-file-name file))
+         (generation (documents--generation source password)))
+    (setf (plist-get generation :modtime)
+          (file-attribute-modification-time (file-attributes (file-truename source))))
+    (documents--bind generation (romacs-document-query source password '(snapshot)))))
 
 (put 'documents-make-generation 'romacs-lint-cost '(wait . "checks a PDF on a document worker"))
 
@@ -181,7 +146,7 @@ The returned plist owns its private :file.  Keep it while reading."
 (defun documents-query (query)
   "QUERY of this buffer's document, as `romacs-document-query' takes it."
   (let ((generation (documents--ensure-view)))
-    (prog1 (documents--ask generation documents--password query)
+    (prog1 (documents--ask generation query)
       (documents--check generation))))
 
 (defun documents--title ()
@@ -189,7 +154,7 @@ The returned plist owns its private :file.  Keep it while reading."
   ;; A header or place save should never start a replacement view.
   (unless documents--title
     (when-let* ((generation documents--generation)
-                (info (ignore-errors (documents--ask generation documents--password '(info)))))
+                (info (ignore-errors (documents--ask generation '(info)))))
       (when (eq generation documents--generation)
         (setq documents--title (or (plist-get info :title) "")))))
   (if (string-blank-p (or documents--title "")) (file-name-base (or buffer-file-name (buffer-name))) documents--title))
@@ -220,28 +185,27 @@ The width leaves a column for the line's end, which would truncate it."
 
 (defvar bookmark-make-record-function)
 
-(defun documents--open (&optional place)
-  "Show this buffer's document in a new view, resuming at PLACE if given."
+(defun documents--open (&optional password)
+  "Show this buffer's document with PASSWORD where the reader was."
   (documents--close)
-  ;; The renderer's clone must fall between this stat and the ready event.
-  (documents--accept (documents--public buffer-file-name) nil)
+  (documents--accept (documents--generation buffer-file-name password) nil)
   (setq documents--requested (plist-get documents--generation :id))
   (setq-local documents--viewport-function #'documents--retarget)
   (setq-local bookmark-make-record-function #'documents-bookmark-record)
   (if (display-graphic-p)
-      (documents--show place)
-    (documents--accept documents--generation nil :id nil :pending place
+      (documents--show)
+    (documents--accept documents--generation nil :id nil
                        :problem "Documents are shown on a graphical display; the agent tools still read them")))
 
 (defvar-local documents--inverted nil "Whether pages are shown inverted.")
 
-(defun documents--show (&optional place)
-  "Make this buffer's view at PLACE, the size of its window."
+(defun documents--show ()
+  "Make this buffer's view, the size of its window."
   (let* ((size (documents--window-size (or (documents--window) (selected-window))))
-         (id (romacs-document--create buffer-file-name documents--password (car size) (cdr size))))
+         (id (romacs-document--create buffer-file-name (plist-get documents--generation :password) (car size) (cdr size))))
     (setq documents--size size documents--inverted documents-invert)
     (push (cons id (current-buffer)) documents--views)
-    (documents--accept documents--generation nil :id id :pending place)
+    (documents--accept documents--generation nil :id id)
     (romacs-document--background id (documents--background))
     (romacs-document--fit id documents-fit)
     (when documents--inverted (romacs-document--invert id t))))
@@ -272,17 +236,11 @@ The width leaves a column for the line's end, which would truncate it."
 (declare-function romacs-document--publish "prims/document.rs" (id))
 
 (cl-defstruct (documents--stage (:constructor documents--make-stage))
-  id generation identity notes title modtime (revision 0))
+  id generation notes title (revision 0))
 
 (defvar-local documents--candidate nil "The only view allowed to replace this one.")
 (defvar-local documents--retired nil "Views still possibly on screen.")
 (defvar-local documents--requested 0 "Newest generation requested here, even if it failed.")
-(defvar documents--accepted (make-hash-table :test 'equal)
-  "Last accepted managed generation by canonical paper and output.")
-
-(defun documents-accepted-generation (paper output)
-  "Last managed generation shown for PAPER and OUTPUT in this session."
-  (gethash (cons paper output) documents--accepted))
 
 (defun documents--destroy (id)
   "Detach ID before releasing its pixels."
@@ -316,39 +274,57 @@ Without a presentation event the intervening views never reached the screen."
 (defun documents--prepare (stage)
   "Read all needed state before allocating STAGE's hidden surface."
   (let* ((generation (documents--stage-generation stage))
-         (file (plist-get generation :file))
-         (identity (documents-store-identity file))
-         (notes (documents-store-notes identity)))
+         (identity (plist-get generation :identity))
+         notes)
     ;; Keep the live viewport, but never overwrite an unread saved place.
     (documents-store-page identity)
     ;; A bookmark or place save at close must not queue behind searches.
     (when (eq stage documents--candidate)
-      (let ((info (romacs-document-query file documents--password '(info))))
+      (let ((info (documents--ask generation '(info))))
         (setf (documents--stage-title stage) (or (plist-get info :title) ""))))
     (when (eq stage documents--candidate)
-      (let ((id (romacs-document--create file documents--password (car documents--size) (cdr documents--size))))
+      (setq notes (documents--read-notes identity)))
+    (when (eq stage documents--candidate)
+      (let ((id (romacs-document--create (plist-get generation :file) (plist-get generation :password)
+                                         (car documents--size) (cdr documents--size))))
         (setf (documents--stage-id stage) id
-              (documents--stage-identity stage) identity
               (documents--stage-notes stage) notes)
         (push (cons id (current-buffer)) documents--views)
-        (romacs-document--marks id (documents--note-marks notes))
+        (documents--paint-stage notes)
         (documents--retarget)
         id))))
+
+(defun documents--note-cell (identity)
+  "Return the cell shared by views of IDENTITY in this database."
+  (let ((key (cons documents-database identity)))
+    (or (gethash key documents--note-cells)
+        (puthash key (list key) documents--note-cells))))
+
+(defun documents--read-notes (identity)
+  "Read IDENTITY's notes into the one cell its views share, and return it."
+  (let* ((notes (documents-store-notes identity))
+         (cell (documents--note-cell identity)))
+    (setcdr cell notes)
+    cell))
+
+(defun documents--paint-stage (cell)
+  "Tint the staged view with the notes in CELL, if they are its edition's."
+  (when-let* ((stage documents--candidate) (id (documents--stage-id stage))
+              ((eq cell (documents--stage-notes stage))))
+    (romacs-document--marks id (documents--note-marks (cdr cell)))))
 
 (defun documents-show-generation (buffer generation)
   "Stage GENERATION in BUFFER and return the new surface id.
 Use a checked plist from `documents-make-generation'.  Only the latest
 request may replace the displayed view, after a complete offscreen draw."
   (with-current-buffer buffer
-    (documents--live)
+    (unless documents--id (user-error "No document view"))
     (let ((number (plist-get generation :id))
-          (lease (gethash (plist-get generation :file) documents--leases))
           (stage (documents--make-stage :generation generation))
           staged)
-      (unless (and lease (integerp number) (> number documents--requested))
+      (unless (and (plist-get generation :edition) (integerp number) (> number documents--requested))
         (user-error "Stale or unknown document generation"))
-      (cl-incf (documents--lease-users lease))
-      (setf (documents--stage-modtime stage) (documents--lease-modtime lease))
+      (cl-incf (plist-get generation :users))
       (setq documents--requested number)
       (unwind-protect
           (progn
@@ -360,37 +336,31 @@ request may replace the displayed view, after a complete offscreen draw."
         (when (and (not staged) (eq stage documents--candidate))
           (documents--discard))))))
 
-(cl-defun documents--accept (generation identity &key (id nil replace) pending place stage problem)
+(cl-defun documents--accept (generation identity &key (id nil replace) place stage problem)
   "Bind GENERATION and IDENTITY.  Supplying ID, even nil, replaces the view.
-Show STAGE at PLACE, open with a PENDING jump or display PROBLEM."
+Show STAGE drawn at PLACE, or display PROBLEM."
   (when replace
     (let ((old documents--id))
-      (documents--accept-place id place pending)
+      (documents--accept-place id place)
       (when stage
         (push (cons old documents--generation) documents--retired)
         (setq documents--views (assq-delete-all old documents--views) documents--candidate nil)))
-    (setq documents--problem problem documents--title (and stage (documents--stage-title stage))
+    (setq documents--notes (and stage (documents--stage-notes stage))
+          documents--problem problem documents--title (and stage (documents--stage-title stage))
           documents--outline 'unknown documents--labels 'unknown documents--saved-place nil
           documents--selection nil documents--marks nil documents--seeking nil))
   (setq documents--generation generation documents--identity identity)
-  (when replace
-    (when (or id problem) (documents--draw))
-    (documents-cache-notes (and stage (documents--stage-notes stage)))))
+  (when (and replace (or id problem)) (documents--draw))
+  (when identity (documents--leave-soon)))
 
 (defun documents--publish (stage place)
   "Swap in STAGE at PLACE.  No file, database or display wait here."
   (let* ((id (documents--stage-id stage))
          (generation (documents--stage-generation stage))
-         (paper (plist-get generation :paper))
          (inhibit-quit t))
     (romacs-document--publish id)
-    (documents--accept generation (documents--stage-identity stage) :id id :place place :stage stage)
-    (set-visited-file-modtime (documents--stage-modtime stage))
-    (when paper
-      (when-let* ((last (documents-accepted-generation paper buffer-file-name)))
-        (push (cons nil last) documents--retired))
-      (cl-incf (documents--lease-users (gethash (plist-get generation :file) documents--leases)))
-      (puthash (cons paper buffer-file-name) generation documents--accepted))
+    (documents--accept generation (plist-get generation :identity) :id id :place place :stage stage)
+    (set-visited-file-modtime (plist-get generation :modtime))
     (force-mode-line-update)))
 
 (defun documents--candidate-event (id type plist)
@@ -414,6 +384,11 @@ Show STAGE at PLACE, open with a PENDING jump or display PROBLEM."
   (interactive "e")
   (pcase-let* ((`(,_ ,id ,type ,plist) event)
                (buffer (cdr (assq id documents--views))))
+    ;; A hidden view owns its snapshot already.  A late ready after close
+    ;; also has no consumer.  Neither must wait for GC to release its event.
+    (when (and (eq type 'ready)
+               (not (and (buffer-live-p buffer) (eql id (buffer-local-value 'documents--id buffer)))))
+      (romacs-document-release (plist-get plist :edition)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (if (not (eql id documents--id))
@@ -421,11 +396,7 @@ Show STAGE at PLACE, open with a PENDING jump or display PROBLEM."
           (pcase type
             ('presented (documents--retire))
             ('ready (documents--opened plist))
-            ('failed (cond ((not documents--pages) (documents--failed plist))
-                           ((documents--missing-p documents--generation)
-                            (condition-case err (documents--ensure-view)
-                              (document-error (message "%s" (error-message-string err)))))
-                           (t (message "Could not draw a document page"))))
+            ('failed (documents--draw-failed plist))
             ('moved (documents--moved plist))
             ('link (documents--follow plist))
             ('selected (setq documents--selection plist)
@@ -433,17 +404,29 @@ Show STAGE at PLACE, open with a PENDING jump or display PROBLEM."
 
 (define-key special-event-map [romacs-document] #'documents--event)
 
+(defun documents--draw-failed (plist)
+  "Handle a failed open or page draw reported in PLIST."
+  (condition-case err
+      (cond ((not documents--pages) (documents--failed plist))
+            ((documents--missing-p documents--generation) (documents--ensure-view))
+            ((and (documents--pdf-p) (not (plist-get documents--generation :private))
+                  (not documents--candidate))
+             (documents--revert))
+            (t (message "Could not draw a document page")))
+    (error (message "Document reload failed: %s" (error-message-string err)))))
+
 (defun documents--opened (plist)
-  "Adopt the renderer's private file in PLIST if it made a clone.
-Only an unchanged public revision lets us keep the opening edition."
-  (let ((unchanged (documents--holds-p documents--generation)))
-    (unless unchanged
-      (documents--accept (documents--public buffer-file-name) nil :id documents--id :pending documents--pending))
-    (when-let* ((file (plist-get plist :file)))
-      (setf (plist-get documents--generation :captured)
-            (if unchanged (plist-get documents--generation :revision) 'unknown)
-            (plist-get documents--generation :file) file
-            (plist-get documents--generation :revision) nil)))
+  "Bind this view to the edition PLIST says it opened.
+Questions asked meanwhile may have opened another: their generation ends."
+  (let* ((old documents--generation) (asked (plist-get old :doc)))
+    (cond
+     ((not asked) (documents--bind old plist))
+     ((equal asked (plist-get plist :doc))
+      (romacs-document-release (plist-get plist :edition)))
+     (t
+      (documents--accept (documents--bind (documents--generation buffer-file-name (plist-get old :password)) plist)
+                         nil :id documents--id)
+      (documents--drop old))))
   (documents--ready (plist-get plist :pages)))
 
 (defun documents--ready (pages)
@@ -453,16 +436,14 @@ Only an unchanged public revision lets us keep the opening edition."
   (documents--identify t))
 
 (defun documents--failed (plist)
-  "The document could not be opened: say why PLIST does.
-Where it was to open stays if a password can still open it there."
-  (let ((place (and (plist-get plist :password) documents--pending)))
-    (documents--close)
-    (setq-local bookmark-make-record-function (lambda () (user-error "%s" documents--problem)))
-    (documents--accept
-     (documents--public buffer-file-name) nil :id nil :pending place
-     :problem (if (plist-get plist :password)
-                  (substitute-command-keys "It needs a password: \\<documents-mode-map>\\[documents-password]")
-                (plist-get plist :error)))))
+  "The document could not be opened: say why PLIST does."
+  (documents--close)
+  (setq-local bookmark-make-record-function (lambda () (user-error "%s" documents--problem)))
+  (documents--accept
+   (documents--generation buffer-file-name nil) nil :id nil
+   :problem (if (plist-get plist :password)
+                (substitute-command-keys "It needs a password: \\<documents-mode-map>\\[documents-password]")
+              (plist-get plist :error))))
 
 (defun documents--moved (plist)
   "The view moved where PLIST says."
@@ -481,14 +462,15 @@ Where it was to open stays if a password can still open it there."
 (defvar documents--place-timer nil "The timer that records places, or nil.")
 
 (defun documents--store-id ()
-  "Find this view's identity and adopt any legacy records."
-  (let ((identity (documents-store-identity (documents--file))))
+  "This view's identity, after adopting any legacy records."
+  (let* ((generation documents--generation)
+         (edition (documents--edition generation)) (identity (plist-get generation :identity)))
     ;; Legacy identities used the link's length and the target's bytes.
-    (if (and (not (plist-get documents--generation :revision)) (file-symlink-p buffer-file-name))
-        (let* ((size (file-attribute-size (file-attributes buffer-file-name)))
-               (old (documents-store--digest (documents--file) size)))
-          (unless (equal old identity) (documents-store--move old identity)))
-      (when (plist-get documents--generation :revision) (documents-store-adopt buffer-file-name identity)))
+    (when (file-symlink-p buffer-file-name)
+      (let ((old (documents-store--digest (plist-get generation :file)
+                                          (file-attribute-size (file-attributes buffer-file-name)))))
+        (romacs-document-query edition nil '(info))
+        (unless (equal old identity) (documents-store--move old identity))))
     identity))
 
 (defun documents--identify (&optional opening)
@@ -496,21 +478,19 @@ Where it was to open stays if a password can still open it there."
 Only an identified view may save its place.  Leave it unidentified until
 both reads succeed and the requested page is known."
   (when (or opening (not documents--identity))
+    (unless documents--identity (documents--ensure-view))
     (let ((generation documents--generation)
           (identity documents--identity))
       (documents--accept generation nil)
       (unless identity (setq identity (documents--store-id)))
-      (let ((notes (documents-store-notes identity))
-            (saved (and documents--pages (documents-store-page identity))))
+      (let ((notes (documents--read-notes identity))
+            (stored (and documents--pages (documents-store-page identity))))
         (documents--check generation)
-        (when documents--pages
-          (pcase (or documents--pending (cons saved 0))
-            (`(,(and page (pred integerp)) . ,top)
-             (documents--goto page (and (numberp top) (> top 0) top) nil))))
-        (documents-cache-notes notes)
+        (when documents--pages (documents--resume-place stored))
+        (setq documents--notes notes)
         (documents--accept generation identity)
         (when documents--pages
-          (when (or opening notes) (documents--paint-marks))
+          (when (or opening (cdr notes)) (documents--paint-marks))
           (force-mode-line-update))))))
 
 (defun documents--leave (&optional buffers)
@@ -519,7 +499,7 @@ both reads succeed and the requested page is known."
     (dolist (buffer (or buffers (list (current-buffer))))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
-          (when (and documents--identity documents--pages buffer-file-name)
+          (when (and documents--identity documents--pages (documents--place) buffer-file-name)
             (let ((place (list documents--identity buffer-file-name (documents-current-page))))
               (unless (equal place documents--saved-place)
                 (push (list buffer place (documents--title) documents-database) pending)))))))
@@ -539,15 +519,12 @@ both reads succeed and the requested page is known."
     (setq documents--place-timer (run-with-idle-timer 2 nil #'documents--leave-all))))
 
 (defun documents--shutdown ()
-  "Save places, detach every native view and release remaining producers."
+  "Save places and detach every native view."
   (unwind-protect
       (documents--leave-all)
     (dolist (buffer (delete-dups (mapcar #'cdr documents--views)))
       (when (buffer-live-p buffer)
-        (with-current-buffer buffer (documents--close))))
-    (maphash (lambda (_file lease) (funcall (documents--lease-release lease))) documents--leases)
-    (clrhash documents--leases)
-    (clrhash documents--accepted)))
+        (with-current-buffer buffer (documents--close))))))
 
 (add-hook 'kill-emacs-hook #'documents--shutdown)
 
@@ -563,7 +540,7 @@ both reads succeed and the requested page is known."
   (when documents--id
     (romacs-document--marks
      documents--id
-     (append (documents--note-marks documents--notes)
+     (append (documents--note-marks (cdr documents--notes))
              (cl-loop with color = (documents--color 'documents-mark)
                       for (page rect) in documents--marks collect (list page rect color))))))
 
@@ -573,22 +550,21 @@ both reads succeed and the requested page is known."
 
 (defun documents--missing-p (generation)
   "Whether GENERATION lost its private file."
-  (and (plist-get generation :captured)
+  (and (plist-get generation :private)
        (not (file-exists-p (plist-get generation :file)))))
 
 (defun documents--recapture (old)
-  "Recover OLD only from the same public revision, through normal staging."
-  (let* ((revision (plist-get old :captured)) (buffer (current-buffer))
-         (copy (documents-make-generation buffer-file-name :password documents--password)))
+  "Recover OLD by staging the public file if its identity still matches."
+  (let* ((buffer (current-buffer))
+         (copy (documents-make-generation buffer-file-name :password (plist-get old :password))))
     (unless (and (buffer-live-p buffer) (eq old documents--generation)
-                 (equal revision (plist-get copy :captured))
-                 (equal revision (documents--revision buffer-file-name)))
+                 (equal (plist-get old :identity) (plist-get copy :identity)))
       (documents--drop copy)
       (signal 'document-error '("The document changed during recovery")))
     (when (documents-show-generation buffer copy)
       ;; The same bytes can answer readers while the new surface draws.
-      ;; Give the live view its own lease until that frame is presented.
-      (cl-incf (documents--lease-users (gethash (plist-get copy :file) documents--leases)))
+      ;; Give the live view its own use until that frame is presented.
+      (cl-incf (plist-get copy :users))
       (documents--accept copy documents--identity)
       (documents--drop old)
       t)))
@@ -596,17 +572,13 @@ both reads succeed and the requested page is known."
 (defun documents--ensure-view ()
   "Reopen after a refused kill, or recover a cleared cache.  Return the edition."
   (unless documents--generation
-    (documents--open (documents--place)))
+    (documents--open))
   (when (documents--missing-p documents--generation)
     (when documents--candidate (signal 'document-error '("The document is reloading, ask again")))
-    (let* ((old documents--generation)
-           (same (and (not (plist-get old :paper))
-                      (equal (plist-get old :captured) (documents--revision buffer-file-name)))))
-      (unless (and same (ignore-errors (documents--recapture old)))
+    (let ((old documents--generation))
+      (unless (ignore-errors (documents--recapture old))
         (when (eq old documents--generation)
-          (setq documents--problem
-                (if same "PDF cache cleared. Could not restore this edition. Try reverting."
-                  "PDF cache cleared and source changed. Revert to read the current file."))
+          (setq documents--problem "PDF cache cleared. Revert to read the current file.")
           (documents--draw))
         (signal 'document-error (list (or documents--problem "The document changed during recovery"))))))
   documents--generation)
@@ -625,26 +597,28 @@ both reads succeed and the requested page is known."
       (when shown (add-hook 'pre-command-hook #'documents--resume nil t)))))
 
 (defun documents--revert (&rest _)
-  "Keep the last good PDF visible until a checked replacement is drawn.
+  "Show the file as it is now.  See `documents--reload'."
+  (documents--reload (plist-get documents--generation :password)))
+
+(defun documents--reload (password)
+  "Keep the PDF visible until its replacement opens with PASSWORD and draws.
 Notes remain with the digest of the PDF on which they were made."
   (cond
-   ((plist-get documents--generation :paper)
-    (user-error "This PDF belongs to a managed build"))
    ((and documents--id (documents--pdf-p))
     (documents--discard)
     (setq documents--requested documents--serial)
     (let ((buffer (current-buffer))
           (view documents--id)
-          (generation (documents-make-generation buffer-file-name :password documents--password)))
+          (generation (documents-make-generation buffer-file-name :password password)))
       (unless (and (buffer-live-p buffer) (eql view documents--id))
         (documents--drop generation)
         (user-error "Document view closed during reload"))
-      (when (< (plist-get generation :id) documents--requested)
+      (when (<= (plist-get generation :id) documents--requested)
         (documents--drop generation)
         (user-error "A newer document reload superseded this one"))
       (documents-show-generation buffer generation)))
    (t
-    (documents--open (documents--place))
+    (documents--open password)
     (unless documents--problem (set-visited-file-modtime)))))
 
 (defun documents--guard ()
@@ -659,7 +633,8 @@ Notes remain with the digest of the PDF on which they were made."
   "Go on viewing the document under the name it has now."
   (documents--guard)
   (set-buffer-modified-p nil)
-  (when (plist-get documents--generation :revision) (documents--open (documents--place))))
+  (unless (plist-get documents--generation :private)
+    (documents--open (plist-get documents--generation :password))))
 
 (defun documents-labels ()
   "The pages' labels, read once."
@@ -690,9 +665,8 @@ Pass the result to `documents-keep-note' even if a rebuild intervenes."
   (let ((generation (documents--ensure-view)))
     (documents--identify)
     (let ((identity documents--identity) (label (documents-label page)) (title (documents--title)))
+      (unless (plist-get generation :private) (documents--ask generation '(info)))
       (documents--check generation)
-      (unless (documents--holds-p generation)
-        (signal 'document-error '("The document changed on disk, reload before saving a note")))
       (documents-store-know identity buffer-file-name title)
       (list (current-buffer) documents-database identity page label))))
 
@@ -732,7 +706,7 @@ taken before a prompt.  NOTE takes `documents-store-add-note' keywords."
   "The document's notes, read once.
 Each is (:id :page :label :quote :note :areas :author :version)."
   (documents--identify)
-  documents--notes)
+  (cdr documents--notes))
 
 (defun documents-toggle-invert ()
   "Show pages dark, their colours' lightness inverted and hues kept, or not."
@@ -753,11 +727,6 @@ Each is (:id :page :label :quote :note :areas :author :version)."
   (setq documents--seeking nil documents--marks nil documents--selection nil)
   (when documents--id (romacs-document--unselect documents--id))
   (documents--paint-marks))
-
-(defun documents--password (password)
-  "Open this document with PASSWORD."
-  (setq documents--password password)
-  (documents--open (or documents--pending (and documents--pages (documents--place)))))
 
 (provide 'documents-lifecycle)
 ;;; documents-lifecycle.el ends here

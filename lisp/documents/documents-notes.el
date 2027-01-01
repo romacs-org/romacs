@@ -27,9 +27,11 @@
 (declare-function documents--clear-marks "documents-lifecycle" ())
 (declare-function documents--follow "documents-lifecycle" (plist))
 (declare-function documents--paint-marks "documents-lifecycle" ())
+(declare-function documents--read-notes "documents-lifecycle" (identity))
+(declare-function documents--paint-stage "documents-lifecycle" (cell))
 (defvar documents--selection)
 (defvar documents--identity)
-(defvar-local documents--notes nil "This view's cached notes.")
+(defvar documents--notes)
 
 ;;;###autoload
 (defun documents-copy ()
@@ -89,22 +91,14 @@
                          note)))
 
 ;;;###autoload
-(defun documents-cache-notes (notes)
-  "Set this view's cached NOTES without changing its marks."
-  (setq documents--notes notes))
-
-;;;###autoload
 (defun documents-refresh-notes (&optional identity)
-  "Read notes for IDENTITY or this document once and repaint all its open views."
-  (let* ((id (or identity documents--identity (user-error "No document identified")))
-         (file documents-database)
-         (notes (documents-store-notes id)))
+  "Read notes for IDENTITY or this document once and repaint all its surfaces."
+  (let ((cell (documents--read-notes (or identity documents--identity (user-error "No document identified")))))
     (dolist (buffer (buffer-list))
-      (when (and (buffer-live-p buffer) (equal id (buffer-local-value 'documents--identity buffer))
-                 (equal file (buffer-local-value 'documents-database buffer)))
+      (when (buffer-live-p buffer)
         (with-current-buffer buffer
-          (documents-cache-notes notes)
-          (documents--paint-marks))))))
+          (when (eq cell documents--notes) (documents--paint-marks))
+          (documents--paint-stage cell))))))
 
 (defun documents--change-note (action id file note)
   "Perform ACTION on NOTE as chosen in document ID in database FILE."

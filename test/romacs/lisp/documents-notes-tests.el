@@ -356,7 +356,7 @@
     (dolist (y '(10 20))
       (documents-store-add-note "book" 2 :note "same" :quote "same" :areas (list (list 1 y 3 4))))
     (with-temp-buffer
-      (setq documents--identity "book" documents--notes (documents-store-notes "book"))
+      (setq documents--identity "book" documents--notes (documents--read-notes "book"))
       (cl-letf (((symbol-function 'completing-read) (lambda (_ choices &rest _) (caadr choices)))
                 ((symbol-function 'documents-goto-page) #'list))
         (should (equal '(2 20 t) (documents-goto-note)))))))
@@ -365,9 +365,9 @@
   (documents-notes-tests--with-store
     (documents-notes-tests--legacy)
     (with-temp-buffer
-      (setq documents--identity "book" documents--notes (documents-store-notes "book")
+      (setq documents--identity "book" documents--notes (documents--read-notes "book")
             documents--pending '(8 . 0))
-      (let ((before documents--notes))
+      (let ((before (cdr documents--notes)))
         (cl-letf (((symbol-function 'completing-read) (lambda (_ choices &rest _) (caar choices))))
           (cl-letf (((symbol-function 'read-string)
                      (lambda (_ initial &rest _)
@@ -385,18 +385,18 @@
   (documents-notes-tests--with-store
     (documents-notes-tests--legacy)
     (with-temp-buffer
-      (setq documents--identity "book" documents--notes (documents-store-notes "book"))
+      (setq documents--identity "book" documents--notes (documents--read-notes "book"))
       (let ((peer (current-buffer)) seen)
         (with-temp-buffer
-          (setq documents--identity "book" documents--notes (documents-store-notes "book")
+          (setq documents--identity "book" documents--notes (documents--read-notes "book")
                 documents--pending '(3 . 0))
           (cl-letf (((symbol-function 'completing-read) (lambda (_ choices &rest _) (caar choices)))
                     ((symbol-function 'read-string) (lambda (&rest _) "corrected")))
             (documents-edit-note)
-            (should (equal "corrected" (plist-get (car (buffer-local-value 'documents--notes peer)) :note)))
-            (setq seen (car documents--notes))
+            (should (equal "corrected" (plist-get (cadr (buffer-local-value 'documents--notes peer)) :note)))
+            (setq seen (cadr documents--notes))
             (documents-delete-note)
-            (should (equal 9 (plist-get (car (buffer-local-value 'documents--notes peer)) :id)))
+            (should (equal 9 (plist-get (cadr (buffer-local-value 'documents--notes peer)) :id)))
             (documents-notes-tests--close)
             (should (= 1 (length (documents-store-notes "book"))))
             (documents-restore-note)
@@ -406,14 +406,14 @@
                            (sqlite-select (documents-store--database)
                                           "SELECT id,document,page,label,quote,note,areas,author,created
                                              FROM notes WHERE id=4")))
-            (should (equal (documents-kept-notes) (buffer-local-value 'documents--notes peer)))))))))
+            (should (equal (documents-kept-notes) (cdr (buffer-local-value 'documents--notes peer))))))))))
 
 (ert-deftest documents-notes-chooser-edits-and-deletes-on-another-page ()
   (documents-notes-tests--with-store
     (documents-store-know "book" "/book" nil)
     (documents-store-add-note "book" 3 :note "a")
     (with-temp-buffer
-      (setq documents--identity "book" documents--notes (documents-store-notes "book")
+      (setq documents--identity "book" documents--notes (documents--read-notes "book")
             documents--pending '(1 . 0))
       (let ((was-on romacs-complete-mode) (executing-kbd-macro t))
         (unwind-protect
