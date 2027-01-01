@@ -67,7 +67,7 @@ them into characters should be done separately."
 		 ;; Decode this sequence at once; i.e. by a single
 		 ;; deletion and insertion.
 		 (let* ((n (/ (- (match-end 0) (point)) 3))
-			(str (make-string n 0)))
+			(str (string-to-unibyte (make-string n 0))))
 		   (dotimes (i n)
                      (let ((n1 (char-after (1+ (point))))
                            (n2 (char-after (+ 2 (point)))))

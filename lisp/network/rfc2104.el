@@ -85,8 +85,9 @@
 	 (key (if (> (length key) block-length)
 		  (funcall hash key) key))
          (len (length key))
-	 (ipad (make-string    block-length              rfc2104-ipad))
-	 (opad (make-string (+ block-length hash-length) rfc2104-opad))
+	 (ipad (string-to-unibyte (make-string block-length rfc2104-ipad)))
+	 (opad (string-to-unibyte
+                (make-string (+ block-length hash-length) rfc2104-opad)))
          c partial)
     ;; Prefix *pad with key, appropriately XORed.
     (cl-do ((i 0 (1+ i)))

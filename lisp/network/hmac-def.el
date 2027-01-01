@@ -42,8 +42,8 @@ If BIT is non-nil, truncate output to specified bits."
      ,(concat "Compute "
 	      (upcase (symbol-name name))
 	      " over TEXT with KEY.")
-     (let ((key-xor-ipad (make-string ,B ?\x36))
-	   (key-xor-opad (make-string ,B ?\x5C))
+     (let ((key-xor-ipad (string-to-unibyte (make-string ,B ?\x36)))
+	   (key-xor-opad (string-to-unibyte (make-string ,B ?\x5C)))
 	   (len (length key))
 	   (pos 0))
        (unwind-protect
@@ -57,8 +57,10 @@ If BIT is non-nil, truncate output to specified bits."
 	       (aset key-xor-ipad pos (logxor (aref key pos) ?\x36))
 	       (aset key-xor-opad pos (logxor (aref key pos) ?\x5C))
 	       (setq pos (1+ pos)))
+	     ;; `fillarray' cannot wipe a pad that multibyte TEXT made
+	     ;; multibyte.
 	     (setq key-xor-ipad (unwind-protect
-				    (concat key-xor-ipad text)
+				    (concat key-xor-ipad (string-to-unibyte text))
 				  (fillarray key-xor-ipad 0))
 		   key-xor-ipad (unwind-protect
 				    (,H key-xor-ipad)

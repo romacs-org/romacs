@@ -408,7 +408,7 @@ of (list (ntlm-smb-passwd-hash password) (ntlm-md4hash password))"
   "Convert an ASCII string STR of length LEN into a NT Unicode string.
 NT Unicode strings are little-endian utf16."
   ;; FIXME: Can't we use encode-coding-string with a `utf-16le' coding system?
-  (let ((utf (make-string (* 2 len) 0))
+  (let ((utf (string-to-unibyte (make-string (* 2 len) 0)))
         (i 0)
         val)
     (while (and (< i len)
@@ -461,7 +461,7 @@ PASSWD is of at most 14 bytes long and the challenge string C8 of
 (defun ntlm-smb-hash (in key forw)
   "Return hash string of length 8 for IN of length 8 and KEY of length 8.
 FORW is t or nil."
-  (let ((out (make-string 8 0))
+  (let ((out (string-to-unibyte (make-string 8 0)))
 	(inb (make-string 64 0))
 	(keyb (make-string 64 0))
 	(key2 (ntlm-smb-str-to-key key))
@@ -485,7 +485,7 @@ FORW is t or nil."
 
 (defun ntlm-smb-str-to-key (str)
   "Return a string of length 8 for the given string STR of length 7."
-  (let ((key (make-string 8 0))
+  (let ((key (string-to-unibyte (make-string 8 0)))
 	(i 7))
     (aset key 0 (ash (aref str 0) -1))
     (aset key 1 (logior
