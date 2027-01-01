@@ -11,17 +11,13 @@
 (require 'library)
 (require 'romacs-rows)
 (require 'subr-x)
-(declare-function library-ui-read-tags "library-ui" ())
-(declare-function library-ui-read-item "library-ui" ())
-(declare-function library-ui--changed "library-ui" (&optional id))
 (declare-function org-link-make-string "ol" (link &optional description))
 
 (defun library--record (item link)
   "Return ITEM with its readable place and LINK."
   (list :id (plist-get item :id) :path (plist-get item :path) :title (plist-get item :title)
-        :type (or (plist-get item :type) :null) :source (or (plist-get item :source) :null)
-        :year (or (plist-get item :year) :null) :tags (vconcat (plist-get item :tags))
-        :place (or (library-place-text item) :null) :link link))
+        :type (plist-get item :type) :source (plist-get item :source) :year (plist-get item :year)
+        :tags (vconcat (plist-get item :tags)) :place (library-place-text item) :link link))
 
 (defun library--hit (row)
   "Link to ROW without requesting identification on disk."
@@ -69,54 +65,19 @@ Return a request for `library-search-page'."
                                                               (funcall (romacs-rows-source-key source) row nil nil)))))))
         reply))))
 
-(defun library--target (id path)
-  "Resolve exactly one of ID and PATH."
-  (when (and id path) (user-error "Give either id or path"))
-  (library--item-or-lose (or id path (user-error "Give id or path"))))
-
 ;;;###autoload
-(defun library-get (&optional id path)
-  "Return one item, by id or path, with a link citing its saved place."
-  (declare (operation library (id string) (path string)))
-  (let ((item (library--target id path)))
+(defun library-get (id)
+  "Return one item by ID or path, with a link citing its saved place."
+  (declare (operation library (id string)))
+  (let ((item (library--item-or-lose id)))
     (library--record item (library-link (plist-get item :id)))))
 
-(defun library--check-tags (tags)
-  "Refuse blank TAGS before changing the catalog."
-  (when (seq-some #'string-blank-p tags) (user-error "Give nonempty tag names")))
-
-;;;###autoload (put 'library-ui-add 'operation-choices '(type . library-types))
 ;;;###autoload
-(defun library-ui-add (path title type &optional tags year author)
-  "Add a file or URL."
-  (declare (operation library (path string) (title string) (type string)
-                      (tags strings) (year integer) (author string) :name add))
-  (interactive (progn (require 'library-ui) (library-ui-read-item)) library-ui-mode)
-  (when (and type (not (assq (intern-soft type) library-types))) (user-error "Unknown Library type: %s" type))
-  (when (or (string-blank-p path) (string-blank-p title)) (user-error "Give a nonempty path and title"))
-  (library--check-tags tags)
-  (let ((key (library-add path title :type (and type (intern-soft type)) :tags tags :year year :author author)))
-    (when (featurep 'library-ui) (library-ui--changed))
-    (library-get key)))
-
-;;;###autoload
-(defun library-ui-tag (&optional id add remove path)
-  "Add or remove the user's own tags on one item, by id or path."
-  (declare (operation library (id string) (add strings) (remove strings) (path string) :name tag))
-  (interactive (progn (require 'library-ui) (library-ui-read-tags)) library-ui-mode)
-  (unless (or (length> add 0) (length> remove 0) (called-interactively-p 'interactive)) (user-error "Give tags to add or remove"))
-  (library--check-tags (append add remove nil))
-  (let ((key (plist-get (library--target id path) :id)))
-    (library-tag key add remove)
-    (when (featurep 'library-ui) (library-ui--changed key))
-    (library-get key)))
-
-;;;###autoload
-(defun library-visit (&optional id path fields)
-  "Show the item to the user at its saved place, or at fields such as page=7."
-  (declare (operation library (id string) (path string) (fields string)
+(defun library-visit (id &optional fields)
+  "Show the item by ID or path at its saved place, or use FIELDS such as page=7."
+  (declare (operation library (id string) (fields string)
                       :name open :wait (library-open-result library-open-stop)))
-  (let* ((key (plist-get (library--target id path) :id))
+  (let* ((key (plist-get (library--item-or-lose id) :id))
          (request (list :state 'running :id key :result nil :then nil))
          (then (lambda (buffer error) (plist-put request :result (cons buffer error)))))
     (plist-put request :then then)

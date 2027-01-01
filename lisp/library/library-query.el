@@ -39,7 +39,6 @@ With STRICT, reject malformed fields.  Following a link uses what it can."
   "Return the item ID of Library PATH."
   (car (library-link-parts path t)))
 
-;;;###autoload
 (defcustom library-types
   '((book :label "Book" :plural "Books" :icon library-book)
     (paper :label "Paper" :plural "Papers" :icon library-paper :names ("article"))

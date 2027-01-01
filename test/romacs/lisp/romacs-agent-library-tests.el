@@ -6,6 +6,8 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-agent-test-state)
+(require 'library-ui-tests)
 (require 'cl-lib)
 (require 'library)
 (require 'romacs-agent-tools)
@@ -13,7 +15,7 @@
 
 (defun romacs-agent-library-tests--request (&rest pairs)
   "Invoke the registered tool with argument PAIRS, including schema validation."
-  (let* ((tool (alist-get "library" romacs-mcp-tools nil nil #'equal))
+  (let* ((tool (alist-get "library" (romacs-mcp--available-tools) nil nil #'equal))
          (args (apply #'romacs-mcp--object pairs)))
     (should tool)
     (romacs-mcp--arguments (plist-get tool :schema) args)
@@ -42,6 +44,28 @@
        (when library--connection (sqlite-close (cdr library--connection)))
        (delete-directory dir t))))
 
+(ert-deftest romacs-agent-library-help-keeps-the-query-language ()
+  (let* ((tools (romacs-mcp--tool-list))
+         (help (gethash "description" (seq-find (lambda (tool) (equal (gethash "name" tool) "library")) tools))))
+    (dolist (term '("type:book" "tag:" "year:>" "is:" "in:" "negates" "document_read" "film"))
+      (should (string-search term help)))))
+
+(ert-deftest romacs-agent-library-add-still-accepts-own-types-and-untitled-items ()
+  (library-ui-tests--with (library-ui-tests--books 2)
+    (library-ui-tests--keys "a demo:zine RET Zine RET zine RET")
+    (should (eq (plist-get (library-item "demo:zine") :type) 'zine))
+    (library-ui-tests--keys "a demo:blank RET RET RET")
+    (should (equal (plist-get (library-item "demo:blank") :title) ""))))
+
+(ert-deftest romacs-agent-library-tag-refreshes-a-filtered-screen-after-empty-macro-answers ()
+  (library-ui-tests--with (library-ui-tests--books 2 :tags '("topic"))
+    (library-ui-tests--keys "/ tag:topic RET" "t RET RET")
+    (should (equal (library-ui-tests--result-count) '(2)))
+    (romacs-agent-library-tests--answer "action" "tag" "id" "demo:book-002" "remove" ["topic"])
+    (library-ui-tests--settle)
+    (should (equal (library-ui-tests--result-count) '(1)))
+    (should (equal (library-ui-tests--selected) "Book 001"))))
+
 (ert-deftest romacs-agent-library-catalog ()
   "Add and retag a book, then retrieve the hit from a partly unknown query."
   (romacs-agent-library-tests--catalog
@@ -54,7 +78,7 @@
            (page (romacs-agent-library-tests--answer
                   "action" "search" "query" "smith type:book year:2010..2015 tag:focus tag:unknown"))
            (hit (aref (gethash "items" page) 0))
-           (read (romacs-agent-library-tests--answer "action" "get" "path" (gethash "path" hit))))
+           (read (romacs-agent-library-tests--answer "action" "get" "id" (gethash "path" hit))))
       (should (equal ["focus"] (gethash "tags" after)))
       (should (equal ["tag:unknown"] (gethash "unknown" page)))
       (should (equal id (gethash "id" hit)))

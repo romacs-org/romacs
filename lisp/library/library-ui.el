@@ -24,6 +24,7 @@
 (autoload 'romacs-link-backlinks "romacs-link-commands" nil t)
 (require 'cl-lib)
 (require 'library)
+(require 'library-operations)
 (require 'library-ui-home)
 (require 'library-ui-look)
 (require 'library-ui-parts)
@@ -466,19 +467,37 @@ A show, or another item of many parts, opens on the page of those."
   (library-done id undo)
   (library-ui--changed id))
 
-(defun library-ui-read-tags ()
-  "Read the selected id before asking which tags to add and remove."
-  (let* ((id (library-ui--id)) (own (library-own-tags id)))
-    (list id (split-string (read-string "Add tags (space-separated): ") nil t)
-          (and own (split-string (read-string (format "Remove tags (of %s): " (string-join own " "))) nil t)))))
+;;;###autoload
+(defun library-ui-tag (id &optional add remove)
+  "Add or remove personal tags on one item by ID or path.
+Only tags added by hand can be removed."
+  (declare (operation library (id string) (add strings) (remove strings) :name tag))
+  (interactive (let* ((id (library-ui--id)) (own (library-own-tags id)))
+                 (list id (split-string (read-string "Add tags (space-separated): ") nil t)
+                       (and own (split-string (read-string (format "Remove tags (of %s): " (string-join own " "))) nil t))))
+               library-ui-mode)
+  (let ((id (plist-get (library--item-or-lose id) :id)))
+    (library-tag id add remove)
+    (library-ui--changed id)
+    (library-get id)))
 
-(defun library-ui-read-item ()
-  "Read a file, folder or URL, its title and optional type."
-  (let* ((path (read-string "File, folder, or URL: "))
-         (title (read-string "Title: "))
-         (type (completing-read "Type (optional): " (mapcar (lambda (entry) (symbol-name (car entry))) library-types))))
-    (list (if (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" path) path (expand-file-name path))
-          title (unless (string-empty-p type) type))))
+;;;###autoload
+(defun library-ui-add (path title &optional type tags year author)
+  "Add a file, folder, URL or name at PATH with TITLE and optional TYPE.
+Use book, paper, course, series, audiobook, film, music, manual, web, video
+or a type of your own."
+  (declare (operation library (path string) (title string) (type symbol)
+                      (tags strings) (year integer) (author string) :name add))
+  (interactive (list (read-string "File, folder, or URL: ") (read-string "Title: ")
+                     (let ((type (completing-read "Type (optional): "
+                                                  (mapcar (lambda (type) (symbol-name (car type)))
+                                                          library-types))))
+                       (unless (string-empty-p type) (intern type))))
+               library-ui-mode)
+  (setq path (if (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" path) path (expand-file-name path)))
+  (let ((id (library-add path title :type type :tags tags :year year :author author)))
+    (library-ui--changed)
+    (library-get id)))
 
 (defun library-ui-refresh ()
   "Look for what is new in `library-sources', in the background."

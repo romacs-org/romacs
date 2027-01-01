@@ -87,12 +87,11 @@ replaces the old entry."
 (defvar romacs-mcp--catalog-cache nil
   "Registry, access mode and digest of advertised names and input schemas.")
 
-(defvar romacs-mcp-access-hook nil "Functions passed the incoming full-access value.")
+(defvar romacs-mcp-tool-source #'ignore "Function returning additional entries in the format of `romacs-mcp-tools'.")
 
-(defun romacs-mcp--tools-changed (&optional variable value &rest _)
+(defun romacs-mcp--tools-changed (&rest _)
   "Tell clients that the tools changed, once the running command ends: a
 file's load registers many.  None connected: one that connects lists them."
-  (when variable (run-hook-with-args 'romacs-mcp-access-hook value))
   (setq romacs-mcp--catalog-cache nil)
   (when (and romacs-mcp--peers (not romacs-mcp--tools-telling))
     (setq romacs-mcp--tools-telling t)
@@ -250,10 +249,9 @@ ARGUMENTS may be nil."
 
 (defun romacs-mcp--available-tools ()
   "Return the registered tools that clients may currently list and call."
-  (if romacs-mcp-full-access
-      romacs-mcp-tools
-    (cl-remove-if (lambda (entry) (member (car entry) romacs-mcp--full-access-tools))
-                  romacs-mcp-tools)))
+  (let ((tools (append romacs-mcp-tools (funcall romacs-mcp-tool-source))))
+    (if romacs-mcp-full-access tools
+      (cl-remove-if (lambda (entry) (member (car entry) romacs-mcp--full-access-tools)) tools))))
 
 (defun romacs-mcp--normalize-schema (schema)
   "Return SCHEMA with every array node carrying an `items' schema.

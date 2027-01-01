@@ -15138,43 +15138,18 @@ cursor. Pass path as file to document_read.
 Return a request for `library-search-page'.
 
 (fn &optional QUERY LIMIT CURSOR)")
-(operation-register 'library "search" '(:function library-search :args ((query string) (limit integer) (cursor strings)) :required nil :reads t :wait library-search-page))
+(operation-declare 'library-search '(library "search" :function library-search :args ((query string) (limit integer) (cursor strings)) :required nil :reads t :wait library-search-page))
 (autoload 'library-get "library-operations"
-"Return one item, by id or path, with a link citing its saved place.
+"Return one item by ID or path, with a link citing its saved place.
 
-(fn &optional ID PATH)")
-(operation-register 'library "get" '(:function library-get :args ((id string) (path string)) :required nil))
- (put 'library-ui-add 'operation-choices '(type . library-types))
-(autoload 'library-ui-add "library-operations"
-"Add a file or URL.
-
-(fn PATH TITLE TYPE &optional TAGS YEAR AUTHOR)" '(library-ui-mode))
-(operation-register 'library "add" '(:function library-ui-add :args ((path string) (title string) (type string) (tags strings) (year integer) (author string)) :required (path title type) :name add))
-(autoload 'library-ui-tag "library-operations"
-"Add or remove the user's own tags on one item, by id or path.
-
-(fn &optional ID ADD REMOVE PATH)" '(library-ui-mode))
-(operation-register 'library "tag" '(:function library-ui-tag :args ((id string) (add strings) (remove strings) (path string)) :required nil :name tag))
+(fn ID)")
+(operation-declare 'library-get '(library "get" :function library-get :args ((id string)) :required (id)))
 (autoload 'library-visit "library-operations"
-"Show the item to the user at its saved place, or at fields such as page=7.
+"Show the item by ID or path at its saved place, or use FIELDS such as page=7.
 
-(fn &optional ID PATH FIELDS)")
-(operation-register 'library "open" '(:function library-visit :args ((id string) (path string) (fields string)) :required nil :name open :wait (library-open-result library-open-stop)))
+(fn ID &optional FIELDS)")
+(operation-declare 'library-visit '(library "open" :function library-visit :args ((id string) (fields string)) :required (id) :name open :wait (library-open-result library-open-stop)))
 (register-definition-prefixes "library-operations" '("library-"))
-
-
-;;; Generated autoloads from ../library/library-query.el
-
-(defvar library-types '((book :label "Book" :plural "Books" :icon library-book) (paper :label "Paper" :plural "Papers" :icon library-paper :names ("article")) (course :label "Course" :plural "Courses" :icon library-course :parts ("folder" "lesson") :page t) (series :label "Series" :plural "Series" :icon library-series :names ("show" "tv") :parts ("season" "episode") :page t) (audiobook :label "Audiobook" :plural "Audiobooks" :icon library-audiobook :parts ("folder" "chapter")) (film :label "Film" :plural "Films" :icon library-film :names ("movie")) (music :label "Music" :plural "Music" :icon library-music :names ("album") :parts ("folder" "track")) (manual :label "Manual" :plural "Manuals" :icon library-manual) (web :label "Web page" :plural "Web pages" :icon library-web :names ("page")) (video :label "Video" :plural "Videos" :icon library-video :names ("clip")))
-"The types of items, in the order they are shown: each (TYPE . PLIST).
-:label and :plural name it, :icon is an icon role or a string such as an
-emoji, and :names are other names a search may use for it.  Its label and
-plural are names of it too.  :parts is for one whose folders hold many things
-to play: what the folders in it, and those things, are called, one of each.
-Such an item goes on with the next of them once one is done.
-With :page such an item opens on a page of them, and else goes on at once.")
-(custom-autoload 'library-types "library-query" t)
-(register-definition-prefixes "library-query" '("library-"))
 
 
 ;;; Generated autoloads from ../elisp/tools/lisp-mnt.el

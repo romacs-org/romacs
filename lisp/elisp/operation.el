@@ -11,34 +11,39 @@
 ;; :runs executes user code.  With :wait ASK or (ASK STOP), pass the
 ;; initial result to ASK until it returns a record whose :state is no
 ;; longer running.  STOP withdraws that request.  Return [] for an empty
-;; array in a record, nil for false and :null for JSON null.
+;; array, nil for JSON null and :false for false.
 ;;
-;; Use `operation-remove' to withdraw a function when editing live.
+;; Redefining without the clause keeps the action.  Withdraw it with (operation-declare 'FN nil).
 ;; Loaded before loaddefs.  Both the scraper and defun expand the same
-;; declaration, so the registry needs no source scan of its own.
+;; declaration without a separate source scan.
 
 ;;; Code:
 
 (defvar operations nil
-  "Alist keyed by function.  Each entry is (FUNCTION SUBJECT NAME . PROPERTIES).")
+  "Functions declared as operations, the newest first.
+Each function's `operation' property describes its action.  Newer names win.")
 
-(defvar operation-change-hook nil
-  "Functions called with the subject whose operations changed.")
+(defvar operation-change-hook nil "Run when a declaration is new or differs.")
 
-(defconst operation--types '(string integer boolean record strings numbers records))
+(defconst operation--types '(string symbol integer boolean record strings numbers records))
 
-(defun operation--declare (function arglist subject &rest spec)
-  "Expand FUNCTION's declaration for SUBJECT, checking SPEC against ARGLIST."
+(defun operation--check (function subject args)
+  "Check FUNCTION's SUBJECT and ARGS, including properties edited live."
   (unless (and subject (symbolp subject) (<= (length (symbol-name subject)) 128)
                (string-match-p "\\`[A-Za-z0-9_.-]+\\'" (symbol-name subject)))
     (error "%s: invalid operation subject %S" function subject))
+  (unless (proper-list-p args) (error "%s: malformed operation arguments" function))
+  (dolist (arg args)
+    (unless (and (symbolp (car arg)) (eql (proper-list-p arg) 2) (memq (cadr arg) operation--types)
+                 (not (memq (car arg) '(action instance))))
+      (error "%s: invalid operation argument %S" function arg))))
+
+(defun operation--declare (function arglist subject &rest spec)
+  "Expand FUNCTION's declaration for SUBJECT, checking SPEC against ARGLIST."
   (let* ((args (take-while #'consp spec)) (spec (nthcdr (length args) spec))
          (required (take-while (lambda (arg) (not (eq arg '&optional))) arglist))
          (name (symbol-name function)) (wait (plist-get spec :wait)))
-    (dolist (arg args)
-      (unless (and (= (length arg) 2) (memq (cadr arg) operation--types)
-                   (not (memq (car arg) '(action instance))))
-        (error "%s: invalid operation argument %S" function arg)))
+    (operation--check function subject args)
     (unless (equal (mapcar #'car args) (remq '&optional arglist))
       (error "%s: operation arguments %S must match %S" function args arglist))
     (unless (or (symbolp wait) (and (proper-list-p wait) (= (length wait) 2)
@@ -51,33 +56,36 @@
         (setq tail (cddr tail))))
     (setq name (if (plist-get spec :name) (format "%s" (plist-get spec :name))
                  (substring name (1+ (or (string-match "-" name) -1)))))
-    `(operation-register ',subject ,name
-                         '(:function ,function :args ,args :required ,required ,@spec))))
+    `(operation-declare ',function '(,subject ,name :function ,function :args ,args :required ,required ,@spec))))
 
 (unless (assq 'operation defun-declarations-alist)
   (push '(operation operation--declare) defun-declarations-alist))
 
-(defun operation-remove (function &optional replacing)
-  "Withdraw FUNCTION.  REPLACING is the subject about to be regenerated."
-  (let ((old (assq function operations)))
-    (when old
-      (setq operations (delq old operations))
-      (unless (eq replacing (cadr old)) (run-hook-with-args 'operation-change-hook (cadr old))))))
-
-(defun operation-register (subject name op)
-  "Install OP under NAME in SUBJECT.  The latest definition wins."
-  (let ((function (plist-get op :function)))
-    (operation-remove function subject)
-    (dolist (entry operations)
-      (when (and (eq subject (cadr entry)) (equal name (nth 2 entry)))
-        (operation-remove (car entry) subject)))
-    (push `(,function ,subject ,name ,@op) operations)
-    (run-hook-with-args 'operation-change-hook subject)))
+(defun operation-declare (function operation)
+  "Make FUNCTION the OPERATION, (SUBJECT NAME . PROPERTIES), or none if nil.
+Saying the same again, as loading its file does, changes nothing."
+  (unless (and (memq function operations) (equal operation (function-get function 'operation)))
+    (function-put function 'operation operation)
+    (if operation (unless (memq function operations) (push function operations))
+      (setq operations (delq function operations)))
+    (run-hooks 'operation-change-hook)))
 
 (defun operation-groups ()
-  "Group operations by subject, in declaration order."
-  (mapcar (lambda (group) (cons (car group) (mapcar #'cddr (cdr group))))
-          (seq-group-by #'cadr (reverse operations))))
+  "The operations that can be called now, as (SUBJECT (NAME . PROPERTIES)...)."
+  (let ((seen (make-hash-table :test #'equal)) found)
+    (dolist (fn operations)
+      (condition-case err
+          (when-let* (((fboundp fn)) (op (function-get fn 'operation))
+                      (key (cons (car op) (cadr op))) ((not (gethash key seen))))
+            (let ((props (cddr op)))
+              (unless (and (stringp (cdr key)) (eq fn (plist-get props :function))
+                           (proper-list-p (plist-get props :required)))
+                (error "Malformed operation on %s" fn))
+              (operation--check fn (car key) (plist-get props :args)))
+            (puthash key t seen)
+            (push op found))
+        (error (message "Skipping operation %s: %s" fn (error-message-string err)))))
+    (mapcar (lambda (group) (cons (car group) (mapcar #'cdr (cdr group)))) (seq-group-by #'car found))))
 
 (provide 'operation)
 ;;; operation.el ends here

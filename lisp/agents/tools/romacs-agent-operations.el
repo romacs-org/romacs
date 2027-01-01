@@ -3,9 +3,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Each subject owns one tool.  Register its schema when declarations change,
-;; so listing tools neither loads the owners nor walks the registry.  The
-;; transport owns wire limits and cancellation, the operation owns its state.
+;; Build one tool per subject from the functions available now.  Listing
+;; tools reads autoload documentation without loading the libraries.
 
 ;;; Code:
 
@@ -22,6 +21,7 @@
     ((or 'strings 'numbers 'records)
      (romacs-mcp--object "type" "array" "items"
                          (romacs-mcp--object "type" (pcase type ('strings "string") ('numbers "number") (_ "object")))))
+    ('symbol "string")
     (_ (symbol-name type))))
 
 (defun romacs-agent-operations--properties (ops)
@@ -53,6 +53,7 @@
              (cond ((eq v :absent)
                     (when (memq arg (plist-get op :required)) (user-error "Missing argument %s" key)))
                    ((and (eq type 'string) (stringp v)) v)
+                   ((and (eq type 'symbol) (stringp v)) (and (not (string-empty-p v)) (intern v)))
                    ((and (eq type 'integer) (integerp v)) v)
                    ((and (eq type 'boolean) (memq v '(t :false))) (eq v t))
                    ((and (eq type 'record) (hash-table-p v)) (romacs-agent-operations--record v))
@@ -65,26 +66,21 @@
   "Encode VALUE, including nested records and lists of records."
   (cond ((keywordp (car-safe value))
          (cl-loop for (key v) on value by #'cddr
-                  append (list key (romacs-agent-operations--json (if (eq key :items) (or v []) v)))))
+                  append (list key (romacs-agent-operations--json v))))
         ((or (consp value) (vectorp value)) (vconcat (mapcar #'romacs-agent-operations--json value)))
-        ((null value) :false)
+        ((null value) :null)
         ((memq value '(t :null :false)) value)
         ((symbolp value) (symbol-name value))
         (t value)))
 
 (defun romacs-agent-operations--usage (entry)
   "Describe ENTRY from the first paragraph of its function documentation."
-  (let* ((op (cdr entry)) (fn (plist-get op :function))
-         (doc (car (split-string (or (and (fboundp fn) (documentation fn t)) "") "\n\n")))
-         (choices (get fn 'operation-choices))
-         (names (and choices (mapcar (lambda (x) (symbol-name (car x))) (symbol-value (cdr choices))))))
-    (format "%s(%s): %s%s" (car entry)
+  (let* ((inhibit-interaction t) (op (cdr entry)) (fn (plist-get op :function))
+         (doc (or (ignore-errors (car (split-string (documentation fn t) "\n\n"))) "")))
+    (format "%s(%s): %s" (car entry)
             (mapconcat (lambda (arg) (format (if (memq (car arg) (plist-get op :required)) "%s" "%s?") (car arg)))
                        (plist-get op :args) ", ")
-            (string-clean-whitespace doc)
-            (if names (format " %s: %s." (car choices)
-                              (if (cdr names) (concat (string-join (butlast names) ", ") " or " (car (last names)))
-                                (car names))) ""))))
+            (string-clean-whitespace doc))))
 
 (defun romacs-agent-operations--attempt (op args)
   "Call OP with ARGS and advance a waiting request once per poll."
@@ -96,7 +92,7 @@
            (let* ((inhibit-interaction t) (answer (if ask (funcall ask request) request)))
              (unless (and ask (eq (plist-get answer :state) 'running))
                (setq request nil)
-               (let ((reply (if answer (romacs-agent-operations--json answer) [])))
+               (let ((reply (romacs-agent-operations--json answer)))
                  (if (or (not paged) (romacs-agent-page-fits-p reply)) (list reply)
                    (let* ((items (plist-get answer :items))
                           (n (or (plist-get answer :count) (and items (length items)) (gethash "limit" args))))
@@ -161,36 +157,39 @@
                               " · "))
                items "\n")))
 
-(cl-defun romacs-agent-operations--register (subject &optional (access romacs-mcp-full-access))
-  "Regenerate SUBJECT, respecting ACCESS when a watcher supplies the new value."
-  (with-demoted-errors "Cannot register operation: %S"
-    (let* ((tool (symbol-name subject)) (old (assoc tool romacs-mcp-tools))
-           (ops (cdr (assq subject (operation-groups)))))
-      (when (and old (not (plist-get (cdr old) :usage))) (error "Tool %s is already registered" tool))
-      (setq ops (cl-loop for entry in ops for fn = (plist-get (cdr entry) :function)
-                         if (not (fboundp fn)) do (message "Missing operation %s" fn)
-                         else if (or access (not (plist-get (cdr entry) :runs))) collect entry))
-      (if (not ops)
-          (when old (setq romacs-mcp-tools (delq old romacs-mcp-tools)) (romacs-mcp--tools-changed))
-        (let ((help (apply-partially #'romacs-agent-operations--help tool ops)))
-          (romacs-mcp-register-instance-tool tool help (romacs-agent-operations--properties ops)
-            '("action") (apply-partially #'romacs-agent-operations--call ops)
-            (when (cl-every (lambda (entry) (plist-get (cdr entry) :reads)) ops)
-              (romacs-mcp--object "readOnlyHint" t)))
-          (setf (plist-get (cdr (assoc tool romacs-mcp-tools)) :usage) help))
+(defun romacs-agent-operations--tool (tool ops)
+  "TOOL of OPS, as `romacs-mcp-tools' has one."
+  (let ((help (apply-partially #'romacs-agent-operations--help tool ops)))
+    (list tool :description help :usage help
+          :schema (romacs-mcp--schema (cons '("instance" . "string") (romacs-agent-operations--properties ops)) '("action"))
+          :handler (lambda (arguments)
+                     (romacs-mcp-check-instance arguments)
+                     (romacs-agent-operations--call ops arguments))
+          :annotations (when (cl-every (lambda (entry) (plist-get (cdr entry) :reads)) ops)
+                         (romacs-mcp--object "readOnlyHint" t)))))
+
+(defun romacs-agent-operations-tools ()
+  "A tool for each subject, from the operations as they are now."
+  (cl-loop for (subject . all) in (operation-groups) for tool = (symbol-name subject)
+           for ops = (if romacs-mcp-full-access all
+                       (cl-remove-if (lambda (entry) (plist-get (cdr entry) :runs)) all))
+           when (and ops (not (assoc tool romacs-mcp-tools)))
+           collect (romacs-agent-operations--tool tool ops)))
+
+(defun romacs-agent-operations--changed ()
+  "Tell clients, and give each subject its chat row."
+  (romacs-mcp--tools-changed)
+  (dolist (group (operation-groups))
+    (let ((tool (symbol-name (car group))))
+      (if (assoc tool romacs-mcp-tools)
+          (message "Ignoring operation subject %s: a tool already has that name" tool)
         (with-eval-after-load 'romacs-agent-rows
           (let ((row (apply-partially #'romacs-agent-operations--row tool)))
             (romacs-agent-rows-define tool :row row :ended row :body #'romacs-agent-operations--body)))))))
 
-(defun romacs-agent-operations--access (value)
-  "Refresh subjects with executable operations for the new VALUE."
-  (dolist (group (operation-groups))
-    (when (cl-some (lambda (entry) (plist-get (cdr entry) :runs)) (cdr group))
-      (romacs-agent-operations--register (car group) value))))
-
-(add-hook 'romacs-mcp-access-hook #'romacs-agent-operations--access)
-(add-hook 'operation-change-hook #'romacs-agent-operations--register)
-(dolist (group (operation-groups)) (romacs-agent-operations--register (car group)))
+(setq romacs-mcp-tool-source #'romacs-agent-operations-tools)
+(add-hook 'operation-change-hook #'romacs-agent-operations--changed)
+(romacs-agent-operations--changed)
 
 (provide 'romacs-agent-operations)
 ;;; romacs-agent-operations.el ends here

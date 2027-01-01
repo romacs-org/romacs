@@ -101,10 +101,10 @@ def operation_steps(work, registry):
     path = str(work / 'tour.pdf')
     examples = {
         ('library', 'add'): ({'path': path, 'title': 'Tour guide', 'type': 'book'}, '[[library:'),
-        ('library', 'tag'): ({'path': path, 'add': ['travel']}, '"travel"'),
+        ('library', 'tag'): ({'id': path, 'add': ['travel']}, '"travel"'),
         ('library', 'search'): ({'query': 'type:book tag:travel "Tour guide"'}, '"Tour guide"'),
-        ('library', 'get'): ({'path': path}, '[[library:'),
-        ('library', 'open'): ({'path': path}, '"Tour guide"'),
+        ('library', 'get'): ({'id': path}, '[[library:'),
+        ('library', 'open'): ({'id': path}, '"Tour guide"'),
     }
     declared = {(subject, action) for subject, actions in registry for action in actions}
     if declared != examples.keys():
