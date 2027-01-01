@@ -94,6 +94,10 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+fn private_engine(workers: usize) -> Engine {
+    Engine::with_cache(workers, Some(scratch("cache")))
+}
+
 fn fixture(name: &str) -> PathBuf {
     let path = scratch(name).join("fixture.pdf");
     std::fs::write(&path, pdf_bytes()).expect("write fixture");
@@ -602,7 +606,7 @@ fn an_encrypted_file_needs_its_password() {
         .set_user_password("secret")
         .set_owner_password("owner");
     pdf.save_with_options(locked.to_str().expect("utf-8"), options).expect("save");
-    let engine = Engine::with_workers(2);
+    let engine = private_engine(2);
     assert_eq!(engine.open(&locked, None), Err(Error::NeedsPassword));
     assert_eq!(engine.open(&locked, Some("wrong")), Err(Error::NeedsPassword));
     let (view, copy) = engine.view(&locked, Some("secret")).unwrap();
@@ -625,7 +629,7 @@ struct Held {
 }
 
 fn held(name: &str) -> Held {
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let doc = open(&engine, &fixture(name));
     let (started, has_started) = channel();
     let (release, released): (Sender<()>, Receiver<()>) = channel();
@@ -799,7 +803,7 @@ fn search_pages_answers_each_page_and_a_cancel_withdraws_the_rest() {
 #[test]
 fn snapshot_refuses_partial_and_repaired_pdfs() {
     let path = fixture("incomplete");
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let bytes = pdf_bytes();
     let trailer = bytes.windows(9).position(|w| w == b"startxref").unwrap();
     for cut in [bytes.len() / 2, trailer] {
@@ -811,11 +815,11 @@ fn snapshot_refuses_partial_and_repaired_pdfs() {
 #[test]
 fn leaving_removes_every_copy_and_allows_no_later_one() {
     let path = fixture("snapshot-leaving");
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let (_, file) = engine.snapshot(&path, None).unwrap();
     let session = file.parent().unwrap().to_path_buf();
     // A worker still copying has made its file, and no reader knows it.
-    let mut writer = std::fs::File::create(session.join("copy-half.pdf")).unwrap();
+    let mut writer = std::fs::File::create(session.join("copy-Half01.pdf")).unwrap();
     std::io::Write::write_all(&mut writer, b"%PDF-1.7").unwrap();
     engine.shutdown();
     std::io::Write::write_all(&mut writer, b"still running").unwrap();
@@ -826,7 +830,7 @@ fn leaving_removes_every_copy_and_allows_no_later_one() {
 #[test]
 fn a_cache_cleared_under_the_session_costs_no_later_open_or_reload() {
     let path = fixture("snapshot-cleared");
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let (view, _) = engine.view(&path, None).unwrap();
     let (_, file) = engine.snapshot(&path, None).unwrap();
     drop(view);
@@ -840,7 +844,7 @@ fn a_cache_cleared_under_the_session_costs_no_later_open_or_reload() {
 #[test]
 fn reopening_finds_the_same_edition_warm_and_never_another() {
     let path = fixture("view-again");
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let read = || {
         let (view, _) = engine.view(&path, None).unwrap();
         (view.info().id, engine.text(view.info().id, 1).unwrap())
@@ -863,7 +867,7 @@ fn reopening_finds_the_same_edition_warm_and_never_another() {
 #[test]
 fn exit_releases_uncollected_answers_and_abandoned_renderer_work() {
     let path = fixture("snapshot-exit");
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let (_, waiting) = engine.snapshot(&path, None).unwrap();
     let (id, staged) = engine.snapshot(&path, None).unwrap();
     let (view, _) = engine.view(&staged, None).unwrap();
@@ -912,7 +916,7 @@ fn snapshot_keeps_an_unseen_page_and_search_on_the_same_revision() {
 #[test]
 fn an_ordinary_view_can_fall_back_but_a_replacement_needs_a_complete_trailer() {
     let path = fixture("padded");
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let mut bytes = pdf_bytes();
     bytes.extend_from_slice(b"\0\0printer job ends here");
     std::fs::write(&path, &bytes).unwrap();
@@ -942,7 +946,7 @@ fn first_view_uses_the_public_source_when_cloning_is_unavailable() {
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("book.pdf");
     std::fs::write(&path, pdf_bytes()).unwrap();
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let (view, copy) = engine.view(&path, None).unwrap();
     if cfg!(target_os = "linux") {
         assert!(copy.is_none());

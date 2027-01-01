@@ -14,7 +14,7 @@
 //! must hold no thread, asks in place instead (`query`). Releasing a
 //! snapshot pin also runs in place, without opening a document.
 use romacs_display_protocol::document::{DocumentAnswer, DocumentQuery};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, atomic::{AtomicU64, Ordering}};
 
 /// Why [`DocumentHost::query`] did not answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,12 +69,21 @@ pub(crate) fn query(path: &str, password: Option<&str>, query: DocumentQuery, ca
     host()?.query(path, password, query, cancelled)
 }
 
+static POOL: OnceLock<Option<Pool>> = OnceLock::new();
+
+/// Stop outstanding copies before exit hooks start writing. New work
+/// still runs if a hook cancels the exit.
+pub(crate) fn cancel_copies() {
+    if let Some(Some(pool)) = POOL.get() {
+        pool.cancel_copies();
+    }
+}
+
 /// QUERY about PATH, queued for the process's workers, started on first use.
 ///
 /// # Errors
 /// No engine is set, or no descriptor or worker could be made.
 pub(crate) fn start(path: String, password: Option<String>, query: DocumentQuery) -> Result<Ticket, DocumentHostError> {
-    static POOL: OnceLock<Option<Pool>> = OnceLock::new();
     let host = host()?;
     POOL.get_or_init(|| Pool::new(host, WORKERS)).as_ref()
         .ok_or_else(|| DocumentHostError::Failed("No document worker could start".to_owned()))?
@@ -96,18 +105,27 @@ pub(crate) type Ticket = crate::worker_jobs::Ticket<Answer>;
 /// panic in the engine answered as a failure.
 struct Pool {
     jobs: crate::worker_jobs::Pool,
+    copies: Arc<AtomicU64>,
     host: &'static dyn DocumentHost,
 }
 
 impl Pool {
     /// N workers answering with HOST, or None when they could not start.
     fn new(host: &'static dyn DocumentHost, n: usize) -> Option<Pool> {
-        crate::worker_jobs::Pool::new("document", n).map(|jobs| Pool { jobs, host })
+        crate::worker_jobs::Pool::new("document", n).map(|jobs| Pool { jobs, host, copies: Arc::default() })
+    }
+
+    fn cancel_copies(&self) {
+        self.copies.fetch_add(1, Ordering::Relaxed);
     }
 
     fn start(&self, path: String, password: Option<String>, query: DocumentQuery) -> Result<Ticket, DocumentHostError> {
         let host = self.host;
-        let ask = move |cancelled: crate::worker_jobs::Stop<'_>| host.query(&path, password.as_deref(), query, cancelled);
+        let copy = (query == DocumentQuery::Snapshot).then(|| (self.copies.clone(), self.copies.load(Ordering::Relaxed)));
+        let ask = move |cancelled: crate::worker_jobs::Stop<'_>| {
+            let stop = || cancelled() || copy.as_ref().is_some_and(|(epoch, start)| epoch.load(Ordering::Relaxed) != *start);
+            host.query(&path, password.as_deref(), query, &stop)
+        };
         self.jobs.start(ask, || Err(DocumentHostError::Failed("The document engine failed".to_owned())))
             .map_err(|e| DocumentHostError::Failed(format!("Document query: {e}")))
     }
@@ -189,6 +207,19 @@ mod tests {
             assert_eq!(wait_answer(ticket), Ok(DocumentAnswer::Text(path.into())));
         }
         assert_eq!(host.state.lock().unwrap().most, 2);
+    }
+
+    #[test]
+    fn exit_stops_a_copy_but_a_refused_exit_can_reload_again() {
+        let host = gated();
+        let pool = Pool::new(host, 1).unwrap();
+        let old = pool.start("old".into(), None, DocumentQuery::Snapshot).unwrap();
+        host.until(|s| s.running == 1);
+        pool.cancel_copies();
+        assert_eq!(wait_answer(&old), Err(DocumentHostError::Cancelled));
+        host.release("new");
+        let new = pool.start("new".into(), None, DocumentQuery::Snapshot).unwrap();
+        assert_eq!(wait_answer(&new), Ok(DocumentAnswer::Text("new".into())));
     }
 
     #[test]

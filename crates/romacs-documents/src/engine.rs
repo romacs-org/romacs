@@ -28,6 +28,7 @@ struct Pool {
     workers: usize,
     started: Once,
     session: Mutex<Option<Session>>,
+    cache_home: Option<PathBuf>,
 }
 
 impl Drop for Pool {
@@ -75,7 +76,14 @@ impl Engine {
     /// with its first job and stopped when its last clone drops.
     #[must_use]
     pub fn with_workers(workers: usize) -> Engine {
+        Self::with_cache(workers, None)
+    }
+
+    /// Like `with_workers`, using a separate cache home when supplied.
+    #[must_use]
+    pub fn with_cache(workers: usize, cache_home: Option<PathBuf>) -> Engine {
         Engine(Arc::new(Pool {
+            cache_home,
             shared: Arc::default(),
             workers: workers.max(1),
             started: Once::new(),
@@ -174,7 +182,7 @@ impl Engine {
         if lock(&self.0.shared.state).stopping {
             return Err(io::Error::other("The session is ending"));
         }
-        Session::for_copy(&mut session)
+        Session::for_copy(&mut session, self.0.cache_home.as_deref())
     }
 
     pub(crate) fn source(path: &Path, password: Option<&str>) -> Source {

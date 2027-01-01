@@ -51,7 +51,7 @@ impl romacs_vm::DocumentHost for Host {
             return Ok(DocumentAnswer::Text(String::new()));
         }
         if query == DocumentQuery::Snapshot {
-            let (id, file) = engine.snapshot(Path::new(path), password)
+            let (id, file) = engine.snapshot_until(Path::new(path), password, cancelled)
                 .map_err(|e| DocumentHostError::Failed(e.to_string()))?;
             if cancelled() {
                 engine.release_snapshot(id, &file);
