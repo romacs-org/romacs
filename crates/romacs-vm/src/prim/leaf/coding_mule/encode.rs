@@ -45,21 +45,26 @@ impl Leaf<'_> {
                 }
                 out.push(byte);
             } else {
-                let (id, code) = self.iso_character(&list, c, flags, ascii, default)?;
-                self.iso_encode_char(&mut iso, id, code, ascii, &mut out)?;
+                let (id, code) = self.iso_character(&list, c, flags, (ascii, default), pass)?;
+                let id = self.iso_written_charset(flags, id, ascii);
+                // No reader of this system takes the escape that would announce it.
+                if !iso.can_reach(id) { pass.may_substitute(c)?; }
+                self.iso_encode_char(&mut iso, id, code, &mut out)?;
             }
         }
         if flags & RESET_AT_EOL != 0 { self.iso_reset(&mut iso, &mut out); }
         Ok(out)
     }
 
-    fn iso_character(&mut self, list: &[usize], c: u32, flags: i64, ascii: usize, default: u32)
+    fn iso_character(&mut self, list: &[usize], c: u32, flags: i64, (ascii, default): (usize, u32), pass: &Pass)
         -> Result<(usize, u32), Fault>
     {
+        if c >= 128 {
+            if let Some(encoded) = self.charset_code_in_list(list, c)? { return Ok(encoded); }
+            pass.may_substitute(c)?;
+        }
         let fallback = if c < 128 {
             c
-        } else if let Some(encoded) = self.charset_code_in_list(list, c)? {
-            return Ok(encoded);
         } else if flags & SAFE != 0 {
             u32::from(b'?')
         } else if let Some(encoded) = self.charset_code_in_list(list, default)? {
@@ -70,15 +75,24 @@ impl Leaf<'_> {
         Ok((ascii, self.charset_encode(self.vm.charsets.ids[ascii], fallback)?.unwrap_or(0)))
     }
 
+    /// The charset `ENCODE_ISO_CHARACTER` writes for charset ID: FLAGS can
+    /// ask for JIS Roman and the 1978 JIS X 0208 instead.
+    fn iso_written_charset(&self, flags: i64, id: usize, ascii: usize) -> usize {
+        let charsets = &self.vm.charsets;
+        let other = if flags & USE_ROMAN != 0 && id == ascii {
+            charsets.jis_roman
+        } else if flags & USE_OLDJIS != 0 && Some(id) == charsets.jis_0208 {
+            charsets.jis_1978
+        } else {
+            None
+        };
+        other.unwrap_or(id)
+    }
+
     /// `ENCODE_ISO_CHARACTER`: designate and invoke the charset before
     /// writing the character's code.
-    fn iso_encode_char(&mut self, iso: &mut IsoState, mut id: usize, code: u32, ascii: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+    fn iso_encode_char(&mut self, iso: &mut IsoState, id: usize, code: u32, out: &mut Vec<u8>) -> Result<(), Fault> {
         let dimension = self.charset_record_of(id).codes.dimension;
-        if dimension == 1 && iso.flags & USE_ROMAN != 0 && id == ascii {
-            id = self.vm.charsets.jis_roman.unwrap_or(id);
-        } else if dimension != 1 && iso.flags & USE_OLDJIS != 0 && Some(id) == self.vm.charsets.jis_0208 {
-            id = self.vm.charsets.jis_1978.unwrap_or(id);
-        }
         let bytes = code.to_be_bytes();
         let bytes = &bytes[if dimension == 1 { 3 } else { 2 }..];
         // Designation and invocation take at most two rounds.
@@ -193,7 +207,9 @@ impl Leaf<'_> {
                 CodingToken::Byte(b) => { out.push(b); continue }
                 CodingToken::Character(c) => c,
             };
-            let (id, code) = if let Some(encoded) = self.charset_code_in_list(&list, c)? {
+            let found = self.charset_code_in_list(&list, c)?;
+            if found.is_none() { pass.may_substitute(c)?; }
+            let (id, code) = if let Some(encoded) = found {
                 encoded
             } else if let Ok(byte @ 0..=127) = u8::try_from(default) {
                 out.push(byte);
@@ -208,7 +224,7 @@ impl Leaf<'_> {
             // EMACS_MULE_LEADING_CODES. A redefined charset can lose its
             // Mule id but stay on the Mule list; GNU writes -1 as a byte.
             match record.mule_id {
-                None => out.push(0xFF),
+                None => { pass.may_substitute(c)?; out.push(0xFF); }
                 Some(lead @ ..0xA0) => out.push(lead),
                 Some(lead @ 0xA0..0xE0) => out.extend([0x9A, lead]),
                 Some(lead @ 0xE0..0xF0) => out.extend([0x9B, lead]),
@@ -241,7 +257,7 @@ impl Leaf<'_> {
             };
             let encoded = match self.charset_code_in_list(&list, c)? {
                 Some(encoded) => Some(encoded),
-                None => self.charset_code_in_list(&list, default)?,
+                None => { pass.may_substitute(c)?; self.charset_code_in_list(&list, default)? }
             };
             let Some((id, code)) = encoded else { out.push(b'?'); continue };
             let [_, _, high, low] = code.to_be_bytes();
@@ -254,6 +270,8 @@ impl Leaf<'_> {
                 if c1 == 0x21 || (0x23..=0x25).contains(&c1) || c1 == 0x28 || (0x2C..=0x2F).contains(&c1) || c1 >= 0x6E {
                     out.extend(jis_to_sjis(code, true));
                 } else {
+                    // Shift JIS has no codes for the other rows of plane 2.
+                    pass.may_substitute(c)?;
                     out.push(low & 0x7F);
                 }
             } else if !sjis && Some(&id) == list.get(1) {

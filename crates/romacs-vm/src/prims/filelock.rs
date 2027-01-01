@@ -112,24 +112,39 @@ fn create(path: &Path, identity: &[u8], force: bool) -> std::io::Result<()> {
     result
 }
 
-// MODE selects query (0), lock (1) or unlock (2). THEN handles the result of FILE's handler.
-// All Lisp values crossing callbacks are saved.
-fn dispatch(cx: &mut Leaf<'_>, file: Value, mode: i64, then: crate::prim::Then) -> Next {
-    let operation = cx.intern(match mode { 0 => "file-locked-p", 1 => "lock-file", _ => "unlock-file" });
+/// `lock-file`'s answer when it took no lock: this process had FILE's
+/// already, or takes none (`create-lockfiles`). Otherwise it answers nil.
+pub(super) const NOT_TAKEN: &str = "romacs--lock-not-taken";
+
+// The modes of `dispatch`. TELL locks and answers NOT_TAKEN where that is so.
+const QUERY: usize = 0;
+const LOCK: usize = 1;
+const UNLOCK: usize = 2;
+const TELL: usize = 3;
+
+fn not_taken(cx: &mut Leaf<'_>, mode: Value) -> Next {
+    let told = mode == Value::expect_fixnum(TELL);
+    Ok(Step::Done(if told { cx.intern(NOT_TAKEN) } else { Value::NIL }))
+}
+
+// THEN handles the result of FILE's handler. All Lisp values crossing
+// callbacks are saved.
+fn dispatch(cx: &mut Leaf<'_>, file: Value, mode: usize, then: crate::prim::Then) -> Next {
+    let operation = cx.intern(match mode { QUERY => "file-locked-p", UNLOCK => "unlock-file", _ => "lock-file" });
     let handler = super::fileio::find_file_name_handler(cx, file, operation)?;
     if handler != Value::NIL {
         return Ok(Step::Call { f: handler, args: vec![operation, file], then, saved: vec![] });
     }
-    if mode == 1 && cx.variable_or_nil("create-lockfiles")? == Value::NIL {
-        return super::fileio::expanding(cx, file, unlocked_name_expanded, vec![]);
+    if matches!(mode, LOCK | TELL) && cx.variable_or_nil("create-lockfiles")? == Value::NIL {
+        return super::fileio::expanding(cx, file, unlocked_name_expanded, vec![Value::expect_fixnum(mode)]);
     }
     // make_lock_file_name: Fexpand_file_name, then the Lisp naming.
     super::fileio::expanding(cx, file, lock_name_expanded, vec![Value::expect_fixnum(mode)])
 }
 /// `lock_file`'s `Fexpand_file_name`: a buffer's truename may be `~/NAME`, and
 /// visits are found by their whole names.
-fn unlocked_name_expanded(cx: &mut Leaf<'_>, name: Value, _: &[Value]) -> Next {
-    supersession(cx, Value::NIL, &[name, Value::NIL])
+fn unlocked_name_expanded(cx: &mut Leaf<'_>, name: Value, saved: &[Value]) -> Next {
+    supersession(cx, Value::NIL, &[name, Value::NIL, saved[0]])
 }
 fn lock_name_expanded(cx: &mut Leaf<'_>, name: Value, saved: &[Value]) -> Next {
     // Bootstrap regime: before files.el defines the naming, a file has no
@@ -145,14 +160,14 @@ fn got_lock_name(cx: &mut Leaf<'_>, lock: Value, saved: &[Value]) -> Next {
     let path = cx.file_name_path(lock)?;
     if path.as_os_str().as_encoded_bytes().contains(&0) { return Err(Fault::Wrong("filenamep", lock)); }
     let local_host = host(cx)?;
-    if mode == 0 {
+    if mode == QUERY {
         return match owner(&path, &local_host) {
             Ok(Owner::Free) => Ok(Step::Done(Value::NIL)), Ok(Owner::Ours) => Ok(Step::Done(Value::TRUE)),
             Ok(Owner::Other { user, .. }) => Ok(Step::Done(cx.make_string(user, false))),
             Err(e) => Err(io_fault(cx, "Testing file lock", saved[0], &e)),
         };
     }
-    if mode == 2 {
+    if mode == UNLOCK {
         let result = match owner(&path, &local_host) {
             Ok(Owner::Ours) => host::remove_file(&path),
             other => other.map(drop),
@@ -164,7 +179,7 @@ fn got_lock_name(cx: &mut Leaf<'_>, lock: Value, saved: &[Value]) -> Next {
         }
         return Ok(Step::Done(Value::NIL));
     }
-    supersession(cx, lock, &[saved[0], lock])
+    supersession(cx, lock, &[saved[0], lock, saved[1]])
 }
 fn supersession(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let name = cx.file_name_path(saved[0])?;
@@ -188,8 +203,9 @@ fn supersession(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     }
     acquire(cx, Value::NIL, saved)
 }
+// SAVED: FILE, its lock's name (nil when locks are off) and the mode.
 fn acquire(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    if saved[1] == Value::NIL { return Ok(Step::Done(Value::NIL)); }
+    if saved[1] == Value::NIL { return not_taken(cx, saved[2]); }
     let path = cx.file_name_path(saved[1])?;
     let identity = identity(cx)?; let local_host = host(cx)?;
     while create(&path, &identity, false).is_err_and(|e| e.raw_os_error() == Some(libc::EEXIST)) {
@@ -199,7 +215,8 @@ fn acquire(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
                 let who = cx.make_string(diagnostic, false);
                 return Ok(call(cx, "ask-user-about-lock", vec![saved[0], who], attack, vec![saved[1]]));
             }
-            Ok(Owner::Ours) | Err(_) => break,
+            Ok(Owner::Ours) => return not_taken(cx, saved[2]),
+            Err(_) => break,
         }
     }
     Ok(Step::Done(Value::NIL))
@@ -226,7 +243,7 @@ fn lock_buffer(cx; optional file: Value) -> Next {
     let file = if file == Value::NIL { current_truename(cx)? } else { cx.string_view(file)?; file };
     let state = cx.buffer_modification(Value::NIL)?;
     if file == Value::NIL || state.modiff <= state.save_modiff { return Ok(Step::Done(Value::NIL)); }
-    dispatch(cx, file, 1, super::RETURN_NIL)
+    dispatch(cx, file, LOCK, super::RETURN_NIL)
 }}
 defsubr! { name = "unlock-buffer", gnu = "filelock.c:744", effect = Global,
 fn unlock_buffer(cx) -> Next {
@@ -234,20 +251,20 @@ fn unlock_buffer(cx) -> Next {
     if state.modiff <= state.save_modiff { return Ok(Step::Done(Value::NIL)); }
     let file = current_truename(cx)?;
     if file == Value::NIL { return Ok(Step::Done(Value::NIL)); }
-    dispatch(cx, file, 2, super::RETURN_NIL)
+    dispatch(cx, file, UNLOCK, super::RETURN_NIL)
 }}
 defsubr! { name = "lock-file", gnu = "filelock.c:677", effect = Global,
 fn lock_file(cx, file: Value) -> Next {
     cx.string_view(file)?;
-    dispatch(cx, file, 1, super::RETURNED)
+    dispatch(cx, file, TELL, super::RETURNED)
 }}
 defsubr! { name = "unlock-file", gnu = "filelock.c:700", effect = Global,
 fn unlock_file(cx, file: Value) -> Next {
     cx.string_view(file)?;
-    dispatch(cx, file, 2, super::RETURN_NIL)
+    dispatch(cx, file, UNLOCK, super::RETURN_NIL)
 }}
 defsubr! { name = "file-locked-p", gnu = "filelock.c:770", effect = Global,
-fn file_locked_p(cx, filename: Value) -> Next { dispatch(cx, filename, 0, super::RETURNED) }}
+fn file_locked_p(cx, filename: Value) -> Next { dispatch(cx, filename, QUERY, super::RETURNED) }}
 
 fn default_lock_path(path: &Path) -> std::io::Result<std::path::PathBuf> {
     let name = path.file_name().ok_or_else(|| errno(libc::EINVAL))?;

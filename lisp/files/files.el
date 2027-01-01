@@ -6153,19 +6153,113 @@ Before and after saving the buffer, this function runs
           (not called-interactively)
           (files--message "(No changes need to be saved)")))))
 
-;; This does the "real job" of writing a buffer into its visited file
-;; and making a backup file.  This is what is normally done
-;; but inhibited if one of write-file-functions returns non-nil.
-;; It returns a value (MODES EXTENDED-ATTRIBUTES BACKUPNAME), like
-;; backup-buffer.
+(defvar files--save-coding nil
+  "Current save's (BUFFER TEXT-TICK CODING FORCED).
+The two write paths in write_coding.rs use CODING only for BUFFER.
+A nil tick means an unchecked override for a literal or byte save.")
+
+(declare-function romacs--write-region-bytes "write_bytes.rs"
+                  (start end filename &optional append visit lockname))
+
+(defun files--check-save-coding-p (forced)
+  (and enable-multibyte-characters
+       (not (or find-file-literally files--contents-buffer))
+       (or forced
+           (and (local-variable-p 'buffer-file-coding-system)
+                buffer-file-coding-system
+                (not (memq (coding-system-base buffer-file-coding-system)
+                           '(undecided us-ascii)))))
+       (not (eq (coding-system-type (or forced buffer-file-coding-system)) 'raw-text))))
+
+(defun files--save-coding-name (file)
+  "Use the name of the text inside a compressed FILE."
+  (save-match-data
+    (let ((info (and (fboundp 'jka-compr-get-compression-info)
+                     (jka-compr-get-compression-info file))))
+      (cond
+       (info
+        (if (jka-compr-info-strip-extension info)
+            (substring file 0 (string-match (jka-compr-info-regexp info)
+                                            (file-name-sans-versions file)))
+          file))
+       ;; Legacy .bz has an auto-coding entry but no built-in handler.
+       ((or (string-suffix-p ".gz" file) (string-suffix-p ".bz" file))
+        (file-name-sans-extension file))
+       (t file)))))
+
+(defun files--select-save-coding (forced)
+  "Select once for the logical file, before any staging name exists."
+  (let ((local buffer-file-coding-system))
+    (if (or (and forced (not coding-system-require-warning))
+            (not (functionp select-safe-coding-system-function)))
+        (or forced local)
+      (let ((buffer-file-coding-system-explicit (cons nil local)))
+        (save-excursion
+          (funcall select-safe-coding-system-function
+                   (point-min) (point-max) (if forced (list t forced) local) nil
+                   (files--save-coding-name buffer-file-name)))))))
+
+(defun files--save-coding-error (err)
+  "Locate the character refused by the file encoder in ERR.
+The encoder can preserve raw bytes that `unencodable-char-position'
+would flag before the character it actually refused."
+  (let ((message (error-message-string err)) (case-fold-search nil))
+    (save-match-data
+      (when (string-match
+             "\\`Coding system [^ ]+ cannot encode \\(?:\\(?:‘.’ (\\)?U[+]\\|the character #x\\)\\([[:xdigit:]]+\\)"
+             message)
+        (let ((char (string-to-number (match-string 1 message) 16)))
+          (save-excursion
+            (goto-char (point-min))
+            (when (and (< char #x3fff80) (search-forward (char-to-string char) nil t))
+              (user-error "%s.  See position %d and use set-buffer-file-coding-system"
+                          message (1- (point))))))))
+    (signal (car err) (cdr err))))
+
+(defun files--settle-save-coding (forced &optional locked)
+  "Remember a choice for this text only.  Return its coding system.
+After a lock callback, return the resolved coding including its EOL."
+  (save-restriction
+    (widen)
+    (let* ((tick (buffer-chars-modified-tick))
+           (coding (files--select-save-coding forced))
+           (record (list (current-buffer) tick coding forced))
+           (last-coding-system-used nil))
+      (unless (= tick (buffer-chars-modified-tick))
+        (error "Buffer changed while selecting its coding system"))
+      ;; Only publish the record to the writer after the dry run succeeds.
+      (when (or locked
+                (not (or (memq (coding-system-base coding) '(utf-8 utf-8-with-signature))
+                         (eq (coding-system-type coding) 'raw-text))))
+        (widen)
+        (let ((files--save-coding record))
+          (condition-case err
+              (romacs--write-region-bytes nil nil buffer-file-name nil t)
+            (error (files--save-coding-error err)))))
+      (setq files--save-coding record)
+      (or last-coding-system-used coding))))
+
+(defun files--refresh-save-coding (locked)
+  "Choose again after an edit during backup or locking."
+  (let ((forced (nth 3 files--save-coding)))
+    (setq files--save-coding nil)
+    (files--settle-save-coding forced locked)))
+
 (defun basic-save-buffer-1 ()
-  (prog1
-      (if save-buffer-coding-system
-	  (let ((coding-system-for-write save-buffer-coding-system))
-	    (basic-save-buffer-2))
-	(basic-save-buffer-2))
-    (if buffer-file-coding-system-explicit
-	(setcar buffer-file-coding-system-explicit last-coding-system-used))))
+  (let* ((forced (or save-buffer-coding-system coding-system-for-write))
+         ;; EPA reads the override itself.  Other saves keep it buffer-specific.
+         (encrypted (string-suffix-p ".gpg" buffer-file-name))
+         (coding-system-for-write (and encrypted forced))
+         (files--save-coding nil))
+    (unwind-protect
+        (progn
+          (unless encrypted
+            (cond ((files--check-save-coding-p forced) (files--settle-save-coding forced))
+                  (forced (setq files--save-coding (list (current-buffer) nil forced)))))
+          (prog1 (basic-save-buffer-2)
+            (when buffer-file-coding-system-explicit
+              (setcar buffer-file-coding-system-explicit last-coding-system-used))))
+      (setq files--save-coding nil))))
 
 (declare-function romacs-save-by-rename "romacs-save" (modes))
 

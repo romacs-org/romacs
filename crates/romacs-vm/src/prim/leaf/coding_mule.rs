@@ -163,6 +163,11 @@ impl IsoState {
     fn invoked(&self, plane: usize) -> Option<usize> {
         self.designation[self.invocation[plane]?].id()
     }
+    /// Whether a reader of this system can know that charset ID was meant: it
+    /// starts out with it, or it follows designation escapes.
+    fn can_reach(&self, id: usize) -> bool {
+        self.flags & DESIGNATION != 0 || self.initial.contains(&Designation::Charset(id))
+    }
     fn request(&self, id: usize) -> Option<usize> {
         self.safe.get(id).copied().filter(|&r| r < 4).map(usize::from)
     }

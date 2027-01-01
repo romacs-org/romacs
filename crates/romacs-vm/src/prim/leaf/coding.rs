@@ -13,6 +13,7 @@ mod define;
 mod detect;
 mod raw;
 mod registry;
+mod strict;
 mod tokens;
 mod utf8;
 
@@ -20,6 +21,7 @@ use category::CATEGORY_UTF_16_AUTO;
 pub(super) use category::{CATEGORY_RAW_TEXT, CATEGORY_SYSTEMS, CATEGORY_UTF_8_AUTO, CATEGORY_UTF_8_NOSIG, PRIORITIES};
 pub(super) use charset::Runs;
 use raw::{coding_eol_bytes, decode_raw_bytes};
+use strict::Unencodable;
 use tokens::{coding_decode_eol, coding_decoded_bytes, coding_encode_eol, coding_eol, coding_source_tokens};
 use utf8::{coding_encode_unibyte, coding_utf8_tokens, decode_utf8_plain_fast};
 
@@ -99,11 +101,12 @@ pub(super) struct Pass {
     stop: crate::quit::NativeStop,
     stopped: bool,
     pub(super) stream: Option<coding_safe::StreamPass>,
+    unencodable: Unencodable,
 }
 
 impl Pass {
     pub(super) fn new(stop: crate::quit::NativeStop) -> Self {
-        Self { stop, stopped: false, stream: None }
+        Self { stop, stopped: false, stream: None, unencodable: Unencodable::Substitute }
     }
 
     /// Whether the pass goes on past this chunk.
@@ -230,11 +233,11 @@ impl Leaf<'_> {
     ) -> R<(Value, Option<coding_safe::StreamPass>)> {
         let last = self.intern("last-coding-system-used");
         let stop = if source.bytes.len() > CHUNK { self.native_stop() } else { crate::quit::NativeStop::never() };
-        let mut pass = Pass { stop, stopped: false, stream };
+        let mut pass = Pass { stream, ..Pass::new(stop) };
         loop {
             match self.coding_convert(system, source, encode, &mut pass)? {
                 Conversion::Detected(found) => { system = self.string_coding(found, buffer)?; pass.stream = stream; }
-                Conversion::Stopped => { self.native_poll()?; pass = Pass { stop: crate::quit::NativeStop::never(), stopped: false, stream }; }
+                Conversion::Stopped => { self.native_poll()?; pass = Pass { stream, ..Pass::new(crate::quit::NativeStop::never()) }; }
                 Conversion::Complete { coding, bytes, multibyte, runs, measured } => {
                     let result = self.coding_result_string(bytes, multibyte, runs, measured)?;
                     self.store_variable(last, coding)?;
@@ -600,8 +603,7 @@ impl Leaf<'_> {
     fn coding_encode_utf16(&mut self, attrs: Value, bom: Value, tokens: &[CodingToken], mode: usize, bytes: &mut Vec<u8>, pass: &mut Pass) -> R<()> {
         let big = self.vector_get(attrs, Value::expect_fixnum(25))? == self.intern("big");
         let default = self.coding_replacement(attrs)?;
-        coding_safe::encode_utf16_tokens(tokens, (big, default, bom != Value::NIL), mode, bytes, pass);
-        Ok(())
+        coding_safe::encode_utf16_tokens(tokens, (big, default, bom != Value::NIL), mode, bytes, pass)
     }
 
     /// Select a system for undecided input or a Unicode BOM pair, and
