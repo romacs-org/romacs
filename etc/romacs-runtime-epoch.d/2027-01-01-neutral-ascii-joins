@@ -1,0 +1,1 @@
+ASCII text no longer widens high bytes in concat, mapconcat, format, replace-match or string-replace.

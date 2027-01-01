@@ -1,10 +1,9 @@
 ;;; romacs-raw-bytes-tests.el --- Raw bytes in multibyte buffers -*- lexical-binding: t; -*-
 
 ;; GNU's eight-bit characters (#x3FFF80..#x3FFFFF) in multibyte buffers
-;; (ledger/divergences VM2-RAWTEXT1, VM2-BUFNAME-RAW1).  Every
-;; expected value below is pinned GNU Emacs 32.0.50's answer to the same
-;; form (2026-10-30); the file passes under GNU itself:
-;;   emacs -Q --batch -l romacs-raw-bytes-tests.el -f ert-run-tests-batch-and-exit
+;; (ledger/divergences VM2-RAWTEXT1, VM2-BUFNAME-RAW1).  Buffer behavior follows
+;; GNU Emacs 32.0.50 (2026-10-30).  Romacs keeps high bytes unibyte when
+;; joined with ASCII text, including in format and format-message.
 
 (require 'ert)
 
@@ -188,11 +187,13 @@ multibyte, so expectations compare against this."
         (should-not (multibyte-string-p text)))
       (should (equal (funcall formatter "%c" ?é) "é"))
       (let ((text (funcall formatter template raw)))
-        (should (equal (vconcat text) [97 32 4194281]))
+        (should-not (multibyte-string-p text))
+        (should (equal (vconcat text) [97 32 233]))
         (should (eq (get-text-property 2 'face text) 'bold)))
       (should (multibyte-string-p (funcall formatter (rb "%d") 1)))
       (let ((text (funcall formatter "%s%s" raw (propertize (rb "a") 'face 'italic))))
-        (should (equal (vconcat text) [4194281 97]))
+        (should-not (multibyte-string-p text))
+        (should (equal (vconcat text) [233 97]))
         (should (eq (get-text-property 0 'face text) 'bold))
         (should (eq (get-text-property 1 'face text) 'italic))))
     (let ((text-quoting-style 'curve))
@@ -239,15 +240,15 @@ the file whose name has those bytes."
     (unwind-protect
         (progn
           (with-temp-file raw (insert "raw name\n"))
-          (should (equal (directory-files dir nil "txt") (list (concat raw-bytes-test-e9 "x.txt"))))
+          (should (equal (directory-files dir nil "txt") (list (rb "\351x.txt"))))
           (should (file-exists-p raw))
           (should (= (file-attribute-size (file-attributes raw)) 9))
           (should (equal (with-temp-buffer (insert-file-contents raw) (buffer-string)) "raw name\n"))
           (should (equal (file-name-all-completions (string #x3fffe9) dir)
-                         (list (concat raw-bytes-test-e9 "x.txt"))))
+                         (list (rb "\351x.txt"))))
           (rename-file raw (concat (file-name-as-directory dir) "renamed-" raw-bytes-test-e9 ".txt"))
           (should (equal (directory-files dir nil "txt")
-                         (list (concat "renamed-" raw-bytes-test-e9 ".txt")))))
+                         (list (rb "renamed-\351.txt")))))
       (delete-directory dir t))))
 
 (provide 'romacs-raw-bytes-tests)

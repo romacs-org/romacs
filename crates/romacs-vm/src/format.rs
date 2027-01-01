@@ -5,6 +5,7 @@ mod properties;
 mod spec;
 
 use crate::{Result, Value, Vm, lstring, numbers::bignum_ops::NumRef};
+use crate::prim::prims::concat::JoinKind;
 use output::Output;
 use spec::FormatSpec;
 
@@ -95,7 +96,14 @@ impl Vm {
 
     fn write_field(&mut self, out: &mut Output, spec: &FormatSpec, value: Value) -> Result<()> {
         let string = self.str_view(value);
-        out.multibyte |= string.is_some_and(|s| s.is_multibyte());
+        if let Some(view) = string && view.is_multibyte() {
+            // A precision may hide the character that required text.
+            out.note(if spec.counts_columns() && view.len() != view.bytes().len() {
+                JoinKind::of(view.bytes(), true)
+            } else {
+                JoinKind::AsciiText
+            });
+        }
         if spec.conversion == 's' && let Some(view) = string {
             let styled = self.format_style(value).map(|_| value);
             let raw = !view.is_multibyte();
@@ -108,26 +116,28 @@ impl Vm {
             }
             return Ok(());
         }
-        let (field, multibyte) = match spec.conversion {
+        let (field, kind) = match spec.conversion {
             'c' => self.character_field(spec, value)?,
             's' | 'S' => self.printed_field(spec, value)?,
-            _ => (self.numeric_field(spec, value)?.into_bytes(), false),
+            _ => (self.numeric_field(spec, value)?.into_bytes(), JoinKind::Ascii),
         };
-        out.append_field(field, multibyte);
+        out.append_field(field, kind);
         Ok(())
     }
 
-    fn character_field(&mut self, spec: &FormatSpec, value: Value) -> Result<(Vec<u8>, bool)> {
+    fn character_field(&mut self, spec: &FormatSpec, value: Value) -> Result<(Vec<u8>, JoinKind)> {
         let n = value.integer_value().ok_or(WRONG_ARGUMENT)?;
         let code = u32::try_from(n).ok().filter(|&c| c <= lstring::MAX_CHAR)
             .ok_or("format character out of range")?;
         let mut encoded = [0; 5];
         let len = lstring::char_string(code, &mut encoded);
         let rule = spec.counts_columns().then(|| self.width_rule()).transpose()?;
-        Ok((spec.character(encoded[..len].to_vec(), code, rule.as_ref()), len > 1))
+        let bytes = &encoded[..len];
+        let kind = JoinKind::encoded(bytes);
+        Ok((spec.character(bytes.to_vec(), code, rule.as_ref()), kind))
     }
 
-    fn printed_field(&mut self, spec: &FormatSpec, value: Value) -> Result<(Vec<u8>, bool)> {
+    fn printed_field(&mut self, spec: &FormatSpec, value: Value) -> Result<(Vec<u8>, JoinKind)> {
         // %s of a symbol is its name even with print-gensym enabled.
         let name = (spec.conversion == 's').then(|| self.sympos_bare(value).index_if(7))
             .flatten().and_then(|i| self.symbol_names.get(i.checked_sub(1)?)).cloned();
@@ -137,8 +147,8 @@ impl Vm {
         };
         let bytes = crate::symkey::to_internal(&printed).unwrap_or_else(|| printed.into_bytes());
         let rule = spec.counts_columns().then(|| self.width_rule()).transpose()?;
-        let multibyte = !bytes.is_ascii();
-        Ok((spec.text(bytes, true, rule.as_ref()), multibyte))
+        let kind = JoinKind::encoded(&bytes);
+        Ok((spec.text(bytes, true, rule.as_ref()), kind))
     }
 
     fn numeric_field(&self, spec: &FormatSpec, value: Value) -> Result<String> {

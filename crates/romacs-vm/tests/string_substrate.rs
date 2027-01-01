@@ -25,9 +25,14 @@ fn p1a_conversions() { assert_eq!(printed("(list (aref (string-to-multibyte (uni
 #[test]
 fn p1a_as_multibyte() { assert_eq!(printed("(let ((s (string-as-multibyte (unibyte-string 255)))) (list (aref s 0) (string-bytes s) (string-as-unibyte s)))"), "(4194303 2 \"\\377\")"); }
 
-// GNU: (nil t t t)
 #[test]
-fn p1a_equal() { assert_eq!(printed("(list (equal (unibyte-string 255) (string-to-multibyte (unibyte-string 255))) (equal \"abc\" (string-to-multibyte \"abc\")) (string-equal \"abc\" (string-to-multibyte \"abc\")) (= (sxhash \"abc\") (sxhash (string-to-multibyte \"abc\"))))"), "(nil t t t)"); }
+fn p1a_equal() {
+    assert_eq!(printed(r#"(let ((a (unibyte-string 255 ?b ?c)) (m (string-to-multibyte "abc")))
+      (aset a 0 ?a)
+      (list (equal (unibyte-string 255) (string-to-multibyte (unibyte-string 255)))
+            (equal a m) (string-equal a m) (= (sxhash a) (sxhash m))
+            (eq (intern a) (intern m))))"#), "(nil t t t t)");
+}
 
 // GNU: (3 4194303 2 1114112 t nil)
 #[test]
