@@ -459,11 +459,6 @@ what decides where an instance keeps each slot."
                ('defvar-keymap (plist-get (cddr form) :doc)))))
     (and (stringp doc) doc)))
 
-(defun romacs-lint--operation-p (form)
-  "Whether FORM declares an operation."
-  (and (memq (car-safe form) '(defun cl-defun)) (proper-list-p form)
-       (assq 'operation (cdr (assq 'declare (cdddr form))))))
-
 (defun romacs-lint--undocumented (form)
   "What public definition top-level FORM makes with no docstring, or nil.
 Public is a name with no `--', or a command, which M-x offers whatever
@@ -475,7 +470,7 @@ file loads) needs no second docstring."
     (and (symbolp name) name
          (not (and (memq (car form) '(defvar defvar-local)) (null (cddr form))))
          (or (not (string-search "--" (symbol-name name))) (romacs-lint-modules-command-p form))
-         (not (or (romacs-lint--docstring form) (romacs-lint--operation-p form)))
+         (not (or (romacs-lint--docstring form) (romacs-lint-modules-operations form)))
          (not (and variable (get name 'variable-documentation)))
          name)))
 
@@ -666,23 +661,13 @@ functions and own definitions."
                ((equal cookie "nil")
                 (list 1 'warning "lexical-binding: nil asks for dynamic binding, which nothing else here uses; fix: set it to t and `defvar' the variables callees read"))))))
 
-(defun romacs-lint--operations (entries text)
-  "Check ENTRIES in TEXT for operation autoload cookies and help."
-  (let (lines issues)
-    (pcase-dolist (`(,line . ,form) entries)
-      (when (romacs-lint--operation-p form)
-        (when (string-blank-p (or (romacs-lint--docstring form) ""))
-          (push (list line 'warning (format "[operation-docstring] %s: add a docstring for tool help" (cadr form))) issues))
-        (unless lines (setq lines (vconcat (split-string text "\n"))))
-        (unless (and (> line 1) (string-match-p "^;;;###autoload[ \t]*$" (aref lines (- line 2))))
-          (push (list line 'warning (format "[operation-autoload] %s: put ;;;###autoload directly above the defun" (cadr form))) issues))))
-    issues))
-
 (defun romacs-lint--source-findings (forms text root file special)
   "Check FILE's unexpanded FORMS and TEXT under ROOT with SPECIAL variables."
-  (let ((flat (romacs-lint-modules-flatten forms)))
-    (append (romacs-lint-modules-source-findings forms)
-            (romacs-lint--operations flat text)
+  (let ((flat (romacs-lint-modules-flatten forms)) issues)
+    (romacs-lint-modules-check-operations
+     flat text (lambda (line rule level _name message)
+                 (push (list line (intern level) (format "[%s] %s" rule message)) issues)))
+    (append (romacs-lint-modules-source-findings forms) issues
             (romacs-lint-own-stubs flat text root file)
             (romacs-lint-reach-findings flat)
             (romacs-lint-match-findings flat)

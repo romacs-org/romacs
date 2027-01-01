@@ -50,7 +50,7 @@ Each function's `operation' property describes its action.  Newer names win.")
       (apply #'operation--expand function arglist clause)
     (error (macroexp-warn-and-return (error-message-string err) `(operation-declare ',function nil)))))
 
-(defun operation--expand (function arglist subject &rest spec)
+(defun operation--expand (function arglist &optional subject &rest spec)
   "Expand FUNCTION's declaration for SUBJECT, checking SPEC against ARGLIST."
   (let* ((args (take-while #'consp spec)) (spec (nthcdr (length args) spec))
          (required (take-while (lambda (arg) (not (eq arg '&optional))) arglist))

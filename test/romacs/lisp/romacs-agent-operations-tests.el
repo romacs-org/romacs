@@ -7,9 +7,10 @@
 (require 'ert)
 (require 'ert-x)
 (require 'loaddefs-gen)
+(require 'romacs-bundled-autoloads)
 (require 'romacs-agent-test-state)
 (require 'romacs-agent-tools)
-(require 'romacs-lint)
+(require 'romacs-lint-snippet)
 
 (ert-deftest romacs-agent-operations-restricted-action-cannot-leak-or-run ()
   "Adding an operation after startup updates the tool and both access modes."
@@ -141,6 +142,38 @@
             (should (equal (gethash "text" (aref (gethash "content" reply) 0)) expected))))
         (should (equal help (gethash "description" (aref (romacs-mcp--tool-list) 0))))))))
 
+(ert-deftest romacs-agent-operations-scan-keeps-the-autoload-after-a-typo ()
+  (ert-with-temp-file file :suffix ".el"
+    :text ";;;###autoload
+(defun probe-broken (id) \"Read ID.\" (declare (operation probe (id strng))) id)
+;;;###autoload
+(defun probe-next () \"Next.\" (declare (operation probe)) t)"
+    (let ((operations nil))
+      (mapc #'eval (romacs-bundled-autoloads--forms (file-name-directory file) (list file)))
+      (should (autoloadp (symbol-function 'probe-next)))
+      (should (equal operations '(probe-next))))))
+
+(ert-deftest romacs-agent-operations-lint-names-actions-lost-to-bad-clauses ()
+  (pcase-dolist (`(,args ,clause ,reason)
+                 '((nil (operation bad/name) "subject")
+                   (nil (operation "k") "subject")
+                   ((id) (operation k (id strng)) "strng")
+                   (nil (operation k :read t) ":read")
+                   (nil (operation k :reads) ":reads")
+                   (nil (operation k :wait #'ask) ":wait")
+                   ((id) (operation k (x string)) "match")
+                   (nil (operation) "subject")))
+    (let* ((text (format ";;;###autoload\n(defun k-show %S \"Show.\"\n  (declare %S) nil)" args clause))
+           (hits (romacs-lint--source-findings (car (romacs-lint-read text)) text nil "sample.el" nil))
+           (draft (seq-find (lambda (item) (equal (plist-get item :rule) "operation-clause"))
+                            (plist-get (romacs-lint-code text) :findings))))
+      (ert-info (text)
+        (should (equal (plist-get draft :symbol) "k-show"))
+        (should (string-search "k-show" (plist-get draft :message)))
+        (should (string-search reason (plist-get draft :message)))
+        (should (= (plist-get draft :line) 2))
+        (should (equal hits (list (list 2 'error (concat "[operation-clause] " (plist-get draft :message))))))))))
+
 (ert-deftest romacs-agent-operations-lint-requires-cookie-and-docstring ()
   (let* ((text ";;;###autoload
 (defun k-ok () \"OK.\" (declare (operation k)) nil)
@@ -151,6 +184,9 @@
 (defun k-plain () nil)")
          (hits (romacs-lint--source-findings (car (romacs-lint-read text)) text nil "sample.el" nil)))
     (should (= (length hits) 4))
+    (let ((draft (plist-get (romacs-lint-code text) :findings)))
+      (dolist (rule '("operation-autoload" "operation-docstring"))
+        (should (= 2 (seq-count (lambda (item) (equal rule (plist-get item :rule))) draft)))))
     (dolist (name '("k-late" "k-other"))
       (dolist (what '(";;;###autoload" "docstring"))
         (should (seq-some (lambda (hit) (and (string-search name (caddr hit))
