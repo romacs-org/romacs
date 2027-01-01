@@ -120,8 +120,9 @@ fn quiet(cx: &mut Leaf<'_>, changed: Value, command: bool, undo_list: Value) -> 
 /// `romacs--command-execute` and `command-execute` when they would only
 /// clear `debug-on-next-call` and move the (nil) prefix argument, then call
 /// `call-interactively` on `this-command`: a symbol with no prefix
-/// argument, no delete-selection action, not disabled, not obsolete, and
-/// no keyboard macro or autoload behind it. The writes made here; true
+/// argument, no delete-selection action nor selection of bytes that it may
+/// have to replace itself, not disabled, not obsolete, and no keyboard
+/// macro or autoload behind it. The writes made here; true
 /// when the caller is to call `call-interactively` on `this-command`.
 pub(super) fn execute(vm: &mut Vm) -> Done<bool> {
     const FUNCTIONS: [Known; 2] = [Known::RomacsCommandExecute, Known::CommandExecute];
@@ -135,12 +136,14 @@ pub(super) fn execute(vm: &mut Vm) -> Done<bool> {
     // none is while `mark-active' is nil (romacs-editing.el).
     let selection = selection && !(vm.original_function(Known::UseRegionP) && vm.original_function(Known::RegionActiveP)
         && get(vm, Known::MarkActive) == Value::NIL);
+    let marked = get(vm, Known::MarkActive) != Value::NIL;
     let command = get(vm, Known::ThisCommand);
     let properties = [Known::DeleteSelection, Known::Disabled, Known::ByteObsoleteInfo].map(|name| vm.known_symbol(name));
     let autoload = vm.known_symbol(Known::Autoload);
     let plain = {
-        let cx = Leaf::new(vm);
-        plain_command(&cx, command, properties, selection, autoload)
+        let mut cx = Leaf::new(vm);
+        let text = if marked { cx.buffer_multibyte() } else { Ok(true) };
+        text.and_then(|text| Ok(text && plain_command(&cx, command, properties, selection, autoload)?))
     };
     match plain {
         Ok(false) => Ok(false),
@@ -160,7 +163,6 @@ pub(super) fn execute(vm: &mut Vm) -> Done<bool> {
 fn plain_command(cx: &Leaf<'_>, command: Value, [selection_key, disabled, obsolete]: [Value; 3], selection: bool, autoload: Value)
     -> Result<bool, Fault> {
     if command == Value::NIL || !cx.is_symbol(command) { return Ok(false); }
-    if selection && property(cx, command, selection_key)? != Value::NIL { return Ok(false); }
     if property(cx, command, disabled)? != Value::NIL || property(cx, command, obsolete)? != Value::NIL { return Ok(false); }
     // `indirect-function', then a function called as one: no autoload, and
     // no keyboard macro or other array. A void one, nil,
@@ -168,6 +170,8 @@ fn plain_command(cx: &Leaf<'_>, command: Value, [selection_key, disabled, obsole
     let mut function = command;
     for _ in 0..=cx.list_limit() {
         if function == Value::NIL || !cx.is_symbol(function) { break; }
+        // As `function-get' finds it: an alias has its command's.
+        if selection && property(cx, function, selection_key)? != Value::NIL { return Ok(false); }
         function = cx.symbol_function(function)?;
     }
     if cx.pair(function).is_some_and(|(head, _)| head == autoload) { return Ok(false); }

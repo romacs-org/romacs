@@ -1,0 +1,1 @@
+self-insert-command and insert-char read the claim to a selection of bytes in romacs--selection-claim, which romacs--command-execute has the command loop bind.

@@ -143,6 +143,7 @@ This regular expression matches these groups:
 1 : the priority cookie, e.g. \"[#A]\"
 2 : the value of the priority cookie, e.g. \"A\".")
 
+(declare-function romacs--check-replacement "prims/insdel.rs" (source))
 (declare-function calendar-check-holidays "holidays" (date))
 (declare-function cdlatex-environment "ext:cdlatex" (environment item))
 (declare-function cdlatex-math-symbol "ext:cdlatex")
@@ -7382,6 +7383,8 @@ When REMOVE is non-nil, remove the subtree from the clipboard."
     (user-error
      (substitute-command-keys
       "The kill is not a (set of) tree(s).  Use `\\[yank]' to yank anyway")))
+  ;; Before a level indicator goes: a byte buffer may refuse the tree.
+  (romacs--check-replacement tree)
   (org-with-limited-levels
    (org-fold-core-ignore-fragility-checks
      (let* ((visp (not (org-invisible-p)))
@@ -16886,6 +16889,8 @@ overwritten, and the table is not marked as requiring realignment."
 	  (call-interactively 'org-self-insert-command)))))
    ((and
      (= N 1)
+     ;; A byte buffer may refuse the character: change nothing before that.
+     enable-multibyte-characters
      (not (org-region-active-p))
      (org--table-line-p)
      (org-at-table-p)
@@ -16997,6 +17002,10 @@ Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
 (put 'org-delete-char 'delete-selection 'supersede)
 (put 'org-delete-backward-char 'delete-selection 'supersede)
 (put 'org-yank 'delete-selection 'yank)
+;; What these call replaces a selection of bytes, once it has checked the text.
+(put 'org-self-insert-command 'replaces-selection 'self-insert-command)
+(put 'orgtbl-self-insert-command 'replaces-selection 'self-insert-command)
+(put 'org-yank 'replaces-selection 'yank)
 (put 'org-return 'delete-selection t)
 
 ;; Make `flyspell-mode' delay after some commands
@@ -21086,12 +21095,14 @@ plainly yank the text as it is.
 
 This function implements the behavior described in the `org-yank'
 documentation.  However, it has been generalized to work for any
-interactive command with similar behavior."
+interactive command with similar behavior.  A byte buffer may refuse the
+kill, which only COMMAND finds out before it changes anything, so that it
+does all there."
 
   ;; pretend to be command COMMAND
   (setq this-command command)
 
-  (if arg
+  (if (or arg (not enable-multibyte-characters))
       (call-interactively command)
 
     (let ((subtreep ; is kill a subtree, and the yank position appropriate?
