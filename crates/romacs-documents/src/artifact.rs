@@ -1,21 +1,23 @@
-//! Private copies for document generations. A generation holds one engine
-//! lease. A display or question takes another, including on deferred opens.
-//! Reaping only considers inodes named by our own private directory.
+//! Private copies for document generations, in a directory of this session's
+//! own. Leaving removes that directory whole, half-made copies included.
+//! Its lock tells the next session whether one left by a crash is in use.
 
 use std::fs::{self, File, Metadata};
-use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use tempfile::{NamedTempFile, TempPath};
+
+use crate::registry::Source;
 use crate::{DocId, Engine, Error, Lease};
 
+/// A private file, removed with its last reader.
 pub(crate) struct Artifact {
-    path: PathBuf,
-    file: File,
-}
-
-fn identity(m: &Metadata) -> (u64, u64) {
-    (m.dev(), m.ino())
+    pub(crate) path: TempPath,
+    /// The edition on disk this clones, so reopening that finds it warm.
+    /// None for a full copy, which takes its own room and goes at once.
+    pub(crate) clone_of: Option<Source>,
 }
 
 /// The same evidence guards a copy and identifies a warm engine handle.
@@ -30,7 +32,7 @@ pub(crate) struct Revision {
 impl From<&Metadata> for Revision {
     fn from(m: &Metadata) -> Self {
         Self {
-            inode: identity(m),
+            inode: (m.dev(), m.ino()),
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
             changed: (m.ctime(), m.ctime_nsec()),
@@ -38,23 +40,63 @@ impl From<&Metadata> for Revision {
     }
 }
 
-fn private_name(m: &Metadata) -> String {
-    format!("view-{}.pdf", m.ino())
+/// Only a locked session writes the marker that lets another session
+/// reap it. A lock error during reaping means leave it alone.
+pub(crate) struct Session {
+    dir: PathBuf,
+    lock: File,
 }
 
-impl Drop for Artifact {
+const MARKER: &[u8] = b"Romacs PDF cache\n";
+
+impl Drop for Session {
     fn drop(&mut self) {
-        self.unlink();
+        if self.owns_directory() {
+            // Revoke the name before scanning. A worker that already got
+            // the directory can no longer create a file behind the scan.
+            let closing = self.dir.with_extension("closing");
+            if fs::rename(&self.dir, &closing).is_ok() {
+                remove_session(&closing);
+            } else {
+                remove_session(&self.dir);
+            }
+        }
     }
 }
 
-impl Artifact {
-    pub(crate) fn unlink(&self) {
-        if let (Ok(here), Ok(ours)) = (self.path.symlink_metadata(), self.file.metadata())
-            && identity(&here) == identity(&ours)
+impl Session {
+    fn start(root: &Path) -> io::Result<Self> {
+        reap(root)?;
+        let fresh = tempfile::Builder::new()
+            .prefix("session-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(root)?;
+        let mut lock = File::options()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(fresh.path().join("lock"))?;
+        lock.try_lock().map_err(io::Error::other)?;
+        lock.write_all(MARKER)?;
+        Ok(Self { dir: fresh.keep(), lock })
+    }
+
+    fn owns_directory(&self) -> bool {
+        let path = self.dir.join("lock");
+        self.lock.metadata().is_ok_and(|held| {
+            path.symlink_metadata()
+                .is_ok_and(|named| (held.dev(), held.ino()) == (named.dev(), named.ino()))
+        })
+    }
+
+    pub(crate) fn for_copy(session: &mut Option<Self>) -> io::Result<PathBuf> {
+        if let Some(current) = session
+            && current.owns_directory()
         {
-            let _ = fs::remove_file(&self.path);
+            return Ok(current.dir.clone());
         }
+        let new = Self::start(&directory()?)?;
+        Ok(session.insert(new).dir.clone())
     }
 }
 
@@ -79,122 +121,126 @@ fn private_directory(dir: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(dir)
 }
 
-pub(crate) fn reap(dir: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(dir)?.flatten() {
-        let path = entry.path();
-        if let Ok(meta) = path.symlink_metadata()
-            && meta.is_file()
-            && meta.nlink() == 1
-            && entry.file_name() == private_name(&meta).as_str()
-            && let Ok(file) = File::open(&path)
-            && file.try_lock().is_ok()
-            && file
-                .metadata()
-                .is_ok_and(|m| identity(&m) == identity(&meta))
+/// Only remove our files. Keep the lock until the last copy has gone,
+/// so a session killed during cleanup can still be reaped.
+fn remove_session(dir: &Path) {
+    let Ok(files) = fs::read_dir(dir) else { return };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("copy-")
+            && name.ends_with(".pdf")
+            && fs::remove_file(file.path()).is_err()
         {
-            drop(Artifact { path, file });
+            return;
+        }
+    }
+    let _ = fs::remove_file(dir.join("lock"));
+    let _ = fs::remove_dir(dir);
+}
+
+fn reap(root: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(root)?.flatten() {
+        let dir = entry.path();
+        let mut marker = [0; MARKER.len()];
+        if entry.file_name().to_string_lossy().starts_with("session-")
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+            && dir
+                .join("lock")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+            && let Ok(mut lock) = File::options()
+                .read(true)
+                .write(true)
+                .open(dir.join("lock"))
+            && lock.try_lock().is_ok()
+            && lock.read_exact(&mut marker).is_ok()
+            && marker == MARKER
+        {
+            remove_session(&dir);
         }
     }
     Ok(())
 }
 
-fn copy_file(source: &mut File, dir: &Path) -> io::Result<Artifact> {
-    let mut copy = pending_copy(dir)?;
-    io::copy(source, &mut copy.file)?;
+fn private_file() -> tempfile::Builder<'static, 'static> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("copy-").suffix(".pdf");
+    builder
+}
+
+fn copy_file(source: &mut File, dir: &Path) -> io::Result<NamedTempFile> {
+    // The final name exists before the first byte. No link or rename
+    // after copying, even when the kernel can share the extents.
+    let mut copy = private_file().tempfile_in(dir)?;
+    io::copy(source, copy.as_file_mut())?;
     Ok(copy)
-}
-
-// Keep a long copy unnamed through validation. Process exit closes the
-// descriptor even when the worker is still inside copy_file_range.
-fn pending_copy(dir: &Path) -> io::Result<Artifact> {
-    #[cfg(target_os = "linux")]
-    {
-        use rustix::fs::{Mode, OFlags, open};
-        let flags = OFlags::TMPFILE | OFlags::RDWR | OFlags::CLOEXEC;
-        if let Ok(fd) = open(dir, flags, Mode::RUSR | Mode::WUSR) {
-            let file = File::from(fd);
-            file.try_lock().map_err(io::Error::other)?;
-            return Ok(Artifact { path: PathBuf::new(), file });
-        }
-    }
-    Artifact::create(dir, private_file)
-}
-
-fn private_file(path: &Path) -> io::Result<File> {
-    File::options()
-        .create_new(true)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(path)
 }
 
 // No byte-copy fallback on an ordinary visit, even across filesystems.
 #[cfg(target_os = "linux")]
-fn clone_file(source: &mut File, dir: &Path) -> io::Result<Artifact> {
-    let copy = Artifact::create(dir, private_file)?;
-    rustix::fs::ioctl_ficlone(&copy.file, source)?;
+fn clone_file(source: &mut File, dir: &Path) -> io::Result<NamedTempFile> {
+    let copy = private_file().tempfile_in(dir)?;
+    rustix::fs::ioctl_ficlone(copy.as_file(), source)?;
     Ok(copy)
 }
 
 #[cfg(target_os = "macos")]
-fn clone_file(source: &mut File, dir: &Path) -> io::Result<Artifact> {
+fn clone_file(source: &mut File, dir: &Path) -> io::Result<NamedTempFile> {
     use rustix::fs::{CWD, CloneFlags, fclonefileat};
-    use std::os::unix::fs::PermissionsExt;
-    Artifact::create(dir, |path| {
-        fclonefileat(source, CWD, path, CloneFlags::empty())?;
-        let result = fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .and_then(|()| File::open(path));
-        if result.is_err() {
-            let _ = fs::remove_file(path);
-        }
-        result
-    })
+    let copy = private_file().make_in(dir, |path| {
+        fclonefileat(&*source, CWD, path, CloneFlags::empty())?;
+        File::open(path)
+    })?;
+    copy.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))?;
+    Ok(copy)
 }
 
-type Capture = fn(&mut File, &Path) -> io::Result<Artifact>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Make {
+    Clone,
+    Copy,
+}
+
+impl Make {
+    fn file(self, source: &mut File, dir: &Path) -> io::Result<NamedTempFile> {
+        match self {
+            Make::Copy => copy_file(source, dir),
+            Make::Clone => clone_file(source, dir),
+        }
+    }
+}
 
 impl Artifact {
-    fn create(dir: &Path, create: impl FnOnce(&Path) -> io::Result<File>) -> io::Result<Self> {
-        let token = std::thread::current().id();
-        let path = dir.join(format!("new-{}-{token:?}", std::process::id()));
-        let file = create(&path)?;
-        let mut artifact = Self { path, file };
-        artifact.file.try_lock().map_err(io::Error::other)?;
-        let name = dir.join(private_name(&artifact.file.metadata()?));
-        fs::hard_link(&artifact.path, &name)?;
-        fs::remove_file(&artifact.path)?;
-        artifact.path = name;
-        Ok(artifact)
-    }
-
+    /// `path`'s bytes in `dir`, and the revision of `path` they are.
     fn capture(
         path: &Path,
         dir: &Path,
-        copy: impl FnOnce(&mut File, &Path) -> io::Result<Self>,
-    ) -> io::Result<Self> {
+        copy: impl FnOnce(&mut File, &Path) -> io::Result<NamedTempFile>,
+    ) -> io::Result<(Self, Revision)> {
         let mut source = File::open(path)?;
         let before = source.metadata()?;
         if !before.is_file() {
             return Err(io::Error::other("Expected a regular PDF file"));
         }
-        let mut artifact = copy(&mut source, dir)?;
-        let count = artifact.file.metadata()?.len();
+        let (mut copied, file) = copy(&mut source, dir)?.into_parts();
+        let count = copied.metadata()?.len();
+        let revision = Revision::from(&before);
         if count != before.len()
-            || Revision::from(&before) != Revision::from(&path.metadata()?)
-            || Revision::from(&before) != Revision::from(&source.metadata()?)
+            || revision != Revision::from(&path.metadata()?)
+            || revision != Revision::from(&source.metadata()?)
         {
             return Err(io::Error::other("PDF changed while copying, retry revert"));
         }
-        check_tail(&mut artifact.file, count)?;
-        #[cfg(target_os = "linux")]
-        if artifact.path.as_os_str().is_empty() {
-            use rustix::fs::{AtFlags, CWD, linkat};
-            let name = dir.join(private_name(&artifact.file.metadata()?));
-            linkat(&artifact.file, "", CWD, &name, AtFlags::EMPTY_PATH)?;
-            artifact.path = name;
-        }
-        Ok(artifact)
+        check_tail(&mut copied, count)?;
+        Ok((
+            Self {
+                path: file,
+                clone_of: None,
+            },
+            revision,
+        ))
     }
 }
 
@@ -246,10 +292,10 @@ impl Engine {
         {
             return self.lease(path, password).map(|lease| (lease, None));
         }
-        if let Some(lease) = self.existing_snapshot(path, password) {
-            return Ok((lease, None));
+        if let Some((lease, file)) = self.existing_copy(path, password) {
+            return Ok((lease, Some(file).filter(|file| file != path)));
         }
-        match self.capture_pdf(path, password, clone_file) {
+        match self.capture_pdf(path, password, Make::Clone) {
             Ok((lease, file)) => Ok((lease, Some(file))),
             Err(_) => self.lease(path, password).map(|lease| (lease, None)),
         }
@@ -259,26 +305,24 @@ impl Engine {
         &self,
         path: &Path,
         password: Option<&str>,
-        capture: Capture,
+        make: Make,
     ) -> Result<(Lease, PathBuf), Error> {
         let failure = |e: io::Error| Error::MuPdf(e.to_string());
-        let dir = directory().map_err(failure)?;
-        self.reap_once(&dir);
-        // File to File allows the kernel to share extents on copy-on-write
-        // filesystems. The portable fallback also runs on a document worker.
-        let copy = Artifact::capture(path, &dir, capture).map_err(failure)?;
-        let lease = self.lease(&copy.path, password)?;
-        let info = lease.info();
-        if info.pages == 0 {
+        let dir = self.copy_directory().map_err(failure)?;
+        let (mut copy, revision) =
+            Artifact::capture(path, &dir, |from, to| make.file(from, to)).map_err(failure)?;
+        if make == Make::Clone {
+            copy.clone_of = Some(Source {
+                revision: Some(revision),
+                ..Self::source(path, password)
+            });
+        }
+        let file = copy.path.to_path_buf();
+        let lease = self.lease(&file, password)?;
+        if lease.info().pages == 0 {
             return Err(Error::MuPdf("PDF has no pages".into()));
         }
-        let id = info.id;
-        let file = copy.path.clone();
-        let entry = self.entry(id)?;
-        entry
-            .artifact
-            .set(copy)
-            .map_err(|_| Error::MuPdf("Duplicate PDF snapshot".into()))?;
+        self.attach(lease.info().id, copy)?;
         Ok((lease, file))
     }
 
@@ -287,7 +331,7 @@ impl Engine {
     /// # Errors
     /// I/O, a changing source, incomplete trailer or unreadable document.
     pub fn snapshot(&self, path: &Path, password: Option<&str>) -> Result<(DocId, PathBuf), Error> {
-        let (lease, file) = self.capture_pdf(path, password, copy_file)?;
+        let (lease, file) = self.capture_pdf(path, password, Make::Copy)?;
         let id = lease.info().id;
         self.pin_snapshot(&self.entry(id)?.source);
         Ok((id, file))
@@ -296,51 +340,66 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use super::*;
 
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn incomplete_snapshot_has_no_name_on_tmpfs() {
-        let dir = Path::new("/dev/shm");
-        let mut source = File::open("/dev/null").unwrap();
-        let pending = copy_file(&mut source, dir).unwrap();
-        assert_eq!(pending.file.metadata().unwrap().nlink(), 0);
-    }
+    const PDF: &[u8] = b"%PDF-1.7\nstartxref\n9\n%%EOF\n";
 
     #[test]
-    fn replacement_during_copy_and_reaping_live_or_foreign_files() {
-        let dir = std::env::temp_dir().join(format!("document-copy-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("book.pdf");
-        let bytes = b"%PDF-1.7\nstartxref\n9\n%%EOF\n";
-        fs::write(&source, bytes).unwrap();
-        let result = Artifact::capture(&source, &dir, |from, to| {
-            let other = dir.join("other");
-            fs::write(&other, bytes)?;
+    fn a_source_replaced_during_the_copy_is_refused_and_nothing_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("book.pdf");
+        fs::write(&source, PDF).unwrap();
+        let result = Artifact::capture(&source, dir.path(), |from, to| {
+            let other = dir.path().join("other");
+            fs::write(&other, PDF)?;
             fs::rename(other, &source)?;
             copy_file(from, to)
         });
         assert!(result.is_err());
-        let live = Artifact::capture(&source, &dir, copy_file).unwrap();
-        assert_eq!(live.file.metadata().unwrap().mode() & 0o777, 0o600);
-        assert_eq!(
-            live.path.file_name().unwrap(),
-            format!("view-{}.pdf", live.file.metadata().unwrap().ino()).as_str()
-        );
-        let dead = Artifact::create(&dir, private_file).unwrap();
-        let gone = dead.path.clone();
-        dead.file.unlock().unwrap();
-        reap(&dir).unwrap();
-        assert!(!gone.exists());
-        assert_eq!(fs::read(&live.path).unwrap(), bytes);
-        fs::rename(&source, &live.path).unwrap();
-        let replacement = live.path.clone();
-        drop(live);
-        reap(&dir).unwrap();
-        assert_eq!(fs::read(replacement).unwrap(), bytes);
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(private_directory(&dir).is_err());
-        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_reload_uses_the_original_private_name_without_linking_a_descriptor() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("paper.pdf");
+        fs::write(&source, PDF).unwrap();
+        let session = Session::start(root.path()).unwrap();
+        let mut name = PathBuf::new();
+        let (copy, _) = Artifact::capture(&source, &session.dir, |from, dir| {
+            let file = Make::Copy.file(from, dir)?;
+            // An anonymous descriptor would need linkat(AT_EMPTY_PATH) here.
+            name = file.path().to_path_buf();
+            assert_eq!(fs::read(&name)?, PDF);
+            assert_eq!(file.as_file().metadata()?.nlink(), 1);
+            Ok(file)
+        })
+        .unwrap();
+        assert_eq!(copy.path.to_path_buf(), name);
+        assert_eq!(name.metadata().unwrap().mode() & 0o777, 0o600);
+        assert_eq!(session.dir.metadata().unwrap().mode() & 0o777, 0o700);
+        drop(copy);
+        assert!(!name.exists());
+    }
+
+    #[test]
+    fn a_dead_session_goes_whole_and_a_live_one_or_foreign_file_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let live = Session::start(root.path()).unwrap();
+        let kept = live.dir.join("copy-kept.pdf");
+        fs::write(&kept, PDF).unwrap();
+        let crashed = Session::start(root.path()).unwrap();
+        let left = crashed.dir.clone();
+        fs::write(left.join("copy-half.pdf"), &PDF[..9]).unwrap();
+        // Simulate process death without running Session::drop.
+        crashed.lock.unlock().unwrap();
+        let foreign = root.path().join("session-notes");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("mine.pdf"), PDF).unwrap();
+        let next = Session::start(root.path()).unwrap();
+        assert!(!left.exists());
+        assert!(kept.exists() && foreign.join("mine.pdf").exists() && next.dir.exists());
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(private_directory(root.path()).is_err());
     }
 }

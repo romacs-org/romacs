@@ -385,7 +385,13 @@ fn an_encrypted_file_needs_its_password() {
     let engine = Engine::with_workers(2);
     assert_eq!(engine.open(&locked, None), Err(Error::NeedsPassword));
     assert_eq!(engine.open(&locked, Some("wrong")), Err(Error::NeedsPassword));
-    let doc = engine.open(&locked, Some("secret")).expect("open").id;
+    let (view, copy) = engine.view(&locked, Some("secret")).unwrap();
+    let doc = view.info().id;
+    drop(view);
+    assert!(matches!(engine.view(&locked, Some("wrong")), Err(Error::NeedsPassword)));
+    let (again, reopened) = engine.view(&locked, Some("secret")).unwrap();
+    assert_eq!(again.info().id, doc);
+    assert_eq!(reopened, copy);
     // Another worker opens its own handle with the same password.
     let texts: Vec<_> = (0..4).map(|_| engine.text(doc, 2)).collect();
     assert!(texts.iter().all(|text| text.as_ref().is_ok_and(|t| t.contains("Target"))));
@@ -580,6 +586,58 @@ fn snapshot_refuses_partial_and_repaired_pdfs() {
         std::fs::write(&path, &bytes[..cut]).unwrap();
         assert!(engine.snapshot(&path, None).is_err(), "accepted {cut} bytes");
     }
+}
+
+#[test]
+fn leaving_removes_every_copy_and_allows_no_later_one() {
+    let path = fixture("snapshot-leaving");
+    let engine = Engine::with_workers(1);
+    let (_, file) = engine.snapshot(&path, None).unwrap();
+    let session = file.parent().unwrap().to_path_buf();
+    // A worker still copying has made its file, and no reader knows it.
+    let mut writer = std::fs::File::create(session.join("copy-half.pdf")).unwrap();
+    std::io::Write::write_all(&mut writer, b"%PDF-1.7").unwrap();
+    engine.shutdown();
+    std::io::Write::write_all(&mut writer, b"still running").unwrap();
+    assert!(!session.exists());
+    assert!(engine.snapshot(&path, None).is_err());
+}
+
+#[test]
+fn a_cache_cleared_under_the_session_costs_no_later_open_or_reload() {
+    let path = fixture("snapshot-cleared");
+    let engine = Engine::with_workers(1);
+    let (view, _) = engine.view(&path, None).unwrap();
+    let (_, file) = engine.snapshot(&path, None).unwrap();
+    drop(view);
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    let (view, _) = engine.view(&path, None).unwrap();
+    assert!(engine.text(view.info().id, 1).unwrap().contains("Hello World"));
+    let (_, again) = engine.snapshot(&path, None).unwrap();
+    assert!(again.exists());
+}
+
+#[test]
+fn reopening_finds_the_same_edition_warm_and_never_another() {
+    let path = fixture("view-again");
+    let engine = Engine::with_workers(1);
+    let read = || {
+        let (view, _) = engine.view(&path, None).unwrap();
+        (view.info().id, engine.text(view.info().id, 1).unwrap())
+    };
+    let (first, text) = read();
+    assert!(text.contains("Hello World"));
+    assert_eq!(read().0, first);
+    let later = String::from_utf8(pdf_bytes()).unwrap().replace("Hello World", "Later World");
+    let time = path.metadata().unwrap().modified().unwrap();
+    std::fs::write(&path, &later).unwrap();
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+    assert!(read().1.contains("Later World"));
+    let other = path.with_extension("new");
+    std::fs::write(&other, pdf_bytes()).unwrap();
+    std::fs::File::options().write(true).open(&other).unwrap().set_modified(time).unwrap();
+    std::fs::rename(other, &path).unwrap();
+    assert!(read().1.contains("Hello World"));
 }
 
 #[test]

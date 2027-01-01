@@ -3361,6 +3361,7 @@ version = "0.4.0"
 dependencies = [
  "mupdf",
  "rustix",
+ "tempfile",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@ description = "The document engine behind Romacs's PDF viewer: MuPDF on a pool o
 [dependencies]
 mupdf.workspace = true
 rustix.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

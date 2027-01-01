@@ -1,15 +1,17 @@
 //! The engine: the public face of the pool. Each call becomes a job on the
 //! shared queue; queries wait for their answer, renders call back.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use mupdf::Page;
 
+use crate::artifact::{Artifact, Session};
 use crate::queue::Lane;
-use crate::registry::{Entry, Hold, IDLE_KEEP, Source};
+use crate::registry::{Entry, Hold, IDLE_KEEP, Source, lock};
 use crate::select::select;
 use crate::worker::{self, Handles, Job, Shared};
 use crate::{
@@ -25,7 +27,7 @@ struct Pool {
     shared: Arc<Shared>,
     workers: usize,
     started: Once,
-    reap: Once,
+    session: Mutex<Option<Session>>,
 }
 
 impl Drop for Pool {
@@ -77,7 +79,7 @@ impl Engine {
             shared: Arc::default(),
             workers: workers.max(1),
             started: Once::new(),
-            reap: Once::new(),
+            session: Mutex::default(),
         }))
     }
 
@@ -158,15 +160,24 @@ impl Engine {
         Ok(Lease { engine: self.clone(), info })
     }
 
-    pub(crate) fn existing_snapshot(&self, path: &Path, password: Option<&str>) -> Option<Lease> {
-        let source = Self::source(path, password);
-        let info = self.0.shared.registry.find(&source, Hold::Lease)?;
+    /// A private copy of `path` as it is now, if one is open.
+    pub(crate) fn existing_copy(&self, path: &Path, password: Option<&str>) -> Option<(Lease, PathBuf)> {
+        let info = self.0.shared.registry.find(&Self::source(path, password), Hold::Lease)?;
         let lease = Lease { engine: self.clone(), info };
-        self.entry(lease.info.id).ok()?.artifact.get()?;
-        Some(lease)
+        let file = self.entry(lease.info.id).ok()?.artifact.get()?.path.to_path_buf();
+        Some((lease, file))
     }
 
-    fn source(path: &Path, password: Option<&str>) -> Source {
+    /// Allocate a session lazily, or again if the cache was cleared.
+    pub(crate) fn copy_directory(&self) -> io::Result<PathBuf> {
+        let mut session = lock(&self.0.session);
+        if lock(&self.0.shared.state).stopping {
+            return Err(io::Error::other("The session is ending"));
+        }
+        Session::for_copy(&mut session)
+    }
+
+    pub(crate) fn source(path: &Path, password: Option<&str>) -> Source {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let revision = std::fs::metadata(&path).ok().as_ref().map(crate::artifact::Revision::from);
         Source {
@@ -186,8 +197,8 @@ impl Engine {
         Ok(registry.register(source, summary, hold).0)
     }
 
-    pub(crate) fn reap_once(&self, dir: &Path) {
-        self.0.reap.call_once(|| { let _ = crate::artifact::reap(dir); });
+    pub(crate) fn attach(&self, id: DocId, copy: Artifact) -> Result<(), Error> {
+        self.0.shared.registry.attach(id, copy)
     }
 
     pub(crate) fn pin_snapshot(&self, source: &Source) {
@@ -208,7 +219,8 @@ impl Engine {
     /// display must have ended. No caller can use this engine again.
     pub fn shutdown(&self) {
         self.0.shared.stop();
-        self.0.shared.registry.shutdown();
+        self.0.shared.registry.clear();
+        drop(lock(&self.0.session).take());
     }
 
     fn release(&self, id: DocId) {
