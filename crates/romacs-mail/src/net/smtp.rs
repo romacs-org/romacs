@@ -188,7 +188,7 @@ impl<S: Read + Write> SmtpClient<S> {
     /// # Errors
     ///
     /// Returns `Network`, `Auth`, or `Smtp` errors if the server rejects the
-    /// transaction, `Unconfirmed` when it does not answer the whole message.
+    /// transaction, `Unconfirmed` when the final reply leaves delivery uncertain.
     pub fn submit(
         &mut self,
         sender: &str,
@@ -208,8 +208,17 @@ impl<S: Read + Write> SmtpClient<S> {
             let why = format!("no answer to the message, which may have been sent: {}", e.message);
             NetError::new(ErrorKind::Unconfirmed, why)
         })?;
-        expect_code(&done_reply, &[250], ErrorKind::Smtp, "DATA end")?;
-        Ok(())
+        match done_reply.code {
+            250 => Ok(()),
+            400..=599 => Err(NetError::new(
+                ErrorKind::Smtp,
+                format!("SMTP DATA end rejected: {}", done_reply.summary()),
+            )),
+            _ => Err(NetError::new(
+                ErrorKind::Unconfirmed,
+                format!("unexpected DATA reply, message may have been sent: {}", done_reply.summary()),
+            )),
+        }
     }
 
     /// Send `QUIT` cleanly, ignoring transport close errors.
@@ -299,7 +308,7 @@ fn parse_reply_bytes(line: &[u8]) -> Result<(u16, bool, String), NetError> {
     let Some((digits, rest)) = line.split_at_checked(3) else {
         return Err(NetError::new(ErrorKind::Smtp, "short SMTP reply code"));
     };
-    if !matches!(digits, [b'2'..=b'5', b'0'..=b'5', b'0'..=b'9']) {
+    if !matches!(digits, [b'2'..=b'5', b'0'..=b'9', b'0'..=b'9']) {
         return Err(NetError::new(ErrorKind::Smtp, "invalid SMTP reply code"));
     }
     let code = digits.iter().fold(0u16, |n, b| n * 10 + u16::from(b - b'0'));
@@ -447,8 +456,7 @@ mod tests {
         assert!(received.iter().all(|l| !l.contains("Bcc:")));
     }
 
-    #[test]
-    fn smtp_data_requires_complete_byte_reply() {
+    fn submit_with_replies(after_mail: &[u8]) -> Result<(), NetError> {
         struct Replies<'a>(&'a [u8]);
 
         impl Read for Replies<'_> {
@@ -467,13 +475,32 @@ mod tests {
             }
         }
 
-        let submit = |answer: &[u8]| {
-            let mut replies = b"220 hi\r\n250 hi\r\n250 OK\r\n250 OK\r\n354 go\r\n".to_vec();
-            replies.extend_from_slice(answer);
-            let mut client = SmtpClient::from_connected_stream(Replies(&replies)).expect("greeting");
-            client.submit("a@example.org", &["b@example.net".into()], b"hi\r\n.\r\n")
-                .map_err(|e| e.kind)
-        };
+        let mut replies = b"220 hi\r\n250 hi\r\n250 OK\r\n".to_vec();
+        replies.extend_from_slice(after_mail);
+        let mut client = SmtpClient::from_connected_stream(Replies(&replies)).expect("greeting");
+        client.submit("a@example.org", &["b@example.net".into()], b"hi\r\n.\r\n")
+    }
+
+    fn submit_with_data_reply(answer: &[u8]) -> Result<(), NetError> {
+        submit_with_replies(&[b"250 OK\r\n354 go\r\n", answer].concat())
+    }
+
+    #[test]
+    fn smtp_rcpt_preserves_refusal_reason() {
+        let err = submit_with_replies(b"571 recipient refused\r\n").unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Smtp);
+        assert!(err.message.contains("571 recipient refused"), "{err}");
+    }
+
+    #[test]
+    fn smtp_data_preserves_refusal_reason() {
+        let err = submit_with_data_reply(b"571 refused\r\n").unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Smtp, "{err}");
+        assert!(err.message.contains("571 refused"), "{err}");
+    }
+
+    #[test]
+    fn smtp_data_requires_complete_byte_reply() {
         let mut oversized = b"250-continue\r\n".repeat(8192);
         oversized.extend_from_slice(b"250 OK\r\n");
         let unknown = Err(ErrorKind::Unconfirmed);
@@ -485,7 +512,12 @@ mod tests {
             (b"999 unknown\xe9\r\n", unknown),
             (b"150 bad class\r\n", unknown),
             (b"600 bad class\r\n", unknown),
-            (b"260 bad subject\r\n", unknown),
+            (b"260 unexpected\r\n", unknown),
+            (b"251 ok\r\n", unknown),
+            (b"200 ok\r\n", unknown),
+            (b"354 unexpected\r\n", unknown),
+            (b"471 refused\r\n", Err(ErrorKind::Smtp)),
+            (b"535 refused\r\n", Err(ErrorKind::Smtp)),
             (b"250 OK\r\r\n", Ok(())),
             (b"250-start\r\n554 no\r\n", unknown),
             (b"250:bad\n", unknown),
@@ -494,7 +526,8 @@ mod tests {
             (b"250\n", Ok(())),
         ] {
             let prefix = &answer[..answer.len().min(16)];
-            assert_eq!(submit(answer), expected, "reply prefix {prefix:?}");
+            let result = submit_with_data_reply(answer).map_err(|e| e.kind);
+            assert_eq!(result, expected, "reply prefix {prefix:?}");
         }
     }
 
