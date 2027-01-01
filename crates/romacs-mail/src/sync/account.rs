@@ -7,14 +7,14 @@ use super::{Statuses, StopSignal, SyncHost, Wake, account_status};
 use crate::db::schema::open_reader;
 use crate::lock::hold;
 use crate::model::{AccountStatus, SyncState};
-use crate::net::imap::ImapClient;
+use crate::net::imap::{ImapClient, TimeoutControl};
 use crate::net::imap_parse::{IdleEvent, UntaggedEvent};
 use crate::net::{AccountConfig, ErrorKind, ImapConfig, NetError, NetTimeouts};
 use crate::now_unix;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use rusqlite::Connection;
 use serde::Serialize;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -300,7 +300,7 @@ fn pass(
 enum Lost {
     /// It never watched, or broke: mail can come unseen.
     Unwatched(NetError),
-    /// The server answered, but not with IDLE.
+    /// The server answered NO or BAD to IDLE.
     Refused(NetError),
 }
 
@@ -312,7 +312,7 @@ impl From<NetError> for Lost {
 
 impl Lost {
     fn in_idle(err: NetError) -> Self {
-        if err.kind == ErrorKind::Network { Self::Unwatched(err) } else { Self::Refused(err) }
+        if err.kind == ErrorKind::ImapRefused { Self::Refused(err) } else { Self::Unwatched(err) }
     }
 }
 
@@ -382,9 +382,7 @@ fn keep_watch(
     }
 }
 
-/// Hold IDLE on `folder` (read-only) on a connection of its own and wake the
-/// account thread on any mailbox event, and at once for what was missed.
-/// Returns when stopped (which cuts its socket) or the account thread is gone.
+/// Watch `folder` on a connection of its own, whose socket a stop cuts.
 fn watch_folder(
     imap: &ImapConfig,
     folder: &str,
@@ -399,6 +397,19 @@ fn watch_folder(
     if !stop.hold_idle(Some(socket)) {
         return Ok(());
     }
+    idle_on(&mut client, folder, tx, stop, watch)
+}
+
+/// Hold IDLE on `folder` (read-only) and wake the account thread on any
+/// mailbox event, and at once for what was missed.  Returns when stopped or
+/// the account thread is gone.
+fn idle_on<S: Read + Write + TimeoutControl>(
+    client: &mut ImapClient<S>,
+    folder: &str,
+    tx: &Sender<Wake>,
+    stop: &StopSignal,
+    watch: &mut IdleWatch,
+) -> Result<(), Lost> {
     client.examine(folder)?;
     let wake = || tx.send(Wake::Folder(folder.to_owned())).is_ok();
     if watch.examined() && !wake() {
@@ -434,9 +445,10 @@ fn backoff(failures: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{FolderJob, Lost, StopSignal, Wake, backoff, keep_watch, next_wake, pass_order};
-    use crate::net::{ErrorKind, NetError};
+    use super::{FolderJob, Lost, StopSignal, Wake, backoff, idle_on, keep_watch, next_wake, pass_order};
+    use crate::net::{ErrorKind, ImapClient, NetError, TimeoutControl};
     use std::cell::RefCell;
+    use std::io::{self, Read, Write};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -490,7 +502,7 @@ mod tests {
     #[test]
     fn idle_recovery_wakes_once() {
         let broken = |why: &str| Lost::Unwatched(NetError::new(ErrorKind::Network, why));
-        let refused = || Lost::Refused(NetError::new(ErrorKind::Imap, "no IDLE"));
+        let refused = || Lost::Refused(NetError::new(ErrorKind::ImapRefused, "no IDLE"));
         let stop = StopSignal::default();
         let (mut round, mut wakes) = (0, Vec::new());
         let (told, waits) = (RefCell::default(), RefCell::default());
@@ -522,5 +534,60 @@ mod tests {
                 vec![30, 60, 120, 240, 30],
             )
         );
+    }
+
+    /// A connection on which the server says just this.
+    struct Said(&'static [u8]);
+
+    impl Read for Said {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for Said {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl TimeoutControl for Said {
+        fn set_read_timeout(&self, _: Option<Duration>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The wakes that each connection to a server that says `said` sends.
+    fn wakes(said: &[&'static str]) -> Vec<usize> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let stop = StopSignal::default();
+        let mut wakes = Vec::new();
+        let mut said = said.iter();
+        keep_watch(
+            &stop,
+            |watch| {
+                let Some(said) = said.next() else { return Ok(()) };
+                let (mut client, _) = ImapClient::from_connected_stream(Said(said.as_bytes()), Duration::ZERO)?;
+                let end = idle_on(&mut client, "INBOX", &tx, &stop, watch);
+                wakes.push(rx.try_iter().count());
+                end
+            },
+            |_| {},
+            |_| {},
+        );
+        wakes
+    }
+
+    #[test]
+    fn a_broken_idle_wakes_again_and_a_refused_one_does_not() {
+        const CUT: &str = "* OK hello\r\nA0001 OK examined\r\n";
+        const GARBLED: &str = "* OK hello\r\nA0001 OK examined\r\n* 1 FETCH (UID\r\n";
+        const REFUSED: &str = "* OK hello\r\nA0001 OK examined\r\nA0002 BAD no IDLE\r\n";
+        let seen = [CUT, GARBLED, REFUSED].map(|then| wakes(&[CUT, then, then, then]));
+        assert_eq!(seen, [[0, 1, 1, 1], [0, 1, 1, 1], [0, 1, 0, 0]]);
     }
 }
