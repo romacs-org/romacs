@@ -64,6 +64,13 @@
                    (should-not (file-exists-p (concat file "-new")))))))))
        (should (= sent 0))))))
 
+(ert-deftest romacs-utf16-exact-file-position-inside-a-unit ()
+  "An odd offset in a complete file does not create an incomplete unit."
+  (with-temp-buffer
+    (insert "ab")
+    (should (= (filepos-to-bufferpos 3 'exact 'utf-16le-unix) 2))
+    (should (= (filepos-to-bufferpos 5 'exact 'utf-16be-with-signature-unix) 2))))
+
 (ert-deftest romacs-lossy-write-utf16-incomplete-units ()
   "Keep lone surrogates intact and never expand an odd byte on save."
   (romacs-lossy-write-tests--with-file

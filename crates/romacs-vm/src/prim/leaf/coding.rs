@@ -641,7 +641,10 @@ impl Leaf<'_> {
     fn coding_decode_utf16(&mut self, attrs: Value, bom: Value, tokens: &[CodingToken], pass: &mut Pass) -> R<Vec<CodingToken>> {
         let big = self.vector_get(attrs, Value::expect_fixnum(25))? == self.intern("big");
         coding_safe::decode_utf16_tokens(tokens, big, bom == Value::TRUE, pass)
-            .map_err(|byte| Fault::Error(format!("Incomplete UTF-16 code unit at end of input (#x{byte:02X})")))
+            .map_err(|byte| Fault::Error(format!(
+                "Incomplete UTF-16 code unit at end of input (#x{byte:02X}). \
+                 Use find-file-literally or no-conversion to visit the raw bytes."
+            )))
     }
 
     /// coding.c `encode_coding_utf_16`: a BOM unless the system has none,
