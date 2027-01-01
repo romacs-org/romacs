@@ -1,7 +1,7 @@
 ;;; org-output-tests.el --- Org keeps what it did not write  -*- lexical-binding: t; -*-
 
 (require 'ert)
-(require 'documents)
+(require 'documents) ; Tangling invokes the DocView link store function.
 (require 'ox-latex)
 (require 'ox-md)
 (require 'ox-odt)
@@ -120,6 +120,23 @@
           (should (string-search "Heading" (org-output-tests-get "hard")))
           (should (equal '("manual") (org-output-tests-kept))))
       (set-file-modes "locked" #o755))))
+
+(ert-deftest org-output-unchanged-tangle-needs-no-storage ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (org-output-tests-put "code.el" "42\n")
+    (org-output-tests-put "state" "")
+    (let ((temporary-file-directory (expand-file-name "state/"))
+          (org-output--temporary nil) (org-babel-pre-tangle-hook nil)
+          (org-babel-post-tangle-hook nil) (org-babel-tangle-finished-hook nil))
+      (should (org-babel-tangle))
+      (should (equal "42\n" (org-output-tests-get "code.el"))))))
+
+(ert-deftest org-tangle-explicit-mode-without-shebang ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el :tangle-mode o711\n42\n#+end_src\n")
+    (let ((org-babel-pre-tangle-hook nil)) (org-babel-tangle))
+    (should (= #o711 (file-modes "code.el")))))
 
 (ert-deftest org-output-tangle-formatter-stays-quiet ()
   (org-output-tests-with
