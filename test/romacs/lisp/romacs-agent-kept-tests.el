@@ -574,6 +574,10 @@
                                   (lambda (&rest _) (ert-fail "attached where nothing answers"))))
                          (romacs-agent--load session-dir))))
           (should (eq (romacs-agent-state session) 'ended))
+          (should-not (file-exists-p socket))
+          ;; Removing one is no answer from it.
+          (delete-process (make-network-process :name "romacs-kept-dead" :family 'local :service socket :server t))
+          (should-not (romacs-agent--supervisor-listens-p session))
           (should-not (file-exists-p socket)))))))
 
 (ert-deftest romacs-agent-kept-a-live-socket-is-left-and-attached ()
@@ -606,33 +610,47 @@
             (should (romacs-agent--supervisor-listens-p session)))
         (delete-process server)))))
 
+(defun romacs-agent-kept-tests--probe-replaced (refusal listening)
+  "Look at a dead supervisor's socket, another bound there at REFUSAL.
+That is the count of the refused probe which the next supervisor follows;
+unless LISTENING, it has bound its socket and accepts nothing yet, so a
+probe of it is refused too.  Its socket must be left."
+  (romacs-agent-kept-tests--with
+    (let* ((socket (romacs-agent--host-socket romacs-agent-kept-tests--id))
+           (session (romacs-agent--make :id romacs-agent-kept-tests--id :host-socket socket))
+           (connect (symbol-function 'make-network-process))
+           (listen (lambda () (funcall connect :name "romacs-kept-next" :family 'local :service socket
+                                       :server t :noquery t)))
+           (refused 0) (successor nil))
+      (make-directory (file-name-directory socket) t)
+      (delete-process (funcall listen))
+      (unwind-protect
+          (progn
+            (cl-letf (((symbol-function 'make-network-process)
+                       (lambda (&rest arguments)
+                         (condition-case failure (apply connect arguments)
+                           (file-error
+                            (when (= (cl-incf refused) refusal)
+                              (delete-file socket)
+                              (setq successor (funcall listen))
+                              (unless listening (delete-process successor)))
+                            (signal (car failure) (cdr failure)))))))
+              (should-not (romacs-agent--supervisor-listens-p session)))
+            (should successor)
+            (should (file-exists-p socket))
+            (when listening (should (romacs-agent--supervisor-listens-p session))))
+        (when successor (delete-process successor))))))
+
 (ert-deftest romacs-agent-kept-a-socket-bound-after-a-refused-probe-is-left ()
   ;; A supervisor starting now takes a dead one's place as soon as the
   ;; first or the second probe of it is refused.
-  (dolist (refusal '(1 2))
-    (romacs-agent-kept-tests--with
-      (let* ((socket (romacs-agent--host-socket romacs-agent-kept-tests--id))
-             (session (romacs-agent--make :id romacs-agent-kept-tests--id :host-socket socket))
-             (connect (symbol-function 'make-network-process))
-             (listen (lambda () (funcall connect :name "romacs-kept-next" :family 'local :service socket
-                                         :server t :noquery t)))
-             (refused 0) (successor nil))
-        (make-directory (file-name-directory socket) t)
-        (delete-process (funcall listen))
-        (unwind-protect
-            (progn
-              (cl-letf (((symbol-function 'make-network-process)
-                         (lambda (&rest arguments)
-                           (condition-case failure (apply connect arguments)
-                             (file-error
-                              (when (= (cl-incf refused) refusal)
-                                (delete-file socket)
-                                (setq successor (funcall listen)))
-                              (signal (car failure) (cdr failure)))))))
-                (romacs-agent--supervisor-listens-p session))
-              (should (eq (file-exists-p socket) (and successor t)))
-              (should (eq (romacs-agent--supervisor-listens-p session) (and successor t))))
-          (when successor (delete-process successor)))))))
+  (romacs-agent-kept-tests--probe-replaced 1 t)
+  (romacs-agent-kept-tests--probe-replaced 2 t))
+
+(ert-deftest romacs-agent-kept-a-socket-bound-but-not-yet-listening-is-left ()
+  ;; Between its bind and its listen a new supervisor's socket refuses
+  ;; connections as a dead one's does, but it is not the one first probed.
+  (romacs-agent-kept-tests--probe-replaced 1 nil))
 
 (ert-deftest romacs-agent-kept-restore-soon-loads-every-session-in-turns ()
   (romacs-agent-kept-tests--with

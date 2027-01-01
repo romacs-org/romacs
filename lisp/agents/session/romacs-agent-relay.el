@@ -301,11 +301,14 @@ with, proves no death, and the socket stays.  So does one a supervisor
 starting now has bound there since it was looked at: it is another file.
 A session whose attachment just ended looks again by the socket's presence
 \(`romacs-agent--reattach-later'): its supervisor may be starting again."
-  (let ((socket (romacs-agent-host-socket session)))
+  (let* ((socket (romacs-agent-host-socket session))
+         ;; Before any probe: one bound since may refuse until it listens.
+         (seen (romacs-mcp--owned-socket-snapshot socket)))
     (and (file-exists-p socket)
          (or (romacs-agent--listening-p socket)
              (ignore-errors
-               (romacs-mcp--delete-probed-socket socket (romacs-mcp--stale-socket-id socket))
+               (when (equal seen (romacs-mcp--stale-socket-id socket))
+                 (romacs-mcp--delete-probed-socket socket seen))
                nil)))))
 
 (defun romacs-agent-host-count ()
