@@ -30,7 +30,7 @@
                  delete-region delete-char delete-backward-char erase-buffer replace-match
                  replace-region-contents replace-buffer-contents kill-region transpose-regions
                  subst-char-in-region)) 'text)
-     ((or (memq fn '(write-region write-file save-buffer basic-save-buffer with-temp-file
+     ((or (memq fn '(vc-ops-run vc-ops-act write-region write-file save-buffer basic-save-buffer with-temp-file
                      append-to-file copy-file rename-file delete-file delete-directory copy-directory
                      make-process start-process start-file-process make-network-process
                      call-process call-process-region process-file shell-command async-shell-command
@@ -44,10 +44,9 @@
 (defun romacs-lint-operation--facts (body comment)
   "What BODY calls and does, accounting for an exception in COMMENT."
   (let* ((spec (assq 'operation (cdr (assq 'declare body))))
-         (options (cddr spec))
+         (options (member-if #'keywordp (cddr spec)))
          (quiet (string-match-p "SMELL(command-effect):[ \t]*[^ \t\n]" comment))
-         (screen nil) calls effects)
-    (while (consp (car options)) (pop options))
+         (screen (memq 'minibuffer-mode (cddr (assq 'interactive body)))) calls effects)
     (dolist (form body)
       (romacs-lint-reach--scan
        form (lambda (call _)
@@ -61,45 +60,52 @@
     (let ((wait (plist-get options :wait)))
       (list :operation spec :reads (plist-get options :reads) :command (assq 'interactive body)
             :calls (append (if (listp wait) wait (list wait)) calls)
-            :effects (cl-remove-if (lambda (effect)
-                                     (or (and quiet (not (eq (car effect) 'prompt)))
-                                         (and screen (eq (car effect) 'text))))
-                                   (delete-dups effects))
-            :quiet quiet))))
+            :effects (delete-dups effects) :quiet quiet :screen screen))))
 
-(defun romacs-lint-operation--index (table entries text local)
-  "Add ENTRIES in TEXT to TABLE, marking LOCAL definitions by line."
-  (let ((lines (vconcat (split-string text "\n"))))
+(defun romacs-lint-operation--index (table types entries text local)
+  "Index ENTRIES and TYPES.  Report declaration errors in LOCAL definitions."
+  (let ((lines (vconcat (split-string text "\n"))) issues)
     (pcase-dolist (`(,line . ,form) entries)
-      (when-let* (((proper-list-p form))
-                  (def (romacs-lint-reach--definition form))
-                  ((symbolp (car def))))
-        (puthash (car def)
-                 (cons (and local line)
-                       (romacs-lint-operation--facts (cddr def) (romacs-lint-modules-comment line lines)))
-                 table)))))
+      (when-let* (((proper-list-p form)) (def (romacs-lint-reach--definition form))
+                  (name (car def)) ((symbolp name)))
+        (let* ((facts (romacs-lint-operation--facts (cddr def) (romacs-lint-modules-comment line lines)))
+               (op (plist-get facts :operation)))
+          (puthash name (cons (and local line) facts) table)
+          (when op
+            (when (and local (or (< line 2) (not (string-match-p "^;;;###autoload[ \t]*$" (aref lines (- line 2))))))
+              (push (list line 'warning (format "[operation-autoload] %s: add ;;;###autoload above the defun" name)) issues))
+            (cl-loop for arg in (cddr op) while (consp arg) for key = (cons (cadr op) (car arg))
+                     for old = (gethash key types)
+                     do (when (and local old (not (eq old (cadr arg))))
+                          (push (list line 'warning (format "[operation-type] %s: %s %s already has type %s"
+                                                            name (car key) (cdr key) old)) issues))
+                     do (puthash key (cadr arg) types))))))
+    issues))
 
 (defun romacs-lint-operation--check (table name root)
   "Report what NAME, a command or operation with facts ROOT, reaches in TABLE."
-  (let ((queue (list (list name))) (seen (make-hash-table)) issues
+  (let ((queue (list (list nil name))) (seen (make-hash-table :test #'equal)) issues
         (op (plist-get root :operation)) (reads (plist-get root :reads)))
     (while queue
-      (let* ((path (pop queue)) (head (car path)) (node (gethash head table)) (facts (cdr node)))
-        (when (and node (not (gethash head seen))
+      (let* ((step (pop queue)) (path (cdr step)) (head (car path)) (node (gethash head table))
+             (facts (cdr node)) (screen (or (car step) (plist-get facts :screen))) (key (cons head (and screen t))))
+        (when (and node (not (gethash key seen))
                    (or op (not (or (plist-get facts :operation) (plist-get facts :quiet)))))
-          (puthash head t seen)
+          (puthash key t seen)
           (dolist (callee (plist-get facts :calls))
-            (when (gethash callee table) (push (cons callee path) queue)))
+            (when (gethash callee table) (push (cons screen (cons callee path)) queue)))
           (let ((line (cl-some (lambda (fn) (car (gethash fn table))) path)))
             (pcase-dolist (`(,kind . ,effect) (and line (plist-get facts :effects)))
-              (when-let* ((rule (cond ((eq kind 'prompt) (and op "operation-prompt"))
+              (when-let* ((rule (cond ((and screen (eq kind 'text)) nil)
+                                      ((eq kind 'prompt) (and op "operation-prompt"))
+                                      ((plist-get facts :quiet) nil)
                                       (reads "operation-reads") ((not op) "command-effect"))))
                 (push (list rule line (reverse (cons effect path))) issues)))))))
     (cl-loop for (rule line path) in issues
              collect (list line 'warning
                            (format "[%s] %s; fix: %s" rule (mapconcat #'symbol-name path " -> ")
                                    (pcase rule
-                                     ("command-effect" "put the change in an operation")
+                                     ("command-effect" "declare the change with (declare (operation SUBJECT ...))")
                                      ("operation-reads" "remove the change or :reads")
                                      (_ "ask in interactive and pass the answer")))))))
 
@@ -123,23 +129,21 @@ A merge-base copy lives alone, so ask Git for that directory at the base."
       (if base
           (or (apply #'romacs-lint--git root "show" (mapcar (lambda (path) (concat base ":" path)) paths))
               (error "Cannot read %s at %s" dir base))
-        (with-temp-buffer
-          (dolist (path paths)
-            (goto-char (point-max))
-            (insert "\n")
-            (insert-file-contents (expand-file-name path root)))
-          (buffer-string))))))
+        (mapconcat (lambda (path) (with-temp-buffer
+                                    (insert-file-contents (expand-file-name path root))
+                                    (buffer-string)))
+                   paths "\n")))))
 
 (defun romacs-lint-operation-findings (entries text file root)
   "Check ENTRIES in TEXT of FILE under ROOT against the operation contract."
   (when (or (romacs-lint-modules-own-file-p file root)
             (cl-some (lambda (entry) (and (eq (car-safe (cdr entry)) 'defun)
                                           (assq 'operation (cdr (assq 'declare (cddddr entry)))))) entries))
-    (let ((table (make-hash-table)) issues)
+    (let ((table (make-hash-table)) (types (make-hash-table :test #'equal)) issues)
       (when-let* ((root) ((romacs-lint-modules--relative file root))
                   (other (romacs-lint-operation--siblings file root)))
-        (romacs-lint-operation--index table (romacs-lint-modules-flatten (car (romacs-lint-read other))) other nil))
-      (romacs-lint-operation--index table entries text t)
+        (romacs-lint-operation--index table types (romacs-lint-modules-flatten (car (romacs-lint-read other))) other nil))
+      (setq issues (romacs-lint-operation--index table types entries text t))
       (maphash (lambda (name node)
                  (when (or (plist-get (cdr node) :operation) (plist-get (cdr node) :command))
                    (setq issues (nconc (romacs-lint-operation--check table name (cdr node)) issues))))
