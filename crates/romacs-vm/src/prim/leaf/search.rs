@@ -1,6 +1,7 @@
 //! GNU search.c:2344 replace-match: the string replacement, and the buffer
 //! replacement up to `replace_range` (prims/search.rs).
 use super::{Fault, Leaf, Value, data};
+use crate::prim::prims::{concat::JoinKind, string_ops::PieceBuilder};
 use crate::quit::{KERNEL_CHUNK, Steps};
 use crate::regexp::{register_position, register_value};
 
@@ -286,63 +287,65 @@ impl Leaf<'_> {
         }
     }
 
-    fn append_part_bytes(&mut self, value: Value, ba: usize, bb: usize, assembled: &mut data::StrBytes) -> std::result::Result<(), Fault> {
-        let mut at = ba;
-        while at < bb {
-            let end = bb.min(at + KERNEL_CHUNK);
-            let view = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
-            assembled.extend_from_slice(&view.bytes[at..end]);
-            at = end;
-            if at < bb { self.native_poll()?; }
+    fn visit_replacement_parts(
+        &mut self, parts: &[Part], groups: &mut [Option<(usize, usize)>; 10],
+        mut visit: impl FnMut(&super::ConcatPart<'_>, std::ops::Range<usize>) -> std::result::Result<(), Fault>,
+    ) -> std::result::Result<(), Fault> {
+        let mut steps = Steps::default();
+        for &piece in parts {
+            if steps.tick() { self.native_poll()?; }
+            let (value, mut at, end) = self.resolve_part(piece, groups)?;
+            while at < end {
+                let part = self.concat_part(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
+                let chunk = crate::lstring::byte_parts(&part.bytes[at..end], part.multibyte, KERNEL_CHUNK)
+                    .next().unwrap_or_default();
+                let next = at + chunk.len();
+                visit(&part, at..next)?;
+                at = next;
+                if at < end { self.native_poll()?; }
+            }
         }
         Ok(())
     }
 
-    /// The string of PARTS, each a resolved byte slice or cached match group,
-    /// with their text properties: exact checked allocation, polled on long joins.
+    /// The string of PARTS, each a resolved byte slice or cached match group.
+    /// Keep the old multibyte flag for all-ASCII output, including empty slices.
     fn join_replacement_parts(&mut self, parts: &[Part], multibyte: bool) -> std::result::Result<Value, Fault> {
         let mut group_bytes = [None; 10];
+        let mut kind = JoinKind::ascii(multibyte);
         let mut total = 0usize;
-        let mut steps = Steps::default();
-        for &part in parts {
-            if steps.tick() { self.native_poll()?; }
-            let (value, ba, bb) = self.resolve_part(part, &mut group_bytes)?;
-            let view = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
-            let bytes = &view.bytes[ba..bb];
-            if multibyte && !view.multibyte && !bytes.is_ascii() {
-                return Err(Fault::Error("replace-match: mixed unibyte non-ASCII replacement is not implemented".into()));
+        let mut extra = 0usize;
+        let mut shrink = 0usize;
+        let exhausted = || Fault::Error("Memory exhausted".into());
+        self.visit_replacement_parts(parts, &mut group_bytes, |part, range| {
+            let bytes = &part.bytes[range];
+            total = total.checked_add(bytes.len()).ok_or_else(exhausted)?;
+            if part.ascii { return Ok(()); }
+            let piece = JoinKind::of(bytes, part.multibyte);
+            kind = kind.max(piece);
+            if piece == JoinKind::Octets {
+                if part.multibyte {
+                    shrink += bytes.iter().filter(|&&b| b == 0xc0 || b == 0xc1).count();
+                } else {
+                    extra += bytes.iter().filter(|b| !b.is_ascii()).count();
+                }
             }
-            total = total.checked_add(bytes.len()).ok_or_else(|| Fault::Error("Memory exhausted".into()))?;
-        }
-        let mut assembled = if total <= data::INLINE_BYTES {
+            Ok(())
+        })?;
+        let size = if kind.multibyte() { total.checked_add(extra).ok_or_else(exhausted)? } else { total - shrink };
+        let storage = if size <= data::INLINE_BYTES {
             data::StrBytes::new()
         } else {
             let mut vec = Vec::new();
-            vec.try_reserve_exact(total).map_err(|_| Fault::Error("Memory exhausted".into()))?;
+            vec.try_reserve_exact(size).map_err(|_| exhausted())?;
             data::StrBytes::Heap(vec)
         };
-        let mut properties = data::StringProperties::default();
-        for &part in parts {
-            if steps.tick() { self.native_poll()?; }
-            let (value, ba, bb) = self.resolve_part(part, &mut group_bytes)?;
-            if ba < bb
-                && let Some(data::Object::String(s) | data::Object::RawString(s)) = self.vm.object_if(value)
-                && !s.properties.is_empty()
-            {
-                properties.append_at(assembled.len(), &s.properties.slice(ba..bb));
-            }
-            if bb - ba > KERNEL_CHUNK {
-                self.append_part_bytes(value, ba, bb, &mut assembled)?;
-            } else if ba < bb {
-                let view = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
-                assembled.extend_from_slice(&view.bytes[ba..bb]);
-            }
-        }
-        let mut output = data::LispString::from_bytes(assembled, multibyte);
-        let len = output.bytes().len();
-        output.properties = properties.into_for_len(len);
-        let object = self.vm.string_object(output);
-        Ok(self.vm.allocate_object(object))
+        let mut out = PieceBuilder::with_storage(storage, kind.multibyte());
+        self.visit_replacement_parts(parts, &mut group_bytes, |part, range| {
+            out.append_slice(part.bytes, part.multibyte, part.properties, range);
+            Ok(())
+        })?;
+        Ok(out.finish(self))
     }
 
     /// Resolve backreferences in NEWTEXT using byte-level `memchr` scanning.
@@ -415,14 +418,17 @@ mod replace_match_tests {
         let data::Object::String(bs) = vm.object(big).unwrap() else { panic!("expected String") };
         assert_eq!(bs.bytes().len(), 23_998);
         assert!(bs.storage_bytes(true) < 32_768, "over-allocated: {}", bs.storage_bytes(true));
-        // Mixed-unibyte non-ASCII error, invalid backslash, and case expansion.
+        // Widening a replacement keeps properties on the right characters.
         let errs = vm.eval_source_raw(
             r#"(list
-                 (progn (string-match "a" "éa") (condition-case e (replace-match (unibyte-string 233) t t "éa") (error (car e))))
+                 (progn (string-match "a" "éa")
+                   (let* ((r (propertize (unibyte-string 233) 'p 'raw))
+                          (s (replace-match r t t "éa")))
+                     (list (aref s 1) (get-text-property 1 'p s))))
                  (progn (string-match "a" "a") (condition-case e (replace-match "\\" t nil "a") (error (car e))))
                  (progn (string-match "XX" "XX") (replace-match "ßﬃ" nil t "XX")))"#,
         ).unwrap();
-        assert_eq!(vm.display(errs).unwrap(), "(error error \"SSFFI\")");
+        assert_eq!(vm.display(errs).unwrap(), "((4194281 raw) error \"SSFFI\")");
         // Quit polling interrupts huge backreference expansion.
         let signal = std::sync::Arc::new(QuitSignal::new());
         vm.share_quit_signal(signal.clone());

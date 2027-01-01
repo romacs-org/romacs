@@ -39,8 +39,7 @@
   (let ((u (unibyte-string ?a 200 ?b)))
     (should (eq u (string-replace "λ" "x" u))))
   ;; Unibyte non-ASCII needle in multibyte haystack widens via unibyte-to-char.
-  (let* ((raw (string (+ #x3fff00 200)))
-         (in (concat "a" raw "b"))
+  (let* ((in (string ?a (+ #x3fff00 200) ?b))
          (out (string-replace (unibyte-string 200) "X" in)))
     (should (equal out "aXb"))
     (should (multibyte-string-p out)))

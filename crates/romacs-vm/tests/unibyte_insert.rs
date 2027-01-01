@@ -27,8 +27,10 @@ fn unibyte_replacement_maps_property_runs_to_the_converted_bytes() {
         (with-temp-buffer
           (set-buffer-multibyte nil)
           (insert (propertize "aXbYc" 'p 'old))
-          (replace-region-contents 1 6 (concat "a" (string #x3fffe9) (propertize (string #x3fffb1) 'p 'one)
-                                               "b" (propertize "z" 'p 'two) "c"))
+          (let ((s (string ?a #x3fffe9 #x3fffb1 ?b ?z ?c)))
+            (put-text-property 2 3 'p 'one s)
+            (put-text-property 4 5 'p 'two s)
+            (replace-region-contents 1 6 s))
           (list (append (buffer-string) nil)
                 (mapcar (lambda (i) (get-text-property i 'p)) '(1 2 3 4 5 6))))"#;
     assert_eq!(eval_display(&mut vm, source).unwrap(), "((97 233 177 98 122 99) (old nil one old two old))");
@@ -41,7 +43,8 @@ fn inherited_insertions_contract_byte8_property_ranges() {
     let form = r"
         (with-temp-buffer
           (set-buffer-multibyte nil)
-          (let ((s (concat (string #x3fffe9) (propertize (string #x3fffb1) 'p 'one))))
+          (let ((s (string #x3fffe9 #x3fffb1)))
+            (put-text-property 1 2 'p 'one s)
             (insert-and-inherit s)
             (goto-char 1)
             (let ((m (copy-marker 1)))

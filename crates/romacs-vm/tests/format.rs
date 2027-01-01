@@ -15,6 +15,24 @@ fn mixed_raw_octets_and_unicode_follow_d002_without_silent_decoding() {
 }
 
 #[test]
+fn format_counts_only_emitted_octets_but_keeps_truncated_text() {
+    let mut vm = Vm::new();
+    for (field, expected) in [
+        (r#"(format "%1S" (string #x3fffe9))"#, "(t [34 92 51 53 49 34])"),
+        (r#"(format (string-to-multibyte "a%.1s") (string ?b #x3fffe9))"#, "(t [97 98])"),
+        (r#"(format (string-to-multibyte "a%.0c") #x3fffff)"#, "(t [97])"),
+        (r#"(format (string-to-multibyte "a%.1s") (intern (string ?b #x3fffe9)))"#, "(t [97 98])"),
+        (r#"(format "%.0s" "é")"#, "(t [])"),
+        (r#"(format "%s%.0c" (unibyte-string 233) ?é)"#, "(t [4194281])"),
+        (r#"(format (string-to-multibyte "%c") 4194303)"#, "(nil [255])"),
+    ] {
+        let form = format!("(let ((s {field})) (list (multibyte-string-p s) (vconcat s)))");
+        let result = vm.eval_source(&form).unwrap().display().unwrap();
+        assert_eq!(result, expected, "{field}");
+    }
+}
+
+#[test]
 fn raw_template_bytes_stay_separate_when_a_field_requires_unicode() {
     let mut vm = Vm::new();
     for (source, expected) in [
