@@ -20,8 +20,18 @@
     (buffer-string)))
 
 (ert-deftest json-pretty-print-keeps-the-bytes-of-a-unibyte-buffer ()
-  (let ((bytes (encode-coding-string "{\"😀αé\":\"😀αé\"}" 'utf-8)))
-    (should (equal (json-pretty-print-tests--minimized bytes) bytes))))
+  (let ((bytes (encode-coding-string "{ \"😀αé\": \"😀αé\" }" 'utf-8)))
+    (should (equal (json-pretty-print-tests--minimized bytes)
+                   (encode-coding-string "{\"😀αé\":\"😀αé\"}" 'utf-8)))))
+
+(ert-deftest json-pretty-print-refuses-non-ascii-escapes-in-a-unibyte-buffer ()
+  (dolist (escape '("\\u00ff" "\\u03b1"))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert "[ \"" escape "\" ]")
+      (let ((original (buffer-string)))
+        (should-error (json-pretty-print-buffer t))
+        (should (equal (buffer-string) original))))))
 
 (ert-deftest json-pretty-print-keeps-an-object-whose-key-has-a-raw-byte ()
   (should (equal (json-pretty-print-tests--minimized

@@ -425,6 +425,9 @@ Return nil if KEYWORD is not recognized as a JSON keyword."
      (t
       (signal 'json-string-escape (list (point)))))))
 
+(defvar json--preserve-bytes nil
+  "When pretty-printing unibyte text, keep literal bytes distinct from escapes.")
+
 (defun json-read-string ()
   "Read the JSON string at point."
   ;; Skip over the '"'.
@@ -439,14 +442,14 @@ Return nil if KEYWORD is not recognized as a JSON keyword."
       (push (if (= char ?\\)
                 (json-read-escaped-char)
               (json-advance)
-              char)
+              (if json--preserve-bytes (unibyte-char-to-multibyte char) char))
             characters)
       (setq char (json-peek)))
     ;; Skip over the '"'.
     (json-advance)
-    (if characters
-        (concat (nreverse characters))
-      "")))
+    ;; `concat' can return a unibyte string, which the printer quotes in octal.
+    (let ((text (if characters (concat (nreverse characters)) "")))
+      (if json--preserve-bytes (string-to-multibyte text) text))))
 
 ;; String encoding
 
@@ -792,7 +795,8 @@ MAX-SECS.")
 (defun json--read-to-print ()
   "Read the JSON value at point so that it prints as it was written.
 Leave point right after it."
-  (let ((json-object-type 'alist)   ; keeps the order and every key
+  (let ((json--preserve-bytes (not enable-multibyte-characters))
+        (json-object-type 'alist)   ; keeps the order and every key
         ;; Interned, the keys of each document would stay for good.
         (json-key-type 'string)
         ;; A list of alists would print as an object.
@@ -810,13 +814,9 @@ With prefix argument MINIMIZE, minimize it instead."
         ;; Distinguish an empty object from 'null'.
         (json-null :json-null)
         (orig-buf (current-buffer)))
-    ;; Strategy: Repeatedly read a value from the original buffer and
-    ;; write the pretty-printed snippet to a temporary buffer.
-    ;; Use `replace-region-contents' to swap the original
-    ;; region with the contents of the temporary buffer so that point,
-    ;; marks, etc. are kept.
-    ;; Stop as soon as we get an error from reading.
+    ;; Print each value separately and replace it in place to keep markers.
     (with-temp-buffer
+      (set-buffer-multibyte (buffer-local-value 'enable-multibyte-characters orig-buf))
       (let ((tmp-buf (current-buffer)))
         ;; This apparently affords decent performance gains in `json--print'.
         (setq-local inhibit-modification-hooks t)
