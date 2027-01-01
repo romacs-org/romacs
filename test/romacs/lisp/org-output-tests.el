@@ -152,6 +152,13 @@
       (org-publish-index-generate-theindex project "src")
       (should (equal '("late edit" "manual index" "manual map") (org-output-tests-kept))))))
 
+(ert-deftest org-output-direct-agenda-keeps-the-last-edit ()
+  (org-output-tests-with
+    (let* ((file (expand-file-name "agenda.txt"))
+           (org-agenda-before-write-hook (list (lambda () (org-output-tests-put file "manual")))))
+      (org-agenda-write file)
+      (should (equal '("manual") (org-output-tests-kept))))))
+
 (ert-deftest org-output-babel-file-result-keeps-handwritten-file ()
   (org-output-tests-with
     (org-output-tests-put "result.txt" "manual")

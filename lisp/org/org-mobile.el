@@ -610,7 +610,7 @@ The table of checksums is written to the file mobile-checksums."
 (defvar org-mobile-creating-agendas nil)
 (defun org-mobile-write-agenda-for-mobile (file)
   (let ((all (buffer-string)) in-date id pl prefix line app short m sexp)
-    (with-temp-file file
+    (with-temp-buffer
       (org-mode)
       (insert "#+READONLY\n")
       (insert all)
@@ -668,7 +668,8 @@ The table of checksums is written to the file mobile-checksums."
 		      "\n   :END:\n")))))
 	(forward-line 1))
       (push (cons "agendas.org" (md5 (buffer-string)))
-	    org-mobile-checksum-files))
+	    org-mobile-checksum-files)
+      (org-output-write-buffer file 0))
     (message "Agenda written to Org file %s" file)))
 
 (defun org-mobile-get-outline-path-link (pom)
