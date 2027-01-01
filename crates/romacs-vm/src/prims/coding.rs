@@ -301,7 +301,13 @@ fn converted_region(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let text = cx.region_plain_text(from, to)?;
     let coding = if coding == Value::NIL { cx.intern("no-conversion") } else { coding };
     // Before the region is replaced: the conversion stops anywhere.
-    let result = cx.quittable(|cx| convert(cx, saved[0], text, coding, Value::TRUE, Value::NIL))?;
+    let result = cx.quittable(|cx| {
+        if saved[0] == Value::expect_fixnum(Operation::Encode as i64) {
+            cx.coding_encode_region(text, coding, from, to)
+        } else {
+            convert(cx, saved[0], text, coding, Value::TRUE, Value::NIL)
+        }
+    })?;
     if destination == Value::TRUE { return Ok(Step::Done(result)); }
     if !own {
         return Ok(Step::Call { f: cx.intern("romacs--coding-insert"), args: vec![destination, result], then: super::RETURNED, saved: vec![] });

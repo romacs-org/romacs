@@ -955,7 +955,7 @@ This is an internal function used by Auto-Revert Mode."
                    (not (file-remote-p default-directory)))
                (or (not auto-revert-notify-watch-descriptor)
                    auto-revert-notify-modified-p)
-               (not (memq (current-buffer) inhibit-auto-revert-buffers))
+               (not (or (memq (current-buffer) inhibit-auto-revert-buffers) (romacs-revert-refused-p)))
                (if (and buffer-file-name auto-revert-tail-mode)
                    (and (file-readable-p buffer-file-name)
                         (/= auto-revert-tail-pos
@@ -994,10 +994,9 @@ This is an internal function used by Auto-Revert Mode."
         ;; not to forget that.  This gives undesirable results when
         ;; the file's mode changes, but that is less common.
         (let ((buffer-read-only buffer-read-only))
-          ;; Bug#23276: When the file has been deleted, keep the
-          ;; buffer unchanged.
-          (ignore-errors
-            (revert-buffer 'ignore-auto 'dont-ask 'preserve-modes))))
+          ;; Refused, it stays polled, as no notification may follow.
+          (unless (romacs-revert-automatically)
+            (setq auto-revert-notify-modified-p t))))
       (when buffer-file-name
         (when eob (goto-char (point-max)))
         (dolist (window eoblist)
@@ -1022,6 +1021,7 @@ This is an internal function used by Auto-Revert Mode."
   (let ((modified (buffer-modified-p))
 	(inhibit-read-only t)		; Ignore.
 	(file buffer-file-name)
+	(coding-system-for-read (if enable-multibyte-characters coding-system-for-read 'no-conversion))
 	(buffer-file-name nil))		; Ignore that file has changed.
     (when (/= auto-revert-tail-pos size)
       (run-hooks 'before-revert-hook)
