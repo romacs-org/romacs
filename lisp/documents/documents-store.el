@@ -17,7 +17,14 @@
 (require 'sqlite)
 
 (defcustom documents-database (locate-user-emacs-file "documents.sqlite")
-  "The database of documents' places and notes."
+  "The database of documents' places and notes.
+Before upgrading a populated file, Romacs saves a checked copy beside it
+with a .before-RANDOM.sqlite suffix and reports its full name.  Ignore
+.partial files from interrupted copies.  If copying fails, notes stay
+readable.  Check free space and directory permissions, then restart.
+To revisit the old state, close all sessions and point an older Romacs
+at a duplicate of the saved copy.  Keep the current database and its
+sidecars together.  Only they contain later additions, edits and deletions."
   :type 'file :group 'documents)
 
 (defconst documents-store--notes-table
@@ -26,40 +33,134 @@
      label TEXT, quote TEXT, note TEXT, areas TEXT, author TEXT, created REAL NOT NULL,
      version INTEGER NOT NULL DEFAULT 1)")
 
-(defun documents-store--create-schema (db)
+(defun documents-store--compare (db old new &optional columns)
+  "Require equal counts and rows in OLD and NEW, projecting NEW onto COLUMNS."
+  (let ((a (concat "SELECT * FROM " old))
+        (b (concat "SELECT " (or columns "*") " FROM " new)))
+    (unless (sqlite-select db (format "SELECT 1 WHERE
+        (SELECT count(*) FROM %s) = (SELECT count(*) FROM %s)
+        AND NOT EXISTS (%s EXCEPT %s) AND NOT EXISTS (%s EXCEPT %s)" old new a b b a))
+      (error "Documents differ between %s and %s" old new))))
+
+(defun documents-store--copy (file temp tables)
+  "Copy FILE into TEMP, reopen it and verify integrity and all TABLES."
+  (let ((reader (sqlite-open file t)))
+    (unless reader (error "Cannot read %s to back it up" file))
+    (unwind-protect
+        (progn
+          (sqlite-execute reader "VACUUM INTO ?" (list temp))
+          (sqlite-execute reader "ATTACH DATABASE ? AS saved" (list temp))
+          (unless (equal '(("ok")) (sqlite-select reader "PRAGMA saved.integrity_check"))
+            (error "Documents copy failed its integrity check"))
+          (dolist (table tables)
+            (documents-store--compare reader (concat "main." table) (concat "saved." table))))
+      (sqlite-close reader))))
+
+(defun documents-store--backup (db tables)
+  "Copy DB under its write lock, including committed WAL pages.
+VACUUM needs a separate connection outside the transaction.  Give the
+copy its final name only after reopening it and checking TABLES."
+  (let* ((file (caar (sqlite-execute db "SELECT file FROM pragma_database_list WHERE name='main'")))
+         (temp (make-temp-file (concat file ".before-") nil ".partial"))
+         (copy (concat (file-name-sans-extension temp) ".sqlite")))
+    (unwind-protect
+        (progn
+          (documents-store--copy file temp tables)
+          (rename-file temp copy)
+          (message "Documents: verified pre-upgrade copy at %s" copy)
+          (sqlite-execute db "ATTACH DATABASE ? AS saved" (list copy)))
+      (when (file-exists-p temp) (delete-file temp)))))
+
+(defun documents-store--create-schema (db saved)
   "Create or upgrade DB, keeping deleted notes separate for earlier readers."
   (sqlite-execute db "CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, file TEXT NOT NULL,
                         title TEXT, page INTEGER NOT NULL DEFAULT 1, opened REAL NOT NULL)")
   (sqlite-execute db "CREATE TABLE IF NOT EXISTS paths (file TEXT PRIMARY KEY,
                         document TEXT NOT NULL REFERENCES documents(id))")
-  ;; Remember the last file of documents known before paths were kept.
-  (sqlite-execute db "INSERT OR IGNORE INTO paths (file, document) SELECT file, id FROM documents")
   (sqlite-execute db documents-store--notes-table)
   (unless (sqlite-select db "SELECT 1 FROM pragma_table_info('notes') WHERE name = 'version'")
     (sqlite-execute db "ALTER TABLE notes RENAME TO old_notes")
     (sqlite-execute db documents-store--notes-table)
     (sqlite-execute db "INSERT INTO notes (id, document, page, label, quote, note, areas, author, created)
                         SELECT id, document, page, label, quote, note, areas, author, created FROM old_notes")
+    (documents-store--compare db "old_notes" "notes" "id,document,page,label,quote,note,areas,author,created")
+    (dolist (table (remove "notes" saved))
+      (documents-store--compare db (concat "saved." table) (concat "main." table)))
     (sqlite-execute db "DROP TABLE old_notes"))
+  ;; Backfill missing paths only after comparing the original rows.
+  (sqlite-execute db "INSERT OR IGNORE INTO paths (file, document) SELECT file, id FROM documents")
   (sqlite-execute db "CREATE INDEX IF NOT EXISTS notes_document ON notes (document, page)")
   (sqlite-execute db "CREATE TABLE IF NOT EXISTS deleted_notes AS SELECT * FROM notes WHERE 0")
   (sqlite-execute db "CREATE UNIQUE INDEX IF NOT EXISTS deleted_note_id ON deleted_notes (id)")
   (sqlite-execute db "CREATE INDEX IF NOT EXISTS deleted_notes_document ON deleted_notes (document, page)"))
 
+(defun documents-store--current-p (db)
+  "Did DB commit the schema that includes the archive?"
+  (sqlite-select db "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deleted_notes'"))
+
+(defun documents-store--populated-tables (db)
+  "Return the existing store tables if any contain data.
+Use single-row queries that signal step errors even on an empty store."
+  (let ((tables (cl-loop for name in '("documents" "paths" "notes")
+                         when (equal '((1)) (sqlite-execute db "SELECT EXISTS
+                                (SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)" (list name)))
+                         collect name)))
+    (when (cl-some (lambda (table)
+                     (equal '((1)) (sqlite-execute db (format "SELECT EXISTS (SELECT 1 FROM %s)" table))))
+                   tables)
+      tables)))
+
+(defun documents-store--upgrade (db)
+  "Exclude competing writers through the copy, comparison and commit of DB."
+  (let (active saved)
+    (unwind-protect
+        (progn
+          (sqlite-execute db "BEGIN IMMEDIATE")
+          (setq active t)
+          ;; Another opener may have finished while we waited.
+          (unless (documents-store--current-p db)
+            (let ((tables (documents-store--populated-tables db)))
+              (when tables
+                (documents-store--backup db tables)
+                (setq saved tables))
+              (documents-store--create-schema db saved)))
+          (sqlite-execute db "COMMIT")
+          (setq active nil))
+      (when active (sqlite-rollback db))
+      (when saved (sqlite-execute db "DETACH saved")))))
+
+(defvar documents-store--reader nil "Connection left on the old schema after a failed upgrade.")
+
+(declare-function url-hexify-string "url-util" (string &optional allowed-chars))
+
+(defun documents-store--read-only (db err)
+  "Keep notes readable after ERR without changing the original file."
+  (let* ((file (file-truename documents-database))
+         ;; A closed WAL database needs writable space for sidecars even
+         ;; to read.  Never bypass SQLite's journal recovery or a live WAL.
+         (closed (and (not (file-writable-p (file-name-directory file)))
+                      (not (file-exists-p (concat file "-wal")))
+                      (not (file-exists-p (concat file "-journal")))))
+         (uri (concat "file:" (url-hexify-string file) "?mode=ro" (when closed "&immutable=1"))))
+    (sqlite-execute db "ATTACH DATABASE ? AS original" (list uri))
+    (unless (sqlite-select db "SELECT 1 FROM original.sqlite_schema WHERE name='notes'")
+      (signal (car err) (cdr err)))
+    (sqlite-execute db "CREATE TEMP VIEW notes AS SELECT *, NULL AS version FROM original.notes")
+    (sqlite-execute db "CREATE TEMP VIEW deleted_notes AS SELECT * FROM notes WHERE 0")
+    (sqlite-execute db "PRAGMA query_only = ON")
+    (setq documents-store--reader db)
+    (message "Documents: notes read-only. Check space, permissions and locks beside %s, then restart Romacs (%s)"
+             file (error-message-string err))))
+
 (defun documents-store--initialize (db)
-  "Open an up-to-date DB without competing with a writer."
-  ;; The archive and the rest of the schema commit together.  Two first
-  ;; openers can both miss it, so check the columns under the write lock.
-  (unless (sqlite-select db "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deleted_notes'")
-    (let (active)
-      (unwind-protect
-          (progn
-            (sqlite-execute db "BEGIN IMMEDIATE")
-            (setq active t)
-            (documents-store--create-schema db)
-            (sqlite-execute db "COMMIT")
-            (setq active nil))
-        (when active (sqlite-rollback db))))))
+  "Open a current DB without competing with a writer, or upgrade it once."
+  (sqlite-pragma db "busy_timeout = 200")
+  (unless (documents-store--current-p db)
+    ;; Give a simultaneous first opener time to finish checking its copy.
+    (sqlite-pragma db "busy_timeout = 900")
+    (documents-store--upgrade db)
+    (sqlite-pragma db "busy_timeout = 200"))
+  (sqlite-pragma db "journal_mode = WAL"))
 
 (defvar documents-store--connection nil "The open database: (FILE . CONNECTION), or nil.")
 
@@ -73,9 +174,13 @@
         (error "Could not open documents database %s" documents-database))
       (unwind-protect
           (progn
-            (sqlite-pragma database "busy_timeout = 200")
-            (sqlite-pragma database "journal_mode = WAL")
-            (documents-store--initialize database)
+            (condition-case err
+                (progn (documents-store--initialize database)
+                       (setq documents-store--reader nil))
+              (error
+               (sqlite-close database)
+               (setq database (sqlite-open))
+               (documents-store--read-only database err)))
             (setq documents-store--connection (cons documents-database database)))
         (unless (eq database (cdr documents-store--connection))
           (sqlite-close database)))))
@@ -110,7 +215,8 @@ its place, notes and paths move to ID, joining what ID has."
 (defun documents-store--move (old id)
   "Move what document OLD has to document ID; ID's own place wins."
   (let ((database (documents-store--database)))
-    (when (sqlite-select database "SELECT 1 FROM documents WHERE id = ?" (list old))
+    (when (and (not (eq database documents-store--reader))
+               (sqlite-select database "SELECT 1 FROM documents WHERE id = ?" (list old)))
       (with-sqlite-transaction database
         (sqlite-execute database "INSERT OR IGNORE INTO documents (id, file, title, page, opened)
                                   SELECT ?, file, title, page, opened FROM documents WHERE id = ?"
@@ -146,15 +252,17 @@ A document known already keeps the page it was left at."
 Each entry holds a caller token, (ID FILE PAGE), title and database name."
   (when visits
     (condition-case err
-        (with-sqlite-transaction (documents-store--database)
-          (cl-loop for visit in visits
-                   for (_ (id file page) title) = visit
-                   when (condition-case problem
-                            (progn (documents-store-visit id file title page) t)
-                          (error (message "Documents: could not save place of %s: %s"
-                                          file (error-message-string problem))
-                                 nil))
-                   collect visit))
+        (let ((db (documents-store--database)))
+          (unless (eq db documents-store--reader)
+            (with-sqlite-transaction db
+              (cl-loop for visit in visits
+                       for (_ (id file page) title) = visit
+                       when (condition-case problem
+                                (progn (documents-store-visit id file title page) t)
+                              (error (message "Documents: could not save place of %s: %s"
+                                              file (error-message-string problem))
+                                     nil))
+                       collect visit))))
       (error (message "Documents: could not save places of %s: %s"
                       (mapconcat (lambda (visit) (cadr (cadr visit))) visits ", ")
                       (error-message-string err))
@@ -179,10 +287,10 @@ since, and not replaced by another edition after."
 ID must be known (`documents-store-know').
 QUOTE is the text it is about, over AREAS; NOTE what it says; AUTHOR who
 wrote it, nil the user."
-  (caar (sqlite-select (documents-store--database)
-                       "INSERT INTO notes (document, page, label, quote, note, areas, author, created)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
-                       (list id page label quote note (prin1-to-string areas) author (float-time)))))
+  (caar (sqlite-execute (documents-store--database)
+                        "INSERT INTO notes (document, page, label, quote, note, areas, author, created)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
+                        (list id page label quote note (prin1-to-string areas) author (float-time)))))
 
 (defun documents-store-notes (id &optional deleted)
   "Document ID's notes by page, or its restorable notes if DELETED.

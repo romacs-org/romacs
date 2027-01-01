@@ -44,6 +44,78 @@
         (sqlite-select db "SELECT * FROM documents")
         (sqlite-select db "SELECT * FROM paths ORDER BY file")))
 
+(ert-deftest documents-notes-copy-includes-wal-and-survives-reopen ()
+  "A file copy loses recent commits.  Reopening must leave the single copy alone."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((writer (sqlite-open documents-database)))
+      (unwind-protect
+          (progn
+            (sqlite-pragma writer "journal_mode = WAL")
+            (sqlite-execute writer "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<998)
+                                   INSERT INTO notes (id,document,page,quote,note,created)
+                                   SELECT 10+i*2,'book',i,'λόγος عربى é',
+                                          CASE WHEN i=1 THEN printf('%100000s','end') ELSE i END,i FROM n")
+            (let ((before (documents-notes-tests--contents writer)))
+              (should (equal before (documents-notes-tests--contents (documents-store--database))))
+              (documents-notes-tests--close)
+              (documents-store-add-note "book" 1 :note "later")
+              (let ((copies (directory-files dir t "\\.before-.*\\.sqlite\\'")))
+                (should (= 1 (length copies)))
+                (let ((copy (sqlite-open (car copies) t)))
+                  (unwind-protect
+                      (should (equal before (documents-notes-tests--contents copy)))
+                    (sqlite-close copy))))))
+        (sqlite-close writer)))))
+
+(defun documents-notes-tests--check-original ()
+  "Inspect the file directly, independent of the store's read-only views."
+  (let ((db (sqlite-open documents-database t)))
+    (unwind-protect
+        (progn
+          (should-not (sqlite-select db "SELECT 1 FROM pragma_table_info('notes') WHERE name='version'"))
+          (should-not (sqlite-select db "SELECT name FROM sqlite_schema WHERE name='deleted_notes'")))
+      (sqlite-close db))))
+
+(ert-deftest documents-notes-reject-copy-with-wrong-path ()
+  "A valid SQLite file with matching row counts can still contain stale paths."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((execute (symbol-function 'sqlite-execute)))
+      (cl-letf (((symbol-function 'sqlite-execute)
+                 (lambda (db sql &rest args)
+                   (prog1 (apply execute db sql args)
+                     (when (string-prefix-p "VACUUM INTO" sql)
+                       (let ((copy (sqlite-open (caar args))))
+                         (unwind-protect
+                             (funcall execute copy "UPDATE paths SET file='/wrong' WHERE file='/old'")
+                           (sqlite-close copy))))))))
+        (should (= 2 (length (documents-store-notes "book"))))
+        (should-not (directory-files dir nil "\\.before-.*\\.sqlite\\'"))
+        (documents-notes-tests--check-original)))))
+
+(ert-deftest documents-notes-no-copy-keeps-the-original-readable ()
+  "A full directory must neither upgrade the file nor hide unversioned notes."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (cl-letf (((symbol-function 'make-temp-file) (lambda (&rest _) (error "No space left"))))
+      (should (equal "text" (plist-get (cadr (documents-store-notes "book")) :note)))
+      (documents-notes-tests--check-original)
+      (should-error (documents-store-add-note "book" 1 :note "unsaved")))))
+
+(ert-deftest documents-notes-reject-silent-changes-before-drop ()
+  "A same-size rewrite can change text or lose NULLs without losing rows."
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((execute (symbol-function 'sqlite-execute)))
+      (cl-letf (((symbol-function 'sqlite-execute)
+                 (lambda (db sql &rest args)
+                   (prog1 (apply execute db sql args)
+                     (when (string-match-p "FROM old_notes" sql)
+                       (funcall execute db "UPDATE notes SET note = '' WHERE note IS NULL"))))))
+        (should-not (plist-get (car (documents-store-notes "book")) :note))
+        (documents-notes-tests--check-original)))))
+
 (ert-deftest documents-notes-migration-rolls-back-and-retries ()
   (documents-notes-tests--with-store
     (documents-notes-tests--legacy)
