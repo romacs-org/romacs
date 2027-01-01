@@ -201,7 +201,8 @@ space semicolons in the displayed fields apart."
    (t
     (let* ((sources (org-cite-basic--sources))
            (keys (org-cite-list-keys info))
-           (copy (and keys (org-cite-basic--tables sources keys))))
+           (available (seq-remove (lambda (s) (plist-get (cdr s) :error)) sources))
+           (copy (and keys (org-cite-basic--tables available keys))))
       (plist-put info :cite-basic/sources copy)
       (dolist (s sources)
         (when-let* ((issue (or (plist-get (cdr s) :error)
@@ -546,18 +547,14 @@ substitutes for the unknown key.  Finally, it may be the symbol
   "Fontify CITATION from published entries without waiting for a file."
   (pcase-let* ((`(,beg . ,end) (org-cite-boundaries citation))
                (files (nth 2 org-cite-basic--discovery))
-               (sources (if files (nreverse (references-open files 'cached))
-                          (org-cite-basic--parse-bibliography '(:cite-basic/bibliography nil))))
-               (legacy (hash-table-p (cdar sources)))
-               (reading (and (not legacy) (references-pending-p sources)))
-               (unread (and (not legacy) (seq-some (lambda (s) (plist-get (cdr s) :unread)) sources)))
-               (pending (and (not legacy)
-                             (or (not org-cite-basic--discovery)
-                                 (seq-some (lambda (s) (and (plist-get (cdr s) :pending)
-                                                           (zerop (plist-get (cdr s) :revision))))
-                                           sources))))
-               (info (list :cite-basic/sources sources))
-               (all-keys nil))
+               (sources (nreverse (references-open files 'cached)))
+               (reading (references-pending-p sources))
+               (unread (seq-some (lambda (s) (plist-get (cdr s) :unread)) sources))
+               (pending (or (not org-cite-basic--discovery)
+                            (seq-some (lambda (s) (and (plist-get (cdr s) :pending)
+                                                       (zerop (plist-get (cdr s) :revision))))
+                                      sources)))
+               (info (list :cite-basic/sources sources)))
     (when (or reading (not (org-cite-basic--discovered-p)))
       (org-cite-basic--schedule 'refresh))
     (put-text-property beg end 'font-lock-multiline t)
@@ -575,11 +572,9 @@ substitutes for the unknown key.  Finally, it may be the symbol
          (unread
           (put-text-property beg end 'help-echo "Not read yet: complete or export to read it"))
          (t
-          (let ((keys (if legacy
-                          (or all-keys (setq all-keys (org-cite-basic--all-keys)))
-                        (seq-mapcat (lambda (source)
-                                      (references-keys source key org-cite-basic-max-key-distance))
-                                    sources))))
+          (let ((keys (seq-mapcat (lambda (source)
+                                    (references-keys source key org-cite-basic-max-key-distance))
+                                  sources)))
             (org-cite-basic--activate-unknown-key beg end key keys))))))))
 
 
@@ -853,22 +848,24 @@ Return chosen style as a string."
                             (org-string-nw-p text) input text))
                  (exact (and completion-regexp-list t))
                  (sources (references-current revisions t))
-                 (request (list query exact (references-revisions sources))))
-            (setq input nil)
-            (unless (equal request last)
-              (references-prepare sources)
-              (setq matches (mapcar #'org-cite-basic--candidate (references-matches sources query exact))
-                    last request))
-            (cond
-             ((and (eq action 'lambda) (or (not pred) (funcall pred text))
-                   (seq-some (lambda (s) (references-lookup s text)) sources)) t)
-             ((eq action t) (all-completions "" (org-cite-basic--annotate matches) pred))
-             (action (complete-with-action action matches text pred))
-             (t
-              (let ((choices (all-completions "" matches pred)))
-                (cond ((cdr choices) text)
-                      ((equal (car choices) text) t)
-                      (t (car choices)))))))))))))
+                 (current (references-revisions sources))
+                 (request (list query exact current))
+                 (key (and (memq action '(nil lambda)) (org-cite-basic--choice text))))
+            (setq input nil revisions current)
+            ;; RET and try-completion can both receive a complete display
+            ;; label.  Its punctuation is literal, even with fzf enabled.
+            (if (and key (or (not pred) (funcall pred text))
+                     (seq-some (lambda (s) (references-lookup s key)) sources))
+                t
+              (unless (equal request last)
+                (references-prepare sources)
+                (setq matches (mapcar #'org-cite-basic--candidate (references-matches sources query exact))
+                      last request))
+              (cond
+               ((eq action t) (all-completions "" (org-cite-basic--annotate matches) pred))
+               (action (complete-with-action action matches text pred))
+               (t (let ((choices (all-completions "" matches pred)))
+                    (if (cdr choices) text (car choices)))))))))))))
 
 (defvar crm-separator) ; defined in crm.el
 
