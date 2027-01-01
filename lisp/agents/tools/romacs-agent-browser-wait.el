@@ -573,7 +573,7 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
 
 (defun romacs-agent-browser--next-check (watch at)
   "Have WATCH's wait look again at AT, a `float-time'; nil."
-  (setcdr watch (plist-put (cdr watch) :deadline at))
+  (romacs-agent-browser--put watch :deadline at)
   (romacs-mcp-deferred-retime at)
   nil)
 
@@ -608,7 +608,7 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
             (`(read ,options)
              (setq read (romacs-agent-browser--attempt #'romacs-browser-read page options romacs-agent-browser--read-seconds)))
             (`(retry ,at . ,last)
-             (setcdr watch (plist-put (plist-put w :look-at at) :last-head (car last)))
+             (romacs-agent-browser--put watch :look-at at :last-head (car last))
              (throw 'answer (romacs-agent-browser--next-check watch at)))
             (`(finish ,final ,result ,note)
              (throw 'answer (list (romacs-agent-browser--reply watch state final result note))))))))))
