@@ -1235,7 +1235,7 @@ This function assumes major mode for current buffer is
 	org-icalendar-combined-description
 	org-icalendar-ttl
 	contents))
-      (org-with-output file (write-region nil nil file nil 0)))
+      (org-output-write-buffer file 0))
     (org-icalendar--post-process-file file)))
 
 (defun org-icalendar--combine-files (&rest files)
@@ -1280,8 +1280,7 @@ FILES is a list of files to build the calendar from."
 	       (when (and org-icalendar-include-bbdb-anniversaries
 			  (require 'ol-bbdb nil t))
 		 (with-output-to-string (org-bbdb-anniv-export-ical))))))
-            (org-with-output org-icalendar-combined-agenda-file
-              (write-region nil nil org-icalendar-combined-agenda-file nil 0)))
+            (org-output-write-buffer org-icalendar-combined-agenda-file 0))
 	  (org-icalendar--post-process-file org-icalendar-combined-agenda-file))
       (org-release-buffers org-agenda-new-buffers))))
 

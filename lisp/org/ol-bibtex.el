@@ -627,11 +627,12 @@ Headlines are exported using `org-bibtex-headline'."
                                  (condition-case nil
                                      (org-bibtex-headline)
                                    (error (throw 'bib (point)))))))))
-             (org-with-output filename
-               (with-temp-file filename
-                 (insert (mapconcat #'identity bibtex-entries "\n")))
-               (message "Successfully exported %d BibTeX entries to %s"
-                        (length bibtex-entries) filename))
+             (with-temp-buffer
+               (insert (mapconcat #'identity bibtex-entries "\n"))
+               (org-with-output filename
+                 (write-region nil nil filename nil 0)
+                 (message "Successfully exported %d BibTeX entries to %s"
+                          (length bibtex-entries) filename)))
 	     nil))))
     (when error-point
       (goto-char error-point)

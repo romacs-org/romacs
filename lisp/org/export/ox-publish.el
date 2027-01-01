@@ -668,11 +668,7 @@ If `:auto-sitemap' is set, publish the sitemap too.  If
       ;; Each project uses its own cache file.
       (org-publish-initialize-cache (car project))
       (when (org-publish-property :auto-sitemap project)
-	(let ((sitemap-filename
-	       (or (org-publish-property :sitemap-filename project)
-		   "sitemap.org")))
-          (org-with-output (org-publish--expand-file-name sitemap-filename project)
-            (org-publish-sitemap project sitemap-filename))))
+        (org-publish-sitemap project (org-publish-property :sitemap-filename project)))
       ;; Publish all files from PROJECT except "theindex.org".  Its
       ;; publishing will be deferred until "theindex.inc" is
       ;; populated.
@@ -685,9 +681,8 @@ If `:auto-sitemap' is set, publish the sitemap too.  If
 	;; Populate "theindex.inc", if needed, and publish
 	;; "theindex.org".
 	(when (org-publish-property :makeindex project)
-          (org-with-output (org-publish--expand-file-name "theindex.inc" project)
-            (org-publish-index-generate-theindex
-             project (org-publish-property :base-directory project)))
+          (org-publish-index-generate-theindex
+           project (org-publish-property :base-directory project))
 	  (org-publish-file theindex project t)))
       (let ((fun (org-publish-property :completion-function project)))
 	(cond
@@ -815,7 +810,7 @@ Default for SITEMAP-FILENAME is `sitemap.org'."
 		  (setq retval (eq sort-folders 'last)))))
 	      retval))))
     (message "Generating sitemap for %s" title)
-    (with-temp-file sitemap-filename
+    (with-temp-buffer
       (insert
        (let ((files (remove sitemap-filename
 			    (org-publish-get-base-files project))))
@@ -831,7 +826,8 @@ Default for SITEMAP-FILENAME is `sitemap.org'."
 	 (funcall sitemap-builder
 		  title
 		  (org-publish--sitemap-files-to-lisp
-		   files project style format-entry)))))))
+		   files project style format-entry)))))
+      (org-output-write-buffer sitemap-filename 0)))
 
 (defun org-publish-find-property (file property project &optional backend)
   "Find the PROPERTY of FILE in project.
@@ -1070,7 +1066,7 @@ publishing directory."
 	(dolist (term index)
 	  (unless (member term full-index) (push term full-index)))))
     ;; Write "theindex.inc" in DIRECTORY.
-    (with-temp-file (expand-file-name "theindex.inc" directory)
+    (with-temp-buffer
       (let ((current-letter nil) (last-entry nil))
 	(dolist (idx full-index)
 	  (let* ((entry (org-split-string (car idx) "!"))
@@ -1119,7 +1115,8 @@ publishing directory."
       (let ((index.org (expand-file-name "theindex.org" directory)))
 	(unless (file-exists-p index.org)
 	  (with-temp-file index.org
-	    (insert "#+TITLE: Index\n\n#+INCLUDE: \"theindex.inc\"\n\n")))))))
+	    (insert "#+TITLE: Index\n\n#+INCLUDE: \"theindex.inc\"\n\n"))))
+      (org-output-write-buffer (expand-file-name "theindex.inc" directory) 0))))
 
 
 

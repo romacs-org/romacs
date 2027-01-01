@@ -380,7 +380,7 @@ constructs (header arguments, no-web syntax etc...) are ignored."
               (replace-match (save-match-data (org-remove-indentation (match-string 0)))
                              t t))
             ;; save org exported latex to a .lhs file
-            (org-with-output lhs-file (write-region nil nil lhs-file)))
+            (org-output-write-buffer lhs-file))
         (delete-file tmp-tex-file)))
     (if (not arg)
         (find-file lhs-file)

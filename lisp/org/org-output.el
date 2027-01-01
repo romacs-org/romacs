@@ -138,5 +138,10 @@ FILES is a name, a list of them, or nil to report nested writes together."
   (declare (indent 1) (debug t))
   `(org-output-call ,files (lambda () ,@body)))
 
+(defun org-output-write-buffer (file &optional visit)
+  "Write the prepared buffer to FILE, keeping earlier content.
+VISIT is passed to `write-region'."
+  (org-with-output file (write-region nil nil file nil visit)))
+
 (provide 'org-output)
 ;;; org-output.el ends here

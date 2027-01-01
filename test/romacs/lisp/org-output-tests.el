@@ -2,6 +2,7 @@
 
 (require 'ert)
 (require 'documents) ; Tangling invokes the DocView link store function.
+(require 'ob-emacs-lisp)
 (require 'ox-latex)
 (require 'ox-md)
 (require 'ox-odt)
@@ -131,6 +132,34 @@
           (org-babel-post-tangle-hook nil) (org-babel-tangle-finished-hook nil))
       (should (org-babel-tangle))
       (should (equal "42\n" (org-output-tests-get "code.el"))))))
+
+(ert-deftest org-output-keeps-edits-while-building-sitemap-and-direct-index ()
+  (org-output-tests-with
+    (make-directory "src")
+    (org-output-tests-put "src/a.org" "* A\n")
+    (let* ((target (expand-file-name "src/sitemap.org"))
+           (project `("pages" :base-directory "src" :publishing-directory "out"
+                      :auto-sitemap t :publishing-function org-md-publish-to-md
+                      :sitemap-function ,(lambda (_title _list)
+                                           (org-output-tests-put target "late edit")
+                                           "* Built\n")))
+           (org-publish-project-alist (list project)))
+      (org-publish "pages" t)
+      (org-publish-initialize-cache "pages")
+      (org-output-tests-put "src/custom.org" "manual map")
+      (org-publish-sitemap '("pages" :base-directory "src") "custom.org")
+      (org-output-tests-put "src/theindex.inc" "manual index")
+      (org-publish-index-generate-theindex project "src")
+      (should (equal '("late edit" "manual index" "manual map") (org-output-tests-kept))))))
+
+(ert-deftest org-output-babel-file-result-keeps-handwritten-file ()
+  (org-output-tests-with
+    (org-output-tests-put "result.txt" "manual")
+    (insert "#+begin_src emacs-lisp :results file :file result.txt\n(+ 22 20)\n#+end_src\n")
+    (forward-line -2)
+    (let ((org-confirm-babel-evaluate nil)) (org-babel-execute-src-block))
+    (should (equal "42" (org-output-tests-get "result.txt")))
+    (should (equal '("manual") (org-output-tests-kept)))))
 
 (ert-deftest org-tangle-explicit-mode-without-shebang ()
   (org-output-tests-with
