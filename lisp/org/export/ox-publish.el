@@ -609,7 +609,8 @@ Return output file name."
 If NO-CACHE is not nil, do not initialize `org-publish-cache'.
 This is needed, since this function is used to publish single
 files, when entire projects are published (see
-`org-publish-projects')."
+`org-publish-projects').
+Return the published output names, excluding the source file itself."
   (let* ((project
 	  (or project
 	      (org-publish-get-project-from-filename filename)
@@ -636,7 +637,8 @@ files, when entire projects are published (see
 	 (pub-dir
 	  (file-name-directory
 	   (expand-file-name (file-relative-name filename base-dir)
-			     pub-base-dir))))
+			     pub-base-dir)))
+         outputs)
 
     (unless no-cache (org-publish-initialize-cache (car project)))
 
@@ -647,10 +649,15 @@ files, when entire projects are published (see
 	  (org-publish-update-timestamp filename pub-base-dir f base-dir)
           (org-publish-update-timestamp filename)
           (org-with-output (and org-publish-after-publishing-hook (stringp output) output)
-            (run-hook-with-args 'org-publish-after-publishing-hook filename output)))))
+            (run-hook-with-args 'org-publish-after-publishing-hook filename output))
+          (when (and (stringp output) (not (file-equal-p output filename)))
+            (setq output (expand-file-name output))
+            (org-output-remember (list output))
+            (push output outputs)))))
     ;; Make sure to write cache to file after successfully publishing
     ;; a file, so as to minimize impact of a publishing failure.
-    (org-publish-write-cache-file)))
+    (org-publish-write-cache-file)
+    (delete-dups outputs)))
 
 (defun org-publish-projects (projects)
   "Publish all files belonging to the PROJECTS alist.
@@ -660,7 +667,7 @@ If `:auto-sitemap' is set, publish the sitemap too.  If
 
 (defun org-publish--projects (projects)
   (dolist (project (org-publish-expand-projects projects))
-    (let ((plist (cdr project)))
+    (let ((plist (cdr project)) outputs)
       (let ((fun (org-publish-property :preparation-function project)))
 	(cond
 	 ((functionp fun) (funcall fun plist))
@@ -668,11 +675,7 @@ If `:auto-sitemap' is set, publish the sitemap too.  If
       ;; Each project uses its own cache file.
       (org-publish-initialize-cache (car project))
       (when (org-publish-property :auto-sitemap project)
-	(let ((sitemap-filename
-	       (or (org-publish-property :sitemap-filename project)
-		   "sitemap.org")))
-          (org-with-output (org-publish--expand-file-name sitemap-filename project)
-            (org-publish-sitemap project sitemap-filename))))
+        (org-publish-sitemap project (org-publish-property :sitemap-filename project)))
       ;; Publish all files from PROJECT except "theindex.org".  Its
       ;; publishing will be deferred until "theindex.inc" is
       ;; populated.
@@ -681,18 +684,18 @@ If `:auto-sitemap' is set, publish the sitemap too.  If
 			       (org-publish-property :base-directory project))))
 	(dolist (file (org-publish-get-base-files project))
 	  (unless (file-equal-p file theindex)
-	    (org-publish-file file project t)))
+	    (setq outputs (nconc (org-publish-file file project t) outputs))))
 	;; Populate "theindex.inc", if needed, and publish
 	;; "theindex.org".
 	(when (org-publish-property :makeindex project)
-          (org-with-output (org-publish--expand-file-name "theindex.inc" project)
-            (org-publish-index-generate-theindex
-             project (org-publish-property :base-directory project)))
-	  (org-publish-file theindex project t)))
-      (let ((fun (org-publish-property :completion-function project)))
-	(cond
-	 ((functionp fun) (funcall fun plist))
-	 ((consp fun) (dolist (f fun) (funcall f plist))))))
+          (org-publish-index-generate-theindex
+           project (org-publish-property :base-directory project))
+	  (setq outputs (nconc (org-publish-file theindex project t) outputs))))
+      (when-let ((fun (org-publish-property :completion-function project)))
+        (unwind-protect
+            (cond ((functionp fun) (funcall fun plist))
+                  ((consp fun) (dolist (f fun) (funcall f plist))))
+          (org-output-remember outputs))))
     (org-publish-write-cache-file)))
 
 
@@ -815,7 +818,7 @@ Default for SITEMAP-FILENAME is `sitemap.org'."
 		  (setq retval (eq sort-folders 'last)))))
 	      retval))))
     (message "Generating sitemap for %s" title)
-    (with-temp-file sitemap-filename
+    (with-temp-buffer
       (insert
        (let ((files (remove sitemap-filename
 			    (org-publish-get-base-files project))))
@@ -831,7 +834,8 @@ Default for SITEMAP-FILENAME is `sitemap.org'."
 	 (funcall sitemap-builder
 		  title
 		  (org-publish--sitemap-files-to-lisp
-		   files project style format-entry)))))))
+		   files project style format-entry)))))
+      (org-output-write-buffer sitemap-filename 0)))
 
 (defun org-publish-find-property (file property project &optional backend)
   "Find the PROPERTY of FILE in project.
@@ -1070,7 +1074,7 @@ publishing directory."
 	(dolist (term index)
 	  (unless (member term full-index) (push term full-index)))))
     ;; Write "theindex.inc" in DIRECTORY.
-    (with-temp-file (expand-file-name "theindex.inc" directory)
+    (with-temp-buffer
       (let ((current-letter nil) (last-entry nil))
 	(dolist (idx full-index)
 	  (let* ((entry (org-split-string (car idx) "!"))
@@ -1119,7 +1123,8 @@ publishing directory."
       (let ((index.org (expand-file-name "theindex.org" directory)))
 	(unless (file-exists-p index.org)
 	  (with-temp-file index.org
-	    (insert "#+TITLE: Index\n\n#+INCLUDE: \"theindex.inc\"\n\n")))))))
+	    (insert "#+TITLE: Index\n\n#+INCLUDE: \"theindex.inc\"\n\n"))))
+      (org-output-write-buffer (expand-file-name "theindex.inc" directory) 0))))
 
 
 

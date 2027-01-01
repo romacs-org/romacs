@@ -1,7 +1,11 @@
 ;;; org-output-tests.el --- Org keeps what it did not write  -*- lexical-binding: t; -*-
 
 (require 'ert)
-(require 'documents)
+(require 'documents) ; Tangling invokes the DocView link store function.
+(require 'ob-emacs-lisp)
+(require 'ob-latex)
+(require 'ob-lilypond)
+(require 'ox-html)
 (require 'ox-latex)
 (require 'ox-md)
 (require 'ox-odt)
@@ -121,6 +125,58 @@
           (should (equal '("manual") (org-output-tests-kept))))
       (set-file-modes "locked" #o755))))
 
+(ert-deftest org-output-unchanged-tangle-needs-no-storage ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (org-output-tests-put "code.el" "42\n")
+    (org-output-tests-put "state" "")
+    (let ((temporary-file-directory (expand-file-name "state/"))
+          (org-output--temporary nil) (org-babel-pre-tangle-hook nil)
+          (org-babel-post-tangle-hook nil) (org-babel-tangle-finished-hook nil))
+      (should (org-babel-tangle))
+      (should (equal "42\n" (org-output-tests-get "code.el"))))))
+
+(ert-deftest org-output-keeps-edits-while-building-sitemap-and-direct-index ()
+  (org-output-tests-with
+    (make-directory "src")
+    (org-output-tests-put "src/a.org" "* A\n")
+    (let* ((target (expand-file-name "src/sitemap.org"))
+           (project `("pages" :base-directory "src" :publishing-directory "out"
+                      :auto-sitemap t :publishing-function org-md-publish-to-md
+                      :sitemap-function ,(lambda (_title _list)
+                                           (org-output-tests-put target "late edit")
+                                           "* Built\n")))
+           (org-publish-project-alist (list project)))
+      (org-publish "pages" t)
+      (org-publish-initialize-cache "pages")
+      (org-output-tests-put "src/custom.org" "manual map")
+      (org-publish-sitemap '("pages" :base-directory "src") "custom.org")
+      (org-output-tests-put "src/theindex.inc" "manual index")
+      (org-publish-index-generate-theindex project "src")
+      (should (equal '("late edit" "manual index" "manual map") (org-output-tests-kept))))))
+
+(ert-deftest org-output-direct-agenda-keeps-the-last-edit ()
+  (org-output-tests-with
+    (let* ((file (expand-file-name "agenda.txt"))
+           (org-agenda-before-write-hook (list (lambda () (org-output-tests-put file "manual")))))
+      (org-agenda-write file)
+      (should (equal '("manual") (org-output-tests-kept))))))
+
+(ert-deftest org-output-babel-file-result-keeps-handwritten-file ()
+  (org-output-tests-with
+    (org-output-tests-put "result.txt" "manual")
+    (insert "#+begin_src emacs-lisp :results file :file result.txt\n(+ 22 20)\n#+end_src\n")
+    (forward-line -2)
+    (let ((org-confirm-babel-evaluate nil)) (org-babel-execute-src-block))
+    (should (equal "42" (org-output-tests-get "result.txt")))
+    (should (equal '("manual") (org-output-tests-kept)))))
+
+(ert-deftest org-tangle-explicit-mode-without-shebang ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el :tangle-mode o711\n42\n#+end_src\n")
+    (let ((org-babel-pre-tangle-hook nil)) (org-babel-tangle))
+    (should (= #o711 (file-modes "code.el")))))
+
 (ert-deftest org-output-tangle-formatter-stays-quiet ()
   (org-output-tests-with
     (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
@@ -208,6 +264,61 @@
       (org-output-tests-wait)
       (should (equal (caar org-export-stack-contents) (expand-file-name "paper.ics")))
       (should (string-search "BEGIN:VCALENDAR" (org-output-tests-get "paper.ics"))))))
+
+(ert-deftest org-output-republishes-postprocessed-pages-without-copies ()
+  (org-output-tests-with
+    (make-directory "src")
+    (let ((org-publish-project-alist
+           '(("pages" :base-directory "src" :publishing-directory "out"
+              :publishing-function org-md-publish-to-md
+              :completion-function org-output-tests-finish))))
+      (cl-letf (((symbol-function 'org-output-tests-finish)
+                 (lambda (_) (write-region "footer" nil "out/a.md" t 'silent))))
+        (dotimes (i 3)
+          (org-output-tests-put "src/a.org" (format "* Draft %d\n" i))
+          (org-publish "pages" t))
+        (should (string-search "Draft 2" (org-output-tests-get "out/a.md")))
+        (should-not (org-output-tests-kept))))))
+
+(ert-deftest org-output-async-notifies-once-across-directory-aliases ()
+  (org-output-tests-with
+    (make-directory "out")
+    (make-symbolic-link (expand-file-name "out") "alias")
+    (org-output-tests-put "out/paper.tex" "manual")
+    (org-export-to-file 'latex (expand-file-name "alias/paper.tex") t)
+    (org-output-tests-wait)
+    (should (equal '(1) (mapcar #'length org-output-tests-notes)))
+    (should (string-search "paper.tex" (caar org-output-tests-notes)))
+    (insert "New draft\n")
+    (org-export-to-file 'latex "out/paper.tex")
+    (should (equal '("manual") (org-output-tests-kept)))))
+
+(ert-deftest org-output-lilypond-keeps-score-and-midi ()
+  (org-output-tests-with
+    (org-output-tests-put "score.pdf" "score")
+    (org-output-tests-put "score.midi" "midi")
+    (cl-letf (((symbol-function 'org-babel-eval)
+               (lambda (_cmd _body)
+                 (org-output-tests-put "score.pdf" "new")
+                 (org-output-tests-put "score.midi" "new"))))
+      (org-babel-lilypond-process-basic "" '((:file . "score.pdf"))))
+    (should (equal '("midi" "score") (org-output-tests-kept)))))
+
+(ert-deftest org-output-export-keeps-hand-edited-tikz ()
+  (org-output-tests-with
+    (org-output-tests-put "fig.tikz" "tuned")
+    (insert "#+begin_src latex :file fig.tikz :results file :exports results\n\\draw (0,0);\n#+end_src\n")
+    (let ((org-confirm-babel-evaluate nil)) (org-html-export-to-html))
+    (should (equal "\\draw (0,0);" (org-output-tests-get "fig.tikz")))
+    (should (equal '("tuned") (org-output-tests-kept)))))
+
+(ert-deftest org-output-babel-failed-compilation-leaves-pdf-in-place ()
+  (org-output-tests-with
+    (org-output-tests-put "fig.pdf" "manual")
+    (let ((org-latex-pdf-process '("false")))
+      (should-error (org-babel-execute:latex "hello" '((:file . "fig.pdf")))))
+    (should (equal "manual" (org-output-tests-get "fig.pdf")))
+    (should-not (org-output-tests-kept))))
 
 (ert-deftest org-output-async-failure-still-reports ()
   (org-output-tests-with

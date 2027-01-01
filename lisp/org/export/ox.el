@@ -7648,7 +7648,7 @@ or FILE."
               ;; Historically, `write-file' ensured a final newline for text.
               (unless (bolp) (insert "\n"))
               (let ((coding-system-for-write encoding))
-                (org-with-output file (write-region nil nil file))))
+                (org-output-write-buffer file)))
             (when (and (org-export--copy-to-kill-ring-p) (org-string-nw-p output))
               (org-kill-new output))
             ;; Get proper return value.

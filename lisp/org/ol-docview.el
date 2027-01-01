@@ -49,7 +49,7 @@
 (require 'ol)
 
 (declare-function documents-open-link "documents" (path &optional argument))
-(declare-function documents-store-link "documents" (&optional interactive))
+(autoload 'documents-store-link "documents")
 
 ;; Romacs: the document viewer (lisp/romacs/documents/) opens and stores these
 ;; links; doc-view is gone.

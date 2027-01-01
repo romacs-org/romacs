@@ -367,7 +367,8 @@ matching a regular expression."
                        (and (org-src-edit-buffer-p)
                             (org-src-source-buffer))))))
 	;; run `org-babel-post-tangle-hook' in all tangled files
-        (org-with-output path-collector
+        (org-with-output (and (or org-babel-post-tangle-hook org-babel-tangle-finished-hook)
+                              path-collector)
           (when org-babel-post-tangle-hook
             (mapc
              (lambda (file)
