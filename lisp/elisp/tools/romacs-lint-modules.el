@@ -443,9 +443,12 @@ Macro bodies are walked as they are written.  Quoted data is no code."
     (while (consp form) (romacs-lint-modules-each-call (pop form) visit))))
 
 (defun romacs-lint-modules-operations (form)
-  "Return the operation clauses declared by FORM."
+  "Return the clauses FORM declares if an operation is among them."
   (when (and (memq (car-safe form) '(defun cl-defun)) (proper-list-p form))
-    (operation--clauses (cdddr form))))
+    (let ((clauses (cl-loop for part in (cdddr form)
+                            when (and (eq (car-safe part) 'declare) (proper-list-p part))
+                            append (cdr part))))
+      (when (assq 'operation clauses) clauses))))
 
 (declare-function romacs-lint--docstring "romacs-lint" (form))
 
@@ -458,8 +461,8 @@ With TEXT and EMIT, report declaration errors as in `romacs-lint-reach-check'."
         (condition-case err
             (pcase-let ((`(operation-declare ,_ (quote (,subject ,action . ,props)))
                          (operation--expand name (caddr form) clauses)))
-              (unless (memq (car clauses) (cdr (nth 1 (byte-run--parse-body (cdddr form) t))))
-                (error "%s: put the operation in the defun's first declare, before interactive and the body" name))
+              (unless (assq 'operation (cdr (nth 1 (byte-run--parse-body (cdddr form) t))))
+                (error "%s: put the operation before the body, where defun reads it" name))
               (push (list (list subject action) name line (plist-get props :wait)) claims))
           (error (when emit (funcall emit line "operation-clause" "error" name (error-message-string err)))))
         (when emit

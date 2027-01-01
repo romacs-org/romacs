@@ -150,6 +150,9 @@
                         (defun zz-wait () "Wrong." (declare (operation zz :wait #'ask)) nil)
                         (defun zz-quote () "Wrong." (declare (operation zz :wait 'ask)) nil)
                         (defun zz-double () "Wrong." (declare (operation zz :runs t) (operation zz :name unsafe)) nil)
+                        (cl-defgeneric zz-split (x) "Wrong."
+                          (declare (operation zz (x string))) (declare (operation zz (x string) :runs t)) x)
+                        (cl-defgeneric zz-general (x) "Any X." (declare (operation zz (x string))) x)
                         (defun zz-good () "Ready." (declare (operation zz)) "Good")))
           (insert ";;;###autoload\n" (prin1-to-string form) "\n")))
       (loaddefs-generate dir output)
@@ -158,7 +161,7 @@
       (let* ((tools (romacs-mcp--tool-list)) (help (gethash "description" (aref tools 0))))
         (should (= (length tools) 1))
         (should (equal (sort (cdr (split-string help "\n")) #'string<)
-                       '("find(item)" "good(): Ready." "list()")))
+                       '("find(item)" "general(x): Any X." "good(): Ready." "list()")))
         (pcase-dolist (`(,action ,expected) '(("list" "42") ("good" "Good")))
           (let* ((params (romacs-mcp--object "name" "zz" "arguments" (romacs-mcp--object "action" action)))
                  (reply (romacs-mcp--call params t)))
@@ -197,10 +200,23 @@
         (should (= (plist-get draft :line) 2))
         (should (equal hits (list (list 2 'error (concat "[operation-clause] " (plist-get draft :message))))))))))
 
+(ert-deftest romacs-agent-operations-redefinition-with-a-misplaced-clause-is-restricted ()
+  (let ((romacs-mcp-tools nil) (romacs-mcp-full-access nil))
+    (dolist (header '(((interactive) (declare (operation k :runs t)))
+                      ((declare (pure t)) (declare (operation k :runs t)))
+                      ((declare (operation k :runs t)) (declare (operation k :name edit)))
+                      ((declare (operation k :runs t) (operation k :name edit)))))
+      (let ((operations nil))
+        (eval '(defun k-show () "Show." (declare (operation k :reads t)) "old") t)
+        (should (assoc "k" (romacs-mcp--available-tools)))
+        (eval `(defun k-show () "Show." ,@header "program") t)
+        (ert-info ((format "%S" header))
+          (should-not (assoc "k" (romacs-mcp--available-tools))))))))
+
 (ert-deftest romacs-agent-operations-lint-rejects-ambiguous-or-ignored-access-rules ()
   (dolist (header '("(declare (operation k :runs t) (operation k :name edit))"
-                    "(interactive) (declare (operation k :runs t))"
-                    "(declare (pure t)) (declare (operation k :runs t))"))
+                    "(declare (operation k :runs t)) (interactive) (declare (operation k))"
+                    "(ignore) (declare (operation k :runs t))"))
     (let* ((text (format ";;;###autoload\n(defun k-show () \"Show.\" %s nil)" header))
            (hits (romacs-lint--source-findings (car (romacs-lint-read text)) text nil "sample.el" nil)))
       (ert-info (header)

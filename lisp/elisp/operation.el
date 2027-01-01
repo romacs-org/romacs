@@ -49,28 +49,19 @@ one action the newer claim is called, the older if that is withdrawn.")
                  (not (memq (car arg) '(action instance))))
       (error "%s: invalid operation argument %S, expected (ARG TYPE) with TYPE in %S" function arg operation--types))))
 
-(defun operation--clauses (body)
-  "All operation clauses in BODY, including those in misplaced declarations."
-  (let (clauses)
-    (dolist (form body)
-      (when (and (eq (car-safe form) 'declare) (proper-list-p form))
-        (dolist (clause (cdr form))
-          (when (eq (car-safe clause) 'operation) (push clause clauses)))))
-    clauses))
-
-(defun operation--declare (function arglist body)
-  "Reject bad declarations in BODY without losing FUNCTION or other autoloads."
+(defun operation--declare (function arglist clauses)
+  "Reject a bad operation in CLAUSES without losing FUNCTION or other autoloads."
   (condition-case err
-      (operation--expand function arglist (operation--clauses body))
+      (operation--expand function arglist clauses)
     (error (macroexp-warn-and-return (error-message-string err) `(operation-declare ',function nil)))))
 
 (defun operation--expand (function arglist clauses)
-  "Expand FUNCTION's single operation in CLAUSES, checking it against ARGLIST."
-  (when (cdr clauses) (error "%s: declare only one operation" function))
-  (let* ((subject (cadar clauses)) (spec (cddar clauses))
+  "Expand FUNCTION's one operation among CLAUSES, checking it against ARGLIST."
+  (let* ((clause (assq 'operation clauses)) (subject (cadr clause)) (spec (cddr clause))
          (args (take-while #'consp spec)) (spec (nthcdr (length args) spec))
          (required (take-while (lambda (arg) (not (eq arg '&optional))) arglist))
          (name (symbol-name function)) (wait (plist-get spec :wait)))
+    (when (assq 'operation (cdr (memq clause clauses))) (error "%s: declare only one operation" function))
     (operation--check function subject args)
     (unless (equal (mapcar #'car args) (remq '&optional arglist))
       (error "%s: operation arguments %S must match %S" function args arglist))
@@ -88,7 +79,7 @@ one action the newer claim is called, the older if that is withdrawn.")
     `(operation-declare ',function '(,subject ,name :function ,function :args ,args :required ,required ,@spec))))
 
 (unless (assq 'operation defun-declarations-alist)
-  (push '(operation operation--declare :body) defun-declarations-alist))
+  (push '(operation operation--declare :all) defun-declarations-alist))
 
 (defun operation-declare (function operation)
   "Make FUNCTION the OPERATION, (SUBJECT NAME . PROPERTIES), or none if nil.
