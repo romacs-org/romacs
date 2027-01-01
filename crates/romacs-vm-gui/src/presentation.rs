@@ -600,7 +600,7 @@ mod tests {
         let stall = Duration::from_millis(20);
         let start = Instant::now();
         let deadline = start + stall;
-        let before = deadline - Duration::from_nanos(1);
+        let before = deadline.checked_sub(Duration::from_nanos(1)).expect("one nanosecond before the deadline");
         let mut presentation = Presentation::default();
         presentation.submitted(7, start);
         assert_eq!(presentation.wait(stall, start), Some(stall));
