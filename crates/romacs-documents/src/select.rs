@@ -75,7 +75,7 @@ fn text(glyphs: &[Glyph]) -> String {
     text
 }
 
-fn line_rects(glyphs: &[Glyph]) -> Vec<Rect> {
+pub(crate) fn line_rects(glyphs: &[Glyph]) -> Vec<Rect> {
     glyphs
         .chunk_by(|a, b| a.line == b.line)
         .map(|line| line.iter().map(|glyph| glyph.rect).reduce(union).unwrap_or_default())
@@ -133,6 +133,24 @@ mod tests {
             Glyph { ch: 'c', rect: [320., 108., 330., 120.], line: 2 },
         ];
         assert_eq!(select(&glyphs, (325., 105.), (325., 114.)).text, "b\nc");
+    }
+
+    #[test]
+    fn dragging_from_a_mark_includes_its_base() {
+        let mut glyphs = page();
+        glyphs[1].ch = '\u{301}';
+        let start = (15., 5.);
+        let end = (5., 25.);
+        for (a, b) in [(start, end), (end, start)] {
+            assert_eq!(select(&glyphs, a, b).text, "a\u{301}\nc");
+        }
+    }
+
+    #[test]
+    fn a_mark_on_the_next_line_cannot_extend_the_last_letter() {
+        let mut glyphs = page();
+        glyphs[2].ch = '\u{301}';
+        assert_eq!(select(&glyphs, (5., 5.), (15., 5.)).text, "ab");
     }
 
     #[test]

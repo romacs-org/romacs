@@ -241,6 +241,112 @@ fn greek_hit_keeps_the_accent_and_matches_final_sigma() {
     assert!(hits[2].is_empty());
 }
 
+/// Hand-set reductions of the reviewer's IPA and RTL examples. The widths
+/// and `ToUnicode` map give us ten-point letters and independently positioned
+/// marks without embedding fonts or requiring a typesetter.
+fn sample_pdf(body: &str, turn: bool) -> Vec<u8> {
+    let mut pdf = objects();
+    let rotation = if turn { 90 } else { 0 };
+    pdf[2] = pdf[2].replace("/F1 6 0 R", "/F1 6 0 R /F2 17 0 R")
+        .replace("/MediaBox", &format!("/Rotate {rotation} /MediaBox"));
+    pdf[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 16 0 R \
+        /FirstChar 65 /LastChar 81 /Widths [500 0 500 0 500 500 500 0 500 0 500 500 500 0 500 0 500] >>".into();
+    pdf[6] = stream(&format!("BT /F1 20 Tf 60 700 Td {body} ET"));
+    pdf.push(stream("begincmap
+1 begincodespacerange <00> <FF> endcodespacerange
+17 beginbfchar
+<41> <006E> <42> <0329> <43> <0071> <44> <0301> <45> <0254> <46> <00E9>
+<47> <05D1> <48> <05B0> <49> <05E8> <4A> <05B5> <4B> <05D0> <4C> <05E9>
+<4D> <0633> <4E> <0652> <4F> <0628> <50> <0650> <51> <0078>
+endbfchar
+endcmap"));
+    pdf.push(pdf[5].replace("Helvetica", "Times-Roman"));
+    encode_pdf(&pdf)
+}
+
+fn search_sample(name: &str, body: &str, turn: bool, needle: &str) -> Vec<(f32, f32)> {
+    let path = scratch(name).join("sample.pdf");
+    std::fs::write(&path, sample_pdf(body, turn)).expect("write fixture");
+    let engine = Engine::with_workers(1);
+    let doc = open(&engine, &path);
+    engine.search(doc, 1, needle).expect("search").iter().map(|hit| {
+        assert_eq!(hit.len(), 1);
+        let [x, y, right, bottom] = hit[0];
+        assert!(x < right && y < bottom);
+        if turn { (y, bottom) } else { (x, right) }
+    }).collect()
+}
+
+/// A change to `add_quad` that merges tags would corrupt the matched indices,
+/// even on the first two ordinary letters. A font-size change separates
+/// the third letter in the original result.
+#[test]
+fn tagged_search_preserves_native_splits_for_unmarked_hits() {
+    let pdf = sample_pdf("(ABQQ) Tj /F2 8 Tf (Q) Tj", false);
+    let path = scratch("native-split").join("sample.pdf");
+    std::fs::write(&path, &pdf).expect("write fixture");
+    let page = mupdf::Document::from_bytes(&pdf, "application/pdf").expect("pdf")
+        .load_page(0).expect("page").to_text_page(mupdf::TextPageFlags::empty()).expect("text");
+    let native: Vec<_> = page.search("xxx").expect("native search").into_iter()
+        .map(|q| [q.ul.x, q.ul.y, q.lr.x, q.lr.y]).collect();
+    assert_eq!(native.len(), 2);
+    let engine = Engine::with_workers(1);
+    let hits = engine.search(open(&engine, &path), 1, "xxx").expect("search");
+    assert_eq!(hits, [native]);
+}
+
+#[test]
+fn doubled_accents_include_the_first_letter() {
+    assert_eq!(search_sample("double", "(EDED) Tj", false, "ɔ́ɔ́"), [(60., 80.)]);
+}
+
+#[test]
+fn rotated_adjacent_clusters_keep_both_bases() {
+    assert_eq!(search_sample("turned-q", "(CDCD) Tj", true, "q́q́"), [(60., 80.)]);
+}
+
+#[test]
+fn a_plain_hit_and_a_longer_hit_can_end_at_the_same_n() {
+    let body = "(ABA) Tj";
+    assert_eq!(search_sample("plain-n", body, false, "n"), [(60., 70.), (70., 80.)]);
+    assert_eq!(search_sample("long-n", body, false, "n̩n"), [(60., 80.)]);
+}
+
+#[test]
+fn marks_in_a_smaller_font_still_cover_both_bases() {
+    let body = "(A) Tj /F2 8 Tf (B) Tj /F1 20 Tf (A) Tj /F2 8 Tf (B) Tj";
+    assert_eq!(search_sample("small", body, false, "n̩n̩"), [(60., 80.)]);
+}
+
+#[test]
+fn a_decomposed_query_for_a_precomposed_letter_leaves_its_neighbor_alone() {
+    assert_eq!(search_sample("decomp", "(EDF) Tj", false, "e\u{301}"), [(70., 80.)]);
+}
+
+#[test]
+fn a_hebrew_letter_excludes_the_previous_vowel() {
+    let body = "(G) Tj 0 0 Td (H) Tj -10 0 Td (I) Tj 0 0 Td (J) Tj -10 0 Td (K) Tj -10 0 Td (L) Tj";
+    assert_eq!(search_sample("hebrew", body, false, "א"), [(40., 50.)]);
+}
+
+#[test]
+fn arabic_sukun_belongs_to_the_letter_on_its_right() {
+    let body = "(M) Tj 0 0 Td (N) Tj -10 0 Td (O) Tj 0 0 Td (P) Tj";
+    assert_eq!(search_sample("arabic", body, false, "سْ"), [(60., 70.)]);
+}
+
+#[test]
+fn an_isolated_mark_does_not_take_the_following_cluster() {
+    assert_eq!(search_sample("adjacent", "(ABAB) Tj", false, "n̩"), [(60., 70.), (70., 80.)]);
+}
+
+#[test]
+fn coincident_marks_identify_distinct_letters() {
+    let body = "(ABC) Tj 10 0 Td (D) Tj";
+    assert_eq!(search_sample("second-mark", body, false, "q́"), [(70., 80.)]);
+    assert_eq!(search_sample("first-mark", body, false, "n̩"), [(60., 70.)]);
+}
+
 #[test]
 fn search_ignores_case_and_boxes_each_hit() {
     let engine = Engine::with_workers(2);

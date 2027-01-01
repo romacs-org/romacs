@@ -1,16 +1,15 @@
 //! Reading a `MuPDF` document into the engine's types. Everything here runs
 //! on the worker thread that owns the document handle.
 
-use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::ops::Range;
 
 use mupdf::pdf::{PdfDocument, PdfObject};
-use mupdf::text_page::{SearchHitResponse, TextBlockContent};
-use mupdf::{Document, DestinationKind, MetadataName, Outline, Page, TextPage, TextPageFlags};
+use mupdf::text_page::SearchHitResponse;
+use mupdf::{Document, DestinationKind, MetadataName, Outline, Page, Point, Quad, TextPage, TextPageFlags};
 
-use crate::geometry::{from_quad, from_rect, union};
+use crate::geometry::{from_quad, from_rect};
 use crate::registry::Source;
-use crate::select::{Glyph, clusters};
+use crate::select::{Glyph, clusters, line_rects};
 use crate::{Error, Heading, Link, Rect, Target, Word};
 
 /// Opens `source`, authenticating with its password when the file is
@@ -193,108 +192,140 @@ pub(crate) fn words(page: &Page) -> Result<Vec<Word>, Error> {
         .collect())
 }
 
-/// Every hit of `needle`, ignoring case: each its boxes, one per line it covers.
+/// Only tag pages with multi-scalar clusters. On a mixed page an unmarked
+/// phrase can have native splits within a line. Ask for the original boxes
+/// in that case, keeping the hit order of the same protected search.
 pub(crate) fn search(page: &Page, needle: &str) -> Result<Vec<Vec<Rect>>, Error> {
-    let mut hits = Vec::new();
     if needle.is_empty() {
-        return Ok(hits);
+        return Ok(Vec::new());
     }
-    let text = text_page(page)?;
-    let edges = OnceCell::new();
-    text.search_cb(needle, &mut hits, |hits: &mut Vec<Vec<Rect>>, quads| {
-        let edges = edges.get_or_init(|| ClusterEdges::new(&text, needle));
-        hits.push(quads.iter().map(|quad| edges.bounds(quad)).collect());
+    let mut text = text_page(page)?;
+    if !has_clusters(&text) {
+        return native_hits(&text, needle);
+    }
+    let glyphs = page_glyphs(&text, Some(char::REPLACEMENT_CHARACTER));
+    if glyphs.len() > 1 << f32::MANTISSA_DIGITS {
+        return Err(Error::MuPdf("too many characters for exact search tags".into()));
+    }
+    let spans = cluster_spans(&glyphs);
+    let mut original = Vec::with_capacity(glyphs.len());
+    text.replace_char_quads(|index, quad| {
+        original.push(quad);
+        tag(index)
+    });
+    let mut hits = Vec::new();
+    text.search_cb(needle, &mut hits, |hits: &mut Vec<_>, quads| {
+        hits.push(expand_hit(quads, &glyphs, &spans));
+        SearchHitResponse::ContinueSearch
+    })?;
+    let hits = hits.into_iter().collect::<Result<Vec<_>, _>>()?;
+    if hits.iter().all(Option::is_some) {
+        return Ok(hits.into_iter().flatten().collect());
+    }
+    text.replace_char_quads(|index, _| original[index].clone());
+    let native = native_hits(&text, needle)?;
+    if native.len() != hits.len() {
+        return Err(Error::MuPdf("inconsistent search hit count".into()));
+    }
+    Ok(hits.into_iter().zip(native).map(|(hit, raw)| hit.unwrap_or(raw)).collect())
+}
+
+fn native_hits(text: &TextPage, needle: &str) -> Result<Vec<Vec<Rect>>, Error> {
+    let mut hits = Vec::new();
+    text.search_cb(needle, &mut hits, |hits: &mut Vec<_>, quads| {
+        hits.push(quads.iter().map(from_quad).collect());
         SearchHitResponse::ContinueSearch
     })?;
     Ok(hits)
 }
 
-/// `MuPDF` merges a run by copying the first and last glyph edges verbatim.
-/// Either can belong to a combining mark alone. Index just the multi-scalar
-/// clusters, keeping the two directions separate at shared letter boundaries.
-#[derive(Default)]
-struct ClusterEdges {
-    leading: HashMap<[u32; 4], Rect>,
-    trailing: HashMap<[u32; 4], Rect>,
+fn has_clusters(text: &TextPage) -> bool {
+    text.blocks().any(|block| block.lines().any(|line| {
+        if line.chars().all(|c| c.char().is_none_or(|ch| ch.is_ascii())) {
+            return false;
+        }
+        let s: String = line.chars().map(|c| c.char().unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
+        clusters(&s).any(|span| span.len() > 1)
+    }))
 }
 
-fn edge(a: mupdf::Point, b: mupdf::Point) -> [u32; 4] {
-    [a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits()]
+fn cluster_spans(glyphs: &[Glyph]) -> Vec<Range<usize>> {
+    let mut spans = Vec::with_capacity(glyphs.len());
+    for line in glyphs.chunk_by(|a, b| a.line == b.line) {
+        let text: String = line.iter().map(|g| g.ch).collect();
+        for span in clusters(&text) {
+            let start = spans.len();
+            spans.extend(std::iter::repeat_n(start..start + span.len(), span.len()));
+        }
+    }
+    spans
 }
 
-impl ClusterEdges {
-    fn new(page: &TextPage, needle: &str) -> Self {
-        let mut edges = Self::default();
-        for block in page.blocks() {
-            for line in block.lines() {
-                if line.chars().any(|c| c.char().is_some_and(|ch| !ch.is_ascii())) {
-                    edges.add_line(&line, needle);
-                }
-            }
-        }
-        edges
-    }
+/// A power of two preserves the index exactly. For any unit line direction,
+/// one projection of a step is at least STEP / sqrt(2), well beyond the
+/// font-relative merge thresholds in `add_quad`. A merge changes the right
+/// corners and fails the exact round trip below.
+fn tag(index: usize) -> Quad {
+    let p = Point::new(index as f32 * STEP, 0.);
+    Quad::new(p, p, p, p)
+}
 
-    fn add_line(&mut self, line: &mupdf::text_page::TextLine<'_>, needle: &str) {
-        let glyphs: Vec<_> = line.chars().filter_map(|c| Some((c.char()?, c.quad()))).collect();
-        let text: String = glyphs.iter().map(|(ch, _)| ch).collect();
-        for span in clusters(&text).filter(|span| span.len() > 1) {
-            let cluster = &glyphs[span.clone()];
-            let Some(rect) = cluster.iter().map(|(_, quad)| from_quad(quad)).reduce(union) else {
-                continue;
-            };
-            for (_, quad) in cluster {
-                // A zero-advance mark can share the next letter's leading
-                // edge. A hit starting on that letter must not take the mark.
-                let shared = glyphs.get(span.end).is_some_and(|(ch, next)| {
-                    next.ul == quad.ul && next.ll == quad.ll
-                        && needle.chars().next().is_some_and(|first| first.to_uppercase().eq(ch.to_uppercase()))
-                });
-                if !shared {
-                    self.leading.entry(edge(quad.ul, quad.ll)).or_insert(rect);
-                }
-                self.trailing.insert(edge(quad.ur, quad.lr), rect);
-            }
-        }
-    }
+const STEP: f32 = (1_u128 << 100) as f32;
 
-    fn bounds(&self, quad: &mupdf::Quad) -> Rect {
-        let mut rect = from_quad(quad);
-        // An isolated mark at the next cluster's start belongs only to
-        // the cluster ending here.
-        if (quad.ul != quad.ur || quad.ll != quad.lr)
-            && let Some(&start) = self.leading.get(&edge(quad.ul, quad.ll))
-        {
-            rect = union(rect, start);
-        }
-        if let Some(&end) = self.trailing.get(&edge(quad.ur, quad.lr)) {
-            rect = union(rect, end);
-        }
-        rect
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "check all corners against the exact encoding"
+)]
+fn expand_hit(
+    quads: &[Quad],
+    glyphs: &[Glyph],
+    spans: &[Range<usize>],
+) -> Result<Option<Vec<Rect>>, Error> {
+    let invalid = || Error::MuPdf("invalid character tags in search results".into());
+    if quads.is_empty() {
+        return Err(invalid());
     }
+    let mut chosen = Vec::new();
+    let mut expanded = false;
+    let mut last = None;
+    for quad in quads {
+        let index = (quad.ul.x / STEP) as usize;
+        let span = spans.get(index).ok_or_else(invalid)?;
+        if *quad != tag(index) {
+            return Err(invalid());
+        }
+        if last == Some(span.start) {
+            continue;
+        }
+        last = Some(span.start);
+        expanded |= span.len() > 1;
+        chosen.extend_from_slice(&glyphs[span.clone()]);
+    }
+    Ok((expanded || quads.len() == 1).then(|| line_rects(&chosen)))
 }
 
 /// The page's characters in reading order, each tagged with its line.
 pub(crate) fn glyphs(page: &Page) -> Result<Vec<Glyph>, Error> {
-    let structured = text_page(page)?.structured();
-    let lines = structured
-        .blocks
-        .into_iter()
-        .filter_map(|block| match block.content {
-            TextBlockContent::Text { lines } => Some(lines),
-            _ => None,
-        })
-        .flatten();
-    Ok(lines
-        .enumerate()
-        .flat_map(|(line, text)| {
-            text.chars.into_iter().map(move |ch| Glyph {
-                ch: ch.ch,
-                rect: from_quad(&ch.quad),
+    Ok(page_glyphs(&text_page(page)?, None))
+}
+
+/// Selection skips invalid scalars as structured text does. Search must
+/// reserve their slots because the binding tags every character.
+fn page_glyphs(text: &TextPage, invalid: Option<char>) -> Vec<Glyph> {
+    let mut glyphs = Vec::new();
+    let mut line = 0;
+    for block in text.blocks() {
+        for row in block.lines() {
+            glyphs.extend(row.chars().filter_map(|c| Some(Glyph {
+                ch: c.char().or(invalid)?,
+                rect: from_quad(&c.quad()),
                 line,
-            })
-        })
-        .collect())
+            })));
+            line += 1;
+        }
+    }
+    glyphs
 }
 
 pub(crate) fn links(page: &Page) -> Result<Vec<Link>, Error> {
