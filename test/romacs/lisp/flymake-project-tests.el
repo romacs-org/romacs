@@ -4,6 +4,7 @@
 (require 'ert)
 (require 'project)
 (require 'flymake)
+(require 'compile)
 
 (defun flymake-project-tests--check-marks (a b)
   "Check the marks of A and B on each visit to their file."
@@ -120,6 +121,110 @@
             (romacs-problems-report 'lint (list (romacs-problems-diagnostic (current-buffer) 1 4 :error "bad"))
                                     #'always)
             (should (= 2 (length (listed))))))))))
+
+(ert-deftest romacs-problems-project-shared-edits ()
+  "When the first home goes, one mark has moved and another has evaporated."
+  (with-temp-buffer
+    (setq default-directory (expand-file-name "shared-edits/" temporary-file-directory)
+          buffer-file-name (expand-file-name "shared.h"))
+    (insert "one\ntwo\nthree\n")
+    (romacs-problems-show)
+    (let ((project (cons 'transient default-directory))
+          (file buffer-file-name)
+          (target (current-buffer))
+          (home (generate-new-buffer " *first build*")))
+      (cl-flet ((report (face)
+                  (romacs-problems-show)
+                  (romacs-problems-report
+                   'cc (mapcar (lambda (line)
+                                 (romacs-problems-diagnostic file (cons line 1) nil :error "bad" nil
+                                                             `((face . ,face))))
+                               '(1 3))
+                   #'always)))
+        (unwind-protect
+            (with-temp-buffer
+              (with-current-buffer home (report 'bold))
+              (report 'italic)
+              (with-current-buffer target
+                (delete-region 1 5)
+                (goto-char 1)
+                (insert "new\nnew\n"))
+              (kill-buffer home)
+              (let ((rows (romacs-problems-project-diagnostics project)))
+                (should (= 1 (length rows)))
+                (should (= 4 (car (romacs-problems--listing-place (car rows)))))
+                (should (eq 'italic (overlay-get (romacs-problem-overlay (car rows)) 'face))))
+              (romacs-problems-report 'cc nil #'always)
+              (should-not (romacs-problems-project-diagnostics project)))
+          (when (buffer-live-p home) (kill-buffer home)))))))
+
+(ert-deftest romacs-problems-project-range-ends ()
+  "Two ranges with the same start survive the first home's withdrawal."
+  (with-temp-buffer
+    (setq default-directory (expand-file-name "ranges/" temporary-file-directory))
+    (let ((project (cons 'transient default-directory))
+          (file (expand-file-name "shared.h"))
+          (first (current-buffer)))
+      (cl-flet ((report ()
+                  (romacs-problems-show)
+                  (romacs-problems-report
+                   'cc (mapcar (lambda (end) (romacs-problems-diagnostic file '(1 . 1) end :error "bad"))
+                               '((1 . 3) (1 . 5)))
+                   #'always)))
+        (report)
+        (with-temp-buffer
+          (report)
+          (should (= 2 (length (romacs-problems-project-diagnostics project))))
+          (with-temp-buffer
+            (setq buffer-file-name file)
+            (insert "abcdef\n")
+            (romacs-problems-show)
+            (should (= 2 (length (romacs-problems))))
+            (with-current-buffer first (romacs-problems-report 'cc nil #'always))
+            (should (equal '(3 5) (sort (mapcar #'romacs-problem-end
+                                                (romacs-problems-project-diagnostics project)))))))))))
+
+(ert-deftest romacs-problems-project-unplaceable ()
+  "An empty file and a zero-width range have rows without marks."
+  (with-temp-buffer
+    (setq default-directory (expand-file-name "unplaced/" temporary-file-directory))
+    (let* ((project (cons 'transient default-directory))
+           (file (expand-file-name "empty.h"))
+           (problem (romacs-problems-diagnostic file '(1 . 1) nil :error "empty")))
+      (romacs-problems-show)
+      (romacs-problems-report 'cc (list problem) #'always)
+      (with-temp-buffer
+        (setq buffer-file-name file)
+        (romacs-problems-show)
+        (should-not (romacs-problems))
+        (should (equal (list problem) (romacs-problems-project-diagnostics project)))
+        (insert "one\n")
+        (romacs-problems-report 'cc (list (romacs-problems-diagnostic (current-buffer) 2 2 :error "point"))
+                                #'always)
+        (let ((rows (romacs-problems-project-diagnostics project)))
+          (should (= 2 (length rows)))
+          (should (equal '(1 . 1) (romacs-problems--listing-place (cadr rows)))))))))
+
+(ert-deftest romacs-problems-project-transcript-rerun ()
+  "A build reuses its compilation buffer and enters its mode on every run."
+  (with-temp-buffer
+    (setq default-directory (expand-file-name "rerun/" temporary-file-directory)
+          buffer-file-name (expand-file-name "shared.h"))
+    (insert "one\n")
+    (let ((flymake-start-on-flymake-mode nil)) (flymake-mode 1))
+    (let ((project (cons 'transient default-directory))
+          (file buffer-file-name)
+          (home (generate-new-buffer " *build transcript*")))
+      (unwind-protect
+          (with-current-buffer home
+            (dolist (errorp '(t t nil))
+              (compilation-mode)
+              (romacs-problems-report
+               'build (when errorp (list (romacs-problems-diagnostic file '(1 . 1) nil :error "bad")))
+               #'always)
+              (should (= (if errorp 1 0) (length (romacs-problems-project-diagnostics project))))))
+        (kill-buffer home))
+      (should-not (romacs-problems)))))
 
 (ert-deftest romacs-problems-project-deleted-line ()
   "A foreign finding whose text evaporated must not reappear from its home."

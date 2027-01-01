@@ -178,13 +178,20 @@ One whose place is not known has none, and comes last."
     ("Code" 4 t)
     ("Message" 0 t)])
 
+(defun romacs-problems--position (problem)
+  "Where PROBLEM is in a buffer showing problems, even for an empty range."
+  (let ((mark (romacs-problem-overlay problem)))
+    (if mark (overlay-start mark) (romacs-problem-beg problem))))
+
 (defun romacs-problems--listing-place (diag)
   "Where DIAG is now, (LINE . COL), or nil when that is not known."
-  (let ((overlay (romacs-problem-overlay diag)))
-    (cond ((and overlay (overlay-buffer overlay))
-           (with-current-buffer (overlay-buffer overlay)
+  (let* ((overlay (romacs-problem-overlay diag))
+         (locus (romacs-problem-locus diag))
+         (buffer (if overlay (overlay-buffer overlay) (and (buffer-live-p locus) locus))))
+    (cond ((and buffer (integerp (romacs-problem-beg diag)))
+           (with-current-buffer buffer
              (save-excursion
-               (goto-char (overlay-start overlay))
+               (goto-char (romacs-problems--position diag))
                (cons (line-number-at-pos) (- (point) (line-beginning-position))))))
           ;; Not annotated, maybe foreign.
           ((car-safe (romacs-problem-beg diag)) (romacs-problem-beg diag))
@@ -360,28 +367,30 @@ A buried list can keep old rows until shown.  Lisp callers should use
   (add-hook 'kill-buffer-hook #'romacs-problems--cancel-list-refresh nil t)
   (add-hook 'change-major-mode-hook #'romacs-problems--cancel-list-refresh nil t))
 
-(defun romacs-problems--collect-foreign (problems keys shown files)
-  "Collect one source's PROBLEMS in FILES, except those in SHOWN.
-KEYS records findings already listed for this source.  Compare the given
-ends because a previous visit may have resolved them to buffer positions."
+(defun romacs-problems--collect-unmarked (problems keys shown files)
+  "Add one source's unplaced PROBLEMS to FILES, once per finding in KEYS.
+In SHOWN files a live mark already supplies the row, and a dead one
+means the text was deleted.  No mark means the range could not be placed."
   (dolist (problem problems)
-    (let ((file (romacs-problem-locus problem)))
-      (when (and (stringp file) (not (gethash file shown)))
-        (let* ((place (romacs-problem-given problem))
+    (let* ((locus (romacs-problem-locus problem))
+           (file (if (stringp locus) locus (and (buffer-live-p locus) (buffer-file-name locus)))))
+      (when (and file (not (and (romacs-problem-overlay problem) (gethash file shown))))
+        (let* ((place (if (gethash file shown)
+                          (cons (romacs-problem-beg problem) (romacs-problem-end problem))
+                        (romacs-problem-given problem)))
                (key (cons file (romacs-problems--key problem (car place) (cdr place)))))
           (unless (gethash key keys)
             (puthash key t keys)
             (push problem (gethash file files))))))))
 
-(defun romacs-problems--foreign-files (buffers shown)
-  "Group distinct findings from BUFFERS by file, except those in SHOWN."
-  (let ((seen (make-hash-table :test #'eq))
-        (files (make-hash-table :test #'equal)))
-    (dolist (buffer buffers files)
-      (when (romacs-problems--shown-p buffer)
+(defun romacs-problems--collect-homes (buffers shown files)
+  "Add unmarked findings from BUFFERS to FILES alongside marks in SHOWN."
+  (let ((seen (make-hash-table :test #'eq)))
+    (dolist (buffer buffers)
+      (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (dolist (source (romacs-problems-sources))
-            (romacs-problems--collect-foreign
+            (romacs-problems--collect-unmarked
              (romacs-problems-found source)
              (with-memoization (gethash source seen) (make-hash-table :test #'equal))
              shown files)))))))
@@ -398,18 +407,18 @@ ends because a previous visit may have resolved them to buffer positions."
         (shown (make-hash-table :test #'equal))
         (listed (make-hash-table :test #'equal))
         groups)
-    ;; Marks already reconcile local and foreign coordinates.  An empty
-    ;; set of marks is authoritative too, e.g. after deleting the text.
     (dolist (buffer buffers)
-      (when-let* ((file (buffer-file-name buffer)))
-        (when (romacs-problems--shown-p buffer) (puthash file t shown))
+      (when-let* ((file (buffer-file-name buffer)) ((romacs-problems--shown-p buffer)))
+        (puthash file t shown)
         (when-let* ((problems (with-current-buffer buffer (romacs-problems))))
-          (puthash file t listed)
-          (push (cl-sort problems #'< :key (lambda (p) (overlay-start (romacs-problem-overlay p)))) groups))))
+          (puthash file (nreverse problems) listed))))
+    (romacs-problems--collect-homes buffers shown listed)
     (maphash (lambda (file problems)
-               (puthash file t listed)
-               (push (sort (nreverse problems) :key #'romacs-problems--given-position) groups))
-             (romacs-problems--foreign-files buffers shown))
+               (let ((position (if (gethash file shown)
+                                   #'romacs-problems--position
+                                 #'romacs-problems--given-position)))
+                 (push (sort (nreverse problems) :key position) groups)))
+             listed)
     (pcase-dolist (`(,file . ,problems) romacs-problems-list-only)
       (when (and (string-prefix-p root file) (not (gethash file listed)))
         (push problems groups)))
