@@ -299,11 +299,15 @@ at once (`romacs--queue-transport')."
 from the Rust step: the display's delete-selection policy
 (romacs-editing.el), a command it supersedes running as `ignore', as
 delsel.el's `pre-command-hook' makes it, so it still consumes the prefix
-argument; then `command-execute'."
+argument; then `command-execute'.  A command may replace a selection of
+bytes itself (simple.el `romacs--execute-claiming')."
   (when (and (fboundp 'romacs-delete-selection-before-command)
              (romacs-delete-selection-before-command this-command))
     (setq this-command 'ignore))
-  (command-execute this-command))
+  (if (and mark-active (not enable-multibyte-characters)
+           (fboundp 'romacs--execute-claiming))
+      (romacs--execute-claiming)
+    (command-execute this-command)))
 
 (defun romacs--top-level-1 ()
   "keyboard.c top_level_1 under its catch, which the command loop runs on

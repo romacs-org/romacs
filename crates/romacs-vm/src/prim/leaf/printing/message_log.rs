@@ -1,7 +1,30 @@
 //! Buffer selection and byte edits for xdisp.c's `message_dolog`.
 use super::super::{Fault, Leaf, Result, Value, data::Object};
-use crate::{coordinates::ByteOffset, text::Newlines};
+use crate::{coordinates::ByteOffset, lstring::StrView, text::Newlines};
+use std::borrow::Cow;
 use std::ops::Range;
+
+fn message_bytes(view: StrView<'_>, unibyte: bool, part: bool) -> Vec<u8> {
+    let content = if unibyte {
+        view.external_bytes()
+    } else if !view.multibyte && !view.bytes.is_ascii() {
+        Cow::Owned(crate::text::octets_to_multibyte(view.bytes))
+    } else {
+        Cow::Borrowed(view.bytes)
+    };
+    let mut bytes = match content {
+        Cow::Owned(bytes) => bytes,
+        Cow::Borrowed(slice) => {
+            let mut bytes = Vec::with_capacity(slice.len() + usize::from(!part));
+            bytes.extend_from_slice(slice);
+            bytes
+        }
+    };
+    if !part {
+        bytes.push(b'\n');
+    }
+    bytes
+}
 
 impl Leaf<'_> {
     /// An established log can append a whole message without running its
@@ -118,22 +141,7 @@ impl Leaf<'_> {
     ) -> std::result::Result<(), Fault> {
         let view = self.string_view_from(text, 0)?;
         let unibyte = matches!(self.vm.objects[index], Object::ByteBuffer(_));
-        let extra = usize::from(!part);
-        let mut bytes = if unibyte && view.multibyte {
-            let mut bytes = Vec::with_capacity(view.len() + extra);
-            // A unibyte message log retains each character's low byte.
-            bytes.extend(view.chars().map(|code| code.to_le_bytes()[0]));
-            bytes
-        } else if !unibyte && !view.multibyte && !view.bytes.is_ascii() {
-            crate::text::octets_to_multibyte(view.bytes)
-        } else {
-            let mut bytes = Vec::with_capacity(view.bytes.len() + extra);
-            bytes.extend_from_slice(view.bytes);
-            bytes
-        };
-        if !part {
-            bytes.push(b'\n');
-        }
+        let bytes = message_bytes(view, unibyte, part);
         self.set_point_byte(end)?;
         self.edit_log_bytes(index, end..end, &bytes, false)?;
         if part {

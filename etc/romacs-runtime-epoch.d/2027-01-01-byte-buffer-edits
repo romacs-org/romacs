@@ -1,0 +1,1 @@
+insdel.el checks replacement sources and repeated characters with native byte-buffer edit primitives.

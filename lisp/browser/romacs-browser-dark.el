@@ -62,43 +62,47 @@ when set to `theme')."
     ('light nil)
     (_ (romacs-browser-dark--global-effective-p frame))))
 
-(defun romacs-browser-dark--apply-page (page dark-p)
-  "Push `prefers-color-scheme' and auto dark mode override DARK-P to PAGE.
-Signals the first failed call's error."
-  (let ((scheme (if dark-p "dark" "light"))
-        (enabled (if dark-p t :false)))
-    (romacs-browser-call page "Emulation.setEmulatedMedia"
-                         (list :features (vector (list :name "prefers-color-scheme" :value scheme)))
-                         2)
-    (romacs-browser-call page "Emulation.setAutoDarkModeOverride"
-                         (list :enabled enabled)
-                         2)))
-
-(defun romacs-browser-dark--apply-buffer (&optional force)
-  "Apply the effective dark mode to the current browser buffer's live page.
-With FORCE non-nil, sends the CDP calls even if the page took the same
-state.  When they fail, the page's next state tries again."
-  (when-let* ((page romacs-browser-page)
+(defun romacs-browser-dark--target (buffer mode page)
+  "Return (PAGE . DARK-P) while BUFFER still shows PAGE in MODE."
+  (when-let* (((eq buffer (current-buffer)))
+              ((eq mode major-mode))
+              ((eq buffer (romacs-browser-page-buffer page)))
+              ((eql page romacs-browser-page))
               ((plist-get (romacs-browser-status) :running))
               ;; A page closed meanwhile has no state.
               (state (ignore-errors (romacs-browser-page-state page)))
               ((not (plist-get state :dead))))
-    (let* ((dark-p (romacs-browser-dark--effective-p))
-           (key (cons romacs-browser-page dark-p)))
-      (when (or force (not (equal romacs-browser-dark--applied key)))
-        (setq romacs-browser-dark--applied nil)
-        (ignore-errors
-          (romacs-browser-dark--apply-page romacs-browser-page dark-p)
+    (cons page (romacs-browser-dark--effective-p))))
+
+(defun romacs-browser-dark--apply-buffer (&optional force)
+  "Apply dark mode to the current buffer's live page.
+With FORCE non-nil, send both overrides even if already applied.
+Each reply can arrive after the page or its desired scheme changed."
+  (when-let* ((buffer (current-buffer))
+              (mode major-mode)
+              (page romacs-browser-page)
+              (key (romacs-browser-dark--target buffer mode page))
+              ((or force (not (equal romacs-browser-dark--applied key)))))
+    (setq romacs-browser-dark--applied nil)
+    (ignore-errors
+      (romacs-browser-call page "Emulation.setEmulatedMedia"
+                           (list :features (vector (list :name "prefers-color-scheme"
+                                                         :value (if (cdr key) "dark" "light"))))
+                           2)
+      (when (equal key (romacs-browser-dark--target buffer mode page))
+        (romacs-browser-call page "Emulation.setAutoDarkModeOverride"
+                             (list :enabled (if (cdr key) t :false)) 2)
+        (when (equal key (romacs-browser-dark--target buffer mode page))
           (setq romacs-browser-dark--applied key))))))
 
 (defun romacs-browser-dark--apply-all (&optional _theme)
   "Reapply dark mode to every live `romacs-browser-mode' buffer."
-  (maphash (lambda (_page buffer)
-             (when (buffer-live-p buffer)
-               (with-current-buffer buffer
-                 (when (derived-mode-p 'romacs-browser-mode)
-                   (romacs-browser-dark--apply-buffer)))))
-           romacs-browser--buffers))
+  (dolist (page (romacs-browser-pages))
+    (when-let* ((buffer (romacs-browser-page-buffer page)))
+      (with-current-buffer buffer
+        (when (and (eql page romacs-browser-page)
+                   (derived-mode-p 'romacs-browser-mode))
+          (romacs-browser-dark--apply-buffer))))))
 
 (defun romacs-browser-dark--on-theme (_theme)
   "Reapply dark mode to open browser buffers after a theme change."

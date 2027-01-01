@@ -460,7 +460,7 @@ a source that is not there now is left alone: nobody can tell."
   "Whether VALUE holds raw-byte characters that JSON cannot encode."
   (cond ((stringp value)
          (or (and (not (multibyte-string-p value)) (string-match-p "[^\0-\177]" value))
-             (string-match-p "[\x3fff80-\x3fffff]" value)))
+             (string-match-p "[\200-\377]" value)))
         ((consp value) (cl-some #'library-scan--raw-p value))))
 
 (defun library-scan--entries (sources)

@@ -6,6 +6,16 @@
 (require 'cl-lib)
 (require 'romacs-attach)
 
+(ert-deftest romacs-attach-cache-directory-ignores-working-directory ()
+  (dolist (directory '("/one/" "/two/"))
+    (let ((default-directory directory))
+      (cl-flet ((cache (value)
+                  (with-environment-variables (("HOME" "/home/test") ("XDG_CACHE_HOME" value))
+                    (romacs-attach-cache-directory))))
+        (dolist (value '(nil "" "rel/cache"))
+          (should (equal (cache value) "/home/test/.cache/romacs/attach/")))
+        (should (equal (cache "/cache") "/cache/romacs/attach/"))))))
+
 (ert-deftest romacs-attach-prepare-settles-a-failed-spawn ()
   (let* ((romacs-attach-jobs 2)
          (plan '(((:path "/tmp/first") :kind text) ((:path "/tmp/second") :kind text)))

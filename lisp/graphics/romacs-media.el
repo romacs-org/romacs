@@ -111,10 +111,15 @@ a bookmark can no longer be made.")
 (defun romacs-media--timed (time duration &optional paused)
   "Note that the player says it is at TIME of DURATION, or PAUSED there.
 That is no place in what plays while it is still on its way to another."
-  (when (and time duration (romacs-media--there-p time duration))
-    (let ((how (cond ((romacs-media--begins-p time) 'first) (paused 'paused))))
-      (setq romacs-media--time time romacs-media--duration duration)
-      (run-hook-with-args 'romacs-media-report-functions time duration how))))
+  (when (and time duration)
+    (pcase (romacs-media--seek-step romacs-media--wanted time duration
+                                    (and (cdr romacs-media--wanted) (float-time)))
+      ('seek (romacs-media--seek (car romacs-media--wanted)))
+      ('publish
+       (setq romacs-media--wanted nil)
+       (let ((how (cond ((romacs-media--begins-p time) 'first) (paused 'paused))))
+         (setq romacs-media--time time romacs-media--duration duration)
+         (run-hook-with-args 'romacs-media-report-functions time duration how))))))
 
 (defun romacs-media--ended-p ()
   "Whether what plays has all but ended, as the player told last."
@@ -125,15 +130,18 @@ That is no place in what plays while it is still on its way to another."
 From its end back in its first tenth, that plays again."
   (or (null romacs-media--duration) (and (romacs-media--ended-p) (< time (* 0.1 romacs-media--duration)))))
 
-(defun romacs-media--there-p (time duration)
-  "Whether the player, at TIME of DURATION, is where it is wanted, or at the end
-if that is beyond, asking it to go there once.
-If it isn't after five seconds, it stays where it is: not all can be sent."
-  (pcase romacs-media--wanted
-    ('nil t)
-    (`(,seconds) (romacs-media--seek seconds) nil)
+(defun romacs-media--seek-step (wanted time duration now)
+  "What to do when the player says it is at TIME of DURATION.
+WANTED is as `romacs-media--wanted', where it is to go.
+`seek' asks it to go there, `wait' lets it get there, and `publish' takes TIME
+for its place: it is there, or at the end if that is beyond.
+If it isn't after five seconds, it stays where it is: not all can be sent.
+NOW is needed only once it was asked."
+  (pcase wanted
+    ('nil 'publish)
+    (`(,_) 'seek)
     (`(,seconds . ,asked)
-     (when (or (< (abs (- time (min seconds duration))) 5) (> (- (float-time) asked) 5)) (setq romacs-media--wanted nil) t))))
+     (if (or (< (abs (- time (min seconds duration))) 5) (> (- now asked) 5)) 'publish 'wait))))
 
 (defun romacs-media--seek (seconds)
   "Ask the player to go to SECONDS, and wait for it to say that it is there."

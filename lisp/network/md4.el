@@ -52,7 +52,7 @@ You probably want to use `secure-hash' instead."
   (let (m
 	(b (cons 0 (* n 8)))
 	(i 0)
-	(buf (make-string 128 0)) c4)
+	(buf (string-to-unibyte (make-string 128 0))) c4)
     ;; initial values
     (aset md4-buffer 0 '(26437 . 8961))		;0x67452301
     (aset md4-buffer 1 '(61389 . 43913))	;0xefcdab89
@@ -210,22 +210,15 @@ The resulting MD4 value is placed in `md4-buffer'."
 
 (defun md4-pack-int16 (int16)
   "Pack 16 bits integer in 2 bytes string as little endian."
-  (let ((str (make-string 2 0)))
-    (aset str 0 (logand int16 255))
-    (aset str 1 (ash int16 -8))
-    str))
+  (unibyte-string (logand int16 255) (ash int16 -8)))
 
 (defun md4-pack-int32 (int32)
   "Pack 32 bits integer in a 4 bytes string as little endian.
 A 32 bits integer is represented as a pair of two 16 bits
 integers (cons high low)."
-  (let ((str (make-string 4 0))
-	(h (car int32)) (l (cdr int32)))
-    (aset str 0 (logand l 255))
-    (aset str 1 (ash l -8))
-    (aset str 2 (logand h 255))
-    (aset str 3 (ash h -8))
-    str))
+  (let ((h (car int32)) (l (cdr int32)))
+    (unibyte-string (logand l 255) (ash l -8)
+                    (logand h 255) (ash h -8))))
 
 (defun md4-unpack-int16 (str)
   (if (eq 2 (length str))

@@ -38,7 +38,7 @@
 (defun decode-hex-string (string)
   "Decode hexadecimal STRING to octet string."
   (let* ((len (length string))
-	 (dst (make-string (/ len 2) 0))
+	 (dst (string-to-unibyte (make-string (/ len 2) 0)))
 	 (idx 0)(pos 0))
     (while (< pos len)
       ;; logior and ash are not byte-coded.

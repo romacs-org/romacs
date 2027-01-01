@@ -594,6 +594,7 @@ in the tool bar will close the current window where possible."
                             (gui-backend-selection-exists-p 'CLIPBOARD))
                         (not buffer-read-only)))))
 
+(put 'clipboard-yank 'replaces-selection 'yank)
 (defun clipboard-yank ()
   "Insert the clipboard contents, or the last stretch of killed text."
   (interactive "*")

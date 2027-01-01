@@ -261,7 +261,8 @@ Return non-nil when it was answered now, not deferred, held or quit."
 (defun romacs-mcp--cancel (peer id)
   "Mark queued, active or deferred requests matching PEER and ID abandoned."
   (dolist (request (append (list romacs-mcp--active) romacs-mcp--queue
-                           (mapcar #'car romacs-mcp--deferred) romacs-mcp--subscriptions))
+                           (mapcar #'romacs-mcp--entry-request romacs-mcp--deferred)
+                           romacs-mcp--subscriptions))
     (when (and request (eq peer (plist-get request :peer))
                (hash-table-p (plist-get request :message))
                (equal id (gethash "id" (plist-get request :message) :absent)))
@@ -279,9 +280,10 @@ relay answered for it, so it must not act as if its answer were delivered."
         (progn (setf (plist-get request :cancelled) t)
                (romacs-mcp--unqueue request))
       (when-let* ((entry (gethash (cons peer target) romacs-mcp--deferred-index)))
-        (setf (plist-get (car entry) :cancelled) t)
+        (setf (plist-get (romacs-mcp--entry-request entry) :cancelled) t)
         ;; The clock sweeps a burst of withdrawals together.  Unindex and clean up now.
-        (romacs-mcp--retire-deferred entry (or (nth 4 entry) (not romacs-mcp--deferred-timer))))
+        (romacs-mcp--retire-deferred
+         entry (or (romacs-mcp--entry-deadline entry) (not romacs-mcp--deferred-timer))))
       ;; The call running now, or a subscription it gave up on: the client
       ;; listens anew.  Not the queue: a scan of it per withdrawal is quadratic.
       (dolist (started (cons romacs-mcp--active romacs-mcp--subscriptions))

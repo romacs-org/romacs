@@ -1,4 +1,4 @@
-;;; titdic-cnv.el --- convert cxterm dictionary (TIT format) to Quail package -*- coding: utf-8-emacs; lexical-binding:t -*-
+;;; titdic-cnv.el --- convert cxterm dictionary (TIT format) to Quail package -*- coding: utf-8; lexical-binding:t -*-
 
 ;; Copyright (C) 1997-1998, 2000-2026 Free Software Foundation, Inc.
 ;; Copyright (C) 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004,
@@ -59,12 +59,8 @@
 ;; Near the end of this file, we also have a few other tools to convert
 ;; miscellaneous dictionaries.
 
-;; Note: This file includes several codepoints outside of the Unicode
-;; 0..#x10FFFF range, which are characters that were not unified into
-;; Unicode.  Therefore, this file is encoded in utf-8-emacs, because
-;; UTF-8 cannot encode such codepoints.  We include these codepoints
-;; literally in the file to have them displayed by suitable fonts,
-;; which makes maintenance easier.
+;; Five CNS punctuation codes have no mapping in etc/charsets/CNS-1.map.
+;; Keep their hex escapes in the CNS column, independent of Big5.
 
 ;;; Code:
 
@@ -802,7 +798,7 @@ To get complete usage, invoke \"romacs -batch -f batch-tit-dic-convert -h\"."
 			 ("'" "’‘" "’‘")
 			 ("\"" "”“〝〞〃" "”“〝〞〃")
 			 ("\\" "＼﹨╲" "＼﹨╲")
-			 ("|" "｜︱︳∣" "︱︲����｜")
+			 ("|" "｜︱︳∣" "︱︲\x114019｜")
 			 ("/" "／∕╱" "／∕╱")
 			 ("?" "？﹖" "？﹖")
 			 ("<" "〈＜﹤︿∠" "〈＜﹤︿∠")
@@ -812,7 +808,7 @@ To get complete usage, invoke \"romacs -batch -f batch-tit-dic-convert -h\"."
 			 ("{" "｛﹛︷ " "｛﹛︷ ")
 			 ("}" "｝﹜︸" "｝﹜︸")
 			 ("`" "‵′" "′‵")
-			 ("~" "～﹋﹌︴﹏" "∼﹋﹌��������")
+			 ("~" "～﹋﹌︴﹏" "∼﹋﹌\x11401B\x11401C")
 			 ("!" "！﹗" "！﹗")
 			 ("@" "＠﹫" "＠﹫")
 			 ("#" "＃﹟" "＃﹟")
@@ -822,8 +818,8 @@ To get complete usage, invoke \"romacs -batch -f batch-tit-dic-convert -h\"."
 			 ("*" "＊﹡※☆★" "＊﹡※☆★")
 			 ("(" "（﹙︵" "（﹙︵")
 			 (")" "）﹚︶" "）﹚︶")
-			 ("-" "–—¯￣－﹣" "—–‾����－﹣")
-			 ("_" "＿ˍ" "＿����")
+			 ("-" "–—¯￣－﹣" "—–‾\x114061－﹣")
+			 ("_" "＿ˍ" "＿\x114063")
 			 ("=" "＝﹦" "＝﹥")
 			 ("+" "＋﹢" "＋﹢"))))
     (dolist (elt punctuation)
