@@ -5340,7 +5340,8 @@ conflicting binding to this key outside `orgtbl-mode'."
 If the cursor is in a table looking at whitespace, the whitespace is
 overwritten, and the table is not marked as requiring realignment."
   (interactive "p")
-  (if (and (not (romacs-selection-claimed-p))
+  ;; A byte buffer may refuse the character: change nothing before that.
+  (if (and enable-multibyte-characters
 	   (org-at-table-p)
 	   (or
 	    (and org-table-auto-blank-field

@@ -7051,8 +7051,10 @@ Return the entry as a string."
 
 (defun yank--read-kill ()
   "Read a kill for `yank-from-kill-ring'.
-What runs meanwhile is not to replace the selection for it."
-  (let ((romacs--selection-claim nil))
+What runs meanwhile is not to replace the selection for it, and may yank
+elsewhere, which leaves `yank-undo-function' alone."
+  (let ((romacs--selection-claim nil)
+        (yank-undo-function nil))
     (read-from-kill-ring "Yank from kill-ring: ")))
 
 (defcustom yank-from-kill-ring-rotate t

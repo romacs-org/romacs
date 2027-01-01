@@ -265,6 +265,49 @@ A policy function that supersedes the command deletes, and inserts nothing."
             (should (equal calls '((?A 1 t))))))
       (advice-remove 'insert-char advice))))
 
+(ert-deftest byte-selection-org-keeps-a-heading-before-a-refused-tree ()
+  "The stars that say a tree's level stay when the tree is refused.
+So they do whether or not the selection was left to the command."
+  (let ((org-yank-adjusted-subtrees t))
+    (dolist (policy '(hook loop))
+      (dolist (org-yank-folded-subtrees '(nil t))
+        (byte-selection-tests--in-org policy (list "* α\n")
+          (erase-buffer)
+          (insert "* a\n**\n" (unibyte-string 206 177))
+          (local-set-key "p" #'org-paste-subtree)
+          (dolist (keys '([?\C-y] "p"))
+            (ert-info ((format "%s %s %S" policy org-yank-folded-subtrees keys))
+              (goto-char 7)
+              (push-mark 5 t t)
+              (setq buffer-undo-list nil)
+              (let ((before (byte-selection-tests--state)))
+                (should-error (execute-kbd-macro keys))
+                (should (equal (byte-selection-tests--state) before))))))))))
+
+(ert-deftest byte-selection-org-keeps-a-table-before-a-refused-character ()
+  "No field of a table is blanked or shortened for a refused character.
+So it is even where Org is told to ignore the region."
+  (dolist (policy '(hook loop))
+    (dolist (command '(org-self-insert-command orgtbl-self-insert-command))
+      (dolist (ignore '(nil t))
+        (ert-info ((format "%s %s %s" policy command ignore))
+          (byte-selection-tests--in-org policy nil
+            (erase-buffer)
+            (insert "| a   |\n" (unibyte-string 206 177))
+            (goto-char 4)
+            (push-mark 3 t t)
+            (setq-local orgtbl-mode t
+                        minor-mode-overriding-map-alist
+                        `((orgtbl-mode keymap (945 . ,command))))
+            (setq buffer-undo-list nil)
+            (let ((before (byte-selection-tests--state))
+                  (org-ignore-region ignore)
+                  (org-table-auto-blank-field t))
+              ;; What `last-command' is then, after which Org blanks a field.
+              (setq this-command 'org-cycle)
+              (should-error (execute-kbd-macro [945]))
+              (should (equal (byte-selection-tests--state) before)))))))))
+
 ;;; Yanking
 
 (defmacro byte-selection-tests--with-kills (kills &rest body)
@@ -431,7 +474,10 @@ The next pick replaces it, and no kill has lost its properties."
   (dolist (command '(yank-from-kill-ring yank-pop))
     (let ((picked "α") (texts (list "α")) (undo #'ignore))
       (byte-selection-tests--with-kills (list "QQ" (propertize "old" 'button t))
-        (setq interprogram-paste-function (lambda () (pop texts))
+        (setq interprogram-paste-function
+              (lambda ()
+                (with-temp-buffer (insert-for-yank "elsewhere"))
+                (pop texts))
               yank-undo-function undo)
         (local-set-key "q" command)
         (cl-letf (((symbol-function 'completing-read)
@@ -450,6 +496,34 @@ The next pick replaces it, and no kill has lost its properties."
           (should (equal (buffer-string) "aoldz"))
           (should (equal (car kill-ring-yank-pointer) "old"))
           (should (get-text-property 0 'button (nth 2 kill-ring))))))))
+
+(ert-deftest byte-selection-picks-from-a-full-kill-ring ()
+  "New clipboard text on a full kill ring drops the oldest kill, not offered.
+Neither a refusal nor a pick then makes another kill, or sets the clipboard."
+  (let ((texts (list "α")) (offered nil) (cuts nil) (pick #'car))
+    (byte-selection-tests--with-kills (list "QQ" "old")
+      (let ((kill-ring-max 2))
+        (setq interprogram-paste-function (lambda () (pop texts))
+              interprogram-cut-function (lambda (text) (push text cuts)))
+        (local-set-key "q" #'yank-from-kill-ring)
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt table &rest _)
+                     (setq offered (all-completions "" table))
+                     (copy-sequence (funcall pick offered)))))
+          (let ((before (byte-selection-tests--state)))
+            (should-error (execute-kbd-macro "q"))
+            (should (equal (byte-selection-tests--state) before)))
+          (should (equal offered '("α" "QQ")))
+          (should (equal kill-ring '("α" "QQ")))
+          (setq texts (list "β") pick (lambda (kills) (car (last kills))))
+          (should-error (execute-kbd-macro "q"))
+          (should (equal kill-ring '("β" "α")))
+          (setq texts (list "new") pick #'car)
+          (execute-kbd-macro "q"))
+        (should (equal (buffer-string) "anewz"))
+        (should (equal kill-ring '("new" "β")))
+        (should (eq kill-ring-yank-pointer kill-ring))
+        (should-not cuts)))))
 
 (ert-deftest byte-selection-yank-makes-what-it-inserted-current ()
   "The kill ring turns to the kill that was inserted, and only then."
