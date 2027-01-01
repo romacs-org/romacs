@@ -7498,8 +7498,9 @@ and `org-export-to-file' for more specialized functions."
           (set-process-sentinel
            process
            (lambda (p _status)
-             (let ((proc-buffer (process-buffer p)))
-               (when (eq (process-status p) 'exit)
+             (when (eq (process-status p) 'exit)
+               (let* ((proc-buffer (process-buffer p))
+                      (notes (org-output-notes-in proc-buffer)))
                  (unwind-protect
                      (if (zerop (process-exit-status p))
                          (unwind-protect
@@ -7508,13 +7509,14 @@ and `org-export-to-file' for more specialized functions."
                                       (goto-char (point-max))
                                       (backward-sexp)
                                       (read (current-buffer)))))
-                               (funcall handler results))
+                               (funcall handler results)
+                               (org-output-report notes))
                            (unless org-export-async-debug
                              (and (get-buffer proc-buffer)
                                   (kill-buffer proc-buffer))))
                        (org-export-add-to-stack proc-buffer nil p)
                        (ding)
-                       (message "Process `%s' exited abnormally" p))
+                       (org-output-report notes (format "Process `%s' exited abnormally. " p)))
                    (unless org-export-async-debug
                      (delete-file temp-file))))))))))))
 
@@ -7634,24 +7636,24 @@ or FILE."
 	      (lambda (file)
 		(org-export-add-to-stack (expand-file-name file) backend))
             `(let ((org-export-coding-system ',encoding))
+               (when (and (symbolp ',backend) (not (org-export-get-backend ',backend)))
+                 (require (intern (format "ox-%s" ',backend))))
                (org-export-to-file ',backend ,file nil ,subtreep ,visible-only
                                    ,body-only ',ext-plist ',post-process)))
         (let ((output (org-export-as
                        backend subtreep visible-only body-only ext-plist)))
-          (with-temp-buffer
-            (insert output)
-            ;; Ensure final newline.  This is what was done
-            ;; historically, when we used `write-file'.
-            ;; Note that adding a newline is only safe for
-            ;; non-binary data.
-            (unless (bolp) (insert "\n"))
-            (let ((coding-system-for-write encoding))
-	      (write-region nil nil file)))
-          (when (and (org-export--copy-to-kill-ring-p) (org-string-nw-p output))
-            (org-kill-new output))
-          ;; Get proper return value.
-          (or (and (functionp post-process) (funcall post-process file))
-	      file))))))
+          (org-with-output file
+            (with-temp-buffer
+              (insert output)
+              ;; Historically, `write-file' ensured a final newline for text.
+              (unless (bolp) (insert "\n"))
+              (let ((coding-system-for-write encoding))
+                (write-region nil nil file)))
+            (when (and (org-export--copy-to-kill-ring-p) (org-string-nw-p output))
+              (org-kill-new output))
+            ;; Get proper return value.
+            (or (and (functionp post-process) (funcall post-process file))
+                file)))))))
 
 (defun org-export-output-file-name (extension &optional subtreep pub-dir)
   "Return output file's name according to buffer specifications.

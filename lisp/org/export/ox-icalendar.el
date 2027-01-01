@@ -1244,7 +1244,7 @@ FILES is a list of files to build the calendar from."
   ;; process.
   (let ((org-agenda-new-buffers nil))
     (unwind-protect
-	(progn
+	(org-with-output org-icalendar-combined-agenda-file
 	  (with-temp-file org-icalendar-combined-agenda-file
 	    (insert
 	     (org-icalendar--vcalendar

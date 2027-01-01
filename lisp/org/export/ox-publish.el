@@ -596,7 +596,7 @@ Return output file name."
   (let ((output (expand-file-name (file-name-nondirectory filename) pub-dir)))
     (unless (file-equal-p (expand-file-name (file-name-directory filename))
 			  (file-name-as-directory (expand-file-name pub-dir)))
-      (copy-file filename output t))
+      (org-with-output output (copy-file filename output t)))
     ;; Return file name.
     output))
 
@@ -646,9 +646,8 @@ files, when entire projects are published (see
 	(let ((output (funcall f project-plist filename pub-dir)))
 	  (org-publish-update-timestamp filename pub-base-dir f base-dir)
           (org-publish-update-timestamp filename)
-	  (run-hook-with-args 'org-publish-after-publishing-hook
-			      filename
-			      output))))
+          (org-with-output (and org-publish-after-publishing-hook (stringp output) output)
+            (run-hook-with-args 'org-publish-after-publishing-hook filename output)))))
     ;; Make sure to write cache to file after successfully publishing
     ;; a file, so as to minimize impact of a publishing failure.
     (org-publish-write-cache-file)))
@@ -657,6 +656,9 @@ files, when entire projects are published (see
   "Publish all files belonging to the PROJECTS alist.
 If `:auto-sitemap' is set, publish the sitemap too.  If
 `:makeindex' is set, also produce a file \"theindex.org\"."
+  (org-with-output nil (org-publish--projects projects)))
+
+(defun org-publish--projects (projects)
   (dolist (project (org-publish-expand-projects projects))
     (let ((plist (cdr project)))
       (let ((fun (org-publish-property :preparation-function project)))
@@ -669,7 +671,8 @@ If `:auto-sitemap' is set, publish the sitemap too.  If
 	(let ((sitemap-filename
 	       (or (org-publish-property :sitemap-filename project)
 		   "sitemap.org")))
-	  (org-publish-sitemap project sitemap-filename)))
+          (org-with-output (org-publish--expand-file-name sitemap-filename project)
+            (org-publish-sitemap project sitemap-filename))))
       ;; Publish all files from PROJECT except "theindex.org".  Its
       ;; publishing will be deferred until "theindex.inc" is
       ;; populated.
@@ -682,8 +685,9 @@ If `:auto-sitemap' is set, publish the sitemap too.  If
 	;; Populate "theindex.inc", if needed, and publish
 	;; "theindex.org".
 	(when (org-publish-property :makeindex project)
-	  (org-publish-index-generate-theindex
-	   project (org-publish-property :base-directory project))
+          (org-with-output (org-publish--expand-file-name "theindex.inc" project)
+            (org-publish-index-generate-theindex
+             project (org-publish-property :base-directory project)))
 	  (org-publish-file theindex project t)))
       (let ((fun (org-publish-property :completion-function project)))
 	(cond

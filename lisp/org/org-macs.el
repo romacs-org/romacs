@@ -35,6 +35,7 @@
 (require 'cl-lib)
 (require 'format-spec)
 (require 'org-table-fast)
+(require 'org-output)
 (eval-when-compile (require 'subr-x))  ; For `when-let*', Emacs < 29
 
 ;;; Org version verification.
@@ -1619,21 +1620,19 @@ it for output."
          (log-buf (and log-buf (get-buffer-create log-buf)))
          (time (file-attribute-modification-time (file-attributes output)))
          exit-status (did-error nil))
-    (save-window-excursion
-      (dolist (command commands)
-        (cond
-         ((functionp command)
-          ;; We could treat return value of the function
-          ;; as return code in shell command, but that would be
-          ;; a breaking changed compared to historical behavior.
-          ;; Functions might still take care to remove the target file
-          ;; (if it already exists) to mark failure.
-          (funcall command (shell-quote-argument relname)))
-         ((stringp command)
-          (let ((shell-command-dont-erase-buffer t))
-            (setq exit-status (shell-command command log-buf))
-            (when (and (numberp exit-status) (> exit-status 0))
-              (setq did-error t)))))))
+    (org-with-output (unless (and log-buf (eq log-buf (get-buffer "*Org Preview LaTeX Output*"))
+                                  (not (file-exists-p output))) output)
+      (save-window-excursion
+        (dolist (command commands)
+          (cond
+           ((functionp command)
+            ;; Functions indicate failure by removing the target, not by their return value.
+            (funcall command (shell-quote-argument relname)))
+           ((stringp command)
+            (let ((shell-command-dont-erase-buffer t))
+              (setq exit-status (shell-command command log-buf))
+              (when (and (numberp exit-status) (> exit-status 0))
+                (setq did-error t))))))))
     ;; Check for process failure.  Output file is expected to be
     ;; located in the same directory as SOURCE.
     ;; Sometimes, the (LaTeX) process fails still producing output.
