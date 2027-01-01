@@ -135,7 +135,9 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
          (lock-name (copy-sequence (or buffer-file-truename file)))
          (target (romacs-save--target file))
          (was-locked (eq (ignore-errors (file-locked-p lock-name)) t))
-         (temp (make-temp-file (concat target ".tmp")))
+         (temp (let ((coding-system-for-write 'no-conversion)
+                     (coding-system-require-warning nil))
+                 (make-temp-file (concat target ".tmp"))))
          pending)
     (unwind-protect
         (progn
