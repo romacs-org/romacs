@@ -3566,7 +3566,8 @@ This ensures the export commands can easily use it."
 	    (while files
 	      (cl-progv vars vals
                 (let ((file (expand-file-name (pop files) dir)))
-                  (org-with-output file (org-agenda-write file nil t))))))
+                  (org-with-output (unless (equal "ics" (file-name-extension file)) file)
+                    (org-agenda-write file nil t))))))
 	  (and (get-buffer bufname)
 	       (kill-buffer bufname)))))))
 

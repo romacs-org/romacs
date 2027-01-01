@@ -1,7 +1,7 @@
 ;;; org-output.el --- Keep what Org did not write  -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; Org remembers the digest of everything it writes.  When a command replaces
+;; Org remembers each digest at the name it wrote.  When a command replaces
 ;; a file holding anything else, the earlier version is kept and reported.
 ;; The empty digest markers are disposable.  The copies in kept/ are not.
 
@@ -43,10 +43,16 @@ Read large local files together outside the VM where GNU cksum is available."
                       (secure-hash 'sha256 (current-buffer))))))
             regular)))
 
+(defun org-output--marker (file digest)
+  "Identify DIGEST at FILE, resolving directory aliases but not the final link."
+  (let ((name (expand-file-name (file-name-nondirectory file)
+                                (file-truename (file-name-directory file)))))
+    (org-output--path (concat "written/" (secure-hash 'sha256 (concat digest name))))))
+
 (defun org-output--keep (file digest)
   "Keep FILE unless Org wrote its DIGEST."
   (condition-case err
-      (when (and digest (not (file-exists-p (org-output--path (concat "written/" digest)))))
+      (when (and digest (not (file-exists-p (org-output--marker file digest))))
         (let* ((dir (make-temp-file (org-output--path (format-time-string "kept/%F-")) t))
                (copy (expand-file-name (file-name-nondirectory file) dir)))
           (copy-file file copy)
@@ -81,7 +87,7 @@ Read large local files together outside the VM where GNU cksum is available."
     (when copy (push (format "Org replaced %s, earlier version in %s" file copy) org-output--notes))
     (when after
       (with-demoted-errors "Cannot remember Org output: %S"
-        (write-region "" nil (org-output--path (concat "written/" after)) nil 'silent)))))
+        (write-region "" nil (org-output--marker file after) nil 'silent)))))
 
 (defun org-output-call (files function)
   "Call FUNCTION, keeping what Org did not write in FILES, a name or a list.

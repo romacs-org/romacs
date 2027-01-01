@@ -7642,13 +7642,13 @@ or FILE."
                                    ,body-only ',ext-plist ',post-process)))
         (let ((output (org-export-as
                        backend subtreep visible-only body-only ext-plist)))
-          (org-with-output file
+          (org-with-output nil
             (with-temp-buffer
               (insert output)
               ;; Historically, `write-file' ensured a final newline for text.
               (unless (bolp) (insert "\n"))
               (let ((coding-system-for-write encoding))
-                (write-region nil nil file)))
+                (org-with-output file (write-region nil nil file))))
             (when (and (org-export--copy-to-kill-ring-p) (org-string-nw-p output))
               (org-kill-new output))
             ;; Get proper return value.

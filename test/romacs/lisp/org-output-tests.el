@@ -50,6 +50,33 @@
     (while (process-live-p process) (accept-process-output process 0.1))
     (accept-process-output process 0.1)))
 
+(ert-deftest org-output-pdf-cleanup-spares-similarly-named-files ()
+  (org-output-tests-with
+    (let ((org-latex-pdf-process '("cp %f %O")))
+      (dolist (name '("paper.log" "paper.1.toc" "paper.outline.org" "term-paper.log"))
+        (org-output-tests-put name name))
+      (org-latex-export-to-pdf)
+      (should-not (file-exists-p "paper.log"))
+      (should-not (file-exists-p "paper.1.toc"))
+      (should (file-exists-p "paper.outline.org"))
+      (should (file-exists-p "term-paper.log")))))
+
+(ert-deftest org-output-published-attachment-does-not-own-the-source ()
+  (org-output-tests-with
+    (make-directory "out")
+    (org-output-tests-put "style.css" "handwritten")
+    (org-publish-attachment nil (expand-file-name "style.css") (expand-file-name "out/"))
+    (insert "#+begin_src css :tangle style.css\nbody {}\n#+end_src\n")
+    (let ((org-babel-pre-tangle-hook nil)) (org-babel-tangle))
+    (should (equal '("handwritten") (org-output-tests-kept)))))
+
+(ert-deftest org-output-keeps-edit-during-pdf-compilation ()
+  (org-output-tests-with
+    (let ((org-latex-pdf-process '("cp %f %O; echo manual > %f")))
+      (org-latex-export-to-pdf))
+    (org-latex-export-to-latex)
+    (should (equal '("manual\n") (org-output-tests-kept)))))
+
 (ert-deftest org-output-keeps-hand-edits-and-repeats-quietly ()
   (org-output-tests-with
     (org-output-tests-put "paper.tex" "manual")

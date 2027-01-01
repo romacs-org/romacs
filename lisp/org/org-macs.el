@@ -1620,8 +1620,7 @@ it for output."
          (log-buf (and log-buf (get-buffer-create log-buf)))
          (time (file-attribute-modification-time (file-attributes output)))
          exit-status (did-error nil))
-    (org-with-output (unless (and log-buf (eq log-buf (get-buffer "*Org Preview LaTeX Output*"))
-                                  (not (file-exists-p output))) output)
+    (org-with-output output
       (save-window-excursion
         (dolist (command commands)
           (cond
