@@ -448,7 +448,7 @@ the oldest first, `romacs-agent-log-ask's."
   ;; Only raw bytes shrink from two bytes in multibyte text to one as octets.
   (let ((last-coding-system-used nil) (position 0) (size (string-bytes (string-to-multibyte text))))
     (setq text (if (= size (length (encode-coding-string text 'utf-8-unix))) (copy-sequence text)
-                 (replace-regexp-in-string "[\x3fff80-\x3fffff]"
+                 (replace-regexp-in-string "[\200-\377]"
                                            (lambda (byte) (apply #'propertize "�" (text-properties-at 0 byte))) text)))
     (add-text-properties 0 (length text) '(read-only t front-sticky (read-only) rear-nonsticky t) text)
     (while (setq position (text-property-any position (length text) 'keymap nil text))

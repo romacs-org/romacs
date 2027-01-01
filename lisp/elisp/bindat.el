@@ -291,12 +291,10 @@
 
 (defun bindat-unpack (spec raw &optional idx)
   "Return structured data according to SPEC for binary data in RAW.
-RAW is a unibyte string or vector.
+RAW is a byte string, ASCII text or a vector.
 Optional third arg IDX specifies the starting offset in RAW."
-  (when (multibyte-string-p raw)
-    (error "String is multibyte"))
   (let ((bindat-idx (or idx 0))
-        (bindat-raw raw))
+        (bindat-raw (if (stringp raw) (string-to-unibyte raw) raw)))
     (bindat--unpack-group spec)))
 
 (defun bindat-get-field (struct &rest field)
