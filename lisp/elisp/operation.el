@@ -49,15 +49,26 @@ one action the newer claim is called, the older if that is withdrawn.")
                  (not (memq (car arg) '(action instance))))
       (error "%s: invalid operation argument %S, expected (ARG TYPE) with TYPE in %S" function arg operation--types))))
 
-(defun operation--declare (function arglist &rest clause)
-  "Reject a bad CLAUSE without losing FUNCTION or its file's other autoloads."
+(defun operation--clauses (body)
+  "All operation clauses in BODY, including those in misplaced declarations."
+  (let (clauses)
+    (dolist (form body)
+      (when (and (eq (car-safe form) 'declare) (proper-list-p form))
+        (dolist (clause (cdr form))
+          (when (eq (car-safe clause) 'operation) (push clause clauses)))))
+    clauses))
+
+(defun operation--declare (function arglist body)
+  "Reject bad declarations in BODY without losing FUNCTION or other autoloads."
   (condition-case err
-      (apply #'operation--expand function arglist clause)
+      (operation--expand function arglist (operation--clauses body))
     (error (macroexp-warn-and-return (error-message-string err) `(operation-declare ',function nil)))))
 
-(defun operation--expand (function arglist &optional subject &rest spec)
-  "Expand FUNCTION's declaration for SUBJECT, checking SPEC against ARGLIST."
-  (let* ((args (take-while #'consp spec)) (spec (nthcdr (length args) spec))
+(defun operation--expand (function arglist clauses)
+  "Expand FUNCTION's single operation in CLAUSES, checking it against ARGLIST."
+  (when (cdr clauses) (error "%s: declare only one operation" function))
+  (let* ((subject (cadar clauses)) (spec (cddar clauses))
+         (args (take-while #'consp spec)) (spec (nthcdr (length args) spec))
          (required (take-while (lambda (arg) (not (eq arg '&optional))) arglist))
          (name (symbol-name function)) (wait (plist-get spec :wait)))
     (operation--check function subject args)
@@ -77,7 +88,7 @@ one action the newer claim is called, the older if that is withdrawn.")
     `(operation-declare ',function '(,subject ,name :function ,function :args ,args :required ,required ,@spec))))
 
 (unless (assq 'operation defun-declarations-alist)
-  (push '(operation operation--declare) defun-declarations-alist))
+  (push '(operation operation--declare :body) defun-declarations-alist))
 
 (defun operation-declare (function operation)
   "Make FUNCTION the OPERATION, (SUBJECT NAME . PROPERTIES), or none if nil.

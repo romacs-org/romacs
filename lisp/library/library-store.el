@@ -302,12 +302,20 @@ Stop if the session has another database or SOURCE by then, or a scan."
   (if (string-prefix-p "~/" path) (expand-file-name path "/") path))
 
 (defun library--lookup (select sql key)
-  "Call SELECT with SQL and KEY, falling back to an old literal ~/ path."
-  (let ((path (library--expand-path key)))
-    (or (funcall select sql path)
-        (and-let* (((string-prefix-p "/" path)) (home (expand-file-name "~/" "/"))
-                   ((string-prefix-p home path)))
-          (funcall select sql (concat "~/" (substring path (length home))))))))
+  "Try SELECT with SQL and KEY exactly before other home and folder spellings."
+  (cl-flet ((lookup (path)
+              (or (funcall select sql path)
+                  (when (and (or (string-prefix-p "/" path) (string-prefix-p "~/" path))
+                             (not (member path '("/" "~/"))))
+                    (funcall select sql (if (directory-name-p path)
+                                            (directory-file-name path)
+                                          (file-name-as-directory path)))))))
+    (or (lookup key)
+        (cond ((string-prefix-p "~/" key) (lookup (library--expand-path key)))
+              ((string-prefix-p "/" key)
+               (let ((home (expand-file-name "~/" "/")))
+                 (when (string-prefix-p home key)
+                   (lookup (concat "~/" (substring key (length home)))))))))))
 
 (defun library-item (id-or-path)
   "The item with the id or at the path ID-OR-PATH, a plist, or nil.
@@ -547,14 +555,15 @@ ASKED is what it was looked for by."
 PLIST may have :type, :year, :author, :tags, kept as the user's own, :source
 and :place, a bookmark record's alist to begin at.  An item that is there
 gains the :tags alone.  Expand ~/ and use the spelling of a known type."
-  (setq path (library--expand-path (library-check-path path)))
-  (unless (library-item path)
+  (unless (library-item (library-check-path path))
+    (setq path (library--expand-path path))
     (let* ((type (plist-get plist :type))
            (known (and type (car (assoc-string type library-types t))))
            (entry (library-scan-entry (append (list path title :tags nil :type (or known type)) plist)
                                       (list (plist-get plist :source) :subjects library-subjects))))
       (with-sqlite-transaction (library--database) (library--write-entry entry))))
-  (library-tag (library-id path) (plist-get plist :tags) nil))
+  (let ((tags (plist-get plist :tags)))
+    (if tags (library-tag path tags nil) (library-id path))))
 
 (defun library-own-tags (id)
   "The tags of the item ID that are the user's own, not its folder's alone."
@@ -565,16 +574,17 @@ gains the :tags alone.  Expand ~/ and use the spelling of a known type."
 Its own tags follow it wherever it moves.  One its folder gives it cannot be
 taken off.  ID may be a path.  Return the item's id."
   ;; By its id: another Romacs may move it, and have another item where it was.
-  (let ((id (library--id id)) (remove (library-scan-tags remove)))
+  (let ((id (plist-get (library--item-or-lose id) :id)) (remove (library-scan-tags remove)))
     (with-sqlite-transaction (library--database)
+      (when-let* ((remove)
+                  (found (library--select "SELECT tag FROM tags JOIN items USING (path) WHERE id = ? AND found = 1" id))
+                  (kept (seq-intersection remove (mapcar #'car found))))
+        (user-error "%s comes from the item's folder" (string-join kept ", ")))
       (dolist (tag (library-scan-tags add))
         (library--do "INSERT INTO tags SELECT ?1, path, 0, 1 FROM items WHERE id = ?2 ON CONFLICT (tag, path) DO UPDATE SET mine = 1" tag id))
       (dolist (tag remove)
-        (library--do "DELETE FROM tags WHERE tag = ?1 AND path = (SELECT path FROM items WHERE id = ?2) AND found = 0" tag id)
-        (library--do "UPDATE tags SET mine = 0 WHERE tag = ?1 AND path = (SELECT path FROM items WHERE id = ?2)" tag id)))
-    (when-let* ((kept (seq-intersection remove (plist-get (library-item id) :tags))))
-      (user-error "%s comes from the item's folder" (string-join kept ", ")))
-    id))
+        (library--do "DELETE FROM tags WHERE tag = ?1 AND path = (SELECT path FROM items WHERE id = ?2)" tag id)))
+    (library--id id)))
 
 (defun library-done (id &optional undo)
   "Have the item ID be done, or with UNDO not; its place stays."

@@ -267,7 +267,7 @@ What is beside a film is no more of it."
 `bookmark-jump' stays in the current buffer, silently, for a missing file."
   (let ((file (alist-get 'filename place)))
     (unless (or (alist-get 'handler place)
-                (and (file-name-absolute-p path) (stringp file) (file-name-absolute-p file) (file-readable-p file)))
+                (and (stringp file) (file-name-absolute-p file) (file-readable-p file)))
       (user-error "%s has no file or viewer to open" path)))
   (let ((library--opening t)) (bookmark-jump (cons path place) (lambda (buffer) (library--display buffer request)))))
 

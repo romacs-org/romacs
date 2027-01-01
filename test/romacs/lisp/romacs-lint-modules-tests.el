@@ -53,13 +53,17 @@ return ((PATH . FINDINGS)...), each finding \"LINE LEVEL: TEXT\"."
 (ert-deftest romacs-lint-modules-tests-action-already-owned-by-another-file ()
   (let* ((root (make-temp-file "romacs-actions-" t)) (romacs-lint-root nil)
          (first '("lisp/agents/romacs-a.el" ";;;###autoload"
-                  "(defun one-show () \"Show.\" (declare (operation shelf)) t)"))
+                  "(defun one-show () \"Show.\" (declare (operation shelf)) t)"
+                  "(defun romacs-shelf-poll (item) \"Read ITEM.\" item)"))
          (other '("lisp/ui/romacs-b.el" ";;;###autoload"
-                  "(cl-defun two-view () \"View.\" (declare (operation shelf :name show)) t)")))
+                  "(cl-defun two-view () \"View.\""
+                  "  (declare (operation shelf :name show :wait (romacs-shelf-poll romacs-shelf-stpo))) t)")))
     (unwind-protect
         (progn
           (romacs-lint-modules-tests--write-tree root (list first other))
           (let ((issues (romacs-lint-file (expand-file-name (car other) root))))
+            (should (seq-some (lambda (issue) (string-search "romacs-shelf-stpo" (caddr issue))) issues))
+            (should-not (seq-some (lambda (issue) (string-search "romacs-shelf-poll" (caddr issue))) issues))
             (should (seq-some (lambda (issue)
                                 (and (eq (cadr issue) 'error)
                                      (cl-every (lambda (part) (string-search part (caddr issue)))
@@ -67,6 +71,10 @@ return ((PATH . FINDINGS)...), each finding \"LINE LEVEL: TEXT\"."
                               issues)))
           (cl-flet ((source (entry) (list (cons (car entry) (string-join (cdr entry) "\n")))))
             (let ((draft (romacs-lint-sources (source other) (source first))))
+              (should (equal (mapcar (lambda (hit) (plist-get hit :symbol))
+                                     (seq-filter (lambda (hit) (equal (plist-get hit :rule) "operation-wait"))
+                                                 (plist-get draft :findings)))
+                             '("romacs-shelf-stpo")))
               (should (seq-some (lambda (hit) (equal (plist-get hit :rule) "operation-duplicate"))
                                 (plist-get draft :findings))))))
       (delete-directory root t))))

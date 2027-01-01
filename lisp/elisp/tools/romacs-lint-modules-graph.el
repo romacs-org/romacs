@@ -396,7 +396,8 @@ PATH as (LINE . FORM), write and that only other files own, by INDEX."
       (romacs-lint-modules-check-claims
        claims (cl-loop for node being the hash-values of nodes append (romacs-lint-modules--node-claims node))
        (lambda (line rule _level _name message)
-         (push (list line 'error (format "[%s] %s" rule message)) issues))))
+         (push (list line 'error (format "[%s] %s" rule message)) issues))
+       (lambda (fn) (gethash fn (romacs-lint-modules--index-owners index)))))
     issues))
 
 (defun romacs-lint-modules-findings (file forms root)

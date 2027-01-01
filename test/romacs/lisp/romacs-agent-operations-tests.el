@@ -10,6 +10,7 @@
 (require 'romacs-bundled-autoloads)
 (require 'romacs-agent-test-state)
 (require 'romacs-agent-tools)
+(require 'romacs-agent-rows)
 (require 'romacs-lint-snippet)
 
 (ert-deftest romacs-agent-operations-restricted-action-cannot-leak-or-run ()
@@ -53,6 +54,14 @@
       (let ((reply (romacs-mcp--call params t)))
         (should (eq t (gethash "isError" reply)))
         (should-not (string-search "program" (romacs-mcp--json-text reply)))))))
+
+(ert-deftest romacs-agent-operations-late-subject-gets-a-row-but-cannot-prompt-while-waiting ()
+  (let ((operations nil) (romacs-mcp-tools nil) (romacs-agent-rows (make-hash-table :test #'equal))
+        (args (romacs-mcp--object "action" "ask" "id" "Atlas")))
+    (eval '(defun late-ask (id) "Ask about ID." (declare (operation late (id string) :wait read-string)) id) t)
+    (let ((request (romacs-mcp--call (romacs-mcp--object "name" "late" "arguments" args) t)))
+      (should (equal (plist-get (romacs-agent-rows-texts "late" args nil) :row) "late ask · Atlas"))
+      (should-error (funcall (cadr request)) :type 'inhibited-interaction))))
 
 (ert-deftest romacs-agent-operations-invalid-arguments-never-reach-the-body ()
   "A sibling's argument is in the tool schema, but is unknown to this action."
@@ -140,6 +149,7 @@
                         (defun zz-args (x) "Wrong." (declare (operation zz (y string))) x)
                         (defun zz-wait () "Wrong." (declare (operation zz :wait #'ask)) nil)
                         (defun zz-quote () "Wrong." (declare (operation zz :wait 'ask)) nil)
+                        (defun zz-double () "Wrong." (declare (operation zz :runs t) (operation zz :name unsafe)) nil)
                         (defun zz-good () "Ready." (declare (operation zz)) "Good")))
           (insert ";;;###autoload\n" (prin1-to-string form) "\n")))
       (loaddefs-generate dir output)
@@ -186,6 +196,17 @@
         (should (string-search reason (plist-get draft :message)))
         (should (= (plist-get draft :line) 2))
         (should (equal hits (list (list 2 'error (concat "[operation-clause] " (plist-get draft :message))))))))))
+
+(ert-deftest romacs-agent-operations-lint-rejects-ambiguous-or-ignored-access-rules ()
+  (dolist (header '("(declare (operation k :runs t) (operation k :name edit))"
+                    "(interactive) (declare (operation k :runs t))"
+                    "(declare (pure t)) (declare (operation k :runs t))"))
+    (let* ((text (format ";;;###autoload\n(defun k-show () \"Show.\" %s nil)" header))
+           (hits (romacs-lint--source-findings (car (romacs-lint-read text)) text nil "sample.el" nil)))
+      (ert-info (header)
+        (should (equal (cadar hits) 'error))
+        (should (string-search "k-show" (caddar hits)))
+        (should (equal "error" (plist-get (aref (plist-get (romacs-lint-code text) :findings) 0) :level)))))))
 
 (ert-deftest romacs-agent-operations-lint-requires-cookie-and-docstring ()
   (let* ((text ";;;###autoload
