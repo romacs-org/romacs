@@ -140,6 +140,23 @@ them inherits."
     (draw :type 'done :duration 2 :error t :reason "Check failed")
     (should (string-match-p "✻ 2s.* · Check failed\n" (romacs-agent-log-tests--transcript)))))
 
+;; Its heading says a turn's length in two units: so does its failure.
+(ert-deftest romacs-agent-log-a-long-failed-turn-says-its-length-in-two-units ()
+  (pcase-dolist (`(,seconds . ,said) '((132 . "2m12s") (3725 . "1h02m")))
+    (romacs-agent-log-tests--with
+      (draw :type 'done :duration seconds :error t :reason "Check failed" :cost 1.5)
+      (should (string-match-p (format "✻ %s · Check failed\n" said) (romacs-agent-log-tests--transcript)))
+      (goto-char (point-min))
+      (search-forward "Check failed")
+      (should (romacs-agent-log-tests--face-p 'romacs-agent-log-denied (get-text-property (1- (point)) 'face)))
+      (should (get-text-property (1- (point)) 'romacs-agent-log-failure))
+      (should (equal (cdr (get-text-property (1- (point)) 'romacs-agent-log-full)) "Reported cost so far $1.50."))))
+  ;; Cut short for a reason of its own, which its heading would leave out.
+  (romacs-agent-log-tests--with
+    (draw :type 'done :duration 132 :interrupted t :reason "Cut short")
+    (should (let (case-fold-search)
+              (string-match-p "✻ interrupted · 2m12s · Cut short\n" (romacs-agent-log-tests--transcript))))))
+
 (ert-deftest romacs-agent-log-a-tool-row-keeps-outcome-emphasis ()
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "m" :name "mcp__build__check")
