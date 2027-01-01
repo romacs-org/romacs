@@ -615,7 +615,7 @@ mod tests {
         assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");
 
         // Later peers (of every version and of v7 alone): Headless sends no startup request; Shm sends Request::SoftwareDisplay; Dmabuf sends Request::Display.
-        for (peer, version) in [([proto::control_class()], proto::PRIVATE_VERSION), ([proto::presentation_class()], proto::PRESENTATION_VERSION)] {
+        for (peer, version) in [([proto::control_class()], proto::UNCACHED_VERSION), ([proto::presentation_class()], proto::PRESENTATION_VERSION)] {
             let (res, rec) = peer_exchange(&peer, &Presentation::Headless, false);
             assert!(matches!(res, Ok(v) if v == version) && rec.is_none(), "{res:?} {rec:?}");
             for mode in [&Presentation::Shm, &dmabuf] {
@@ -627,8 +627,8 @@ mod tests {
             }
         }
 
-        // Incompatible v5 and v10 peers are rejected explicitly.
-        for bad in [5, 10] {
+        // Incompatible v5 and v11 peers are rejected explicitly.
+        for bad in [5, 11] {
             let peer = vec![romacs_record::ClassRange::new(proto::CLASS, proto::NAME, bad..=bad)];
             for mode in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
                 let (res, _) = peer_exchange(&peer, mode, false);

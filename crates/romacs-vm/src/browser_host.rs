@@ -135,6 +135,8 @@ pub enum BrowserGo {
     Back,
     Forward,
     Reload,
+    /// Without the browser's cache.
+    ReloadUncached,
     Stop,
 }
 

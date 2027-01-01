@@ -491,6 +491,27 @@ fn events_until(service: &mut Service, found: impl Fn(&BrowserEvent) -> bool) ->
     seen
 }
 
+/// An older helper skips the request, and a wait on its load would never end:
+/// the session refuses it, and leaves the page at rest.
+#[test]
+fn an_uncached_reload_settles_or_is_refused() {
+    for (version, refused) in [("10", false), ("9", true)] {
+        let (_temp, dir, cef) = scratch(&format!("uncached-v{version}"));
+        std::fs::write(cef.join("STUB-VERSION"), version).expect("version ceiling");
+        let mut svc = service(&dir, None);
+        let page = svc.open(&BrowserOpen { cef_path: vec![cef], helper: Some(STUB.into()), ..open() }).expect("open");
+        // The helper's version is not known yet, and the page has loaded nothing.
+        svc.go(page, BrowserGo::ReloadUncached).expect("queued as a plain reload");
+        let loaded = |event: &BrowserEvent| event.page == page && event.kind == BrowserEventKind::LoadFinished;
+        events_until(&mut svc, loaded);
+        assert_eq!(svc.settled(page), Ok(true), "v{version}");
+        let went = svc.go(page, BrowserGo::ReloadUncached);
+        assert_eq!(went.as_ref().is_err_and(|why| why.contains("v9") && why.contains("v10")), refused, "{went:?}");
+        if !refused { assert!(events_until(&mut svc, loaded).iter().any(loaded)); }
+        assert_eq!(svc.settled(page), Ok(true), "v{version}");
+    }
+}
+
 /// A page's popup, on the stand-in helper: the opener hears it, the
 /// session drives it as a page it opened under the helper's id, and
 /// its `window.close()` closes it alone.

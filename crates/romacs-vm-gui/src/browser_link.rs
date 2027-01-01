@@ -108,6 +108,17 @@ pub(crate) fn private_support(version: u16) -> Result<(), String> {
     Err(format!("Browser helper control v{version} does not support private browsing. Update romacs-browser to control v{} or newer.", proto::PRIVATE_VERSION))
 }
 
+/// The reload a helper gets for one without the cache. One that still starts
+/// has loaded nothing to reload, and its version is not known yet.
+pub(crate) fn uncached_reload(link: &Link) -> Result<proto::Go, String> {
+    match link {
+        Link::Running(connection) if connection.control_version < proto::UNCACHED_VERSION => Err(format!(
+            "Browser helper control v{} cannot reload without the cache. Update romacs-browser to control v{} or newer.", connection.control_version, proto::UNCACHED_VERSION)),
+        Link::Running(_) => Ok(proto::Go::ReloadUncached),
+        Link::Starting(_) | Link::Idle => Ok(proto::Go::Reload),
+    }
+}
+
 /// Strip the traffic of unsupported opens. Remember which already have a
 /// close queued so they can be released locally, too.
 pub(crate) fn exclude_private(queue: &mut Vec<Wire>) -> std::collections::BTreeMap<u64, bool> {

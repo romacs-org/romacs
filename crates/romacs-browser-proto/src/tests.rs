@@ -11,6 +11,7 @@ fn requests() -> Vec<Request> {
         Request::OpenPrivate { page: 1, url: "https://example.org/".into(), viewport: viewport(), hidden: true, load: 1 },
         Request::Navigate { page: 2, url: "about:blank".into(), load: 2 },
         Request::Go { page: 3, go: Go::Reload, load: 3 },
+        Request::Go { page: 3, go: Go::ReloadUncached, load: 4 },
         Request::Resize { page: 4, viewport: viewport() },
         Request::Hidden { page: 5, hidden: false },
         Request::Focus { page: 6, focused: true },
@@ -289,7 +290,7 @@ fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     let every = [control_class()];
     let v7 = [presentation_class()];
     let v8 = [romacs_record::ClassRange::new(CLASS, NAME, 6..=8)];
-    let v10 = [romacs_record::ClassRange::new(CLASS, NAME, 10..=10)];
+    let v11 = [romacs_record::ClassRange::new(CLASS, NAME, 11..=11)];
 
     // Legacy v6 peer supports Headless and Dmabuf, and is explicitly refused for Shm.
     assert_eq!(Presentation::Headless.agree_control(&v6), Ok(VERSION));
@@ -298,7 +299,7 @@ fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     assert!(shm_v6.contains("v6") && shm_v6.contains("v7") && shm_v6.contains("shared-memory"), "{shm_v6}");
 
     // Later peers negotiate their highest for every presentation mode.
-    for (peer, highest) in [(&every, 9), (&v8, WATCHED_VERSION), (&v7, PRESENTATION_VERSION)] {
+    for (peer, highest) in [(&every, UNCACHED_VERSION), (&v8, WATCHED_VERSION), (&v7, PRESENTATION_VERSION)] {
         for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
             assert_eq!(presentation.agree_control(peer), Ok(highest));
         }
@@ -308,7 +309,7 @@ fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     let renamed = [romacs_record::ClassRange::new(CLASS, "other", 6..=7)];
     for presentation in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
         assert!(presentation.agree_control(&v5).is_err());
-        assert!(presentation.agree_control(&v10).is_err());
+        assert!(presentation.agree_control(&v11).is_err());
         assert!(presentation.agree_control(&[]).is_err());
         assert!(presentation.agree_control(&renamed).is_err());
     }
@@ -322,7 +323,7 @@ fn control_negotiation_retains_v6_linux_and_v7_and_gates_shm_on_v7() {
     assert_eq!(Presentation::from_startup_request(VERSION, req6), Ok(dmabuf.clone()));
     let req7 = dmabuf.startup_request(PRESENTATION_VERSION).expect("v7 dmabuf").expect("request");
     assert_eq!(Presentation::from_startup_request(PRESENTATION_VERSION, req7), Ok(dmabuf.clone()));
-    for version in [WATCHED_VERSION, PRIVATE_VERSION] {
+    for version in [WATCHED_VERSION, PRIVATE_VERSION, UNCACHED_VERSION] {
         for presentation in [Presentation::Shm, dmabuf.clone()] {
             let request = presentation.startup_request(version).expect("compatible").expect("request");
             assert_eq!(Presentation::from_startup_request(version, request), Ok(presentation));

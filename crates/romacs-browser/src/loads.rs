@@ -371,7 +371,7 @@ impl Loads {
     /// of that URL, nor of a stop. A reload launches when [`Loads::ready`].
     pub fn go(&mut self, go: Go, load: u32) -> (bool, Option<End>) {
         match (&mut self.start, go) {
-            (Start::Waiting { url, stopped, .. }, Go::Reload) => {
+            (Start::Waiting { url, stopped, .. }, Go::Reload | Go::ReloadUncached) => {
                 *stopped = false;
                 let target = Target::of(url);
                 self.request(load, target);

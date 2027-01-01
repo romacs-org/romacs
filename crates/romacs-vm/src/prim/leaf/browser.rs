@@ -90,15 +90,17 @@ impl Leaf<'_> {
         self.browser_do(|host| host.navigate(page, &url))
     }
 
-    /// `romacs-browser--go` ID HOW, HOW one of back, forward, reload, stop.
+    /// `romacs-browser--go` ID HOW, HOW one of back, forward, reload,
+    /// reload-uncached, stop.
     pub(crate) fn browser_go(&mut self, id: Value, how: Value) -> Out {
         let page = natural_number(id)?;
         let go = match self.symbol_name_ref(how)? {
             "back" => BrowserGo::Back,
             "forward" => BrowserGo::Forward,
             "reload" => BrowserGo::Reload,
+            "reload-uncached" => BrowserGo::ReloadUncached,
             "stop" => BrowserGo::Stop,
-            _ => return Err(Fault::Error("How to go is one of back, forward, reload or stop".into())),
+            _ => return Err(Fault::Error("How to go is one of back, forward, reload, reload-uncached or stop".into())),
         };
         self.browser_do(|host| host.go(page, go))
     }

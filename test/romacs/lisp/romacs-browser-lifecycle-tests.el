@@ -140,5 +140,19 @@
             (push (plist-get romacs-browser-adblock--page-status :blocked) replies))))
       (should (equal (reverse replies) '(4 nil nil nil 3 3))))))
 
+(declare-function romacs-browser-reload "romacs-browser-mode" (&optional uncached))
+
+(ert-deftest romacs-browser-reload-with-a-prefix-skips-the-cache ()
+  "A plain reload keeps the cache, and one with a prefix argument does not."
+  (require 'romacs-browser-mode)
+  (let (asked)
+    (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_page) nil))
+              ((symbol-function 'romacs-browser--go) (lambda (page how) (push (list page how) asked))))
+      (with-temp-buffer
+        (setq-local romacs-browser-page 7)
+        (dolist (current-prefix-arg '(nil (4)))
+          (call-interactively #'romacs-browser-reload))))
+    (should (equal (nreverse asked) '((7 reload) (7 reload-uncached))))))
+
 (provide 'romacs-browser-lifecycle-tests)
 ;;; romacs-browser-lifecycle-tests.el ends here

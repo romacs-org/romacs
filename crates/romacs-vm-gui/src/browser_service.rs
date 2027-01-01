@@ -602,10 +602,11 @@ impl BrowserHost for Service {
 
     fn go(&mut self, page: u64, go: BrowserGo) -> Result<(), String> {
         let go = match go { BrowserGo::Back => proto::Go::Back, BrowserGo::Forward => proto::Go::Forward,
-                            BrowserGo::Reload => proto::Go::Reload, BrowserGo::Stop => proto::Go::Stop };
+                            BrowserGo::Reload => proto::Go::Reload, BrowserGo::ReloadUncached => browser_link::uncached_reload(&self.owned().link)?,
+                            BrowserGo::Stop => proto::Go::Stop };
         let state = self.shared.mirror().state(page)?;
         // A move the history allows starts a load; a stop starts none.
-        let loads = match go { proto::Go::Back => state.can_go_back, proto::Go::Forward => state.can_go_forward, proto::Go::Reload => true, proto::Go::Stop => false };
+        let loads = match go { proto::Go::Back => state.can_go_back, proto::Go::Forward => state.can_go_forward, proto::Go::Reload | proto::Go::ReloadUncached => true, proto::Go::Stop => false };
         self.send_load(page, loads, |load| Request::Go { page, go, load })
     }
 

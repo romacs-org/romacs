@@ -18,7 +18,7 @@
 //! for a page a page opened (a popup, a link to a new tab), by the id the
 //! helper gave it, from the base [`Request::PopupIds`] gives it (at least
 //! [`POPUP_BASE`]): one id everywhere, the frame socket's included. Each side
-//! speaks control [`VERSION`] to [`PRIVATE_VERSION`], and exactly [`FRAME_VERSION`]
+//! speaks control [`VERSION`] to [`UNCACHED_VERSION`], and exactly [`FRAME_VERSION`]
 //! on the frame socket.
 //!
 //! What a page asks the user (a dialog, a file, a permission, credentials,
@@ -54,6 +54,8 @@ pub const PRESENTATION_VERSION: u16 = 7;
 pub const WATCHED_VERSION: u16 = 8;
 /// Control v9 adds [`Request::OpenPrivate`] and [`Push::PrivatePopupOpened`].
 pub const PRIVATE_VERSION: u16 = 9;
+/// Control v10 adds [`Go::ReloadUncached`]. A helper of an older one skips the request, whose load then never ends.
+pub const UNCACHED_VERSION: u16 = 10;
 /// Maximum DMA-BUF `(fourcc, modifier)` pairs a [`DmabufDisplay`] may carry (`u16::MAX`).
 pub const MAX_DMABUF_FORMATS: usize = u16::MAX as usize;
 /// The least base of the ids the helper gives pages pages open; the
@@ -70,7 +72,7 @@ pub const FRAME_VERSION: u16 = 5;
 /// The control class of a peer of v6 alone, which tests speak as.
 #[must_use] pub fn class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=VERSION) }
 /// Every control version a helper speaks, legacy v6 Linux peers' included.
-#[must_use] pub fn control_class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=PRIVATE_VERSION) }
+#[must_use] pub fn control_class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=UNCACHED_VERSION) }
 /// The control class of a peer of v7 alone, which has [`Presentation`] negotiation and no [`Request::Watched`].
 #[must_use] pub fn presentation_class() -> ClassRange { ClassRange::new(CLASS, NAME, PRESENTATION_VERSION..=PRESENTATION_VERSION) }
 #[must_use] pub fn frame_class() -> ClassRange { ClassRange::new(FRAME_CLASS, FRAME_NAME, FRAME_VERSION..=FRAME_VERSION) }
@@ -97,6 +99,8 @@ pub enum Go {
     Forward,
     Reload,
     Stop,
+    /// A reload that takes nothing from the HTTP cache. Requires control v10.
+    ReloadUncached,
 }
 
 impl Go {
@@ -106,6 +110,7 @@ impl Go {
             Go::Forward => 1,
             Go::Reload => 2,
             Go::Stop => 3,
+            Go::ReloadUncached => 4,
         }
     }
     fn of(code: u8) -> Result<Self, Error> {
@@ -114,6 +119,7 @@ impl Go {
             1 => Go::Forward,
             2 => Go::Reload,
             3 => Go::Stop,
+            4 => Go::ReloadUncached,
             _ => return Err(Error::Truncated),
         })
     }
@@ -730,7 +736,7 @@ impl Presentation {
     #[must_use] pub fn label(&self) -> &'static str { match self { Self::Headless => "headless", Self::Shm => "shm", Self::Dmabuf(_) => "dmabuf" } }
     #[must_use] pub fn uses_frame_socket(&self) -> bool { !matches!(self, Self::Headless) }
     #[must_use] pub fn min_control_version(&self) -> u16 { if matches!(self, Self::Shm) { PRESENTATION_VERSION } else { VERSION } }
-    #[must_use] pub fn control_class(&self) -> ClassRange { ClassRange::new(CLASS, NAME, self.min_control_version()..=PRIVATE_VERSION) }
+    #[must_use] pub fn control_class(&self) -> ClassRange { ClassRange::new(CLASS, NAME, self.min_control_version()..=UNCACHED_VERSION) }
     /// # Errors
     /// Returns a human-readable refusal when `theirs` lacks a compatible version.
     pub fn agree_control(&self, theirs: &[ClassRange]) -> Result<u16, String> {
@@ -746,9 +752,9 @@ impl Presentation {
     /// Returns [`PresentationError::UnsupportedVersion`] for unsupported versions or v6 `Shm`.
     pub fn startup_request(&self, agreed_version: u16) -> Result<Option<Request>, PresentationError> {
         match (agreed_version, self) {
-            (VERSION..=PRIVATE_VERSION, Self::Headless) => Ok(None),
-            (VERSION..=PRIVATE_VERSION, Self::Dmabuf(d)) => Ok(Some(Request::Display { render_node: d.render_node(), formats: d.raw_formats() })),
-            (PRESENTATION_VERSION..=PRIVATE_VERSION, Self::Shm) => Ok(Some(Request::SoftwareDisplay)),
+            (VERSION..=UNCACHED_VERSION, Self::Headless) => Ok(None),
+            (VERSION..=UNCACHED_VERSION, Self::Dmabuf(d)) => Ok(Some(Request::Display { render_node: d.render_node(), formats: d.raw_formats() })),
+            (PRESENTATION_VERSION..=UNCACHED_VERSION, Self::Shm) => Ok(Some(Request::SoftwareDisplay)),
             _ => Err(PresentationError::UnsupportedVersion { version: agreed_version, presentation: self.label() }),
         }
     }
@@ -756,12 +762,12 @@ impl Presentation {
     /// Rejects `Request::SoftwareDisplay` on v6, invalid DMA-BUF formats, or non-display requests.
     pub fn from_startup_request(agreed_version: u16, request: Request) -> Result<Self, PresentationError> {
         match (agreed_version, request) {
-            (VERSION..=PRIVATE_VERSION, Request::Display { render_node, formats }) => {
+            (VERSION..=UNCACHED_VERSION, Request::Display { render_node, formats }) => {
                 DmabufDisplay::from_raw(render_node, formats).map(Self::Dmabuf).map_err(PresentationError::Display)
             }
-            (PRESENTATION_VERSION..=PRIVATE_VERSION, Request::SoftwareDisplay) => Ok(Self::Shm),
+            (PRESENTATION_VERSION..=UNCACHED_VERSION, Request::SoftwareDisplay) => Ok(Self::Shm),
             (VERSION, Request::SoftwareDisplay) => Err(PresentationError::UnsupportedVersion { version: VERSION, presentation: "shm" }),
-            (VERSION..=PRIVATE_VERSION, _) => Err(PresentationError::UnexpectedRequest { version: agreed_version }),
+            (VERSION..=UNCACHED_VERSION, _) => Err(PresentationError::UnexpectedRequest { version: agreed_version }),
             _ => Err(PresentationError::UnsupportedVersion { version: agreed_version, presentation: "display" }),
         }
     }

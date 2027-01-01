@@ -2,7 +2,7 @@
 
 use std::io::Write;
 use std::sync::{Arc, mpsc};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use romacs_browser_proto::{Button, Go, Mouse, PageEvent, Push, Request};
@@ -131,6 +131,33 @@ fn a_request_chromium_folds_into_another_ends() {
         session.send(&Request::Navigate { page: 1, url: format!("{url}{load}"), load });
         let end = session.until("the next load's end", |push| matches!(push, Push::Event { .. }));
         assert!(matches!(end, Push::Event { load: ended, .. } if ended == load), "{end:?}");
+    }
+    stop.store(true, Ordering::Release);
+    shut(child, session);
+}
+
+/// A plain reload takes a fresh script from the cache. One without the cache
+/// asks the server again, and ends under its own serial.
+#[test]
+fn an_uncached_reload_asks_for_what_the_cache_still_holds() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("uncached-reload");
+    let (child, mut session) = spawn(&staged(&runtime, &dir.join("staged")), &dir.join("profile"));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    let (port, stop) = serve(move |stream| answer(stream, |head| {
+        if head.starts_with("GET /kept.js ") {
+            count.fetch_add(1, Ordering::SeqCst);
+            return http_response("200 OK", "Content-Type: text/javascript\r\nCache-Control: max-age=3600\r\n", "1");
+        }
+        http_response("200 OK", "Content-Type: text/html\r\n", "<title>Page</title><script src=/kept.js></script>")
+    }));
+    session.send(&Request::Open { page: 1, url: format!("http://127.0.0.1:{port}/"), viewport: viewport(), hidden: false, load: 1 });
+    session.wait_for_load(1, 1);
+    for (load, go, expected) in [(2, Go::Reload, 1), (3, Go::ReloadUncached, 2)] {
+        session.send(&Request::Go { page: 1, go, load });
+        session.wait_for_load(1, load);
+        assert_eq!(asked.load(Ordering::SeqCst), expected, "{go:?}");
     }
     stop.store(true, Ordering::Release);
     shut(child, session);

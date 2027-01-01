@@ -63,7 +63,7 @@ PAGES = {}
 DOWNLOAD_ACTIONS = {0: 'cancel', 1: 'pause', 2: 'resume'}
 PROMPTS = [0]
 LOAD_FINISHED, LOAD_FAILED, CRASHED = 0, 1, 2
-RELOAD = 2
+RELOADS = (2, 4)
 MOUSE_ACTIONS = {0: 'move', 1: 'down', 2: 'up', 3: 'wheel'}
 
 
@@ -258,7 +258,7 @@ def serve(sock, log):
             load(sock, page, url, r.u32(), before)
         elif kind == GO:
             page, how, serial = r.u64(), r.u8(), r.u32()
-            if how == RELOAD and page in pages:
+            if how in RELOADS and page in pages:
                 load(sock, page, pages[page], serial)
         elif kind == CALL:
             page, request, method, params = r.u64(), r.u64(), r.str(), r.str()

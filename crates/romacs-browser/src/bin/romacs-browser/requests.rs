@@ -375,7 +375,7 @@ fn move_page(page: u64, go: Go, load: u32) {
     state::with(|helper| helper.step(page, |entry| {
         let end;
         (by_cef, end) = entry.loads.go(go, load);
-        launch = go == Go::Reload && entry.loads.ready();
+        launch = matches!(go, Go::Reload | Go::ReloadUncached) && entry.loads.ready();
         end
     }));
     if by_cef { go_to(page, go, load); } else if launch { launch_bootstrap(page); }
@@ -387,6 +387,7 @@ fn go_to(page: u64, go: Go, load: u32) {
         Go::Back => browser.go_back(),
         Go::Forward => browser.go_forward(),
         Go::Reload => browser.reload(),
+        Go::ReloadUncached => browser.reload_ignore_cache(),
         Go::Stop => browser.stop_load(),
     }
     if matches!(go, Go::Back | Go::Forward) && let Some(host) = browser.host() {

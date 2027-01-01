@@ -580,12 +580,12 @@ secondary browser when no CEF runtime is available)."
   (interactive nil romacs-browser-mode)
   (romacs-browser--go (romacs-browser--page) 'forward))
 
-(defun romacs-browser-reload ()
-  "Reload this page or retry a failed restore or dead page in this buffer."
-  (interactive nil romacs-browser-mode)
+(defun romacs-browser-reload (&optional uncached)
+  "Reload this page, UNCACHED by prefix argument, or retry a failed or dead one."
+  (interactive "P" romacs-browser-mode)
   (cond (romacs-browser--pending-url (romacs-browser--open-pending))
         ((and romacs-browser-page (not (romacs-browser--live-p))) (romacs-browser-reopen))
-        (t (romacs-browser--go (romacs-browser--page) 'reload))))
+        (t (romacs-browser--go (romacs-browser--page) (if uncached 'reload-uncached 'reload)))))
 
 (defun romacs-browser-stop ()
   "Stop loading this page: it keeps what it has, or stays where it is."
