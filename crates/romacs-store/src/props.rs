@@ -708,7 +708,7 @@ pub(crate) mod tests {
         runs.runs().map(|(len, s)| (len, exact_props(s))).collect()
     }
 
-    fn assert_canonical_and_summaries(runs: &crate::runs::Runs<PropSet<V>>) {
+    pub(crate) fn assert_canonical_and_summaries(runs: &crate::runs::Runs<PropSet<V>>) {
         use crate::runs::{DiffMasked, Masked};
         let flat: Vec<(usize, &PropSet<V>)> = runs.runs().collect();
         for pair in flat.windows(2) {
