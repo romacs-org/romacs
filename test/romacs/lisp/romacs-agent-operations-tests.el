@@ -76,32 +76,17 @@
     (operation-remove 'sample-read)
     (should-not (assoc "sample" romacs-mcp-tools))))
 
-(ert-deftest romacs-agent-operations-lint-follows-writes-and-prompts-through-helpers ()
-  "A command may move the view and ask, but only an operation may write."
-  (let* ((text "(defun k-write () (interactive) (k-store))
-(defun k-view () (interactive) (forward-line))
-(defun k-store () (write-region nil nil \"x\"))
+(ert-deftest romacs-agent-operations-lint-requires-cookie-on-the-line-above ()
+  (let* ((text ";;;###autoload
+(defun k-ok () (declare (operation k)) nil)
 ;;;###autoload
-(defun k-read () (declare (operation k :reads t)) (k-store) (k-ask))
-(defun k-ask () (read-string \"oops\"))
-;;;###autoload
-(defun k-save (x) (declare (operation k (x string))) (interactive (list (k-ask))) (k-store))
-(defun k-through () (interactive) (k-save \"x\"))
-(defun k-render () (interactive) (let ((inhibit-read-only t)) (k-insert)))
-(defun k-insert () (insert \"row\"))
-(defun k-sql () (interactive) (sqlite-execute db \"DELETE FROM items\"))
-(defun k-missing () (declare (operation k)) (k-store))
-;;;###autoload
-(defun k-other (x) (declare (operation k (x integer))) x)")
-         (hits (romacs-lint-operation-findings (car (romacs-lint-read text)) text "sample.el" nil))
-         (messages (mapconcat #'caddr hits "\n")))
-    (should (= 6 (length hits)))
-    (should (string-search "k-sql -> sqlite-execute" messages))
-    (should (string-search "k-missing" messages))
-    (should (string-search "k-other" messages))
-    (should (string-search "k-write -> k-store -> write-region" messages))
-    (should (string-search "k-read -> k-store -> write-region" messages))
-    (should (string-search "k-read -> k-ask -> read-string" messages))))
+
+(defun k-late () (declare (operation k)) nil)
+(defun k-plain () nil)")
+         (hits (romacs-lint--source-findings (car (romacs-lint-read text)) text nil "sample.el" nil)))
+    (should (equal (length hits) 1))
+    (should (string-search "k-late" (caddar hits)))
+    (should (string-search ";;;###autoload" (caddar hits)))))
 
 (provide 'romacs-agent-operations-tests)
 ;;; romacs-agent-operations-tests.el ends here

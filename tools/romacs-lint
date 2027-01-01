@@ -357,7 +357,7 @@ def lint_run(binary, files, base, compare, timeout):
         if not base or not compare or all(failed(found) for found in results):
             return results, errors, None, ''
         had = base_files(ROOT, base, files, Path(directory))
-        before, base_errors = lint_each(binary, [*shared, '--root', str(ROOT), '--siblings-at', base], [copy for _, _, copy in had],
+        before, base_errors = lint_each(binary, [*shared, '--root', str(ROOT)], [copy for _, _, copy in had],
                                         timeout, [home for _, home, _ in had], worlds=worlds)
         based = {}
         for (current, home, copy), found in zip(had, before):

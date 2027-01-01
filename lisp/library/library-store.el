@@ -107,7 +107,6 @@ Of an item that is kept `digest' says what it is, empty until that is read.
 Of an item with files to play `parts' keeps each, and `begun' when the user
 last started it: library-parts.el.")
 
-;; SMELL(command-effect): Opening a catalog installs its schema, without changing any items.
 (defun library--database ()
   "The open database."
   (unless (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection)))

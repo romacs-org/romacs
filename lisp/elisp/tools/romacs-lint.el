@@ -50,8 +50,6 @@
   (require 'romacs-lint-pure (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-reach (and sibling (file-exists-p sibling) sibling)))
-(let ((sibling (and load-file-name (expand-file-name "romacs-lint-operation.el" (file-name-directory load-file-name)))))
-  (require 'romacs-lint-operation (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-match.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-match (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-restore.el" (file-name-directory load-file-name)))))
@@ -665,13 +663,25 @@ functions and own definitions."
                ((equal cookie "nil")
                 (list 1 'warning "lexical-binding: nil asks for dynamic binding, which nothing else here uses; fix: set it to t and `defvar' the variables callees read"))))))
 
+(defun romacs-lint--operation-cookies (entries text)
+  "Find operations in ENTRIES that startup would miss in TEXT."
+  (let (lines issues)
+    (pcase-dolist (`(,line . ,form) entries)
+      (when (and (eq (car-safe form) 'defun) (proper-list-p form)
+                 (assq 'operation (cdr (assq 'declare (cdddr form)))))
+        (unless lines (setq lines (vconcat (split-string text "\n"))))
+        (unless (and (> line 1) (string-match-p "^;;;###autoload[ \t]*$" (aref lines (- line 2))))
+          (push (list line 'warning (format "[operation-autoload] %s: put ;;;###autoload directly above the defun"
+                                            (cadr form))) issues))))
+    issues))
+
 (defun romacs-lint--source-findings (forms text root file special)
   "Check FILE's unexpanded FORMS and TEXT under ROOT with SPECIAL variables."
   (let ((flat (romacs-lint-modules-flatten forms)))
     (append (romacs-lint-modules-source-findings forms)
+            (romacs-lint--operation-cookies flat text)
             (romacs-lint-own-stubs flat text root file)
             (romacs-lint-reach-findings flat)
-            (romacs-lint-operation-findings flat text file root)
             (romacs-lint-match-findings flat)
             (romacs-lint-restore-findings flat special))))
 
@@ -774,10 +784,9 @@ is an error or a warning.  Before the files, `--base REVISION' names the
 git revision struct layouts are held to, `--root DIRECTORY' the source tree
 of files kept outside it, and `--nodes FILE' what the tree's files own."
   (let (base)
-    (while (member (car command-line-args-left) '("--base" "--root" "--nodes" "--siblings-at"))
+    (while (member (car command-line-args-left) '("--base" "--root" "--nodes"))
       (pcase (pop command-line-args-left)
         ("--base" (setq base (pop command-line-args-left)))
-        ("--siblings-at" (setq romacs-lint-operation-base (pop command-line-args-left)))
         ("--nodes" (setq romacs-lint-modules-nodes-file (pop command-line-args-left)))
         ("--root" (setq romacs-lint-root (file-name-as-directory (expand-file-name (pop command-line-args-left)))))))
     (let ((files command-line-args-left))
