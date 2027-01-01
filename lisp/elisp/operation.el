@@ -3,18 +3,23 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Put an autoload cookie on an ordinary defun.  Its interactive form
-;; asks a person, its body takes values and returns a record or records.
+;; Put ;;;###autoload above a defun.  Its docstring's first paragraph is help.
 ;; Anything that depends on the person's buffer, directory or selection belongs in `interactive'.
 ;;   (declare (operation document (note record) (text string)))
-;; Arguments match the function in order, including optional ones.
-;; :name overrides the name after the first dash.  :reads means no edits,
-;; :runs executes user code.  With :wait ASK or (ASK STOP), pass the
-;; initial result to ASK until it returns a record whose :state is no
-;; longer running.  STOP withdraws that request.  Return [] for an empty
-;; array, nil for JSON null and :false for false.
+;; List all arguments in order.  Types are string, symbol, integer, boolean,
+;; record (a plist), strings, numbers and records (lists, nil when empty).
+;; Inside records, arrays stay vectors and :false and :null stay keywords.
+;; Return [] for an empty array, nil for JSON null and :false for false.
+;;
+;; :name overrides the name after the first dash.  :runs executes user code.
+;; :reads t means no edits.  Only reads with an argument named limit retry
+;; oversized replies, halving :count, the length of :items or the supplied
+;; limit.  Return :count or :items when the caller can omit limit.
+;; :wait ASK or (ASK STOP) uses bare function names.  ASK takes the initial
+;; result until :state is no longer running.  STOP withdraws that request.
 ;;
 ;; Redefining without the clause keeps the action.  Withdraw it with (operation-declare 'FN nil).
+;; Loading the defining library declares a withdrawn action again.
 ;; Loaded before loaddefs.  Both the scraper and defun expand the same
 ;; declaration without a separate source scan.
 
@@ -37,7 +42,7 @@ Each function's `operation' property describes its action.  Newer names win.")
   (dolist (arg args)
     (unless (and (symbolp (car arg)) (eql (proper-list-p arg) 2) (memq (cadr arg) operation--types)
                  (not (memq (car arg) '(action instance))))
-      (error "%s: invalid operation argument %S" function arg))))
+      (error "%s: invalid operation argument %S, expected (ARG TYPE) with TYPE in %S" function arg operation--types))))
 
 (defun operation--declare (function arglist subject &rest spec)
   "Expand FUNCTION's declaration for SUBJECT, checking SPEC against ARGLIST."
@@ -48,8 +53,9 @@ Each function's `operation' property describes its action.  Newer names win.")
     (unless (equal (mapcar #'car args) (remq '&optional arglist))
       (error "%s: operation arguments %S must match %S" function args arglist))
     (unless (or (symbolp wait) (and (proper-list-p wait) (= (length wait) 2)
+                                   (not (memq (car wait) '(quote function)))
                                    (symbolp (car wait)) (symbolp (cadr wait))))
-      (error "%s: expected :wait ASK or (ASK STOP)" function))
+      (error "%s: expected :wait ASK or (ASK STOP) with unquoted names" function))
     (let ((tail spec))
       (while tail
         (unless (and (cdr tail) (memq (car tail) '(:name :reads :runs :wait)))
@@ -65,6 +71,12 @@ Each function's `operation' property describes its action.  Newer names win.")
 (defun operation-declare (function operation)
   "Make FUNCTION the OPERATION, (SUBJECT NAME . PROPERTIES), or none if nil.
 Saying the same again, as loading its file does, changes nothing."
+  (when operation
+    ;; Loaddefs runs before `function-documentation' is available.
+    (let* ((def (symbol-function function))
+           (doc (if (autoloadp def) (nth 2 def) (documentation function t))))
+      (unless (and (stringp doc) (string-match-p "[^[:space:]]" doc))
+        (error "%s: an operation needs a docstring" function))))
   (unless (and (memq function operations) (equal operation (function-get function 'operation)))
     (function-put function 'operation operation)
     (if operation (unless (memq function operations) (push function operations))

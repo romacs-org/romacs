@@ -54,7 +54,10 @@
 (ert-deftest romacs-agent-operations-invalid-arguments-never-reach-the-body ()
   "A sibling's argument is in the tool schema, but is unknown to this action."
   (let ((operations nil) (romacs-mcp-tools nil))
-    (should-error (eval '(defun sample-bad (x) (declare (operation sample (y string))) x) t))
+    (should-error (eval '(defun sample-bad (x) "Bad." (declare (operation sample (y string))) x) t))
+    (should-error (eval '(defun sample-undocumented () (declare (operation sample)) nil) t))
+    (dolist (wait '(#'ask 'ask))
+      (should-error (eval `(defun sample-wait () "Wait." (declare (operation sample :wait ,wait)) nil) t)))
     (eval '(defun sample-write (text) "Write TEXT."
              (declare (operation sample (text string))) (error "Unexpected write")) t)
     (eval '(defun sample-other (path) "Show PATH."
@@ -85,11 +88,11 @@
     (eval '(defun sample-read () "Read." (declare (operation sample)) (list :missing nil :no :false)) t)
     (eval '(defun sample-bad () "Bad." (declare (operation sample)) nil) t)
     (function-put 'sample-bad 'function-documentation '(car 1))
-    (eval '(defun sample-stale () (declare (operation sample)) nil) t)
+    (eval '(defun sample-stale () "Sample." (declare (operation sample)) nil) t)
     (function-put 'sample-stale 'operation '(sample "stale" :function sample-stale :args ((123 string))))
-    (eval '(defun sample-gone () (declare (operation sample)) nil) t)
+    (eval '(defun sample-gone () "Sample." (declare (operation sample)) nil) t)
     (fmakunbound 'sample-gone)
-    (eval '(defun sample-clash () (declare (operation romacs_help)) "Wrong tool") t)
+    (eval '(defun sample-clash () "Sample." (declare (operation romacs_help)) "Wrong tool") t)
     (let ((descriptor (romacs-mcp--json-text (romacs-mcp--tool-list))))
       (should (string-search "read(): Read." descriptor))
       (should-not (string-search "stale(" descriptor))
