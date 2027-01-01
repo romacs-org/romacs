@@ -4229,26 +4229,9 @@ Return output file's name."
   (let ((outfile (org-export-output-file-name ".odt" subtreep)))
     (if async
 	(org-export-async-start (lambda (f) (org-export-add-to-stack f 'odt))
-	  `(expand-file-name
-	    (org-odt--export-wrap
-	     ,outfile
-	     (let* ((org-odt-embedded-images-count 0)
-		    (org-odt-embedded-formulas-count 0)
-		    (org-odt-automatic-styles nil)
-		    (org-odt-object-counters nil)
-		    ;; Let `htmlfontify' know that we are interested in
-		    ;; collecting styles.
-		    (hfy-user-sheet-assoc nil))
-	       ;; Initialize content.xml and kick-off the export
-	       ;; process.
-	       (let ((out-buf
-		      (find-file-noselect
-		       (concat org-odt-zip-dir "content.xml") t))
-		     (output (org-export-as
-			      'odt ,subtreep ,visible-only nil ,ext-plist)))
-		 (with-current-buffer out-buf
-		   (erase-buffer)
-		   (insert output)))))))
+          `(progn
+             (require 'ox-odt)
+             (expand-file-name (org-odt-export-to-odt nil ,subtreep ,visible-only ',ext-plist))))
       (org-odt--export-wrap
        outfile
        (let* ((org-odt-embedded-images-count 0)

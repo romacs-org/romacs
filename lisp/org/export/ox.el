@@ -7450,10 +7450,10 @@ and `org-export-to-file' for more specialized functions."
   ;; buffer to a temporary file, as it may be too long for program
   ;; args in `start-process'.
   (with-temp-message "Initializing asynchronous export process"
-    (let ((copy-fun (org-element--generate-copy-script
-                     ;; Text properties may contain unreadable Elisp
-                     ;; objects. Avoid them.
-                     (current-buffer) :drop-text-properties t))
+    (let ((copy-args (org-element--generate-copy-script
+                      ;; Text properties may contain unreadable Elisp
+                      ;; objects. Avoid them.
+                      (current-buffer) :drop-text-properties t))
           (temp-file (make-temp-file "org-export-process")))
       (let ((coding-system-for-write 'emacs-internal))
         (write-region
@@ -7471,7 +7471,7 @@ and `org-export-to-file' for more specialized functions."
                     ;; Initialize export framework.
                     (require 'ox)
                     ;; Re-create current buffer there.
-                    (funcall ',copy-fun)
+                    (apply #'org-element--restore-copy ',copy-args)
                     (restore-buffer-modified-p nil)
                     ;; Sexp to evaluate in the buffer.
                     (print ,body)))
@@ -7489,7 +7489,7 @@ and `org-export-to-file' for more specialized functions."
 		      "--batch")
 		(if org-export-async-init-file
 		    (list "-Q" "-l" org-export-async-init-file)
-		  (list "-l" user-init-file))
+		  (if user-init-file (list "-l" user-init-file) (list "-Q")))
 		(list "-l" temp-file)))))
         ;; Register running process in stack.
         (org-export-add-to-stack (get-buffer proc-buffer) nil process)
@@ -7633,20 +7633,9 @@ or FILE."
           (org-export-async-start
 	      (lambda (file)
 		(org-export-add-to-stack (expand-file-name file) backend))
-	    `(let ((output
-		    (org-export-as
-		     ',backend ,subtreep ,visible-only ,body-only
-		     ',ext-plist)))
-	       (with-temp-buffer
-		 (insert output)
-                 ;; Ensure final newline.  This is what was done
-                 ;; historically, when we used `write-file'.
-                 ;; Note that adding a newline is only safe for
-                 ;; non-binary data.
-                 (unless (bolp) (insert "\n"))
-		 (let ((coding-system-for-write ',encoding))
-		   (write-region nil nil ,file)))
-	       (or (ignore-errors (funcall ',post-process ,file)) ,file)))
+            `(let ((org-export-coding-system ',encoding))
+               (org-export-to-file ',backend ,file nil ,subtreep ,visible-only
+                                   ,body-only ',ext-plist ',post-process)))
         (let ((output (org-export-as
                        backend subtreep visible-only body-only ext-plist)))
           (with-temp-buffer

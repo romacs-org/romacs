@@ -1158,7 +1158,7 @@ external process."
 	    (lambda (results)
 	      (dolist (f results) (org-export-add-to-stack f 'icalendar)))
 	  `(let (output-files)
-	     (dolist (file ',files outputfiles)
+	     (dolist (file ',files output-files)
 	       (with-current-buffer (org-get-agenda-file-buffer file)
 		 (push (expand-file-name (org-icalendar-export-to-ics))
 		       output-files))))))
