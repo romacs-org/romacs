@@ -45,3 +45,42 @@ fn original_offsets_across_encodings_and_dialects() {
         Some("Ελληνικά")
     );
 }
+
+#[test]
+fn recover_only_at_real_entry_boundaries() {
+    let input = br#"@article{10.1016/S0140-6736(20)30183-5,title={First}}
+% @book{k,title={Commented}}
+@comment{Ignore
+@book{hidden,title={Another}}
+}
+@book{broken,title={unclosed
+ note={see @book{phantom,title={Wrong}}}
+  @article{a#="b,title={Use \} safely} year=2001} @book(z,OPTnote={n})
+@unknown{no,title={t}}
+"#;
+    let book = Bibliography::parse(input.to_vec(), Dialect::BibTex);
+    assert_eq!(book.problems, [6, 8, 9]);
+    assert_eq!(book.entries.len(), 3);
+    assert_eq!(book.entries[0].key, "10.1016/S0140-6736(20)30183-5");
+    assert_eq!(book.entries[1].key, "a#=\"b");
+    assert_eq!(book.field(&book.entries[1], "title").as_deref(), Some("Use } safely"));
+    assert_eq!(book.field(&book.entries[1], "year").as_deref(), Some("2001"));
+    assert_eq!(book.field(&book.entries[2], "note").as_deref(), Some("n"));
+}
+
+#[test]
+fn resolve_display_without_leaking_parent_fields_into_export() {
+    let input = br#"@string{prefix = "Roma"}
+@string{pub = prefix # "cs"}
+@book{parent,title={Parent},publisher=pub,year=1900,crossref={child}}
+@inbook{child,title={Mart{\'\i}nez {\o} {\ss} {\AA} \~{}},date={2020-03},month="3~" # mar,crossref={parent}}
+"#;
+    let book = Bibliography::parse(input.to_vec(), Dialect::BibTex);
+    let child = &book.entries[1];
+    let raw = book.fields(child, true);
+    assert!(!raw.iter().any(|(name, _)| name == "publisher"));
+    assert_eq!(book.field(child, "publisher").as_deref(), Some("Romacs"));
+    assert_eq!(book.field(child, "missing"), None);
+    assert_eq!(book.field(child, "title").as_deref(), Some("Martínez ø ß Å ~"));
+    assert_eq!(book.field(child, "month").as_deref(), Some("3~March"));
+}
