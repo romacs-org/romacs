@@ -7,7 +7,7 @@ pub(super) fn pairs(bytes: &[u8], stop: &dyn Fn() -> bool) -> HashMap<usize, usi
     let mut result = HashMap::new();
     let mut escaped = false;
     for (i, &c) in bytes.iter().enumerate() {
-        if i % 16384 == 0 && stop() {
+        if i.is_multiple_of(16384) && stop() {
             break;
         }
         if escaped {
@@ -183,7 +183,7 @@ impl<'a> Reader<'a> {
         }
         let mut depth = 0usize;
         loop {
-            if self.i % 16384 == 0 && (self.stop)() {
+            if self.i.is_multiple_of(16384) && (self.stop)() {
                 return None;
             }
             let c = *self.bytes.get(self.i)?;

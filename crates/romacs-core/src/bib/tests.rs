@@ -85,6 +85,7 @@ fn resolve_display_without_leaking_parent_fields_into_export() {
 "#;
     let book = Bibliography::parse(input.to_vec(), Dialect::BibTex);
     let child = &book.entries[1];
+    assert_eq!(book.parents(child).take(3).count(), 2);
     assert_eq!(book.year(child).as_deref(), Some("2020"));
     let raw = book.fields(child, true);
     assert!(!raw.iter().any(|(name, _)| name == "publisher"));

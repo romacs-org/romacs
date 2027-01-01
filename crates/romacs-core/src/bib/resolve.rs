@@ -35,7 +35,7 @@ impl Bibliography {
         }
     }
 
-    fn parents<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = &'a Entry> {
+    pub(super) fn parents<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = &'a Entry> {
         let mut visited = Vec::new();
         std::iter::successors(Some(entry), move |item| {
             visited.push(item.span.start);
