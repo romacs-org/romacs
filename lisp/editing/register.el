@@ -852,7 +852,8 @@ Second argument VERBOSE means produce a more detailed description."
      (t
       (princ "the empty string")))))
 
-(defun insert-register (register &optional arg)
+(put 'insert-register 'replaces-selection t)
+(defun insert-register (register &optional arg selection)
   "Insert contents of REGISTER at point.
 REGISTER is a character, the name of the register.
 Normally puts point before and mark after the inserted text, but
@@ -860,17 +861,52 @@ if optional second argument ARG is non-nil, puts mark before and
 point after.  Interactively, ARG is nil if prefix arg is supplied,
 and t otherwise.
 
+In a byte buffer, text that it cannot hold is refused before anything
+changes.  SELECTION is the `romacs-selection-claim' of an interactive call:
+the contents replace that selection.
+
 Interactively, prompt for REGISTER using `register-read-with-preview'."
   (interactive (progn
 		 (barf-if-buffer-read-only)
-		 (list (register-read-with-preview
-		        "Insert register: "
-		        #'register--insertable-p)
-		       (not current-prefix-arg))))
-  (push-mark)
-  (let ((val (get-register register)))
-    (register-val-insert val))
+                 (let ((selection (romacs-selection-claim)))
+		   (list (register-read-with-preview
+		          "Insert register: "
+		          #'register--insertable-p)
+		         (not current-prefix-arg)
+                         selection))))
+  (let* ((val (get-register register))
+         (insert (if enable-multibyte-characters
+                     (lambda () (register-val-insert val))
+                   (save-excursion
+                     (when selection (goto-char (region-beginning)))
+                     (register--prepare val (and selection t))))))
+    (when selection (romacs-selection-replace selection))
+    (push-mark)
+    (funcall insert))
   (if (not arg) (exchange-point-and-mark)))
+
+(declare-function rectangle--prepare "rect" (strings replacing))
+(declare-function rectangle--insert-rows "rect" (rows))
+
+(defun register--prepare (val replacing)
+  "A function that inserts register value VAL at point, in this byte buffer.
+Text in VAL that bytes cannot hold is an error now.  So is a value that no one
+can check, when REPLACING says that it is to take the place of bytes."
+  (cond
+   ((stringp val)
+    (let ((segments (yank--prepare val replacing)))
+      (lambda () (mapc #'insert-for-yank-1 segments))))
+   ((stringp (car-safe val))
+    (require 'rect)
+    (let ((rows (rectangle--prepare val replacing)))
+      (lambda () (rectangle--insert-rows rows))))
+   ((or (not replacing)
+        (numberp val)
+        (and (markerp val) (marker-position val)))
+    (lambda () (register-val-insert val)))
+   ((register--insertable-p val)
+    (user-error "Cannot tell whether this register fits a byte buffer: insert it without replacing any"))
+   (t (user-error "Register does not contain text"))))
 
 (defun register--insertable-p (regval)
   "Return non-nil if `register-val-insert' is implemented for REGVAL."

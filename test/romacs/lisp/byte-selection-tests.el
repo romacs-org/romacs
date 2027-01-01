@@ -275,5 +275,97 @@ The next kill then takes its place, and no clipboard is read."
       (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?o ?l ?d ?z)))
       (should (equal (list undone reads (car kill-ring-yank-pointer)) '(1 0 "old"))))))
 
+;;; Rectangles and registers
+
+(require 'rect)
+(require 'register)
+
+(defun byte-selection-tests--rectangle (&rest lines)
+  "LINES as a kill of `rectangle-mark-mode'."
+  (byte-selection-tests--handled (string-join lines "\n")
+                                 #'rectangle--insert-for-yank lines t))
+
+(defun byte-selection-tests--register (value)
+  "Put VALUE in register r and bind q to insert it, without a prompt."
+  (local-set-key "q" #'insert-register)
+  (setf (alist-get ?r register-alist) value))
+
+(defmacro byte-selection-tests--with-register (value &rest body)
+  "Run BODY with a selection, where q inserts VALUE from a register."
+  (declare (indent 1) (debug t))
+  `(byte-selection-tests--with-kills nil
+     (let ((register-alist nil))
+       (cl-letf (((symbol-function 'register-read-with-preview) (lambda (&rest _) ?r)))
+         (byte-selection-tests--register ,value)
+         ,@body))))
+
+(ert-deftest byte-selection-every-line-of-a-rectangle-is-checked ()
+  "Text in a later line of a rectangle is refused before the first goes in."
+  (let ((lines (list "ok" (concat "k" (byte-selection-tests--handled "α" nil nil t)))))
+    (byte-selection-tests--with-kills
+        (list (apply #'byte-selection-tests--rectangle lines))
+      (byte-selection-tests--should-refuse [?\C-y]))
+    (byte-selection-tests--with-register lines
+      (byte-selection-tests--should-refuse "q"))
+    (byte-selection-tests--with-kills nil
+      (let ((before (byte-selection-tests--state)))
+        (should-error (insert-rectangle lines))
+        (should-error (rectangle--insert-for-yank lines))
+        (should (equal (byte-selection-tests--state) before))))))
+
+(ert-deftest byte-selection-rectangle-replaces-it ()
+  "A rectangle that fits replaces the selection, its lines transformed once.
+The next kill takes the place of all its lines."
+  (let ((seen nil))
+    (byte-selection-tests--with-kills
+        (list (byte-selection-tests--rectangle "ab" "cd") "old")
+      (setq yank-transform-functions
+            (list (lambda (string) (push (substring-no-properties string) seen) string)))
+      (execute-kbd-macro [?\C-y])
+      (should (equal (buffer-string) "aabz\n cd"))
+      (should (equal (reverse seen) '("ab\ncd" "ab" "cd")))
+      (undo-boundary)
+      (setq this-command 'yank)
+      (execute-kbd-macro [?\M-y])
+      (should (equal (buffer-string) "aoldz"))))
+  (byte-selection-tests--with-register (list "ab" "cd")
+    (execute-kbd-macro "q")
+    (should (equal (buffer-string) "aabz\n cd"))))
+
+(cl-defstruct byte-selection-tests--value)
+
+(cl-defmethod register-val-insert ((_value byte-selection-tests--value))
+  (insert "ok"))
+
+(ert-deftest byte-selection-register-is-checked-first ()
+  "A register replaces the selection only with what is known to fit."
+  (byte-selection-tests--with-register "α"
+    (byte-selection-tests--should-refuse "q"))
+  (dolist (value (list nil (make-byte-selection-tests--value)))
+    (byte-selection-tests--with-register value
+      (let ((before (byte-selection-tests--state)))
+        (should-error (execute-kbd-macro "q") :type 'user-error)
+        (should (equal (byte-selection-tests--state) before)))
+      (when value
+        (setq mark-active nil)
+        (execute-kbd-macro "q")
+        (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?o ?k ?z))))))
+  (dolist (case `((,(unibyte-string 200) 200) ("ok" ?o ?k) (42 ?4 ?2)))
+    (byte-selection-tests--with-register (car case)
+      (execute-kbd-macro "q")
+      (should (equal (byte-selection-tests--bytes) `(?a ,@(cdr case) ?z))))))
+
+(ert-deftest byte-selection-of-a-rectangle-is-replaced-or-kept ()
+  "The same holds for the columns that `rectangle-mark-mode' selects."
+  (dolist (case '(("α" . "abcd\nefgh") ("XY" . "aXYd\neh")))
+    (byte-selection-tests--with-kills (list (car case))
+      (erase-buffer)
+      (insert "abcd\nefgh")
+      (goto-char 9)
+      (push-mark 2 t t)
+      (rectangle-mark-mode 1)
+      (condition-case nil (execute-kbd-macro [?\C-y]) (error nil))
+      (should (equal (buffer-string) (cdr case))))))
+
 (provide 'byte-selection-tests)
 ;;; byte-selection-tests.el ends here
