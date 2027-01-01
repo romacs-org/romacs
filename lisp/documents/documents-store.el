@@ -20,17 +20,33 @@
   "The database of documents' places and notes."
   :type 'file :group 'documents)
 
-(defconst documents-store--schema
-  '("CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, file TEXT NOT NULL, title TEXT,
-       page INTEGER NOT NULL DEFAULT 1, opened REAL NOT NULL)"
-    "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, document TEXT NOT NULL REFERENCES documents(id),
-       page INTEGER NOT NULL, label TEXT, quote TEXT, note TEXT, areas TEXT, author TEXT, created REAL NOT NULL)"
-    "CREATE INDEX IF NOT EXISTS notes_document ON notes (document, page)"
-    "CREATE TABLE IF NOT EXISTS paths (file TEXT PRIMARY KEY, document TEXT NOT NULL REFERENCES documents(id))"
-    "INSERT OR IGNORE INTO paths (file, document) SELECT file, id FROM documents")
-  "The database's tables, and each document's file among its paths.
-A database made before paths were kept had only the file each document
-was last seen at; it becomes a path before a visit elsewhere replaces it.")
+(defconst documents-store--notes-table
+  "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT,
+     document TEXT NOT NULL REFERENCES documents(id), page INTEGER NOT NULL,
+     label TEXT, quote TEXT, note TEXT, areas TEXT, author TEXT, created REAL NOT NULL,
+     version INTEGER NOT NULL DEFAULT 1)")
+
+(defun documents-store--initialize (db)
+  "Create or upgrade DB before sharing its connection.
+Keep deleted notes separately so earlier readers see only live notes."
+  (with-sqlite-transaction db
+    (sqlite-execute db "CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, file TEXT NOT NULL,
+                          title TEXT, page INTEGER NOT NULL DEFAULT 1, opened REAL NOT NULL)")
+    (sqlite-execute db "CREATE TABLE IF NOT EXISTS paths (file TEXT PRIMARY KEY,
+                          document TEXT NOT NULL REFERENCES documents(id))")
+    ;; Remember the last file of documents known before paths were kept.
+    (sqlite-execute db "INSERT OR IGNORE INTO paths (file, document) SELECT file, id FROM documents")
+    (sqlite-execute db documents-store--notes-table)
+    (unless (sqlite-select db "SELECT 1 FROM pragma_table_info('notes') WHERE name = 'version'")
+      (sqlite-execute db "ALTER TABLE notes RENAME TO old_notes")
+      (sqlite-execute db documents-store--notes-table)
+      (sqlite-execute db "INSERT INTO notes (id, document, page, label, quote, note, areas, author, created)
+                          SELECT id, document, page, label, quote, note, areas, author, created FROM old_notes")
+      (sqlite-execute db "DROP TABLE old_notes"))
+    (sqlite-execute db "CREATE INDEX IF NOT EXISTS notes_document ON notes (document, page)")
+    (sqlite-execute db "CREATE TABLE IF NOT EXISTS deleted_notes AS SELECT * FROM notes WHERE 0")
+    (sqlite-execute db "CREATE UNIQUE INDEX IF NOT EXISTS deleted_note_id ON deleted_notes (id)")
+    (sqlite-execute db "CREATE INDEX IF NOT EXISTS deleted_notes_document ON deleted_notes (document, page)")))
 
 (defvar documents-store--connection nil "The open database: (FILE . CONNECTION), or nil.")
 
@@ -42,10 +58,14 @@ was last seen at; it becomes a path before a visit elsewhere replaces it.")
     (let ((database (sqlite-open documents-database)))
       (unless (sqlitep database)
         (error "Could not open documents database %s" documents-database))
-      (sqlite-pragma database "journal_mode = WAL")
-      (sqlite-pragma database "busy_timeout = 200")
-      (dolist (form documents-store--schema) (sqlite-execute database form))
-      (setq documents-store--connection (cons documents-database database))))
+      (unwind-protect
+          (progn
+            (sqlite-pragma database "journal_mode = WAL")
+            (sqlite-pragma database "busy_timeout = 200")
+            (documents-store--initialize database)
+            (setq documents-store--connection (cons documents-database database)))
+        (unless (eq database (cdr documents-store--connection))
+          (sqlite-close database)))))
   (cdr documents-store--connection))
 
 (defun documents-store-identity (file)
@@ -82,7 +102,9 @@ its place, notes and paths move to ID, joining what ID has."
         (sqlite-execute database "INSERT OR IGNORE INTO documents (id, file, title, page, opened)
                                   SELECT ?, file, title, page, opened FROM documents WHERE id = ?"
                         (list id old))
-        (sqlite-execute database "UPDATE notes SET document = ? WHERE document = ?" (list id old))
+        (sqlite-execute database "UPDATE notes SET document = ?, version = version + 1 WHERE document = ?" (list id old))
+        (sqlite-execute database "UPDATE deleted_notes SET document = ?, version = version + 1 WHERE document = ?"
+                        (list id old))
         (sqlite-execute database "UPDATE paths SET document = ? WHERE document = ?" (list id old))
         (sqlite-execute database "DELETE FROM documents WHERE id = ?" (list old))))))
 
@@ -149,19 +171,47 @@ wrote it, nil the user."
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
                        (list id page label quote note (prin1-to-string areas) author (float-time)))))
 
-(defun documents-store-notes (id)
-  "Document ID's notes by page.
-Each is (:id :page :label :quote :note :areas :author)."
-  (mapcar (pcase-lambda (`(,note ,page ,label ,quote ,text ,areas ,author))
+(defun documents-store-notes (id &optional deleted)
+  "Document ID's notes by page, or its restorable notes if DELETED.
+Each is (:id :page :label :quote :note :areas :author :version)."
+  (mapcar (pcase-lambda (`(,note ,page ,label ,quote ,text ,areas ,author ,version))
             (list :id note :page page :label label :quote quote :note text
-                  :areas (and areas (read areas)) :author author))
+                  :areas (and areas (read areas)) :author author :version version))
           (sqlite-select (documents-store--database)
-                         "SELECT id, page, label, quote, note, areas, author FROM notes
-                          WHERE document = ? ORDER BY page, id" (list id))))
+                         (format "SELECT id, page, label, quote, note, areas, author, version FROM %s
+                                  WHERE document = ? ORDER BY page, id"
+                                 (if deleted "deleted_notes" "notes"))
+                         (list id))))
 
-(defun documents-store-delete-note (note)
-  "Delete the note with id NOTE."
-  (sqlite-execute (documents-store--database) "DELETE FROM notes WHERE id = ?" (list note)))
+(defun documents-store--change-note (db sql id note &rest values)
+  "Run SQL with VALUES on exactly the version of NOTE seen in document ID."
+  (unless (= 1 (sqlite-execute db (concat sql " WHERE document = ? AND id = ? AND version = ?")
+                               (append values (list id (plist-get note :id) (plist-get note :version)))))
+    (user-error "Note changed or is gone.  Choose it again")))
+
+(defun documents-store-edit-note (id note text)
+  "Replace the text of document ID's NOTE with TEXT if still current."
+  (documents-store--change-note (documents-store--database)
+                                "UPDATE notes SET note = ?, version = version + 1" id note text))
+
+(defun documents-store--transfer-note (id note from to)
+  "Move document ID's NOTE FROM one table TO the other and bump its version."
+  (let ((db (documents-store--database)))
+    (with-sqlite-transaction db
+      (documents-store--change-note
+       db (format "INSERT INTO %s (id, document, page, label, quote, note, areas, author, created, version)
+                   SELECT id, document, page, label, quote, note, areas, author, created, version + 1 FROM %s"
+                  to from)
+       id note)
+      (documents-store--change-note db (format "DELETE FROM %s" from) id note))))
+
+(defun documents-store-delete-note (id note)
+  "Delete document ID's NOTE if still current, keeping it for restoration."
+  (documents-store--transfer-note id note "notes" "deleted_notes"))
+
+(defun documents-store-restore-note (id note)
+  "Restore document ID's deleted NOTE if still current, with its original id."
+  (documents-store--transfer-note id note "deleted_notes" "notes"))
 
 (provide 'documents-store)
 ;;; documents-store.el ends here
