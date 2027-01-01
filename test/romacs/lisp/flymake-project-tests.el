@@ -93,6 +93,127 @@
       (should (equal (list other) (romacs-problems)))
       (should (equal '(0 0 1) (romacs-problems-counts))))))
 
+(ert-deftest romacs-problems-project-shared-header ()
+  "Two translation units and the header itself report the same finding."
+  (let* ((default-directory (expand-file-name "headers/" temporary-file-directory))
+         (project (cons 'transient default-directory))
+         (file (expand-file-name "shared.h")))
+    (cl-flet ((include-header ()
+                (romacs-problems-show)
+                (romacs-problems-report 'cc (list (romacs-problems-diagnostic file '(1 . 1) nil :error "bad"))
+                                        #'always))
+              (listed () (romacs-problems-project-diagnostics project)))
+      (with-temp-buffer
+        (include-header)
+        (with-temp-buffer
+          (include-header)
+          (should (= 1 (length (listed))))
+          (with-temp-buffer
+            (setq buffer-file-name file)
+            (insert "one\n")
+            (romacs-problems-show)
+            (should (= 1 (length (romacs-problems))))
+            (should (equal (romacs-problems) (listed)))
+            (let ((own (romacs-problems-diagnostic (current-buffer) 1 4 :error "bad")))
+              (romacs-problems-report 'cc (list own) #'always)
+              (should (equal (list own) (listed))))
+            (romacs-problems-report 'lint (list (romacs-problems-diagnostic (current-buffer) 1 4 :error "bad"))
+                                    #'always)
+            (should (= 2 (length (listed))))))))))
+
+(ert-deftest romacs-problems-project-deleted-line ()
+  "A foreign finding whose text evaporated must not reappear from its home."
+  (with-temp-buffer
+    (setq default-directory (expand-file-name "deleted/" temporary-file-directory))
+    (let* ((project (cons 'transient default-directory))
+           (file (expand-file-name "shared.h"))
+           (first (romacs-problems-diagnostic file '(1 . 1) nil :error "one"))
+           (last (romacs-problems-diagnostic file '(2 . 1) nil :error "two")))
+      (romacs-problems-show)
+      (romacs-problems-report 'cc (list first last) #'always)
+      (with-temp-buffer
+        (setq buffer-file-name file)
+        (insert "one\ntwo\n")
+        (romacs-problems-show)
+        (delete-region 1 5)
+        (should (equal (list last) (romacs-problems-project-diagnostics project)))
+        (erase-buffer)
+        (should-not (romacs-problems-project-diagnostics project))))))
+
+(ert-deftest romacs-problems-project-file-order ()
+  "Group by file and order by location, retaining findings from distinct sources."
+  (with-temp-buffer
+    (setq default-directory (expand-file-name "ordered/" temporary-file-directory))
+    (let* ((project (cons 'transient default-directory))
+           (last (romacs-problems-diagnostic "one.h" '(9 . 1) nil :error "bad"))
+           (other (romacs-problems-diagnostic "two.h" '(9 . 1) nil :error "bad"))
+           (first (romacs-problems-diagnostic "one.h" '(2 . 1) nil :error "bad"))
+           (second (romacs-problems-diagnostic "one.h" '(2 . 4) nil :error "bad")))
+      (romacs-problems-show)
+      (romacs-problems-report 'cc (list last other) #'always)
+      (with-temp-buffer
+        (romacs-problems-show)
+        (romacs-problems-report 'cc (list second first) #'always)
+        (let ((rows (romacs-problems-project-diagnostics project)))
+          (should (or (equal rows (list first second last other))
+                      (equal rows (list other first second last)))))
+        (romacs-problems-report 'lint (list (romacs-problems-diagnostic "one.h" '(9 . 1) nil :error "bad"))
+                                #'always)
+        (should (= 5 (length (romacs-problems-project-diagnostics project))))))))
+
+(ert-deftest romacs-problems-killed-during-lookup ()
+  "Killing a reporting home must not redirect the report to another buffer."
+  (with-temp-buffer
+    (let ((recipient (current-buffer))
+          (home (generate-new-buffer " *reporter*"))
+          (problem (romacs-problems-diagnostic "shared.h" '(1 . 1) nil :error "late")))
+      (unwind-protect
+          (with-current-buffer home
+            (romacs-problems-show)
+            (cl-letf (((symbol-function 'find-buffer-visiting)
+                       (lambda (&rest _) (kill-buffer home) (set-buffer recipient) nil)))
+              (romacs-problems-report 'cc (list problem) #'always)))
+        (when (buffer-live-p home) (kill-buffer home)))
+      (should-not (romacs-problems-found 'cc)))))
+
+(ert-deftest romacs-problems-killed-transcript ()
+  "Killing a transcript without Flymake withdraws its foreign marks and rows."
+  (with-temp-buffer
+    (setq default-directory (expand-file-name "kill-home/" temporary-file-directory)
+          buffer-file-name (expand-file-name "shared.h"))
+    (insert "one\n")
+    (romacs-problems-show)
+    (let ((project (cons 'transient default-directory))
+          (home (generate-new-buffer " *transcript*"))
+          (problem (romacs-problems-diagnostic buffer-file-name '(1 . 1) nil :error "bad")))
+      (unwind-protect
+          (with-current-buffer home
+            (romacs-problems-show)
+            (romacs-problems-report 'cc (list problem) #'always)
+            (should (equal (list problem) (romacs-problems-project-diagnostics project))))
+        (kill-buffer home))
+      (should-not (romacs-problems))
+      (should-not (romacs-problems-project-diagnostics project)))))
+
+(ert-deftest romacs-problems-opened-during-lookup ()
+  "A visit during another file's lookup joins the report being grouped."
+  (with-temp-buffer
+    (let ((target (current-buffer))
+          (first (romacs-problems-diagnostic "shared.h" '(1 . 1) nil :error "one"))
+          (other (romacs-problems-diagnostic "other.h" '(1 . 1) nil :error "two")))
+      (insert "one\n")
+      (with-temp-buffer
+        (romacs-problems-show)
+        (cl-letf (((symbol-function 'find-buffer-visiting)
+                   (lambda (path)
+                     (when (equal path (romacs-problem-locus other))
+                       (with-current-buffer target
+                         (setq buffer-file-name (romacs-problem-locus first))
+                         (romacs-problems-show)))
+                     nil)))
+          (romacs-problems-report 'cc (list first other) #'always))
+        (should (equal (list first) (with-current-buffer target (romacs-problems))))))))
+
 (ert-deftest flymake-project-diagnostics-preserve-precedence-and-order ()
   (with-temp-buffer
     (insert "abc")

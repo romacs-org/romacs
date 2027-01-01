@@ -360,34 +360,60 @@ A buried list can keep old rows until shown.  Lisp callers should use
   (add-hook 'kill-buffer-hook #'romacs-problems--cancel-list-refresh nil t)
   (add-hook 'change-major-mode-hook #'romacs-problems--cancel-list-refresh nil t))
 
+(defun romacs-problems--collect-foreign (problems keys shown files)
+  "Collect one source's PROBLEMS in FILES, except those in SHOWN.
+KEYS records findings already listed for this source.  Compare the given
+ends because a previous visit may have resolved them to buffer positions."
+  (dolist (problem problems)
+    (let ((file (romacs-problem-locus problem)))
+      (when (and (stringp file) (not (gethash file shown)))
+        (let* ((place (romacs-problem-given problem))
+               (key (cons file (romacs-problems--key problem (car place) (cdr place)))))
+          (unless (gethash key keys)
+            (puthash key t keys)
+            (push problem (gethash file files))))))))
+
+(defun romacs-problems--foreign-files (buffers shown)
+  "Group distinct findings from BUFFERS by file, except those in SHOWN."
+  (let ((seen (make-hash-table :test #'eq))
+        (files (make-hash-table :test #'equal)))
+    (dolist (buffer buffers files)
+      (when (romacs-problems--shown-p buffer)
+        (with-current-buffer buffer
+          (dolist (source (romacs-problems-sources))
+            (romacs-problems--collect-foreign
+             (romacs-problems-found source)
+             (with-memoization (gethash source seen) (make-hash-table :test #'equal))
+             shown files)))))))
+
+(defun romacs-problems--given-position (problem)
+  "Sort PROBLEM by its given line and column, or absolute position."
+  (let ((beg (car (romacs-problem-given problem))))
+    (if (consp beg) (list (car beg) (or (cdr beg) 0)) (list beg 0))))
+
 (cl-defun romacs-problems-project-diagnostics (&optional (project (project-current)))
-  "Get diagnostics for PROJECT, listing each marked problem only once."
+  "Get diagnostics for PROJECT, listing each finding once in file order."
   (let ((root (expand-file-name (project-root project)))
         (buffers (project-buffers project))
-        (seen (make-hash-table :test #'eq))
-        (files (make-hash-table :test #'equal))
-        result)
-    ;; A foreign mark and its home refer to the same problem.  Only
-    ;; list-only placeholders yield to an entire file's findings.
-    (cl-flet ((include (file problems)
-                (when problems
-                  (puthash file t files)
-                  (dolist (problem problems)
-                    (unless (gethash problem seen)
-                      (puthash problem t seen)
-                      (push problem result))))))
-      (dolist (buffer buffers)
-        (when-let* ((file (buffer-file-name buffer)))
-          (include file (cl-sort (with-current-buffer buffer (romacs-problems))
-                                 #'< :key #'romacs-problem-beg))))
-      (dolist (buffer buffers)
-        (when (romacs-problems--shown-p buffer)
-          (pcase-dolist (`(,file . ,problems) (with-current-buffer buffer (romacs-problems-elsewhere)))
-            (include file problems)))))
+        (shown (make-hash-table :test #'equal))
+        (listed (make-hash-table :test #'equal))
+        groups)
+    ;; Marks already reconcile local and foreign coordinates.  An empty
+    ;; set of marks is authoritative too, e.g. after deleting the text.
+    (dolist (buffer buffers)
+      (when-let* ((file (buffer-file-name buffer)))
+        (when (romacs-problems--shown-p buffer) (puthash file t shown))
+        (when-let* ((problems (with-current-buffer buffer (romacs-problems))))
+          (puthash file t listed)
+          (push (cl-sort problems #'< :key (lambda (p) (overlay-start (romacs-problem-overlay p)))) groups))))
+    (maphash (lambda (file problems)
+               (puthash file t listed)
+               (push (sort (nreverse problems) :key #'romacs-problems--given-position) groups))
+             (romacs-problems--foreign-files buffers shown))
     (pcase-dolist (`(,file . ,problems) romacs-problems-list-only)
-      (when (and (string-prefix-p root file) (not (gethash file files)))
-        (dolist (problem problems) (push problem result))))
-    (nreverse result)))
+      (when (and (string-prefix-p root file) (not (gethash file listed)))
+        (push problems groups)))
+    (apply #'append (nreverse (cons nil groups)))))
 
 (defun romacs-problems--project-list-buffer (root)
   (get-buffer-create (format "*Flymake diagnostics for `%s'*" root)))

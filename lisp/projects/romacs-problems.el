@@ -139,6 +139,7 @@ A clone's copies of its base's marks go, whose problems are the base's."
             (dolist (mark (overlays-in (point-min) (point-max)))
               (when (or (overlay-get mark 'flymake-diagnostic) (overlay-get mark 'flymake--eol-overlay))
                 (delete-overlay mark)))))
+        (add-hook 'kill-buffer-hook #'romacs-problems--withdraw 90 t)
         (setq romacs-problems--store (make-romacs-problems--store :buffer (current-buffer))))))
 
 ;;;; Reading
@@ -294,14 +295,24 @@ One that fails keeps neither the others nor a checker from going on."
   "Functions called after a report, with the buffers whose marks changed.
 A report can change listings even when no mark changed.")
 
-(defun romacs-problems--buffer (locus)
-  "The live buffer LOCUS, a buffer or a file's name, is or is visited in."
-  (if (bufferp locus) (and (buffer-live-p locus) locus)
-    (find-buffer-visiting locus)))
+(defun romacs-problems--targets (problems)
+  "Look up each file in PROBLEMS once, including unsuccessful lookups.
+Another file may have opened or closed during a slow lookup.  Check
+the exact names again before resolving positions."
+  (let ((files (make-hash-table :test #'equal)))
+    (dolist (problem problems)
+      (let ((file (romacs-problem-locus problem)))
+        (when (and (stringp file) (eq (gethash file files 'unknown) 'unknown))
+          (puthash file (find-buffer-visiting file) files))))
+    (maphash (lambda (file buffer)
+               (unless (buffer-live-p buffer)
+                 (puthash file (get-file-buffer file) files)))
+             files)
+    files))
 
 (defun romacs-problems--shown-p (buffer)
   "Whether BUFFER marks problems."
-  (when-let* ((store (and buffer (buffer-local-value 'romacs-problems--store buffer))))
+  (when-let* ((store (and (buffer-live-p buffer) (buffer-local-value 'romacs-problems--store buffer))))
     (and (eq buffer (romacs-problems--store-buffer store)) (romacs-problems--store-shown store))))
 
 (defun romacs-problems--place (place)
@@ -326,10 +337,10 @@ That of its line if it has no such column."
   "PROBLEMS, now SOURCE's, by the buffer each is in, (BUFFER . PROBLEMS).
 Nil is the buffer of those in none.  One in another buffer names its file
 from then on, which outlives it."
-  (let ((buffers (make-hash-table :test #'equal)) groups)
+  (let ((buffers (romacs-problems--targets problems)) groups)
     (dolist (problem problems)
       (let* ((locus (romacs-problem-locus problem))
-             (buffer (with-memoization (gethash locus buffers) (romacs-problems--buffer locus))))
+             (buffer (if (bufferp locus) (and (buffer-live-p locus) locus) (gethash locus buffers))))
         (setf (romacs-problem-source problem) source
               (romacs-problem-given problem)
               (or (romacs-problem-given problem) (cons (romacs-problem-beg problem) (romacs-problem-end problem)))
@@ -405,14 +416,15 @@ buffer, which can wait.  Return nil for a stale report, t after running
 By default replace all of SOURCE's findings.  A checker can supply ACCEPT,
 called without arguments just before replacement to return KEEP as in
 `romacs-problems-publish'.  Neither callback may wait."
-  (when (funcall current-p)
-    (run-hook-with-args 'romacs-problems-prepare-functions problems)
-    (let ((groups (romacs-problems--by-buffer problems source)))
-      (when (funcall current-p)
-        (let ((keep (and accept (funcall accept))))
-          (run-hook-with-args 'romacs-problems-reported-functions
-                              (romacs-problems--replace source groups keep)))
-        t))))
+  (let ((home (current-buffer)))
+    (when (funcall current-p)
+      (run-hook-with-args 'romacs-problems-prepare-functions problems)
+      (let ((groups (romacs-problems--by-buffer problems source)))
+        (when (and (buffer-live-p home) (eq home (current-buffer)) (funcall current-p))
+          (let ((keep (and accept (funcall accept))))
+            (run-hook-with-args 'romacs-problems-reported-functions
+                                (romacs-problems--replace source groups keep)))
+          t)))))
 
 (defun romacs-problems-publish (source problems &optional keep)
   "Store SOURCE's prepared PROBLEMS from this buffer without report hooks.
@@ -421,7 +433,10 @@ a function those it is non-nil for, given a problem and its mark or nil.
 A problem said before stays the same one unless something in it is new.
 Return the buffers whose marks changed.
 For diagnostics from a running checker use `romacs-problems-report'."
-  (romacs-problems--replace source (romacs-problems--by-buffer problems source) keep))
+  (let ((home (current-buffer))
+        (groups (romacs-problems--by-buffer problems source)))
+    (when (and (buffer-live-p home) (eq home (current-buffer)))
+      (romacs-problems--replace source groups keep))))
 
 (defun romacs-problems--replace (source groups keep)
   "Apply SOURCE's GROUPS using KEEP as in `romacs-problems-publish'."
@@ -488,6 +503,11 @@ Again it marks those of other buffers that lost to one since cleared."
                       ((romacs-problems--store-away from)))
             (maphash (lambda (source items) (romacs-problems--mark-waiting source items first))
                      (romacs-problems--store-found from))))))))
+
+(defun romacs-problems--withdraw ()
+  "Withdraw a dying home's findings unless mode teardown already did."
+  (when (romacs-problems-sources)
+    (run-hook-with-args 'romacs-problems-reported-functions (romacs-problems-hide))))
 
 (defun romacs-problems-hide ()
   "Forget what this buffer's sources found, and mark nothing in it."
