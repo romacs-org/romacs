@@ -44,20 +44,18 @@ CONTENTS are bytes, or text that was UTF-8."
         (goto-char (point-min))
         (save-excursion (funcall set-auto-coding-function filename (buffer-size)))))))
 
+(declare-function romacs--decode-file-string "coding.rs" (string coding))
+
 (defun romacs-remote--decode (contents utf-8 coding)
-  "CONTENTS as text, and the coding system they were in, as a cons.
-CONTENTS are bytes, or with UTF-8 the text of UTF-8 ones, which is right
-as it is unless CODING, the coding system asked for or nil, or a byte
-that takes part in detection says otherwise."
+  "Return the decoded text of CONTENTS and the selected coding as a cons.
+With UTF-8, CONTENTS already holds UTF-8 text.  An undecided CODING
+still needs the original bytes for detection."
   (let ((system (or coding 'undecided)))
-    (if (and utf-8
+    (if (and utf-8 enable-multibyte-characters
              (or (eq system 'utf-8-unix)
-                 (and (memq system '(undecided prefer-utf-8 utf-8))
+                 (and (eq system 'utf-8)
                       (not (string-search "\r" contents))
-                      (not (string-search "\0" contents))
-                      (or (eq system 'utf-8)
-                          (/= (length contents) (string-bytes contents))
-                          (not (string-search "\e" contents))))))
+                      (not (string-search "\0" contents)))))
         (cons contents 'utf-8-unix)
       (let ((bytes (if (multibyte-string-p contents)
                        (encode-coding-string contents 'utf-8-unix)
@@ -66,15 +64,7 @@ that takes part in detection says otherwise."
          ((or (eq system 'no-conversion) (not enable-multibyte-characters))
           (cons bytes coding))
          ((eq (coding-system-type system) 'undecided)
-          (let ((text (let ((inhibit-iso-escape-detection t))
-                        (decode-coding-string bytes system))))
-            ;; The ASCII copy path skips both NUL and LF detection.
-            (cons text
-                  (if (and (eq last-coding-system-used 'undecided) (string-search "\e" bytes))
-                      (cond ((and (not inhibit-null-byte-detection) (string-search "\0" bytes)) 'no-conversion)
-                            ((and (not inhibit-eol-conversion) (string-search "\n" bytes)) 'undecided-unix)
-                            (t system))
-                    last-coding-system-used))))
+          (cons (romacs--decode-file-string bytes system) last-coding-system-used))
          (t (cons (decode-coding-string bytes system) last-coding-system-used)))))))
 
 (defun romacs-remote--visited-attributes (file)

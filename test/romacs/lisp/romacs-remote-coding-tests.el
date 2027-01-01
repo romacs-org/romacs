@@ -97,17 +97,142 @@ and text its coding system cannot hold is asked about, not dropped."
     (should (equal (romacs-remote-coding--revert-escapes "") '("a\e(Bb\n" undecided-dos)))
     (should (eq inhibit-iso-escape-detection before))))
 
+(defun romacs-remote-coding--paths (bytes check)
+  "Call CHECK on local, mock and gzip files containing BYTES."
+  (let* ((file (make-temp-file "coding-" nil ".txt"))
+         (gzip (concat file ".gz")))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region bytes nil file nil 'silent)
+            (write-region bytes nil gzip nil 'silent))
+          (dolist (name (list file (concat "/mock:h:" file) gzip))
+            (ert-info ((format "%s, bytes %S" name bytes))
+              (with-temp-buffer (funcall check name)))))
+      (delete-file file)
+      (when (file-exists-p gzip) (delete-file gzip)))))
+
+(defun romacs-remote-coding--read (input override expected text)
+  "Read INPUT with OVERRIDE and check EXPECTED coding, TEXT and octets."
+  (let ((bytes (string-to-unibyte input)))
+    (romacs-remote-coding--paths
+     bytes
+     (lambda (name)
+       (let ((coding-system-for-read override))
+         (insert-file-contents name))
+       (let ((coding last-coding-system-used))
+         (should (eq coding expected))
+         (should (equal (buffer-string) text))
+         (should (equal (encode-coding-string (buffer-string) coding) bytes)))))))
+
+(defun romacs-remote-coding--raw (bytes)
+  "Check that BYTES survive as literal raw text on each file path."
+  (romacs-remote-coding--read bytes nil 'raw-text-unix (string-to-multibyte bytes)))
+
+(ert-deftest romacs-remote-coding-high-bytes-without-controls ()
+  "SS2 and SS3 still participate in ordinary detection."
+  (with-coding-priority '(utf-8 iso-2022-7bit iso-latin-1)
+    (romacs-remote-coding--raw "\216ivot caf\351\n")
+    (romacs-remote-coding--raw "caf\216 cr\217me\n")
+    (romacs-remote-coding--read "caf\351 na\357ve\n" nil 'iso-latin-1-unix "café naïve\n"))
+  (with-coding-priority (get-language-info "Chinese-GB" 'coding-priority)
+    (romacs-remote-coding--read "\304\343\272\303\n" nil 'chinese-iso-8bit-unix "你好\n"))
+  (with-coding-priority (get-language-info "Japanese" 'coding-priority)
+    (romacs-remote-coding--read "\244\242\244\244\n" nil 'japanese-iso-8bit-unix "あい\n")
+    (romacs-remote-coding--read "\216\261\217\242\257\n" nil 'japanese-iso-8bit-unix "ｱ˘\n")))
+
+(ert-deftest romacs-remote-coding-high-bytes-with-controls ()
+  "Neither ISO detection nor elimination may consume ESC, SO or SI."
+  (with-coding-priority '(utf-8 iso-2022-7bit iso-latin-1)
+    (romacs-remote-coding--raw "\e(B\e[mcaf\216\n")
+    (romacs-remote-coding--read "\16abcd\17\351\n" nil 'iso-latin-1-unix "\16abcd\17é\n"))
+  (with-coding-priority (get-language-info "Chinese-GB" 'coding-priority)
+    (dolist (bytes '("\223hi\224 \e(B\e[m\n" "caf\351 \e(B\e[m\n" "caf\351\16\n" "caf\351\17\n"))
+      (romacs-remote-coding--raw bytes))))
+
+(ert-deftest romacs-remote-coding-undecided-subsidiaries ()
+  (define-coding-system-alias 'romacs-test-dos 'undecided-dos)
+  (dolist (coding '(undecided-dos dos romacs-test-dos prefer-utf-8))
+    (romacs-remote-coding--read "a\e(Bb\0\n" coding 'no-conversion "a\e(Bb\0\n")
+    (romacs-remote-coding--read "a\e(Bb\r\n" coding
+                                (if (eq coding 'prefer-utf-8) 'prefer-utf-8-dos coding)
+                                "a\e(Bb\n")))
+
+(ert-deftest romacs-remote-coding-undecided-null-save ()
+  "A fixed DOS read must not add CR to a NUL file on save."
+  (define-coding-system-alias 'romacs-test-dos 'undecided-dos)
+  (dolist (coding-system-for-read '(undecided-dos dos romacs-test-dos prefer-utf-8))
+    (dolist (host '("" "/mock:h:"))
+      (let ((file (make-temp-file "null-save-" nil ".txt")))
+        (unwind-protect
+            (should (equal (romacs-remote-coding--edit (concat host file) "a\e(Bb\0\n" "x\n")
+                           '("a\e(Bb\0\nx\n" nil no-conversion "a\e(Bb\0\n")))
+          (delete-file file))))))
+
+(ert-deftest romacs-remote-coding-undecided-null-attribute ()
+  "Omit the ISO attribute, and exercise each NUL policy with both flag values."
+  (pcase-dolist (`(,coding ,attribute) '((romacs-test-null nil)
+                                         (romacs-test-null-conditional 0)
+                                         (romacs-test-null-always t)))
+    (define-coding-system coding "File detection test."
+      :coding-type 'undecided :mnemonic ?- :charset-list '(ascii)
+      :inhibit-null-byte-detection attribute)
+    (dolist (inhibit-null-byte-detection '(nil t))
+      (let ((ignore-null (or (eq attribute t) (and attribute inhibit-null-byte-detection))))
+        (romacs-remote-coding--read
+         "a\e(Bb\0\r\n" coding
+         (if ignore-null (coding-system-change-eol-conversion coding 1) 'no-conversion)
+         (if ignore-null "a\e(Bb\0\n" "a\e(Bb\0\r\n"))))))
+
 (ert-deftest romacs-remote-coding-explicit-iso-2022 ()
   "Both a coding cookie and a read override still decode JIS characters."
   (dolist (header '("" "-*- coding: iso-2022-7bit -*-\n"))
-    (let ((file (make-temp-file "iso-" nil ".txt" (concat header "\e$B$\"\e(B\n"))))
+    (romacs-remote-coding--paths
+     (concat header "\e$B$\"\e(B\n")
+     (lambda (name)
+       (let ((coding-system-for-read (and (equal header "") 'iso-2022-7bit)))
+         (insert-file-contents name)
+         (should (eq last-coding-system-used 'iso-2022-7bit-unix))
+         (should (equal (buffer-string) (concat header "あ\n"))))))))
+
+(ert-deftest romacs-remote-coding-callback-isolation ()
+  (romacs-remote-coding--paths
+   "a\e(Bb\r\n"
+   (lambda (name)
+     (dolist (initial '(nil t))
+       (dolist (outcome '(nil error quit))
+         (let* ((inhibit-iso-escape-detection initial)
+                (seen nil)
+                (set-auto-coding-function
+                 (lambda (_path _length)
+                   (push inhibit-iso-escape-detection seen)
+                   (when outcome (signal outcome nil))
+                   'undecided)))
+           (should (eq outcome (condition-case nil
+                                   (progn (insert-file-contents name) nil)
+                                 (error 'error) (quit 'quit))))
+           (should (equal seen (list initial)))
+           (should (eq inhibit-iso-escape-detection initial))))))))
+
+(defvar romacs-remote-coding--loaded nil)
+
+(ert-deftest romacs-remote-coding-non-file-detection ()
+  "The string, region, process and Lisp loader retain their own detection."
+  (let ((bytes "a\e(Bb\r\n") (inhibit-iso-escape-detection nil))
+    (should (equal (decode-coding-string bytes 'undecided) "ab\n"))
+    (with-temp-buffer
+      (insert bytes)
+      (decode-coding-region (point-min) (point-max) 'undecided)
+      (should (equal (buffer-string) "ab\n")))
+    (with-temp-buffer
+      (let ((coding-system-for-read 'undecided))
+        (should (zerop (call-process "printf" nil t nil bytes))))
+      (should (equal (buffer-string) "ab\n")))
+    (let ((file (make-temp-file "coding-" nil ".el" "(setq romacs-remote-coding--loaded \"a\e(Bb\")\n"))
+          (romacs-remote-coding--loaded nil))
       (unwind-protect
-          (dolist (name (list file (concat "/mock:h:" file)))
-            (with-temp-buffer
-              (let ((coding-system-for-read (and (equal header "") 'iso-2022-7bit)))
-                (insert-file-contents name)
-                (should (eq last-coding-system-used 'iso-2022-7bit-unix))
-                (should (equal (buffer-string) (concat header "あ\n"))))))
+          (progn (load file nil t t)
+                 (should (equal romacs-remote-coding--loaded "a\e(Bb")))
         (delete-file file)))))
 
 (ert-deftest romacs-remote-coding-revert-keeps-point-and-markers ()

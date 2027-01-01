@@ -22,12 +22,14 @@ fn stream_plan_undecided(
     let forbid = (if inhibit_nbd { 0 } else { SPECIAL_NUL })
         | (if inhibit_eol { 0 } else { SPECIAL_CR });
     if is_ascii {
-        if cx.vector_get(attrs, checked_fixnum(5)?)? == Value::NIL { return Ok(None); }
+        if cx.vector_get(attrs, checked_fixnum(5)?)? == Value::NIL
+            || cx.variable_or_nil("disable-ascii-optimization")? != Value::NIL {
+            return Ok(None);
+        }
         if cx.quittable(|cx| cx.file_piece_without_special(bytes, forbid))? != Some(true) {
             return Ok(None);
         }
-        let scan_eol = !inhibit_eol && cx.variable_or_nil("disable-ascii-optimization")? == Value::NIL;
-        let final_coding = if cx.kind(eols) == crate::prim::leaf::Kind::Vector && scan_eol && has_lf {
+        let final_coding = if cx.kind(eols) == crate::prim::leaf::Kind::Vector && !inhibit_eol && has_lf {
             cx.vector_get(eols, checked_fixnum(0)?)?
         } else {
             coding
@@ -161,6 +163,34 @@ mod tests {
         )
         .unwrap();
         vm
+    }
+
+    #[test]
+    fn stream_plan_keeps_literal_controls_across_chunks() {
+        use super::StreamKind;
+        let mut vm = streaming_vm();
+        let mut cx = super::Leaf::new(&mut vm);
+        let coding = cx.intern("undecided");
+        let ascii = cx.intern("undecided-unix");
+        let utf8 = cx.intern("utf-8-unix");
+        let mut plan = |prefix: &[u8], last, tail: &[u8]| {
+            let mut first = vec![b'a'; 32 * 1024];
+            first[..prefix.len()].copy_from_slice(prefix);
+            first[32 * 1024 - 1] = last;
+            let piece = romacs_store::Piece::from_raw_chunks([first, tail.to_vec()], false);
+            let bytes = cx.make_file_chunks(piece);
+            let Ok(result) = super::stream_plan(&mut cx, bytes, coding) else { panic!("stream planning failed") };
+            result
+        };
+        assert!(matches!(plan(b"", 0x1b, b"(B\x0e\x0f\n"), Some((StreamKind::Raw, name)) if name == ascii));
+        assert!(matches!(plan(b"\x1b(B", 0xc3, b"\xa9\x0e\x0f\n"), Some((StreamKind::Utf8, name)) if name == utf8));
+        for tail in [b"(B\r\n", b"(B\0\n"] {
+            assert!(plan(b"", 0x1b, tail).is_none());
+        }
+        for tail in [b"\xa9\r\n", b"\xa9\0\n"] {
+            assert!(plan(b"\x1b(B", 0xc3, tail).is_none());
+        }
+        assert!(plan(b"\xef\xbb\xbf", 0x1b, b"(B\n").is_none());
     }
 
     #[test]

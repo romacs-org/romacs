@@ -93,9 +93,19 @@ pub(super) type Decoded = (Vec<CodingToken>, Vec<CharsetRun>);
 /// Items a conversion's pass takes between two looks at the quit probe.
 pub(super) const CHUNK: usize = 1 << 14;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin { General, File }
+
+struct Converted {
+    text: Value,
+    coding: Value,
+    stream: Option<coding_safe::StreamPass>,
+}
+
 /// A conversion's look at the quit probe, once a [`CHUNK`] of a pass; once
 /// it says to stop, every pass stops.
 pub(super) struct Pass {
+    origin: Origin,
     stop: crate::quit::NativeStop,
     stopped: bool,
     pub(super) stream: Option<coding_safe::StreamPass>,
@@ -103,7 +113,7 @@ pub(super) struct Pass {
 
 impl Pass {
     pub(super) fn new(stop: crate::quit::NativeStop) -> Self {
-        Self { stop, stopped: false, stream: None }
+        Self { origin: Origin::General, stop, stopped: false, stream: None }
     }
 
     /// Whether the pass goes on past this chunk.
@@ -133,13 +143,6 @@ impl Pass {
 }
 
 const UNSUPPORTED_CODING: &str = "Romacs VM string conversion for the ";
-
-impl Fault {
-    /// File insertion reports the system it selected instead of the coding type.
-    pub(in crate::prim) fn is_unsupported_coding(&self) -> bool {
-        matches!(self, Self::Error(message) if message.starts_with(UNSUPPORTED_CODING))
-    }
-}
 
 impl Leaf<'_> {
     /// Valid UTF-8 has the same byte positions in the listing and the Lisp
@@ -207,17 +210,39 @@ impl Leaf<'_> {
         self.coding_converted(system, source.view(), buffer, encode)
     }
 
+    /// File reads need the detector's NUL and EOL decision even for ASCII.
+    /// Return the coding alongside the text so insertion can publish it later.
+    pub(in crate::prim) fn coding_decode_file(&mut self, string: Value, coding: Value) -> R<(Value, Value)> {
+        let source = self.coding_input(string)?;
+        let system = self.string_coding(coding, Value::NIL)?;
+        let kind = self.vector_get(system.attrs, Value::expect_fixnum(3))?;
+        let bom = self.vector_get(system.attrs, Value::expect_fixnum(24))?;
+        if kind != self.intern("undecided") && self.pair(bom).is_none()
+            && self.coding_ascii_copy(system, source.bytes(), false)? {
+            let name = if self.kind(system.eol) == Kind::Vector
+                && let Some(index) = self.coding_ascii_eol(source.bytes(), system.attrs)? {
+                self.vector_get(system.eol, Value::expect_fixnum(index))?
+            } else { coding };
+            return Ok((string, name));
+        }
+        let result = self.coding_converted_inner(system, source.view(), Value::NIL, false, None, Origin::File)?;
+        Ok((result.text, result.coding))
+    }
+
     /// SOURCE converted by SYSTEM, or by the one it detects, into a new
     /// string, with `last-coding-system-used` set.
     fn coding_converted(&mut self, system: StringCoding, source: StrView<'_>, buffer: Value, encode: bool) -> Out {
-        self.coding_converted_inner(system, source, buffer, encode, None).map(|(v, _)| v)
+        let result = self.coding_converted_inner(system, source, buffer, encode, None, Origin::General)?;
+        self.store_variable_named("last-coding-system-used", result.coding)?;
+        Ok(result.text)
     }
 
     pub(super) fn coding_converted_stream(
         &mut self, system: StringCoding, source: StrView<'_>, stream: coding_safe::StreamPass,
     ) -> R<(Value, coding_safe::StreamPass)> {
-        let (v, sp) = self.coding_converted_inner(system, source, Value::NIL, false, Some(stream))?;
-        Ok((v, sp.unwrap_or(stream)))
+        let result = self.coding_converted_inner(system, source, Value::NIL, false, Some(stream), Origin::General)?;
+        self.store_variable_named("last-coding-system-used", result.coding)?;
+        Ok((result.text, result.stream.unwrap_or(stream)))
     }
 
     fn coding_converted_inner(
@@ -227,18 +252,27 @@ impl Leaf<'_> {
         buffer: Value,
         encode: bool,
         stream: Option<coding_safe::StreamPass>,
-    ) -> R<(Value, Option<coding_safe::StreamPass>)> {
-        let last = self.intern("last-coding-system-used");
+        origin: Origin,
+    ) -> R<Converted> {
         let stop = if source.bytes.len() > CHUNK { self.native_stop() } else { crate::quit::NativeStop::never() };
-        let mut pass = Pass { stop, stopped: false, stream };
+        let mut pass = Pass { origin, stream, ..Pass::new(stop) };
         loop {
-            match self.coding_convert(system, source, encode, &mut pass)? {
+            let conversion = self.coding_convert(system, source, encode, &mut pass).map_err(|fault| {
+                if origin == Origin::File && matches!(&fault, Fault::Error(message) if message.starts_with(UNSUPPORTED_CODING))
+                    && let Ok(name) = self.symbol_name(system.name) {
+                    return Fault::unsupported(format_args!("insert-file-contents decoding with {name}"));
+                }
+                fault
+            })?;
+            match conversion {
                 Conversion::Detected(found) => { system = self.string_coding(found, buffer)?; pass.stream = stream; }
-                Conversion::Stopped => { self.native_poll()?; pass = Pass { stop: crate::quit::NativeStop::never(), stopped: false, stream }; }
+                Conversion::Stopped => {
+                    self.native_poll()?;
+                    pass = Pass { origin, stream, ..Pass::new(crate::quit::NativeStop::never()) };
+                }
                 Conversion::Complete { coding, bytes, multibyte, runs, measured } => {
-                    let result = self.coding_result_string(bytes, multibyte, runs, measured)?;
-                    self.store_variable(last, coding)?;
-                    return Ok((result, pass.stream));
+                    let text = self.coding_result_string(bytes, multibyte, runs, measured)?;
+                    return Ok(Converted { text, coding, stream: pass.stream });
                 }
             }
         }

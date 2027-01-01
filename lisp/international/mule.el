@@ -2181,6 +2181,8 @@ which, when called, returns such a cons cell."
 		   (cons (cons regexp coding-system)
 			 network-coding-system-alist)))))))
 
+(declare-function romacs--decode-file-region "coding.rs" (start end coding))
+
 (defun decode-coding-inserted-region (from to filename
 					   &optional visit beg end replace)
   "Decode the region between FROM and TO as if it is read from file FILENAME.
@@ -2211,18 +2213,7 @@ Part of the job of this function is setting `buffer-undo-list' appropriately."
 	(cond
 	 ((not coding) (setq last-coding-system-used nil))
 	 ((eq (coding-system-type coding) 'undecided)
-	  (let ((inhibit-iso-escape-detection t))
-	    (decode-coding-region (point-min) (point-max) coding))
-	  ;; The ASCII copy path skips both NUL and LF detection.
-	  (when (eq last-coding-system-used 'undecided)
-	    (save-match-data
-	      (goto-char (point-min))
-	      (when (search-forward "\e" nil t)
-		(goto-char (point-min))
-		(cond ((and (not inhibit-null-byte-detection) (search-forward "\0" nil t))
-		       (setq last-coding-system-used 'no-conversion))
-		      ((and (not inhibit-eol-conversion) (search-forward "\n" nil t))
-		       (setq last-coding-system-used 'undecided-unix)))))))
+	  (romacs--decode-file-region (point-min) (point-max) coding))
 	 (t (decode-coding-region (point-min) (point-max) coding)))
 	(cond (visit (setq buffer-undo-list nil))
 	      (undo-list-saved
