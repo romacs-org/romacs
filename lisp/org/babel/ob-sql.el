@@ -349,48 +349,49 @@ SET COLSEP '|'
        (org-babel-expand-body:sql body params)
        ;; "sqsh" requires "go" inserted at EOF.
        (if (string= engine "sqsh") "\ngo" "")))
-    (org-babel-eval command "")
-    (org-babel-result-cond result-params
-      (with-temp-buffer
-	(progn (insert-file-contents-literally out-file) (buffer-string)))
-      (with-temp-buffer
-	(cond
-	 ((memq (intern engine) '(dbi mysql postgresql postgres saphana sqsh vertica))
-	  ;; Add header row delimiter after column-names header in first line
-	  (cond
-	   (colnames-p
-	    (with-temp-buffer
-	      (insert-file-contents out-file)
-	      (goto-char (point-min))
-	      (forward-line 1)
-	      (insert "-\n")
-	      (setq header-delim "-")
-	      (write-file out-file)))))
-	 (t
-	  ;; Need to figure out the delimiter for the header row
-	  (with-temp-buffer
-	    (insert-file-contents out-file)
-	    (goto-char (point-min))
-	    (when (re-search-forward "^\\(-+\\)[^-]" nil t)
-	      (setq header-delim (match-string-no-properties 1)))
-	    (goto-char (point-max))
-	    (forward-char -1)
-	    (while (looking-at "\n")
-	      (delete-char 1)
-	      (goto-char (point-max))
-	      (forward-char -1))
-	    (write-file out-file))))
-	(org-table-import out-file (if (memq (intern engine) '(saphana sqsh)) '(4) '(16)))
-	(org-babel-reassemble-table
-	 (mapcar (lambda (x)
-		   (if (string= (car x) header-delim)
-		       'hline
-		     x))
-		 (org-table-to-lisp))
-	 (org-babel-pick-name (cdr (assq :colname-names params))
-			      (cdr (assq :colnames params)))
-	 (org-babel-pick-name (cdr (assq :rowname-names params))
-			      (cdr (assq :rownames params))))))))
+    (org-with-output (cdr (assq :out-file params))
+      (org-babel-eval command "")
+      (org-babel-result-cond result-params
+        (with-temp-buffer
+          (progn (insert-file-contents-literally out-file) (buffer-string)))
+        (with-temp-buffer
+          (cond
+           ((memq (intern engine) '(dbi mysql postgresql postgres saphana sqsh vertica))
+            ;; Add header row delimiter after column-names header in first line
+            (cond
+             (colnames-p
+              (with-temp-buffer
+                (insert-file-contents out-file)
+                (goto-char (point-min))
+                (forward-line 1)
+                (insert "-\n")
+                (setq header-delim "-")
+                (write-file out-file)))))
+           (t
+            ;; Need to figure out the delimiter for the header row
+            (with-temp-buffer
+              (insert-file-contents out-file)
+              (goto-char (point-min))
+              (when (re-search-forward "^\\(-+\\)[^-]" nil t)
+                (setq header-delim (match-string-no-properties 1)))
+              (goto-char (point-max))
+              (forward-char -1)
+              (while (looking-at "\n")
+                (delete-char 1)
+                (goto-char (point-max))
+                (forward-char -1))
+              (write-file out-file))))
+          (org-table-import out-file (if (memq (intern engine) '(saphana sqsh)) '(4) '(16)))
+          (org-babel-reassemble-table
+           (mapcar (lambda (x)
+                     (if (string= (car x) header-delim)
+                         'hline
+                       x))
+                   (org-table-to-lisp))
+           (org-babel-pick-name (cdr (assq :colname-names params))
+                                (cdr (assq :colnames params)))
+           (org-babel-pick-name (cdr (assq :rowname-names params))
+                                (cdr (assq :rownames params)))))))))
 
 (defun org-babel-sql-expand-vars (body vars &optional sqlite)
   "Expand the variables held in VARS in BODY.

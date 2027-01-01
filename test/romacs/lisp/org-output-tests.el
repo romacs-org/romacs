@@ -3,6 +3,9 @@
 (require 'ert)
 (require 'documents) ; Tangling invokes the DocView link store function.
 (require 'ob-emacs-lisp)
+(require 'ob-latex)
+(require 'ob-lilypond)
+(require 'ox-html)
 (require 'ox-latex)
 (require 'ox-md)
 (require 'ox-odt)
@@ -289,6 +292,33 @@
     (insert "New draft\n")
     (org-export-to-file 'latex "out/paper.tex")
     (should (equal '("manual") (org-output-tests-kept)))))
+
+(ert-deftest org-output-lilypond-keeps-score-and-midi ()
+  (org-output-tests-with
+    (org-output-tests-put "score.pdf" "score")
+    (org-output-tests-put "score.midi" "midi")
+    (cl-letf (((symbol-function 'org-babel-eval)
+               (lambda (_cmd _body)
+                 (org-output-tests-put "score.pdf" "new")
+                 (org-output-tests-put "score.midi" "new"))))
+      (org-babel-lilypond-process-basic "" '((:file . "score.pdf"))))
+    (should (equal '("midi" "score") (org-output-tests-kept)))))
+
+(ert-deftest org-output-export-keeps-hand-edited-tikz ()
+  (org-output-tests-with
+    (org-output-tests-put "fig.tikz" "tuned")
+    (insert "#+begin_src latex :file fig.tikz :results file :exports results\n\\draw (0,0);\n#+end_src\n")
+    (let ((org-confirm-babel-evaluate nil)) (org-html-export-to-html))
+    (should (equal "\\draw (0,0);" (org-output-tests-get "fig.tikz")))
+    (should (equal '("tuned") (org-output-tests-kept)))))
+
+(ert-deftest org-output-babel-failed-compilation-leaves-pdf-in-place ()
+  (org-output-tests-with
+    (org-output-tests-put "fig.pdf" "manual")
+    (let ((org-latex-pdf-process '("false")))
+      (should-error (org-babel-execute:latex "hello" '((:file . "fig.pdf")))))
+    (should (equal "manual" (org-output-tests-get "fig.pdf")))
+    (should-not (org-output-tests-kept))))
 
 (ert-deftest org-output-async-failure-still-reports ()
   (org-output-tests-with
