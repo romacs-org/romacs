@@ -54,7 +54,9 @@ pub(super) fn resolve_visit(
         let coding = cx.quittable(|cx| cx.coding_detect_file(&sample, coding))?;
         return Ok(Ok(Resolved { coding, reason: None }));
     }
-    if !undecided && !(signature_type(cx, spec, attrs)? && Signature::of(&cx.file_prefix(bytes, 3)?).is_some()) {
+    let classify = undecided
+        || (signature_type(cx, spec, attrs)? && Signature::of(&cx.file_prefix(bytes, 3)?).is_some());
+    if !classify {
         return kept;
     }
     let (inhibit_nul, _) = cx.coding_detection_inhibitors(attrs)?;
