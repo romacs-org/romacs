@@ -118,6 +118,24 @@ fn person(text: &str) -> String {
     }
 }
 
+fn combining_mark(command: char) -> Option<char> {
+    Some(match command {
+        '"' => '\u{308}',
+        '\'' => '\u{301}',
+        '\x60' => '\u{300}',
+        '^' => '\u{302}',
+        '~' => '\u{303}',
+        '=' => '\u{304}',
+        '.' => '\u{307}',
+        'c' => '\u{327}',
+        'v' => '\u{30c}',
+        'u' => '\u{306}',
+        'H' => '\u{30b}',
+        'r' => '\u{30a}',
+        _ => return None,
+    })
+}
+
 fn tex(text: &str) -> String {
     let mut chars = text.chars().peekable();
     let mut out = String::new();
@@ -134,28 +152,14 @@ fn tex(text: &str) -> String {
             out.push(c);
             break;
         };
-        let mark = match next {
-            '"' => '\u{308}',
-            '\'' => '\u{301}',
-            '\x60' => '\u{300}',
-            '^' => '\u{302}',
-            '~' => '\u{303}',
-            '=' => '\u{304}',
-            '.' => '\u{307}',
-            'c' => '\u{327}',
-            'v' => '\u{30c}',
-            'u' => '\u{306}',
-            'H' => '\u{30b}',
-            'r' => '\u{30a}',
-            '&' | '%' | '_' | '#' | '$' | '{' | '}' => {
-                out.push(next);
-                chars.next();
-                continue;
-            }
-            _ => {
-                out.push(c);
-                continue;
-            }
+        if matches!(next, '&' | '%' | '_' | '#' | '$' | '{' | '}') {
+            out.push(next);
+            chars.next();
+            continue;
+        }
+        let Some(mark) = combining_mark(next) else {
+            out.push(c);
+            continue;
         };
         let mut rest = chars.clone();
         rest.next();
