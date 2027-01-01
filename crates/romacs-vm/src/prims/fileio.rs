@@ -521,8 +521,33 @@ fn write_locked(cx: &mut Leaf<'_>, lock: Value, saved: &[Value]) -> Next {
     use super::write_coding as w;
     let mut r = saved[..w::REGISTERS].to_vec();
     r[w::LOCK] = lock;
-    let ready = w::return_to_text(cx, &mut r).and_then(|()| prepare_output(cx, &r));
-    let r = &r[..];
+    match w::return_to_text(cx, &mut r).and_then(|()| w::save_coding(cx, &r)) {
+        Err(fault) => write_complete(cx, &r, Err(fault)),
+        Ok(w::SaveCoding::Changed) => {
+            let f = cx.intern("files--refresh-save-coding");
+            Ok(Step::Call { f, args: vec![Value::TRUE], then: rechecked, saved: r })
+        }
+        Ok(_) => emit_locked(cx, &r),
+    }
+}
+
+/// A failed second choice must give back exactly the lock we took.
+fn rechecked(cx: &mut Leaf<'_>, answer: Value, saved: &[Value]) -> Next {
+    use super::write_coding as w;
+    let mut r = saved.to_vec();
+    if let Some((condition, data)) = cx.pair(answer) {
+        return write_complete(cx, &r, Err(Fault::Signal(condition, data)));
+    }
+    r[w::VAL] = answer;
+    if let Err(fault) = w::return_to_text(cx, &mut r).and_then(|()| check_chosen(cx, &r)) {
+        return write_complete(cx, &r, Err(fault));
+    }
+    emit_locked(cx, &r)
+}
+
+fn emit_locked(cx: &mut Leaf<'_>, r: &[Value]) -> Next {
+    use super::write_coding as w;
+    let ready = prepare_output(cx, r);
     let (mut file, prepared) = match ready {
         Ok(pair) => pair,
         Err(fault) => return write_complete(cx, r, Err(fault)),

@@ -6153,19 +6153,89 @@ Before and after saving the buffer, this function runs
           (not called-interactively)
           (files--message "(No changes need to be saved)")))))
 
-;; This does the "real job" of writing a buffer into its visited file
-;; and making a backup file.  This is what is normally done
-;; but inhibited if one of write-file-functions returns non-nil.
-;; It returns a value (MODES EXTENDED-ATTRIBUTES BACKUPNAME), like
-;; backup-buffer.
+(defvar files--save-coding nil
+  "Current save's (BUFFER TEXT-TICK CODING FORCED).
+The two write paths in write_coding.rs use CODING only for BUFFER.
+A nil tick means an unchecked override for a literal or byte save.")
+
+(declare-function romacs--write-region-bytes "write_bytes.rs"
+                  (start end filename &optional append visit lockname))
+
+(defun files--check-save-coding-p (forced)
+  (and enable-multibyte-characters
+       (not (or find-file-literally files--contents-buffer
+                (string-suffix-p ".gpg" buffer-file-name)))
+       (or forced
+           (and (local-variable-p 'buffer-file-coding-system)
+                buffer-file-coding-system
+                (not (memq (coding-system-base buffer-file-coding-system)
+                           '(undecided us-ascii)))))
+       (not (eq (coding-system-type (or forced buffer-file-coding-system)) 'raw-text))))
+
+(defun files--select-save-coding (forced)
+  "Select once for the logical file, before any staging name exists."
+  (let ((local buffer-file-coding-system))
+    (if (or (and forced (not coding-system-require-warning))
+            (not (functionp select-safe-coding-system-function)))
+        (or forced local)
+      (let ((buffer-file-coding-system-explicit (cons nil local)))
+        (save-excursion
+          (funcall select-safe-coding-system-function
+                   (point-min) (point-max) (if forced (list t forced) local) nil
+                   (string-remove-suffix ".gz" buffer-file-name)))))))
+
+(defun files--settle-save-coding (forced &optional locked)
+  "Remember a choice for this text only.  Return its coding system.
+After a lock callback, return the resolved coding including its EOL."
+  (save-restriction
+    (widen)
+    (let* ((tick (buffer-chars-modified-tick))
+           (coding (files--select-save-coding forced))
+           (last-coding-system-used nil))
+      (unless (= tick (buffer-chars-modified-tick))
+        (error "Buffer changed while selecting its coding system"))
+      (widen)
+      (setq files--save-coding (list (current-buffer) tick coding forced))
+      ;; The actual file encoder knows which raw bytes are lossless.
+      ;; Ordinary UTF-8 saves need no second pass over the buffer.
+      (if (and (not locked)
+               (or (memq (coding-system-base coding) '(utf-8 utf-8-with-signature))
+                   (eq (coding-system-type coding) 'raw-text)))
+          coding
+        (condition-case err
+            (romacs--write-region-bytes nil nil buffer-file-name nil t)
+          (error
+           (let ((pos (unencodable-char-position (point-min) (point-max) coding)))
+             (if pos
+                 (user-error "%s.  See position %d and use set-buffer-file-coding-system"
+                             (error-message-string err) pos)
+               (signal (car err) (cdr err))))))
+        last-coding-system-used))))
+
+(defun files--refresh-save-coding (locked)
+  "Choose again after an edit during backup or locking.
+Return a condition to the locked writer so it can release its lock."
+  (let ((forced (nth 3 files--save-coding)))
+    (setq files--save-coding nil)
+    (condition-case err
+        (files--settle-save-coding forced locked)
+      ((error quit) (if locked err (signal (car err) (cdr err)))))))
+
 (defun basic-save-buffer-1 ()
-  (prog1
-      (if save-buffer-coding-system
-	  (let ((coding-system-for-write save-buffer-coding-system))
-	    (basic-save-buffer-2))
-	(basic-save-buffer-2))
-    (if buffer-file-coding-system-explicit
-	(setcar buffer-file-coding-system-explicit last-coding-system-used))))
+  (let* ((forced (or save-buffer-coding-system coding-system-for-write))
+         (check (files--check-save-coding-p forced))
+         ;; A caller's override belongs to this save, not a nested one.
+         (coding-system-for-write (unless check coding-system-for-write))
+         (files--save-coding nil))
+    (unwind-protect
+        (progn
+          (cond (check (files--settle-save-coding forced))
+                (save-buffer-coding-system
+                 (setq files--save-coding (list (current-buffer) nil save-buffer-coding-system))))
+          (prog1 (basic-save-buffer-2)
+            (when buffer-file-coding-system-explicit
+              (setcar buffer-file-coding-system-explicit last-coding-system-used))))
+      (setq files--save-coding nil))))
 
 (declare-function romacs-save-by-rename "romacs-save" (modes))
 

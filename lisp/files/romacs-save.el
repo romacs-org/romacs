@@ -27,13 +27,22 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
 (defun romacs-save--stage (temp file)
   "Write this buffer to TEMP for FILE and return its visit, tick and coding."
   (let ((romacs--pending-visit (list temp (current-buffer)))
-        (old-time (visited-file-modtime)))
+        (old-time (visited-file-modtime))
+        (identity (file-attribute-file-identifier (file-attributes temp)))
+        written)
     (unwind-protect
         (progn
           (clear-visited-file-modtime)
           (let ((coding-system-for-write (if files--contents-buffer 'no-conversion coding-system-for-write)))
             (write-region (files--contents-bytes) nil temp nil file buffer-file-truename))
-          (cons (cddr romacs--pending-visit) last-coding-system-used))
+          (setq written (cons (cddr romacs--pending-visit) last-coding-system-used)))
+      (unless written
+        ;; A failed encoder left our staging file.  A handler may instead
+        ;; have installed the save or reused its name.
+        (with-demoted-errors "Cannot remove temporary file: %s"
+          (when (and identity (null (cddr romacs--pending-visit))
+                     (equal identity (file-attribute-file-identifier (file-attributes temp))))
+            (delete-file temp))))
       (when (and (equal buffer-file-name file)
                  (or (null (cddr romacs--pending-visit))
                      (eql (caddr romacs--pending-visit) (romacs--file-visit-id))))

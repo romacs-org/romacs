@@ -90,6 +90,29 @@ pub(super) fn return_to_text(cx: &mut Leaf<'_>, r: &mut [Value]) -> Result<(), F
     Ok(())
 }
 
+pub(super) enum SaveCoding {
+    Other,
+    Settled(Value),
+    Changed,
+}
+
+/// Only saves of this buffer use its choice. Compression writes the source
+/// to an intermediate file with VISIT set to dont.
+pub(super) fn save_coding(cx: &mut Leaf<'_>, r: &[Value]) -> Result<SaveCoding, Fault> {
+    if flags(r) & WHOLE == 0 { return Ok(SaveCoding::Other); }
+    let record = cx.variable_or_nil("files--save-coding")?;
+    let Some((source, tail)) = cx.pair(record) else { return Ok(SaveCoding::Other) };
+    if source != r[SOURCE] || !(super::write_visit::visiting(cx, r[VISIT]) || r[VISIT] == cx.intern("dont")) {
+        return Ok(SaveCoding::Other);
+    }
+    let Some((tick, rest)) = cx.pair(tail) else { return Ok(SaveCoding::Other) };
+    let Some((coding, _)) = cx.pair(rest) else { return Ok(SaveCoding::Other) };
+    if tick != Value::NIL && tick.integer_value() != Some(cx.buffer_modification(source)?.chars_modiff.cast_signed()) {
+        return Ok(SaveCoding::Changed);
+    }
+    Ok(SaveCoding::Settled(coding))
+}
+
 /// Start the choice for registers R, as `registers` makes them.
 pub(super) fn choose(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     debug_assert_eq!(r.len(), REGISTERS);
@@ -100,6 +123,23 @@ pub(super) fn choose(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
         at(&mut r, Stage::Finish);
         return finish(cx, r);
     }
+    match save_coding(cx, &r)? {
+        SaveCoding::Settled(coding) => {
+            r[VAL] = coding;
+            at(&mut r, Stage::Inherit);
+            return advance(cx, r);
+        }
+        SaveCoding::Changed => {
+            at(&mut r, Stage::Inherit);
+            let f = cx.intern("files--refresh-save-coding");
+            return Ok(Step::Call { f, args: vec![Value::NIL], then: answered, saved: r });
+        }
+        SaveCoding::Other => {}
+    }
+    choose_unsettled(cx, r)
+}
+
+fn choose_unsettled(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     let csw = cx.variable_or_nil("coding-system-for-write")?;
     if csw != Value::NIL {
         r[VAL] = csw;
