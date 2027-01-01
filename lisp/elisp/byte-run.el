@@ -289,8 +289,8 @@ a function.  For each (PROP . VALUES) in a function's declaration,
 the FUN corresponding to PROP is called with the function name,
 the function's arglist, and the VALUES and should return the code to use
 to set this property.
-For (PROP FUN :body), defun calls FUN once for PROP with the
-function name, arglist and original body instead.
+For (PROP FUN :all), FUN is called once, with the function name,
+the arglist and every clause declared, of PROP or not.
 
 This is used by `declare'.")
 
@@ -344,8 +344,9 @@ This is used by `declare'.")
                       (declare-form
                        (funcall warn "More than one `declare' form" form))
                       (interactive-form
-                       (funcall warn "`declare' after `interactive'" form))
-                      (t (setq declare-form form)))
+                       (funcall warn "`declare' after `interactive'" form)))
+                     ;; Out of place it still counts.
+                     (setq declare-form (if declare-form (append declare-form (cdr form)) form))
                      t)
                     ((eq head 'interactive)
                      (cond
@@ -359,16 +360,16 @@ This is used by `declare'.")
         (list docstring declare-form interactive-form body warnings))))
 
 (defalias 'byte-run--parse-declarations
-  #'(lambda (name arglist clauses construct declarations-alist &optional body)
+  #'(lambda (name arglist clauses construct declarations-alist)
       (let* ((cl-decls nil)
              (actions
               (mapcar
                #'(lambda (x)
                    (let ((f (cdr (assq (car x) declarations-alist))))
                      (cond
-                      ((eq (car (cdr f)) :body)
+                      ((eq (car (cdr f)) :all)
                        (if (eq x (assq (car x) clauses))
-                           (funcall (car f) name arglist body)))
+                           (funcall (car f) name arglist clauses)))
                       (f (apply (car f) name arglist (cdr x)))
                       ;; Yuck!!
                       ((and (featurep 'cl)
@@ -468,12 +469,12 @@ The return value is undefined.
          (docstring (nth 0 parse))
          (declare-form (nth 1 parse))
          (interactive-form (nth 2 parse))
+         (body (nth 3 parse))
          (warnings (nth 4 parse))
          (declarations
           (and declare-form (byte-run--parse-declarations
                              name arglist (cdr declare-form) 'defun
-                             defun-declarations-alist body)))
-         (body (nth 3 parse)))
+                             defun-declarations-alist))))
     (setq body (nconc warnings body))
     (setq body (nconc (cdr declarations) body))
     (if interactive-form

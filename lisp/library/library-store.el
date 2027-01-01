@@ -302,20 +302,13 @@ Stop if the session has another database or SOURCE by then, or a scan."
   (if (string-prefix-p "~/" path) (expand-file-name path "/") path))
 
 (defun library--lookup (select sql key)
-  "Try SELECT with SQL and KEY exactly before other home and folder spellings."
-  (cl-flet ((lookup (path)
-              (or (funcall select sql path)
-                  (when (and (or (string-prefix-p "/" path) (string-prefix-p "~/" path))
-                             (not (member path '("/" "~/"))))
-                    (funcall select sql (if (directory-name-p path)
-                                            (directory-file-name path)
-                                          (file-name-as-directory path)))))))
-    (or (lookup key)
-        (cond ((string-prefix-p "~/" key) (lookup (library--expand-path key)))
-              ((string-prefix-p "/" key)
-               (let ((home (expand-file-name "~/" "/")))
-                 (when (string-prefix-p home key)
-                   (lookup (concat "~/" (substring key (length home)))))))))))
+  "SELECT by SQL what is at KEY, or else with its home spelled the other way.
+A folder ends in / and a file does not: one is never taken for the other."
+  (or (funcall select sql key)
+      (and (string-prefix-p "~/" key) (funcall select sql (library--expand-path key)))
+      (and-let* (((string-prefix-p "/" key)) (home (expand-file-name "~/" "/"))
+                 ((string-prefix-p home key)))
+        (funcall select sql (concat "~/" (substring key (length home)))))))
 
 (defun library-item (id-or-path)
   "The item with the id or at the path ID-OR-PATH, a plist, or nil.
@@ -324,8 +317,15 @@ It has :id, :path, :title, :type, a symbol or nil, :year, :source, :tags,
 :done, times or nil.  To hold its :id anywhere, ask `library-id' for it."
   (car (library--lookup #'library--items "WHERE id = ?1 OR path = ?1" id-or-path)))
 
+(defun library--check-folder (path)
+  "If PATH lacks a known folder's final /, report the folder name."
+  (when-let* (((file-name-absolute-p path)) ((not (directory-name-p path)))
+              (folder (library-item (file-name-as-directory path))))
+    (user-error "The Library has no item %s. Use %s for the folder" path (plist-get folder :path))))
+
 (defun library--missing (key)
   "Report that KEY names no item."
+  (library--check-folder key)
   (user-error "The Library has no item %s%s" key
               (if (file-name-absolute-p key) ". Use add first" "")))
 
@@ -556,6 +556,7 @@ PLIST may have :type, :year, :author, :tags, kept as the user's own, :source
 and :place, a bookmark record's alist to begin at.  An item that is there
 gains the :tags alone.  Expand ~/ and use the spelling of a known type."
   (unless (library-item (library-check-path path))
+    (library--check-folder path)
     (setq path (library--expand-path path))
     (let* ((type (plist-get plist :type))
            (known (and type (car (assoc-string type library-types t))))
@@ -571,19 +572,22 @@ gains the :tags alone.  Expand ~/ and use the spelling of a known type."
 
 (defun library-tag (id add remove)
   "Give the item ID the tags ADD, the user's own, and take off those in REMOVE.
-Its own tags follow it wherever it moves.  One its folder gives it cannot be
-taken off.  ID may be a path.  Return the item's id."
+Its own tags follow it wherever it moves.  Giving one up leaves any
+folder tag of the same name.  ID may be a path.  Return the item's id."
   ;; By its id: another Romacs may move it, and have another item where it was.
   (let ((id (plist-get (library--item-or-lose id) :id)) (remove (library-scan-tags remove)))
+    (when-let* ((remove)
+                (found (library--select "SELECT tag FROM tags JOIN items USING (path)
+                                         WHERE id = ? AND found = 1 AND mine = 0" id))
+                (kept (seq-intersection remove (mapcar #'car found))))
+      (user-error "%s comes from the item's folder" (string-join kept ", ")))
+    ;; A transaction that begins with a read cannot write once another Romacs has.
     (with-sqlite-transaction (library--database)
-      (when-let* ((remove)
-                  (found (library--select "SELECT tag FROM tags JOIN items USING (path) WHERE id = ? AND found = 1" id))
-                  (kept (seq-intersection remove (mapcar #'car found))))
-        (user-error "%s comes from the item's folder" (string-join kept ", ")))
       (dolist (tag (library-scan-tags add))
         (library--do "INSERT INTO tags SELECT ?1, path, 0, 1 FROM items WHERE id = ?2 ON CONFLICT (tag, path) DO UPDATE SET mine = 1" tag id))
       (dolist (tag remove)
-        (library--do "DELETE FROM tags WHERE tag = ?1 AND path = (SELECT path FROM items WHERE id = ?2)" tag id)))
+        (library--do "DELETE FROM tags WHERE tag = ?1 AND path = (SELECT path FROM items WHERE id = ?2) AND found = 0" tag id)
+        (library--do "UPDATE tags SET mine = 0 WHERE tag = ?1 AND path = (SELECT path FROM items WHERE id = ?2)" tag id)))
     (library--id id)))
 
 (defun library-done (id &optional undo)
