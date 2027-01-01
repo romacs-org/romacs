@@ -292,24 +292,24 @@ and that nothing answers at."
 
 (defun romacs-agent--supervisor-listens-p (session)
   "Whether SESSION's supervisor answers at its socket, as a server's load
-of its record asks.  A socket of this user's nothing answers at is one an
-ended supervisor left (a unit stop ends it before it removes its socket):
-it is dead, and removed, so SESSION and every later start load from what
-it kept, as with no socket, instead of replaying its whole journal each
-time.  One a supervisor starting now has bound there since it was looked
-at is another file, and stays.  A session whose attachment just ended
-looks again by the socket's presence (`romacs-agent--reattach-later'): its
-supervisor may be starting again."
+of its record asks.  A socket of this user's that refuses a connection is
+one an ended supervisor left (a unit stop ends it before it removes its
+socket): it is dead, and removed, so SESSION and every later start load
+from what it kept, as with no socket, instead of replaying its whole
+journal each time.  Any other failure, such as no descriptor left to probe
+with, proves no death, and the socket stays.  So does one a supervisor
+starting now has bound there since it was looked at: it is another file.
+A session whose attachment just ended looks again by the socket's presence
+\(`romacs-agent--reattach-later'): its supervisor may be starting again."
   (let* ((socket (romacs-agent-host-socket session))
-         (seen (file-attributes socket 'integer)))
-    (cond ((null seen) nil)
-          ((romacs-agent--listening-p socket) t)
-          (t (let ((now (file-attributes socket 'integer)) (delete-by-moving-to-trash nil))
-               (when (and now (eql (file-attribute-inode-number now) (file-attribute-inode-number seen))
-                          (eql (file-attribute-user-id now) (user-uid))
-                          (string-prefix-p "s" (file-attribute-modes now)))
-                 (ignore-errors (delete-file socket))))
-             nil))))
+         ;; Before any probe: one bound since may refuse until it listens.
+         (seen (romacs-mcp--owned-socket-snapshot socket)))
+    (and (file-exists-p socket)
+         (or (romacs-agent--listening-p socket)
+             (ignore-errors
+               (when (equal seen (romacs-mcp--stale-socket-id socket))
+                 (romacs-mcp--delete-probed-socket socket seen))
+               nil)))))
 
 (defun romacs-agent-host-count ()
   "How many loaded sessions have a live connection to their host now.

@@ -2367,6 +2367,41 @@ connected the way a machine is, and the one the board shows."
         (romacs-agent-store--release-owner)
         (delete-directory root t)))))
 
+(ert-deftest romacs-agent-service-unreadable-command-ledger-refuses-until-repaired ()
+  (romacs-agent-test-with-store
+    (let ((romacs-agent-service--commands (make-hash-table :test #'equal))
+          (romacs-agent-service--commands-json (make-hash-table :test #'equal))
+          (romacs-agent-service--commands-root nil)
+          (romacs-agent-service--commands-empty nil)
+          (file (romacs-agent-service--commands-file))
+          (calls 0))
+      (cl-flet ((admit ()
+                  (let (reply)
+                    (romacs-agent-service--command-admit
+                     "u c1" '("d1") (lambda () (romacs-agent-rpc-object "receipt" (cl-incf calls)))
+                     (lambda (result) (setq reply result)))
+                    reply)))
+        (unwind-protect
+            (progn
+              (should (= (gethash "receipt" (admit)) 1))
+              (let ((saved (romacs-agent--read-json file)))
+                (clrhash romacs-agent-service--commands)
+                (clrhash romacs-agent-service--commands-json)
+                (setq romacs-agent-service--commands-root nil)
+                (dolist (broken '("{" "[]"))
+                  (write-region broken nil file nil 'silent)
+                  (let ((refused (admit)))
+                    (should (= calls 1))
+                    (should (eq (car refused) 'error))
+                    (should (= (nth 1 refused) -32603))
+                    (should (string-suffix-p (format "Command ledger %s is unreadable" file) (nth 3 refused))))
+                  (should-not romacs-agent-service--commands-root)
+                  (should (equal broken (with-temp-buffer (insert-file-contents-literally file) (buffer-string)))))
+                (romacs-agent--write-json file saved)
+                (should (= (gethash "receipt" (admit)) 1))
+                (should (= calls 1))))
+          (romacs-agent-store--release-owner))))))
+
 (ert-deftest romacs-agent-service-commands-migrate-legacy-sqlite-once ()
   ;; S5B-03: when `service-commands.json' is missing and legacy SQLite
   ;; `commands' exists, unexpired rows move once into `service-commands.json'
