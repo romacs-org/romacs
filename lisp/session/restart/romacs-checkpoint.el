@@ -464,12 +464,14 @@ no image on its way to replace it."
 (defun romacs-checkpoint--hold (buffers)
   "Non-nil once this session's own checkpoint holds the text of BUFFERS
 \(`romacs-checkpoint--covers-p'), written now, its hooks on, the mode or not."
-  (or (null buffers)
-      (progn (romacs-checkpoint--hooks t)
-             ;; It may hold a buffer killed since, of the same id and tick.
-             (setq romacs-checkpoint--last-signature nil)
-             (romacs-checkpoint-now)
-             (romacs-checkpoint--covers-p buffers))))
+  (if (null buffers) t
+    (romacs-checkpoint--hooks t)
+    (romacs-checkpoint--own)
+    (when (romacs-checkpoint--collect t)
+      ;; Even the write just collected may hold a killed buffer of the same id and tick.
+      (setq romacs-checkpoint--last-signature nil)
+      (romacs-checkpoint-now)
+      (romacs-checkpoint--covers-p buffers))))
 
 (defun warm-restart--own-image-p (file)
   "Non-nil when FILE is in one of Romacs's two image directories.  One kept
