@@ -792,15 +792,24 @@ An `ssh' of the test's own runs what it is given here, with the same home."
     (call-process "id" nil t nil "-G")
     (mapcar #'string-to-number (split-string (buffer-string)))))
 
-(defun romacs-remote-test--on-python-host (form)
+(defun romacs-remote-test--native-agent (file)
+  "Make FILE the `romacs-remote' built beside this Romacs."
+  (make-directory (file-name-directory file) t)
+  (make-symbolic-link (expand-file-name "romacs-remote" invocation-directory) file))
+
+(defun romacs-remote-test--native-agent-p ()
+  "Whether a `romacs-remote' was built beside this Romacs, as `tools/test' does."
+  (file-executable-p (expand-file-name "romacs-remote" invocation-directory)))
+
+(defun romacs-remote-test--on-host (make-agent form)
   "Return the value FORM has in a Romacs of its own, read back from its output.
-Its host \"box\" is this machine, served by the Python agent, which tells of
-no change.  In FORM, `dir' is a directory there, and `write' makes a file
-of a local name hold a text unseen by the client."
+Its host \"box\" is this machine, served by the agent that MAKE-AGENT puts in
+the file it is called with.  In FORM, `dir' is a directory there, and `write'
+makes a file of a local name hold a text unseen by the client."
   (let ((home (file-name-as-directory (make-temp-file "romacs-remote-host-" t))))
     (unwind-protect
         (progn
-          (romacs-remote-test--python-agent (concat home "bin/romacs-remote"))
+          (funcall make-agent (concat home "bin/romacs-remote"))
           (car (read-from-string
                 (romacs-remote-test--in-child
                  home `(let ((dir ,home))
@@ -809,6 +818,11 @@ of a local name hold a text unseen by the client."
                          (defun text (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))
                          (prin1 ,form))))))
       (delete-directory home t))))
+
+(defun romacs-remote-test--on-python-host (form)
+  "Return the value FORM has with the Python agent, which tells of no change.
+See `romacs-remote-test--on-host'."
+  (romacs-remote-test--on-host #'romacs-remote-test--python-agent form))
 
 (ert-deftest romacs-remote-test-two-names-of-one-host ()
   "A file renamed or copied onto itself, by its host's other name, keeps its text."
@@ -875,6 +889,112 @@ file may be written to.  It takes an account with a second group."
                          (unwind-protect (save "b") (set-file-modes (concat dir "d") #o755))
                          (list (state "d/f") (state "d/f~")))))
                    `((,group "-rw-rw----" "abold") (,group "-rw-rw----" "old"))))))
+
+;; The host makes files by its own umask, which the agent here has from the
+;; client that starts it.  So these forms connect under 022, then restrict.
+
+(defconst romacs-remote-test--private-modes
+  '(let* ((far (concat "/ssh:box:" dir)) (default-directory far) (temporary-file-directory far))
+     (cl-flet ((mode (file) (format "%o" (file-modes (file-local-name file))))
+               (gone (file) (if (file-directory-p file) (delete-directory file) (delete-file file))))
+       (set-default-file-modes #o755)
+       (file-exists-p far)
+       (append
+        (list (list 'temp-file (mode (make-temp-file "t")))
+              (list 'temp-dir (mode (make-temp-file "t" t))))
+        ;; These are in the /tmp of the machine, not in the test's directory.
+        (mapcar (lambda (kind)
+                  (let ((file (make-nearby-temp-file "romacs-nearby-" (eq kind 'nearby-dir) ".x")))
+                    (unwind-protect
+                        (list kind (string-match-p "\\`/ssh:box:/tmp/romacs-nearby-.+\\.x\\'" file) (mode file))
+                      (gone file))))
+                '(nearby-file nearby-dir))
+        (with-file-modes #o400
+          (write-region "" nil (concat far "read-only") nil 'silent)
+          (list (list 'read-only (mode (concat far "read-only")))))
+        (with-file-modes #o700
+          (write-region "" nil (concat far "appended") t 'silent)
+          (make-directory (concat far "above/below") t)
+          (list (list 'appended (mode (concat far "appended")))
+                (list 'below (mode (concat far "above/below")))
+                (list 'above (mode (concat far "above")))))
+        (with-file-modes #o700
+          (let* ((asked 0) (count (lambda (&rest _) (setq asked (1+ asked)))))
+            (advice-add 'romacs--remote-stat :before count)
+            (write-region "" nil (concat far "new") nil 'silent nil 'excl)
+            (advice-remove 'romacs--remote-stat count)
+            (list (list 'excl-asks-once asked (mode (concat far "new"))))))
+        (progn
+          (set-default-file-modes #o700)
+          (write-region "" nil (concat far "mine") nil 'silent)
+          (make-directory (concat far "my-dir"))
+          (list (list 'umask-077 (mode (concat far "mine")) (mode (concat far "my-dir"))))))))
+  "A form for `romacs-remote-test--on-host': the modes of new private files.")
+
+(defconst romacs-remote-test--private-modes-expected
+  '((temp-file "600") (temp-dir "700") (nearby-file 0 "600") (nearby-dir 0 "700") (read-only "400")
+    (appended "600") (below "700") (above "755")
+    (excl-asks-once 1 "600") (umask-077 "600" "700"))
+  "The value of `romacs-remote-test--private-modes'.
+A directory made on the way to another is not private.")
+
+(ert-deftest romacs-remote-test-private-files-on-a-python-host ()
+  "What is made under a private `default-file-modes' is its owner's alone."
+  (should (equal (romacs-remote-test--on-host #'romacs-remote-test--python-agent romacs-remote-test--private-modes)
+                 romacs-remote-test--private-modes-expected)))
+
+(ert-deftest romacs-remote-test-private-files-on-a-native-host ()
+  "What is made under a private `default-file-modes' is its owner's alone."
+  (skip-unless (romacs-remote-test--native-agent-p))
+  (should (equal (romacs-remote-test--on-host #'romacs-remote-test--native-agent romacs-remote-test--private-modes)
+                 romacs-remote-test--private-modes-expected)))
+
+(defconst romacs-remote-test--other-modes
+  '(let* ((far (concat "/ssh:box:" dir)) (asked 0))
+     (cl-labels ((mode (name) (format "%o" (file-modes (concat dir name))))
+                 (try (call) (condition-case nil (progn (funcall call) 'done) (file-already-exists 'refused)))
+                 (put (name &optional append new)
+                   (list (try (lambda () (write-region "new" nil (concat far name) append 'silent nil new)))
+                         (mode name)))
+                 (make (name &optional parents)
+                   (list (try (lambda () (make-directory (concat far name) parents))) (mode name)))
+                 (old (name modes) (write (concat dir name) "old") (set-file-modes (concat dir name) modes)))
+       (set-default-file-modes #o755)
+       (file-exists-p far)
+       (advice-add 'romacs--remote-stat :before (lambda (&rest _) (setq asked (1+ asked))))
+       (dolist (name '("old" "appended" "from" "to")) (old name #o664))
+       (make-directory (concat dir "old-dir"))
+       (list (list 'plain (put "plain") (put "plain") (make "plain-dir") (make "a/b" t) asked)
+             (list 'excl (put "excl" nil 'excl) (put "excl" nil 'excl) asked)
+             (list 'copy
+                   (progn (copy-file (concat dir "from") (concat far "copy")) (mode "copy"))
+                   (progn (set-file-modes (concat dir "from") #o600)
+                          (copy-file (concat dir "from") (concat far "to") t)
+                          (list (mode "to") (text (concat dir "to")))))
+             (with-file-modes #o700
+               (list 'private (put "old") (put "appended" t) (text (concat dir "appended"))
+                     (make "old-dir" t) (make "old-dir"))))))
+  "A form for `romacs-remote-test--on-host': modes that are not to change.
+Each write and new directory gives its outcome and the modes, and the first
+two rows end with how often the host was asked for attributes so far.")
+
+(defconst romacs-remote-test--other-modes-expected
+  '((plain (done "644") (done "644") (done "755") (done "755") 0)
+    (excl (done "644") (refused "644") 2)
+    (copy "644" ("664" "old"))
+    (private (done "664") (done "664") "oldnew" (done "755") (refused "755")))
+  "The value of `romacs-remote-test--other-modes'.")
+
+(ert-deftest romacs-remote-test-other-files-on-a-python-host ()
+  "The host's umask makes other new files, and what is there keeps its modes."
+  (should (equal (romacs-remote-test--on-host #'romacs-remote-test--python-agent romacs-remote-test--other-modes)
+                 romacs-remote-test--other-modes-expected)))
+
+(ert-deftest romacs-remote-test-other-files-on-a-native-host ()
+  "The host's umask makes other new files, and what is there keeps its modes."
+  (skip-unless (romacs-remote-test--native-agent-p))
+  (should (equal (romacs-remote-test--on-host #'romacs-remote-test--native-agent romacs-remote-test--other-modes)
+                 romacs-remote-test--other-modes-expected)))
 
 (ert-deftest romacs-remote-test-a-failed-link-keeps-what-it-replaces ()
   "A name is given up only for the link that is there to take it.
