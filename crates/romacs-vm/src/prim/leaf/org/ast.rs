@@ -264,7 +264,8 @@ impl Leaf<'_> {
         };
         let glued = parameters.is_some_and(|r| matches!(view.sub(r).first(), Some(b'-' | b'+')));
         let tabbed = language.is_some_and(|r| tab_before(view, r.start));
-        if switches.is_some() || glued || tabbed || has_comma_escape(view.sub(value)) {
+        let odd = language.is_some_and(|r| !view.sub(r).iter().all(u8::is_ascii_graphic));
+        if switches.is_some() || glued || tabbed || odd || has_comma_escape(view.sub(value)) {
             return Ok(None);
         }
         let lang = (syms.k_language, opt_str(self, view, language));
@@ -274,16 +275,18 @@ impl Leaf<'_> {
         let indent = (syms.k_preserve_indent, Value::NIL);
         let retain = (syms.k_retain_labels, Value::TRUE);
         let labels = (syms.k_use_labels, Value::TRUE);
-        if let [name] = elem.affiliated.as_slice() {
-            let extra = [
-                lang, switches, params, (self.intern(":number-lines"), Value::NIL),
-                indent, retain, labels, (self.intern(":label-fmt"), Value::NIL), body,
-                (self.intern(":name"), self.make_string(view.sub(&name.value).to_vec(), true)),
-            ];
+        if node_type == syms.example_block {
+            let extra = [lang, switches, params, body, indent, retain, labels];
             return Ok(Some(self.org_make_node(syms, node_type, p, &extra, Value::NIL)));
         }
-        let extra = [lang, switches, params, body, indent, retain, labels];
-        Ok(Some(self.org_make_node(syms, node_type, p, &extra, Value::NIL)))
+        let name = elem.affiliated.first().map(|kw| &kw.value);
+        let extra = [
+            lang, switches, params, (self.intern(":number-lines"), Value::NIL),
+            indent, retain, labels, (self.intern(":label-fmt"), Value::NIL), body,
+            (self.intern(":name"), opt_str(self, view, name)),
+        ];
+        let props = if name.is_some() { &extra[..] } else { &extra[..extra.len() - 1] };
+        Ok(Some(self.org_make_node(syms, node_type, p, props, Value::NIL)))
     }
 
     fn org_build_block_element(
@@ -362,7 +365,7 @@ impl Leaf<'_> {
         // A heading read at point can gain planning or properties before they are asked for.
         cfg.keep_deferred = true;
         let granularity = self.intern("element");
-        let mut syms = OrgSyms::resolve(self, buffer, granularity);
+        let syms = OrgSyms::resolve(self, buffer, granularity);
         let (store_text, doc_len) = match self.vm.object_if(buffer) {
             Some(data::Object::Buffer(b)) => (b.store_text().clone(), b.len_bytes()),
             _ => return Err(Fault::Error("romacs-org: multibyte buffer required".into())),
@@ -396,7 +399,7 @@ impl Leaf<'_> {
             Some(_) => RangeStart::Headline,
             None => RangeStart::Document,
         };
-        self.org_descend_section(view, sec_begin..sec.end, byte_pos, start, &mut mapper, &mut syms, &cfg, parent)
+        self.org_descend_section(view, sec_begin..sec.end, byte_pos, start, &mut mapper, &syms, &cfg, parent)
     }
 
     fn org_section_and_ancestors(
@@ -483,7 +486,7 @@ impl Leaf<'_> {
         byte_pos: usize,
         start: RangeStart,
         mapper: &mut ByteCharMapper<'_>,
-        syms: &mut OrgSyms,
+        syms: &OrgSyms,
         cfg: &OrgPrimConfig,
         parent: Value,
     ) -> R<Value> {
@@ -511,7 +514,7 @@ impl Leaf<'_> {
         let (mut cur_parent, mut shared) = (sec_node, None);
         for elem in &chain {
             // At point, preserve the deferred body of a named source block.
-            syms.keep_deferred = !elem.affiliated.is_empty();
+            let syms = &OrgSyms { keep_deferred: !elem.affiliated.is_empty(), ..*syms };
             let built = self.org_build_element_node(view, mapper, syms, elem, cur_parent, &mut shared)?;
             let Some(node) = built else {
                 return Ok(syms.fallback);
@@ -673,13 +676,13 @@ fn supported_affiliation(view: SliceView<'_>, elem: &Element) -> bool {
 pub(super) fn elem_parray(
     mapper: &mut ByteCharMapper<'_>, syms: &OrgSyms, elem: &Element, parent: Value,
 ) -> R<[Value; STD_LEN]> {
-    // Affiliated leaves replace Lisp nodes whose unspecified slots are literal nil.
-    let mut p = if elem.affiliated.is_empty() {
-        Leaf::org_empty_parray(syms)
-    } else {
+    // Source and fixed-width leaves use literal nil even beside a repaired sibling.
+    let mut p = if matches!(elem.kind, ElementKind::SrcBlock { .. } | ElementKind::FixedWidth { .. }) {
         let mut slots = [Value::NIL; STD_LEN];
         slots[SLOT_BUFFER] = syms.buffer;
         slots
+    } else {
+        Leaf::org_empty_parray(syms)
     };
     p[SLOT_MODE] = syms.mode(elem);
     p[SLOT_GRANULARITY] = syms.granularity;

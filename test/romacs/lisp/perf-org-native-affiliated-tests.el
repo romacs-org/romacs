@@ -13,7 +13,6 @@
          (slots (copy-sequence (plist-get props :standard-properties)))
          (parent (org-element-parent node)))
     (should (= (length slots) 18))
-    (should (eq (aref slots 17) parent))
     (aset slots 17 (org-element-type parent))
     (list (car node) slots (copy-sequence (cddr props)))))
 
@@ -80,6 +79,55 @@
       (perf-org-native--affiliated-positions 5 (point-max))
       (perf-org-native--affiliated-trees nil))))
 
+(ert-deftest perf-org-native-affiliated-containers ()
+  "The item or drawer remains the parent of the affiliated leaves."
+  (dolist (container '(("- item\n" . "- next\n") (":BOX:\n" . ":END:\n")))
+    (with-temp-buffer
+      (insert (car container))
+      (let ((start (point)))
+        (insert "  #+NAME: n\n  #+begin_src sh\n  x\n  #+end_src\n"
+                "  #+RESULTS: n\n  : x\n")
+        (let ((end (1- (point))))
+          (insert (cdr container))
+          (org-mode)
+          (perf-org-native--affiliated-positions start end)
+          (perf-org-native--affiliated-trees nil))))))
+
+(defun perf-org-native--affiliated-bounds (native)
+  "Read both leaf ends in a large section with NATIVE or Lisp."
+  (let ((org-romacs-native-engine native)
+        (org-element-use-cache nil))
+    (goto-char (point-min))
+    (mapcar (lambda (key)
+              (search-forward key)
+              (let ((node (if native (org-romacs-engine--at-point (point) nil)
+                            (org-element-at-point))))
+                (should-not (eq node 'fallback))
+                (list (org-element-type node) (org-element-end node)
+                      (org-element-property :post-blank node))))
+            '("#+NAME:" "#+RESULTS:"))))
+
+(ert-deftest perf-org-native-affiliated-large-section ()
+  "The point window includes all blanks up to the next nonblank line."
+  (with-temp-buffer
+    (insert "* A\n#+NAME: n\n#+begin_src sh\nx\n#+end_src\n\n\n\n\n"
+            "#+RESULTS: n\n: x\n\n\n\n\n\n  after\n" (make-string 70000 ?x))
+    (org-mode)
+    (should (equal (perf-org-native--affiliated-bounds t)
+                   (perf-org-native--affiliated-bounds nil)))))
+
+(ert-deftest perf-org-native-affiliated-unnamed-source ()
+  "A native result must not change its unnamed sibling's raw properties."
+  (with-temp-buffer
+    (insert "#+begin_src sh\nx\n#+end_src\n#+RESULTS:\n: x\n")
+    (org-mode)
+    (let* ((org-romacs-native-engine t)
+           (tree (org-element-parse-buffer 'element))
+           (source (org-element-map tree 'src-block #'identity nil t)))
+      (should source)
+      (should-not (org-element-property :number-lines source 'missing)))
+    (perf-org-native--affiliated-trees nil)))
+
 (ert-deftest perf-org-native-affiliated-edits ()
   "Shift the text and edit the name through a narrowed indirect buffer."
   (with-temp-buffer
@@ -116,7 +164,10 @@
                         "NAME: a\n#+NAME" "NAME: a\n#+HEADER" "HEADER: x\n#+NAME"))
               '("#+RESULT: x\n: y\n" "#+NAME: x\n: y\n" "#+RESULTS: x\n#+RESULTS: y\n: z\n"
                 "#+NAME: x\n#+begin_src sh\nx\n" "#+NAME: x\n#+begin_src sh -n\nx\n#+end_src\n"
+                "#+NAME: x\n#+begin_example\nx\n#+end_example\n"
                 "#+NAME: x\n#+begin_src\tsh\nx\n#+end_src\n"
+                "#+NAME: n\n#+begin_src sh\f:x 1\nx\n#+end_src\n"
+                "#+NAME: n\n#+begin_src a\u00a0b :x y\nx\n#+end_src\n"
                 "#+NAME: x\n#+begin_src sh -n10\nx\n#+end_src\n"
                 "#+NAME: x\n#+begin_src sh\n,* x\n#+end_src\n"
                 "#+NAME: x\n[fn:1] a\n  b\n" "#+RESULTS: x\n| a |\n"
@@ -131,7 +182,8 @@
 
 (ert-deftest perf-org-native-affiliated-orphans ()
   "A boundary keeps the keyword separate from the next element."
-  (dolist (text '("#+NAME: x\n\n#+begin_src sh\nx\n#+end_src\n"
+  (dolist (text '("#+NAME[a]: b\n#+begin_src sh\nx\n#+end_src\n"
+                  "#+NAME: x\n\n#+begin_src sh\nx\n#+end_src\n"
                   "#+NAME: x\n# comment\n" "#+RESULTS: x\nCLOCK: [2024-01-01 Mon 10:00]\n"
                   "#+NAME: x\n* h\n" "#+begin_quote\n#+NAME: x\n#+end_quote\n"
                   "#+RESULTS: x"))

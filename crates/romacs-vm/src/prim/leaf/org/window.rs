@@ -389,11 +389,9 @@ fn scan_fwd_double_blank(
             let line = &slice[off..lend];
             if is_blank_line(line) {
                 blanks += 1;
-                if blanks >= 2 {
-                    return Ok(cur + lnext);
-                }
             } else {
-                if stop_on_col0 && blanks >= 1 && is_col0_non_list(line) {
+                // All trailing blanks belong to the preceding element.
+                if blanks >= 2 || (stop_on_col0 && blanks >= 1 && is_col0_non_list(line)) {
                     return Ok(cur + off);
                 }
                 blanks = 0;
