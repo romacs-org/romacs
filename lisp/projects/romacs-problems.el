@@ -101,7 +101,7 @@ associated `flymake-category' return DEFAULT."
           (t 'note))))
 
 (cl-defstruct romacs-problems--item
-  "A PROBLEM found from the buffer HOME, with its MARK or nil.
+  "A PROBLEM from the reporting store HOME, with its MARK or nil.
 All homes reporting the same finding share a mark.  Its
 `romacs-problems--items' property lists the displayed item first.
 PLACE is the buffer the mark is or was in, LOOKS the properties it was
@@ -112,10 +112,12 @@ has not said this yet."
 (cl-defstruct romacs-problems--store
   "What BUFFER's sources found and what it shows.
 RUNS maps registered checkers to their current runs, even before a reply.
-FOUND maps each source to its items, here and elsewhere.  SHOWN is
+FOUND maps each source to its items, here and elsewhere.
+OWNED maps each mark to this buffer's item on it.  SHOWN is
 whether the buffer marks problems.  AWAY is whether any found was ever in
 another file.  COUNTS caches `romacs-problems-counts'."
-  buffer shown away counts (runs (make-hash-table :test #'eq)) (found (make-hash-table :test #'eq)))
+  buffer shown away counts (runs (make-hash-table :test #'eq)) (found (make-hash-table :test #'eq))
+  (owned (make-hash-table :test #'eq)))
 
 (defvar-local romacs-problems--store nil
   "This buffer's `romacs-problems--store', or nil before the first.
@@ -252,21 +254,27 @@ One that fails keeps neither the others nor a checker from going on."
 (defun romacs-problems--join (item mark)
   "Add ITEM to MARK, showing this file's own finding first."
   (let* ((problem (romacs-problems--item-problem item))
+         (home (romacs-problems--item-home item))
          (items (overlay-get mark 'romacs-problems--items))
-         (first (or (null items) (eq (current-buffer) (romacs-problems--item-home item)))))
+         (first (or (null items) (eq romacs-problems--store home))))
     (setf (romacs-problem-overlay problem) mark
           (romacs-problems--item-mark item) mark
           (romacs-problems--item-place item) (current-buffer)
           (romacs-problems--item-looks item) (romacs-problem-properties problem))
+    (puthash mark item (romacs-problems--store-owned home))
     (overlay-put mark 'romacs-problems--items
                  (if first (cons item items) (cl-list* (car items) item (cdr items))))
     (when first (romacs-problems--show-first mark))))
 
 (defun romacs-problems--release (item)
   "Remove ITEM's reference to its mark, even if the text took it along."
-  (let ((problem (romacs-problems--item-problem item)))
+  (let ((problem (romacs-problems--item-problem item))
+        (mark (romacs-problems--item-mark item))
+        (owned (romacs-problems--store-owned (romacs-problems--item-home item))))
+    ;; Several waiting reports can resolve to the same range on open.
+    (when (eq item (gethash mark owned)) (remhash mark owned))
     ;; A reused problem may already have another mark.
-    (when (eq (romacs-problems--item-mark item) (romacs-problem-overlay problem))
+    (when (eq mark (romacs-problem-overlay problem))
       (setf (romacs-problem-overlay problem) nil))
     (setf (romacs-problems--item-mark item) nil)))
 
@@ -294,13 +302,18 @@ One that fails keeps neither the others nor a checker from going on."
   (list beg end (romacs-problem-message problem) (romacs-problem-level problem)
         (romacs-problem-code problem) (romacs-problem-origin problem)))
 
-(defun romacs-problems--marked (problems source)
-  "SOURCE's marks where PROBLEMS are in this buffer, by key."
+(defun romacs-problems--nearby (problems adding)
+  "Overlays that could already mark one of PROBLEMS.
+When ADDING, skip the kept marks between distant additions."
+  (if adding
+      (cl-loop for beg in (delete-dups (mapcar #'romacs-problem-beg problems)) nconc (overlays-at beg))
+    (overlays-in (cl-loop for problem in problems minimize (romacs-problem-beg problem))
+                 (cl-loop for problem in problems maximize (romacs-problem-end problem)))))
+
+(defun romacs-problems--marked (problems source &optional adding)
+  "SOURCE's marks for PROBLEMS, by key.  ADDING keeps all earlier items."
   (let ((marks (make-hash-table :test #'equal)))
-    (dolist (mark (and problems
-                       (overlays-in (cl-loop for problem in problems minimize (romacs-problem-beg problem))
-                                    (cl-loop for problem in problems maximize (romacs-problem-end problem))))
-                  marks)
+    (dolist (mark (romacs-problems--nearby problems adding) marks)
       (when-let* ((item (car (overlay-get mark 'romacs-problems--items)))
                   ((eq mark (romacs-problems--item-mark item)))
                   (problem (romacs-problems--item-problem item))
@@ -405,33 +418,31 @@ PROBLEM has nothing new at all ITEM keeps the one it had."
       (with-memoization (gethash (romacs-problems--key problem beg end) marked)
         (make-overlay beg end)))))
 
-(defun romacs-problems--settle (problem home marked owned)
-  "Join PROBLEM's mark in MARKED, or renew HOME's item in OWNED.
+(defun romacs-problems--settle (problem home marked)
+  "Join PROBLEM's mark in MARKED, or renew HOME's item on it.
 Return the item to add to HOME's findings, nil for a repeat."
   (let* ((mark (romacs-problems--mark-for problem marked))
-         (item (and mark (gethash mark owned))))
+         (item (and mark (gethash mark (romacs-problems--store-owned home)))))
     (if item
         (progn (romacs-problems--renew item problem)
                (when (romacs-problems--item-gone item)
                  (setf (romacs-problems--item-gone item) nil)
                  item))
       (setq item (make-romacs-problems--item :problem problem :home home))
-      (when mark
-        (romacs-problems--join item mark)
-        (puthash mark item owned))
+      (when mark (romacs-problems--join item mark))
       item)))
 
-(defun romacs-problems--settle-all (problems buffer source home owned)
+(defun romacs-problems--settle-all (problems buffer source home adding)
   "The items of PROBLEMS, SOURCE's from HOME, marked in BUFFER if it marks any.
-OWNED indexes HOME's items by their marks across this report."
+ADDING keeps all earlier items."
   (if (not (romacs-problems--shown-p buffer))
       (mapcar (lambda (problem) (make-romacs-problems--item :problem problem :home home)) problems)
     (with-current-buffer buffer
       (save-restriction
         (widen)
-        (let ((marked (romacs-problems--marked problems source)))
+        (let ((marked (romacs-problems--marked problems source adding)))
           (cl-loop for problem in problems
-                   for item = (romacs-problems--settle problem home marked owned)
+                   for item = (romacs-problems--settle problem home marked)
                    when item collect item))))))
 
 (defun romacs-problems-report (source problems current-p &optional accept)
@@ -466,24 +477,25 @@ For diagnostics from a running checker use `romacs-problems-report'."
 
 (defun romacs-problems--replace (source groups keep)
   "Apply SOURCE's GROUPS using KEEP as in `romacs-problems-publish'."
-  (let* ((store (romacs-problems--here))
-         (found (romacs-problems--store-found store))
+  (let ((store (romacs-problems--here)))
+    (if (or groups keep)
+        (romacs-problems--update store source groups keep)
+      (romacs-problems--forget store (list source)))))
+
+(defun romacs-problems--update (store source groups keep)
+  "Reconcile SOURCE's GROUPS with the items in STORE that KEEP leaves."
+  (let* ((found (romacs-problems--store-found store))
          (before (gethash source found))
-         (owned (and groups (make-hash-table :test #'eq)))
          (stays-p (lambda (item)
                     (and keep (funcall keep (romacs-problems--item-problem item) (romacs-problems--item-mark item)))))
          (gone (unless (eq keep t) (cl-remove-if stays-p before))))
     (when (cl-loop for group in groups thereis (not (eq (car group) (current-buffer))))
       (setf (romacs-problems--store-away store) t))
-    ;; Look up this home's items without searching every mark's other homes.
-    (when owned
-      (dolist (item before)
-        (when-let* ((mark (romacs-problems--item-mark item))) (puthash mark item owned))))
     (romacs-problems--batch
       (dolist (item gone) (setf (romacs-problems--item-gone item) t))
       (let* ((kept (if gone (cl-remove-if #'romacs-problems--item-gone before) before))
              (new (cl-loop for (buffer . those) in groups
-                           nconc (romacs-problems--settle-all those buffer source (current-buffer) owned)))
+                           nconc (romacs-problems--settle-all those buffer source store (eq keep t))))
              (items (nconc new kept)))
         (dolist (item gone) (when (romacs-problems--item-gone item) (romacs-problems--unmark item)))
         (if items (puthash source items found) (remhash source found))))))
