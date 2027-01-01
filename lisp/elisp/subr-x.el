@@ -141,6 +141,20 @@ carriage return."
       (substring string (length prefix))
     string))
 
+(defun string-common-suffix-length (old new limit)
+  "Return the length of the common suffix of OLD and NEW, up to LIMIT characters."
+  ;; A single insertion or deletion leaves the entire remainder equal.
+  (let ((low 0) (high limit) (size limit)
+        (a (length old)) (b (length new)))
+    (while (< low high)
+      (let ((result (compare-strings old (- a size) (- a low)
+                                     new (- b size) (- b low))))
+        (if (eq t result)
+            (setq low size)
+          (setq high (- size (abs result)))))
+      (setq size (/ (+ low high 1) 2)))
+    low))
+
 (defsubst string-remove-suffix (suffix string)
   "Remove SUFFIX from STRING if present."
   (declare (pure t) (side-effect-free t))
