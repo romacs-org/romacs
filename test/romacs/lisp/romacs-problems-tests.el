@@ -69,6 +69,15 @@
       (romacs-problems-publish 'lint pulled)
       (should (equal '((1 4 "a") (5 8 "b")) (romacs-problems-tests--shown))))))
 
+(ert-deftest romacs-problems-add-at-several-starts ()
+  "An addition can repeat a later mark while leaving others alone."
+  (romacs-problems-tests--with "one two three four"
+    (romacs-problems-publish 'lint (romacs-problems-tests--here '(1 4 "a") '(9 14 "c") '(15 19 "d")))
+    (romacs-problems-publish 'lint (romacs-problems-tests--here '(5 8 "b") '(9 14 "c")) t)
+    (should (equal '((1 4 "a") (5 8 "b") (9 14 "c") (15 19 "d"))
+                   (romacs-problems-tests--shown)))
+    (should (= 4 (length (romacs-problems-found 'lint))))))
+
 (ert-deftest romacs-problems-in-the-order-said ()
   "Of those at one place the first said is marked first."
   (romacs-problems-tests--with "one two"

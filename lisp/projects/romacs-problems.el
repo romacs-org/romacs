@@ -302,18 +302,24 @@ One that fails keeps neither the others nor a checker from going on."
   (list beg end (romacs-problem-message problem) (romacs-problem-level problem)
         (romacs-problem-code problem) (romacs-problem-origin problem)))
 
-(defun romacs-problems--nearby (problems adding)
+(defun romacs-problems--nearby (problems limit)
   "Overlays that could already mark one of PROBLEMS.
-When ADDING, skip the kept marks between distant additions."
-  (if adding
-      (cl-loop for beg in (delete-dups (mapcar #'romacs-problem-beg problems)) nconc (overlays-at beg))
+For sparse additions, skip the marks between starts.  Nested marks
+can turn up at every start, so switch to one range query once the
+point queries have returned LIMIT overlays in total."
+  (if (and limit (< (length problems) limit))
+      (cl-loop for beg in (delete-dups (mapcar #'romacs-problem-beg problems))
+               for hits = (overlays-at beg)
+               when (<= (cl-decf limit (length hits)) 0)
+               return (romacs-problems--nearby problems nil)
+               nconc hits)
     (overlays-in (cl-loop for problem in problems minimize (romacs-problem-beg problem))
                  (cl-loop for problem in problems maximize (romacs-problem-end problem)))))
 
-(defun romacs-problems--marked (problems source &optional adding)
-  "SOURCE's marks for PROBLEMS, by key.  ADDING keeps all earlier items."
+(defun romacs-problems--marked (problems source &optional limit)
+  "SOURCE's marks for PROBLEMS, by key.  LIMIT bounds point lookups."
   (let ((marks (make-hash-table :test #'equal)))
-    (dolist (mark (romacs-problems--nearby problems adding) marks)
+    (dolist (mark (romacs-problems--nearby problems limit) marks)
       (when-let* ((item (car (overlay-get mark 'romacs-problems--items)))
                   ((eq mark (romacs-problems--item-mark item)))
                   (problem (romacs-problems--item-problem item))
@@ -440,7 +446,8 @@ ADDING keeps all earlier items."
     (with-current-buffer buffer
       (save-restriction
         (widen)
-        (let ((marked (romacs-problems--marked problems source adding)))
+        (let* ((limit (and adding (hash-table-count (romacs-problems--store-owned home))))
+               (marked (romacs-problems--marked problems source limit)))
           (cl-loop for problem in problems
                    for item = (romacs-problems--settle problem home marked)
                    when item collect item))))))
