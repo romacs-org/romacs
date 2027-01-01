@@ -11,7 +11,13 @@
 
 (defun romacs-byte-visit--put (file bytes &optional time)
   "Make BYTES the contents of FILE, changed at TIME."
-  (let ((coding-system-for-write 'no-conversion)) (write-region bytes nil file nil 'silent))
+  (let ((coding-system-for-write 'no-conversion)
+        (tmp (concat file ".ext")))
+    (unwind-protect
+        (progn
+          (write-region bytes nil tmp nil 'silent)
+          (rename-file tmp file t))
+      (when (file-exists-p tmp) (delete-file tmp))))
   (when time (set-file-times file time)))
 
 (defun romacs-byte-visit--get (file)
