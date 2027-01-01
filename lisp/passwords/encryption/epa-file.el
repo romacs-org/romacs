@@ -319,42 +319,52 @@ Return the new length.  The handler needs a file, which never outlives this."
     length))
 
 (defvar files--save-coding)
-(declare-function files--refresh-save-coding "files" (locked))
+(declare-function romacs--write-region-bytes "write_bytes.rs"
+                  (start end filename &optional append visit lockname))
+(declare-function files--save-coding-name "files" (file))
 
-(defun epa-file--settled-coding (start visit)
-  "Return the settled save coding for a whole-buffer visiting write, or nil."
-  (and (null start)
-       (or (eq visit t) (stringp visit))
-       (null coding-system-for-write)
-       (boundp 'files--save-coding)
-       (eq (car-safe files--save-coding) (current-buffer))
-       (let ((tick (nth 1 files--save-coding)))
-         (if (and tick (/= tick (buffer-chars-modified-tick)))
-             (files--refresh-save-coding nil)
-           (nth 2 files--save-coding)))))
+(defun epa-file--encode-plaintext (start end file visit lockname)
+  "Return (BYTES . CODING) for EPA plaintext.
+Unformatted input uses `romacs--write-region-bytes' so save settlement,
+forced codings and strict refusal match `write-region'."
+  (let ((logical (if (fboundp 'files--save-coding-name)
+                     (files--save-coding-name (if (stringp visit) visit file))
+                   (file-name-sans-extension file))))
+    (if (or (stringp start) (null buffer-file-format))
+        (let ((bytes (save-restriction
+                       (unless start (widen))
+                       (romacs--write-region-bytes start end logical nil visit lockname))))
+          (cons bytes last-coding-system-used))
+      (let* ((source (current-buffer))
+             (from (or start (point-min)))
+             (to (if start end (point-max)))
+             (saved (and (null start) (or (eq visit t) (stringp visit))
+                         (null coding-system-for-write) (boundp 'files--save-coding)
+                         (eq (car-safe files--save-coding) source)
+                         (nth 2 files--save-coding)))
+             (coding (or saved coding-system-for-write
+                         (let ((buffer-file-name logical))
+                           (select-safe-coding-system from to)))))
+        (with-temp-buffer
+          (insert-buffer-substring source from to)
+          (format-encode-buffer (buffer-local-value 'buffer-file-format source))
+          (cons (encode-coding-string (buffer-string) coding) coding))))))
 
 (defun epa-file-write-region (start end file &optional append visit lockname
 				    mustbenew)
   (if append
       (error "Can't append to the file"))
   (setq file (expand-file-name file))
-  (let* ((coding-system (or (epa-file--settled-coding start visit)
-			    coding-system-for-write
-			    ;; This is needed because `auto-coding-alist' has
-			    ;; `no-conversion' for *.gpg files, which would
-			    ;; otherwise force `select-safe-coding-system'
-			    ;; return `no-conversion'.
-			    (let ((buffer-file-name
-                                   (file-name-sans-extension file)))
-			      (select-safe-coding-system
-			       (point-min) (point-max)))))
+  (let* ((encoded (epa-file--encode-plaintext start end file visit lockname))
+	 (plain (car encoded))
+	 (coding-system (cdr encoded))
+	 (coding-system-for-write nil)
 	 (context (epg-make-context))
 	 string entry
 	 (recipients
 	  (cond
 	   ((listp epa-file-encrypt-to) epa-file-encrypt-to)
-	   ((stringp epa-file-encrypt-to) (list epa-file-encrypt-to))))
-	 buffer)
+	   ((stringp epa-file-encrypt-to) (list epa-file-encrypt-to)))))
     (epg-context-set-passphrase-callback
      context
      (cons #'epa-file-passphrase-callback-function
@@ -367,24 +377,7 @@ Return the new length.  The handler needs a file, which never outlives this."
     (condition-case error
 	(setq string
 	      (epg-encrypt-string
-	       context
-	       (if (stringp start)
-		   (encode-coding-string start coding-system)
-		 (unless start
-		   (setq start (point-min)
-			 end (point-max)))
-		 (setq buffer (current-buffer))
-		 (with-temp-buffer
-		   (insert-buffer-substring buffer start end)
-		   ;; Translate the region according to
-		   ;; `buffer-file-format', as `write-region' would.
-		   ;; We can't simply do `write-region' (into a
-		   ;; temporary file) here, since it writes out
-		   ;; decrypted contents.
-		   (format-encode-buffer (with-current-buffer buffer
-					   buffer-file-format))
-		   (encode-coding-string (buffer-string)
-					 coding-system)))
+	       context plain
 	       (if (or (eq epa-file-select-keys t)
 		       (and (null epa-file-select-keys)
 			    (not (local-variable-p 'epa-file-encrypt-to
