@@ -22,6 +22,6 @@
            (dotimes (i n)
              (puthash (cons (format "/paper/%d" i) "paper.pdf") (list :id i) documents--accepted))
            (format "/paper/%d" (1- n)))
-  :body (dotimes (_ 100)
+  :body (dotimes (_ 600)
           (unless (eql (1- n) (plist-get (documents-accepted-generation it "paper.pdf") :id))
             (error "Lost the last accepted generation"))))
