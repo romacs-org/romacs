@@ -59,7 +59,7 @@
                    ((and (eq type 'record) (hash-table-p v)) (romacs-agent-operations--record v))
                    ((and (vectorp v) (pcase type ('strings (cl-every #'stringp v)) ('numbers (cl-every #'numberp v))
                                             ('records (cl-every #'hash-table-p v))))
-                    (or (mapcar #'romacs-agent-operations--record v) []))
+                    (mapcar #'romacs-agent-operations--record v))
                    (t (user-error "%s must be %s" key type))))))
 
 (defun romacs-agent-operations--json (value)
@@ -85,12 +85,17 @@
 (defun romacs-agent-operations--attempt (op args)
   "Call OP with ARGS and advance a waiting request once per poll."
   (let* ((wait (plist-get op :wait)) (ask (or (car-safe wait) wait)) (stop (car-safe (cdr-safe wait)))
-         (read (plist-get op :reads)) (paged (and read (assq 'limit (plist-get op :args)))) request)
+         (paged (and (plist-get op :reads) (assq 'limit (plist-get op :args)))) (delay 0.005) request)
     (cl-labels
         ((start () (setq request (apply (plist-get op :function) (romacs-agent-operations--args op args))))
+         (later (seconds)
+           (setq delay seconds)
+           (romacs-mcp-deferred-retime (+ (float-time) delay))
+           nil)
          (poll ()
            (let* ((inhibit-interaction t) (answer (if ask (funcall ask request) request)))
-             (unless (and ask (eq (plist-get answer :state) 'running))
+             (if (and ask (eq (plist-get answer :state) 'running))
+                 (later (min 0.05 (* 2 delay)))
                (setq request nil)
                (let ((reply (romacs-agent-operations--json answer)))
                  (if (or (not paged) (romacs-agent-page-fits-p reply)) (list reply)
@@ -100,21 +105,19 @@
                      (setq n (min n (gethash "limit" args n)))
                      (when (<= n 1) (user-error "A single record exceeds the MCP output limit"))
                      (puthash "limit" (/ n 2) args)
-                     (start) nil))))))
+                     (start)
+                     (later 0.005)))))))
          (cancel ()
            (let ((inhibit-interaction t)) (when (and request stop) (funcall stop request)))))
       (start)
       (or (and (not ask) (car (poll)))
-          (if read
-              (romacs-mcp-defer (lambda () (romacs-mcp-deferred-retime (+ (float-time) 0.005)) (poll))
-                                (+ (float-time) 0.005) #'cancel)
-            (romacs-mcp-defer #'poll nil #'cancel))))))
+          (romacs-mcp-defer #'poll (+ (float-time) delay) #'cancel)))))
 
 (defun romacs-agent-operations--call (ops arguments)
   "Run only a visible action in OPS with ARGUMENTS."
   (let* ((inhibit-interaction t)
          (name (gethash "action" arguments)) (entry (assoc name ops)))
-    (unless (and entry (or romacs-mcp-full-access (not (plist-get (cdr entry) :runs))))
+    (unless entry
       (user-error "Choose an action: %s" (mapconcat #'car ops ", ")))
     (condition-case err
         (romacs-agent-operations--attempt (cdr entry) (copy-hash-table arguments))
