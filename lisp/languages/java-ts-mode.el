@@ -404,13 +404,13 @@ Return nil if there is no name or if NODE is not a defun node."
   :group 'java
   :syntax-table java-ts-mode--syntax-table
 
-  (unless (treesit-ensure-installed 'java)
-    (error "Tree-sitter for Java isn't available"))
+  (c-ts-common-comment-setup)
 
-  (let ((primary-parser (treesit-parser-create 'java)))
+  (when (treesit-ready-p nil)
+    (unless (treesit-ensure-installed 'java)
+      (error "Tree-sitter for Java isn't available"))
 
-    ;; Comments.
-    (c-ts-common-comment-setup)
+    (setq treesit-primary-parser (treesit-parser-create 'java))
 
     ;; Indent.
     (setq-local c-ts-common-indent-type-regexp-alist
@@ -501,7 +501,6 @@ Return nil if there is no name or if NODE is not a defun node."
     ;; Inject doxygen parser for comment.
     (when (and java-ts-mode-enable-doxygen
                (treesit-ensure-installed 'doxygen))
-      (setq-local treesit-primary-parser primary-parser)
       (setq-local treesit-font-lock-settings
                   (append treesit-font-lock-settings
                           c-ts-mode-doxygen-comment-font-lock-settings))
@@ -510,25 +509,25 @@ Return nil if there is no name or if NODE is not a defun node."
                    :embed 'doxygen
                    :host 'java
                    :local t
-                   `(((block_comment) @cap (:match "/\\*\\*" @cap)))))))
+                   `(((block_comment) @cap (:match "/\\*\\*" @cap))))))
 
-  (setq-local treesit-font-lock-feature-list java-ts-mode--feature-list)
+    (setq-local treesit-font-lock-feature-list java-ts-mode--feature-list)
 
-  ;; Imenu.
-  (setq-local treesit-simple-imenu-settings
-              '(("Class" "\\`class_declaration\\'" nil nil)
-                ("Interface" "\\`interface_declaration\\'" nil nil)
-                ("Enum" "\\`record_declaration\\'" nil nil)
-                ("Method" "\\`method_declaration\\'" nil nil)))
-  ;; Outline minor mode
-  (setq-local treesit-outline-predicate
-              (rx bos (or "class_declaration"
-                          "interface_declaration"
-                          "method_declaration"
-                          "constructor_declaration")
-                  eos))
+    ;; Imenu.
+    (setq-local treesit-simple-imenu-settings
+                '(("Class" "\\`class_declaration\\'" nil nil)
+                  ("Interface" "\\`interface_declaration\\'" nil nil)
+                  ("Enum" "\\`record_declaration\\'" nil nil)
+                  ("Method" "\\`method_declaration\\'" nil nil)))
+    ;; Outline minor mode
+    (setq-local treesit-outline-predicate
+                (rx bos (or "class_declaration"
+                            "interface_declaration"
+                            "method_declaration"
+                            "constructor_declaration")
+                    eos))
 
-  (treesit-major-mode-setup))
+    (treesit-major-mode-setup)))
 
 (derived-mode-add-parents 'java-ts-mode '(java-mode))
 

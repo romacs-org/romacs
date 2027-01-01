@@ -190,11 +190,6 @@ PATH is a list of keys (strings) and indices (numbers)."
   :group 'json
   :syntax-table json-ts-mode--syntax-table
 
-  (unless (treesit-ensure-installed 'json)
-    (error "Tree-sitter for JSON isn't available"))
-
-  (setq treesit-primary-parser (treesit-parser-create 'json))
-
   ;; Comments.
   (setq-local comment-start "// ")
   (setq-local comment-start-skip "\\(?://+\\|/\\*+\\)\\s *")
@@ -205,36 +200,42 @@ PATH is a list of keys (strings) and indices (numbers)."
   (setq-local electric-indent-chars
               (append "{}():;," electric-indent-chars))
 
-  ;; Indent.
-  (setq-local treesit-simple-indent-rules json-ts--indent-rules)
+  (when (treesit-ready-p nil)
+    (unless (treesit-ensure-installed 'json)
+      (error "Tree-sitter for JSON isn't available"))
 
-  ;; Navigation.
-  (setq-local treesit-defun-type-regexp
-              (rx (or "pair" "object")))
-  (setq-local treesit-defun-name-function #'json-ts-mode--defun-name)
+    (setq treesit-primary-parser (treesit-parser-create 'json))
 
-  (setq-local treesit-thing-settings
-              `((json
-                 (list ,(rx (or "object" "array")))
-                 (sentence "pair"))))
+    ;; Indent.
+    (setq-local treesit-simple-indent-rules json-ts--indent-rules)
 
-  ;; Font-lock.
-  (setq-local treesit-font-lock-settings json-ts-mode--font-lock-settings)
-  (setq-local treesit-font-lock-feature-list
-              '((comment constant number pair string)
-                (escape-sequence)
-                (bracket delimiter error)))
+    ;; Navigation.
+    (setq-local treesit-defun-type-regexp
+                (rx (or "pair" "object")))
+    (setq-local treesit-defun-name-function #'json-ts-mode--defun-name)
 
-  ;; Imenu.
-  (setq-local treesit-simple-imenu-settings
-              '((nil "\\`pair\\'" nil nil)))
+    (setq-local treesit-thing-settings
+                `((json
+                   (list ,(rx (or "object" "array")))
+                   (sentence "pair"))))
 
-  (treesit-major-mode-setup)
+    ;; Font-lock.
+    (setq-local treesit-font-lock-settings json-ts-mode--font-lock-settings)
+    (setq-local treesit-font-lock-feature-list
+                '((comment constant number pair string)
+                  (escape-sequence)
+                  (bracket delimiter error)))
 
-  ;; Disable outlines since they are created for 'pair' from
-  ;; 'treesit-simple-imenu-settings' almost on every line:
-  (kill-local-variable 'outline-search-function)
-  (kill-local-variable 'outline-level))
+    ;; Imenu.
+    (setq-local treesit-simple-imenu-settings
+                '((nil "\\`pair\\'" nil nil)))
+
+    (treesit-major-mode-setup)
+
+    ;; Disable outlines since they are created for 'pair' from
+    ;; 'treesit-simple-imenu-settings' almost on every line:
+    (kill-local-variable 'outline-search-function)
+    (kill-local-variable 'outline-level)))
 
 (derived-mode-add-parents 'json-ts-mode '(json-mode js-json-mode))
 
