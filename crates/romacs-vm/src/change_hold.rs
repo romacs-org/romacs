@@ -87,6 +87,12 @@ impl Vm {
         self.push_hold(Hold::Output, Value::expect_fixnum(depth), Value::NIL);
     }
 
+    /// The next `Step::Call` is an isolate's callback: its return or escape
+    /// ends the claims its edits made (`TurnClaims::leave_callback`).
+    pub(crate) fn hold_callback_claims(&mut self) {
+        if self.turn_claims.enter_callback() { self.push_hold(Hold::Callback, Value::NIL, Value::NIL); }
+    }
+
     /// The anchors of the positions held in BUFFERS, by object index.
     pub(crate) fn held_anchors(&self, buffers: &[usize]) -> Vec<AnchorId> {
         // HOST(dynamic:saved): reads the holds' anchors, no saved value
@@ -142,6 +148,7 @@ impl Vm {
         match hold {
             Hold::Cursor => if let Some(index) = payload.index_value() { self.map_cursors.close(index); },
             Hold::Output => if let Some(depth) = payload.index_value() { self.release_output_claim(depth); },
+            Hold::Callback => self.turn_claims.leave_callback(),
             Hold::Buffer => if self.live_buffer_value(payload) { self.set_buffer_cell(payload); },
             Hold::Excursion => if self.marker(payload).is_ok_and(|m| self.live_buffer_value(m.buffer)) {
                 self.restore_excursion_data(payload)?;

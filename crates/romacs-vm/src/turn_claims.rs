@@ -9,9 +9,10 @@
 //! turn inside a minibuffer) goes through, counted by its site, and so does
 //! a callback borrowing its caller's turn (D3). A background process turn
 //! holds free buffers through its waits. A callback cannot queue behind
-//! a command which may be waiting for its reply. A timer or an isolate's
-//! callback run in a command's wait claims nothing for the command, but
-//! queues behind a peer.
+//! a command which may be waiting for its reply. A timer run in a
+//! command's wait claims nothing for the command, but queues behind a peer.
+//! An isolate's callback claims for itself: what it newly claims is its
+//! own through its waits, and let go as it ends (`enter_callback`).
 use std::collections::BTreeMap;
 
 use romacs_core::claims::{Claims, Queued};
@@ -43,6 +44,9 @@ pub(crate) struct TurnClaims {
     /// Whether the primitive running now has counted its write through:
     /// one count a call, however many gates its write passes.
     counted: bool,
+    /// The callbacks turns are running, each with the buffers it claimed: a
+    /// turn's innermost is its last.
+    callbacks: Vec<(TurnId, Vec<BufferId>)>,
     /// A process's output goes into its buffer with no Lisp run
     /// (`romacs--read-process-output`'s quiet insertion): a filter's write.
     quiet_filter: bool,
@@ -60,16 +64,47 @@ impl TurnClaims {
     }
 
     /// Keep the turn's claims and hold its own buffer when free, so
-    /// type-ahead there waits for the parked command.
+    /// type-ahead there waits for the parked command: no callback it runs
+    /// lets go of that one.
     pub(crate) fn park(&mut self, id: TurnId, owner: Option<BufferId>) {
-        if let Some(buffer) = owner { self.claims.grant(ClaimKey::Buffer(buffer), id); }
+        if let Some(buffer) = owner {
+            self.claims.grant(ClaimKey::Buffer(buffer), id);
+            for (_, claimed) in self.callbacks.iter_mut().filter(|(turn, _)| *turn == id) { claimed.retain(|&b| b != buffer); }
+        }
         self.set_running(None);
+    }
+
+    /// The running turn begins a callback, whose claims end with it
+    /// (`leave_callback`): false outside a turn, which claims nothing.
+    pub(crate) fn enter_callback(&mut self) -> bool {
+        self.callbacks.extend(self.running.map(|turn| (turn, Vec::new())));
+        self.running.is_some()
+    }
+
+    /// The running turn's innermost callback ended, however it did: release
+    /// what it claimed, and neither its caller's claims nor an outer one's.
+    pub(crate) fn leave_callback(&mut self) {
+        let ended = self.callbacks.iter().rposition(|&(turn, _)| Some(turn) == self.running);
+        let claimed = ended.map(|at| self.callbacks.remove(at).1);
+        for buffer in claimed.into_iter().flatten() { self.release(ClaimKey::Buffer(buffer)); }
+    }
+
+    /// TURN has newly claimed KEY: its innermost callback's, if it runs one.
+    fn note_claim(&mut self, key: ClaimKey, turn: TurnId) {
+        if let ClaimKey::Buffer(buffer) = key
+            && let Some((_, claimed)) = self.callbacks.iter_mut().rfind(|(id, _)| *id == turn) { claimed.push(buffer); }
+    }
+
+    /// KEY went to NEXT, first in line, for the host to resume.
+    fn hand(&mut self, key: ClaimKey, next: TurnId) {
+        self.note_claim(key, next);
+        self.handed.push((next, key));
     }
 
     /// Hand each claim to the first turn queued for it.
     pub(crate) fn end(&mut self, id: TurnId) {
-        let handed = self.claims.release(id);
-        self.handed.extend(handed.into_iter().map(|(key, turn)| (turn, key)));
+        for (key, next) in self.claims.release(id) { self.hand(key, next); }
+        self.callbacks.retain(|&(turn, _)| turn != id);
         self.cycled.remove(&id);
         self.set_running(None);
     }
@@ -100,16 +135,17 @@ impl TurnClaims {
     /// Release one buffer, feature, file or output before the turn ends.
     pub(crate) fn release(&mut self, key: ClaimKey) {
         let Some(turn) = self.running else { return };
-        if let Some(next) = self.claims.release_key(key, turn) {
-            self.handed.push((next, key));
-        }
+        if let Some(next) = self.claims.release_key(key, turn) { self.hand(key, next); }
         if let ClaimKey::Buffer(buffer) = key && self.granted == Some(buffer) {
             self.granted = None;
         }
     }
 
     fn grant_buffer(&mut self, buffer: BufferId, turn: TurnId) -> bool {
-        if !self.claims.grant(ClaimKey::Buffer(buffer), turn) { return false; }
+        let key = ClaimKey::Buffer(buffer);
+        let free = !self.callbacks.is_empty() && self.claims.holder(key).is_none();
+        if !self.claims.grant(key, turn) { return false; }
+        if free { self.note_claim(key, turn); }
         self.granted = Some(buffer);
         true
     }
@@ -499,5 +535,40 @@ mod tests {
         claims.end(typed);
         claims.end(command);
         assert_eq!(claims.handed, [(command, key), (later, key)]);
+    }
+
+    /// A callback lets go of what it claimed itself, at once or in line, as
+    /// it ends: its caller's claims, an outer callback's and those of a
+    /// callback another turn runs stay theirs.
+    #[test]
+    fn a_callback_releases_only_its_own_claims() {
+        let [caller_s, outer_s, inner_s, queued_s, peer_s, owner_s] = [1, 2, 3, 4, 5, 6].map(BufferId);
+        let [command, peer] = [1, 2].map(TurnId);
+        let mut claims = TurnClaims::default();
+        let held = |claims: &TurnClaims| [caller_s, outer_s, inner_s, queued_s, peer_s, owner_s]
+            .map(|buffer| claims.claims.holder(ClaimKey::Buffer(buffer)).map_or(0, |turn| turn.0));
+        claims.set_running(Some(command));
+        assert!(claims.takes(caller_s, command, false));
+        assert!(claims.enter_callback());
+        assert!(claims.takes(outer_s, command, false) && claims.takes(owner_s, command, false));
+        assert!(claims.enter_callback());
+        for buffer in [caller_s, outer_s, inner_s] { assert!(claims.takes(buffer, command, false)); }
+        // The inner one waits: the command's buffer is the command's again,
+        // and a peer begins a callback, which outlasts both.
+        claims.park(command, Some(owner_s));
+        claims.set_running(Some(peer));
+        assert!(claims.takes(queued_s, peer, false) && claims.enter_callback() && claims.takes(peer_s, peer, false));
+        claims.set_running(Some(command));
+        assert!(!claims.takes(queued_s, command, false) && claims.enqueue(ClaimKey::Buffer(queued_s), command));
+        claims.set_running(Some(peer));
+        claims.release(ClaimKey::Buffer(queued_s));
+        claims.set_running(Some(command));
+        assert_eq!(held(&claims), [1, 1, 1, 1, 2, 1]);
+        claims.leave_callback();
+        assert_eq!(held(&claims), [1, 1, 0, 0, 2, 1], "the inner callback's, one handed to it in line");
+        claims.leave_callback();
+        assert_eq!(held(&claims), [1, 0, 0, 0, 2, 1], "the outer callback's");
+        claims.leave_callback();
+        assert_eq!(held(&claims), [1, 0, 0, 0, 2, 1], "the command runs none");
     }
 }

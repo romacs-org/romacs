@@ -544,7 +544,7 @@ this budget, with input pending, the ripe timers left run on the next pass,
 in order, after the key.  Nil runs them all.")
 
 (defvar romacs--timer-borrows nil
-  "Non-nil in a timer or an isolate's callback a command's wait runs.
+  "Non-nil in a timer run by a command's wait.
 Its edits claim no buffer for the command.")
 
 (defun romacs--timer-run (timer &optional borrows)
