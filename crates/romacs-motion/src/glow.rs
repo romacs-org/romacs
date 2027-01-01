@@ -66,9 +66,14 @@ impl Glow {
         let steps = grid.ticks(self.length).div_ceil(STEP);
         let now = grid.tick(t) / STEP;
         let level = |step: u64| self.level(ratio(step % steps, steps));
-        let shown = seen(level(now));
-        let next = (now + 1..=now + steps).find(|&step| seen(level(step)) != shown).map(|step| grid.start(step * STEP));
-        (level(now), next.map(|next| Change { next, slow: next + grid.start(STEP) }))
+        let current = level(now);
+        let shown = seen(current);
+        let change = (now + 1..=now + steps).find(|&step| seen(level(step)) != shown).map(|step| {
+            let next = grid.start(step * STEP);
+            let slow = if seen(level(step + 1)) == shown { next } else { grid.start((step + 1) * STEP) };
+            Change { next, slow }
+        });
+        (current, change)
     }
 }
 
@@ -157,6 +162,30 @@ mod tests {
         }
         let steady = Lit { glow: glow(900, &[(0.0, 0.2), (1.0, 0.2)]), once: None };
         assert_eq!(steady.at(time(grid(60, 33), MS * 5000)), (steady.still(), Ask::default()));
+    }
+
+    #[test]
+    fn a_two_step_loop_cannot_skip_a_step_at_slow_pace() {
+        let grid = grid(60, 33);
+        let light = Lit { glow: glow(133, &[(0.0, 0.0), (0.5, 1.0)]), once: None };
+        for tick in 0..4 {
+            let (level, ask) = light.at(time(grid, grid.start(tick)));
+            let change = ask.change.unwrap();
+            assert_ne!(seen(light.at(time(grid, change.slow)).0), seen(level), "tick {tick}");
+            assert_eq!(change.slow, change.next, "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn slow_pacing_wakes_one_step_after_the_change_even_on_a_plateau() {
+        let grid = grid(60, 33);
+        let light = Lit { glow: glow(1000, &[(0.0, 0.0), (0.5, 1.0)]), once: None };
+        for tick in 0..30 {
+            let (level, ask) = light.at(time(grid, grid.start(tick)));
+            let change = ask.change.unwrap();
+            assert_ne!(seen(light.at(time(grid, change.slow)).0), seen(level), "tick {tick}");
+            assert_eq!(change.slow, grid.start(grid.tick(change.next) + STEP), "tick {tick}");
+        }
     }
 
     /// One that ends asks for every refresh while it is lit and for none
