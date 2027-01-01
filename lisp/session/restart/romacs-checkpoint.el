@@ -507,9 +507,11 @@ no start looks for (`romacs-checkpoint--kept'); why it stays."
   (when-let* ((file (romacs-checkpoint--image-file image)) ((warm-restart--own-image-p file)))
     (let ((kept (cl-loop for name = (romacs-checkpoint--original-name (file-name-nondirectory file)) then name
                          for free = (expand-file-name (setq name (concat "kept-" name)) (romacs-checkpoint--directory))
-                         unless (file-exists-p free) return free)))
-      (setf (romacs-checkpoint--image-claim image) kept (romacs-checkpoint--image-claimed image) t)
-      (rename-file file kept)))
+                         unless (file-exists-p free) return free))
+          (inhibit-quit t))
+      (rename-file file kept)
+      (setf (romacs-checkpoint--image-claim image) kept
+            (romacs-checkpoint--image-claimed image) t)))
   (concat "an older build wrote it, and what a view of it held unsaved cannot be told; "
           (substitute-command-keys "\\[romacs-checkpoint-discard] deletes it")))
 
