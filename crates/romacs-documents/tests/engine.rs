@@ -20,6 +20,10 @@ const PAGE_TWO: &str = "BT /F1 24 Tf 72 700 Td (Target page) Tj ET";
 const PAGE_THREE: &str =
     "BT /F1 12 Tf 20 300 Td (Small page) Tj ET BT /F1 10 Tf 0 1 -1 0 250 100 Tm (Deep palmar arch) Tj ET";
 
+fn stream(body: &str) -> String {
+    format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len())
+}
+
 fn objects() -> Vec<String> {
     let page = |contents: u32, media: &str, extra: &str| {
         format!(
@@ -27,7 +31,6 @@ fn objects() -> Vec<String> {
              /Resources << /Font << /F1 6 0 R >> >> /Contents {contents} 0 R {extra}>>"
         )
     };
-    let stream = |body: &str| format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len());
     vec![
         "<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R \
          /PageLabels << /Nums [0 << /S /r >> 1 << /S /D >>] >> >>"
@@ -57,9 +60,13 @@ fn objects() -> Vec<String> {
 
 /// The objects as a PDF file, with the cross-reference table computed.
 fn pdf_bytes() -> Vec<u8> {
+    encode_pdf(&objects())
+}
+
+fn encode_pdf(objects: &[String]) -> Vec<u8> {
     let mut out = String::from("%PDF-1.4\n");
     let mut offsets = Vec::new();
-    for (index, object) in objects().iter().enumerate() {
+    for (index, object) in objects.iter().enumerate() {
         offsets.push(out.len());
         let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index + 1);
     }
@@ -159,6 +166,79 @@ fn text_and_words_come_in_reading_order() {
     let hello = words[0].rect;
     assert!(hello[0] >= 71.0 && hello[0] < 74.0, "{hello:?}");
     assert!(hello[1] > 60.0 && hello[3] < 100.0, "top-left origin: {hello:?}");
+}
+
+/// Hand-built analogue of the Noto Serif IPA sample. A `ToUnicode` map
+/// supplies the text, with ten-point letters and zero-advance marks.
+/// The surrounding x's make a whole-word highlight fail.
+fn grapheme_page(engine: &Engine, name: &str) -> DocId {
+    let mut pdf = objects();
+    pdf[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 16 0 R \
+              /FirstChar 65 /LastChar 76 /Widths [500 500 0 500 0 500 0 500 500 500 500 500] >>".into();
+    pdf[6] = stream("BT /F1 20 Tf 50 700 Td (ABCADEABCAFGHAIJEKJLBCDEA) Tj ET");
+    pdf.push(stream("begincmap
+1 begincodespacerange <00> <FF> endcodespacerange
+12 beginbfchar
+<41> <0078> <42> <006E> <43> <0329> <44> <0071> <45> <0301> <46> <0074>
+<47> <0361> <48> <0283> <49> <03BB> <4A> <03BF> <4B> <03B3> <4C> <03C2>
+endbfchar
+endcmap"));
+    let path = scratch(name).join("marks.pdf");
+    std::fs::write(&path, encode_pdf(&pdf)).expect("write fixture");
+    let doc = open(engine, &path);
+    assert_eq!(engine.text(doc, 1).expect("text").trim(), "xn̩xq́xn̩xt͡ʃxλο\u{301}γοςn̩q́x");
+    doc
+}
+
+#[test]
+fn dragging_either_way_copies_the_whole_grapheme() {
+    let engine = Engine::with_workers(2);
+    let doc = grapheme_page(&engine, "drag");
+    let drag = |x: f32| {
+        let a = (x + 1., 85.);
+        let b = (x + 9., 85.);
+        [engine.select(doc, 1, a, b), engine.select(doc, 1, b, a)]
+            .map(|s| s.expect("select").text)
+    };
+    assert_eq!([drag(60.), drag(80.)], [["n̩", "n̩"], ["q́", "q́"]]);
+}
+
+fn hit_edges(name: &str, needles: &[&str]) -> Vec<Vec<(f32, f32)>> {
+    let engine = Engine::with_workers(2);
+    let doc = grapheme_page(&engine, name);
+    needles.iter().map(|needle| {
+        engine.search(doc, 1, needle).expect("search").iter().map(|hit| {
+            assert_eq!(hit.len(), 1);
+            let [left, top, right, bottom] = hit[0];
+            assert!(top < bottom);
+            (left, right)
+        }).collect()
+    }).collect()
+}
+
+#[test]
+fn repeated_hits_cover_each_grapheme_without_its_neighbors() {
+    let hits = hit_edges("repeated", &["n̩", "q́", "q", "X"]);
+    assert_eq!(hits[0], [(60., 70.), (100., 110.), (200., 210.)]);
+    assert_eq!(hits[1], [(80., 90.), (210., 220.)]);
+    assert_eq!(hits[2], hits[1]);
+    assert_eq!(hits[3], [(50., 60.), (70., 80.), (90., 100.), (110., 120.), (140., 150.), (220., 230.)]);
+}
+
+#[test]
+fn tied_phone_hit_covers_both_phones() {
+    let hits = hit_edges("tied", &["t͡ʃ", "ʃ", "tʃ"]);
+    assert_eq!(hits[0], [(120., 140.)]);
+    assert_eq!(hits[1], [(130., 140.)]);
+    assert!(hits[2].is_empty());
+}
+
+#[test]
+fn greek_hit_keeps_the_accent_and_matches_final_sigma() {
+    let hits = hit_edges("greek", &["ΌΓΟΣ", "ο\u{301}γοσ", "ογος"]);
+    assert_eq!(hits[0], [(160., 200.)]);
+    assert_eq!(hits[1], hits[0]);
+    assert!(hits[2].is_empty());
 }
 
 #[test]

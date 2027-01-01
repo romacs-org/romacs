@@ -1,13 +1,16 @@
 //! Reading a `MuPDF` document into the engine's types. Everything here runs
 //! on the worker thread that owns the document handle.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
+
 use mupdf::pdf::{PdfDocument, PdfObject};
 use mupdf::text_page::{SearchHitResponse, TextBlockContent};
 use mupdf::{Document, DestinationKind, MetadataName, Outline, Page, TextPage, TextPageFlags};
 
-use crate::geometry::{from_quad, from_rect};
+use crate::geometry::{from_quad, from_rect, union};
 use crate::registry::Source;
-use crate::select::Glyph;
+use crate::select::{Glyph, clusters};
 use crate::{Error, Heading, Link, Rect, Target, Word};
 
 /// Opens `source`, authenticating with its password when the file is
@@ -196,11 +199,79 @@ pub(crate) fn search(page: &Page, needle: &str) -> Result<Vec<Vec<Rect>>, Error>
     if needle.is_empty() {
         return Ok(hits);
     }
-    text_page(page)?.search_cb(needle, &mut hits, |hits: &mut Vec<Vec<Rect>>, quads| {
-        hits.push(quads.iter().map(from_quad).collect());
+    let text = text_page(page)?;
+    let edges = OnceCell::new();
+    text.search_cb(needle, &mut hits, |hits: &mut Vec<Vec<Rect>>, quads| {
+        let edges = edges.get_or_init(|| ClusterEdges::new(&text, needle));
+        hits.push(quads.iter().map(|quad| edges.bounds(quad)).collect());
         SearchHitResponse::ContinueSearch
     })?;
     Ok(hits)
+}
+
+/// `MuPDF` merges a run by copying the first and last glyph edges verbatim.
+/// Either can belong to a combining mark alone. Index just the multi-scalar
+/// clusters, keeping the two directions separate at shared letter boundaries.
+#[derive(Default)]
+struct ClusterEdges {
+    leading: HashMap<[u32; 4], Rect>,
+    trailing: HashMap<[u32; 4], Rect>,
+}
+
+fn edge(a: mupdf::Point, b: mupdf::Point) -> [u32; 4] {
+    [a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits()]
+}
+
+impl ClusterEdges {
+    fn new(page: &TextPage, needle: &str) -> Self {
+        let mut edges = Self::default();
+        for block in page.blocks() {
+            for line in block.lines() {
+                if line.chars().any(|c| c.char().is_some_and(|ch| !ch.is_ascii())) {
+                    edges.add_line(&line, needle);
+                }
+            }
+        }
+        edges
+    }
+
+    fn add_line(&mut self, line: &mupdf::text_page::TextLine<'_>, needle: &str) {
+        let glyphs: Vec<_> = line.chars().filter_map(|c| Some((c.char()?, c.quad()))).collect();
+        let text: String = glyphs.iter().map(|(ch, _)| ch).collect();
+        for span in clusters(&text).filter(|span| span.len() > 1) {
+            let cluster = &glyphs[span.clone()];
+            let Some(rect) = cluster.iter().map(|(_, quad)| from_quad(quad)).reduce(union) else {
+                continue;
+            };
+            for (_, quad) in cluster {
+                // A zero-advance mark can share the next letter's leading
+                // edge. A hit starting on that letter must not take the mark.
+                let shared = glyphs.get(span.end).is_some_and(|(ch, next)| {
+                    next.ul == quad.ul && next.ll == quad.ll
+                        && needle.chars().next().is_some_and(|first| first.to_uppercase().eq(ch.to_uppercase()))
+                });
+                if !shared {
+                    self.leading.entry(edge(quad.ul, quad.ll)).or_insert(rect);
+                }
+                self.trailing.insert(edge(quad.ur, quad.lr), rect);
+            }
+        }
+    }
+
+    fn bounds(&self, quad: &mupdf::Quad) -> Rect {
+        let mut rect = from_quad(quad);
+        // An isolated mark at the next cluster's start belongs only to
+        // the cluster ending here.
+        if (quad.ul != quad.ur || quad.ll != quad.lr)
+            && let Some(&start) = self.leading.get(&edge(quad.ul, quad.ll))
+        {
+            rect = union(rect, start);
+        }
+        if let Some(&end) = self.trailing.get(&edge(quad.ur, quad.lr)) {
+            rect = union(rect, end);
+        }
+        rect
+    }
 }
 
 /// The page's characters in reading order, each tagged with its line.
