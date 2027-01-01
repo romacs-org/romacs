@@ -473,6 +473,30 @@ are, unless `romacs-agent-renew-tests--in-journal'."
                      '(:provider "codex" :harness codex :model "c" :effort "low")))
       (remhash session romacs-agent-renew--wanted))))
 
+(ert-deftest romacs-agent-renew-soon-keeps-a-waiting-switch ()
+  (dolist (driver '(claude codex agy))
+    (romacs-agent-renew-tests--with driver
+      (let ((romacs-agent-providers '(("claude") ("codex") ("agy")))
+            (romacs-agent-renew--wanted (make-hash-table :test #'eq))
+            (target (if (eq driver 'codex) "claude" "codex"))
+            (next (romacs-agent-item "finish the tests")))
+        (setf (romacs-agent-state session) 'running)
+        (should (eq (romacs-agent-switch-harness-soon session target nil nil next) 'soon))
+        (should (eq (romacs-agent-renew-soon session "its own") 'soon))
+        (should (equal (plist-get (romacs-agent-renew-pending-switch session) :provider) target))
+        (should (eq (nth 4 (gethash session romacs-agent-renew--wanted)) next))))))
+
+(ert-deftest romacs-agent-renew-soon-keeps-a-waiting-clear ()
+  (dolist (driver '(claude codex agy))
+    (romacs-agent-renew-tests--with driver
+      (let ((romacs-agent-renew--wanted (make-hash-table :test #'eq)))
+        (setf (romacs-agent-state session) 'running)
+        (should (eq (romacs-agent-renew-soon session "its own") 'soon))
+        (should (equal (gethash session romacs-agent-renew--wanted) "its own"))
+        (should (eq (romacs-agent-clear-soon session) 'soon))
+        (should (eq (romacs-agent-renew-soon session "full") 'soon))
+        (should (equal (gethash session romacs-agent-renew--wanted) '(:clear)))))))
+
 (ert-deftest romacs-agent-renew-one-switch-waits ()
   ;; A selection within its harness and a switch to another replace each
   ;; other; its harness ending drops a switch; starting, none is taken.

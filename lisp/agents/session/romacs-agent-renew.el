@@ -610,7 +610,8 @@ Return `now' or `soon'."
   (romacs-agent-renew--check-obstacle session)
   (if (condition-case nil (progn (romacs-agent-renew--check session) t) (user-error nil))
       (progn (romacs-agent-renew session why) 'now)
-    (puthash session (or why "asked") romacs-agent-renew--wanted)
+    (unless (consp (gethash session romacs-agent-renew--wanted))
+      (puthash session (or why "asked") romacs-agent-renew--wanted))
     'soon))
 
 (defun romacs-agent-switch-harness-soon (session provider &optional model effort next then)
