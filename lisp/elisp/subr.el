@@ -4786,6 +4786,55 @@ remove properties specified by `yank-excluded-properties'."
       (remove-list-of-text-properties start end yank-excluded-properties))))
 
 (defvar yank-undo-function)
+(declare-function romacs--check-replacement "prims/insdel.rs" (source))
+
+(defun yank--segments (string)
+  "STRING cut wherever its `yank-handler' property changes."
+  (let (segments to)
+    (while (setq to (next-single-property-change 0 'yank-handler string))
+      (push (substring string 0 to) segments)
+      (setq string (substring string to)))
+    (nreverse (cons string segments))))
+
+(defun yank--checked-segment (segment replacing)
+  "SEGMENT of one `yank-handler', known to fit the current byte buffer.
+Signal an error if it holds text that bytes cannot.  The
+`yank-handler-prepare' property of a handler's FUNCTION is a function of
+its PARAM and REPLACING that checks PARAM: its value, (FUNCTION PARAM),
+inserts what was checked.  What any other FUNCTION inserts is unknown, which
+is an error when REPLACING says that it is to take the place of bytes."
+  (let* ((handler (and (> (length segment) 0)
+                       (get-text-property 0 'yank-handler segment)))
+         (function (car handler))
+         (param (or (nth 1 handler) segment))
+         (prepare (and (symbolp function) (get function 'yank-handler-prepare)))
+         (checked
+          (cond ((null handler) (romacs--check-replacement segment) nil)
+                ((and (null function) (stringp param))
+                 (list nil (romacs--check-replacement (copy-sequence param))))
+                (prepare (funcall prepare param replacing))
+                (replacing
+                 (user-error "Cannot tell whether this text fits a byte buffer: paste it without replacing any")))))
+    (when checked
+      (put-text-property 0 (length segment) 'yank-handler
+                         (append checked (nthcdr 2 handler)) segment))
+    segment))
+
+(defun yank--prepare (string &optional replacing)
+  "The strings that `insert-for-yank-1' is to insert at point for STRING.
+Run `yank-transform-functions' on it.  In a byte buffer also check the whole
+of it, before any of it is inserted, and copy it, so that what is inserted is
+what was checked.  REPLACING means that it will replace some bytes: see
+`yank--checked-segment'."
+  ;; Allow altering the yank string.
+  (run-hook-wrapped 'yank-transform-functions
+                    (lambda (f) (setq string (funcall f string)) nil))
+  (let ((segments (yank--segments (yank--without-boxes string))))
+    (if enable-multibyte-characters
+        segments
+      (mapcar (lambda (segment)
+                (yank--checked-segment (copy-sequence segment) replacing))
+              segments))))
 
 (defun insert-for-yank (string)
   "Insert STRING at point for the `yank' command.
@@ -4795,15 +4844,7 @@ This function is like `insert', except it honors the variables
 `yank-handler' text property, in the way that `yank' does.
 
 It also runs the string through `yank-transform-functions'."
-  ;; Allow altering the yank string.
-  (run-hook-wrapped 'yank-transform-functions
-                    (lambda (f) (setq string (funcall f string)) nil))
-  (setq string (yank--without-boxes string))
-  (let (to)
-    (while (setq to (next-single-property-change 0 'yank-handler string))
-      (insert-for-yank-1 (substring string 0 to))
-      (setq string (substring string to))))
-  (insert-for-yank-1 string))
+  (mapc #'insert-for-yank-1 (yank--prepare string)))
 
 (defun insert-for-yank-1 (string)
   "Helper for `insert-for-yank', which see."

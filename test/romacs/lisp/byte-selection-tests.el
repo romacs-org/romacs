@@ -151,5 +151,129 @@ Nor does one that the electric functions keep the selection for."
         (should-error (execute-kbd-macro [?\C-x ?8 return]) :type 'user-error))
       (should (equal (byte-selection-tests--bytes) '(?a 206 ?! 177 255 ?z))))))
 
+;;; Yanking
+
+(defmacro byte-selection-tests--with-kills (kills &rest body)
+  "Run BODY with a selection, KILLS in the kill ring and no clipboard."
+  (declare (indent 1) (debug t))
+  `(let* ((kill-ring ,kills)
+          (kill-ring-yank-pointer kill-ring)
+          (interprogram-paste-function nil)
+          (interprogram-cut-function nil)
+          (yank-transform-functions nil)
+          (yank-undo-function nil))
+     (byte-selection-tests--with 'hook
+       (local-set-key [?\C-y] #'yank)
+       (local-set-key [?\M-y] #'yank-pop)
+       ,@body)))
+
+(defun byte-selection-tests--handled (string &rest handler)
+  "STRING with HANDLER as its `yank-handler'."
+  (propertize string 'yank-handler handler))
+
+(ert-deftest byte-selection-yank-is-refused-first ()
+  "A kill that bytes cannot hold changes neither the buffer nor the kill ring.
+Nor does one whose handler inserts what nobody can check."
+  (dolist (kill (list "α" (concat "ok" (byte-selection-tests--handled "é" nil nil t))
+                      (byte-selection-tests--handled "ok" nil "α")))
+    (dolist (command '(yank clipboard-yank yank-from-kill-ring))
+      (ert-info ((format "%s %S" command kill))
+        (byte-selection-tests--with-kills (list kill "old")
+          (cl-letf (((symbol-function 'read-from-kill-ring) (lambda (_) kill)))
+            (local-set-key "q" command)
+            (let ((pointer kill-ring-yank-pointer))
+              (byte-selection-tests--should-refuse "q")
+              (should (eq kill-ring-yank-pointer pointer))))))))
+  (byte-selection-tests--with-kills
+      (list (byte-selection-tests--handled "ok" (lambda (_) (insert "ok"))))
+    (let ((before (byte-selection-tests--state)))
+      (should-error (execute-kbd-macro [?\C-y]) :type 'user-error)
+      (should (equal (byte-selection-tests--state) before)))
+    (setq mark-active nil)
+    (execute-kbd-macro [?\C-y])
+    (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?o ?k ?z)))))
+
+(ert-deftest byte-selection-yank-checks-what-it-inserts ()
+  "Transforms run once, where the text goes, and their result is checked.
+Nothing done to the string after the check is inserted."
+  (let (points)
+    (byte-selection-tests--with-kills (list "ok")
+      (setq yank-transform-functions
+            (list (lambda (_) (push (point) points) "é")))
+      (byte-selection-tests--should-refuse [?\C-y])
+      (should (equal points '(2)))))
+  (let ((text (make-string 2 ?k t)))
+    (byte-selection-tests--with-kills (list text)
+      (add-hook 'before-change-functions (lambda (&rest _) (aset text 0 ?α)) nil t)
+      (execute-kbd-macro [?\C-y])
+      (should (equal (byte-selection-tests--bytes) '(?a ?k ?k ?z))))))
+
+(ert-deftest byte-selection-yank-replaces-it ()
+  "A yank that fits replaces the selection, and a mouse selection not by itself.
+It reads the clipboard once."
+  (byte-selection-tests--with-kills (list "QQ")
+    (execute-kbd-macro [?\C-y])
+    (should (equal (byte-selection-tests--bytes) '(?a ?Q ?Q ?z)))
+    (should (equal (list (point) (mark t)) '(4 2))))
+  (byte-selection-tests--with-kills (list "QQ" "old")
+    (let ((reads 0))
+      (setq interprogram-paste-function
+            (lambda () (when (= (cl-incf reads) 1) (unibyte-string 200 201))))
+      (execute-kbd-macro [?\C-y])
+      (should (= reads 1))
+      (should (equal (byte-selection-tests--bytes) '(?a 200 201 ?z)))
+      (should (equal (length kill-ring) 3))))
+  (byte-selection-tests--with-kills (list (unibyte-string 206 177 255) "old")
+    (let ((mouse-last-region-beg 2)
+          (mouse-last-region-end 5)
+          (mouse-last-region-tick (buffer-modified-tick)))
+      (execute-kbd-macro [?\C-y]))
+    (should (equal (byte-selection-tests--bytes) '(?a ?o ?l ?d ?z)))
+    (should (equal (car kill-ring-yank-pointer) "old"))))
+
+(ert-deftest byte-selection-yank-stops-at-an-edit-made-meanwhile ()
+  "A selection edited while the clipboard is read stays, with the edit.
+So do the previous yank and the kill ring, when a transform edits."
+  (byte-selection-tests--with-kills (list "QQ")
+    (setq interprogram-paste-function
+          (lambda () (save-excursion (goto-char 3) (insert "!")) nil))
+    (should-error (execute-kbd-macro [?\C-y]) :type 'user-error)
+    (should (equal (byte-selection-tests--bytes) '(?a 206 ?! 177 255 ?z))))
+  (dolist (keys '([?\C-u ?2 ?\C-y] [?\M-y]))
+    (byte-selection-tests--with-kills (list "QQ" "old")
+      (setq yank-transform-functions
+            (list (lambda (string) (save-excursion (goto-char 3) (insert "!")) string)))
+      (let ((pointer kill-ring-yank-pointer))
+        (setq this-command 'yank)
+        (should-error (execute-kbd-macro keys) :type 'user-error)
+        (should (eq kill-ring-yank-pointer pointer)))
+      (should (equal (byte-selection-tests--bytes) '(?a 206 ?! 177 255 ?z))))))
+
+(ert-deftest byte-selection-yank-pop-keeps-the-previous-yank ()
+  "A refused kill leaves the previous yank, its undo and the kill ring.
+The next kill then takes its place, and no clipboard is read."
+  (let* ((undone 0)
+         (reads 0)
+         (undo (lambda (beg end) (cl-incf undone) (delete-region beg end))))
+    (byte-selection-tests--with-kills
+        (list (byte-selection-tests--handled "ok" nil nil nil undo) "α" "old")
+      (setq mark-active nil)
+      (execute-kbd-macro [?\C-y])
+      (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?o ?k ?z)))
+      (undo-boundary)
+      (setq interprogram-paste-function (lambda () (cl-incf reads) nil))
+      (let ((before (byte-selection-tests--state))
+            (pointer kill-ring-yank-pointer))
+        ;; The macro's command loop takes `last-command' from it.
+        (setq this-command 'yank)
+        (should-error (execute-kbd-macro [?\M-y]))
+        (should (equal (byte-selection-tests--state) before))
+        (should (eq kill-ring-yank-pointer pointer))
+        (should (eq yank-undo-function undo)))
+      (setq this-command 'yank)
+      (execute-kbd-macro [?\C-u ?2 ?\M-y])
+      (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?o ?l ?d ?z)))
+      (should (equal (list undone reads (car kill-ring-yank-pointer)) '(1 0 "old"))))))
+
 (provide 'byte-selection-tests)
 ;;; byte-selection-tests.el ends here

@@ -990,7 +990,8 @@ Supported radix values are 8, 10 and 16."
 ;; command does: the selection policies then leave the selection to it, and
 ;; its `interactive' form claims the selection for it.
 
-(dolist (command '(self-insert-command quoted-insert insert-char))
+(dolist (command '(self-insert-command quoted-insert insert-char
+                   yank yank-pop yank-from-kill-ring))
   (put command 'replaces-selection t))
 
 (declare-function delete-selection-policy "delsel" ())
@@ -1024,6 +1025,7 @@ or by \\[execute-extended-command].
 The value is (TYPE DELETE . PLACE), by `delete-selection-policy'."
   (when (and mark-active
              (not enable-multibyte-characters)
+             (function-get this-command 'replaces-selection)
              (or (eq this-command this-original-command)
                  (eq this-command (command-remapping this-original-command))))
     (let ((policy (cond ((simple--delete-selection-hook-p)
@@ -6643,7 +6645,64 @@ Function is called with two parameters, START and END corresponding to
 the value of the mark and point; it is guaranteed that START <= END.
 Normally set from the UNDO element of a yank-handler; see `insert-for-yank'.")
 
-(defun yank-pop (&optional arg)
+;; Yanking into a byte buffer.  The kill may hold text that bytes cannot, so
+;; it is prepared (`yank--prepare') before the selection, the previous yank,
+;; the mark or the kill ring's pointer changes.
+
+(defun yank--peek (n skip)
+  "The Nth kill and how far to rotate the kill ring for it, as (KILL . MOVE).
+The ring has not been rotated.  Only an N of 0 reads the clipboard, whose new
+text goes on the ring.  Without any, SKIP passes over one kill."
+  (let* ((pointer kill-ring-yank-pointer)
+         (kill (current-kill n t)))
+    (if (not (and skip (eq pointer kill-ring-yank-pointer)))
+        (cons kill n)
+      (let ((interprogram-paste-function nil))
+        (cons (current-kill (1+ n) t) (1+ n))))))
+
+(defun yank--selected-kill-p (selection)
+  "Whether the mouse selection of the claim SELECTION is the latest kill.
+To yank it in place of itself would do nothing."
+  (and (eq (car selection) 'yank)
+       (string= (buffer-substring-no-properties (point) (mark)) (car kill-ring))
+       (mouse-region-match)))
+
+(defun yank--prepare-in-place (string selection)
+  "Prepare STRING to replace SELECTION, a claim, or to go in at point if nil."
+  (save-excursion
+    (when selection (goto-char (region-beginning)))
+    (yank--prepare string (and selection t))))
+
+(defun yank--insert-prepared (segments selection)
+  "Insert the prepared SEGMENTS in place of SELECTION, setting the mark."
+  (when selection (romacs-selection-replace selection))
+  (push-mark)
+  (mapc #'insert-for-yank-1 segments))
+
+(defun yank--into-bytes (n selection)
+  "Insert the Nth kill in this byte buffer, in place of SELECTION if non-nil."
+  (pcase-let* ((`(,kill . ,move) (yank--peek n (yank--selected-kill-p selection)))
+               (segments (yank--prepare-in-place kill selection)))
+    (when selection (romacs-check-edit-place (nthcdr 2 selection)))
+    (unless (zerop move) (current-kill move))
+    (yank--insert-prepared segments selection)))
+
+(defun yank-pop--prepare (n)
+  "Prepare the Nth kill to replace the previous yank in this byte buffer.
+Rotate the kill ring to it once it is known to fit."
+  (let* ((place (romacs-edit-place))
+         (kill (yank--peek n nil))
+         (segments (save-excursion
+                     (goto-char (min (point) (mark t)))
+                     (yank--prepare (car kill) t))))
+    (romacs-check-edit-place place)
+    (unless (zerop n)
+      (current-kill n)
+      ;; It can run `interprogram-cut-function'.
+      (romacs-check-edit-place place))
+    segments))
+
+(defun yank-pop (&optional arg selection)
   "Replace just-yanked stretch of killed text with a different stretch.
 The main use of this command is immediately after a `yank' or a
 `yank-pop'.  At such a time, the region contains a stretch of
@@ -6665,21 +6724,29 @@ including the effect of the prefix argument; see there for the details.
 
 This command honors the `yank-handled-properties' and
 `yank-excluded-properties' variables, and the `yank-handler' text
-property, in the way that `yank' does."
-  (interactive "p")
+property, in the way that `yank' does.
+
+SELECTION is as in `yank'.  In a byte buffer, a kill that it cannot hold
+leaves the previous yank in place."
+  (interactive (list (prefix-numeric-value current-prefix-arg)
+                     (romacs-selection-claim)))
   (if (not (eq last-command 'yank))
       (yank-from-kill-ring (read-from-kill-ring "Yank from kill-ring: ")
-                           current-prefix-arg)
+                           current-prefix-arg selection)
     (setq this-command 'yank)
     (unless arg (setq arg 1))
-    (let ((inhibit-read-only t)
-          (before (< (point) (mark t))))
+    (let* ((inhibit-read-only t)
+           (before (< (point) (mark t)))
+           (segments (unless enable-multibyte-characters
+                       (yank-pop--prepare arg))))
       (if before
           (funcall (or yank-undo-function 'delete-region) (point) (mark t))
         (funcall (or yank-undo-function 'delete-region) (mark t) (point)))
       (setq yank-undo-function nil)
       (set-marker (mark-marker) (point) (current-buffer))
-      (insert-for-yank (current-kill arg))
+      (if segments
+          (mapc #'insert-for-yank-1 segments)
+        (insert-for-yank (current-kill arg)))
       ;; Set the window start back where it was in the yank command,
       ;; if possible.
       (set-window-start (selected-window) yank-window-start t)
@@ -6691,7 +6758,7 @@ property, in the way that `yank' does."
                        (set-marker (mark-marker) (point) (current-buffer))))))
     nil))
 
-(defun yank (&optional arg)
+(defun yank (&optional arg selection)
   "Reinsert (\"paste\") the last stretch of killed text.
 More precisely, reinsert the most recent kill, which is the stretch of
 text most recently killed OR yanked, as returned by `current-kill' (which
@@ -6734,17 +6801,24 @@ UNDO, if present and non-nil, should be a function to be called
  given two arguments, the start and end of the region.  FUNCTION
  may set `yank-undo-function' to override UNDO.
 
+In a byte buffer, text that it cannot hold is refused before anything
+changes.  SELECTION is the `romacs-selection-claim' of an interactive call:
+the yank replaces that selection.
+
 See also the command `yank-pop' (\\[yank-pop])."
-  (interactive "*P")
+  (interactive (progn (barf-if-buffer-read-only)
+                      (list current-prefix-arg (romacs-selection-claim))))
   (setq yank-window-start (window-start))
   ;; If we don't get all the way thru, make last-command indicate that
   ;; for the following command.
   (setq this-command t)
-  (push-mark)
-  (insert-for-yank (current-kill (cond
-				  ((listp arg) 0)
-				  ((eq arg '-) -2)
-				  (t (1- arg)))))
+  (let ((n (cond ((listp arg) 0)
+                 ((eq arg '-) -2)
+                 (t (1- arg)))))
+    (if (not enable-multibyte-characters)
+        (yank--into-bytes n selection)
+      (push-mark)
+      (insert-for-yank (current-kill n))))
   (if (consp arg)
       ;; This is like exchange-point-and-mark, but doesn't activate the mark.
       ;; It is cleaner to avoid activation, even though the command
@@ -6912,7 +6986,7 @@ If non-nil, the kill ring is rotated after selecting previously killed text."
   :group 'killing
   :version "28.1")
 
-(defun yank-from-kill-ring (string &optional arg)
+(defun yank-from-kill-ring (string &optional arg selection)
   "Select a stretch of previously killed text and insert (\"paste\") it.
 This command allows you to select one of the stretches of text
 killed or yanked by previous commands, which are recorded in
@@ -6932,12 +7006,16 @@ inserting it.
 With \\[universal-argument] as argument, this command puts point at
 beginning of the inserted text and mark at the end, like `yank' does.
 
-When called from Lisp, insert STRING like `insert-for-yank' does."
-  (interactive (list (read-from-kill-ring "Yank from kill-ring: ")
-                     current-prefix-arg))
+When called from Lisp, insert STRING like `insert-for-yank' does.
+SELECTION is as in `yank'."
+  (interactive (let ((selection (romacs-selection-claim)))
+                 (list (read-from-kill-ring "Yank from kill-ring: ")
+                       current-prefix-arg selection)))
   (setq yank-window-start (window-start))
-  (push-mark)
-  (insert-for-yank string)
+  (if (not enable-multibyte-characters)
+      (yank--insert-prepared (yank--prepare-in-place string selection) selection)
+    (push-mark)
+    (insert-for-yank string))
   (when yank-from-kill-ring-rotate
     (let ((pos (seq-position kill-ring string)))
       (if pos
