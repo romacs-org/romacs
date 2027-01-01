@@ -134,6 +134,24 @@
       (should-not (file-exists-p file))
       (should-not (rct--directory-files)))))
 
+(ert-deftest romacs-checkpoint-tests-a-failed-removal-clears-after-external-deletion ()
+  (skip-unless (/= (user-uid) 0))
+  (rct--with
+    (let* ((draft (rct--text "rct-draft" "typed"))
+           (file (plist-get (romacs-checkpoint-now) :file)))
+      (with-current-buffer draft (set-buffer-modified-p nil))
+      (set-file-modes romacs-checkpoint-directory #o500)
+      (unwind-protect
+          (should (eq (plist-get (romacs-checkpoint-now) :status) 'failed))
+        (set-file-modes romacs-checkpoint-directory #o700))
+      (should (equal romacs-checkpoint--file file))
+      (should-not romacs-checkpoint--last-signature)
+      (should romacs-checkpoint--failure)
+      (delete-file file)
+      (should (eq (plist-get (romacs-checkpoint-now) :status) 'cleared))
+      (should-not (plist-get (romacs-checkpoint-status) :file))
+      (should-not romacs-checkpoint--failure))))
+
 (ert-deftest romacs-checkpoint-tests-a-save-a-mode-off-and-an-exit-delete-it ()
   (rct--with
     (romacs-checkpoint-mode 1)

@@ -474,7 +474,8 @@ is not waited for."
              (count (length (plist-get scan :entries))))
         (pcase (romacs-checkpoint--decide signature romacs-checkpoint--last-signature
                                           (and romacs-checkpoint--file
-                                               (file-exists-p romacs-checkpoint--file)))
+                                               (or (null signature)
+                                                   (file-exists-p romacs-checkpoint--file))))
           ('clear (romacs-checkpoint--clear background)
                   (list :status (cond (romacs-checkpoint--writing 'writing) (romacs-checkpoint--file 'failed) (t 'cleared))
                         :file romacs-checkpoint--file :buffers 0 :ids nil))
