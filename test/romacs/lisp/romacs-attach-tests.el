@@ -7,6 +7,7 @@
 (require 'romacs-attach)
 
 (ert-deftest romacs-attach-glued-keeps-propertized-octets ()
+  ;; With ASCII-neutral concat, an empty text prefix cannot widen high octets.
   (let* ((name (propertize (unibyte-string 255 ?\s ?x) 'face 'bold))
          (chip (romacs-attach--glued name)))
     (should (multibyte-string-p chip))

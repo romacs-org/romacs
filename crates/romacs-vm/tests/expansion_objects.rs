@@ -66,6 +66,16 @@ fn eval_preserves_identity_of_objects_in_the_datum() {
 }
 
 #[test]
+fn macro_expansion_keeps_mutable_string_identity() {
+    let mut vm = Vm::new();
+    vm.eval_source(r#"(defvar eo-string (string-to-multibyte "ab"))"#)
+        .unwrap();
+    vm.eval_source("(defalias 'eo-text (cons 'macro (function (lambda () eo-string))))")
+        .unwrap();
+    assert_eq!(shown(&mut vm, "(eq eo-string (eo-text))"), "t");
+}
+
+#[test]
 fn eval_keeps_mutable_string_objects() {
     let mut vm = Vm::new();
     assert_eq!(
