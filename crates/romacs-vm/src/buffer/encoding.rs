@@ -22,7 +22,7 @@ pub(super) fn append_properties(
             // A non-ASCII octet expands to a two-byte raw character.
             bytes.len() + bytes.iter().filter(|&&b| b >= 128).count()
         } else {
-            // Each character contributes just its low byte.
+            // ASCII and byte8 each occupy one byte after conversion.
             bytes.iter().filter(|&&b| b & 0xC0 != 0x80).count()
         };
         if width > 0 { runs.push((width, set.clone())); }

@@ -10,6 +10,8 @@ fn fixnum(value: Value) -> std::result::Result<i64, Fault> {
 defsubr! { name = "insert-char", gnu = "editfns.c:1444", effect = Global,
 fn insert_char(cx, character: Value; optional count: Value, inherit: Value) -> Next {
     let c = super::str::character(character)?;
+    if count != Value::NIL && fixnum(count)? <= 0 { return Ok(Step::Done(Value::NIL)); }
+    let c = super::insdel::insertion_character(cx, c)?;
     let mut unit = [0; 5];
     let width = crate::lstring::char_string(c, &mut unit);
     insert_copies(cx, &unit[..width], true, count, inherit)
