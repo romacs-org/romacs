@@ -17,6 +17,7 @@
 ;; limit.  Return :count or :items when the caller can omit limit.
 ;; :wait ASK or (ASK STOP) uses bare function names.  ASK takes the initial
 ;; result until :state is no longer running.  STOP withdraws that request.
+;; Return :progress t with :state running for another slice in 5 ms. Idle waits back off to 50 ms.
 ;; The tool binds `inhibit-interaction' during the call, ASK and STOP.
 ;; For agent-only work, record the result in the callback and act in ASK.
 ;; If a person's command shares the callback, carry the guard in its request

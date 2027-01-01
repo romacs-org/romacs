@@ -203,7 +203,16 @@
 (ert-deftest romacs-agent-library-wire-cut ()
   "Resume after the last delivered item when the whole query fit one page."
   (romacs-agent-library-tests--catalog
-    (dotimes (i 20) (library-add (format "item%02d" i) "Twin" :type 'paper))
+    ;; A synchronous reader can omit both the initial limit and :count.
+    (let ((operations (copy-sequence operations)) (romacs-mcp--output-limit 10500))
+      (eval '(defun shelf-list (&optional limit)
+               "List titles."
+               (declare (operation library (limit integer) :reads t))
+               (list :items (make-vector (or limit 20) (make-string 600 ?x)))) t)
+      (let ((page (romacs-agent-library-tests--answer "action" "list")))
+        (should (< 0 (length (gethash "items" page)) 20))))
+    (let ((title (make-string 600 ?x)))
+      (dotimes (i 20) (library-add (format "item%02d" i) title :type 'paper)))
     (let* ((romacs-mcp--output-limit 10500)
            (one (romacs-agent-library-tests--answer "action" "search" "limit" 20))
            (n (gethash "count" one)))
@@ -222,7 +231,8 @@
           (setq told nil)
           (library-open id nil (lambda (&rest result) (setq told result)))
           (should-not (car told))
-          (should (equal (error-message-string agent) (cadr told)))))
+          (should (string-prefix-p (cadr told) (error-message-string agent)))
+          (should (string-search "open(id, fields?)" (error-message-string agent)))))
       (should-not library--item)
       (should-not (plist-get (library-item id) :opened))
       ;; The same file is a valid target when the saved place names it.
