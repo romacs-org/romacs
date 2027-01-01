@@ -494,7 +494,7 @@ are, unless `romacs-agent-renew-tests--in-journal'."
         (should (eq (romacs-agent-renew-soon session "its own") 'soon))
         (should (equal (gethash session romacs-agent-renew--wanted) "its own"))
         (should (eq (romacs-agent-clear-soon session) 'soon))
-        (should (eq (romacs-agent-renew-soon session "full") 'soon))
+        (should (eq (romacs-agent-renew-soon session "full") 'clear))
         (should (equal (gethash session romacs-agent-renew--wanted) '(:clear)))))))
 
 (ert-deftest romacs-agent-renew-one-switch-waits ()
@@ -678,6 +678,40 @@ are, unless `romacs-agent-renew-tests--in-journal'."
       (should (equal (gethash session romacs-agent-renew--wanted) '(:clear)))
       (run-hook-with-args 'romacs-agent-event-functions session '(:type exit))
       (should-not (gethash session romacs-agent-renew--wanted)))))
+
+(defun romacs-agent-renew-tests--next (caller &optional task)
+  "What CALLER is told to do next after asking to renew TASK or itself."
+  (let* ((peer (make-pipe-process :name "renew-caller" :noquery t))
+         (romacs-mcp--active (list :peer peer)))
+    (unwind-protect
+        (progn
+          (process-put peer 'romacs-agent-session caller)
+          (gethash "next" (romacs-agent-tools--renew
+                           (if task (romacs-mcp--object "taskId" task) (romacs-mcp--object)))))
+      (delete-process peer))))
+
+(ert-deftest romacs-agent-renew-tells-task-and-parent-a-waiting-clear-wins ()
+  (dolist (driver '(claude codex agy))
+    (romacs-agent-renew-tests--with driver
+      (let ((parent (romacs-agent--uuid)) (id (romacs-agent-id session)) replies)
+        (setf (romacs-agent-caught-up session) t
+              (romacs-agent-state session) 'running
+              (romacs-agent-options session) (list :parent parent))
+        (should (eq (plist-get (romacs-agent-renew-tests--submit session "/clear") :status) 'accepted))
+        (setq replies (list (romacs-agent-renew-tests--next id)
+                            (romacs-agent-renew-tests--next parent id)))
+        (setf (romacs-agent-state session) 'idle)
+        (run-hook-with-args 'romacs-agent-event-functions session '(:type done))
+        (romacs--timer-check)
+        (should (= relaunched 1))
+        (let ((note (car (romacs-agent-renew-tests--notes session))))
+          (should (equal (gethash "why" note) "clear"))
+          (should (equal (gethash "brief" note) "")))
+        (should-not (romacs-agent-brief-text session))
+        (dolist (next replies)
+          (should-not (string-match-p "carries a brief" next))
+          (should (string-match-p "/clear.*takes precedence" next))
+          (should (string-match-p "No brief" next)))))))
 
 (ert-deftest romacs-agent-renew-slash-clear-runs-once-a-draft ()
   ;; The same draft sent again (a retry) gets the same answer, nothing
