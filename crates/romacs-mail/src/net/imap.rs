@@ -302,12 +302,14 @@ impl<S: Read + Write> ImapClient<S> {
             let Untagged::Fetch { items, .. } = item else {
                 continue;
             };
-            let has_flags = items.iter().any(|(key, value)| {
-                key.eq_ignore_ascii_case("FLAGS")
-                    && matches!(value, ImapValue::List(flags) if flags.iter().all(|f| f.as_bytes().is_some()))
-            });
+            let mut fields = items.iter().filter(|(key, _)| key.eq_ignore_ascii_case("FLAGS"));
+            let expected_count = match (fields.next(), fields.next()) {
+                (Some((_, ImapValue::List(flags))), None) => Some(flags.len()),
+                _ => None,
+            };
             if let Some(info) = fetch_items_to_header_info(&items) {
-                if has_flags {
+                // A missing, repeated or partially decoded list cannot establish the flags.
+                if expected_count == Some(info.flags.len()) {
                     rows.push(info);
                 } else {
                     missing.insert(info.uid);
@@ -322,7 +324,7 @@ impl<S: Read + Write> ImapClient<S> {
             if let Some(uid) = missing.into_iter().min() {
                 return Err(NetError::new(
                     ErrorKind::ImapRefused,
-                    format!("server returned no FLAGS list for UID {uid}"),
+                    format!("missing or malformed FLAGS for UID {uid}"),
                 ));
             }
         }

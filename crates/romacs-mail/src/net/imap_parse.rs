@@ -41,6 +41,13 @@ impl ImapValue {
         }
     }
 
+    fn flag_name(&self) -> Option<String> {
+        match self {
+            Self::Nil => Some("NIL".into()),
+            _ => self.as_text(),
+        }
+    }
+
     /// Extract raw bytes from a literal, quoted string, or atom.
     #[must_use]
     pub fn as_bytes(&self) -> Option<&[u8]> {
@@ -280,7 +287,7 @@ pub fn fetch_items_to_header_info(items: &[(String, ImapValue)]) -> Option<Messa
             }
         } else if upper == "FLAGS" {
             if let ImapValue::List(list) = val {
-                info.flags = list.iter().filter_map(ImapValue::as_text).collect();
+                info.flags = list.iter().filter_map(ImapValue::flag_name).collect();
             }
         } else if upper == "INTERNALDATE" {
             info.internal_date = val.as_text();
@@ -334,7 +341,7 @@ pub fn untagged_to_event(untagged: &Untagged) -> Option<UntaggedEvent> {
                 } else if k.eq_ignore_ascii_case("FLAGS")
                     && let ImapValue::List(list) = v
                 {
-                    flags = list.iter().filter_map(ImapValue::as_text).collect();
+                    flags = list.iter().filter_map(ImapValue::flag_name).collect();
                 }
             }
             Some(UntaggedEvent::FetchFlags {
@@ -480,7 +487,7 @@ fn parse_untagged_flags(line: &RawLine) -> Result<Untagged, NetError> {
     let offset = "* FLAGS".len();
     let values = tokenize_after_prefix(line, offset)?;
     let flags = match values.into_iter().next() {
-        Some(ImapValue::List(items)) => items.into_iter().filter_map(|v| v.as_text()).collect(),
+        Some(ImapValue::List(items)) => items.iter().filter_map(ImapValue::flag_name).collect(),
         _ => Vec::new(),
     };
     Ok(Untagged::Flags(flags))

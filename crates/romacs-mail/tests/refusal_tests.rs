@@ -84,6 +84,27 @@ fn folders(root: &std::path::Path) -> (FolderJob, FolderJob) {
 }
 
 #[test]
+fn nil_is_a_keyword_only_in_a_flags_list() {
+    let (mut client, _server) = scripted(
+        "* 1 FETCH (UID 10 FLAGS (\\Seen NIL))\r\nA0001 OK flags\r\n\
+         * 1 FETCH (UID 10 FLAGS NIL)\r\nA0002 OK flags\r\n",
+    );
+    let rows = client.uid_fetch_flags("10").expect("NIL keyword");
+    assert_eq!(rows[0].flags, ["\\Seen", "NIL"]);
+    let missing = client.uid_fetch_flags("10").expect_err("missing list");
+    assert_eq!(missing.kind, ErrorKind::ImapRefused);
+}
+
+#[test]
+fn duplicate_flags_fields_cannot_clear_seen() {
+    let (mut client, _server) = scripted(
+        "* 1 FETCH (UID 10 FLAGS (\\Seen) FLAGS (()))\r\nA0001 OK flags\r\n",
+    );
+    let error = client.uid_fetch_flags("10").expect_err("ambiguous FLAGS");
+    assert_eq!(error.kind, ErrorKind::ImapRefused);
+}
+
+#[test]
 fn missing_flags_are_not_empty_in_either_duplicate_order() {
     let (mut client, _server) = scripted(
         "* 1 FETCH (UID 10)\r\n\
