@@ -233,7 +233,8 @@ replaced in this string.")
     ;; write the source file
     (setq full-body (org-babel-java--expand-for-evaluation
                      full-body run-from-temp result-type result-file))
-    (with-temp-file src-file (insert full-body))
+    (org-with-output (unless run-from-temp src-file)
+      (with-temp-file src-file (insert full-body)))
 
     ;; compile, run, process result
     (org-babel-reassemble-table

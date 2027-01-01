@@ -363,7 +363,8 @@ Return output file name."
 		 "<link rel=\"stylesheet\" type=\"text/css\" href=\"%s\">"
 		 org-org-htmlized-css-url)
                 t t)))
-	(write-file (concat pub-dir (file-name-nondirectory filename) html-ext)))
+        (let ((file (concat pub-dir (file-name-nondirectory filename) html-ext)))
+          (org-with-output file (write-file file))))
       (kill-buffer newbuf))))
 
 

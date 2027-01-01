@@ -4092,10 +4092,6 @@ INFO is the communication channel."
 		  (target-name (file-name-nondirectory target))
 		  (cmds `(("zip" "-mX0" ,target-name "mimetype")
 			  ("zip" "-rmTq" ,target-name "."))))
-	     ;; If a file with same name as the desired output file
-	     ;; exists, remove it.
-	     (when (file-exists-p target)
-	       (delete-file target))
 	     ;; Zip up the xml files.
 	     (let ((coding-system-for-write 'no-conversion) exitcode err-string)
 	       (message "Creating ODT file...")
@@ -4117,21 +4113,15 @@ INFO is the communication channel."
 			      err-string)))))
 	     ;; Move the zip file from temporary work directory to
 	     ;; user-mandated location.
-	     (rename-file (concat org-odt-zip-dir target-name) target)
-	     (message "Created %s" (expand-file-name target))
-	     ;; Cleanup work directory and work files.
-	     (funcall --cleanup-xml-buffers)
-	     ;; Return exported file.
-	     (cond
-	      ;; Case 1: Conversion desired on exported file.  Run the
-	      ;; converter on the OpenDocument file.  Return the
-	      ;; converted file.
-	      (org-odt-preferred-output-format
-	       (or (org-odt-convert target org-odt-preferred-output-format)
-		   target))
-	      ;; Case 2: No further conversion.  Return exported
-	      ;; OpenDocument file.
-	      (t target))))
+             (org-with-output nil
+               (org-with-output target
+                 (when (file-exists-p target) (delete-file target))
+                 (rename-file (concat org-odt-zip-dir target-name) target))
+               (message "Created %s" (expand-file-name target))
+               (funcall --cleanup-xml-buffers)
+               (or (and org-odt-preferred-output-format
+                        (org-odt-convert target org-odt-preferred-output-format))
+                   target))))
        (error
 	;; Cleanup work directory and work files.
 	(funcall --cleanup-xml-buffers)
@@ -4229,40 +4219,27 @@ Return output file's name."
   (let ((outfile (org-export-output-file-name ".odt" subtreep)))
     (if async
 	(org-export-async-start (lambda (f) (org-export-add-to-stack f 'odt))
-	  `(expand-file-name
-	    (org-odt--export-wrap
-	     ,outfile
-	     (let* ((org-odt-embedded-images-count 0)
-		    (org-odt-embedded-formulas-count 0)
-		    (org-odt-automatic-styles nil)
-		    (org-odt-object-counters nil)
-		    ;; Let `htmlfontify' know that we are interested in
-		    ;; collecting styles.
-		    (hfy-user-sheet-assoc nil))
-	       ;; Initialize content.xml and kick-off the export
-	       ;; process.
-	       (let ((out-buf
-		      (find-file-noselect
-		       (concat org-odt-zip-dir "content.xml") t))
-		     (output (org-export-as
-			      'odt ,subtreep ,visible-only nil ,ext-plist)))
-		 (with-current-buffer out-buf
-		   (erase-buffer)
-		   (insert output)))))))
-      (org-odt--export-wrap
-       outfile
-       (let* ((org-odt-embedded-images-count 0)
-	      (org-odt-embedded-formulas-count 0)
-	      (org-odt-automatic-styles nil)
-	      (org-odt-object-counters nil)
-	      ;; Let `htmlfontify' know that we are interested in collecting
-	      ;; styles.
-	      (hfy-user-sheet-assoc nil))
-	 ;; Initialize content.xml and kick-off the export process.
-	 (let ((output (org-export-as 'odt subtreep visible-only nil ext-plist))
-	       (out-buf (find-file-noselect
-			 (concat org-odt-zip-dir "content.xml") t)))
-	   (with-current-buffer out-buf (erase-buffer) (insert output))))))))
+          `(progn
+             (require 'ox-odt)
+             (expand-file-name (org-odt--export ,outfile ,subtreep ,visible-only ',ext-plist))))
+      (org-odt--export outfile subtreep visible-only ext-plist))))
+
+(defun org-odt--export (outfile subtreep visible-only ext-plist)
+  "Write the ODT to OUTFILE chosen by the calling buffer."
+  (org-odt--export-wrap
+   outfile
+   (let* ((org-odt-embedded-images-count 0)
+          (org-odt-embedded-formulas-count 0)
+          (org-odt-automatic-styles nil)
+          (org-odt-object-counters nil)
+          ;; Let `htmlfontify' know that we are interested in collecting
+          ;; styles.
+          (hfy-user-sheet-assoc nil))
+     ;; Initialize content.xml and kick-off the export process.
+     (let ((output (org-export-as 'odt subtreep visible-only nil ext-plist))
+           (out-buf (find-file-noselect
+                     (concat org-odt-zip-dir "content.xml") t)))
+       (with-current-buffer out-buf (erase-buffer) (insert output))))))
 
 
 ;;;; Convert between OpenDocument and other formats
@@ -4301,12 +4278,13 @@ Return output file's name."
 			     (?d . , (shell-quote-argument out-dir))
 			     (?D . ,(browse-url-file-url out-dir))
 			     (?x . ,extra-options)))))
-    (when (file-exists-p out-file)
-      (delete-file out-file))
+    (org-with-output out-file
+      (when (file-exists-p out-file)
+        (delete-file out-file))
 
-    (message "Executing %s" cmd)
-    (let ((cmd-output (shell-command-to-string cmd)))
-      (message "%s" cmd-output))
+      (message "Executing %s" cmd)
+      (let ((cmd-output (shell-command-to-string cmd)))
+        (message "%s" cmd-output)))
 
     (cond
      ((file-exists-p out-file)

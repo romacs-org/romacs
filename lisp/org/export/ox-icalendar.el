@@ -640,12 +640,13 @@ event, its UID made of UID and the day."
   "Post-process the exported iCalendar FILE.
 Converts line endings to dos-style CRLF as per RFC 5545, then
 runs `org-icalendar-after-save-hook'."
-  (with-temp-buffer
-    (insert-file-contents file)
-    (let ((coding-system-for-write (coding-system-change-eol-conversion
-                                    last-coding-system-used 'dos)))
-      (write-region nil nil file)))
-  (run-hook-with-args 'org-icalendar-after-save-hook file)
+  (org-with-output file
+    (with-temp-buffer
+      (insert-file-contents file)
+      (let ((coding-system-for-write (coding-system-change-eol-conversion
+                                      last-coding-system-used 'dos)))
+        (write-region nil nil file)))
+    (run-hook-with-args 'org-icalendar-after-save-hook file))
   nil)
 
 
@@ -1158,7 +1159,7 @@ external process."
 	    (lambda (results)
 	      (dolist (f results) (org-export-add-to-stack f 'icalendar)))
 	  `(let (output-files)
-	     (dolist (file ',files outputfiles)
+	     (dolist (file ',files output-files)
 	       (with-current-buffer (org-get-agenda-file-buffer file)
 		 (push (expand-file-name (org-icalendar-export-to-ics))
 		       output-files))))))
@@ -1225,7 +1226,7 @@ This function assumes major mode for current buffer is
 	   'icalendar t
 	   '(:ascii-charset utf-8 :ascii-links-to-notes nil
 			    :icalendar-include-todo all))))
-    (with-temp-file file
+    (with-temp-buffer
       (insert
        (org-icalendar--vcalendar
 	org-icalendar-combined-name
@@ -1233,7 +1234,8 @@ This function assumes major mode for current buffer is
 	(or (org-string-nw-p org-icalendar-timezone) (format-time-string "%Z"))
 	org-icalendar-combined-description
 	org-icalendar-ttl
-	contents)))
+	contents))
+      (org-output-write-buffer file 0))
     (org-icalendar--post-process-file file)))
 
 (defun org-icalendar--combine-files (&rest files)
@@ -1244,8 +1246,8 @@ FILES is a list of files to build the calendar from."
   ;; process.
   (let ((org-agenda-new-buffers nil))
     (unwind-protect
-	(progn
-	  (with-temp-file org-icalendar-combined-agenda-file
+	(org-with-output nil
+	  (with-temp-buffer
 	    (insert
 	     (org-icalendar--vcalendar
 	      ;; Name.
@@ -1277,7 +1279,8 @@ FILES is a list of files to build the calendar from."
 	       ;; BBDB anniversaries.
 	       (when (and org-icalendar-include-bbdb-anniversaries
 			  (require 'ol-bbdb nil t))
-		 (with-output-to-string (org-bbdb-anniv-export-ical)))))))
+		 (with-output-to-string (org-bbdb-anniv-export-ical))))))
+            (org-output-write-buffer org-icalendar-combined-agenda-file 0))
 	  (org-icalendar--post-process-file org-icalendar-combined-agenda-file))
       (org-release-buffers org-agenda-new-buffers))))
 
