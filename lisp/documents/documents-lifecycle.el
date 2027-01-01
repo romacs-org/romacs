@@ -757,7 +757,7 @@ Each is (:id :page :label :quote :note :areas :author :version)."
 (defun documents--password (password)
   "Open this document with PASSWORD."
   (setq documents--password password)
-  (documents--open documents--pending))
+  (documents--open (or documents--pending (and documents--pages (documents--place)))))
 
 (provide 'documents-lifecycle)
 ;;; documents-lifecycle.el ends here

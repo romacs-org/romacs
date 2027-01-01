@@ -30,13 +30,13 @@ With DENSE, repeat the word page 100 times on the first page."
   (documents-tests--write file (documents-tests--objects dense) ""))
 
 (defun documents-tests--encrypted (file &optional replacement)
-  "Write a blank page to FILE with password old, or new for REPLACEMENT."
+  "Write five blank pages to FILE with password old, or new for REPLACEMENT."
   ;; IDs and encryption dictionaries from mutool clean -E aes-128 -O owner
   ;; -U old (or new). No external tool or encrypted streams needed at runtime.
   (documents-tests--write
-   file '("<< /Type /Catalog /Version /1.6 /Pages 2 0 R >>"
-          "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
-          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources <<>> >>")
+   file (append '("<< /Type /Catalog /Version /1.6 /Pages 2 0 R >>"
+                  "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 >>")
+                (make-list 5 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources <<>> >>"))
    (apply #'format
           (concat "/ID[<%s><%s>]/Encrypt<</Filter/Standard/R 4/V 4/Length 128/P -4"
                   "/StmF/StdCF/StrF/StdCF/CF<</StdCF<</CFM/AESV2/Length 16>>>>/O<%s>/U<%s>>>")
