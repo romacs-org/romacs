@@ -395,10 +395,16 @@ LaTeX fragments.  Do nothing when current backend is derived from
 LaTeX, according to INFO.
 
 Return updated ELEMENT."
-  (if (and info (org-export-derived-backend-p (plist-get info :back-end) 'latex))
-      ;; Derived from LaTeX, no need to use manual ad-hoc LaTeX
-      ;; parser.
-      element
+  (cond
+   ((and info (org-export-derived-backend-p (plist-get info :back-end) 'latex))
+    element)
+   ;; Plain tooltips do not need an Org parse of every punctuation string.
+   ((and (null info) (consp element)
+         (seq-every-p (lambda (item)
+                        (and (stringp item) (not (string-match-p "[\\\\$]" item))))
+                      element))
+    (list (replace-regexp-in-string "[{}]" "" (apply #'concat element))))
+   (t
     ;; Convert ELEMENT to anonymous when ELEMENT is string.
     ;; Otherwise, we cannot modify ELEMENT by side effect.
     (when (org-element-type-p element 'plain-text)
@@ -418,7 +424,7 @@ Return updated ELEMENT."
       (lambda (str)
         (when (stringp str)
           (org-element-set str (replace-regexp-in-string "[{}]" "" str)))))
-    element))
+    element)))
 
 (defun org-cite-basic--print-entry (entry style &optional info)
   "Format ENTRY according to STYLE string.
@@ -796,8 +802,8 @@ Return chosen style as a string."
 (defun org-cite-basic--candidate (row)
   (let ((text (concat
                (let ((author (string-replace " and " "; " (or (plist-get row :author) ""))))
-                 (if (> (string-width author) org-cite-basic-author-column-end) author
-                   (truncate-string-to-width author org-cite-basic-author-column-end nil ?\s)))
+                 (concat author (make-string (max 0 (- org-cite-basic-author-column-end
+                                                       (string-width author))) ?\s)))
                org-cite-basic-column-separator
                (format "%4s" (or (plist-get row :year) ""))
                org-cite-basic-column-separator

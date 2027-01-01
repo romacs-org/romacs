@@ -160,8 +160,7 @@ fn references_search(cx, file: Value, revision: Value, query: Value, exact: Valu
         let mode = if exact == Value::NIL { fzf::Mode::Fuzzy } else { fzf::Mode::Exact };
         let (query, _) = cx.fzf_query(query, Value::TRUE, mode)?;
         let stop = cx.native_stop();
-        // Avoid waiting on a busy Rayon pool for ordinary bibliographies.
-        let Some(order) = fzf::rank(&query, &corpus, Some(10_000), &|| stop.due()) else {
+        let Some(order) = fzf::rank(&query, &corpus, Some(2000), &|| stop.due()) else {
             cx.native_poll()?;
             return Err(Fault::Error("Bibliography search interrupted".into()));
         };
