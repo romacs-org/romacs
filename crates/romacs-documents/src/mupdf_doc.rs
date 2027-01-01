@@ -7,7 +7,7 @@ use mupdf::pdf::{PdfDocument, PdfObject};
 use mupdf::text_page::SearchHitResponse;
 use mupdf::{Document, DestinationKind, MetadataName, Outline, Page, Point, Quad, TextPage, TextPageFlags};
 
-use crate::geometry::{from_quad, from_rect, union};
+use crate::geometry::{from_quad, from_rect};
 use crate::registry::Source;
 use crate::select::{Glyph, clusters, line_rects};
 use crate::{Error, Heading, Link, Rect, Target, Word};
@@ -215,7 +215,7 @@ pub(crate) fn search(page: &Page, needle: &str) -> Result<Vec<Vec<Rect>>, Error>
     });
     let mut hits = Vec::new();
     text.search_cb(needle, &mut hits, |hits: &mut Vec<_>, quads| {
-        hits.push(expand_hit(quads, &glyphs, &spans));
+        hits.push(expand_hit(quads, &glyphs, &spans, &original));
         SearchHitResponse::ContinueSearch
     })?;
     let hits = hits.into_iter().collect::<Result<Vec<_>, _>>()?;
@@ -281,6 +281,7 @@ fn expand_hit(
     quads: &[Quad],
     glyphs: &[Glyph],
     spans: &[Range<usize>],
+    original: &[Quad],
 ) -> Result<Option<Vec<Rect>>, Error> {
     let invalid = || Error::MuPdf("invalid character tags in search results".into());
     if quads.is_empty() {
@@ -288,30 +289,54 @@ fn expand_hit(
     }
     let mut chosen = Vec::new();
     let mut expanded = false;
-    let mut last = None;
+    let mut last: Option<&Range<usize>> = None;
+    let mut boxes = Vec::new();
     for quad in quads {
         let index = (quad.ul.x / STEP) as usize;
         let span = spans.get(index).ok_or_else(invalid)?;
         if *quad != tag(index) {
             return Err(invalid());
         }
-        if last == Some(span.start) {
+        if last == Some(span) {
             continue;
         }
-        last = Some(span.start);
-        expanded |= span.len() > 1;
-        let mut cluster = glyphs[span.start].clone();
-        for mark in &glyphs[span.start + 1..span.end] {
-            cluster.rect = union(cluster.rect, mark.rect);
+        // At a direction change, reading order can jump over unmatched words.
+        if let Some(previous) = last
+            && separated(&original[previous.clone()], &original[span.clone()])
+        {
+            boxes.extend(line_rects(&chosen));
+            chosen.clear();
         }
-        chosen.push(cluster);
+        last = Some(span);
+        expanded |= span.len() > 1;
+        chosen.extend_from_slice(&glyphs[span.clone()]);
     }
-    // Reading order can jump over unmatched text at a direction change.
-    let touching = |a: &Glyph, b: &Glyph| {
-        let [left, top, right, bottom] = a.rect;
-        left <= b.rect[2] && right >= b.rect[0] && top <= b.rect[3] && bottom >= b.rect[1]
+    if !expanded && quads.len() > 1 {
+        return Ok(None);
+    }
+    boxes.extend(line_rects(&chosen));
+    Ok(Some(boxes))
+}
+
+/// Measure the gap along the baseline, in either reading direction. Allow
+/// half the incoming letter's height for spacing, even on a rotated page.
+fn separated(previous: &[Quad], next: &[Quad]) -> bool {
+    let base = &next[0];
+    let height = base.ll - base.ul;
+    let axis = if base.ur == base.ul {
+        Point::new(height.y, -height.x).unit()
+    } else {
+        (base.ur - base.ul).unit()
     };
-    Ok((expanded || quads.len() == 1).then(|| chosen.chunk_by(touching).flat_map(line_rects).collect()))
+    let extent = |cluster: &[Quad]| {
+        cluster.iter()
+            .flat_map(|q| [q.ul, q.ur, q.ll, q.lr])
+            .map(|p| p.x * axis.x + p.y * axis.y)
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)))
+    };
+    let (start, end) = extent(previous);
+    let (next_start, next_end) = extent(next);
+    (next_start - end).max(start - next_end) > height.length() * 0.5
 }
 
 /// The page's characters in reading order, each tagged with its line.

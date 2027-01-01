@@ -294,6 +294,15 @@ fn a_search_cluster_stops_before_a_mark_on_the_next_line() {
 }
 
 #[test]
+fn letter_spacing_keeps_a_marked_word_in_one_box() {
+    // Ten-point letters with two points of extra advance between clusters.
+    let body = "(CD) Tj 12 0 Td (Q) Tj 12 0 Td (Q) Tj";
+    for (name, turn) in [("spaced", false), ("spaced-turned", true)] {
+        assert_eq!(search_sample(name, body, turn, "q́xx"), [(60., 94.)]);
+    }
+}
+
+#[test]
 fn a_marked_hit_skips_intervening_rtl_letters() {
     // Visual order q́בראש, reading order q́שארב.
     let hits = sample_hits("bidi", "(CDGIKL) Tj", false, "q́שא");
