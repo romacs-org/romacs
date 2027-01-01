@@ -3,6 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
 (require 'cl-lib)
+(require 'romacs-agent-test-state)
 (require 'romacs-mcp)
 
 (let ((romacs-mcp-call-function romacs-mcp-call-function)
@@ -99,6 +100,19 @@
             (romacs-agent-composer-mode)
             (should-not display-line-numbers)))
       (unless was (global-display-line-numbers-mode -1)))))
+
+(ert-deftest romacs-agent-composer-long-draft-fills-the-window ()
+  "A paste beyond the visible rows leaves the last line at the foot."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-agent-composer-mode)
+      (dotimes (_ (* 3 (window-body-height))) (insert "line\n"))
+      (insert "end")
+      (let ((noninteractive nil)) (redisplay t))
+      (should (eobp))
+      (should (= (count-screen-lines (window-start) (point-max))
+                 (window-body-height))))))
 
 (ert-deftest romacs-agent-composer-fit-shows-a-fitting-draft-from-its-top ()
   (let* ((chat (generate-new-buffer " *test-fc-top*"))

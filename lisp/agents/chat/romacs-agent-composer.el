@@ -323,6 +323,12 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
 
 (autoload 'romacs-markdown-insert-link "romacs-markdown-links" nil t)
 
+(defun romacs-agent-composer-end ()
+  "Go to the end of the draft, keeping its last line at the bottom."
+  (interactive nil romacs-agent-composer-mode)
+  (call-interactively #'end-of-buffer)
+  (when (eobp) (recenter -1)))
+
 (defvar-keymap romacs-agent-composer-mode-map
   :doc "Keys of the floating agent composer."
   :parent romacs-floater-text-mouse-map
@@ -331,6 +337,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
   "C-j" #'newline "<escape>" #'romacs-agent-composer-dismiss
   "C-g" #'romacs-agent-composer-quit
   "DEL" #'romacs-agent-log-attach-delete-backward
+  "<remap> <end-of-buffer>" #'romacs-agent-composer-end
   "<remap> <yank>" #'romacs-agent-log-attach-yank
   "<remap> <other-window>" #'romacs-agent-composer-other-window
   ;; The last bound is the one a hint names.
@@ -345,6 +352,13 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
   "M-p" #'romacs-agent-composer-history-previous
   "M-n" #'romacs-agent-composer-history-next)
 
+(defun romacs-agent-composer--refill ()
+  "Let redisplay fill a resized composer up to the end of the draft."
+  (let* ((frame (romacs-input-session-frame (romacs-input-buffer-session)))
+         (window (frame-root-window frame)))
+    (when (= (window-point window) (point-max))
+      (set-window-start window (point-min) t))))
+
 (define-derived-mode romacs-agent-composer-mode fundamental-mode "Compose"
   "Major mode for a chat's floating glass composer."
   (buffer-enable-undo)
@@ -354,6 +368,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
                 (when (buffer-live-p romacs-agent-composer--chat)
                   (with-current-buffer romacs-agent-composer--chat (romacs-agent-link-here))))
               truncate-lines nil word-wrap t nobreak-char-display nil
+              scroll-conservatively 101 scroll-margin 0
               cursor-type '(bar . 2)
               left-margin-width 1
               right-margin-width 1
@@ -362,6 +377,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
   (romacs-layer-wrap-words (current-buffer))
   (display-line-numbers-mode -1)
   (romacs-agent-composer-tray-setup)
+  (add-hook 'romacs-input-after-fit-hook #'romacs-agent-composer--refill nil t)
   (romacs-agent-log-attach-setup
    ;; Fitted anew, the composer draws what floats on top of it.
    (lambda ()
