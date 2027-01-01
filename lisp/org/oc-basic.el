@@ -69,20 +69,13 @@
 (require 'org-macs)
 (org-assert-version)
 
-(require 'json)
+(require 'references)
 (require 'map)
 (require 'oc)
 (require 'seq)
 
-(defvar bibtex-expand-strings)
-(defvar bibtex-sort-ignore-string-entries)
-(defvar bibtex-string-files)
-
-(declare-function bibtex-map-entries "bibtex" (fun))
-(declare-function bibtex-parse-entry "bibtex" (&optional content keep-opt-alt))
 (declare-function bibtex-search-entry "bibtex" (key &optional global start display))
 (declare-function bibtex-set-dialect "bibtex" (&optional dialect local))
-(declare-function bibtex-validate "bibtex" (&optional test-thoroughly))
 
 (declare-function org-open-at-point "org" (&optional arg))
 (declare-function org-open-file "org" (path &optional in-emacs line search))
@@ -155,9 +148,8 @@ When nil, use multiple `completing-read' prompts.  When set to a string,
 it should be a regexp to be used as `crm-separator' (which see).  The
 regexp string can carry the text properties `separator', which if
 present `completing-read-multiple' will show as part of the prompt.
-When set to symbol `dynamic', use \";;...\" as a separator with the
-number of \";\" sufficient so that none of the completion candidates
-contain the separator."
+When set to symbol `dynamic', separate with double semicolons and
+space semicolons in the displayed fields apart."
   :group 'org-cite
   :package-version '(Org . "9.8")
   :type
@@ -168,7 +160,7 @@ contain the separator."
      (propertize "[ \t]*;;[ \t]*" 'separator ";;"))
     (const
      :tag
-     "Dynamically compute \";\"+ with the needed length."
+     "Space semicolons in candidates apart and use \";;\"."
      dynamic)
     (string :tag "Custom regexp for the separator.")
     (const :tag "Prompt multiple times." nil))
@@ -176,177 +168,54 @@ contain the separator."
 
 
 ;;; Internal variables
-(defvar org-cite-basic--bibliography-cache nil
-  "Cache for parsed bibliography files.
+(defvar-local org-cite-basic--discovery nil)
+(defvar-local org-cite-basic--timer nil)
+(defvar-local org-cite-basic--published 'unread)
 
-This is an association list following the pattern:
+(defun org-cite-basic--discovered-p ()
+  (and (equal (car org-cite-basic--discovery) (buffer-chars-modified-tick))
+       (equal (cadr org-cite-basic--discovery) org-cite-global-bibliography)))
 
-  (FILE-ID . ENTRIES)
+(defun org-cite-basic--files ()
+  ;; SETUPFILE discovery can itself read files.  Keep it off fontification.
+  (unless (org-cite-basic--discovered-p)
+    (setq org-cite-basic--discovery
+          (list (buffer-chars-modified-tick) org-cite-global-bibliography
+                (org-cite-list-bibliography-files))))
+  (nth 2 org-cite-basic--discovery))
 
-FILE-ID is a cons cell (FILE . HASH), with FILE being the absolute file name of
-the bibliography file, and HASH a hash of its contents.
+(defun org-cite-basic--tables (sources &optional keys)
+  (mapcar (lambda (source)
+            (let ((table (make-hash-table :test #'equal)))
+              (dolist (key (or keys (references-keys source)))
+                (when-let* ((entry (references-lookup source key t))) (puthash key entry table)))
+              (cons (car source) table)))
+          sources))
 
-ENTRIES is a hash table with citation references as keys and fields alist as
-values.")
+(defun org-cite-basic--sources (&optional info)
+  "Keep the cited entries for this export even if a file changes later."
+  (cond
+   ((plist-member info :cite-basic/bibliography) (plist-get info :cite-basic/bibliography))
+   ((plist-member info :cite-basic/sources) (plist-get info :cite-basic/sources))
+   ((not info) (nreverse (references-open (org-cite-basic--files))))
+   (t
+    (let* ((sources (org-cite-basic--sources))
+           (keys (org-cite-list-keys info))
+           (available (seq-remove (lambda (s) (plist-get (cdr s) :error)) sources))
+           (copy (and keys (org-cite-basic--tables available keys))))
+      (plist-put info :cite-basic/sources copy)
+      (dolist (s sources)
+        (when-let* ((issue (or (plist-get (cdr s) :error)
+                               (and (plist-get (cdr s) :damaged) "Check bibliography encoding"))))
+          (message "%s: %s" (car s) issue)))
+      copy))))
 
-(defvar org-cite-basic--completion-cache (make-hash-table :test #'equal)
-  "Cache for key completion table.
-
-This is an a hash-table.")
-
-
-;;; Internal functions
-(defun org-cite-basic--parse-json ()
-  "Parse JSON entries in the current buffer.
-Return a hash table with citation references as keys and fields alist as values."
-  (let ((entries (make-hash-table :test #'equal)))
-    (let ((json-array-type 'list)
-          (json-key-type 'symbol))
-      (dolist (item (json-read))
-        (puthash (cdr (assq 'id item))
-                 (mapcar (pcase-lambda (`(,field . ,value))
-                           (pcase field
-                             ((or 'author 'editor)
-                              ;; Author and editors are arrays of
-                              ;; objects, each of them designing a
-                              ;; person.  These objects may contain
-                              ;; multiple properties, but for this
-                              ;; basic processor, we'll focus on
-                              ;; `given' and `family'.
-                              ;;
-                              ;; For compatibility with BibTeX, add
-                              ;; "and" between authors and editors.
-                              (cons field
-                                    (mapconcat
-                                     (lambda (alist)
-                                       (concat (alist-get 'family alist)
-                                               " "
-                                               (alist-get 'given alist)))
-                                     value
-                                     " and ")))
-                             ('issued
-                              ;; Date are expressed as an array
-                              ;; (`date-parts') or a "string (`raw'
-                              ;; or `literal'). In both cases,
-                              ;; extract the year and associate it
-                              ;; to `year' field, for compatibility
-                              ;; with BibTeX format.
-                              (let ((date (or (alist-get 'date-parts value)
-                                              (alist-get 'literal value)
-                                              (alist-get 'raw value))))
-                                (cons 'year
-                                      (cond
-                                       ((consp date)
-                                         (let ((year (caar date)))
-                                           (cond
-                                             ((numberp year) (number-to-string year))
-                                             ((stringp year) year)
-                                             (t
-                                               (error
-                                                 "First element of CSL-JSON date-parts should be a number or string, got %s: %S"
-                                                 (type-of year) year)))))
-                                       ((stringp date)
-                                        (replace-regexp-in-string
-                                          (rx
-                                            (minimal-match (zero-or-more anything))
-                                            (group-n 1 (repeat 4 digit))
-                                            (zero-or-more anything))
-                                          (rx (backref 1))
-                                          date))
-                                       (t
-                                        (error "Unknown CSL-JSON date format: %S"
-                                               value))))))
-                             (_
-                              (cons field value))))
-                         item)
-                 entries))
-      entries)))
-
-(defun org-cite-basic--parse-bibtex (dialect)
-  "Parse BibTeX entries in the current buffer.
-DIALECT is the BibTeX dialect used.  See `bibtex-dialect'.
-Return a hash table with citation references as keys and fields alist as values."
-  (require 'bibtex)
-  (let ((entries (make-hash-table :test #'equal))
-        (bibtex-sort-ignore-string-entries t))
-    (bibtex-set-dialect dialect t)
-    ;; Throw an error if bibliography is malformed.
-    (unless (bibtex-validate)
-      (user-error "Malformed bibliography at %S"
-                  (or (buffer-file-name) (current-buffer))))
-    (bibtex-map-entries
-     (lambda (key &rest _)
-       ;; Normalize entries: field names are turned into symbols
-       ;; including special "=key=" and "=type=", and consecutive
-       ;; white spaces are removed from values.
-       (puthash key
-                (mapcar
-                 (pcase-lambda (`(,field . ,value))
-                   (pcase field
-                     ("=key=" (cons 'id key))
-                     ("=type=" (cons 'type value))
-                     (_
-                      (cons
-                       (intern (downcase field))
-                       (replace-regexp-in-string "[ \t\n]+" " " value)))))
-                 ;; Parse, substituting the @string replacements.
-                 ;; See Emacs bug#56475 discussion.
-                 (let ((bibtex-string-files `(,(buffer-file-name)))
-                       (bibtex-expand-strings t))
-                   (bibtex-parse-entry t)))
-                entries)))
-    entries))
-
-(defvar org-cite-basic--file-id-cache nil
-  "Hash table linking files to their hash.")
 (defun org-cite-basic--parse-bibliography (&optional info)
-  "List all entries available in the buffer.
-
-Each association follows the pattern
-
-  (FILE . ENTRIES)
-
-where FILE is the absolute file name of the BibTeX file, and ENTRIES is a hash
-table where keys are references and values are association lists between fields,
-as symbols, and values as strings or nil.
-
-Optional argument INFO is the export state, as a property list."
-  (unless (hash-table-p org-cite-basic--file-id-cache)
-    (setq org-cite-basic--file-id-cache (make-hash-table :test #'equal)))
-  (if (plist-member info :cite-basic/bibliography)
-      (plist-get info :cite-basic/bibliography)
-    (let ((results nil))
-      (dolist (file (org-cite-list-bibliography-files))
-        ;; Follow symlinks, to look into modification time of the
-        ;; actual file, not its symlink.
-        (setq file (file-truename file))
-        (when (file-readable-p file)
-          (with-temp-buffer
-            (when (or (org-file-has-changed-p file)
-                      (not (gethash file org-cite-basic--file-id-cache)))
-              (insert-file-contents file)
-              (set-visited-file-name file t)
-              (puthash file (org-buffer-hash) org-cite-basic--file-id-cache))
-            (condition-case nil
-                (unwind-protect
-	            (let* ((file-id (cons file (gethash file org-cite-basic--file-id-cache)))
-                           (entries
-                            (or (cdr (assoc file-id org-cite-basic--bibliography-cache))
-                                (let ((table
-                                       (pcase (file-name-extension file)
-                                         ("json" (org-cite-basic--parse-json))
-                                         ("bib" (org-cite-basic--parse-bibtex 'biblatex))
-                                         ("bibtex" (org-cite-basic--parse-bibtex 'BibTeX))
-                                         (ext
-                                          (user-error "Unknown bibliography extension: %S"
-                                                      ext)))))
-                                  (push (cons file-id table) org-cite-basic--bibliography-cache)
-                                  table))))
-                      (push (cons file entries) results))
-                  (set-visited-file-name nil t))
-              (error (setq org-cite-basic--file-id-cache nil))))))
-      (when info (plist-put info :cite-basic/bibliography results))
-      results)))
+  "Return (FILE . TABLE) associations for callers requesting all entries."
+  (if (plist-member info :cite-basic/bibliography) (plist-get info :cite-basic/bibliography)
+    (let ((tables (org-cite-basic--tables (org-cite-basic--sources))))
+      (when info (plist-put info :cite-basic/bibliography tables))
+      tables)))
 
 (defun org-cite-basic--sorted-key-numbers (info)
   "Return cached hash table mapping cited keys to 1-based sorted ordinals.
@@ -354,7 +223,7 @@ Validated on INFO against citations, `org-cite-basic-sorting-field', and
 the parsed bibliography."
   (let* ((citations (org-cite-list-citations info))
          (field org-cite-basic-sorting-field)
-         (bib (org-cite-basic--parse-bibliography info))
+         (bib (org-cite-basic--sources info))
          (cached (and info (plist-get info :cite-basic/key-number-cache))))
     (if (and cached
              (eq (aref cached 0) citations)
@@ -381,20 +250,10 @@ INFO is the export state, as a property list."
                (org-cite-basic--sorted-key-numbers info))
     (org-cite-key-number key info)))
 
-(defun org-cite-basic--all-keys ()
-  "List all keys available in current bibliography."
-  (seq-mapcat (pcase-lambda (`(,_ . ,entries))
-                (map-keys entries))
-              (org-cite-basic--parse-bibliography)))
-
 (defun org-cite-basic--get-entry (key &optional info)
-  "Return BibTeX entry for KEY, as an association list.
-When non-nil, INFO is the export state, as a property list."
-  (catch :found
-    (pcase-dolist (`(,_ . ,entries) (org-cite-basic--parse-bibliography info))
-      (let ((entry (gethash key entries)))
-        (when entry (throw :found entry))))
-    nil))
+  "Return the entry for KEY in export state INFO or this buffer."
+  (seq-some (lambda (source) (references-lookup source key t))
+            (org-cite-basic--sources info)))
 
 (defun org-cite-basic--get-field (field entry-or-key &optional info raw)
   "Return FIELD value for ENTRY-OR-KEY, or nil.
@@ -423,6 +282,7 @@ Throw an error if the field value is non-string and non-nil."
       (error "Non-string bibliography field value: %S" value))
     (if (and value
              (not raw)
+             info
              (org-export-derived-backend-p (plist-get info :back-end) 'latex))
         (org-export-raw-string value)
       value)))
@@ -540,10 +400,16 @@ LaTeX fragments.  Do nothing when current backend is derived from
 LaTeX, according to INFO.
 
 Return updated ELEMENT."
-  (if (org-export-derived-backend-p (plist-get info :back-end) 'latex)
-      ;; Derived from LaTeX, no need to use manual ad-hoc LaTeX
-      ;; parser.
-      element
+  (cond
+   ((and info (org-export-derived-backend-p (plist-get info :back-end) 'latex))
+    element)
+   ;; Plain tooltips do not need an Org parse of every punctuation string.
+   ((and (null info) (consp element)
+         (seq-every-p (lambda (item)
+                        (and (stringp item) (not (string-match-p "[\\\\$]" item))))
+                      element))
+    (list (replace-regexp-in-string "[{}]" "" (apply #'concat element))))
+   (t
     ;; Convert ELEMENT to anonymous when ELEMENT is string.
     ;; Otherwise, we cannot modify ELEMENT by side effect.
     (when (org-element-type-p element 'plain-text)
@@ -563,7 +429,7 @@ Return updated ELEMENT."
       (lambda (str)
         (when (stringp str)
           (org-element-set str (replace-regexp-in-string "[{}]" "" str)))))
-    element))
+    element)))
 
 (defun org-cite-basic--print-entry (entry style &optional info)
   "Format ENTRY according to STYLE string.
@@ -637,6 +503,7 @@ substitutes for the unknown key.  Finally, it may be the symbol
 
 (defun org-cite-basic--activate-unknown-key (beg end key keys)
   "Fontify unknown citation KEY between BEG and END using known KEYS."
+  (remove-text-properties beg end '(help-echo nil))
   (add-face-text-property beg end 'error)
   (let ((close-keys (org-cite-basic--close-keys key keys)))
     (when close-keys
@@ -647,45 +514,64 @@ substitutes for the unknown key.  Finally, it may be the symbol
     ;; the current one.  Otherwise, call `org-cite-insert'.
     (org-cite-basic--set-keymap beg end (or close-keys 'all))))
 
+(defun org-cite-basic--schedule (&optional mode)
+  (unless org-cite-basic--timer
+    (setq org-cite-basic--timer
+          (run-at-time 0.02 nil #'org-cite-basic--refresh (current-buffer) mode))))
+
+(defun org-cite-basic--refresh (buffer &optional mode)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq org-cite-basic--timer nil)
+      (when (derived-mode-p 'org-mode)
+        (let* ((sources (references-open (org-cite-basic--files) (or mode 'poll)))
+               (revisions (references-revisions sources)))
+          (cond
+           ((references-pending-p sources) (org-cite-basic--schedule))
+           ((not (equal org-cite-basic--published revisions))
+            (setq org-cite-basic--published revisions)
+            (font-lock-flush))))))))
+
+(defun org-cite-basic--activate-known (beg end entry)
+  (add-face-text-property beg end 'org-cite-key)
+  (put-text-property beg end 'help-echo
+                     (org-element-interpret-data
+                      (org-cite-basic--print-entry entry "plain")))
+  (org-cite-basic--set-keymap beg end nil))
+
 (defun org-cite-basic-activate (citation)
-  "Set various text properties on CITATION object.
-
-Fontify whole citation with `org-cite' face.  Fontify key with `error' face
-when it does not belong to known keys.  Otherwise, use `org-cite-key' face.
-
-Moreover, when mouse is on a known key, display the corresponding bibliography.
-On a wrong key, suggest a list of possible keys, and offer to substitute one of
-them with a mouse click."
-  (pcase-let ((`(,beg . ,end) (org-cite-boundaries citation))
-              (bib-info (list :cite-basic/bibliography
-                              (org-cite-basic--parse-bibliography)))
-              (all-keys nil)
-              (all-keys-ready nil))
+  "Fontify CITATION from published entries without waiting for a file."
+  (pcase-let* ((`(,beg . ,end) (org-cite-boundaries citation))
+               (files (nth 2 org-cite-basic--discovery))
+               (sources (nreverse (references-open files 'cached)))
+               (reading (references-pending-p sources))
+               (unread (seq-some (lambda (s) (plist-get (cdr s) :unread)) sources))
+               (pending (or (not org-cite-basic--discovery)
+                            (seq-some (lambda (s) (and (plist-get (cdr s) :pending)
+                                                       (zerop (plist-get (cdr s) :revision))))
+                                      sources)))
+               (info (list :cite-basic/sources sources)))
+    (when (or reading (not (org-cite-basic--discovered-p)))
+      (org-cite-basic--schedule 'refresh))
     (put-text-property beg end 'font-lock-multiline t)
     (add-face-text-property beg end 'org-cite)
     (dolist (reference (org-cite-get-references citation))
       (pcase-let* ((`(,beg . ,end) (org-cite-key-boundaries reference))
                    (key (org-element-property :key reference))
-                   (entry (org-cite-basic--get-entry key bib-info)))
-        ;; Highlight key on mouse over.
-        (put-text-property beg end
-                           'mouse-face
-                           org-cite-basic-mouse-over-key-face)
-        (if entry
-            ;; Activate a correct key.  Face is `org-cite-key' and
-            ;; `help-echo' displays bibliography entry, for reference.
-            ;; <mouse-1> calls `org-open-at-point'.
-            (let ((bibliography-entry
-                   (org-element-interpret-data
-                    (org-cite-basic--print-entry entry "plain"))))
-              (add-face-text-property beg end 'org-cite-key)
-              (put-text-property beg end 'help-echo bibliography-entry)
-              (org-cite-basic--set-keymap beg end nil))
-          ;; Activate a wrong key lazily computing known keys for suggestions.
-          (unless all-keys-ready
-            (setq all-keys (org-cite-basic--all-keys)
-                  all-keys-ready t))
-          (org-cite-basic--activate-unknown-key beg end key all-keys))))))
+                   (entry (org-cite-basic--get-entry key info)))
+        (put-text-property beg end 'mouse-face org-cite-basic-mouse-over-key-face)
+        (cond
+         (entry (org-cite-basic--activate-known beg end entry))
+         (pending
+          (setq org-cite-basic--published 'unread)
+          (put-text-property beg end 'help-echo "Bibliography pending"))
+         (unread
+          (put-text-property beg end 'help-echo "Not read yet: complete or export to read it"))
+         (t
+          (let ((keys (seq-mapcat (lambda (source)
+                                    (references-keys source key org-cite-basic-max-key-distance))
+                                  sources)))
+            (org-cite-basic--activate-unknown-key beg end key keys))))))))
 
 
 ;;; "Export" capability
@@ -883,9 +769,8 @@ present in the citation."
                (or (completing-read "Select citation key: " keys nil t)
                    (user-error "Aborted"))))))
          (file
-          (pcase (seq-find (pcase-lambda (`(,_ . ,entries))
-                             (gethash key entries))
-                           (org-cite-basic--parse-bibliography))
+          (pcase (seq-find (lambda (source) (references-lookup source key t))
+                           (org-cite-basic--sources))
             (`(,f . ,_) f)
             (_  (user-error "Cannot find citation key: %S" key)))))
     (org-open-file file '(4))
@@ -915,63 +800,72 @@ Return chosen style as a string."
       (`(,style) style)
       (_ (completing-read "Style (\"\" for default): " styles nil t)))))
 
+(defvar romacs-completion--query)
+
+(defun org-cite-basic--candidate (row)
+  (let* ((key (plist-get row :key))
+         (author (or (plist-get row :author) ""))
+         (pad (max 0 (- org-cite-basic-author-column-end (string-width author))))
+         (text (concat author (make-string pad ?\s) org-cite-basic-column-separator
+                       (format "%4s" (or (plist-get row :year) ""))
+                       org-cite-basic-column-separator (plist-get row :title))))
+    (when (eq org-cite-basic-complete-key-crm-separator 'dynamic)
+      (setq text (replace-regexp-in-string ";+" "; " text)))
+    (concat text "  [" key "]")))
+
+(defun org-cite-basic--choice (choice)
+  (cond ((string-match "  \\[\\(.+\\)\\]\\'" choice)
+         (match-string 1 choice))
+        ((org-string-nw-p choice) choice)))
+
+(defun org-cite-basic--annotate (matches)
+  ;; fzf scores the table's answer again.  A long title must not demote
+  ;; an exact key, so show the other columns as its annotation.
+  (let ((key (bound-and-true-p romacs-completion--query)))
+    (if (and key matches (equal key (org-cite-basic--choice (car matches))))
+        (let ((info (string-remove-suffix (concat "  [" key "]") (car matches))))
+          (cons (propertize key 'org-cite-annotation (concat "  " info)) (cdr matches)))
+      matches)))
+
 (defun org-cite-basic--key-completion-table ()
-  "Return completion table for cite keys, as a hash table.
-
-In this hash table, keys are a strings with author, date, and
-title of the reference.  Values are the cite keys.
-
-Return nil if there are no bibliography files or no entries."
-  ;; Populate bibliography cache.
-  (let ((entries (org-cite-basic--parse-bibliography)))
-    (cond
-     ((null entries) nil)               ;no bibliography files
-     ((gethash entries org-cite-basic--completion-cache)
-      org-cite-basic--completion-cache)
-     (t
-      (clrhash org-cite-basic--completion-cache)
-      (dolist (key (org-cite-basic--all-keys))
-        (let* ((entry (org-cite-basic--get-entry
-                       key
-                       ;; Supply pre-calculated bibliography to avoid
-                       ;; performance degradation.
-                       (list :cite-basic/bibliography entries)))
-               (completion
-                (concat
-                 (let ((author (org-cite-basic--get-author entry nil 'raw)))
-                   (if author
-                       (truncate-string-to-width
-                        (replace-regexp-in-string " and " "; " author)
-                        org-cite-basic-author-column-end nil ?\s)
-                     (make-string org-cite-basic-author-column-end ?\s)))
-                 org-cite-basic-column-separator
-                 (let ((date (org-cite-basic--get-year entry nil 'no-suffix)))
-                   (format "%4s" (or date "")))
-                 org-cite-basic-column-separator
-                 (org-cite-basic--get-field 'title entry nil 'raw))))
-          (puthash completion key org-cite-basic--completion-cache)))
-      (unless (map-empty-p org-cite-basic--completion-cache) ;no key
-        (puthash entries t org-cite-basic--completion-cache)
-        org-cite-basic--completion-cache)))))
-
-(defun org-cite-basic--complete-key-dynamic-crm-separator
-    (completion-candidates separator)
-  "Return a repeated version of SEPARATOR as needed.
-The number of appeared SEPARATORs in the returned string is sufficient
-so that none of COMPLETION-CANDIDATES contains it.  SEPARATOR should be
-a literal string."
-  (let* ((dyn-sep separator)
-         (consecutive-sep-regexp
-          (format "%s+" (regexp-opt (list separator)))))
-    (with-temp-buffer
-      (dolist (cand completion-candidates)
-        (when (stringp cand)
-          (insert cand "\n")))
-      (goto-char (point-min))
-      (while (re-search-forward consecutive-sep-regexp nil t)
-        (while (<= (length dyn-sep) (length (match-string 0)))
-          (setq dyn-sep (concat dyn-sep separator)))))
-    dyn-sep))
+  "Return a dynamic table of matching rows, including keys for tied titles."
+  (let ((revisions (references-revisions (references-prepare (org-cite-basic--sources)))) input last matches)
+    (when revisions
+      (lambda (text pred action)
+        ;; Flex and substring send the input with their boundaries request.
+        ;; fzf supplies it separately and asks for an empty prefix.
+        (cond
+         ((eq action 'metadata)
+          `(metadata (annotation-function . ,(lambda (s) (get-text-property 0 'org-cite-annotation s)))))
+         ((eq (car-safe action) 'boundaries)
+          (setq input (concat text (cdr action))) nil)
+         (t
+          (let* ((query (or (org-string-nw-p (bound-and-true-p romacs-completion--query))
+                            (org-string-nw-p text) input text))
+                 (exact (and completion-regexp-list t))
+                 (sources (references-current revisions t))
+                 (current (references-revisions sources))
+                 (request (list query exact current))
+                 (key (and (memq action '(nil lambda)) (org-cite-basic--choice text))))
+            (setq input nil revisions current)
+            ;; A selected label is literal even with fzf punctuation.
+            ;; A bare key may still have longer matches on TAB.
+            (if (and key (or action (not (equal text key)))
+                     (or (not pred) (funcall pred text))
+                     (seq-some (lambda (s) (references-lookup s key)) sources))
+                t
+              (unless (equal request last)
+                (setq sources (references-prepare sources)
+                      revisions (references-revisions sources)
+                      matches (mapcar #'org-cite-basic--candidate (references-matches sources query exact))
+                      last (list query exact revisions)))
+              (cond
+               ((eq action t) (all-completions "" (org-cite-basic--annotate matches) pred))
+               (action (complete-with-action action matches text pred))
+               (t (let ((choices (all-completions "" matches pred)))
+                    (cond ((cdr choices) text)
+                          ((and choices (equal key (org-cite-basic--choice (car choices)))) t)
+                          (t (car choices))))))))))))))
 
 (defvar crm-separator) ; defined in crm.el
 
@@ -995,19 +889,10 @@ keys, until one of them is nil.  Then return the list of
 reference strings selected.
 
 Raise an error when no bibliography is set in the buffer."
-  (let* ((table
-          (or (org-cite-basic--key-completion-table)
-              (user-error "No bibliography set")))
-         (prompt-single
-          (lambda (text) (completing-read text table nil t)))
-         (choice-to-citation
-          (lambda (choice)
-            (let ((key (gethash choice table)))
-              (org-string-nw-p key)))))
+  (let ((table (or (org-cite-basic--key-completion-table)
+                   (user-error "No bibliography set"))))
     (cond
-     ((null multiple)
-      (funcall choice-to-citation
-               (completing-read "Key: " table nil t)))
+     ((null multiple) (org-cite-basic--choice (completing-read "Key: " table nil t)))
      (org-cite-basic-complete-key-crm-separator
       (let*
           ((crm-separator
@@ -1015,21 +900,10 @@ Raise an error when no bibliography is set in the buffer."
               ((pred stringp)
                org-cite-basic-complete-key-crm-separator)
               (`dynamic
-               (let
-                   ((repeated-sep
-                     (regexp-quote
-                      (org-cite-basic--complete-key-dynamic-crm-separator
-                       (hash-table-keys table) ";"))))
-                 (propertize (format "[ \t]*%s[ \t]*" repeated-sep)
-                             'separator
-                             repeated-sep)))))
+               (propertize "[ \t]*;;[ \t]*" 'separator ";;"))))
            (prompt (org-cite-basic--crm-indicate-prompt "Keys: ")))
-        ;; FIXME: Use `seq-keep' after we drop Emacs 28 support.
-        (delq
-         nil
-         (seq-map
-          choice-to-citation
-          (completing-read-multiple prompt table nil t)))))
+        (delq nil (mapcar #'org-cite-basic--choice
+                          (completing-read-multiple prompt table nil t)))))
      (t
       (let* ((keys nil)
              (build-prompt
@@ -1038,11 +912,11 @@ Raise an error when no bibliography is set in the buffer."
                     (format "Key (empty input exits) %s: "
                             (mapconcat #'identity (reverse keys) ";"))
                   "Key (empty input exits): "))))
-        (let ((key (funcall prompt-single (funcall build-prompt))))
+        (let ((key (completing-read (funcall build-prompt) table nil t)))
           (while (org-string-nw-p key)
-            (push (gethash key table) keys)
+            (push (org-cite-basic--choice key) keys)
             (setq key
-                  (funcall prompt-single (funcall build-prompt)))))
+                  (completing-read (funcall build-prompt) table nil t))))
         keys)))))
 
 
