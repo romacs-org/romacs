@@ -146,6 +146,16 @@ fn a_collection_changes_no_recorded_display() {
     replay_stressed(include_str!("pre_redisplay.el"), include_str!("pre_redisplay.gnu"), 30, 100);
 }
 
+/// A session whose `end-of-buffer` leaves the two rows below the end that the
+/// recordings have. Romacs's own leaves none under `scroll-conservatively`
+/// over 100 (`romacs-input-long-draft-fills-the-window` tests that). These
+/// replays test what the paint and later commands make of the start it chose.
+fn recorded_session() -> Session {
+    let mut s = session();
+    eval(&mut s, "(advice-add 'end-of-buffer :around (lambda (end &rest args) (let ((scroll-conservatively 0)) (apply end args))))");
+    s
+}
+
 /// Replay PROBE's forms, painting at each `pv-step`, against GNU's
 /// ANSWERS; at least LEAST steps run.
 fn replay(probe: &str, answers: &str, least: usize) { replay_stressed(probe, answers, least, 0) }
@@ -174,11 +184,11 @@ fn margin_step(s: &mut Session, line: &str) -> String {
 /// `replay` collecting at every `STRESS`th Lisp entry.
 fn replay_stressed(probe: &str, answers: &str, least: usize, stress: u32) {
     assert_eq!(forms(probe).count(), forms(answers).count(), "the .gnu answers are stale: rerun child_frames_oracle.py --probe");
-    let mut s = session();
+    let mut s = recorded_session();
     if stress != 0 { s.vm.set_gc_stress(stress); }
     let (mut sequence, mut prev, mut mismatches, mut invariant, mut steps) = ("", "", vec![], vec![], 0);
     let mut gnu = forms(answers);
-    let mut margin = probe.contains(NUMBERS).then(session);
+    let mut margin = probe.contains(NUMBERS).then(recorded_session);
     let mut numbered = false;
     for line in probe.lines().filter(|line| !line.is_empty()) {
         if let Some(name) = line.strip_prefix(";; ").filter(|name| !name.contains(' ')) { sequence = name; prev = ""; continue; }
