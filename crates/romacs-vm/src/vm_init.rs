@@ -85,6 +85,7 @@ impl Vm {
             sqlite_open: crate::sqlite::Open::default(),
             agent_draft_jobs: crate::worker_jobs::JobTickets::default(),
             fsrs_jobs: crate::worker_jobs::JobTickets::default(),
+            references: prim::prims::references::References::default(),
             scan_ids: crate::syntax_index::ScanIds::default(),
             variable_redirects: Vec::new(),
             forwarded: forwarded::Forwarded::default(),

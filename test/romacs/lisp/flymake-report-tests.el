@@ -121,7 +121,17 @@
                    nil)))
         (funcall old (list away)))
       (should (equal '("new") (flymake-report-tests--texts)))
-      (should-not (romacs-problems-elsewhere)))))
+      (should-not (memq away (romacs-problems-found 'flymake-report-tests--backend))))))
+
+(ert-deftest flymake-report-stale-panic ()
+  "An older run cannot disable the same checker's current run."
+  (flymake-report-tests--with "one"
+    (let ((old flymake-report-tests--report))
+      (flymake-start)
+      (funcall old :panic :explanation "superseded")
+      (flymake-report-tests--say '((1 4 :warning "current")))
+      (should (equal '("current") (flymake-report-tests--texts)))
+      (should-not (flymake-disabled-backends)))))
 
 (ert-deftest flymake-report-panic-keeps-the-marks ()
   (flymake-report-tests--with "one two three"
