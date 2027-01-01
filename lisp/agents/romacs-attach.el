@@ -46,8 +46,8 @@ them; KIND is one of `image', `document', `text', `path', `upload' and
 
 (defvar-local romacs-attach--tray nil
   "The current buffer's tray host: a plist of `:consumer' (a symbol, or a
-function returning (SYMBOL . CONTEXT)), `:anchor', `:redisplay', and the
-cached `:plan', `:string' and `:overlay'.")
+function returning (SYMBOL . CONTEXT)), `:anchor', `:edit', `:redisplay',
+and the cached `:plan', `:string' and `:overlay'.")
 
 (defvar-local romacs-attach--selected nil
   "The id of the chip edit mode selected, or nil.")
@@ -58,13 +58,17 @@ place ITEM had.
 Their owned files are deleted when the mode ends.")
 
 ;;;###autoload
-(cl-defun romacs-attach-tray-setup (&key consumer anchor redisplay tells-keys)
+(cl-defun romacs-attach-tray-setup (&key consumer anchor edit redisplay tells-keys)
   "Make the current buffer a tray host for CONSUMER (a symbol, or a
-function returning (SYMBOL . CONTEXT)).  With REDISPLAY, a function, the
+function returning (SYMBOL . CONTEXT)).  EDIT, if given, runs without
+arguments after `romacs-attach-set-items' installs items and before
+redisplay.  Selection alone skips EDIT.  With REDISPLAY, a function, the
 host draws `romacs-attach-tray-string' itself and REDISPLAY runs when it
-changes, and with TELLS-KEYS it shows edit mode's keys (`romacs-attach-edit-keys'); else the tray shows before ANCHOR, a marker.  Nothing is
-installed until the first item arrives."
-  (setq romacs-attach--tray (list :consumer consumer :anchor anchor :redisplay redisplay :tells-keys tells-keys))
+changes.  With TELLS-KEYS the host shows edit mode's keys
+(`romacs-attach-edit-keys').  Without REDISPLAY the tray shows before
+ANCHOR, a marker.  Nothing is installed until the first item arrives."
+  (setq romacs-attach--tray (list :consumer consumer :anchor anchor :edit edit
+                                 :redisplay redisplay :tells-keys tells-keys))
   (add-hook 'kill-buffer-hook #'romacs-attach--killed nil t))
 
 (defun romacs-attach--killed ()
@@ -86,11 +90,13 @@ string, and redraw it through the host."
   (setq romacs-attach-items items)
   (let ((consumer (romacs-attach--consumer)))
     (plist-put romacs-attach--tray :plan (and items (romacs-attach-plan (car consumer) (cdr consumer) items))))
-  (romacs-attach--redraw))
+  (romacs-attach--redraw (plist-get romacs-attach--tray :edit)))
 
-(defun romacs-attach--redraw ()
-  "Invalidate the cached chips and ask the host or anchor overlay to show them."
+(defun romacs-attach--redraw (&optional edit)
+  "Invalidate the chips, run EDIT if given, then show them.
+EDIT can install items again and fill the cache for us."
   (plist-put romacs-attach--tray :string nil)
+  (when edit (funcall edit))
   (if-let* ((redisplay (plist-get romacs-attach--tray :redisplay)))
       (funcall redisplay)
     (let ((overlay (plist-get romacs-attach--tray :overlay))

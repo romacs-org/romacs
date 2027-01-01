@@ -345,6 +345,24 @@ query finds it.  Non-nil when handled."
       (romacs-agent--read-journal session (lambda (rec) (romacs-agent--record-from-disk session rec)) from))
     t))
 
+(defun romacs-agent--restore-switched-run (session manifest)
+  "Reconcile a journaled switch with a later run saved in MANIFEST.
+A notes host replaces host.json.  The ring's run note is gone, but a
+native id assigned after the switch proves the target actually started."
+  (when-let* ((pending (romacs-agent-renewing session))
+              ((consp pending))
+              (target (plist-get pending :harness))
+              ((equal (symbol-name target) (gethash "harness" manifest)))
+              ((not (romacs-agent-harness-session session)))
+              (id (gethash "harnessSession" manifest))
+              ((and (stringp id) (not (string-empty-p id))))
+              ((romacs-agent--notes-host-p session)))
+    (setf (romacs-agent-harness session) target
+          (romacs-agent-harness-session session) id
+          (romacs-agent-driver session) nil
+          (romacs-agent-driver-state session) nil
+          (romacs-agent-renewing session) nil)))
+
 (defun romacs-agent--load-rest (session manifest)
   "SESSION, made from MANIFEST and its kept state back: attached when its
 supervisor runs, else its journal read on here."
@@ -376,7 +394,8 @@ supervisor runs, else its journal read on here."
            (t
             (let ((romacs-agent-event-functions nil))
               (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
-                                          (romacs-agent-journal-start session))))))
+                                          (romacs-agent-journal-start session)))))
+          (romacs-agent--restore-switched-run session manifest))
       (romacs-agent--unsupervised session))
     ;; A cancelled or settled one's goes nowhere.
     ;; Nor one a journaled renewal, a switch to another harness say, replaces.

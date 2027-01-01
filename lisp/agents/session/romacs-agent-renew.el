@@ -299,21 +299,20 @@ off at its limit is no obstacle: the new harness starts from the brief."
     (romacs-agent--seed-segments session)
     (when (and native (not (romacs-agent--legacy-incomplete-p session)))
       (romacs-agent--record-segment session (plist-get target :harness) (romacs-agent--config-dir instance) native))
-    (apply #'romacs-agent--manifest-put
-           session "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
-           "configDir" (or (romacs-agent--config-dir instance) :null)
-           "harnessSession" (or native :null)
-           ;; Records from the first are read under the harness they began in.
-           "startHarness" (symbol-name (romacs-agent--start-harness session))
-           "options" (romacs-agent--options-object options)
-           "imported" (if-let* ((imported (romacs-agent-imported session)))
-                          (romacs-mcp--object "path" (plist-get imported :path) "size" (plist-get imported :size)
-                                              "harness" (symbol-name (plist-get imported :harness)))
-                        :null)
-           ;; A selection asked of the old harness goes with it.
-           "switch" :null
-           (when (romacs-agent-segments session)
-             (list "segments" (romacs-agent--segments-object (romacs-agent-segments session)))))
+    (romacs-agent--manifest-put
+     session "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
+     "configDir" (or (romacs-agent--config-dir instance) :null)
+     "harnessSession" (or native :null)
+     ;; Records from the first are read under the harness they began in.
+     "startHarness" (symbol-name (romacs-agent--start-harness session))
+     "options" (romacs-agent--options-object options)
+     "imported" (if-let* ((imported (romacs-agent-imported session)))
+                    (romacs-mcp--object "path" (plist-get imported :path) "size" (plist-get imported :size)
+                                        "harness" (symbol-name (plist-get imported :harness)))
+                  :null)
+     ;; A selection asked of the old harness goes with it.
+     "switch" :null
+     "segments" (romacs-agent--manifest-segments session))
     (romacs-agent--cancel-select session)
     (setf (romacs-agent-options session) options (romacs-agent-pending-selection session) nil)))
 

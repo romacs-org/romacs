@@ -7049,7 +7049,7 @@ implementations: `python-mode' and `python-ts-mode'."
           (add-hook 'eldoc-documentation-functions #'python-eldoc-function nil t)
         (add-function :before-until (local 'eldoc-documentation-function)
                       #'python-eldoc-function))))
-  (eldoc-add-command-completions "python-indent-dedent-line-backspace")
+  (eldoc-add-command 'python-indent-dedent-line-backspace)
 
   (setq-local hs-block-start-regexp python-nav-beginning-of-block-regexp)
   ;; Use the empty string as end regexp so it doesn't default to

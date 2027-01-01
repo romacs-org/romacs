@@ -1,8 +1,9 @@
 //! Bounded exploration of a grammar's productions for query validation.
 use super::model::{
     Action, ERROR, Error, ErrorKind, Field, GrammarTables, Operation, Program, StateId, Step,
-    StepId, Symbol, WILDCARD,
+    StepId, Symbol, WILDCARD, query_index,
 };
+use super::decisions::{self, Decision, Decisions};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,8 +79,27 @@ impl Transitions {
 /// states' predecessors. Empty until the first query that needs them
 /// scans the grammar; each query analysed against them takes the graphs
 /// of its own keys, as a scan for those keys alone would give them.
+/// Beside them, what analysis decided of each query, which spares a query
+/// decided before both the scan and the exploration.
 #[derive(Default)]
-pub(crate) struct GrammarGraphs(Option<Tables>);
+pub(crate) struct GrammarGraphs {
+    tables: Option<Tables>,
+    pub(super) decisions: Decisions,
+}
+
+impl GrammarGraphs {
+    /// A grammar's graphs with the decisions KEPT holds, and whether KEPT is
+    /// sound and can take more.
+    pub(crate) fn deciding(kept: &[u8]) -> (Self, bool) {
+        let (decisions, sound) = Decisions::decode(kept);
+        (Self { tables: None, decisions }, sound)
+    }
+
+    /// The decisions made since the last call, to keep.
+    pub(crate) fn take_fresh(&mut self) -> Vec<u8> {
+        self.decisions.take_fresh()
+    }
+}
 
 struct Tables {
     transitions: Transitions,
@@ -102,7 +122,7 @@ impl GrammarGraphs {
     /// key and value; none before the scan.
     pub(crate) fn bytes(&self) -> usize {
         use std::mem::size_of;
-        self.0.as_ref().map_or(0, |tables| {
+        self.tables.as_ref().map_or(0, |tables| {
             let graphs: usize = tables.graphs.values().map(|graph| {
                 graph.starts.len() * size_of::<StateId>() + graph.nodes.len() * size_of::<ProductionState>()
             }).sum();
@@ -131,13 +151,15 @@ impl Registry {
     }
 }
 
-/// Analyse PROGRAM against GRAMMAR: with SHARED, the grammar's graphs,
-/// scanned into it at first need; without, a scan of its own for the
-/// query's keys.
+/// Analyse PROGRAM, SOURCE parsed, against GRAMMAR. With SHARED, take the
+/// decision it holds for SOURCE, or make it from the grammar's graphs,
+/// scanned into SHARED at first need. Without, scan for the query's keys
+/// alone.
 pub(super) fn analyze(
     grammar: &impl GrammarTables,
     program: &mut Program,
     offsets: &[(StepId, usize)],
+    source: &[u8],
     shared: Option<&mut GrammarGraphs>,
 ) -> Result<(), Error> {
     let parents = classify(grammar, program, offsets)?;
@@ -151,22 +173,44 @@ pub(super) fn analyze(
         return Ok(());
     }
     let keys = query_keys(grammar, program, &parents);
-    let own;
-    let tables: &Tables = if let Some(shared) = shared {
-        shared.0.get_or_insert_with(|| {
-            scan(grammar, Registry { graphs: Graphs::new(), every: true })
-        })
-    } else {
-        let graphs = keys.iter().map(|&symbol| (symbol, ProductionGraph::default()));
-        own = scan(grammar, Registry { graphs: graphs.collect(), every: false });
-        &own
+    let decide = |tables: &Tables, program: &mut Program| {
+        decide(grammar, program, offsets, tables, &keys, (&parents, &rootless))
     };
-    let graphs = tables.restricted(&keys);
+    let Some(shared) = shared else {
+        let graphs = keys.iter().map(|&symbol| (symbol, ProductionGraph::default()));
+        return decide(&scan(grammar, Registry { graphs: graphs.collect(), every: false }), program);
+    };
+    let GrammarGraphs { tables, decisions } = shared;
+    let key = decisions::key(source);
+    if let Some(decision) = decisions.get(key, program.steps.len()) {
+        return decision.apply(program);
+    }
+    let tables = tables
+        .get_or_insert_with(|| scan(grammar, Registry { graphs: Graphs::new(), every: true }));
+    let outcome = decide(tables, program);
+    decisions.add(key, match outcome {
+        Ok(()) => Decision::possible(program),
+        Err(error) => Decision::Impossible { steps: program.steps.len(), offset: query_index(error.offset) },
+    });
+    outcome
+}
+
+/// Explore TABLES for PROGRAM's PARENTS and ROOTLESS starts: whether each
+/// pattern can match, and which steps are sure once their parent is.
+fn decide(
+    grammar: &impl GrammarTables,
+    program: &mut Program,
+    offsets: &[(StepId, usize)],
+    tables: &Tables,
+    keys: &[Symbol],
+    (parents, rootless): (&[StepId], &[StepId]),
+) -> Result<(), Error> {
+    let graphs = tables.restricted(keys);
     let mut analysis = Analysis::new(&tables.transitions);
-    for parent in parents {
+    for &parent in parents {
         validate_parent(grammar, program, offsets, &graphs, &mut analysis, parent)?;
     }
-    collect_repetitions(grammar, program, &graphs, &rootless, &mut analysis);
+    collect_repetitions(grammar, program, &graphs, rootless, &mut analysis);
     Ok(())
 }
 

@@ -579,7 +579,7 @@ With SKIP-IMPORT, omit the import already reported as a gap."
 (defun romacs-agent-log--prepare-local (session live)
   "Prepare SESSION's local tail, with LIVE indicating a running host."
   (let* ((plan (unless live (romacs-agent-history-segment-plan session)))
-         (paged (romacs-agent-history-paged-p (romacs-agent-harness session)))
+         (paged (romacs-agent-history-paged-p (romacs-agent--run-harness session)))
          (note (unless live (romacs-agent-log--unavailable-note session)))
          (page (or (and (not paged) (romacs-agent-log--fill-journal session))
                    (romacs-agent-log--prepare-plan session plan t)

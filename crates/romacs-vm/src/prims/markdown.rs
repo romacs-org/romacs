@@ -58,6 +58,8 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
 // labels defined outside SOURCE. LINKS are SOURCE's links, each (BEG END
 // LABEL DEST) with offsets from 0: their text gets
 // `romacs-markdown-link-target' (LABEL . DEST), but for an empty DEST.
+// Blanks after text that is not ASCII, whose glyphs may not be as wide as
+// their columns, display as a stretch to the column they end at.
 // Return (GRID NATURAL-WIDTH PIECES RULES), or nil when SOURCE holds no
 // table: GRID ends in a newline if SOURCE does, PIECES is a vector of each
 // stretch of SOURCE's text it shows, in GRID's order, as three elements,

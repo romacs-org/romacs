@@ -957,11 +957,11 @@ This avoids the need to use `let*'."
 
 (defmacro eshell-command-to-value (command)
   "Run an Eshell COMMAND synchronously, returning its output."
-  (let ((value (make-symbol "eshell-temp")))
-    `(eshell-with-handles (',value 'overwrite)
-       (let ((eshell-in-pipeline-p nil))
+  (let ((capture (make-symbol "capture")))
+    `(let ((,capture (make-eshell--capture)) (eshell-in-pipeline-p nil))
+       (eshell-with-handles (,capture 'overwrite)
          ,command
-         ,value))))
+         (eshell--capture-value ,capture)))))
 
 (defun eshell-term-as-value (term)
   "Convert an Eshell TERM to take its value."

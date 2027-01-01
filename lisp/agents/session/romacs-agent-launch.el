@@ -278,9 +278,7 @@ It has no deadline, so a launch that fails ends here, saying why."
                        ;; A per-turn harness's thread, known before any turn when imported.
                        "harnessSession" (or (romacs-agent-harness-session session) :null)
                        "checkpoint" (romacs-agent-checkpoint-launch session)
-                       "segments" (if (romacs-agent-segments session)
-                                      (romacs-agent--segments-object (romacs-agent-segments session))
-                                    :null)
+                       "segments" (romacs-agent--manifest-segments session)
                        "argv" (vconcat argv)
                        "toolCatalog" (romacs-mcp-tool-catalog)
                        "unit" (or (romacs-agent-unit session) :null)

@@ -44,6 +44,42 @@ fn hash_file(path: &Path, hash: &mut Sha256) {
     hash.update(bytes);
 }
 
+/// The file PATH, or the files of the directory PATH, in order.
+fn files_at(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    if path.is_file() {
+        return Ok(vec![path.to_owned()]);
+    }
+    let mut files = fs::read_dir(path)?.map(|entry| Ok(entry?.path())).collect::<std::io::Result<Vec<_>>>()?;
+    files.retain(|path| path.is_file());
+    files.sort();
+    Ok(files)
+}
+
+/// Digest what the analysis of a tree-sitter query depends on besides its
+/// text: the query compiler, the C runtime it reads grammars through, and
+/// the grammars, as locked.
+/// Decisions kept on disk (`src/treesit/query_store.rs`) hold while this does.
+fn query_engine(root: &Path) -> std::io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut files = rust_files(&root.join("src/treesit/query"));
+    for source in ["romacs-grammars/Cargo.toml", "romacs-grammars/build.rs", "romacs-grammars/src",
+                   "romacs-grammars/kotlin", "romacs-grammars/kotlin/tree_sitter", "vendor/tree-sitter/src",
+                   "vendor/tree-sitter/include/tree_sitter", "vendor/tree-sitter/binding_rust"] {
+        files.extend(files_at(&root.join("..").join(source))?);
+    }
+    for path in files {
+        hash_file(&path, &mut hash);
+    }
+    let lock = fs::read_to_string(root.join("../../Cargo.lock"))?;
+    for package in lock.split("[[package]]").filter(|package| {
+        package.lines().any(|line| line.starts_with("name = ") && line.contains("tree-sitter"))
+    }) {
+        hash.update(package);
+    }
+    hash.update(env::var("TARGET").unwrap_or_default());
+    Ok(data_encoding::HEXLOWER.encode(&hash.finalize()[..16]))
+}
+
 fn main() {
     let root = env::current_dir().unwrap();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -51,6 +87,8 @@ fn main() {
     let files = rust_files(&root.join("src"));
     generate_primitives(&root, &out, &files);
     generate_variable_sites(&root, &out, &files);
+    let engine = query_engine(&root).unwrap_or_else(|error| panic!("cannot digest the query compiler: {error}"));
+    println!("cargo:rustc-env=ROMACS_QUERY_ENGINE={engine}");
     let mut hash = runtime_epoch_build::build_hash(&root.join("../.."));
     hash_inputs(&root, &files, &mut hash);
     let mut features: Vec<_> = env::vars()

@@ -20,8 +20,9 @@
 //! What a query's analysis reads of the grammar alone (`GrammarGraphs`)
 //! is kept here too, scanned once per grammar at the first query that
 //! needs it: a scan walks every parse state of the grammar, and each query
-//! takes from it the graphs of its own symbols.
-use super::{Compiled, native};
+//! takes from it the graphs of its own symbols. What analysis decided of a
+//! query is kept there and on disk (`query_store`), and spares it both.
+use super::{Compiled, native, query_store};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -106,9 +107,13 @@ impl Memo {
     }
     /// SOURCE compiled for LANGUAGE, GRAMMAR, and kept.
     fn compile_fresh(&mut self, language: &native::Language, grammar: Grammar, source: &[u8]) -> Outcome {
-        let graphs = self.graphs.entry(grammar).or_default();
+        let graphs = self.graphs.entry(grammar).or_insert_with(|| kept_graphs(language));
         let outcome = native::Query::new_sharing(language, source, graphs)
             .map(|query| Arc::new(Compiled::new(grammar, query, source)));
+        let fresh = graphs.take_fresh();
+        if !fresh.is_empty() {
+            query_store::append(language, &fresh);
+        }
         self.insert(grammar, source, outcome.clone());
         outcome
     }
@@ -142,6 +147,15 @@ impl Memo {
         }
         self.len -= 1;
     }
+}
+
+/// LANGUAGE's graphs, with the decisions earlier sessions kept.
+fn kept_graphs(language: &native::Language) -> native::GrammarGraphs {
+    let (graphs, sound) = native::GrammarGraphs::deciding(&query_store::read(language));
+    if !sound {
+        query_store::remove(language);
+    }
+    graphs
 }
 
 /// What `Vm::treesit_shared_graphs_check` finds for one bundled grammar.

@@ -251,12 +251,13 @@ Signals `user-error' if BUFFER is not running."
          (source (romacs-agent-term-wait--check-source (romacs-mcp-arg arguments "source") "recent"))
          (lines (romacs-agent-term-wait--clamp-lines (romacs-mcp-arg arguments "lines")))
          (snap (romacs-agent-term-read-snapshot buf source lines))
+         (text (plist-get snap :text))
          (entry (romacs-term-attention-entry buf))
          (obj (romacs-mcp--object
                "buffer" (buffer-name buf)
                "source" source
-               "text" (plist-get snap :text)
-               "lines" (plist-get snap :lines)
+               "text" text
+               "lines" (romacs-agent-term-wait--line-count text)
                "running" (if (plist-get entry :running) t :false)
                "attention_state" (symbol-name (plist-get entry :state))
                "last_exit_code" (if (integerp (plist-get entry :last-exit-code))

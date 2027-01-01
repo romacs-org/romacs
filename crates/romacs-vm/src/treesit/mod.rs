@@ -12,6 +12,7 @@ mod input;
 pub(crate) mod native;
 pub(crate) mod owner;
 pub(crate) mod query_memo;
+pub(crate) mod query_store;
 pub(crate) mod view;
 mod query;
 #[cfg(test)]
