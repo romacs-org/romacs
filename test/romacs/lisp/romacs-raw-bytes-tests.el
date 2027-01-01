@@ -342,6 +342,10 @@ multibyte, so expectations compare against this."
         (unwind-protect
             (progn
               (should (eq (process-type name) 'real))
+              ;; A signal goes to a process's name or id, never a buffer's.
+              (should (equal (internal-default-signal-process "raw-bytes-process" 0) 0))
+              (should-not (internal-default-signal-process name 0))
+              (should-not (internal-default-signal-process (string #x3fffff) 0))
               (delete-process name)
               (should-not (process-live-p process)))
           (delete-process process))))))

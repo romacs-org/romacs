@@ -295,10 +295,12 @@ enum SignalTarget {
 fn signal_target(cx: &mut Leaf<'_>, process: Value) -> Result<Option<SignalTarget>, Fault> {
     let process = match cx.kind(process) {
         Kind::Integer | Kind::Bignum | Kind::Float => return super::system_process::process_id(cx, process).map(|id| Some(SignalTarget::Pid(id))),
-        Kind::String => {
+        // A string names a process or spells its id, never a buffer.
+        Kind::String | Kind::Bytes => {
             let found = cx.process_named(process)?;
             if found == Value::NIL {
-                return Ok(super::system_process::decimal_pid(&cx.string_text(process)?)?.map(SignalTarget::Pid));
+                let id = cx.string_ref(process).and_then(|name| name.as_str()).map(super::system_process::decimal_pid);
+                return Ok(id.transpose()?.flatten().map(SignalTarget::Pid));
             }
             found
         }
