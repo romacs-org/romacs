@@ -476,6 +476,7 @@ Only tags added by hand can be removed."
                  (list id (split-string (read-string "Add tags (space-separated): ") nil t)
                        (and own (split-string (read-string (format "Remove tags (of %s): " (string-join own " "))) nil t))))
                library-ui-mode)
+  (unless (or add remove) (user-error "Give tags to add or remove"))
   (let ((id (library-tag id add remove)))
     (library-ui--changed id)
     (library-get id)))
@@ -483,8 +484,8 @@ Only tags added by hand can be removed."
 ;;;###autoload
 (defun library-ui-add (path title &optional type tags year author)
   "Add an item with TITLE and optional TYPE. PATH is a full path, a URL or a name.
-Use book, paper, course, series, audiobook, film, music, manual, web, video
-or a type of your own."
+End a folder path with /. Use book, paper, course, series, audiobook, film,
+music, manual, web, video or a type of your own."
   (declare (operation library (path string) (title string) (type symbol)
                       (tags strings) (year integer) (author string) :name add))
   (interactive (list (let ((text (library-check-path (read-string "File, folder, or URL: "))))

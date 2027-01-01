@@ -66,7 +66,11 @@
 
 (ert-deftest romacs-agent-library-tag-refreshes-a-filtered-screen-after-empty-macro-answers ()
   (library-ui-tests--with (library-ui-tests--books 2 :tags '("topic"))
-    (library-ui-tests--keys "/ tag:topic RET" "t RET RET")
+    (library-ui-tests--keys "/ tag:topic RET")
+    (let ((person (should-error (library-ui-tests--keys "t RET RET") :type 'user-error))
+          (agent (should-error (romacs-agent-library-tests--answer "action" "tag" "id" "demo:book-002")
+                               :type 'user-error)))
+      (should (string-prefix-p (error-message-string person) (error-message-string agent))))
     (should (equal (library-ui-tests--result-count) '(2)))
     (romacs-agent-library-tests--answer "action" "tag" "id" "demo:book-002" "remove" ["topic"])
     (library-ui-tests--settle)
@@ -91,6 +95,33 @@
       (should (= (gethash "count" all) 1))
       (should (= (gethash "count" found) 1))
       (should (equal (gethash "id" book) (gethash "id" (aref (gethash "items" found) 0)))))))
+
+(ert-deftest romacs-agent-library-add-prefers-the-exact-path-in-an-old-catalog ()
+  (romacs-agent-library-tests--catalog
+    (let* ((short "~/Shelf/") (full (expand-file-name short)))
+      ;; A literal home path predates expansion on add.
+      (library--write-entry (library-scan-entry (list short "Old") '(nil)))
+      (let* ((old (library-id short))
+             (again (romacs-agent-library-tests--answer "action" "add" "path" (directory-file-name full) "title" "New")))
+        (should (equal old (gethash "id" again)))
+        (should (equal old (library-id full)))
+        ;; Some catalogs already have both spellings.
+        (library--write-entry (library-scan-entry (list full "Second") '(nil)))
+        (should-not (equal old (library-id full)))
+        (should (equal old (library-id short)))
+        (romacs-agent-library-tests--answer "action" "add" "path" short "title" "Again" "tags" ["old"])
+        (romacs-agent-library-tests--answer "action" "tag" "id" full "add" ["new"])
+        (should (equal (library-own-tags old) '("old")))
+        (should (equal (library-own-tags (library-id full)) '("new")))))))
+
+(ert-deftest romacs-agent-library-refused-folder-tag-leaves-personal-tags-alone ()
+  (romacs-agent-library-tests--catalog
+    (let* ((library-subjects '(("anatomy")))
+           (id (library-add "demo:one" "Anatomy" :tags '("review"))))
+      (should-error (romacs-agent-library-tests--answer
+                     "action" "tag" "id" id "add" ["focus"] "remove" ["review" "anatomy"])
+                    :type 'user-error)
+      (should (equal (library-own-tags id) '("review"))))))
 
 (ert-deftest romacs-agent-library-catalog ()
   "Add and retag a book, then retrieve the hit from a partly unknown query."
@@ -169,6 +200,8 @@
                 (romacs-agent-library-tests--answer "action" "open" "id" week)
                 (should (eq (window-buffer) (get-file-buffer file)))
                 (should (= (window-point) 8))
+                (romacs-agent-library-tests--answer "action" "open" "id" week "fields" "position=3")
+                (should (= (window-point) 3))
                 (should (equal (car (buffer-local-value 'library--item (window-buffer))) week)))
             (when-let* ((buffer (get-file-buffer file))) (kill-buffer buffer))))))))
 
