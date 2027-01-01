@@ -26,27 +26,40 @@
      label TEXT, quote TEXT, note TEXT, areas TEXT, author TEXT, created REAL NOT NULL,
      version INTEGER NOT NULL DEFAULT 1)")
 
-(defun documents-store--initialize (db)
-  "Create or upgrade DB before sharing its connection.
-Keep deleted notes separately so earlier readers see only live notes."
-  (with-sqlite-transaction db
-    (sqlite-execute db "CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, file TEXT NOT NULL,
-                          title TEXT, page INTEGER NOT NULL DEFAULT 1, opened REAL NOT NULL)")
-    (sqlite-execute db "CREATE TABLE IF NOT EXISTS paths (file TEXT PRIMARY KEY,
-                          document TEXT NOT NULL REFERENCES documents(id))")
-    ;; Remember the last file of documents known before paths were kept.
-    (sqlite-execute db "INSERT OR IGNORE INTO paths (file, document) SELECT file, id FROM documents")
+(defun documents-store--create-schema (db)
+  "Create or upgrade DB, keeping deleted notes separate for earlier readers."
+  (sqlite-execute db "CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, file TEXT NOT NULL,
+                        title TEXT, page INTEGER NOT NULL DEFAULT 1, opened REAL NOT NULL)")
+  (sqlite-execute db "CREATE TABLE IF NOT EXISTS paths (file TEXT PRIMARY KEY,
+                        document TEXT NOT NULL REFERENCES documents(id))")
+  ;; Remember the last file of documents known before paths were kept.
+  (sqlite-execute db "INSERT OR IGNORE INTO paths (file, document) SELECT file, id FROM documents")
+  (sqlite-execute db documents-store--notes-table)
+  (unless (sqlite-select db "SELECT 1 FROM pragma_table_info('notes') WHERE name = 'version'")
+    (sqlite-execute db "ALTER TABLE notes RENAME TO old_notes")
     (sqlite-execute db documents-store--notes-table)
-    (unless (sqlite-select db "SELECT 1 FROM pragma_table_info('notes') WHERE name = 'version'")
-      (sqlite-execute db "ALTER TABLE notes RENAME TO old_notes")
-      (sqlite-execute db documents-store--notes-table)
-      (sqlite-execute db "INSERT INTO notes (id, document, page, label, quote, note, areas, author, created)
-                          SELECT id, document, page, label, quote, note, areas, author, created FROM old_notes")
-      (sqlite-execute db "DROP TABLE old_notes"))
-    (sqlite-execute db "CREATE INDEX IF NOT EXISTS notes_document ON notes (document, page)")
-    (sqlite-execute db "CREATE TABLE IF NOT EXISTS deleted_notes AS SELECT * FROM notes WHERE 0")
-    (sqlite-execute db "CREATE UNIQUE INDEX IF NOT EXISTS deleted_note_id ON deleted_notes (id)")
-    (sqlite-execute db "CREATE INDEX IF NOT EXISTS deleted_notes_document ON deleted_notes (document, page)")))
+    (sqlite-execute db "INSERT INTO notes (id, document, page, label, quote, note, areas, author, created)
+                        SELECT id, document, page, label, quote, note, areas, author, created FROM old_notes")
+    (sqlite-execute db "DROP TABLE old_notes"))
+  (sqlite-execute db "CREATE INDEX IF NOT EXISTS notes_document ON notes (document, page)")
+  (sqlite-execute db "CREATE TABLE IF NOT EXISTS deleted_notes AS SELECT * FROM notes WHERE 0")
+  (sqlite-execute db "CREATE UNIQUE INDEX IF NOT EXISTS deleted_note_id ON deleted_notes (id)")
+  (sqlite-execute db "CREATE INDEX IF NOT EXISTS deleted_notes_document ON deleted_notes (document, page)"))
+
+(defun documents-store--initialize (db)
+  "Open an up-to-date DB without competing with a writer."
+  ;; The archive and the rest of the schema commit together.  Two first
+  ;; openers can both miss it, so check the columns under the write lock.
+  (unless (sqlite-select db "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deleted_notes'")
+    (let (active)
+      (unwind-protect
+          (progn
+            (sqlite-execute db "BEGIN IMMEDIATE")
+            (setq active t)
+            (documents-store--create-schema db)
+            (sqlite-execute db "COMMIT")
+            (setq active nil))
+        (when active (sqlite-rollback db))))))
 
 (defvar documents-store--connection nil "The open database: (FILE . CONNECTION), or nil.")
 
@@ -60,8 +73,8 @@ Keep deleted notes separately so earlier readers see only live notes."
         (error "Could not open documents database %s" documents-database))
       (unwind-protect
           (progn
-            (sqlite-pragma database "journal_mode = WAL")
             (sqlite-pragma database "busy_timeout = 200")
+            (sqlite-pragma database "journal_mode = WAL")
             (documents-store--initialize database)
             (setq documents-store--connection (cons documents-database database)))
         (unless (eq database (cdr documents-store--connection))

@@ -69,6 +69,19 @@
             (should (> (documents-store-add-note "book" 1 :note "new") 9)))
         (sqlite-close reader)))))
 
+(ert-deftest documents-notes-reopen-during-a-write ()
+  (documents-notes-tests--with-store
+    (documents-notes-tests--legacy)
+    (let ((writer (documents-store--database)))
+      (let (documents-store--connection)
+        (unwind-protect
+            (progn
+              (with-sqlite-transaction writer
+                (sqlite-execute writer "UPDATE notes SET note = 'edited' WHERE id = 9")
+                (should (equal "text" (plist-get (cadr (documents-store-notes "book")) :note))))
+              (should (equal "edited" (plist-get (cadr (documents-store-notes "book")) :note))))
+          (documents-notes-tests--close))))))
+
 (ert-deftest documents-notes-never-recycle-a-deleted-id ()
   (documents-notes-tests--with-store
     (documents-notes-tests--legacy)
@@ -77,7 +90,12 @@
       (documents-notes-tests--close)
       (should (> (documents-store-add-note "book" 8 :note "text") 9))
       (should-error (documents-store-delete-note "book" old) :type 'user-error)
-      (should (= 2 (length (documents-store-notes "book")))))))
+      (should (= 2 (length (documents-store-notes "book"))))
+      (documents-store--move "book" "target")
+      (let ((deleted (car (documents-store-notes "target" t))))
+        (should (equal (plist-get old :id) (plist-get deleted :id)))
+        (documents-store-restore-note "target" deleted)
+        (should (= 3 (length (documents-store-notes "target"))))))))
 
 (ert-deftest documents-notes-guard-owner-and-version ()
   (documents-notes-tests--with-store
@@ -111,12 +129,16 @@
       (setq documents--identity "book" documents--notes (documents-store-notes "book")
             documents--pending '(8 . 0))
       (let ((before documents--notes))
-        (cl-letf (((symbol-function 'completing-read) (lambda (_ choices &rest _) (caar choices)))
-                  ((symbol-function 'read-string)
-                   (lambda (_ initial &rest _)
-                     (should (equal "text" initial))
-                     (signal 'quit nil))))
-          (should (eq 'cancelled (condition-case nil (documents-edit-note) (quit 'cancelled)))))
+        (cl-letf (((symbol-function 'completing-read) (lambda (_ choices &rest _) (caar choices))))
+          (cl-letf (((symbol-function 'read-string)
+                     (lambda (_ initial &rest _)
+                       (should (equal "text" initial))
+                       (signal 'quit nil))))
+            (should (eq 'cancelled (condition-case nil (documents-edit-note) (quit 'cancelled)))))
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "   ")))
+            (should-error (documents-edit-note) :type 'user-error))
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (setq documents--identity "other") "new")))
+            (should-error (documents-edit-note) :type 'user-error)))
         (should (equal before (documents-store-notes "book")))))))
 
 (ert-deftest documents-notes-page-changes-reach-peers-and-survive-reopen ()
