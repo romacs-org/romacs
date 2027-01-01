@@ -27,11 +27,44 @@ fn unibyte_replacement_maps_property_runs_to_the_converted_bytes() {
         (with-temp-buffer
           (set-buffer-multibyte nil)
           (insert (propertize "aXbYc" 'p 'old))
-          (replace-region-contents 1 6 (concat (unibyte-string 97 233) (propertize (byte-to-string 177) 'p 'one)
+          (replace-region-contents 1 6 (concat "a" (string #x3fffe9) (propertize (string #x3fffb1) 'p 'one)
                                                "b" (propertize "z" 'p 'two) "c"))
           (list (append (buffer-string) nil)
                 (mapcar (lambda (i) (get-text-property i 'p)) '(1 2 3 4 5 6))))"#;
     assert_eq!(eval_display(&mut vm, source).unwrap(), "((97 233 177 98 122 99) (old nil one old two old))");
+}
+
+#[test]
+fn inherited_insertions_contract_byte8_property_ranges() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let form = r#"
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (let ((s (concat (string #x3fffe9) (propertize (string #x3fffb1) 'p 'one))))
+            (insert-and-inherit s)
+            (goto-char 1)
+            (let ((m (copy-marker 1)))
+              (insert-before-markers-and-inherit s)
+              (list (marker-position m) (append (buffer-string) nil)
+                    (mapcar (lambda (i) (get-text-property i 'p)) '(1 2 3 4))))))"#;
+    assert_eq!(eval_display(&mut vm, form).unwrap(), "(3 (233 177 233 177) (nil one nil one))");
+}
+
+#[test]
+fn vector_replacement_checks_only_the_requested_span() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let form = r#"
+        (with-temp-buffer
+          (insert "α" (propertize (string #x3fffb1) 'p 'one) "aé")
+          (let ((src (current-buffer)))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (insert "ab")
+              (replace-region-contents 1 3 (vector src 2 4))
+              (list (append (buffer-string) nil) (get-text-property 1 'p)))))"#;
+    assert_eq!(eval_display(&mut vm, form).unwrap(), "((177 97) one)");
 }
 
 #[test]

@@ -190,8 +190,6 @@ impl Leaf<'_> {
         let buffer = self.print_buffer(stream)?.unwrap();
         if self.kind(buffer) == Kind::ByteBuffer {
             self.check_byte_text(text)?;
-            // The native marker path only handles multibyte buffers.
-            if self.kind(stream) == Kind::Marker { return Ok(true); }
         }
         let current = self.current_buffer()?;
         self.vm.set_buffer_cell(buffer);
@@ -208,6 +206,8 @@ impl Leaf<'_> {
             if at < begv || at > zv {
                 return Err(Fault::Error("Marker is outside the accessible part of the buffer".into()));
             }
+            // The Lisp path clips point, so check the marker before choosing it.
+            if !self.buffer_multibyte()? { return Ok(true); }
             at
         } else { point };
         if self.string_view(text)?.bytes().is_empty() { return self.vm.after_change_runs(false, false); }

@@ -51,17 +51,35 @@ fn lisp_operation(cx: &mut Leaf<'_>, name: &str, args: &[Value], then: Then) -> 
 // insert hooks prepare met. The registers are traced across the Lisp calls.
 const ARGS: usize = 5;
 
+/// Charge short strings and integers together. The repeated chunks of
+/// insert-char share a string until the first hook can run.
+fn check_byte_arguments(cx: &mut Leaf<'_>, args: &[Value]) -> std::result::Result<(), Fault> {
+    let mut previous = None;
+    let mut work = 0;
+    for &arg in args {
+        work += std::mem::size_of::<Value>();
+        if let Some(code) = super::str::char_code(arg) {
+            crate::insdel::integer_octet(code).map_err(Fault::Error)?;
+        } else if let Some(view) = cx.string_ref(arg) {
+            work += view.bytes().len();
+            if previous != Some(arg) {
+                cx.check_byte_text(arg)?;
+                previous = Some(arg);
+            }
+        } else {
+            return Err(Fault::Wrong("char-or-string-p", arg));
+        }
+        if work >= crate::quit::KERNEL_CHUNK {
+            cx.quittable(Leaf::native_poll)?;
+            work = 0;
+        }
+    }
+    Ok(())
+}
+
 fn insert_family(cx: &mut Leaf<'_>, kind: i64, args: &[Value]) -> Next {
     if !args.is_empty() && !cx.buffer_multibyte()? {
-        for &arg in args {
-            if let Some(code) = super::str::char_code(arg) {
-                crate::insdel::integer_octet(code).map_err(Fault::Error)?;
-            } else if cx.is_readable_string(arg) {
-                cx.check_byte_text(arg)?;
-            } else {
-                return Err(Fault::Wrong("char-or-string-p", arg));
-            }
-        }
+        check_byte_arguments(cx, args)?;
     }
     let mut saved = cx.step_vec(&[Value::expect_fixnum(kind), Value::expect_fixnum(0), Value::NIL, Value::NIL, Value::NIL]);
     saved.extend_from_slice(args);
@@ -512,12 +530,16 @@ fn replace_range(cx, from: Value, to: Value, source: Value, adjust: Value) -> Ne
     change::before_then(cx, start, end, Some(start), &prepared, Resume::ReplaceEdit, &caller)
 }}
 
+fn replacement_region(cx: &Leaf<'_>, source: Value) -> std::result::Result<(Value, i64, i64), Fault> {
+    let field = |i: i64| cx.vector_get(source, Value::expect_fixnum(i));
+    Ok((field(0)?, position(field(1)?)?, position(field(2)?)?))
+}
+
 fn check_replacement(cx: &mut Leaf<'_>, source: Value) -> std::result::Result<(), Fault> {
-    if !cx.buffer_multibyte()? {
-        let text = replacement_text(cx, source)?;
-        cx.check_byte_text(text)?;
-    }
-    Ok(())
+    if cx.buffer_multibyte()? { return Ok(()); }
+    if cx.is_readable_string(source) { return cx.check_byte_text(source); }
+    let (buffer, from, to) = replacement_region(cx, source)?;
+    cx.check_byte_region(buffer, from, to)
 }
 
 defsubr! { name = "romacs--check-replacement", gnu = "romacs:insdel", effect = Reads,
@@ -529,9 +551,8 @@ fn validate_replacement(cx, source: Value) {
 /// The text a replacement inserts: SOURCE itself, or BUFFER's BEG..END.
 fn replacement_text(cx: &mut Leaf<'_>, source: Value) -> std::result::Result<Value, Fault> {
     if cx.string_chars(source).is_some() { return Ok(source); }
-    let field = |i: i64| cx.vector_get(source, Value::expect_fixnum(i));
-    let (buffer, beg, end) = (field(0)?, field(1)?, field(2)?);
-    cx.buffer_region_text(buffer, position(beg)?, position(end)?)
+    let (buffer, beg, end) = replacement_region(cx, source)?;
+    cx.buffer_region_text(buffer, beg, end)
 }
 
 /// The before entry's continuation: [PRESERVE, OVERLAYS, REGISTERS..].
@@ -572,8 +593,8 @@ fn replace_runs(cx, beg: Value, end: Value, source: Value, too_expensive: Value,
     let (min_b, text) = if cx.string_chars(source).is_some() {
         (0, source)
     } else {
-        let (buffer, sbeg, send) = (cx.vector_get(source, Value::expect_fixnum(0))?, cx.vector_get(source, Value::expect_fixnum(1))?, cx.vector_get(source, Value::expect_fixnum(2))?);
-        (position(sbeg)?, cx.buffer_region_text(buffer, position(sbeg)?, position(send)?)?)
+        let (buffer, sbeg, send) = replacement_region(cx, source)?;
+        (sbeg, cx.buffer_region_text(buffer, sbeg, send)?)
     };
     let b = char_codes(cx, text)?;
     let deadline = if max_secs == Value::NIL { None } else {

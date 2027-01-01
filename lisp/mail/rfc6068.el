@@ -24,14 +24,17 @@
 
 (defun rfc6068-unhexify-string (string &optional inhibit-decode)
   "Unhexify STRING -- e.g. `hello%20there' -> `hello there'.
-STRING is assumed to be a percentage-encoded utf-8 string.
+Interpret escaped bytes and literal text in STRING as UTF-8.
 
 If INHIBIT-DECODE is non-nil, return the resulting raw byte
 string instead of decoding as utf-8."
   (let ((string
          (with-temp-buffer
            (set-buffer-multibyte nil)
-           (insert string)
+           (insert (if (multibyte-string-p string)
+                       (let (last-coding-system-used)
+                         (encode-coding-string string 'utf-8-unix))
+                     string))
            (goto-char (point-min))
            (while (re-search-forward "%\\([[:xdigit:]]\\{2\\}\\)" nil t)
              (replace-match (byte-to-string (string-to-number (match-string 1) 16))
