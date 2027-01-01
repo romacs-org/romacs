@@ -4,8 +4,11 @@
 use crate::lock::hold;
 use crate::model::MailError;
 use crate::proto::format_event_line;
+use rustix::io::{Errno, FdFlags, fcntl_setfd, ioctl_fionbio};
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, connect, socket};
 use serde_json::json;
 use std::io::{self, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,6 +21,15 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(200);
 pub(super) fn accept_failed(err: &io::Error) {
     let _ = writeln!(io::stderr(), "romacs-mail: accept: {err}");
     thread::sleep(ACCEPT_RETRY);
+}
+
+/// Connect to the socket at `path` without waiting for a place in its queue.
+fn connect_now(path: &Path) -> Result<OwnedFd, Errno> {
+    let client = socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+    fcntl_setfd(&client, FdFlags::CLOEXEC)?;
+    ioctl_fionbio(&client, true)?;
+    connect(&client, &SocketAddrUnix::new(path)?)?;
+    Ok(client)
 }
 
 #[derive(Default)]
@@ -78,10 +90,15 @@ impl Waiting {
         }
     }
 
-    /// The socket, and those who came.
+    /// The socket, and those who came.  Who is still in its queue stays there.
     pub(super) fn close(self) -> Result<(UnixListener, Vec<UnixStream>), MailError> {
         hold(&self.room).closed = true;
-        drop(UnixStream::connect(&self.socket)?);
+        // Wake the accept.  A full queue, which macOS calls refused, wakes it
+        // too, and must not be waited for: it may take no more clients.
+        match connect_now(&self.socket) {
+            Ok(_) | Err(Errno::AGAIN | Errno::CONNREFUSED) => {}
+            Err(err) => return Err(io::Error::from(err).into()),
+        }
         let listener = self.accept.join().map_err(|_| MailError::Internal("no clients can be taken".into()))?;
         let mut room = hold(&self.room);
         Ok((listener, std::mem::take(&mut room.clients)))
@@ -98,12 +115,14 @@ impl Waiting {
 
 #[cfg(test)]
 mod tests {
-    use super::{Room, gather, hold};
+    use super::{Room, Waiting, connect_now, gather, hold};
     use crate::server::{accept_loop, tests::serve};
     use std::cell::Cell;
     use std::io;
-    use std::os::unix::net::UnixStream;
-    use std::sync::{Mutex, atomic::Ordering};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
+    use std::thread;
+    use std::time::Duration;
 
     type Incoming<'a> = &'a mut dyn Iterator<Item = io::Result<UnixStream>>;
 
@@ -153,5 +172,32 @@ mod tests {
         });
         handle.stop();
         assert_eq!((serving, waiting), ([(3, 1), (3, 2)], [(3, 2), (3, 2)]), "(taken, waits)");
+    }
+
+    #[test]
+    fn a_full_queue_does_not_hold_up_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("mail.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        rustix::net::listen(&listener, 1).unwrap();
+        let queued: Vec<_> = std::iter::from_fn(|| connect_now(&socket).ok()).collect();
+        assert!(!queued.is_empty());
+
+        let room = Arc::new(Mutex::new(Room::default()));
+        let shared = Arc::clone(&room);
+        let accept = thread::spawn(move || {
+            let failure = std::iter::once(Err(io::Error::other("no descriptor left")));
+            // Closed during the wait after it.
+            let wait = |_: &io::Error| while !hold(&shared).closed { thread::yield_now(); };
+            gather(failure.chain(listener.incoming()), &shared, wait);
+            listener
+        });
+        let waiting = Waiting { room, accept, socket };
+        let (done, closed) = mpsc::channel();
+        thread::spawn(move || done.send(waiting.close()));
+        let (listener, early) = closed.recv_timeout(Duration::from_secs(10)).expect("close returns").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let left = listener.incoming().map_while(Result::ok).count();
+        assert_eq!((early.len(), left), (0, queued.len()), "all are left to the daemon");
     }
 }
