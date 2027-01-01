@@ -152,15 +152,25 @@
              (url "https://example.org/retry")
              (record (romacs-browser-desktop-tests--saved url))
              (buffer (romacs-browser-desktop-tests--restore record))
-             failed)
+             (close-view (symbol-function 'romacs-browser-view-close))
+             failed owner)
         (unwind-protect
             (progn
               (switch-to-buffer buffer)
               (cl-letf (((symbol-function 'romacs-browser--bind-surface)
-                         (lambda (page) (setq failed page) (error "Surface unavailable"))))
+                         (lambda (page) (setq failed page) (error "Surface unavailable")))
+                        ((symbol-function 'romacs-browser-view-close)
+                         (lambda ()
+                           (setq owner (romacs-browser-page-buffer failed))
+                           (funcall close-view))))
                 (should-not (warm-restart--activate)))
               (should failed)
+              (should (eq owner buffer))
               (should-not (romacs-browser-page-buffer failed))
+              (should (romacs-browser--released-page-p failed))
+              (should (equal romacs-browser--pending-url url))
+              (should (romacs-browser-tests--until
+                       (lambda () (eq (gethash failed romacs-browser--buffers 'absent) 'absent))))
               (romacs--run-window-change-functions)
               (should-not romacs-browser-page)
               (should (string-match-p "Surface unavailable.*g tries again" (buffer-string)))
@@ -278,6 +288,39 @@
   (romacs-browser-desktop-tests--reopen nil)
   (romacs-browser-desktop-tests--reopen t))
 
+(ert-deftest romacs-browser-desktop-invalid-zoom ()
+  "Discard malformed and out-of-range levels while keeping the saved URL."
+  (let ((url "https://example.org/zoom"))
+    (dolist (level '(-5.1 5.1 "1"))
+      (let ((buffer (romacs-browser--desktop-restore nil "*web*" (list :url url :zoom level))))
+        (unwind-protect
+            (with-current-buffer buffer
+              (should (equal (funcall desktop-save-buffer nil) (list :url url))))
+          (kill-buffer buffer))))))
+
+(defun romacs-browser-desktop-tests--retry-zoom (url level)
+  "Retry the dead page at URL and require LEVEL on the first load only."
+  (let ((dead romacs-browser-page)
+        (buffer (current-buffer))
+        (call (symbol-function 'romacs-browser-call))
+        requests)
+    (cl-letf (((symbol-function 'romacs-browser-call)
+               (lambda (page method &optional params timeout)
+                 (if (equal method "Romacs.page.zoom")
+                     (progn (push (cons page params) requests) params)
+                   (funcall call page method params timeout)))))
+      (romacs-browser-reload)
+      (should-not (eq dead romacs-browser-page))
+      (should (eq (romacs-browser-page-buffer romacs-browser-page) buffer))
+      (should-not requests)
+      (should (equal (plist-get (romacs-browser-wait-load romacs-browser-page 10) :url) url))
+      (romacs--browser-dispatch)
+      (should (equal requests (list (list romacs-browser-page :level level))))
+      (romacs-browser-reload)
+      (romacs-browser-wait-load romacs-browser-page 10)
+      (romacs--browser-dispatch)
+      (should (= (length requests) 1)))))
+
 (defun romacs-browser-desktop-tests--helper-failure (early)
   "A helper startup failure leaves the restored address retryable in place.
 With EARLY, the start has failed before the page's buffer is set up."
@@ -285,8 +328,9 @@ With EARLY, the start has failed before the page's buffer is set up."
     (save-window-excursion
       (let* ((warm-restart-activate-functions nil)
              (url "http://[::1]:8000/retry")
+             (level (if early -5 5))
              (record (plist-put (romacs-browser-desktop-tests--saved url)
-                                :misc (list :url url :zoom 0.5)))
+                                :misc (list :url url :zoom level)))
              (buffer (romacs-browser-desktop-tests--restore record))
              failed)
         (unwind-protect
@@ -304,11 +348,7 @@ With EARLY, the start has failed before the page's buffer is set up."
                          (lambda () (string-match-p "g opens it again" (buffer-string))))))
               (should (equal (plist-get (romacs-browser-desktop-tests--record buffer) :misc)
                              (plist-get record :misc)))
-              (let ((dead romacs-browser-page))
-                (romacs-browser-reload)
-                (should-not (eq dead romacs-browser-page))
-                (should (eq (romacs-browser-page-buffer romacs-browser-page) buffer))
-                (should (equal (plist-get (romacs-browser-wait-load romacs-browser-page 10) :url) url))))
+              (romacs-browser-desktop-tests--retry-zoom url level))
           (kill-buffer buffer))))))
 
 (ert-deftest romacs-browser-desktop-helper-failure ()

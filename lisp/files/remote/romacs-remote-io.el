@@ -371,14 +371,21 @@ FILE goes into NEWNAME when that is a directory name."
     (romacs--remote-symlink target link (romacs-remote--replace-p link ok-if-already-exists))))
 
 (defun romacs-remote--file-local-copy (filename)
-  "Stream remote FILENAME to a local temporary file and return its path."
+  "Copy remote FILENAME verbatim to a local temporary file.
+Return its path.  The caller is responsible for deleting it."
   (let* ((expanded (expand-file-name filename))
          (ext (file-name-extension expanded t))
-         (tmp (make-temp-file "romacs-remote-" nil ext))
-         (res (romacs--remote-read-file expanded))
-         (coding-system-for-write 'no-conversion))
-    (write-region (car res) nil tmp nil 'silent)
-    tmp))
+         (bytes (car (romacs--remote-read-file expanded)))
+         tmp ok)
+    (unwind-protect
+        (progn
+          (setq tmp (make-temp-file "romacs-remote-" nil ext))
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region bytes nil tmp nil 'silent))
+          (setq ok t)
+          tmp)
+      (when (and tmp (not ok))
+        (ignore-errors (delete-file tmp))))))
 
 (defun romacs-remote--load (file &optional noerror nomessage nosuffix must-suffix)
   "Load remote Lisp FILE by streaming it into a temporary local copy."
