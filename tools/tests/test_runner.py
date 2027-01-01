@@ -15,8 +15,9 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools/lib'))
+sys.path[:0] = [str(ROOT / 'tools/lib'), str(ROOT / 'tools/tests')]
 import ert_files  # noqa: E402
+import git_fixture  # noqa: E402
 import python_tests  # noqa: E402
 
 PACKAGES = {'romacs-vm': [], 'romacs-vm-gui': ['romacs-vm'], 'romacs-vm-test-build': [], 'romacs-json': [],
@@ -137,6 +138,7 @@ def populate(root):
 @unittest.skipUnless(sys.platform == 'linux', 'the reaper and the display tools are Linux only')
 class Runner(unittest.TestCase):
     def setUp(self):
+        git_fixture.clear_redirectors(self)
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         populate(self.root)
         self.plant(rust=GREEN)
@@ -360,6 +362,22 @@ class Runner(unittest.TestCase):
         write(self.root, 'tools/tests/test_new.py', PYTHON_TEST % False)
         self.assertEqual(self.run_test(1, 'quick')['stages'][0]['failed'], ['tools/tests/test_new.py'])
 
+    def test_quick_reports_the_inner_commit_and_runs_its_changed_test_from_a_hook(self):
+        outer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git(outer, 'init', '-b', 'beta')
+        git(outer, 'commit', '--allow-empty', '-m', 'outer')
+        sentinel = outer / 'mine'
+        sentinel.write_text('staged')
+        git(outer, 'add', 'mine')
+        index = outer / '.git/index'
+        before = index.read_bytes()
+        write(self.root, 'tools/tests/test_new.py', PYTHON_TEST % False)
+        result = self.run_test(1, 'quick', GIT_DIR=str(outer / '.git'), GIT_WORK_TREE=str(outer), GIT_INDEX_FILE=str(index))
+        self.assertEqual([result['commit'], result['tree']], git_fixture.git(self.root, 'rev-parse', 'HEAD', 'HEAD^{tree}').split())
+        self.assertTrue(result['dirty'])
+        self.assertEqual(result['stages'][0]['failed'], ['tools/tests/test_new.py'])
+        self.assertEqual((index.read_bytes(), sentinel.read_text()), (before, 'staged'))
+
     def test_results_kept_in_the_checkout_are_no_change_of_it(self):
         """A clean checkout refused, or every test reached, for the run's own files."""
         for mode in ('full', 'changed', 'quick'):
@@ -480,6 +498,13 @@ class InProcess(unittest.TestCase):
 
     def judged(self, reason=None):
         return self.tool.judge(self.run.result['stages'], reason, self.run.cancelled)
+
+    def test_git_redirectors_are_gone_before_early_dispatch(self):
+        for mode, module in [('preflight', 'preflight'), ('ert', 'ert_runner')]:
+            with self.subTest(mode=mode), mock.patch.object(sys, 'argv', ['tools/test', mode]), \
+                    mock.patch.dict(os.environ, dict.fromkeys(git_fixture.REDIRECTORS, '/elsewhere')), \
+                    mock.patch(f'{module}.main', side_effect=lambda _: set(git_fixture.REDIRECTORS) & os.environ.keys()):
+                self.assertEqual(self.tool.main(), set())
 
     def test_a_cancel_while_a_command_starts_is_never_green(self):
         spawn = subprocess.Popen

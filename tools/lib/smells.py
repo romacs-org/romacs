@@ -758,6 +758,8 @@ def inherited_report(root):
 
 
 def main():
+    for name in git_changes.REDIRECTORS:
+        os.environ.pop(name, None)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=['check', 'check-functions', 'report', 'report-inherited', 'prune'])
     parser.add_argument('--root', default='.')

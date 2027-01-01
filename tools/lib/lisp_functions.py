@@ -13,8 +13,9 @@ A deliberately long function is declared in the comment lines directly above
 it: `;; SMELL(long-function): reason`.
 
 Romacs's own Lisp is lisp/bundled.json's (tools/lib/lisp_layout.py is_own_lisp): its
-`romacs-*', `runtime' and `owned' libraries and its off-path halves, never a bundled package.  tools/lib/smells.py holds the count over LONG_FUNCTION_LINES to the
-merge-base's, and no function already over it may grow.
+`romacs-*', `runtime' and `owned' libraries and its off-path halves, never a
+bundled package.  tools/lib/smells.py rejects each new function over
+LONG_FUNCTION_LINES and any growth of one already over the limit.
 
 usage: lisp_functions.py report [--root ROOT] [--over N]   the functions spanning N lines or more, by code lines
 """
@@ -119,26 +120,16 @@ def changes(base, tree, base_keys=None, tree_keys=None):
             sorted((entry for entry in tree.values() if id(entry) not in old), key=lambda e: e[1]))
 
 
-def rises(base, tree, base_keys=None, tree_keys=None, limit=LONG_FUNCTION_LINES, kind=KIND,
-          declare=None, each_new=False):
-    """Why TREE adds to BASE's long functions, one line each, each headed
-    KIND, saying how to DECLARE one: both long_functions; BASE_KEYS and
-    TREE_KEYS every function's key on each side, default the long ones'.
-    A rise in their number is one finding, or with EACH_NEW each long
-    function the base had not is."""
+def rises(base, tree, base_keys=None, tree_keys=None, limit=LONG_FUNCTION_LINES, kind=KIND, declare=None):
+    """One finding for each new or growing long function in TREE against BASE.
+    BASE_KEYS and TREE_KEYS include short functions for moved-function pairing."""
     declare = declare or DECLARE
     longer, new = changes(base, tree, base_keys, tree_keys)
     grown = [f'{kind}: {place}: {name} grew to {code} code lines from {was[0]}; '
              f'fix: move a job out of it into a function of its own, or {declare}'
              for (code, place, name), was in longer]
-    if each_new:
-        return grown + [f'{kind}: {place}: {name} is new at {code} code lines, over {limit}; '
-                        f'fix: split it into functions of one job, or {declare}' for code, place, name in new]
-    if len(tree) > len(base):
-        grown.append(f'{kind}: {len(tree)} over {limit} code lines, above the {len(base)} of the '
-                     f'merge-base; new: {", ".join(f"{name} ({place})" for _, place, name in new)}; '
-                     f'fix: split each into functions of one job, or {declare}')
-    return grown
+    return grown + [f'{kind}: {place}: {name} is new at {code} code lines, over {limit}; '
+                    f'fix: split it into functions of one job, or {declare}' for code, place, name in new]
 
 
 # Reading a tree: the working tree, or a commit's objects.

@@ -132,36 +132,46 @@ identity (`romacs--isolate-hello-check' held it to this process's)."
 (defun romacs--isolate-dispatch ()
   "Deliver every frame that has arrived from every worker."
   (dolist (isolate (copy-sequence romacs--isolates))
-    (let ((id (romacs--isolate-id isolate)) frame)
-      (while (and (memq isolate romacs--isolates) (setq frame (romacs--isolate-take id)))
-        (let ((kind (car frame)) (generation (nth 1 frame)) (value (nth 2 frame)))
-          ;; A result that could not be read settles its job with the reason.
-          (when (and (eq kind 'frame-error) (memq (car value) '(result error)))
-            (setq kind 'error value (list (romacs--isolate-frame-error-reply value) nil)))
-          (cond
-           ((eq kind 'hello)
-            (romacs--isolate-accept-hello isolate value))
-           ((memq kind '(result error))
-            ;; Resolved, and its worker's end begun, by one transition: a
-            ;; callback sees a spent worker retired.
-            (romacs--isolate-step-and-drain isolate (list 'answered kind generation value)))
-           ((eq kind 'message)
-            (run-hook-with-args 'isolate-message-functions isolate value))
-           ;; A text frame, or a message that could not be read: the frame.
-           ((memq kind '(text frame-error))
-            (run-hook-with-args 'isolate-message-functions isolate frame))
-           ((eq kind 'memory)
-            ;; A job child ending for growing past its budget, the one its
-            ;; zygote record holds, its death next: its job's reply,
-            ;; `isolate-memory-exhausted', and its end no news. Only a job's
-            ;; child sends it.
-            (when (eq (romacs--isolate-get isolate :role) 'job)
-              (romacs--isolate-step-and-drain isolate (list 'memory (romacs--isolate-memory-error (aref (romacs--isolate-get isolate :zygote) 13))))))
-           ((eq kind 'died)
-            (romacs--isolate-dead isolate 'isolate-died value)))))))
+    (while (and (memq isolate romacs--isolates)
+                (romacs--isolate-call-batched (lambda () (romacs--isolate-deliver isolate))))))
   ;; Batched: the callback of a job that cannot start may spawn another,
   ;; which this drain would take in turn without end.
   (romacs--isolate-call-batched #'romacs--isolate-drain-waiting))
+
+(defun romacs--isolate-deliver (isolate)
+  "Take ISOLATE's next frame and carry it out, in a batch: a quit cannot
+lose a frame taken.  Nil when none has arrived."
+  (let ((frame (romacs--isolate-take (romacs--isolate-id isolate))))
+    (when frame
+      (let ((kind (car frame)) (generation (nth 1 frame)) (value (nth 2 frame)))
+        ;; A result that could not be read settles its job with the reason.
+        (when (and (eq kind 'frame-error) (memq (car value) '(result error)))
+          (setq kind 'error value (list (romacs--isolate-frame-error-reply value) nil)))
+        (cond
+         ((eq kind 'hello)
+          (romacs--isolate-accept-hello isolate value))
+         ((memq kind '(result error))
+          ;; Resolved, and its worker's end begun, by one transition: a
+          ;; callback sees a spent worker retired.
+          (romacs--isolate-step-and-drain isolate (list 'answered kind generation value)))
+         ((eq kind 'message) (romacs--isolate-hear isolate value))
+         ;; A text frame, or a message that could not be read: the frame.
+         ((memq kind '(text frame-error)) (romacs--isolate-hear isolate frame))
+         ((eq kind 'memory)
+          ;; A job child ending for growing past its budget, the one its
+          ;; zygote record holds, its death next: its job's reply,
+          ;; `isolate-memory-exhausted', and its end no news. Only a job's
+          ;; child sends it.
+          (when (eq (romacs--isolate-get isolate :role) 'job)
+            (romacs--isolate-step-and-drain isolate (list 'memory (romacs--isolate-memory-error (aref (romacs--isolate-get isolate :zygote) 13))))))
+         ((eq kind 'died)
+          (romacs--isolate-dead isolate 'isolate-died value)))
+        t))))
+
+(defun romacs--isolate-hear (isolate message)
+  "Have `isolate-message-functions' hear MESSAGE of ISOLATE after the batch."
+  (romacs--isolate-defer
+   (lambda () (romacs--isolate-call-out #'run-hook-with-args 'isolate-message-functions isolate message))))
 
 (defun romacs--isolate-check-deadlines ()
   "End a worker whose interrupted job has not stopped in time, its calls
@@ -197,7 +207,7 @@ where those of the jobs dispatched in its place are heard."
     (let ((romacs--isolate-batch own)) (romacs--isolate-end isolate))
     (romacs--isolate-defer
      (lambda ()
-       (condition-case nil (romacs--isolate-each #'funcall (car own))
+       (condition-case nil (romacs--isolate-run-deferred own)
          (isolate-error nil))))))
 
 (defun romacs--isolate-end-due-at (isolate)
@@ -260,22 +270,28 @@ What has arrived is taken first, so a job that finished is left alone and
 the job running after it is not hit in its place."
   ;; Even a hook escaping from the pump must not strand the job.
   (unwind-protect (romacs--isolate-pump 0)
-    (let ((isolate (aref future 1)))
-      (when (and (eq (aref future 3) 'pending) (null isolate))
-        ;; Waiting for room: it never ran.
-        (setq romacs--isolate-waiting (delq future romacs--isolate-waiting))
-        (romacs--isolate-resolve future 'cancelled nil))
-      (when (eq (aref future 3) 'pending)
-        (let ((pending (romacs--isolate-get isolate :pending)))
-          (if (and pending (eq (cdr (car pending)) future))
-              (romacs--isolate-interrupt-generation isolate (aref future 2))
-            ;; Queued: the worker skips it when its turn comes, or quits it if
-            ;; it has just started.
-            (romacs--isolate-put isolate :pending (delq (rassq future pending) pending))
-            (condition-case nil
-                (romacs--isolate-interrupt-generation isolate (aref future 2) t)
-              (error nil))
-            (romacs--isolate-resolve future 'cancelled nil)))))))
+    (when (eq (aref future 3) 'pending)
+      ;; A waiting job gone may let the one behind it run.
+      (romacs--isolate-drain-after (lambda () (romacs--isolate-cancel-pending future))))))
+
+(defun romacs--isolate-cancel-pending (future)
+  "Cancel pending FUTURE (`isolate-future-cancel'), in a batch."
+  (let* ((isolate (aref future 1))
+         (pending (and isolate (romacs--isolate-get isolate :pending))))
+    (cond ((null isolate)
+           ;; Waiting for room: it never ran.
+           (setq romacs--isolate-waiting (delq future romacs--isolate-waiting))
+           (romacs--isolate-resolve future 'cancelled nil))
+          ((and pending (eq (cdr (car pending)) future))
+           (romacs--isolate-interrupt-generation isolate (aref future 2)))
+          (t
+           ;; Queued: the worker skips it when its turn comes, or quits it if
+           ;; it has just started.
+           (romacs--isolate-put isolate :pending (delq (rassq future pending) pending))
+           (condition-case nil
+               (romacs--isolate-interrupt-generation isolate (aref future 2) t)
+             (error nil))
+           (romacs--isolate-resolve future 'cancelled nil)))))
 
 ;;;; Messages
 
@@ -374,14 +390,14 @@ isolate get SIGKILL at once, their subprocess groups SIGHUP, and are not
 waited for: their deaths arrive at a later wait point, if one comes.
 Any other live worker is killed and waited for, job children before
 their zygotes."
-  (let ((waiting romacs--isolate-waiting) (resolved nil))
-    (setq romacs--isolate-waiting nil)
-    (dolist (future waiting)
-      (let ((one (romacs--isolate-mark-resolved future 'isolate-killed (list nil nil))))
-        (when one (push one resolved))))
-    (romacs--isolate-run (mapcar (lambda (isolate) (list isolate 'shutdown)) (romacs--isolate-shutdown-order))
-                         (nreverse resolved))
-    nil))
+  (romacs--isolate-call-batched
+   (lambda ()
+     (let ((waiting romacs--isolate-waiting))
+       (setq romacs--isolate-waiting nil)
+       (dolist (future waiting)
+         (romacs--isolate-resolve future 'isolate-killed (list nil nil))))
+     (romacs--isolate-run (mapcar (lambda (isolate) (list isolate 'shutdown)) (romacs--isolate-shutdown-order)))
+     nil)))
 
 (defun romacs--isolate-shutdown-order ()
   "The live isolates in the order a shutdown ends them: job children first,

@@ -464,7 +464,7 @@ def rises(base, tree):
     """Why TREE adds to BASE, one line each: both summaries.  Each new long
     function is its own finding."""
     return lisp_functions.rises(base['long'], tree['long'], base['keys'], tree['keys'],
-                                LONG_FUNCTION_LINES, KIND, declare=DECLARE, each_new=True) \
+                                LONG_FUNCTION_LINES, KIND, declare=DECLARE) \
         + floor_rises(base['floors'], tree['floors'])
 
 

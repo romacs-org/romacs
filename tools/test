@@ -495,6 +495,8 @@ def arguments():
 
 
 def main():
+    for name in git_changes.REDIRECTORS:
+        os.environ.pop(name, None)
     # A test can itself request ERT on the host it has built, while holding the result directory.
     if sys.argv[1:2] == ['ert']:
         import ert_runner

@@ -17,9 +17,10 @@
   "The memory-only directories: /dev/shm and $XDG_RUNTIME_DIR, as true names."
   ;; From a remote `default-directory' they would be the host's.
   (let ((default-directory "/"))
+    (require 'xdg)
     (mapcar (lambda (directory) (file-name-as-directory (file-truename directory)))
             (seq-filter #'file-directory-p
-                        (delq nil (list "/dev/shm" (getenv "XDG_RUNTIME_DIR")))))))
+                        (delq nil (list "/dev/shm" (xdg-runtime-dir)))))))
 
 (defun romacs-ram-files-p (file &optional directories)
   "Non-nil when FILE, a full name, has its true name under one of DIRECTORIES.

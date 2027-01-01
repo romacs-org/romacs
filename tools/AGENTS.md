@@ -23,6 +23,7 @@ Checks and runners for branches and builds.
   A setting equal to that file's is the host default.
 
 ## Contracts
+- Test, lint and check command entries drop `git_changes.REDIRECTORS`; library functions assume a clean environment.
 - A finding gives where, what and after `; fix:` how, on one line.
   `tools/romacs-lint` ignores line numbers and fixes when comparing findings.
 - A stage that could not run leaves its check incomplete (exit 2).
