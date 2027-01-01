@@ -695,5 +695,28 @@
       (should (equal (plist-get (file-of tally "/w/y.el") :status) 'added))
       (should (= (plist-get (file-of tally "/w/y.el") :added) 2)))))
 
+(ert-deftest romacs-agent-log-work-agy-write-diff-on-completion ()
+  (require 'romacs-agent-agy-decode)
+  (dolist (old '(nil "old\n"))
+    (romacs-agent-log-work-tests--with
+      (draw :type 'input :text "Write a.el")
+      (let* ((args (romacs-agent-log-tests--input "Path" "/work/a.el" "Content" "1\n2\n"))
+             (diff (romacs-agent-log-tests--input "type" "diff" "path" "/work/a.el" "newText" "1\n2\n"))
+             (start (romacs-agent-log-tests--input "toolCallId" "w" "title" "write_file"
+                                                   "status" "in_progress" "rawInput" args))
+             (end (romacs-agent-log-tests--input "toolCallId" "w" "status" "completed"
+                                                 "rawOutput" (if old "Created file." (romacs-agent-log-tests--input))
+                                                 "content" (vector diff)))
+             (context nil))
+        (when old (puthash "oldText" old diff))
+        (dolist (update (list start end))
+          (dolist (event (romacs-agent--agy-tool-events context update))
+            (pcase (plist-get event :type)
+              ('handshake (setq context (plist-put context :state (plist-get event :state))))
+              ('tool (apply #'draw event) (setq context (plist-put context :shown t)))))))
+      (draw :type 'done)
+      (should (string-match-p (if old "^M a\\.el$" "^A a\\.el +\\+2 −0")
+                              (romacs-agent-log-work-tests--page))))))
+
 (provide 'romacs-agent-log-work-tests)
 ;;; romacs-agent-log-work-tests.el ends here

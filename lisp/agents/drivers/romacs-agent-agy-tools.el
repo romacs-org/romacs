@@ -125,20 +125,22 @@
 
 (defun romacs-agent--agy-write-input (args update)
   "Convert `write_file' ARGS and UPDATE into a Write row's input object."
-  (let* ((input (romacs-mcp--object "file_path" (or (romacs-agent--value (gethash "Path" args)) "")
-                                    "content" (or (romacs-agent--value (gethash "Content" args)) "")))
-         (content (romacs-agent--value (gethash "content" update)))
+  (let ((input (romacs-mcp--object "file_path" (or (romacs-agent--value (gethash "Path" args)) "")
+                                   "content" (or (romacs-agent--value (gethash "Content" args)) ""))))
+    (when (eq (romacs-agent--value (gethash "Overwrite" args)) t) (puthash "overwrite" t input))
+    (when (eq (romacs-agent--value (gethash "Append" args)) t) (puthash "append" t input))
+    (romacs-agent--agy-write-diff input update)))
+
+(defun romacs-agent--agy-write-diff (input update)
+  "Classify Write INPUT from UPDATE's diff, which may arrive after the arguments."
+  (let* ((content (romacs-agent--value (gethash "content" update)))
          (diff (and (vectorp content)
-                    (cl-find-if (lambda (item) (and (hash-table-p item)
-                                                    (equal (romacs-agent--value (gethash "type" item)) "diff")))
-                                content)))
-         (append (eq (romacs-agent--value (gethash "Append" args)) t))
-         (overwrite (or (eq (romacs-agent--value (gethash "Overwrite" args)) t)
-                        (and (not append) diff (stringp (romacs-agent--value (gethash "oldText" diff)))))))
-    (when overwrite (puthash "overwrite" t input))
-    (when append (puthash "append" t input))
-    (when (and diff (not overwrite) (not append)) (puthash "created" t input))
-    input))
+                    (cl-find-if (lambda (item) (equal (romacs-agent--string-field item "type") "diff"))
+                                content))))
+    (if (or (not diff) (gethash "append" input) (gethash "overwrite" input)) input
+      (let ((classified (copy-hash-table input)))
+        (puthash (if (romacs-agent--string-field diff "oldText") "overwrite" "created") t classified)
+        classified))))
 
 (defun romacs-agent--agy-edit-pair (edit)
   "Normalize the old and new strings of one EDIT."
@@ -298,7 +300,7 @@ A candidate is (ID . TITLE), TITLE what its row says once in the background."
   "Update PENDING tool alist for ID with RAW-NAME and INPUT when ENDED."
   (let ((rest (cl-remove id pending :key #'car :test #'equal)))
     (if (and (not ended)
-             (member raw-name '("invoke_subagent" "send_message" "manage_subagents" "update_steps")))
+             (member raw-name '("invoke_subagent" "send_message" "manage_subagents" "update_steps" "write_file")))
         (cons (cons id (cons raw-name input)) rest)
       rest)))
 
