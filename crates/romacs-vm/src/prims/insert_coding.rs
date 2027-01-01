@@ -17,8 +17,9 @@
 //! buffer, and `let` of the two inhibit variables around `format-decode`.
 use super::change::{self, Entered, Resume};
 use super::{Fault, Leaf, Next, Step, Value, checked_fixnum};
+use super::file_representation::{Representation, byte_attributes, notice, resolve_visit, target};
 use super::insert_coding_visit::visited;
-use super::insert_replace::{replace, unvisited, unvisited_call};
+use super::insert_replace::{replace, switch, unvisited, unvisited_call};
 use super::write_coding::{need, raw_text_coding_system};
 use crate::forwarded::VisitedModtime;
 
@@ -57,7 +58,9 @@ pub(super) const MIDDLE: usize = 18;
 /// The file name handler that inserted (nil: the native read), and its value.
 pub(super) const HANDLER: usize = 19;
 pub(super) const VAL: usize = 20;
-const REGISTERS: usize = 21;
+/// What the user is told once the read is done: why it gave bytes.
+pub(super) const REASON: usize = 21;
+const REGISTERS: usize = 22;
 
 /// A read of an empty buffer prepares before its coding decision.
 const RESUME_UNDECIDED: i64 = 1;
@@ -74,13 +77,19 @@ const HAD_TEXT: i64 = 2;
 const MODIFYING: i64 = 4;
 /// The decision preceded the read, so `deactivate-mark` is set after it.
 const DECIDED_FIRST: i64 = 8;
-const STAGE: i64 = 16;
+/// `coding-system-for-read` was set when the read began.
+const OVERRIDDEN: i64 = 16;
+/// The read leaves the buffer in its other representation.
+pub(super) const SWITCH: i64 = 32;
+const STAGE: i64 = 64;
 
 #[derive(Clone, Copy)]
 enum Stage {
     /// CODING holds a candidate (nil: undecided); `CHECK_CODING_SYSTEM` it.
     Check = 1,
-    /// `raw_text_coding_system` for a unibyte buffer.
+    /// A visited file's bytes settle what its names left open.
+    Resolve,
+    /// Text or bytes, and `raw_text_coding_system` for bytes.
     Unibyte,
     /// The decision is made: decode and insert.
     Decided,
@@ -150,10 +159,11 @@ pub(super) fn start(cx: &mut Leaf<'_>, read: Read) -> Next {
     r[MODTIME] = modtime_value(cx, read.modtime)?;
     r[ERRNO] = checked_fixnum(read.errno)?;
     r[TAIL] = match read.tail { Some(tail) => checked_fixnum(tail)?, None => Value::NIL };
-    let bits = [(read.empty_undo, EMPTY_UNDO), (read.had_text, HAD_TEXT), (read.modifying, MODIFYING)]
+    let csr = cx.variable_or_nil("coding-system-for-read")?;
+    let overridden = csr != Value::NIL;
+    let bits = [(read.empty_undo, EMPTY_UNDO), (read.had_text, HAD_TEXT), (read.modifying, MODIFYING), (overridden, OVERRIDDEN)]
         .iter().filter(|(on, _)| *on).map(|(_, bit)| bit).sum::<i64>();
     r[FLAGS] = checked_fixnum(bits)?;
-    let csr = cx.variable_or_nil("coding-system-for-read")?;
     if r[BYTES] == Value::NIL {
         // fileio.c:4201: a visited missing file keeps coding-system-for-read
         // in buffer-file-coding-system, then decides at notfound.
@@ -468,16 +478,14 @@ fn advance(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
                 } else if let Err(name) = need(cx, r[CODING])? {
                     return realize(cx, name, r);
                 }
+                at(&mut r, Stage::Resolve);
+            }
+            s if s == Stage::Resolve as i64 => {
+                if let Err(name) = resolve(cx, &mut r)? { return realize(cx, name, r); }
                 at(&mut r, Stage::Unibyte);
             }
             s if s == Stage::Unibyte as i64 => {
-                if cx.buffer_shape()?.unibyte {
-                    // Suppress all conversion but end-of-line conversion.
-                    match raw_text_coding_system(cx, r[CODING])? {
-                        Ok(coding) => r[CODING] = coding,
-                        Err(name) => return realize(cx, name, r),
-                    }
-                }
+                if let Err(name) = represent(cx, &mut r)? { return realize(cx, name, r); }
                 at(&mut r, Stage::Decided);
             }
             s if s == Stage::Decided as i64 => return decided(cx, r),
@@ -486,16 +494,44 @@ fn advance(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     }
 }
 
-/// `CODING_FOR_UNIBYTE`: the coding system's :for-unibyte attribute.
-fn for_unibyte(cx: &mut Leaf<'_>, coding: Value) -> std::result::Result<bool, Fault> {
-    let spec = cx.coding_spec(coding)?;
-    let attrs = cx.vector_get(spec, Value::expect_fixnum(0))?;
-    Ok(cx.vector_get(attrs, Value::expect_fixnum(12))? != Value::NIL)
+/// Settle a visit's CODING by the file's bytes, or Err with a coding system
+/// to realize first. Other reads keep their detection.
+fn resolve(cx: &mut Leaf<'_>, r: &mut [Value]) -> std::result::Result<std::result::Result<(), Value>, Fault> {
+    if r[VISIT] == Value::NIL { return Ok(Ok(())); }
+    let resolved = match resolve_visit(cx, r[BYTES], r[CODING], has(r, OVERRIDDEN))? {
+        Ok(resolved) => resolved,
+        Err(name) => return Ok(Err(name)),
+    };
+    r[CODING] = resolved.coding;
+    r[REASON] = resolved.reason.map_or(Value::NIL, |reason| cx.string(notice(reason)));
+    Ok(Ok(()))
+}
+
+/// Settle what the buffer will hold, and for bytes suppress all conversion
+/// but end-of-line conversion. Err as `resolve`. A reread that leaves bytes
+/// as bytes has nothing to tell.
+fn represent(cx: &mut Leaf<'_>, r: &mut [Value]) -> std::result::Result<std::result::Result<(), Value>, Fault> {
+    let current = if cx.buffer_shape()?.unibyte { Representation::Bytes } else { Representation::Text };
+    let (for_unibyte, raw_type) = byte_attributes(cx, r[CODING])?;
+    let target = target(r[VISIT] != Value::NIL, r[REPLACE] != Value::NIL, current, for_unibyte, raw_type);
+    if target == Representation::Bytes {
+        match raw_text_coding_system(cx, r[CODING])? {
+            Ok(coding) => r[CODING] = coding,
+            Err(name) => return Ok(Err(name)),
+        }
+    }
+    if target != current {
+        r[FLAGS] = checked_fixnum(flags(r) | SWITCH)?;
+    } else if r[REPLACE] != Value::NIL {
+        r[REASON] = Value::NIL;
+    }
+    Ok(Ok(()))
 }
 
 /// fileio.c:5086-5101: visiting by a for-unibyte coding makes the buffer
 /// unibyte, through `Fset_buffer_multibyte` when nothing was read.
 fn decided(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
+    if r[REPLACE] != Value::NIL && has(&r, SWITCH) { return switch(cx, r); }
     if r[REPLACE] != Value::NIL && r[PREPARED] == Value::NIL && { let (_, begv, zv) = cx.point_extent()?; begv < zv } {
         return replace(cx, r);
     }
@@ -507,8 +543,8 @@ fn decided(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
         let deactivate = cx.intern("deactivate-mark");
         cx.variable_set(deactivate, Value::TRUE)?;
     }
-    let make_unibyte = r[VISIT] != Value::NIL && r[REPLACE] == Value::NIL
-        && for_unibyte(cx, r[CODING])? && !cx.buffer_shape()?.unibyte;
+    // A REPLACE that switches is done above, so this one starts from text.
+    let make_unibyte = has(&r, SWITCH);
     if make_unibyte && count(&r) == 0 {
         let f = cx.intern("set-buffer-multibyte");
         return Ok(Step::Call { f, args: vec![Value::NIL], then: made_unibyte, saved: r });

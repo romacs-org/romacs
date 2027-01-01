@@ -1,8 +1,10 @@
 //! A REPLACE read of `insert-file-contents`: the file decoded, then only the
-//! text that differs from the buffer's deleted and inserted again.
+//! text that differs from the buffer's deleted and inserted again. A reread
+//! that turns text into bytes, or bytes into text, replaces all of it.
 use super::insdel::with_half;
+use super::buffer_state::barf_if_read_only;
 use super::insert_coding::{
-    BYTES, CODING, MIDDLE, POINT, PREPARED, RESUME_REPLACE, VISIT, count, decode, insert_decoded, prepare,
+    BYTES, CODING, MIDDLE, POINT, PREPARED, RESUME_REPLACE, SWITCH, VISIT, count, decode, has, insert_decoded, prepare,
 };
 use super::{Fault, Leaf, Next, Step, Then, Value, checked_fixnum};
 
@@ -13,7 +15,7 @@ use super::{Fault, Leaf, Next, Step, Then, Value, checked_fixnum};
 /// insertion are ordinary changes with their hooks; point is preserved as
 /// a marker and restored at the end (`restore_point_unwind`, not on a
 /// non-local exit).
-pub(super) fn replace(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
+pub(super) fn replace(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
     let multibyte = !cx.buffer_shape()?.unibyte;
     let as_read = if multibyte && count(&r) > 0 { super::fileio_stream::text_as_read(cx, r[BYTES], r[CODING])? } else { None };
     let (new, name) = match as_read {
@@ -30,11 +32,43 @@ pub(super) fn replace(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     };
     let from = begv + chars(&old[..start])?;
     let to = from + chars(&old[start..end])?;
+    // NEW is in the buffer's representation by now, raw bytes included.
+    let middle = cx.make_string(new[middle].to_vec(), multibyte);
+    replace_text(cx, r, from, to, (middle, name))
+}
+
+/// A visiting REPLACE that leaves the buffer in its other representation.
+/// The file is decoded first and every refusal comes before the first
+/// change. Then all the text goes, the empty buffer switches, and the new
+/// text is inserted, each with the hooks of an ordinary change.
+pub(super) fn switch(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
+    refuse_switch(cx)?;
+    let decoded = match decode(cx, &r)? {
+        Some(decoded) => decoded,
+        None => (cx.byte_string(&[]), r[CODING]),
+    };
+    let (_, begv, zv) = cx.point_extent()?;
+    replace_text(cx, r, begv, zv, decoded)
+}
+
+/// Refuse a switch that `delete-region` or `set-buffer-multibyte` would
+/// refuse halfway.
+fn refuse_switch(cx: &mut Leaf<'_>) -> std::result::Result<(), Fault> {
+    cx.fileio_refuse_shared().map_err(|_| {
+        Fault::Error("Cannot reread this file as bytes while another buffer shares its text".into())
+    })?;
+    let shape = cx.buffer_shape()?;
+    if shape.begv != 1 || shape.zv != shape.z {
+        return Err(Fault::Error("Cannot switch a narrowed buffer between text and bytes".into()));
+    }
+    barf_if_read_only(cx, Value::expect_fixnum(1))
+}
+
+/// Replace FROM..TO with the decoded text MIDDLE, read by NAME.
+fn replace_text(cx: &mut Leaf<'_>, mut r: Vec<Value>, from: i64, to: i64, (middle, name): (Value, Value)) -> Next {
     let marker = cx.editor_point_marker()?;
     let point = checked_fixnum(cx.point_char()?)?;
     r[POINT] = cx.list(&[marker, point, checked_fixnum(to)?]);
-    // NEW is in the buffer's representation by now, raw bytes included.
-    let middle = cx.make_string(new[middle].to_vec(), multibyte);
     r[MIDDLE] = cx.cons(checked_fixnum(from)?, middle);
     r[CODING] = name;
     r[PREPARED] = checked_fixnum(RESUME_REPLACE)?;
@@ -73,8 +107,28 @@ fn replace_delete(cx: &mut Leaf<'_>, _: Value, r: &[Value]) -> Next {
     let to = cx.pair(r[POINT]).and_then(|(_, rest)| cx.pair(rest)).and_then(|(_, rest)| cx.pair(rest))
         .map(|(to, _)| to).expect("replace end register");
     let delete = cx.intern("delete-region");
-    if unvisited(cx, r)? { return unvisited_call(cx, &[delete, from, to], replace_deleted, r); }
-    Ok(Step::Call { f: delete, args: vec![from, to], then: replace_deleted, saved: r.to_vec() })
+    let then: Then = if has(r, SWITCH) { switch_empty } else { replace_deleted };
+    if unvisited(cx, r)? { return unvisited_call(cx, &[delete, from, to], then, r); }
+    Ok(Step::Call { f: delete, args: vec![from, to], then, saved: r.to_vec() })
+}
+
+/// The old text is gone: its buffer takes the new text's representation.
+fn switch_empty(cx: &mut Leaf<'_>, _: Value, r: &[Value]) -> Next {
+    let to_text = Value::from_bool(cx.buffer_shape()?.unibyte);
+    Ok(Step::Call { f: cx.intern("set-buffer-multibyte"), args: vec![to_text], then: switched, saved: r.to_vec() })
+}
+
+/// Undo of the other representation's text would put the wrong characters
+/// back, so the history starts again here.
+fn switched(cx: &mut Leaf<'_>, value: Value, r: &[Value]) -> Next {
+    forget_undo(cx)?;
+    replace_deleted(cx, value, r)
+}
+
+/// Start the undo history again, unless undo is off.
+pub(super) fn forget_undo(cx: &mut Leaf<'_>) -> std::result::Result<(), Fault> {
+    if cx.variable_or_nil("buffer-undo-list")? != Value::TRUE { cx.bset("buffer-undo-list", Value::NIL)?; }
+    Ok(())
 }
 
 fn replace_deleted(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
