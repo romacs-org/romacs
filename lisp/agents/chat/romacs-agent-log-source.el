@@ -303,12 +303,7 @@ drawn above as asked.  Return the events drawn."
 (defun romacs-agent-log-draw-prepared (read)
   "Draw READ, the prepared page from `romacs-agent-log-prepare-imported'."
   (pcase-let ((`(,draw . ,kept) (romacs-agent-log--take-page read)))
-    (when kept
-      (setq romacs-agent-log--from 'transcript)
-      (romacs-agent-log--writing
-        (save-excursion
-          (goto-char (point-min))
-          (insert (romacs-agent-log--earlier-line 'transcript)))))
+    (when kept (romacs-agent-log--begin-at 'transcript))
     (funcall draw)))
 
 (defun romacs-agent-log--close-handle ()
@@ -515,16 +510,10 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
         (progn
           (when handle
             (let ((inhibit-quit t)) (romacs-agent-log--keep-transcript handle harness)))
-          (let ((has-more (or handle more-before)))
-            (setq romacs-agent-log--from (and has-more 'transcript))
-            (when has-more
-              (romacs-agent-log--writing
-                (save-excursion
-                  (goto-char (point-min))
-                  (insert (romacs-agent-log--earlier-line 'transcript)))))
-            (romacs-agent-log--draw-page session harness events)
-            (setq ready t)
-            events))
+          (romacs-agent-log--begin-at (and (or handle more-before) 'transcript))
+          (romacs-agent-log--draw-page session harness events)
+          (setq ready t)
+          events)
       (unless ready (romacs-agent-log--close-transcript)))))
 
 (defun romacs-agent-log--draw-segment-plan (session before harness opened missing failed-import)

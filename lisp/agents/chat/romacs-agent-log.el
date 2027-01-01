@@ -488,9 +488,7 @@ When MODE is one of those symbols, set it directly."
               romacs-agent-log--subagents nil
               romacs-agent-log--filled t)
         (let ((from (romacs-agent-tail-start session romacs-agent-log-turns romacs-agent-log-records)))
-          (setq romacs-agent-log--from from)
-          (when from
-            (insert (romacs-agent-log--earlier-line from)))
+          (goto-char (romacs-agent-log--begin-at from))
           (romacs-agent-log--replay session from nil))
         (when (= (point-min) (marker-position romacs-agent-log--end))
           (romacs-agent-log--note nil "no journal records for this session"))
