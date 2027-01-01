@@ -69,7 +69,9 @@ pub(crate) fn query(path: &str, password: Option<&str>, query: DocumentQuery, ca
     host()?.query(path, password, query, cancelled)
 }
 
-static POOL: OnceLock<Option<Pool>> = OnceLock::new();
+// SMELL(mutable-static): all VMs share the document workers. Exit must
+// interrupt copies submitted by any of them before the session saves.
+static POOL: OnceLock<Option<DocumentPool>> = OnceLock::new();
 
 /// Stop outstanding copies before exit hooks start writing. New work
 /// still runs if a hook cancels the exit.
@@ -85,7 +87,7 @@ pub(crate) fn cancel_copies() {
 /// No engine is set, or no descriptor or worker could be made.
 pub(crate) fn start(path: String, password: Option<String>, query: DocumentQuery) -> Result<Ticket, DocumentHostError> {
     let host = host()?;
-    POOL.get_or_init(|| Pool::new(host, WORKERS)).as_ref()
+    POOL.get_or_init(|| DocumentPool::new(host, WORKERS)).as_ref()
         .ok_or_else(|| DocumentHostError::Failed("No document worker could start".to_owned()))?
         .start(path, password, query)
 }
@@ -103,25 +105,26 @@ pub(crate) type Ticket = crate::worker_jobs::Ticket<Answer>;
 
 /// `WORKERS` threads answering with HOST, the questions in order, a
 /// panic in the engine answered as a failure.
-struct Pool {
+struct DocumentPool {
     jobs: crate::worker_jobs::Pool,
-    copies: Arc<AtomicU64>,
+    copy_epoch: Arc<AtomicU64>,
     host: &'static dyn DocumentHost,
 }
 
-impl Pool {
+impl DocumentPool {
     /// N workers answering with HOST, or None when they could not start.
-    fn new(host: &'static dyn DocumentHost, n: usize) -> Option<Pool> {
-        crate::worker_jobs::Pool::new("document", n).map(|jobs| Pool { jobs, host, copies: Arc::default() })
+    fn new(host: &'static dyn DocumentHost, n: usize) -> Option<DocumentPool> {
+        crate::worker_jobs::Pool::new("document", n).map(|jobs| DocumentPool { jobs, host, copy_epoch: Arc::default() })
     }
 
     fn cancel_copies(&self) {
-        self.copies.fetch_add(1, Ordering::Relaxed);
+        self.copy_epoch.fetch_add(1, Ordering::Relaxed);
     }
 
     fn start(&self, path: String, password: Option<String>, query: DocumentQuery) -> Result<Ticket, DocumentHostError> {
         let host = self.host;
-        let copy = (query == DocumentQuery::Snapshot).then(|| (self.copies.clone(), self.copies.load(Ordering::Relaxed)));
+        let copy = (query == DocumentQuery::Snapshot)
+            .then(|| (self.copy_epoch.clone(), self.copy_epoch.load(Ordering::Relaxed)));
         let ask = move |cancelled: crate::worker_jobs::Stop<'_>| {
             let stop = || cancelled() || copy.as_ref().is_some_and(|(epoch, start)| epoch.load(Ordering::Relaxed) != *start);
             host.query(&path, password.as_deref(), query, &stop)
@@ -198,7 +201,7 @@ mod tests {
     #[test]
     fn at_most_the_pool_s_workers_answer_at_once() {
         let host = gated();
-        let pool = Pool::new(host, 2).unwrap();
+        let pool = DocumentPool::new(host, 2).unwrap();
         let tickets: Vec<Ticket> = ["a", "b", "c"].iter().map(|p| pool.start((*p).into(), None, DocumentQuery::Info).unwrap()).collect();
         host.until(|s| s.running == 2);
         assert_eq!(host.state.lock().unwrap().ran.len(), 2, "the third waits for a worker");
@@ -212,7 +215,7 @@ mod tests {
     #[test]
     fn exit_stops_a_copy_but_a_refused_exit_can_reload_again() {
         let host = gated();
-        let pool = Pool::new(host, 1).unwrap();
+        let pool = DocumentPool::new(host, 1).unwrap();
         let old = pool.start("old".into(), None, DocumentQuery::Snapshot).unwrap();
         host.until(|s| s.running == 1);
         pool.cancel_copies();
@@ -225,7 +228,7 @@ mod tests {
     #[test]
     fn a_question_given_up_stops_and_one_given_up_queued_never_runs() {
         let host = gated();
-        let pool = Pool::new(host, 1).unwrap();
+        let pool = DocumentPool::new(host, 1).unwrap();
         let first = pool.start("first".into(), None, DocumentQuery::Info).unwrap();
         host.until(|s| s.running == 1);
         let queued = pool.start("queued".into(), None, DocumentQuery::Info).unwrap();
@@ -246,7 +249,7 @@ mod tests {
 
     #[test]
     fn a_panic_in_the_engine_answers_as_a_failure() {
-        let pool = Pool::new(&Panics, 1).unwrap();
+        let pool = DocumentPool::new(&Panics, 1).unwrap();
         let ticket = pool.start("x".into(), None, DocumentQuery::Info).unwrap();
         assert!(matches!(wait_answer(&ticket), Err(DocumentHostError::Failed(_))));
         let again = pool.start("y".into(), None, DocumentQuery::Info).unwrap();
