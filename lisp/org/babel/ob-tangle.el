@@ -276,7 +276,7 @@ matching a regular expression."
 	     (when file-name
                (let ((lspecs (cdr by-fn))
 		     (fnd (file-name-directory file-name))
-		     modes make-dir she-banged lang)
+		     mode make-dir she-banged lang)
 	         ;; drop source-blocks to file
 	         ;; We avoid append-to-file as it does not work with tramp.
 	         (with-temp-buffer
@@ -295,8 +295,8 @@ matching a regular expression."
 		        ;; if file contains she-bangs, then make it executable
 		        (when she-bang
 			  (unless tangle-mode (setq tangle-mode #o755)))
-		        (when tangle-mode
-			  (add-to-list 'modes (org-babel-interpret-file-mode tangle-mode)))
+		        (when (and tangle-mode (not mode))
+                          (setq mode (org-babel-interpret-file-mode tangle-mode)))
 		        ;; Possibly create the parent directories for file.
 		        (let ((m (funcall get-spec :mkdirp)))
 			  (and m fnd (not (string= m "no"))
@@ -348,7 +348,7 @@ matching a regular expression."
 					org-babel-tangle-remove-file-before-write))))
                        (delete-file file-name))
                      (write-region nil nil file-name)
-		     (mapc (lambda (mode) (set-file-modes file-name mode)) modes))
+		     (when mode (set-file-modes file-name mode)))
                    (push file-name path-collector))))))
 	 (if (equal arg '(4))
 	     (org-babel-tangle-single-block 1 t)
