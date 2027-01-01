@@ -4113,9 +4113,10 @@ INFO is the communication channel."
 			      err-string)))))
 	     ;; Move the zip file from temporary work directory to
 	     ;; user-mandated location.
-             (org-with-output target
-               (when (file-exists-p target) (delete-file target))
-               (rename-file (concat org-odt-zip-dir target-name) target)
+             (org-with-output nil
+               (org-with-output target
+                 (when (file-exists-p target) (delete-file target))
+                 (rename-file (concat org-odt-zip-dir target-name) target))
                (message "Created %s" (expand-file-name target))
                (funcall --cleanup-xml-buffers)
                (or (and org-odt-preferred-output-format

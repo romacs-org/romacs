@@ -263,6 +263,18 @@
       (should-not (directory-files default-directory nil "org-export-process"))
       (should-not org-export-stack-contents))))
 
+(ert-deftest org-output-keeps-odt-edit-during-conversion ()
+  (org-output-tests-with
+    (org-output-tests-put "paper.odt" "old ODT")
+    (org-output-tests-put "paper.pdf" "old PDF")
+    (let ((org-odt-convert-process "copy")
+          (org-odt-convert-processes '(("copy" "cp %i %o; echo manual > %i")))
+          (org-odt-preferred-output-format "pdf"))
+      (org-odt-export-to-odt))
+    (should (equal '(2) (mapcar #'length org-output-tests-notes)))
+    (org-odt-export-to-odt)
+    (should (equal '("manual\n" "old ODT" "old PDF") (org-output-tests-kept)))))
+
 (ert-deftest org-output-compares-large-files-outside-the-vm ()
   (org-output-tests-with
     (let* ((data (make-string 8000001 ?x)) (sha (secure-hash 'sha256 data)))
