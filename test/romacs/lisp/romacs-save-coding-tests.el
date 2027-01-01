@@ -496,7 +496,7 @@
         (should edited)
         (should-not encrypted)
         ;; Upgrading on refresh while narrowed widens and encrypts lossless UTF-8.
-        (setq edited nil)
+        (setq edited nil buffer-backed-up nil)
         (goto-char 1)
         (delete-char 1)
         (should (equal (buffer-string) "éold\n"))
