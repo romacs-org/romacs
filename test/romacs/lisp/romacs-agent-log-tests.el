@@ -140,6 +140,23 @@ them inherits."
     (draw :type 'done :duration 2 :error t :reason "Check failed")
     (should (string-match-p "✻ 2s.* · Check failed\n" (romacs-agent-log-tests--transcript)))))
 
+;; Its heading says a turn's length in two units: so does its failure.
+(ert-deftest romacs-agent-log-a-long-failed-turn-says-its-length-in-two-units ()
+  (pcase-dolist (`(,seconds . ,said) '((132 . "2m12s") (3725 . "1h02m")))
+    (romacs-agent-log-tests--with
+      (draw :type 'done :duration seconds :error t :reason "Check failed" :cost 1.5)
+      (should (string-match-p (format "✻ %s · Check failed\n" said) (romacs-agent-log-tests--transcript)))
+      (goto-char (point-min))
+      (search-forward "Check failed")
+      (should (romacs-agent-log-tests--face-p 'romacs-agent-log-denied (get-text-property (1- (point)) 'face)))
+      (should (get-text-property (1- (point)) 'romacs-agent-log-failure))
+      (should (equal (cdr (get-text-property (1- (point)) 'romacs-agent-log-full)) "Reported cost so far $1.50."))))
+  ;; Cut short for a reason of its own, which its heading would leave out.
+  (romacs-agent-log-tests--with
+    (draw :type 'done :duration 132 :interrupted t :reason "Cut short")
+    (should (let (case-fold-search)
+              (string-match-p "✻ interrupted · 2m12s · Cut short\n" (romacs-agent-log-tests--transcript))))))
+
 (ert-deftest romacs-agent-log-a-tool-row-keeps-outcome-emphasis ()
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "m" :name "mcp__build__check")
@@ -1398,6 +1415,76 @@ whether that is the chat's end."
     (remhash "live" (romacs-agent-approvals session))
     (draw :type 'answered :request-id "live")
     (should-not (text-property-any (point-min) romacs-agent-log--end 'romacs-agent-log-keys t))))
+
+;; Each view of records cut short says so once, on a first line of its own.
+
+(defun romacs-agent-log-tests--earlier-lines ()
+  "How many lines of the current chat offer earlier turns."
+  (how-many "^.* earlier turns" (point-min) (point-max)))
+
+(ert-deftest romacs-agent-log-a-journal-begins-with-one-earlier-line ()
+  (romacs-agent-log-tests--chat
+    (let* ((dir (file-name-as-directory (make-temp-file "romacs-journal-" t)))
+           ;; The view's buffer is named by this id: no other session has it.
+           (id (file-name-nondirectory (directory-file-name dir)))
+           ;; Another session's view, by the id the fixture had; never one already open.
+           (other (generate-new-buffer "*agent journal: L*"))
+           (romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent-display-function #'ignore) (romacs-agent-log-turns 1) buffer)
+      (with-current-buffer other
+        (insert "Kept")
+        (setq buffer-read-only t))
+      (setf (romacs-agent-id session) id (romacs-agent-dir session) dir (romacs-agent-state session) 'ended)
+      (puthash id session romacs-agent--sessions)
+      (with-temp-file (expand-file-name "journal.jsonl" dir)
+        (dotimes (i 3)
+          ;; As the supervisor writes them: keys sorted.
+          (insert (format "{\"in\":{\"message\":{\"content\":\"Turn %d\",\"role\":\"user\"},\"romacsRequest\":%d,\"type\":\"user\"},\"seq\":%d,\"t\":1}\n"
+                          (1+ i) (1+ i) (1+ (* 2 i)))
+                  (format "{\"out\":{\"result\":\"Done\",\"type\":\"result\"},\"seq\":%d,\"t\":1}\n" (* 2 (1+ i))))))
+      (unwind-protect
+          ;; Opened again, its buffer is drawn afresh.
+          (dotimes (_ 2)
+            (setq buffer (romacs-agent-log-open-journal session))
+            (should-not (eq buffer other))
+            (with-current-buffer other
+              (should (equal (buffer-string) "Kept"))
+              (should (and buffer-read-only (buffer-modified-p))))
+            (with-current-buffer buffer
+              (should romacs-agent-log--from)
+              (should (equal (get-text-property (point-min) 'romacs-agent-log-earlier) romacs-agent-log--from))
+              (should (= (romacs-agent-log-tests--earlier-lines) 1))
+              (should (string-search "Turn 3" (buffer-string)))
+              (should-not (string-search "Turn 2" (buffer-string)))
+              (should (= romacs-agent-log--input (point-max)))
+              (should (= (point) (point-min)))))
+        (when buffer (kill-buffer buffer))
+        (kill-buffer other)
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-log-a-remote-chat-drawn-again-keeps-one-earlier-line ()
+  (require 'romacs-agent-remote)
+  (romacs-agent-log-tests--with
+    (ignore #'draw)
+    (cl-flet ((unit (seq text)
+                (romacs-mcp--object "seq" seq "events"
+                                    (vector (romacs-agent-wire-event (list :type 'input :text text :seq seq))))))
+      (dotimes (_ 2)
+        (romacs-agent-remote--drawn session (list (unit 5 "Five")) 5)
+        (should (= (romacs-agent-log-tests--earlier-lines) 1))
+        (should (equal (get-text-property (point-min) 'romacs-agent-log-earlier) 5)))
+      ;; History drawn late takes nothing back: what was drawn is not drawn again.
+      (romacs-agent-remote--draw-unit session (unit 4 "Four"))
+      (should (= romacs-agent-log--seq 5))
+      (romacs-agent-remote--draw-unit session (unit 5 "Again") 'live)
+      (should-not (string-search "Again" (romacs-agent-log-tests--transcript)))
+      (romacs-agent-remote--draw-unit session (unit 6 "Six") 'live)
+      (should (string-search "Six" (romacs-agent-log-tests--transcript)))
+      (should (= romacs-agent-log--seq 6))
+      ;; Read to the session's start, no line offers more.
+      (romacs-agent-remote--drawn session (list (unit 1 "One")) nil)
+      (should (= (romacs-agent-log-tests--earlier-lines) 0))
+      (should-not romacs-agent-log--from))))
 
 (ert-deftest romacs-agent-log-a-plan-takes-no-rule-for-the-session ()
   (romacs-agent-log-tests--with

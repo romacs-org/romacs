@@ -236,6 +236,42 @@ request that pass already asked is asked again."
          (should-not (romacs-mcp-deferred-tests--wakes))
          (should (equal (mapcar #'cadr romacs-mcp--deferred) '(1))))))))
 
+(ert-deftest romacs-mcp-deferred-existing-entries-keep-their-reply-format ()
+  "Wake a poll admitted before reload, then cancel it or read its reply."
+  (dolist (mode '(legacy modern cancel))
+    (romacs-mcp-deferred-tests--with
+     (lambda (peer)
+       (let* ((request (list :peer peer :generation romacs-mcp--generation :cancelled nil
+                             :message (romacs-mcp--object "id" 7)))
+              (later (+ (float-time) 600))
+              (polls 0) cleaned sent entry
+              (poll (lambda ()
+                      (if (= (cl-incf polls) 1)
+                          (progn (romacs-mcp-deferred-retime later)
+                                 (romacs-mcp--poll-woken)
+                                 nil)
+                        (when (eq mode 'cancel) (romacs-mcp--cancel peer 7))
+                        '("done")))))
+         ;; Keep the old list and observe it through cleanup, before the sweep.
+         (setq entry (list request 7 poll (eq mode 'modern) nil
+                           (lambda () (push (copy-sequence entry) cleaned))))
+         (push entry romacs-mcp--deferred)
+         (puthash (cons peer 7) entry romacs-mcp--deferred-index)
+         (cl-letf (((symbol-function 'process-send-string) (lambda (_ wire) (push wire sent))))
+           (romacs-mcp--poll-clocked))
+         (should (= polls 2))
+         (should (equal cleaned (list (list request 7 :retired (eq mode 'modern) later nil))))
+         (should-not romacs-mcp--deferred)
+         (should-not (gethash (cons peer 7) romacs-mcp--deferred-index))
+         (if (eq mode 'cancel)
+             (progn (should (plist-get request :cancelled)) (should-not sent))
+           (should (= 1 (length sent)))
+           (let* ((reply (json-parse-string (car sent)))
+                  (result (gethash "result" reply)))
+             (should (= 7 (gethash "id" reply)))
+             (should (equal "done" (gethash "text" (aref (gethash "content" result) 0))))
+             (should (equal (gethash "resultType" result) (and (eq mode 'modern) "complete"))))))))))
+
 (ert-deftest romacs-mcp-deferred-withdrawn-and-closed-cleans-up-once ()
   "A request withdrawn in its poll, whose peer then closes, is released
 once and never answered, whatever its poll returns."

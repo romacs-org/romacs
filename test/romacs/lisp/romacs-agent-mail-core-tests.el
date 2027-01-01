@@ -123,6 +123,29 @@ the test to what it has on a failed call."
       (should (equal '(("m3@example.org" t "Found.")) (funcall rows cut "message" "matched" "match_snippet")))
       (should (equal '(1 :null) (list (gethash "total" cut) (gethash "next_offset" cut)))))))
 
+(ert-deftest romacs-agent-mail-core-each-mode-holds-a-page-to-its-own-limit ()
+  "A page has as many mails as its mode allows, and the next goes on after it."
+  (romacs-agent-mail-core-tests--with-daemon
+      (lambda (method _params reply)
+        (let ((mails (vconcat (mapcar (lambda (id) (romacs-mcp--object "id" id "mail" (format "m%d@example.org" id)
+                                                                       "parent" :null "snippet" "Text." "body" "Text." "tags" []))
+                                      (number-sequence 1 250)))))
+          (funcall reply (romacs-mcp--object "thread" 7 (if (equal method "tree") "rows" "messages") mails) nil)))
+    (pcase-dolist (`(,mode ,rows ,given ,limit)
+                   '(("tree" "rows" nil 50) ("tree" "rows" 0 1) ("tree" "rows" 101 101) ("tree" "rows" 201 200)
+                     ("messages" "messages" nil 20) ("messages" "messages" 0 1)
+                     ("messages" "messages" 101 100) ("messages" "messages" 201 100)))
+      (ert-info ((format "%s, limit %s" mode given))
+        (cl-flet ((page (offset)
+                    (let ((answer (apply #'romacs-agent-mail-core-tests--answer "mail_read" "thread" "m1@example.org"
+                                         "mode" mode "offset" offset (and given (list "limit" given)))))
+                      (list (gethash "limit" answer) (gethash "total" answer) (gethash "next_offset" answer)
+                            (mapcar (lambda (row) (gethash "message" row)) (gethash rows answer)))))
+                  (names (from to) (mapcar (lambda (id) (format "m%d@example.org" id)) (number-sequence from to))))
+          (should (equal (list limit 250 limit (names 1 limit)) (page 0)))
+          (let ((end (min 250 (* 2 limit))))
+            (should (equal (list limit 250 (if (= end 250) :null end) (names (1+ limit) end)) (page limit)))))))))
+
 ;;; What a client is told
 
 (defun romacs-agent-mail-core-tests--argument (name schema)

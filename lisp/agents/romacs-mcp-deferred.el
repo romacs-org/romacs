@@ -7,15 +7,18 @@
 ;; A deferred request is polled until it has an answer.  A poll can wait,
 ;; and other turns then wake, withdraw or close the same request.  This
 ;; decides what each event does to it.  romacs-mcp-peer.el keeps the
-;; entries, (REQUEST ID SLOT MODERN DEADLINE CLEANUP), and carries out the
-;; effects.
-;;
-;; SLOT holds the poll function while the request is `idle', else its phase:
-;;   :running  a turn is in its poll
-;;   :again    the same, and a wake came meanwhile
-;;   :retired  answered or dropped, for good
+;; entries and carries out the effects.
 
 ;;; Code:
+
+(cl-defstruct (romacs-mcp--entry (:type list) (:copier nil)
+                                 (:constructor romacs-mcp--make-entry))
+  "An admitted request.  Keep the plain list shared by the index and polls
+across reloads.  SLOT holds the poll function while idle, else its phase:
+  :running  a turn is in its poll
+  :again    the same, and a wake came meanwhile
+  :retired  answered or dropped, for good"
+  request id slot modern deadline cleanup)
 
 (defun romacs-mcp-deferred--phase (slot)
   "The phase that SLOT of an entry says: its keyword, else `idle'."
@@ -52,8 +55,8 @@ CLOCKED is non-nil when one has no deadline.  ALARM-DELAY is the seconds
 to the earliest deadline, 0 when past, or nil without one."
   (let (clocked earliest)
     (dolist (entry entries)
-      (when (eq (romacs-mcp-deferred--phase (nth 2 entry)) 'idle)
-        (if-let* ((deadline (nth 4 entry)))
+      (when (eq (romacs-mcp-deferred--phase (romacs-mcp--entry-slot entry)) 'idle)
+        (if-let* ((deadline (romacs-mcp--entry-deadline entry)))
             (setq earliest (min deadline (or earliest deadline)))
           (setq clocked t))))
     (cons clocked (and earliest (max 0 (- earliest now))))))

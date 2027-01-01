@@ -120,7 +120,7 @@ ROWS, and call ON-READY."
   (let* ((query (romacs-agent-mail--nonempty-arg arguments "query"))
          (words (plist-get opts :words))
          (unread-only (plist-get opts :unread-only))
-         (limit (max 1 (min 200 (or (romacs-mcp-arg arguments "limit") 50))))
+         (limit (plist-get opts :limit))
          (offset (plist-get opts :offset))
          (params (if query
                      (romacs-agent-rpc-object "thread" tid "query" query
@@ -201,6 +201,12 @@ SHOW-P requests one reply beside the user."
              (answer nil)))))
      reject waiting-p)))
 
+(defun romacs-agent-mail--read-limit (mode limit)
+  "How many rows one reply in MODE holds for a caller's LIMIT, nil for none given.
+A tree's rows are short, so it gives more of them than of whole messages."
+  (pcase-let ((`(,default . ,cap) (if (equal mode "tree") '(50 . 200) '(20 . 100))))
+    (max 1 (min cap (or limit default)))))
+
 (defun romacs-agent-mail--read (arguments)
   "Read messages or reply tree of a mail thread or single message."
   (require 'romacs-mail)
@@ -210,7 +216,7 @@ SHOW-P requests one reply beside the user."
          (opts (list :show show :words (and (stringp filter) (split-string filter nil t))
                      :unread-only (eq (romacs-agent-mail--bool-arg arguments "unread_only") t)
                      :decrypt (not (eq (romacs-agent-mail--bool-arg arguments "decrypt") :false))
-                     :limit (max 1 (min 100 (or (romacs-mcp-arg arguments "limit") 20)))
+                     :limit (romacs-agent-mail--read-limit mode (romacs-mcp-arg arguments "limit"))
                      :offset (max 0 (or (romacs-mcp-arg arguments "offset") 0))
                      :max-body (romacs-mcp-arg arguments "max_body_chars"))))
     (unless (member mode '("messages" "tree"))

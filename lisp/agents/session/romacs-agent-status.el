@@ -58,11 +58,6 @@ place here.")
 (defun romacs-agent-ui--rank (key)
   (nth 4 (romacs-agent-ui--state-of key)))
 
-(defun romacs-agent-ui--news-p (key)
-  "Whether state KEY reports news about a turn or its workers."
-  (and (not (memq key '(queued watching)))
-       (< (romacs-agent-ui--rank key) (romacs-agent-ui--rank 'idle))))
-
 ;;; A session's workers
 ;;
 ;; What a worker does is one new row and a new count, however many others
