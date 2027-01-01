@@ -226,7 +226,8 @@ LIVE maps the session's signatures, or is nil."
   "Findings for FILE read from TEXT, in order, each (PLACE . FINDING).
 OWN, TARGETS, LIVE and DECLARED are as `romacs-lint-snippet--form' takes them.
 PLACE is a plist of what `romacs-lint-places' adds, from the table PLACES
-and `romacs-lint-snippet--site', or nil.  CLAIMS lists the operations in the supplied files."
+and `romacs-lint-snippet--site', or nil.
+CLAIMS lists the operations in the supplied files."
   (pcase-let ((`(,path ,line ,problem ,forms ,start ,level) file) (items nil))
     (cl-flet ((emit (rule level name message &optional counted)
                 (when (and path (equal rule "variable-as-function"))
