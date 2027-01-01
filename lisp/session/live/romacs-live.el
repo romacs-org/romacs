@@ -525,6 +525,14 @@ TRIES times."
             (t (romacs-live--defaults-then
                 keymaps (lambda (defaults) (romacs-live--plan-then survey callback keymaps defaults (1- tries)))))))))
 
+(defun romacs-live--apply-report (plan unbind-gone)
+  "Report PLAN's refusal or the outcome of applying it with UNBIND-GONE."
+  (if (plist-get plan :refusals)
+      (romacs-live--plan-report plan)
+    (condition-case err
+        (append (romacs-live-apply plan unbind-gone) (list :dropped (plist-get plan :dropped)))
+      ((error quit) (list :stopped (romacs-live--stopped err))))))
+
 (defun romacs-live-start (source callback &rest options)
   "Update the session from SOURCE (`romacs-live-survey''s `:source') and
 call CALLBACK with the report, or with (:refusals REASONS) when nothing
@@ -532,17 +540,20 @@ loaded.  OPTIONS: `:plan-only' (CALLBACK gets the plan's summary, nothing
 loads) and `:unbind-gone' (as `romacs-live-apply')."
   (when romacs-live--running (user-error "A live update is already running"))
   (setq romacs-live--running source)
-  (let ((finish (lambda (report)
-                  (setq report (append report (list :unfinished (romacs-live--unfinished romacs-live-ledger)))
-                        romacs-live--running nil romacs-live-last-report report)
-                  (romacs-live--refresh-mode-line)
-                  ;; The tree the ledger came from: where its suites are.
-                  (when (and (cl-some (lambda (r) (memq (plist-get r :action) '(load stage revert dependent)))
-                                      (plist-get report :rows))
-                             (not (plist-get report :plan))
-                             (not (eq (plist-get source :kind) 'ledger)))
-                    (setq romacs-live-last-source source))
-                  (funcall callback report))))
+  (let* ((settled nil)
+         (finish (lambda (report)
+                   (setq report (append report (list :unfinished (romacs-live--unfinished romacs-live-ledger)))
+                         romacs-live--running nil romacs-live-last-report report)
+                   (romacs-live--refresh-mode-line)
+                   ;; The tree the ledger came from: where its suites are.
+                   (when (and (cl-some (lambda (r) (memq (plist-get r :action) '(load stage revert dependent)))
+                                       (plist-get report :rows))
+                              (not (plist-get report :plan))
+                              (not (eq (plist-get source :kind) 'ledger)))
+                     (setq romacs-live-last-source source))
+                   ;; The callback may start another update before it signals.
+                   (setq settled t)
+                   (funcall callback report))))
     (condition-case err
         (romacs-live--survey-then
          (warm-restart-locally (romacs-live--request source))
@@ -559,13 +570,13 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
                    (when survey
                      (romacs-live--plan-then
                       survey (lambda (plan)
-                               (funcall finish (if (plist-get plan :refusals) (romacs-live--plan-report plan)
-                                                 (condition-case err
-                                                     (append (romacs-live-apply plan (plist-get options :unbind-gone))
-                                                             (list :dropped (plist-get plan :dropped)))
-                                                   ((error quit) (list :stopped (romacs-live--stopped err)))))))))))
-             ((error quit) (funcall finish (list :refusals (list (romacs-live--stopped err))))))))
-      ((error quit) (setq romacs-live--running nil) (signal (car err) (cdr err))))))
+                               (funcall finish (romacs-live--apply-report plan (plist-get options :unbind-gone))))))))
+             ((error quit)
+              (if settled (signal (car err) (cdr err))
+                (funcall finish (list :refusals (list (romacs-live--stopped err)))))))))
+      ((error quit)
+       (unless settled (setq romacs-live--running nil))
+       (signal (car err) (cdr err))))))
 
 (defun romacs-live--stopped (condition)
   "What CONDITION, an error or a quit, says of the update it stopped."
@@ -688,11 +699,14 @@ The report is in the *romacs-live* buffer (`romacs-live-ledger')."
                                                      (mapcar (lambda (f) (expand-file-name f repo)) (append files nil)))))
                        (text (romacs-live-source text repo))
                        (t (user-error "Give source or files"))))
-         (done nil))
-    (romacs-live-start source (lambda (report) (setq done (list (romacs-live--json (append (list :summary (romacs-live-summary report)) report)))))
+         (report nil))
+    (romacs-live-start source (lambda (result) (setq report result))
                        :plan-only (eq (gethash "plan" arguments) t)
                        :unbind-gone (eq (gethash "unbindGone" arguments) t))
-    (romacs-mcp-defer (lambda () done))))
+    (romacs-mcp-defer
+     (lambda ()
+       (when report
+         (list (romacs-live--json (append (list :summary (romacs-live-summary report)) report))))))))
 
 (provide 'romacs-live)
 ;;; romacs-live.el ends here
