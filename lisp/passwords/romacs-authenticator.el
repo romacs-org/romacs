@@ -102,24 +102,33 @@ Its colour is the kit's warning, made to read on the selected row too.")
 
 (defun romacs-authenticator--unlock (request)
   (let ((buffer (current-buffer)))
-    (romacs-pass-with-entry (car request)
-      (lambda (text) (romacs-authenticator--show buffer request text)))))
+    (romacs-pass-with-entry
+     (car request)
+     (lambda (text) (romacs-authenticator--show buffer request text))
+     (lambda ()
+       (when (and (buffer-live-p buffer)
+                  (eq request (buffer-local-value 'romacs-authenticator--request buffer)))
+         (with-current-buffer buffer (romacs-authenticator--hide)))))))
 
 (defun romacs-authenticator--show (buffer request text)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (when (and (eq request romacs-authenticator--request)
                  (get-buffer-window buffer t))
-        (let* ((now (floor (float-time)))
-               (first (romacs-authenticator--window text now)))
-          (setq romacs-authenticator--codes
-                (if (< (cdr first) (cdr request))
-                    (list first (romacs-authenticator--window text (cdr first)))
-                  (list first))
-                romacs-authenticator--timer
-                (run-at-time t 1 #'romacs-authenticator--tick buffer request now))
-          (romacs-authenticator--tick buffer request now)
-          (message nil))))))
+        (unwind-protect
+            (let* ((now (floor (float-time)))
+                   (first (romacs-authenticator--window text now)))
+              (setq romacs-authenticator--codes
+                    (if (< (cdr first) (cdr request))
+                        (list first (romacs-authenticator--window text (cdr first)))
+                      (list first))
+                    romacs-authenticator--timer
+                    (run-at-time t 1 #'romacs-authenticator--tick buffer request now))
+              (romacs-authenticator--tick buffer request now)
+              (message nil))
+          (when (and (eq request romacs-authenticator--request)
+                     (not romacs-authenticator--timer))
+            (romacs-authenticator--hide)))))))
 
 (defun romacs-authenticator--dots ()
   "Where the dots standing for the code are on point's line, (START . END).

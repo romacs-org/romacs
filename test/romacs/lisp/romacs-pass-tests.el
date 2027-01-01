@@ -140,8 +140,7 @@
   (let (pending (now 59))
     (cl-letf (((symbol-function 'romacs-pass-entries)
                (lambda () '("private/mail" "otp/A" "otp/B")))
-              ((symbol-function 'romacs-pass-with-entry)
-               (lambda (_entry done) (push done pending)))
+              ((symbol-function 'romacs-pass-with-entry) (lambda (_entry done &rest _) (push done pending)))
               ((symbol-function 'float-time) (lambda (&rest _) now)))
       (save-window-excursion
         (unwind-protect
@@ -175,12 +174,35 @@
               (should-not romacs-authenticator--overlay))
           (kill-buffer "*Authenticator*"))))))
 
+(ert-deftest romacs-authenticator-retries-failed-reveals ()
+  (let (pending)
+    (save-window-excursion
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () '("otp/A" "otp/B")))
+                    ;; SMELL(test-stub): deliver gpg answers out of order through the real entry callbacks.
+                    ((symbol-function 'romacs-pass--gpg) (lambda (_entry done) (push done pending))))
+            (romacs-authenticator)
+            (romacs-authenticator-reveal)
+            (romacs-list-next)
+            (romacs-authenticator-reveal)
+            (let ((overlay romacs-authenticator--overlay))
+              (funcall (cadr pending) nil "cancelled")
+              (should (eq overlay romacs-authenticator--overlay))
+              (should (equal (car romacs-authenticator--request) "otp/B")))
+            (funcall (car pending) nil "cancelled")
+            (should-not (or romacs-authenticator--request romacs-authenticator--overlay))
+            (call-interactively (key-binding (kbd "v")))
+            (should (length= pending 3))
+            (should-error (funcall (car pending) (copy-sequence "no URI") nil) :type 'user-error)
+            (should-not (or romacs-authenticator--request romacs-authenticator--overlay)))
+        (kill-buffer "*Authenticator*")))))
+
 ;; A passphrase prompt that takes a tile resizes the window under the code
 ;; it unlocks.
 (ert-deftest romacs-authenticator-code-outlives-a-resize-alone ()
   (let ((names '("otp/A" "otp/B")) (now 59) pending)
     (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () names))
-              ((symbol-function 'romacs-pass-with-entry) (lambda (_entry done) (setq pending done)))
+              ((symbol-function 'romacs-pass-with-entry) (lambda (_entry done &rest _) (setq pending done)))
               ((symbol-function 'float-time) (lambda (&rest _) now)))
       (save-window-excursion
         (unwind-protect

@@ -187,16 +187,18 @@ entry; a slow one goes on the usage log's record
       (delete-process process))
     (kill-buffer buffer)))
 
-(defun romacs-pass-with-entry (entry function)
+(defun romacs-pass-with-entry (entry function &optional on-error)
   "Call FUNCTION with ENTRY's decrypted text once gpg has it, then wipe it.
 Return at once: gpg runs, and its passphrase prompt waits, without
-blocking; the echo area says so meanwhile.  A failure is reported there."
+blocking; the echo area says so meanwhile.  If gpg fails, call ON-ERROR
+with no arguments when supplied and report the failure there."
   (message "Decrypting %s..." entry)
   (romacs-pass--gpg entry (lambda (text why)
-                            (if (null text)
-                                (message "%s" why)
-                              (unwind-protect (funcall function text)
-                                (clear-string text))))))
+                            (if text
+                                (unwind-protect (funcall function text)
+                                  (clear-string text))
+                              (when on-error (funcall on-error))
+                              (message "%s" why)))))
 
 (defun romacs-pass-read (entry)
   "ENTRY's decrypted text, waiting for gpg; the caller wipes it.
