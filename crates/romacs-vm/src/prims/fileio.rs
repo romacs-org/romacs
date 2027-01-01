@@ -556,7 +556,10 @@ pub(super) fn write_complete(cx: &mut Leaf<'_>, r: &[Value], result: Result<std:
             saved.extend([condition, data]);
         }
     }
-    if auto_saving(cx)?.is_some() { return write_visit::unlocked(cx, Value::NIL, &saved); }
+    let failed = saved[w::REGISTERS] != Value::NIL;
+    if auto_saving(cx)?.is_some() || (failed && write_visit::still_edited(cx, r)?) {
+        return write_visit::unlocked(cx, Value::NIL, &saved);
+    }
     Ok(Step::Call { f: cx.intern("unlock-file"), args: vec![r[w::LOCKNAME]], then: write_visit::unlocked, saved })
 }
 

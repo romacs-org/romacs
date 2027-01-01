@@ -13,6 +13,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(declare-function romacs--encode-for-file "coding.rs" (string coding))
 (declare-function romacs--remote-read-file "remote.rs" (filename &optional offset max-bytes))
 (declare-function romacs--remote-read-file-text "remote.rs" (filename &optional offset max-bytes try-utf8))
 (declare-function romacs--remote-write-file "remote.rs" (filename bytes &optional offset append atomic mode))
@@ -156,14 +157,16 @@ Point inside the change keeps its relative place."
                (or start (point-min)) (if start end (point-max)) coding nil filename))))
 
 (defun romacs-remote--encode-region (start end filename)
-  "Encode region START..END (or string START) for remote FILENAME."
-  (let* ((raw (cond ((stringp start) start)
+  "Encode region START..END (or string START) for remote FILENAME.
+Signal an error if the coding system cannot write all of it."
+  ;; The choice can run Lisp that edits the buffer: take the text after it.
+  (let* ((coding (or coding-system-for-write
+                     (romacs-remote--safe-coding start end filename)))
+         (raw (cond ((stringp start) start)
                     ((null start) (buffer-substring-no-properties (point-min) (point-max)))
-                    (t (buffer-substring-no-properties start end))))
-         (coding (or coding-system-for-write
-                     (romacs-remote--safe-coding start end filename))))
+                    (t (buffer-substring-no-properties start end)))))
     (prog1 (if (or (multibyte-string-p raw) (and (not (stringp start)) enable-multibyte-characters))
-               (encode-coding-string raw coding)
+               (romacs--encode-for-file raw coding)
              raw)
       (setq last-coding-system-used coding))))
 

@@ -1,0 +1,1 @@
+Remote writes encode their text with the new primitive romacs--encode-for-file, which refuses a character the coding system cannot write.

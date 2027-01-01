@@ -45,7 +45,7 @@ impl Leaf<'_> {
                 }
                 out.push(byte);
             } else {
-                let (id, code) = self.iso_character(&list, c, flags, ascii, default)?;
+                let (id, code) = self.iso_character(&list, c, flags, (ascii, default), pass)?;
                 self.iso_encode_char(&mut iso, id, code, ascii, &mut out)?;
             }
         }
@@ -53,13 +53,15 @@ impl Leaf<'_> {
         Ok(out)
     }
 
-    fn iso_character(&mut self, list: &[usize], c: u32, flags: i64, ascii: usize, default: u32)
+    fn iso_character(&mut self, list: &[usize], c: u32, flags: i64, (ascii, default): (usize, u32), pass: &Pass)
         -> Result<(usize, u32), Fault>
     {
+        if c >= 128 {
+            if let Some(encoded) = self.charset_code_in_list(list, c)? { return Ok(encoded); }
+            pass.may_substitute(c)?;
+        }
         let fallback = if c < 128 {
             c
-        } else if let Some(encoded) = self.charset_code_in_list(list, c)? {
-            return Ok(encoded);
         } else if flags & SAFE != 0 {
             u32::from(b'?')
         } else if let Some(encoded) = self.charset_code_in_list(list, default)? {
@@ -193,7 +195,9 @@ impl Leaf<'_> {
                 CodingToken::Byte(b) => { out.push(b); continue }
                 CodingToken::Character(c) => c,
             };
-            let (id, code) = if let Some(encoded) = self.charset_code_in_list(&list, c)? {
+            let found = self.charset_code_in_list(&list, c)?;
+            if found.is_none() { pass.may_substitute(c)?; }
+            let (id, code) = if let Some(encoded) = found {
                 encoded
             } else if let Ok(byte @ 0..=127) = u8::try_from(default) {
                 out.push(byte);
@@ -208,7 +212,7 @@ impl Leaf<'_> {
             // EMACS_MULE_LEADING_CODES. A redefined charset can lose its
             // Mule id but stay on the Mule list; GNU writes -1 as a byte.
             match record.mule_id {
-                None => out.push(0xFF),
+                None => { pass.may_substitute(c)?; out.push(0xFF); }
                 Some(lead @ ..0xA0) => out.push(lead),
                 Some(lead @ 0xA0..0xE0) => out.extend([0x9A, lead]),
                 Some(lead @ 0xE0..0xF0) => out.extend([0x9B, lead]),
@@ -241,7 +245,7 @@ impl Leaf<'_> {
             };
             let encoded = match self.charset_code_in_list(&list, c)? {
                 Some(encoded) => Some(encoded),
-                None => self.charset_code_in_list(&list, default)?,
+                None => { pass.may_substitute(c)?; self.charset_code_in_list(&list, default)? }
             };
             let Some((id, code)) = encoded else { out.push(b'?'); continue };
             let [_, _, high, low] = code.to_be_bytes();
