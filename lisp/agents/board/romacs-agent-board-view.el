@@ -317,10 +317,11 @@ Keep all descendants for worker requests, including across state groups."
              (roots (seq-filter (lambda (session) (null (romacs-agent-summary-parent session))) sorted)))
         (list sorted children asks roots history (romacs-agent-board--projects cwds) keys)))))
 
-(defun romacs-agent-board--listing-rows (listing view)
-  "Project a prepared LISTING into flat rows for VIEW."
+(defun romacs-agent-board--listing-rows (listing view &optional now)
+  "Project a prepared LISTING into flat rows for VIEW.
+Their ages are as of NOW, by default the time of this call."
   (pcase-let* ((`(,sessions ,children ,asks ,roots ,history ,projects ,keys) listing)
-               (now (float-time))
+               (now (or now (float-time)))
                (words (romacs-agent-board--search-words (plist-get view :words)))
                (settled-view (and (plist-get view :settled) t))
                (only (plist-get view :project))
@@ -620,12 +621,16 @@ On REFRESH keep unchanged rows of the same source and layout."
   (with-current-buffer buffer
     (let* ((source romacs-agent-board-source)
            (listing (romacs-agent-board--listing source))
+           ;; Listing can wait.  All that this draw decides is as of here.
+           (now (float-time))
            (view (romacs-agent-board--view))
            (rows (romacs-agent-board--in-order
                   (romacs-agent-board--returns
-                   (romacs-agent-board--listing-rows listing view)
-                   (and romacs-agent-board--order (eq source romacs-agent-board--drawn-source) romacs-agent-board--states))
-                  (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project)))
+                   (romacs-agent-board--listing-rows listing view now)
+                   (and romacs-agent-board--order (eq source romacs-agent-board--drawn-source) romacs-agent-board--states)
+                   now)
+                  (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project)
+                  now))
            (width (or columns (romacs-list-columns buffer)))
            (at (romacs-agent-board--row-id))
            (reuse (and refresh (eq source romacs-agent-board--drawn-source)
