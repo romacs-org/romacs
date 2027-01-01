@@ -65,7 +65,7 @@ impl CharsetDetectCache {
 
 /// coding.c `coding_detection_info`.
 #[derive(Default)]
-struct DetectInfo { checked: u32, found: u32, rejected: u32 }
+struct DetectInfo { checked: u32, found: u32, rejected: u32, literal_controls: bool }
 
 /// What `detect_scan` saw: the detectors' masks, whether a null byte or an
 /// 8-bit byte occurred, the ASCII head, the EOL bits of the skip, and the
@@ -137,7 +137,7 @@ impl Leaf<'_> {
             }
         } else if null_byte {
             self.intern("no-conversion")
-        } else if info.rejected & MASK_ANY == MASK_ANY {
+        } else if info.literal_controls || info.rejected & MASK_ANY == MASK_ANY {
             self.intern("raw-text")
         } else if info.rejected != 0 {
             match order.iter().find(|(category, _)| info.rejected & 1 << category == 0) {
