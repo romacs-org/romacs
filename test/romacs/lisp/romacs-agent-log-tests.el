@@ -1425,10 +1425,17 @@ whether that is the chat's end."
 (ert-deftest romacs-agent-log-a-journal-begins-with-one-earlier-line ()
   (romacs-agent-log-tests--chat
     (let* ((dir (file-name-as-directory (make-temp-file "romacs-journal-" t)))
+           ;; The view's buffer is named by this id: no other session has it.
+           (id (file-name-nondirectory (directory-file-name dir)))
+           ;; Another session's view, by the id the fixture had; never one already open.
+           (other (generate-new-buffer "*agent journal: L*"))
            (romacs-agent--sessions (make-hash-table :test #'equal))
            (romacs-agent-display-function #'ignore) (romacs-agent-log-turns 1) buffer)
-      (setf (romacs-agent-dir session) dir (romacs-agent-state session) 'ended)
-      (puthash "L" session romacs-agent--sessions)
+      (with-current-buffer other
+        (insert "Kept")
+        (setq buffer-read-only t))
+      (setf (romacs-agent-id session) id (romacs-agent-dir session) dir (romacs-agent-state session) 'ended)
+      (puthash id session romacs-agent--sessions)
       (with-temp-file (expand-file-name "journal.jsonl" dir)
         (dotimes (i 3)
           ;; As the supervisor writes them: keys sorted.
@@ -1439,6 +1446,10 @@ whether that is the chat's end."
           ;; Opened again, its buffer is drawn afresh.
           (dotimes (_ 2)
             (setq buffer (romacs-agent-log-open-journal session))
+            (should-not (eq buffer other))
+            (with-current-buffer other
+              (should (equal (buffer-string) "Kept"))
+              (should (and buffer-read-only (buffer-modified-p))))
             (with-current-buffer buffer
               (should romacs-agent-log--from)
               (should (equal (get-text-property (point-min) 'romacs-agent-log-earlier) romacs-agent-log--from))
@@ -1448,6 +1459,7 @@ whether that is the chat's end."
               (should (= romacs-agent-log--input (point-max)))
               (should (= (point) (point-min)))))
         (when buffer (kill-buffer buffer))
+        (kill-buffer other)
         (delete-directory dir t)))))
 
 (ert-deftest romacs-agent-log-a-remote-chat-drawn-again-keeps-one-earlier-line ()
@@ -1467,6 +1479,7 @@ whether that is the chat's end."
       (romacs-agent-remote--draw-unit session (unit 5 "Again") 'live)
       (should-not (string-search "Again" (romacs-agent-log-tests--transcript)))
       (romacs-agent-remote--draw-unit session (unit 6 "Six") 'live)
+      (should (string-search "Six" (romacs-agent-log-tests--transcript)))
       (should (= romacs-agent-log--seq 6))
       ;; Read to the session's start, no line offers more.
       (romacs-agent-remote--drawn session (list (unit 1 "One")) nil)
