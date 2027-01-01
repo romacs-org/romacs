@@ -331,6 +331,25 @@ language environment LANG-ENV."
               eol-offset omin)))
     pos))
 
+(defun filepos-to-bufferpos--exact (byte pm coding-system type)
+  "Decode BYTE bytes of the buffer re-encoded from PM with CODING-SYSTEM."
+  ;; A position inside a UTF-16 unit refers to its start.
+  (when (eq type 'utf-16) (setq byte (logand byte -2)))
+  (let ((buf (current-buffer)))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (let ((tmp-buf (current-buffer)))
+        (with-current-buffer buf
+          (save-restriction
+            (widen)
+            ;; Encoding BYTE characters supplies at least BYTE bytes,
+            ;; unless the buffer ends first.
+            (encode-coding-region pm (min (point-max) (+ pm byte))
+                                  coding-system tmp-buf)))
+        (+ pm (length (decode-coding-region (point-min)
+                                            (min (point-max) (+ pm byte))
+                                            coding-system t)))))))
+
 ;;;###autoload
 (defun filepos-to-bufferpos (byte &optional quality coding-system)
   "Try to return the buffer position corresponding to a particular file position.
@@ -395,25 +414,8 @@ QUALITY can be:
       (_
        (pcase quality
          ('approximate (byte-to-position (+ pm byte)))
-         ('exact
-          ;; Rather than assume that the file exists and still holds the right
-          ;; data, we reconstruct it based on the buffer's content.
-          (let ((buf (current-buffer)))
-            (with-temp-buffer
-              (set-buffer-multibyte nil)
-              (let ((tmp-buf (current-buffer)))
-                (with-current-buffer buf
-                  (save-restriction
-                    (widen)
-                    ;; Since encoding should always return more bytes than
-                    ;; there were chars, encoding all chars up to (+ byte pm)
-                    ;; guarantees the encoded result has at least `byte' bytes.
-                    (encode-coding-region pm (min (point-max) (+ pm byte))
-                                          coding-system tmp-buf)))
-                (+ pm (length
-                       (decode-coding-region (point-min)
-                                             (min (point-max) (+ pm byte))
-                                             coding-system t))))))))))))
+         ('exact (filepos-to-bufferpos--exact byte pm coding-system type)))))))
+
 ;;;###autoload
 (defun bufferpos-to-filepos (position &optional quality coding-system)
   "Try to return the file byte corresponding to a particular buffer POSITION.

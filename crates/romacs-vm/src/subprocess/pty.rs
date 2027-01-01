@@ -22,18 +22,16 @@ impl Pty {
     fn ends(&self) -> io::Result<(OwnedFd, OwnedFd)> {
         Ok((dup(&self.master)?, dup(&self.tty)?))
     }
-
-    pub(crate) fn into_channel(self) -> io::Result<(Channel, Vec<u8>)> {
-        set_nonblocking(self.master.as_fd())?;
-        let channel = Channel {
-            outfd: Some(dup(&self.master)?), infd: Some(self.master),
-            child_stdin: Some(self.tty), ..Channel::default()
-        };
-        Ok((channel, self.name))
-    }
 }
 
 impl Channel {
+    /// Only the peer opens the slave. Keeping a local copy would hide its
+    /// hangup, and opening then closing one would signal a premature hangup.
+    pub(crate) fn pty_only(master: OwnedFd) -> io::Result<Self> {
+        set_nonblocking(master.as_fd())?;
+        Ok(Self { outfd: Some(dup(&master)?), infd: Some(master), ..Self::default() })
+    }
+
     /// A pipe in each direction unless that direction uses the PTY.
     /// A separate stderr process lends a duplicate of its child end.
     pub(crate) fn child_pipes(input: Option<&Pty>, output: Option<&Pty>, stderr: Option<&Self>) -> io::Result<(Self, ChildFds)> {

@@ -195,6 +195,81 @@ and text its coding system cannot hold is asked about, not dropped."
          (should (eq last-coding-system-used 'iso-2022-7bit-unix))
          (should (equal (buffer-string) (concat header "あ\n"))))))))
 
+(defun romacs-remote-coding--iso-save (bytes)
+  "Check the cookie and designations in BYTES after a local and mock save."
+  (let* ((file (make-temp-file "iso-save-" nil ".txt"))
+         (header "-*- coding: iso-2022-7bit -*-\n")
+         (input (concat header bytes)))
+    (unwind-protect
+        (dolist (host '("" "/mock:h:"))
+          (let ((saved (romacs-remote-coding--edit (concat host file) input "x\n")))
+            (should (eq (nth 2 saved) 'iso-2022-7bit-unix))
+            (should (equal (car saved) (concat input "x\n")))))
+      (delete-file file))))
+
+(ert-deftest romacs-remote-coding-iso-2022-designations ()
+  "The same hiragana can have a different source charset at each position."
+  (define-coding-system 'romacs-test-iso-bol "Designate at the start of a line."
+    :coding-type 'iso-2022 :mnemonic ?J :charset-list 'iso-2022
+    :designation [(ascii t) nil nil nil]
+    :flags '(short ascii-at-eol ascii-at-cntl 7-bit designation designate-at-bol))
+  (let ((order (charset-priority-list))
+        (jis "\e$B$\"") (gb "\e$A$\"") (end "\e(B\n"))
+    (unwind-protect
+        (dolist (first '(chinese-gb2312 japanese-jisx0208))
+          (set-charset-priority first)
+          (let ((fresh (concat (if (eq first 'chinese-gb2312) gb jis) end)))
+            (let* ((other (if (eq first 'chinese-gb2312) jis gb))
+                   (original (concat other end))
+                   (text (decode-coding-string original 'iso-2022-7bit-unix)))
+              (should (equal (encode-coding-string (concat text "あ\n") 'iso-2022-7bit-unix)
+                             (concat original fresh))))
+            (dolist (prop '(nil no-such-charset ascii))
+              (let ((text (if prop (propertize "あ\n" 'charset prop) "あ\n")))
+                (should (equal (encode-coding-string text 'iso-2022-7bit-unix) fresh)))))
+          (dolist (pair (list jis (concat jis gb) (concat gb jis)))
+            (let* ((bytes (concat pair end))
+                   (text (decode-coding-string bytes 'iso-2022-7bit-unix)))
+              (dolist (coding '(iso-2022-7bit-unix romacs-test-iso-bol-unix))
+                (should (equal (encode-coding-string text coding) bytes)))
+              (romacs-remote-coding--iso-save bytes))))
+      (apply #'set-charset-priority order))))
+
+(ert-deftest romacs-remote-coding-iso-2022-region ()
+  "The first line expands to CRLF after clipping the source to a region."
+  (let ((file (make-temp-file "iso-region-"))
+        (bytes "x\r\n\e$B$\"\e$A$\"\e(B\r\n")
+        (coding-system-for-write 'iso-2022-7bit-dos))
+    (unwind-protect
+        (with-temp-buffer
+          (insert "αβ" (decode-coding-string bytes coding-system-for-write) "γ")
+          (narrow-to-region 3 (1- (point-max)))
+          (should (equal (encode-coding-region (point-min) (point-max) coding-system-for-write t) bytes))
+          (write-region (point-min) (point-max) file nil 'silent)
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally file)
+            (should (equal (buffer-string) bytes))))
+      (delete-file file))))
+
+(ert-deftest romacs-remote-coding-iso-2022-restricted ()
+  "A GB property cannot authorize a GB designation in ISO-2022-JP."
+  (let ((file (make-temp-file "iso-jp-"))
+        (coding-system-for-write 'iso-2022-jp-unix)
+        (shared (decode-coding-string "\e$A$\"\e(B" 'iso-2022-7bit-unix))
+        (only-gb (decode-coding-string "\e$A0.\e(B" 'iso-2022-7bit-unix)))
+    (unwind-protect
+        (progn
+          (should (equal only-gb "爱"))
+          (should (equal (encode-coding-string shared coding-system-for-write) "\e$B$\"\e(B"))
+          (write-region shared nil file nil 'silent)
+          (should-error (write-region only-gb nil file nil 'silent))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally file)
+            (should (equal (buffer-string) "\e$B$\"\e(B"))))
+      (delete-file file))))
+
 (ert-deftest romacs-remote-coding-callback-isolation ()
   (romacs-remote-coding--paths
    "a\e(Bb\r\n"

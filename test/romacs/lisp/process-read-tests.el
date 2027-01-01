@@ -5,8 +5,7 @@
 ;;; Commentary:
 ;; One read of a process's output: how its bytes are decoded, what an
 ;; undecoded tail leaves for the next read, and reads made from inside a
-;; filter.  Only GNU's functions, so GNU passes the file too: the expected
-;; values are its answers.  Where a read ends is the test's doing (a part is
+;; filter.  Where a read ends is the test's doing (a part is
 ;; sent once the part before it was seen) or is not asserted.
 
 ;;; Code:
@@ -88,6 +87,43 @@ the whole text, then whether a piece was unibyte, with
           (should (zerop (process-exit-status process)))
           (should (equal got line)))
       (delete-process process))))
+
+(ert-deftest process-read-utf16-flush-before-hangup ()
+  "Deliver a pending high surrogate once, then notify the sentinel."
+  (dolist (kind '(pipe pty pty-only))
+    (let* ((alone (eq kind 'pty-only))
+           (command '("python3" "-c" "import os, sys
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_NOCTTY) if len(sys.argv) > 1 else 1
+os.write(fd, bytes([0x3d, 0xd8]))
+os.read(0, 1)"))
+           got status peer
+           (process (make-process
+                     :name "process-read-utf16" :noquery t
+                     :command (unless alone command)
+                     :connection-type (if alone 'pty kind)
+                     :coding '(utf-16le-unix . no-conversion)
+                     :filter (lambda (_ text) (push text got))
+                     :sentinel (lambda (p _) (setq status (process-status p))))))
+      (unwind-protect
+          (progn
+            (unless (eq kind 'pipe) (should (process-tty-name process)))
+            (when alone
+              (setq peer (make-process
+                          :name "process-read-peer" :connection-type 'pipe
+                          :command (append command (list (process-tty-name process)))
+                          :coding 'binary :noquery t :sentinel #'ignore)))
+            ;; Separate the read of the two bytes from the flush.  Otherwise
+            ;; the first read alone makes accept-process-output return t.
+            (should (accept-process-output process 5))
+            (should-not got)
+            (process-send-string (or peer process) "\n")
+            (should (accept-process-output process 5))
+            (should (equal got (list (string #xd83d))))
+            (process-read-tests--until process (lambda () status))
+            (should (eq status (if alone 'failed 'exit)))
+            (should (equal got (list (string #xd83d)))))
+        (when peer (delete-process peer))
+        (delete-process process)))))
 
 (ert-deftest process-read-carries-an-unfinished-character ()
   ;; A character cut at a read's end is whole in the next text; one never

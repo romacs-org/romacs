@@ -522,15 +522,17 @@ impl Leaf<'_> {
     }
 
     fn encode_write_fallback(&mut self, start: Value, end: Value, coding: Value) -> std::result::Result<Vec<u8>, Fault> {
-        let source = if let Some(view) = self.vm.str_view(start) {
-            OwnedStr::copy(view)
+        use super::super::coding::EncodeFrom;
+        let (source, from) = if let Some(view) = self.vm.str_view(start) {
+            (OwnedStr::copy(view), EncodeFrom::String(start))
         } else {
             let text = self.vm.current_text().map_err(Fault::Error)?;
             let (range, chars) = write_bounds(text, start, end)?;
+            let from = EncodeFrom::BufferBytes { start: range.start.0, end: range.end.0 };
             let bytes = text.internal_bytes(range).map_err(Fault::Error)?.into_owned();
-            OwnedStr { bytes, chars, multibyte: text.multibyte() }
+            (OwnedStr { bytes, chars, multibyte: text.multibyte() }, from)
         };
         let system = self.string_coding(coding, Value::NIL)?;
-        self.encode_for_file(system, source)
+        self.encode_for_file(system, source, from)
     }
 }
