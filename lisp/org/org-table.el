@@ -2784,7 +2784,7 @@ and column2 are table column numbers."
 		  ;; Return string representation of calc vector.
 		  (mapcar #'org-trim
 			  (apply #'append
-				 (org-table-copy-region beg end))))))))))))
+				 (let (org-table-clip) (org-table-copy-region beg end)))))))))))))
 
 (defun org-table--descriptor-line (desc cline)
   "Return relative line number corresponding to descriptor DESC.

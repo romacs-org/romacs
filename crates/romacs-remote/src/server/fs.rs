@@ -555,6 +555,35 @@ pub fn grep_dir(
     Ok(Response::GrepMatches(matches))
 }
 
+/// A file holding more than this is not searched.
+const SEARCHED_BYTES: u64 = 4 * 1024 * 1024;
+/// A NUL this early in a file tells that it is binary.
+const BINARY_PROBE: u64 = 512;
+
+/// What the file PATH holds, if a search is to look at it.
+fn open_text(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size > SEARCHED_BYTES { None } else { read_text(file, size) }
+}
+
+/// The text FILE holds, about SIZE bytes of it. Of a binary file no more is
+/// read than tells it, and of one that grew no more than tells that.
+fn read_text(mut file: impl Read, size: u64) -> Option<String> {
+    let mut bytes = Vec::new();
+    file.by_ref().take(BINARY_PROBE).read_to_end(&mut bytes).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let read = bytes.len() as u64;
+    if read < BINARY_PROBE {
+        return String::from_utf8(bytes).ok(); // It ended. What it gains now went unprobed.
+    }
+    bytes.reserve_exact(usize::try_from(size.saturating_sub(read)).ok()?);
+    file.take(SEARCHED_BYTES + 1 - read).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > SEARCHED_BYTES { None } else { String::from_utf8(bytes).ok() }
+}
+
 fn grep_file(
     root: &Path,
     path: &Path,
@@ -563,15 +592,7 @@ fn grep_file(
     limit: usize,
     out: &mut Vec<GrepMatch>,
 ) {
-    let Ok(meta) = fs::metadata(path) else { return };
-    if meta.len() > 4 * 1024 * 1024 {
-        return;
-    }
-    let Ok(bytes) = fs::read(path) else { return };
-    if bytes.iter().take(512).any(|&b| b == 0) {
-        return;
-    }
-    let Ok(text) = std::str::from_utf8(&bytes) else { return };
+    let Some(text) = open_text(path) else { return };
     let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
     for (idx, line) in text.lines().enumerate() {
         let pos = if case_insensitive {
@@ -766,6 +787,63 @@ mod tests {
         let mut names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         names.sort();
         assert_eq!(names, ["dir", "new", "old", "same"]);
+    }
+
+    /// Gives one byte at a time, and counts them.
+    struct Dribble<'a>(&'a [u8], &'a std::cell::Cell<usize>);
+
+    impl Read for Dribble<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.0.read(&mut buf[..1])?;
+            self.1.set(self.1.get() + read);
+            Ok(read)
+        }
+    }
+
+    /// Whatever size it had when it was opened, and however little each read
+    /// gives, a file is searched whole or not at all.
+    #[test]
+    fn a_file_is_read_as_far_as_it_is_searched() {
+        let most = usize::try_from(SEARCHED_BYTES).unwrap();
+        let text = vec![b'x'; most + 9];
+        let binary_at = |at: usize| {
+            let mut bytes = text[..2000].to_vec();
+            bytes[at] = 0;
+            bytes
+        };
+        for (held, size, found, cost) in [
+            (&text[..0], 0, true, 0),
+            (&text[..700], 9000, true, 700),
+            (&text[..9000], 700, true, 9000),
+            (&text[..most], 700, true, most),
+            (&text[..], 700, false, most + 1),
+            (&binary_at(0)[..], 2000, false, 512),
+            (&binary_at(511)[..], 2000, false, 512),
+            (&binary_at(512)[..], 2000, true, 2000),
+        ] {
+            let read = std::cell::Cell::new(0);
+            let got = read_text(Dribble(held, &read), size);
+            assert_eq!(got.is_some(), found, "{} bytes", held.len());
+            assert!(got.is_none_or(|got| got.as_bytes() == held));
+            assert_eq!(read.get(), cost, "{} bytes", held.len());
+        }
+    }
+
+    /// Gives one piece at a time, whatever room there is.
+    struct Pieces<'a>(&'a mut Vec<&'a [u8]>);
+
+    impl Read for Pieces<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let piece = self.0.remove(0);
+            buf[..piece.len()].copy_from_slice(piece);
+            Ok(piece.len())
+        }
+    }
+
+    #[test]
+    fn a_file_that_grows_after_its_end_was_met_is_read_no_further() {
+        let mut left = vec![&b"text"[..], b"", b"\0needle", b""];
+        assert_eq!(read_text(Pieces(&mut left), 4).as_deref(), Some("text"));
     }
 
     #[test]

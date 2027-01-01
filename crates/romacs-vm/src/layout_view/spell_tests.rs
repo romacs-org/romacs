@@ -65,3 +65,19 @@ fn spelling_tracks_bare_faces_remapping_filters_and_overlays() {
         (overlay-put (make-overlay 12 15) 'face '(:height 185))").unwrap();
     assert!(!compare(&mut vm, 10..16));
 }
+
+#[test]
+fn a_query_reads_only_its_own_windows_overlays() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.eval_source(
+        r##"(progn (insert "hello world\nsecond line\n") (goto-char 1)
+        (let* ((w1 (selected-window)) (h (window-pixel-height w1)) (half (/ h 2))
+               (w2 (progn (set-window-new-pixel w1 (- h half)) (split-window-internal w1 half nil 0.5)))
+               (theirs (make-overlay 1 6)) (ours (make-overlay 7 12)))
+          (overlay-put theirs 'window w2) (overlay-put theirs 'face '(:foreground "#ff0000"))
+          (overlay-put ours 'window w1) (overlay-put ours 'face '(:foreground "#0000ff"))))"##,
+    )
+    .unwrap();
+    compare(&mut vm, 0..24);
+}

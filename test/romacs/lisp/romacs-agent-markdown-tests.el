@@ -48,5 +48,21 @@
       (should (memq 'romacs-markdown-strong (ensure-list (get-text-property low 'face grid)))))
     (should-not (romacs-markdown-table-grid "no table here" 40))))
 
+;; A fallback font's emoji or dash is not as wide as its columns.
+(ert-deftest romacs-agent-markdown-table-grid-holds-columns-after-uneven-glyphs ()
+  (let* ((grid (car (romacs-markdown-table-grid "| K | Right | Left |\n|---|--:|---|\n| a | — | ✅ |\n| b | ❌ | — |\n" 40)))
+         (stops (lambda (line)
+                  (let ((at 0) (found nil))
+                    (while (setq at (text-property-not-all at (length line) 'display nil line))
+                      (let ((end (next-single-property-change at 'display line (length line))))
+                        (should (string-blank-p (substring line at end)))
+                        (push (plist-get (cdr (get-text-property at 'display line)) :align-to) found)
+                        (setq at end)))
+                    (nreverse found)))))
+    (should (equal (mapcar stops (split-string grid "\n" t))
+                   ;; Left starts at 13 and ends at 17, where a ruled row's blanks end too:
+                   ;; any wider and its last cell would wrap.
+                   '(nil ((13 . width) (17 . width)) ((13 . width)))))))
+
 (provide 'romacs-agent-markdown-tests)
 ;;; romacs-agent-markdown-tests.el ends here

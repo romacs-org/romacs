@@ -1797,34 +1797,35 @@ before the newline and in that case point should be just before the token."
 ;;;; SMIE support for `sh'.
 
 (defconst sh-smie-sh-grammar
-  (smie-prec2->grammar
-   (smie-bnf->prec2
-    '((exp)                    ;A constant, or a $var, or a sequence of them...
-      (cmd ("case" exp "in" branches "esac")
-           ("if" cmd "then" cmd "fi")
-           ("if" cmd "then" cmd "else" cmd "fi")
-           ("if" cmd "then" cmd "elif" cmd "then" cmd "fi")
-           ("if" cmd "then" cmd "elif" cmd "then" cmd "else" cmd "fi")
-           ("if" cmd "then" cmd "elif" cmd "then" cmd
-                                "elif" cmd "then" cmd "else" cmd "fi")
-           ("while" cmd "do" cmd "done")
-           ("until" cmd "do" cmd "done")
-           ("for" exp "in" cmd "do" cmd "done")
-           ("for" exp "do" cmd "done")
-           ("select" exp "in" cmd "do" cmd "done")   ;bash&zsh&ksh88.
-           ("repeat" exp "do" cmd "done")            ;zsh.
-           (exp "always" exp)                        ;zsh.
-           (cmd "|" cmd) (cmd "|&" cmd)
-           (cmd "&&" cmd) (cmd "||" cmd)
-           (cmd ";" cmd) (cmd "&" cmd))
-      (rpattern (rpattern "|" rpattern))
-      (pattern (rpattern) ("case-(" rpattern))
-      (branches (branches ";;" branches)
-                (branches ";&" branches) (branches ";;&" branches) ;bash.
-                (branches ";|" branches) ;zsh.
-                (pattern "case-)" cmd)))
-    '((assoc ";;" ";&" ";;&" ";|"))
-    '((assoc ";" "&") (assoc "&&" "||") (assoc "|" "|&")))))
+  (eval-when-compile
+    (smie-prec2->grammar
+     (smie-bnf->prec2
+      '((exp)                    ;A constant, or a $var, or a sequence of them...
+        (cmd ("case" exp "in" branches "esac")
+             ("if" cmd "then" cmd "fi")
+             ("if" cmd "then" cmd "else" cmd "fi")
+             ("if" cmd "then" cmd "elif" cmd "then" cmd "fi")
+             ("if" cmd "then" cmd "elif" cmd "then" cmd "else" cmd "fi")
+             ("if" cmd "then" cmd "elif" cmd "then" cmd
+                                  "elif" cmd "then" cmd "else" cmd "fi")
+             ("while" cmd "do" cmd "done")
+             ("until" cmd "do" cmd "done")
+             ("for" exp "in" cmd "do" cmd "done")
+             ("for" exp "do" cmd "done")
+             ("select" exp "in" cmd "do" cmd "done")   ;bash&zsh&ksh88.
+             ("repeat" exp "do" cmd "done")            ;zsh.
+             (exp "always" exp)                        ;zsh.
+             (cmd "|" cmd) (cmd "|&" cmd)
+             (cmd "&&" cmd) (cmd "||" cmd)
+             (cmd ";" cmd) (cmd "&" cmd))
+        (rpattern (rpattern "|" rpattern))
+        (pattern (rpattern) ("case-(" rpattern))
+        (branches (branches ";;" branches)
+                  (branches ";&" branches) (branches ";;&" branches) ;bash.
+                  (branches ";|" branches) ;zsh.
+                  (pattern "case-)" cmd)))
+      '((assoc ";;" ";&" ";;&" ";|"))
+      '((assoc ";" "&") (assoc "&&" "||") (assoc "|" "|&"))))))
 
 (defconst sh-smie--sh-operators
   (delq nil (mapcar (lambda (x)
@@ -2138,23 +2139,24 @@ deeper than the initial line."
 ;;;; SMIE support for `rc'.
 
 (defconst sh-smie-rc-grammar
-  (smie-prec2->grammar
-   (smie-bnf->prec2
-    '((exp)                    ;A constant, or a $var, or a sequence of them...
-      (cmd (cmd "case" cmd)
-           ("if" exp)
-           ("switch" exp)
-           ("for" exp) ("while" exp)
-           (cmd "|" cmd) (cmd "|&" cmd)
-           (cmd "&&" cmd) (cmd "||" cmd)
-           (cmd ";" cmd) (cmd "&" cmd))
-      (pattern (pattern "|" pattern))
-      (branches (branches ";;" branches)
-                (branches ";&" branches) (branches ";;&" branches) ;bash.
-                (branches ";|" branches) ;zsh.
-                (pattern "case-)" cmd)))
-    '((assoc ";;" ";&" ";;&" ";|"))
-    '((assoc "case") (assoc ";" "&") (assoc "&&" "||") (assoc "|" "|&")))))
+  (eval-when-compile
+    (smie-prec2->grammar
+     (smie-bnf->prec2
+      '((exp)                    ;A constant, or a $var, or a sequence of them...
+        (cmd (cmd "case" cmd)
+             ("if" exp)
+             ("switch" exp)
+             ("for" exp) ("while" exp)
+             (cmd "|" cmd) (cmd "|&" cmd)
+             (cmd "&&" cmd) (cmd "||" cmd)
+             (cmd ";" cmd) (cmd "&" cmd))
+        (pattern (pattern "|" pattern))
+        (branches (branches ";;" branches)
+                  (branches ";&" branches) (branches ";;&" branches) ;bash.
+                  (branches ";|" branches) ;zsh.
+                  (pattern "case-)" cmd)))
+      '((assoc ";;" ";&" ";;&" ";|"))
+      '((assoc "case") (assoc ";" "&") (assoc "&&" "||") (assoc "|" "|&"))))))
 
 (defun sh-smie--rc-after-special-arg-p ()
   "Check if we're after the first arg of an if/while/for/... construct.

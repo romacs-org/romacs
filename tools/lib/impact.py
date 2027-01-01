@@ -217,15 +217,12 @@ HARNESS_DIR = 'crates/romacs-vm-gui/harness/'
 # session of the editor reads.
 DATA = ('lisp', 'test', 'etc', 'ledger', 'assets')
 RUNTIME = ('lisp', 'etc')
-# Paths that change nothing a test runs.  The compatibility bar's runner
+# Paths that change nothing a Rust test runs.  The compatibility bar's runner
 # (tools/compat, its libraries and journeys) runs only when a person asks.
-# The CEF release tools (tools/cef/) are checked by their Python tests alone
-# (tools/tests/test_cef_packaging.py).
 QUIET = re.compile(
     r'^(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
     r'|tools/compat$|tools/lib/compat_[a-z_]+\.py$|tools/romacs-headless$|tools/lib/headless_mcp\.py$'
     r'|.*\.md$|(?!ledger/).*\.org$)')
-
 
 # Standalone commands with a Python test as their consumer. The old
 # checkout entry may appear as a deletion. The packaged entry under
@@ -249,6 +246,9 @@ PYTHON_ONLY = {
     'tools/lib/scaling_probes.py': ('tools/tests/test_scaling_probes.py',),
     'tools/slow-tests': ('tools/tests/test_slow_tests.py',),
     'tools/worktree-prune': ('tools/tests/test_worktree_prune.py',),
+    **dict.fromkeys(('tools/romacs-headless', 'tools/lib/headless_mcp.py'), ('tools/tests/test_headless.py',)),
+    **dict.fromkeys(('tools/cef/build-cef.sh', 'tools/cef/package-cef.sh', 'tools/cef/fetch-widevine.sh',
+                     'tools/cef/widevine.py'), ('tools/tests/test_cef_packaging.py',)),
 }
 # The Lisp that romacs-vm's load chains (BOOTSTRAP_TESTS, modules of its `all`) load by
 # name or through a `require', and the editor boots from. Every VM reads lisp/vm/, so
@@ -400,8 +400,8 @@ def users_of(gone, root):
     command = ['git', 'grep', '--untracked', '-lzE', *(arg for term in terms for arg in ('-e', term)),
                '--', '.', *(f':(exclude){docs}' for docs in ('*.md', '*.org', 'ledger'))]
     done = subprocess.run(command, cwd=root, capture_output=True, text=True)
-    if done.returncode > 1:
-        raise RuntimeError(f'git grep: {done.stderr.strip()}')
+    if done.returncode not in (0, 1):
+        raise RuntimeError(f'git grep ({done.returncode}): {done.stderr.strip()}')
     found = {name for name in done.stdout.split('\0') if name}
     if test := re.fullmatch(r'(crates/[^/]+)/tests/([^/]+)\.rs', gone):
         package = test[1].removeprefix('crates/')

@@ -17,6 +17,7 @@
 (require 'json)
 (require 'subr-x)
 (require 'romacs-agent-drivers)
+(require 'romacs-mcp-peer)
 (require 'romacs-agent-agy-subagents)
 (require 'romacs-agent-record)
 
@@ -353,11 +354,45 @@ nil when a file could not be read: the next scan reads it again."
          (row (and file (car (romacs-agent--agy-sqlite-query file "SELECT max(idx) FROM steps")))))
     (if (integerp (car row)) (car row) -1)))
 
+(defun romacs-agent--agy-fields (bytes wanted &optional prefix)
+  "Read length-delimited fields WANTED in the protobuf BYTES, in wire order.
+Only enclosing messages may extend beyond the SQLite PREFIX.  Stop at
+an incomplete or unsupported field, retaining earlier complete fields."
+  (let ((pos 0) (end (length bytes)) fields)
+    (catch 'stop
+      (cl-labels ((varint ()
+                    (let ((value 0) (shift 0) (byte 128))
+                      (while (>= byte 128)
+                        (when (or (>= pos end) (>= shift 70)) (throw 'stop nil))
+                        (setq byte (aref bytes pos))
+                        (cl-incf pos)
+                        (setq value (logior value (ash (logand byte 127) shift)))
+                        (cl-incf shift 7))
+                      value)))
+        (while (< pos end)
+          (let ((key (varint)))
+            (pcase (logand key 7)
+              (0 (varint))
+              (1 (cl-incf pos 8))
+              (2 (let* ((size (varint)) (next (+ pos size)))
+                   (when (and (memq (ash key -3) wanted) (or prefix (<= next end)))
+                     (push (substring bytes pos (min end next)) fields))
+                   (setq pos next)))
+              (5 (cl-incf pos 4))
+              (_ (throw 'stop nil)))))))
+    (nreverse fields)))
+
 (defun romacs-agent--agy-error-text (payload)
-  "Separate text runs in the binary ERROR_MESSAGE prefix PAYLOAD.
-The line parser must stop at protobuf framing and incomplete UTF-8."
-  (replace-regexp-in-string "[\0-\10\13-\37\177\x3fff80-\x3fffff]+" "\n"
-                            (decode-coding-string payload 'utf-8-unix)))
+  "Read the text of an ERROR_MESSAGE step from SQLite TEXT or BLOB PAYLOAD.
+Step field 24 wraps error detail 3.  Keep the human messages, HTTP
+diagnostics and JSON separate so a line never consumes the next tag."
+  (if (multibyte-string-p payload) payload
+    (let* ((error-step (car (romacs-agent--agy-fields payload '(24) t)))
+           (detail (car (romacs-agent--agy-fields error-step '(3) t)))
+           (strings (romacs-agent--agy-fields detail '(1 2 3 5 9))))
+      (if strings
+          (romacs-mcp--unicode (mapconcat (lambda (bytes) (decode-coding-string bytes 'utf-8-unix)) strings "\n"))
+        "ERROR_MESSAGE"))))
 
 (defun romacs-agent--agy-error-step-after (session after-idx &optional sid)
   "Return decoded text of a trailing `ERROR_MESSAGE' step after AFTER-IDX, or nil."

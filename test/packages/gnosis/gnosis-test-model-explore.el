@@ -43,6 +43,55 @@
                            (gnosis-model--targets (assq-delete-all 'version (copy-tree scene))))
                    '("a" "b" "c")))))
 
+(defun gnosis-test-model-explore--expected-targets (scene)
+  "The targets of version 2 SCENE, by a plain list of the mesh IDs covered."
+  (let* ((authored (alist-get 'targets scene))
+         (covered (cl-loop for target in authored
+                           collect (alist-get 'id target)
+                           when (equal "object" (alist-get 'kind target))
+                           collect (alist-get 'mesh target))))
+    (append authored
+            (cl-loop for object in (alist-get 'objects scene)
+                     for id = (alist-get 'id object)
+                     unless (member id covered)
+                     collect `((id . ,id) (label . ,(alist-get 'label object))
+                               (mesh . ,id) (kind . "object"))))))
+
+(ert-deftest gnosis-model-explore-v2-coverage-keeps-every-open-fallback ()
+  "Every mix of target kinds and borrowed mesh IDs leaves the same fallbacks."
+  (dolist (count '(0 1 3 64))
+    (let* ((name (lambda (i) (format "m%d" i)))
+           (objects (cl-loop for i below count
+                             collect `((id . ,(funcall name i)) (label . ,(format "Mesh %d" i))))))
+      ;; SHIFT moves a target's mesh from the one whose ID it may borrow.
+      (dolist (kinds '(("object") ("point") ("region") ("region" "object" "point")))
+        (dolist (borrow '(nil t))
+          (dolist (shift '(0 1))
+            (let* ((targets
+                    (cl-loop for i below count by 2
+                             append (cl-loop for kind in kinds for n from 0
+                                             collect `((id . ,(if (and borrow (= n 0)) (funcall name i)
+                                                                (format "t%d-%d" i n)))
+                                                       (label . "Target") (kind . ,kind)
+                                                       (mesh . ,(funcall name (mod (+ i shift) count)))))))
+                   (scene `((version . 2) (objects ,@objects) (targets ,@targets)))
+                   (before (copy-tree scene))
+                   (found (gnosis-model--targets scene)))
+              (should (equal found (gnosis-test-model-explore--expected-targets scene)))
+              (should (cl-every #'eq targets found))
+              (should (equal scene before)))))))))
+
+(ert-deftest gnosis-model-explore-v2-only-whole-objects-cover-a-mesh ()
+  "Points and regions leave their mesh a fallback, and version 1 ignores targets."
+  (let* ((target (lambda (id mesh kind) `((id . ,id) (label . ,id) (mesh . ,mesh) (kind . ,kind))))
+         (ids (lambda (scene) (mapcar (lambda (target) (alist-get 'id target))
+                                      (gnosis-model--targets scene))))
+         (scene (gnosis-test-model-explore--v2
+                 (list (funcall target "p" "a" "point") (funcall target "r" "b" "region")
+                       (funcall target "o" "c" "object")))))
+    (should (equal (funcall ids scene) '("p" "r" "o" "a" "b")))
+    (should (equal (funcall ids `((version . 1) ,@(cdr scene))) '("a" "b" "c")))))
+
 (ert-deftest gnosis-model-explore-v2-fallbacks-stay-out-of-validation ()
   (gnosis-test-with-db
     (let* ((validated (gnosis-model--scene (gnosis-test-model-targets--fixture) nil nil t))

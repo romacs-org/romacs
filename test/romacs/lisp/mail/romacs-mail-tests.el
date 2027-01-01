@@ -253,65 +253,64 @@
 ;;; Crypto CRLF, HTML rendering, EPG badge status, and caching tests
 
 (ert-deftest romacs-mail-show-crypto-crlf-cache-and-sig-badge ()
+  (require 'mm-decode)
   (romacs-mail-test-buffers--excursion
-    (let* ((tmp (make-temp-file "rmail-crypto-" t)) (eml (expand-file-name "signed.eml" tmp))
-           (dissect-calls 0)
-           (saw-cr nil))
-      (unwind-protect
-          (progn
-            (with-temp-file eml
-              (set-buffer-multibyte nil)
-              (insert "From: Alice <alice@example.org>\r\n"
-                      "Content-Type: multipart/signed; boundary=\"bnd\"\r\n\r\n"
-                      "--bnd\r\nContent-Type: text/html\r\n\r\n"
-                      "<p>Hello <b>crypto</b></p>\r\n--bnd--\r\n"))
-            (cl-letf (((symbol-function 'mm-dissect-buffer)
-                       (lambda (&rest _)
-                         (setq dissect-calls (1+ dissect-calls))
-                         (when (save-excursion (goto-char (point-min)) (search-forward "\r" nil t))
-                           (setq saw-cr t))
-                         (let ((b (generate-new-buffer " *part*"))
-                               (ctl (propertize "multipart/signed" 'gnus-info "Good signature")))
-                           (with-current-buffer b (insert "<p>Hello <b>crypto</b></p>"))
-                           (list ctl (list b '("text/html") nil nil nil nil nil nil)))))
-                      ((symbol-function 'mm-destroy-parts)
-                       (lambda (h)
-                         (when (and (listp h) (listp (cadr h)) (buffer-live-p (car (cadr h))))
-                           (kill-buffer (car (cadr h)))))))
-              (with-temp-buffer
-                (romacs-mail-show-mode)
-                (let* ((msg (romacs-agent-rpc-object
-                             "id" 99 "from" "Alice <alice@example.org>" "to" "me@example.org"
-                             "subject" "Signed" "date" 1764900100 "tags" ["inbox"]
-                             "path" eml "body" "" "body_file" :null
-                             "encrypted" :false "signed" t "attachments" [])))
-                  (setq romacs-mail-show--thread-id 9
-                        romacs-mail-show--messages (list msg)
-                        romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list msg)))
-                  (romacs-mail-show--render)
-                  (should-not saw-cr)
-                  (should (= dissect-calls 1))
-                  (should (string-match-p "Hello crypto" (buffer-string)))
-                  (should-not (string-match-p "<b>" (buffer-string)))
-                  ;; T2: compact inline sig badge (no full-width diagnostic line), full info in help-echo.
-                  (should (string-match-p "signed" (buffer-string)))
-                  (should-not (string-match-p "Signature:" (buffer-string)))
-                  (let ((echo-pos (text-property-not-all (point-min) (point-max) 'help-echo nil)))
-                    (should echo-pos)
-                    (should (string-match-p "Good signature" (get-text-property echo-pos 'help-echo))))
-                  ;; Toggling TAB twice uses cache and never re-runs mm-dissect-buffer/gpg.
-                  (romacs-mail-show-toggle)
-                  (romacs-mail-show-toggle)
-                  (should (= dissect-calls 1)))))
-            ;; Verify badge face classification: neutral when unknown, success on good, error on bad.
-            (should (eq (romacs-mail-show--sig-face 'unknown) 'romacs-mail-muted))
-            (should (eq (romacs-mail-show--sig-face 'good) 'success))
-            (should (eq (romacs-mail-show--sig-face 'bad) 'error))
-            (should (eq (romacs-mail-show--classify-sig t "Good") 'bad))
-            (should (eq (romacs-mail-show--classify-sig nil "Bad signature") 'bad))
-            (should (eq (romacs-mail-show--classify-sig nil "Good signature") 'good))
-            (should (eq (romacs-mail-show--classify-sig nil nil) 'unknown)))
-        (delete-directory tmp t)))))
+    (ert-with-temp-file eml :suffix ".eml" :text "Content-Type: text/html\r\n\r\n<p>Hello <b>crypto</b></p>\r\n"
+      (let ((dissect (symbol-function 'mm-dissect-buffer)) (calls 0) mime
+            (msg (romacs-agent-rpc-object "id" 99 "from" "Alice <alice@example.org>" "to" "me@example.org"
+                                          "subject" "Signed" "date" 1764900100 "tags" ["inbox"] "path" eml
+                                          "body" "" "body_file" :null "encrypted" :false "signed" t "attachments" [])))
+        (cl-letf (((symbol-function 'mm-dissect-buffer)
+                   (lambda (force)
+                     (cl-incf calls)
+                     (setq mime (buffer-string))
+                     (list (propertize "multipart/signed" 'gnus-info "Good signature") (funcall dissect force)))))
+          (with-temp-buffer
+            (romacs-mail-show-mode)
+            (setq romacs-mail-show--thread-id 9 romacs-mail-show--messages (list msg)
+                  romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list msg)))
+            (let ((inhibit-eol-conversion t)) (romacs-mail-show--render))
+            (should (equal mime "Content-Type: text/html\n\n<p>Hello <b>crypto</b></p>\n"))
+            (should (= calls 1))
+            (should (string-match-p "Hello crypto" (buffer-string)))
+            (should-not (string-match-p "<b>" (buffer-string)))
+            (should (string-match-p "signed" (buffer-string)))
+            (should-not (string-match-p "Signature:" (buffer-string)))
+            (let ((pos (text-property-not-all (point-min) (point-max) 'help-echo nil)))
+              (should pos)
+              (should (string-match-p "Good signature" (get-text-property pos 'help-echo))))
+            (romacs-mail-show-toggle)
+            (romacs-mail-show-toggle)
+            (should (= calls 1)))))))
+  (should (eq (romacs-mail-show--sig-face 'unknown) 'romacs-mail-muted))
+  (should (eq (romacs-mail-show--sig-face 'good) 'success))
+  (should (eq (romacs-mail-show--sig-face 'bad) 'error))
+  (should (eq (romacs-mail-show--classify-sig t "Good") 'bad))
+  (should (eq (romacs-mail-show--classify-sig nil "Bad signature") 'bad))
+  (should (eq (romacs-mail-show--classify-sig nil "Good signature") 'good))
+  (should (eq (romacs-mail-show--classify-sig nil nil) 'unknown)))
+
+(ert-deftest romacs-mail-show-crypto-normalizes-only-on-read ()
+  (require 'mml2015)
+  (require 'epg)
+  (let* ((body (unibyte-string 255 128 0 13 65 10 66 13))
+         (start "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n")
+         (end "-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n")
+         (wire (concat start body "\r\n" end)) inserted input coding verified)
+    (ert-with-temp-file eml :suffix ".eml" :coding 'no-conversion :text wire
+      (let ((after-insert-file-functions (list (lambda (_) (setq inserted (buffer-string)) nil)))
+            (mm-security-handle (list (copy-sequence "multipart/signed"))))
+        (cl-letf (((symbol-function 'epg-verify-string) (lambda (_ bytes) (setq input bytes) "one\r\ntwo"))
+                  ((symbol-function 'mm-dissect-buffer)
+                   (lambda (_)
+                     (setq coding buffer-file-coding-system)
+                     (mml2015-epg-clear-verify)
+                     (setq verified (buffer-string)) nil)))
+          (romacs-mail-show--decode-crypto eml))))
+    (should (equal (encode-coding-string inserted 'no-conversion) (concat start body "\n" end)))
+    (should (equal input (concat start body "\n" end)))
+    (should (eq coding 'no-conversion))
+    (should (equal verified "one\r\ntwo"))))
 
 ;;; Integration tests
 

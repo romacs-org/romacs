@@ -21,6 +21,10 @@
                               (concat "file://" file))))
                 (buffer (get-buffer-create " *scaling-pages*")))
            (require 'romacs-browser)
+           ;; Waiting for replies can cross show-paren's idle deadline
+           ;; at either size and add 1.6M instructions to the idle rounds.
+           (when (bound-and-true-p show-paren--idle-timer)
+             (cancel-timer show-paren--idle-timer))
            (dolist (file '("libcef.so" "icudtl.dat"))
              (write-region "" nil (expand-file-name file dir) nil 'silent))
            (setq romacs-browser-helper-program

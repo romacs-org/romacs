@@ -1,5 +1,6 @@
 //! A query compiles to the same program with its grammar's shared tables
-//! as with a scan of the grammar for that query alone
+//! as with a scan of the grammar for that query alone, and with the
+//! decision kept of it, written and read back
 //! (`crates/romacs-vm/src/treesit/query_memo.rs`). The queries are those
 //! the tree-sitter modes compile with the bundled grammars: each mode the
 //! autoloads name is set up in a buffer of sample text, at the default

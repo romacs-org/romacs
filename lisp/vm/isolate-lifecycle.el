@@ -9,6 +9,7 @@
 ;; `romacs--isolate-run': every signal, ending mark, frame, settlement and
 ;; follow-up of a whole batch first, and only then the futures' callbacks
 ;; and `isolate-error-functions', each whatever an earlier one signals.
+;; A quit waits for the effects too, and can stop a callback only.
 ;; So no callback ever sees an isolate halfway through a change, and none
 ;; can cut one short.  Not in GNU.
 
@@ -39,59 +40,81 @@ or it took its one job), :lingering (a zygote with busy children,
 ;;;; The edge
 
 (defun romacs--isolate-resolve (future state value)
-  "Resolve FUTURE as STATE with VALUE and run its callbacks: now, or,
-while a lifecycle batch's effects run, once they are done
-\(`romacs--isolate-batch')."
-  (let ((resolved (romacs--isolate-mark-resolved future state value)))
-    (if romacs--isolate-batch
-        (romacs--isolate-defer (lambda () (romacs--isolate-notify resolved)))
-      (romacs--isolate-notify resolved))))
+  "Resolve FUTURE as STATE with VALUE and run its callbacks once the
+batch's effects are done (`romacs--isolate-call-batched')."
+  (romacs--isolate-call-batched
+   (lambda ()
+     (let ((resolved (romacs--isolate-mark-resolved future state value)))
+       (when (cdr resolved)
+         (romacs--isolate-defer (lambda () (romacs--isolate-notify resolved))))))))
 
 (defun romacs--isolate-mark-resolved (future state value)
   "Resolve FUTURE as STATE with VALUE, waking the turns parked on isolate
-waits, running none of its callbacks: \(FUTURE . CALLBACKS), them in
+waits, running none of its callbacks but the pool's own
+\(`romacs--isolate-on-settled'): \(FUTURE . CALLBACKS), them in
 order, for `romacs--isolate-notify'; nil when it was resolved already."
   (when (eq (aref future 3) 'pending)
-    (aset future 3 state)
-    (aset future 4 value)
-    (romacs--isolate-wake)
-    (prog1 (cons future (reverse (aref future 5)))
-      (aset future 5 nil))))
+    (let* ((own (assq 'settled (aref future 5)))
+           (callbacks (reverse (delq own (aref future 5)))))
+      (aset future 3 state)
+      (aset future 4 value)
+      (aset future 5 nil)
+      (romacs--isolate-wake)
+      (when own (funcall (cdr own) future))
+      (cons future callbacks))))
+
+(defun romacs--isolate-on-settled (future function)
+  "Call FUNCTION with pending FUTURE as it is resolved: an effect of the
+batch that resolves it, before the waiting jobs are dispatched and where
+no quit comes.  A future has one at most."
+  (aset future 5 (cons (cons 'settled function) (aref future 5))))
 
 (defun romacs--isolate-notify (resolved)
   "Run the callbacks RESOLVED, from `romacs--isolate-mark-resolved', names."
-  (romacs--isolate-each (lambda (callback) (funcall callback (car resolved))) (cdr resolved)))
+  (romacs--isolate-each (lambda (callback) (romacs--isolate-call-out callback (car resolved))) (cdr resolved)))
+
+(defun romacs--isolate-call-out (function &rest args)
+  "Call FUNCTION, a callback or a hook's run, with ARGS after a batch's
+effects: a quit ends it alone, unless the batch's caller held quits."
+  (let ((inhibit-quit romacs--isolate-caller-inhibit))
+    (apply function args)))
 
 (defun romacs--isolate-defer (thunk)
   "Run THUNK once the running batch's effects are done (`romacs--isolate-batch')."
-  (setcar romacs--isolate-batch (append (car romacs--isolate-batch) (list thunk))))
+  (setcar romacs--isolate-batch (cons thunk (car romacs--isolate-batch))))
+
+(defun romacs--isolate-run-deferred (batch)
+  "Run what BATCH deferred (`romacs--isolate-defer'), in order."
+  (romacs--isolate-each #'funcall (nreverse (car batch))))
 
 (defun romacs--isolate-step (isolate event)
   "Carry out EVENT on ISOLATE (`romacs--isolate-run'): the children a
 synchronous kill signalled, else non-nil when EVENT changed anything."
   (romacs--isolate-run (list (cons isolate event))))
 
-(defun romacs--isolate-run (queue &optional resolved)
+(defun romacs--isolate-run (queue)
   "Carry out the transitions of QUEUE, a list of (ISOLATE . EVENT), in
 order, each with the events it leads to: every effect of all of them,
-then the futures' callbacks (RESOLVED's first, from
-`romacs--isolate-mark-resolved') and the hooks, every one whatever an
+then the futures' callbacks and the hooks, every one whatever an
 earlier one signals.  Inside a batch's effects, it joins that batch.  The
 first transition's value (`romacs--isolate-step')."
-  (if romacs--isolate-batch
-      (romacs--isolate-run-items queue resolved)
-    (let ((batch (list nil)) (value nil))
-      (unwind-protect
-          (let ((romacs--isolate-batch batch))
-            (setq value (romacs--isolate-run-items queue resolved)))
-        (romacs--isolate-each #'funcall (car batch)))
-      value)))
+  (romacs--isolate-call-batched (lambda () (romacs--isolate-run-items queue))))
 
-(defun romacs--isolate-run-items (queue resolved)
-  "Carry out QUEUE's transitions into the running batch, RESOLVED's
-callbacks first: the first transition's value."
-  (when resolved
-    (romacs--isolate-defer (lambda () (romacs--isolate-each #'romacs--isolate-notify resolved))))
+(defun romacs--isolate-call-batched (function)
+  "FUNCTION's value, the callbacks it leads to run once it is done: in a
+batch of its own, or the one running (`romacs--isolate-batch').  No quit
+comes but in a callback (`romacs--isolate-call-out'): one could lose a job
+between two owners, or the callbacks still to run."
+  (if romacs--isolate-batch
+      (funcall function)
+    (let ((romacs--isolate-caller-inhibit inhibit-quit) (inhibit-quit t) (batch (list nil)))
+      (unwind-protect
+          (let ((romacs--isolate-batch batch)) (funcall function))
+        (romacs--isolate-run-deferred batch)))))
+
+(defun romacs--isolate-run-items (queue)
+  "Carry out QUEUE's transitions into the running batch: the first
+transition's value."
   (let ((value nil) (first t))
     (dolist (item queue value)
       (let ((done (romacs--isolate-collect (car item) (cdr item))))
@@ -171,7 +194,7 @@ batch is done."
            (let ((condition (nth 1 effect))
                  (data (list (nth 2 effect) (and (nth 3 effect) (aref out 3)))))
              (romacs--isolate-later
-              out (lambda () (run-hook-with-args 'isolate-error-functions isolate condition data)))))
+              out (lambda () (romacs--isolate-call-out #'run-hook-with-args 'isolate-error-functions isolate condition data)))))
           (t (error "No isolate effect %S for %S" effect event)))))
 
 (defun romacs--isolate-reply-effect (isolate reply out)

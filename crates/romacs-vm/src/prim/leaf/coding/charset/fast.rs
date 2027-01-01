@@ -177,13 +177,13 @@ impl Leaf<'_> {
                         bytes.push(b'\r');
                         if mode == 1 { bytes.push(b'\n'); }
                     } else {
-                        self.emit_cached_char(u32::from(b'\r'), &mut encoder, bytes)?;
-                        if mode == 1 { self.emit_cached_char(u32::from(b'\n'), &mut encoder, bytes)?; }
+                        self.emit_cached_char(u32::from(b'\r'), &mut encoder, bytes, pass)?;
+                        if mode == 1 { self.emit_cached_char(u32::from(b'\n'), &mut encoder, bytes, pass)?; }
                     }
                 } else if encoder.ascii_compatible {
                     bytes.push(b);
                 } else {
-                    self.emit_cached_char(u32::from(b), &mut encoder, bytes)?;
+                    self.emit_cached_char(u32::from(b), &mut encoder, bytes, pass)?;
                 }
                 at += 1;
             } else if matches!(b, 0xC0 | 0xC1) && let Some(&b1) = src.get(at + 1) {
@@ -191,7 +191,7 @@ impl Leaf<'_> {
                 at += 2;
             } else {
                 let (ch, width) = crate::lstring::string_char(&src[at..]);
-                self.emit_cached_char(ch, &mut encoder, bytes)?;
+                self.emit_cached_char(ch, &mut encoder, bytes, pass)?;
                 at += width;
             }
         }

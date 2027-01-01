@@ -535,6 +535,16 @@ more than RECORDS of its ring."
       (romacs-agent-service-history--transcript-delta rpc ops session upto after epoch)
     (romacs-agent-service-history--transcript-page rpc ops session upto records epoch)))
 
+(defun romacs-agent-service-history--logs-after-start-p (session)
+  "Whether SESSION switched before its first conversation, all in logs.
+The initial harness can leave a journal starting at record one even
+when it exited before opening a conversation."
+  (when-let* ((segments (romacs-agent-segments session))
+              (start (romacs-agent--switched-from session)))
+    (and (not (eq (intern start) (plist-get (car segments) :harness)))
+         (or (romacs-agent--ring-host-p session) (romacs-agent--notes-host-p session))
+         (cl-every (lambda (seg) (romacs-agent-history-paged-p (plist-get seg :harness))) segments))))
+
 ;;; Public entry point
 
 (defun romacs-agent-service-history-read (rpc ops session upto after turns records)
@@ -556,8 +566,9 @@ Returns either a JSON-RPC reply hash-table or an async responder function."
            ;; Beside a ring host's logs it can be a few late notes, or empty.
            ;; A harness that keeps no log has its turns here alone, after the
            ;; logs of those the session switched from: UPTO may be in those.
-           (or (romacs-agent-events-journal-whole-p session)
-               (and (not (romacs-agent-history-paged-p (romacs-agent-harness session)))
+           (or (and (romacs-agent-events-journal-whole-p session)
+                    (not (romacs-agent-service-history--logs-after-start-p session)))
+               (and (not (romacs-agent-history-paged-p (romacs-agent--run-harness session)))
                     (<= (or (romacs-agent-events--first-seq journal) most-positive-fixnum) upto))
                (and (>= upto 0)
                     (let ((runs (romacs-agent-service-history--indexed-runs

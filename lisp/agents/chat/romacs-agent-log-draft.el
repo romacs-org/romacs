@@ -201,8 +201,6 @@ STEER, that it was sent into a turn under way."
         (when (eq (plist-get answer :reason) 'conflict) (setq romacs-agent-log--draft-id nil))
         (if (eq (plist-get answer :status) 'accepted)
             (progn (romacs-agent-log--draw-sent answer slash-name steer)
-                   ;; A reader who scrolled up sees what they sent.
-                   (when romacs-agent-log--floating (romacs-agent-composer-to-end chat))
                    (romacs-agent-log--sent)
                    (when-let* ((cmd (plist-get answer :command))
                                ((romacs-agent-composer-slash-spec cmd)))

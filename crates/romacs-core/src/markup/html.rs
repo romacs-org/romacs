@@ -115,6 +115,14 @@ fn windows_1252(code: u32) -> u32 {
     if (0x80..0xa0).contains(&code) { TABLE[(code - 0x80) as usize] } else { code }
 }
 
+/// The longest start of S that can name an entity: no name has a `;` but at
+/// its end, and none is longer than 32 bytes.
+fn longest_name(s: &str) -> &str {
+    let word = s.bytes().take(32).take_while(u8::is_ascii_alphanumeric).count();
+    let ended = word < 32 && s[word..].starts_with(';');
+    &s[..word + usize::from(ended)]
+}
+
 /// The character reference at the start of S (just after its `&`): the
 /// text it stands for and the bytes it used, or None for a literal `&`.
 /// `IN_ATTRIBUTE` applies HTML5's rule that a legacy name without `;`
@@ -136,8 +144,7 @@ fn reference(s: &str, in_attribute: bool) -> Option<(String, usize)> {
         };
         return Some((text, used));
     }
-    let longest = s.bytes().take(32).take_while(|b| b.is_ascii_alphanumeric() || *b == b';').count();
-    for len in (1..=longest).rev() {
+    for len in (1..=longest_name(s).len()).rev() {
         let name = &s[..len];
         if let Ok(i) = ENTITIES.binary_search_by(|(n, _)| (*n).cmp(name)) {
             let after = s.as_bytes().get(len).copied();
@@ -569,6 +576,72 @@ mod tests {
         for &(name, value) in ENTITIES {
             assert_eq!(reference(name, false), Some((value.to_owned(), name.len())), "{name}");
         }
+    }
+
+    /// What `longest_name` relies on.
+    #[test]
+    fn a_name_has_no_inner_semicolon_and_at_most_32_bytes() {
+        assert_eq!(ENTITIES.len(), 2231);
+        for &(name, _) in ENTITIES {
+            assert!(name.len() <= 32, "{name}");
+            assert!(!name[..name.len() - 1].contains(';'), "{name}");
+        }
+    }
+
+    /// Each byte of the longest name may cost a lookup, and a name with its
+    /// `;` costs one, whatever text follows.
+    #[test]
+    fn a_name_ends_at_its_semicolon() {
+        let most = "a".repeat(32);
+        for (text, name) in [
+            ("lt;VeryLongGenericParameterNameHere", "lt;"),
+            ("lt;;", "lt;"),
+            ("amp;lt;", "amp;"),
+            ("notit;", "notit;"),
+            ("not=", "not"),
+            ("ltλ;", "lt"),
+            (";;", ";"),
+            ("", ""),
+            ("CounterClockwiseContourIntegral;x", "CounterClockwiseContourIntegral;"),
+            (&format!("{most};"), &most),
+            (&format!("{most}a"), &most),
+        ] {
+            assert_eq!(longest_name(text), name, "{text}");
+        }
+    }
+
+    /// The named reference at the start of S, looked for also past a `;`.
+    fn reference_past_semicolons(s: &str, in_attribute: bool) -> Option<(String, usize)> {
+        let longest = s.bytes().take(32).take_while(|b| b.is_ascii_alphanumeric() || *b == b';').count();
+        let (len, at) = (1..=longest).rev()
+            .find_map(|len| ENTITIES.binary_search_by(|(name, _)| (*name).cmp(&s[..len])).ok().map(|at| (len, at)))?;
+        let ambiguous = s.as_bytes().get(len).is_some_and(|b| *b == b'=' || b.is_ascii_alphanumeric());
+        let literal = in_attribute && !s[..len].ends_with(';') && ambiguous;
+        (!literal).then(|| (ENTITIES[at].1.to_owned(), len))
+    }
+
+    #[test]
+    fn what_follows_a_name_changes_no_reference() {
+        let long = format!(";{}", "a1".repeat(20));
+        let after = ["", ";", "a", "1", "=", " ", ";;", "λ", ";lt;", "&lt;", &long];
+        for &(name, _) in ENTITIES {
+            for (after, in_attribute) in after.iter().flat_map(|after| [(after, false), (after, true)]) {
+                let text = format!("{name}{after}");
+                let expected = reference_past_semicolons(&text, in_attribute);
+                assert_eq!(reference(&text, in_attribute), expected, "{text} {in_attribute}");
+                let (start, used) = expected.unwrap_or(("&".into(), 0));
+                let rest = text[used..].replace("&lt;", "<");
+                assert_eq!(decode(&format!("&{text}"), in_attribute), start + &rest, "{text} {in_attribute}");
+            }
+        }
+    }
+
+    #[test]
+    fn adjacent_and_ambiguous_references() {
+        assert_eq!(decode("&notit;&not=&not;=&lt;&gt;&ltλ&#60;&#x3e;&NotEqualTilde;", false), "¬it;¬=¬=<><λ<>\u{2242}\u{338}");
+        assert_eq!(decode("&notit;&not=&not;=&lt;&gt;&ltλ&#60;&#x3e;&NotEqualTilde;", true), "&notit;&not=¬=<><λ<>\u{2242}\u{338}");
+        assert_eq!(decode("&CounterClockwiseContourIntegral;&lt;VeryLongGenericParameterNameHere", false),
+                   "∳<VeryLongGenericParameterNameHere");
     }
 
     #[test]

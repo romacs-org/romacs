@@ -273,9 +273,8 @@ at the composer's end."
 
 (defun romacs-agent-log-attach--write ()
   "Write the tray's edit, measured against the draft as last read, to the
-links it touches, each alone; then read the draft again.  A redraw that
-changes no chip writes nothing, and text typed since the last read is
-never undone by it."
+links it touches, each alone, then read the draft again.  Preserve
+text typed since the last read."
   (let* ((shown romacs-agent-log-attach--shown)
          (ids (mapcar (lambda (item) (plist-get item :id)) romacs-attach-items))
          (seen nil)
@@ -337,9 +336,8 @@ function run when they change, draws them."
   (romacs-attach-tray-setup
    :consumer 'agent-chat
    :tells-keys (and show t)
-   :redisplay (lambda ()
-                (unless romacs-agent-log-attach--reading (romacs-agent-log-attach--write))
-                (funcall (or show #'romacs-agent-log-attach--show))))
+   :edit (lambda () (unless romacs-agent-log-attach--reading (romacs-agent-log-attach--write)))
+   :redisplay (or show #'romacs-agent-log-attach--show))
   (add-hook 'after-change-functions #'romacs-agent-log-attach--changed 90 t)
   (add-hook 'romacs-agent-log-draft-replaced-hook #'romacs-agent-log-attach--draft-replaced nil t))
 

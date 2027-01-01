@@ -272,6 +272,55 @@ separate daily file's root node."
   (or (equal (expand-file-name a) (expand-file-name b))
       (and (file-exists-p a) (file-exists-p b) (file-equal-p a b))))
 
+(defun gnosis-journal--handled-p (file)
+  "Return non-nil if a file name handler decides which files equal FILE.
+Its answers need not agree with inodes, nor carry over to a third file."
+  (find-file-name-handler (expand-file-name file) 'file-equal-p))
+
+(defun gnosis-journal--identity (file)
+  "Return the physical identity of FILE, or nil if it is absent."
+  (and (file-exists-p file) (gnosis-nodes--file-identity file)))
+
+(defun gnosis-journal--unique-files (files &optional from-end)
+  "Return FILES with the last name of each physical file, changing the list.
+Keep the first if FROM-END, as in `cl-delete-duplicates'."
+  (if (or (null (cdr files)) (cl-some #'gnosis-journal--handled-p files))
+      (cl-delete-duplicates files :test #'gnosis-journal--physical-equal
+                            :from-end from-end)
+    (let ((seen (make-hash-table :test #'equal)) unique)
+      (dolist (file (if from-end files (reverse files)))
+        (let ((name (expand-file-name file)))
+          (unless (gethash name seen)
+            (puthash name t seen)
+            (let ((identity (gnosis-journal--identity file)))
+              (unless (and identity (gethash identity seen))
+                (push file unique))
+              (when identity (puthash identity t seen))))))
+      (if from-end (nreverse unique) unique))))
+
+(defun gnosis-journal--physical-matcher (files)
+  "Return a predicate that tells if a file is physically one of FILES.
+It looks at each name once, and never compares two files it is asked about."
+  (let ((handled (cl-remove-if-not #'gnosis-journal--handled-p files))
+        (identities (make-hash-table :test #'equal))
+        (answers (make-hash-table :test #'equal)))
+    (dolist (file files)
+      (puthash (expand-file-name file) t answers)
+      (when-let* (((not (memq file handled)))
+                  (identity (gnosis-journal--identity file)))
+        (puthash identity t identities)))
+    (lambda (file)
+      (when (and files (eq (gethash file answers 'new) 'new))
+        (let ((asked (gnosis-journal--handled-p file)))
+          (puthash file
+                   (or (and (not asked)
+                            (gethash (gnosis-journal--identity file) identities))
+                       (cl-some (lambda (known)
+                                  (gnosis-journal--physical-equal file known))
+                                (if asked files handled)))
+                   answers)))
+      (gethash file answers))))
+
 (defun gnosis-journal--source-files ()
   "Return unique existing journal Org files, including retained separate files.
 Enumerate filenames only; callers choose which contents to inspect."
@@ -280,18 +329,17 @@ Enumerate filenames only; callers choose which contents to inspect."
          (files (and (file-directory-p dir)
                      (cl-remove-if-not #'gnosis-nodes--org-file-p
                                        (directory-files dir t nil t)))))
-    (cl-delete-duplicates
+    (gnosis-journal--unique-files
      (append (and single (file-regular-p single)
                   (list (expand-file-name single)))
-             files)
-     :test #'gnosis-journal--physical-equal)))
+             files))))
 
 (defun gnosis-journal--inspected-files ()
   "Return configured and live journal files to inspect, configured first.
 Keep each physical file once, independently of whether it has entries."
   (let ((single (gnosis-journal--file))
         (dir (gnosis-journal--directory)))
-    (cl-delete-duplicates
+    (gnosis-journal--unique-files
      (append (when (and single (or (get-file-buffer single)
                                    (file-regular-p single)))
                (list single))
@@ -302,21 +350,17 @@ Keep each physical file once, independently of whether it has entries."
                                 (with-current-buffer buffer
                                   (derived-mode-p 'org-mode)))
                       collect file))
-     :test #'gnosis-journal--physical-equal :from-end t)))
+     t)))
 
 (defun gnosis-journal--entries ()
   "Return journal entries, with inspected source superseding the index.
 Do not read archived files."
   (let* ((inspected (gnosis-journal--inspected-files))
          (source (mapcan #'gnosis-journal--file-entries inspected))
-         (index (cl-remove-if
-                 (lambda (entry)
-                   (let ((file (expand-file-name (nth 2 entry))))
-                     (cl-some (lambda (known)
-                                (gnosis-journal--physical-equal file known))
-                              inspected)))
-                 (gnosis-journal--indexed-entries))))
-    (append source index)))
+         (inspected-p (gnosis-journal--physical-matcher inspected)))
+    (append source
+            (cl-remove-if (lambda (entry) (funcall inspected-p (nth 2 entry)))
+                          (gnosis-journal--indexed-entries)))))
 
 (defun gnosis-journal--title-files (title)
   "Return retained filenames that can represent TITLE.
@@ -328,9 +372,9 @@ without reading unrelated archives.  Callers still validate Org contents."
         (single (gnosis-journal--file)))
     (cl-remove-if-not
      (lambda (file)
-       (and (not (and single
-                      (gnosis-journal--physical-equal file single)))
-            (string-match-p pattern (file-name-nondirectory file))))
+       (and (string-match-p pattern (file-name-nondirectory file))
+            (not (and single
+                      (gnosis-journal--physical-equal file single)))))
      (gnosis-journal--source-files))))
 
 (defun gnosis-journal--lookup-title (title)
@@ -625,7 +669,7 @@ Use PREPARED template text when PREPARED-P is non-nil."
 (defun gnosis-journal--todo-files (&optional files)
   "Return regular Org files from FILES, expanding directories.
 FILES defaults to `gnosis-journal-todo-files'."
-  (cl-delete-duplicates
+  (gnosis-journal--unique-files
    (mapcar #'expand-file-name
            (cl-loop for file in (or files gnosis-journal-todo-files)
                     append (cond
@@ -634,8 +678,7 @@ FILES defaults to `gnosis-journal-todo-files'."
                              (cl-remove-if-not
                               #'gnosis-nodes--org-file-p
                               (directory-files file t nil t)))
-                            ((file-regular-p file) (list file)))))
-   :test #'gnosis-journal--physical-equal))
+                            ((file-regular-p file) (list file)))))))
 
 (defun gnosis-journal--collect-todos (file live)
   "Return TODO records from the current Org buffer for FILE.

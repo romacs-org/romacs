@@ -75,7 +75,7 @@ pub(super) fn compile(
         parser.top_level()?;
     }
     parser.program.index_starts();
-    super::analysis::analyze(grammar, &mut parser.program, &parser.step_offsets, graphs)?;
+    super::analysis::analyze(grammar, &mut parser.program, &parser.step_offsets, source, graphs)?;
     Ok(parser.program)
 }
 

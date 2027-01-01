@@ -273,7 +273,7 @@ precedes the second, a positive number if the second number has
 precedence, 0 or t if the headlines are at the same time, and nil
 if a headline isn't a valid datetree subheading at this level."
   (let* ((nstars (if org-odd-levels-only (1- (* 2 level)) level))
-         (heading-re (format "^\\*\\{%d\\}" nstars))
+         (heading-re (format "^\\*\\{%d\\} " nstars))
          (sibling (car (org-element-cache-map
                         (lambda (d)
                           (when (= (org-element-property :level d) level)

@@ -63,3 +63,20 @@ fn linear_build_keeps_order_and_shallow_depth() {
     assert_eq!(spans(&t), expected);
     assert!(t.depth() < 60, "depth {}", t.depth());
 }
+
+#[test]
+fn a_slice_holds_what_two_splits_leave_at_every_cut() {
+    let t = Tree::from_items((0..40).map(|i| Span(i % 3 + 1, 'x')));
+    let before = spans(&t);
+    // Past the end too: both stop there.
+    for end in 1..t.len() + 3 {
+        for start in 0..end {
+            let slice = t.slice(start..end);
+            let mut middle = t.clone().split_off(start);
+            let _ = middle.split_off(end - start);
+            assert_eq!(spans(&slice), spans(&middle), "{start}..{end}");
+            assert_eq!((slice.len(), slice.count()), (middle.len(), middle.count()));
+        }
+    }
+    assert_eq!(spans(&t), before);
+}

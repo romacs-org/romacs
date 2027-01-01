@@ -140,8 +140,7 @@
   (let (pending (now 59))
     (cl-letf (((symbol-function 'romacs-pass-entries)
                (lambda () '("private/mail" "otp/A" "otp/B")))
-              ((symbol-function 'romacs-pass-with-entry)
-               (lambda (_entry done) (push done pending)))
+              ((symbol-function 'romacs-pass-with-entry) (lambda (_entry done &rest _) (push done pending)))
               ((symbol-function 'float-time) (lambda (&rest _) now)))
       (save-window-excursion
         (unwind-protect
@@ -175,12 +174,35 @@
               (should-not romacs-authenticator--overlay))
           (kill-buffer "*Authenticator*"))))))
 
+(ert-deftest romacs-authenticator-retries-failed-reveals ()
+  (let (pending)
+    (save-window-excursion
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () '("otp/A" "otp/B")))
+                    ;; SMELL(test-stub): deliver gpg answers out of order through the real entry callbacks.
+                    ((symbol-function 'romacs-pass--gpg) (lambda (_entry done) (push done pending))))
+            (romacs-authenticator)
+            (romacs-authenticator-reveal)
+            (romacs-list-next)
+            (romacs-authenticator-reveal)
+            (let ((overlay romacs-authenticator--overlay))
+              (funcall (cadr pending) nil "cancelled")
+              (should (eq overlay romacs-authenticator--overlay))
+              (should (equal (car romacs-authenticator--request) "otp/B")))
+            (funcall (car pending) nil "cancelled")
+            (should-not (or romacs-authenticator--request romacs-authenticator--overlay))
+            (call-interactively (key-binding (kbd "v")))
+            (should (length= pending 3))
+            (should-error (funcall (car pending) (copy-sequence "no URI") nil) :type 'user-error)
+            (should-not (or romacs-authenticator--request romacs-authenticator--overlay)))
+        (kill-buffer "*Authenticator*")))))
+
 ;; A passphrase prompt that takes a tile resizes the window under the code
 ;; it unlocks.
 (ert-deftest romacs-authenticator-code-outlives-a-resize-alone ()
   (let ((names '("otp/A" "otp/B")) (now 59) pending)
     (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () names))
-              ((symbol-function 'romacs-pass-with-entry) (lambda (_entry done) (setq pending done)))
+              ((symbol-function 'romacs-pass-with-entry) (lambda (_entry done &rest _) (setq pending done)))
               ((symbol-function 'float-time) (lambda (&rest _) now)))
       (save-window-excursion
         (unwind-protect
@@ -411,34 +433,34 @@ stored, and a new password for an existing entry keeps its fields."
       (should-error (romacs-pass-generate "new/empty" 0) :type 'user-error))))
 
 (ert-deftest romacs-pass-edit-stores-the-buffer ()
-  "An entry is edited in a buffer that makes no auto-save and refuses a
-warm restart while modified; storing it writes the text and kills it."
-  (romacs-pass-tests--with-store romacs-pass-tests--entries
+  "Undo during or after a save leaves the original text marked unsaved."
+  (romacs-pass-tests--with-store '(("email/work" . "original\n"))
     (romacs-pass-edit "email/work")
-    (romacs-pass-tests--wait (lambda () (and (get-buffer "*pass: email/work*")
-                                             (not (buffer-local-value 'romacs-pass--decrypting
-                                                                      (get-buffer "*pass: email/work*"))))))
-    (with-current-buffer "*pass: email/work*"
-      (should (equal (buffer-string) (cdr (assoc "email/work" romacs-pass-tests--entries))))
-      (should-not buffer-file-name)
-      (should-not buffer-auto-save-file-name)
-      (should-not (romacs-pass--restart-blocker))
-      (should (get-text-property 0 'romacs-secret (filter-buffer-substring 1 8)))
-      (goto-char (point-max))
-      (insert "note: changed\n")
-      (should (romacs-pass--restart-blocker))
-      ;; Asking again shows the changed buffer as it is.
-      (romacs-pass-edit "email/work")
-      (should (string-suffix-p "note: changed\n" (buffer-string)))
-      (romacs-pass-edit-save)
-      (should buffer-read-only))
-    (romacs-pass-tests--wait (lambda () (not (get-buffer "*pass: email/work*"))))
-    (should (string-suffix-p "note: changed\n" (romacs-pass-read "email/work")))
+    (romacs-pass-tests--wait (lambda () (not romacs-pass--decrypting)))
+    (should (equal (buffer-string) "original\n"))
+    (should-not (or buffer-file-name buffer-auto-save-file-name (romacs-pass--restart-blocker)))
+    (should (get-text-property 0 'romacs-secret (filter-buffer-substring 1 8)))
+    (insert "new-")
+    (undo-boundary)
+    (should (romacs-pass--restart-blocker))
+    (romacs-pass-edit "email/work")
+    (should (equal (buffer-string) "new-original\n"))
+    (romacs-pass-edit-save)
+    (should buffer-read-only)
+    (let ((inhibit-read-only t) (last-command nil)) (undo-only))
+    (should-not (buffer-modified-p))
+    (romacs-pass-tests--wait (lambda () (not romacs-pass--saving)))
+    (should (and (buffer-modified-p) (equal (romacs-pass-read "email/work") "new-original\n")))
+    (let ((last-command nil)) (undo-redo) (undo-boundary) (undo-only))
+    (should (buffer-modified-p))
+    (should (romacs-pass--restart-blocker))
+    (romacs-pass-edit "email/work")
+    (should (and (not romacs-pass--decrypting) (equal (buffer-string) "original\n")))
+    (romacs-pass-edit-cancel)
     (romacs-pass-edit "new/edited")
-    (with-current-buffer "*pass: new/edited*"
-      (insert "fresh\n")
-      (romacs-pass-edit-save))
-    (romacs-pass-tests--wait (lambda () (romacs-pass-entry-p "new/edited")))
+    (insert "fresh\n")
+    (romacs-pass-edit-save)
+    (romacs-pass-tests--wait (lambda () (not (get-buffer "*pass: new/edited*"))))
     (should (equal (romacs-pass-read "new/edited") "fresh\n"))))
 
 (ert-deftest romacs-pass-edit-stores-a-narrowed-buffer-whole ()
@@ -464,9 +486,10 @@ warm restart while modified; storing it writes the text and kills it."
     (romacs-pass-edit-mode)
     (setq romacs-pass--edited "fixture")
     (insert "example")
-    (let (writes)
+    (let ((buffer (current-buffer)) writes captured report)
       (cl-letf (((symbol-function 'romacs-pass--write)
-                 (lambda (_entry _text done) (push done writes))))
+                 (lambda (_entry text done) (setq captured text) (push done writes)))
+                ((symbol-function 'message) (lambda (fmt &rest args) (setq report (apply #'format fmt args)))))
         (romacs-pass-edit-save)
         (should-error (romacs-pass-edit-save) :type 'user-error)
         (should-error (romacs-pass-edit-cancel) :type 'user-error)
@@ -475,7 +498,17 @@ warm restart while modified; storing it writes the text and kills it."
         (should-not buffer-read-only)
         (romacs-pass-edit-save)
         (should (length= writes 1))
-        (funcall (pop writes) "failed")))))
+        (funcall (pop writes) "failed")
+        (romacs-pass-edit-save)
+        (let ((inhibit-read-only t)) (insert " changed"))
+        (funcall (pop writes) nil)
+        (should (romacs-pass-tests--wiped-p captured))
+        (should (buffer-live-p buffer))
+        (should (and (not buffer-read-only) (buffer-modified-p) (equal (buffer-string) "example changed")))
+        (should (string-match-p "earlier" report))
+        (romacs-pass-edit-save)
+        (funcall (pop writes) nil)
+        (should (and (not (buffer-live-p buffer)) (romacs-pass-tests--wiped-p captured)))))))
 
 ;;;; Waiting for gpg
 

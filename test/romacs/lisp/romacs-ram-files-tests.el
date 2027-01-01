@@ -3,6 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
 (require 'warm-restart)
+(require 'romacs-checkpoint-write)
 (require 'romacs-ram-files)
 
 (defun romacs-ram-files-tests--strategy (buffer)
@@ -32,6 +33,28 @@ whose true name is outside /dev/shm."
          (backup-enable-predicate #'always))
      (should temporary-file-directory)
      ,@body))
+
+(ert-deftest romacs-ram-files-tests-invalid-runtime-directories-preserve-recovery ()
+  (romacs-ram-files-tests--isolated
+   (let* ((directory (make-temp-file "romacs-ram-files-disk-" t))
+          (file (expand-file-name "notes.txt" directory))
+          ;; `after-find-file' skips auto-save activation in batch mode.
+          (find-file-hook (list (lambda () (auto-save-mode 1))
+                                #'romacs-ram-files-keep-off-disk)))
+     (unwind-protect
+         (dolist (runtime (list nil (substring directory 1) ""))
+           (setenv "XDG_RUNTIME_DIR" runtime)
+           (let ((buffer (find-file-noselect file)))
+             (unwind-protect
+                 (with-current-buffer buffer
+                   (insert "unsaved notes")
+                   (ert-info ((format "XDG_RUNTIME_DIR=%S" runtime))
+                     (should-not backup-inhibited)
+                     (should buffer-auto-save-file-name)
+                     (should (eq (car (romacs-checkpoint--assess buffer)) 'entry))))
+               (with-current-buffer buffer (set-buffer-modified-p nil))
+               (kill-buffer buffer))))
+       (delete-directory directory t)))))
 
 (ert-deftest romacs-ram-files-tests-a-runtime-directory-file-makes-no-backup-auto-save-or-image ()
   (romacs-ram-files-tests--isolated
