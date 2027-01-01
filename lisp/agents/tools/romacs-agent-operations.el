@@ -53,7 +53,9 @@
              (cond ((eq v :absent)
                     (when (memq arg (plist-get op :required)) (user-error "Missing argument %s" key)))
                    ((and (eq type 'string) (stringp v)) v)
-                   ((and (eq type 'symbol) (stringp v)) (and (not (string-empty-p v)) (intern v)))
+                   ((and (eq type 'symbol) (stringp v))
+                    (cond ((not (string-empty-p v)) (intern v))
+                          ((memq arg (plist-get op :required)) (user-error "%s needs a symbol name" key))))
                    ((and (eq type 'integer) (integerp v)) v)
                    ((and (eq type 'boolean) (memq v '(t :false))) (eq v t))
                    ((and (eq type 'record) (hash-table-p v)) (romacs-agent-operations--record v))
@@ -133,6 +135,7 @@
 
 (declare-function romacs-agent-rows-define "romacs-agent-rows" (name &rest renderer))
 (declare-function romacs-agent-rows--json "romacs-agent-rows-output" (output))
+(declare-function romacs-agent-rows--said "romacs-agent-rows-output" (table key))
 (declare-function romacs-agent-rows--field "romacs-agent-rows-output" (table key))
 
 (defun romacs-agent-operations--row (subject input &optional output)
@@ -140,12 +143,12 @@
   (let* ((action (romacs-agent-rows--field input "action"))
          (reply (romacs-agent-rows--json output))
          (items (and reply (gethash "items" reply)))
-         (detail (or (romacs-agent-rows--field input "query")
-                     (romacs-agent-rows--field reply "title")
-                     (romacs-agent-rows--field input "title")
-                     (romacs-agent-rows--field input "id"))))
+         (detail (or (romacs-agent-rows--said input "query")
+                     (romacs-agent-rows--said reply "title")
+                     (romacs-agent-rows--said input "title")
+                     (romacs-agent-rows--said input "id"))))
     (concat subject " " action
-            (unless (string-blank-p (or detail "")) (concat " · " (string-clean-whitespace detail)))
+            (when detail (concat " · " (string-clean-whitespace detail)))
             (when (vectorp items)
               (format " · %d item%s" (length items) (if (= (length items) 1) "" "s"))))))
 
@@ -179,20 +182,25 @@
            when (and ops (not (assoc tool romacs-mcp-tools)))
            collect (romacs-agent-operations--tool tool ops)))
 
-(defun romacs-agent-operations--changed ()
-  "Tell clients, and give each subject its chat row."
-  (romacs-mcp--tools-changed)
+(defvar romacs-agent-rows)
+
+(defun romacs-agent-operations--rows ()
+  "Report conflicting subjects and give new subjects their chat rows."
   (dolist (group (operation-groups))
     (let ((tool (symbol-name (car group))))
       (if (assoc tool romacs-mcp-tools)
           (message "Ignoring operation subject %s: a tool already has that name" tool)
-        (with-eval-after-load 'romacs-agent-rows
+        (when (and (featurep 'romacs-agent-rows) (not (gethash tool romacs-agent-rows)))
           (let ((row (apply-partially #'romacs-agent-operations--row tool)))
             (romacs-agent-rows-define tool :row row :ended row :body #'romacs-agent-operations--body)))))))
 
 (setq romacs-mcp-tool-source #'romacs-agent-operations-tools)
-(add-hook 'operation-change-hook #'romacs-agent-operations--changed)
-(romacs-agent-operations--changed)
+(add-hook 'operation-change-hook #'romacs-mcp--tools-changed)
+(add-hook 'operation-change-hook #'romacs-agent-operations--rows)
+(romacs-mcp--tools-changed)
+(romacs-agent-operations--rows)
+(unless (featurep 'romacs-agent-rows)
+  (with-eval-after-load 'romacs-agent-rows (romacs-agent-operations--rows)))
 
 (provide 'romacs-agent-operations)
 ;;; romacs-agent-operations.el ends here

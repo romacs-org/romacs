@@ -70,6 +70,15 @@
              (declare (operation sample (text string))) (error "Unexpected write")) t)
     (eval '(defun sample-other (path) "Show PATH."
              (declare (operation sample (path string))) path) t)
+    (eval '(defun sample-file (kind &optional sizes items)
+             "File KIND with SIZES and ITEMS."
+             (declare (operation sample (kind symbol) (sizes numbers) (items records))) "accepted") t)
+    (dolist (args (list (romacs-mcp--object "action" "file" "kind" "paper" "sizes" [1 "2"])
+                        (romacs-mcp--object "action" "file" "kind" "paper" "items" [1])
+                        (romacs-mcp--object "action" "file" "kind" "")))
+      (let ((reply (romacs-mcp--call (romacs-mcp--object "name" "sample" "arguments" args) t)))
+        (should (eq (gethash "isError" reply) t))
+        (should (string-search "file(kind, sizes?, items?)" (romacs-mcp--json-text reply)))))
     (dolist (args (list (romacs-mcp--object "action" "write")
                         (romacs-mcp--object "action" "write" "text" "x" "path" "y")))
       (let ((reply (romacs-mcp--call (romacs-mcp--object "name" "sample" "arguments" args) t)))

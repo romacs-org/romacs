@@ -328,6 +328,8 @@
     (should (string-search "1" (plist-get texts :ended)))
     (should (string-search "Anatomy" body))
     (puthash "query" "" input)
+    (puthash "id" "Atlas" input)
+    (should (string-search "Atlas" (plist-get (romacs-agent-rows-texts "library" input output) :row)))
     (should-not (string-search "·  ·" (romacs-agent-operations--row "library" input output)))
     (should-not (string-search "file" (concat (plist-get texts :row)
                                              (plist-get texts :ended) body)))))
