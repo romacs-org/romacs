@@ -11,6 +11,7 @@
 (require 'ert)
 (require 'auth-source)
 (require 'bindat)
+(require 'cl-lib)
 (require 'dnd)
 (require 'hex-util)
 (require 'hmac-md5)
@@ -35,6 +36,7 @@
         (digest "56be34521d144c88dbb8c733f0e8b3f6"))
     (should (equal (romacs-byte-builders-tests--hex (hmac-md5 data key)) digest))
     (should (equal (rfc2104-hash 'md5 64 16 key data) digest)))
+  (should-error (rfc2104-hash 'md5 64 16 "key" "λ"))
   (should (equal (romacs-byte-builders-tests--hex
                   (hmac-md5 (string-to-multibyte "Test Using Larger Than Block-Size Key - Hash Key First")
                             (romacs-byte-builders-tests--bytes 80 #xaa)))
@@ -62,6 +64,79 @@
                   (ntlm-smb-str-to-key (romacs-byte-builders-tests--bytes 7 #xff)))
                  "fefefefefefefefe")))
 
+;; The vectors of [MS-NLMP] 4.2: user User, password Password, domain
+;; Domain, server challenge 0123456789abcdef.
+
+(defun romacs-byte-builders-tests--as-text (thunk)
+  "Call THUNK while `make-string' returns multibyte text."
+  (let ((allocate (symbol-function 'make-string)))
+    (cl-letf (((symbol-function 'make-string)
+               (lambda (length init &optional _multibyte) (funcall allocate length init t))))
+      (funcall thunk))))
+
+(defun romacs-byte-builders-tests--challenge (flag target)
+  "An NTLM challenge with FLAG as its third byte of flags and TARGET information."
+  (concat (string-to-unibyte "NTLMSSP\0") (unibyte-string 2 0 0 0)
+          (unibyte-string 0 0 0 0 48 0 0 0)
+          (unibyte-string 7 130 flag 0)
+          (decode-hex-string "0123456789abcdef")
+          (romacs-byte-builders-tests--bytes 8 0)
+          (unibyte-string (length target) 0 (length target) 0 48 0 0 0)
+          target))
+
+(defun romacs-byte-builders-tests--response (level flag target)
+  "The hexadecimal answers to a challenge of FLAG and TARGET at LEVEL."
+  (let ((ntlm-compatibility-level level))
+    (cl-letf (((symbol-function 'ntlm-generate-nonce)
+               (lambda () (romacs-byte-builders-tests--bytes 8 #xaa)))
+              ((symbol-function 'ntlm-compute-timestamp)
+               (lambda () (romacs-byte-builders-tests--bytes 8 0))))
+      (let ((packet (romacs-byte-builders-tests--hex
+                     (ntlm-build-auth-response
+                      (romacs-byte-builders-tests--challenge flag target)
+                      (string-to-multibyte "User@Domain")
+                      (ntlm-get-password-hashes (string-to-multibyte "Password"))))))
+        (should (string-prefix-p "4e544c4d5353500003000000" packet))
+        ;; After the 64 bytes of header: User, Domain and WORKSTATION.
+        (substring packet (* 2 (+ 64 8 12 22)))))))
+
+(ert-deftest romacs-byte-builders-ntlm-answers-a-challenge ()
+  (let ((lm "98def7b87f88aa5dafe2df779688a172def11c7d5ccdef13")
+        (nt "67c43011f30298a2ad35ece64f16331c44bdbed927841f94")
+        (target (decode-hex-string (concat "02000c0044006f006d00610069006e00"
+                                           "01000c00530065007200760065007200"
+                                           "0000000000000000"))))
+    (romacs-byte-builders-tests--as-text
+     (lambda ()
+       (should (equal (romacs-byte-builders-tests--hex
+                       (ntlm-smb-owf-encrypt (ntlm-md4hash "Password")
+                                             (decode-hex-string "0123456789abcdef")))
+                      nt))
+       (should (equal (romacs-byte-builders-tests--response 0 0 "") (concat lm nt)))
+       ;; The NTLM2 session response sends its nonce, padded, as the LM one.
+       (should (equal (romacs-byte-builders-tests--response 0 8 "")
+                      (concat "aaaaaaaaaaaaaaaa" (make-string 32 ?0)
+                              "7537f803ae367128ca458204bde7caf81e97ed2683267232")))
+       (should (string-search "68cd0ab851e51c96aabc927bebef6a1c01010000000000"
+                              (romacs-byte-builders-tests--response 5 0 target)))))))
+
+(ert-deftest romacs-byte-builders-ntlm-request-is-bytes ()
+  (romacs-byte-builders-tests--as-text
+   (lambda ()
+     (should (equal (romacs-byte-builders-tests--hex
+                     (ntlm-build-auth-request (string-to-multibyte "me@lab")))
+                    (concat "4e544c4d53535000" "01000000" "07920800"
+                            "0200020020000000" "0300030022000000" "6d656c6162"))))))
+
+(ert-deftest romacs-byte-builders-ntlm-hashes-a-password-beyond-ascii ()
+  (romacs-byte-builders-tests--as-text
+   (lambda ()
+     (should (equal (romacs-byte-builders-tests--hex (cadr (ntlm-get-password-hashes "Café")))
+                    "a3429624460f3ca2dd9ea020495e6fbc"))
+     ;; Two characters, or the two bytes of one.
+     (should (equal (ntlm-smb-passwd-hash (unibyte-string 195 137))
+                    (ntlm-smb-passwd-hash "Ã\u0089"))))))
+
 (ert-deftest romacs-byte-builders-uuid-packs-its-namespace ()
   (should (equal (romacs-byte-builders-tests--hex
                   (uuid-to-bytes (alist-get 'dns uuid-namespace-alist)))
@@ -77,9 +152,15 @@
                  "c3a978")))
 
 (ert-deftest romacs-byte-builders-dropped-uri-names-a-greek-file ()
-  (let ((file-name-coding-system 'utf-8))
-    (dolist (uri '("file:///tmp/%CE%BB.txt" "file:///tmp/λ.txt"))
-      (should (equal (dnd-get-local-file-name (string-to-multibyte uri)) "/tmp/λ.txt")))))
+  (pcase-dolist (`(,coding ,uri ,name)
+                 `((utf-8 ,(string-to-multibyte "file:///tmp/%CE%BB") "/tmp/λ")
+                   (utf-8 "file:///tmp/λ%CE%BB.txt" "/tmp/λλ.txt")
+                   (utf-8 ,(encode-coding-string "file:///tmp/λ%CE%BB" 'utf-8) "/tmp/λλ")
+                   ;; Only the octets are in the coding of file names.
+                   (iso-latin-1 "file:///tmp/é%20a" "/tmp/é a")
+                   (iso-latin-1 ,(string-to-multibyte "file:///tmp/%E9%20a") "/tmp/é a")))
+    (let ((file-name-coding-system coding))
+      (should (equal (dnd-get-local-file-name uri) name)))))
 
 (ert-deftest romacs-byte-builders-auth-source-saves-to-a-greek-path ()
   (let* ((directory (make-temp-file "byte-builders" t))

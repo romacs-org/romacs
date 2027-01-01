@@ -81,6 +81,10 @@
     v))
 
 (defun rfc2104-hash (hash block-length hash-length key text)
+  "Return the HMAC of TEXT with KEY as hexadecimal digits.
+HASH takes a string and returns its digest in hexadecimal, of
+HASH-LENGTH bytes, from blocks of BLOCK-LENGTH bytes.
+KEY and TEXT are strings of bytes: encode other text first."
   (let* (;; if key is longer than B, reset it to HASH(key)
 	 (key (if (> (length key) block-length)
 		  (funcall hash key) key))
@@ -96,7 +100,7 @@
       (aset ipad i (logxor rfc2104-ipad c))
       (aset opad i (logxor rfc2104-opad c)))
     ;; Perform inner hash.
-    (setq partial (funcall hash (concat ipad text)))
+    (setq partial (funcall hash (concat ipad (string-to-unibyte text))))
     ;; Pack latter part of opad.
     (cl-do ((r 0 (+ 2 r))
             (w block-length (1+ w)))
