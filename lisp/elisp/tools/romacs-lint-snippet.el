@@ -254,7 +254,9 @@ CLAIMS lists the operations in the supplied files."
       (let ((report (lambda (at rule level name message)
                       (setq line at)
                       (emit rule level name message))))
-        (romacs-lint-modules-check-claims (romacs-lint-modules-check-operations forms text report) claims report)
+        (romacs-lint-modules-check-claims
+         (romacs-lint-modules-check-operations forms text report) claims report
+         (lambda (fn) (or (gethash fn own) (and live (gethash fn live)))))
         (romacs-lint-reach-check (cl-remove-if #'romacs-lint-snippet--unfinished-p forms :key #'cdr) report)))
     (nreverse items)))
 
