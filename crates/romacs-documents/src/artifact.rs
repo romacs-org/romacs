@@ -18,15 +18,24 @@ fn identity(m: &Metadata) -> (u64, u64) {
     (m.dev(), m.ino())
 }
 
-fn revision(m: &Metadata) -> ((u64, u64), u64, i64, i64, i64, i64) {
-    (
-        identity(m),
-        m.len(),
-        m.mtime(),
-        m.mtime_nsec(),
-        m.ctime(),
-        m.ctime_nsec(),
-    )
+/// The same evidence guards a copy and identifies a warm engine handle.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct Revision {
+    inode: (u64, u64),
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl From<&Metadata> for Revision {
+    fn from(m: &Metadata) -> Self {
+        Self {
+            inode: identity(m),
+            size: m.len(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        }
+    }
 }
 
 fn private_name(m: &Metadata) -> String {
@@ -150,8 +159,8 @@ impl Artifact {
         let mut artifact = copy(&mut source, dir)?;
         let count = artifact.file.metadata()?.len();
         if count != before.len()
-            || revision(&before) != revision(&path.metadata()?)
-            || revision(&before) != revision(&source.metadata()?)
+            || Revision::from(&before) != Revision::from(&path.metadata()?)
+            || Revision::from(&before) != Revision::from(&source.metadata()?)
         {
             return Err(io::Error::other("PDF changed while copying, retry revert"));
         }

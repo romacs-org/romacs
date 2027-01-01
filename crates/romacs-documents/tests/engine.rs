@@ -522,6 +522,24 @@ fn a_held_lease_and_a_viewer_open_outlive_any_number_of_released_ones() {
 }
 
 #[test]
+fn replacing_a_warm_source_with_equal_size_and_mtime_reads_the_new_inode() {
+    let engine = Engine::with_workers(1);
+    let path = fixture("lease-replaced");
+    let read = || {
+        let lease = engine.lease(&path, None).expect("lease");
+        engine.text(lease.info().id, 1).expect("text")
+    };
+    assert!(read().contains("Hello World"));
+    let other = path.with_extension("new");
+    let bytes = String::from_utf8(pdf_bytes()).expect("fixture");
+    std::fs::write(&other, bytes.replace("Hello World", "Later World")).expect("rewrite");
+    let time = path.metadata().unwrap().modified().unwrap();
+    std::fs::File::open(&other).unwrap().set_modified(time).unwrap();
+    std::fs::rename(other, &path).expect("replace");
+    assert!(read().contains("Later World"));
+}
+
+#[test]
 fn a_file_rewritten_in_place_leases_afresh() {
     let engine = Engine::with_workers(1);
     let path = fixture("lease-rewritten");

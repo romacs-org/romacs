@@ -168,7 +168,7 @@ impl Engine {
 
     fn source(path: &Path, password: Option<&str>) -> Source {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let revision = std::fs::metadata(&path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+        let revision = std::fs::metadata(&path).ok().as_ref().map(crate::artifact::Revision::from);
         Source {
             path,
             revision,

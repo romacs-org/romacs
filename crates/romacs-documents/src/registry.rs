@@ -13,7 +13,7 @@ use crate::{DocId, DocInfo, Error};
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Source {
     pub(crate) path: PathBuf,
-    pub(crate) revision: Option<(u64, std::time::SystemTime)>,
+    pub(crate) revision: Option<crate::artifact::Revision>,
     pub(crate) password: Option<String>,
 }
 
