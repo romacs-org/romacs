@@ -123,6 +123,23 @@
     (when (stringp desc) (puthash "description" desc input))
     input))
 
+(defun romacs-agent--agy-write-input (args update)
+  "Convert `write_file' ARGS and UPDATE into a Write row's input object."
+  (let* ((input (romacs-mcp--object "file_path" (or (romacs-agent--value (gethash "Path" args)) "")
+                                    "content" (or (romacs-agent--value (gethash "Content" args)) "")))
+         (content (romacs-agent--value (gethash "content" update)))
+         (diff (and (vectorp content)
+                    (cl-find-if (lambda (item) (and (hash-table-p item)
+                                                    (equal (romacs-agent--value (gethash "type" item)) "diff")))
+                                content)))
+         (append (eq (romacs-agent--value (gethash "Append" args)) t))
+         (overwrite (or (eq (romacs-agent--value (gethash "Overwrite" args)) t)
+                        (and (not append) diff (stringp (romacs-agent--value (gethash "oldText" diff)))))))
+    (when overwrite (puthash "overwrite" t input))
+    (when append (puthash "append" t input))
+    (when (and diff (not overwrite) (not append)) (puthash "created" t input))
+    input))
+
 (defun romacs-agent--agy-edit-pair (edit)
   "Normalize the old and new strings of one EDIT."
   (romacs-mcp--object "old_string" (or (romacs-agent--value (gethash "Target" edit)) "")
@@ -170,9 +187,7 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
          (list "Bash" input)))
       ("read_file" (list "Read" (romacs-agent--agy-tool-read-input args)))
       ("edit_file" (list "Edit" (romacs-agent--agy-edit-input args)))
-      ("write_file"
-       (list "Write" (romacs-mcp--object "file_path" (or (romacs-agent--value (gethash "Path" args)) "")
-                                         "content" (or (romacs-agent--value (gethash "Content" args)) ""))))
+      ("write_file" (list "Write" (romacs-agent--agy-write-input args update)))
       ("grep_search"
        (list "Grep" (romacs-mcp--object "pattern" (or (romacs-agent--value (gethash "Query" args)) "")
                                         "path" (romacs-agent--value (gethash "SearchPath" args)))))
