@@ -1,6 +1,7 @@
 //! Multiplexed remote process execution (`Exec`) and long-lived async
 //! processes/PTYs (`ProcSpawn`, `ProcInput`, `ProcResize`, `ProcSignal`).
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -227,7 +228,7 @@ fn child_spec(
     };
     Ok(Spec {
         argv: build_argv(&resolved, args),
-        env: merged_env(env),
+        env: merged_env(std::env::vars_os(), env),
         cwd: cwd.as_bytes().to_vec(),
         umask: crate::sys::umask(),
         limits: Vec::new(),
@@ -479,22 +480,41 @@ fn build_argv(resolved: &Path, args: &[String]) -> Vec<Vec<u8>> {
     argv
 }
 
-fn merged_env(extra: &[(String, String)]) -> Vec<Vec<u8>> {
-    static BASE: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
-    if extra.is_empty() {
-        return BASE
-            .get_or_init(|| std::env::vars().map(|(k, v)| format!("{k}={v}").into_bytes()).collect())
-            .clone();
-    }
-    let mut map: HashMap<String, String> = std::env::vars().collect();
-    for (k, v) in extra {
-        map.insert(k.clone(), v.clone());
-    }
-    map.into_iter().map(|(k, v)| format!("{k}={v}").into_bytes()).collect()
+/// The `NAME=value` entries of a child: BASE with EXTRA over it, the last of a
+/// repeated name winning. Names and values stay the bytes they were.
+fn merged_env(base: impl Iterator<Item = (OsString, OsString)>, extra: &[(String, String)]) -> Vec<Vec<u8>> {
+    let extra = extra.iter().map(|(name, value)| (name.into(), value.into()));
+    let merged: HashMap<OsString, OsString> = base.chain(extra).collect();
+    merged.iter().map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat()).collect()
 }
 
 fn pts_name(master: &OwnedFd) -> Option<String> {
     rustix::pty::ptsname(master.as_fd(), Vec::new())
         .ok()
         .and_then(|c| c.into_string().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    use super::merged_env;
+
+    #[test]
+    fn child_environment_preserves_native_bytes_and_overrides() {
+        let native = [(&b"K\xff"[..], &b"v\xfe"[..]), (b"TERM", b"\xfd"), (b"HOME", b"/h")];
+        let child = |extra: &[(&str, &str)]| {
+            let base = native.iter().map(|(k, v)| (OsString::from_vec(k.to_vec()), OsString::from_vec(v.to_vec())));
+            let extra: Vec<_> = extra.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect();
+            let mut entries = merged_env(base, &extra);
+            entries.sort();
+            entries
+        };
+        assert_eq!(child(&[]), [&b"HOME=/h"[..], b"K\xff=v\xfe", b"TERM=\xfd"]);
+        assert_eq!(
+            child(&[("TERM", "dumb"), ("NEW", "1"), ("TERM", "xterm")]),
+            [&b"HOME=/h"[..], b"K\xff=v\xfe", b"NEW=1", b"TERM=xterm"]
+        );
+    }
 }
