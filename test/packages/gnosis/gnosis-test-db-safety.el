@@ -335,6 +335,20 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
         (should (eq old gnosis-db))
         (should (equal '((1)) (sqlite-select old "SELECT 1")))))))
 
+(defun gnosis-test-safety-corrupt-last-page (file)
+  "Overwrite the last page of FILE with 0xff bytes, leaving the header intact."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (let* ((size (buffer-size))
+           (corrupt-pos (max 4096 (- size 4096)))
+           (garbage (fillarray (make-string (- size corrupt-pos) 0) #xff))
+           (coding-system-for-write 'binary))
+      (goto-char (1+ corrupt-pos))
+      (delete-region (point) (point-max))
+      (insert garbage)
+      (write-region (point-min) (point-max) file nil 'silent))))
+
 (ert-deftest gnosis-db-safety-pull-reopen-runs-quick-check-and-rejects-corrupt-db ()
   "Pull reopen verifies B-tree integrity and rejects a corrupted pulled DB."
   (gnosis-test-safety
@@ -362,18 +376,7 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
         (cl-letf (((symbol-function 'gnosis--git-cmd)
                    (lambda (_args sentinel) (setq callback sentinel))))
           (gnosis-vc-pull))
-        ;; Corrupt the last page of gnosis.db on disk.
-        (let* ((size (file-attribute-size (file-attributes file)))
-               (corrupt-pos (max 4096 (- size 4096)))
-               (garbage (make-string (- size corrupt-pos) ?\377)))
-          (with-temp-buffer
-            (set-buffer-multibyte nil)
-            (insert-file-contents-literally file)
-            (goto-char (1+ corrupt-pos))
-            (delete-region (point) (point-max))
-            (insert garbage)
-            (let ((coding-system-for-write 'binary))
-              (write-region (point-min) (point-max) file nil 'silent))))
+        (gnosis-test-safety-corrupt-last-page file)
         (cl-letf (((symbol-function 'gnosis-sqlite-open)
                    (lambda (path)
                      (let ((db (funcall orig-open path)))
@@ -402,18 +405,7 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
       (cl-letf (((symbol-function 'gnosis--git-cmd)
                  (lambda (_args sentinel) (setq callback sentinel))))
         (gnosis-vc-pull))
-      ;; Corrupt the last overflow page on disk.
-      (let* ((size (file-attribute-size (file-attributes file)))
-             (corrupt-pos (max 4096 (- size 4096)))
-             (garbage (make-string (- size corrupt-pos) ?\377)))
-        (with-temp-buffer
-          (set-buffer-multibyte nil)
-          (insert-file-contents-literally file)
-          (goto-char (1+ corrupt-pos))
-          (delete-region (point) (point-max))
-          (insert garbage)
-          (let ((coding-system-for-write 'binary))
-            (write-region (point-min) (point-max) file nil 'silent))))
+      (gnosis-test-safety-corrupt-last-page file)
       ;; Post-pull reopen rejects the damaged file and records its canonical path.
       (gnosis-test-safety-finish-pull callback)
       (should-not gnosis-db)

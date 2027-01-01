@@ -186,7 +186,7 @@ impl Leaf<'_> {
     /// a control or escape sequence, a raw byte, a no-break character, a
     /// glyphless character; or whether a display table maps characters or
     /// sets the escape or control glyph.
-    /// PLAIN_LEN is the length in bytes of all SPANS where the caller has
+    /// `PLAIN_LEN` is the length in bytes of all SPANS where the caller has
     /// proved them plain (`plain_bytes`): only the settings are then read.
     pub(crate) fn text_shows_glyphs(&mut self, spans: &[std::ops::Range<usize>], plain_len: Option<usize>) -> R<bool> {
         let look = Look::new(self)?;

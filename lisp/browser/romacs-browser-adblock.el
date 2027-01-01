@@ -109,18 +109,17 @@ parsed with trusted scriptlet permissions."
   (let ((path (expand-file-name "browser/adblock-resources.json" data-directory)))
     (and (file-exists-p path) path)))
 
+(defun romacs-browser-adblock--live-page-p (page)
+  "Whether PAGE has a state and is not dead.
+Reading the state of a page signals once the helper closed it."
+  (when-let* ((state (ignore-errors (romacs-browser-page-state page))))
+    (not (plist-get state :dead))))
+
 (defun romacs-browser-adblock--any-live-page ()
-  "Return this buffer's live page, or any live page registered in the session."
-  (or (and romacs-browser-page
-           (not (plist-get (romacs-browser-page-state romacs-browser-page) :dead))
-           romacs-browser-page)
-      (let (found)
-        (maphash (lambda (page _buf)
-                   (when (and (not found)
-                              (not (plist-get (romacs-browser-page-state page) :dead)))
-                     (setq found page)))
-                 romacs-browser--buffers)
-        found)))
+  "This buffer's page if it is live, else the first live one a buffer owns."
+  (if (and romacs-browser-page (romacs-browser-adblock--live-page-p romacs-browser-page))
+      romacs-browser-page
+    (seq-find #'romacs-browser-adblock--live-page-p (romacs-browser-pages))))
 
 (defun romacs-browser-adblock--config-params ()
   "Build the JSON-serializable plist for `Romacs.adblock.configure'."

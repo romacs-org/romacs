@@ -4914,13 +4914,13 @@ as belonging to the node that ends before POS (by subtracting 1 from POS)."
 
 (defun treesit-ready-p (language &optional quiet)
   "Return non-nil if tree-sitter can use LANGUAGE in the current buffer.
-LANGUAGE is a language symbol or a list of language symbols.
-Tree-sitter and all requested grammars must be available, and the
-buffer must be multibyte and within `treesit-max-buffer-size'.
+LANGUAGE is a language symbol or list of symbols.  An empty list
+checks only tree-sitter and the buffer, before installing grammars.
+The buffer must be multibyte and within `treesit-max-buffer-size'.
 
 Otherwise return nil and emit a warning.  If QUIET is `message',
 display a message instead.  If QUIET is t, stay silent."
-  (let ((language-list (if (consp language) language (list language)))
+  (let ((language-list (if (listp language) language (list language)))
         msg)
     (catch 'term
       (when (not (treesit-available-p))

@@ -51,7 +51,36 @@ fn lisp_operation(cx: &mut Leaf<'_>, name: &str, args: &[Value], then: Then) -> 
 // insert hooks prepare met. The registers are traced across the Lisp calls.
 const ARGS: usize = 5;
 
+/// Charge short strings and integers together. The repeated chunks of
+/// insert-char share a string until the first hook can run.
+fn check_byte_arguments(cx: &mut Leaf<'_>, args: &[Value]) -> std::result::Result<(), Fault> {
+    let mut previous = None;
+    let mut work = 0;
+    for &arg in args {
+        work += std::mem::size_of::<Value>();
+        if let Some(code) = super::str::char_code(arg) {
+            crate::insdel::integer_octet(code).map_err(Fault::Error)?;
+        } else if let Some(view) = cx.string_ref(arg) {
+            work += view.bytes().len();
+            if previous != Some(arg) {
+                cx.check_byte_text(arg)?;
+                previous = Some(arg);
+            }
+        } else {
+            return Err(Fault::Wrong("char-or-string-p", arg));
+        }
+        if work >= crate::quit::KERNEL_CHUNK {
+            cx.quittable(Leaf::native_poll)?;
+            work = 0;
+        }
+    }
+    Ok(())
+}
+
 fn insert_family(cx: &mut Leaf<'_>, kind: i64, args: &[Value]) -> Next {
+    if !args.is_empty() && !cx.buffer_multibyte()? {
+        check_byte_arguments(cx, args)?;
+    }
     let mut saved = cx.step_vec(&[Value::expect_fixnum(kind), Value::expect_fixnum(0), Value::NIL, Value::NIL, Value::NIL]);
     saved.extend_from_slice(args);
     insert_from(cx, saved)
@@ -276,27 +305,60 @@ const SELF_INSERT: i64 = 8;
 // inserted here: `undo-auto-amalgamate', then internal_self_insert's
 // insertion with inheritance and `post-self-insert-hook', when nothing in
 // between is a choice Lisp makes (`plain_self_insert'). Repetition counts
-// other than 1, a translation table and non-characters take the Lisp
-// half's `romacs--self-insert'.
+// other than 1, a translation table, non-characters and a selection of
+// bytes to replace take the Lisp half's `romacs--self-insert'. An omitted C
+// is the character typed: text, where an integer C can name a byte.
 defsubr! { name = "self-insert-command", gnu = "cmds.c:263", effect = Global,
 fn self_insert_command(cx, n: Value; optional c: Value) -> Next {
     let count = n.integer_value().ok_or_else(|| Fault::Wrong("fixnump", n))?;
     // The claim of the text before the undo amalgamation writes anything.
     claim_text(cx)?;
     let event = cx.known_symbol(Known::LastCommandEvent);
-    let c = if c == Value::NIL { cx.variable_value(event)?.unwrap_or(Value::NIL) } else { cx.store_variable(event, c)?; c };
+    let typed = c == Value::NIL;
+    let c = if typed { cx.variable_value(event)?.unwrap_or(Value::NIL) } else { cx.store_variable(event, c)?; c };
     if count < 0 { return Err(Fault::Error(format!("Negative repetition argument {count}"))); }
-    let character = c.integer_value().is_some_and(|c| (0..=i64::from(crate::lstring::MAX_CHAR)).contains(&c));
+    let character = super::str::char_code(c);
     let table = cx.known_symbol(Known::TranslationTableForInput);
-    if count == 1 && character && cx.variable_value(table)?.unwrap_or(Value::NIL) == Value::NIL {
+    if count == 1 && let Some(code) = character && !selection_claimed(cx)?
+        && cx.variable_value(table)?.unwrap_or(Value::NIL) == Value::NIL {
+        if typed { typed_character(cx, code)?; } else { insertion_character(cx, code)?; }
         if !amalgamate(cx)? {
             return Ok(Step::Call { f: cx.known_symbol(Known::UndoAutoAmalgamate), args: vec![], then: self_insert_char, saved: vec![c] });
         }
         return self_insert_char(cx, Value::NIL, &[c]);
     }
-    with_half(cx, &[n, c], |cx, _, args| {
+    let typed = if typed { Value::TRUE } else { Value::NIL };
+    with_half(cx, &[n, c, typed], |cx, _, args| {
         Ok(lisp_operation(cx, "romacs--self-insert", args, super::RETURN_NIL))
     })
+}}
+
+/// Whether the command being run may have a selection of bytes to replace
+/// here (simple.el `romacs--selection-claim`), which the Lisp then settles.
+pub(super) fn selection_claimed(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
+    Ok(!super::command_twins::nil(cx, Known::SelectionClaim)? && !cx.buffer_multibyte()?)
+}
+
+/// Refuse a typed character that the current buffer cannot hold as text.
+fn typed_character(cx: &mut Leaf<'_>, code: u32) -> std::result::Result<(), Fault> {
+    if code >= 128 && !cx.buffer_multibyte()? { crate::insdel::text_octet(code).map_err(Fault::Error)?; }
+    Ok(())
+}
+
+/// Keep the integer's byte meaning when make-string or insert-char
+/// packs repetitions into a multibyte string.
+pub(super) fn insertion_character(cx: &mut Leaf<'_>, code: u32) -> std::result::Result<u32, Fault> {
+    if code < 128 || cx.buffer_multibyte()? { return Ok(code); }
+    let byte = crate::insdel::integer_octet(code).map_err(Fault::Error)?;
+    Ok(romacs_regex::emacs_char::unibyte_to_char(byte))
+}
+
+// Return the character to use for CHARACTER in an insertion string.
+// In a unibyte buffer, map integers 128 through 255 to raw-byte
+// characters and signal an error for characters that cannot fit.
+defsubr! { name = "romacs--insertion-character", gnu = "romacs:insdel", effect = Reads,
+fn checked_insertion_character(cx, character: Value) {
+    Ok(Value::expect_fixnum(insertion_character(cx, super::str::character(character)?)?))
 }}
 
 /// cmds.c's call of `undo-auto-amalgamate', done here while it and its
@@ -481,17 +543,37 @@ fn signal_change(cx, beg: Value, end: Value, length: Value; optional behind: Val
 defsubr! { name = "romacs--replace-range", gnu = "insdel.c:1463", effect = Global,
 fn replace_range(cx, from: Value, to: Value, source: Value, adjust: Value) -> Next {
     let (start, end) = (position(from)?, position(to)?);
+    check_replacement(cx, source)?;
     let prepared = cx.prepare_change(start, end)?;
     let caller = [Value::expect_fixnum(end - start), source, adjust, prepared.behind, prepared.in_front];
     change::before_then(cx, start, end, Some(start), &prepared, Resume::ReplaceEdit, &caller)
 }}
 
+fn replacement_region(cx: &Leaf<'_>, source: Value) -> std::result::Result<(Value, i64, i64), Fault> {
+    let field = |i: i64| cx.vector_get(source, Value::expect_fixnum(i));
+    Ok((field(0)?, position(field(1)?)?, position(field(2)?)?))
+}
+
+fn check_replacement(cx: &mut Leaf<'_>, source: Value) -> std::result::Result<(), Fault> {
+    if cx.buffer_multibyte()? { return Ok(()); }
+    if cx.is_readable_string(source) { return cx.check_byte_text(source); }
+    let (buffer, from, to) = replacement_region(cx, source)?;
+    cx.check_byte_region(buffer, from, to)
+}
+
+// Return SOURCE, a string or [BUFFER BEG END] replacement, unchanged.
+// Signal an error if its text needs encoding in the current byte buffer.
+defsubr! { name = "romacs--check-replacement", gnu = "romacs:insdel", effect = Reads,
+fn validate_replacement(cx, source: Value) {
+    check_replacement(cx, source)?;
+    Ok(source)
+}}
+
 /// The text a replacement inserts: SOURCE itself, or BUFFER's BEG..END.
 fn replacement_text(cx: &mut Leaf<'_>, source: Value) -> std::result::Result<Value, Fault> {
     if cx.string_chars(source).is_some() { return Ok(source); }
-    let field = |i: i64| cx.vector_get(source, Value::expect_fixnum(i));
-    let (buffer, beg, end) = (field(0)?, field(1)?, field(2)?);
-    cx.buffer_region_text(buffer, position(beg)?, position(end)?)
+    let (buffer, beg, end) = replacement_region(cx, source)?;
+    cx.buffer_region_text(buffer, beg, end)
 }
 
 /// The before entry's continuation: [PRESERVE, OVERLAYS, REGISTERS..].
@@ -532,8 +614,8 @@ fn replace_runs(cx, beg: Value, end: Value, source: Value, too_expensive: Value,
     let (min_b, text) = if cx.string_chars(source).is_some() {
         (0, source)
     } else {
-        let (buffer, sbeg, send) = (cx.vector_get(source, Value::expect_fixnum(0))?, cx.vector_get(source, Value::expect_fixnum(1))?, cx.vector_get(source, Value::expect_fixnum(2))?);
-        (position(sbeg)?, cx.buffer_region_text(buffer, position(sbeg)?, position(send)?)?)
+        let (buffer, sbeg, send) = replacement_region(cx, source)?;
+        (sbeg, cx.buffer_region_text(buffer, sbeg, send)?)
     };
     let b = char_codes(cx, text)?;
     let deadline = if max_secs == Value::NIL { None } else {

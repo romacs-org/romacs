@@ -37,6 +37,8 @@
   (require 'cl-lib))
 (require 'seq)
 
+(autoload 'rfc6068-unhexify-string "rfc6068")
+
 (defgroup dnd nil
   "Handling data from drag and drop."
   :group 'environment)
@@ -291,15 +293,17 @@ Return nil if URI is not a local file."
 Bind this to nil when providing `dnd-get-local-file-name' with a
 file name that may incorporate URI escape sequences.")
 
-(defun dnd--unescape-uri (uri)
-  ;; Merge with corresponding code in URL library.
-  (replace-regexp-in-string
-   "%[[:xdigit:]][[:xdigit:]]"
-   (lambda (arg)
-     (let ((str (make-string 1 0)))
-       (aset str 0 (string-to-number (substring arg 1) 16))
-       str))
-   uri t t))
+(defun dnd--unescape-file-name (name coding)
+  "Decode the escaped octets of NAME by CODING.
+Characters of a multibyte NAME are kept, bytes of a unibyte one decoded."
+  (let ((decode (lambda (octets)
+                  (decode-coding-string (rfc6068-unhexify-string octets t) coding))))
+    (if (multibyte-string-p name)
+        (replace-regexp-in-string
+         "\\(?:%[[:xdigit:]]\\{2\\}\\)+"
+         (lambda (octets) (save-match-data (funcall decode octets)))
+         name t t)
+      (funcall decode name))))
 
 ;; https://lists.gnu.org/r/emacs-devel/2006-05/msg01060.html
 (defun dnd-get-local-file-name (uri &optional must-exist)
@@ -313,10 +317,9 @@ Return nil if URI is not a local file."
 		  (substring uri (match-end 0)))))
 	(coding (or file-name-coding-system
 		    default-file-name-coding-system)))
-    (and f (setq f (decode-coding-string
-                    (if dnd-unescape-file-uris
-                        (dnd--unescape-uri f) f)
-                    coding)))
+    (and f (setq f (if dnd-unescape-file-uris
+                       (dnd--unescape-file-name f coding)
+                     (decode-coding-string f coding))))
     (when (and f must-exist (not (file-readable-p f)))
       (setq f nil))
     f))

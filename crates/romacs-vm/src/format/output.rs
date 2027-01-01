@@ -1,7 +1,7 @@
 //! Assemble format fields in their original encoding. For multibyte
 //! results, promote raw octets and move property spans with them.
 use super::properties::Placement;
-use crate::{Value, lstring};
+use crate::{Result, Value, Vm, lstring};
 use std::ops::Range;
 
 pub(super) struct Output {
@@ -62,31 +62,45 @@ impl Output {
         }
     }
 
-    pub(super) fn text(&mut self, bytes: &[u8], raw: bool, leading: usize, styled: Option<Value>) {
+    pub(super) fn text(&mut self, bytes: &[u8], raw: bool, leading: usize, styled: Option<Value>, formatted: bool) {
         let start = self.bytes.len();
         self.append(bytes, raw);
         if let Some(value) = styled {
-            self.placement.field(start..self.bytes.len(), leading, value);
+            self.placement.field(start..self.bytes.len(), leading, value, formatted);
         }
     }
 
-    pub(super) fn finish(mut self) -> (Vec<u8>, bool, Placement) {
-        if !self.multibyte || self.raw.is_empty() {
-            return (self.bytes, self.multibyte, self.placement);
-        }
-        let bytes = promote(&self.bytes, &self.raw, &mut self.placement);
-        (bytes, true, self.placement)
+    #[inline]
+    pub(super) fn needs_promote(&self) -> bool {
+        self.multibyte && !self.raw.is_empty()
+    }
+
+    #[inline]
+    pub(super) fn into_parts(self) -> (Vec<u8>, bool, Placement) {
+        (self.bytes, self.multibyte, self.placement)
+    }
+
+    #[cold]
+    pub(super) fn finish_promoted(mut self, vm: &mut Vm) -> Result<(Vec<u8>, bool, Placement)> {
+        let bytes = promote(&self.bytes, &self.raw, &mut self.placement, vm)?;
+        Ok((bytes, true, self.placement))
     }
 }
 
 /// A high byte from a unibyte source is one raw-byte character, even
 /// when its neighbours look like UTF-8. Never decode the mixed stream.
-fn promote(bytes: &[u8], raw: &[Range<usize>], placement: &mut Placement) -> Vec<u8> {
+fn promote(bytes: &[u8], raw: &[Range<usize>], placement: &mut Placement, vm: &mut Vm) -> Result<Vec<u8>> {
     let mut shift = placement.shifter();
     let mut out = Vec::with_capacity(bytes.len());
     let mut copied = 0;
+    let mut scanned = 0usize;
     for range in raw {
         for (index, &byte) in bytes[range.clone()].iter().enumerate() {
+            scanned += 1;
+            if scanned >= crate::quit::KERNEL_CHUNK {
+                scanned = 0;
+                vm.native_poll_text()?;
+            }
             if byte.is_ascii() { continue; }
             let at = range.start + index;
             out.extend_from_slice(&bytes[copied..at]);
@@ -99,5 +113,5 @@ fn promote(bytes: &[u8], raw: &[Range<usize>], placement: &mut Placement) -> Vec
     }
     out.extend_from_slice(&bytes[copied..]);
     shift(bytes.len(), out.len() - bytes.len());
-    out
+    Ok(out)
 }

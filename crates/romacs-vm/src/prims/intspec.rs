@@ -16,7 +16,8 @@ pub(super) fn subr_intspec(subr: Value) -> Option<Spec> {
     Some(match crate::prim::name(subr)? {
         "forward-char" | "backward-char" | "beginning-of-line" | "end-of-line" | "forward-line" | "forward-word" => Spec::Codes("^p"),
         "delete-char" | "delete-backward-char" => Spec::Codes("p\nP"),
-        "self-insert-command" => Spec::Form("(list (prefix-numeric-value current-prefix-arg) last-command-event)"),
+        // A byte buffer is given no C: the event is text there (insdel.rs).
+        "self-insert-command" => Spec::Form("(cons (prefix-numeric-value current-prefix-arg) (if enable-multibyte-characters (list last-command-event)))"),
         "transpose-regions" => Spec::Form("(if (< (length mark-ring) 2) (error \"Other region must be marked before transposing two regions\") (let* ((num (if current-prefix-arg (prefix-numeric-value current-prefix-arg) 0)) (ring-length (length mark-ring)) (eltnum (mod num ring-length)) (eltnum2 (mod (1+ num) ring-length))) (list (point) (mark) (elt mark-ring eltnum) (elt mark-ring eltnum2))))"),
         "goto-char" => Spec::Form("(goto-char--read-natnum-interactive \"Go to char: \")"),
         "replace-region-contents" => Spec::Form("(list (if (use-region-p) (region-beginning) (point-min)) (if (use-region-p) (region-end) (point-max)) (get-buffer (read-buffer-to-switch \"Source buffer: \")))"),
@@ -46,7 +47,7 @@ pub(super) fn subr_intspec(subr: Value) -> Option<Spec> {
         "search-backward" => Spec::Codes("MSearch backward: "),
         "indent-to" => Spec::Codes("NIndent to column: "),
         "move-to-column" => Spec::Codes("NMove to column: "),
-        "insert-char" => Spec::Form("(list (read-char-by-name \"Insert character (Unicode name or hex): \") (prefix-numeric-value current-prefix-arg) t))"),
+        "insert-char" => Spec::Form("(if enable-multibyte-characters (list (read-char-by-name \"Insert character (Unicode name or hex): \") (prefix-numeric-value current-prefix-arg) t) (simple--insert-char-arguments))"),
         "make-indirect-buffer" => Spec::Codes("bMake indirect buffer (to buffer): \nBName of indirect buffer: "),
         "rename-buffer" => Spec::Form("(list (read-string \"Rename buffer (to new name): \" nil 'buffer-name-history (buffer-name (current-buffer))) current-prefix-arg)"),
         "select-frame" => Spec::Codes("e"),

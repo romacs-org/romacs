@@ -593,3 +593,15 @@ fn a_comparison_for_replacement_quits_before_any_change() {
                           (setq other (apply #'concat (make-list 2000 "abcdefghijk"))))"#;
     reaches("romacs--replace-runs", texts, "(list 1 (point-max) other 1000000 nil)", "(= (buffer-size) 21000)");
 }
+
+#[test]
+fn byte_preflight_quits_before_short_arguments_or_replacement_runs_are_written() {
+    let setup = "(set-buffer-multibyte nil)";
+    reaches("insert", setup, "(make-list 4096 200)", "(= (buffer-size) 0)");
+    // The full chunks passed by (insert-char 200 20000).
+    reaches("insert", setup, "(make-list 10 (make-string 2000 #x3fffc8))", "(= (buffer-size) 0)");
+    reaches("romacs--check-replacement",
+            r#"(progn (setq src (current-buffer)) (insert (make-string 40000 #x3fffc8))
+                      (set-buffer (get-buffer-create "byte-destination")) (set-buffer-multibyte nil))"#,
+            "(list (vector src 1 40001))", "(= (buffer-size) 0)");
+}
