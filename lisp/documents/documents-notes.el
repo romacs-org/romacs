@@ -14,6 +14,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'documents-store)
 
 (declare-function documents-query "documents" (query))
 (declare-function documents-current-page "documents" ())
@@ -23,7 +24,10 @@
 (declare-function documents-keep-note "documents" (page &rest note))
 (declare-function documents--clear-marks "documents-lifecycle" ())
 (declare-function documents--follow "documents" (plist))
+(declare-function documents--paint-marks "documents" ())
 (defvar documents--selection)
+(defvar documents--identity)
+(defvar-local documents--notes nil "This view's cached notes.")
 
 ;;;###autoload
 (defun documents-copy ()
@@ -72,17 +76,129 @@
     (when (and (eq buffer (current-buffer)) (eq selection documents--selection))
       (documents--clear-marks))))
 
+(defun documents--note-choices (notes &optional page)
+  "Completion entries for NOTES, optionally restricted to PAGE."
+  (cl-loop for note in notes
+           when (or (null page) (equal page (plist-get note :page)))
+           collect (cons (format "%d  #%d  %s  %s" (plist-get note :page) (plist-get note :id)
+                                 (string-replace "\n" " " (or (plist-get note :note) ""))
+                                 (truncate-string-to-width
+                                  (string-replace "\n" " " (or (plist-get note :quote) "")) 60 nil nil t))
+                         note)))
+
+;;;###autoload
+(defun documents-cache-notes (notes)
+  "Set this view's cached NOTES without changing its marks."
+  (setq documents--notes notes))
+
+;;;###autoload
+(defun documents-refresh-notes ()
+  "Read this document's notes once and repaint all its open views."
+  (let* ((id (or documents--identity (user-error "No document identified")))
+         (file documents-database)
+         (notes (documents-store-notes id)))
+    (dolist (buffer (buffer-list))
+      (when (and (buffer-live-p buffer) (equal id (buffer-local-value 'documents--identity buffer))
+                 (equal file (buffer-local-value 'documents-database buffer)))
+        (with-current-buffer buffer
+          (documents-cache-notes notes)
+          (documents--paint-marks))))))
+
+(defun documents--change-note (action id file note)
+  "Perform ACTION on NOTE as chosen in document ID in database FILE."
+  (let ((text (when (eq action 'edit)
+                (read-string "Edit note: " (plist-get note :note)))))
+    (unless (and (equal id documents--identity) (equal file documents-database))
+      (user-error "Document changed.  Choose a note again"))
+    (when (and text (string-blank-p text) (not (plist-get note :quote)))
+      (user-error "Write a note or delete it"))
+    (unwind-protect
+        (pcase action
+          ('edit (documents-store-edit-note id note (unless (string-blank-p text) text)))
+          ('delete (documents-store-delete-note id note)
+                   (message "%s" (substitute-command-keys "Note deleted.  Restore with \\[documents-restore-note]")))
+          ('restore (documents-store-restore-note id note)))
+      (documents-refresh-notes))))
+
+(defvar documents--note-action nil "Action of the current note chooser.")
+
+(defun documents--accept-note (action)
+  "Accept the highlighted completion for ACTION if the reader would exit."
+  ;; RET can also leave the reader open, e.g. for an incomplete match.
+  (unless (catch 'exit (call-interactively (key-binding (kbd "RET"))) 'stay)
+    (setq documents--note-action action)
+    (exit-minibuffer)))
+
+(defun documents--edit-selected-note ()
+  "Edit the note selected in the chooser."
+  (interactive)
+  (documents--accept-note 'edit))
+
+(defun documents--delete-selected-note ()
+  "Delete the note selected in the chooser."
+  (interactive)
+  (documents--accept-note 'delete))
+
+(defvar-keymap documents-note-chooser-map
+  :doc "Additional actions when choosing a note to visit."
+  "C-c C-e" #'documents--edit-selected-note
+  "C-c C-d" #'documents--delete-selected-note)
+
+(defun documents--read-note (prompt choices)
+  "Read one of CHOICES with PROMPT, allowing alternate actions when visiting."
+  (if (eq documents--note-action 'goto)
+      (minibuffer-with-setup-hook
+          (:append (lambda ()
+                     (use-local-map (make-composed-keymap documents-note-chooser-map (current-local-map)))))
+        (completing-read (substitute-command-keys prompt) choices nil t))
+    (completing-read prompt choices nil t)))
+
+(defun documents--choose-note (action prompt &optional page)
+  "Choose a note for ACTION with PROMPT, optionally on PAGE only."
+  (let* ((notes (documents-kept-notes))
+         (id documents--identity)
+         (file documents-database)
+         (choices (documents--note-choices
+                   (if (eq action 'restore) (documents-store-notes id t) notes) page)))
+    (unless choices
+      (user-error "%s" (cond (page "This page has no notes")
+                             ((eq action 'restore) "No deleted notes to restore")
+                             (t "This document has no notes"))))
+    (let* ((documents--note-action action)
+           (answer (documents--read-note prompt choices))
+           (note (or (cdr (assoc answer choices)) (user-error "No note selected"))))
+      (if (eq documents--note-action 'goto)
+          (documents-goto-page (plist-get note :page) (nth 1 (car (plist-get note :areas))) t)
+        (documents--change-note documents--note-action id file note)))))
+
+;;;###autoload
+(defun documents-edit-note ()
+  "Choose a note on this page and correct its text."
+  (interactive nil documents-mode)
+  (documents--choose-note 'edit "Edit note on page: " (documents-current-page)))
+
+;;;###autoload
+(defun documents-delete-note ()
+  "Choose a note on this page to delete.
+Recover it with \\[documents-restore-note]."
+  (interactive nil documents-mode)
+  (documents--choose-note 'delete "Delete note on page: " (documents-current-page)))
+
+;;;###autoload
+(defun documents-restore-note ()
+  "Choose a deleted note of this document to restore at its original place."
+  (interactive nil documents-mode)
+  (documents--choose-note 'restore "Restore note: "))
+
 ;;;###autoload
 (defun documents-goto-note ()
-  "Choose one of the document's notes and go to it."
+  "Choose a note to visit, edit or delete.
+In the chooser, the following actions are available.
+\\<documents-note-chooser-map>\\[documents--edit-selected-note] edits a note.
+\\[documents--delete-selected-note] deletes it."
   (interactive nil documents-mode)
-  (let* ((notes (cl-loop for note in (documents-kept-notes)
-                         collect (cons (format "%d  %s  %s" (plist-get note :page) (or (plist-get note :note) "")
-                                               (truncate-string-to-width
-                                                (string-replace "\n" " " (or (plist-get note :quote) "")) 60 nil nil t))
-                                       note)))
-         (note (cdr (assoc (completing-read "Note: " (or notes (user-error "It has no notes")) nil t) notes))))
-    (documents-goto-page (plist-get note :page) (nth 1 (car (plist-get note :areas))) t)))
+  (documents--choose-note
+   'goto "\\<documents-note-chooser-map>Note (\\[documents--edit-selected-note] edit, \\[documents--delete-selected-note] delete): "))
 
 (provide 'documents-notes)
 ;;; documents-notes.el ends here

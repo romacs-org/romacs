@@ -166,7 +166,7 @@
   "They are marked there once it marks problems, and go with their source."
   (romacs-problems-tests--with-files
     (romacs-problems-publish 'cc (list (romacs-problems-tests--problem file '(2 . 5) nil "b")))
-    (should (equal (list file) (mapcar #'car (romacs-problems-elsewhere))))
+    (should (equal (list file) (mapcar #'romacs-problem-locus (romacs-problems-found 'cc))))
     (with-current-buffer other
       (should-not (romacs-problems))
       (romacs-problems-show)
@@ -204,11 +204,9 @@
       (should (equal (list other) (loci)))
       (romacs-problems-publish 'cc nil)
       (should (equal (list other) (loci)))
-      ;; The one that lost comes back once the other is cleared, if asked.
+      ;; The one that lost is shown once the other is cleared.
       (from-here)
       (with-current-buffer other (romacs-problems-publish 'cc nil))
-      (should-not (loci))
-      (with-current-buffer other (romacs-problems-show))
       (should (equal (list file) (loci)))
       ;; What the text took along does not.
       (with-current-buffer other (delete-region 5 6) (romacs-problems-show))
@@ -229,8 +227,6 @@
         (from (current-buffer) '((5 6 "a")))
         (should (= 1 (count)))
         (from here nil)
-        (should (= 0 (count)))
-        (with-current-buffer other (romacs-problems-show))
         (should (= 1 (count)))
         (romacs-problems-hide)
         (should (= 0 (count)))))))

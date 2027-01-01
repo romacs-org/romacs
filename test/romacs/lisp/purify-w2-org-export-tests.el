@@ -37,38 +37,33 @@
     (list (cons "/tmp/purify-w2-fake.bib" entries))))
 
 (ert-deftest purify-w2-oc-basic-activate-lazy-all-keys ()
-  "Known keys never call `org-cite-basic--all-keys'; unknown keys call it once."
-  (let ((bib (purify-w2--make-bib
-              '(("knuth84" "Knuth, Donald" "1984" "TeXbook")
-                ("lamport94" "Lamport, Leslie" "1994" "LaTeX"))))
-        (all-keys-calls 0))
-    (cl-letf (((symbol-function 'org-cite-basic--parse-bibliography)
-               (lambda (&optional _info) bib))
-              ((symbol-function 'org-cite-basic--all-keys)
-               (lambda ()
-                 (cl-incf all-keys-calls)
-                 '("knuth84" "lamport94"))))
-      (with-temp-buffer
-        (insert "Known [cite:@knuth84;@lamport94] and bad [cite:@knuth85;@zzzzzzzz].\n")
-        (org-mode)
-        (let ((cites (org-element-map (org-element-parse-buffer)
-                         'citation #'identity)))
-          (org-cite-basic-activate (nth 0 cites))
-          (should (= all-keys-calls 0))
-          (let* ((ref0 (car (org-cite-get-references (nth 0 cites))))
-                 (beg (car (org-cite-key-boundaries ref0))))
-            (should (memq 'org-cite-key (get-text-property beg 'face)))
-            (should (string-match-p "TeXbook" (get-text-property beg 'help-echo))))
-          (org-cite-basic-activate (nth 1 cites))
-          (should (= all-keys-calls 1))
-          (let* ((refs (org-cite-get-references (nth 1 cites)))
-                 (beg-close (car (org-cite-key-boundaries (nth 0 refs))))
-                 (beg-far (car (org-cite-key-boundaries (nth 1 refs)))))
-            (should (memq 'error (get-text-property beg-close 'face)))
-            (should (string-match-p "knuth84"
-                                    (get-text-property beg-close 'help-echo)))
-            (should (memq 'error (get-text-property beg-far 'face)))
-            (should-not (get-text-property beg-far 'help-echo))))))))
+  "Known keys show their entry and misspellings get nearby suggestions."
+  (let* ((file (make-temp-file "purify-" nil ".bib"
+                               (concat "@book{knuth84,author={Knuth, Donald},title={TeXbook},year=1984}\n"
+                                       "@book{lamport94,author={Lamport, Leslie},title={LaTeX},year=1994}")))
+         (org-cite-global-bibliography (list file)))
+    (unwind-protect
+        (with-temp-buffer
+          (insert "Known [cite:@knuth84;@lamport94] and bad [cite:@knuth85;@zzzzzzzz].\n")
+          (org-mode)
+          (let ((cites (org-element-map (org-element-parse-buffer)
+                           'citation #'identity)))
+            (references-open (org-cite-basic--files))
+            (org-cite-basic-activate (nth 0 cites))
+            (let* ((ref0 (car (org-cite-get-references (nth 0 cites))))
+                   (beg (car (org-cite-key-boundaries ref0))))
+              (should (memq 'org-cite-key (get-text-property beg 'face)))
+              (should (string-match-p "TeXbook" (get-text-property beg 'help-echo))))
+            (org-cite-basic-activate (nth 1 cites))
+            (let* ((refs (org-cite-get-references (nth 1 cites)))
+                   (beg-close (car (org-cite-key-boundaries (nth 0 refs))))
+                   (beg-far (car (org-cite-key-boundaries (nth 1 refs)))))
+              (should (memq 'error (get-text-property beg-close 'face)))
+              (should (string-match-p "knuth84"
+                                      (get-text-property beg-close 'help-echo)))
+              (should (memq 'error (get-text-property beg-far 'face)))
+              (should-not (get-text-property beg-far 'help-echo)))))
+      (delete-file file))))
 
 (ert-deftest purify-w2-oc-list-citations-keys-cache-and-mutation ()
   "Footnote definitions are indexed once; key list copies protect the cache."

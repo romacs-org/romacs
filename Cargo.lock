@@ -3363,6 +3363,7 @@ dependencies = [
  "mupdf",
  "rustix",
  "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]
