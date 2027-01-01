@@ -308,17 +308,17 @@ pub(super) fn need(cx: &mut Leaf<'_>, name: Value) -> std::result::Result<std::r
     Err(Fault::Signal(condition, data))
 }
 
-fn coding_type(cx: &mut Leaf<'_>, spec: Value) -> std::result::Result<Value, Fault> {
+pub(super) fn coding_type(cx: &mut Leaf<'_>, spec: Value) -> std::result::Result<Value, Fault> {
     let attrs = cx.vector_get(spec, Value::integer(0).unwrap())?;
     cx.vector_get(attrs, Value::integer(3).unwrap())
 }
 
-fn eol_of(cx: &mut Leaf<'_>, spec: Value) -> std::result::Result<Value, Fault> {
+pub(super) fn eol_of(cx: &mut Leaf<'_>, spec: Value) -> std::result::Result<Value, Fault> {
     cx.vector_get(spec, Value::integer(2).unwrap())
 }
 
 /// The subsidiary of SPEC's EOL vector for EOL `unix`, `dos` or `mac`.
-fn subsidiary(cx: &mut Leaf<'_>, eols: Value, eol: Value) -> std::result::Result<Option<Value>, Fault> {
+pub(super) fn subsidiary(cx: &mut Leaf<'_>, eols: Value, eol: Value) -> std::result::Result<Option<Value>, Fault> {
     let index = ["unix", "dos", "mac"].iter().position(|name| eol == cx.intern(name));
     index.map(|i| cx.vector_get(eols, Value::integer(i).unwrap())).transpose()
 }

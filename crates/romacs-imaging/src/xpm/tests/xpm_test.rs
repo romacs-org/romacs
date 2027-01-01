@@ -211,6 +211,17 @@ fn malformed_palette_or_short_pixel_rows_fail_the_decode() {
 }
 
 #[test]
+fn xpm2_preserves_space_keys_and_rows_between_blank_lines_and_comments() {
+    let images: [&[u8]; 3] = [
+        b"! XPM2\n1 1 1 1\n  c None\n \n",
+        b"! XPM2\r\n1 1 1 1\r\n  c None\r\n \r\n",
+        b"! XPM2\r\n\r\n1 1 1 1\r\n! palette\r\n  c None\r\n\r\n! pixels\r\n \r\n",
+    ];
+    let decoded = images.map(|data| decode_xpm_data(data, FALLBACK));
+    assert_eq!(decoded, images.map(|_| Some((1, 1, vec![0, 0, 0, 0]))));
+}
+
+#[test]
 fn unresolved_keys_use_the_fallback_and_extra_pixels_and_rows_are_ignored() {
     let data = b"! XPM2\n3 1 2 2\nxx c None\nyy s symbol\nxxyyzzxx\nyyyyyy\n";
     let (width, height, rgba) = decode_xpm_data(data, [1, 2, 3]).expect("valid XPM2");

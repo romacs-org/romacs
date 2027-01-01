@@ -307,14 +307,17 @@ again, with a message: saving it asks too, and has more to do after."
                   (attr (romacs-remote--visited-attributes file)))
         (set-visited-file-modtime (file-attribute-modification-time attr))))))
 
-(defun romacs-remote--make-nearby-temp-file (prefix &optional dir-flag suffix)
-  "Handle `make-nearby-temp-file' in the remote host's `/tmp'."
-  (let* ((remote-prefix (romacs-remote--prefix default-directory))
-         (name (format "%s/tmp/%s%x%s" remote-prefix prefix (random #x1000000) (or suffix ""))))
-    (if dir-flag
-        (romacs--remote-mkdir name t #o700)
-      (romacs-remote--write-region "" nil name nil 'silent))
-    name))
+(defun romacs-remote--make-directory (dir &optional parents)
+  "Handle `make-directory' for remote DIR, with any missing PARENTS.
+A new DIR gets the modes of a `default-file-modes' that is its owner's alone.
+The umask of the host makes any other, and the parents made on the way."
+  (let* ((modes (default-file-modes)) ; first: another turn may change them in a wait
+         (private (zerop (logand modes #o077)))
+         (dir (expand-file-name dir)))
+    (romacs--remote-mkdir dir parents
+                          (and private
+                               (or (not parents) (not (romacs-remote--visited-attributes dir)))
+                               modes))))
 
 (defvar romacs-remote--processes nil
   "The process table last fetched, as (PREFIX TIME . TABLE), or nil.
@@ -391,8 +394,7 @@ the answers to them all come with the list.")
     (list-system-processes . romacs-remote--list-system-processes)
     (load . romacs-remote--load)
     (lock-file . ,(lambda (_f) nil))
-    (make-directory . ,(lambda (dir &optional parents) (romacs--remote-mkdir (expand-file-name dir) parents)))
-    (make-nearby-temp-file . romacs-remote--make-nearby-temp-file)
+    (make-directory . romacs-remote--make-directory)
     (make-process . romacs-remote--make-process)
     (make-symbolic-link . romacs-remote--make-symbolic-link)
     (process-attributes . romacs-remote--process-attributes)

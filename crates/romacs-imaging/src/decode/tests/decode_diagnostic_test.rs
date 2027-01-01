@@ -43,11 +43,18 @@ fn png_data_identity(printed_spec: &str) -> ImageLoadIdentity {
     )
 }
 
+fn diagnostic(request: SemanticImageRequest) -> ImageDiagnostic {
+    SemanticImageDecoder::default()
+        .decode_pixels(request)
+        .expect_err("invalid image should fail to decode")
+}
+
 fn diagnostic_for_file(path: &str) -> ImageDiagnostic {
-    let source = DecodeFailureSource::File {
-        path: path.to_owned(),
-    };
-    source.diagnostic(&png_file_identity(path))
+    diagnostic(SemanticImageRequest {
+        source: SemanticImageSource::File(path.to_owned()),
+        identity: png_file_identity(path),
+        ..semantic_request(Vec::new())
+    })
 }
 
 /// GNU 31.1: ``Cannot find image file `PATH'``.
@@ -78,11 +85,10 @@ fn bytes_that_are_not_the_declared_format_name_the_format_and_file() {
 fn the_same_bytes_as_data_are_named_by_their_specification() {
     let bytes = std::fs::read(fixture("notimage.png")).expect("fixture");
     let spec = "(image :type png :data definitely not an image :scale default)";
-    let source = DecodeFailureSource::Bytes {
-        data: romacs_display_protocol::image::EncodedBytes::new(bytes),
-    };
+    let mut request = semantic_request(bytes);
+    request.identity = png_data_identity(spec);
     assert_eq!(
-        source.diagnostic(&png_data_identity(spec)).message(),
+        diagnostic(request).message(),
         format!("Not a PNG image: `{spec}'")
     );
 }
@@ -103,11 +109,8 @@ fn a_truncated_png_reports_the_loaders_own_failure() {
 /// true of it, and must not be dressed in one.
 #[test]
 fn a_specification_free_source_is_not_given_gnus_words() {
-    let source = DecodeFailureSource::Bytes {
-        data: romacs_display_protocol::image::EncodedBytes::new(vec![0xde, 0xad]),
-    };
     assert_eq!(
-        source.diagnostic(&ImageLoadIdentity::unspecified()),
+        diagnostic(semantic_request(vec![0xde, 0xad])),
         ImageDiagnostic::NotDrawable
     );
 }

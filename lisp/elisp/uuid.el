@@ -163,15 +163,12 @@ NUM-AND-SIZES is a list of alternating numbers and their sizes in bits."
     (uuid--from-parts high mid low version variant)))
 
 (defun uuid-from-bytes (uuid-bytes)
-  "Parse unibyte string UUID-BYTES and return a UUID object.
-
-If UUID-BYTES are not unibyte, or not 16 bytes, a `uuid-invalid-bytes'
-error is signaled."
-  (unless (and
-           (not (multibyte-string-p uuid-bytes))
-           (= 16 (string-bytes uuid-bytes)))
-    (signal 'uuid-invalid-bytes (list uuid-bytes)))
-  (let* ((parts (bindat-unpack uuid--bindat-type uuid-bytes))
+  "Parse UUID-BYTES as a byte string or ASCII text and return a UUID object.
+Signal `uuid-invalid-bytes' unless UUID-BYTES converts to exactly 16 bytes."
+  (let* ((bytes (ignore-errors (string-to-unibyte uuid-bytes)))
+         (_ (unless (= 16 (length bytes))
+              (signal 'uuid-invalid-bytes (list uuid-bytes))))
+         (parts (bindat-unpack uuid--bindat-type bytes))
          (version (uuid--upper-bits (assoc-default :ver-mid parts) 4 16))
          (variant (uuid--upper-bits (assoc-default :var-low parts) 2 64))
          (high (assoc-default :high parts))

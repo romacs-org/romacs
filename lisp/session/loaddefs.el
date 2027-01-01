@@ -16952,7 +16952,7 @@ QUALITY can be:
   nil, in which case we may return nil rather than an approximation.
 
 (fn POSITION &optional QUALITY CODING-SYSTEM)")
-(register-definition-prefixes "mule-util" '("filepos-to-bufferpos--dos" "truncate-string-ellipsis"))
+(register-definition-prefixes "mule-util" '("filepos-to-bufferpos--" "truncate-string-ellipsis"))
 
 
 ;;; Generated autoloads from multisession.el

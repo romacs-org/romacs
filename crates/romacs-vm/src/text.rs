@@ -617,6 +617,16 @@ impl Text {
         let charge = if self.body.treesit.is_empty() { 0 } else { self.body.changed_characters_width(r.clone(), replacement)? };
         self.overwrite_charged(r, replacement, charge)
     }
+    /// `TextBody::overwrite_piece` of R by a prebuilt PIECE with precomputed
+    /// changed-character width CHARGE, recorded for tree-sitter and edit
+    /// tracking.
+    pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: Piece, charge: usize) -> Result<()> {
+        let linecols = self.ts_linecols_before(r.start.0..r.end.0);
+        self.body.overwrite_piece(r.clone(), piece)?;
+        let charge = if self.body.treesit.is_empty() { 0 } else { charge };
+        self.ts_record(r.start.0..r.end.0, r.end.0 - r.start.0, linecols, charge);
+        Ok(())
+    }
     /// `overwrite` of R where characters move (transpose-regions): the
     /// budget is charged the whole span, old and new.
     pub(crate) fn overwrite_moving(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {

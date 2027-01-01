@@ -411,16 +411,12 @@ trailing slash after a completion:
 (defvar pcomplete-requote-argument-function #'comint--requote-argument)
 
 (defun pcomplete--common-suffix (s1 s2)
-  ;; Since S2 is expected to be the "unquoted/expanded" version of S1,
-  ;; there shouldn't be any case difference, even if the completion is
-  ;; case-insensitive.
-  (let ((case-fold-search nil))
-    (string-match
-     ;; \x3FFF7F is just an arbitrary char among the ones Emacs accepts
-     ;; that hopefully will never appear in normal text.
-     "\\(?:.\\|\n\\)*?\\(\\(?:.\\|\n\\)*\\)\x3FFF7F\\(?:.\\|\n\\)*\\1\\'"
-     (concat s1 "\x3FFF7F" s2))
-    (- (match-end 1) (match-beginning 1))))
+  "Return the length of the case-sensitive common suffix of S1 and S2."
+  (let ((i (length s1))
+        (j (length s2)))
+    (while (and (> i 0) (> j 0) (= (aref s1 (1- i)) (aref s2 (1- j))))
+      (setq i (1- i) j (1- j)))
+    (- (length s1) i)))
 
 (defun pcomplete-completions-at-point ()
   "Provide standard completion using pcomplete's completion tables.

@@ -1498,13 +1498,12 @@ This function is called from `window-configuration-change-hook'."
 		(message "%s" msg)
 		nil)))
 	(let* ((auto-insert nil) ; Disable auto insertion
-	       (coding-system-for-read
-		(or coding-system-for-read
-		    (cdr (assq 'buffer-file-coding-system
-			       desktop-buffer-locals))))
+	       (recorded (alist-get 'buffer-file-coding-system desktop-buffer-locals))
+	       (coding-system-for-read (or coding-system-for-read (romacs-revert-recorded-coding recorded)))
 	       (buf (find-file-noselect buffer-filename :nowarn)))
-	  (condition-case nil
-	      (switch-to-buffer buf)
+	  ;; The visit settled the coding system, so the recorded one is not put over it.
+	  (setq desktop-buffer-locals (assq-delete-all 'buffer-file-coding-system (copy-sequence desktop-buffer-locals)))
+	  (condition-case nil (switch-to-buffer buf)
 	    (error (pop-to-buffer buf)))
 	  (and (not (eq major-mode desktop-buffer-major-mode))
 	       (functionp desktop-buffer-major-mode)
