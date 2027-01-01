@@ -561,7 +561,12 @@ impl DocumentStore {
             }
             Err(error) => {
                 if shown && key == wanted_key(doc, key.page as usize - 1, scale) {
-                    doc.failure(id, format!("page {}: {error}", key.page), &mut self.events);
+                    if doc.presentation.staging() {
+                        doc.failure(id, format!("page {}: {error}", key.page), &mut self.events);
+                    } else {
+                        // The live view can recover a cleared private cache.
+                        self.events.push((id, DocumentEvent::Failed { error, password: false }));
+                    }
                 }
                 if shown {
                     doc.ask_sizes(id, &self.sender);

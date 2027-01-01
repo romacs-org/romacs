@@ -52,6 +52,35 @@
                 (should (equal freed '(14 12 13 10 11))))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
+(ert-deftest documents-cleared-cache-recovers-only-the-displayed-revision ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (documents--views nil))
+      (cl-letf (((symbol-function 'romacs-document--create) (lambda (&rest _) 11))
+                ((symbol-function 'romacs-document--stage) #'ignore)
+                ((symbol-function 'romacs-document--publish) #'ignore)
+                ((symbol-function 'romacs-document--marks) #'ignore)
+                ((symbol-function 'romacs-surface-destroy) #'ignore))
+        (unwind-protect
+            (with-current-buffer buffer
+              (setq documents--id 10 documents--pages 3 documents--size '(600 . 800)
+                    documents--generation (documents-make-generation file) documents--problem nil)
+              (push (cons 10 buffer) documents--views)
+              (delete-file (documents--file))
+              (documents--event '(romacs-document 10 failed (:error "private name")))
+              (should documents--candidate)
+              (should (string-search "Third page" (documents-query '(text 3))))
+              (documents--event '(romacs-document 11 staged (:revision 1 :pages 3 :page 2 :top 0)))
+              (should (= 11 documents--id))
+              (should (file-exists-p (documents--file)))
+              (documents-tests--pdf file t)
+              (let ((private (documents--file)))
+                (delete-file private)
+                (let ((err (should-error (documents-query '(text 1)) :type 'document-error)))
+                  (should-not (string-search private (error-message-string err))))
+                (should (string-search "changed" (buffer-string)))
+                (should-not documents--candidate)))
+          (kill-buffer buffer))))))
+
 (ert-deftest documents-revert-rejects-truncation-and-reads-the-displayed-generation ()
   (documents-tests--with-pdf file
     (let ((buffer (find-file-noselect file))

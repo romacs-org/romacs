@@ -113,6 +113,8 @@ Use the revision at opening unless a reader supplied its own."
                      (romacs-document-query file password query)
                    (document-error
                     (when (eq file (plist-get generation :file))
+                      (when (documents--missing-p generation)
+                        (signal 'document-error '("PDF cache cleared during the query. Try again.")))
                       (signal (car err) (cdr err)))))))
     (if (eq file (plist-get generation :file)) answer
       (romacs-document-query (plist-get generation :file) password query))))
@@ -154,12 +156,14 @@ names.  INPUTS pairs paths with revisions and ORIGINS maps exported text.
 The returned plist owns its private :file.  Keep it while reading."
   (pcase-let* ((number (cl-incf documents--serial))
                (source (expand-file-name file))
-               (modtime (file-attribute-modification-time (file-attributes (file-truename source))))
+               (revision (documents--revision source))
+               (modtime (nth 3 revision))
                (copy (romacs-document-query source password '(snapshot)))
                (path (plist-get copy :file))
                (id (plist-get copy :id)))
     (documents--lease path id modtime)
-    (list :id number :paper paper :file path :revision nil :sync sync :cwd (or cwd (file-name-directory source))
+    (list :id number :paper paper :file path :revision nil :captured revision
+          :sync sync :cwd (or cwd (file-name-directory source))
           :inputs inputs :origins origins :made (current-time))))
 
 (put 'documents-make-generation 'romacs-lint-cost '(wait . "checks a PDF on a document worker"))
@@ -366,9 +370,6 @@ request may replace the displayed view, after a complete offscreen draw."
          (inhibit-read-only t)
          (inhibit-quit t))
     (romacs-document--publish id)
-    (with-silent-modifications
-      (put-text-property (point-min) (point-max) 'display
-                         `(surface :id ,id :width ,(car documents--size) :height ,(cdr documents--size))))
     (push (cons documents--id documents--generation) documents--retired)
     (setq documents--views (assq-delete-all documents--id documents--views)
           documents--generation generation documents--candidate nil
@@ -376,6 +377,11 @@ request may replace the displayed view, after a complete offscreen draw."
           documents--saved-place nil documents--outline 'unknown documents--labels 'unknown
           documents--title (documents--stage-title stage)
           documents--selection nil documents--marks nil documents--seeking nil)
+    (if documents--problem
+        (progn (setq documents--problem nil) (documents--draw))
+      (with-silent-modifications
+        (put-text-property (point-min) (point-max) 'display
+                           `(surface :id ,id :width ,(car documents--size) :height ,(cdr documents--size)))))
     (documents-cache-notes (documents--stage-notes stage))
     (documents--accept-place id place)
     (set-visited-file-modtime (documents--stage-modtime stage))
@@ -414,7 +420,11 @@ request may replace the displayed view, after a complete offscreen draw."
           (pcase type
             ('presented (documents--retire))
             ('ready (documents--opened plist))
-            ('failed (documents--failed plist))
+            ('failed (cond ((not documents--pages) (documents--failed plist))
+                           ((documents--missing-p documents--generation)
+                            (condition-case err (documents--ensure-view)
+                              (document-error (message "%s" (error-message-string err)))))
+                           (t (message "Could not draw a document page"))))
             ('moved (documents--moved plist))
             ('link (documents--follow plist))
             ('selected (setq documents--selection plist)
@@ -425,12 +435,15 @@ request may replace the displayed view, after a complete offscreen draw."
 (defun documents--opened (plist)
   "Adopt the renderer's private file in PLIST if it made a clone.
 Only an unchanged public revision lets us keep the opening edition."
-  (unless (documents--holds-p documents--generation)
-    (setq documents--generation (documents--public buffer-file-name))
-    (documents--clear-edition))
-  (when-let* ((file (plist-get plist :file)))
-    (setf (plist-get documents--generation :file) file
-          (plist-get documents--generation :revision) nil))
+  (let ((unchanged (documents--holds-p documents--generation)))
+    (unless unchanged
+      (setq documents--generation (documents--public buffer-file-name))
+      (documents--clear-edition))
+    (when-let* ((file (plist-get plist :file)))
+      (setf (plist-get documents--generation :captured)
+            (if unchanged (plist-get documents--generation :revision) 'unknown)
+            (plist-get documents--generation :file) file
+            (plist-get documents--generation :revision) nil)))
   (documents--ready (plist-get plist :pages)))
 
 (defun documents--ready (pages)
@@ -568,10 +581,44 @@ both reads succeed and the requested page is known."
         documents--outline 'unknown documents--labels 'unknown
         documents--selection nil documents--marks nil documents--seeking nil))
 
+(defun documents--missing-p (generation)
+  "Whether GENERATION lost its private file."
+  (and (plist-get generation :captured)
+       (not (file-exists-p (plist-get generation :file)))))
+
+(defun documents--recapture (old)
+  "Recover OLD only from the same public revision, through normal staging."
+  (let* ((revision (plist-get old :captured)) (buffer (current-buffer))
+         (copy (documents-make-generation buffer-file-name :password documents--password)))
+    (unless (and (buffer-live-p buffer) (eq old documents--generation)
+                 (equal revision (plist-get copy :captured))
+                 (equal revision (documents--revision buffer-file-name)))
+      (documents--drop copy)
+      (signal 'document-error '("The document changed during recovery")))
+    (when (documents-show-generation buffer copy)
+      ;; The same bytes can answer readers while the new surface draws.
+      ;; Give the live view its own lease until that frame is presented.
+      (cl-incf (documents--lease-users (gethash (plist-get copy :file) documents--leases)))
+      (setq documents--generation copy)
+      (documents--drop old)
+      t)))
+
 (defun documents--ensure-view ()
-  "Reopen a buffer that survived its kill hook, returning its edition."
+  "Reopen after a refused kill, or recover a cleared cache.  Return the edition."
   (unless documents--generation
     (documents--open (documents--place)))
+  (when (documents--missing-p documents--generation)
+    (when documents--candidate (signal 'document-error '("The document is reloading, ask again")))
+    (let* ((old documents--generation)
+           (same (and (not (plist-get old :paper))
+                      (equal (plist-get old :captured) (documents--revision buffer-file-name)))))
+      (unless (and same (ignore-errors (documents--recapture old)))
+        (when (eq old documents--generation)
+          (setq documents--problem
+                (if same "PDF cache cleared. Could not restore this edition. Try reverting."
+                  "PDF cache cleared and source changed. Revert to read the current file."))
+          (documents--draw))
+        (signal 'document-error (list (or documents--problem "The document changed during recovery"))))))
   documents--generation)
 
 (defun documents--resume ()
