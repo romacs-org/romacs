@@ -38,7 +38,7 @@ fn unibyte_replacement_maps_property_runs_to_the_converted_bytes() {
 fn inherited_insertions_contract_byte8_property_ranges() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    let form = r#"
+    let form = r"
         (with-temp-buffer
           (set-buffer-multibyte nil)
           (let ((s (concat (string #x3fffe9) (propertize (string #x3fffb1) 'p 'one))))
@@ -47,7 +47,7 @@ fn inherited_insertions_contract_byte8_property_ranges() {
             (let ((m (copy-marker 1)))
               (insert-before-markers-and-inherit s)
               (list (marker-position m) (append (buffer-string) nil)
-                    (mapcar (lambda (i) (get-text-property i 'p)) '(1 2 3 4))))))"#;
+                    (mapcar (lambda (i) (get-text-property i 'p)) '(1 2 3 4))))))";
     assert_eq!(eval_display(&mut vm, form).unwrap(), "(3 (233 177 233 177) (nil one nil one))");
 }
 
