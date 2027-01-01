@@ -357,6 +357,7 @@ impl Leaf<'_> {
         }
         if asked <= self.vm.references.evicted { return Ok(Step::Done(Value::NIL)); }
         let slot = self.reference_slot(file)?;
+        if slot.background.as_ref().is_some_and(|job| job.asked > asked) { return Ok(Step::Done(Value::NIL)); }
         let wanted = match input {
             Input::Text { source: source @ Source::Buffer(..), .. } => Some(source),
             _ => None,
