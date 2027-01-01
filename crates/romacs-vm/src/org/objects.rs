@@ -33,15 +33,6 @@ pub(crate) enum LinkKind {
     Plain,
 }
 
-/// Org timestamp classification.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TimestampKind {
-    Active,
-    Inactive,
-    ActiveRange,
-    InactiveRange,
-}
-
 /// Parsed Org inline object (positions are absolute buffer byte offsets).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Object {
@@ -56,7 +47,7 @@ pub(crate) enum ObjectKind {
     Emphasis { kind: EmphasisKind, contents: Range<usize> },
     Link { kind: LinkKind, path: Range<usize>, description: Option<Range<usize>> },
     FootnoteReference { label: Option<Range<usize>>, definition: Option<Range<usize>> },
-    Timestamp { kind: TimestampKind, active: bool },
+    Timestamp,
     Citation { style: Option<Range<usize>>, body: Range<usize> },
     ExportSnippet { backend: Range<usize>, value: Range<usize> },
     Macro { name: Range<usize>, args: Option<Range<usize>> },
@@ -496,15 +487,13 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
     fn try_timestamp(&mut self, i: usize, active: bool) -> Option<(Object, usize)> {
         let open = if active { b'<' } else { b'[' };
         let slot = usize::from(active);
-        let end1 = self.scan_single_timestamp(i, open, slot)?;
-        if self.bytes.get(end1..end1 + 2) == Some(b"--")
-            && let Some(end2) = self.scan_single_timestamp(end1 + 2, open, slot)
+        let mut end = self.scan_single_timestamp(i, open, slot)?;
+        if self.bytes.get(end..end + 2) == Some(b"--")
+            && let Some(second) = self.scan_single_timestamp(end + 2, open, slot)
         {
-            let kind = if active { TimestampKind::ActiveRange } else { TimestampKind::InactiveRange };
-            return Some((Object { kind: ObjectKind::Timestamp { kind, active }, begin: self.base + i, end: self.base + end2 }, end2));
+            end = second;
         }
-        let kind = if active { TimestampKind::Active } else { TimestampKind::Inactive };
-        Some((Object { kind: ObjectKind::Timestamp { kind, active }, begin: self.base + i, end: self.base + end1 }, end1))
+        Some((Object { kind: ObjectKind::Timestamp, begin: self.base + i, end: self.base + end }, end))
     }
 
     fn scan_single_timestamp(&mut self, i: usize, open: u8, slot: usize) -> Option<usize> {
