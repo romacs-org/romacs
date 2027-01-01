@@ -588,6 +588,52 @@
                  (should (file-exists-p socket)))
         (delete-process server)))))
 
+(ert-deftest romacs-agent-kept-a-live-socket-outlives-a-probe-out-of-descriptors ()
+  ;; A supervisor whose socket goes can never be reached again.
+  (romacs-agent-kept-tests--with
+    (let* ((socket (romacs-agent--host-socket romacs-agent-kept-tests--id))
+           (session (romacs-agent--make :id romacs-agent-kept-tests--id :host-socket socket))
+           (server (progn (make-directory (file-name-directory socket) t)
+                          (make-network-process :name "romacs-kept-live" :family 'local :service socket
+                                                :server t :noquery t))))
+      (unwind-protect
+          (progn
+            (cl-letf (((symbol-function 'make-network-process)
+                       (lambda (&rest _)
+                         (signal 'file-error '("make client process failed" "Too many open files")))))
+              (romacs-agent--supervisor-listens-p session))
+            (should (file-exists-p socket))
+            (should (romacs-agent--supervisor-listens-p session)))
+        (delete-process server)))))
+
+(ert-deftest romacs-agent-kept-a-socket-bound-after-a-refused-probe-is-left ()
+  ;; A supervisor starting now takes a dead one's place as soon as the
+  ;; first or the second probe of it is refused.
+  (dolist (refusal '(1 2))
+    (romacs-agent-kept-tests--with
+      (let* ((socket (romacs-agent--host-socket romacs-agent-kept-tests--id))
+             (session (romacs-agent--make :id romacs-agent-kept-tests--id :host-socket socket))
+             (connect (symbol-function 'make-network-process))
+             (listen (lambda () (funcall connect :name "romacs-kept-next" :family 'local :service socket
+                                         :server t :noquery t)))
+             (refused 0) (successor nil))
+        (make-directory (file-name-directory socket) t)
+        (delete-process (funcall listen))
+        (unwind-protect
+            (progn
+              (cl-letf (((symbol-function 'make-network-process)
+                         (lambda (&rest arguments)
+                           (condition-case failure (apply connect arguments)
+                             (file-error
+                              (when (= (cl-incf refused) refusal)
+                                (delete-file socket)
+                                (setq successor (funcall listen)))
+                              (signal (car failure) (cdr failure)))))))
+                (romacs-agent--supervisor-listens-p session))
+              (should (eq (file-exists-p socket) (and successor t)))
+              (should (eq (romacs-agent--supervisor-listens-p session) (and successor t))))
+          (when successor (delete-process successor)))))))
+
 (ert-deftest romacs-agent-kept-restore-soon-loads-every-session-in-turns ()
   (romacs-agent-kept-tests--with
     (romacs-agent-kept-tests--write dir (romacs-agent-kept-tests--claude))
