@@ -165,6 +165,24 @@ fn parked_decode_rebuilds_only_for_a_visible_relief_change() {
 }
 
 #[test]
+fn landing_a_decode_rebuilds_the_window_when_either_dimension_changes() {
+    for (width, height) in [(50, 24), (40, 30)] {
+        let (mut vm, log) = session(Wait::Finish);
+        let before = window(&mut vm);
+        assert_eq!(before.images[0].full, (40, 24));
+        assert_eq!(before.images[0].relief, 0);
+        let version = vm.display_version();
+        log.borrow_mut().finished.push((1, Ok(sized(1, width, height))));
+        assert!(vm.land_images().unwrap());
+        assert!(vm.display_version() > version, "resize to {width}x{height} must invalidate layout");
+        let after = window(&mut vm);
+        assert!(!Arc::ptr_eq(&before, &after));
+        let image = after.images[0];
+        assert_eq!((image.width, image.ascent + image.descent), (i64::from(width), i64::from(height)));
+    }
+}
+
+#[test]
 fn display_takes_the_header_size_and_a_query_waits_once() {
     let (mut vm, log) = session(Wait::Finish);
     assert_eq!(shown(&mut vm), (40, 24));
@@ -310,7 +328,6 @@ fn queries_park_until_the_host_lands_the_decode() {
     assert!(ready(&again), "one query cannot consume the other’s wake");
     assert_eq!(wake(&mut vm, 1), Step::Done);
     assert_eq!(eval(&mut vm, "(list t-a t-b)"), "((50 . 30) (nil (50 . 30)))");
-    assert_eq!(shown(&mut vm), (50, 30));
     let log = log.borrow();
     assert_eq!((log.begun, log.waited, log.decoded), (1, 0, 0));
 }
