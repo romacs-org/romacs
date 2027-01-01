@@ -73,7 +73,9 @@ pub(super) fn registers(cx: &mut Leaf<'_>, args: &[Value], bits: i64) -> Result<
         r[START] = Value::expect_fixnum(1);
         r[END] = checked_fixnum(cx.buffer_shape()?.z)?;
     } else if !cx.is_string(r[START]) {
-        for v in [r[START], r[END]] { if v.integer_value().is_none() { return Err(Fault::Wrong("fixnump", v)); } }
+        let (b, e) = (cx.fixnum_or_marker(r[START])?, cx.fixnum_or_marker(r[END])?);
+        r[START] = checked_fixnum(b.min(e))?;
+        r[END] = checked_fixnum(b.max(e))?;
     }
     r[FLAGS] = Value::expect_fixnum(if whole { bits | WHOLE } else { bits });
     r[SOURCE] = cx.current_buffer()?;
@@ -101,7 +103,9 @@ pub(super) enum SaveCoding {
 /// handler's intermediate write) consume its choice. Other handlers
 /// must preserve one of those visit modes to reuse the settlement.
 pub(super) fn save_coding(cx: &mut Leaf<'_>, r: &[Value]) -> Result<SaveCoding, Fault> {
-    if flags(r) & WHOLE == 0 { return Ok(SaveCoding::Other); }
+    if flags(r) & WHOLE == 0 || cx.variable_or_nil("coding-system-for-write")? != Value::NIL {
+        return Ok(SaveCoding::Other);
+    }
     let record = cx.variable_or_nil("files--save-coding")?;
     let Some((source, tail)) = cx.pair(record) else { return Ok(SaveCoding::Other) };
     if source != r[SOURCE] || !(super::write_visit::visiting(cx, r[VISIT]) || r[VISIT] == cx.intern("dont")) {

@@ -310,4 +310,35 @@ The choice of the coding system runs EFFECT, a function, in that buffer."
                   (lambda () (write-region "α" nil file nil 'silent file)))))
        (should (equal (file-symlink-p lock-path) "other@otherhost.99999"))))))
 
+(ert-deftest romacs-lossy-write-accepts-markers-and-reversed-bounds ()
+  "Local, remote and encrypted region writes accept markers and reversed bounds."
+  (require 'epa-file)
+  (romacs-lossy-write-tests--with-file
+   (let ((enc-file (concat file ".gpg"))
+         captured)
+     (cl-letf (((symbol-function 'epg-find-configuration) (lambda (_) '((program . "unused"))))
+               ((symbol-function 'epg-encrypt-string)
+                (lambda (_ text &rest _) (setq captured text) "encrypted")))
+       (dolist (target (list file (concat "/mock:h:" file) enc-file))
+         (dolist (kind '(markers reversed-markers reversed))
+           (setq captured nil)
+           (with-temp-buffer
+             (setq-local epa-file-encrypt-to nil)
+             (insert "0éβ34")
+             (let ((coding-system-for-write 'utf-8-unix)
+                   (start (pcase kind
+                            ('markers (copy-marker 2))
+                            ('reversed-markers (copy-marker 5))
+                            ('reversed 5)))
+                   (end (pcase kind
+                          ('markers (copy-marker 5))
+                          ('reversed-markers (copy-marker 2))
+                          ('reversed 2))))
+               (write-region start end target nil 'silent)))
+           (ert-info ((format "%s %s" target kind))
+             (should (equal (if (equal target enc-file)
+                                captured
+                              (romacs-lossy-write-tests--bytes file))
+                            "\303\251\316\2623")))))))))
+
 ;;; romacs-lossy-write-tests.el ends here

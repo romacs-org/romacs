@@ -322,6 +322,35 @@ Return the new length.  The handler needs a file, which never outlives this."
 (declare-function romacs--write-region-bytes "write_bytes.rs"
                   (start end filename &optional append visit lockname))
 (declare-function files--save-coding-name "files" (file))
+(declare-function files--refresh-save-coding "files" (locked))
+
+(defun epa-file--encode-formatted (start end logical visit)
+  "Format and strictly encode START..END for encrypted LOGICAL."
+  (save-restriction
+    (unless start (widen))
+    (let* ((source (current-buffer))
+           (from (if start (min start end) (point-min)))
+           (to (if start (max start end) (point-max)))
+           (record (and (null start) (or (eq visit t) (stringp visit))
+                        (null coding-system-for-write) (boundp 'files--save-coding)
+                        (eq (car-safe files--save-coding) source)
+                        files--save-coding))
+           (coding (cond
+                    (record
+                     (if (and (nth 1 record) (/= (nth 1 record) (buffer-chars-modified-tick)))
+                         (files--refresh-save-coding nil)
+                       (nth 2 record)))
+                    (coding-system-for-write)
+                    (t (let ((buffer-file-name logical))
+                         (select-safe-coding-system from to))))))
+      (unless start (setq from (point-min) to (point-max)))
+      (with-temp-buffer
+        (insert-buffer-substring source from to)
+        (format-encode-buffer (buffer-local-value 'buffer-file-format source))
+        (let ((coding-system-for-write coding)
+              (coding-system-require-warning nil))
+          (cons (romacs--write-region-bytes nil nil logical)
+                last-coding-system-used))))))
 
 (defun epa-file--encode-plaintext (start end file visit lockname)
   "Return (BYTES . CODING) for EPA plaintext.
@@ -335,20 +364,7 @@ forced codings and strict refusal match `write-region'."
                        (unless start (widen))
                        (romacs--write-region-bytes start end logical nil visit lockname))))
           (cons bytes last-coding-system-used))
-      (let* ((source (current-buffer))
-             (from (or start (point-min)))
-             (to (if start end (point-max)))
-             (saved (and (null start) (or (eq visit t) (stringp visit))
-                         (null coding-system-for-write) (boundp 'files--save-coding)
-                         (eq (car-safe files--save-coding) source)
-                         (nth 2 files--save-coding)))
-             (coding (or saved coding-system-for-write
-                         (let ((buffer-file-name logical))
-                           (select-safe-coding-system from to)))))
-        (with-temp-buffer
-          (insert-buffer-substring source from to)
-          (format-encode-buffer (buffer-local-value 'buffer-file-format source))
-          (cons (encode-coding-string (buffer-string) coding) coding))))))
+      (epa-file--encode-formatted start end logical visit))))
 
 (defun epa-file-write-region (start end file &optional append visit lockname
 				    mustbenew)
