@@ -92,8 +92,8 @@ pub(super) fn return_to_text(cx: &mut Leaf<'_>, r: &mut [Value]) -> Result<(), F
 
 pub(super) enum SaveCoding {
     Other,
-    Settled(Value),
-    Changed,
+    Settled { coding: Value, forced: bool },
+    Changed { forced: bool },
 }
 
 /// Only whole writes of the saving buffer with VISIT t (including the
@@ -108,11 +108,12 @@ pub(super) fn save_coding(cx: &mut Leaf<'_>, r: &[Value]) -> Result<SaveCoding, 
         return Ok(SaveCoding::Other);
     }
     let Some((tick, rest)) = cx.pair(tail) else { return Ok(SaveCoding::Other) };
-    let Some((coding, _)) = cx.pair(rest) else { return Ok(SaveCoding::Other) };
+    let Some((coding, forced_tail)) = cx.pair(rest) else { return Ok(SaveCoding::Other) };
+    let forced = cx.pair(forced_tail).is_some_and(|(value, _)| value != Value::NIL);
     if tick != Value::NIL && tick.integer_value() != Some(cx.buffer_modification(source)?.chars_modiff.cast_signed()) {
-        return Ok(SaveCoding::Changed);
+        return Ok(SaveCoding::Changed { forced });
     }
-    Ok(SaveCoding::Settled(coding))
+    Ok(SaveCoding::Settled { coding, forced })
 }
 
 /// Start the choice for registers R, as `registers` makes them.
@@ -126,13 +127,13 @@ pub(super) fn choose(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
         return finish(cx, r);
     }
     match save_coding(cx, &r)? {
-        SaveCoding::Settled(coding) => {
+        SaveCoding::Settled { coding, forced } => {
             r[VAL] = coding;
-            at(&mut r, Stage::Inherit);
+            at(&mut r, if forced { Stage::Finish } else { Stage::Inherit });
             return advance(cx, r);
         }
-        SaveCoding::Changed => {
-            at(&mut r, Stage::Inherit);
+        SaveCoding::Changed { forced } => {
+            at(&mut r, if forced { Stage::Finish } else { Stage::Inherit });
             let f = cx.intern("files--refresh-save-coding");
             return Ok(Step::Call { f, args: vec![Value::NIL], then: answered, saved: r });
         }

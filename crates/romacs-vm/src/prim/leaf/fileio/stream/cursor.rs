@@ -62,10 +62,11 @@ impl Source {
                 *at += encode_string_batch(&bytes[*at..], *multibyte, *eol, out);
             }
             Self::Buffer { text, rest, eol } => {
+                let start = out.len();
                 for (slice, pos) in text.cursor().chunks_in(rest.clone()) {
                     encode_buffer_slice(slice, *eol, out);
                     rest.start = pos + slice_gnu_len(slice, text.is_multibyte());
-                    if out.len() >= OUTPUT_BATCH { break; }
+                    if out.len() - start >= OUTPUT_BATCH { break; }
                 }
             }
         }

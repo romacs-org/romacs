@@ -51,11 +51,13 @@
   'iso-latin-1-unix)
 
 (ert-deftest romacs-save-coding-refuses-before-backup ()
-  (dolist (source '(local save caller lossy))
+  (dolist (source '(local ascii save caller lossy))
     (romacs-save-coding--visit "f" "old\n"
-      (let ((latin 'iso-latin-1-unix))
-        (setq-local buffer-file-coding-system (if (eq source 'local) latin 'utf-8-unix)
-                    save-buffer-coding-system (and (eq source 'save) latin))
+      (let ((latin (if (eq source 'ascii) 'us-ascii-unix 'iso-latin-1-unix)))
+        (if (eq source 'ascii)
+            (set-buffer-file-coding-system 'us-ascii-unix)
+          (setq-local buffer-file-coding-system (if (eq source 'local) latin 'utf-8-unix)
+                      save-buffer-coding-system (and (eq source 'save) latin)))
         (insert "α")
         (narrow-to-region 2 (point-max))
         (let ((before (romacs-save-coding--state file))
@@ -65,7 +67,10 @@
           (ert-info ((symbol-name source))
             (let ((failure (should-error (save-buffer))))
               (should (equal before (romacs-save-coding--state file)))
-              (romacs-save-coding--diagnostic (error-message-string failure)))))))))
+              (if (eq source 'ascii)
+                  (dolist (part '("α" "U+03B1" "position 1" "us-ascii" "set-buffer-file-coding-system"))
+                    (should (string-search part (error-message-string failure))))
+                (romacs-save-coding--diagnostic (error-message-string failure))))))))))
 
 (defvar userlock-inhibit-questions)
 
@@ -135,19 +140,104 @@
 
 (ert-deftest romacs-save-coding-encryption-uses-save-override ()
   (require 'epa-file)
-  (romacs-save-coding--visit "f" "old\n"
-    (set-visited-file-name (concat file ".gpg"))
-    (setq-local buffer-file-coding-system 'utf-8-unix
-                save-buffer-coding-system 'iso-latin-1-unix
-                epa-file-encrypt-to nil)
-    (insert "é")
-    (let (plaintext)
-      (cl-letf (((symbol-function 'epg-find-configuration) (lambda (_) '((program . "unused"))))
-                ((symbol-function 'epg-encrypt-string)
-                 (lambda (_ text &rest _) (setq plaintext text) "encrypted")))
-        (save-buffer))
-      (should (equal plaintext "\351old\n"))
-      (should (equal (romacs-save-coding--bytes buffer-file-name) "encrypted")))))
+  (pcase-dolist (`(,suffix ,regexp) '((".gpg" nil) (".secret" "\\.secret\\'")))
+    (romacs-save-coding--visit "f" "old\n"
+      (let* ((epa-file-name-regexp (or regexp epa-file-name-regexp))
+             (file-name-handler-alist
+              (if regexp
+                  (cons (cons regexp 'epa-file-handler) file-name-handler-alist)
+                file-name-handler-alist))
+             (enc-file (concat file suffix))
+             (enc-backup (concat enc-file "~"))
+             (peer (make-temp-file (concat dir "peer") nil nil "café\n"))
+             (other (find-file-noselect peer))
+             (orig-backup (symbol-function 'backup-buffer))
+             plaintext peer-saved encrypted-called)
+        (unwind-protect
+            (progn
+              (let ((coding-system-for-write 'no-conversion))
+                (write-region "OLD" nil enc-backup nil 'silent))
+              (with-current-buffer other
+                (setq-local buffer-file-coding-system 'utf-8-dos)
+                (insert "é"))
+              (set-visited-file-name enc-file)
+              (setq-local buffer-file-coding-system 'utf-8-unix
+                          save-buffer-coding-system 'iso-latin-1-unix
+                          epa-file-encrypt-to nil)
+              (insert "α")
+              (cl-letf (((symbol-function 'epg-find-configuration) (lambda (_) '((program . "unused"))))
+                        ((symbol-function 'epg-encrypt-string)
+                         (lambda (_ text &rest _) (setq encrypted-called t plaintext text) "encrypted")))
+                (romacs-save-coding--diagnostic (error-message-string (should-error (save-buffer))))
+                (should-not encrypted-called)
+                (should (equal "OLD" (romacs-save-coding--bytes enc-backup)))
+                (delete-char -1)
+                (insert "é")
+                (cl-letf (((symbol-function 'backup-buffer)
+                           (lambda (&rest args)
+                             (unless peer-saved
+                               (setq peer-saved t)
+                               (with-current-buffer other (save-buffer)))
+                             (apply orig-backup args))))
+                  (save-buffer)))
+              (should peer-saved)
+              (should (equal plaintext "\351old\n"))
+              (should (equal (romacs-save-coding--bytes enc-file) "encrypted"))
+              (should (equal (romacs-save-coding--bytes peer) "\303\251caf\303\251\r\n"))
+              (should (eq (buffer-local-value 'buffer-file-coding-system other) 'utf-8-dos)))
+          (with-current-buffer other (set-buffer-modified-p nil))
+          (kill-buffer other))))))
+
+(ert-deftest romacs-save-coding-forced-coding-keeps-unix-eol ()
+  (let ((saved-default (default-value 'buffer-file-coding-system)))
+    (unwind-protect
+        (progn
+          (setq-default buffer-file-coding-system 'utf-8-dos)
+          (dolist (mode '(save caller))
+            (romacs-save-coding--visit "f" "old\n"
+              (setq-local buffer-file-coding-system 'utf-8-dos
+                          save-buffer-coding-system (and (eq mode 'save) 'utf-8))
+              (insert "é")
+              (let ((coding-system-for-write (and (eq mode 'caller) 'iso-latin-1))
+                    (coding-system-require-warning nil))
+                (save-buffer))
+              (should (equal (romacs-save-coding--bytes file)
+                             (if (eq mode 'save) "\303\251old\n" "\351old\n"))))))
+      (setq-default buffer-file-coding-system saved-default))))
+
+(ert-deftest romacs-save-coding-rename-restores-lock-on-unlock-error ()
+  (dolist (owned '(nil t))
+    (let* ((dir (file-name-as-directory (make-temp-file "save-coding-lock-" t)))
+           (file (concat dir "f"))
+           (file-precious-flag t) (make-backup-files nil)
+           (create-lockfiles t) (auto-mode-alist nil)
+           (buffer (progn
+                     (let ((coding-system-for-write 'no-conversion))
+                       (write-region "old\n" nil file nil 'silent))
+                     (find-file-noselect file)))
+           (orig-unlock (symbol-function 'unlock-file))
+           tripped)
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq-local require-final-newline nil)
+            (insert "x")
+            (unless owned (unlock-buffer))
+            (should (eq owned (file-locked-p file)))
+            (cl-letf (((symbol-function 'unlock-file)
+                       (lambda (name)
+                         (funcall orig-unlock name)
+                         (when (and (not tripped) (equal (expand-file-name name) (expand-file-name file)))
+                           (setq tripped t)
+                           (error "Unlock callback failed")))))
+              (should-error (save-buffer)))
+            (should tripped)
+            (should (eq owned (file-locked-p file)))
+            (should (buffer-modified-p))
+            (should-not (directory-files dir nil "\\.tmp"))
+            (when owned (unlock-buffer)))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)
+        (delete-directory dir t)))))
 
 (ert-deftest romacs-save-coding-encoder-diagnostic ()
   (dolist (coding '(iso-latin-1-unix compound-text-with-extensions-unix))

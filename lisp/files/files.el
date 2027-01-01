@@ -6161,18 +6161,19 @@ A nil tick means an unchecked override for a literal or byte save.")
 (declare-function romacs--write-region-bytes "write_bytes.rs"
                   (start end filename &optional append visit lockname))
 
+(defvar epa-file-name-regexp)
+
 (defun files--check-save-coding-p (forced)
   (and enable-multibyte-characters
        (not (or find-file-literally files--contents-buffer))
        (or forced
            (and (local-variable-p 'buffer-file-coding-system)
                 buffer-file-coding-system
-                (not (memq (coding-system-base buffer-file-coding-system)
-                           '(undecided us-ascii)))))
+                (not (eq (coding-system-base buffer-file-coding-system) 'undecided))))
        (not (eq (coding-system-type (or forced buffer-file-coding-system)) 'raw-text))))
 
 (defun files--save-coding-name (file)
-  "Use the name of the text inside a compressed FILE."
+  "Use the name of the text inside a compressed or encrypted FILE."
   (save-match-data
     (let ((info (and (fboundp 'jka-compr-get-compression-info)
                      (jka-compr-get-compression-info file))))
@@ -6182,6 +6183,11 @@ A nil tick means an unchecked override for a literal or byte save.")
             (substring file 0 (string-match (jka-compr-info-regexp info)
                                             (file-name-sans-versions file)))
           file))
+       ((eq (find-file-name-handler file 'write-region) 'epa-file-handler)
+        (if (and (boundp 'epa-file-name-regexp)
+                 (string-match epa-file-name-regexp file))
+            (substring file 0 (match-beginning 0))
+          (file-name-sans-extension file)))
        ;; Legacy .bz has an auto-coding entry but no built-in handler.
        ((or (string-suffix-p ".gz" file) (string-suffix-p ".bz" file))
         (file-name-sans-extension file))
@@ -6247,15 +6253,12 @@ After a lock callback, return the resolved coding including its EOL."
 
 (defun basic-save-buffer-1 ()
   (let* ((forced (or save-buffer-coding-system coding-system-for-write))
-         ;; EPA reads the override itself.  Other saves keep it buffer-specific.
-         (encrypted (string-suffix-p ".gpg" buffer-file-name))
-         (coding-system-for-write (and encrypted forced))
+         (coding-system-for-write nil)
          (files--save-coding nil))
     (unwind-protect
         (progn
-          (unless encrypted
-            (cond ((files--check-save-coding-p forced) (files--settle-save-coding forced))
-                  (forced (setq files--save-coding (list (current-buffer) nil forced)))))
+          (cond ((files--check-save-coding-p forced) (files--settle-save-coding forced))
+                (forced (setq files--save-coding (list (current-buffer) nil forced forced))))
           (prog1 (basic-save-buffer-2)
             (when buffer-file-coding-system-explicit
               (setcar buffer-file-coding-system-explicit last-coding-system-used))))

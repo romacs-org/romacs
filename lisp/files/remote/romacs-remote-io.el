@@ -173,6 +173,7 @@ that would signal.  APPEND, VISIT and LOCKNAME help choose the coding system."
                    (not (y-or-n-p (romacs-icons-question 'delete (format "File %s exists; overwrite? " expanded))))))
       (signal 'file-already-exists (list "File exists" expanded)))
     (let* ((bytes (romacs-remote--encode-region start end expanded append visit lockname))
+           (used last-coding-system-used)
            (res (romacs--remote-write-file expanded bytes offset append-flag (and (not append) (null offset))))
            (attr (cdr res)))
       ;; The caller publishes the visited name and clean flag.  This
@@ -181,6 +182,7 @@ that would signal.  APPEND, VISIT and LOCKNAME help choose the coding system."
         (set-visited-file-modtime (file-attribute-modification-time attr)))
       (unless (or (eq visit 'silent) (and (not (eq visit t)) (not (null visit))))
         (message "Wrote %s" expanded))
+      (setq last-coding-system-used used)
       nil)))
 
 (defun romacs-remote--insert-directory (filename switches &optional wildcard full-directory-p)

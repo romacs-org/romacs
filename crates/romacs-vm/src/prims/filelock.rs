@@ -213,7 +213,7 @@ fn acquire(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
             Ok(Owner::Free) => {}
             Ok(Owner::Other { diagnostic, .. }) => {
                 let who = cx.make_string(diagnostic, false);
-                return Ok(call(cx, "ask-user-about-lock", vec![saved[0], who], attack, vec![saved[1]]));
+                return Ok(call(cx, "ask-user-about-lock", vec![saved[0], who], attack, vec![saved[1], saved[2]]));
             }
             Ok(Owner::Ours) => return not_taken(cx, saved[2]),
             Err(_) => break,
@@ -224,9 +224,11 @@ fn acquire(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 fn attack(cx: &mut Leaf<'_>, result: Value, saved: &[Value]) -> Next {
     if result != Value::NIL {
         let path = cx.file_name_path(saved[0])?; let identity = identity(cx)?;
-        let _ = create(&path, &identity, true);
+        if create(&path, &identity, true).is_ok() {
+            return Ok(Step::Done(Value::NIL));
+        }
     }
-    Ok(Step::Done(Value::NIL))
+    not_taken(cx, saved[1])
 }
 
 fn current_truename(cx: &mut Leaf<'_>) -> Out {

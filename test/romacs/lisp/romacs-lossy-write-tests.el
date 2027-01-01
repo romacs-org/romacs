@@ -273,4 +273,41 @@ The choice of the coding system runs EFFECT, a function, in that buffer."
       (should-not (string-search "buffer-file-coding-system" message)))
     (should (equal (buffer-string) "aα"))))
 
+(ert-deftest romacs-lossy-write-remote-multi-batch-and-last-coding ()
+  "Remote writes over 64 KiB keep raw boundary bytes and `last-coding-system-used'."
+  (romacs-lossy-write-tests--with-file
+   (let* ((half (make-string 65535 ?a))
+          (raw (string-to-multibyte "\377"))
+          (target (concat "/mock:h:" file))
+          (orig-message (symbol-function 'message))
+          messaged)
+     (with-temp-buffer
+       (insert half raw half "\n")
+       (setq buffer-file-coding-system 'utf-8-dos)
+       (cl-letf (((symbol-function 'message)
+                  (lambda (&rest args)
+                    (setq messaged t)
+                    (encode-coding-string "é" 'iso-latin-1-unix)
+                    (apply orig-message args))))
+         (write-region nil nil target nil nil))
+       (should messaged)
+       (should (eq last-coding-system-used 'utf-8-dos)))
+     (let ((written (romacs-lossy-write-tests--bytes file)))
+       (should (= (length written) (+ 65535 1 65535 2)))
+       (should (= (aref written 65535) #xff))
+       (should (equal (substring written (- (length written) 2)) "\r\n"))))))
+
+(ert-deftest romacs-lossy-write-proceed-lock-keeps-other-owner ()
+  "Proceeding without stealing another lock returns not-taken and leaves it alone."
+  (romacs-lossy-write-tests--with-file
+   (let* ((create-lockfiles t)
+          (lock-path (expand-file-name ".#f" dir)))
+     (make-symbolic-link "other@otherhost.99999" lock-path)
+     (cl-letf (((symbol-function 'ask-user-about-lock) (lambda (&rest _) nil)))
+       (should (eq (lock-file file) 'romacs--lock-not-taken))
+       (should (let ((coding-system-for-write 'us-ascii-unix))
+                 (romacs-lossy-write-tests--refusal
+                  (lambda () (write-region "α" nil file nil 'silent file)))))
+       (should (equal (file-symlink-p lock-path) "other@otherhost.99999"))))))
+
 ;;; romacs-lossy-write-tests.el ends here

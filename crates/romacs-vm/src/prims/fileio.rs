@@ -523,7 +523,7 @@ fn write_locked(cx: &mut Leaf<'_>, lock: Value, saved: &[Value]) -> Next {
     r[w::LOCK] = lock;
     match w::return_to_text(cx, &mut r).and_then(|()| w::save_coding(cx, &r)) {
         Err(fault) => write_complete(cx, &r, Err(fault)),
-        Ok(w::SaveCoding::Changed) => {
+        Ok(w::SaveCoding::Changed { .. }) => {
             let f = cx.intern("files--refresh-save-coding");
             Ok(Step::Protected { f, args: vec![Value::TRUE], protect: &RECHECK, saved: r })
         }

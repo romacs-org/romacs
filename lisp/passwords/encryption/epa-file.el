@@ -318,12 +318,23 @@ Return the new length.  The handler needs a file, which never outlives this."
       (goto-char (point-max)))
     length))
 
+(defvar files--save-coding)
+(declare-function files--refresh-save-coding "files" (locked))
+
 (defun epa-file-write-region (start end file &optional append visit lockname
 				    mustbenew)
   (if append
       (error "Can't append to the file"))
   (setq file (expand-file-name file))
-  (let* ((coding-system (or coding-system-for-write
+  (let* ((settled (and (not (stringp start))
+                       (boundp 'files--save-coding)
+                       (eq (car-safe files--save-coding) (current-buffer))
+                       (let ((tick (nth 1 files--save-coding)))
+                         (if (and tick (/= tick (buffer-chars-modified-tick)))
+                             (files--refresh-save-coding nil)
+                           (nth 2 files--save-coding)))))
+	 (coding-system (or settled
+			    coding-system-for-write
 			    ;; This is needed because `auto-coding-alist' has
 			    ;; `no-conversion' for *.gpg files, which would
 			    ;; otherwise force `select-safe-coding-system'
