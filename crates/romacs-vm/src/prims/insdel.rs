@@ -337,6 +337,9 @@ pub(super) fn insertion_character(cx: &mut Leaf<'_>, code: u32) -> std::result::
     Ok(romacs_regex::emacs_char::unibyte_to_char(byte))
 }
 
+// Return the character to use for CHARACTER in an insertion string.
+// In a unibyte buffer, map integers 128 through 255 to raw-byte
+// characters and signal an error for characters that cannot fit.
 defsubr! { name = "romacs--insertion-character", gnu = "romacs:insdel", effect = Reads,
 fn checked_insertion_character(cx, character: Value) {
     Ok(Value::expect_fixnum(insertion_character(cx, super::str::character(character)?)?))
@@ -542,6 +545,8 @@ fn check_replacement(cx: &mut Leaf<'_>, source: Value) -> std::result::Result<()
     cx.check_byte_region(buffer, from, to)
 }
 
+// Return SOURCE, a string or [BUFFER BEG END] replacement, unchanged.
+// Signal an error if its text needs encoding in the current byte buffer.
 defsubr! { name = "romacs--check-replacement", gnu = "romacs:insdel", effect = Reads,
 fn validate_replacement(cx, source: Value) {
     check_replacement(cx, source)?;
