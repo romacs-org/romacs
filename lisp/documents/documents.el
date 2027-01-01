@@ -36,6 +36,7 @@
 (autoload 'documents-add-note "documents-notes" nil '(documents-mode))
 (autoload 'documents-edit-note "documents-notes" nil '(documents-mode))
 (autoload 'documents-delete-note "documents-notes" nil '(documents-mode))
+(put 'documents-delete-note 'romacs-danger t)
 (autoload 'documents-restore-note "documents-notes" nil '(documents-mode))
 (autoload 'documents-cache-notes "documents-notes")
 (autoload 'documents-refresh-notes "documents-notes")
