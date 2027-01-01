@@ -55,12 +55,16 @@ return ((PATH . FINDINGS)...), each finding \"LINE LEVEL: TEXT\"."
          (first '("lisp/agents/romacs-a.el" ";;;###autoload"
                   "(defun one-show () \"Show.\" (declare (operation shelf)) t)"
                   "(defun romacs-shelf-poll (item) \"Read ITEM.\" item)"))
-         (other '("lisp/ui/romacs-b.el" ";;;###autoload"
+         (other '("lisp/org/outline.el" ";;;###autoload"
                   "(cl-defun two-view () \"View.\""
                   "  (declare (operation shelf :name show :wait (romacs-shelf-poll romacs-shelf-stpo))) t)")))
     (unwind-protect
         (progn
           (romacs-lint-modules-tests--write-tree root (list first other))
+          (let ((romacs-lint-modules-nodes-file (expand-file-name "nodes.eld" root)))
+            (romacs-lint-modules-write-nodes root romacs-lint-modules-nodes-file)
+            (should (seq-some (lambda (hit) (string-search "operation-duplicate" (caddr hit)))
+                              (romacs-lint-file (expand-file-name (car first) root)))))
           (let ((issues (romacs-lint-file (expand-file-name (car other) root))))
             (should (seq-some (lambda (issue) (string-search "romacs-shelf-stpo" (caddr issue))) issues))
             (should-not (seq-some (lambda (issue) (string-search "romacs-shelf-poll" (caddr issue))) issues))
