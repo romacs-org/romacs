@@ -73,9 +73,7 @@ Leave a failed start for `romacs-browser-reload'."
         (setq romacs-browser--pending-url nil))
     (error
      (when romacs-browser-page
-       (remhash romacs-browser-page romacs-browser--buffers)
-       (ignore-errors (romacs-browser-view-close))
-       (setq romacs-browser-page nil))
+       (ignore-errors (romacs-browser-view-close)))
      (romacs-browser-view-gone
       (concat (error-message-string err)
               (substitute-command-keys "  \\[romacs-browser-reload] tries again."))))))
@@ -84,9 +82,7 @@ Leave a failed start for `romacs-browser-reload'."
   "Prepare BUFFER to load URL at ZOOM when active and shown."
   (with-current-buffer buffer
     (setq romacs-browser--pending-url url)
-    (when (and (numberp zoom) (<= -5 zoom 5))
-      (setq romacs-browser--zoom-level zoom)
-      (add-hook 'romacs-browser-page-functions #'romacs-browser--restore-zoom nil t))
+    (romacs-browser--defer-zoom zoom)
     (romacs-browser-view-gone "Waiting to open this page.")
     (romacs-desktop-view-when-shown #'romacs-browser--open-pending)))
 
