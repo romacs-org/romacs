@@ -549,6 +549,57 @@ Kill the buffers BODY leaves visiting files there."
     (cl-letf (((symbol-function 'sit-for) #'always))
       (find-file-noselect file))))
 
+(ert-deftest romacs-remote-test-local-copy-read-failure ()
+  "A missing remote file must not even allocate a local copy."
+  (romacs-remote-test--visiting (dir remote)
+    (let ((temporary-file-directory dir)
+          (create (symbol-function 'make-temp-file))
+          created)
+      (cl-letf (((symbol-function 'make-temp-file)
+                 (lambda (&rest args) (setq created (apply create args)))))
+        (should-error (file-local-copy (concat remote "missing")) :type 'file-error))
+      (should-not created))))
+
+(defun romacs-remote-test--failed-local-copy (failure)
+  "Signal FAILURE while writing a local copy and check cleanup and propagation."
+  (romacs-remote-test--visiting (dir remote)
+    (romacs-remote-test--write (concat dir "source") "data")
+    (let ((temporary-file-directory dir) copy)
+      (cl-letf (((symbol-function 'write-region)
+                 (lambda (_start _end file &rest _)
+                   (setq copy file)
+                   (should (file-exists-p file))
+                   (signal (car failure) (cdr failure)))))
+        (should (equal (condition-case err
+                           (file-local-copy (concat remote "source"))
+                         ((file-error quit) err))
+                       failure)))
+      (should-not (file-exists-p copy)))))
+
+(ert-deftest romacs-remote-test-local-copy-write-error ()
+  (romacs-remote-test--failed-local-copy '(file-error "Write failed")))
+
+(ert-deftest romacs-remote-test-local-copy-write-quit ()
+  (romacs-remote-test--failed-local-copy '(quit)))
+
+(ert-deftest romacs-remote-test-local-copy-binary ()
+  "The caller gets a local file with the exact bytes and extension."
+  (romacs-remote-test--visiting (dir remote)
+    (let ((temporary-file-directory dir)
+          (bytes (unibyte-string 0 255 128 13 10))
+          (coding-system-for-write 'utf-8-dos))
+      (let ((coding-system-for-write 'no-conversion))
+        (write-region bytes nil (concat dir "source.Bin") nil 'silent))
+      (let ((copy (file-local-copy (concat remote "source.Bin"))))
+        (should-not (file-remote-p copy))
+        (should (string-suffix-p ".Bin" copy))
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert-file-contents-literally copy)
+          (should (equal (buffer-string) bytes)))
+        (delete-file copy)
+        (should (file-exists-p (concat dir "source.Bin")))))))
+
 (ert-deftest romacs-remote-test-modes-are-the-hosts ()
   "`file-modes' tells every permission bit, and nil of a missing file."
   (romacs-remote-test--visiting (dir remote)
