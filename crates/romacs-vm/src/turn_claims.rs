@@ -9,8 +9,9 @@
 //! turn inside a minibuffer) goes through, counted by its site, and so does
 //! a callback borrowing its caller's turn (D3). A background process turn
 //! holds free buffers through its waits. A callback cannot queue behind
-//! a command which may be waiting for its reply. A timer run in a command's
-//! wait claims nothing for the command, but queues behind a peer.
+//! a command which may be waiting for its reply. A timer or an isolate's
+//! callback run in a command's wait claims nothing for the command, but
+//! queues behind a peer.
 use std::collections::BTreeMap;
 
 use romacs_core::claims::{Claims, Queued};

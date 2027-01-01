@@ -199,6 +199,42 @@ fn an_await_whose_resume_takes_another_s_answer_wakes_that_other() {
     text(&mut vm, "(progn (isolate-kill-all) nil)");
 }
 
+/// An await's wait ran another job's callback, and the buffer it wrote was
+/// the awaiting command's until that ended: a prompt whose preview is drawn
+/// there froze.
+#[test]
+fn a_buffer_another_job_s_callback_wrote_in_a_wait_stays_free() {
+    let mut vm = vm();
+    text(&mut vm, "(setq isolate-pool-size 3)");
+    let gates = [gate("own"), gate("free"), gate("held")];
+    spawn(&mut vm, &[("t-own", "own", &gates[0]), ("t-free", "F", &gates[1]), ("t-held", "H", &gates[2])]);
+    text(&mut vm, r#"(progn (get-buffer-create "t-C")
+        (dolist (future (list t-free t-held))
+          (isolate-on-done future (lambda (future) (with-current-buffer "t-C" (insert (symbol-name (isolate-await future))))))))"#);
+    let drawn = |vm: &mut Vm| text(vm, r#"(with-current-buffer "t-C" (buffer-string))"#);
+    let types = |vm: &mut Vm, id| vm.run_turn(TurnId(id), r#"(with-current-buffer "t-C" (erase-buffer))"#).unwrap();
+    let a = TurnId(1);
+    let mut step = vm.run_turn(a, "(setq t-a (isolate-await t-own 20))").unwrap();
+    release(&gates[1]);
+    while drawn(&mut vm) == r#""""# { step = vm.resume_turn(a, host_wait(&step)).unwrap(); }
+    assert_eq!(types(&mut vm, 2), Step::Done, "the callback's buffer is not the command's");
+    // Held by a peer, the buffer is waited for in line, and let go after.
+    let peer = vm.run_turn(TurnId(3), r#"(progn (with-current-buffer "t-C" (insert "P")) (sleep-for 0.01))"#).unwrap();
+    release(&gates[2]);
+    while matches!(step, Step::Waiting(Wait::Poll { .. })) { step = vm.resume_turn(a, host_wait(&step)).unwrap(); }
+    assert!(matches!(step, Step::Waiting(Wait::Claim(_))), "the callback waits for the peer: {step:?}");
+    finish(&mut vm, TurnId(3), peer);
+    let [(turn, buffer)] = vm.take_handed_turns()[..] else { panic!("one turn handed the buffer") };
+    assert_eq!(turn, a);
+    step = vm.resume_turn(a, Woke::Claimed(buffer)).unwrap();
+    assert_eq!(drawn(&mut vm), r#""PH""#);
+    assert_eq!(types(&mut vm, 4), Step::Done, "nor is it once waited for");
+    release(&gates[0]);
+    finish(&mut vm, a, step);
+    assert_eq!(text(&mut vm, "t-a"), "own");
+    text(&mut vm, "(progn (isolate-kill-all) nil)");
+}
+
 /// A future resolved with no frame read for it (a queued job cancelled by
 /// another turn) still wakes the turn parked awaiting it.
 #[test]
