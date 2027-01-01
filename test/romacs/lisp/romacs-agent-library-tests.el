@@ -13,6 +13,10 @@
 (require 'romacs-agent-tools)
 (require 'romacs-agent-rows)
 
+;; Exercise registration before chat loads even if another suite loaded chat first.
+(let ((features (remq 'romacs-agent-rows features)))
+  (load "romacs-agent-operations" nil t))
+
 (defun romacs-agent-library-tests--request (&rest pairs)
   "Invoke the registered tool with argument PAIRS, including schema validation."
   (let* ((tool (alist-get "library" (romacs-mcp--available-tools) nil nil #'equal))
@@ -178,6 +182,11 @@
       (should (equal id (gethash "id" read)))
       (should (equal ["focus"] (gethash "tags" read))))))
 
+(ert-deftest romacs-agent-library-a-running-search-says-it-advances ()
+  (romacs-agent-library-tests--catalog
+    (dotimes (i 9) (library-add (format "item%d" i) "Twin"))
+    (should (plist-get (library-search-page (library-search nil 9)) :progress))))
+
 (ert-deftest romacs-agent-library-search-resumes-after-sparse-slice ()
   "No early EOF on an empty slice, and no skipped hit on the next page."
   (romacs-agent-library-tests--catalog
@@ -322,12 +331,15 @@
           (should (eq pending cancelled)))
         (let ((request (romacs-agent-library-tests--request "action" "open" "id" id)))
           (funcall pending nil "Probe failed")
-          (should (string-search "Probe failed"
-                                 (error-message-string (should-error (funcall (cadr request)) :type 'user-error)))))))))
+          (let ((message (error-message-string (should-error (funcall (cadr request)) :type 'user-error))))
+            (should (string-search "Probe failed" message))
+            (should (= 2 (length (split-string message (regexp-quote "open(id, fields?)")))))))))))
 
 (ert-deftest romacs-agent-library-rows-hide-cursor ()
   "Chat shows the search terms and result titles without the resume key."
-  (let* ((input (romacs-mcp--object "action" "search" "query" "type:book"
+  (let* ((romacs-agent-rows (make-hash-table :test #'equal))
+         (_ (load "romacs-agent-rows" nil t))
+         (input (romacs-mcp--object "action" "search" "query" "type:book"
                                    "cursor" ["file" "key" "file"]))
          (output (json-serialize (romacs-mcp--object
                                   "items" (vector (romacs-mcp--object "title" "Anatomy"))

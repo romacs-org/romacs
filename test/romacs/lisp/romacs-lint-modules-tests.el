@@ -52,12 +52,17 @@ return ((PATH . FINDINGS)...), each finding \"LINE LEVEL: TEXT\"."
 
 (ert-deftest romacs-lint-modules-tests-action-already-owned-by-another-file ()
   (let* ((root (make-temp-file "romacs-actions-" t)) (romacs-lint-root nil)
-         (first '("lisp/agents/romacs-a.el" ";;;###autoload"
-                  "(defun one-show () \"Show.\" (declare (operation shelf)) t)"
-                  "(defun romacs-shelf-poll (item) \"Read ITEM.\" item)"))
-         (other '("lisp/org/outline.el" ";;;###autoload"
-                  "(cl-defun two-view () \"View.\""
-                  "  (declare (operation shelf :name show :wait (romacs-shelf-poll romacs-shelf-stpo))) t)")))
+         (first (list "lisp/agents/romacs-a.el" romacs-lint-modules-tests--cookie
+                      "(defvar romacs-shelf--state nil \"Shelf state.\")"
+                      ";;;###autoload"
+                      "(defun one-show () \"Show.\" (declare (operation shelf)) t)"
+                      "(defun romacs-shelf-poll (item) \"Read ITEM.\" item)"))
+         (other (list "lisp/org/outline.el" romacs-lint-modules-tests--cookie
+                      "(defvar romacs-shelf--state)"
+                      "(setq romacs-shelf--state 1)"
+                      ";;;###autoload"
+                      "(cl-defun two-view () \"View.\""
+                      "  (declare (operation shelf :name show :wait (romacs-shelf-poll romacs-shelf-stpo))) t)")))
     (unwind-protect
         (progn
           (romacs-lint-modules-tests--write-tree root (list first other))
@@ -66,6 +71,7 @@ return ((PATH . FINDINGS)...), each finding \"LINE LEVEL: TEXT\"."
             (should (seq-some (lambda (hit) (string-search "operation-duplicate" (caddr hit)))
                               (romacs-lint-file (expand-file-name (car first) root)))))
           (let ((issues (romacs-lint-file (expand-file-name (car other) root))))
+            (should (= (length issues) 2))
             (should (seq-some (lambda (issue) (string-search "romacs-shelf-stpo" (caddr issue))) issues))
             (should-not (seq-some (lambda (issue) (string-search "romacs-shelf-poll" (caddr issue))) issues))
             (should (seq-some (lambda (issue)

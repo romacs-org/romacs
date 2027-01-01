@@ -17,11 +17,14 @@
   "Adding an operation after startup updates the tool and both access modes."
   (let ((operations nil) (romacs-mcp-tools nil) (romacs-mcp--catalog-cache nil)
         (romacs-mcp-full-access t))
+    (romacs-mcp-tool-catalog)
+    (should romacs-mcp--catalog-cache)
     (eval '(defun sample-echo (item &optional flags active)
              "Echo ITEM."
              (declare (operation sample (item record) (flags strings) (active boolean) :reads t))
              (interactive (list (read-string "Item: ")))
              (list :item item :flags flags :active (if active t :false) :quiet inhibit-interaction)) t)
+    (should-not romacs-mcp--catalog-cache)
     (eval '(defun sample-run (program)
              "Run PROGRAM."
              (declare (operation sample (program string) :runs t))
@@ -54,6 +57,19 @@
       (let ((reply (romacs-mcp--call params t)))
         (should (eq t (gethash "isError" reply)))
         (should-not (string-search "program" (romacs-mcp--json-text reply)))))))
+
+(ert-deftest romacs-agent-operations-progress-is-asked-soon-and-idle-backs-off ()
+  (let ((operations nil) (romacs-mcp-tools nil))
+    (eval '(defun pace-go () "Go." (declare (operation pace :wait funcall))
+             (let ((steps '(nil nil nil nil nil t nil)))
+               (lambda () (list :state 'running :progress (pop steps))))) t)
+    (let* ((params (romacs-mcp--object "name" "pace" "arguments" (romacs-mcp--object "action" "go")))
+           (poll (cadr (romacs-mcp--call params t)))
+           (romacs-mcp--polling (romacs-mcp--make-entry)))
+      (cl-letf (((symbol-function 'float-time) (lambda () 0.0)))
+        (dolist (delay '(0.010 0.020 0.040 0.050 0.050 0.005 0.010))
+          (should-not (funcall poll))
+          (should (equal delay (romacs-mcp--entry-deadline romacs-mcp--polling))))))))
 
 (ert-deftest romacs-agent-operations-late-subject-gets-a-row-but-cannot-prompt-while-waiting ()
   (let ((operations nil) (romacs-mcp-tools nil) (romacs-agent-rows (make-hash-table :test #'equal))
