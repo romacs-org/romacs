@@ -419,18 +419,20 @@ mod tests {
         let found = [
             sender(&[other.clone(), own.clone(), account("second", "a@example.test")]),
             sender(&[json!(7), own.clone()]),
-            sender(&[bad("first", "Mine <A@Example.TEST>"), own]),
-            sender(&[other, json!(7)]),
-        ]
-        .map(|found| found.map_err(|why| why.split(", expected").next().unwrap().to_owned()));
-        let why = "bad account: unknown variant `ssl`";
+        ];
+        assert_eq!(found, [Ok("own".to_owned()), Ok("own".to_owned())]);
+
+        let refused = sender(&[bad("first", "Mine <A@Example.TEST>"), own]).unwrap_err();
+        assert!(refused.starts_with("first: bad account: unknown variant `ssl`"), "{refused}");
+
+        let nobody = sender(&[other, json!(7)]).unwrap_err();
+        let parts = nobody.split("; ").map(|part| part.split(", expected").next().unwrap());
         assert_eq!(
-            found,
+            parts.collect::<Vec<_>>(),
             [
-                Ok("own".to_owned()),
-                Ok("own".to_owned()),
-                Err(format!("first: {why}")),
-                Err(format!("no configured account for sender 'a@example.test'; other: {why}")),
+                "no configured account for sender 'a@example.test'",
+                "other: bad account: unknown variant `ssl`",
+                "account 2: bad account: invalid type: integer `7`",
             ]
         );
     }
