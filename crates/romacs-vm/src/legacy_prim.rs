@@ -74,7 +74,7 @@ fn editor_kernel(p: Op) -> Kernel {
         | Op::SetWindowVscroll | Op::DisplayError => Vm::display_primitive,
         Op::SelectedWindow | Op::WindowBuffer | Op::WindowStart | Op::WindowPoint | Op::DeleteWindowInternal
         | Op::FrameSelectedWindow | Op::MinibufferWindow | Op::SetWindowMargins | Op::SetWindowParameter
-        | Op::SetWindowPoint | Op::SetWindowStart | Op::WindowTotalHeight | Op::SplitWindowInternal
+        | Op::SetWindowStart | Op::WindowTotalHeight | Op::SplitWindowInternal
         | Op::WindowResizeApply | Op::SetWindowNewPixel | Op::WindowNewPixel | Op::WindowParent
         | Op::WindowNextSibling | Op::WindowPrevSibling | Op::FrameRootWindow
         | Op::Windowp | Op::WindowLiveP | Op::WindowParameter | Op::WindowParameters | Op::WindowMargins

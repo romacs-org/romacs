@@ -24,8 +24,7 @@ impl Vm {
             return self.prim_window_resize_apply(args[0], args[1]);
         }
         let req = match p {
-            Primitive::SetWindowPoint
-            | Primitive::SetWindowStart
+            Primitive::SetWindowStart
             | Primitive::WindowPoint
             | Primitive::WindowStart
             | Primitive::SetWindowMargins
@@ -42,7 +41,6 @@ impl Vm {
             p,
             Primitive::DeleteWindowInternal
                 | Primitive::SplitWindowInternal
-                | Primitive::SetWindowPoint
                 | Primitive::SetWindowStart
                 | Primitive::SetWindowParameter
                 | Primitive::SetWindowMargins
@@ -92,7 +90,6 @@ impl Vm {
             ),
             Primitive::WindowBuffer => Ok(self.window(window)?.buffer),
             Primitive::WindowPoint => self.window_point_value(window),
-            Primitive::SetWindowPoint => self.prim_set_window_point(window, arg),
             Primitive::WindowStart => self.marker_position_value(self.window(window)?.start),
             Primitive::SetWindowStart => self.set_lisp_window_start(window, arg, extra != Value::NIL),
             Primitive::WindowParent => Ok(self.window(window)?.parent),
