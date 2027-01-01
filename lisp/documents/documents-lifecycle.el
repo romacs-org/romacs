@@ -119,7 +119,11 @@ The returned plist owns its private :file.  Keep it while reading."
 
 (defun documents-query (query)
   "QUERY of this buffer's document, as `romacs-document-query' takes it."
-  (romacs-document-query buffer-file-name documents--password query))
+  (let* ((generation documents--generation)
+         (answer (romacs-document-query (documents--file) documents--password query)))
+    (unless (eq generation documents--generation)
+      (signal 'document-error '("Document generation changed during query")))
+    answer))
 
 (defun documents--title ()
   "The document's title, or its file's name."
@@ -326,13 +330,13 @@ request may replace the displayed view, after a complete offscreen draw."
         (if (not (eql id documents--id))
             (documents--candidate-event id type plist)
           (pcase type
-          ('presented (documents--retire))
-          ('ready (documents--opened id plist))
-          ('failed (documents--failed plist))
-          ('moved (documents--moved plist))
-          ('link (documents--follow plist))
-          ('selected (setq documents--selection plist)
-                     (message "%s" (substitute-command-keys "Selected: \\<documents-mode-map>\\[documents-copy] copies it")))))))))
+            ('presented (documents--retire))
+            ('ready (documents--opened id plist))
+            ('failed (documents--failed plist))
+            ('moved (documents--moved plist))
+            ('link (documents--follow plist))
+            ('selected (setq documents--selection plist)
+                       (message "%s" (substitute-command-keys "Selected: \\<documents-mode-map>\\[documents-copy] copies it")))))))))
 
 (define-key special-event-map [romacs-document] #'documents--event)
 
@@ -394,8 +398,14 @@ Where it was to open stays if a password can still open it there."
 (defun documents--identify ()
   "Know the document by its identity, and read its notes."
   (unless documents--identity
-    (setq documents--identity (documents-store-identity buffer-file-name))
-    (documents-store-adopt buffer-file-name documents--identity)
+    (setq documents--identity (documents-store-identity (documents--file)))
+    ;; Legacy identities used the link's length and the target's bytes.
+    (if (and documents--generation (file-symlink-p buffer-file-name))
+        (let* ((size (file-attribute-size (file-attributes buffer-file-name)))
+               (old (documents-store--digest (documents--file) size)))
+          (unless (equal old documents--identity)
+            (documents-store--move old documents--identity)))
+      (unless documents--generation (documents-store-adopt buffer-file-name documents--identity)))
     (setq documents--notes (documents-store-notes documents--identity))))
 
 (defun documents--leave (&optional buffers)
@@ -450,11 +460,25 @@ Where it was to open stays if a password can still open it there."
   (unwind-protect (documents--leave) (documents--close)))
 
 (defun documents--revert (&rest _)
-  "Show this document as its file is now."
-  (set-visited-file-modtime)
-  (setq documents--outline 'unknown documents--labels 'unknown documents--title nil
-        documents--identity nil documents--notes nil documents--selection nil documents--marks nil documents--seeking nil)
-  (documents--open (documents--place)))
+  "Keep the last good PDF visible until a checked replacement is drawn.
+Notes remain with the digest of the PDF on which they were made."
+  (cond
+   ((plist-get documents--generation :paper)
+    (user-error "This PDF belongs to a managed build"))
+   ((and documents--id (documents--pdf-p))
+    (documents--discard)
+    (setq documents--requested documents--serial)
+    (let ((buffer (current-buffer))
+          (view documents--id)
+          (generation (documents-make-generation buffer-file-name :password documents--password)))
+      (unless (and (buffer-live-p buffer) (eql view documents--id))
+        (user-error "Document view closed during reload"))
+      (documents-show-generation buffer generation)))
+   (t
+    (setq documents--outline 'unknown documents--labels 'unknown documents--title nil
+          documents--identity nil documents--notes nil documents--selection nil documents--marks nil documents--seeking nil)
+    (documents--open (documents--place))
+    (unless documents--problem (set-visited-file-modtime)))))
 
 (defun documents--guard ()
   "Keep this buffer from being written over its document, or read into."
@@ -468,7 +492,7 @@ Where it was to open stays if a password can still open it there."
   "Go on viewing the document under the name it has now."
   (documents--guard)
   (set-buffer-modified-p nil)
-  (documents--open (documents--place)))
+  (unless documents--generation (documents--open (documents--place))))
 
 (defun documents-labels ()
   "The pages' labels, read once."

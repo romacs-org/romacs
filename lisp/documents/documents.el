@@ -101,11 +101,10 @@ Prefer a buffer that holds a password when more than one matches."
 
 (defun documents-query-file (file query)
   "QUERY of local document FILE, as `romacs-document-query' takes it.
-Reuse the password of a live `documents-mode' buffer visiting FILE when
-one is open."
-  (let* ((buffer (documents-find-buffer file))
-         (password (and buffer (buffer-local-value 'documents--password buffer))))
-    (romacs-document-query file password query)))
+Read the generation of a live buffer visiting FILE with its password."
+  (if-let* ((buffer (documents-find-buffer file)))
+      (with-current-buffer buffer (documents-query query))
+    (romacs-document-query file nil query)))
 
 (defun documents-goto-page (page &optional y center)
   "Go to PAGE, its number in the file, Y points down it; `documents-back' returns.
@@ -227,7 +226,7 @@ CENTER shows Y a third of the way down the window rather than at its top."
 (defun documents--context-page ()
   "The page this document shows, will show once open, or was left at."
   (if (or documents--pending documents--pages) (documents-current-page)
-    (or (documents-store-page (documents-store-identity buffer-file-name)) 1)))
+    (or (documents-store-page (documents-store-identity (documents--file))) 1)))
 
 (defun documents-context ()
   "What this document's buffer shows, as a plist.
@@ -407,7 +406,7 @@ A document no longer at FILE opens where it was opened since
 (defun documents-save-copy (file)
   "Copy this document into FILE; the document itself is never written."
   (interactive "FCopy document to: " documents-mode)
-  (copy-file buffer-file-name file 1))
+  (copy-file (documents--file) file 1))
 
 (define-derived-mode documents-mode special-mode "Document"
   "View a document.
