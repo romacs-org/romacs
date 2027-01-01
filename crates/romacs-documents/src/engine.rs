@@ -204,6 +204,13 @@ impl Engine {
         }
     }
 
+    /// End all document work immediately before process exit. The VM and
+    /// display must have ended. No caller can use this engine again.
+    pub fn shutdown(&self) {
+        self.0.shared.stop();
+        self.0.shared.registry.shutdown();
+    }
+
     fn release(&self, id: DocId) {
         for gone in self.0.shared.registry.release(id, IDLE_KEEP) {
             self.0.shared.drop_doc(gone);

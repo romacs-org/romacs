@@ -44,6 +44,12 @@ fn private_name(m: &Metadata) -> String {
 
 impl Drop for Artifact {
     fn drop(&mut self) {
+        self.unlink();
+    }
+}
+
+impl Artifact {
+    pub(crate) fn unlink(&self) {
         if let (Ok(here), Ok(ours)) = (self.path.symlink_metadata(), self.file.metadata())
             && identity(&here) == identity(&ours)
         {
@@ -93,9 +99,25 @@ pub(crate) fn reap(dir: &Path) -> io::Result<()> {
 }
 
 fn copy_file(source: &mut File, dir: &Path) -> io::Result<Artifact> {
-    let mut copy = Artifact::create(dir, private_file)?;
+    let mut copy = pending_copy(dir)?;
     io::copy(source, &mut copy.file)?;
     Ok(copy)
+}
+
+// Keep a long copy unnamed through validation. Process exit closes the
+// descriptor even when the worker is still inside copy_file_range.
+fn pending_copy(dir: &Path) -> io::Result<Artifact> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        let flags = OFlags::TMPFILE | OFlags::RDWR | OFlags::CLOEXEC;
+        if let Ok(fd) = open(dir, flags, Mode::RUSR | Mode::WUSR) {
+            let file = File::from(fd);
+            file.try_lock().map_err(io::Error::other)?;
+            return Ok(Artifact { path: PathBuf::new(), file });
+        }
+    }
+    Artifact::create(dir, private_file)
 }
 
 fn private_file(path: &Path) -> io::Result<File> {
@@ -165,6 +187,13 @@ impl Artifact {
             return Err(io::Error::other("PDF changed while copying, retry revert"));
         }
         check_tail(&mut artifact.file, count)?;
+        #[cfg(target_os = "linux")]
+        if artifact.path.as_os_str().is_empty() {
+            use rustix::fs::{AtFlags, CWD, linkat};
+            let name = dir.join(private_name(&artifact.file.metadata()?));
+            linkat(&artifact.file, "", CWD, &name, AtFlags::EMPTY_PATH)?;
+            artifact.path = name;
+        }
         Ok(artifact)
     }
 }
@@ -269,6 +298,15 @@ impl Engine {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn incomplete_snapshot_has_no_name_on_tmpfs() {
+        let dir = Path::new("/dev/shm");
+        let mut source = File::open("/dev/null").unwrap();
+        let pending = copy_file(&mut source, dir).unwrap();
+        assert_eq!(pending.file.metadata().unwrap().nlink(), 0);
+    }
 
     #[test]
     fn replacement_during_copy_and_reaping_live_or_foreign_files() {

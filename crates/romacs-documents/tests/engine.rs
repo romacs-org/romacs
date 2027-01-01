@@ -583,6 +583,22 @@ fn snapshot_refuses_partial_and_repaired_pdfs() {
 }
 
 #[test]
+fn exit_releases_uncollected_answers_and_abandoned_renderer_work() {
+    let path = fixture("snapshot-exit");
+    let engine = Engine::with_workers(1);
+    let (_, waiting) = engine.snapshot(&path, None).unwrap();
+    let (id, staged) = engine.snapshot(&path, None).unwrap();
+    let (view, _) = engine.view(&staged, None).unwrap();
+    engine.release_snapshot(id, &staged);
+    assert!(staged.exists());
+    engine.shutdown();
+    assert!(!waiting.exists());
+    assert!(!staged.exists());
+    assert_eq!(engine.text(view.info().id, 1), Err(Error::NotOpen(id)));
+    assert!(path.exists());
+}
+
+#[test]
 fn snapshot_keeps_an_unseen_page_and_search_on_the_same_revision() {
     let path = fixture("snapshot");
     let Held { engine, doc, release } = held("deferred");

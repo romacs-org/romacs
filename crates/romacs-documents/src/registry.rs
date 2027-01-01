@@ -172,6 +172,17 @@ impl Registry {
         evicted
     }
 
+    /// Revoke deferred opens before removing names. A thread already
+    /// reading keeps its file descriptor through process termination.
+    pub(crate) fn shutdown(&self) {
+        let table = std::mem::take(&mut *lock(&self.table));
+        for slot in table.slots.values() {
+            if let Some(copy) = slot.entry.artifact.get() {
+                copy.unlink();
+            }
+        }
+    }
+
     /// End the producer's pin without consuming a reader's lease on a
     /// repeated release. Return whether the private document was removed.
     pub(crate) fn unpin(&self, id: DocId) -> bool {
