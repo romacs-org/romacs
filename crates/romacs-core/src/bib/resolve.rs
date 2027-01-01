@@ -1,5 +1,5 @@
 //! Org exports raw, whitespace-normalized fields. Human-readable rows also
-//! follow crossrefs, put given names first and compose TeX accents.
+//! follow crossrefs and compose TeX accents, preserving name order.
 use super::tex::tex;
 use super::{Bibliography, Entry, Reader};
 use std::ops::Range;
@@ -52,7 +52,7 @@ impl Bibliography {
     pub fn field(&self, entry: &Entry, name: &str) -> Option<String> {
         self.parents(entry).find_map(|e| {
             let f = e.fields.iter().find(|f| f.name == name)?;
-            Some(display(name, &self.value(f.value.clone())))
+            Some(tex(&self.value(f.value.clone())))
         })
     }
 
@@ -88,54 +88,13 @@ impl Bibliography {
                     continue;
                 }
                 let text = self.value(field.value.clone());
-                fields.push((
-                    field.name.clone(),
-                    if raw {
-                        text
-                    } else {
-                        display(&field.name, &text)
-                    },
-                ));
+                fields.push((field.name.clone(), if raw { text } else { tex(&text) }));
             }
             if raw {
                 break;
             }
         }
         fields
-    }
-}
-
-fn display(name: &str, value: &str) -> String {
-    if !matches!(name, "author" | "editor") {
-        return tex(value);
-    }
-    let mut names = vec![];
-    let mut depth = 0usize;
-    let mut start = 0;
-    for (i, c) in value.char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => depth = depth.saturating_sub(1),
-            ' ' if i >= start && depth == 0 && value[i..].starts_with(" and ") => {
-                names.push(person(&value[start..i]));
-                start = i + 5;
-            }
-            _ => {}
-        }
-    }
-    names.push(person(&value[start..]));
-    names.join(" and ")
-}
-
-fn person(text: &str) -> String {
-    if text.starts_with('{') && text.ends_with('}') {
-        return tex(text);
-    }
-    let mut parts = text.splitn(3, ',').map(str::trim);
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(last), Some(first), None) => tex(&format!("{first} {last}")),
-        (Some(last), Some(suffix), Some(first)) => tex(&format!("{first} {last}, {suffix}")),
-        _ => tex(text),
     }
 }
 

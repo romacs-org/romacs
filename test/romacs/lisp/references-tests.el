@@ -22,7 +22,7 @@
                  (rows (plist-get (references-rows files) :rows))
                  (child (references-entry files "child")))
             (should (equal (mapcar (lambda (r) (plist-get r :key)) rows) '("k" "k" "child")))
-            (should (equal (alist-get 'author child) "Ada Müller"))
+            (should (equal (alist-get 'author child) "Müller, Ada"))
             (should (equal (alist-get 'publisher child) "Acme"))
             (should (equal (alist-get 'title child) "Ελληνικά"))
             (should (string-match-p "hidden" (alist-get 'title (references-entry files (plist-get (car rows) :id)))))
@@ -185,7 +185,16 @@
               (goto-char (point-max))
               (insert "x")
               (font-lock-fontify-region (point-min) (point-max)))
-            (should (= flushes 1)))
+            (should (= flushes 1))
+            (references--trim 0 0)
+            (font-lock-fontify-region (point-min) (point-max))
+            (should (equal "Bibliography pending" (get-text-property 12 'help-echo)))
+            (cancel-timer org-cite-basic--timer)
+            (references-open (list file))
+            (org-cite-basic--refresh (current-buffer))
+            (should (= flushes 2))
+            (font-lock-fontify-region (point-min) (point-max))
+            (should (string-match-p "Disk" (get-text-property 12 'help-echo))))
           (when org-cite-basic--timer (cancel-timer org-cite-basic--timer)))
       (delete-file file))))
 
@@ -199,7 +208,12 @@
            (file-coding-system-alist (and (eq coding 'windows-1253)
                                           '(("\\.bib\\'" . windows-1253)))))
       (unwind-protect
-          (should (equal (alist-get 'title (references-entry (list file) "k")) "Ελληνικά"))
+          (let ((reads 0) (read-file (symbol-function 'insert-file-contents)))
+            (cl-letf (((symbol-function 'insert-file-contents)
+                       (lambda (&rest args) (cl-incf reads) (apply read-file args))))
+              (dotimes (_ 2)
+                (should (equal (alist-get 'title (references-entry (list file) "k")) "Ελληνικά"))))
+            (should (= reads 1)))
         (delete-file file)))))
 
 (ert-deftest references-broken-reload-retains-the-last-publication ()
@@ -211,6 +225,170 @@
           (with-temp-file file (insert "@book{k,title={Broken\n"))
           (should (references-problems files))
           (should (equal "Disk" (alist-get 'title (references-entry files "k")))))
+      (delete-file file))))
+
+(defun references-tests--byte (byte cookie expected)
+  (let* ((file (make-temp-file "refs-" nil ".bib"))
+         (org-cite-global-bibliography (list file)))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (with-temp-file file
+              (set-buffer-multibyte nil)
+              (insert cookie)
+              (dotimes (i 200)
+                (insert (format "@book{k%d,author={A},year=2000,title={caf" i)
+                        (if (= i 99) (unibyte-string byte) "e") "}}\n"))))
+          (let* ((sources (references-open (list file)))
+                 (issues (references-problems (list file))))
+            (should (= (length (references-keys (car sources))) 200))
+            (should (equal (alist-get 'title (references-lookup (car sources) "k99")) expected))
+            (should (equal (plist-get (car issues) :line) 101)))
+          (let ((warned 0) (original (symbol-function 'message)))
+            (cl-letf (((symbol-function 'message)
+                       (lambda (format &rest args)
+                         (when (and format (string-search file (apply #'format format args)))
+                           (cl-incf warned))
+                         (apply original format args))))
+              (should-not (string-search "??" (org-export-string-as "[cite:@k1] [cite:@k99] [cite:@k199]" 'ascii t))))
+            (should (= warned 1))))
+      (delete-file file))))
+
+(ert-deftest references-bad-byte-keeps-neighbours ()
+  (references-tests--byte 233 "% plain\n" "café")
+  (references-tests--byte 128 "% plain\n" "caf�")
+  (references-tests--byte 0 "% plain\n" "caf�")
+  (references-tests--byte 233 "% -*- coding: utf-8 -*-\n" "caf�"))
+
+(ert-deftest references-handler-is-explicit-only ()
+  (let* ((file "/remote:example.bib")
+         (org-cite-global-bibliography (list file))
+         (file-name-handler-alist
+          file-name-handler-alist)
+         (reads 0) blocked
+         (handler (lambda (op &rest _)
+                    (when blocked (ert-fail op))
+                    (pcase op
+                      ('file-attributes '(nil 1 1 1 nil 10 10 18 nil nil 1 2))
+                      ('insert-file-contents (cl-incf reads) (insert "@book{k,title={Remote}}")
+                                             (list file 23))
+                      ('get-file-buffer nil)
+                      (_ file)))))
+    (push (cons "\\`/remote:" handler) file-name-handler-alist)
+    (with-temp-buffer
+      (insert "See [cite:@k].\n")
+      (org-mode)
+      (setq blocked t)
+      (cl-letf (((symbol-function 'sleep-for) (lambda (&rest _) (ert-fail 'wait))))
+        (let ((cite (car (org-element-map (org-element-parse-buffer) 'citation #'identity))))
+          (org-cite-basic-activate cite)
+          (cancel-timer org-cite-basic--timer)
+          (org-cite-basic--refresh (current-buffer) 'refresh)
+          (should-not org-cite-basic--timer)
+          (org-cite-basic-activate cite)
+          (should (equal (get-text-property 12 'help-echo)
+                         "Not read yet: complete or export to read it"))
+          (should-not (memq 'error (ensure-list (get-text-property 12 'face))))))
+      (setq blocked nil)
+      (dotimes (_ 2) (should (equal "Remote" (alist-get 'title (references-entry (list file) "k")))))
+      (should (= reads 1)))))
+
+(ert-deftest references-cursors-outlive-collection-and-eviction ()
+  (let ((file (make-temp-file "refs-" nil ".bib")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (dotimes (i 80) (insert (format "@book{k%d,title={A%d}}\n" i i))))
+          (let* ((page (with-temp-buffer (references-rows (list file))))
+                 (id (plist-get (car (plist-get page :rows)) :id))
+                 (cursor (plist-get page :cursor)))
+            (garbage-collect)
+            (should (equal "A0" (alist-get 'title (references-entry nil id))))
+            (references--trim 0 0)
+            (should (= 16 (length (plist-get (references-rows nil cursor) :rows))))
+            (references--trim 0 0)
+            (should (equal "A0" (alist-get 'title (references-entry nil id))))
+            (with-temp-file file (insert "@book{k0,title={Changed}}"))
+            (should-error (references-entry nil id) :type 'user-error)
+            (should-error (references-rows nil cursor) :type 'user-error)))
+      (delete-file file))))
+
+(ert-deftest references-export-keeps-the-cited-text ()
+  (let* ((file (make-temp-file "refs-" nil ".bib"
+                               "@book{k,author={A},year=1}\n@book{b,author={Before},year=2}\n"))
+         (org-cite-global-bibliography (list file))
+         (change (lambda (&rest _)
+                   (with-temp-file file (insert "@book{b,author={After},year=3}"))
+                   (references-open (list file)))))
+    (unwind-protect
+        (progn
+          (advice-add 'org-cite-basic-export-citation :after change)
+          (should (string-search "Before" (org-export-string-as "[cite:@k] [cite:@b]" 'ascii t))))
+      (advice-remove 'org-cite-basic-export-citation change)
+      (delete-file file))))
+
+(ert-deftest references-completion-follows-a-new-publication ()
+  (let* ((file (make-temp-file "refs-" nil ".bib" "@book{k,title={Old}}"))
+         (org-cite-global-bibliography (list file)))
+    (unwind-protect
+        (with-temp-buffer
+          (org-mode)
+          (let ((table (org-cite-basic--key-completion-table)))
+            (should (string-search "Old" (car (all-completions "" table))))
+            (with-temp-file file (insert "@book{k,title={New}}"))
+            (references-open (list file))
+            (should (string-search "New" (car (all-completions "" table))))))
+      (delete-file file))))
+
+(ert-deftest references-exact-key-does-not-hide-names-or-longer-keys ()
+  (let* ((file (make-temp-file "refs-" nil ".bib"
+                               "@book{knuth84,author={Smith, Ann and Jones, Bob}}\n@book{knuth,title={K}}"))
+         (org-cite-global-bibliography (list file)))
+    (unwind-protect
+        (with-temp-buffer
+          (org-mode)
+          (let ((table (org-cite-basic--key-completion-table)))
+            (should (equal (mapcar #'org-cite-basic--choice (all-completions "knuth" table))
+                           '("knuth" "knuth84")))
+            (should (test-completion "knuth" table))
+            (should (string-search "Smith, Ann and Jones, Bob"
+                                   (car (all-completions "Smith, Ann" table))))
+            (with-temp-file file
+              (dotimes (i 92) (insert (format "@book{knuth%d,author={Knuth, Don}}\n" i)))
+              (insert "@book{knuth,title={Very long title without a matching author}}"))
+            (references-open (list file))
+            (should (equal "knuth" (org-cite-basic--choice (car (all-completions "knuth" table)))))))
+      (delete-file file))))
+
+(ert-deftest references-utf8-ignores-cookie-and-keeps-raw-edits ()
+  (let* ((coding-system-for-write 'utf-8-with-signature)
+         (file (make-temp-file "refs-" nil ".bib"
+                               "% -*- coding: iso-8859-7 -*-\n@book{k,title={Ελλάδα}}\n"))
+         (files (list file)) buffer)
+    (unwind-protect
+        (progn
+          (should (equal "Ελλάδα" (alist-get 'title (references-entry files "k"))))
+          (setq buffer (find-file-noselect file))
+          (with-current-buffer buffer
+            (erase-buffer)
+            (insert "@book{k,title={A" (unibyte-string 128) "}}\n@book{b,title={B}}"))
+          (should (equal "A�" (alist-get 'title (references-entry files "k"))))
+          (should (equal "B" (alist-get 'title (references-entry files "b"))))
+          (should (equal 1 (plist-get (car (references-problems files)) :line))))
+      (when buffer
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer))
+      (delete-file file))))
+
+(ert-deftest references-json-reuses-rows-until-the-text-changes ()
+  (let* ((file (make-temp-file "refs-" nil ".json" "[{\"id\":\"a\",\"title\":\"Old\"}]"))
+         (files (list file)))
+    (unwind-protect
+        (let ((row (car (references-matches (references-open files) "Old"))))
+          (should row)
+          (should (eq row (car (references-matches (references-open files) "a"))))
+          (with-temp-file file (insert "[{\"id\":\"a\",\"title\":\"New\"}]"))
+          (should (equal "New" (plist-get (car (references-matches (references-open files) "a")) :title))))
       (delete-file file))))
 
 ;;; references-tests.el ends here

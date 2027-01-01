@@ -11,9 +11,10 @@
 (require 'json)
 (require 'seq)
 
-(declare-function romacs--references-sync "crates/romacs-vm/src/prims/references.rs" (file buffer mode))
-(declare-function romacs--references-source "crates/romacs-vm/src/prims/references.rs" (file revision))
-(declare-function romacs--references-page "crates/romacs-vm/src/prims/references.rs" (file revision start query &optional unique))
+(declare-function romacs--references-sync "crates/romacs-vm/src/prims/references.rs" (file buffer mode &optional coding))
+(declare-function romacs--references-trim "crates/romacs-vm/src/prims/references.rs" (bytes idle))
+(declare-function romacs--references-source "crates/romacs-vm/src/prims/references.rs" (file revision &optional damaged))
+(declare-function romacs--references-page "crates/romacs-vm/src/prims/references.rs" (file revision start query))
 (declare-function romacs--references-entry "crates/romacs-vm/src/prims/references.rs" (file revision key raw))
 (declare-function romacs--references-keys "crates/romacs-vm/src/prims/references.rs" (file revision key distance))
 
@@ -53,99 +54,98 @@
       (puthash (alist-get 'id item) (mapcar #'references--json-field item) entries))
     entries))
 
-(defvar references--json (make-hash-table :test #'equal))
+(defun references--name (row)
+  (format "%s %s %s  [%s]" (plist-get row :author) (plist-get row :year)
+          (plist-get row :title) (plist-get row :key)))
 
-(defun references--json-source (file state mode)
-  (let* ((revision (plist-get state :revision))
-         (cached (gethash file references--json)))
-    (when (and mode (> revision 0) (not (equal revision (car cached))))
-      (setq cached
-            (condition-case err
-                (with-temp-buffer
-                  (insert (romacs--references-source file revision))
-                  (goto-char (point-min))
-                  (let ((table (references--parse-json)))
-                    (list revision table (vconcat (hash-table-keys table)))))
-              (error (list revision (nth 1 cached) (nth 2 cached)
-                           (error-message-string err)))))
-      (puthash file cached references--json))
-    (when (nth 3 cached) (setq state (plist-put state :error (nth 3 cached))))
-    (append state (list :json (nth 1 cached) :keys (nth 2 cached)))))
+(defun references--json-index (file revision)
+  (with-temp-buffer
+    (insert (romacs--references-source file revision))
+    (goto-char (point-min))
+    (let ((table (references--parse-json)) rows)
+      (maphash
+       (lambda (key item)
+         (push (list :id (list file revision key) :key key :type (alist-get 'type item)
+                     :author (or (alist-get 'author item) (alist-get 'editor item))
+                     :year (alist-get 'year item) :title (alist-get 'title item)
+                     :file file :line nil) rows))
+       table)
+      (setq rows (nreverse rows))
+      (list :json table :rows rows :names (mapcar #'references--name rows)
+            :pages (vconcat rows)))))
 
-(defvar references--users (make-hash-table :test #'equal))
-(defvar references--aliases (make-hash-table :test #'equal))
-(defvar-local references--ownership nil)
+(defun references--json-source (file state cache)
+  (let ((revision (plist-get state :revision)))
+    (when (and (> revision 0) (not (equal revision (cadr cache))))
+      (setcdr cache
+              (cons revision
+                    (condition-case err (references--json-index file revision)
+                      (error (plist-put (or (cddr cache) (list :json nil)) :error (error-message-string err)))))))
+    (when (plist-get (cddr cache) :error) (plist-put state :error (plist-get (cddr cache) :error)))
+    (append state (or (cddr cache) '(:json nil)))))
 
-(defun references--release (files)
-  (dolist (file files)
-    (let ((left (1- (gethash file references--users))))
-      (if (> left 0) (puthash file left references--users)
-        (remhash file references--users)
-        (remhash file references--aliases)
-        (remhash file references--json)
-        (romacs--references-sync file nil 'release)))))
+(defun references--json-page (source start query)
+  (let* ((pages (plist-get (cdr source) :pages))
+         (end (min (+ start 64) (length pages))) rows)
+    (while (< start end)
+      (let ((row (aref pages start)))
+        (when (or (equal query "") (string-match-p (regexp-quote query) (references--name row)))
+          (push row rows)))
+      (setq start (1+ start)))
+    (cons (and (< end (length pages)) end) (nreverse rows))))
 
-(defun references--retain (&optional files)
-  ;; Most buffers release on kill.  Temporary export buffers can suppress
-  ;; kill hooks, so finalize any files still held when the buffer is gone.
-  (unless references--ownership
-    (let ((held (list nil)))
-      (setq references--ownership
-            (cons held (make-finalizer (lambda () (references--release (car held)))))))
-    (add-hook 'kill-buffer-hook #'references--retain nil t)
-    (add-hook 'change-major-mode-hook #'references--retain nil t))
-  (let* ((held (car references--ownership))
-         (old (car held)))
-    (unless (equal old files)
-      (dolist (file files)
-        (puthash file (1+ (gethash file references--users 0)) references--users))
-      (setcar held files)
-      (references--release old))))
+;; Per native slot, keep a true name and (for CSL only) the projection.
+(defvar references--cache (make-hash-table :test #'equal))
 
-(defun references--stamp (file)
-  (let ((attrs (file-attributes file)))
-    (list (file-attribute-file-identifier attrs) (file-attribute-size attrs)
-          (file-attribute-modification-time attrs) (file-attribute-status-change-time attrs))))
+(defun references--trim (bytes idle)
+  (dolist (file (romacs--references-trim bytes idle))
+    (remhash file references--cache)))
 
-(defun references--decode (file)
-  ;; Handlers and coding systems belong to insert-file-contents.  Hand
-  ;; only a frozen copy of its result back to the parsing worker.
-  (condition-case err
+(defun references--attributes (path)
+  (let ((a (file-attributes path)))
+    (sxhash-equal (list (file-attribute-file-identifier a) (file-attribute-size a)
+                        (file-attribute-modification-time a) (file-attribute-status-change-time a)))))
+
+(defun references--read (path mode handler cache)
+  (let* ((refresh (memq mode '(read refresh)))
+         (alias (if (or handler (not refresh)) (car cache)
+                  (setcar cache (file-truename path))))
+         (buffer (or (get-file-buffer path) (get-truename-buffer path)
+                     (and alias (not (equal alias path)) (get-truename-buffer alias))))
+         (coding (or coding-system-for-read
+                     (let ((cs (car-safe (find-operation-coding-system 'insert-file-contents path nil))))
+                       (unless (eq cs 'undecided) cs))))
+         (before (and handler refresh (references--attributes path)))
+         (state (romacs--references-sync
+                 path buffer (cond (before 'handler) (refresh 'refresh) (t 'poll))
+                 (or before (and coding (sxhash-equal coding))))))
+    (if (not (plist-get state :decode)) state
       (with-temp-buffer
-        (let ((before (references--stamp file)))
-          (insert-file-contents file)
-          (unless (equal before (references--stamp file))
-            (error "Bibliography changed during read"))
-          (goto-char (point-min))
-          (when (re-search-forward "[\x3fff80-\x3fffff]" nil t)
-            (error "Undecodable bibliography text"))
-          (romacs--references-sync file (current-buffer) 'decoded)))
-    (error (romacs--references-sync file (error-message-string err) 'failed))))
+        (insert-file-contents path)
+        (when (and before (not (equal before (references--attributes path))))
+          (error "Bibliography changed during read"))
+        ;; An unmarked Latin-1 fallback is readable, but flag the first
+        ;; non-ASCII line so a single damaged byte is visible to the caller.
+        (romacs--references-sync
+         path (current-buffer) 'decoded
+         (and (eq (coding-system-base last-coding-system-used) 'iso-latin-1)
+              (not coding) (not (looking-at-p ".*coding:"))))))))
 
-(defun references--external-p (path)
-  (or coding-system-for-read
-      (find-file-name-handler path 'insert-file-contents)
-      (let ((coding (car-safe (find-operation-coding-system 'insert-file-contents path nil))))
-        (and coding (not (eq coding 'undecided))))))
-
-(defun references--buffer (path mode)
-  (or (get-file-buffer path)
-      (get-truename-buffer path)
-      (let ((alias
-             (if (and (eq mode 'refresh) (not (find-file-name-handler path 'file-truename)))
-                 (puthash path (file-truename path) references--aliases)
-               (gethash path references--aliases))))
-        (and alias (not (equal alias path)) (get-truename-buffer alias)))))
-
-(defun references--source (path mode)
-  (let* ((buffer (references--buffer path mode))
-         (external (and (eq mode 'refresh) (not (and buffer (buffer-modified-p buffer)))
-                        (references--external-p path)))
-         (state (if external (references--decode path)
-                  (romacs--references-sync path buffer mode))))
-    (when (and mode (plist-get state :decode)) (setq state (references--decode path)))
-    (cons path (if (equal (file-name-extension path) "json")
-                   (references--json-source path state mode)
+(defun references--source (file mode)
+  (let* ((handler (find-file-name-handler file 'insert-file-contents))
+         (path (if handler file (expand-file-name file)))
+         (cache (or (gethash path references--cache)
+                    (puthash path (list nil) references--cache)))
+         (observe (or (eq mode 'cached) (and handler (not (memq mode '(read await))))))
+         (state (if observe (romacs--references-sync path (unless handler (get-file-buffer path)) nil)
+                  (condition-case err (references--read path mode handler cache)
+                    (error (romacs--references-sync path (error-message-string err) 'failed))))))
+    (when (and handler observe)
+      (plist-put state :pending nil)
+      (when (and (zerop (plist-get state :revision)) (not (plist-get state :error)))
+        (setq state (plist-put state :unread t))))
+    (cons path (if (string-suffix-p ".json" path)
+                   (references--json-source path state cache)
                  state))))
 
 (defun references-pending-p (sources)
@@ -154,21 +154,33 @@
 
 (defun references-open (files &optional mode)
   "Return revisioned SOURCES for FILES in order.
-With MODE cached only inspect the last results.  With refresh start
-checks and return immediately, with poll take any ready answers.
-By default wait for the worker, rechecking visiting buffers after waits."
-  (unless (eq mode 'cached)
-    (setq files (mapcar #'expand-file-name files))
-    (references--retain (delete-dups (copy-sequence files))))
-  (let* ((action (unless (eq mode 'cached) (or mode 'refresh)))
-         (sources (mapcar (lambda (file) (references--source file action)) files)))
+MODE cached inspects published text, refresh starts checks and poll
+takes ready answers.  Only an explicit call (nil MODE) waits or uses
+file name handlers.  Recheck unsaved buffers after each wait."
+  (let ((sources (mapcar (lambda (file) (references--source file (or mode 'read))) files)))
     (unless mode
       (let ((deadline (+ (float-time) 10)) (delay 0.002))
         (while (references-pending-p sources)
           (when (> (float-time) deadline) (error "Bibliography read timed out"))
           (sleep-for delay)
-          (setq delay (min 0.016 (* 2 delay)))
-          (setq sources (references-open files 'poll)))))
+          (setq delay (min 0.016 (* 2 delay))
+                sources (mapcar (lambda (file) (references--source file 'await)) files)))))
+    (unless (or (eq mode 'cached) (references-pending-p sources))
+      (references--trim (* 32 1024 1024) 60))
+    sources))
+
+(defun references-revisions (sources)
+  "Return the file and text revision of each member of SOURCES."
+  (mapcar (lambda (s) (cons (car s) (plist-get (cdr s) :revision))) sources))
+
+(defun references-current (revisions &optional completion)
+  "Reopen missing files in REVISIONS.  Only COMPLETION follows edits."
+  (let* ((files (mapcar #'car revisions))
+         (sources (references-open files 'cached)))
+    (when (seq-some (lambda (s) (zerop (plist-get (cdr s) :revision))) sources)
+      (setq sources (references-open files)))
+    (unless (or completion (equal revisions (references-revisions sources)))
+      (user-error "Bibliography changed, list it again"))
     sources))
 
 (defun references-lookup (source key &optional raw)
@@ -185,71 +197,49 @@ RAW keeps the original TeX and direct fields for Org export."
   (let ((state (cdr source)))
     (cond
      ((hash-table-p state) (hash-table-keys state))
-     ((plist-member state :json) (append (plist-get state :keys) nil))
+     ((plist-member state :json) (when-let* ((table (plist-get state :json))) (hash-table-keys table)))
      (t (romacs--references-keys (car source) (plist-get state :revision) near (or distance 0))))))
 
 (defun references-entry (files key)
   "Return all fields for KEY in FILES, or nil if absent.
 A row's :id selects that exact entry, rejecting a stale revision.
 String keys use Org precedence, last file and last definition first."
-  (let ((sources (references-open files)))
-    (if (stringp key)
-        (seq-some (lambda (source) (references-lookup source key)) (reverse sources))
-      (let ((source (assoc (car key) sources)))
-        (unless (and source (equal (cadr key) (plist-get (cdr source) :revision)))
-          (user-error "Stale bibliography entry"))
-        (references-lookup source (nth 2 key))))))
+  (if (stringp key)
+      (seq-some (lambda (s) (references-lookup s key)) (nreverse (references-open files)))
+    (let ((source (car (references-open (list (car key))))))
+      (unless (equal (cadr key) (plist-get (cdr source) :revision))
+        (user-error "Bibliography changed, list it again"))
+      (references-lookup source (nth 2 key)))))
 
-(defun references--json-page (source start query)
-  (let* ((state (cdr source))
-         (keys (plist-get state :keys))
-         (end (min (+ start 64) (length keys)))
-         rows)
-    (while (< start end)
-      (let* ((key (aref keys start))
-             (item (references-lookup source key)))
-        (when (string-match-p (regexp-quote query) (format "%s %s" key item))
-          (push (list :id (list (car source) (plist-get state :revision) key)
-                      :key key :type (alist-get 'type item)
-                      :author (or (alist-get 'author item) (alist-get 'editor item))
-                      :year (alist-get 'year item) :title (alist-get 'title item)
-                      :file (car source) :line nil) rows)))
-      (setq start (1+ start)))
-    (cons (and (< end (length keys)) end) (nreverse rows))))
-
-(defun references--page (source start text &optional unique)
+(defun references--page (source start text)
   (let ((state (cdr source)))
     (if (plist-member state :json)
         (references--json-page source start text)
-      (romacs--references-page (car source) (plist-get state :revision) start text unique))))
-
-(defun references--shadowed-p (earlier key)
-  (seq-some (lambda (source) (references-lookup source key)) earlier))
+      (romacs--references-page (car source) (plist-get state :revision) start text))))
 
 (defun references-prepare (sources)
   "Prepare native completion over SOURCES, yielding until indexing finishes."
-  (while sources
-    (setq sources
-          (seq-remove (lambda (source)
-                        (or (plist-member (cdr source) :json)
-                            (romacs--references-prepare (car source) (plist-get (cdr source) :revision))))
-                      sources))
-    (when sources (sleep-for 0.005))))
+  (let ((waiting sources))
+    (while waiting
+      (setq waiting (seq-remove (lambda (s)
+                                  (or (plist-member (cdr s) :json)
+                                      (romacs--references-prepare (car s) (plist-get (cdr s) :revision))))
+                                waiting))
+      (when waiting (sleep-for 0.005))))
+  (references-revisions sources))
 
-(defun references--rank (rows text)
-  (let ((names (mapcar (lambda (row)
-                         (format "%s %s %s  [%s]" (plist-get row :author)
-                                 (plist-get row :year) (plist-get row :title)
-                                 (plist-get row :key))) rows)))
-    (seq-take (romacs--fzf-filter rows text t 2000 names) 64)))
+(defun references--rank (rows text &optional names table)
+  (let* ((key (and (or (not table) (gethash text table))
+                   (seq-find (lambda (r) (equal (plist-get r :key) text)) rows)))
+         (ranked (romacs--fzf-filter rows text t 2000 (or names (mapcar #'references--name rows)))))
+    (seq-take (if key (cons key (delq key ranked)) ranked) 64)))
 
 (defun references--json-matches (source text)
-  (let ((start 0) rows)
-    (while start
-      (let ((page (references--json-page source start "")))
-        (dolist (row (cdr page)) (push row rows))
-        (setq start (car page))))
-    (references--rank (nreverse rows) text)))
+  (let ((s (cdr source)))
+    (references--rank (plist-get s :rows) text (plist-get s :names) (plist-get s :json))))
+
+(defun references--shadowed-p (earlier key)
+  (seq-some (lambda (source) (references-lookup source key)) earlier))
 
 (defun references-matches (sources text &optional exact)
   "Rank matches for TEXT over SOURCES and return up to 64 rows.
@@ -274,16 +264,15 @@ QUERY is text, nil, or the :cursor of a previous page.  A page has
 an empty page may have a cursor.  Each row has :id, :key, :type,
 :author, :year, :title, :file and :line.  Duplicates retain distinct ids."
   (let* ((cursor (and (consp query) query))
-         (sources (if cursor (plist-get cursor :sources) (references-open files)))
+         (sources (if cursor (references-current (plist-get cursor :remaining))
+                    (references-open files)))
          (text (if cursor (plist-get cursor :text) (or query "")))
-         (start (or (plist-get cursor :start) 0))
-         (source (car sources))
-         (revision (or (plist-get cursor :revision)
-                       (mapcar (lambda (s) (cons (car s) (plist-get (cdr s) :revision))) sources)))
-         (page (and source (references--page source start text)))
-         (next (if (car page) sources (cdr sources))))
+         (remaining (references-revisions sources))
+         (revision (or (plist-get cursor :revision) remaining))
+         (page (and sources (references--page (car sources) (or (plist-get cursor :start) 0) text)))
+         (next (if (car page) remaining (cdr remaining))))
     (list :revision revision :rows (cdr page)
-          :cursor (and next (list :sources next :start (or (car page) 0)
+          :cursor (and next (list :remaining next :start (or (car page) 0)
                                   :text text :revision revision)))))
 
 (defun references-problems (files)
@@ -293,6 +282,9 @@ an empty page may have a cursor.  Each row has :id, :key, :type,
       (let ((file (car source)) (state (cdr source)))
         (when (plist-get state :error)
           (push (list :file file :line nil :message (plist-get state :error)) problems))
+        (when (plist-get state :damaged)
+          (dolist (line (romacs--references-source file (plist-get state :revision) t))
+            (push (list :file file :line line :message "Check bibliography encoding") problems)))
         (unless (plist-member state :json)
           (dolist (line (romacs--references-source file (plist-get state :revision)))
             (push (list :file file :line line :message "Malformed bibliography entry") problems)))))

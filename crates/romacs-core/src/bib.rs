@@ -29,6 +29,7 @@ struct Field {
     value: Range<usize>,
 }
 
+#[derive(Default)]
 pub struct Bibliography {
     bytes: Vec<u8>,
     strings: HashMap<String, Range<usize>>,
@@ -39,38 +40,18 @@ pub struct Bibliography {
 }
 
 impl Bibliography {
-    /// Index UTF-8 bytes, leaving field contents in place until requested.
-    /// Invalid input must be decoded by the host before indexing.
-    #[must_use]
-    pub fn parse(bytes: Vec<u8>, dialect: Dialect) -> Self {
-        let mut book = Self::empty(bytes);
-        book.index(dialect, &|| false);
-        book
-    }
-
-    fn empty(bytes: Vec<u8>) -> Self {
-        Self {
-            bytes,
-            strings: HashMap::new(),
-            keys: HashMap::new(),
-            entries: vec![],
-            problems: vec![],
-        }
-    }
-
     /// Return no partial index if a newer request cancelled this read.
     #[must_use]
-    pub fn parse_until(bytes: Vec<u8>, dialect: Dialect, stop: &dyn Fn() -> bool) -> Option<Self> {
-        let mut book = Self::empty(bytes);
+    pub fn parse_until(text: String, dialect: Dialect, stop: &dyn Fn() -> bool) -> Option<Self> {
+        let mut book = Self {
+            bytes: text.into_bytes(),
+            ..Self::default()
+        };
         book.index(dialect, stop);
         (!stop()).then_some(book)
     }
 
     fn index(&mut self, dialect: Dialect, stop: &dyn Fn() -> bool) {
-        if std::str::from_utf8(&self.bytes).is_err() {
-            self.problems.push(1);
-            return;
-        }
         let mut pos = if self.bytes.starts_with(b"\xef\xbb\xbf") {
             3
         } else {

@@ -9,8 +9,14 @@ use romacs_core::bib::{Bibliography, Entry};
 // MODE nil only observes the last publication. refresh checks the file,
 // poll collects its ticket. BUFFER is the visiting buffer or nil.
 defsubr! { name = "romacs--references-sync", gnu = "romacs:references", effect = Global,
-fn references_sync(cx, file: Value, buffer: Value, mode: Value) {
-    cx.reference_sync(file, buffer, mode)
+fn references_sync(cx, file: Value, buffer: Value, mode: Value; optional coding: Value) {
+    cx.reference_sync(file, buffer, mode, coding)
+}}
+
+// Return the files evicted so Lisp can discard their CSL tables too.
+defsubr! { name = "romacs--references-trim", gnu = "romacs:references", effect = Global,
+fn references_trim(cx, bytes: Integer, idle: Integer) {
+    cx.reference_trim(usize::try_from(bytes.0).unwrap_or_default(), idle.0.unsigned_abs())
 }}
 
 // Return an alist for KEY (string or ordinal), preserving TeX if RAW.
@@ -34,17 +40,18 @@ fn references_entry(cx, file: Value, revision: Value, key: Value, raw: Value) {
 
 // File diagnostics as line numbers, or the source text for the CSL reader.
 defsubr! { name = "romacs--references-source", gnu = "romacs:references", effect = Reads,
-fn references_source(cx, file: Value, revision: Value) {
-    match cx.reference_content(file, revision)?.as_deref() {
-        Some(Content::Bib(book)) => {
-            let broken = cx.reference_broken(file)?;
-            let problems = if broken.is_empty() { book.problems.as_slice() } else { broken };
-            let lines = problems.iter().copied().map(checked_fixnum).collect::<Result<Vec<_>, _>>()?;
-            Ok(cx.list(&lines))
+fn references_source(cx, file: Value, revision: Value; optional damaged: Value) {
+    let source = cx.reference_content(file, revision)?;
+    let mut problems = cx.reference_problems(file, damaged != Value::NIL)?;
+    if damaged == Value::NIL && problems.is_empty() {
+        match source.as_deref() {
+            Some(Content::Bib(book)) => problems = &book.problems,
+            Some(Content::Json(text)) => return Ok(cx.string(text)),
+            None => return Ok(Value::NIL),
         }
-        Some(Content::Json(text)) => Ok(cx.string(text)),
-        None => Ok(Value::NIL),
     }
+    let lines = problems.iter().copied().map(checked_fixnum).collect::<Result<Vec<_>, _>>()?;
+    Ok(cx.list(&lines))
 }}
 
 struct Row {
@@ -80,7 +87,7 @@ impl Row {
 
 // Return (NEXT . ROWS). Bound work even for a query matching nothing.
 defsubr! { name = "romacs--references-page", gnu = "romacs:references", effect = Reads,
-fn references_page(cx, file: Value, revision: Value, start: Integer, query: Value; optional unique: Value) {
+fn references_page(cx, file: Value, revision: Value, start: Integer, query: Value) {
     let source = cx.reference_content(file, revision)?;
     let Some(Content::Bib(book)) = source.as_deref() else { return Ok(Value::NIL) };
     let first = usize::try_from(start.0).map_err(|_| Fault::Error("Negative bibliography cursor".into()))?;
@@ -89,7 +96,6 @@ fn references_page(cx, file: Value, revision: Value, start: Integer, query: Valu
     let mut rows = Vec::new();
     for index in first..end {
         let entry = &book.entries[index];
-        if unique != Value::NIL && book.lookup(&entry.key) != Some(index) { continue; }
         let row = Row::new(book, entry);
         if row.matches(&entry.key, &query) {
             rows.push(row.value(cx, file, revision, index, entry)?);
@@ -157,6 +163,7 @@ fn references_search(cx, file: Value, revision: Value, query: Value, exact: Valu
         let Content::Bib(book) = content.as_ref() else { return Ok(Value::NIL) };
         let corpus = cx.reference_index(file, content.clone(), build_corpus)?
             .ok_or_else(|| Fault::Error("Bibliography index pending".into()))?;
+        let key = book.lookup(&cx.string_text(query)?);
         let mode = if exact == Value::NIL { fzf::Mode::Fuzzy } else { fzf::Mode::Exact };
         let (query, _) = cx.fzf_query(query, Value::TRUE, mode)?;
         let stop = cx.native_stop();
@@ -165,7 +172,7 @@ fn references_search(cx, file: Value, revision: Value, query: Value, exact: Valu
             return Err(Fault::Error("Bibliography search interrupted".into()));
         };
         let mut rows = Vec::new();
-        for index in order {
+        for index in key.into_iter().chain(order.into_iter().filter(|&i| Some(i) != key)) {
             let entry = &book.entries[index];
             if book.lookup(&entry.key) != Some(index) { continue; }
             rows.push(Row::new(book, entry).value(cx, file, revision, index, entry)?);
