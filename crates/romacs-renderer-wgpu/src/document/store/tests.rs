@@ -686,3 +686,41 @@ fn a_failed_staged_draw_never_publishes_or_frees_the_live_view() {
     assert!(host.targets.contains(&1));
     assert!(!host.targets.contains(&2));
 }
+
+#[test]
+fn an_unrenderable_visible_page_aborts_only_its_candidate() {
+    let (mut store, next, mut host, now) = staged_pair(Some(1));
+    let key = next.asked.lock().unwrap().iter().find(|(k, _)| k.page == 1).unwrap().0;
+    store.pictured(2, key, Err("bad page".into()), &mut host);
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(),
+        [(2, DocumentEvent::Failed { error, .. })] if error.contains("bad page")));
+    assert!(store.docs[&2].failed);
+    assert!(host.targets.contains(&1));
+}
+
+#[test]
+fn a_new_scale_or_lost_renderer_needs_a_new_draw_before_presentation() {
+    let (mut store, _, mut host, now) = staged_pair(None);
+    for change in 0..3 {
+        store.tick(now, &mut host);
+        store.tick(now, &mut host);
+        let events = store.take_events();
+        let ticket = events.iter().find_map(|(_, event)| match event {
+            DocumentEvent::Staged { ticket, .. } => Some(ticket),
+            _ => None,
+        }).unwrap();
+        assert!(ticket.current());
+        match change {
+            0 => store.set_scale(1.5),
+            1 => store.renderer_lost(),
+            _ => break,
+        }
+        assert!(!ticket.current());
+    }
+    store.update(2, DocumentChange::Publish);
+    store.presented(|id| id == 1);
+    assert!(store.take_events().is_empty());
+    store.presented(|id| id == 2);
+    assert!(matches!(store.take_events().as_slice(), [(2, DocumentEvent::Presented)]));
+}

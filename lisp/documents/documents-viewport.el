@@ -79,14 +79,16 @@ CENTER shows Y a third of the way down the window rather than at its top."
       (setq documents--forward nil))
     (documents--goto page y center)))
 
-(defun documents--back ()
+(defun documents-back ()
   "Go to the page the last jump left."
+  (interactive nil documents-mode)
   (let ((page (or (pop documents--back) (user-error "No jump to go back from"))))
     (push (documents--navigation-page) documents--forward)
     (documents--goto page nil nil)))
 
-(defun documents--forward ()
+(defun documents-forward ()
   "Go to the page `documents-back' left."
+  (interactive nil documents-mode)
   (let ((page (or (pop documents--forward) (user-error "No jump to go forward to"))))
     (push (documents--navigation-page) documents--back)
     (documents--goto page nil nil)))

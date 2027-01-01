@@ -112,16 +112,6 @@ CENTER shows Y a third of the way down the window rather than at its top."
   (interactive (list (read-number "Page: " (documents--navigation-page))) documents-mode)
   (documents--goto-page page y center))
 
-(defun documents-back ()
-  "Go to the page the last jump left."
-  (interactive nil documents-mode)
-  (documents--back))
-
-(defun documents-forward ()
-  "Go to the page `documents-back' left."
-  (interactive nil documents-mode)
-  (documents--forward))
-
 (defun documents-goto-label (label)
   "Go to the page the document labels LABEL."
   (interactive (list (completing-read "Page label: " (delq nil (copy-sequence (documents-labels)))))
@@ -388,16 +378,6 @@ A document no longer at FILE opens where it was opened since
   documents-add-note "Add note"
   documents-goto-note "Go to note")
 
-(defun documents-toggle-invert ()
-  "Show pages dark, their colours' lightness inverted and hues kept, or not."
-  (interactive nil documents-mode)
-  (documents--toggle-invert))
-
-(defun documents-cancel ()
-  "Stop the search, and drop the marks and the selection."
-  (interactive nil documents-mode)
-  (documents--cancel))
-
 (defun documents-password (password)
   "Open this document with PASSWORD."
   (interactive (list (read-passwd "Password: ")) documents-mode)
@@ -406,7 +386,9 @@ A document no longer at FILE opens where it was opened since
 (defun documents-save-copy (file)
   "Copy this document into FILE; the document itself is never written."
   (interactive "FCopy document to: " documents-mode)
-  (copy-file (documents--file) file 1))
+  (let ((mode (file-modes buffer-file-name)))
+    (copy-file (documents--file) file 1)
+    (when mode (set-file-modes file mode))))
 
 (define-derived-mode documents-mode special-mode "Document"
   "View a document.
