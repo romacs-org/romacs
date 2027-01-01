@@ -73,11 +73,15 @@ impl<'a> Reader<'a> {
     fn key(&mut self, close: u8) -> Option<String> {
         self.peek()?;
         let start = self.i;
-        while self
-            .bytes
-            .get(self.i)
-            .is_some_and(|c| !c.is_ascii_whitespace() && *c != b',' && *c != close)
-        {
+        while let Some(&c) = self.bytes.get(self.i) {
+            if c.is_ascii_whitespace() || c == b',' || c == close {
+                break;
+            }
+            // An opener on the next line belongs to recovery. Keep @ in
+            // ordinary keys and parentheses in braced DOI keys.
+            if matches!(c, b'{' | b'}') || (c == b'(' && self.bytes[start] == b'@') {
+                return None;
+            }
             self.i += 1;
         }
         (start != self.i).then(|| self.text(start..self.i))

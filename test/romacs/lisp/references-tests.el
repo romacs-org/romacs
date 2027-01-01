@@ -31,6 +31,20 @@
             (should (= (plist-get (car (references-problems files)) :line) 4))))
       (delete-file file))))
 
+(ert-deftest references-recover-entry-after-stray-opener ()
+  (dolist (entry '("@book{valid,title={A real book},author={Jones, Tom},year=2000}"
+                   "@book(valid,title={A real book},author={Jones, Tom},year=2000)"))
+    (let* ((file (make-temp-file "refs-" nil ".bib" (concat "@article{\n" entry)))
+           (org-cite-global-bibliography (list file)))
+      (unwind-protect
+          (let ((out (org-export-string-as "[cite:@valid]\n\n#+print_bibliography:" 'ascii t)))
+            (should (string-search "(Jones, Tom, 2000)" out))
+            (should (string-search "A real book" out))
+            (should (equal "A real book" (alist-get 'title (references-entry (list file) "valid"))))
+            (should (equal '(1) (mapcar (lambda (p) (plist-get p :line))
+                                        (references-problems (list file))))))
+        (delete-file file)))))
+
 (ert-deftest references-buffer-beats-outstanding-disk-read ()
   (let* ((file (make-temp-file "refs-" nil ".bib" "@book{k,title={Disk}}\n"))
          (files (list file))
