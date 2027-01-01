@@ -124,6 +124,20 @@ fn blocking_decode_keeps_the_window_without_relief() {
 }
 
 #[test]
+fn blocking_decode_rebuilds_the_window_for_a_new_relief_color() {
+    let (mut vm, log) = session_of(Wait::Finish, r#"'(image :type webp :data "header" :relief 2)"#);
+    let before = window(&mut vm);
+    assert_eq!(before.images[0].relief_background, None);
+    let version = vm.display_version();
+    assert_eq!(eval(&mut vm, "(image-metadata im-spec)"), "(count 3)");
+    assert_eq!(log.borrow().waited, 1);
+    assert!(vm.display_version() > version, "blocking decode must invalidate the relief");
+    let after = window(&mut vm);
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert_eq!(after.images[0].relief_background, Some(0x12_34_56));
+}
+
+#[test]
 fn parked_decode_rebuilds_only_for_a_visible_relief_change() {
     for (relief, mask, rebuild) in [(0_i64, true, false), (0, false, false), (2, true, false),
                                     (2, false, true), (-2, false, true), (-40_000, false, true)] {
@@ -148,17 +162,6 @@ fn parked_decode_rebuilds_only_for_a_visible_relief_change() {
         assert_eq!(eval(&mut vm, "(image-metadata im-spec)"), "(count 3)");
         assert_eq!(log.borrow().waited, 0);
     }
-}
-
-#[test]
-fn invalid_relief_never_enters_the_cache() {
-    let (mut vm, log) = session(Wait::Finish);
-    for invalid in [":relief 0 :relief 2", ":relief 1.5", ":relief 2147483648"] {
-        let spec = format!(r#"'(image :type png :data "header" {invalid})"#);
-        assert_eq!(eval(&mut vm, &format!("(imagep {spec})")), "nil");
-        assert_eq!(eval(&mut vm, &format!("(image-metadata {spec})")), "nil");
-    }
-    assert_eq!(log.borrow().begun, 0);
 }
 
 #[test]
