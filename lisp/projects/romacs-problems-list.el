@@ -395,10 +395,18 @@ means the text was deleted.  No mark means the range could not be placed."
              (with-memoization (gethash source seen) (make-hash-table :test #'equal))
              shown files)))))))
 
-(defun romacs-problems--given-position (problem)
-  "Sort PROBLEM by its given line and column, or absolute position."
-  (let ((beg (car (romacs-problem-given problem))))
-    (if (consp beg) (list (car beg) (or (cdr beg) 0)) (list beg 0))))
+(defun romacs-problems--project-position (problem buffer)
+  "Sort PROBLEM by position in BUFFER, or by its given place if closed.
+After a rename, a report for the new name can still have line and
+column coordinates alongside marks that moved with the buffer."
+  (if buffer
+      (let ((beg (romacs-problems--position problem)))
+        (if (consp beg)
+            (with-current-buffer buffer
+              (save-restriction (widen) (car (romacs-problems--place beg))))
+          beg))
+    (let ((beg (car (romacs-problem-given problem))))
+      (if (consp beg) (list (car beg) (or (cdr beg) 0)) (list beg 0)))))
 
 (cl-defun romacs-problems-project-diagnostics (&optional (project (project-current)))
   "Get diagnostics for PROJECT, listing each finding once in file order."
@@ -409,15 +417,15 @@ means the text was deleted.  No mark means the range could not be placed."
         groups)
     (dolist (buffer buffers)
       (when-let* ((file (buffer-file-name buffer)) ((romacs-problems--shown-p buffer)))
-        (puthash file t shown)
+        (puthash file buffer shown)
         (when-let* ((problems (with-current-buffer buffer (romacs-problems))))
           (puthash file (nreverse problems) listed))))
     (romacs-problems--collect-homes buffers shown listed)
     (maphash (lambda (file problems)
-               (let ((position (if (gethash file shown)
-                                   #'romacs-problems--position
-                                 #'romacs-problems--given-position)))
-                 (push (sort (nreverse problems) :key position) groups)))
+               (let ((buffer (gethash file shown)))
+                 (push (sort (nreverse problems)
+                             :key (lambda (problem) (romacs-problems--project-position problem buffer)))
+                       groups)))
              listed)
     (pcase-dolist (`(,file . ,problems) romacs-problems-list-only)
       (when (and (string-prefix-p root file) (not (gethash file listed)))

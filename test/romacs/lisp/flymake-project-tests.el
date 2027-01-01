@@ -5,6 +5,8 @@
 (require 'project)
 (require 'flymake)
 (require 'compile)
+(require 'dired)
+(require 'dired-aux)
 
 (defun flymake-project-tests--check-marks (a b)
   "Check the marks of A and B on each visit to their file."
@@ -51,6 +53,39 @@
             (should (equal '("B") (listed)))
             (romacs-problems-report 'build nil #'always)
             (should (equal '("fallback") (listed)))))
+      (when (buffer-live-p target) (kill-buffer target))
+      (delete-directory root t))))
+
+(ert-deftest romacs-problems-project-rename-over-reported-file ()
+  "Dired brings a live mark and an unvisited file's report into one list."
+  (let* ((root (make-temp-file "rename-header" t))
+         (default-directory (file-name-as-directory root))
+         (fixed (expand-file-name "fixed.h"))
+         (file (expand-file-name "s.h"))
+         (foreign (romacs-problems-diagnostic file '(2 . 1) nil :error "foreign"))
+         (flymake-start-on-flymake-mode nil)
+         target own)
+    (unwind-protect
+        (with-temp-buffer
+          (setq buffer-file-name (expand-file-name "a.c"))
+          (with-temp-file file (insert "one\ntwo\n"))
+          (with-temp-file fixed (insert "left own\ntwo\n"))
+          (flymake-mode 1)
+          (romacs-problems-report 'cc (list foreign) #'always)
+          (setq target (find-file-noselect fixed))
+          (with-current-buffer target
+            (flymake-mode 1)
+            (setq own (romacs-problems-diagnostic target 6 9 :warning "own"))
+            (romacs-problems-report 'cc (list own) #'always))
+          (dired-rename-file fixed file t)
+          (should (equal file (buffer-file-name target)))
+          (with-temp-buffer
+            (flymake-project-diagnostics-mode)
+            (setq romacs-problems--project (cons 'transient default-directory))
+            (revert-buffer)
+            (should (equal (list own foreign)
+                           (mapcar (lambda (row) (romacs-problems--listed (car row) :diagnostic))
+                                   tabulated-list-entries)))))
       (when (buffer-live-p target) (kill-buffer target))
       (delete-directory root t))))
 
