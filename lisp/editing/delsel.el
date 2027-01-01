@@ -213,6 +213,18 @@ so it does not work when `delete-selection-save-to-register' is nil."
               (setq count (1- count)))
           (message "Cannot locate replacement text"))))))
 
+(defun delete-selection--delete (type)
+  "Delete the active region as TYPE says, leaving point where text replaces it."
+  (pcase type
+    ('kill (delete-active-region t))    ;Deprecated, backward compatibility.
+    ('yank
+     (let ((pos (copy-marker (region-beginning))))
+       (delete-active-region)
+       ;; If the region was, say, rectangular, make sure we yank
+       ;; from the top, to "replace".
+       (goto-char pos)))
+    (_ (delete-active-region))))
+
 (defun delete-selection-helper (type)
   "Delete selection according to TYPE:
  `yank'
@@ -239,8 +251,8 @@ so it does not work when `delete-selection-save-to-register' is nil."
      The normal case: delete the active region prior to executing
      the command which will insert replacement text."
   (condition-case data
-      (cond ((eq type 'kill)            ;Deprecated, backward compatibility.
-	     (delete-active-region t)
+      (cond ((eq type 'kill)
+	     (delete-selection--delete type)
 	     (if (and overwrite-mode
 		      (eq this-command 'self-insert-command))
 		 (let ((overwrite-mode nil))
@@ -257,11 +269,7 @@ so it does not work when `delete-selection-save-to-register' is nil."
 				 (car kill-ring))
 			(mouse-region-match))
 	       (current-kill 1))
-             (let ((pos (copy-marker (region-beginning))))
-               (delete-active-region)
-               ;; If the region was, say, rectangular, make sure we yank
-               ;; from the top, to "replace".
-               (goto-char pos)))
+             (delete-selection--delete type))
 	    ((eq type 'supersede)
 	     (let ((empty-region (= (point) (mark))))
 	       (delete-active-region)
@@ -269,7 +277,7 @@ so it does not work when `delete-selection-save-to-register' is nil."
 		 (setq this-command 'ignore))))
 	    ((functionp type) (delete-selection-helper (funcall type)))
 	    (type
-	     (delete-active-region)
+	     (delete-selection--delete type)
 	     (if (and overwrite-mode
 		      (eq this-command 'self-insert-command))
 		 (let ((overwrite-mode nil))
@@ -308,16 +316,37 @@ so it does not work when `delete-selection-save-to-register' is nil."
            (and (not (eq delete-selection-temporary-region 'selection))
                 (eq transient-mark-mode 'lambda)))))
 
+(defun delete-selection--command-type ()
+  "The `delete-selection' property of `this-command'."
+  (and (symbolp this-command)
+       (function-get this-command 'delete-selection 'autoload)))
+
 (defun delete-selection-pre-hook ()
   "Function run before commands that delete selections are executed.
 Commands which will delete the selection need a `delete-selection'
 property on their symbol; commands which insert text but don't
 have this property won't delete the selection.
-See `delete-selection-helper'."
+See `delete-selection-helper'.
+In a byte buffer a command with the `replaces-selection' property
+deletes the selection itself (`romacs--claim-selection')."
   (when (delete-selection--eligible-p)
-    (delete-selection-helper (and (symbolp this-command)
-                                  (function-get this-command
-                                                'delete-selection 'autoload)))))
+    (let ((type (delete-selection--command-type)))
+      (unless (and (not enable-multibyte-characters)
+                   (not (eq type 'supersede))
+                   (function-get this-command 'replaces-selection))
+        (delete-selection-helper type)))))
+
+(defun delete-selection-policy ()
+  "How `this-command' is to delete the selection itself, or nil to keep it.
+The value is (TYPE DELETE): TYPE as in `delete-selection-helper', but no
+policy function, and DELETE a function of no arguments that deletes the
+selection.  A TYPE of `supersede' is not for the command to carry out."
+  (when (delete-selection--eligible-p)
+    (let ((type (delete-selection--command-type)))
+      (while (and (functionp type) (not (memq type '(kill yank supersede))))
+        (setq type (funcall type)))
+      (and type
+           (list type (lambda () (delete-selection--delete type)))))))
 
 (defun delete-selection-uses-region-p ()
   "Return t when `delete-selection-mode' should not delete the region.

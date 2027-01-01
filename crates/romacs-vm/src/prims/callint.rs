@@ -102,7 +102,8 @@ fn call_interactively(cx, function: Value; optional record_flag: Value, keys: Va
                 let prefix = spec_variable(cx, Known::CurrentPrefixArg)?;
                 let count = prefix_numeric(cx, prefix);
                 let event = spec_variable(cx, Known::LastCommandEvent)?;
-                let values = cx.list(&[count, event]);
+                // As in intspec.rs: no C where the event is text.
+                let values = if cx.buffer_multibyte()? { cx.list(&[count, event]) } else { cx.list(&[count]) };
                 return got_values(cx, values, &saved);
             }
             if let Some(spec) = plain_subr_spec(cx, target) {

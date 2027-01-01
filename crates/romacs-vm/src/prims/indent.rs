@@ -9,13 +9,27 @@ fn fixnum(value: Value) -> std::result::Result<i64, Fault> {
 
 defsubr! { name = "insert-char", gnu = "editfns.c:1444", effect = Global,
 fn insert_char(cx, character: Value; optional count: Value, inherit: Value) -> Next {
+    super::str::character(character)?;
+    if count != Value::NIL { fixnum(count)?; }
+    let args = [character, count, inherit];
+    if super::insdel::selection_claimed(cx)? {
+        let f = cx.intern("romacs--insert-char-replace");
+        return Ok(Step::Call { f, args: vec![character, count], then: insert_character, saved: args.to_vec() });
+    }
+    insert_character(cx, Value::NIL, &args)
+}}
+
+/// `insert-char` with its arguments SAVED, once the selection it replaces
+/// is gone.
+fn insert_character(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+    let &[character, count, inherit] = saved else { unreachable!("insert-char saves its three arguments") };
     let c = super::str::character(character)?;
     if count != Value::NIL && fixnum(count)? <= 0 { return Ok(Step::Done(Value::NIL)); }
     let c = super::insdel::insertion_character(cx, c)?;
     let mut unit = [0; 5];
     let width = crate::lstring::char_string(c, &mut unit);
     insert_copies(cx, &unit[..width], true, count, inherit)
-}}
+}
 
 /// COUNT (nil: 1) copies of UNIT, text of MULTIBYTE, inserted as
 /// insert-char does: GNU fills a 4000-byte buffer, each full one a change

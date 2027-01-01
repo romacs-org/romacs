@@ -127,20 +127,36 @@ again nor after it."
   nil)
 
 (declare-function romacs--insertion-character "prims/insdel.rs" (character))
+(declare-function romacs--check-replacement "prims/insdel.rs" (source))
+(declare-function romacs-selection-replace "simple" (claim))
+(declare-function romacs-take-selection "simple" (taker))
 
-(defun romacs--self-insert (n c)
+(defun romacs--self-insert (n c &optional typed)
   "The rest of cmds.c `self-insert-command' once N and C are checked:
-Translate C by `translation-table-for-input' and validate it before
-undo amalgamation, then insert N copies.  A non-character calls `ding'."
+Translate C by `translation-table-for-input' and validate it, then delete
+the selection that the command is to replace, if any, before undo
+amalgamation, and insert N copies.  TYPED says that C is the event, which is
+text, not an integer that may name a byte.  What replaces a selection
+overwrites nothing more, and expands no abbrev before it, whose text could be
+refused.  A non-character calls `ding'."
   (let* ((translated (if (and (characterp c) (char-table-p translation-table-for-input))
                          (aref translation-table-for-input c)))
-         (character (if (characterp translated) translated c)))
-    (when (and (> n 0) (characterp character))
-      (romacs--insertion-character character))
+         (character (if (characterp translated) translated c))
+         (selection (if (fboundp 'romacs-take-selection)
+                        (romacs-take-selection 'self-insert-command))))
+    (when (characterp character)
+      (if (> n 0)
+          (if typed (romacs--check-replacement (string character))
+            (romacs--insertion-character character)))
+      (if selection (romacs-selection-replace selection)))
     (if (and (< n 2) (fboundp 'undo-auto-amalgamate)) (undo-auto-amalgamate))
     (if (not (characterp character))
         (ding)
-      (if (eq (romacs--internal-self-insert character n) 2)
+      (if (eq (if selection
+                  (let ((overwrite-mode nil) (abbrev-mode nil))
+                    (romacs--internal-self-insert character n))
+                (romacs--internal-self-insert character n))
+              2)
           (setq undo-auto--this-command-amalgamating nil))))
   nil)
 
@@ -269,8 +285,6 @@ Return the runs to change, last first, or t if comparison was abandoned."
                      ((integerp max-costs) (max 0 (min max-costs most-positive-fixnum)))
                      (t (signal 'wrong-type-argument (list 'integerp max-costs))))))
     (romacs--replace-runs beg end source limit (and max-secs (float-time max-secs)))))
-
-(declare-function romacs--check-replacement "prims/insdel.rs" (source))
 
 (defun romacs--apply-replace-runs (runs source inherit)
   "Apply RUNS from SOURCE with INHERIT, leaving hooks to the whole change."
