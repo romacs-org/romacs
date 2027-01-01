@@ -119,6 +119,11 @@
       (let ((modtime (file-attribute-modification-time (file-attributes file))))
         (should (eq (plist-get (romacs-checkpoint-now) :status) 'skipped))
         (should (time-equal-p modtime (file-attribute-modification-time (file-attributes file)))))
+      ;; The same draft still needs a checkpoint if the file disappeared.
+      (delete-file file)
+      (should (eq (plist-get (romacs-checkpoint-now) :status) 'written))
+      (pcase-let ((`(,form . ,blobs) (warm-restart--read file)))
+        (should (equal (aref blobs (plist-get (car (plist-get form :buffers)) :blob)) "first")))
       ;; An edit writes it again.
       (with-current-buffer draft (insert " second"))
       (should (eq (plist-get (romacs-checkpoint-now) :status) 'written))

@@ -456,9 +456,9 @@ all, as SIGNATURE says they are; the ids of those it holds."
 
 ;;;###autoload
 (defun romacs-checkpoint-now (&optional background)
-  "Checkpoint the buffers holding unsaved text now, unless nothing changed.
-Write this session's checkpoint when an unsaved buffer's text changed
-since the last one, delete it when none is left, and do nothing
+  "Checkpoint the buffers holding unsaved text now.
+Write this session's checkpoint when it is missing or the unsaved
+text changed, delete it when none is left, and do nothing
 otherwise.  Return (:status written, cleared or skipped :file FILE
 :buffers COUNT :ids IDS), IDS those of the buffers the checkpoint
 holds.  The status is `failed', which was said, when the disk did not do
@@ -473,7 +473,8 @@ is not waited for."
              (signature (and (plist-get scan :entries) (romacs-checkpoint--keys (plist-get scan :entries))))
              (count (length (plist-get scan :entries))))
         (pcase (romacs-checkpoint--decide signature romacs-checkpoint--last-signature
-                                          (and romacs-checkpoint--file t))
+                                          (and romacs-checkpoint--file
+                                               (file-exists-p romacs-checkpoint--file)))
           ('clear (romacs-checkpoint--clear background)
                   (list :status (cond (romacs-checkpoint--writing 'writing) (romacs-checkpoint--file 'failed) (t 'cleared))
                         :file romacs-checkpoint--file :buffers 0 :ids nil))
