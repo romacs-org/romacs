@@ -476,8 +476,7 @@ Only tags added by hand can be removed."
                  (list id (split-string (read-string "Add tags (space-separated): ") nil t)
                        (and own (split-string (read-string (format "Remove tags (of %s): " (string-join own " "))) nil t))))
                library-ui-mode)
-  (let ((id (plist-get (library--item-or-lose id) :id)))
-    (library-tag id add remove)
+  (let ((id (library-tag id add remove)))
     (library-ui--changed id)
     (library-get id)))
 

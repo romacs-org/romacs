@@ -77,6 +77,21 @@
     (should (equal (library-ui-tests--result-count) '(2)))
     (should (equal (library-ui-tests--selected) "Book 001"))))
 
+(ert-deftest romacs-agent-library-home-path-and-type-case-find-the-same-item ()
+  (romacs-agent-library-tests--catalog
+    (let* ((short "~/Shelf/kidney.pdf") (full (expand-file-name short))
+           (book (romacs-agent-library-tests--answer
+                  "action" "add" "path" full "title" "Kidney" "type" "Paper"))
+           (tagged (romacs-agent-library-tests--answer "action" "tag" "id" short "add" ["study"]))
+           (again (romacs-agent-library-tests--answer "action" "add" "path" short "title" "Another"))
+           (all (romacs-agent-library-tests--answer "action" "search"))
+           (found (romacs-agent-library-tests--answer "action" "search" "query" "type:paper tag:study")))
+      (should (equal (gethash "id" book) (gethash "id" tagged)))
+      (should (equal full (gethash "path" again)))
+      (should (= (gethash "count" all) 1))
+      (should (= (gethash "count" found) 1))
+      (should (equal (gethash "id" book) (gethash "id" (aref (gethash "items" found) 0)))))))
+
 (ert-deftest romacs-agent-library-catalog ()
   "Add and retag a book, then retrieve the hit from a partly unknown query."
   (romacs-agent-library-tests--catalog
