@@ -192,6 +192,7 @@
 Recover it with \\[documents-restore-note]."
   (interactive nil documents-mode)
   (documents--choose-note 'delete "Delete note on page: " (documents-current-page)))
+(put 'documents-delete-note 'romacs-danger t)
 
 ;;;###autoload
 (defun documents-restore-note ()
