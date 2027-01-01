@@ -17,7 +17,7 @@
 //! buffer, and `let` of the two inhibit variables around `format-decode`.
 use super::change::{self, Entered, Resume};
 use super::insdel::with_half;
-use super::{Fault, Leaf, Next, Out, Step, Then, Value, checked_fixnum};
+use super::{Fault, Leaf, Next, Step, Then, Value, checked_fixnum};
 use super::insert_coding_visit::visited;
 use super::write_coding::{need, raw_text_coding_system};
 use crate::forwarded::VisitedModtime;
@@ -644,49 +644,10 @@ fn made_unibyte(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 /// the coding system that decoded it, or None when nothing was read.
 fn decode(cx: &mut Leaf<'_>, r: &[Value]) -> std::result::Result<Option<(Value, Value)>, Fault> {
     if r[BYTES] == Value::NIL || count(r) == 0 { return Ok(None); }
-    // The string decoder reports through last-coding-system-used, which
-    // insert-file-contents sets only once the text is in (fileio.c:5171).
-    let lcsu = cx.intern("last-coding-system-used");
-    let old = cx.variable_or_nil("last-coding-system-used")?;
-    // The text is decoded into a string before any of it goes in, so the
-    // decode quits per pass. The change's hooks have run, as GNU's read,
-    // which quits, runs after them (fileio.c prepare_to_modify_buffer).
-    let decoded = cx.quittable(|cx| decode_bytes(cx, r));
-    cx.store_variable(lcsu, old)?;
-    decoded
-}
-
-fn decode_bytes(cx: &mut Leaf<'_>, r: &[Value]) -> std::result::Result<Option<(Value, Value)>, Fault> {
-    let (bytes, coding) = (cx.file_chunks_into_string(r[BYTES]), r[CODING]);
-    let (spec, attrs) = super::fileio::input_coding(cx, coding)?;
-    let octets = cx.string_view(bytes)?.bytes().to_vec();
-    // detect_coding, then decode_coding_gap's ASCII optimization for a
-    // system that detected nothing: check_ascii's EOL picks the subsidiary.
-    // The string decoder makes the same choices, but no ASCII EOL pick.
-    let eols = cx.vector_get(spec, Value::expect_fixnum(2))?;
-    let mut coding = match cx.coding_detected_system(spec, attrs, &octets)? {
-        Some(found) => found,
-        None => coding,
-    };
-    if coding == r[CODING] && cx.vector_get(attrs, Value::expect_fixnum(3))? != cx.intern("undecided")
-        && cx.kind(eols) == crate::prim::leaf::Kind::Vector
-        && let Some(index) = cx.coding_ascii_eol(&octets, attrs)? {
-        coding = cx.vector_get(eols, checked_fixnum(index)?)?;
-    }
-    let decoded = decode_with(cx, bytes, coding)?;
-    let name = cx.variable_or_nil("last-coding-system-used")?;
-    Ok(Some((decoded, name)))
-}
-
-/// Decode BYTES, naming the selected coding system if its type has no decoder.
-fn decode_with(cx: &mut Leaf<'_>, bytes: Value, coding: Value) -> Out {
-    cx.coding_convert_string(bytes, coding, Value::TRUE, Value::NIL, false).map_err(|fault| {
-        if !fault.is_unsupported_coding() { return fault; }
-        match cx.symbol_name(coding) {
-            Ok(name) => Fault::unsupported(format_args!("insert-file-contents decoding with {name}")),
-            Err(fault) => fault,
-        }
-    })
+    let coding = r[CODING];
+    super::fileio::input_coding(cx, coding)?;
+    let bytes = cx.file_chunks_into_string(r[BYTES]);
+    cx.quittable(|cx| cx.coding_decode_file(bytes, coding)).map(Some)
 }
 
 /// Insert DECODED at point (fileio.c:5105-5137) and signal the change of

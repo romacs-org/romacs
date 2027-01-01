@@ -33,10 +33,9 @@ fn complete_gnu_ert_dependency_closure() {
     assert_eq!(vm.eval_source("(list emacs-major-version emacs-minor-version (with-temp-buffer (insert \"255 250 250\\t\\tsnow\\n248 248 255\\t\\tghost white\\n248 248 255\\t\\tGhostWhite\\n\") (hfy-cmap--parse-buffer (current-buffer))))").unwrap().display().unwrap(), "(32 0 ((\"GhostWhite\" 248 248 255) (\"ghost white\" 248 248 255) (\"snow\" 255 250 250)))");
 }
 
-// Cookie-less files decode as pinned GNU decodes them: detection, then the
-// ISO-2022 codec or raw bytes as eight-bit characters.
+// Cookie-less files keep literal escapes and undecodable octets.
 #[test]
-fn insert_file_contents_decodes_as_gnu() {
+fn insert_file_contents_preserves_escapes_and_raw_bytes() {
     let mut vm = bootstrapped();
     let dir = std::env::temp_dir().join(format!("rt-insert-refuse-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -46,13 +45,11 @@ fn insert_file_contents_decodes_as_gnu() {
     std::fs::write(&latin, b"caf\xe9\n").unwrap();
     let probe = format!("(with-temp-buffer (insert \"keep\") (goto-char 3) (list (cadr (insert-file-contents {:?})) (buffer-substring-no-properties 1 (point-max)) (point) last-coding-system-used (get-text-property 3 'charset)))", latin.to_str().unwrap());
     assert_eq!(vm.eval_source(&probe).unwrap().display().unwrap(), "(5 \"kecafé\\nep\" 3 iso-latin-1-unix iso-8859-1)");
-    // GNU's walk finds iso-2022-7bit, decoded by the ISO-2022 codec; raw
-    // bytes GNU keeps as eight-bit characters land in the buffer the same
-    // way (VM2-RAWTEXT1). Pinned GNU's answers, the file name aside; the
-    // text without properties, as the codec marks the invalid JIS pair
-    // "b\n" with a charset property GNU does not (VM2-CODING-ISO2022-CHARSET).
-    let cases: [(&[u8], &str, &str); 3] = [
-        (b"a\x1b$Bb\n", "3) \"keab\nep\" 3 nil nil t", "3) 3 t t"),
+    // ESC $ B is data unless the file or caller names an ISO-2022 coding.
+    let cases: [(&[u8], &str, &str); 5] = [
+        (b"a\x1b$Bb\n", "6) \"kea\x1b$Bb\nep\" 3 nil nil t", "6) 6 t t"),
+        (b"a\x1b(Bb\r\n", "6) \"kea\x1b(Bb\nep\" 3 nil nil t", "6) 6 t t"),
+        (b"a\x1b(Bb\r", "6) \"kea\x1b(Bb\nep\" 3 nil nil t", "6) 6 t t"),
         (b"\xe9\0\xff\0", "4) \"ke\\351\u{0}\\377\u{0}ep\" 3 nil nil t", "4) 4 t t"),
         (b"\xc3", "1) \"ke\\303ep\" 3 nil nil t", "1) 1 t t"),
     ];

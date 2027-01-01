@@ -821,6 +821,135 @@ or specify any other coding system (and risk losing\n\
     (set-window-configuration window-configuration)
     coding-system))
 
+(defun select-safe-coding-system--no-questions-p ()
+  (or noninteractive inhibit-interaction (bound-and-true-p userlock-inhibit-questions)))
+
+(defun select-safe-coding-system--auto (from to file)
+  "Read the coding cookie for FROM to TO in FILE."
+  (unless (or (stringp from) find-file-literally)
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char from)
+        (let* ((name (or file buffer-file-name "buffer"))
+               (auto (find-auto-coding name (- to from))))
+          (cond
+           ((or (null auto) (coding-system-p (car auto))) (car auto))
+           ((select-safe-coding-system--no-questions-p)
+            (user-error "Invalid coding system %s in %s" (car auto) name))
+           (t
+            (display-warning
+             'mule
+             (format-message "\
+Invalid coding system `%s' is specified
+for the current buffer/file by the %s.
+It is highly recommended to fix it before writing to a file."
+                             (car auto)
+                             (if (eq (cdr auto) :coding) ":coding tag"
+                               (format-message "variable `%s'" (cdr auto))))
+             :warning)
+            (unless (yes-or-no-p "Really proceed with writing? ")
+              (error "Save aborted"))
+            nil)))))))
+
+(defun select-safe-coding-system--defaults (defaults auto)
+  "Pair DEFAULTS with their base codings, respecting AUTO and explicit choices."
+  (let* ((forced (eq (car defaults) t))
+         (choices (mapcar (lambda (x) (cons x (coding-system-base x)))
+                          (if forced (cdr defaults) defaults))))
+    (cond
+     (forced choices)
+     ((and auto (not (memq (coding-system-base auto) '(nil undecided))))
+      (list (cons auto (coding-system-base auto))))
+     (t
+      (dolist (coding (list buffer-file-coding-system
+                            (unless (cdr buffer-file-coding-system-explicit)
+                              (default-value 'buffer-file-coding-system))))
+        (when coding
+          (let ((base (coding-system-base coding)))
+            (unless (or (eq base 'undecided) (rassq base choices))
+              (setq choices (append choices (list (cons coding base))))))))
+      (unless (cdr buffer-file-coding-system-explicit)
+        (let* ((preferred (coding-system-priority-list t))
+               (base (and (coding-system-p preferred) (coding-system-base preferred))))
+          (when (and base (coding-system-get preferred :mime-charset) (not (rassq base choices)))
+            (setq choices (append choices (list (cons preferred base)))))))
+      choices))))
+
+(defun select-safe-coding-system--inherit-eol (choices)
+  "Apply the first known line ending to CHOICES."
+  (when choices
+    (let ((eol (coding-system-eol-type (caar choices))))
+      (dolist (coding (list buffer-file-coding-system (default-value 'buffer-file-coding-system)))
+        (when (and (vectorp eol) coding)
+          (setq eol (coding-system-eol-type coding))))
+      (when (and eol (not (vectorp eol)))
+        (dolist (elt choices)
+          (setcar elt (coding-system-change-eol-conversion (car elt) eol)))))))
+
+(defun select-safe-coding-system--refuse (from to coding)
+  "Report the first character CODING cannot encode between FROM and TO."
+  (let* ((string (and (stringp from) from))
+         (pos (and coding
+                   (if string (unencodable-char-position 0 (length string) coding nil string)
+                     (unencodable-char-position from to coding)))))
+    (if pos
+        (let* ((char (if string (aref string pos) (char-after pos)))
+               (what (cond ((>= char #x3fff80) (format "raw byte #x%02X" (logand char #xff)))
+                           ((or (< char 32) (<= 127 char 159)) (format "U+%04X" char))
+                           (t (format "‘%c’ (U+%04X)" char char)))))
+          (user-error "Coding system %s cannot encode %s at position %d.  Use set-buffer-file-coding-system"
+                      coding what pos))
+      (user-error "No acceptable coding system.  Use set-buffer-file-coding-system"))))
+
+(defun select-safe-coding-system--choose (from to codings defaults accept)
+  "Return the first acceptable safe default or ask for another coding."
+  (let (safe rejected unsafe)
+    (if (eq (car codings) 'undecided)
+        (setq safe (list (caar defaults)))
+      (dolist (elt (nreverse defaults))
+        (cond
+         ((not (memq (cdr elt) codings)) (push (car elt) unsafe))
+         ((and (functionp accept) (not (funcall accept (cdr elt)))) (push (car elt) rejected))
+         (t (push (car elt) safe)))))
+    (or (car safe)
+        (progn
+          (when (select-safe-coding-system--no-questions-p)
+            (select-safe-coding-system--refuse from to (car unsafe)))
+          (when (and (memq 'utf-8 codings) (not (eq 'utf-8 (car codings))))
+            (setq codings (cons 'utf-8 (delq 'utf-8 codings))))
+          (select-safe-coding-system-interactively from to codings unsafe rejected (car codings))))))
+
+(defun select-safe-coding-system--reconcile (coding auto file)
+  "Merge CODING with AUTO and check what reading FILE back would give."
+  (when (and auto (not (and coding (memq (coding-system-type coding) '(0 5)))))
+    (if (not coding)
+        (setq coding auto)
+      (let ((eol (coding-system-eol-type coding))
+            (other (coding-system-eol-type auto)))
+        (cond ((eq (coding-system-base coding) 'undecided)
+               (setq coding (coding-system-change-text-conversion coding auto)))
+              ((eq (coding-system-base auto) 'undecided)
+               (setq auto (coding-system-change-text-conversion auto coding))))
+        (cond ((and (vectorp eol) (not (vectorp other)))
+               (setq coding (coding-system-change-eol-conversion coding other)))
+              ((and (vectorp other) (not (vectorp eol)))
+               (setq auto (coding-system-change-eol-conversion auto eol))))))
+    (when (and auto (not (auto-coding-alist-lookup (or file buffer-file-name "")))
+               (not (coding-system-equal coding auto))
+               ;; coding-system-equal barfs on 'charset'.
+               (or (eq (coding-system-type auto) 'charset)
+                   (eq (coding-system-type coding) 'charset)
+                   (not (coding-system-equal (coding-system-type auto) (coding-system-type coding)))))
+      (when (select-safe-coding-system--no-questions-p)
+        (user-error "Selected encoding %s disagrees with coding cookie %s" coding auto))
+      (unless (yes-or-no-p
+               (format "Selected encoding %s disagrees with \
+%s specified by file contents.  Really save (else edit coding cookies \
+and try again)? " coding auto))
+        (error "Save aborted"))))
+  coding)
+
 (defun select-safe-coding-system (from to &optional default-coding-system
 				       accept-default-p file)
   "Ask a user to select a safe coding system from candidates.
@@ -862,211 +991,27 @@ overrides ACCEPT-DEFAULT-P.
 
 Kludgy feature: if FROM is a string, the string is the target text,
 and TO is ignored."
-  (setq default-coding-system (ensure-list default-coding-system))
-
-  (let ((no-other-defaults nil)
-	auto-cs)
-    (unless (or (stringp from) find-file-literally)
-      ;; Find an auto-coding that is specified for the current
-      ;; buffer and file from the region FROM and TO.
-      (save-excursion
-	(save-restriction
-	  (widen)
-	  (goto-char from)
-	  (setq auto-cs (find-auto-coding (or file buffer-file-name "")
-					  (- to from)))
-	  (if auto-cs
-	      (if (coding-system-p (car auto-cs))
-		  (setq auto-cs (car auto-cs))
-		(display-warning
-		 'mule
-		 (format-message "\
-Invalid coding system `%s' is specified
-for the current buffer/file by the %s.
-It is highly recommended to fix it before writing to a file."
-			 (car auto-cs)
-			 (if (eq (cdr auto-cs) :coding) ":coding tag"
-			   (format-message "variable `%s'" (cdr auto-cs))))
-		 :warning)
-		(or (yes-or-no-p "Really proceed with writing? ")
-		    (error "Save aborted"))
-		(setq auto-cs nil))))))
-
-    (if (eq (car default-coding-system) t)
-	(setq no-other-defaults t
-	      default-coding-system (cdr default-coding-system)))
-
-    ;; Change elements of the list to (coding . base-coding).
-    (setq default-coding-system
-          (mapcar (lambda (x) (cons x (coding-system-base x)))
-		  default-coding-system))
-
-    (if (and auto-cs (not no-other-defaults))
-	;; If the file has a coding cookie, use it regardless of any
-	;; other setting.
-	(let ((base (coding-system-base auto-cs)))
-	  (unless (memq base '(nil undecided))
-            ;; For encoding, no-conversion-multibyte is the same as
-            ;; no-conversion.
-            (if (eq base 'no-conversion-multibyte)
-                (setq auto-cs 'no-conversion
-                      base 'no-conversion))
-            (setq default-coding-system (list (cons auto-cs base)))
-            (setq no-other-defaults t))))
-
-    (unless no-other-defaults
-      ;; If buffer-file-coding-system is not nil nor undecided, append it
-      ;; to the defaults.
-      (if buffer-file-coding-system
-	  (let ((base (coding-system-base buffer-file-coding-system)))
-	    (or (eq base 'undecided)
-		(rassq base default-coding-system)
-		(setq default-coding-system
-		      (append default-coding-system
-			      (list (cons buffer-file-coding-system base)))))))
-
-      (unless (and buffer-file-coding-system-explicit
-		   (cdr buffer-file-coding-system-explicit))
-	;; If default buffer-file-coding-system is not nil nor undecided,
-	;; append it to the defaults.
-	(when (default-value 'buffer-file-coding-system)
-          (let ((base (coding-system-base
-                       (default-value 'buffer-file-coding-system))))
-            (or (eq base 'undecided)
-                (rassq base default-coding-system)
-                (setq default-coding-system
-                      (append default-coding-system
-                              (list (cons (default-value
-                                            'buffer-file-coding-system)
-                                          base)))))))
-
-	;; If the most preferred coding system has the property mime-charset,
-	;; append it to the defaults.
-	(let ((preferred (coding-system-priority-list t))
-	      base)
-	  (and (coding-system-p preferred)
-	       (setq base (coding-system-base preferred))
-	       (coding-system-get preferred :mime-charset)
-	       (not (rassq base default-coding-system))
-	       (setq default-coding-system
-		     (append default-coding-system
-			     (list (cons preferred base))))))))
-
-    (if select-safe-coding-system-accept-default-p
-	(setq accept-default-p select-safe-coding-system-accept-default-p))
-
-    ;; Decide the eol-type from the top of the default codings,
-    ;; current buffer-file-coding-system, or default buffer-file-coding-system.
-    (if default-coding-system
-	(let ((default-eol-type (coding-system-eol-type
-				 (caar default-coding-system))))
-	  (if (and (vectorp default-eol-type) buffer-file-coding-system)
-	      (setq default-eol-type (coding-system-eol-type
-				      buffer-file-coding-system)))
-	  (if (and (vectorp default-eol-type)
-                   (default-value 'buffer-file-coding-system))
-	      (setq default-eol-type
-                    (coding-system-eol-type
-                     (default-value 'buffer-file-coding-system))))
-	  (if (and default-eol-type (not (vectorp default-eol-type)))
-	      (dolist (elt default-coding-system)
-		(setcar elt (coding-system-change-eol-conversion
-			     (car elt) default-eol-type))))))
-
-    (let ((codings (find-coding-systems-region from to))
-	  (coding-system nil)
-	  (tick (if (not (stringp from)) (buffer-chars-modified-tick)))
-	  safe rejected unsafe)
-      (if (eq (car codings) 'undecided)
-	  ;; Any coding system is ok.
-	  (setq coding-system (caar default-coding-system))
-	;; Reverse the list so that elements are accumulated in safe,
-	;; rejected, and unsafe in the correct order.
-	(setq default-coding-system (nreverse default-coding-system))
-
-	;; Classify the defaults into safe, rejected, and unsafe.
-	(dolist (elt default-coding-system)
-	  (if (memq (cdr elt) codings)
-	      ;; This is safe.  Is it acceptable?
-	      (if (and (functionp accept-default-p)
-		       (not (funcall accept-default-p (cdr elt))))
-		  ;; No, not acceptable.
-		  (push (car elt) rejected)
-		;; Yes, acceptable.
-		(push (car elt) safe))
-	    ;; This is not safe.
-	    (push (car elt) unsafe)))
-	;; If there are safe ones, the first one is what we want.
-	(if safe
-	    (setq coding-system (car safe))))
-
-      ;; If all the defaults failed, ask a user.
-      (when (not coding-system)
-        ;; If UTF-8 is in CODINGS, but is not its first member, make
-        ;; it the first one, so it is offered as the default.
-        (and (memq 'utf-8 codings) (not (eq 'utf-8 (car codings)))
-             (setq codings (append '(utf-8) (delq 'utf-8 codings))))
-
-	(setq coding-system (select-safe-coding-system-interactively
-			     from to codings unsafe rejected (car codings))))
-
-      ;; Check we're not inconsistent with what `coding:' spec &c would
-      ;; give when file is re-read.
-      ;; But don't do this if we explicitly ignored the cookie
-      ;; by using `find-file-literally'.
-      (when (and auto-cs
-		 (not (and
-		       coding-system
-		       (memq (coding-system-type coding-system) '(0 5)))))
-	;; Merge coding-system and auto-cs as far as possible.
-	(if (not coding-system)
-	    (setq coding-system auto-cs)
-	  (if (not auto-cs)
-	      (setq auto-cs coding-system)
-	    (let ((eol-type-1 (coding-system-eol-type coding-system))
-		  (eol-type-2 (coding-system-eol-type auto-cs)))
-	    (if (eq (coding-system-base coding-system) 'undecided)
-		(setq coding-system (coding-system-change-text-conversion
-				     coding-system auto-cs))
-	      (if (eq (coding-system-base auto-cs) 'undecided)
-		  (setq auto-cs (coding-system-change-text-conversion
-				 auto-cs coding-system))))
-	    (if (vectorp eol-type-1)
-		(or (vectorp eol-type-2)
-		    (setq coding-system (coding-system-change-eol-conversion
-					 coding-system eol-type-2)))
-	      (if (vectorp eol-type-2)
-		  (setq auto-cs (coding-system-change-eol-conversion
-				 auto-cs eol-type-1)))))))
-
-	(if (and auto-cs
-		 ;; Don't barf if writing a compressed file, say.
-		 ;; This check perhaps isn't ideal, but is probably
-		 ;; the best thing to do.
-		 (not (auto-coding-alist-lookup (or file buffer-file-name "")))
-		 (not (coding-system-equal coding-system auto-cs))
-                 ;; coding-system-equal barfs on 'charset'.
-                 (or (equal (coding-system-type auto-cs) 'charset)
-                     (equal (coding-system-type coding-system) 'charset)
-                     (not (coding-system-equal (coding-system-type auto-cs)
-                                               (coding-system-type
-                                                coding-system)))))
-	    (unless (yes-or-no-p
-		     (format "Selected encoding %s disagrees with \
-%s specified by file contents.  Really save (else edit coding cookies \
-and try again)? " coding-system auto-cs))
-	      (error "Save aborted"))))
+  (let* ((defaults (ensure-list default-coding-system))
+         (auto (select-safe-coding-system--auto from to file)))
+    (when (and auto (not (eq (car defaults) t))
+               (eq (coding-system-base auto) 'no-conversion-multibyte))
+      (setq auto 'no-conversion))
+    (setq defaults (select-safe-coding-system--defaults defaults auto))
+    (select-safe-coding-system--inherit-eol defaults)
+    (let* ((accept (or select-safe-coding-system-accept-default-p accept-default-p))
+           (codings (find-coding-systems-region from to))
+           (tick (unless (stringp from) (buffer-chars-modified-tick)))
+           (choice (select-safe-coding-system--choose from to codings defaults accept))
+           (coding (select-safe-coding-system--reconcile choice auto file)))
       (when (and tick (/= tick (buffer-chars-modified-tick)))
-	(error "Canceled because the buffer was modified"))
-      (if (and (eq (coding-system-type coding-system) 'undecided)
-	       (coding-system-get coding-system :prefer-utf-8)
-	       (or (multibyte-string-p from)
-		   (and (number-or-marker-p from)
-			(< (- to from)
-			   (- (position-bytes to) (position-bytes from))))))
-	  (setq coding-system
-		(coding-system-change-text-conversion coding-system 'utf-8)))
-      coding-system)))
+        (error "Canceled because the buffer was modified"))
+      (if (and (eq (coding-system-type coding) 'undecided)
+               (coding-system-get coding :prefer-utf-8)
+               (or (multibyte-string-p from)
+                   (and (number-or-marker-p from)
+                        (< (- to from) (- (position-bytes to) (position-bytes from))))))
+          (coding-system-change-text-conversion coding 'utf-8)
+        coding))))
 
 (setq select-safe-coding-system-function 'select-safe-coding-system)
 

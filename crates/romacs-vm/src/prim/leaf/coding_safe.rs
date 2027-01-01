@@ -438,7 +438,7 @@ pub(super) fn decode_utf16_tokens(
 /// as DEFAULT, and a line end in MODE as characters. PASS is asked once a
 /// chunk; a stopped pass is thrown away whole.
 pub(super) fn encode_utf16_tokens(tokens: &[coding::CodingToken], (big, default, bom): (bool, u32, bool), mode: usize,
-                                  bytes: &mut Vec<u8>, pass: &mut coding::Pass) {
+                                  bytes: &mut Vec<u8>, pass: &mut coding::Pass) -> Result<(), Fault> {
     let mut emit = |u: u32| {
         let [_, _, high, low] = u.to_be_bytes();
         bytes.extend(if big { [high, low] } else { [low, high] });
@@ -448,8 +448,10 @@ pub(super) fn encode_utf16_tokens(tokens: &[coding::CodingToken], (big, default,
         for &token in chunk {
             let c = match token {
                 coding::CodingToken::Byte(b) if b < 128 => u32::from(b),
-                coding::CodingToken::Byte(_) => default,
-                coding::CodingToken::Character(c) if c > 0x10_FF_FF => default,
+                coding::CodingToken::Byte(_) | coding::CodingToken::Character(0x11_0000..) => {
+                    pass.may_substitute(token.character())?;
+                    default
+                }
                 coding::CodingToken::Character(c) => c,
             };
             if c == u32::from(b'\n') && mode != 0 {
@@ -462,8 +464,9 @@ pub(super) fn encode_utf16_tokens(tokens: &[coding::CodingToken], (big, default,
                 emit((c & 0x3FF) + 0xDC00);
             }
         }
-        if !pass.check() { return; }
+        if !pass.check() { break; }
     }
+    Ok(())
 }
 
 /// Visit multibyte characters and return their width
@@ -556,7 +559,7 @@ mod stream_tests {
         assert_eq!((decoded.len(), pass.check()), (coding::CHUNK / 2, false));
         let mut pass = coding::Pass::new(NativeStop::with_test_signal(signal));
         let mut encoded = Vec::new();
-        encode_utf16_tokens(&tokens, (false, 32, false), 0, &mut encoded, &mut pass);
+        assert!(encode_utf16_tokens(&tokens, (false, 32, false), 0, &mut encoded, &mut pass).is_ok());
         assert_eq!((encoded.len(), pass.check()), (2 * coding::CHUNK, false));
     }
 

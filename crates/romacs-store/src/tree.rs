@@ -6,6 +6,7 @@
 
 mod cover;
 mod map;
+mod slice;
 #[cfg(test)]
 mod tests;
 
