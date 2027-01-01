@@ -3,8 +3,9 @@ use super::{Fault, Leaf, Next, Step, Value, checked_fixnum};
 use super::file_error::file_errno;
 use super::insert_coding::{
     CODING, EMPTY_UNDO, ERRNO, HANDLER, INSERTED, MODTIME, ORIG, VAL, VISIT,
-    cached_closure_then, count, has, modtime_of, restore_point, spread_point,
+    cached_closure_then, count, has, modtime_of,
 };
+use super::insert_replace::{restore_point, spread_point};
 
 pub(super) fn visited(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     spread_point(cx, &mut r)?;

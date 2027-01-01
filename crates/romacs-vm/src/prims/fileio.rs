@@ -150,7 +150,7 @@ fn file_offsets_require_a_whole_nonnegative_signed_offset() {
 // otherwise; insert_coding.rs follows both orders, so this reads first in
 // either case and records where its `set-auto-coding-function' tail sample
 // would start.
-// REPLACE of a non-empty accessible region is insert_coding.rs's.
+// REPLACE of a non-empty accessible region is insert_replace.rs's.
 defsubr! { name = "insert-file-contents", gnu = "fileio.c:4057", effect = Global,
 fn insert_file_contents(cx, filename: Value; optional visit: Value, beg: Value, end: Value,
                         replace: Value) -> Next {
