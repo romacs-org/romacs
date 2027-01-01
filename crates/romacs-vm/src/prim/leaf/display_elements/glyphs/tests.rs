@@ -109,3 +109,26 @@ fn a_table_of_an_ellipsis_alone_costs_the_text_nothing() {
     assert!(crate::prim::RUN_CHARS.get() - before > 10);
     assert_eq!(vm.eval_source("(romacs-insert-rows [[\"x\"]] [[0]])").unwrap().as_integer().unwrap(), 1);
 }
+
+#[test]
+fn plain_glyph_scan_polls_under_a_local_ellipsis_table() {
+    use romacs_layout_input::cancel;
+
+    let mut vm = Vm::new();
+    let len = 2 * crate::quit::POLL_STEPS as usize;
+    vm.eval_source(&format!("(progn
+        (put 'display-table 'char-table-extra-slots 18)
+        (setq standard-display-table (make-char-table 'display-table))
+        (aset standard-display-table ?a [?A])
+        (set (make-local-variable 'buffer-display-table) (make-char-table 'display-table))
+        (set-char-table-extra-slot buffer-display-table 4 [?~])
+        (insert (make-string {len} ?a)))")).unwrap();
+    let window = vm.selected_window_value().unwrap();
+    // The local table masks the standard mapping. Cancel at the second poll.
+    let first = std::cell::Cell::new(true);
+    let (result, polls) = crate::quit::query_polls::count(None, || {
+        cancel::with_probe(move || !first.replace(false), || vm.window_text_kept(window, 0, Some(0..len), false, None))
+    });
+    assert_eq!(result.err().as_deref(), Some(cancel::STOPPED));
+    assert_eq!(polls, 2);
+}
