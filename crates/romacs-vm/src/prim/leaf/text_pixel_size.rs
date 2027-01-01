@@ -241,6 +241,7 @@ impl Leaf<'_> {
     }
 
     /// Read display settings in the buffer that supplied SPANS.
+    /// PLAIN_LEN is as `text_shows_glyphs` has it.
     pub(crate) fn buffer_text_shows_glyphs(&mut self, buffer: Value, spans: &[std::ops::Range<usize>], plain_len: Option<usize>) -> std::result::Result<bool, Fault> {
         self.vm.require_live_buffer(buffer).map_err(Fault::Error)?;
         self.vm.mirror_shown(buffer).map_err(Fault::Error)?;
