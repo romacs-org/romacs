@@ -5,6 +5,7 @@ use super::casing::char_offsets;
 use super::charset::character;
 use super::{Fault, Leaf, Value};
 use crate::coordinates::{ByteOffset, CharOffset};
+use crate::insdel::integer_octet;
 use crate::lstring::BYTE8_OFFSET;
 use romacs_store::{Piece, Slice};
 
@@ -24,28 +25,27 @@ pub struct SubstPlan {
 impl Leaf<'_> {
     /// `validate_region` and the characters' checks, then the `(pos, byte)`
     /// hits of START..END holding FROM, the prebuilt replacement piece, and END.
+    /// A unibyte buffer takes only octets, refused even where nothing matches.
     pub fn subst_char_hits(&mut self, start: Value, end: Value, from: Value, to: Value) -> std::result::Result<(Option<SubstPlan>, i64), Fault> {
         let (lo, hi) = self.validate_region(start, end)?;
         let (from_c, to_c) = (character(from)?, character(to)?);
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         let multibyte = self.vm.text_at(index).map_err(Fault::Error)?.multibyte();
         let mut encoded = [0; 5];
-        let width = if multibyte {
+        let (needle, width) = if multibyte {
             let from_len = crate::lstring::char_string(from_c, &mut [0; 5]);
             let to_len = crate::lstring::char_string(to_c, &mut encoded);
             if from_len != to_len {
                 return Err(Fault::Error("Characters in \u{2018}subst-char-in-region\u{2019} have different byte-lengths".into()));
             }
-            to_len
+            (from_c, to_len)
         } else {
-            encoded[0] = to_c.to_le_bytes()[0];
-            1
+            let byte = integer_octet(from_c).map_err(Fault::Error)?;
+            encoded[0] = integer_octet(to_c).map_err(Fault::Error)?;
+            (u32::from(byte), 1)
         };
         let span = char_offsets(lo, hi)?;
-        // A unibyte buffer compares bytes: FROMCHAR's low octet, as GNU's
-        // `fromstr[0] = fromc'.
-        let from_c = if multibyte { from_c } else { from_c & 0xff };
-        let hits = self.find_subst_hits(index, lo, span, from_c, multibyte)?;
+        let hits = self.find_subst_hits(index, lo, span, needle, multibyte)?;
         let (Some(&(_, first_byte)), Some(&(_, last_byte))) = (hits.first(), hits.last()) else {
             return Ok((None, hi));
         };
@@ -338,15 +338,71 @@ mod tests {
     use crate::Vm;
 
     #[test]
-    fn unibyte_substitution_uses_both_low_octets() -> crate::Result<()> {
+    fn unibyte_substitution_checks_both_octets_before_any_change() -> crate::Result<()> {
         let mut vm = Vm::new();
         vm.install_lisp_prelude()?;
-        let result = vm.eval_source("
-            (set-buffer-multibyte nil)
-            (insert (unibyte-string 128 97 128))
-            (subst-char-in-region 4 1 384 511)
-            (buffer-string)")?;
-        assert_eq!(result.bytes()?, &[255, 97, 255]);
+        for args in ["384 255", "128 511", "128 ?α", "98 ?α", "384 511", "384 255 t", "128 ?α t"] {
+            let form = format!("
+                (with-temp-buffer
+                  (set-buffer-multibyte nil)
+                  (setq buffer-undo-list nil)
+                  (insert (unibyte-string 128 97 128))
+                  (goto-char 2)
+                  (let ((calls 0) (tick (buffer-modified-tick)) (undo buffer-undo-list))
+                    (set (make-local-variable 'before-change-functions)
+                         (list (lambda (_a _b) (setq calls (1+ calls)))))
+                    (set (make-local-variable 'after-change-functions)
+                         (list (lambda (_a _b _n) (setq calls (1+ calls)))))
+                    (list (condition-case err (subst-char-in-region 4 1 {args})
+                            (error (car (cdr err))))
+                          calls (eq undo buffer-undo-list) (= tick (buffer-modified-tick))
+                          (point) (append (buffer-string) nil))))");
+            let got = vm.eval_source(&form)?.display()?;
+            assert!(got.contains("encode-coding-string") && got.ends_with(" 0 t t 2 (128 97 128))"), "{args}: {got}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unibyte_substitution_accepts_octets_and_byte8() -> crate::Result<()> {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude()?;
+        let got = vm.eval_source("
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (insert (unibyte-string 128 97 128))
+              (setq buffer-undo-list nil)
+              (subst-char-in-region 4 1 128 255)
+              (let ((changed (append (buffer-string) nil)) (undo buffer-undo-list))
+                (set-buffer-modified-p nil)
+                (subst-char-in-region 2 1 #x3fffff #x3fff80 t)
+                (list changed (consp undo) (eq undo buffer-undo-list) (buffer-modified-p)
+                      (append (buffer-string) nil))))")?;
+        assert_eq!(got.display()?, "((255 97 255) t t nil (128 97 255))");
+        Ok(())
+    }
+
+    /// The hook leaves the bytes 195 131, so 195 still matches: the rescan
+    /// refuses a wide TOCHAR and writes an octet as one byte, not as `ÿ`.
+    #[test]
+    fn substitution_rechecks_octets_when_a_hook_changes_the_buffer_encoding() -> crate::Result<()> {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude()?;
+        for (to, refused, state) in [("?α", true, " t (195 131))"), ("255", false, " nil (255 131))")] {
+            let form = format!(r#"
+                (with-temp-buffer
+                  (insert "Ã")
+                  (let (tick)
+                    (set (make-local-variable 'before-change-functions)
+                         (list (lambda (_a _b)
+                                 (set-buffer-multibyte nil)
+                                 (setq tick (buffer-modified-tick)))))
+                    (list (condition-case err (subst-char-in-region 1 2 195 {to})
+                            (error (car (cdr err))))
+                          (= tick (buffer-modified-tick)) (append (buffer-string) nil))))"#);
+            let got = vm.eval_source(&form)?.display()?;
+            assert!(got.contains("encode-coding-string") == refused && got.ends_with(state), "{to}: {got}");
+        }
         Ok(())
     }
 
@@ -359,6 +415,7 @@ mod tests {
             "(translate-region-internal 0 1 nil)",
             "(subst-char-in-region 400000000000000000000000 1 ?x ?y)",
             "(translate-region-internal 400000000000000000000000 1 nil)",
+            "(with-temp-buffer (set-buffer-multibyte nil) (subst-char-in-region 0 1 384 511))",
         ] {
             let check = format!("(condition-case nil {form} (args-out-of-range t))");
             assert!(vm.eval_source(&check)?.is_t(), "{form}");
