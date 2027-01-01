@@ -231,16 +231,17 @@ fn macro_length(vm: &mut Vm, macro_: Value) -> usize {
     }
 }
 
-/// The executing macro's next event; a string's 0x80 bit is meta.
+/// The executing macro's next event, a string's as a key sequence reads it
+/// (`string_event`).
 fn macro_event(vm: &mut Vm, at: usize) -> Done<Value> {
     let macro_ = var(vm, Known::ExecutingKbdMacro);
     let index = var(vm, Known::ExecutingKbdMacroIndex).integer_value().unwrap_or(0);
     let i = usize::try_from(index).unwrap_or(0);
     let cx = Leaf::new(vm);
     let event = if matches!(cx.kind(macro_), Kind::String | Kind::Bytes) {
-        let c = super::byte_char(i64::from(cx.string_char(macro_, i).ok().flatten().unwrap_or(0)));
-        let c = if c & 0x80 != 0 && c <= 0xff { 0x800_0000 | (c & 0x7f) } else { c };
-        Value::integer(c).unwrap_or(Value::NIL)
+        let multibyte = cx.string_shape(macro_).is_ok_and(|(_, multibyte)| multibyte);
+        let c = cx.string_char(macro_, i).ok().flatten().unwrap_or(0);
+        Value::integer(crate::keymap::string_event(c, multibyte)).unwrap_or(Value::NIL)
     } else {
         cx.vector_get(macro_, Value::integer(index).unwrap_or(Value::NIL)).map_err(|fault| signal(vm, fault))?
     };
