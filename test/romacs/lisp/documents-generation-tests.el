@@ -467,6 +467,12 @@
             (cl-letf (((symbol-function 'yes-or-no-p)
                        (lambda (&rest _) (documents-tests--pdf file t) (revert-buffer t t) t)))
               (should-error (documents-save-copy target) :type 'document-error))
+            (setq documents--generation (documents-make-generation file))
+            (cl-letf (((symbol-function 'yes-or-no-p)
+                       (lambda (&rest _) (delete-file (documents--file)) t)))
+              (let ((private (documents--file))
+                    (err (should-error (documents-save-copy target) :type 'document-error)))
+                (should-not (string-search private (error-message-string err)))))
             (should (equal "original" (with-temp-buffer (insert-file-contents target) (buffer-string)))))
         (kill-buffer buffer)))))
 

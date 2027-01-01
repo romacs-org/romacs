@@ -117,7 +117,10 @@ Each query leases the file. A changed or closed view invalidates the reader."
 
 (defun documents-reader-file (reader)
   "Where the bytes of READER's edition are now."
-  (plist-get (documents-reader-generation reader) :file))
+  (let ((generation (documents-reader-generation reader)))
+    (when (documents--missing-p generation)
+      (signal 'document-error '("PDF cache cleared during this operation. Try again.")))
+    (plist-get generation :file)))
 
 (defun documents-check-reader (reader)
   "Signal a document error if READER no longer names the same edition."
