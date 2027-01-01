@@ -236,8 +236,8 @@ fn accepted<T>(incoming: impl Iterator<Item = std::io::Result<T>>) -> impl Itera
 }
 
 pub(super) fn serve(socket: &Path, service: &Path, page: Option<&Path>) -> Result<(), String> {
+    let file = allowlist_file()?;
     let (listener, _lock) = listen(socket)?;
-    let file = allowlist_file();
     for stream in accepted(listener.incoming()) {
         // Read anew for each caller: an edited allowlist counts at once.
         // One that cannot be read allows no one.
