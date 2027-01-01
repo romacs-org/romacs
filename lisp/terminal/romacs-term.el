@@ -654,11 +654,14 @@ followed by `romacs-term--mode-line-cue-function''s text."
         (t "*romacs-term*")))
 
 (defun romacs-term--retire (buffer)
-  "Kill exited terminal BUFFER to make way for a fresh session."
+  "Kill exited terminal BUFFER to make way for a fresh session.
+Signal a `user-error' when a hook such as `emacs-lock-mode's refuses the kill."
   (when buffer
     (unless (eq (buffer-local-value 'major-mode buffer) 'romacs-term-mode)
       (signal 'user-error (list (format "Buffer %s is not a terminal" (buffer-name buffer)))))
-    (kill-buffer buffer)))
+    (unless (kill-buffer buffer)
+      (user-error "Terminal %s refused to be killed: unlock it or open a new terminal buffer"
+                  (buffer-name buffer)))))
 
 (defun romacs-term--running-buffer (name)
   "Return buffer NAME if it exists and owns a running terminal."
