@@ -232,7 +232,7 @@ pub(super) fn retire_selected(paints: Paints<'_>, live: &mut Presentation, previ
                     "render_semantics":"renderer-successful-submit-not-compositor-present"}));
             }
             retired = true;
-        } else if let Some((undrawn, waited)) = live.stall_warning(crate::presentation::render_stall()) {
+        } else if let Some((undrawn, waited)) = live.stall_warning(crate::presentation::render_stall(), std::time::Instant::now()) {
             // A window the compositor does not draw (another workspace,
             // minimized) gets no frame callbacks; its paint renders when
             // it shows. Editing goes on, its paints coalesced meanwhile.

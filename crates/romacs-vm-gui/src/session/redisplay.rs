@@ -136,7 +136,7 @@ impl CommandLoop<'_> {
         // A timer may read input (`read-event' with a timeout, a
         // prompt) as a command may, so it gets the same handoff.
         let auto_save = retired || self.view.presentation.in_flight().is_none()
-            || self.view.presentation.stalled(presentation::render_stall());
+            || self.view.presentation.stalled(presentation::render_stall(), Instant::now());
         let seen = self.looks.seen(sender, &host.borrow());
         let lent = self.view.lend();
         // Timers run non-command Lisp: the first C-g queues as an
@@ -202,7 +202,7 @@ impl CommandLoop<'_> {
         if crate::termination_pending() || vm.debug_event_waiting() { return None; }
         if vm.take_quit_key() { host.borrow_mut().enqueue(quit::quit_key(vm.selected_root_id())); return None; }
         // A live image's pass steps here first, while nothing else is due.
-        let next = timers::sooner(self.view.presentation.wait(presentation::render_stall()), delay);
+        let next = timers::sooner(self.view.presentation.wait(presentation::render_stall(), Instant::now()), delay);
         let next = timers::sooner(next, host.borrow().discard_wait());
         let turn = self.waits.deadline().map(|deadline| deadline.saturating_duration_since(Instant::now()));
         match live_image::wait(vm, sender.input(), &self.session.native_ready, timers::sooner(next, turn), &processes) {
