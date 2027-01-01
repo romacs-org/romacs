@@ -5,7 +5,7 @@
 mod effect;
 pub(crate) mod registry;
 
-use crate::{Primitive, Result, Value, Vm, char_table, data::Object, prim, prim_call::Kernel, tails::TailEnd};
+use crate::{Primitive, Result, Value, Vm, char_table, data::Object, prim, prim_call::Kernel};
 use Primitive as Op;
 use std::cmp::Ordering;
 
@@ -23,11 +23,11 @@ impl Primitive {
             Op::Add => Vm::add_primitive,
             Op::Sub | Op::Mul | Op::Div | Op::Abs | Op::Less | Op::Equal | Op::Inc | Op::Dec => Vm::numeric_primitive,
             Op::Vector | Op::Aref | Op::Aset => Vm::data_primitive,
-            Op::Car | Op::Cdr | Op::Null | Op::Eq | Op::Memq | Op::Assq | Op::Nth | Op::Setcar | Op::Setcdr => Vm::traversal_primitive,
+            Op::Car | Op::Cdr | Op::Null | Op::Eq | Op::Memq | Op::Assq | Op::Nth | Op::Setcar | Op::Setcdr => Vm::traversal_primitive::<ENGINE>,
             Op::Cons => cons,
-            Op::Length => length,
+            Op::Length => length::<ENGINE>,
             Op::Consp | Op::CarSafe | Op::Symbolp | Op::Integerp | Op::Fixnump => Vm::surface_primitive,
-            Op::List | Op::Member | Op::Stringp | Op::Boundp | Op::Defalias | Op::Fset => Vm::bootstrap_primitive,
+            Op::List | Op::Member | Op::Stringp | Op::Boundp | Op::Defalias | Op::Fset => Vm::bootstrap_primitive::<ENGINE>,
             // Only the image ordinals remain. Each public name resolves to a generated primitive or to Lisp.
             Op::BareSymbol | Op::Nconc | Op::Message | Op::ExpandFileName | Op::FileDirectoryP
             | Op::LookupKey | Op::InsertInherit | Op::Widen | Op::HashTableKeys | Op::HashTableValues
@@ -132,15 +132,26 @@ fn cons(vm: &mut Vm, _: Op, start: usize, n: usize) -> Result<Value> {
     Ok(vm.alloc_cons(vm.mutator.stack[start], vm.mutator.stack[start + 1]))
 }
 
-fn length(vm: &mut Vm, _: Op, start: usize, n: usize) -> Result<Value> {
+fn list_length_polled<const ENGINE: bool>(vm: &mut Vm, list: Value) -> Result<usize> {
+    let mut tail = list;
+    let mut walk = crate::tails::TailWalk::new(list);
+    let mut count = 0usize;
+    while let Some((_, next)) = vm.cons_pair_if(tail) {
+        count += 1;
+        tail = next;
+        let steps = walk.checked_step(tail).map_err(|_| "circular list")?;
+        if crate::tails::tail_poll_due(steps) {
+            vm.kernel_poll::<ENGINE>()?;
+        }
+    }
+    if tail == Value::NIL { Ok(count) } else { Err("list required".into()) }
+}
+
+fn length<const ENGINE: bool>(vm: &mut Vm, _: Op, start: usize, n: usize) -> Result<Value> {
     if n != 1 { return Err("wrong primitive arity".into()); }
     let value = vm.mutator.stack[start];
     let len = if value.tag_is(3) {
-        match vm.gnu_tails(value) {
-            TailEnd::Proper(len) => len,
-            TailEnd::Dotted(_) => return Err("list required".into()),
-            TailEnd::Circular(_) => return Err("circular list".into()),
-        }
+        list_length_polled::<ENGINE>(vm, value)?
     } else {
         vm.non_cons_length(value).map_err(|fault| match fault {
             prim::Fault::Error(msg) => msg,
@@ -170,5 +181,38 @@ impl Vm {
             },
             _ => Err(prim::Fault::Wrong("sequencep", value)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Op, Value, Vm};
+    use crate::quit::QuitSignal;
+    use std::sync::Arc;
+
+    #[test]
+    fn length_polls_in_engine_scope_and_completes_outside_quit_scope() {
+        let mut vm = Vm::new();
+        let signal = Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let list = vm.eval_source_raw("(make-list 10000 'a)").unwrap();
+        let call = |vm: &mut Vm, engine: bool| {
+            vm.mutator.stack.enter_kernel(&[list]);
+            let res = if engine {
+                Op::Length.kernel::<true>()(vm, Op::Length, 0, 1)
+            } else {
+                vm.primitive(Op::Length, 0, 1)
+            };
+            vm.mutator.stack.leave_kernel();
+            res
+        };
+        assert!(signal.interrupt());
+        assert_eq!(vm.outside_quit_scope(|vm| call(vm, false)), Ok(Value::expect_fixnum(10000)));
+        assert!(signal.due());
+        assert!(vm.take_escape().is_none());
+        assert_eq!(call(&mut vm, true).err().as_deref(), Some(crate::quit::ESCAPED));
+        assert!(!signal.due());
+        assert!(vm.take_escape().is_some());
     }
 }

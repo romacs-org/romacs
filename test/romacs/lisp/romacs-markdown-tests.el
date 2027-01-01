@@ -2,6 +2,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-markdown)
+(require 'romacs-markdown-links)
 
 (defun romacs-markdown-tests--face-at (needle &optional offset)
   "The `face' at the first NEEDLE in the current buffer, OFFSET chars in."
@@ -559,6 +560,55 @@ changes none need not; the text's own tick never moves."
     (let ((rendered (romacs-markdown-plain-string "See **bold** [docs](https://example.org).")))
       (should (equal (substring-no-properties rendered) "See bold [docs](https://example.org)."))
       (should-not (text-property-not-all 0 (length rendered) 'invisible nil rendered)))))
+
+;; Defect: one of the two loses a property, what something else hides, a link's
+;; target or its syntax, or takes the other's hanging lines.
+(ert-deftest romacs-markdown-plain-strings-keep-their-own-properties ()
+  (cl-flet ((check (text plain with-links)
+              (dolist (way `((romacs-markdown-plain-string . ,plain)
+                             (romacs-markdown-plain-string-with-links . ,with-links)))
+                (cl-loop for descriptive in '(t nil) for want in (cdr way)
+                         do (with-temp-buffer
+                              (setq-local romacs-markdown-link-descriptive descriptive)
+                              (let ((got (funcall (car way) text)))
+                                (ert-info ((format "%S %s: %S" (car way) descriptive got))
+                                  (should (equal-including-properties got want)))))))))
+    (check (concat "Δες **τον** [οδηγό](/α) " (propertize "κρυφό" 'invisible 'fold))
+           '(#("Δες τον οδηγό κρυφό" 4 7 (face romacs-markdown-strong) 8 13 (face romacs-markdown-link) 14 19 (invisible fold))
+             #("Δες τον [οδηγό](/α) κρυφό" 4 7 (face romacs-markdown-strong)
+               8 9 (face (romacs-markdown-markup romacs-markdown-link)) 9 14 (face romacs-markdown-link)
+               14 19 (face (romacs-markdown-url romacs-markdown-link)) 20 25 (invisible fold)))
+           '(#("Δες τον οδηγό κρυφό" 4 7 (face romacs-markdown-strong)
+               8 13 (face romacs-markdown-link romacs-markdown-link-target ("οδηγό" . "/α")) 14 19 (invisible fold))
+             #("Δες τον [οδηγό](/α) κρυφό" 4 7 (face romacs-markdown-strong)
+               8 9 (face (romacs-markdown-markup romacs-markdown-link) romacs-markdown-link-target ("οδηγό" . "/α"))
+               9 14 (face romacs-markdown-link romacs-markdown-link-target ("οδηγό" . "/α"))
+               14 19 (face (romacs-markdown-url romacs-markdown-link) romacs-markdown-link-target ("οδηγό" . "/α"))
+               20 25 (invisible fold))))
+    ;; Only the first hangs what wraps of an item or a quote.
+    (check "- ένα `x`\n\n> *ναι*\n"
+           (make-list 2 #("- ένα x\n\n> ναι\n" 0 1 (face romacs-markdown-list-marker wrap-prefix "  ") 1 6 (wrap-prefix "  ")
+                          6 7 (face romacs-markdown-code wrap-prefix "  ")
+                          9 10 (face (romacs-markdown-markup romacs-markdown-quote) display "▎" wrap-prefix "▎ ")
+                          10 11 (face romacs-markdown-quote wrap-prefix "▎ ")
+                          11 14 (face (romacs-markdown-emphasis romacs-markdown-quote) wrap-prefix "▎ ")
+                          14 15 (face romacs-markdown-quote)))
+           (make-list 2 #("- ένα x\n\n> ναι\n" 0 1 (face romacs-markdown-list-marker) 6 7 (face romacs-markdown-code)
+                          9 10 (face (romacs-markdown-markup romacs-markdown-quote) display "▎") 10 11 (face romacs-markdown-quote)
+                          11 14 (face (romacs-markdown-emphasis romacs-markdown-quote)) 14 15 (face romacs-markdown-quote))))
+    (let ((code (make-list 2 (propertize "α\n" 'face 'romacs-markdown-code-block 'romacs-block (romacs-ui-code-box 0)
+                                         'line-prefix "  " 'wrap-prefix "  "))))
+      (check "```\nα\n```\n" code code))))
+
+;; Defect: what stands after the end asked for is read, or its links show.
+(ert-deftest romacs-markdown-visible-string-stops-at-its-end ()
+  (dolist (case '((t 6 "α β") (t 8 "α β") (nil 6 "α [β]") (nil 8 "α [β](/")))
+    (pcase-let ((`(,descriptive ,end ,want) case))
+      (with-temp-buffer
+        (insert "α [β](/γ) *δ*")
+        (romacs-markdown-fontify-region (point-min) (point-max) nil t)
+        (should (equal (substring-no-properties (romacs-markdown--visible-string end descriptive)) want))
+        (should (eq (get-text-property end 'invisible) 'romacs-markdown-link))))))
 
 (ert-deftest romacs-markdown-fontify-keeps-nested-face-identity ()
   "Single-kind eq coalescing never leaks an earlier face plist into nested kinds."

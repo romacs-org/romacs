@@ -328,6 +328,24 @@ So it is even where Org is told to ignore the region."
   "STRING with HANDLER as its `yank-handler'."
   (propertize string 'yank-handler handler))
 
+(ert-deftest byte-selection-yank-in-text-reads-each-handler-in-turn ()
+  "In a text buffer the first handler can change the next one on the kill."
+  (let ((kill-ring nil)
+        (kill-ring-yank-pointer nil)
+        (interprogram-cut-function nil)
+        (interprogram-paste-function nil)
+        (last-command nil))
+    (with-temp-buffer
+      (should enable-multibyte-characters)
+      (insert (byte-selection-tests--handled
+               "a" (lambda (_)
+                     (put-text-property 1 2 'yank-handler '(insert "LATE") (car kill-ring))
+                     (insert "FIRST")))
+              (byte-selection-tests--handled "b" #'insert "OLD"))
+      (kill-region 1 3)
+      (yank)
+      (should (equal (buffer-string) "FIRSTLATE")))))
+
 (ert-deftest byte-selection-yank-is-refused-first ()
   "A kill that bytes cannot hold changes neither the buffer nor the kill ring.
 Nor does one whose handler inserts what nobody can check."

@@ -25,7 +25,13 @@ CEF scales pages by 1.2^level, so 0.5 is roughly 10% per step."
   "Current zoom percentage of this browser buffer's page.")
 
 (defvar-local romacs-browser--zoom-level nil
-  "Last non-default zoom level requested here, as CEF applied it.")
+  "Zoom level awaiting restore or the last non-default level CEF applied.")
+
+(defun romacs-browser--defer-zoom (level)
+  "Restore a valid saved LEVEL when this buffer's page finishes loading."
+  (when (and (numberp level) (<= -5 level 5))
+    (setq romacs-browser--zoom-level level)
+    (add-hook 'romacs-browser-page-functions #'romacs-browser--restore-zoom nil t)))
 
 (defun romacs-browser--forget-page-zoom ()
   "Discard a dead page's zoom, keeping any pending restore for retry."
