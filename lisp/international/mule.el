@@ -2524,11 +2524,10 @@ This function is intended to be added to `auto-coding-functions'."
           ;; another editor that does not help them get the encoding right.
           ;; Detect the encoding and warn the user if it is detected as
           ;; something other than UTF-8.
-	  ;; A unibyte buffer is a file being visited, which
-	  ;; `prefer-utf-8' settles strictly; else this is a save.
-	  (if enable-multibyte-characters
-	      (xml--undeclared-coding (point-min) size "an encoding attribute to the xml declaration")
-	    'prefer-utf-8))))))
+	  ;; A visit settles what the file is strictly.
+	  (if romacs--visit-decides-coding
+	      'prefer-utf-8
+	    (xml--undeclared-coding (point-min) size "an encoding attribute to the xml declaration")))))))
 
 (defun xml--undeclared-coding (from to advice)
   "Return the coding system detected in the XML text FROM..TO, which names none.

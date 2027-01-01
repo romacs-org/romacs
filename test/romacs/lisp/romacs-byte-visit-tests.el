@@ -46,6 +46,18 @@
   (save-buffer)
   (romacs-byte-visit--get buffer-file-name))
 
+(defun romacs-byte-visit--told (words function)
+  "How many messages holding WORDS a call of FUNCTION shows."
+  (let ((real (symbol-function 'message)) (told 0))
+    (cl-letf (((symbol-function 'message)
+               (lambda (format &rest arguments)
+                 (when format
+                   (let ((text (apply real format arguments)))
+                     (when (string-search words text) (cl-incf told))
+                     text)))))
+      (funcall function))
+    told))
+
 ;;;; Visiting
 
 (ert-deftest romacs-byte-visit-saves-every-other-byte-as-it-was ()
@@ -81,7 +93,49 @@
       (should (eq (coding-system-base buffer-file-coding-system) 'utf-8))
       (should (= (char-before (1- (point-max))) #x3fffe9)))))
 
+(ert-deftest romacs-byte-visit-undeclared-xml-is-strict-in-a-visit-only ()
+  (let ((auto-mode-alist nil) (magic-fallback-mode-alist nil) (bytes "<?xml version=\"1.0\"?>\n<a/>\n"))
+    (dolist (name '("f" "f.xml"))
+      (ert-info (name)
+        (romacs-byte-visit--with name bytes nil
+          (should (eq (coding-system-base buffer-file-coding-system) 'prefer-utf-8))
+          ;; A read that is no visit, into an empty buffer and after text.
+          (dolist (before '("" "text"))
+            (with-temp-buffer
+              (insert before)
+              (insert-file-contents file)
+              (should (eq (coding-system-base last-coding-system-used) 'utf-8))))
+          (goto-char (point-min))
+          (should (eq (set-auto-coding file (buffer-size)) 'utf-8))
+          (should (equal (romacs-byte-visit--save-with "é\n") (concat bytes "\303\251\n")))
+          (should (eq (coding-system-base buffer-file-coding-system) 'utf-8)))))))
+
+(ert-deftest romacs-byte-visit-tells-of-bytes-once ()
+  (let ((auto-mode-alist nil) (words "shown as bytes") (file (make-temp-file "byte-visit-")))
+    (unwind-protect
+        (cl-flet ((visits (bytes asked)
+                    (romacs-byte-visit--put file bytes)
+                    (romacs-byte-visit--told
+                     words (lambda () (let ((coding-system-for-read asked)) (kill-buffer (find-file-noselect file)))))))
+          (should (= (visits "a\0" nil) 1))
+          (should (= (visits "\351" nil) 1))
+          (should (= (visits "a\0" 'no-conversion) 0))
+          (should (= (visits "plain" nil) 0)))
+      (delete-file file))
+    (romacs-byte-visit--with "f" "plain\n" nil
+      (pcase-dolist (`(,bytes ,time ,times) '(("a\0" 1000 1) ("b\0" 2000 0) ("plain\n" 3000 0) ("\351" 4000 1)))
+        (romacs-byte-visit--put file bytes time)
+        (should (= (romacs-byte-visit--told words (lambda () (revert-buffer t t))) times))))))
+
 ;;;; Reverting
+
+(ert-deftest romacs-byte-visit-can-revert-before-any-library-loads ()
+  "Loadup defines what a revert calls, in a batch session too."
+  (should (boundp 'revert-buffer-with-fine-grain-max-seconds))
+  (dolist (function '(revert-buffer-insert-file-contents--default-function revert-buffer-with-fine-grain
+                      romacs-revert-settle-undo romacs-revert-automatically romacs-revert-recorded-coding))
+    (should (fboundp function))
+    (should-not (autoloadp (symbol-function function)))))
 
 (ert-deftest romacs-byte-visit-reverts-between-text-and-bytes ()
   (let ((auto-mode-alist nil))
@@ -91,6 +145,10 @@
                        ("\316\261\n" nil "caf\351\n" nil "caf\351\n" no-conversion)
                        ("a\0\351" nil "\316\261\r\nb\r\n" t "α\nb\n" utf-8)
                        ("" nil "\0" nil "\0" no-conversion)
+                       ("<?xml version=\"1.0\"?>\n" nil "<?xml version=\"1.0\"?>\n\351" nil
+                        "<?xml version=\"1.0\"?>\n\351" no-conversion)
+                       ;; The cookie that made it Latin-1 is gone.
+                       (";; -*- coding: latin-1 -*-\ncaf\351\n" nil "caf\351\n" nil "caf\351\n" no-conversion)
                        ("\351\n" iso-latin-1 "\350\n" t "è\n" iso-latin-1)))
         (ert-info ((format "%s %S to %S" revert before after))
           (romacs-byte-visit--with "f" before asked
@@ -103,6 +161,16 @@
       (romacs-byte-visit--put file "" 1000)
       (revert-buffer t t)
       (should (equal (list enable-multibyte-characters (buffer-string)) '(t ""))))))
+
+(ert-deftest romacs-byte-visit-revert-forgets-a-mark-the-file-lost ()
+  (let ((auto-mode-alist nil) (require-final-newline nil))
+    (dolist (revert '(revert-buffer revert-buffer-with-fine-grain))
+      (ert-info ((symbol-name revert))
+        (romacs-byte-visit--with "f" "\357\273\277abc\n" nil
+          (should (eq (coding-system-base buffer-file-coding-system) 'utf-8-with-signature))
+          (romacs-byte-visit--put file "abc\n" 1000)
+          (funcall revert t t)
+          (should (equal (romacs-byte-visit--save-with "z") "abc\nz")))))))
 
 (ert-deftest romacs-byte-visit-revert-keeps-a-literal-visit ()
   (romacs-byte-visit--with "f" "plain\n" nil
@@ -123,11 +191,16 @@
         (should (= marker 10))
         (romacs-byte-visit--put file "zero\none\ntwo\0" 2000)
         (should-not (revert-buffer-with-fine-grain t t))
-        (should-not enable-multibyte-characters)))))
+        (should-not enable-multibyte-characters)))
+    ;; A file that still names its coding system is no guess.
+    (romacs-byte-visit--with "f" ";; -*- coding: latin-1 -*-\n\351\n" nil
+      (romacs-byte-visit--put file ";; -*- coding: latin-1 -*-\nx\351\n" 1000)
+      (should (revert-buffer-with-fine-grain t t))
+      (should (equal (buffer-string) ";; -*- coding: latin-1 -*-\nxé\n")))))
 
 (ert-deftest romacs-byte-visit-takes-back-its-auto-save ()
   (let ((auto-mode-alist nil))
-    (dolist (how '(revert-buffer recover-this-file))
+    (dolist (how '(revert-buffer revert-buffer-with-fine-grain recover-this-file))
       (pcase-dolist (`(,bytes ,asked . ,state)
                      '(("a\0\316\261\351" nil nil "xa\0\316\261\351" no-conversion)
                        ("\351\n" iso-latin-1 t "xé\n" iso-latin-1)))
@@ -142,7 +215,7 @@
             (cl-letf (((symbol-function 'y-or-n-p) #'always)
                       ((symbol-function 'read-answer) (lambda (&rest _) "yes")))
               (save-window-excursion
-                (if (eq how 'revert-buffer) (revert-buffer nil t) (recover-this-file))))
+                (if (eq how 'recover-this-file) (recover-this-file) (funcall how nil t))))
             (should (equal (romacs-byte-visit--state) state))))))))
 
 (ert-deftest romacs-byte-visit-rereads-bytes-in-another-coding ()
@@ -225,26 +298,51 @@
                      (should (equal (romacs-byte-visit--all) before)))
             (kill-buffer indirect)))))))
 
-(ert-deftest romacs-byte-visit-auto-revert-tells-of-a-refusal-once ()
-  (let ((auto-mode-alist nil) (auto-revert-use-notify nil) (auto-revert-verbose nil) (told 0)
-        (real (symbol-function 'message)))
+(ert-deftest romacs-byte-visit-switch-refuses-part-of-a-buffer-and-read-only-text ()
+  (let ((auto-mode-alist nil))
+    (romacs-byte-visit--with "f" "one\ntwo\n" nil
+      (romacs-byte-visit--put file "a\0\351" 1000)
+      (narrow-to-region 1 5)
+      (let ((before (romacs-byte-visit--all)))
+        (should (string-search "narrowed" (error-message-string (should-error (insert-file-contents file t nil nil t)))))
+        (should (equal (romacs-byte-visit--all) before)))
+      (widen)
+      (setq buffer-read-only t)
+      (let ((before (romacs-byte-visit--all)))
+        (should-error (insert-file-contents file t nil nil t) :type 'buffer-read-only)
+        (should (equal (romacs-byte-visit--all) before))))))
+
+(ert-deftest romacs-byte-visit-auto-revert-waits-out-a-refusal ()
+  "It says so once, and goes on by itself when nothing shares the text."
+  (let ((auto-mode-alist nil) (auto-revert-use-notify nil) (auto-revert-verbose nil))
+    (dolist (watched '(nil t))
+      (ert-info ((format "watched=%s" watched))
+        (romacs-byte-visit--with "f" "\316\261\n" nil
+          (let ((indirect (make-indirect-buffer buffer (generate-new-buffer-name "byte-visit-indirect")))
+                (poll (lambda () (romacs-byte-visit--told "Cannot revert" #'auto-revert-handler))))
+            (unwind-protect
+                (progn
+                  (auto-revert-mode 1)
+                  (romacs-byte-visit--put file "a\0\351" 1000)
+                  ;; A watched file is looked at only after a notification.
+                  (when watched (setq auto-revert-notify-watch-descriptor 'test auto-revert-notify-modified-p t))
+                  (should (equal (list (funcall poll) (funcall poll) (funcall poll)) '(1 0 0)))
+                  (should (equal (buffer-string) "α\n"))
+                  (kill-buffer indirect)
+                  (should (= (funcall poll) 0))
+                  (should (equal (romacs-byte-visit--state) '(nil "a\0\351" no-conversion))))
+              (setq auto-revert-notify-watch-descriptor nil)
+              (when (buffer-live-p indirect) (kill-buffer indirect)))))))
+    ;; Another version of the file that is text fits a shared buffer.
     (romacs-byte-visit--with "f" "\316\261\n" nil
       (let ((indirect (make-indirect-buffer buffer (generate-new-buffer-name "byte-visit-indirect"))))
         (unwind-protect
-            (cl-letf (((symbol-function 'message)
-                       (lambda (format &rest arguments)
-                         (when (and format (string-prefix-p "Cannot revert" format)) (cl-incf told))
-                         (and format (apply real format arguments)))))
+            (progn
               (auto-revert-mode 1)
-              (romacs-byte-visit--put file "a\0\351" 1000)
-              (dotimes (_ 3) (auto-revert-handler))
-              (should (= told 1))
-              (should (equal (buffer-string) "α\n"))
-              ;; Another version of the file is tried, and this one fits.
-              (romacs-byte-visit--put file "\316\262\n" 2000)
-              (auto-revert-handler)
-              (should (equal (buffer-string) "β\n"))
-              (should (= told 1)))
+              (pcase-dolist (`(,bytes ,time ,text) '(("a\0\351" 1000 "α\n") ("\316\262\n" 2000 "β\n")))
+                (romacs-byte-visit--put file bytes time)
+                (auto-revert-handler)
+                (should (equal (buffer-string) text))))
           (kill-buffer indirect))))))
 
 ;;;; Another session
@@ -259,22 +357,52 @@
                           unless (and old (eq key :coding-explicit)) nconc (list key value)))))
       (warm-restart-write))))
 
+(defun romacs-byte-visit--reopen (buffer old unseen now)
+  "Return the buffer that a restart makes of BUFFER, whose file then holds NOW.
+OLD means an image that lacks the coding system asked for, UNSEEN a buffer
+whose modes wait.  NOW nil leaves the file alone."
+  (let* ((file (buffer-file-name buffer)) (dir (file-name-directory file))
+         (warm-restart-directory (concat dir "images/"))
+         (process-environment (cons (concat "XDG_STATE_HOME=" dir) process-environment))
+         (romacs-progress-state nil)
+         (image (romacs-byte-visit--image old)))
+    (with-current-buffer buffer (set-buffer-modified-p nil))
+    (kill-buffer buffer)
+    (when now (romacs-byte-visit--put file now 1000))
+    (let ((warm-restart--defer unseen)) (warm-restart-restore-image image))
+    (let ((restored (get-file-buffer file)))
+      (when unseen (warm-restart--wake restored))
+      restored)))
+
 (defun romacs-byte-visit--restart (bytes asked now old unseen)
   "Restart on a file of BYTES visited with ASKED, which then holds NOW.
-Return the buffer's state and the coding system asked for.  OLD
-means an image that lacks that, UNSEEN a buffer whose modes wait."
+Return the buffer's state and the coding system asked for.  OLD and
+UNSEEN are as in `romacs-byte-visit--reopen'."
   (romacs-byte-visit--with "byte-visit-restart" bytes asked
-    (let* ((warm-restart-directory (concat dir "images/"))
-           (process-environment (cons (concat "XDG_STATE_HOME=" dir) process-environment))
-           (romacs-progress-state nil)
-           (image (romacs-byte-visit--image old)))
-      (kill-buffer buffer)
-      (when now (romacs-byte-visit--put file now 1000))
-      (let ((warm-restart--defer unseen)) (warm-restart-restore-image image))
-      (setq buffer (get-file-buffer file))
-      (when unseen (warm-restart--wake buffer))
-      (with-current-buffer buffer
-        (list (romacs-byte-visit--state) (car buffer-file-coding-system-explicit))))))
+    (setq buffer (romacs-byte-visit--reopen buffer old unseen now))
+    (with-current-buffer buffer
+      (list (romacs-byte-visit--state) (car buffer-file-coding-system-explicit)))))
+
+(ert-deftest romacs-byte-visit-restart-keeps-the-coding-set-to-write ()
+  "`set-buffer-file-coding-system' keeps (READ . WRITE), saved or not."
+  (let ((auto-mode-alist nil))
+    (dolist (unseen '(nil t))
+      (dolist (saved '(nil t))
+        (pcase-dolist (`(,bytes ,asked) '(("caf\303\251\n" nil) ("caf\351\n" iso-latin-1)))
+          (ert-info ((format "unseen=%s saved=%s asked=%s" unseen saved asked))
+            (romacs-byte-visit--with "byte-visit-restart" bytes asked
+              (set-buffer-file-coding-system 'utf-8-dos)
+              (when saved (save-buffer))
+              (let ((explicit (cons (car buffer-file-coding-system-explicit) (cdr buffer-file-coding-system-explicit))))
+                (should (eq (cdr explicit) 'utf-8-dos))
+                (unless saved (should (eq (car explicit) asked)))
+                (setq buffer (romacs-byte-visit--reopen buffer nil unseen nil))
+                (with-current-buffer buffer
+                  (should (equal buffer-file-coding-system-explicit explicit))
+                  (should (eq buffer-file-coding-system 'utf-8-dos))
+                  (should (equal (buffer-string) "café\n"))
+                  (should (eq (buffer-modified-p) (not saved)))
+                  (should (equal (romacs-byte-visit--save-with "z\n") "caf\303\251\r\nz\r\n")))))))))))
 
 (ert-deftest romacs-byte-visit-restart-reads-what-the-file-is-now ()
   (let ((auto-mode-alist nil))

@@ -6,7 +6,8 @@
 ;;; Commentary:
 
 ;; What `revert-buffer' reads a visited file with: the plain reader, and
-;; the delicate one that keeps markers, properties and overlays.
+;; the delicate one that keeps markers, properties and overlays.  files.el
+;; calls it, so loadup loads it next.
 
 ;;; Code:
 
@@ -24,7 +25,6 @@
   "The coding system the user asked to read this file with, or nil."
   (or coding-system-for-read (car buffer-file-coding-system-explicit)))
 
-;;;###autoload
 (defun romacs-revert-auto-save-coding ()
   "The coding system to read this buffer's auto-save file with.
 It holds the buffer's own characters: internal text, or plain bytes."
@@ -44,7 +44,6 @@ A native read switches the buffer itself.  A handler's cannot yet."
         (insert-file-contents file-name visit nil nil 'if-regular))
     (insert-file-contents file-name visit nil nil 'if-regular)))
 
-;;;###autoload
 (defun revert-buffer-insert-file-contents--default-function (file-name auto-save-p)
   "Default function for `revert-buffer-insert-file-contents-function'.
 The function `revert-buffer--default' calls this.
@@ -70,7 +69,6 @@ an auto-save file."
         (unless (or read (null coding))
           (setq buffer-file-coding-system (car coding)))))))
 
-;;;###autoload
 (defun romacs-revert-settle-undo (switched old-time)
   "Drop undo entries that the text just reread has made wrong.
 SWITCHED is non-nil if the buffer went from text to bytes or back: no
@@ -100,11 +98,26 @@ See `replace-region-contents' for more details.")
 
 (defun romacs-revert--same-coding-p (used)
   "Whether USED, which read the file now, is this buffer's coding system.
-What the file leaves open, as plain ASCII does, is no difference."
-  (let ((eol (coding-system-eol-type used)))
-    (and (or (null used) (eq (coding-system-type used) 'undecided)
-             (eq (coding-system-base used) (coding-system-base buffer-file-coding-system)))
-         (or (vectorp eol) (eql eol (coding-system-eol-type buffer-file-coding-system))))))
+Plain ASCII leaves it open.  That is no difference to UTF-8, but it is to
+one the file had named, by a cookie or a byte order mark now gone."
+  (let ((coding buffer-file-coding-system) (eol (coding-system-eol-type used)))
+    (and (if (or (null used) (eq (coding-system-type used) 'undecided))
+             (or (null coding) (memq (coding-system-base coding) '(utf-8 prefer-utf-8 undecided)))
+           (eq (coding-system-base used) (coding-system-base coding)))
+         (or (vectorp eol) (eql eol (coding-system-eol-type coding))))))
+
+(defun romacs-revert--visit-agrees-p (file-name used)
+  "Whether a visit would read FILE-NAME, whose text is here, with USED too.
+A plain read guesses at what is not UTF-8.  A visit does not: it wants the
+coding system asked for, or named by the file."
+  (or coding-system-for-read (null used)
+      (eq (coding-system-type used) 'undecided)
+      (memq (coding-system-base used) '(utf-8 utf-8-with-signature))
+      (when-let* ((set-auto-coding-function)
+                  (named (save-excursion
+                           (goto-char (point-min))
+                           (funcall set-auto-coding-function file-name (buffer-size)))))
+        (eq (coding-system-base named) (coding-system-base used)))))
 
 (defun romacs-revert--replace-delicately (file-name)
   "Replace this text buffer with the text of FILE-NAME, keeping what is equal.
@@ -114,10 +127,11 @@ replaced, or nil, changing nothing, if only a whole read can show the file."
         (coding-system-for-read (romacs-revert--asked-coding)))
     (with-temp-buffer
       (insert-file-contents file-name)
-      (let ((source (current-buffer)) (used last-coding-system-used)
-            (raw (memq 'eight-bit (find-charset-region (point-min) (point-max)))))
+      (let* ((source (current-buffer)) (used last-coding-system-used)
+             (text (and (not (memq 'eight-bit (find-charset-region (point-min) (point-max))))
+                        (romacs-revert--visit-agrees-p file-name used))))
         (with-current-buffer buffer
-          (unless (or raw (not (romacs-revert--same-coding-p used)))
+          (when (and text (romacs-revert--same-coding-p used))
             (save-excursion
               (save-restriction
                 (widen)
@@ -126,7 +140,6 @@ replaced, or nil, changing nothing, if only a whole read can show the file."
                          (point-min) (point-max) source
                          revert-buffer-with-fine-grain-max-seconds)))))))))))
 
-;;;###autoload
 (defun revert-buffer-insert-file-contents-delicately (file-name auto-save-p)
   "Optional function for `revert-buffer-insert-file-contents-function'.
 The function `revert-buffer-with-fine-grain' uses this function by binding
@@ -140,10 +153,10 @@ the number of changes made to the buffer, it uses the value of the variable
 reverting the buffer.  If it fails, it does a delete+insert.  For more details,
 see `replace-region-contents'.
 
-A buffer of bytes, and a file that is now bytes or in another coding
-system, is reread whole by the default function."
+An auto-save file, a buffer of bytes, and a file that is now bytes or in
+another coding system are reread whole by the default function."
   (romacs-revert--check-file file-name)
-  (let ((replaced (and enable-multibyte-characters
+  (let ((replaced (and (not auto-save-p) enable-multibyte-characters
                        (romacs-revert--replace-delicately file-name))))
     (setq romacs-revert--delicately (car replaced))
     (if (not replaced)
@@ -151,7 +164,6 @@ system, is reread whole by the default function."
       (set-buffer-modified-p nil)
       (set-visited-file-modtime))))
 
-;;;###autoload
 (defun revert-buffer-with-fine-grain (&optional ignore-auto noconfirm)
   "Revert buffer preserving markers, overlays, etc.
 This command is an alternative to `revert-buffer' because it tries to be as
@@ -180,28 +192,36 @@ details on the arguments, see `revert-buffer'."
   (when-let* ((buffer-file-name) (attributes (ignore-errors (file-attributes buffer-file-name))))
     (list (file-attribute-modification-time attributes) (file-attribute-size attributes))))
 
-;;;###autoload
-(defun romacs-revert-refused-p ()
-  "Whether `romacs-revert-automatically' failed on the file as it is now."
-  (and romacs-revert--refused (equal romacs-revert--refused (romacs-revert--file-version))))
+(defun romacs-revert--shared-p ()
+  "Whether an indirect buffer shares this buffer's text."
+  (let ((buffer (current-buffer)))
+    (seq-some (lambda (other) (eq (buffer-base-buffer other) buffer)) (buffer-list))))
 
-;;;###autoload
+(defun romacs-revert-refused-p ()
+  "Whether reverting again is no use yet: this version of the file could
+not be reread, and another buffer still shares the text."
+  (and romacs-revert--refused (romacs-revert--shared-p)
+       (equal romacs-revert--refused (romacs-revert--file-version))))
+
 (defun romacs-revert-automatically ()
   "Revert the current buffer, keeping its modes, without asking.
-A deleted file leaves the buffer unchanged (bug#23276).  If the file
-cannot be reread, say why, once for each version of it."
+Return nil if its file is there but cannot be reread, and say why, once
+for each version of it.  A deleted file leaves the buffer unchanged
+\(bug#23276)."
   (condition-case err
       (progn
         (revert-buffer 'ignore-auto 'dont-ask 'preserve-modes)
-        (setq romacs-revert--refused nil))
+        (setq romacs-revert--refused nil)
+        t)
     (error
-     (when-let* ((version (romacs-revert--file-version)))
-       (setq romacs-revert--refused version)
-       (message "Cannot revert `%s': %s" (buffer-name) (error-message-string err))))))
+     (let ((version (romacs-revert--file-version)))
+       (unless (or (null version) (equal version romacs-revert--refused))
+         (setq romacs-revert--refused version)
+         (message "Cannot revert `%s': %s" (buffer-name) (error-message-string err)))
+       (null version)))))
 
 ;;;; Reading again in another session
 
-;;;###autoload
 (defun romacs-revert-recorded-coding (coding)
   "CODING, recorded with a file, if a new visit must be told it, or nil.
 A visit finds Unicode and bytes by itself, and sees when the file has

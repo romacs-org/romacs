@@ -293,12 +293,13 @@ fn auto_coding_work(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
     cached_closure_then(
         cx,
         "romacs--insert-file-contents-auto-coding",
-        "(lambda (romacs--name romacs--n romacs--directory romacs--sample)
+        "(lambda (romacs--name romacs--n romacs--directory romacs--sample romacs--visit)
            (save-current-buffer
              (set-buffer (get-buffer-create \" *code-converting-work*\" t))
              (set (make-local-variable 'default-directory) romacs--directory)
              (romacs--code-converting-work romacs--sample)
-             (funcall set-auto-coding-function romacs--name romacs--n)))",
+             (let ((romacs--visit-decides-coding romacs--visit))
+               (funcall set-auto-coding-function romacs--name romacs--n))))",
         auto_closure,
         r,
     )
@@ -311,7 +312,7 @@ fn auto_closure(cx: &mut Leaf<'_>, closure: Value, saved: &[Value]) -> Next {
     let n = checked_fixnum(cx.string_view(sample)?.bytes().len())?;
     let directory = cx.variable_or_nil("default-directory")?;
     let name = encoded_name(cx, r[ORIG])?;
-    let args = vec![name, n, directory, sample];
+    let args = vec![name, n, directory, sample, r[VISIT]];
     Ok(Step::Call { f: closure, args, then: auto_answered, saved: r })
 }
 
@@ -369,7 +370,8 @@ fn decide_empty(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
         "(lambda (romacs--name romacs--n romacs--orig romacs--visit romacs--beg romacs--end romacs--buffer romacs--data)
            (unwind-protect
                (or (and (> romacs--n 0) set-auto-coding-function
-                        (funcall set-auto-coding-function romacs--name romacs--n))
+                        (let ((romacs--visit-decides-coding romacs--visit))
+                          (funcall set-auto-coding-function romacs--name romacs--n)))
                    (car-safe (find-operation-coding-system 'insert-file-contents romacs--orig
                                                            romacs--visit romacs--beg romacs--end nil)))
              (set-buffer romacs--buffer)

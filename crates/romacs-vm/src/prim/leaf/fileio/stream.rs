@@ -280,6 +280,22 @@ impl Leaf<'_> {
         Ok(Some(ok && scan.finish()))
     }
 
+    /// The first LEN of the file bytes in VALUE, or all of fewer.
+    pub fn file_prefix(&self, value: Value, len: usize) -> std::result::Result<Vec<u8>, Fault> {
+        let mut head = Vec::with_capacity(len);
+        if let Some(data::Object::FileChunks(piece)) = self.vm.object_if(value) {
+            let _ = piece.for_each_raw_slice(|slice| {
+                let missing = len - head.len();
+                head.extend_from_slice(&slice[..slice.len().min(missing)]);
+                if head.len() == len { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+            });
+        } else {
+            let view = self.string_view(value)?;
+            head.extend_from_slice(&view.bytes()[..view.bytes().len().min(len)]);
+        }
+        Ok(head)
+    }
+
     /// Whether the file bytes in VALUE are text, polling quit between chunks.
     /// None when a hook has left multibyte text in their place.
     pub fn file_text(&mut self, value: Value, nul_is_bytes: bool) -> std::result::Result<Option<FileText>, Fault> {
@@ -300,8 +316,8 @@ impl Leaf<'_> {
     fn scan_file_text(&mut self, piece: &romacs_store::Piece, nul_is_bytes: bool) -> std::result::Result<FileText, Fault> {
         let mut scan = FileTextScan::new(nul_is_bytes);
         let mut scanned = 0usize;
+        let mut stop = self.native_stop();
         loop {
-            let stop = self.native_stop();
             let mut at = 0;
             let flow = piece.for_each_raw_slice(|slice| {
                 at += 1;
@@ -312,6 +328,8 @@ impl Leaf<'_> {
             });
             if flow != ControlFlow::Break(false) { return Ok(scan.finish()); }
             self.native_poll()?;
+            // An inhibited quit stays pending, and would stop at every slice.
+            if stop.due() { stop = crate::quit::NativeStop::never(); }
         }
     }
 

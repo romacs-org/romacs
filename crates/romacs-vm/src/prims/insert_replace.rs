@@ -42,6 +42,7 @@ pub(super) fn replace(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
 /// change. Then all the text goes, the empty buffer switches, and the new
 /// text is inserted, each with the hooks of an ordinary change.
 pub(super) fn switch(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
+    // First, so that a refused switch costs no decoding.
     refuse_switch(cx)?;
     let decoded = match decode(cx, &r)? {
         Some(decoded) => decoded,

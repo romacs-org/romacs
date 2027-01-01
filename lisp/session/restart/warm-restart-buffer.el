@@ -147,8 +147,11 @@ FINAL says its text is final, so that modes need not wait for it."
     (unless (memq buffer before)
       (unless (file-remote-p file) (setq warm-restart--made buffer))
       (when (plist-member record :coding-explicit)
-        (with-current-buffer buffer
-          (setq buffer-file-coding-system-explicit (copy-sequence (plist-get record :coding-explicit))))))
+        ;; (READ . WRITE), a copy, as `set-buffer-file-coding-system' changes it.
+        (let ((explicit (plist-get record :coding-explicit)))
+          (with-current-buffer buffer
+            (setq buffer-file-coding-system-explicit
+                  (and explicit (cons (car explicit) (cdr explicit))))))))
     buffer))
 
 (defun warm-restart--apply-common (record)
