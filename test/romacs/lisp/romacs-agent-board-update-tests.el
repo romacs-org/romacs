@@ -755,4 +755,80 @@ state root of its own: a board reads and settles what is on disk too."
       (should (<= reads 1020)))))
 
 (provide 'romacs-agent-board-update-tests)
+;;; A selection through what threads do
+
+(defun romacs-agent-board-update-tests--select (text)
+  (goto-char (point-min))
+  (search-forward text)
+  (push-mark (- (point) (length text)) t t)
+  (should (region-active-p)))
+
+(defun romacs-agent-board-update-tests--copied ()
+  "What M-w copies, or nil when it has nothing to copy."
+  (let ((kill-ring nil) (interprogram-cut-function nil))
+    (ignore-errors (execute-kbd-macro (kbd "M-w")))
+    (and kill-ring (substring-no-properties (car kill-ring)))))
+
+(ert-deftest romacs-agent-board-update-keeps-the-selected-title ()
+  "M-w copies the title selected, another thread having moved, or its own
+time, which its line shows too."
+  (dolist (harness '(codex claude agy))
+    (romacs-agent-board-update-tests--with
+      (let* ((transient-mark-mode t) (real-time (symbol-function 'float-time)) (clock 10000.0)
+             (a (romacs-agent-board-update-tests--add "A" harness 9000))
+             (kept (romacs-agent-board-update-tests--add "Keep this title" harness 9990)))
+        (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (if time (funcall real-time time) clock))))
+          (romacs-agent-board--redraw t)
+          (romacs-agent-board-update-tests--select "this")
+          (setf (romacs-agent-state a) 'running)
+          (romacs-agent--changed a)
+          (romacs-agent-board-update-tests--flush)
+          (should (equal (romacs-agent-board-update-tests--copied) "this"))
+          (setf (romacs-agent-state kept) 'running)
+          (romacs-agent--changed kept)
+          (romacs-agent-board-update-tests--flush)
+          (romacs-agent-board-update-tests--select "Keep this title")
+          (let ((row (buffer-substring-no-properties (car (romacs-list-row-bounds)) (cdr (romacs-list-row-bounds)))))
+            (setq clock 10600.0)
+            ;; All anew, as for another width: a refresh leaves the time to the ticker.
+            (romacs-agent-board--render (current-buffer))
+            (should-not (string-search row (buffer-string))))
+          (should (equal (romacs-agent-board-update-tests--copied) "Keep this title")))))))
+
+(ert-deftest romacs-agent-board-update-drops-a-selection-it-moves-away-from ()
+  "A board on its way to another row, once that is read, takes no selection
+along: M-w would copy all between the two."
+  (romacs-agent-board-update-tests--with
+    (let ((transient-mark-mode t))
+      (romacs-agent-board-update-tests--add "Keep this title" 'claude 10)
+      (romacs-agent-board--redraw t)
+      (romacs-agent-board-update-tests--select "this")
+      (setq romacs-agent-board--wanted '("late" . "Keep this title"))
+      (romacs-agent-board-update-tests--add "late" 'codex 5)
+      (romacs-agent-board--redraw t)
+      (should (equal (plist-get (romacs-list-row) :id) "late"))
+      (should-not (region-active-p))
+      (should-not (romacs-agent-board-update-tests--copied)))))
+
+(ert-deftest romacs-agent-board-update-settled-read-keeps-or-drops-the-selection ()
+  "Settled, read on, goes to its newest thread: a selection in that one
+stays, one in the thread that was first goes."
+  (pcase-dolist (`(,late . ,copied) '((5 . "this") (20)))
+    (romacs-agent-board-update-tests--with
+      (cl-flet ((settled (id time)
+                  (setf (romacs-agent-settled-seq (romacs-agent-board-update-tests--add id 'claude time))
+                        romacs-agent--inactive-settlement)))
+        (let ((transient-mark-mode t))
+          (setq romacs-agent-board--settled t)
+          (settled "Keep this title" 10)
+          (romacs-agent-board--redraw t)
+          (romacs-agent-board-update-tests--select "this")
+          (set-window-start nil (point-min) t)
+          (settled "late" late)
+          (setq romacs-agent-board--unread 'reading)
+          (romacs-agent-board--draw-read)
+          (should (= (length (romacs-agent-board-update-tests--threads)) 2))
+          (should (equal (plist-get (romacs-list-row) :id) (if copied "Keep this title" "late")))
+          (should (equal (romacs-agent-board-update-tests--copied) copied)))))))
+
 ;;; romacs-agent-board-update-tests.el ends here

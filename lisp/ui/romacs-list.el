@@ -9,7 +9,9 @@
 ;; runs, romacs-working.el) and over a line of key hints.  What a row is
 ;; belongs to the mode: a plist with at least :id, which names it across
 ;; redraws, and :kind.  The list owns drawing, point kept on its row across
-;; redraws in every window showing it, row motion past rules, columns fitted
+;; redraws in every window showing it, a selection in the selected one's row
+;; kept on its text or dropped (who moves point after a draw takes and puts it
+;; back too, `romacs-list-selection'), row motion past rules, columns fitted
 ;; to the width, cells asked again every second while their row is live,
 ;; drill-down into a level, and the banner.
 ;;
@@ -185,6 +187,43 @@ multi-line list or when a lost row would leave point past the last row."
             (romacs-list-next 1)
             (unless (romacs-list-row) (romacs-list-previous 1))
             (point))))))
+
+;;; The selection
+
+(defun romacs-list--own-text ()
+  "(START . END) of what point's row says, past the blank lines that open it:
+a row has them or not by where it stands.  Nil off a row."
+  (when-let* ((bounds (romacs-list-row-bounds)))
+    (cons (save-excursion (goto-char (car bounds)) (romacs-list--to-text) (point)) (cdr bounds))))
+
+(defun romacs-list-selection ()
+  "What a redraw keeps of the active region, for `romacs-list-reselect'.
+It is nil without one, else (ID MARK POINT TEXT): the row it is in, where
+in that row its ends are, and its text.  A region across rows, or of a
+list the selected window does not show, gives a list of nil."
+  (when (region-active-p)
+    (pcase-let ((`(,start . ,end) (and (eq (window-buffer) (current-buffer)) (romacs-list--own-text))))
+      (if (and start (<= start (region-beginning)) (< (region-end) end))
+          (list (plist-get (romacs-list-row) :id) (- (mark) start) (- (point) start)
+                (buffer-substring-no-properties (mark) (point)))
+        (list nil)))))
+
+(defun romacs-list-reselect (selection)
+  "Put the region back on SELECTION (`romacs-list-selection'), or drop it.
+Call it once point is on the row it stays on, before `romacs-list-highlight'.
+The region stays if that is its row, with the same text at the same place.
+A mouse drag under way still goes by the place where its button went down."
+  (when (and selection (region-active-p))
+    (pcase-let* ((`(,id ,mark ,point ,text) selection)
+                 (`(,start . ,end) (and id (equal id (plist-get (romacs-list-row) :id)) (romacs-list--own-text))))
+      ;; An empty TEXT is anywhere, so its place has to be in the row too.
+      (if (and start (< (+ start (max mark point)) end)
+               (equal text (buffer-substring-no-properties (+ start mark) (+ start point))))
+          (progn (goto-char (+ start point))
+                 (set-marker (mark-marker) (+ start mark)))
+        ;; M-w copies up to a mark that is not active as well.  What lies
+        ;; between the ends by now is not what was selected: offer it to none.
+        (let ((deactivate-mark 'dont-save)) (set-mark nil))))))
 
 ;;; Columns
 
@@ -439,6 +478,7 @@ slack."
   "Draw ROWS in BUFFER's list, WIDTH columns wide, by default as wide as
 its windows: each window showing it keeps the row at its point and at
 its start, or once drawn first, the row the draw put point on.
+A region selected in the row at point stays on its text, or goes with it.
 With REUSE, keep rows matching by `equal-including-properties' in a
 flat list with unique IDs, no hints and unchanged formatting.  Supply
 fresh rows instead of mutating them."
@@ -450,6 +490,7 @@ fresh rows instead of mutating them."
                             (list window (romacs-list--spot (window-point window))
                                   (romacs-list--spot (window-start window))))
                           windows))
+           (selection (romacs-list-selection))
            (drawn romacs-list-drawn-width))
       (romacs-list-draw rows (or width (romacs-list-columns buffer)) reuse)
       (pcase-dolist (`(,window ,at ,start) spots)
@@ -465,6 +506,7 @@ fresh rows instead of mutating them."
       ;; window showing it, when the selected window does not.
       (when (and romacs-list-multiline windows (not (memq (selected-window) windows)))
         (goto-char (window-point (car windows))))
+      (romacs-list-reselect selection)
       (romacs-list-highlight)
       (when (and windows (not romacs-list--ticker)
                  (text-property-not-all (point-min) (point-max) 'romacs-list-live nil))

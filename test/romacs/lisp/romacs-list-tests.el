@@ -545,4 +545,124 @@ buffer drawn anew while nothing shows it has none."
       (kill-buffer list)
       (kill-buffer other))))
 
+;;; A selection through a redraw
+
+(defun romacs-list-tests--select (text &optional backward)
+  "Select the first TEXT as a person does, BACKWARD with point at its start."
+  (goto-char (point-min))
+  (search-forward text)
+  (push-mark (if backward (point) (- (point) (length text))) t t)
+  (when backward (backward-char (length text)))
+  (should (region-active-p)))
+
+(defun romacs-list-tests--copied ()
+  "What M-w copies, or nil when it has nothing to copy."
+  (let ((kill-ring nil) (interprogram-cut-function nil))
+    (ignore-errors (execute-kbd-macro (kbd "M-w")))
+    (and kill-ring (substring-no-properties (car kill-ring)))))
+
+(defmacro romacs-list-tests--with-texts (rows &rest body)
+  "BODY in a shown list of ROWS, each (ID . TEXT), a blank line between two.
+`draw' draws others, from another buffer as a timer does."
+  (declare (indent 1))
+  `(save-window-excursion
+     (delete-other-windows)
+     (with-temp-buffer
+       (switch-to-buffer (current-buffer))
+       (romacs-list-mode)
+       (setq-local romacs-list-multiline t
+                   romacs-list-line-function
+                   (lambda (row _) (concat (if (plist-get row :first) "" "\n") (plist-get row :text))))
+       (let* ((transient-mark-mode t) (list (current-buffer))
+              (draw (lambda (rows &optional reuse)
+                      (with-temp-buffer
+                        (romacs-list-render list (seq-map-indexed
+                                                  (pcase-lambda (`(,id . ,text) at) (list :id id :text text :first (= at 0)))
+                                                  rows)
+                                            40 reuse)))))
+         (funcall draw ,rows)
+         ,@body))))
+
+(ert-deftest romacs-list-redraw-keeps-the-selected-text ()
+  "What is selected in a row is selected still, whatever the draw does
+around it, and point stays at the end it was on."
+  (dolist (reuse '(nil t))
+    (dolist (backward '(nil t))
+      (pcase-dolist (`(,what . ,after) '((unchanged (a . "one") (b . "keep this title 1s") (c . "last"))
+                                         (above-grown (a . "one\nand more") (b . "keep this title 1s") (c . "last"))
+                                         (to-the-top (b . "keep this title 1s") (a . "one") (c . "last"))
+                                         (clock-moved (a . "one") (b . "keep this title 12s") (c . "last"))))
+        (ert-info ((format "%s, reuse %s, backward %s" what reuse backward))
+          (romacs-list-tests--with-texts '((a . "one") (b . "keep this title 1s") (c . "last"))
+            (let ((other (split-window)))
+              (set-window-buffer other list)
+              (set-window-point other (save-excursion (romacs-list-goto 'c)))
+              (romacs-list-tests--select "this" backward)
+              (funcall draw after reuse)
+              (should (region-active-p))
+              (should (eq (< (point) (mark)) backward))
+              (should (equal (romacs-list-tests--copied) "this"))
+              (should (eq (save-excursion (goto-char (window-point other)) (romacs-list-tests--at)) 'c)))))))))
+
+(ert-deftest romacs-list-redraw-drops-a-selection-it-cannot-keep ()
+  "A selection whose text is gone goes with it: M-w then copies nothing,
+not what stands there now."
+  (dolist (reuse '(nil t))
+    (pcase-dolist (`(,what ,text . ,after) '((changed "this" (a . "one") (b . "keep that title") (c . "last"))
+                                             (gone "this" (a . "one") (c . "last"))
+                                             (shorter "title" (a . "one") (b . "keep") (c . "last"))
+                                             (two-rows "one\n\nkeep" (a . "one") (b . "keep this title") (c . "last"))))
+      (ert-info ((format "%s, reuse %s" what reuse))
+        (romacs-list-tests--with-texts '((a . "one") (b . "keep this title") (c . "last"))
+          (romacs-list-tests--select text)
+          (funcall draw after reuse)
+          (should-not (region-active-p))
+          (should-not (romacs-list-tests--copied)))))
+    ;; Shown, but not where commands go.
+    (romacs-list-tests--with-texts '((a . "one") (b . "keep this title"))
+      (romacs-list-tests--select "this")
+      (select-window (split-window))
+      (switch-to-buffer "*scratch*")
+      (funcall draw '((a . "one") (b . "keep this title")) reuse)
+      (with-current-buffer list (should-not (or mark-active (mark t)))))))
+
+(ert-deftest romacs-list-redraw-offers-no-other-text-as-the-selection ()
+  "A region over two rows goes, and the draw has moved point: what lies
+between the ends by then is not for other programs to paste."
+  (let ((rows '((a . "one") (b . "keep this title"))) (offered nil))
+    (romacs-list-tests--with-texts rows
+      (romacs-list-tests--select "one\n\nkeep")
+      (cl-letf (((symbol-function 'display-selections-p) #'always)
+                ((symbol-function 'romacs-primary-offer-last) (lambda () (setq offered t))))
+        (dolist (pending '(nil t))
+          (setq deactivate-mark pending)
+          (romacs-list-reselect (list nil))
+          (should (eq deactivate-mark pending))
+          (should-not (mark t))
+          (should-not offered)
+          (romacs-list-tests--select "one\n\nkeep"))))))
+
+(ert-deftest romacs-list-redraw-keeps-a-selection-just-begun-in-its-row ()
+  "An empty one has no text to tell its place by: the row must reach it."
+  (dolist (reuse '(nil t))
+    (pcase-dolist (`(,text . ,kept) '(("keep this title 1s" . t) ("keep this title" . t) ("keep this titl") ("keep")))
+      (romacs-list-tests--with-texts '((a . "one") (b . "keep this title") (c . "last"))
+        (romacs-list-goto 'b)
+        (end-of-line)
+        (push-mark nil t t)
+        (funcall draw (list '(a . "one and more") (cons 'b text) '(c . "last")) reuse)
+        (should (eq (region-active-p) kept))
+        (should (eq (romacs-list-tests--at) 'b))
+        (when kept
+          (should (= (point) (mark)))
+          (should (looking-back "title" (pos-bol))))))))
+
+(ert-deftest romacs-list-redraw-by-a-command-ends-the-selection ()
+  (romacs-list-tests--with-texts '((a . "one") (b . "keep this title"))
+    (setq-local romacs-list-redraw-function (lambda (&rest _) (funcall draw '((a . "two") (b . "keep this title")))))
+    (romacs-list-tests--select "this")
+    (execute-kbd-macro "g")
+    (should (equal (car (romacs-list-tests--lines)) "two"))
+    (should-not (region-active-p))))
+
 ;;; romacs-list-tests.el ends here

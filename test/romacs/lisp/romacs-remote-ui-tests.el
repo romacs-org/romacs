@@ -177,5 +177,22 @@ asks again, and takes the newest request's answer alone."
           (funcall (pop romacs-remote-ui-tests--asked) (romacs-remote-ui-tests--peers "p3") t)
           (should-not (get-buffer "*romacs-remote*")))))))
 
+(ert-deftest romacs-remote-ui-late-peers-keep-or-drop-the-selection ()
+  "The dashboard puts point on a host after the draw: what is selected in
+that one is selected still, and goes with a host that is gone."
+  (let ((transient-mark-mode t) (interprogram-cut-function nil))
+    (pcase-dolist (`(,now . ,copied) '((("p0" "peer2") "peer2") (("p0"))))
+      (romacs-remote-ui-tests--with (list "ssh:a") nil
+        (let ((kill-ring nil))
+          (funcall (pop romacs-remote-ui-tests--asked) (romacs-remote-ui-tests--peers "peer2") t)
+          (execute-kbd-macro "g")
+          (goto-char (point-min))
+          (search-forward "peer2")
+          (push-mark (- (point) 5) t t)
+          (funcall (pop romacs-remote-ui-tests--asked) (apply #'romacs-remote-ui-tests--peers now) t)
+          (should (eq (region-active-p) (and copied t)))
+          (ignore-errors (execute-kbd-macro (kbd "M-w")))
+          (should (equal (mapcar #'substring-no-properties kill-ring) copied)))))))
+
 (provide 'romacs-remote-ui-tests)
 ;;; romacs-remote-ui-tests.el ends here

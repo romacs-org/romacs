@@ -849,4 +849,31 @@
             (should (eq evil-previous-state 'motion)))))
     (evil-mode -1)))
 
+(ert-deftest romacs-evil-views-list-redraw-keeps-or-leaves-visual-state ()
+  "Evil keeps the bounds of its own selection: a list drawn anew by a timer
+moves those too, and leaves visual state once the text is gone."
+  (let ((interprogram-cut-function nil) (interprogram-paste-function nil))
+    (romacs-evil-views-tests--in-vim
+      (pcase-dolist (`(,keys ,title ,copied) '(("ve" "keep this title" "this") ("V" "keep this title" "keep this title\n")
+                                               ("ve" "keep that title" nil)))
+        (ert-info ((format "%s, then %s" keys title))
+          (save-window-excursion
+            (with-temp-buffer
+              (switch-to-buffer (current-buffer))
+              (romacs-list-mode)
+              (setq-local romacs-list-line-function (lambda (row _) (plist-get row :text)))
+              (let ((kill-ring nil) (list (current-buffer)))
+                (romacs-list-render list '((:id a :text "one") (:id b :text "keep this title")) 40)
+                (evil-normal-state)
+                (goto-char (point-min))
+                (search-forward "keep ")
+                (execute-kbd-macro keys)
+                (should (evil-visual-state-p))
+                (with-temp-buffer
+                  (romacs-list-render list `((:id a :text "one and more") (:id b :text ,title)) 40))
+                (should (eq (evil-visual-state-p) (and copied t)))
+                (when copied
+                  (execute-kbd-macro "y")
+                  (should (equal (substring-no-properties (car kill-ring)) copied)))))))))))
+
 ;;; romacs-evil-views-tests.el ends here
