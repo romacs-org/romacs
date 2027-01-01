@@ -601,8 +601,7 @@ Non-nil when the server may have taken the message all the same: no
 answer came to it, or the daemon went away before its reply.  A daemon
 without the capability `sent_copy_error', which one from before an upgrade
 still runs without, also fails a send whose Sent copy alone failed."
-  (let* ((data (gethash "data" err))
-         (kind (and (hash-table-p data) (gethash "kind" data))))
+  (let ((kind (romacs-mail-error-kind err)))
     (when (or (member kind '("unconfirmed" "disconnected"))
               ;; The first four never reached a daemon that takes them.
               (not (or (member kind '("unavailable" "withdrawn" "outdated" "upgrading"))

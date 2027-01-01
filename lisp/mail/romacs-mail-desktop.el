@@ -75,7 +75,7 @@ thread: each has a view, and keeps it."
   "Say that this view's mail could not be read, by ERR.
 Return non-nil when that took the place of the view's text: its mail is
 gone, or it has none SHOWN."
-  (let ((gone (equal (gethash "kind" (gethash "data" err)) "not_found"))
+  (let ((gone (equal (romacs-mail-error-kind err) "not_found"))
         (why (romacs-mail-error-text err)))
     (if (and shown (not gone))
         (progn (romacs-mail--notify (format "Mail could not be read: %s" why) 'error) nil)
