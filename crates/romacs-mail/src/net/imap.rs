@@ -823,6 +823,63 @@ mod tests {
         server.join().expect("server");
     }
 
+    struct IdleStream {
+        input: io::Cursor<Vec<u8>>,
+        timeout: io::ErrorKind,
+        output: Vec<u8>,
+    }
+
+    impl Read for IdleStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.input.read(buf)?;
+            if n == 0 {
+                self.input = io::Cursor::new(b"A0001 OK done\r\n".to_vec());
+                return Err(self.timeout.into());
+            }
+            Ok(n)
+        }
+    }
+
+    impl Write for IdleStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.output.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl TimeoutControl for IdleStream {
+        fn set_read_timeout(&self, _: Option<Duration>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn idle_partial_response_is_not_a_clean_timeout() {
+        for timeout in [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut] {
+            for prefix in ["", "* 1 EX", "* 1 FETCH (BODY[] {2}\r\nx", "* 1 FETCH (BODY[] {2}\r\nxy"] {
+                let stream = IdleStream {
+                    input: io::Cursor::new(format!("* OK hi\r\n+ idling\r\n{prefix}").into_bytes()),
+                    timeout,
+                    output: Vec::new(),
+                };
+                let wait = Duration::from_secs(5);
+                let (mut client, _) = ImapClient::from_connected_stream(stream, wait).expect("greeting");
+                let result = client.idle(wait).map_err(|e| e.kind);
+                let sent = client.reader.into_inner().output;
+                if prefix.is_empty() {
+                    assert_eq!(result, Ok(IdleEvent::Timeout));
+                    assert_eq!(sent, b"A0001 IDLE\r\nDONE\r\n");
+                } else {
+                    assert_eq!(result, Err(ErrorKind::Network), "{timeout:?} after {prefix:?}");
+                    assert_eq!(sent, b"A0001 IDLE\r\n");
+                }
+            }
+        }
+    }
+
     #[test]
     fn imap_idle_times_out_and_sends_done() {
         let (port, server) = spawn_mock_imap(|mut r| {

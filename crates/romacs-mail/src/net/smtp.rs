@@ -11,6 +11,7 @@ use super::message::{envelope_and_invalid_recipient, prepare_smtp_data};
 use super::tls::TlsStream;
 use super::{ErrorKind, NetError, NetTimeouts};
 
+const MAX_REPLY_BYTES: usize = 64 * 1024;
 const EHLO_DOMAIN: &str = "localhost";
 
 /// Result of a completed SMTP submission.
@@ -263,18 +264,20 @@ impl<S: Read + Write> SmtpClient<S> {
     fn read_reply(&mut self) -> Result<SmtpReply, NetError> {
         let mut lines = Vec::new();
         let mut expected_code = None;
+        let mut remaining = MAX_REPLY_BYTES;
+        let mut line = Vec::new();
         loop {
-            let mut line = String::new();
-            let n = self.reader.read_line(&mut line).map_err(|e| {
-                NetError::new(ErrorKind::Network, format!("SMTP read failed: {e}"))
+            line.clear();
+            let n = Read::take(&mut self.reader, remaining as u64 + 1)
+                .read_until(b'\n', &mut line)
+                .map_err(|e| NetError::new(ErrorKind::Network, format!("SMTP read failed: {e}")))?;
+            remaining = remaining.checked_sub(n).ok_or_else(|| {
+                NetError::new(ErrorKind::Smtp, "SMTP reply too large")
             })?;
-            if n == 0 {
-                return Err(NetError::new(
-                    ErrorKind::Network,
-                    "SMTP server closed connection unexpectedly",
-                ));
-            }
-            let (code, cont, text) = parse_smtp_line(&line)?;
+            let raw = line.strip_suffix(b"\n").ok_or_else(|| {
+                NetError::new(ErrorKind::Network, "incomplete SMTP reply")
+            })?;
+            let (code, cont, text) = parse_reply_bytes(raw.strip_suffix(b"\r").unwrap_or(raw))?;
             if let Some(prev) = expected_code
                 && prev != code
             {
@@ -296,40 +299,29 @@ impl<S: Read + Write> SmtpClient<S> {
 ///
 /// # Errors
 ///
-/// Returns `ErrorKind::Smtp` if the line does not start with a 3-digit code and separator.
+/// Returns `ErrorKind::Smtp` for a malformed code, separator or embedded line break.
 pub fn parse_smtp_line(raw: &str) -> Result<(u16, bool, String), NetError> {
-    let trimmed = raw.trim_end_matches(['\r', '\n']);
-    if trimmed.len() < 3 {
-        return Err(NetError::new(
-            ErrorKind::Smtp,
-            format!("malformed SMTP reply: {trimmed:?}"),
-        ));
+    parse_reply_bytes(raw.trim_end_matches(['\r', '\n']).as_bytes())
+}
+
+fn parse_reply_bytes(line: &[u8]) -> Result<(u16, bool, String), NetError> {
+    let Some((digits, rest)) = line.split_at_checked(3) else {
+        return Err(NetError::new(ErrorKind::Smtp, "short SMTP reply code"));
+    };
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return Err(NetError::new(ErrorKind::Smtp, "non-numeric SMTP reply code"));
     }
-    // Byte 3 can be inside a character, and then the code is no number.
-    let code: Option<u16> = trimmed.get(..3).and_then(|code| code.parse().ok());
-    let code = code.ok_or_else(|| {
-        NetError::new(
-            ErrorKind::Smtp,
-            format!("non-numeric SMTP reply code: {trimmed:?}"),
-        )
-    })?;
-    let sep = trimmed.as_bytes().get(3).copied().unwrap_or(b' ');
-    let cont = match sep {
-        b'-' => true,
-        b' ' => false,
-        _ => {
-            return Err(NetError::new(
-                ErrorKind::Smtp,
-                format!("unexpected SMTP separator in {trimmed:?}"),
-            ));
-        }
+    let code = digits.iter().fold(0u16, |n, b| n * 10 + u16::from(b - b'0'));
+    let (continued, text) = match rest {
+        [] => (false, rest),
+        [b' ', text @ ..] => (false, text),
+        [b'-', text @ ..] => (true, text),
+        _ => return Err(NetError::new(ErrorKind::Smtp, "unexpected SMTP separator")),
     };
-    let text = if trimmed.len() > 4 {
-        trimmed[4..].to_string()
-    } else {
-        String::new()
-    };
-    Ok((code, cont, text))
+    if text.contains(&b'\r') || text.contains(&b'\n') {
+        return Err(NetError::new(ErrorKind::Smtp, "unexpected SMTP line break"));
+    }
+    Ok((code, continued, String::from_utf8_lossy(text).into_owned()))
 }
 
 /// Extract STARTTLS and AUTH mechanisms from `EHLO` response lines.
@@ -465,6 +457,51 @@ mod tests {
         client.quit();
         let received = server.join().expect("server thread");
         assert!(received.iter().all(|l| !l.contains("Bcc:")));
+    }
+
+    #[test]
+    fn smtp_data_requires_complete_byte_reply() {
+        struct Replies<'a>(&'a [u8]);
+
+        impl Read for Replies<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.0.read(buf)
+            }
+        }
+
+        impl Write for Replies<'_> {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let submit = |answer: &[u8]| {
+            let mut replies = b"220 hi\r\n250 hi\r\n250 OK\r\n250 OK\r\n354 go\r\n".to_vec();
+            replies.extend_from_slice(answer);
+            let mut client = SmtpClient::from_connected_stream(Replies(&replies)).expect("greeting");
+            client.submit("a@example.org", &["b@example.net".into()], b"hi\r\n.\r\n")
+                .map_err(|e| e.kind)
+        };
+        let mut oversized = b"250-continue\r\n".repeat(8192);
+        oversized.extend_from_slice(b"250 OK\r\n");
+        let unknown = Err(ErrorKind::Unconfirmed);
+        for (answer, expected) in [
+            (b"250".as_slice(), unknown),
+            (b"250 OK", unknown),
+            (b"250 accept\xe9\r\n", Ok(())),
+            (b"554 refus\xe9\r\n", Err(ErrorKind::Smtp)),
+            (b"250-start\r\n554 no\r\n", unknown),
+            (b"250:bad\n", unknown),
+            (b"+25 bad\n", unknown),
+            (&oversized, unknown),
+            (b"250\n", Ok(())),
+        ] {
+            assert_eq!(submit(answer), expected, "answer length {}", answer.len());
+        }
     }
 
     /// Only a server that answers says that it did not take the message.
