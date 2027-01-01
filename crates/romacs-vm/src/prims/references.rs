@@ -113,11 +113,7 @@ fn references_keys(cx, file: Value, revision: Value, key: Value, distance: Integ
     let mut keys = Vec::new();
     for (i, entry) in book.entries.iter().enumerate() {
         if i % 256 == 0 { cx.quittable(Leaf::native_poll)?; }
-        if !needle.is_empty() && needle.len() <= 64 && needle.is_ascii() && entry.key.is_ascii()
-            && (needle.len().abs_diff(entry.key.len()) > limit ||
-                super::fns_distance::myers_single_u8(needle.as_bytes(), entry.key.as_bytes()) > limit) {
-            continue;
-        }
+        if !super::fns_distance::possible_match(&needle, &entry.key, limit) { continue; }
         if book.lookup(&entry.key) == Some(i) { keys.push(cx.string(&entry.key)); }
     }
     Ok(cx.list(&keys))

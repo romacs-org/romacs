@@ -59,29 +59,26 @@ impl Bibliography {
                 i: at + 1,
                 latin1,
             };
-            match reader.entry(at, line) {
-                Some(entry) => {
-                    if entry.kind.eq_ignore_ascii_case("string") {
-                        for field in entry.fields {
-                            book.strings.insert(field.name, field.value);
-                        }
-                    } else if dialect.accepts(&entry.kind) {
-                        book.keys.insert(entry.key.clone(), book.entries.len());
-                        book.entries.push(entry);
+            if let Some(entry) = reader.entry(at, line) {
+                if entry.kind.eq_ignore_ascii_case("string") {
+                    for field in entry.fields {
+                        book.strings.insert(field.name, field.value);
                     }
-                    pos = reader.i;
+                } else if dialect.accepts(&entry.kind) {
+                    book.keys.insert(entry.key.clone(), book.entries.len());
+                    book.entries.push(entry);
                 }
-                None => {
-                    // Only resynchronise after the entire entry failed.
-                    // A line starting with @ inside balanced text is data.
-                    if book.bytes[at..reader.i.min(book.bytes.len())]
-                        .iter()
-                        .any(|c| matches!(c, b'{' | b'('))
-                    {
-                        book.problems.push(line);
-                    }
-                    pos = next_line(&book.bytes, at);
+                pos = reader.i;
+            } else {
+                // Only resynchronise after the entire entry failed.
+                // A line starting with @ inside balanced text is data.
+                if book.bytes[at..reader.i.min(book.bytes.len())]
+                    .iter()
+                    .any(|c| matches!(c, b'{' | b'('))
+                {
+                    book.problems.push(line);
                 }
+                pos = next_line(&book.bytes, at);
             }
             line += lines(&book.bytes[at..pos]);
         }

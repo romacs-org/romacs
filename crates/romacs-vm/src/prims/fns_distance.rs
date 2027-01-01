@@ -265,7 +265,22 @@ fn myers_word(eq: u64, pv: &mut u64, mv: &mut u64, plus_in: u64, minus_in: u64) 
     out
 }
 
-pub(super) fn myers_single_u8(pat: &[u8], txt: &[u8]) -> usize {
+/// Prefilter citation suggestions without allocating every key in Lisp.
+/// Leave long patterns to the ordinary, quit-aware string distance.
+pub(super) fn possible_match(pattern: &str, text: &str, limit: usize) -> bool {
+    if pattern.is_empty() { return true; }
+    if pattern.is_ascii() && text.is_ascii() {
+        return pattern.len().abs_diff(text.len()) <= limit
+            && (pattern.len() > 64 || myers_single_u8(pattern.as_bytes(), text.as_bytes()) <= limit);
+    }
+    let count = pattern.chars().count();
+    if count.abs_diff(text.chars().count()) > limit { return false; }
+    if count > 64 { return true; }
+    let chars = |s: &str| s.chars().map(u32::from).collect::<Vec<_>>();
+    myers_single_u32(&chars(pattern), &chars(text)) <= limit
+}
+
+fn myers_single_u8(pat: &[u8], txt: &[u8]) -> usize {
     let mut peq = [0u64; 256];
     for (i, &c) in pat.iter().enumerate() {
         peq[usize::from(c)] |= 1u64 << i;

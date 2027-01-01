@@ -3,7 +3,9 @@
 (require 'scaling-probes (expand-file-name "../probes.el" (file-name-directory load-file-name)))
 (require 'references)
 
-(scaling-probe references-page :n 5000 :slope 10
+;; At 5k and 20k the residual was under 0.6 instructions per entry.
+;; Allow 30k instructions across 15k entries for allocator variation.
+(scaling-probe references-page :n 5000 :slope 2
   :setup (let ((file (make-temp-file "references-" nil ".bib")))
            (with-temp-file file
              (dotimes (i n)

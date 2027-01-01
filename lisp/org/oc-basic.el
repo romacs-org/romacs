@@ -278,7 +278,7 @@ Throw an error if the field value is non-string and non-nil."
       (error "Non-string bibliography field value: %S" value))
     (if (and value
              (not raw)
-             (org-export-derived-backend-p (plist-get info :back-end) 'latex))
+             (and info (org-export-derived-backend-p (plist-get info :back-end) 'latex)))
         (org-export-raw-string value)
       value)))
 
@@ -395,7 +395,7 @@ LaTeX fragments.  Do nothing when current backend is derived from
 LaTeX, according to INFO.
 
 Return updated ELEMENT."
-  (if (org-export-derived-backend-p (plist-get info :back-end) 'latex)
+  (if (and info (org-export-derived-backend-p (plist-get info :back-end) 'latex))
       ;; Derived from LaTeX, no need to use manual ad-hoc LaTeX
       ;; parser.
       element
@@ -503,17 +503,17 @@ substitutes for the unknown key.  Finally, it may be the symbol
     ;; the current one.  Otherwise, call `org-cite-insert'.
     (org-cite-basic--set-keymap beg end (or close-keys 'all))))
 
-(defun org-cite-basic--schedule ()
+(defun org-cite-basic--schedule (&optional mode)
   (unless org-cite-basic--timer
     (setq org-cite-basic--timer
-          (run-at-time 0.02 nil #'org-cite-basic--refresh (current-buffer)))))
+          (run-at-time 0.02 nil #'org-cite-basic--refresh (current-buffer) mode))))
 
-(defun org-cite-basic--refresh (buffer)
+(defun org-cite-basic--refresh (buffer &optional mode)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq org-cite-basic--timer nil)
       (when (derived-mode-p 'org-mode)
-        (let ((sources (references-open (org-cite-basic--files) 'poll)))
+        (let ((sources (references-open (org-cite-basic--files) (or mode 'poll))))
           (if (references-pending-p sources)
               (org-cite-basic--schedule)
             (font-lock-flush)))))))
@@ -536,7 +536,7 @@ substitutes for the unknown key.  Finally, it may be the symbol
                                  (references-pending-p sources))))
                (info (list :cite-basic/bibliography sources))
                (all-keys nil))
-    (when pending (org-cite-basic--schedule))
+    (when pending (org-cite-basic--schedule 'refresh))
     (put-text-property beg end 'font-lock-multiline t)
     (add-face-text-property beg end 'org-cite)
     (dolist (reference (org-cite-get-references citation))
@@ -797,15 +797,15 @@ Return chosen style as a string."
             "  [" (plist-get row :key) "]")))
 
 (defun org-cite-basic--choice (choice)
-  (and (string-match "  \\[\\([^][]+\\)\\]\\'" choice)
-       (match-string 1 choice)))
+  (cond ((string-match "  \\[\\([^][]+\\)\\]\\'" choice)
+         (match-string 1 choice))
+        ((org-string-nw-p choice) choice)))
 
 (defun org-cite-basic--candidates (sources text)
-  ;; A completed choice has a key, so testing it needs no scan.
+  ;; A completed choice or a typed key needs no scan.
   (let ((key (org-cite-basic--choice text)))
-    (if key
-        (when (seq-some (lambda (s) (references-lookup s key)) sources)
-          (list text))
+    (if (and key (seq-some (lambda (s) (references-lookup s key)) sources))
+        (list text)
       (mapcar #'org-cite-basic--candidate (references-matches sources text)))))
 
 (defun org-cite-basic--key-completion-table ()
@@ -815,7 +815,13 @@ Return chosen style as a string."
       (lambda (text pred action)
         (unless (or (eq action 'metadata) (eq (car-safe action) 'boundaries))
           (let ((matches (org-cite-basic--candidates sources text)))
-            (complete-with-action action matches (if (eq action t) "" text) pred)))))))
+            ;; The query can match a title or a key after the author column.
+            (if action
+                (complete-with-action action matches (if (eq action t) "" text) pred)
+              (let ((choices (all-completions "" matches pred)))
+                (cond ((cdr choices) text)
+                      ((equal (car choices) text) t)
+                      (t (car choices)))))))))))
 
 (defvar crm-separator) ; defined in crm.el
 
