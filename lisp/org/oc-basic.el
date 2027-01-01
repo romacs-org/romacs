@@ -852,9 +852,10 @@ Return chosen style as a string."
                  (request (list query exact current))
                  (key (and (memq action '(nil lambda)) (org-cite-basic--choice text))))
             (setq input nil revisions current)
-            ;; RET and try-completion can both receive a complete display
-            ;; label.  Its punctuation is literal, even with fzf enabled.
-            (if (and key (or (not pred) (funcall pred text))
+            ;; A selected label is literal even with fzf punctuation.
+            ;; A bare key may still have longer matches on TAB.
+            (if (and key (or action (not (equal text key)))
+                     (or (not pred) (funcall pred text))
                      (seq-some (lambda (s) (references-lookup s key)) sources))
                 t
               (unless (equal request last)
@@ -865,7 +866,9 @@ Return chosen style as a string."
                ((eq action t) (all-completions "" (org-cite-basic--annotate matches) pred))
                (action (complete-with-action action matches text pred))
                (t (let ((choices (all-completions "" matches pred)))
-                    (if (cdr choices) text (car choices)))))))))))))
+                    (cond ((cdr choices) text)
+                          ((and choices (equal key (org-cite-basic--choice (car choices)))) t)
+                          (t (car choices))))))))))))))
 
 (defvar crm-separator) ; defined in crm.el
 

@@ -22,6 +22,9 @@
                  (rows (plist-get (references-rows files) :rows))
                  (child (references-entry files "child")))
             (should (equal (mapcar (lambda (r) (plist-get r :key)) rows) '("k" "k" "child")))
+            (let ((matches (all-completions "" (org-cite-basic--key-completion-table))))
+              (should (equal (sort (mapcar #'org-cite-basic--choice matches) #'string<)
+                             '("child" "k"))))
             (should (equal (alist-get 'author child) "Müller, Ada"))
             (should (equal (alist-get 'publisher child) "Acme"))
             (should (equal (alist-get 'title child) "Ελληνικά"))
@@ -33,6 +36,7 @@
   (let* ((file (make-temp-file "refs-" nil ".bib" "@book{k,title={Disk}}\n"))
          (files (list file))
          (org-cite-global-bibliography files)
+         (alias (concat file ".link.bib"))
          (buffer (find-file-noselect file)))
     (unwind-protect
         (progn
@@ -42,6 +46,8 @@
             (search-forward "Disk")
             (replace-match "Draft"))
           (should (equal "Draft" (alist-get 'title (org-cite-basic--get-entry "k"))))
+          (make-symbolic-link file alias)
+          (should (equal "Draft" (alist-get 'title (references-entry (list alias) "k"))))
           (let ((id (plist-get (car (plist-get (references-rows files) :rows)) :id)))
             (with-current-buffer buffer
               (goto-char (point-min))
@@ -54,6 +60,7 @@
             (delete-file file)
             (should (references-problems files))
             (should (equal "Disk" (alist-get 'title (references-entry files "k"))))))
+      (when (file-symlink-p alias) (delete-file alias))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer))
@@ -353,6 +360,8 @@
             (should (equal (mapcar #'org-cite-basic--choice (all-completions "knuth" table))
                            '("knuth" "knuth84")))
             (should (test-completion "knuth" table))
+            (should (equal "knuth" (try-completion "knuth" table)))
+            (should (eq t (try-completion "knuth84" table)))
             (should (string-search "Smith, Ann and Jones, Bob"
                                    (car (all-completions "Smith, Ann" table))))
             (with-temp-file file
@@ -437,15 +446,18 @@
          (files (list file)) (coding-system-for-write 'no-conversion))
     (unwind-protect
         (progn
-          (pcase-dolist (`(,title ,byte ,header)
-                         '(("Ελληνικά" 233 "") ("Ελληνικά" 0 "")
-                           ("Müller Ελληνικά" 128 "% Encoding: ISO8859_7\n")))
+          (pcase-dolist (`(,title ,bytes ,header ,expected)
+                         '(("Ελληνικά" "\351" "" "�")
+                           ("Ελληνικά" "\0" "" "�")
+                           ("Ελληνικά" "\0\e" "" "�\e")
+                           ("Müller Ελληνικά" "\200" "% Encoding: ISO8859_7\n" "�")))
             (with-temp-file file
               (set-buffer-multibyte nil)
               (insert header (encode-coding-string (format "@book{k,title={%s}}\n" title) 'utf-8)
-                      "@book{bad,title={before" (unibyte-string byte) "after}}\n"))
+                      "@book{bad,title={before" bytes "after}}\n"))
             (should (equal title (alist-get 'title (references-entry files "k"))))
-            (should (equal "before�after" (alist-get 'title (references-entry files "bad"))))
+            (should (equal (concat "before" expected "after")
+                           (alist-get 'title (references-entry files "bad"))))
             (should (equal (mapcar (lambda (p) (plist-get p :line)) (references-problems files))
                            (list (if (equal header "") 2 3)))))
           (let ((bytes (encode-coding-string "Ελληνική σύνταξη" 'iso-8859-7)))
@@ -456,6 +468,25 @@
                            (with-temp-buffer
                              (insert-file-contents file)
                              (decode-coding-string bytes last-coding-system-used))))))
+      (delete-file file))))
+
+(ert-deftest references-legacy-cookies-and-utf8-majority ()
+  (let* ((file (make-temp-file "refs-" nil ".bib"))
+         (coding-system-for-write 'no-conversion))
+    (unwind-protect
+        ;; The title is Latin-1.  The author's bytes also form valid UTF-8.
+        ;; Only a strict majority without an explicit cookie permits repair.
+        (pcase-dolist (`(,author ,title ,header ,footer ,expected)
+                       '(("é" "été" "" "" "été")
+                         ("é" "café" "" "" "café")
+                         ("éé" "café" "" "" "caf�")
+                         ("éé" "café" "% -*- coding: iso-latin-1 -*-\n" "" "café")
+                         ("éé" "café" "" "% Local Variables:\n% coding: iso-latin-1\n% End:\n" "café")))
+          (with-temp-file file
+            (set-buffer-multibyte nil)
+            (insert header "@book{k,author={" (encode-coding-string author 'utf-8)
+                    "},title={" (encode-coding-string title 'iso-latin-1) "}}\n" footer))
+          (should (equal expected (alist-get 'title (references-entry (list file) "k")))))
       (delete-file file))))
 
 (ert-deftest references-unavailable-export-and-stale-rows ()

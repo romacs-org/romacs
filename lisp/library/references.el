@@ -115,7 +115,7 @@
 (defun references--read (path mode handler cache)
   (let* ((refresh (memq mode '(read refresh)))
          (alias (if (or handler (not refresh)) (car cache)
-                  (setcar cache (file-truename path))))
+                  (setcar cache (abbreviate-file-name (file-truename path)))))
          (buffer (or (get-file-buffer path) (get-truename-buffer path)
                      (and alias (not (equal alias path)) (get-truename-buffer alias))))
          (coding (or coding-system-for-read

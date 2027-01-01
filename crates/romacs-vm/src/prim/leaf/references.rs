@@ -119,11 +119,11 @@ fn repair_utf8(bytes: &[u8], stop: Stop<'_>) -> io::Result<Option<(String, Vec<u
 
 fn read_disk(path: &Path, previous: Option<Source>, coding: Option<i64>, stop: Stop<'_>) -> Answer {
     let Some((source, bytes)) = disk_bytes(path, previous, coding, |p| host::read_file(p))? else { return Ok(Read::Same) };
-    if coding.is_some() || bytes.contains(&27) { return Ok(Read::Decode(source)); }
+    if coding.is_some() { return Ok(Read::Decode(source)); }
     let bytes = match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => return index(path, source, text, vec![], stop),
         Ok(text) => text.into_bytes(),
-        Err(e) if coding_cookie(e.as_bytes()) => return Ok(Read::Decode(source)),
+        Err(e) if e.as_bytes().contains(&27) || coding_cookie(e.as_bytes()) => return Ok(Read::Decode(source)),
         Err(e) => e.into_bytes(),
     };
     match repair_utf8(&bytes, stop)? {
