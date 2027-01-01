@@ -64,6 +64,17 @@ fn calls_that_multiply_are_left_to_lisp() {
     assert!(matches!(way_of(&mut vm, "(if (eq a b) t (d4 a))"), Way::Lisp));
 }
 
+/// A function's ops count from its call on, those after the calls it makes
+/// too: one call of `outer` is written out, two are too many.
+#[test]
+fn a_call_takes_its_whole_length_from_the_limit() {
+    let mut vm = Vm::new();
+    let long = format!("(cond {})", "(x 1) ".repeat(7));
+    eval(&mut vm, &format!("(defun inner (x) {long}) (defun outer (x) (inner x) {long}) (outer 1)"));
+    assert!(matches!(way_of(&mut vm, "(eq (outer a) b)"), Way::InPlace(Room::R64, _)));
+    assert!(matches!(way_of(&mut vm, "(eq (outer a) (outer b))"), Way::Lisp));
+}
+
 /// What a function answers in place is what a call of it does: every shape a
 /// call can have in it, its jumps over the call's steps and into them.
 #[test]

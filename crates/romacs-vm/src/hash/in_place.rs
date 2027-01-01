@@ -12,9 +12,10 @@ use std::{ops::Range, result::Result};
 
 /// The aliases followed from a function's name to the function.
 const ALIASES: usize = 8;
-/// A call that would take the steps past this many is left to Lisp. Registers
-/// end a recursion; this ends functions that each call the next one twice.
-const STEPS: usize = 128;
+/// The ops the functions called may add in all, one's again for each call of
+/// it. What takes more is left to Lisp: a recursion, functions that each call
+/// the next one twice, a chain of long ones.
+const CALLED: usize = 128;
 
 #[derive(Clone, Copy, romacs_snapshot::Snapshot)]
 pub(super) enum Read {
@@ -54,9 +55,10 @@ impl Room {
 }
 
 /// The steps of a function and of what it calls, if that FOLLOWS its calls,
-/// and the registers they use.
+/// the registers they use, and the ops its calls may still add.
 struct Translation {
     follows: bool,
+    budget: usize,
     steps: Vec<Step>,
     registers: usize,
 }
@@ -160,7 +162,7 @@ impl Vm {
         if let Some(read) = read_of(function, argc) {
             return Way::InPlace(Room::R16, vec![Step::Read(0, read, 0), Step::Return(0)]);
         }
-        let mut made = Translation { follows, steps: vec![], registers: 0 };
+        let mut made = Translation { follows, budget: CALLED, steps: vec![], registers: 0 };
         match self.code_of(function, argc).and_then(|f| self.translate(&mut made, f, 0, None)) {
             Ok(()) => Room::of(made.registers).map_or(Way::Lisp, |room| Way::InPlace(room, made.steps)),
             Err(way) => way,
@@ -179,7 +181,7 @@ impl Vm {
     /// the register TO and the run on after the last step, or ends the run.
     fn translate(&self, made: &mut Translation, f: &Function, base: usize, to: Option<usize>) -> Result<(), Way> {
         let above = base + f.regs;
-        if Room::of(above).is_none() || to.is_some() && made.steps.len() + f.code.len() > STEPS { return Err(Way::Lisp); }
+        if Room::of(above).is_none() { return Err(Way::Lisp); }
         made.registers = made.registers.max(above);
         made.steps.reserve(f.code.len());
         let mut jumps = Jumps::default();
@@ -208,6 +210,7 @@ impl Vm {
         }
         if !made.follows { return Err(Way::Lisp); }
         let f = self.code_of(function, arguments.len())?;
+        made.budget = made.budget.checked_sub(f.code.len()).ok_or(Way::Lisp)?;
         made.steps.extend(arguments.enumerate().map(|(n, from)| Step::Move(above + n, from)));
         self.translate(made, f, above, Some(to))
     }
@@ -299,9 +302,12 @@ impl Vm {
     }
     /// The slot of KEY in a user's TABLE, which is fresh, if it is there, and
     /// KEY's hash; or None for the Lisp half. A watched call is Lisp's, so
-    /// that whoever watches sees the functions run.
+    /// that whoever watches sees the functions run. So is one by a macro's
+    /// expander: what is compiled with the expansion is compiled again once a
+    /// macro these functions used changes, which entering them records
+    /// (`record_expander_entry`).
     pub(super) fn find_in_place(&mut self, table: Value, key: Value) -> Option<(Option<usize>, u64)> {
-        if self.call_flags != 0 || self.tracking.is_some() { return None; }
+        if self.call_flags != 0 || self.tracking.is_some() || !self.mutator.expanding.is_empty() { return None; }
         if !self.user_plan(table)?.1.is_current(self) { self.replan(table); }
         let (t, plan) = self.user_plan(table)?;
         let hash = user_hash(self, self.run_in_place(&plan.hash, key, Value::NIL)?);

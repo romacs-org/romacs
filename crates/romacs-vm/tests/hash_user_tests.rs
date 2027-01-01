@@ -191,6 +191,38 @@ fn a_changed_callee_is_used_from_the_next_lookup() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// What a macro's expander looked up depends on the macros the table's
+/// functions used, or those they call: once one changes, the code compiled
+/// with that expansion is compiled again.
+#[test]
+fn an_expansion_depends_on_the_macros_of_the_functions_it_asked() {
+    let mut wrong = vec![];
+    for (test, hash, answers) in [
+        ("(equal (part a) (part b))", "1", "(by-cdr by-car)"),
+        ("(equal (through a) (through b))", "1", "(by-cdr by-car)"),
+        // The keys were stored under the hash of their cdr.
+        ("t", "(sxhash-equal (part k))", "(by-cdr nil)"),
+        ("t", "(sxhash-equal (through k))", "(by-cdr nil)"),
+    ] {
+        let mut vm = session();
+        for form in [
+            "(defmacro part (x) (list 'cdr x))",
+            "(defun through (x) (part x))",
+            &format!("(defun asked-same (a b) {test})"),
+            &format!("(defun asked-hash (k) {hash})"),
+            "(define-hash-table-test 'asked 'asked-same 'asked-hash)",
+            "(progn (setq h (make-hash-table :test 'asked)) (puthash '(1 . 2) 'by-cdr h) (puthash '(9 . 8) 'by-car h) (gethash '(9 . 2) h))",
+            "(defmacro found () (list 'quote (gethash '(9 . 2) h)))",
+            "(defun uses-found () (found))",
+        ] {
+            eval(&mut vm, form);
+        }
+        let found = eval(&mut vm, "(list (uses-found) (progn (defmacro part (x) (list 'car x)) (uses-found)))");
+        if found != answers { wrong.push(format!("{test}, {hash}: {found}")); }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What a call cannot answer, it signals, from the frames of that call. A
 /// test that makes a list, which only Lisp can, is the control.
 #[test]
