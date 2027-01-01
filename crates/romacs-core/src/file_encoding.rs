@@ -1,5 +1,8 @@
 //! Scan incoming file chunks and encode line endings without a Lisp heap.
 //! The caller decides which coding system and conversion flags apply.
+mod classify;
+
+pub use classify::{ByteReason, FileText, FileTextScan, Signature};
 
 /// Bitflag returned by [`scan_ascii_special`]: NUL (`0x00`) seen.
 pub const SPECIAL_NUL: u8 = 1;
@@ -148,7 +151,7 @@ impl Utf8StreamScan {
 
     /// Finish scanning; returns `false` if a truncated UTF-8 sequence remains.
     #[must_use]
-    pub fn finish(self) -> bool {
+    pub fn finish(&self) -> bool {
         self.carry_len == 0
     }
 }

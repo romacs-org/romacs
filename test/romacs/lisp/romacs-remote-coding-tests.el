@@ -8,7 +8,7 @@
   '(("dos" "a\r\nb\r\n") ("mixed" "a\r\nb\n") ("latin" "caf\351 na\357ve\n")
     ("cookie" ";; -*- coding: latin-1 -*-\ncaf\351\n") ("utf-8" "\316\261\n") ("bom" "\357\273\277abc\r\n")
     ("utf-16" "\377\376a\0b\0\n\0") ("binary" "\0\1\377\376\r\n") ("x.tar" "abc\r\n\351") ("y.tar" "\316\261\r\n")
-    ("raw" ";; -*- coding: raw-text -*-\n\316\261\n") ("other-latin" "caf\351\n")
+    ("raw" ";; -*- coding: raw-text -*-\n\316\261\n") ("other-latin" "-*- coding: latin-1 -*-\ncaf\351\n")
     ("esc.txt" "a\e(Bb\n" undecided-unix "a\e(Bb\n" "x\n")
     ("esc.el" "; \e(B\n" prefer-utf-8-unix "; \e(B\n" "x\n")
     ("esc-dos" "a\e$B$\"\e(Bb\r\n" undecided-dos "a\e$B$\"\e(Bb\n" "x\r\n")

@@ -3,8 +3,11 @@ use super::super::{Fault, Leaf, Value, data};
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::lstring::OwnedStr;
 use crate::text_access::TextRef;
-use std::ops::Range;
-use romacs_core::file_encoding::{EolMode, Utf8StreamScan, encode_eol_slice, encode_internal_slice, scan_ascii_special};
+use std::ops::{ControlFlow, Range};
+use romacs_core::file_encoding::{
+    ByteReason, EolMode, FileText, FileTextScan, SPECIAL_NUL, Utf8StreamScan, encode_eol_slice, encode_internal_slice,
+    scan_ascii_special,
+};
 
 mod cursor;
 pub(crate) use cursor::WriteCursor;
@@ -275,6 +278,59 @@ impl Leaf<'_> {
             return Ok(Some(valid && full.finish()));
         }
         Ok(Some(ok && scan.finish()))
+    }
+
+    /// The first LEN of the file bytes in VALUE, or all of fewer.
+    pub fn file_prefix(&self, value: Value, len: usize) -> std::result::Result<Vec<u8>, Fault> {
+        let mut head = Vec::with_capacity(len);
+        if let Some(data::Object::FileChunks(piece)) = self.vm.object_if(value) {
+            let _ = piece.for_each_raw_slice(|slice| {
+                let missing = len - head.len();
+                head.extend_from_slice(&slice[..slice.len().min(missing)]);
+                if head.len() == len { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+            });
+        } else {
+            let view = self.string_view(value)?;
+            head.extend_from_slice(&view.bytes()[..view.bytes().len().min(len)]);
+        }
+        Ok(head)
+    }
+
+    /// Whether the file bytes in VALUE are text, polling quit between chunks.
+    /// None when a hook has left multibyte text in their place.
+    pub fn file_text(&mut self, value: Value, nul_is_bytes: bool) -> std::result::Result<Option<FileText>, Fault> {
+        let Some(data::Object::FileChunks(piece)) = self.vm.object_if(value) else {
+            let view = self.string_view(value)?;
+            if view.is_multibyte() { return Ok(None); }
+            let piece = romacs_store::Piece::octets(view.bytes());
+            return self.scan_file_text(&piece, nul_is_bytes).map(Some);
+        };
+        let piece = (**piece).clone();
+        if !piece.is_ascii() { return self.scan_file_text(&piece, nul_is_bytes).map(Some); }
+        // The piece knows it is ASCII, which leaves only a NUL to look for.
+        let nul = nul_is_bytes && self.file_piece_without_special(value, SPECIAL_NUL)? == Some(false);
+        Ok(Some(if nul { FileText::Bytes(ByteReason::Nul) } else { FileText::Ascii }))
+    }
+
+    /// PIECE classified from where the last poll stopped it.
+    fn scan_file_text(&mut self, piece: &romacs_store::Piece, nul_is_bytes: bool) -> std::result::Result<FileText, Fault> {
+        let mut scan = FileTextScan::new(nul_is_bytes);
+        let mut scanned = 0usize;
+        let mut stop = self.native_stop();
+        loop {
+            let mut at = 0;
+            let flow = piece.for_each_raw_slice(|slice| {
+                at += 1;
+                if at <= scanned { return ControlFlow::Continue(()); }
+                scanned = at;
+                if scan.feed(slice).is_break() { return ControlFlow::Break(true); }
+                if stop.due() { ControlFlow::Break(false) } else { ControlFlow::Continue(()) }
+            });
+            if flow != ControlFlow::Break(false) { return Ok(scan.finish()); }
+            self.native_poll()?;
+            // An inhibited quit stays pending, and would stop at every slice.
+            if stop.due() { stop = crate::quit::NativeStop::never(); }
+        }
     }
 
     /// Return the target UTF-8 coding system when `undecided` detection would

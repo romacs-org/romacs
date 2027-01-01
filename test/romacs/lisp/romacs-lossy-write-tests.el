@@ -143,7 +143,7 @@ buffer that is unibyte if TEXT is."
      (let ((coding-system-for-write 'no-conversion)) (write-region "caf\351\n" nil file nil 'silent))
      (let ((select-safe-coding-system-function 'romacs-lossy-write-tests--select)
            (create-lockfiles t) (auto-save-list-file-name nil) (auto-save-hook nil)
-           (buffer (find-file-noselect (concat host file))))
+           (buffer (let ((coding-system-for-read 'iso-latin-1)) (find-file-noselect (concat host file)))))
        (unwind-protect
            (with-current-buffer buffer
              (should (eq (coding-system-base buffer-file-coding-system) 'iso-latin-1))

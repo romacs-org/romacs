@@ -361,6 +361,20 @@ impl Leaf<'_> {
         self.coding_detected_system_pass(spec, attrs, bytes, &mut pass)
     }
 
+    /// The system CODING's own detection decodes file BYTES with, CODING
+    /// itself when it finds none.
+    pub(in crate::prim) fn coding_detect_file(&mut self, bytes: &[u8], coding: Value) -> Out {
+        let spec = self.coding_required(coding)?;
+        let attrs = self.vector_get(spec, Value::expect_fixnum(0))?;
+        let mut pass = Pass::new(self.native_stop());
+        loop {
+            let found = self.coding_detected_system_pass(spec, attrs, bytes, &mut pass)?;
+            if !pass.stopped { return Ok(found.unwrap_or(coding)); }
+            self.native_poll()?;
+            pass = Pass::new(crate::quit::NativeStop::never());
+        }
+    }
+
     pub(super) fn coding_detected_system_pass(&mut self, spec: Value, attrs: Value, bytes: &[u8], pass: &mut Pass) -> R<Option<Value>> {
         let (found, eol_seen) = self.coding_detect_pass(bytes, attrs, pass)?;
         if pass.stopped { return Ok(None); }

@@ -1,0 +1,1 @@
+insert-file-contents binds romacs--visit-decides-coding around set-auto-coding-function, non-nil for a visit, and undeclared XML is settled by it.
