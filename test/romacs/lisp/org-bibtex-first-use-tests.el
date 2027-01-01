@@ -24,7 +24,7 @@
   year = 1984\n}\n")
 
 (ert-deftest org-bibtex-first-use-loads-bibtex ()
-  "A citation's export loads bibtex, with Org's settings in force."
+  "Basic export leaves bibtex unloaded until Org builds a link description."
   (should-not (featurep 'bibtex))
   (ert-with-temp-file bibliography
     :suffix ".bib"
@@ -33,8 +33,9 @@
       (insert "#+bibliography: " bibliography "\n#+cite_export: basic\n"
               "See [cite:@knuth84].\n\n#+print_bibliography:\n")
       (org-mode)
-      ;; The @string's text: `bibtex-expand-strings' reached bibtex.
+      ;; The native bibliography reader expands @string itself.
       (should (string-search "Journal of Machines" (org-export-as 'ascii nil nil t))))
+    (should-not (featurep 'bibtex))
     (with-temp-buffer
       (insert org-bibtex-first-use-tests--entry)
       (search-backward "author")
