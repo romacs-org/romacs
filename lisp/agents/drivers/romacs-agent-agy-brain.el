@@ -353,6 +353,12 @@ nil when a file could not be read: the next scan reads it again."
          (row (and file (car (romacs-agent--agy-sqlite-query file "SELECT max(idx) FROM steps")))))
     (if (integerp (car row)) (car row) -1)))
 
+(defun romacs-agent--agy-error-text (payload)
+  "Separate text runs in the binary ERROR_MESSAGE prefix PAYLOAD.
+The line parser must stop at protobuf framing and incomplete UTF-8."
+  (replace-regexp-in-string "[\0-\10\13-\37\177\x3fff80-\x3fffff]+" "\n"
+                            (decode-coding-string payload 'utf-8-unix)))
+
 (defun romacs-agent--agy-error-step-after (session after-idx &optional sid)
   "Return decoded text of a trailing `ERROR_MESSAGE' step after AFTER-IDX, or nil."
   (when (integerp after-idx)
@@ -364,7 +370,7 @@ nil when a file could not be read: the next scan reads it again."
                 ((eql (car row) romacs-agent--agy-error-step-type))
                 (payload (cadr row))
                 ((stringp payload)))
-      (decode-coding-string payload 'utf-8-unix))))
+      (romacs-agent--agy-error-text payload))))
 
 (provide 'romacs-agent-agy-brain)
 ;;; romacs-agent-agy-brain.el ends here

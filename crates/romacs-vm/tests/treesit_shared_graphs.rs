@@ -65,6 +65,29 @@ struct Grammar {
     joined_differing: Vec<String>,
 }
 
+/// Every tree-sitter major mode the loaded autoloads name, plus any bundled
+/// grammar whose mode is named `<grammar>-mode` instead of `<grammar>-ts-mode`.
+fn candidate_modes(vm: &mut Vm) -> Vec<String> {
+    let names = vm.eval_source(MODES).and_then(|v| v.bytes().map(<[u8]>::to_vec)).unwrap();
+    let mut all: BTreeSet<String> = String::from_utf8(names)
+        .unwrap()
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for grammar in romacs_grammars::BUNDLED {
+        let ts_mode = format!("{}-ts-mode", grammar.name);
+        if all.contains(&ts_mode) {
+            continue;
+        }
+        let plain_mode = format!("{}-mode", grammar.name);
+        if eval_display(vm, &format!("(commandp '{plain_mode})")).as_deref() == Ok("t") {
+            all.insert(plain_mode);
+        }
+    }
+    all.into_iter().collect()
+}
+
 #[test]
 fn every_bundled_modes_queries_compile_alike_with_the_shared_tables() {
     let (grammars, modes, full) = on_big_stack(|| {
@@ -74,13 +97,12 @@ fn every_bundled_modes_queries_compile_alike_with_the_shared_tables() {
         let mut vm = gnu_lisp::gnu_lisp(&[]);
         vm.set_gc_stress(0);
         vm.eval_source(SETUP).unwrap();
-        let names = vm.eval_source(MODES).and_then(|v| v.bytes().map(<[u8]>::to_vec)).unwrap();
         let mut grammars: BTreeMap<&'static str, Grammar> = BTreeMap::new();
         let mut modes = Vec::new();
         let mut full = Vec::new();
-        for mode in String::from_utf8(names).unwrap().split(' ') {
+        for mode in candidate_modes(&mut vm) {
             for level in ["3", "4"] {
-                let outcome = set_up(&mut vm, mode, level);
+                let outcome = set_up(&mut vm, &mode, level);
                 let (checks, was_full): (Vec<SharedGraphsCheck>, bool) = vm.treesit_shared_graphs_check();
                 let joined: usize = checks.iter().map(|check| check.joined.len()).sum();
                 if was_full {
