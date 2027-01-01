@@ -345,6 +345,16 @@ User bindings in `romacs-term-mode-map' and `romacs-term-alternate-map' stay."
   "Whether the program of terminal BUFFER ended and its last text is here."
   (buffer-local-value 'romacs-term--exit-notified buffer))
 
+(defun romacs-term--run-here (alive-p hook &rest args)
+  "Run HOOK with ARGS, each function in the current buffer, wherever one goes.
+Stop once ALIVE-P, called with that buffer, returns nil."
+  (let ((buffer (current-buffer)))
+    (apply #'run-hook-wrapped hook
+           (lambda (function &rest args)
+             (save-current-buffer (apply function args))
+             (not (funcall alive-p buffer)))
+           args)))
+
 (defun romacs-term-check-exit (&optional exited)
   "Run `romacs-term-exit-hook' once if the current terminal has exited.
 When EXITED is non-nil, treat the session as exited without re-querying."
@@ -352,7 +362,7 @@ When EXITED is non-nil, treat the session as exited without re-querying."
              (or exited (not (romacs-term-running-p))))
     (setq romacs-term--exit-notified t)
     (ignore-errors (romacs-term--sync-mode-line))
-    (run-hooks 'romacs-term-exit-hook)))
+    (romacs-term--run-here #'buffer-live-p 'romacs-term-exit-hook)))
 
 (defun romacs-term--sync-mode-line ()
   "Refresh the mode-line when this terminal's input mode changes."
