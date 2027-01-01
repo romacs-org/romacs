@@ -11,6 +11,14 @@ use romacs_display_protocol::document::DocumentChange;
 defsubr! { name = "romacs-document--create", gnu = "romacs:documents", effect = Global,
 fn romacs_document_create(cx, path: Value, password: Value, width: Value, height: Value) { cx.document_create(path, password, width, height) }}
 
+// Render ID offscreen at SOURCE's viewport. Report REVISION when drawn.
+defsubr! { name = "romacs-document--stage", gnu = "romacs:documents", effect = Global,
+fn romacs_document_stage(cx, id: Value, source: Value, revision: Value) { cx.document_stage(id, source, revision) }}
+
+// Stop following the old view and report the first presentation of ID.
+defsubr! { name = "romacs-document--publish", gnu = "romacs:documents", effect = Global,
+fn romacs_document_publish(cx, id: Value) { cx.document_update(id, DocumentChange::Publish) }}
+
 // Scroll view ID by LINES lines and PAGES windowfuls (negative up), smoothly.
 defsubr! { name = "romacs-document--scroll", gnu = "romacs:documents", effect = Global,
 fn romacs_document_scroll(cx, id: Value, lines: Value, pages: Value) { cx.document_scroll(id, lines, pages) }}

@@ -7,6 +7,9 @@
 //! ([`DocumentStore::draw`]). Both redraw what changed through
 //! [`DocumentGpuHost`]. Nothing here waits.
 
+mod staging;
+use staging::Presentation;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -133,6 +136,8 @@ impl Glide {
     }
 }
 
+// SMELL(wide-struct): Presentation groups the draw ticket and its viewport.
+// An open can fail before Stage arrives, so retargeting must preserve failed.
 struct Doc {
     source: Option<Arc<dyn PageSource>>,
     sizes: Vec<(f32, f32)>,
@@ -163,6 +168,7 @@ struct Doc {
     sized: bool,
     dirty: bool,
     failed: bool,
+    presentation: Presentation,
 }
 
 /// Every document view of the render thread.
@@ -188,7 +194,7 @@ impl Doc {
         Self {
             source: None, sizes: Vec::new(), sizes_from: Sizes::Estimated, logical, fit: DocumentFit::Width, column: layout::column(&[], 1.0, px::of(logical.0)),
             top: 0.0, target: 0.0, glide: None, moved: None, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
-            drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, answer: Some(0), told: None, sized: false, dirty: true, failed: false,
+            drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, answer: Some(0), told: None, sized: false, dirty: true, failed: false, presentation: Presentation::Live,
         }
     }
 
@@ -341,6 +347,7 @@ impl DocumentStore {
         if scale > 0.0 && (scale - self.scale).abs() > f32::EPSILON {
             self.scale = scale;
             for doc in self.docs.values_mut() {
+                doc.presentation.invalidate();
                 doc.sized = false;
                 doc.dirty = true;
             }
@@ -352,6 +359,7 @@ impl DocumentStore {
     /// pixels go to the renderer up when they come.
     pub fn renderer_lost(&mut self) {
         for doc in self.docs.values_mut() {
+            doc.presentation.invalidate();
             doc.held.clear();
             doc.sized = false;
             doc.dirty = true;
@@ -361,6 +369,12 @@ impl DocumentStore {
     pub fn update(&mut self, id: u32, change: DocumentChange) {
         let Some(doc) = self.docs.get_mut(&id) else { return };
         match change {
+            DocumentChange::Stage { source, revision } => {
+                doc.presentation.invalidate();
+                doc.presentation = Presentation::Following { source, revision, target: None, ticket: None };
+                doc.dirty = true;
+            }
+            DocumentChange::Publish => doc.presentation = Presentation::Publishing,
             DocumentChange::Scroll { lines, pages } => doc.scroll_by(lines * LINE + pages * (doc.surface().1 - 2.0 * LINE)),
             DocumentChange::Goto { page, y, center, sequence } => {
                 doc.answer = Some(sequence);
@@ -396,6 +410,7 @@ impl DocumentStore {
         if let Some(doc) = self.docs.get_mut(&id) {
             doc.scroll_by(pixels);
             doc.jump(doc.target);
+            self.follow_views();
         }
     }
 
@@ -467,10 +482,17 @@ impl DocumentStore {
     /// Redraw the views that changed, of those WANTED, and tell the place of
     /// each that stands still.
     fn redraw(&mut self, wanted: impl Fn(u32, &Doc) -> bool, host: &mut dyn DocumentGpuHost) {
+        self.follow_views();
         for (&id, doc) in &mut self.docs {
-            if !doc.dirty || !wanted(id, doc) { continue; }
-            redraw(id, doc, self.scale, &self.sender, host);
-            if doc.glide.is_none() {
+            if doc.failed || !doc.dirty || !wanted(id, doc) { continue; }
+            match redraw(id, doc, self.scale, &self.sender, host) {
+                Err(error) => doc.failure(id, error, &mut self.events),
+                Ok(true) => {
+                    if let Some(event) = doc.staged() { self.events.push((id, event)); }
+                }
+                Ok(false) => {}
+            }
+            if doc.glide.is_none() && !doc.presentation.staging() {
                 tell_place(id, doc, &mut self.events);
             }
         }
@@ -490,6 +512,10 @@ impl DocumentStore {
     fn opened(&mut self, id: u32, opened: Opened) {
         let Some(doc) = self.docs.get_mut(&id) else { return };
         match opened {
+            Ok(Opening { pages: 0, .. }) => {
+                doc.failed = true;
+                self.events.push((id, DocumentEvent::Failed { error: "Document has no pages".into(), password: false }));
+            }
             Ok(Opening { source, pages, first_page }) => {
                 let file = source.snapshot();
                 doc.source = Some(source);
@@ -526,7 +552,9 @@ impl DocumentStore {
                 doc.dirty |= shown;
             }
             Err(error) => {
-                tracing::warn!("document {id} page {}: {error}", key.page);
+                if shown && key == wanted_key(doc, key.page as usize - 1, scale) {
+                    doc.failure(id, format!("page {}: {error}", key.page), &mut self.events);
+                }
                 if shown {
                     doc.ask_sizes(id, &self.sender);
                 }
@@ -541,14 +569,19 @@ impl DocumentStore {
     fn sized(&mut self, id: u32, sizes: Result<Vec<(f32, f32)>, String>) {
         let Some(doc) = self.docs.get_mut(&id) else { return };
         doc.sizes_from = Sizes::Settled;
+        if let Presentation::Following { target, .. } = &mut doc.presentation {
+            *target = None;
+            doc.dirty = true;
+        }
         let goal = doc.goal.take();
         match sizes {
             Ok(sizes) if !sizes.is_empty() && sizes != doc.sizes => {
                 doc.sizes = sizes;
                 doc.relayout();
             }
+            Ok(sizes) if sizes.is_empty() => doc.failure(id, "Empty page layout".into(), &mut self.events),
             Ok(_) => {}
-            Err(error) => return tracing::warn!("document {id} page sizes: {error}"),
+            Err(error) => return doc.failure(id, format!("page sizes: {error}"), &mut self.events),
         }
         if let Some((page, y, center)) = goal {
             doc.goto(page, y, center);
@@ -600,22 +633,27 @@ fn ensure_target(id: u32, doc: &mut Doc, scale: f32, host: &mut dyn DocumentGpuH
 
 /// Redraw DOC's surface: its target, the pages it shows (or their nearest
 /// pictures meanwhile), and ask for what is missing.
-fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &Sender<Message>, host: &mut dyn DocumentGpuHost) {
+fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &Sender<Message>, host: &mut dyn DocumentGpuHost) -> Result<bool, String> {
     doc.dirty = false;
-    if let Err(error) = ensure_target(id, doc, scale, host) {
-        return tracing::warn!("document {id}: {error}");
+    if doc.presentation.staging() {
+        doc.ask_sizes(id, sender);
+        if doc.sizes_from != Sizes::Settled || matches!(doc.presentation, Presentation::Following { target: None, .. }) {
+            return Ok(false);
+        }
     }
+    ensure_target(id, doc, scale, host)?;
     let shown = doc.column.visible(doc.top, doc.top + doc.surface().1);
     ask(id, doc, &shown, scale, sender);
     forget(id, doc, &shown, scale, host);
+    if doc.presentation.staging() && (shown.is_empty() || !shown.clone().all(|i| doc.held.contains(&wanted_key(doc, i, scale)))) {
+        return Ok(false);
+    }
     let draw = drawing(doc, &shown, scale);
     let result = host.document_draw(id, &draw);
     if !draw.pages.is_empty() {
         doc.ask_sizes(id, sender);
     }
-    if let Err(error) = result {
-        tracing::warn!("document {id}: {error}");
-    }
+    result.map(|()| doc.presentation.staging())
 }
 
 /// The pages to keep ready: those shown, and the next two and one before.

@@ -71,6 +71,7 @@
 ;;;; Checked generations
 
 (defvar-local documents--generation nil "The generation this buffer displays.")
+(defvar documents--serial 0 "Generation order, assigned before the first wait.")
 (defvar documents--leases (make-hash-table :test 'eq :weakness 'key)
   "Keep a worker lease while any consumer holds the generation's file.")
 
@@ -78,11 +79,11 @@
   "The generation on view, or nil.  Keep it across related queries."
   documents--generation)
 
-(defun documents--lease (file id)
-  "Hold engine lease ID until FILE becomes unreachable."
+(defun documents--lease (file id modtime)
+  "Hold engine lease ID and MODTIME until FILE becomes unreachable."
   (let ((path (copy-sequence file)))
-    (puthash file (make-finalizer
-                   (lambda () (run-with-timer 0 nil #'romacs-document-query path nil (list 'release id))))
+    (puthash file (cons modtime (make-finalizer
+                   (lambda () (run-with-timer 0 nil #'romacs-document-query path nil (list 'release id)))))
              documents--leases)))
 
 (cl-defun documents-make-generation (file &key password paper sync cwd inputs origins)
@@ -91,12 +92,14 @@ PAPER is the canonical root or nil for a standalone PDF.  SYNC names
 an optional private sidecar owned by the producer.  CWD resolves its
 names.  INPUTS pairs paths with revisions and ORIGINS maps exported text.
 The returned plist owns its private :file.  Keep it while reading."
-  (pcase-let* ((source (expand-file-name file))
+  (pcase-let* ((number (cl-incf documents--serial))
+               (source (expand-file-name file))
+               (modtime (file-attribute-modification-time (file-attributes (file-truename source))))
                (copy (romacs-document-query source password '(snapshot)))
                (path (plist-get copy :file))
                (id (plist-get copy :id)))
-    (documents--lease path id)
-    (list :id id :paper paper :file path :sync sync :cwd (or cwd (file-name-directory source))
+    (documents--lease path id modtime)
+    (list :id number :paper paper :file path :sync sync :cwd (or cwd (file-name-directory source))
           :inputs inputs :origins origins :made (current-time))))
 
 (put 'documents-make-generation 'romacs-lint-cost '(wait . "checks a PDF on a document worker"))
@@ -153,6 +156,7 @@ The width leaves a column for the line's end, which would truncate it."
 (defun documents--open (&optional place)
   "Show this buffer's document in a new view, resuming at PLACE if given."
   (documents--close)
+  (setq-local documents--viewport-function #'documents--retarget)
   (documents--reset-viewport nil nil place)
   (setq-local bookmark-make-record-function #'documents-bookmark-record)
   (if (display-graphic-p)
@@ -178,10 +182,10 @@ The width leaves a column for the line's end, which would truncate it."
 
 (defun documents--close ()
   "Let go of this buffer's view."
+  (documents--discard)
+  (documents--retire)
   (setq documents--saved-place nil documents--generation nil)
-  (when documents--id
-    (setq documents--views (assq-delete-all documents--id documents--views))
-    (romacs-surface-destroy documents--id))
+  (documents--destroy documents--id)
   (documents--reset-viewport nil nil nil))
 
 (defun documents--resized (window)
@@ -192,7 +196,123 @@ The width leaves a column for the line's end, which would truncate it."
         (unless (equal size documents--size)
           (setq documents--size size)
           (romacs-document--resize documents--id (car size) (cdr size))
+          (documents--retarget)
           (documents--draw))))))
+
+;;;; Staged replacement
+
+(declare-function romacs-document--stage "prims/document.rs" (id source revision))
+(declare-function romacs-document--publish "prims/document.rs" (id))
+
+(cl-defstruct (documents--stage (:constructor documents--make-stage))
+  id generation identity notes modtime (revision 0))
+
+(defvar-local documents--candidate nil "The only view allowed to replace this one.")
+(defvar-local documents--retired nil "Views still possibly on screen.")
+(defvar-local documents--requested 0 "Newest generation requested here, even if it failed.")
+(defvar documents--accepted (make-hash-table :test 'equal)
+  "Last accepted managed generation by canonical paper and output.")
+
+(defun documents-accepted-generation (paper output)
+  "Last managed generation shown for PAPER and OUTPUT in this session."
+  (gethash (cons paper output) documents--accepted))
+
+(defun documents--destroy (id)
+  "Detach ID before releasing its pixels."
+  (when id
+    (setq documents--views (assq-delete-all id documents--views))
+    (romacs-surface-destroy id)))
+
+(defun documents--retire ()
+  "Release views displaced by a presented frame or a closed buffer."
+  (mapc #'documents--destroy documents--retired)
+  (setq documents--retired nil))
+
+(defun documents--discard (&optional reason)
+  "Let go of the staged view and explain REASON when given."
+  (when-let* ((candidate documents--candidate))
+    (setq documents--candidate nil)
+    (documents--destroy (documents--stage-id candidate))
+    (when reason (message "Document reload failed: %s" reason))))
+
+(defun documents--retarget ()
+  "Require a fresh acknowledgment after a viewport request."
+  (when-let* ((stage documents--candidate)
+              (id (documents--stage-id stage)))
+    (romacs-document--stage id documents--id (cl-incf (documents--stage-revision stage)))))
+
+(defun documents--prepare (stage)
+  "Read all needed state before allocating STAGE's hidden surface."
+  (let* ((generation (documents--stage-generation stage))
+         (file (plist-get generation :file))
+         (identity (documents-store-identity file))
+         (notes (documents-store-notes identity)))
+    (when (eq stage documents--candidate)
+      (let ((id (romacs-document--create file documents--password (car documents--size) (cdr documents--size))))
+        (setf (documents--stage-id stage) id
+              (documents--stage-identity stage) identity
+              (documents--stage-notes stage) notes)
+        (push (cons id (current-buffer)) documents--views)
+        (romacs-document--marks id (documents--note-marks notes))
+        (documents--retarget)
+        id))))
+
+(defun documents-show-generation (buffer generation)
+  "Stage GENERATION in BUFFER and return the new surface id.
+Use a checked plist from `documents-make-generation'.  Only the latest
+request may replace the displayed view, after a complete offscreen draw."
+  (with-current-buffer buffer
+    (documents--live)
+    (let ((number (plist-get generation :id))
+          (stage (documents--make-stage :generation generation))
+          staged)
+      (unless (and (integerp number) (> number documents--requested)
+                   (gethash (plist-get generation :file) documents--leases))
+        (user-error "Stale or unknown document generation"))
+      (documents--discard)
+      (setq documents--requested number documents--candidate stage)
+      (unwind-protect
+          (progn
+            (setf (documents--stage-modtime stage)
+                  (car (gethash (plist-get generation :file) documents--leases)))
+            (setq staged (documents--prepare stage)))
+        (when (and (not staged) (eq stage documents--candidate))
+          (documents--discard))))))
+
+(defun documents--publish (stage place)
+  "Swap in STAGE at PLACE.  No file, database or display wait here."
+  (let* ((id (documents--stage-id stage))
+         (generation (documents--stage-generation stage))
+         (paper (plist-get generation :paper))
+         (inhibit-read-only t)
+         (inhibit-quit t))
+    (romacs-document--publish id)
+    (with-silent-modifications
+      (put-text-property (point-min) (point-max) 'display
+                         `(surface :id ,id :width ,(car documents--size) :height ,(cdr documents--size))))
+    (push documents--id documents--retired)
+    (setq documents--views (assq-delete-all documents--id documents--views)
+          documents--generation generation documents--candidate nil
+          documents--identity (documents--stage-identity stage)
+          documents--notes (documents--stage-notes stage)
+          documents--saved-place nil documents--outline 'unknown documents--labels 'unknown
+          documents--title nil documents--selection nil documents--marks nil documents--seeking nil)
+    (documents--accept-place id place)
+    (set-visited-file-modtime (documents--stage-modtime stage))
+    (when paper (puthash (cons paper buffer-file-name) generation documents--accepted))
+    (force-mode-line-update)))
+
+(defun documents--candidate-event (id type plist)
+  "Handle the hidden view ID's TYPE and PLIST independently of live events."
+  (when-let* ((stage documents--candidate))
+    (when (eql id (documents--stage-id stage))
+      (pcase type
+        ('failed (documents--discard (plist-get plist :error)))
+        ('staged
+         (when (eql (plist-get plist :revision) (documents--stage-revision stage))
+           (condition-case err
+               (documents--publish stage plist)
+             (error (documents--discard (error-message-string err))))))))))
 
 ;;;; Events
 
@@ -203,13 +323,16 @@ The width leaves a column for the line's end, which would truncate it."
                (buffer (cdr (assq id documents--views))))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (pcase type
+        (if (not (eql id documents--id))
+            (documents--candidate-event id type plist)
+          (pcase type
+          ('presented (documents--retire))
           ('ready (documents--opened id plist))
           ('failed (documents--failed plist))
           ('moved (documents--moved plist))
           ('link (documents--follow plist))
           ('selected (setq documents--selection plist)
-                     (message "%s" (substitute-command-keys "Selected: \\<documents-mode-map>\\[documents-copy] copies it"))))))))
+                     (message "%s" (substitute-command-keys "Selected: \\<documents-mode-map>\\[documents-copy] copies it")))))))))
 
 (define-key special-event-map [romacs-document] #'documents--event)
 
@@ -223,7 +346,8 @@ unclaimed generation go without restoring the view."
                                 file :password documents--password
                                 :cwd (file-name-directory buffer-file-name)))))
     (when (and (buffer-live-p buffer) (eql id documents--id))
-      (setq documents--generation generation)
+      (setq documents--generation generation
+            documents--requested (or (plist-get generation :id) 0))
       (documents--ready (plist-get plist :pages)))))
 
 (defun documents--ready (pages)
@@ -301,15 +425,19 @@ Where it was to open stays if a password can still open it there."
 
 (add-hook 'kill-emacs-hook #'documents--leave-all)
 
+(defun documents--note-marks (notes)
+  "Return the tints for NOTES."
+  (cl-loop with color = (documents--color 'documents-note)
+           for note in notes
+           append (cl-loop for rect in (plist-get note :areas)
+                           collect (list (plist-get note :page) rect color))))
+
 (defun documents--paint-marks ()
   "Tint the marks and the passages with notes."
   (when documents--id
     (romacs-document--marks
      documents--id
-     (append (cl-loop with color = (documents--color 'documents-note)
-                      for note in documents--notes
-                      append (cl-loop for rect in (plist-get note :areas)
-                                      collect (list (plist-get note :page) rect color)))
+     (append (documents--note-marks documents--notes)
              (cl-loop with color = (documents--color 'documents-mark)
                       for (page rect) in documents--marks collect (list page rect color))))))
 
@@ -381,12 +509,14 @@ Each is (:id :page :label :quote :note :areas :author)."
 
 (defun documents--toggle-invert ()
   "Show pages dark, their colours' lightness inverted and hues kept, or not."
-  (romacs-document--invert (documents--live) (setq documents--inverted (not documents--inverted))))
+  (romacs-document--invert (documents--live) (setq documents--inverted (not documents--inverted)))
+  (documents--retarget))
 
 ;;;; Dropping marks and the selection
 
 (defun documents--cancel ()
   "Stop the search, and drop the marks and the selection."
+  (documents--discard "cancelled")
   (setq documents--seeking nil documents--marks nil documents--selection nil)
   (when documents--id (romacs-document--unselect documents--id))
   (documents--paint-marks))

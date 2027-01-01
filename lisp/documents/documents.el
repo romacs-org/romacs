@@ -150,28 +150,34 @@ CENTER shows Y a third of the way down the window rather than at its top."
 (defun documents-scroll-down-page (&optional count)
   "Scroll COUNT windowfuls on."
   (interactive "p" documents-mode)
-  (romacs-document--scroll (documents--live) 0 (or count 1)))
+  (romacs-document--scroll (documents--live) 0 (or count 1))
+  (documents--retarget))
 
 (defun documents-scroll-up-page (&optional count)
   "Scroll COUNT windowfuls back."
   (interactive "p" documents-mode)
-  (romacs-document--scroll (documents--live) 0 (- (or count 1))))
+  (romacs-document--scroll (documents--live) 0 (- (or count 1)))
+  (documents--retarget))
 
 (defun documents-scroll-line (&optional count)
   "Scroll COUNT lines on."
   (interactive "p" documents-mode)
-  (romacs-document--scroll (documents--live) (or count 1) 0))
+  (romacs-document--scroll (documents--live) (or count 1) 0)
+  (documents--retarget))
 
 (defun documents-scroll-line-back (&optional count)
   "Scroll COUNT lines back."
   (interactive "p" documents-mode)
-  (romacs-document--scroll (documents--live) (- (or count 1)) 0))
+  (romacs-document--scroll (documents--live) (- (or count 1)) 0)
+  (documents--retarget))
 
 ;;;; Size and colours
 (defun documents-fit-width () "Fit pages to the window's width." (interactive nil documents-mode)
-  (romacs-document--fit (documents--live) 'width))
+  (romacs-document--fit (documents--live) 'width)
+  (documents--retarget))
 (defun documents-fit-page () "Fit whole pages in the window." (interactive nil documents-mode)
-  (romacs-document--fit (documents--live) 'page))
+  (romacs-document--fit (documents--live) 'page)
+  (documents--retarget))
 (defun documents-wheel-zoom (event)
   "Zoom the document under the pointer for EVENT."
   (interactive "e" documents-mode)
@@ -180,12 +186,13 @@ CENTER shows Y a third of the way down the window rather than at its top."
 (defun documents-enlarge (&optional factor)
   "Show pages larger by FACTOR, 1.25 if nil."
   (interactive nil documents-mode)
-  (romacs-document--zoom (documents--live) (or factor 1.25)))
+  (romacs-document--zoom (documents--live) (or factor 1.25))
+  (documents--retarget))
 (defun documents-shrink () "Show pages smaller." (interactive nil documents-mode) (documents-enlarge 0.8))
 (defun documents-quit-or-cancel ()
   "Drop the search, marks and selection, or quit as usual when there are none."
   (interactive nil documents-mode)
-  (if (or documents--seeking documents--marks documents--selection) (documents-cancel) (keyboard-quit)))
+  (if (or documents--candidate documents--seeking documents--marks documents--selection) (documents-cancel) (keyboard-quit)))
 
 ;;;; Imenu
 

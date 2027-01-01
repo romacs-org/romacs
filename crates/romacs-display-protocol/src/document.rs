@@ -30,6 +30,10 @@ pub struct DocumentMark {
 /// What Lisp asks of a live document view.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentChange {
+    /// Follow SOURCE offscreen until all visible pixels are ready.
+    Stage { source: u32, revision: u32 },
+    /// The evaluator published this view. Report its first presentation.
+    Publish,
     /// Scroll by `lines` lines plus `pages` surface heights (negative up),
     /// animated.
     Scroll { lines: f32, pages: f32 },
@@ -62,9 +66,33 @@ pub struct DocumentPlace {
     pub goto: Option<u32>,
 }
 
+/// A queued event can be overtaken by a native wheel or scale change.
+#[derive(Debug, Clone, Default)]
+pub struct DrawTicket(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl PartialEq for DrawTicket {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl DrawTicket {
+    pub fn invalidate(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn current(&self) -> bool {
+        !self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 /// What the render thread reports about one document view.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentEvent {
+    /// The entire settled viewport was drawn at this revision.
+    Staged { revision: u32, pages: u32, place: DocumentPlace, ticket: DrawTicket },
+    Presented,
     /// Page count and, on initial PDF open, the private file the view holds.
     Ready { pages: u32, file: Option<String> },
     /// Could not be opened. Terminal. `password` when it needs one.
@@ -82,6 +110,8 @@ impl DocumentEvent {
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Staged { .. } => "staged",
+            Self::Presented => "presented",
             Self::Ready { .. } => "ready",
             Self::Failed { .. } => "failed",
             Self::Moved(_) => "moved",

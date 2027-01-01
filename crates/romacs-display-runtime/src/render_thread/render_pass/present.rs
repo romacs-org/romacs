@@ -116,6 +116,7 @@ impl RenderApp {
         }
         frame_stats::note_submission(at);
         self.note_models_presented(emacs_frame_id, models);
+        self.note_documents_presented(emacs_frame_id);
         trace_children(emacs_frame_id, &shown, &removed, "present_done");
         SubmissionResult::Submitted
     }

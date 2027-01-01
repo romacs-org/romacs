@@ -13,6 +13,15 @@ impl Vm {
         let ty = self.intern(event.kind());
         let mut items = Vec::with_capacity(4);
         match event {
+            DocumentEvent::Presented => {}
+            DocumentEvent::Staged { revision, pages, place, ticket } => {
+                if ticket.current() {
+                    items.push((":revision", Value::expect_fixnum(*revision)));
+                    items.push((":pages", Value::expect_fixnum(*pages)));
+                    items.push((":page", Value::expect_fixnum(place.page)));
+                    items.push((":top", self.allocate_float(f64::from(place.top))));
+                }
+            }
             DocumentEvent::Ready { pages, file } => {
                 items.push((":pages", Value::expect_fixnum(*pages)));
                 if let Some(file) = file { items.push((":file", self.event_text(file))); }

@@ -65,6 +65,11 @@ impl Leaf<'_> {
         Ok(Value::NIL)
     }
 
+    pub(crate) fn document_stage(&mut self, id: Value, source: Value, revision: Value) -> Out {
+        let change = DocumentChange::Stage { source: parse_natural(source)?, revision: parse_natural(revision)? };
+        self.document_update(id, change)
+    }
+
     pub(crate) fn document_scroll(&mut self, id: Value, lines: Value, pages: Value) -> Out {
         let change = DocumentChange::Scroll { lines: self.doc_number(lines)?, pages: self.doc_number(pages)? };
         self.document_update(id, change)

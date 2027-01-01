@@ -97,6 +97,13 @@ fn host(renderer: &mut Option<WgpuRenderer>) -> Option<&mut dyn DocumentGpuHost>
 }
 
 impl RenderApp {
+    pub(super) fn note_documents_presented(&mut self, frame: u64) {
+        if !self.documents.is_empty() && let Some(window) = self.frame_windows.get(frame) {
+            self.documents.presented(|id| window.render.compositor.shows(id));
+            self.flush_document_events();
+        }
+    }
+
     /// Send every pending document event to the evaluator, in order.
     pub(super) fn flush_document_events(&mut self) {
         for (id, event) in self.documents.take_events() {

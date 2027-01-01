@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 struct Host {
+    fail: Option<u32>,
     /// The views with a target: as the renderer's, no other takes a page or
     /// a draw.
     targets: std::collections::HashSet<u32>,
@@ -33,6 +34,7 @@ impl DocumentGpuHost for Host {
     }
     fn document_draw(&mut self, id: u32, draw: &DocumentDraw) -> Result<(), String> {
         self.has_target(id)?;
+        if self.fail == Some(id) { return Err("draw refused".into()); }
         self.draws.push(draw.clone());
         Ok(())
     }
@@ -636,4 +638,51 @@ fn showing_an_already_uploaded_page_starts_the_size_scan() {
     store.tick(now, &mut host);
     assert_eq!(host.draws.last().unwrap().pages[0].key.page, 2);
     assert_eq!(store.docs[&1].sizes_from, Sizes::Asked);
+}
+
+fn staged_pair(hold: Option<u32>) -> (DocumentStore, Arc<Source>, Host, Instant) {
+    let (mut store, _, mut host, now) = opened(10);
+    until_sized(&mut store, &mut host, now);
+    let next = Arc::new(Source { hold, pages: 10, ..Source::default() });
+    store.create(2, (600, 800));
+    store.update(2, DocumentChange::Stage { source: 1, revision: 1 });
+    store.opened(2, Ok(opening(next.clone(), 10)));
+    store.sized(2, Ok(vec![(576.0, 776.0); 10]));
+    store.take_events();
+    store.tick(now, &mut host);
+    (store, next, host, now)
+}
+
+#[test]
+fn staging_requires_every_visible_page_at_the_resized_width() {
+    let (mut store, next, mut host, now) = staged_pair(Some(2));
+    store.update(1, DocumentChange::Resize { width: 424, height: 800 });
+    store.update(2, DocumentChange::Stage { source: 1, revision: 2 });
+    store.tick(now, &mut host);
+    store.tick(now, &mut host);
+    assert!(!store.take_events().iter().any(|(_, e)| matches!(e, DocumentEvent::Staged { .. })));
+    for finish in next.held.lock().unwrap().drain(..) { finish(); }
+    store.tick(now, &mut host);
+    let events = store.take_events();
+    let [(2, DocumentEvent::Staged { revision: 2, ticket, .. })] = &events[..] else { panic!("{events:?}") };
+    assert!(ticket.current());
+    let pages = &host.draws.last().unwrap().pages;
+    assert_eq!(pages.len(), 2);
+    assert!(pages.iter().all(|p| p.key.width == 400));
+    store.wheel(1, 120.0);
+    assert!(!ticket.current());
+    store.tick(now, &mut host);
+    assert_eq!(store.docs[&1].top.to_bits(), store.docs[&2].top.to_bits());
+}
+
+#[test]
+fn a_failed_staged_draw_never_publishes_or_frees_the_live_view() {
+    let (mut store, _, mut host, now) = staged_pair(None);
+    host.fail = Some(2);
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(),
+        [(2, DocumentEvent::Failed { error, .. })] if error == "draw refused"));
+    store.free(2, Some(&mut host));
+    assert!(host.targets.contains(&1));
+    assert!(!host.targets.contains(&2));
 }
