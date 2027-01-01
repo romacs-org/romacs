@@ -5,8 +5,9 @@
 //!
 //! 1. wgpu's device-lost callback (`Device::set_device_lost_callback`),
 //!    which may fire on any thread from inside wgpu's maintain paths, and
-//! 2. a streak of consecutive `CurrentSurfaceTexture::Lost` acquisitions —
-//!    some backends only report a reset through the swapchain.
+//! 2. one window's streak of consecutive `CurrentSurfaceTexture::Lost`
+//!    acquisitions ([`SurfaceLostStreak`]): some backends only report a
+//!    reset through the swapchain.
 //!
 //! Both set one shared flag; `handle_about_to_wait` drains it and runs
 //! `RenderApp::recover_from_device_loss`.
@@ -63,12 +64,24 @@ pub(super) enum Recovery {
     Rebuild,
 }
 
-/// Shared device-lost latch plus the consecutive surface-Lost streak.
+/// Acquisitions in a row that answered `CurrentSurfaceTexture::Lost` for
+/// one window's surface. Each native window keeps its own, so a healthy
+/// peer neither ends nor feeds it, and a rebuilt window starts afresh.
+#[derive(Debug, Default)]
+pub(super) struct SurfaceLostStreak(u32);
+
+impl SurfaceLostStreak {
+    /// The surface was acquired: the streak is over.
+    pub(super) fn end(&mut self) {
+        self.0 = 0;
+    }
+}
+
+/// Shared device-lost latch and the recovery it asks for.
 pub(super) struct DeviceLossDetector {
     /// Set by the wgpu device-lost callback (any thread) or by the streak
     /// escalation; drained once per event-loop pass by [`Self::take`].
     flag: Arc<AtomicBool>,
-    consecutive_surface_lost: u32,
     /// Set by a newly seen validation error; drained by [`Self::take_repaint`].
     repaint: Arc<AtomicBool>,
     failed_recoveries: u32,
@@ -83,7 +96,6 @@ impl DeviceLossDetector {
     pub(super) fn new() -> Self {
         Self {
             flag: Arc::new(AtomicBool::new(false)),
-            consecutive_surface_lost: 0,
             repaint: Arc::new(AtomicBool::new(false)),
             failed_recoveries: 0,
             reset_owed: false,
@@ -170,10 +182,7 @@ impl DeviceLossDetector {
     /// Drain the latch; true means a recovery pass must run now.
     pub(super) fn take(&mut self) -> bool {
         let lost = self.flag.swap(false, Ordering::SeqCst);
-        if lost {
-            self.consecutive_surface_lost = 0;
-            self.reset_owed = true;
-        }
+        self.reset_owed |= lost;
         lost
     }
 
@@ -185,23 +194,17 @@ impl DeviceLossDetector {
         std::mem::replace(self, next).reset_owed
     }
 
-    /// Record one `CurrentSurfaceTexture::Lost` acquisition. Returns true
-    /// when the streak reaches the threshold, at which point the shared flag
-    /// has been latched and the streak reset.
-    pub(super) fn record_surface_lost(&mut self) -> bool {
-        self.consecutive_surface_lost += 1;
-        if self.consecutive_surface_lost >= CONSECUTIVE_SURFACE_LOST_THRESHOLD {
-            self.consecutive_surface_lost = 0;
-            self.flag.store(true, Ordering::SeqCst);
-            true
-        } else {
-            false
+    /// Record one `CurrentSurfaceTexture::Lost` acquisition in its window's
+    /// STREAK. Returns true when the streak reaches the threshold, at which
+    /// point the shared flag has been latched and the streak ended.
+    pub(super) fn record_surface_lost(&self, streak: &mut SurfaceLostStreak) -> bool {
+        streak.0 += 1;
+        let escalates = streak.0 >= CONSECUTIVE_SURFACE_LOST_THRESHOLD;
+        if escalates {
+            streak.end();
+            self.mark_lost_now();
         }
-    }
-
-    /// Record a successful surface acquisition, resetting the streak.
-    pub(super) fn record_surface_acquired(&mut self) {
-        self.consecutive_surface_lost = 0;
+        escalates
     }
 }
 
