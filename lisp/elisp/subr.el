@@ -4788,14 +4788,6 @@ remove properties specified by `yank-excluded-properties'."
 (defvar yank-undo-function)
 (declare-function romacs--check-replacement "prims/insdel.rs" (source))
 
-(defun yank--segments (string)
-  "STRING cut wherever its `yank-handler' property changes."
-  (let (segments to)
-    (while (setq to (next-single-property-change 0 'yank-handler string))
-      (push (substring string 0 to) segments)
-      (setq string (substring string to)))
-    (nreverse (cons string segments))))
-
 (defun yank--checked-segment (segment replacing)
   "SEGMENT of one `yank-handler', known to fit the current byte buffer.
 Signal an error if it holds text that bytes cannot.  The
@@ -4843,27 +4835,31 @@ A byte buffer stays current, whichever they select."
                         nil)))
   string)
 
-(defun yank--prepare-bytes (string replacing)
-  "Do the work of `yank--prepare' for the current byte buffer."
+(defun yank--map-segments (function string)
+  "Transform STRING and call FUNCTION on each run of `yank-handler'.
+Read each run after the previous call, which may change the next handler.
+Pass the transformed string itself when there is just one run."
+  (let ((text (yank--without-boxes (yank--transform string)))
+        (start 0) end)
+    (while (setq end (next-single-property-change start 'yank-handler text))
+      (funcall function (substring text start end))
+      (setq start end))
+    (funcall function (if (zerop start) text (substring text start)))))
+
+(defun yank--prepare (string &optional replacing)
+  "Prepare STRING for `yank--insert-segments' in a byte buffer.
+Copy all transformed segments before checking what will be inserted.
+REPLACING means that it will replace some bytes: see
+`yank--checked-segment' and `yank--mixed-p'."
   ;; What runs here may yank elsewhere, and the previous yank keeps its undo.
-  (let* ((yank-undo-function nil)
-         (segments (mapcar (lambda (segment)
-                             (save-current-buffer
-                               (yank--checked-segment (copy-sequence segment) replacing)))
-                           (yank--segments (yank--without-boxes (yank--transform string))))))
+  (let ((yank-undo-function nil) segments)
+    (yank--map-segments (lambda (segment) (push (copy-sequence segment) segments)) string)
+    (setq segments (nreverse segments))
+    (dolist (segment segments)
+      (save-current-buffer (yank--checked-segment segment replacing)))
     (when (and replacing (yank--mixed-p segments))
       (user-error "This text has parts that cannot be taken back together: paste it without replacing any"))
     segments))
-
-(defun yank--prepare (string &optional replacing)
-  "The strings that `yank--insert-segments' is to insert at point for STRING.
-Run `yank-transform-functions' on it.  In a byte buffer also check the whole
-of it, before any of it is inserted, and copy it, so that what is inserted is
-what was checked.  REPLACING means that it will replace some bytes: see
-`yank--checked-segment' and `yank--mixed-p'."
-  (if enable-multibyte-characters
-      (yank--segments (yank--without-boxes (yank--transform string)))
-    (yank--prepare-bytes string replacing)))
 
 (defun yank--refuse-undo (_start _end)
   "The `yank-undo-function' of text that `yank--mixed-p' says has no one undo."
@@ -4885,7 +4881,9 @@ This function is like `insert', except it honors the variables
 `yank-handler' text property, in the way that `yank' does.
 
 It also runs the string through `yank-transform-functions'."
-  (yank--insert-segments (yank--prepare string)))
+  (if enable-multibyte-characters
+      (yank--map-segments #'insert-for-yank-1 string)
+    (yank--insert-segments (yank--prepare string))))
 
 (defun insert-for-yank-1 (string)
   "Helper for `insert-for-yank', which see."
