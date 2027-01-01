@@ -261,6 +261,51 @@
     (should (equal (nreverse sent) '("540" "520" "5" "100" "2700")))
     (should (equal (nreverse told) '(521 2650)))))
 
+;; Defect: a place five seconds off passes for the one wanted, or a player that
+;; cannot go there is given up too soon.  Each limit is tried with the other unmet.
+(ert-deftest romacs-media-seek-step-holds-both-limits ()
+  (cl-flet ((step (time now) (romacs-media--seek-step '(100 . 1000) time 2650 now)))
+    (dolist (case '((95 . wait) (95.25 . publish) (104.75 . publish) (105 . wait)))
+      (should (eq (step (car case) 1000) (cdr case))))
+    (dolist (case '((1004.75 . wait) (1005 . wait) (1005.25 . publish)))
+      (should (eq (step 0 (car case)) (cdr case)))))
+  ;; Beyond the end, the end is the place.
+  (dolist (case '((2645 . wait) (2645.25 . publish) (2650 . publish)))
+    (should (eq (romacs-media--seek-step '(2700 . 1000) (car case) 2650 1000) (cdr case))))
+  ;; Nothing was asked yet: no clock is needed.
+  (should (eq (romacs-media--seek-step nil 0 2650 nil) 'publish))
+  (should (eq (romacs-media--seek-step '(100) 100 2650 nil) 'seek)))
+
+;; Defect: a bookmark opened paused sends its seek on each report, or its first
+;; place is told as a pause, or a skip made while that is told is forgotten.
+(ert-deftest romacs-media-tells-its-first-place-once-there ()
+  (let ((sent nil) (told nil))
+    (with-temp-buffer
+      (setq major-mode 'romacs-media-mode romacs-media--wanted '(530))
+      (add-hook 'romacs-media-report-functions
+                (lambda (&rest place)
+                  (push (cons romacs-media--wanted place) told)
+                  (when (eq (nth 2 place) 'first) (romacs-media--seek 50)))
+                nil t)
+      (cl-letf (((symbol-function 'romacs-media-client-command) (lambda (&rest command) (push command sent))))
+        (romacs-media--timed nil 2650 t)
+        (romacs-media--timed 0 nil t)
+        (should-not sent)
+        (dotimes (_ 3) (romacs-media--timed 0 2650 t))
+        (should (equal sent '(("seek" "530" "absolute"))))
+        (should (numberp (cdr romacs-media--wanted)))
+        (should-not (or told romacs-media--duration))
+        (romacs-media--timed 531 2650 t)
+        (should (equal (car romacs-media--wanted) 50))
+        (romacs-media--timed 531 2650 t)
+        (romacs-media--timed 51 2650 t)
+        (should-not romacs-media--wanted)
+        ;; Beyond the end is asked for as it is: DURATION may yet grow.
+        (setq romacs-media--wanted '(2700))
+        (romacs-media--timed 51 2650 t)))
+    (should (equal (nreverse told) '((nil 531 2650 first) (nil 51 2650 paused))))
+    (should (equal (mapcar #'cadr sent) '("2700" "50" "530")))))
+
 (ert-deftest romacs-media-bookmark-resumes-in-a-playlist ()
   "A bookmark goes on in its part, and the part before it can be reached."
   (let ((player nil) (played nil) (sent nil) (status nil))

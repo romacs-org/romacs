@@ -493,6 +493,24 @@ property makes invisible is left alone.  A buffer hides them while its
   (with-silent-modifications
     (romacs-markdown--hide-markup beg end (alist-get 'markup romacs-markdown-faces) (romacs-markdown--hidden-faces))))
 
+(defun romacs-markdown--visible-string (end descriptive)
+  "The current buffer's text before END, faced and its marks hidden, without them.
+Link syntax is left out too when DESCRIPTIVE, and else no more hidden.
+What another `invisible' value hides is kept, as are all properties."
+  (unless descriptive
+    (romacs-markdown-clear-link-invisibility (point-min) end))
+  (let ((at (point-min))
+        (drop (if descriptive
+                  '(romacs-markdown-markup romacs-markdown-link)
+                '(romacs-markdown-markup)))
+        (parts nil))
+    (while (< at end)
+      (let ((next (next-single-property-change at 'invisible nil end)))
+        (unless (memq (get-text-property at 'invisible) drop)
+          (push (buffer-substring at next) parts))
+        (setq at next)))
+    (apply #'concat (nreverse parts))))
+
 (defun romacs-markdown-plain-string (text)
   "TEXT, a line of Markdown, faced and without the marks
 `romacs-markdown-hide-markup' hides (including link destinations when
@@ -501,19 +519,7 @@ property makes invisible is left alone.  A buffer hides them while its
     (with-temp-buffer
       (insert text)
       (romacs-markdown-fontify-region (point-min) (point-max) nil t)
-      (unless descriptive
-        (romacs-markdown-clear-link-invisibility (point-min) (point-max)))
-      (let ((at (point-min))
-            (drop (if descriptive
-                      '(romacs-markdown-markup romacs-markdown-link)
-                    '(romacs-markdown-markup)))
-            (parts nil))
-        (while (< at (point-max))
-          (let ((next (next-single-property-change at 'invisible nil (point-max))))
-            (unless (memq (get-text-property at 'invisible) drop)
-              (push (buffer-substring at next) parts))
-            (setq at next)))
-        (apply #'concat (nreverse parts))))))
+      (romacs-markdown--visible-string (point-max) descriptive))))
 
 (defun romacs-markdown-blocks (beg end)
   "The blocks of BEG..END of the current buffer, one Markdown document.
