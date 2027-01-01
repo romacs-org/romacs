@@ -54,21 +54,46 @@ pub(crate) fn lisp_text(key: &str) -> std::borrow::Cow<'_, str> {
 /// Plane 15 characters.
 const ESCAPED_HASH: &str = "\u{fdd0}\u{f0000}\u{f0023}";
 
-/// `from_name` before `from_lisp`.
-fn spelled(name: crate::lstring::StrView<'_>) -> std::borrow::Cow<'_, str> {
-    use std::borrow::Cow;
-    if !name.multibyte && !name.bytes.is_ascii() {
-        let mut key = String::from(UNIBYTE_PREFIX);
-        for &byte in name.bytes {
-            let code = u32::from(byte);
-            push_char(&mut key, if byte.is_ascii() { code } else { crate::lstring::BYTE8_OFFSET + code });
+/// What a Lisp string is as a name. Where its bytes came from decides
+/// before whether they happen to be UTF-8: the unibyte C3 A9 is two bytes,
+/// never the text "é". ASCII is the same name either way.
+enum NameKind<'a> {
+    /// Unicode text.
+    Text(&'a str),
+    /// A unibyte string with bytes above ASCII.
+    Bytes(&'a [u8]),
+    /// Internal multibyte bytes holding raw-byte characters or characters
+    /// beyond Unicode.
+    Legacy(&'a [u8]),
+}
+
+impl<'a> NameKind<'a> {
+    fn of(name: crate::lstring::StrView<'a>) -> Self {
+        if !name.multibyte && !name.bytes.is_ascii() { return Self::Bytes(name.bytes); }
+        std::str::from_utf8(name.bytes).map_or(Self::Legacy(name.bytes), Self::Text)
+    }
+}
+
+/// The canonical spelling of NAME, one for each name: `from_name` before
+/// `from_lisp`, and what buffer names are kept as (`buffer/names.rs`).
+pub(crate) fn spelled(name: crate::lstring::StrView<'_>) -> std::borrow::Cow<'_, str> {
+    match NameKind::of(name) {
+        NameKind::Text(text) => escape_text(text),
+        NameKind::Legacy(bytes) => from_internal(bytes).into(),
+        NameKind::Bytes(bytes) => {
+            let mut key = String::from(UNIBYTE_PREFIX);
+            for &byte in bytes {
+                let code = u32::from(byte);
+                push_char(&mut key, if byte.is_ascii() { code } else { crate::lstring::BYTE8_OFFSET + code });
+            }
+            key.into()
         }
-        return Cow::Owned(key);
     }
-    if let Ok(text) = std::str::from_utf8(name.bytes) && !text.contains(ESC) {
-        return Cow::Borrowed(text);
-    }
-    Cow::Owned(from_internal(name.bytes))
+}
+
+/// KEY without the tag of a unibyte name: the spelling of its characters.
+pub(crate) fn untagged(key: &str) -> &str {
+    key.strip_prefix(UNIBYTE_PREFIX).unwrap_or(key)
 }
 
 /// Append internal character CODE to KEY.
@@ -100,8 +125,9 @@ fn key_chars(code: u32, mut put: impl FnMut(char)) {
     }
 }
 
-/// TEXT made safe to join printer output, which is decoded as keys: a
-/// genuine U+FDD0 doubled, everything else as it is.
+/// Unicode TEXT as key text, a genuine U+FDD0 doubled and everything else
+/// as it is: its canonical spelling, and what makes it safe to join printer
+/// output, which is decoded as keys.
 pub(crate) fn escape_text(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains(ESC) { text.replace(ESC, "\u{fdd0}\u{fdd0}").into() } else { text.into() }
 }

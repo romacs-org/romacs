@@ -35,12 +35,9 @@ impl Vm {
         }
     }
     pub(crate) fn display_buffer(&mut self, v: Value) -> Result<Value> {
-        let v = if let Some(view) = self.str_view(v) {
-            let name = view.as_str().ok_or("not-unicode-string")?.to_owned();
-            let slot = self.slot(&format!("#:vm2-buffer:{name}"));
-            self.var(slot)
-        } else {
-            v
+        let v = match self.buffer_name_text(v) {
+            Some(name) => self.find_buffer(&name).unwrap_or(Value::NIL),
+            None => v,
         };
         match self.object_if(v) {
             Some(Object::Buffer(b)) if b.state.live => Ok(v),

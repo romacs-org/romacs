@@ -25,7 +25,7 @@ impl KillHints {
 /// Non-Lisp buffer identity and modification state; contains no moving Values.
 #[derive(Clone, Debug, romacs_snapshot::Snapshot)]
 pub(crate) struct BufferState {
-    pub(crate) name: Option<String>,
+    pub(crate) name: Option<crate::buffer::BufferName>,
     /// The slot registering it under NAME (`#:vm2-buffer:NAME`), while live.
     pub(crate) name_slot: Option<usize>,
     /// Session-local identity in the host's window snapshots, assigned on use.
@@ -67,7 +67,11 @@ impl BufferState {
     }
     pub(crate) fn kill(&mut self) { self.live = false; self.name = None; self.name_slot = None; }
     pub(crate) fn storage_bytes(&self, capacity: bool) -> usize {
-        self.name.as_ref().map_or(0, |n| if capacity { n.capacity() } else { n.len() })
+        self.name.as_ref().map_or(0, |name| name.storage_bytes(capacity))
+    }
+    /// Its name as the host's text shows it (`BufferName::shown`), empty once killed.
+    pub(crate) fn shown_name(&self) -> Cow<'_, str> {
+        self.name.as_ref().map(crate::buffer::BufferName::shown).unwrap_or_default()
     }
 }
 impl std::ops::Deref for BufferState {

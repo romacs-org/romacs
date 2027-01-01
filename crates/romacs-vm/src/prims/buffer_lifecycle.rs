@@ -324,8 +324,7 @@ fn kill_called(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
                 // `error', for its message's quotes (format-message).
                 let f = cx.intern("error");
                 let message = cx.string("Unable to kill buffer whose indirect buffer `%s' cannot be killed");
-                let name = cx.live_buffer_name(other).unwrap_or_default().to_owned();
-                let name = cx.string(&name);
+                let name = cx.buffer_name_of(other)?;
                 return Ok(Step::Call { f, args: vec![message, name], then: super::RETURNED, saved: vec![] });
             }
             saved[K_TAIL] = rest;

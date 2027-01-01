@@ -112,8 +112,8 @@ impl Leaf<'_> {
             self.vm.require_live_buffer(v).map_err(Fault::Error)?;
             return Ok(v);
         }
-        let name = self.string_text(v).map_err(|_| Fault::Wrong("stringp", v))?;
-        self.vm.named_buffer(&name).ok_or_else(|| Fault::Wrong("bufferp", Value::NIL))
+        let name = self.buffer_name_text(v)?;
+        self.vm.find_buffer(&name).ok_or_else(|| Fault::Wrong("bufferp", Value::NIL))
     }
 
     /// `window_text_pixel_size` (xdisp.c:11742) over the rows painting lays

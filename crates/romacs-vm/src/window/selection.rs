@@ -236,7 +236,7 @@ impl Windows<'_> {
             buffer_or_name
         } else {
             let name = self.vm.buffer_name_text(buffer_or_name).ok_or_else(|| Fault::Wrong("stringp", buffer_or_name))?;
-            self.vm.named_buffer(&name).unwrap_or(Value::NIL)
+            self.vm.find_buffer(&name).unwrap_or(Value::NIL)
         };
         if buffer == Value::NIL {
             return Err(Fault::Wrong("bufferp", Value::NIL));
@@ -252,7 +252,7 @@ impl Windows<'_> {
         let w = self.get(window)?;
         if w.dedicated != Value::TRUE { return Ok(None); }
         let buffer = w.buffer;
-        Ok(Some(self.vm.buffer_state(buffer).ok().and_then(|s| s.name.clone()).unwrap_or_default()))
+        Ok(Some(self.vm.buffer_state(buffer).map(crate::bytes::BufferState::shown_name).unwrap_or_default().into_owned()))
     }
 
     /// `set_window_buffer`, after `Fset_window_buffer`'s checks.
@@ -402,7 +402,7 @@ impl Windows<'_> {
             buffer
         } else {
             let name = self.vm.buffer_name_text(buffer).ok_or_else(|| Fault::Wrong("stringp", buffer))?;
-            let Some(buffer) = self.vm.named_buffer(&name) else { return Ok(Value::NIL); };
+            let Some(buffer) = self.vm.find_buffer(&name) else { return Ok(Value::NIL); };
             buffer
         };
         let visible = self.vm.intern("visible");

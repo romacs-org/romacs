@@ -363,7 +363,7 @@ fn buffer_identity_and_ticks_survive_representation_changes_and_collection() {
     vm.collect(&mut []);
     let buffer = vm.buffer_cell();
     let state = vm.buffer_state(buffer).unwrap();
-    assert_eq!(state.name.as_deref(), Some("model-test"));
+    assert_eq!(state.shown_name(), "model-test");
     assert_eq!((state.modiff, state.chars_modiff), (4, 3));
     assert!(state.live && state.modified());
     vm.convert_buffer_utf8(true).unwrap();

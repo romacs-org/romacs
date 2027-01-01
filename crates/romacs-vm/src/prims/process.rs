@@ -16,7 +16,7 @@ pub(crate) fn get_process(cx: &mut Leaf<'_>, name: Value) -> Out {
             obj = cx.lifecycle_get(name)?;
         }
         if obj == Value::NIL {
-            return Err(Fault::Error(format!("Process {} does not exist", cx.string_text(name)?)));
+            return Err(Fault::Error(format!("Process {} does not exist", cx.buffer_name_text(name)?)));
         }
         obj
     } else if name == Value::NIL {
@@ -30,7 +30,7 @@ pub(crate) fn get_process(cx: &mut Leaf<'_>, name: Value) -> Out {
         }
         let proc = cx.buffer_process(obj);
         if proc == Value::NIL {
-            let name = cx.buffer_state(obj).and_then(|s| s.name.clone()).unwrap_or_default();
+            let name = cx.buffer_state(obj).map(crate::bytes::BufferState::shown_name).unwrap_or_default();
             return Err(Fault::Error(format!("Buffer {name} has no process")));
         }
         return Ok(proc);
