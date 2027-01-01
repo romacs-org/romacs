@@ -1,5 +1,9 @@
 //! The open documents: what any worker needs to open its own handle, and
 //! what is computed once per document and shared.
+//!
+//! If metadata lookup fails but opening succeeds, the source is cached
+//! without a revision. Another failed lookup for the same path and password
+//! can then reuse that handle even after the file has been deleted.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
