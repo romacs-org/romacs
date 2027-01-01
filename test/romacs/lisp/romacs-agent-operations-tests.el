@@ -121,11 +121,13 @@
 ;;;###autoload
 
 (defun k-late () (declare (operation k)) nil)
+(cl-defun k-other () (declare (operation k)) nil)
 (defun k-plain () nil)")
          (hits (romacs-lint--source-findings (car (romacs-lint-read text)) text nil "sample.el" nil)))
-    (should (equal (length hits) 1))
-    (should (string-search "k-late" (caddar hits)))
-    (should (string-search ";;;###autoload" (caddar hits)))))
+    (should (= (length hits) 2))
+    (dolist (name '("k-late" "k-other"))
+      (should (seq-some (lambda (hit) (and (string-search name (caddr hit))
+                                          (string-search ";;;###autoload" (caddr hit)))) hits)))))
 
 (provide 'romacs-agent-operations-tests)
 ;;; romacs-agent-operations-tests.el ends here

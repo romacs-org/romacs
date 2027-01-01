@@ -667,7 +667,7 @@ functions and own definitions."
   "Find operations in ENTRIES that startup would miss in TEXT."
   (let (lines issues)
     (pcase-dolist (`(,line . ,form) entries)
-      (when (and (eq (car-safe form) 'defun) (proper-list-p form)
+      (when (and (memq (car-safe form) '(defun cl-defun)) (proper-list-p form)
                  (assq 'operation (cdr (assq 'declare (cdddr form)))))
         (unless lines (setq lines (vconcat (split-string text "\n"))))
         (unless (and (> line 1) (string-match-p "^;;;###autoload[ \t]*$" (aref lines (- line 2))))
