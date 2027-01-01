@@ -55,10 +55,16 @@ impl BufferName {
     pub(crate) fn characters(&self) -> Cow<'_, [u8]> {
         symkey::to_internal(&self.0).map_or(Cow::Borrowed(self.0.as_bytes()), Cow::Owned)
     }
+    /// How the names order as `value<` orders their strings, by character
+    /// code. Not `Ord`: the unibyte FF and "ÿ" order alike and are two names.
+    pub(crate) fn compare_chars(&self, other: &Self) -> std::cmp::Ordering {
+        symkey::with_name(&self.0, |a| symkey::with_name(&other.0, |b| a.chars().cmp(b.chars())))
+    }
     /// The name ready to enter Lisp's heap, unibyte where it was.
     pub(crate) fn object(&self) -> Object {
         symkey::with_name(&self.0, |view| {
-            data::string_object(data::LispString::from_bytes(data::StrBytes::from_slice(view.bytes), view.multibyte))
+            let bytes = data::StrBytes::from_slice(view.bytes);
+            if view.multibyte { data::string_object(data::LispString::from_bytes(bytes, true)) } else { data::unibyte_object(bytes) }
         })
     }
     /// The name as text to show: a raw byte as `\NNN`, another character

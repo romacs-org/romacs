@@ -305,6 +305,54 @@ multibyte, so expectations compare against this."
       (should (equal (mapcar #'get-buffer names) buffers))
       (should (equal (with-current-buffer (cadr buffers) (buffer-string)) "swapped")))))
 
+(ert-deftest raw-bytes-buffer-names-cloned-indirect ()
+  "A clone answers its own name, not the base's string it was copied with."
+  (let ((name (unibyte-string 195 169)))
+    (raw-bytes-test-with-buffers '("é")
+      (let ((base (car buffers)))
+        (should (equal (buffer-name base) "é"))
+        (let ((clone (make-indirect-buffer base name t)))
+          (should (equal (buffer-name clone) name))
+          (should (equal (buffer-name base) "é"))
+          (should (equal (list (get-buffer name) (get-buffer "é")) (list clone base))))))))
+
+(ert-deftest raw-bytes-buffer-names-windows ()
+  "A window shows and is found by the one buffer a name names."
+  (let ((names (list (unibyte-string 195 169) "é")))
+    (raw-bytes-test-with-buffers names
+      (save-window-excursion
+        (dolist (name names)
+          (set-window-buffer nil name)
+          (should (eq (window-buffer) (get-buffer name)))
+          (dolist (other names)
+            (should (eq (and (get-buffer-window other) t) (equal other name)))
+            (should (eq (force-window-update other) (equal other name)))))))))
+
+(ert-deftest raw-bytes-buffer-names-processes ()
+  "A process is found by its buffer's name, and by no missing name."
+  (let ((name (unibyte-string 255)))
+    (should-not (process-status name))
+    (should (equal (should-error (process-type name)) '(error "Process \\377 does not exist")))
+    (should (equal (should-error (delete-process name)) '(error "Process \\377 does not exist")))
+    (raw-bytes-test-with-buffers (list name)
+      (should-not (process-status name))
+      (should (equal (should-error (process-type name)) '(error "Buffer \\377 has no process")))
+      (let ((process (make-process :name "raw-bytes-process" :buffer (car buffers)
+                                   :command '("sleep" "60") :noquery t)))
+        (unwind-protect
+            (progn
+              (should (eq (process-type name) 'real))
+              (delete-process name)
+              (should-not (process-live-p process)))
+          (delete-process process))))))
+
+(ert-deftest raw-bytes-buffer-names-missing ()
+  "A missing buffer is reported by its name, whatever the name holds."
+  (dolist (name (list (unibyte-string 255) (string #x3fffff)))
+    (dolist (call (list #'buffer-hash #'buffer-line-statistics
+                        (lambda (b) (compare-buffer-substrings b nil nil nil nil nil))))
+      (should (equal (should-error (funcall call name)) '(error "No buffer named \\377"))))))
+
 (ert-deftest raw-bytes-buffer-names-print ()
   "Printing shows a raw byte as its escape and any other character as itself."
   (raw-bytes-test-with-buffers (list (unibyte-string 97 255) (string #x10ffff) (string #xfdd0 #xf0800))

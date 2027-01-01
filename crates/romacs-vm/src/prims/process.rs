@@ -10,7 +10,7 @@ use crate::subprocess::Slot;
 /// `get_process`: a process, a process or buffer name, a buffer, or nil for
 /// the current buffer.
 pub(crate) fn get_process(cx: &mut Leaf<'_>, name: Value) -> Out {
-    let obj = if matches!(cx.kind(name), Kind::String) {
+    let obj = if cx.is_string(name) {
         let mut obj = cx.process_named(name)?;
         if obj == Value::NIL {
             obj = cx.lifecycle_get(name)?;
@@ -74,7 +74,7 @@ fn get_buffer_process(cx, buffer: Value) {
 
 defsubr! { name = "process-status", gnu = "process.c:1205", effect = Reads,
 fn process_status(cx, process: Value) {
-    let process = if matches!(cx.kind(process), Kind::String) { cx.process_named(process)? } else { get_process(cx, process)? };
+    let process = if cx.is_string(process) { cx.process_named(process)? } else { get_process(cx, process)? };
     if process == Value::NIL { return Ok(Value::NIL); }
     cx.process_status(process)
 }}

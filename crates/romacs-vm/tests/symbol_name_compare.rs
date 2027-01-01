@@ -240,7 +240,7 @@ fn names_that_look_alike_are_symbols_of_their_own_in_both_obarrays() {
     let mut vm = Vm::new();
     vm.set_collection_floor(1);
     for table in ["obarray", "(obarray-make)"] {
-        let source = format!(r#"(let* ((table {table}) (names {NAMES}) (buffers (mapcar (lambda (name) (get-buffer-create name)) names))
+        let source = format!("(let* ((table {table}) (names {NAMES}) (buffers (mapcar (lambda (name) (get-buffer-create name)) names))
                 (symbols (mapcar (lambda (name) (intern name table)) names))
                 (own (lambda () (let ((ok t) (i 0))
                        (while (< i (length names))
@@ -251,13 +251,13 @@ fn names_that_look_alike_are_symbols_of_their_own_in_both_obarrays() {
            (garbage-collect)
            (list whole (funcall own) (equal (mapcar (lambda (s) (symbol-name s)) symbols) names)
                  (progn (unintern (car names) table) (funcall own))
-                 (equal (mapcar (lambda (name) (get-buffer name)) names) buffers)))"#);
+                 (equal (mapcar (lambda (name) (get-buffer name)) names) buffers)))");
         assert_eq!(eval_display(&mut vm, &source).unwrap(), "(t t t (0 . t) t)", "{table}");
     }
-    let cleared = format!(r#"(let ((table (obarray-make)) (names {NAMES}))
+    let cleared = format!("(let ((table (obarray-make)) (names {NAMES}))
         (mapcar (lambda (name) (intern name table)) names)
         (obarray-clear table)
         (list (delq nil (mapcar (lambda (name) (intern-soft name table)) names))
-              (length (delq nil (mapcar (lambda (name) (get-buffer name)) names)))))"#);
+              (length (delq nil (mapcar (lambda (name) (get-buffer name)) names)))))");
     assert_eq!(eval_display(&mut vm, &cleared).unwrap(), "(nil 10)");
 }
