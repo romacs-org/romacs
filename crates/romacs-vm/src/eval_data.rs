@@ -233,10 +233,12 @@ impl Vm {
     }
 
     /// Overlay TABLE on GRAPH: freshen a stale `eq` table once for O(1) lazy
-    /// lookups; fall back to eager seeding for non-`eq` tables.
-    fn prepare_print_graph(&mut self, table: Value, gensym: bool, graph: &mut PrintGraph) {
+    /// lookups; fall back to eager seeding for non-`eq` tables. A user's is
+    /// refused: a mark goes by identity, which its test need not.
+    fn prepare_print_graph(&mut self, table: Value, gensym: bool, graph: &mut PrintGraph) -> Result<()> {
         match self.object_if(table) {
-            Some(data::Object::HashTable(t)) if t.test == hash::Test::Eq => {
+            Some(data::Object::HashTable(t)) if let hash::Rule::User(user) = t.rule() => return Err(self.user_test_refused(user.name)),
+            Some(data::Object::HashTable(t)) if t.tests_by(hash::Test::Eq) => {
                 self.freshen_table(table);
                 graph.backing = BackingTable::LazyEq(table);
             }
@@ -246,6 +248,7 @@ impl Vm {
             }
             _ => graph.backing = BackingTable::None,
         }
+        Ok(())
     }
 
     fn lookup_print_mark(&self, graph: &PrintGraph, v: Value) -> (Option<CircleMark>, bool) {
@@ -277,7 +280,7 @@ impl Vm {
         use char_table::CharTableSlot;
         let gensym = options.enabled(PrintFlag::Gensym);
         let graph = options.graph.get_mut();
-        self.prepare_print_graph(table, gensym, graph);
+        self.prepare_print_graph(table, gensym, graph)?;
         let mut pending = vec![CharTableSlot::value(value)];
         // Polled as the print is (`PRINT_STOPPED`, its caller polling and
         // printing again), the numbering it advanced given back.

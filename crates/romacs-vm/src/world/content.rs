@@ -105,8 +105,9 @@ fn digest_object(object: &Object, pool: &StorePool, hasher: &mut Sha256, stack: 
 }
 
 fn hash_table_content(table: &crate::hash::HashTable, hasher: &mut Sha256, stack: &mut Vec<Value>) {
-    hasher.update([b'h', table.test.code(), table.weakness as u8]);
-    if let crate::hash::Test::User(name, _) = table.test { hasher.update(name.0.to_le_bytes()); }
+    hasher.update([b'h', table.rule().code(), table.weakness as u8]);
+    if let Some(name) = table.rule().name() { hasher.update(name.0.to_le_bytes()); }
+    if let crate::hash::Rule::User(user) = table.rule() { stack.push(user.functions); }
     hasher.update(table.size().to_le_bytes());
     hasher.update(table.count().to_le_bytes());
     hasher.update(std::mem::size_of_val(table.free_slots()).to_le_bytes());

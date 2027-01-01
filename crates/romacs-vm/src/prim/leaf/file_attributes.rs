@@ -17,7 +17,7 @@ impl Leaf<'_> {
         if file != filename { return None; }
         let (users, groups) = self.pair(names)?;
         let valid = |v| !Vm::image_value(v) && matches!(self.vm.object_if(v),
-            Some(data::Object::HashTable(t)) if t.test == hash::Test::Eq && t.weakness == hash::Weakness::None);
+            Some(data::Object::HashTable(t)) if t.tests_by(hash::Test::Eq) && t.weakness == hash::Weakness::None);
         (users != groups && valid(users) && valid(groups)).then_some((users, groups))
     }
 

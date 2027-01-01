@@ -66,8 +66,9 @@ fn adapter(p: Primitive) -> Adapter {
     }
 }
 
-/// Audited: these run no Lisp (a table's test is native: Romacs has no Lisp
-/// test functions), read no frame and do not collect.
+/// Audited: these run no Lisp, read no frame and do not collect. A hash call
+/// whose test is a Lisp function changes nothing here: the engine enters its
+/// Lisp half in its place (`threaded::enter_hash_half`).
 ///
 /// The matches at one place qualify by what each does while it runs, not by
 /// being searches (`regexp::frame_tests` holds them to it):

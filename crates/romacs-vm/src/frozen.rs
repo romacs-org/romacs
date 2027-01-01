@@ -230,7 +230,7 @@ impl<'a> Walk<'a> {
             // A table on a test `define-hash-table-test' named stays with
             // its isolate, as the test's definition does.
             Object::HashTable(t) => t.weakness == hash::Weakness::None && !t.local_bindings
-                && !matches!(t.test, hash::Test::User(..)),
+                && t.rule().name().is_none(),
             Object::Window(_) | Object::Frame(_) | Object::Terminal(_) | Object::WindowConfiguration(_)
             | Object::Sqlite(_) | Object::Treesit(_) | Object::Process(_) | Object::Finalizer(_) | Object::SymbolWithPos(..) | Object::Backing(_) | Object::FileChunks(_) | Object::SubCharTable(_)
             | Object::Buffer(_) | Object::Marker(_) | Object::Overlay(_) | Object::ByteBuffer(_) | Object::Obarray(_)
@@ -465,7 +465,7 @@ impl<'a> Walk<'a> {
             Object::BoolVector(b) => { w.u8(KIND_BOOL_VECTOR); w.u64(b.len as u64); w.bytes(&b.bytes); }
             Object::HashTable(t) => {
                 w.u8(KIND_HASH_TABLE);
-                w.u8(match t.test { hash::Test::Eq => 0, hash::Test::Eql => 1, hash::Test::Equal => 2, hash::Test::User(..) => unreachable!("a user-test table is not freezable") });
+                w.u8(match t.rule() { hash::Rule::Native(hash::Test::Eq) => 0, hash::Rule::Native(hash::Test::Eql) => 1, hash::Rule::Native(hash::Test::Equal) => 2, _ => unreachable!("a user-test table is not freezable") });
                 w.u64(t.count() as u64);
                 for (_, k, v) in t.entries() {
                     w.u64(self.edge(k).word());

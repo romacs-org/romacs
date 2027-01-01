@@ -1722,7 +1722,8 @@ See Info node `(elisp) Integer Basics'."
          buffer-hash buffer-line-statistics
          compare-strings concat copy-alist copy-hash-table copy-sequence elt
          featurep get
-         gethash hash-table-count hash-table-rehash-size
+         ;; Not `gethash': a table's test may be a Lisp function.
+         hash-table-count hash-table-rehash-size
          hash-table-rehash-threshold hash-table-size hash-table-test
          hash-table-weakness
          length length< length= length>

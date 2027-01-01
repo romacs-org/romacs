@@ -1,5 +1,5 @@
 //! Lisp hash operations, reader syntax, printing and fault conversion.
-use super::{HashFault, HashTable, Hashed, Native, Test, Weakness};
+use super::{HashFault, HashTable, Hashed, Native, Rule, Test, Weakness, user::UserTest};
 use crate::{Primitive, Result, Value, Vm, data};
 
 /// GNU's index cannot exceed 2^31 - 1 buckets: `:size` 2^30 and above fail.
@@ -83,11 +83,12 @@ impl Vm {
         match p {
             Op::HashTableSize => Ok(Value::expect_fixnum(table.size())),
             Op::HashTableTest => {
-                let name = match table.test {
-                    Test::Eq => "eq",
-                    Test::Eql => "eql",
-                    Test::Equal => "equal",
-                    Test::User(name, _) => return Ok(name),
+                let name = match table.rule() {
+                    Rule::Native(Test::Eq) => "eq",
+                    Rule::Native(Test::Eql) => "eql",
+                    Rule::Native(Test::Equal) => "equal",
+                    Rule::Native(Test::User(name, _)) => return Ok(name),
+                    Rule::User(user) => return Ok(user.name),
                 };
                 Ok(self.intern(name))
             }
@@ -183,6 +184,11 @@ impl Vm {
                 values.extend(datum);
                 ("error", values)
             }
+            HashFault::UserTest(name) => {
+                let text = self.user_test_refused(name);
+                let text = self.allocate_object(data::Object::String(Box::new(data::LispString::new(&text))));
+                ("error", vec![text])
+            }
             HashFault::Internal(message) => return Err(message),
             HashFault::Stopped => unreachable!("only `equal' called as itself polls"),
         };
@@ -190,27 +196,28 @@ impl Vm {
         let data = self.list_value(&data);
         Ok((condition, symbol, data))
     }
-    /// Match a `define-hash-table-test` pair (TEST HASH) to a native
-    /// implementation. Any compatible hash works for `function-equal`.
-    fn resolve_hash_test(&mut self, test: Value) -> Hashed<Test> {
-        if test == Value::NIL || test == self.intern("eql") { return Ok(Test::Eql); }
-        if test == self.intern("eq") { return Ok(Test::Eq); }
-        if test == self.intern("equal") { return Ok(Test::Equal); }
+    /// The test TEST names, or the user's own. A `define-hash-table-test` pair (TEST HASH) Rust
+    /// has whole is native; any compatible hash works for `function-equal`.
+    fn resolve_hash_test(&mut self, test: Value) -> Hashed<std::result::Result<Test, UserTest>> {
+        let native = |test| Ok(Ok(test));
+        if test == Value::NIL || test == self.intern("eql") { return native(Test::Eql); }
+        if test == self.intern("eq") { return native(Test::Eq); }
+        if test == self.intern("equal") { return native(Test::Equal); }
         let property = self.intern("hash-table-test");
         let user = self.symbol_property(test, property).unwrap_or(Value::NIL);
-        let Some((predicate, tail)) = self.cons_pair_if(user).filter(|(_, tail)| tail.tag_is(3)) else {
+        let pair = self.cons_pair_if(user).and_then(|(predicate, tail)| Some((predicate, self.cons_pair_if(tail)?.0)));
+        let Some((predicate, hash)) = pair.filter(|_| test.tag_is(7)) else {
             return Err(HashFault::Error("Invalid hash table test", Some(test)));
         };
-        if test.tag_is(7) && let Some((hash, _)) = self.cons_pair_if(tail) {
-            if predicate == self.intern("function-equal") {
-                return Ok(Test::User(test, Native::FunctionEqual));
-            }
-            let including = (self.intern("equal-including-properties"), self.intern("sxhash-equal-including-properties"));
-            if (predicate, hash) == including {
-                return Ok(Test::User(test, Native::EqualIncludingProperties));
-            }
+        if predicate == self.intern("function-equal") {
+            return native(Test::User(test, Native::FunctionEqual));
         }
-        Err(HashFault::Error("Romacs VM does not support user-defined hash table tests", Some(test)))
+        let including = (self.intern("equal-including-properties"), self.intern("sxhash-equal-including-properties"));
+        if (predicate, hash) == including {
+            return native(Test::User(test, Native::EqualIncludingProperties));
+        }
+        let functions = self.alloc_cons(hash, predicate);
+        Ok(Err(UserTest::new(test, functions)))
     }
     fn make_hash_table(&mut self, (test, weakness, size): (Value, Value, Value)) -> Hashed<Value> {
         let test = self.resolve_hash_test(test)?;
@@ -242,7 +249,10 @@ impl Vm {
             return Err(HashFault::Error("Hash table too large", None));
         }
         let size = usize::try_from(size).map_err(|_| HashFault::Error("Hash table too large", None))?;
-        let table = HashTable::new(test, weak, size);
+        let table = match test {
+            Ok(test) => HashTable::new(test, weak, size),
+            Err(user) => HashTable::of_user(user, weak, size),
+        };
         Ok(self.allocate_object(data::Object::HashTable(Box::new(table))))
     }
 }
@@ -257,14 +267,14 @@ impl HashTable {
         mut element: impl FnMut(Value) -> Result<String>,
     ) -> Result<String> {
         let mut out = "#s(hash-table".to_owned();
-        match self.test {
-            Test::Eq => out.push_str(" test eq"),
-            Test::Equal => out.push_str(" test equal"),
-            Test::User(name, _) => {
+        match (self.rule(), self.rule().name()) {
+            (_, Some(name)) => {
                 out.push_str(" test ");
                 out.push_str(&element(name)?);
             }
-            Test::Eql => {}
+            (Rule::Native(Test::Eq), _) => out.push_str(" test eq"),
+            (Rule::Native(Test::Equal), _) => out.push_str(" test equal"),
+            _ => {}
         }
         if self.weakness != Weakness::None {
             out.push_str(" weakness ");

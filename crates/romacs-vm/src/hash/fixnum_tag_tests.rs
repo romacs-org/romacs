@@ -29,7 +29,7 @@ fn immediate_hashes_and_position_hashes_remain_distinct_after_compaction() {
         let Object::HashTable(after) = vm.object(roots[0]).unwrap() else {
             panic!("table")
         };
-        assert!(after.stale, "S109 moving key must invalidate buckets");
+        assert!(after.state.is_stale(), "S109 moving key must invalidate buckets");
         assert_eq!(after.hashes[1..], hashes, "S109 immediate hashes unchanged");
         let result = vm.eval_source_raw("(list (gethash s109-key s109-h) (gethash 1152921504606846976 s109-h) (gethash 2305843009213693951 s109-h) (gethash -2305843009213693952 s109-h) (hash-table-count s109-h))").and_then(|v| vm.display(v));
         assert_eq!(
@@ -40,7 +40,7 @@ fn immediate_hashes_and_position_hashes_remain_distinct_after_compaction() {
         let Object::HashTable(after) = vm.object(roots[0]).unwrap() else {
             panic!("table")
         };
-        assert!(!after.stale, "S109 lookup rebuilds stale index");
+        assert!(!after.state.is_stale(), "S109 lookup rebuilds stale index");
     }
     let mut vm = Vm::new();
     vm.set_gc_moving(true);

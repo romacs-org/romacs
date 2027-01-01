@@ -6,10 +6,10 @@ use super::{
 };
 use super::apply::t2_prepare_apply;
 use super::calls::{PrimitivePath, primitive_path, SYMBOL_LEAF_ENTRY, invoke_full};
-use super::closures::{enter_closure, t2_enter_closure};
+use super::closures::{enter_closure, enter_hash_half, t2_enter_closure};
 use super::frames::grow_registers;
 use super::poll::drain_after;
-use super::primitives::{enter_generated, leaf_call, measured_primitive_value};
+use super::primitives::{enter_generated, failed, leaf_call, measured_primitive_value};
 use super::slow_call::{autoload_call, lambda_call, lambda_list_raise, lend_target, raise_uncallable};
 use super::symbols::{SymbolTarget, remembered_slot, resolve_function, t2_remember_leaf};
 use super::trace::{enter_native, leave_native};
@@ -528,7 +528,10 @@ pub(super) fn t2_dispatch(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: 
         PrimitivePath::Escape | PrimitivePath::Lisp => invoke_full(e, pc, target, start, argc),
         PrimitivePath::Value => {
             enter_native::<false>(&mut e, pc, target, start, argc);
-            let Some(value) = measured_primitive_value(&mut e, p, base + start, argc, crate::prim_call::legacy_call(p)) else { return Value::UNBOUND; };
+            let Some(value) = measured_primitive_value(&mut e, p, base + start, argc, crate::prim_call::legacy_call(p)) else {
+                if !failed(&e) { return enter_hash_half(e, pc, p, start, argc); }
+                return Value::UNBOUND;
+            };
             leave_native(&mut e);
             e.set_reg(pc.a(), value);
             if e.vm.mutator.deferred_writes.is_empty() { continue_at(e, Continue::After(pc)) } else { drain_after(e, pc) }

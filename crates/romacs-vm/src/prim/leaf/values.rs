@@ -284,7 +284,7 @@ impl Leaf<'_> {
         self.quittable(Self::native_poll)?;
         Ok(self.sxhash(value))
     }
-    fn sxhash_fixnum(hash: u64) -> Value {
+    pub(crate) fn sxhash_fixnum(hash: u64) -> Value {
         Value::fixnum((hash & ((1u64 << 60) - 1)).cast_signed()).unwrap_or_else(|| unreachable!())
     }
 

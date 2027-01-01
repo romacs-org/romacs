@@ -45,7 +45,9 @@ fn counts(vm: &Vm) -> Vec<(String, u64)> {
     // the entry left until a collection by the handle that carried a literal
     // from the reader to its evaluation. No live handle may be missed here.
     let backing = |name: &str| name.ends_with("frozen::regions::Backing");
-    let own = |name: &str| backing(name) || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
+    // How a table runs its user's test is found out again by each process.
+    let plan = |name: &str| name.contains("hash::in_place::");
+    let own = |name: &str| backing(name) || plan(name) || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
     assert!(!census["kinds"].as_array().unwrap().iter().any(|kind| kind["type"].as_str().unwrap().ends_with("handle::Rooted")), "no handle is live");
     let mut counts: Vec<_> = census["kinds"].as_array().unwrap().iter()
         .map(|kind| (kind["type"].as_str().unwrap().to_owned(), kind["count"].as_u64().unwrap())).collect();
@@ -80,6 +82,9 @@ fn session(marks: &Path) -> Vm {
                            marks.join("auto-save").to_str().unwrap()));
     eval(&mut vm, "(progn (setq live-list (list 1 2 \"three\") live-vector (make-vector 3 'x) live-table (make-hash-table :test 'equal))
                    (puthash \"key\" live-list live-table)
+                   (define-hash-table-test 'live-by-cdr (lambda (a b) (equal (cdr a) (cdr b))) (lambda (k) (sxhash-equal (cdr k))))
+                   (setq live-user-table (make-hash-table :test 'live-by-cdr))
+                   (puthash '(a . 1) 'user live-user-table) (gethash '(b . 1) live-user-table) (gethash '(b . 1) live-user-table)
                    (fset 'live-function (let ((n 41)) (lambda () (setq n (1+ n)))))
                    (dotimes (i 2000) (list i i))
                    (set-buffer (get-buffer-create \"live\")) (insert \"some text in a buffer\")
@@ -212,7 +217,8 @@ fn adopt(image: &Json) {
                               (with-current-buffer \"live\" (get-text-property 2 'face))
                               (get-text-property 0 'face live-str)
                               (get-text-property 0 live-str-key live-str)
-                              (romacs--written-p 'live-list))");
+                              (romacs--written-p 'live-list)
+                              (gethash '(c . 1) live-user-table) (gethash '(c . 2) live-user-table))");
     let changed = eval(&mut vm, "(with-current-buffer \"live\"
         (let ((before (romacs--syntax-cons-writes)))
           (setcar (aref (syntax-table) ?x) 5)
@@ -276,7 +282,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     let outcome = text.lines().find_map(|l| l.split_once("LIVE-IMAGE ").map(|(_, outcome)| outcome)).unwrap_or_else(|| panic!("no outcome: {text}{}", String::from_utf8_lossy(&output.stderr)));
     let adopted: Json = serde_json::from_str(outcome).unwrap();
     assert_eq!(adopted["counts"], json!(before), "the image holds every kind as the VM did");
-    assert_eq!(adopted["held"], "((1 2 \"three\") (1 2 \"three\") [x x x] 42 \"some text in a buffer\" (bold live) (str . live) (7 8) t)");
+    assert_eq!(adopted["held"], "((1 2 \"three\") (1 2 \"three\") [x x x] 42 \"some text in a buffer\" (bold live) (str . live) (7 8) t user nil)");
     assert_eq!(adopted["fresh"], "((y y y) 43)");
     assert_eq!(adopted["ended"], "(nil signal nil nil)", "no process, exit hook or auto-save file of the session's in its worker");
     assert!(!dir.join("sentinel").exists() && !dir.join("exit").exists(), "no sentinel or exit hook ran");

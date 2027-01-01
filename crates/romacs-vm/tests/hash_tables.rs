@@ -211,7 +211,7 @@ fn maphash_survives_collections_inside_its_body() {
     );
 }
 
-/// Recorded divergences (ledger/divergences H2, H3): each fails loudly or is
+/// Recorded divergences (ledger/divergences H3): each fails loudly or is
 /// pinned to its exact Romacs answer, so a change in either direction is seen.
 #[test]
 fn divergences_are_loud_and_pinned() {
@@ -224,14 +224,6 @@ fn divergences_are_loud_and_pinned() {
             "(let ((h (make-hash-table)) (f #'maphash) r) (puthash 'a 1 h) (puthash 'b 2 h) (list (apply #'maphash (list (lambda (k v) (push (cons k v) r)) h)) (funcall f (lambda (k _) (push k r)) h) r))"
         ),
         "(nil nil (b a (b . 2) (a . 1)))"
-    );
-    // H2: GNU accepts a test installed by define-hash-table-test.
-    assert_eq!(
-        eval(
-            &mut vm,
-            "(progn (define-hash-table-test 'my-test #'eq #'ignore) (condition-case e (make-hash-table :test 'my-test) (error e)))"
-        ),
-        "(error \"Romacs VM does not support user-defined hash table tests\" my-test)"
     );
     // Closures of two lambdas with the same source are equal keys, as GNU's
     // element-wise `equal' makes them (closure_key.rs).

@@ -56,6 +56,10 @@ known! {
     CompiledClosure = "compiled-closure",
     // The list heads `functionp` and the hook walk test for.
     Lambda = "lambda",
+    // What finishes a call on a table whose test is Lisp's (`hash::half`).
+    HashGet = "romacs--hash-get",
+    HashPut = "romacs--hash-put",
+    HashRemove = "romacs--hash-remove",
     // A macro's function cell head (`Vm::define_function`).
     Macro = "macro",
     Autoload = "autoload",

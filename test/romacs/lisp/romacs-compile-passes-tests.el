@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'ert-x)
+(require 'byte-opt)
 (require 'gv)
 (require 'romacs-compile)
 
@@ -300,6 +301,16 @@
     (let ((pre (romacs-compile-passes-tests--pre form)))
       (should (< (romacs-compile--size pre) 10000))
       (should (equal (eval pre t) (eval form t))))))
+
+;;; Calls whose value nothing uses
+
+(ert-deftest romacs-compile-keeps-a-lookup-that-runs-the-users-test ()
+  "The optimizer keeps a `gethash' whose value nothing uses.
+It calls its table's functions."
+  (let ((calls 0) (byte-compile-delete-errors t))
+    (define-hash-table-test 'pass-counted #'equal (lambda (_) (setq calls (1+ calls))))
+    (eval (byte-optimize-form `(progn (gethash 1 ,(make-hash-table :test 'pass-counted)) 'done)) t)
+    (should (= calls 1))))
 
 (provide 'romacs-compile-passes-tests)
 ;;; romacs-compile-passes-tests.el ends here

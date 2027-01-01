@@ -493,6 +493,8 @@ A library that is not followed says so by the names of its parameters."
             when (memq word '(:key :test :test-not :if :if-not :lessp)) collect value)
    (pcase (or (alist-get name romacs-lint-pure--trusted) (romacs-lint-pure--class name))
      ((and positions (pred consp)) (mapcar (lambda (at) (nth at arguments)) positions))
+     ;; What these call is their table's test, which is not among ARGUMENTS.
+     ((guard (memq name '(gethash puthash remhash))) nil)
      ((or 'calls 'mutates-calls) (list (car arguments)))
      (_ (pcase (romacs-lint-pure--verdict name run)
           ((or 'follow 'core)

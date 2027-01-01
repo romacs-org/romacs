@@ -21,6 +21,8 @@ fn checked_fixnum(n: impl TryInto<i64>) -> Out {
 pub(crate) const PRELUDES: &[&str] = &[
     // `safe_run_hooks`, for the prelude and the keyboard half alike.
     "vm/hooks.el",
+    // The Lisp halves of a lookup whose test is a Lisp function (hash/user.rs).
+    "vm/hash.el",
     // T3 tier: Lisp loops that call Lisp per element, over leaf cursors.
     "vm/prelude.el",
     "vm/frame-host.el",

@@ -5,6 +5,7 @@ use super::{
     orchestrate, prim, take_step,
 };
 use super::calls::{PrimitivePath, primitive_path};
+use super::closures::enter_hash_half;
 use super::poll::{after_if, drain_after};
 use super::trace::{enter_native, leave_native};
 use crate::prim_call::{Adapter, Kernel};
@@ -230,6 +231,12 @@ pub(super) fn leaf_failed(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: 
 pub(super) fn watched(e: &Engine<'_>) -> bool {
     ((e.call_flags & (CF_NATIVE | CF_APPLY_MARK)) | e.vm.call_flags) != 0 || e.vm.tracking.is_some()
 }
+/// Whether a primitive that gave no value failed. One that did not is asking
+/// for its Lisp half (`Vm::hash_call`). Only the failure path looks.
+#[inline]
+pub(super) fn failed(e: &Engine<'_>) -> bool {
+    e.error.is_some() || e.escape.is_some()
+}
 /// A primitive through the site's entry cache, which holds its call. Six
 /// register arguments: a seventh on the stack would stop every caller from
 /// tail-calling it, so each funcall or apply of a primitive kept a frame.
@@ -251,6 +258,7 @@ pub(super) fn cached_primitive(
         let value = measured_primitive_value(&mut e, p, base + start, argc, desc);
         e.vm.mutator_rest.site_leaf = (0, 0);
         let Some(value) = value else {
+            if !failed(&e) { return enter_hash_half(e, pc, p, start, argc); }
             enter_native::<false>(&mut e, pc, target, start, argc);
             return Value::UNBOUND;
         };
@@ -265,6 +273,7 @@ pub(super) fn cached_primitive(
     }
     enter_native::<false>(&mut e, pc, target, start, argc);
     let Some(value) = measured_primitive_value(&mut e, p, base + start, argc, desc) else {
+        if !failed(&e) { return enter_hash_half(e, pc, p, start, argc); }
         return Value::UNBOUND;
     };
     leave_native(&mut e);

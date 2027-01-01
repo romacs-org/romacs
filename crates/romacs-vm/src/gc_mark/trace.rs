@@ -129,7 +129,8 @@ impl Marking {
                 }
             }
             Seen::Table(t) => {
-                if let crate::hash::Test::User(name, _) = t.test { w.stack.push(name); }
+                w.stack.extend(t.rule().name());
+                if let crate::hash::Rule::User(user) = t.rule() { w.stack.push(user.functions); }
                 match t.strong_slots() {
                     None => w.serial.push(v),
                     Some((keys, values)) if keys.len() <= RANGE => {

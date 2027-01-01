@@ -132,6 +132,23 @@ polling only the buffer it cannot watch."
   "The distinct texts of BUFFERS."
   (seq-uniq (mapcar (lambda (buffer) (with-current-buffer buffer (buffer-string))) buffers)))
 
+;; The watcher asks these tables in Rust, which cannot run such a test.
+(ert-deftest autorevert-notify-tests-a-users-table-loses-no-change ()
+  "A change is reported though only Lisp can look its watch up."
+  (skip-unless (and file-notify--library (fboundp 'romacs--file-notify-dispatch)))
+  (autorevert-notify-tests--with-files 1
+    (define-hash-table-test 'autorevert-notify-tests-number (lambda (a b) (= a (+ b 0))) #'identity)
+    (let* ((copy (lambda (from)
+                   (let ((to (make-hash-table :test 'autorevert-notify-tests-number)))
+                     (maphash (lambda (key value) (puthash key value to)) from)
+                     to)))
+           (file-notify-descriptors (funcall copy file-notify-descriptors))
+           (auto-revert--buffer-by-watch-descriptor (funcall copy auto-revert--buffer-by-watch-descriptor)))
+      (autorevert-notify-tests--write buffers "new\n")
+      (sleep-for 0.2)
+      (autorevert-notify-tests--drain)
+      (should (equal (autorevert-notify-tests--texts buffers) '("new\n"))))))
+
 (ert-deftest autorevert-notify-tests-burst-stops-on-input ()
   "Notified buffers are reverted by the loop that stops on input, none lost."
   (skip-unless (and file-notify--library (fboundp 'romacs--file-notify-dispatch)))

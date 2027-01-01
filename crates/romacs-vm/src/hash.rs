@@ -17,16 +17,25 @@ use super::{Primitive, Result, Value, Vm, data, prim};
 use crate::table::Stores;
 
 mod equal;
+mod in_place;
 mod keys;
 mod primitives;
+mod probe;
+mod user;
 
 #[cfg(test)]
 mod fixnum_tag_tests;
 #[cfg(test)]
+mod in_place_tests;
+#[cfg(test)]
+mod probe_tests;
+#[cfg(test)]
 mod slot_tests;
 mod walk;
 mod kinds;
-pub(super) use kinds::{Native, Test, Weakness};
+pub(super) use kinds::{Native, Rule, Test, Weakness};
+use kinds::State;
+pub(super) use user::half;
 
 #[cfg(feature = "test-hooks")]
 thread_local! {
@@ -65,7 +74,12 @@ fn symbol_identity_key(key: Value) -> bool {
 #[derive(Clone, romacs_snapshot::Snapshot)]
 // GC_PUBLIC: hash table accessors
 pub(super) struct HashTable {
-    pub(super) test: Test,
+    /// The test of a table without `user`, and `Eq` in one with it: identity
+    /// is the part of a user's test Rust can settle. Only what has found the
+    /// table `Ready` may read it. Everyone else asks `rule`.
+    test: Test,
+    /// The functions of a test that is Lisp's.
+    user: Option<Box<user::UserTest>>,
     pub(super) weakness: Weakness,
     /// Private buffer-local tables can compact their unobservable slot layout.
     pub(super) local_bindings: bool,
@@ -81,7 +95,7 @@ pub(super) struct HashTable {
     /// Freed slots, most recently freed last (GNU's free-list head).
     free: Vec<u32>,
     count: usize,
-    stale: bool,
+    state: State,
     /// Conservative flag set whenever `Value::TRUE` is stored as a value.
     may_hold_true: bool,
 }
@@ -89,6 +103,7 @@ impl HashTable {
     pub(super) fn new(test: Test, weakness: Weakness, size: usize) -> Self {
         Self {
             test,
+            user: None,
             weakness,
             local_bindings: false,
             size,
@@ -100,9 +115,12 @@ impl HashTable {
             buckets: vec![END; 8],
             free: vec![],
             count: 0,
-            stale: false,
+            state: State::Ready,
             may_hold_true: false,
         }
+    }
+    fn of_user(user: user::UserTest, weakness: Weakness, size: usize) -> Self {
+        Self { user: Some(Box::new(user)), state: State::Lisp, ..Self::new(Test::Eq, weakness, size) }
     }
     fn for_json(size: usize) -> Self {
         let mut table = Self::new(Test::Equal, Weakness::None, size);
@@ -136,11 +154,23 @@ impl HashTable {
         }
         // Existing hashes may refer to pre-compaction buffer indices. Preserve
         // invalidation until the normal lazy rehash can recompute them.
-        compact.stale = self.stale;
+        compact.state = self.state;
         *self = compact;
     }
     pub(super) fn count(&self) -> usize {
         self.count
+    }
+    pub(super) fn rule(&self) -> Rule<'_> {
+        self.user.as_deref().map_or(Rule::Native(self.test), Rule::User)
+    }
+    /// Whether Rust compares the keys, by TEST.
+    pub(super) fn tests_by(&self, test: Test) -> bool {
+        matches!(self.rule(), Rule::Native(native) if native == test)
+    }
+    /// The chains hold a new entry or another order: a probe Lisp runs in the
+    /// middle of cannot go on from where it stopped (`probe.rs`).
+    fn chains_changed(&mut self) {
+        if let Some(user) = &mut self.user { user.changes = user.changes.wrapping_add(1); }
     }
     pub(super) fn may_hold_true(&self) -> bool {
         self.may_hold_true
@@ -187,8 +217,12 @@ impl HashTable {
     }
     #[inline]
     fn chain(&self, hash: u64) -> impl Iterator<Item = usize> + '_ {
-        debug_assert!(!self.stale, "hash table lookup through a stale index");
-        let mut at = self.buckets[self.bucket(hash)];
+        self.links(self.buckets[self.bucket(hash)])
+    }
+    /// The slots of a chain from AT on.
+    #[inline]
+    fn links(&self, mut at: u32) -> impl Iterator<Item = usize> + '_ {
+        debug_assert!(!self.state.is_stale(), "hash table lookup through a stale index");
         std::iter::from_fn(move || {
             if at == END { return None; }
             let slot = at as usize;
@@ -202,7 +236,7 @@ impl HashTable {
     }
     /// GNU `hash_find`: identity first, then the stored hash and the test.
     #[inline]
-    fn find(&self, key: Value, hash: u64, matches: impl Fn(Value) -> Hashed<bool>) -> Hashed<Option<usize>> {
+    fn find<E>(&self, key: Value, hash: u64, matches: impl Fn(Value) -> std::result::Result<bool, E>) -> std::result::Result<Option<usize>, E> {
         for slot in self.chain(hash) {
             let stored = self.keys[slot];
             if key == stored || self.hashes[slot] == hash && matches(stored)? {
@@ -218,7 +252,7 @@ impl HashTable {
         &mut self, key: Value, value: Value, outside_image: bool,
         stores: impl FnOnce() -> Stores<'a>,
     ) -> bool {
-        if self.stale || !FIXNUM_KEY && !matches!(self.test, Test::Eq | Test::Eql) {
+        if self.state != State::Ready || !FIXNUM_KEY && !matches!(self.test, Test::Eq | Test::Eql) {
             return false;
         }
         let found = self.identity_slot(key, key.0);
@@ -253,7 +287,7 @@ impl HashTable {
     }
     /// GNU `hash_put` after a failed lookup, including `maybe_resize_hash_table`.
     fn insert(&mut self, key: Value, value: Value, hash: u64, moving: bool) {
-        assert!(!self.stale && key != UNUSED);
+        assert!(!self.state.is_stale() && key != UNUSED);
         if value == Value::TRUE {
             self.may_hold_true = true;
         }
@@ -306,7 +340,7 @@ impl HashTable {
 
     /// GNU `hash_remove_from_table` for a slot found by lookup.
     fn remove(&mut self, i: usize) {
-        assert!(!self.stale);
+        assert!(!self.state.is_stale());
         let bucket = self.bucket(self.hashes[i]);
         let successor = self.next[i];
         let mut link = &mut self.buckets[bucket];
@@ -338,13 +372,13 @@ impl HashTable {
         self.free.clear();
         self.buckets = vec![END; 8];
         self.count = 0;
-        self.stale = false;
+        self.state = self.state.rebuilt();
         self.may_hold_true = false;
     }
     /// Collector removal of a dead weak entry; the chain is rebuilt lazily.
     pub(super) fn sweep(&mut self, i: usize) {
         self.release(i);
-        self.stale = true;
+        self.state = self.state.spoiled();
     }
     #[cold]
     fn rehash_identities(&mut self) {
@@ -366,7 +400,8 @@ impl HashTable {
                 self.link(i, self.hashes[i]);
             }
         }
-        self.stale = false;
+        self.state = self.state.rebuilt();
+        self.chains_changed();
     }
     /// A strong table's slots, its keys and its values in step, which the
     /// mark reads in parts; None for a weak one, whose entries the mark's
@@ -374,9 +409,14 @@ impl HashTable {
     pub(super) fn strong_slots(&self) -> Option<(&[Value], &[Value])> {
         (self.weakness == Weakness::None).then_some((&self.keys, &self.values))
     }
-    /// Strong edges. Weakness applies only to entries, never to the test name.
-    pub(super) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
+    /// What the table's test holds: its name, and a user's functions.
+    pub(super) fn visit_rule(&mut self, visit: &mut impl FnMut(&mut Value)) {
         if let Test::User(name, _) = &mut self.test { visit(name); }
+        if let Some(user) = &mut self.user { visit(&mut user.name); visit(&mut user.functions); }
+    }
+    /// Strong edges. Weakness applies only to entries, never to the test.
+    pub(super) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
+        self.visit_rule(visit);
         if self.weakness != Weakness::None { return; }
         for i in 0..self.keys.len() {
             if self.keys[i] != UNUSED {
@@ -389,7 +429,8 @@ impl HashTable {
     /// content hash can read an index the key contains, which moves without
     /// it, so any compaction invalidates one that does.
     pub(super) fn forward(&mut self, rewrite: &mut impl FnMut(&mut Value)) {
-        let content = matches!(self.test, Test::Equal | Test::User(_, Native::EqualIncludingProperties));
+        let content = matches!(self.rule(), Rule::Native(Test::Equal | Test::User(_, Native::EqualIncludingProperties)));
+        self.visit_rule(rewrite);
         for i in 0..self.keys.len() {
             if self.keys[i] == UNUSED {
                 continue;
@@ -398,13 +439,14 @@ impl HashTable {
             rewrite(&mut self.keys[i]);
             rewrite(&mut self.values[i]);
             if self.moving[i] && (content || self.keys[i] != old) {
-                self.stale = true;
+                self.state = self.state.spoiled();
             }
         }
     }
     pub(super) fn storage_bytes(&self, capacity: bool) -> usize {
         let per = 2 * size_of::<Value>() + size_of::<u64>() + size_of::<bool>() + 4;
         size_of::<Self>()
+            + self.user.as_ref().map_or(0, |_| size_of::<user::UserTest>())
             + if capacity {
                 self.keys.capacity() * per + self.buckets.capacity() * 4 + self.free.capacity() * 4
             } else {
@@ -429,6 +471,9 @@ pub(super) enum HashFault {
     Internal(String),
     /// A polled `equal` walk its quit probe stopped (`Mode::Polled`).
     Stopped,
+    /// A table whose test, of this name, is Lisp's to run. The engine runs
+    /// it (`hash_call`); every other caller refuses the table.
+    UserTest(Value),
 }
 type Hashed<T> = std::result::Result<T, HashFault>;
 
@@ -503,22 +548,39 @@ impl Vm {
     pub(super) fn freshen_table(&mut self, table: Value) {
         if Self::image_value(table) { return; }
         let Ok(t) = self.table(table) else { return };
-        if !t.stale { return; }
+        if !t.state.is_stale() { return; }
         let Some(index) = table.object_index_if() else { return };
-        if t.test == Test::Eq {
-            self.table_mut(index).0.rehash_identities();
-            return;
-        }
-        let hashes: Vec<_> = t.entries()
-            .filter(|(slot, _, _)| t.moving[*slot])
-            .map(|(slot, key, _)| (slot, self.hash_key(t.test, key)))
-            .collect();
+        let hashes: Vec<_> = match t.rule() {
+            Rule::Native(Test::Eq) => {
+                self.table_mut(index).0.rehash_identities();
+                return;
+            }
+            Rule::Native(test) => t.entries()
+                .filter(|(slot, _, _)| t.moving[*slot])
+                .map(|(slot, key, _)| (slot, self.hash_key(test, key)))
+                .collect(),
+            // Its hashes are the user's, which read no address.
+            Rule::User(_) => Vec::new(),
+        };
         let (t, _) = self.table_mut(index);
         for (slot, hash) in hashes {
             (t.hashes[slot], t.moving[slot]) = hash;
         }
         t.rebuild();
     }
+    /// Make TABLE `Ready`, or refuse a user's: whether or not its functions
+    /// could run in place, for they are read only once compiled, so the
+    /// answer would hang on what was called before.
+    #[cold]
+    #[inline(never)]
+    fn ready_table(&mut self, table: Value) -> Hashed<()> {
+        if self.table(table)?.state.is_stale() { self.freshen_table(table); }
+        match self.table(table)?.rule() {
+            Rule::Native(_) => Ok(()),
+            Rule::User(user) => Err(HashFault::UserTest(user.name)),
+        }
+    }
+    /// The lookup of every caller that runs no Lisp.
     fn table_lookup<T>(
         &mut self,
         table: Value,
@@ -527,11 +589,11 @@ impl Vm {
     ) -> Hashed<Lookup<T>> {
         let t = self.table(table)?;
         let index = table.payload() - 1;
-        let t = if t.stale {
-            self.freshen_table(table);
-            self.table(table)?
-        } else {
+        let t = if t.state == State::Ready {
             t
+        } else {
+            self.ready_table(table)?;
+            self.table(table)?
         };
         let (hash, moving, slot) = if matches!(t.test, Test::Eq | Test::Eql) && immediate_identity_key(key) {
             (key.0, false, t.identity_slot(key, key.0))
@@ -555,6 +617,7 @@ impl Vm {
     #[inline(never)]
     fn hash_put_general(&mut self, table: Value, key: Value, value: Value) -> Hashed<Value> {
         // Bare in `eq` and `eql` tables while the flag is set, found by its symbol; an `equal` table keeps it, weak keys stay collectable.
+        // A user's table is refused below, and its Lisp half has the caller's own key.
         let key = if matches!(self.table(table)?.test, Test::Eq | Test::Eql) { self.sympos_bare(key) } else { key };
         if symbol_identity_key(key)
             && let Some(index) = table.index_if(0)
@@ -576,6 +639,9 @@ impl Vm {
         }
         Ok(Value::NIL)
     }
+    /// A hash primitive as the engine calls it. None with neither ERROR nor
+    /// SIGNAL asks for the call's Lisp half (`user::half`): the table's test
+    /// is Lisp's to run, and nothing has changed.
     pub(super) fn hash_call(
         &mut self,
         p: Primitive,
@@ -584,10 +650,25 @@ impl Vm {
         error: &mut Option<String>,
         signal: &mut Option<(Value, Value)>,
     ) -> Option<Value> {
-        let fault = match self.hash_primitive(p, start, n) {
-            Ok(v) => return Some(v),
-            Err(fault) => fault,
-        };
+        match self.hash_primitive(p, start, n) {
+            Ok(v) => Some(v),
+            Err(fault) => self.hash_call_faulted(p, start, n, fault, error, signal),
+        }
+    }
+    /// The rest of a `hash_call` that met FAULT: the call without Lisp on a
+    /// user's table, or the fault's signal.
+    #[cold]
+    #[inline(never)]
+    fn hash_call_faulted(
+        &mut self,
+        p: Primitive,
+        start: usize,
+        n: usize,
+        fault: HashFault,
+        error: &mut Option<String>,
+        signal: &mut Option<(Value, Value)>,
+    ) -> Option<Value> {
+        if matches!(fault, HashFault::UserTest(_)) { return self.user_call(p, start, n); }
         match self.hash_fault_signal(fault) {
             Ok((name, condition, data)) => {
                 *error = Some(name.into());
@@ -597,22 +678,24 @@ impl Vm {
         }
         None
     }
-    /// Ordinary `Result` adapter for callers without a signal channel.
+    /// Ordinary `Result` adapter for callers without a signal channel. They
+    /// have no Lisp half to go on in either, so a user's table is refused.
     pub(super) fn hash_primitive_result(
         &mut self,
         p: Primitive,
         start: usize,
         n: usize,
     ) -> Result<Value> {
-        let (mut error, mut signal) = (None, None);
-        self.hash_call(p, start, n, &mut error, &mut signal)
-            .ok_or_else(|| error.unwrap_or_else(|| "hash table error".into()))
+        self.hash_primitive(p, start, n).map_err(|fault| match fault {
+            HashFault::UserTest(name) => self.user_test_refused(name),
+            fault => self.hash_fault_signal(fault).map_or_else(|message| message, |(name, ..)| name.into()),
+        })
     }
     /// The `eq` table TABLE's value for KEY, read without rehashing: a
     /// table a moving collection left stale is scanned instead.
     pub(super) fn eq_hash_get(&self, table: Value, key: Value) -> Option<Value> {
         let t = self.table(table).ok()?;
-        if t.stale || t.test != Test::Eq {
+        if t.state != State::Ready || t.test != Test::Eq {
             return t.entries().find(|(_, k, _)| *k == key).map(|(_, _, v)| v);
         }
         t.identity_slot(key, key.0).map(|slot| t.values[slot])
@@ -624,17 +707,26 @@ impl Vm {
     ) -> Result<Option<Value>> {
         self.table_lookup(table, key, |t, slot| t.values[slot])
             .map(|found| found.found)
-            .map_err(|_| "hash table required".into())
+            .map_err(|fault| self.declaration_fault(&fault))
+    }
+    fn declaration_fault(&self, fault: &HashFault) -> String {
+        match fault {
+            HashFault::UserTest(name) => self.user_test_refused(*name),
+            _ => "hash table required".into(),
+        }
     }
 
+    /// The entry of KEY. A table whose test is Lisp's gives none either: what
+    /// completion asks of one, it settles by the keys' text.
     pub(crate) fn completion_hash_find(&mut self, table: Value, key: Value) -> std::result::Result<Option<(Value, Value)>, prim::Fault> {
-        let found = self.table_lookup(table, key, |t, slot| (t.keys[slot], t.values[slot])).map_err(|fault| match fault {
-            HashFault::Wrong(predicate, value) => prim::Fault::Wrong(predicate, value),
-            HashFault::Error(message, _) => prim::Fault::Error(message.into()),
-            HashFault::Internal(message) => prim::Fault::Error(message),
-            HashFault::Arity(_, _) | HashFault::Stopped => unreachable!(),
-        })?;
-        Ok(found.found)
+        match self.table_lookup(table, key, |t, slot| (t.keys[slot], t.values[slot])) {
+            Ok(lookup) => Ok(lookup.found),
+            Err(HashFault::UserTest(_)) => Ok(None),
+            Err(HashFault::Wrong(predicate, value)) => Err(prim::Fault::Wrong(predicate, value)),
+            Err(HashFault::Error(message, _)) => Err(prim::Fault::Error(message.into())),
+            Err(HashFault::Internal(message)) => Err(prim::Fault::Error(message)),
+            Err(HashFault::Arity(_, _) | HashFault::Stopped) => unreachable!(),
+        }
     }
     pub(super) fn declaration_hash_entries(&self, table: Value) -> Result<Vec<(Value, Value)>> {
         let table = self.table(table).map_err(|_| "hash table required")?;
@@ -642,7 +734,7 @@ impl Vm {
     }
     pub(super) fn declaration_hash_remove(&mut self, table: Value, key: Value) -> Result<()> {
         count_declaration_store();
-        self.hash_remove(table, key).map(|_| ()).map_err(|_| "hash table required".into())
+        self.hash_remove(table, key).map(|_| ()).map_err(|fault| self.declaration_fault(&fault))
     }
     pub(super) fn declaration_hash_put(
         &mut self,
@@ -651,7 +743,7 @@ impl Vm {
         value: Value,
     ) -> Result<()> {
         count_declaration_store();
-        self.hash_put(table, key, value).map(|_| ()).map_err(|_| "hash table required".into())
+        self.hash_put(table, key, value).map(|_| ()).map_err(|fault| self.declaration_fault(&fault))
     }
     #[inline]
     pub(crate) fn hash_get(&mut self, table: Value, key: Value, default: Value) -> Hashed<Value> {

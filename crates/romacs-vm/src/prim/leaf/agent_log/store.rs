@@ -305,9 +305,15 @@ impl Leaf<'_> {
     }
 
     /// Whether SKIP, a list of ids or a table, has an id. A table is asked
-    /// for the few matched, not read: it may hold every session loaded.
+    /// for the few matched, not read: it may hold every session loaded. One
+    /// that only Lisp can ask is refused before any row is.
     fn agent_rows_skips(&mut self, skip: Value) -> Result<impl FnMut(&str) -> bool> {
-        let listed = if self.kind(skip) == Kind::HashTable { None } else { Some(self.agent_rows_ids_of(skip)?) };
+        let listed = if self.kind(skip) == Kind::HashTable {
+            self.vm.declaration_hash_get(skip, Value::NIL).map_err(Fault::Error)?;
+            None
+        } else {
+            Some(self.agent_rows_ids_of(skip)?)
+        };
         Ok(move |id: &str| {
             if let Some(ids) = &listed { return ids.contains(id); }
             let key = self.string(id);

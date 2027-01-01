@@ -18,12 +18,14 @@ impl Primitive {
             // An exit is part of the answer.
             | Op::Throw | Op::Signal => Effect::Pure,
             Op::Format | Op::DisplayError => Effect::Settings,
-            Op::Apply => Effect::Calls,
-            Op::Nreverse | Op::Aset | Op::Setcar | Op::Setcdr | Op::Puthash | Op::Remhash | Op::Clrhash => Effect::MutatesArgs,
+            // A hash table's test may be a Lisp function (hash/user.rs).
+            Op::Apply | Op::Gethash => Effect::Calls,
+            Op::Puthash | Op::Remhash => Effect::MutatesCalls,
+            Op::Nreverse | Op::Aset | Op::Setcar | Op::Setcdr | Op::Clrhash => Effect::MutatesArgs,
             // A marker counts as a number and is `equal' by its position. The name of a hash table's test is a
             // property of a symbol.
             Op::Add | Op::Div | Op::Sub | Op::Mul | Op::Less | Op::Equal | Op::Inc | Op::Dec | Op::Max | Op::Min
-            | Op::DeepEqual | Op::Member | Op::Gethash | Op::MakeHashTable
+            | Op::DeepEqual | Op::Member | Op::MakeHashTable
             | Op::Substring | Op::BufferSubstring | Op::BufferString | Op::CharToByte | Op::ByteToChar
             | Op::GetProperty | Op::RawPropertiesAt | Op::GetCharProperty | Op::GetBuffer
             | Op::MarkerPosition | Op::MarkerBuffer | Op::MarkerInsertionType | Op::OverlayStart | Op::OverlayEnd

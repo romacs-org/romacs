@@ -1,4 +1,4 @@
-use super::{HashTable, Native, Test, Value, Weakness};
+use super::{HashFault, HashTable, Native, Test, Value, Weakness};
 use crate::data::Object;
 
 #[test]
@@ -140,10 +140,44 @@ fn an_equal_key_is_found_after_only_its_contents_move() {
         vm.collect(&mut roots);
         assert_eq!((roots[0], roots[2], roots[3]), (still, key, content), "the keys stay put");
         assert_ne!(roots[1], inner, "what the first contains moves");
-        let stale = [4, 5, 6].map(|i| matches!(vm.object_if(roots[i]), Some(Object::HashTable(t)) if t.stale));
+        let stale = [4, 5, 6].map(|i| matches!(vm.object_if(roots[i]), Some(Object::HashTable(t)) if t.state.is_stale()));
         let equal = vm.alloc_cons(roots[1], Value::NIL);
         assert_ne!(equal, key);
         assert_eq!(vm.hash_get(roots[4], equal, Value::NIL).ok(), Some(Value::TRUE), "{test:?} finds its key");
         assert_eq!(stale, [true, false, false], "only the first table's index is rebuilt");
+    }
+}
+
+/// A user's table has `Test::Eq` for its test. What runs no Lisp must not
+/// take it for an `eq` table: not for the very key it holds, nor a fixnum or a
+/// symbol, which the fast paths know, nor once a collection emptied a slot.
+#[test]
+fn what_runs_no_lisp_never_takes_a_users_table_for_an_eq_table() {
+    let mut vm = crate::Vm::new();
+    let table = vm.eval_source_raw(
+        "(define-hash-table-test 'mine 'equal 'sxhash-equal)
+         (setq keys (list (list 1) 2 'three) mine (make-hash-table :test 'mine))
+         (puthash (car keys) 0 mine) (puthash 2 0 mine) (puthash 'three 0 mine) (puthash 4 0 mine) mine"
+    ).unwrap();
+    let keys = vm.eval_source_raw("keys").unwrap();
+    let keys = vm.list_values(keys).unwrap();
+    let copy = vm.eval_source_raw("(copy-hash-table mine)").unwrap();
+    let refused = |answer| matches!(answer, Err(HashFault::UserTest(_)));
+    for table in [table, copy] {
+        for swept in [false, true] {
+            for &key in &keys {
+                if swept {
+                    let index = table.payload() - 1;
+                    let slot = vm.table_mut(index).0.entries().last().unwrap().0;
+                    if vm.table_mut(index).0.count() > keys.len() { vm.table_mut(index).0.sweep(slot); }
+                }
+                assert!(refused(vm.hash_get(table, key, Value::NIL)));
+                assert!(refused(vm.hash_put(table, key, Value::TRUE)));
+                assert!(refused(vm.hash_remove(table, key)));
+            }
+        }
+        let Some(Object::HashTable(t)) = vm.object_if(table) else { panic!("a table") };
+        assert!(!t.tests_by(Test::Eq));
+        assert_eq!(t.entries().map(|(_, _, value)| value).collect::<Vec<_>>(), [Value::expect_fixnum(0); 3], "nothing was stored or removed");
     }
 }

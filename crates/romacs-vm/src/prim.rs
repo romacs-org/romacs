@@ -504,12 +504,14 @@ pub(crate) const LEAF_ARGUMENTS: usize = 8;
 /// may a face query, of a face's name in a string;
 /// `romacs--timer-stop-idle` ends idleness, once or twice a key; the point
 /// motions, including syntax skips, write only point, and `set-buffer` only
-/// the current buffer's cell (or makes `*scratch*`).
+/// the current buffer's cell (or makes `*scratch*`); the last two write one
+/// entry of a hash table.
 pub(crate) const SITE_WRITERS: &[&str] = &["intern", "intern-soft", "romacs--timer-stop-idle",
     "forward-char", "backward-char", "skip-syntax-forward", "skip-syntax-backward",
     "forward-line", "beginning-of-line", "end-of-line", "set-buffer", "goto-char",
     "face-font", "font-face-attributes", "internal-get-lisp-face-attribute", "internal-lisp-face-empty-p",
-    "internal-lisp-face-equal-p", "internal-lisp-face-p", "romacs--face-attr-match-p"];
+    "internal-lisp-face-equal-p", "internal-lisp-face-p", "romacs--face-attr-match-p",
+    "romacs--hash-store", "romacs--hash-drop"];
 
 /// Whether a call site may run D with ARGC arguments and no activation:
 /// nothing can see the missing frame. Stack readers are `Body::Call` primitives

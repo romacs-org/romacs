@@ -89,6 +89,10 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
     let looks = if cfg!(target_os = "linux") { 1 } else { 2 };
     assert_eq!(LOOKS.get(), looks, "one look answered them all, but a request where it is unwatched");
     assert_eq!(asking(&mut vm, 9, "again", &all(&held)), Step::Done, "read, it waits no more");
+    // A table only Lisp can ask would pass for one that holds none of them.
+    text(&mut vm, "(progn (define-hash-table-test 'mine 'equal 'sxhash-equal) (setq loaded (make-hash-table :test 'mine)))");
+    let refused = "\"Hash table test `mine' is a Lisp function, which cannot run here\"";
+    assert_eq!(text(&mut vm, &format!("(condition-case e {} (error (car (cdr e))))", all(&held))), refused);
 }
 
 /// Changes missed, what is held still answers a board, which is told of it;

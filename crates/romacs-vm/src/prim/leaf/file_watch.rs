@@ -5,6 +5,7 @@
 use super::{Fault, Leaf, Out, Value};
 use crate::file_watch::{Action, Client, Delivery, Spec, Target};
 use crate::forwarded::VisitedModtime;
+use crate::hash::HashFault;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -93,7 +94,7 @@ impl Leaf<'_> {
 
     fn build_special_event(&mut self, delivery: &Delivery, ctx: &DrainContext) -> Option<Value> {
         let desc = Value::integer(delivery.id.cast_signed()).ok()?;
-        if self.lookup_hash(ctx.descriptors, desc) == Value::NIL {
+        if self.lookup_hash(ctx.descriptors, desc) == Some(Value::NIL) {
             return None;
         }
         let action = match delivery.action {
@@ -114,7 +115,7 @@ impl Leaf<'_> {
     }
 
     fn buffer_delivery_needed(&mut self, desc: Value, ctx: &DrainContext) -> bool {
-        let buf = self.lookup_hash(ctx.buffers, desc);
+        let Some(buf) = self.lookup_hash(ctx.buffers, desc) else { return true };
         if buf == Value::NIL || !self.buffer_state(buf).is_some_and(|b| b.live) {
             return false;
         }
@@ -140,11 +141,17 @@ impl Leaf<'_> {
         !super::fileio::visited_modtime_matches(state, Path::new(OsStr::from_bytes(bytes)))
     }
 
-    fn lookup_hash(&mut self, table: Value, key: Value) -> Value {
+    /// KEY's value in TABLE, nil without one, or None where only Lisp can
+    /// ask: the event then goes to Lisp, which does.
+    fn lookup_hash(&mut self, table: Value, key: Value) -> Option<Value> {
         if table == Value::NIL || table == Value::UNBOUND {
-            return Value::NIL;
+            return Some(Value::NIL);
         }
-        self.vm.hash_get(table, key, Value::NIL).unwrap_or(Value::NIL)
+        match self.vm.hash_get(table, key, Value::NIL) {
+            Ok(value) => Some(value),
+            Err(HashFault::UserTest(_)) => None,
+            Err(_) => Some(Value::NIL),
+        }
     }
 
     fn cancel_special_events_for_watch(&mut self, id: i64) {

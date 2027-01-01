@@ -8,9 +8,9 @@ use super::calls::{GENERAL_ENTRY, live_code};
 use super::continuation::{K_ARGS_N, k_width};
 use super::frames::{DERIVED, frame_room};
 use super::program::{EntryTarget, ensure_lowered};
-use super::symbols::{SymbolTarget, remember_symbol_entry};
+use super::symbols::{SymbolTarget, remember_symbol_entry, resolve_function};
 use super::trace::{arm_debug_on_call, enter_native, trace_call};
-use super::unwind::closure_arity_error;
+use super::unwind::{closure_arity_error, raise_called, uncallable_condition};
 
 /// Whether a frame ending END slots past R fits in depth, `used_limit`, and
 /// `frames` capacity with no rare call flags armed.
@@ -173,6 +173,24 @@ fn enter_closure_slow(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usiz
     }
     enter_closure_frame(en, pc, new, function, mark);
     dispatch_hot(e, Hot::Enter)
+}
+/// P's call, its arguments where they are, entered in its Lisp half: the
+/// hash table's test is Lisp's to call (`hash::half`). The site keeps its
+/// cache, and the backtrace names the call the program made.
+#[cold]
+#[inline(never)]
+pub(super) fn enter_hash_half(mut e: Eng<'_, '_>, pc: Pc<'_>, p: super::Primitive, start: usize, argc: usize) -> Value {
+    let en: &mut Engine<'_> = &mut e;
+    let Some(half) = crate::hash::half(p) else { return fail(en, "a primitive gave neither a value nor an error"); };
+    let slot = en.vm.known_slot(half);
+    // An advised or redefined half is a closure like any other.
+    let Some(target) = resolve_function(en, Value::reference(slot + 1, 7)) else { return Value::UNBOUND; };
+    let Some(closure) = target.index_if(4).and_then(|i| en.vm.closures.get(i)) else {
+        return raise_called(en, uncallable_condition(target), slot);
+    };
+    let Some(function) = live_code(en, closure.function) else { return Value::UNBOUND; };
+    if !ensure_lowered(en, function) { return Value::UNBOUND; }
+    enter_closure_slow(e, pc, target, start, argc)
 }
 /// The arity at which a call of F only copies its arguments
 /// (`enter_closure`): F's, when it has no captures, optionals or `&rest`.

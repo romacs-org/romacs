@@ -1,0 +1,1 @@
+gethash, puthash and remhash enter their Lisp halves in lisp/vm/hash.el for a table whose test is a Lisp function.

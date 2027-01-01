@@ -4,6 +4,7 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-test-socket)
   (require 'romacs-agent-test-before-launch))
 (require 'romacs-agent)
 
@@ -300,12 +301,13 @@
                                          (list "codex-alt" :harness 'codex :config-dir d2)))
            (session (romacs-agent--create :id (romacs-agent--uuid) :harness 'codex :provider "codex"
                                           :config-dir d1 :cwd root :title "Listening" :state 'unstarted))
-           (sock (expand-file-name "host.sock" (romacs-agent-dir session)))
+           (sock-dir (romacs-test-socket-directory "bliss"))
+           (sock (expand-file-name "host.sock" sock-dir))
            srv)
-      (make-directory d1 t)
-      (make-directory d2 t)
       (unwind-protect
           (progn
+            (make-directory d1 t)
+            (make-directory d2 t)
             (romacs-agent--manifest session nil)
             (setq srv (make-network-process :name "srv" :family 'local :server t :service sock :noquery t))
             (setf (romacs-agent-host-socket session) sock)
@@ -314,7 +316,8 @@
             (romacs-agent-send session "msg" nil nil nil nil t)
             (should (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed))
             (should (equal (romacs-agent-provider session) "codex")))
-        (when (process-live-p srv) (delete-process srv))))))
+        (when (process-live-p srv) (delete-process srv))
+        (delete-directory sock-dir t)))))
 
 (provide 'romacs-agent-launch-owner-tests)
 ;;; romacs-agent-launch-owner-tests.el ends here
