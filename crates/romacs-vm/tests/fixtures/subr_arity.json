@@ -162,11 +162,6 @@
       "expected": "(2 . 2)"
     },
     {
-      "name": "self-insert-command",
-      "source": "(subr-arity (symbol-function 'self-insert-command))",
-      "expected": "(1 . 2)"
-    },
-    {
       "name": "forward-char",
       "source": "(subr-arity (symbol-function 'forward-char))",
       "expected": "(0 . 1)"

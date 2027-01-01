@@ -140,9 +140,10 @@ fn plain_subr_spec(cx: &Leaf<'_>, target: Value) -> Option<&'static [u8]> {
 }
 
 /// Whether TARGET is `self-insert-command`, whose Lisp spec is answered
-/// here while the functions it calls are the primitives.
+/// here while the functions it calls are the primitives. In a byte buffer
+/// the spec does more: it claims the selection.
 fn self_insert_spec(cx: &mut Leaf<'_>, target: Value) -> std::result::Result<bool, Fault> {
-    if crate::prim::name(target) != Some("self-insert-command") {
+    if crate::prim::name(target) != Some("self-insert-command") || !cx.buffer_multibyte()? {
         return Ok(false);
     }
     for (name, symbol) in [("eval", Known::Eval), ("list", Known::List), ("prefix-numeric-value", Known::PrefixNumericValue)] {

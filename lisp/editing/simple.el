@@ -984,6 +984,80 @@ Supported radix values are 8, 10 and 16."
  :type '(choice (const 8) (const 10) (const 16))
  :group 'editing-basics)
 
+;; Replacing the selection in a byte buffer.  Such a buffer refuses text it
+;; cannot hold, so a command that may be given some checks all of it before it
+;; deletes the selection.  The `replaces-selection' property says that a
+;; command does: the selection policies then leave the selection to it, and
+;; its `interactive' form claims the selection for it.
+
+(dolist (command '(self-insert-command quoted-insert insert-char))
+  (put command 'replaces-selection t))
+
+(declare-function delete-selection-policy "delsel" ())
+(declare-function romacs-selection-policy "romacs-editing" (command))
+(declare-function romacs--check-replacement "prims/insdel.rs" (source))
+(declare-function romacs--insertion-character "prims/insdel.rs" (character))
+
+(defun romacs-edit-place ()
+  "Where the next edit goes, and what it finds: compare with `equal'."
+  (list (current-buffer) (buffer-chars-modified-tick) (point) (mark t)))
+
+(defun romacs-check-edit-place (place)
+  "Signal a `user-error' unless PLACE is still the `romacs-edit-place'."
+  (unless (equal place (romacs-edit-place))
+    (user-error "The buffer or selection changed meanwhile, nothing replaced")))
+
+(defun simple--delete-selection-hook-p ()
+  "Whether the command loop runs `delete-selection-pre-hook' here."
+  (let ((hook 'delete-selection-pre-hook))
+    (or (memq hook pre-command-hook)
+        (and (memq t pre-command-hook)
+             (memq hook (default-value 'pre-command-hook))))))
+
+(defun romacs-selection-claim ()
+  "The selection that the command being run is to replace itself, or nil.
+Call it in the `interactive' form of a command with the
+`replaces-selection' property, before anything there waits, and give the
+value to `romacs-selection-replace'.  It is nil outside a byte buffer, and
+for a command that the command loop did not choose: one called by another,
+or by \\[execute-extended-command].
+The value is (TYPE DELETE . PLACE), by `delete-selection-policy'."
+  (when (and mark-active
+             (not enable-multibyte-characters)
+             (or (eq this-command this-original-command)
+                 (eq this-command (command-remapping this-original-command))))
+    (let ((policy (cond ((simple--delete-selection-hook-p)
+                         (delete-selection-policy))
+                        ((fboundp 'romacs-selection-policy)
+                         (romacs-selection-policy this-command)))))
+      (and policy (append policy (romacs-edit-place))))))
+
+(defun romacs-selection-replace (claim)
+  "Delete the selection of CLAIM, leaving point where its replacement goes.
+Signal a `user-error' instead when anything has changed since the claim.
+Check the replacement before."
+  (romacs-check-edit-place (nthcdr 2 claim))
+  (unless mark-active
+    (user-error "The selection is gone, nothing replaced"))
+  (funcall (nth 1 claim)))
+
+(defun simple--check-typed-character (character)
+  "Signal an error if the current buffer cannot hold CHARACTER as text.
+An integer names a byte, a character a person typed does not."
+  (unless enable-multibyte-characters
+    (romacs--check-replacement (string character))))
+
+(defun simple--insert-char-arguments ()
+  "Read the arguments of `insert-char' in a byte buffer.
+Replace the selection once the character is known to fit."
+  (let* ((selection (romacs-selection-claim))
+         (count (prefix-numeric-value current-prefix-arg))
+         (character (read-char-by-name
+                     "Insert character (Unicode name or hex): ")))
+    (when (> count 0) (simple--check-typed-character character))
+    (when selection (romacs-selection-replace selection))
+    (list character count t)))
+
 (defun read-quoted-char (&optional prompt)
   "Like `read-char', but do not allow quitting.
 Also, if the first character read is an octal digit,
@@ -995,10 +1069,18 @@ any other terminator is used itself as input.
 The optional argument PROMPT specifies a string to use to prompt the user.
 The variable `read-quoted-char-radix' controls which radix to use
 for numeric input."
+  (car (simple--read-quoted-char prompt)))
+
+(defvar help-event-list)
+
+(defun simple--read-quoted-char (prompt)
+  "Read a character for `read-quoted-char', which see for PROMPT.
+The value is (CODE . TYPED): TYPED is nil for a code given by its digits
+or by a meta character, which may name a byte."
   (let ((message-log-max nil)
 	(help-events (delq nil (mapcar (lambda (c) (unless (characterp c) c))
 				       help-event-list)))
-	done (first t) (code 0) char translated)
+	done typed (first t) (code 0) char translated)
     (while (not done)
       (let ((inhibit-quit first)
 	    ;; Don't let C-h or other help chars get the help
@@ -1046,11 +1128,23 @@ any other non-digit terminates the character code and is then used as input."))
 	     (setq unread-command-events (list char)
 		   done t))
 	    (t (setq code translated
+		     typed t
 		     done t)))
       (setq first nil))
-    code))
+    (cons code typed)))
 
-(defun quoted-insert (arg)
+(defun simple--read-quoted-insert ()
+  "Read the character of `quoted-insert' as (CODE . TYPED).
+See `simple--read-quoted-char'."
+  ;; Avoid "obsolete" warnings for translation-table-for-input.
+  (with-no-warnings
+    (let (translation-table-for-input input-method-function)
+      (if (or (not overwrite-mode)
+              (eq overwrite-mode 'overwrite-mode-binary))
+          (simple--read-quoted-char nil)
+        (cons (read-char) t)))))
+
+(defun quoted-insert (arg &optional selection)
   "Read next input character and insert it.
 This is useful for inserting control characters.
 With argument, insert ARG copies of the character.
@@ -1073,16 +1167,15 @@ this function to insert characters when necessary.
 
 In binary overwrite mode, this function does overwrite, and octal
 \(or decimal or hex) digits are interpreted as a character code.  This
-is intended to be useful for editing binary files."
-  (interactive "*p")
-  (let* ((char
-	  ;; Avoid "obsolete" warnings for translation-table-for-input.
-	  (with-no-warnings
-	    (let (translation-table-for-input input-method-function)
-	      (if (or (not overwrite-mode)
-		      (eq overwrite-mode 'overwrite-mode-binary))
-		  (read-quoted-char)
-		(read-char))))))
+is intended to be useful for editing binary files.
+
+In a byte buffer a code names a byte, and a character typed as itself is
+refused unless it is one.  SELECTION is the `romacs-selection-claim' of an
+interactive call: the character replaces that selection."
+  (interactive (progn (barf-if-buffer-read-only)
+                      (list (prefix-numeric-value current-prefix-arg)
+                            (romacs-selection-claim))))
+  (pcase-let ((`(,char . ,typed) (simple--read-quoted-insert)))
     ;; This used to assume character codes 0240 - 0377 stand for
     ;; characters in some single-byte character set, and converted them
     ;; to Emacs characters.  But in 23.1 this feature is deprecated
@@ -1094,9 +1187,13 @@ is intended to be useful for editing binary files."
     (unless (characterp char)
       (user-error "%s is not a valid character"
 		  (key-description (vector char))))
-    (if (> arg 0)
-	(if (eq overwrite-mode 'overwrite-mode-binary)
-	    (delete-char arg)))
+    (when (> arg 0)
+      (if typed
+          (simple--check-typed-character char)
+        (romacs--insertion-character char)))
+    (cond (selection (romacs-selection-replace selection))
+          ((and (> arg 0) (eq overwrite-mode 'overwrite-mode-binary))
+           (delete-char arg)))
     (while (> arg 0)
       (insert-and-inherit char)
       (setq arg (1- arg)))))

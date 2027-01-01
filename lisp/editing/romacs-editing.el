@@ -35,21 +35,40 @@ a kill was published: the kill is newer."
 (setq transient-mark-mode t)
 (defvar delete-selection-mode t)
 
-(defun romacs-delete-selection-before-command (command)
-  "Apply COMMAND's selection policy, returning non-nil when it replaces the command.
-Plain deletion never adds text to the kill ring.  Programmatic edits are unchanged."
+(defun romacs--selection-action (command)
+  "What COMMAND does to an eligible selection: t, `supersede' or nil."
   (when (and (symbolp command)
              (if (fboundp 'delete-selection--eligible-p)
                  (delete-selection--eligible-p)
                (and delete-selection-mode (use-region-p))))
-    (let ((action (get command 'delete-selection)))
-      (when (memq action '(t supersede))
-        (let ((beg (region-beginning)) (end (region-end)))
-          (when (and (minibufferp) (get-text-property beg 'read-only))
-            (signal 'text-read-only '("Minibuffer prompt is read-only")))
-          (delete-region beg end)
-          (deactivate-mark t)
-          (and (eq action 'supersede) (/= beg end)))))))
+    (car (memq (get command 'delete-selection) '(t supersede)))))
+
+(defun romacs--delete-selection ()
+  "Delete the selection.  Plain deletion never adds text to the kill ring."
+  (let ((beg (region-beginning)))
+    (when (and (minibufferp) (get-text-property beg 'read-only))
+      (signal 'text-read-only '("Minibuffer prompt is read-only")))
+    (delete-region beg (region-end))
+    (deactivate-mark t)))
+
+(defun romacs-selection-policy (command)
+  "How COMMAND is to delete the selection itself: (TYPE DELETE), or nil.
+The fallback for `delete-selection-policy' where its hook is not in use."
+  (when (eq (romacs--selection-action command) t)
+    (list t #'romacs--delete-selection)))
+
+(defun romacs-delete-selection-before-command (command)
+  "Apply COMMAND's selection policy, returning non-nil when it replaces the command.
+Programmatic edits are unchanged.  In a byte buffer a command with the
+`replaces-selection' property deletes the selection itself."
+  (let ((action (romacs--selection-action command)))
+    (when (and action
+               (or enable-multibyte-characters
+                   (eq action 'supersede)
+                   (not (get command 'replaces-selection))))
+      (let ((empty (= (region-beginning) (region-end))))
+        (romacs--delete-selection)
+        (and (eq action 'supersede) (not empty))))))
 
 (put 'self-insert-command 'delete-selection t)
 (put 'delete-char 'delete-selection 'supersede)
