@@ -96,7 +96,30 @@ def browser_tour(url):
     ]
 
 
-def tour(work, delegate_target):
+def operation_steps(work, registry):
+    """Call every declared operation with a fixture, in dependency order."""
+    path = str(work / 'tour.pdf')
+    examples = {
+        ('library', 'add'): ({'path': path, 'title': 'Tour guide', 'type': 'book'}, '[[library:'),
+        ('library', 'tag'): ({'path': path, 'add': ['travel']}, '"travel"'),
+        ('library', 'search'): ({'query': 'type:book tag:travel "Tour guide"'}, '"Tour guide"'),
+        ('library', 'get'): ({'path': path}, '[[library:'),
+        ('library', 'open'): ({'path': path}, '"Tour guide"'),
+    }
+    declared = {(subject, action) for subject, actions in registry for action in actions}
+    if declared != examples.keys():
+        raise AssertionError(f'operations without fixtures: {declared - examples.keys()}, '
+                             f'missing from registry: {examples.keys() - declared}')
+    return [(subject, {'action': action, **args}, lambda text, want=want: want in text)
+            for (subject, action), (args, want) in examples.items()]
+
+
+def step_key(tool, args):
+    """Distinguish operations sharing a tool in the tour's results."""
+    return f"{tool} {args['action']}" if 'action' in args else tool
+
+
+def tour(work, delegate_target, registry):
     page = str(work / 'tour.txt')
     (work / 'tour.pdf').write_bytes(tour_pdf())
     return (browser_tour(tour_web(work)) if browser_ready() else []) + [
@@ -112,8 +135,7 @@ def tour(work, delegate_target):
         ('romacs_buffer_edit', {'name': 'notes', 'edits': [{'start': 1, 'end': 6, 'text': 'ALPHA'}]}, lambda t: '"tick"' in t),
         ('romacs_visit', {'path': page}, lambda t: '"tour.txt"' in t),
         ('romacs_file_write', {'path': page, 'text': 'written by the tour\n', 'save': True}, lambda t: '"saved":true' in t),
-        ('library', {'action': 'add', 'path': str(work / 'tour.pdf'), 'title': 'Tour guide', 'type': 'book'},
-         lambda t: '[[library:' in t),
+        *operation_steps(work, registry),
         ('document_open', {'file': str(work / 'tour.pdf'), 'page': 1, 'mark': 'kidney'}, lambda t: '"marked":1' in t),
         ('document_view', {}, lambda t: '"tour.pdf"' in t or 'tour.pdf' in t),
         ('document_read', {'file': str(work / 'tour.pdf'), 'pages': '1'}, lambda t: 'kidney' in t),
@@ -194,4 +216,4 @@ def issues_summary(text):
 def missing_tools(offered, checked) -> list[str]:
     """Report untested tools, including new ones in existing tool families."""
     unavailable = set() if browser_ready() else {name for name, _, _ in browser_tour(None)}
-    return sorted(set(offered) - checked.keys() - ELSEWHERE - unavailable)
+    return sorted(set(offered) - {key.split()[0] for key in checked} - ELSEWHERE - unavailable)
