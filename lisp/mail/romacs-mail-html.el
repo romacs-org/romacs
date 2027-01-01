@@ -227,10 +227,17 @@ any message content."
 
 (defun romacs-mail-html--write-temp (html)
   "Write the hardened HTML into a mode 0600 file in the mail tmp dir."
-  (let ((path (make-temp-file (expand-file-name "html-local-" (romacs-mail-make-runtime-dir "tmp")) nil ".html")))
-    (set-file-modes path #o600)
-    (let ((coding-system-for-write 'utf-8)) (write-region html nil path nil 'silent))
-    path))
+  (let ((dir (romacs-mail-make-runtime-dir "tmp")) path ok)
+    (unwind-protect
+        (progn
+          (setq path (make-temp-file (expand-file-name "html-local-" dir) nil ".html"))
+          (set-file-modes path #o600)
+          (let ((coding-system-for-write 'utf-8))
+            (write-region html nil path nil 'silent))
+          (setq ok t)
+          path)
+      (when (and path (not ok))
+        (ignore-errors (delete-file path))))))
 
 (defun romacs-mail-html--cleanup-buffer ()
   "Delete this buffer's temporary HTML file when owned."
