@@ -570,18 +570,19 @@ both reads succeed and the requested page is known."
     (documents--open (documents--place)))
   documents--generation)
 
+(defun documents--resume ()
+  "Reopen on the first command after a refused kill."
+  (remove-hook 'pre-command-hook #'documents--resume t)
+  (documents--ensure-view))
+
 (defun documents--forget ()
   "Save and release the view.  A kill may still be refused after this hook."
-  (let ((buffer (current-buffer)) (shown documents--id))
+  (let ((shown documents--id))
     (unwind-protect (documents--leave)
       (documents--close)
       (documents--clear-edition)
-      (when shown
-        (run-with-timer 0 nil
-                        (lambda ()
-                          (when (buffer-live-p buffer)
-                            (with-current-buffer buffer
-                              (when documents--viewport-function (documents--ensure-view))))))))))
+      ;; A timer could run while a later kill hook is still waiting.
+      (when shown (add-hook 'pre-command-hook #'documents--resume nil t)))))
 
 (defun documents--revert (&rest _)
   "Keep the last good PDF visible until a checked replacement is drawn.
@@ -654,16 +655,29 @@ Pass the result to `documents-keep-note' even if a rebuild intervenes."
       (unless (documents--holds-p generation)
         (signal 'document-error '("The document changed on disk, reload before saving a note")))
       (documents-store-know identity buffer-file-name title)
-      (list generation identity page label))))
+      (list (current-buffer) documents-database identity page label))))
+
+(defun documents--note-saved (buffer identity)
+  "Refresh BUFFER if it still displays IDENTITY after reading the notes."
+  (let ((notes (documents-store-notes identity)))
+    (cond
+     ((not (buffer-live-p buffer))
+      (message "The viewer was closed. Your note was saved."))
+     ((equal identity (buffer-local-value 'documents--identity buffer))
+      (with-current-buffer buffer
+        (setq documents--notes notes)
+        (documents--paint-marks)))
+     (t (message "The PDF was rebuilt. Your note stays with the earlier version.")))))
 
 (defun documents-keep-note (page &rest note)
   "Keep NOTE on PAGE, returning its id.
 PAGE is a physical page number or the result of `documents-note-target'
 taken before a prompt.  NOTE takes `documents-store-add-note' keywords."
-  (pcase-let* ((`(,generation ,identity ,number ,label)
+  (pcase-let* ((`(,buffer ,documents-database ,identity ,number ,label)
                 (if (integerp page) (documents-note-target page) page))
                (id (condition-case err
-                       (apply #'documents-store-add-note identity number :label label note)
+                       (or (apply #'documents-store-add-note identity number :label label note)
+                           (user-error "The database refused the note and returned no ID"))
                      ((error quit)
                       (if-let* ((text (plist-get note :note))
                                 ((not (plist-get note :author))))
@@ -671,12 +685,7 @@ taken before a prompt.  NOTE takes `documents-store-add-note' keywords."
                                  (user-error "Note not saved (%s). Text is in the kill ring"
                                              (error-message-string err)))
                         (signal (car err) (cdr err)))))))
-    (if (eq generation documents--generation)
-        (let ((notes (documents-store-notes identity)))
-          (when (eq generation documents--generation)
-            (setq documents--notes notes)
-            (documents--paint-marks)))
-      (message "The PDF was rebuilt. Your note stays with the earlier version."))
+    (documents--note-saved buffer identity)
     id))
 
 (defun documents-kept-notes ()

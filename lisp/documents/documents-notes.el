@@ -61,14 +61,16 @@
 (defun documents-add-note (&optional note)
   "Keep NOTE on the text selected with the pointer, or on the page."
   (interactive nil documents-mode)
-  (let* ((selection documents--selection)
+  (let* ((buffer (current-buffer))
+         (selection documents--selection)
          (target (documents-note-target (or (plist-get selection :page) (documents-current-page))))
          (note (or note (read-string "Note: "))))
     (when (and (not selection) (string-blank-p note))
       (user-error "Write a note or select a passage first"))
     (documents-keep-note target :quote (plist-get selection :text) :areas (plist-get selection :rects)
                          :note (unless (string-blank-p note) note))
-    (when (eq selection documents--selection) (documents--clear-marks))))
+    (when (and (eq buffer (current-buffer)) (eq selection documents--selection))
+      (documents--clear-marks))))
 
 ;;;###autoload
 (defun documents-goto-note ()

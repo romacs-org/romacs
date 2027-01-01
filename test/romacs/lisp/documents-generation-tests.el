@@ -34,6 +34,7 @@
                 (should (= 10 documents--id))
                 (documents--event (list 'romacs-document 12 'staged (plist-put (copy-sequence draw) :revision 2)))
                 (should (eq second (documents-generation)))
+                (should-error (documents--revert) :type 'user-error)
                 (should (equal '(2 . 10) (documents--place)))
                 (should (equal freed '(11)))
                 (documents--event '(romacs-document 12 presented nil))
@@ -235,7 +236,8 @@
                     ((symbol-function 'romacs-surface-destroy) (lambda (id) (push id freed))))
             (let ((paper (documents-make-generation file :paper "/paper"))
                   (middle (documents-make-generation file))
-                  (live (documents-make-generation file)))
+                  (live (documents-make-generation file))
+                  (latest (documents-make-generation file :paper "/paper")))
               (dolist (generation (list paper middle live))
                 (documents-show-generation (current-buffer) generation)
                 (documents--event (list 'romacs-document next 'staged '(:revision 1 :pages 3 :page 1 :top 0))))
@@ -243,10 +245,14 @@
               (should-not (file-exists-p (plist-get middle :file)))
               (should (file-exists-p (plist-get paper :file)))
               (should (file-exists-p (plist-get live :file)))
+              (documents-show-generation (current-buffer) latest)
+              (documents--event '(romacs-document 14 staged (:revision 1 :pages 3 :page 1 :top 0)))
+              (should-not (file-exists-p (plist-get paper :file)))
+              (should (file-exists-p (plist-get latest :file)))
               (documents--shutdown)
-              (should (equal freed '(10 13 12 11)))
+              (should (equal freed '(10 14 13 12 11)))
               (should-not (file-exists-p (plist-get live :file)))
-              (should-not (file-exists-p (plist-get paper :file))))))))))
+              (should-not (file-exists-p (plist-get latest :file))))))))))
 
 (defmacro documents-tests--pin-during (file request before after &rest body)
   "Run BODY, pinning FILE during REQUEST with BEFORE and AFTER around the pin."
@@ -447,5 +453,137 @@
             (should (equal "typed here" (car kill-ring)))
             (should-not (documents-store-notes (documents-store-identity file))))
         (kill-buffer buffer)))))
+
+(ert-deftest documents-note-refused-by-the-database-keeps-the-selection-and-text ()
+  (require 'documents-notes)
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (kill-ring nil) other)
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq documents--selection '(:page 2 :text "kidney"))
+            (cl-letf (((symbol-function 'read-string)
+                       (lambda (&rest _)
+                         (setq other (sqlite-open documents-database))
+                         (sqlite-execute other "BEGIN IMMEDIATE")
+                         "typed under lock")))
+              (let ((err (should-error (call-interactively #'documents-add-note) :type 'user-error)))
+                (should (string-match-p "kill ring" (error-message-string err)))))
+            (should (equal "typed under lock" (car kill-ring)))
+            (should (equal "kidney" (plist-get documents--selection :text)))
+            (should-not (documents-store-notes documents--identity)))
+        (when other (sqlite-close other))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-note-follows-the-displayed-digest-across-reloads ()
+  (dolist (editions '((t) (nil) (t nil)))
+    (documents-tests--with-pdf file
+      (let ((buffer (find-file-noselect file)) messages)
+        (unwind-protect
+            (with-current-buffer buffer
+              (let ((target (documents-note-target 2)))
+                (dolist (dense editions)
+                  (documents-tests--pdf file dense)
+                  (revert-buffer t t)
+                  (documents-kept-notes))
+                (cl-letf (((symbol-function 'message)
+                           (lambda (format &rest args) (when format (push (apply #'format format args) messages)))))
+                  (documents-keep-note target :note "on A"))
+                (if (car (last editions))
+                    (progn
+                      (should (equal 1 (length messages)))
+                      (should (string-match-p "rebuilt.*earlier" (car messages)))
+                      (should-not (documents-kept-notes)))
+                  (should-not messages)
+                  (should (equal "on A" (plist-get (car (documents-kept-notes)) :note))))))
+          (kill-buffer buffer))))))
+
+(ert-deftest documents-note-refresh-cannot-list-a-previous-editions-notes ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (read-notes (symbol-function 'documents-store-notes)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (let ((target (documents-note-target 2)))
+              (cl-letf (((symbol-function 'documents-store-notes)
+                         (lambda (identity)
+                           (prog1 (funcall read-notes identity)
+                             (documents-tests--pdf file t)
+                             (revert-buffer t t)))))
+                (documents-keep-note target :note "only on A"))
+              (should-not documents--notes)))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-note-outlives-its-view-without-touching-the-next-pdf ()
+  (require 'documents-notes)
+  (documents-tests--with-pdf file
+    (let* ((other (documents-tests--pdf (concat file ".other.pdf") t))
+           (first (find-file-noselect file)) (second (find-file-noselect other)) messages)
+      (unwind-protect
+          (with-current-buffer first
+            (cl-letf (((symbol-function 'read-string)
+                       (lambda (&rest _)
+                         (kill-buffer first)
+                         (set-buffer second)
+                         (setq documents--marks '((1 (1 1 2 2))))
+                         (setq-local documents-database (concat other ".sqlite"))
+                         "on A"))
+                      ((symbol-function 'message)
+                       (lambda (format &rest args) (when format (push (apply #'format format args) messages)))))
+              (call-interactively #'documents-add-note))
+            (should (equal documents--marks '((1 (1 1 2 2)))))
+            (should (string-match-p "closed" (car messages)))
+            (should-not (string-match-p "rebuilt" (car messages))))
+        (when (buffer-live-p first) (kill-buffer first))
+        (kill-buffer second))
+      (should (equal "on A" (plist-get (car (documents-store-notes (documents-store-identity file))) :note))))))
+
+(ert-deftest documents-reopen-only-on-command-in-a-surviving-view ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) queued)
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq documents--id 23)
+            (cl-letf (((symbol-function 'romacs-surface-destroy) #'ignore)
+                      ((symbol-function 'run-with-timer)
+                       (lambda (_time _repeat fn &rest args) (push (cons fn args) queued))))
+              (documents--forget))
+            ;; A later kill hook can yield to every timer before the buffer dies.
+            (dolist (call queued) (apply (car call) (cdr call)))
+            (should-not documents--generation)
+            (run-hooks 'pre-command-hook)
+            (should (documents-generation)))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-pinned-link-adopts-notes-and-stays-pinned-on-rename ()
+  (documents-tests--with-pdf file
+    (let* ((link (concat file ".link.pdf")) (new (concat file ".new.pdf"))
+           (old (progn (make-symbolic-link file link)
+                       (documents-store--digest link (file-attribute-size (file-attributes link)))))
+           (buffer (find-file-noselect link)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (documents-store-visit old link "Book" 3)
+            (documents-store-add-note old 2 :note "kept")
+            (setq documents--generation (documents-make-generation file))
+            (should (equal "kept" (plist-get (car (documents-kept-notes)) :note)))
+            (should (= 3 (documents-store-page documents--identity)))
+            (rename-file link new)
+            (documents-tests--pdf file t)
+            (set-visited-file-name new t t)
+            (should (string-search "First page" (documents-query '(text 1)))))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-revert-drops-a-copy-overtaken-by-close-or-another-revert ()
+  (documents-tests--with-pdf file
+    (dolist (event '(closed superseded))
+      (with-temp-buffer
+        (setq buffer-file-name file documents--id 1 documents--pages 3)
+        (let ((make (symbol-function 'documents-make-generation)) copy)
+          (cl-letf (((symbol-function 'documents-make-generation)
+                     (lambda (&rest args)
+                       (prog1 (setq copy (apply make args))
+                         (if (eq event 'closed) (setq documents--id nil)
+                           (setq documents--requested (1+ documents--serial)))))))
+            (should-error (documents--revert) :type 'user-error)
+            (should-not (file-exists-p (plist-get copy :file)))))))))
 
 ;;; documents-generation-tests.el ends here
