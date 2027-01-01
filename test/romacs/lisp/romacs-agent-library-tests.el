@@ -102,7 +102,7 @@
       ;; A literal home path predates expansion on add.
       (library--write-entry (library-scan-entry (list short "Old") '(nil)))
       (let* ((old (library-id short))
-             (again (romacs-agent-library-tests--answer "action" "add" "path" (directory-file-name full) "title" "New")))
+             (again (romacs-agent-library-tests--answer "action" "add" "path" full "title" "New")))
         (should (equal old (gethash "id" again)))
         (should (equal old (library-id full)))
         ;; Some catalogs already have both spellings.
@@ -113,6 +113,33 @@
         (romacs-agent-library-tests--answer "action" "tag" "id" full "add" ["new"])
         (should (equal (library-own-tags old) '("old")))
         (should (equal (library-own-tags (library-id full)) '("new")))))))
+
+(ert-deftest romacs-agent-library-a-file-and-a-folder-of-one-name-are-two-items ()
+  (romacs-agent-library-tests--catalog
+    (let* ((file "/Shelf/Atlas") (folder "/Shelf/Atlas/") (old (library-add file "Old file"))
+           (new (romacs-agent-library-tests--answer "action" "add" "path" folder "title" "Course" "tags" ["new"])))
+      (should-not (equal old (gethash "id" new)))
+      (should-not (library-own-tags old))
+      (library-add "/Shelf/Course/" "Course")
+      (dolist (call '(("get" "id") ("open" "id") ("tag" "id" "add" ["x"]) ("add" "path" "title" "Again")))
+        (let ((err (should-error (apply #'romacs-agent-library-tests--answer
+                                        "action" (car call) (cadr call) "/Shelf/Course" (cddr call))
+                                 :type 'user-error)))
+          (should (string-search "/Shelf/Course/" (error-message-string err)))))
+      (should-not (library-own-tags (library-id "/Shelf/Course/")))
+      (should-not (library-item "/Shelf/Course")))))
+
+(ert-deftest romacs-agent-library-own-tag-the-folder-also-gives-can-be-given-up ()
+  (romacs-agent-library-tests--catalog
+    (let* ((library-subjects '(("anatomy"))) (id (library-add "demo:one" "Anatomy" :tags '("anatomy"))))
+      (should (equal (library-own-tags id) '("anatomy")))
+      (let ((item (romacs-agent-library-tests--answer "action" "tag" "id" id "remove" ["anatomy"])))
+        (should (equal (gethash "tags" item) ["anatomy"])))
+      (should-not (library-own-tags id))
+      (should-error (romacs-agent-library-tests--answer "action" "tag" "id" id "remove" ["anatomy"]) :type 'user-error)
+      (dolist (tags '([" "] ["study" " "]))
+        (should-error (romacs-agent-library-tests--answer "action" "tag" "id" id "add" tags) :type 'user-error))
+      (should-not (library-own-tags id)))))
 
 (ert-deftest romacs-agent-library-refused-folder-tag-leaves-personal-tags-alone ()
   (romacs-agent-library-tests--catalog
