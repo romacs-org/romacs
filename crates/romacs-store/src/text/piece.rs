@@ -179,6 +179,25 @@ impl Piece {
         Self::from_raw_chunks([bytes], multibyte)
     }
 
+    /// Concatenate sub-pieces of the same encoding, sharing their chunk backings.
+    #[must_use]
+    pub fn concat(pieces: impl IntoIterator<Item = Self>, multibyte: bool) -> Self {
+        let mut chunks = Vec::new();
+        for piece in pieces {
+            if piece.is_empty() {
+                continue;
+            }
+            debug_assert_eq!(piece.multibyte, multibyte);
+            match piece.data {
+                PieceData::Inline { buf, len, enc } => {
+                    chunks.push(Chunk::fresh(&buf[..usize::from(len)], enc, &piece.summary, 0));
+                }
+                PieceData::Chunks(list) => chunks.extend(list.iter().cloned()),
+            }
+        }
+        Self::from_chunks(chunks, multibyte)
+    }
+
     /// Owned bytes: UTF-8/raw mixed when `multibyte`, unibyte raw otherwise.
     #[must_use]
     pub fn from_bytes(bytes: Vec<u8>, multibyte: bool) -> Self {

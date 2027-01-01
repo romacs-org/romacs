@@ -25,19 +25,50 @@ impl Vm {
             }
             &short[..format.len()]
         } else {
-            long = format.chars().collect::<Vec<_>>();
+            long = self.template_codes(template)?;
             &long
         };
         let mut out = Output::new(codes.len(), self.format_style(template).is_some(), !byte_template);
-        self.write_fields(&mut out, codes, values, byte_template, quoting)?;
-        let (bytes, multibyte, placement) = out.finish();
-        Ok(self.formatted_string(template, bytes, multibyte, &placement))
+        if codes.len() < crate::quit::POLL_STEPS as usize {
+            self.write_fields::<false>(&mut out, codes, values, byte_template, quoting)?;
+        } else {
+            self.write_fields::<true>(&mut out, codes, values, byte_template, quoting)?;
+        }
+        let (bytes, multibyte, placement) = if out.needs_promote() {
+            out.finish_promoted(self)?
+        } else {
+            out.into_parts()
+        };
+        if !placement.has_properties() {
+            return Ok(self.make_lisp_string(bytes, multibyte));
+        }
+        self.formatted_string(template, bytes, multibyte, &placement)
     }
 
-    fn write_fields(&mut self, out: &mut Output, codes: &[u32], values: &[Value], byte_template: bool, quoting: Option<&str>) -> Result<()> {
+    fn template_codes(&mut self, template: Value) -> Result<Vec<u32>> {
+        let mut codes = Vec::new();
+        let mut byte = 0;
+        loop {
+            let view = self.str_view(template).ok_or("string required")?;
+            let bytes = view.bytes();
+            if byte == 0 { codes.reserve(view.len()); }
+            let part = lstring::byte_parts(&bytes[byte..], view.is_multibyte(), crate::quit::KERNEL_CHUNK)
+                .next()
+                .unwrap_or_default();
+            codes.extend(lstring::chars_of(part, view.is_multibyte()));
+            byte += part.len();
+            if byte >= bytes.len() { break; }
+            self.native_poll_text()?;
+        }
+        Ok(codes)
+    }
+
+    fn write_fields<const POLL: bool>(&mut self, out: &mut Output, codes: &[u32], values: &[Value], byte_template: bool, quoting: Option<&str>) -> Result<()> {
         let mut argument = 0;
         let mut chars = codes.iter().copied().peekable();
+        let mut steps = crate::quit::Steps::default();
         while let Some(code) = chars.next() {
+            if POLL && steps.tick() { self.native_poll_text()?; }
             let at = codes.len() - chars.len() - 1;
             out.land(at..at + 1);
             if code != u32::from(b'%') {
@@ -71,9 +102,9 @@ impl Vm {
             if spec.counts_columns() {
                 let bytes = view.bytes().to_vec();
                 let (field, leading) = spec.text_field(bytes, !raw, Some(&self.width_rule()?));
-                out.text(&field, raw, leading, styled);
+                out.text(&field, raw, leading, styled, true);
             } else {
-                out.text(view.bytes(), raw, 0, styled);
+                out.text(view.bytes(), raw, 0, styled, false);
             }
             return Ok(());
         }
