@@ -256,7 +256,7 @@
                                     (throw 'stop 'interrupted))))))
                      (documents-store--database)))))
             (should-not documents-store--connection)
-            (should-not (directory-files dir nil "\\.before-"))
+            (should (= 1 (length (directory-files dir nil "\\.before-.*\\.sqlite\\'"))))
             (should (equal before (documents-notes-tests--contents reader)))
             (should-not (sqlite-select reader "SELECT name FROM pragma_table_info('notes') WHERE name='version'"))
             (should (equal '(4 9) (mapcar (lambda (n) (plist-get n :id)) (documents-store-notes "book"))))
@@ -298,6 +298,10 @@
   (documents-notes-tests--with-store
     (documents-store-know "book" "/book" nil)
     (documents-store-add-note "book" 1 :note "mine")
+    ;; Reopen with authoring's unique id index.  Keeping it blocks the second edit.
+    (sqlite-execute (documents-store--database) "CREATE UNIQUE INDEX deleted_note_id ON deleted_notes (id)")
+    (sqlite-execute (documents-store--database) "DROP TRIGGER notes_legacy_update")
+    (documents-notes-tests--close)
     (let ((first (car (documents-store-notes "book"))))
       (documents-store-edit-note "book" first "agent text" "session")
       (let ((second (car (documents-store-notes "book"))))

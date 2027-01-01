@@ -19,8 +19,9 @@
 (defcustom documents-database (locate-user-emacs-file "documents.sqlite")
   "The database of documents' places and notes.
 Before upgrading a populated file, Romacs saves a checked copy beside it
-with a .before-RANDOM.sqlite suffix and reports its full name.  Ignore
-.partial files from interrupted copies.  If copying fails, notes stay
+with a .before-RANDOM.sqlite suffix and reports its full name on success.
+The copy survives rollback.  A retry rechecks and reuses it if the data
+is unchanged.  Ignore .partial files.  If copying fails, notes stay
 readable.  Fix the reported problem and reopen the database.
 To go back, close all sessions.  Preserve the current file together
 with its -wal and -shm files elsewhere first.  Only this set contains
@@ -65,9 +66,8 @@ transaction, including committed WAL pages."
       (sqlite-close reader))))
 
 (defun documents-store--backup (db tables)
-  "Return (FILE . CREATED) for a checked copy of DB and its TABLES.
-A crash can leave a complete copy behind.  Recheck it under the same
-lock as a fresh copy.  Never replace or delete a previous attempt."
+  "Return the file name of a checked copy of DB and its TABLES.
+Recheck earlier copies under the same lock as a fresh copy."
   (let* ((file (caar (sqlite-execute db "SELECT file FROM pragma_database_list WHERE name='main'")))
          (prefix (concat file ".before-"))
          (pattern (concat "\\`" (regexp-quote (file-name-nondirectory prefix)) ".*\\.sqlite\\'"))
@@ -77,15 +77,15 @@ lock as a fresh copy.  Never replace or delete a previous attempt."
                                    (not (file-equal-p file path))
                                    (ignore-errors (documents-store--check-copy file path tables))))
                             copies)))
-    (if prior (cons prior nil)
-      (let* ((temp (make-temp-file prefix nil ".partial"))
-             (copy (concat (file-name-sans-extension temp) ".sqlite")))
-        (unwind-protect
-            (progn
-              (documents-store--check-copy file temp tables t)
-              (rename-file temp copy)
-              (cons copy t))
-          (when (file-exists-p temp) (delete-file temp)))))))
+    (or prior
+        (let* ((temp (make-temp-file prefix nil ".partial"))
+               (copy (concat (file-name-sans-extension temp) ".sqlite")))
+          (unwind-protect
+              (progn
+                (documents-store--check-copy file temp tables t)
+                (rename-file temp copy)
+                copy)
+            (when (file-exists-p temp) (delete-file temp)))))))
 
 (defun documents-store--archive-triggers (db)
   "Keep earlier versions even when a session predating versioning writes DB."
@@ -148,7 +148,7 @@ Use single-row queries that signal step errors even on an empty store."
 
 (defun documents-store--upgrade (db)
   "Exclude competing writers through the copy, comparison and commit of DB."
-  (let (active backup attached)
+  (let (active backup)
     (unwind-protect
         (progn
           (sqlite-execute db "BEGIN IMMEDIATE")
@@ -157,20 +157,18 @@ Use single-row queries that signal step errors even on an empty store."
           (unless (documents-store--current-p db)
             (let ((tables (documents-store--populated-tables db)))
               (when tables
-                (setq backup (documents-store--backup db tables))
-                (sqlite-execute db "ATTACH DATABASE ? AS saved" (list (car backup)))
-                (setq attached t))
+                (let ((file (documents-store--backup db tables)))
+                  (sqlite-execute db "ATTACH DATABASE ? AS saved" (list file))
+                  (setq backup file)))
               (documents-store--create-schema db tables)))
           (sqlite-execute db "COMMIT")
           (setq active nil)
           (when backup
             (message "Documents: verified pre-upgrade copy at %s. See documents-database for recovery"
-                     (car backup))))
-      ;; A quit after COMMIT can leave ACTIVE set.  Only discard a new
-      ;; copy when SQLite confirms that it actually rolled back.
-      (let ((rolled-back (and active (sqlite-rollback db))))
-        (when attached (sqlite-execute db "DETACH saved"))
-        (when (and rolled-back (cdr backup)) (delete-file (car backup)))))))
+                     backup)))
+      ;; Another opener can reuse the copy as soon as rollback releases the lock.
+      (when active (sqlite-rollback db))
+      (when backup (sqlite-execute db "DETACH saved")))))
 
 (defvar documents-store--reader nil "Connection left on the old schema after a failed upgrade.")
 
