@@ -5,6 +5,7 @@
 (require 'documents)
 (require 'documents-notes)
 (require 'romacs-complete)
+(require 'documents-test-fixture)
 
 (defun documents-notes-tests--close ()
   (when documents-store--connection
@@ -137,8 +138,9 @@
             (should (eq 'cancelled (condition-case nil (documents-edit-note) (quit 'cancelled)))))
           (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "   ")))
             (should-error (documents-edit-note) :type 'user-error))
-          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (setq documents--identity "other") "new")))
-            (should-error (documents-edit-note) :type 'user-error)))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_ choices &rest _) (setq documents--identity "other") (caar choices))))
+            (should-error (documents-delete-note) :type 'user-error)))
         (should (equal before (documents-store-notes "book")))))))
 
 (ert-deftest documents-notes-page-changes-reach-peers-and-survive-reopen ()
@@ -186,3 +188,28 @@
                 (documents-goto-note)
                 (should-not (documents-kept-notes))))
           (unless was-on (romacs-complete-mode -1)))))))
+
+(ert-deftest documents-edit-follows-the-original-note-across-a-rebuild ()
+  (dolist (conflict '(nil t))
+    (documents-tests--with-pdf file
+      (let ((buffer (find-file-noselect file)) (kill-ring nil))
+        (unwind-protect
+            (with-current-buffer buffer
+              (documents-keep-note 1 :note "initial")
+              (let ((id documents--identity) (seen (car (documents-kept-notes))))
+                (cl-letf (((symbol-function 'completing-read) (lambda (_ choices &rest _) (caar choices)))
+                          ((symbol-function 'read-string)
+                           (lambda (&rest _)
+                             (when conflict (documents-store-edit-note id seen "other edit"))
+                             (documents-tests--pdf file t)
+                             (revert-buffer t t)
+                             "typed edit")))
+                  (if conflict
+                      (progn
+                        (should-error (documents-edit-note) :type 'user-error)
+                        (should (equal "typed edit" (car kill-ring))))
+                    (documents-edit-note))
+                  (should (equal (if conflict "other edit" "typed edit")
+                                 (plist-get (car (documents-store-notes id)) :note)))
+                  (should-not (documents-kept-notes)))))
+          (kill-buffer buffer))))))

@@ -23,6 +23,8 @@
 (declare-function romacs-surface-destroy "prims/surface.rs" (id))
 (declare-function romacs-document--invert "prims/document.rs" (id flag))
 (declare-function romacs-document--unselect "prims/document.rs" (id))
+(declare-function documents-cache-notes "documents-notes" (notes))
+(declare-function documents-refresh-notes "documents-notes" (&optional identity))
 (declare-function documents-bookmark-record "documents-places" ())
 
 (defcustom documents-fit 'width
@@ -371,10 +373,10 @@ request may replace the displayed view, after a complete offscreen draw."
     (setq documents--views (assq-delete-all documents--id documents--views)
           documents--generation generation documents--candidate nil
           documents--identity (documents--stage-identity stage)
-          documents--notes (documents--stage-notes stage)
           documents--saved-place nil documents--outline 'unknown documents--labels 'unknown
           documents--title (documents--stage-title stage)
           documents--selection nil documents--marks nil documents--seeking nil)
+    (documents-cache-notes (documents--stage-notes stage))
     (documents--accept-place id place)
     (set-visited-file-modtime (documents--stage-modtime stage))
     (when paper
@@ -495,7 +497,8 @@ both reads succeed and the requested page is known."
           (pcase (or documents--pending (cons saved 0))
             (`(,(and page (pred integerp)) . ,top)
              (documents--goto page (and (numberp top) (> top 0) top) nil))))
-        (setq documents--notes notes documents--identity identity)
+        (documents-cache-notes notes)
+        (setq documents--identity identity)
         (when documents--pages
           (when (or opening notes) (documents--paint-marks))
           (force-mode-line-update))))))
@@ -560,7 +563,8 @@ both reads succeed and the requested page is known."
 
 (defun documents--clear-edition ()
   "Discard metadata and selections that belong to a previous edition."
-  (setq documents--identity nil documents--notes nil documents--title nil
+  (documents-cache-notes nil)
+  (setq documents--identity nil documents--title nil
         documents--outline 'unknown documents--labels 'unknown
         documents--selection nil documents--marks nil documents--seeking nil))
 
@@ -658,16 +662,21 @@ Pass the result to `documents-keep-note' even if a rebuild intervenes."
       (list (current-buffer) documents-database identity page label))))
 
 (defun documents--note-saved (buffer identity)
-  "Refresh BUFFER if it still displays IDENTITY after reading the notes."
-  (let ((notes (documents-store-notes identity)))
-    (cond
-     ((not (buffer-live-p buffer))
-      (message "The viewer was closed. Your note was saved."))
-     ((equal identity (buffer-local-value 'documents--identity buffer))
-      (with-current-buffer buffer
-        (setq documents--notes notes)
-        (documents--paint-marks)))
-     (t (message "The PDF was rebuilt. Your note stays with the earlier version.")))))
+  "Refresh all views of IDENTITY and report if BUFFER no longer shows it."
+  (documents-refresh-notes identity)
+  (cond
+   ((not (buffer-live-p buffer))
+    (message "The viewer was closed. Your note was saved."))
+   ((not (buffer-local-value 'documents--identity buffer))
+    (message "Your note was saved on the original PDF."))
+   ((not (equal identity (buffer-local-value 'documents--identity buffer)))
+    (message "The PDF was rebuilt. Your note stays with the earlier version."))))
+
+(defun documents--note-error (err text)
+  "Preserve typed TEXT when ERR prevented saving a note."
+  (unless text (signal (car err) (cdr err)))
+  (kill-new text)
+  (user-error "Note not saved (%s). Text is in the kill ring" (error-message-string err)))
 
 (defun documents-keep-note (page &rest note)
   "Keep NOTE on PAGE, returning its id.
@@ -679,18 +688,14 @@ taken before a prompt.  NOTE takes `documents-store-add-note' keywords."
                        (or (apply #'documents-store-add-note identity number :label label note)
                            (user-error "The database refused the note and returned no ID"))
                      ((error quit)
-                      (if-let* ((text (plist-get note :note))
-                                ((not (plist-get note :author))))
-                          (progn (kill-new text)
-                                 (user-error "Note not saved (%s). Text is in the kill ring"
-                                             (error-message-string err)))
-                        (signal (car err) (cdr err)))))))
+                      (documents--note-error err (unless (plist-get note :author)
+                                                   (plist-get note :note)))))))
     (documents--note-saved buffer identity)
     id))
 
 (defun documents-kept-notes ()
   "The document's notes, read once.
-Each is (:id :page :label :quote :note :areas :author)."
+Each is (:id :page :label :quote :note :areas :author :version)."
   (documents--identify)
   documents--notes)
 

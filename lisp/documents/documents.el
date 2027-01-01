@@ -29,11 +29,16 @@
 (declare-function documents-search "documents-search" (text))
 (declare-function documents-search-again "documents-search" ())
 (declare-function documents-search-back "documents-search" ())
-(declare-function documents-copy "documents-notes" ())
-(declare-function documents-page-text "documents-notes" ())
-(declare-function documents-follow-link "documents-notes" ())
-(declare-function documents-add-note "documents-notes" (&optional note))
-(declare-function documents-goto-note "documents-notes" ())
+(autoload 'documents-copy "documents-notes" nil t)
+(autoload 'documents-page-text "documents-notes" nil t)
+(autoload 'documents-follow-link "documents-notes" nil t)
+(autoload 'documents-goto-note "documents-notes" nil t)
+(autoload 'documents-add-note "documents-notes" nil '(documents-mode))
+(autoload 'documents-edit-note "documents-notes" nil '(documents-mode))
+(autoload 'documents-delete-note "documents-notes" nil '(documents-mode))
+(autoload 'documents-restore-note "documents-notes" nil '(documents-mode))
+(autoload 'documents-cache-notes "documents-notes")
+(autoload 'documents-refresh-notes "documents-notes")
 (declare-function documents-point-to-register "documents-places" (register))
 (define-error 'document-error "Document error")
 
@@ -382,6 +387,7 @@ A document no longer at FILE opens where it was opened since
   "C-<wheel-up>" #'documents-wheel-zoom "C-<wheel-down>" #'documents-wheel-zoom
   "W" #'documents-fit-width "P" #'documents-fit-page "i" #'documents-toggle-invert
   "o" #'imenu "t" #'documents-add-note "T" #'documents-goto-note
+  "e" #'documents-edit-note "d" #'documents-delete-note "u" #'documents-restore-note
   "C-s" #'documents-search "s" #'documents-search-again "C-r" #'documents-search-back
   "M-w" #'documents-copy "w" #'documents-copy "v" #'documents-page-text "f" #'documents-follow-link
   "m" #'documents-point-to-register "'" #'jump-to-register
@@ -412,7 +418,10 @@ A document no longer at FILE opens where it was opened since
   documents-copy "Copy text"
   :group "Notes"
   documents-add-note "Add note"
-  documents-goto-note "Go to note")
+  documents-goto-note "Go to note"
+  documents-edit-note "Edit note"
+  documents-delete-note "Delete note"
+  documents-restore-note "Restore note")
 
 (defun documents-password (password)
   "Open this document with PASSWORD."

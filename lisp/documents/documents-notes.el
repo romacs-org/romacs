@@ -22,6 +22,8 @@
 (declare-function documents-goto-page "documents" (page &optional y center))
 (declare-function documents-note-target "documents-lifecycle" (page))
 (declare-function documents-keep-note "documents" (page &rest note))
+(declare-function documents--note-saved "documents-lifecycle" (buffer identity))
+(declare-function documents--note-error "documents-lifecycle" (err text))
 (declare-function documents--clear-marks "documents-lifecycle" ())
 (declare-function documents--follow "documents" (plist))
 (declare-function documents--paint-marks "documents" ())
@@ -92,9 +94,9 @@
   (setq documents--notes notes))
 
 ;;;###autoload
-(defun documents-refresh-notes ()
-  "Read this document's notes once and repaint all its open views."
-  (let* ((id (or documents--identity (user-error "No document identified")))
+(defun documents-refresh-notes (&optional identity)
+  "Read notes for IDENTITY or this document once and repaint all its open views."
+  (let* ((id (or identity documents--identity (user-error "No document identified")))
          (file documents-database)
          (notes (documents-store-notes id)))
     (dolist (buffer (buffer-list))
@@ -106,19 +108,26 @@
 
 (defun documents--change-note (action id file note)
   "Perform ACTION on NOTE as chosen in document ID in database FILE."
-  (let ((text (when (eq action 'edit)
-                (read-string "Edit note: " (plist-get note :note)))))
+  (if (eq action 'edit)
+      (let* ((buffer (current-buffer))
+             (text (read-string "Edit note: " (plist-get note :note)))
+             (documents-database file))
+        (when (and (string-blank-p text) (not (plist-get note :quote)))
+          (user-error "Write a note or delete it"))
+        (condition-case err
+            (documents-store-edit-note id note (unless (string-blank-p text) text))
+          ((error quit)
+           (ignore-errors (documents-refresh-notes id))
+           (documents--note-error err text)))
+        (documents--note-saved buffer id))
     (unless (and (equal id documents--identity) (equal file documents-database))
       (user-error "Document changed.  Choose a note again"))
-    (when (and text (string-blank-p text) (not (plist-get note :quote)))
-      (user-error "Write a note or delete it"))
     (unwind-protect
         (pcase action
-          ('edit (documents-store-edit-note id note (unless (string-blank-p text) text)))
           ('delete (documents-store-delete-note id note)
                    (message "%s" (substitute-command-keys "Note deleted.  Restore with \\[documents-restore-note]")))
           ('restore (documents-store-restore-note id note)))
-      (documents-refresh-notes))))
+      (documents-refresh-notes id))))
 
 (defvar documents--note-action nil "Action of the current note chooser.")
 
