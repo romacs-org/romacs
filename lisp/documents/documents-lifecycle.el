@@ -370,30 +370,25 @@ request may replace the displayed view, after a complete offscreen draw."
   (let* ((id (documents--stage-id stage))
          (generation (documents--stage-generation stage))
          (paper (plist-get generation :paper))
-         (inhibit-read-only t)
          (inhibit-quit t))
     (romacs-document--publish id)
     (push (cons documents--id documents--generation) documents--retired)
     (setq documents--views (assq-delete-all documents--id documents--views)
           documents--generation generation documents--candidate nil
-          documents--identity (documents--stage-identity stage)
+          documents--identity (documents--stage-identity stage) documents--problem nil
           documents--saved-place nil documents--outline 'unknown documents--labels 'unknown
           documents--title (documents--stage-title stage)
           documents--selection nil documents--marks nil documents--seeking nil)
-    (if documents--problem
-        (progn (setq documents--problem nil) (documents--draw))
-      (with-silent-modifications
-        (put-text-property (point-min) (point-max) 'display
-                           `(surface :id ,id :width ,(car documents--size) :height ,(cdr documents--size)))))
-    (documents-cache-notes (documents--stage-notes stage))
     (documents--accept-place id place)
+    (documents-cache-notes (documents--stage-notes stage))
     (set-visited-file-modtime (documents--stage-modtime stage))
     (when paper
       (when-let* ((last (documents-accepted-generation paper buffer-file-name)))
         (push (cons nil last) documents--retired))
       (cl-incf (documents--lease-users (gethash (plist-get generation :file) documents--leases)))
       (puthash (cons paper buffer-file-name) generation documents--accepted))
-    (force-mode-line-update)))
+    (force-mode-line-update)
+    (documents--draw)))
 
 (defun documents--candidate-event (id type plist)
   "Handle the hidden view ID's TYPE and PLIST independently of live events."
