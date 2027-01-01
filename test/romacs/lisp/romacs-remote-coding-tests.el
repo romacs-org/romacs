@@ -248,6 +248,12 @@ and text its coding system cannot hold is asked about, not dropped."
             (revert-buffer t t)
             (should (equal (buffer-string) "zero\none\ntwo\nthrée\n"))
             (should (equal (buffer-substring (- marker 3) marker) "two")))
+          ;; The shared suffix must stop before it overlaps the prefix.
+          (dolist (text '("top\nx\nx\nend\n" "top\nx\nend\n" "top\nx\nx\nend\n"))
+            (write-region text nil file nil 'silent)
+            (set-file-times file (length text))
+            (revert-buffer t t)
+            (should (equal (buffer-string) text)))
           (kill-buffer))
       (delete-file file))))
 
