@@ -23,7 +23,6 @@
 (require 'romacs-agent-log-header)
 (require 'romacs-agent-log-threads)
 (require 'romacs-agent-ui-marks)
-(require 'romacs-agent-glyphs)
 
 ;;; What runs under a session
 ;;
@@ -573,17 +572,7 @@ reads them next sees it moved, and their views follow in this batch."
                        (list (plist-get event :from) (plist-get (romacs-agent-options session) :parent)))))
     (romacs-agent-ui--batch)))
 
-;;; Summaries and open headers
-
-(defun romacs-agent-ui--rollup (keys)
-  "Count live and news states in KEYS in rank order (✋1 🛠️2), or return nil."
-  (let ((parts (delq nil (mapcar (lambda (state)
-                                   (let* ((key (car state)) (count (cl-count key keys)))
-                                     (and (> count 0)
-                                          (or (memq key romacs-agent-ui--live-keys) (romacs-agent-ui--news-p key))
-                                          (romacs-agent-ui--count state count))))
-                                 romacs-agent-ui--states))))
-    (and parts (mapconcat #'identity parts (propertize (if romacs-agent-glyphs " " " · ") 'face 'romacs-agent-dim)))))
+;;; Open headers
 
 (defun romacs-agent-ui--header-refresh (session)
   "Make the header of SESSION's chat say what SESSION says now: its
