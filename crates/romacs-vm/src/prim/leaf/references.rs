@@ -28,7 +28,7 @@ enum Source {
 
 fn stamp(path: &Path) -> io::Result<Source> {
     let m = host::metadata(path)?;
-    if !m.is_file() { return Err(io::Error::other("Expected a regular bibliography file")); }
+    if !m.file_type().is_file() { return Err(io::Error::other("Expected a regular bibliography file")); }
     Ok(Source::Disk { device: m.dev(), inode: m.ino(), size: m.len(), modified: (m.mtime(), m.mtime_nsec()), changed: (m.ctime(), m.ctime_nsec()) })
 }
 
@@ -97,6 +97,7 @@ fn read(path: &Path, previous: Option<Source>, wanted: Option<Source>, text: Opt
 }
 
 #[derive(Default)]
+// CELL(Plain): the completion worker returns only native character buffers.
 enum Index {
     #[default]
     Empty,
@@ -113,6 +114,7 @@ struct Slot {
     error: Option<(Option<Source>, String)>,
     broken: Vec<usize>,
     decode: bool,
+    // CELL(Plain): a read returns owned data and never carries Lisp values.
     pending: Option<(Option<Source>, Ticket<Answer>)>,
 }
 

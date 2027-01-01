@@ -4,6 +4,7 @@ use super::{Entry, Field, HashMap, Range, next_line};
 /// Delimiter matches used only after a failed scan to EOF.
 pub(super) fn pairs(bytes: &[u8], stop: &dyn Fn() -> bool) -> HashMap<usize, usize> {
     let mut stack = Vec::new();
+    let mut parens = Vec::new();
     let mut result = HashMap::new();
     let mut escaped = false;
     for (i, &c) in bytes.iter().enumerate() {
@@ -17,8 +18,21 @@ pub(super) fn pairs(bytes: &[u8], stop: &dyn Fn() -> bool) -> HashMap<usize, usi
         match c {
             b'\\' => escaped = true,
             b'{' => stack.push(i),
-            b'}' => {
-                if let Some(start) = stack.pop() {
+            // A parenthesized comment ends at the first unbraced ')'.
+            b'(' => parens.push((stack.len(), i)),
+            b')' | b'}' => {
+                while let Some(&(depth, start)) = parens.last() {
+                    if depth != stack.len() {
+                        break;
+                    }
+                    parens.pop();
+                    if c == b')' {
+                        result.insert(start, i + 1);
+                    }
+                }
+                if c == b'}'
+                    && let Some(start) = stack.pop()
+                {
                     result.insert(start, i + 1);
                 }
             }
@@ -175,7 +189,7 @@ impl<'a> Reader<'a> {
     }
 
     fn balanced(&mut self, close: u8) -> Option<()> {
-        if close == b'}'
+        if matches!(close, b'}' | b')')
             && let Some(map) = self.braces
         {
             self.i = *map.get(&(self.i - 1))?;

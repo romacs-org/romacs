@@ -83,9 +83,7 @@ impl Bibliography {
             while matches!(self.bytes.get(pos), Some(b' ' | b'\t' | b'\r')) {
                 pos += 1;
             }
-            if self.bytes.get(pos) != Some(&b'@') {
-                pos = next_line(&self.bytes, pos);
-            } else {
+            if self.bytes.get(pos) == Some(&b'@') {
                 let mut reader = Reader::new(&self.bytes, pos + 1, braces.as_ref(), stop);
                 if let Some(entry) = reader.entry(pos, line) {
                     pos = reader.i;
@@ -101,6 +99,8 @@ impl Bibliography {
                     }
                     pos = next_line(&self.bytes, pos);
                 }
+            } else {
+                pos = next_line(&self.bytes, pos);
             }
             line += lines(&self.bytes[at..pos]);
         }
