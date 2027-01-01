@@ -5,8 +5,7 @@
 ;;; Commentary:
 ;; One read of a process's output: how its bytes are decoded, what an
 ;; undecoded tail leaves for the next read, and reads made from inside a
-;; filter.  Only GNU's functions, so GNU passes the file too: the expected
-;; values are its answers.  Where a read ends is the test's doing (a part is
+;; filter.  Where a read ends is the test's doing (a part is
 ;; sent once the part before it was seen) or is not asserted.
 
 ;;; Code:
@@ -89,6 +88,43 @@ the whole text, then whether a piece was unibyte, with
           (should (equal got line)))
       (delete-process process))))
 
+(ert-deftest process-read-utf16-flush-before-hangup ()
+  "Deliver a pending high surrogate once, then notify the sentinel."
+  (dolist (kind '(pipe pty pty-only))
+    (let* ((alone (eq kind 'pty-only))
+           (command '("python3" "-c" "import os, sys
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_NOCTTY) if len(sys.argv) > 1 else 1
+os.write(fd, bytes([0x3d, 0xd8]))
+os.read(0, 1)"))
+           got status peer
+           (process (make-process
+                     :name "process-read-utf16" :noquery t
+                     :command (unless alone command)
+                     :connection-type (if alone 'pty kind)
+                     :coding '(utf-16le-unix . no-conversion)
+                     :filter (lambda (_ text) (push text got))
+                     :sentinel (lambda (p _) (setq status (process-status p))))))
+      (unwind-protect
+          (progn
+            (unless (eq kind 'pipe) (should (process-tty-name process)))
+            (when alone
+              (setq peer (make-process
+                          :name "process-read-peer" :connection-type 'pipe
+                          :command (append command (list (process-tty-name process)))
+                          :coding 'binary :noquery t :sentinel #'ignore)))
+            ;; Separate the read of the two bytes from the flush.  Otherwise
+            ;; the first read alone makes accept-process-output return t.
+            (should (accept-process-output process 5))
+            (should-not got)
+            (process-send-string (or peer process) "\n")
+            (should (accept-process-output process 5))
+            (should (equal got (list (string #xd83d))))
+            (process-read-tests--until process (lambda () status))
+            (should (eq status (if alone 'failed 'exit)))
+            (should (equal got (list (string #xd83d)))))
+        (when peer (delete-process peer))
+        (delete-process process)))))
+
 (ert-deftest process-read-carries-an-unfinished-character ()
   ;; A character cut at a read's end is whole in the next text; one never
   ;; finished comes as its bytes at end of file.
@@ -100,6 +136,27 @@ the whole text, then whether a piece was unibyte, with
   (should (equal (process-read-tests--decode 'utf-16le-unix '("\075\330\000\336\376") 1)
                  (list (string ?😀 (unibyte-char-to-multibyte #o376)) nil)))
   (should (equal (process-read-tests--decode 'utf-8-dos '("a\r" "\nb")) '("a\nb" nil))))
+
+(ert-deftest process-read-undecided-detects-utf16-on-split-chunks ()
+  "Undecided process decoding detects UTF-16 on odd or UTF-8-trimmed chunks."
+  (dolist (case '(("\377\376a\0b" "\0c\0" "abc")
+                  ("\377\376a\0H\305" "b\0" "a\uC548b")))
+    (pcase-let ((`(,part1 ,part2 ,expected) case))
+      (let* ((got nil)
+             (process (process-read-tests--cat 'undecided (lambda (_p text) (push text got)))))
+        (unwind-protect
+            (progn
+              (process-send-string process part1)
+              (process-read-tests--until process (lambda () (equal (apply #'concat (reverse got)) "a")))
+              (should (eq (coding-system-base (car (process-coding-system process)))
+                          'utf-16le-with-signature))
+              (process-send-string process part2)
+              (process-send-eof process)
+              (process-read-tests--until process (lambda () (not (process-live-p process))))
+              (while (accept-process-output process 0))
+              (should (equal (apply #'concat (reverse got)) expected))
+              (should-not (delq t (mapcar #'multibyte-string-p got))))
+          (delete-process process))))))
 
 (ert-deftest process-read-takes-at-most-the-limit ()
   ;; No text is longer than the limit its process was made with, whatever

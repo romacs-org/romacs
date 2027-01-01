@@ -243,6 +243,7 @@ recorded: the new session's init and mode hooks decide it."
     (list :id (warm-restart--buffer-id) :name (buffer-name)
           :mode (if pending (plist-get pending :mode) major-mode)
           :directory default-directory :coding buffer-file-coding-system
+          :coding-explicit buffer-file-coding-system-explicit
           :point (point) :mark (mark t) :mark-active (and mark-active t)
           :mark-ring (mapcar #'marker-position (cl-remove-if-not #'marker-position mark-ring))
           :read-only buffer-read-only :uniquify (warm-restart--named-by-file-p)
