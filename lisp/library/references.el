@@ -17,6 +17,10 @@
 (declare-function romacs--references-entry "crates/romacs-vm/src/prims/references.rs" (file revision key raw))
 (declare-function romacs--references-keys "crates/romacs-vm/src/prims/references.rs" (file revision key distance))
 
+(declare-function romacs--references-search "crates/romacs-vm/src/prims/references.rs" (file revision query exact))
+(declare-function romacs--references-prepare "crates/romacs-vm/src/prims/references.rs" (file revision))
+(declare-function romacs--fzf-filter "crates/romacs-vm/src/prims/fzf.rs" (candidates query case parallel &optional names))
+
 ;; The CSL JSON projection follows Nicolas Goaziou's reader in oc-basic.el.
 (defun references--year (issued)
   (let ((date (or (alist-get 'date-parts issued)
@@ -68,10 +72,78 @@
     (when (nth 3 cached) (setq state (plist-put state :error (nth 3 cached))))
     (append state (list :json (nth 1 cached) :keys (nth 2 cached)))))
 
-(defun references--source (file mode)
-  (let* ((path (expand-file-name file))
-         (buffer (or (get-file-buffer path) (get-truename-buffer path)))
-         (state (romacs--references-sync path buffer mode)))
+(defvar references--users (make-hash-table :test #'equal))
+(defvar references--aliases (make-hash-table :test #'equal))
+(defvar-local references--ownership nil)
+
+(defun references--release (files)
+  (dolist (file files)
+    (let ((left (1- (gethash file references--users))))
+      (if (> left 0) (puthash file left references--users)
+        (remhash file references--users)
+        (remhash file references--aliases)
+        (remhash file references--json)
+        (romacs--references-sync file nil 'release)))))
+
+(defun references--retain (&optional files)
+  ;; Most buffers release on kill.  Temporary export buffers can suppress
+  ;; kill hooks, so finalize any files still held when the buffer is gone.
+  (unless references--ownership
+    (let ((held (list nil)))
+      (setq references--ownership
+            (cons held (make-finalizer (lambda () (references--release (car held)))))))
+    (add-hook 'kill-buffer-hook #'references--retain nil t)
+    (add-hook 'change-major-mode-hook #'references--retain nil t))
+  (let* ((held (car references--ownership))
+         (old (car held)))
+    (unless (equal old files)
+      (dolist (file files)
+        (puthash file (1+ (gethash file references--users 0)) references--users))
+      (setcar held files)
+      (references--release old))))
+
+(defun references--stamp (file)
+  (let ((attrs (file-attributes file)))
+    (list (file-attribute-file-identifier attrs) (file-attribute-size attrs)
+          (file-attribute-modification-time attrs) (file-attribute-status-change-time attrs))))
+
+(defun references--decode (file)
+  ;; Handlers and coding systems belong to insert-file-contents.  Hand
+  ;; only a frozen copy of its result back to the parsing worker.
+  (condition-case err
+      (with-temp-buffer
+        (let ((before (references--stamp file)))
+          (insert-file-contents file)
+          (unless (equal before (references--stamp file))
+            (error "Bibliography changed during read"))
+          (goto-char (point-min))
+          (when (re-search-forward "[\x3fff80-\x3fffff]" nil t)
+            (error "Undecodable bibliography text"))
+          (romacs--references-sync file (current-buffer) 'decoded)))
+    (error (romacs--references-sync file (error-message-string err) 'failed))))
+
+(defun references--external-p (path)
+  (or coding-system-for-read
+      (find-file-name-handler path 'insert-file-contents)
+      (let ((coding (car-safe (find-operation-coding-system 'insert-file-contents path nil))))
+        (and coding (not (eq coding 'undecided))))))
+
+(defun references--buffer (path mode)
+  (or (get-file-buffer path)
+      (get-truename-buffer path)
+      (let ((alias
+             (if (and (eq mode 'refresh) (not (find-file-name-handler path 'file-truename)))
+                 (puthash path (file-truename path) references--aliases)
+               (gethash path references--aliases))))
+        (and alias (not (equal alias path)) (get-truename-buffer alias)))))
+
+(defun references--source (path mode)
+  (let* ((buffer (references--buffer path mode))
+         (external (and (eq mode 'refresh) (not (and buffer (buffer-modified-p buffer)))
+                        (references--external-p path)))
+         (state (if external (references--decode path)
+                  (romacs--references-sync path buffer mode))))
+    (when (and mode (plist-get state :decode)) (setq state (references--decode path)))
     (cons path (if (equal (file-name-extension path) "json")
                    (references--json-source path state mode)
                  state))))
@@ -85,6 +157,9 @@
 With MODE cached only inspect the last results.  With refresh start
 checks and return immediately, with poll take any ready answers.
 By default wait for the worker, rechecking visiting buffers after waits."
+  (unless (eq mode 'cached)
+    (setq files (mapcar #'expand-file-name files))
+    (references--retain (delete-dups (copy-sequence files))))
   (let* ((action (unless (eq mode 'cached) (or mode 'refresh)))
          (sources (mapcar (lambda (file) (references--source file action)) files)))
     (unless mode
@@ -151,21 +226,46 @@ String keys use Org precedence, last file and last definition first."
 (defun references--shadowed-p (earlier key)
   (seq-some (lambda (source) (references-lookup source key)) earlier))
 
-(defun references-matches (sources text)
-  "Return up to 64 rows matching TEXT, preferring earlier SOURCES for ties."
-  (let ((left 64) seen rows)
-    (while (and sources (> left 0))
-      (let ((start 0) (source (pop sources)))
-        (while (and start (> left 0))
-          (let ((page (references--page source start text t)))
-            (dolist (row (cdr page))
-              (unless (or (zerop left)
-                          (references--shadowed-p seen (plist-get row :key)))
-                (push row rows)
-                (setq left (1- left))))
-            (setq start (car page))))
-        (push source seen)))
-    (nreverse rows)))
+(defun references-prepare (sources)
+  "Prepare native completion over SOURCES, yielding until indexing finishes."
+  (while sources
+    (setq sources
+          (seq-remove (lambda (source)
+                        (or (plist-member (cdr source) :json)
+                            (romacs--references-prepare (car source) (plist-get (cdr source) :revision))))
+                      sources))
+    (when sources (sleep-for 0.005))))
+
+(defun references--rank (rows text)
+  (let ((names (mapcar (lambda (row)
+                         (format "%s %s %s  [%s]" (plist-get row :author)
+                                 (plist-get row :year) (plist-get row :title)
+                                 (plist-get row :key))) rows)))
+    (seq-take (romacs--fzf-filter rows text t 2000 names) 64)))
+
+(defun references--json-matches (source text)
+  (let ((start 0) rows)
+    (while start
+      (let ((page (references--json-page source start "")))
+        (dolist (row (cdr page)) (push row rows))
+        (setq start (car page))))
+    (references--rank (nreverse rows) text)))
+
+(defun references-matches (sources text &optional exact)
+  "Rank matches for TEXT over SOURCES and return up to 64 rows.
+EXACT asks for substring matching instead of fuzzy matching."
+  (let (seen rows)
+    (dolist (source sources)
+      (let ((matches (if (plist-member (cdr source) :json)
+                         (references--json-matches source text)
+                       (romacs--references-search (car source) (plist-get (cdr source) :revision)
+                                                  text exact))))
+        (dolist (row matches)
+          (unless (references--shadowed-p seen (plist-get row :key))
+            (push row rows))))
+      (push source seen))
+    (setq rows (nreverse rows))
+    (if (cdr sources) (references--rank rows text) rows)))
 
 (defun references-rows (files &optional query)
   "Return one bounded page of entries in FILES matching QUERY in file order.

@@ -170,7 +170,7 @@ space semicolons in the displayed fields apart."
 ;;; Internal variables
 (defvar-local org-cite-basic--discovery nil)
 (defvar-local org-cite-basic--timer nil)
-(defvar org-cite-basic--reading nil)
+(defvar-local org-cite-basic--published 'unread)
 
 (defun org-cite-basic--discovered-p ()
   (and (equal (car org-cite-basic--discovery) (buffer-chars-modified-tick))
@@ -184,30 +184,29 @@ space semicolons in the displayed fields apart."
                 (org-cite-list-bibliography-files))))
   (nth 2 org-cite-basic--discovery))
 
+(defun org-cite-basic--sources (&optional info)
+  "Return revisioned sources or previously supplied tables in lookup order."
+  (cond
+   ((plist-member info :cite-basic/bibliography) (plist-get info :cite-basic/bibliography))
+   ((plist-member info :cite-basic/sources) (plist-get info :cite-basic/sources))
+   (t
+    (let ((sources (nreverse (references-open (org-cite-basic--files)))))
+      (when info (plist-put info :cite-basic/sources sources))
+      sources))))
+
 (defun org-cite-basic--parse-bibliography (&optional info)
-  "Return (FILE . TABLE) associations for callers requesting all entries.
-Internally keep only the file revisions for INFO, in lookup order."
+  "Return (FILE . TABLE) associations for callers requesting all entries."
   (if (plist-member info :cite-basic/bibliography)
       (plist-get info :cite-basic/bibliography)
-    (let* ((cached (eq org-cite-basic--reading 'cached))
-           (files (if cached (nth 2 org-cite-basic--discovery)
-                    (org-cite-basic--files)))
-           (sources (nreverse (references-open files (and cached 'cached)))))
-      (unless org-cite-basic--reading
-        (setq sources
-              (mapcar
-               (lambda (source)
-                 (let ((table (make-hash-table :test #'equal)))
-                   (dolist (key (references-keys source))
-                     (puthash key (references-lookup source key t) table))
-                   (cons (car source) table)))
-               sources)))
-      (when info (plist-put info :cite-basic/bibliography sources))
-      sources)))
-
-(defun org-cite-basic--sources (&optional info)
-  (let ((org-cite-basic--reading 'lookup))
-    (org-cite-basic--parse-bibliography info)))
+    (let (entries)
+      (dolist (source (org-cite-basic--sources info))
+        (let ((table (make-hash-table :test #'equal)))
+          (dolist (key (references-keys source))
+            (puthash key (references-lookup source key t) table))
+          (push (cons (car source) table) entries)))
+      (setq entries (nreverse entries))
+      (when info (plist-put info :cite-basic/bibliography entries))
+      entries)))
 
 (defun org-cite-basic--sorted-key-numbers (info)
   "Return cached hash table mapping cited keys to 1-based sorted ordinals.
@@ -514,10 +513,15 @@ substitutes for the unknown key.  Finally, it may be the symbol
     (with-current-buffer buffer
       (setq org-cite-basic--timer nil)
       (when (derived-mode-p 'org-mode)
-        (let ((sources (references-open (org-cite-basic--files) (or mode 'poll))))
-          (if (references-pending-p sources)
-              (org-cite-basic--schedule)
-            (font-lock-flush)))))))
+        (let* ((sources (references-open (org-cite-basic--files) (or mode 'poll)))
+               (revisions (mapcar (lambda (item)
+                                    (cons (car item) (plist-get (cdr item) :revision)))
+                                  sources)))
+          (cond
+           ((references-pending-p sources) (org-cite-basic--schedule))
+           ((not (equal org-cite-basic--published revisions))
+            (setq org-cite-basic--published revisions)
+            (font-lock-flush))))))))
 
 (defun org-cite-basic--activate-known (beg end entry)
   (add-face-text-property beg end 'org-cite-key)
@@ -529,15 +533,18 @@ substitutes for the unknown key.  Finally, it may be the symbol
 (defun org-cite-basic-activate (citation)
   "Fontify CITATION from published entries without waiting for a file."
   (pcase-let* ((`(,beg . ,end) (org-cite-boundaries citation))
-               (org-cite-basic--reading 'cached)
-               (sources (org-cite-basic--parse-bibliography))
+               (files (nth 2 org-cite-basic--discovery))
+               (sources (if files (nreverse (references-open files 'cached))
+                          (org-cite-basic--parse-bibliography (list :cite-basic/sources nil))))
                (legacy (hash-table-p (cdar sources)))
                (pending (and (not legacy)
-                             (or (not (org-cite-basic--discovered-p))
+                             (or (and (not org-cite-basic--discovery)
+                                      (eq org-cite-basic--published 'unread))
                                  (references-pending-p sources))))
-               (info (list :cite-basic/bibliography sources))
+               (info (list :cite-basic/sources sources))
                (all-keys nil))
-    (when pending (org-cite-basic--schedule 'refresh))
+    (when (or pending (not (org-cite-basic--discovered-p)))
+      (org-cite-basic--schedule 'refresh))
     (put-text-property beg end 'font-lock-multiline t)
     (add-face-text-property beg end 'org-cite)
     (dolist (reference (org-cite-get-references citation))
@@ -785,9 +792,9 @@ Return chosen style as a string."
 
 (defun org-cite-basic--candidate (row)
   (let ((text (concat
-               (truncate-string-to-width
-                (string-replace " and " "; " (or (plist-get row :author) ""))
-                org-cite-basic-author-column-end nil ?\s)
+               (let ((author (string-replace " and " "; " (or (plist-get row :author) ""))))
+                 (if (> (string-width author) org-cite-basic-author-column-end) author
+                   (truncate-string-to-width author org-cite-basic-author-column-end nil ?\s)))
                org-cite-basic-column-separator
                (format "%4s" (or (plist-get row :year) ""))
                org-cite-basic-column-separator
@@ -798,31 +805,46 @@ Return chosen style as a string."
             "  [" (plist-get row :key) "]")))
 
 (defun org-cite-basic--choice (choice)
-  (cond ((string-match "  \\[\\([^][]+\\)\\]\\'" choice)
+  (cond ((string-match "  \\[\\(.+\\)\\]\\'" choice)
          (match-string 1 choice))
         ((org-string-nw-p choice) choice)))
 
-(defun org-cite-basic--candidates (sources text)
+(defun org-cite-basic--candidates (sources text exact)
   ;; A completed choice or a typed key needs no scan.
   (let ((key (org-cite-basic--choice text)))
     (if (and key (seq-some (lambda (s) (references-lookup s key)) sources))
         (list text)
-      (mapcar #'org-cite-basic--candidate (references-matches sources text)))))
+      (mapcar #'org-cite-basic--candidate (references-matches sources text exact)))))
+
+(defvar romacs-completion--query)
 
 (defun org-cite-basic--key-completion-table ()
   "Return a dynamic table of matching rows, including keys for tied titles."
-  (let ((sources (org-cite-basic--sources)))
+  (let ((sources (org-cite-basic--sources)) input last matches)
     (when sources
+      (references-prepare sources)
       (lambda (text pred action)
-        (unless (or (eq action 'metadata) (eq (car-safe action) 'boundaries))
-          (let ((matches (org-cite-basic--candidates sources text)))
-            ;; The query can match a title or a key after the author column.
+        ;; Flex and substring send the input with their boundaries request.
+        ;; fzf supplies it separately and asks for an empty prefix.
+        (cond
+         ((eq action 'metadata) nil)
+         ((eq (car-safe action) 'boundaries)
+          (setq input (concat text (cdr action))) nil)
+         (t
+          (let* ((query (or (org-string-nw-p (bound-and-true-p romacs-completion--query))
+                            (org-string-nw-p text) input text))
+                 (exact (and completion-regexp-list t))
+                 (request (cons query exact)))
+            (setq input nil)
+            (unless (equal request last)
+              (setq matches (org-cite-basic--candidates sources query exact)
+                    last request))
             (if action
                 (complete-with-action action matches (if (eq action t) "" text) pred)
               (let ((choices (all-completions "" matches pred)))
                 (cond ((cdr choices) text)
                       ((equal (car choices) text) t)
-                      (t (car choices)))))))))))
+                      (t (car choices))))))))))))
 
 (defvar crm-separator) ; defined in crm.el
 

@@ -3,6 +3,7 @@
 use super::{Fault, Integer, Leaf, Out, Value, checked_fixnum};
 use super::leaf::references::Content;
 pub(crate) use super::leaf::references::References;
+use romacs_core::fzf::{self, Corpus};
 use romacs_core::bib::{Bibliography, Entry};
 
 // MODE nil only observes the last publication. refresh checks the file,
@@ -55,10 +56,7 @@ struct Row {
 impl Row {
     fn new(book: &Bibliography, entry: &Entry) -> Self {
         let author = book.field(entry, "author").or_else(|| book.field(entry, "editor")).unwrap_or_default();
-        let year = book.field(entry, "year").or_else(|| {
-            let date = book.field(entry, "date")?;
-            date.get(..4).filter(|s| s.bytes().all(|c| c.is_ascii_digit())).map(str::to_owned)
-        }).unwrap_or_default();
+        let year = book.year(entry).unwrap_or_default();
         Self { author, year, title: book.field(entry, "title").unwrap_or_default() }
     }
 
@@ -117,4 +115,62 @@ fn references_keys(cx, file: Value, revision: Value, key: Value, distance: Integ
         if book.lookup(&entry.key) == Some(i) { keys.push(cx.string(&entry.key)); }
     }
     Ok(cx.list(&keys))
+}}
+
+// Build only on completion's first request for this revision. Corpus indices
+// are file ordinals so a match can be turned into a row without a second map.
+fn build_corpus(content: &Content, stop: crate::worker_jobs::Stop<'_>) -> Option<Corpus> {
+    let Content::Bib(book) = content else { return None };
+    let mut corpus = Corpus::default();
+    let mut accents = fzf::Folded::default();
+    for entry in &book.entries {
+        if stop() { return None; }
+        let Row { author, year, title } = Row::new(book, entry);
+        let text = format!("{author} {year} {title}  [{}]", entry.key);
+        corpus.original.extend(text.chars().map(u32::from));
+        corpus.folded.extend(text.chars().map(lower));
+        if !text.is_ascii() {
+            corpus.strip(Some((&mut accents, |code| char::from_u32(code).map(lower).ok_or(())))).ok()?;
+        }
+        corpus.end();
+        corpus.classify();
+    }
+    Some(corpus)
+}
+
+fn lower(ch: char) -> u32 {
+    u32::from(ch.to_lowercase().next().unwrap_or(ch))
+}
+
+// Start or collect the background completion index. Nil means still building.
+defsubr! { name = "romacs--references-prepare", gnu = "romacs:references", effect = Global,
+fn references_prepare(cx, file: Value, revision: Value) {
+    let Some(content) = cx.reference_content(file, revision)? else { return Ok(Value::TRUE) };
+    Ok(Value::from_bool(cx.reference_index(file, content, build_corpus)?.is_some()))
+}}
+
+// Rank the full revision before projecting only the first page into Lisp.
+defsubr! { name = "romacs--references-search", gnu = "romacs:references", effect = Reads,
+fn references_search(cx, file: Value, revision: Value, query: Value, exact: Value) {
+    cx.quittable(|cx| {
+        let Some(content) = cx.reference_content(file, revision)? else { return Ok(Value::NIL) };
+        let Content::Bib(book) = content.as_ref() else { return Ok(Value::NIL) };
+        let corpus = cx.reference_index(file, content.clone(), build_corpus)?
+            .ok_or_else(|| Fault::Error("Bibliography index pending".into()))?;
+        let mode = if exact == Value::NIL { fzf::Mode::Fuzzy } else { fzf::Mode::Exact };
+        let (query, _) = cx.fzf_query(query, Value::TRUE, mode)?;
+        let stop = cx.native_stop();
+        let Some(order) = fzf::rank(&query, &corpus, Some(1000), &|| stop.due()) else {
+            cx.native_poll()?;
+            return Err(Fault::Error("Bibliography search interrupted".into()));
+        };
+        let mut rows = Vec::new();
+        for index in order {
+            let entry = &book.entries[index];
+            if book.lookup(&entry.key) != Some(index) { continue; }
+            rows.push(Row::new(book, entry).value(cx, file, revision, index, entry)?);
+            if rows.len() == 64 { break; }
+        }
+        Ok(cx.list(&rows))
+    })
 }}
