@@ -112,9 +112,18 @@
     (when copy
       (let ((note (format "Org replaced %s, earlier version in %s" file copy)))
         (if (eq org-output--notes 'stream) (message "%s" note) (push note org-output--notes))))
-    (when after
-      (with-demoted-errors "Cannot remember Org output: %S"
-        (write-region "" nil (org-output--marker file after) nil 'silent)))))
+    (org-output--record file after)))
+
+(defun org-output--record (file digest)
+  (when digest
+    (with-demoted-errors "Cannot remember Org output: %S"
+      (let ((marker (org-output--marker file digest)))
+        (unless (file-exists-p marker)
+          (write-region "" nil marker nil 'silent))))))
+
+(defun org-output-remember (files)
+  "Remember the contents of FILES after a publisher finishes processing them."
+  (cl-mapc #'org-output--record files (org-output--digests files)))
 
 (defun org-output-call (files function)
   "Call FUNCTION, keeping what Org did not write in FILES, a name or a list.
@@ -131,6 +140,8 @@ The outermost call reports what was replaced, once."
                copies before (org-output--digests copies))
       (unwind-protect (funcall function)
         (cl-mapc #'org-output--settle files before copies (org-output--digests files))))))
+
+(put 'org-output-call 'romacs-lint-cost '(write . "hashes outputs and copies earlier versions"))
 
 (defmacro org-with-output (files &rest body)
   "Run BODY, which may replace FILES, keeping what Org did not write there.

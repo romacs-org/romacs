@@ -262,6 +262,34 @@
       (should (equal (caar org-export-stack-contents) (expand-file-name "paper.ics")))
       (should (string-search "BEGIN:VCALENDAR" (org-output-tests-get "paper.ics"))))))
 
+(ert-deftest org-output-republishes-postprocessed-pages-without-copies ()
+  (org-output-tests-with
+    (make-directory "src")
+    (let ((org-publish-project-alist
+           '(("pages" :base-directory "src" :publishing-directory "out"
+              :publishing-function org-md-publish-to-md
+              :completion-function org-output-tests-finish))))
+      (cl-letf (((symbol-function 'org-output-tests-finish)
+                 (lambda (_) (write-region "footer" nil "out/a.md" t 'silent))))
+        (dotimes (i 3)
+          (org-output-tests-put "src/a.org" (format "* Draft %d\n" i))
+          (org-publish "pages" t))
+        (should (string-search "Draft 2" (org-output-tests-get "out/a.md")))
+        (should-not (org-output-tests-kept))))))
+
+(ert-deftest org-output-async-notifies-once-across-directory-aliases ()
+  (org-output-tests-with
+    (make-directory "out")
+    (make-symbolic-link (expand-file-name "out") "alias")
+    (org-output-tests-put "out/paper.tex" "manual")
+    (org-export-to-file 'latex (expand-file-name "alias/paper.tex") t)
+    (org-output-tests-wait)
+    (should (equal '(1) (mapcar #'length org-output-tests-notes)))
+    (should (string-search "paper.tex" (caar org-output-tests-notes)))
+    (insert "New draft\n")
+    (org-export-to-file 'latex "out/paper.tex")
+    (should (equal '("manual") (org-output-tests-kept)))))
+
 (ert-deftest org-output-async-failure-still-reports ()
   (org-output-tests-with
     (setq-local org-display--active t org-export-async-init-file (expand-file-name "init.el"))
