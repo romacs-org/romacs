@@ -265,34 +265,48 @@ fn tls() -> Arc<rustls::ClientConfig> {
 
 /// URL's host and port, a wss:// URL's.
 fn endpoint(url: &str) -> Result<(String, u16), String> {
-    let uri: tungstenite::http::Uri = url.parse().map_err(|e| format!("{url}: {e}"))?;
-    if uri.scheme_str() != Some("wss") { return Err(format!("{url}: a wss:// URL")) }
-    let host = uri.host().ok_or_else(|| format!("{url}: no host"))?.to_owned();
+    let uri: tungstenite::http::Uri = url.parse().map_err(|_| "invalid relay URL")?;
+    if uri.scheme_str() != Some("wss") { return Err("expected a wss:// URL".into()) }
+    let host = uri.host().ok_or("relay URL has no host")?.to_owned();
     Ok((host, uri.port_u16().unwrap_or(443)))
 }
 
-type ClientWs = WebSocket<MaybeTlsStream<Budgeted<std::net::TcpStream>>>;
+type ClientStream = MaybeTlsStream<Budgeted<std::net::TcpStream>>;
+type ClientWs = WebSocket<ClientStream>;
 
-/// Bound DNS, connect and the handshake together. Poll only after the handshake.
-fn open(url: String, (host, port): (String, u16), tls: Arc<rustls::ClientConfig>) -> Option<ClientWs> {
-    use std::net::ToSocketAddrs;
-    within(DEADLINE, move || {
-        let address = (host.as_str(), port).to_socket_addrs().ok()?.next()?;
-        let tcp = std::net::TcpStream::connect_timeout(&address, DEADLINE).ok()?;
-        tcp.set_read_timeout(Some(DEADLINE)).ok()?;
-        tcp.set_write_timeout(Some(DEADLINE)).ok()?;
-        let budgeted = Budgeted::new(tcp, Vec::new());
-        let (ws, _) = tungstenite::client_tls_with_config(url.as_str(), budgeted, Some(ws_config()),
-                                                          Some(tungstenite::Connector::Rustls(tls))).ok()?;
-        let MaybeTlsStream::Rustls(client) = ws.get_ref() else { return None };
-        client.get_ref().inner.set_read_timeout(Some(POLL)).ok()?;
-        Some(ws)
-    })
+fn handshake_failure(error: &tungstenite::HandshakeError<tungstenite::ClientHandshake<ClientStream>>) -> String {
+    match error {
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)) =>
+            format!("handshake: HTTP {}", response.status().as_u16()),
+        _ => "TLS/WebSocket handshake".into(),
+    }
 }
 
-/// Carry LOCAL, one connection to the local socket, over a WebSocket to URL.
-fn connect_one(local: UnixStream, url: String, endpoint: (String, u16), tls: Arc<rustls::ClientConfig>) {
-    let Some(mut ws) = open(url, endpoint, tls) else { return };
+/// Keep peer data out of diagnostics. Poll only after the handshake.
+fn open(url: &str, endpoint: &(String, u16), tls: Arc<rustls::ClientConfig>) -> Result<ClientWs, String> {
+    use std::net::ToSocketAddrs;
+    let address = endpoint.to_socket_addrs().map_err(|_| "DNS lookup")?.next().ok_or("DNS: no address")?;
+    let tcp = std::net::TcpStream::connect_timeout(&address, DEADLINE).map_err(|_| "TCP connect")?;
+    tcp.set_read_timeout(Some(DEADLINE)).map_err(|_| "set read timeout")?;
+    tcp.set_write_timeout(Some(DEADLINE)).map_err(|_| "set write timeout")?;
+    let budgeted = Budgeted::new(tcp, Vec::new());
+    let connector = tungstenite::Connector::Rustls(tls);
+    let (ws, _) = tungstenite::client_tls_with_config(url, budgeted, Some(ws_config()), Some(connector))
+        .map_err(|error| handshake_failure(&error))?;
+    let MaybeTlsStream::Rustls(client) = ws.get_ref() else { return Err("expected TLS".into()) };
+    client.get_ref().inner.set_read_timeout(Some(POLL)).map_err(|_| "set poll timeout")?;
+    Ok(ws)
+}
+
+/// Carry one local connection over its WebSocket.
+fn connect_one(local: UnixStream, opened: Option<Result<ClientWs, String>>, errors: &mut impl Write) {
+    let mut ws = match opened.unwrap_or_else(|| Err("deadline or worker lost".into())) {
+        Ok(ws) => ws,
+        Err(stage) => {
+            let _ = writeln!(errors, "romacs-relay: dial: {stage}");
+            return;
+        }
+    };
     pump(&mut ws, local, |_| true, |stream| {
         if let MaybeTlsStream::Rustls(client) = stream {
             client.get_mut().refill();
@@ -306,7 +320,12 @@ pub(super) fn connect(url: &str, socket: &Path) -> Result<(), String> {
     let tls = tls();
     for local in accepted(listener.incoming()) {
         let (url, endpoint, tls) = (url.to_owned(), endpoint.clone(), tls.clone());
-        std::thread::spawn(move || connect_one(local, url, endpoint, tls));
+        std::thread::spawn(move || {
+            // One deadline covers lookup, TCP and the TLS/WebSocket handshake.
+            let opened = within(DEADLINE, move || Some(open(&url, &endpoint, tls)));
+            // HOST(escape): report a failed dial only on the relay's stderr.
+            connect_one(local, opened, &mut std::io::stderr());
+        });
     }
     Ok(())
 }
@@ -402,6 +421,28 @@ mod tests {
         assert_eq!(endpoint("wss://box.ts.net/agents"), Ok(("box.ts.net".to_owned(), 443)));
         assert_eq!(endpoint("wss://box.ts.net:8443/agents"), Ok(("box.ts.net".to_owned(), 8443)));
         assert!(endpoint("ws://box.ts.net/agents").is_err());
+    }
+
+    #[test]
+    fn dial_failure_names_stage_without_protocol_bytes() {
+        let diagnostic = |opened| {
+            let (local, mut agent) = UnixStream::pair().unwrap();
+            let mut errors = Vec::new();
+            connect_one(local, opened, &mut errors);
+            assert_eq!(agent.read(&mut [0]).unwrap(), 0, "only EOF reaches the agent");
+            String::from_utf8(errors).unwrap()
+        };
+        let url = "wss://127.0.0.1:0/agents?private";
+        let dial = open(url, &endpoint(url).unwrap(), tls());
+        let response = tungstenite::http::Response::builder().status(403).header("x-private", "secret")
+            .body(Some(b"private body".to_vec())).unwrap();
+        let refused = tungstenite::HandshakeError::Failure(tungstenite::Error::Http(Box::new(response)));
+        assert_eq!(
+            [diagnostic(Some(dial)), diagnostic(None), diagnostic(Some(Err(handshake_failure(&refused))))],
+            ["romacs-relay: dial: TCP connect\n", "romacs-relay: dial: deadline or worker lost\n",
+             "romacs-relay: dial: handshake: HTTP 403\n"]
+        );
+        assert!(!endpoint("ws://box.ts.net/private").unwrap_err().contains("private"));
     }
 
     fn upgrade(client_end: UnixStream) -> WebSocket<UnixStream> {
