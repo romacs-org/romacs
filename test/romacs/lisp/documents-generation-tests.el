@@ -358,4 +358,29 @@
               (should-not painted)))
         (kill-buffer buffer)))))
 
+(ert-deftest documents-a-survivor-of-the-kill-hook-reads-a-fresh-edition ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (documents--identify)
+            (documents--forget)
+            (documents-tests--pdf file t)
+            (should-not (string-search "First page" (documents-query-file (documents-reader file) '(text 1))))
+            (documents-keep-note 1 :note "new")
+            (should (equal "new" (plist-get (car (documents-store-notes (documents-store-identity file))) :note))))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-saving-a-copy-rechecks-after-overwrite-confirmation ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (target (concat file ".saved")))
+      (unwind-protect
+          (with-current-buffer buffer
+            (with-temp-file target (insert "original"))
+            (cl-letf (((symbol-function 'yes-or-no-p)
+                       (lambda (&rest _) (documents-tests--pdf file t) (revert-buffer t t) t)))
+              (should-error (documents-save-copy target) :type 'document-error))
+            (should (equal "original" (with-temp-buffer (insert-file-contents target) (buffer-string)))))
+        (kill-buffer buffer)))))
+
 ;;; documents-generation-tests.el ends here

@@ -174,7 +174,7 @@ The returned plist owns its private :file.  Keep it while reading."
 
 (defun documents-query (query)
   "QUERY of this buffer's document, as `romacs-document-query' takes it."
-  (let ((generation documents--generation))
+  (let ((generation (documents--ensure-view)))
     (prog1 (documents--ask generation documents--password query)
       (documents--check generation))))
 
@@ -424,9 +424,8 @@ request may replace the displayed view, after a complete offscreen draw."
   "Adopt the renderer's private file in PLIST if it made a clone.
 Only an unchanged public revision lets us keep the opening edition."
   (unless (documents--holds-p documents--generation)
-    (setq documents--generation (documents--public buffer-file-name)
-          documents--identity nil documents--notes nil documents--title nil
-          documents--labels 'unknown documents--outline 'unknown))
+    (setq documents--generation (documents--public buffer-file-name))
+    (documents--clear-edition))
   (when-let* ((file (plist-get plist :file)))
     (setf (plist-get documents--generation :file) file
           (plist-get documents--generation :revision) nil))
@@ -559,9 +558,30 @@ both reads succeed and the requested page is known."
   "Refuse to write this buffer over its document, whatever mode it is in."
   (user-error "A document is viewed, not saved"))
 
+(defun documents--clear-edition ()
+  "Discard metadata and selections that belong to a previous edition."
+  (setq documents--identity nil documents--notes nil documents--title nil
+        documents--outline 'unknown documents--labels 'unknown
+        documents--selection nil documents--marks nil documents--seeking nil))
+
+(defun documents--ensure-view ()
+  "Reopen a buffer that survived its kill hook, returning its edition."
+  (unless documents--generation
+    (documents--open (documents--place)))
+  documents--generation)
+
 (defun documents--forget ()
-  "Record this document's place, and let go of its view."
-  (unwind-protect (documents--leave) (documents--close)))
+  "Save and release the view.  A kill may still be refused after this hook."
+  (let ((buffer (current-buffer)) (shown documents--id))
+    (unwind-protect (documents--leave)
+      (documents--close)
+      (documents--clear-edition)
+      (when shown
+        (run-with-timer 0 nil
+                        (lambda ()
+                          (when (buffer-live-p buffer)
+                            (with-current-buffer buffer
+                              (when documents--viewport-function (documents--ensure-view))))))))))
 
 (defun documents--revert (&rest _)
   "Keep the last good PDF visible until a checked replacement is drawn.
@@ -583,8 +603,7 @@ Notes remain with the digest of the PDF on which they were made."
         (user-error "A newer document reload superseded this one"))
       (documents-show-generation buffer generation)))
    (t
-    (setq documents--outline 'unknown documents--labels 'unknown documents--title nil
-          documents--identity nil documents--notes nil documents--selection nil documents--marks nil documents--seeking nil)
+    (documents--clear-edition)
     (documents--open (documents--place))
     (unless documents--problem (set-visited-file-modtime)))))
 

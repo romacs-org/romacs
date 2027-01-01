@@ -5,15 +5,10 @@
 
 ;;; Commentary:
 
-;; A buffer that visits a document (a PDF) shows it in one native view: the
-;; render thread lays its pages out in a column, scrolls and zooms it at the
-;; display's rate and draws pages the document engine renders on its own
-;; threads (crates/romacs-documents).  The document's bytes never enter the
-;; buffer, and Lisp does no work per frame: keys send the view requests
-;; (`romacs-document--scroll' and the others), and the view's events
-;; (`romacs-document ID TYPE PLIST') tell Lisp where it is.  Questions about
-;; the document (text, outline, labels, search) are
-;; `romacs-document-query'.
+;; The render thread lays out the pages rendered by crates/romacs-documents
+;; and handles scrolling and zoom. No document bytes enter the buffer.
+;; Lisp sends requests and handles `romacs-document ID TYPE PLIST' events.
+;; `romacs-document-query' reads text, outlines, labels and search results.
 ;;
 ;; A page's number is its place in the file, from 1; its label is what the
 ;; file calls it, often the number printed on it.  Points count from a
@@ -104,11 +99,10 @@ Prefer a buffer that holds a password when more than one matches."
   buffer generation password revision)
 
 (defun documents-reader (file &optional buffer)
-  "Name one edition for an operation on FILE or its viewing BUFFER.
-Queries each lease this edition on the worker.  If the view goes away
-between questions, report a stale operation instead of switching editions."
+  "Name one edition of FILE or its viewing BUFFER across worker queries.
+Each query leases the file. A changed or closed view invalidates the reader."
   (let* ((view (or buffer (documents-find-buffer file)))
-         (generation (if view (buffer-local-value 'documents--generation view) (documents--public file))))
+         (generation (if view (with-current-buffer view (documents--ensure-view)) (documents--public file))))
     (documents--reader :buffer view :generation generation
                        ;; An unpinned view can start a fresh read of a changed file.
                        :revision (if (and view (plist-get generation :revision))
@@ -426,10 +420,16 @@ A document no longer at FILE opens where it was opened since
   (documents--password password))
 
 (defun documents-save-copy (file)
-  "Copy this document into FILE; the document itself is never written."
+  "Copy this edition into FILE, checking it again after confirmation."
   (interactive "FCopy document to: " documents-mode)
-  (let ((mode (file-modes buffer-file-name)))
-    (copy-file (documents--file) file 1)
+  (let* ((reader (documents-reader buffer-file-name (current-buffer)))
+         (file (if (directory-name-p file) (expand-file-name (file-name-nondirectory buffer-file-name) file) file))
+         (mode (file-modes buffer-file-name))
+         (replace (file-exists-p file)))
+    (when (and replace (not (yes-or-no-p (format "Overwrite %s? " file))))
+      (user-error "Copy cancelled"))
+    (documents-check-reader reader)
+    (copy-file (documents-reader-file reader) file replace)
     (when mode (set-file-modes file mode))))
 
 (define-derived-mode documents-mode special-mode "Document"
