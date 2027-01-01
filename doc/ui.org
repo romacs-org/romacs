@@ -518,35 +518,38 @@ or =romacs-pane-header= in the buffer to place =header-line-format=.
 
 ** The mouse on layers
 
-- A click in a layer runs only what the layer binds: its own keys and the
-  text's, never the global map, a second or third press too.  With no
-  binding it does nothing.  Text one
-  types in, a composer's, an input line's or a prompt's, has
-  =romacs-floater-text-mouse-map= in its own: the left button places the
-  cursor and selects, the middle one pastes what was last selected, and the
-  wheel scrolls.
-- A press belongs to the layer it was made on.  Released on another frame it
-  runs nothing, and a selection being dragged ends there.
-- Rows are buttons: the press selects the row, the release on that same row
-  does what =RET= does.  Anything between the two ends the click for good: a
-  key, another button, the wheel, a drag off the row and back, other rows, the
-  layer hiding.  A layer keeps no press of its own: it calls
-  =romacs-gesture-hold= at the press and =romacs-gesture-choose-p= at the
-  release, with the row and what its rows are drawn from.
-  Neither is a press made while another button is down a click.
-- A press made on rows that were replaced or moved before Romacs read it does
-  nothing: a click is on what the screen showed.  A click that is none runs no
-  command, so what waits for one catches up by itself.
-- The wheel scrolls the rows under the pointer.
-- While a menu takes keys, a click outside closes it and is used up
-  (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker
-  as it is.
-- A click bound to a keymap shows it as a menu at the click
-  (=romacs-click-menu=), and what is chosen goes on as the rest of the key
-  sequence, which is what a keyboard macro records.  =x-popup-menu= shows its
-  menus the same way, and =x-popup-dialog= asks its question in the minibuffer
-  with each answer's key beside it.  =romacs-menu-answer= gives an item of
-  either the key that chooses it.
+- Only a layer's local and text bindings apply to clicks on it, even repeated
+  clicks.  On editable layers =romacs-floater-text-mouse-map= places point and
+  selects with the left button, pastes with the middle and scrolls with the wheel.
+- A press belongs to its layer.  Release on another frame ends a drag without
+  acting.  Press a row to select it and release there to do what =RET= does.
+  Use =romacs-gesture-hold= and =romacs-gesture-choose-p= with the row and its
+  source.  A key, another button, the wheel, leaving the row, moving or replacing
+  rows before the click is read, or hiding the layer cancels it for good.
+  Holding another button prevents a click.  The wheel scrolls the rows under it.
+- An outside click closes a menu and is spent (=romacs-floater-spend-click=).
+  A picker stays open.  Clicking a keymap shows =romacs-click-menu= and the
+  chosen keys complete the sequence, including in macros.  =x-popup-menu= uses
+  the same menu.  =x-popup-dialog= reads in the minibuffer.  Both show the
+  keys assigned by =romacs-menu-answer=.
+
+Right-click a web page to act on a link, image, selection or field unless the
+site handles the click.  Chromium offers spelling once it has its dictionary.
+Save Image sends no Referer; images without a usable URL show "Image URL
+Unavailable".  Edits check the clicked frame and focused field in the renderer
+before acting.  Accepted limits: a selection moved inside the same field,
+focus handed on by the page inside its own =contextmenu= handler, or two
+fields inside one closed shadow root.  Browser buffers replace
+=context-menu-functions= locally, so =S-F10= shows only items you add there.
+This adds Stop in browser buffers.
+
+#+begin_src emacs-lisp
+(defun my-page-menu (menu _click)
+  (define-key-after menu [my-stop] '(menu-item "Stop" romacs-browser-stop))
+  menu)
+(add-hook 'romacs-browser-mode-hook
+          (lambda () (add-hook 'context-menu-functions #'my-page-menu nil t)))
+#+end_src
 
 ** Files dropped on a pane
 

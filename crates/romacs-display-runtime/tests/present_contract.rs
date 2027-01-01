@@ -13,6 +13,7 @@
 //! Vulkan contract wherever lavapipe exists.
 
 #![cfg(target_os = "linux")]
+#![forbid(unsafe_code)]
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -51,7 +52,6 @@ struct ContractFrame {
 }
 
 struct ContractApp {
-    display_env: Vec<(String, String)>,
     artifacts: PathBuf,
     frame: Option<ContractFrame>,
     phase: Phase,
@@ -113,13 +113,9 @@ fn configure_and_present(frame: &mut ContractFrame) {
     frame.queue.present(output);
 }
 
-fn capture(display_env: &[(String, String)], xid: &str, path: &Path) {
-    let mut command = Command::new("import");
-    command.arg("-window").arg(xid);
-    for (key, value) in display_env {
-        command.env(key, value);
-    }
-    let status = command.arg(path).status().expect("run import");
+/// Capture the window XID of this process's own display.
+fn capture(xid: &str, path: &Path) {
+    let status = Command::new("import").arg("-window").arg(xid).arg(path).status().expect("run import");
     assert!(status.success(), "window capture failed for {xid}");
 }
 
@@ -174,7 +170,7 @@ impl ApplicationHandler for ContractApp {
         match self.phase {
             Phase::PresentingRed if self.start.elapsed() > Duration::from_millis(500) => {
                 let xid = x_window_id(&frame.window);
-                capture(&self.display_env, &xid, &self.artifacts.join("red.png"));
+                capture(&xid, &self.artifacts.join("red.png"));
                 let image = image::open(self.artifacts.join("red.png")).unwrap();
                 if near_color_ratio(&image, [255, 0, 0]) > 0.90 {
                     self.red_confirmed.store(true, Ordering::SeqCst);
@@ -194,7 +190,7 @@ impl ApplicationHandler for ContractApp {
             }
             Phase::PresentingBlue if self.start.elapsed() > Duration::from_secs(1) => {
                 let xid = x_window_id(&frame.window);
-                capture(&self.display_env, &xid, &self.artifacts.join("blue.png"));
+                capture(&xid, &self.artifacts.join("blue.png"));
                 let image = image::open(self.artifacts.join("blue.png")).unwrap();
                 if near_color_ratio(&image, [0, 0, 255]) > 0.90 {
                     event_loop.exit();
@@ -245,15 +241,20 @@ impl ContractApp {
     }
 }
 
+/// Names, in the child's environment, the directory of its captures.
+const ARTIFACTS: &str = "ROMACS_PRESENT_CONTRACT_ARTIFACTS";
+
+/// winit reads its display from the environment, so the contract runs in a
+/// child that has the private display's from its start. This process keeps
+/// the display and the captures until the child is done.
 #[test]
 fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
-    let backend_label = std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default".to_owned());
+    if let Some(artifacts) = std::env::var_os(ARTIFACTS) {
+        return present_contract(PathBuf::from(artifacts));
+    }
     // The display uses TCP. Keep authority, logs and images in the runner’s
     // scratch directory, leaving system /tmp available for Xvfb’s keymap.
     let root = tempfile::tempdir().unwrap();
-    let artifacts = root.path().join(format!("present-contract-{backend_label}"));
-    std::fs::create_dir_all(&artifacts).unwrap();
-
     let explicit_display_tools = std::env::var_os("ROMACS_DISPLAY_TOOLS").is_some();
     let session = match start_xvfb(root.path()) {
         Ok(session) => session,
@@ -263,20 +264,27 @@ fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
         }
         Err(error) => panic!("start isolated Xvfb: {error}"),
     };
-    // The contract's event loop is created in this process, so the session
-    // environment must become the process environment: point winit at the
-    // isolated Xvfb and clear the desktop's Wayland spelling, or the loop
-    // binds the operator's compositor from a foreign thread and stalls.
-    // SAFETY: UNSAFE(std::env::set_var and remove_var are unsafe in edition 2024; no other threads exist yet in this single-test integration binary before the event loop starts)
-    unsafe {
-        for (key, value) in session.env() {
-            std::env::set_var(key, value);
-        }
-        std::env::remove_var("WAYLAND_DISPLAY");
-        std::env::remove_var("WAYLAND_SOCKET");
-        std::env::set_var("WINIT_UNIX_BACKEND", "x11");
-    }
+    let artifacts = root.path().join("present-contract");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    // The desktop's Wayland spelling is cleared, or the loop binds the
+    // operator's compositor.
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "resize_then_present_shows_the_new_frame_on_the_current_backend", "--nocapture"])
+        .envs(session.env().iter().map(|(key, value)| (key, value)))
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("WAYLAND_SOCKET")
+        .env("WINIT_UNIX_BACKEND", "x11")
+        .env(ARTIFACTS, &artifacts)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "the contract on its display: {}\n{stdout}{}", output.status, String::from_utf8_lossy(&output.stderr));
+}
 
+/// Present red, resize, present blue, and check what the display shows.
+fn present_contract(artifacts: PathBuf) {
+    let backend_label = std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default".to_owned());
     let mut builder = EventLoop::builder();
     EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
     let event_loop = builder.build().unwrap();
@@ -284,7 +292,6 @@ fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
     let red_confirmed = Arc::new(AtomicBool::new(false));
     let artifacts_out = artifacts.clone();
     let app = ContractApp {
-        display_env: session.env().to_vec(),
         artifacts,
         frame: None,
         phase: Phase::PresentingRed,

@@ -11,6 +11,8 @@
 //! `ROMACS_LAYOUT_CHECK` compare every window against. The engine also keeps
 //! the last frame, for a blink and for a frame whose windows only moved
 //! their point.
+#![forbid(unsafe_code)]
+
 #[cfg(test)]
 #[path = "selection_order_tests.rs"]
 mod selection_order_tests;

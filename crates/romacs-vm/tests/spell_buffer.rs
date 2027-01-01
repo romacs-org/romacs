@@ -33,6 +33,7 @@ fn a_region_is_checked_and_its_marks_follow_edits() {
     eval(&mut vm, "(romacs-spell-set-languages (list (list \"x\" \"/nonexistent/x.aff\" \"/nonexistent/x.dic\" nil)))");
     assert_eq!(eval(&mut vm, "(condition-case nil (romacs-spell-check-region (point-min) (point-max)) (error 'failed))"), "failed");
     assert_eq!(eval(&mut vm, "(condition-case nil (romacs-spell-suggest \"zork\") (error 'failed))"), "failed");
+    assert_eq!(eval(&mut vm, "(condition-case nil (romacs-spell-misspelled \"zork\") (error 'failed))"), "failed");
     eval(&mut vm, "(romacs-spell-set-languages nil)");
     assert_eq!(eval(&mut vm, "(list (romacs-spell-languages) (romacs-spell-check-region (point-min) (point-max)))"), "(nil nil)");
     // With checking off, words and strings are checked against languages given.

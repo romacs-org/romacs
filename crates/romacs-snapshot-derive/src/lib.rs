@@ -29,6 +29,8 @@
 //! (`Schema::copy_step`), resuming in the field it stopped in.
 //!
 //! A type parameter is required `SnapshotSafe` and Schema itself.
+#![forbid(unsafe_code)]
+
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{format_ident, quote};

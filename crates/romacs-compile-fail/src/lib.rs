@@ -9,6 +9,8 @@
 //! diagnostics. A proc-macro package exports no functions, so tests mount
 //! those files with `#[path]`.
 
+#![forbid(unsafe_code)]
+
 /// The path and then the arguments of the rustc compiling this, as a
 /// `&[&str]`.
 ///

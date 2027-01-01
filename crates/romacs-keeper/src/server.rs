@@ -25,6 +25,9 @@ use crate::table::{Attachment, Child, Entry, Table, TABLE_VERSION};
 /// session after its kill, in milliseconds.
 const GRACE_MS: u64 = 2000;
 pub const DEFAULT_IDLE_MS: u64 = 60_000;
+/// How late a child's continuing is seen where no signal tells of it, in
+/// milliseconds: as long as still feels immediate, at ten looks a second.
+const CONTINUED_MS: u64 = 100;
 
 /// What differs between keeper builds, so tests can stand in for the next.
 #[derive(Clone, Copy)]
@@ -85,6 +88,14 @@ fn peer(socket: &UnixStream) -> io::Result<(i32, Pidfd)> {
 
 fn timeout(ms: i32) -> Timespec { Timespec { tv_sec: i64::from(ms / 1000), tv_nsec: i64::from(ms % 1000) * 1_000_000 } }
 
+/// The longest wait, in milliseconds, before the keeper must look at its
+/// children unasked; None when it may wait for SIGCHLD. Only a stopped
+/// child can change without one, by continuing, and only where the system
+/// does not signal that (SIGNALLED, [`crate::sys::CONTINUING_SIGNALS`]).
+fn unsignalled_change(signalled: bool, mut children: impl Iterator<Item = Status>) -> Option<u64> {
+    (!signalled && children.any(|status| matches!(status, Status::Stopped(_)))).then_some(CONTINUED_MS)
+}
+
 fn readable(fd: BorrowedFd<'_>, timeout_ms: i32) -> bool {
     rustix::event::poll(&mut [PollFd::new(&fd, PollFlags::IN)], Some(&timeout(timeout_ms))).is_ok_and(|ready| ready > 0)
 }
@@ -127,7 +138,10 @@ impl Keeper {
     }
 
     /// Serve until asked to stop or idle for long enough.
-    pub fn run(&mut self) {
+    ///
+    /// # Errors
+    /// Returns a failure to consume child notifications.
+    pub fn run(&mut self) -> io::Result<()> {
         while !self.stop {
             let now = now_ms();
             let busy = !self.table.handles.is_empty() || !self.conns.is_empty();
@@ -135,18 +149,23 @@ impl Keeper {
             if now.saturating_sub(self.idle_since) >= self.table.idle_ms { break; }
             let timer = self.table.timers.first().map_or(u64::MAX, |(at, _)| at.saturating_sub(now));
             let idle = if busy { u64::MAX } else { self.idle_since + self.table.idle_ms - now };
-            self.wait(i32::try_from(timer.min(idle)).unwrap_or(60_000));
+            let look = unsignalled_change(crate::sys::CONTINUING_SIGNALS, self.table.handles.values().filter_map(|e| Some(e.child.as_ref()?.status)));
+            self.wait(i32::try_from(timer.min(idle).min(look.unwrap_or(u64::MAX))).unwrap_or(60_000))?;
+            // At every turn, not only an expired one: a talkative session
+            // would keep the wait from ever expiring.
+            if look.is_some() { self.reap(); }
             self.timers();
         }
+        Ok(())
     }
 
-    fn wait(&mut self, timeout_ms: i32) {
+    fn wait(&mut self, timeout_ms: i32) -> io::Result<()> {
         let sessions: Vec<(u64, BorrowedFd<'_>)> = self.table.attachments.iter()
             .filter_map(|(id, a)| a.pidfd.as_ref().map(|pidfd| (*id, pidfd.as_fd()))).collect();
         let mut polls = vec![PollFd::new(&self.listener, PollFlags::IN), PollFd::new(&self.signals, PollFlags::IN)];
         polls.extend(self.conns.iter().map(|c| PollFd::new(&c.socket, if c.out.is_empty() { PollFlags::IN } else { PollFlags::IN | PollFlags::OUT })));
         polls.extend(sessions.iter().map(|(_, pidfd)| PollFd::new(pidfd, PollFlags::IN)));
-        if !rustix::event::poll(&mut polls, Some(&timeout(timeout_ms))).is_ok_and(|ready| ready > 0) { return; }
+        if !rustix::event::poll(&mut polls, Some(&timeout(timeout_ms))).is_ok_and(|ready| ready > 0) { return Ok(()); }
         let revents: Vec<PollFlags> = polls.iter().map(PollFd::revents).collect();
         let sessions: Vec<u64> = sessions.into_iter().map(|(id, _)| id).collect();
         let ready = |index: usize| !revents[index].is_empty();
@@ -159,11 +178,12 @@ impl Keeper {
             if !revents[2 + index].difference(PollFlags::OUT).is_empty() && !self.conns[index].dead { self.read(index); }
         }
         if ready(1) {
-            crate::sys::drain_child_signals(&self.signals);
+            crate::sys::drain_child_signals(&self.signals)?;
             self.reap();
         }
         if ready(0) { self.accept(); }
         self.conns.retain(|c| !c.dead);
+        Ok(())
     }
 
     fn accept(&mut self) {
@@ -495,3 +515,17 @@ pub fn fresh(path: &std::path::Path) -> io::Result<Table> {
 pub(crate) fn clear_cloexec(fds: &[BorrowedFd<'_>]) { for fd in fds { set_cloexec(*fd, false); } }
 #[cfg(target_os = "linux")]
 pub(crate) fn restore_cloexec(fds: &[BorrowedFd<'_>]) { for fd in fds { set_cloexec(*fd, true); } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_stopped_child_whose_continuing_is_silent_bounds_the_wait() {
+        let stopped = [Status::Running, Status::Stopped(libc::SIGSTOP)];
+        let others = [Status::Running, Status::Continued, Status::Exited(0), Status::Signaled(libc::SIGKILL)];
+        assert_eq!(unsignalled_change(false, stopped.into_iter()), Some(CONTINUED_MS));
+        assert_eq!(unsignalled_change(false, others.into_iter()), None, "an idle keeper sleeps");
+        assert_eq!(unsignalled_change(true, stopped.into_iter()), None, "SIGCHLD tells of it");
+    }
+}

@@ -71,12 +71,12 @@ pub fn bounded(text: &str) -> String {
     text[..end].to_owned()
 }
 
-fn write_list(w: Writer, items: &[String]) -> Writer {
+pub(crate) fn write_list(w: Writer, items: &[String]) -> Writer {
     let count = u16::try_from(items.len()).unwrap_or(u16::MAX);
     items.iter().take(usize::from(count)).fold(w.u16(count), |w, item| w.str(item))
 }
 
-fn read_list(r: &mut Reader<'_>) -> Result<Vec<String>, Error> {
+pub(crate) fn read_list(r: &mut Reader<'_>) -> Result<Vec<String>, Error> {
     let count = r.u16()?;
     (0..count).map(|_| Ok(r.str()?.to_owned())).collect()
 }

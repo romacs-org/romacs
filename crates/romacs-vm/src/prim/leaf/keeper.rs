@@ -1,7 +1,6 @@
 //! The keeper from a leaf (`crate::keeper`).
 use super::{Fault, Leaf, Out, Value, natural_number};
 use romacs_keeper::proto::Row;
-use romacs_keeper::spawn::{End, Spec, Status};
 use romacs_keeper::client::WaitError;
 use romacs_keeper::Client;
 use romacs_record::Handle;
@@ -62,13 +61,13 @@ impl Leaf<'_> {
         self.vm.list_values(list).map_err(Fault::Error)?.into_iter().map(|item| self.string_bytes(item)).collect()
     }
 
-    fn keeper_status(&mut self, status: Status) -> Value {
+    fn keeper_status(&mut self, status: romacs_keeper::spawn::Status) -> Value {
         let (name, value) = match status {
-            Status::Running => ("running", None),
-            Status::Exited(code) => ("exited", Some(code)),
-            Status::Signaled(signal) => ("signaled", Some(signal)),
-            Status::Stopped(signal) => ("stopped", Some(signal)),
-            Status::Continued => ("continued", None),
+            romacs_keeper::spawn::Status::Running => ("running", None),
+            romacs_keeper::spawn::Status::Exited(code) => ("exited", Some(code)),
+            romacs_keeper::spawn::Status::Signaled(signal) => ("signaled", Some(signal)),
+            romacs_keeper::spawn::Status::Stopped(signal) => ("stopped", Some(signal)),
+            romacs_keeper::spawn::Status::Continued => ("continued", None),
         };
         let tail = value.map_or(Value::NIL, |value| { let value = integer(value); self.cons(value, Value::NIL) });
         let name = self.intern(name);
@@ -98,18 +97,22 @@ impl Leaf<'_> {
     /// The spec `spawn' reads from ARGS: ARGV ENV DIRECTORY UMASK SIGMASK
     /// SETSID FDS, where FDS is a list of (NUMBER . END) and END one of
     /// `null', `reads', `writes', `socket', `pty'.
-    fn keeper_spec(&mut self, given: &[Value]) -> std::result::Result<Spec, Fault> {
+    fn keeper_spec(&mut self, given: &[Value]) -> std::result::Result<romacs_keeper::spawn::Spec, Fault> {
         let [argv, env, directory, umask, sigmask, setsid, fds] = given else { return Err(failed("romacs--keeper-call spawn: wrong arguments".into())) };
         let mut slots = Vec::new();
         for slot in self.vm.list_values(*fds).map_err(Fault::Error)? {
             let (number, end) = self.pair(slot).ok_or_else(|| Fault::Wrong("consp", slot))?;
             let end = match self.symbol_name(end)?.as_str() {
-                "null" => End::Null, "reads" => End::Reads, "writes" => End::Writes, "socket" => End::Socket, "pty" => End::Pty,
+                "null" => romacs_keeper::spawn::End::Null,
+                "reads" => romacs_keeper::spawn::End::Reads,
+                "writes" => romacs_keeper::spawn::End::Writes,
+                "socket" => romacs_keeper::spawn::End::Socket,
+                "pty" => romacs_keeper::spawn::End::Pty,
                 _ => return Err(Fault::Wrong("romacs-keeper-end-p", end)),
             };
             slots.push((small(number)?, end));
         }
-        Ok(Spec { argv: self.byte_strings(*argv)?, env: self.byte_strings(*env)?, cwd: self.string_bytes(*directory)?,
+        Ok(romacs_keeper::spawn::Spec { argv: self.byte_strings(*argv)?, env: self.byte_strings(*env)?, cwd: self.string_bytes(*directory)?,
                   umask: small(*umask)?, limits: Vec::new(), sigmask: natural_number(*sigmask)?,
                   setsid: *setsid != Value::NIL, fds: slots, pty_size: (80, 24) })
     }

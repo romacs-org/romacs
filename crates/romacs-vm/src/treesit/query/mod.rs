@@ -318,4 +318,89 @@ mod tests {
             .is_empty()
         );
     }
+
+    #[test]
+    fn grammar_lookup_rejects_nul_in_symbols_and_fields_while_keeping_valid_names() {
+        use model::Grammar;
+        let (language, tree) = json_tree(r#"{"k": 1}"#);
+        let grammar = CGrammar::new(&language);
+        assert!(grammar.symbol(b"ERROR", true).is_some());
+        assert_eq!(grammar.symbol(b"ERROR\0x", true), None);
+        assert!(grammar.symbol(b"true", true).is_some());
+        assert_eq!(grammar.symbol(b"tru", true), None);
+        assert!(grammar.symbol(b":", false).is_some());
+        assert_eq!(grammar.symbol(b"\xff", false), None);
+        assert!(grammar.field(b"key").is_some());
+        assert_eq!(grammar.field(b"ke"), None);
+        for k in 0..=64 {
+            let mut sym = b":\0".to_vec();
+            sym.resize(2 + k, b'x');
+            assert_eq!(grammar.symbol(&sym, false), None, "anonymous NUL pad {k}");
+            let mut named = b"true\0".to_vec();
+            named.resize(5 + k, b'x');
+            assert_eq!(grammar.symbol(&named, true), None, "named NUL pad {k}");
+            let mut fld = b"key\0".to_vec();
+            fld.resize(4 + k, b'x');
+            assert_eq!(grammar.field(&fld), None, "field NUL pad {k}");
+        }
+        let pair = Node::from(tree.root_node()).child(0, true).unwrap().child(0, true).unwrap();
+        assert!(pair.child_by_field_name(b"key").is_some());
+        assert!(pair.child_by_field_name(b"ke").is_none());
+        for k in 0..=64 {
+            let mut fld = b"key\0".to_vec();
+            fld.resize(4 + k, b'x');
+            assert!(pair.child_by_field_name(&fld).is_none(), "node field NUL pad {k}");
+        }
+        let compiled = compile::compile(
+            br#"((string) @s (#eq? @s "a\0b"))"#,
+            &grammar,
+            None,
+        )
+        .expect("predicate literal may hold NUL");
+        assert!(compiled.operands.iter().any(|op| op.as_ref() == b"a\0b"));
+    }
+
+    #[test]
+    fn go_anonymous_nul_token_matches_while_trailing_bytes_are_rejected() {
+        use model::Grammar;
+        let go = romacs_grammars::BUNDLED
+            .iter()
+            .find(|grammar| grammar.name == "go")
+            .expect("bundled Go");
+        let language = tree_sitter::Language::new(go.language);
+        let mut parser = crate::treesit::native::runtime_parser();
+        parser.set_language(&language).expect("Go grammar");
+        let tree = parser.parse("package main\0", None).expect("Go tree");
+        let grammar = CGrammar::new(&language);
+
+        let sym_nul = grammar.symbol(b"\0", false);
+        let sym_empty = grammar.symbol(b"", false);
+        assert!(sym_nul.is_some(), "Go declares anonymous \"\\0\" token");
+        assert_eq!(sym_nul, sym_empty);
+        assert_eq!(grammar.symbol(b"\0", true), None);
+        assert_eq!(grammar.symbol(b"\0x", false), None);
+        assert_eq!(grammar.field(b"\0"), None);
+
+        let run = |source: &[u8]| {
+            let query = compile::compile(source, &grammar, None).expect("valid Go query");
+            let cursor = CCursor::for_node(&tree, Node::from(tree.root_node())).expect("cursor");
+            execute::matches(&query, cursor, (0, 0), None, std::convert::identity)
+                .expect("unstopped scan")
+                .into_iter()
+                .flat_map(|found| {
+                    found
+                        .captures
+                        .into_iter()
+                        .map(|(node, _)| (node.kind_id(), node.start_byte(), node.end_byte()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let matched = run(br#""\0" @t"#);
+        assert_eq!(matched, vec![(sym_empty.unwrap(), 12, 13)]);
+        assert_eq!(matched, run(br#""" @t"#));
+        assert_eq!(
+            compile::compile(br#""\0x" @t"#, &grammar, None).err(),
+            Some(model::Error { offset: 1, kind: ErrorKind::NodeType })
+        );
+    }
 }

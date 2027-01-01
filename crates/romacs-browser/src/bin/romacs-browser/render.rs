@@ -13,7 +13,7 @@ pub const FOCUS: &str = "romacs-focus";
 pub const VIDEO: &str = "romacs-video";
 
 /// The render process's handler.
-pub fn handler() -> RenderProcessHandler { Renderer::new(RefCell::default()) }
+pub fn handler() -> RenderProcessHandler { Renderer::new(RefCell::default(), crate::guard::Guard::default()) }
 
 /// Only ordinary browsers and their popups opt into playback messages.
 pub fn extra_info(private: bool) -> Option<DictionaryValue> {
@@ -29,7 +29,7 @@ pub fn focus_message(message: &ProcessMessage) -> Option<bool> {
 }
 
 wrap_render_process_handler! {
-    struct Renderer { ordinary: RefCell<BTreeMap<i32, usize>> }
+    struct Renderer { ordinary: RefCell<BTreeMap<i32, usize>>, guard: crate::guard::Guard }
     impl RenderProcessHandler {
         // Cross-origin replacements can briefly share a browser id.
         fn on_browser_created(&self, browser: Option<&mut Browser>, info: Option<&mut DictionaryValue>) {
@@ -46,16 +46,25 @@ wrap_render_process_handler! {
                 if *count == 0 { ordinary.remove(&id); }
             }
         }
-        fn on_context_created(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
+        fn on_context_created(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
+            if let (Some(frame), Some(context)) = (frame.as_deref(), context.as_deref()) { self.guard.created(frame, context); }
             let Some(id) = browser.map(|browser| browser.identifier()) else { return };
             if self.ordinary.borrow().contains_key(&id) && let Some(context) = context {
                 observe_video(context);
             }
         }
+        fn on_context_released(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
+            if let (Some(frame), Some(context)) = (frame, context) { self.guard.released(frame, context); }
+        }
+        fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source: ProcessId,
+                                       message: Option<&mut ProcessMessage>) -> ::std::os::raw::c_int {
+            i32::from(matches!((frame, message), (Some(frame), Some(message)) if self.guard.message(frame, message)))
+        }
         fn on_focused_node_changed(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, node: Option<&mut Domnode>) {
-            let editable = node.is_some_and(|node| node.is_editable() != 0);
+            let editable = node.as_deref().is_some_and(|node| node.is_editable() != 0);
             let frame = frame.map(|frame| frame.clone()).or_else(|| browser.and_then(|browser| browser.main_frame()));
             let (Some(frame), Some(mut message)) = (frame, cef::process_message_create(Some(&CefString::from(FOCUS)))) else { return };
+            self.guard.focus(&frame, node.as_deref());
             if let Some(args) = message.argument_list() {
                 args.set_bool(0, i32::from(editable));
             }

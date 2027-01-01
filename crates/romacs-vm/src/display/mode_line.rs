@@ -487,8 +487,8 @@ impl Vm {
             'z' => "-".into(),
             _ => {
                 let code = u32::from(c);
-                if !self.display_state.unsupported_mode_specs.contains(&code) {
-                    self.display_state.unsupported_mode_specs.push(code);
+                if !self.display_state.reported.mode_specs.contains(&code) {
+                    self.display_state.reported.mode_specs.push(code);
                     self.display_diagnostic(format!("mode-line: unsupported construct %{c}"));
                 }
                 String::new()

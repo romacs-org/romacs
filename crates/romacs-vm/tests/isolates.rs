@@ -5,6 +5,8 @@
 //! refusal.
 //!
 //! Only the zygote tests require Linux fork and pidfd support.
+#[path = "support/fork_count.rs"]
+mod fork_count;
 #[path = "support/own_test.rs"]
 mod own_test;
 #[path = "support/tree_lisp.rs"]
@@ -590,28 +592,17 @@ fn kill_leaves_no_zombie_and_settles_futures() {
     assert!(settles(|| !process_exists(worker)), "worker {worker} still exists: {out}");
 }
 
-thread_local! {
-    /// The forks this thread made since the handler was registered.
-    static FORKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-extern "C" fn count_fork() {
-    FORKS.with(|forks| forks.set(forks.get() + 1));
-}
-
 /// A worker is spawned, never forked: fork runs every library's atfork
 /// handlers, and a GPU driver unloading on another thread meanwhile
 /// crashes in its own (`World::start_builder`). Only a fork runs them.
 #[test]
 fn a_worker_is_spawned_without_running_atfork_handlers() {
     use std::os::unix::process::CommandExt;
-    // UNSAFE(no crate registers a fork handler safely: pthread_atfork is a C call)
-    // SAFETY: `count_fork', run in the parent before each fork, only counts
-    // in a thread-local and cannot unwind.
-    assert_eq!(unsafe { libc::pthread_atfork(Some(count_fork), None, None) }, 0);
+    fork_count::register();
     let mut vm = vm();
     assert_eq!(eval(&mut vm, "(isolate-await (isolate-spawn '+ 1 2))"), "3");
     eval(&mut vm, "(isolate-kill-all)");
-    assert_eq!(FORKS.with(std::cell::Cell::get), 0, "spawning the worker forked");
+    assert_eq!(fork_count::forks(), 0, "spawning the worker forked");
     // The handler sees a fork: a uid makes the standard library fork, which
     // posix_spawn cannot set; this process's own needs no privilege.
     let uid = rustix::process::getuid().as_raw();
@@ -619,7 +610,7 @@ fn a_worker_is_spawned_without_running_atfork_handlers() {
     forked.args(["-c", ":"]);
     forked.uid(uid);
     assert!(forked.status().unwrap().success());
-    assert_eq!(FORKS.with(std::cell::Cell::get), 1);
+    assert_eq!(fork_count::forks(), 1);
 }
 
 /// A worker's socket closes before its death is visible (exit closes its

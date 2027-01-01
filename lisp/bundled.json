@@ -88,6 +88,7 @@
     "lisp/documents/documents-study.el",
     "lisp/documents/documents-viewport.el",
     "lisp/documents/documents.el",
+    "lisp/languages/haskell-mode.el",
     "lisp/languages/lean/lean-goal.el",
     "lisp/languages/lean/lean-input.el",
     "lisp/languages/lean/lean-mode.el",

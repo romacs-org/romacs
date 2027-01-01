@@ -1,0 +1,50 @@
+error[E0599]: no method named `branch` found for struct `Pc<'f, audited::Bytes>` in the current scope
+  --> tests/threaded_core/fail/branch_of_an_operand.rs:12:21
+   |
+12 |         go(e, r, pc.branch())
+   |                     ^^^^^^ method not found in `Pc<'f, audited::Bytes>`
+   |
+  ::: tests/threaded_core/fail/../../../src/threaded/audited.rs
+   |
+   | pub(super) struct Pc<'f, K>(*const Inst, Brand<'f>, PhantomData<K>);
+   | --------------------------- method `branch` not found for this struct
+   |
+   = note: the method was found for
+           - `Pc<'f, Branch>`
+           - `Pc<'f, Unless>`
+           - `Pc<'f, UnlessWide>`
+           - `Pc<'f, audited::Map>`
+
+error[E0599]: no method named `branch` found for struct `Pc<'f, Wides>` in the current scope
+  --> tests/threaded_core/fail/branch_of_an_operand.rs:15:21
+   |
+15 |         go(e, r, pc.branch())
+   |                     ^^^^^^ method not found in `Pc<'f, Wides>`
+   |
+  ::: tests/threaded_core/fail/../../../src/threaded/audited.rs
+   |
+   | pub(super) struct Pc<'f, K>(*const Inst, Brand<'f>, PhantomData<K>);
+   | --------------------------- method `branch` not found for this struct
+   |
+   = note: the method was found for
+           - `Pc<'f, Branch>`
+           - `Pc<'f, Unless>`
+           - `Pc<'f, UnlessWide>`
+           - `Pc<'f, audited::Map>`
+
+error[E0599]: no method named `branch` found for struct `Pc<'f, Prim>` in the current scope
+  --> tests/threaded_core/fail/branch_of_an_operand.rs:18:21
+   |
+18 |         go(e, r, pc.branch())
+   |                     ^^^^^^ method not found in `Pc<'f, Prim>`
+   |
+  ::: tests/threaded_core/fail/../../../src/threaded/audited.rs
+   |
+   | pub(super) struct Pc<'f, K>(*const Inst, Brand<'f>, PhantomData<K>);
+   | --------------------------- method `branch` not found for this struct
+   |
+   = note: the method was found for
+           - `Pc<'f, Branch>`
+           - `Pc<'f, Unless>`
+           - `Pc<'f, UnlessWide>`
+           - `Pc<'f, audited::Map>`

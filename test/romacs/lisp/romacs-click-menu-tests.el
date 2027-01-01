@@ -37,13 +37,14 @@ the choice behind it, it is that item's prefix."
           (should (equal (read-key-sequence-vector nil) (vector click 'sub 'item))))))))
 
 (defun romacs-click-menu-tests--lines (text)
-  "TEXT's lines as painted, the stretch before a row's keys as spaces."
+  "TEXT's lines as painted, with the right margin and stretches as spaces."
   (mapcar (lambda (line)
+            (setq line (concat line " "))
             (if-let* ((at (text-property-not-all 0 (length line) 'display nil line))
                       (end (car-safe (plist-get (cdr-safe (get-text-property at 'display line)) :align-to))))
                 (concat (substring line 0 at) (make-string (- end (string-pixel-width (substring line 0 at))) ?\s) (substring line (1+ at)))
               line))
-          (split-string text "\n")))
+          (split-string text "\n" t)))
 
 (ert-deftest romacs-click-menu-shows-what-the-keymap-says ()
   (let ((map (make-sparse-keymap "Title")) (romacs-click-menu-glyphs '((on . "x") (submenu . ">"))) (state t))
@@ -54,20 +55,28 @@ the choice behind it, it is that item's prefix."
                      ;; A rule nobody is to see parts nothing.
                      (hidden-rule menu-item "--" nil :visible nil)
                      (on menu-item "On" ignore :button (:toggle . state) :enable nil)
+                     (note menu-item "Note" nil)
                      (gone menu-item "Gone" ignore :visible nil)
                      (start menu-item "--")))
       (define-key map (vector (car entry)) (cdr entry)))
     (dlet ((state state))
-      (let ((rows (romacs-click-menu--rows map)))
-        (should (equal (mapcar #'substring-no-properties (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 40))))
-                       (list " Title      " " x On       " "   Off    Z "
+      (let* ((rows (romacs-click-menu--rows map))
+             (lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 40)))))
+        (should (equal (mapcar #'substring-no-properties lines)
+                       (list " Title      " "   Note     " " x On       " "   Off    Z "
                              (substring-no-properties (concat " " (romacs-ui-rule :width 10) " "))
                              "   More   > ")))
+        ;; A no-command note uses the hint face; an unavailable command stays dimmer.
+        (should (eq (get-text-property 3 'face (nth 1 lines)) 'romacs-popup-also))
+        (should-not (get-text-property 0 'romacs-click-menu-row (nth 1 lines)))
+        (should (eq (get-text-property 3 'face (nth 2 lines)) 'romacs-click-menu-disabled))
+        (should (eq (get-text-property 1 'face (car (romacs-click-menu--text (romacs-click-menu--rows '("" ("" "Plain note"))) 40)))
+                    'romacs-popup-also))
         ;; No row is wider than the room, and none loses its keys.
         (dolist (line (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 9))))
           (should (<= (string-width line) 9)))
         ;; A title has no room for a state, so none is kept for it.
-        (should (= (cdr (romacs-click-menu--text (cons (romacs-click-menu--row :kind 'title :label "A longer title") rows) 40)) 17))
+        (should (= (cdr (romacs-click-menu--text (cons (romacs-click-menu--row :kind 'title :label "A longer title") rows) 40)) 16))
         (should (equal (mapcar #'romacs-click-menu-row-path
                                (romacs-click-menu--keymap-rows (romacs-click-menu-row-content (car (last rows))) '(sub)))
                        '((sub deep))))))))
@@ -95,7 +104,7 @@ the choice behind it, it is that item's prefix."
 (ert-deftest romacs-click-menu-cuts-keys-wider-than-the-menu ()
   (let* ((row (romacs-click-menu--row :kind 'item :label "Open" :keys "C-x C-longer-than-it" :enabled t))
          (text (car (romacs-click-menu--text (list row) 12))))
-    (should (string-suffix-p "C-x C-long… " text))
+    (should (string-suffix-p "C-x C-long…\n" text))
     (should (equal (get-text-property (text-property-not-all 0 (length text) 'display nil text) 'display text) '(space :align-to (0))))))
 
 ;; One column was dropped a measurement, from as many as the room has: 150 of
@@ -122,6 +131,20 @@ the choice behind it, it is that item's prefix."
     (org-mode)
     (should (equal (romacs-click-menu--keys 'org-kill-line nil) "C-k"))))
 
+(ert-deftest romacs-click-menu-selection-reaches-the-right-margin-on-every-row ()
+  "The selection extends through the newline, even on the last row."
+  (dolist (count '(1 2))
+    (with-temp-buffer
+      (romacs-click-menu-mode)
+      (let ((inhibit-read-only t)
+            (rows (make-list count (romacs-click-menu--row :kind 'item :label "Open"))))
+        (insert (car (romacs-click-menu--text rows 30))))
+      (goto-char (point-min))
+      (romacs-click-menu--follow)
+      (dotimes (_ count)
+        (should (eq (char-before (overlay-end romacs-click-menu--selection)) ?\n))
+        (romacs-click-menu-next)))))
+
 (ert-deftest romacs-click-menu-marks-the-edges-that-cut-it ()
   (save-window-excursion
     (with-temp-buffer
@@ -145,7 +168,7 @@ the choice behind it, it is that item's prefix."
               (with-temp-buffer
                 (romacs-click-menu-mode)
                 (setq romacs-click-menu--place '(0 . 0))
-                (let (columns (label (make-string 16 ?a)))
+                (let (columns (label (make-string 18 ?a)))
                   (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(20 . 5)))
                             ((symbol-function 'romacs-layer-text-size)
                              (lambda (_buffer width lines)
@@ -167,6 +190,32 @@ the choice behind it, it is that item's prefix."
     (should (equal (romacs-click-menu--at '(950 . 600) 200 300) '(790 . 300)))
     (should (equal (romacs-click-menu--at '(50 . 300) 200 500) '(50 . 200)))
     (should (equal (romacs-click-menu--at '(50 . 300) 200 900) '(50 . 20)))))
+
+(ert-deftest romacs-click-menu-dismiss-respects-origin ()
+  "Query and dismissal match only a click menu belonging to the given buffer."
+  (let ((origin (generate-new-buffer " *origin*"))
+        (other (generate-new-buffer " *other*"))
+        (floater (generate-new-buffer " *floater*"))
+        (menu (generate-new-buffer " *menu*"))
+        dismissed)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-dismiss) (lambda (&optional b) (push b dismissed))))
+          (let ((romacs-floater--keys-buffer floater))
+            (should-not (romacs-click-menu-active-p))
+            (should-not (romacs-click-menu-dismiss origin))
+            (should-not dismissed))
+          (with-current-buffer menu
+            (romacs-click-menu-mode)
+            (setq romacs-click-menu--origin (cons (selected-window) other)))
+          (let ((romacs-floater--keys-buffer menu))
+            (should (romacs-click-menu-active-p))
+            (should-not (romacs-click-menu-active-p origin))
+            (should-not (romacs-click-menu-dismiss origin))
+            (should-not dismissed)
+            (should (romacs-click-menu-active-p other))
+            (should (romacs-click-menu-dismiss other))
+            (should (equal dismissed (list menu)))))
+      (kill-buffer origin) (kill-buffer other) (kill-buffer floater) (kill-buffer menu))))
 
 (provide 'romacs-click-menu-tests)
 ;;; romacs-click-menu-tests.el ends here

@@ -160,6 +160,7 @@ impl Roots {
         } else {
             vm.display_apply_layout(&shown.ends)?;
         }
+        crate::render::report_display_diagnostics(vm, shown.presentation);
         Ok(true)
     }
 
@@ -620,5 +621,20 @@ mod tests {
         vm.eval_source("(erase-buffer)").unwrap();
         let changed = frame(&mut vm);
         assert!(!roots.keep_peer(&mut vm, id, Some(&changed)).unwrap());
+    }
+
+    #[test]
+    fn a_kept_peer_delivers_display_diagnostics() {
+        let mut vm = Vm::new();
+        vm.eval_source(r#"(insert "text") (goto-char 1)"#).unwrap();
+        let painted = Rc::new(vm.frame_snapshot(640, 480).unwrap());
+        let id = painted.id;
+        let mut roots = Roots::default();
+        roots.opened(id, SizeVersion::default());
+        roots.prompt_peer(painted, 1, vec![], vec![], vm.display_acceptance().unwrap());
+        vm.eval_source(r#"(overlay-put (make-overlay 1 2) 'display '(when (identity t) . "ignored")) (force-window-update)"#).unwrap();
+        let next = Frame { snapshot: Rc::new(vm.frame_snapshot(640, 480).unwrap()), selected: None };
+        assert!(roots.keep_peer(&mut vm, id, Some(&next)).unwrap());
+        assert!(vm.take_display_diagnostics().is_empty(), "a kept peer must deliver the overlay warning");
     }
 }
