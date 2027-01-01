@@ -211,11 +211,26 @@ mod tests {
     }
 }
 
-fn convert_string(cx: &mut Leaf<'_>, encode: bool, string: Value, coding: Value, nocopy: Value, buffer: Value) -> Next {
+// The operation travels in register 0 across lazy coding realization.
+#[derive(Clone, Copy)]
+enum Operation { Decode, Encode, DecodeFile }
+
+fn convert(cx: &mut Leaf<'_>, operation: Value, text: Value, coding: Value, nocopy: Value, buffer: Value) -> crate::prim::Out {
+    if operation == Value::expect_fixnum(Operation::DecodeFile as i64) {
+        let (decoded, name) = cx.coding_decode_file(text, coding)?;
+        cx.store_variable_named("last-coding-system-used", name)?;
+        Ok(decoded)
+    } else {
+        let encode = operation == Value::expect_fixnum(Operation::Encode as i64);
+        cx.coding_convert_string(text, coding, nocopy, buffer, encode)
+    }
+}
+
+fn convert_string(cx: &mut Leaf<'_>, operation: Operation, string: Value, coding: Value, nocopy: Value, buffer: Value) -> Next {
     // Validate before lazy realization without copying the input outside
     // the conversion's quit scope.
     cx.string_shape(string)?;
-    let saved = vec![Value::from_bool(encode), string, coding, nocopy, buffer];
+    let saved = vec![Value::expect_fixnum(operation as i64), string, coding, nocopy, buffer];
     if coding != Value::NIL && cx.kind(coding) == Kind::Symbol && cx.coding_spec(coding)? == Value::NIL {
         return realize(cx, coding, saved, converted_string);
     }
@@ -225,7 +240,7 @@ fn convert_string(cx: &mut Leaf<'_>, encode: bool, string: Value, coding: Value,
 fn converted_string(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let buffer = saved[4];
     // A conversion makes a new string: it stops anywhere.
-    let result = cx.quittable(|cx| cx.coding_convert_string(saved[1], saved[2], saved[3], buffer, saved[0] != Value::NIL))?;
+    let result = cx.quittable(|cx| convert(cx, saved[0], saved[1], saved[2], saved[3], buffer))?;
     if buffer == Value::NIL || buffer == Value::TRUE {
         return Ok(Step::Done(result));
     }
@@ -238,18 +253,25 @@ fn detect_coding_string(cx, string: Value; optional highest: Value) { cx.quittab
 
 defsubr! { name = "encode-coding-string", gnu = "coding.c:10509", effect = Global,
 fn encode_coding_string(cx, string: Value, coding: Value; optional nocopy: Value, buffer: Value) -> Next {
-    convert_string(cx, true, string, coding, nocopy, buffer)
+    convert_string(cx, Operation::Encode, string, coding, nocopy, buffer)
 }}
 
 defsubr! { name = "decode-coding-string", gnu = "coding.c:10487", effect = Global,
 fn decode_coding_string(cx, string: Value, coding: Value; optional nocopy: Value, buffer: Value) -> Next {
-    convert_string(cx, false, string, coding, nocopy, buffer)
+    convert_string(cx, Operation::Decode, string, coding, nocopy, buffer)
+}}
+
+// Decode STRING as file bytes using CODING, returning the decoded text.
+// Record the selected file coding in `last-coding-system-used'.
+defsubr! { name = "romacs--decode-file-string", gnu = "romacs:files", effect = Global,
+fn romacs_decode_file_string(cx, string: Value, coding: Value) -> Next {
+    convert_string(cx, Operation::DecodeFile, string, coding, Value::NIL, Value::NIL)
 }}
 
 // Registers of a region conversion between its steps:
-//   [ENCODE, START, END, CODING, DESTINATION]
-fn convert_region(cx: &mut Leaf<'_>, encode: bool, start: Value, end: Value, coding: Value, destination: Value) -> Next {
-    let saved = vec![Value::from_bool(encode), start, end, coding, destination];
+//   [OPERATION, START, END, CODING, DESTINATION]
+fn convert_region(cx: &mut Leaf<'_>, operation: Operation, start: Value, end: Value, coding: Value, destination: Value) -> Next {
+    let saved = vec![Value::expect_fixnum(operation as i64), start, end, coding, destination];
     if coding != Value::NIL && cx.kind(coding) == Kind::Symbol && cx.coding_spec(coding)? == Value::NIL {
         return realize(cx, coding, saved, converted_region);
     }
@@ -267,7 +289,7 @@ fn convert_region(cx: &mut Leaf<'_>, encode: bool, start: Value, end: Value, cod
 /// then the new text's length. An empty region that converts to nothing is
 /// no change.
 fn converted_region(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    let (encode, coding, destination) = (saved[0] != Value::NIL, saved[3], saved[4]);
+    let (coding, destination) = (saved[3], saved[4]);
     if coding != Value::NIL { cx.coding_check(coding)?; }
     let own = destination == Value::NIL || destination == cx.current_buffer()?;
     if !own && destination != Value::TRUE && !matches!(cx.kind(destination), Kind::Buffer | Kind::ByteBuffer) {
@@ -279,7 +301,7 @@ fn converted_region(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let text = cx.region_plain_text(from, to)?;
     let coding = if coding == Value::NIL { cx.intern("no-conversion") } else { coding };
     // Before the region is replaced: the conversion stops anywhere.
-    let result = cx.quittable(|cx| cx.coding_convert_string(text, coding, Value::TRUE, Value::NIL, encode))?;
+    let result = cx.quittable(|cx| convert(cx, saved[0], text, coding, Value::TRUE, Value::NIL))?;
     if destination == Value::TRUE { return Ok(Step::Done(result)); }
     if !own {
         return Ok(Step::Call { f: cx.intern("romacs--coding-insert"), args: vec![destination, result], then: super::RETURNED, saved: vec![] });
@@ -309,12 +331,19 @@ fn replaced_region(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 
 defsubr! { name = "decode-coding-region", gnu = "coding.c:9501", effect = Global,
 fn decode_coding_region(cx, start: Value, end: Value, coding: Value; optional destination: Value) -> Next {
-    convert_region(cx, false, start, end, coding, destination)
+    convert_region(cx, Operation::Decode, start, end, coding, destination)
+}}
+
+// Decode the inserted file bytes from START to END in place using CODING.
+// Return the new character count and record `last-coding-system-used'.
+defsubr! { name = "romacs--decode-file-region", gnu = "romacs:files", effect = Global,
+fn romacs_decode_file_region(cx, start: Value, end: Value, coding: Value) -> Next {
+    convert_region(cx, Operation::DecodeFile, start, end, coding, Value::NIL)
 }}
 
 defsubr! { name = "encode-coding-region", gnu = "coding.c:9533", effect = Global,
 fn encode_coding_region(cx, start: Value, end: Value, coding: Value; optional destination: Value) -> Next {
-    convert_region(cx, true, start, end, coding, destination)
+    convert_region(cx, Operation::Encode, start, end, coding, destination)
 }}
 
 defsubr! { name = "set-safe-terminal-coding-system-internal", gnu = "coding.c:10704", effect = Global,

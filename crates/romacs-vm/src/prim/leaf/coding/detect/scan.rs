@@ -1,5 +1,6 @@
 //! Byte scans for EOL, UTF-8/16, Shift-JIS, Big5 and Emacs Mule.
-use super::{CHUNK, DetectInfo, IsoContext, MASK_ISO_7_ELSE, MASK_ISO_ESCAPE, MASK_UTF_16, MASK_UTF_8, Pass};
+use super::super::Origin;
+use super::{CHUNK, DetectInfo, IsoContext, MASK_ISO, MASK_ISO_7_ELSE, MASK_ISO_ESCAPE, MASK_UTF_16, MASK_UTF_8, Pass};
 use super::super::category::{
     CATEGORY_BIG5, CATEGORY_EMACS_MULE, CATEGORY_SJIS, CATEGORY_UTF_16_AUTO, CATEGORY_UTF_16_BE,
     CATEGORY_UTF_16_BE_NOSIG, CATEGORY_UTF_16_LE, CATEGORY_UTF_16_LE_NOSIG, CATEGORY_UTF_8_AUTO,
@@ -219,8 +220,14 @@ pub(super) fn detect_head_scan(
             eight_bit = true;
             if null_byte { break }
         } else if c < 0x20 {
-            if matches!(c, 0x1B | 0x0E | 0x0F) && !inhibit_ied && info.checked == 0 {
-                if detect_iso_2022(bytes, head_ascii, iso, info, pass) {
+            if matches!(c, 0x1B | 0x0E | 0x0F) {
+                if pass.origin == Origin::File {
+                    // A literal file control excludes ISO both as a positive
+                    // match and by elimination. Keep scanning for NUL and EOL.
+                    info.literal_controls = true;
+                    info.checked |= MASK_ISO;
+                    info.rejected |= MASK_ISO;
+                } else if !inhibit_ied && info.checked == 0 && detect_iso_2022(bytes, head_ascii, iso, info, pass) {
                     if info.rejected & MASK_ISO_7_ELSE == 0 { head_ascii = bytes.len(); }
                     info.rejected |= !MASK_ISO_ESCAPE;
                     break;

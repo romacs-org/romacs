@@ -473,12 +473,13 @@ impl Leaf<'_> {
         c: u32,
         encoder: &mut CharsetEncoder,
         bytes: &mut Vec<u8>,
+        pass: &Pass,
     ) -> R<()> {
         let entry = &mut encoder.cache[usize::from(crate::lstring::low_byte(c))];
         let (code, dim) = if entry.0 == c {
             (entry.1, entry.2)
         } else {
-            let mut found = (u32::from(encoder.default), 1);
+            let mut found = None;
             for (rec_idx, slot) in &mut encoder.encoders {
                 let (code, width) = if let Some(enc) = slot.as_ref() {
                     (self.encode_via_fast(enc, c)?, enc.dim)
@@ -490,12 +491,14 @@ impl Leaf<'_> {
                 if let Some(code) = code {
                     // A redefined charset can still match code zero with no
                     // bytes to emit. Cache the default for that match too.
-                    if width != 0 { found = (code, width); }
+                    if width != 0 { found = Some((code, width)); }
                     break;
                 }
             }
-            *entry = (c, found.0, found.1);
-            found
+            if found.is_none() { pass.may_substitute(c)?; }
+            let (code, width) = found.unwrap_or((u32::from(encoder.default), 1));
+            *entry = (c, code, width);
+            (code, width)
         };
         bytes.extend_from_slice(&code.to_be_bytes()[4 - usize::from(dim)..]);
         Ok(())
@@ -526,7 +529,7 @@ impl Leaf<'_> {
                 CodingToken::Byte(byte) => u32::from(byte),
                 CodingToken::Character(c) => c,
             };
-            self.emit_cached_char(c, &mut encoder, bytes)?;
+            self.emit_cached_char(c, &mut encoder, bytes, pass)?;
         }
         Ok(())
     }
