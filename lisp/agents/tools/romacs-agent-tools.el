@@ -717,12 +717,12 @@ in the user's init.el, which only its owner writes: propose that edit to the use
 
 (romacs-mcp-enable-editor-tools)
 (require 'romacs-agent-research-tools)
-(require 'romacs-agent-operations)
 ;; Gnosis's agent API, when gnosis is installed (it loads at a tool's first call).
 (when (locate-library "gnosis-agent") (require 'romacs-agent-gnosis))
 (require 'romacs-agent-context) (require 'romacs-agent-documents) (require 'romacs-agent-browser) (require 'romacs-agent-mail) (require 'romacs-agent-term)
 (romacs-mcp-enable-session-tools)
 (romacs-mcp-enable-dev-tools)
+(require 'romacs-agent-operations)
 
 (provide 'romacs-agent-tools)
 ;;; romacs-agent-tools.el ends here

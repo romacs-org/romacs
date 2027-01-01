@@ -34,8 +34,7 @@ Setting an option, loading source Lisp, or running shells is evaluation.")
 (defvar romacs-mcp-tools nil
   "Plain alist of NAME and tool plist.
 Each plist has :description, :schema, :handler and optional :annotations.
-An optional :restricted entry replaces the tool without full access,
-or hides it when nil.  :usage gives help on a schema error.
+An optional :usage gives help on a schema error.
 Use `romacs-mcp-register-tool' to replace an entry.  Handlers receive a JSON
 object hash table and return a JSON value.  Clients are told when the list
 changes (`romacs-mcp--tools-changed'), as the listChanged capability says.")
@@ -88,9 +87,12 @@ replaces the old entry."
 (defvar romacs-mcp--catalog-cache nil
   "Registry, access mode and digest of advertised names and input schemas.")
 
-(defun romacs-mcp--tools-changed (&rest _)
+(defvar romacs-mcp-access-hook nil "Functions passed the incoming full-access value.")
+
+(defun romacs-mcp--tools-changed (&optional variable value &rest _)
   "Tell clients that the tools changed, once the running command ends: a
 file's load registers many.  None connected: one that connects lists them."
+  (when variable (run-hook-with-args 'romacs-mcp-access-hook value))
   (setq romacs-mcp--catalog-cache nil)
   (when (and romacs-mcp--peers (not romacs-mcp--tools-telling))
     (setq romacs-mcp--tools-telling t)
@@ -250,11 +252,8 @@ ARGUMENTS may be nil."
   "Return the registered tools that clients may currently list and call."
   (if romacs-mcp-full-access
       romacs-mcp-tools
-    (cl-loop for entry in romacs-mcp-tools
-             unless (member (car entry) romacs-mcp--full-access-tools)
-             when (if (plist-member (cdr entry) :restricted)
-                      (plist-get (cdr entry) :restricted) entry)
-             collect it)))
+    (cl-remove-if (lambda (entry) (member (car entry) romacs-mcp--full-access-tools))
+                  romacs-mcp-tools)))
 
 (defun romacs-mcp--normalize-schema (schema)
   "Return SCHEMA with every array node carrying an `items' schema.

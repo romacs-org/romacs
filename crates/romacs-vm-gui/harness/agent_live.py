@@ -1049,7 +1049,7 @@ REVIEW = ('Review only; do not edit or run anything. Is this diff correct and be
 
 def registry(a):
     return parity_live.read_sexp(a.eval(
-        "(mapcar (lambda (group) (list (symbol-name (car group)) (mapcar #'car (cdr group)))) operations)"))
+        "(mapcar (lambda (group) (list (symbol-name (car group)) (mapcar #'car (cdr group)))) (operation-groups))"))
 
 
 def offered(a):
