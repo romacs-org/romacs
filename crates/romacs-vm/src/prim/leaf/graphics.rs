@@ -340,7 +340,7 @@ impl Leaf<'_> {
         self.vm.images.settle(entry.facts.id);
         let before = entry.clone();
         let (entry, error) = self.vm.settle_image(&key, entry, finished);
-        if reshown(&before, &entry) { self.vm.display_state.free_realized_faces(); }
+        if reshown(&key, &before, &entry) { self.vm.display_state.free_realized_faces(); }
         Ok((key, entry, error))
     }
 
@@ -407,7 +407,7 @@ impl Leaf<'_> {
     pub(crate) fn image_glyph(&mut self, spec: &Spec, slice: Value, face: Option<&romacs_layout_input::Face>, room: romacs_layout_input::Spacing) -> std::result::Result<Option<romacs_layout_input::InlineImage>, Fault> {
         let mut env = self.image_env(Value::NIL)?;
         if let Some(face) = face { self.image_env_face(&mut env, face); }
-        let (_, entry, _) = self.image_lookup_display(spec, &env)?;
+        let (key, entry, _) = self.image_lookup_display(spec, &env)?;
         let (width, height) = (i64::from(entry.facts.width), i64::from(entry.facts.height));
         let (hmargin, vmargin) = (i64::from(entry.margins.0), i64::from(entry.margins.1));
         // Each of the slice's X, Y, WIDTH, HEIGHT: pixels, or a fraction of the image's.
@@ -442,12 +442,12 @@ impl Leaf<'_> {
         if x == 0 { advance += hmargin; }
         if x + w == width { advance += hmargin; }
         let image = if entry.failed { 0 } else { u32::try_from(entry.facts.id).unwrap_or(0) };
-        // `:relief', as image.c's lookup_image takes it into img->relief.
-        let relief = if entry.failed { 0 } else { spec.get(":relief").and_then(Value::integer_value).unwrap_or(0).clamp(-0x7fff, 0x7fff) };
+        let relief = if entry.failed { 0 } else { key.relief() };
+        let relief_background = if relief == 0 { None } else { entry.facts.background };
         Ok(Some(romacs_layout_input::InlineImage {
             byte: 0, image, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: advance, ascent, descent: descent.max(0),
             body_x: if x == 0 { hmargin } else { 0 }, body_y: if y == 0 { vmargin } else { 0 }, fit_cell: false,
-            source: (x, y, w, h), full: (width, height), relief, relief_background: entry.facts.background,
+            source: (x, y, w, h), full: (width, height), relief, relief_background,
         }))
     }
 
@@ -606,10 +606,21 @@ fn placeholder_sized(get: impl Fn(&str) -> Option<i64>) -> ImageFacts {
     ImageFacts { id: 0, width, height, mask: false, metadata: ImageEmbeddedMetadata::EMPTY, background: None, pending: false }
 }
 
+impl ImageKey {
+    fn integer(&self, name: &str) -> Option<i64> {
+        let (_, value) = self.plist.iter().find(|(k, _)| k == name)?;
+        match value { KeyValue::Integer(n) => Some(*n), _ => None }
+    }
+
+    /// The glyph and its pending decode use the same validated spec.
+    fn relief(&self) -> i64 {
+        self.integer(":relief").unwrap_or(0).clamp(-0x7fff, 0x7fff)
+    }
+}
+
 /// `placeholder` from KEY's copy of the spec.
 fn placeholder_of_key(key: &ImageKey) -> ImageFacts {
-    placeholder_sized(|name| key.plist.iter().find(|(k, _)| k == name)
-        .and_then(|(_, v)| match v { KeyValue::Integer(n) => Some(*n), _ => None }))
+    placeholder_sized(|name| key.integer(name))
 }
 
 /// An image loader's error, logged to `*Messages*` unshown (GNU's `image_error`).
@@ -645,7 +656,7 @@ impl crate::Vm {
             if let Err(message) = &result { messages.push(message.clone()); }
             let before = entry.clone();
             let (entry, _) = self.settle_image(&key, entry, result);
-            relayout |= reshown(&before, &entry);
+            relayout |= reshown(&key, &before, &entry);
         }
         if relayout { self.display_state.free_realized_faces(); }
         (messages, true)
@@ -668,13 +679,11 @@ impl crate::Vm {
     }
 }
 
-/// Whether a pending entry BEFORE, settled as AFTER, shows differently, so
-/// the windows' layouts (which hold its glyph) are made again: it failed
-/// (GNU's placeholder, with no margins or relief, whatever its size), its
-/// box differs from its header's, or its mask or background do.
-fn reshown(before: &ImageEntry, after: &ImageEntry) -> bool {
-    let shown = |e: &ImageEntry| (e.facts.width, e.facts.height, e.facts.mask, e.facts.background);
-    after.failed || shown(before) != shown(after)
+/// Only a placeholder, a resized box or a changed relief color needs a
+/// new glyph. The renderer publishes the decoded pixels independently.
+fn reshown(key: &ImageKey, before: &ImageEntry, after: &ImageEntry) -> bool {
+    after.failed || before.facts.width != after.facts.width || before.facts.height != after.facts.height
+        || (before.facts.background != after.facts.background && key.relief() != 0)
 }
 
 /// The extension blocks before frame INDEX of GIF BYTES, last first.
