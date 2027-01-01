@@ -233,14 +233,23 @@
       (should-error (org-latex-export-to-latex))
       (should (equal "manual" (org-output-tests-get "paper.tex"))))))
 
-(ert-deftest org-output-without-state-never-replaces ()
+(ert-deftest org-output-unusable-state-keeps-edits-and-runs-finished-hook ()
   (org-output-tests-with
     (org-output-tests-put "state" "")
-    (org-latex-export-to-latex)
-    (should (file-exists-p "paper.tex"))
-    (org-output-tests-put "other.tex" "manual")
-    (should-error (org-export-to-file 'latex "other.tex"))
-    (should (equal "manual" (org-output-tests-get "other.tex")))))
+    (org-output-tests-put "paper.tex" "manual")
+    (let* ((temporary-file-directory default-directory)
+           (org-output--temporary nil) (org-babel-pre-tangle-hook nil) ran
+           (org-babel-tangle-finished-hook (list (lambda () (setq ran t)))))
+      (org-latex-export-to-latex)
+      (let ((note (caar org-output-tests-notes)))
+        (should (string-match "earlier version in \\(.*\\)" note))
+        (let ((copy (match-string 1 note)))
+          (should (file-in-directory-p copy temporary-file-directory))
+          (insert "#+begin_src emacs-lisp :tangle new.el\n42\n#+end_src\n")
+          (org-babel-tangle)
+          (should ran)
+          (should (equal "42\n" (org-output-tests-get "new.el")))
+          (should (equal "manual" (org-output-tests-get copy))))))))
 
 (ert-deftest org-output-compares-large-files-outside-the-vm ()
   (org-output-tests-with

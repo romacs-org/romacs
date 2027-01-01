@@ -14,11 +14,23 @@
 (defvar org-output--notes 'none
   "Replacement notes, `none' outside a command or `stream' in an async child.")
 
+(defvar org-output--temporary nil
+  "Directory standing in for an unusable state directory in this session.")
+
 (defun org-output--path (name)
   "Return the path of NAME in Org's output state, making its directory."
-  (let ((path (expand-file-name (concat "romacs/org-output/" name) (xdg-state-home))))
-    (with-file-modes #o700 (make-directory (file-name-directory path) t))
-    path))
+  (with-file-modes #o700
+    (or (ignore-errors
+          (let* ((path (expand-file-name (concat "romacs/org-output/" name) (xdg-state-home)))
+                 (dir (file-name-directory path)))
+            (make-directory dir t)
+            (and (file-writable-p dir) path)))
+        (progn
+          (unless org-output--temporary
+            (setq org-output--temporary (make-temp-file "org-output-" t)))
+          (let ((path (expand-file-name name org-output--temporary)))
+            (make-directory (file-name-directory path) t)
+            path)))))
 
 (defun org-output--host-digests (files)
   "Ask the common host of FILES for their SHA-256 digests in order."
