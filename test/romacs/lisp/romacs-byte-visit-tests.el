@@ -172,6 +172,20 @@
           (funcall revert t t)
           (should (equal (romacs-byte-visit--save-with "z") "abc\nz")))))))
 
+(ert-deftest romacs-byte-visit-revert-takes-no-utf-8-past-unicode ()
+  "F4 90 80 80 would be U+110000, which a plain read decodes."
+  (let ((auto-mode-alist nil) (require-final-newline nil))
+    (dolist (revert '(revert-buffer revert-buffer-with-fine-grain))
+      (dolist (mark '("" "\357\273\277"))
+        (ert-info ((format "%s %S" revert mark))
+          (romacs-byte-visit--with "f" (concat mark "a\n") nil
+            (should enable-multibyte-characters)
+            (let ((bytes (concat mark "a\364\220\200\200\n")))
+              (romacs-byte-visit--put file bytes 1000)
+              (funcall revert t t)
+              (should (equal (romacs-byte-visit--state) (list nil bytes 'no-conversion)))
+              (should (equal (romacs-byte-visit--save-with "z") (concat bytes "z"))))))))))
+
 (ert-deftest romacs-byte-visit-revert-keeps-a-literal-visit ()
   (romacs-byte-visit--with "f" "plain\n" nil
     (let ((literal (progn (kill-buffer buffer) (find-file-noselect file nil t))))

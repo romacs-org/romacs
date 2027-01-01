@@ -38,11 +38,11 @@ pub(super) fn replace(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
 }
 
 /// A visiting REPLACE that leaves the buffer in its other representation.
-/// The file is decoded first and every refusal comes before the first
-/// change. Then all the text goes, the empty buffer switches, and the new
-/// text is inserted, each with the hooks of an ordinary change.
+/// Every refusal comes first, so a refused switch costs no decoding. The
+/// file is then decoded before the first change. Then all the text goes, the
+/// empty buffer switches, and the new text is inserted, each with the hooks
+/// of an ordinary change.
 pub(super) fn switch(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
-    // First, so that a refused switch costs no decoding.
     refuse_switch(cx)?;
     let decoded = match decode(cx, &r)? {
         Some(decoded) => decoded,

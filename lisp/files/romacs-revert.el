@@ -106,17 +106,29 @@ one the file had named, by a cookie or a byte order mark now gone."
            (eq (coding-system-base used) (coding-system-base coding)))
          (or (vectorp eol) (eql eol (coding-system-eol-type coding))))))
 
+(defun romacs-revert--unicode-p ()
+  "Whether this buffer holds Unicode characters only.
+A plain read also decodes UTF-8 past U+10FFFF, which a visit takes for
+bytes.  Surrogates and raw bytes are no Unicode characters either."
+  (save-excursion
+    (goto-char (point-min))
+    (skip-chars-forward "\0-\xd7ff\xe000-\x10ffff")
+    (eobp)))
+
 (defun romacs-revert--visit-agrees-p (file-name used)
   "Whether a visit would read FILE-NAME, whose text is here, with USED too.
 A plain read guesses at what is not UTF-8.  A visit does not: it wants the
-coding system asked for, or named by the file."
+coding system asked for, or named by the file.  What a byte order mark
+names is left to the visit, which checks the whole file against it."
   (or coding-system-for-read (null used)
       (eq (coding-system-type used) 'undecided)
-      (memq (coding-system-base used) '(utf-8 utf-8-with-signature))
-      (when-let* ((set-auto-coding-function)
+      (eq (coding-system-base used) 'utf-8)
+      (when-let* (((not (coding-system-get used :bom)))
+                  (set-auto-coding-function)
                   (named (save-excursion
                            (goto-char (point-min))
-                           (funcall set-auto-coding-function file-name (buffer-size)))))
+                           (let ((romacs--visit-decides-coding t))
+                             (funcall set-auto-coding-function file-name (buffer-size))))))
         (eq (coding-system-base named) (coding-system-base used)))))
 
 (defun romacs-revert--replace-delicately (file-name)
@@ -128,7 +140,7 @@ replaced, or nil, changing nothing, if only a whole read can show the file."
     (with-temp-buffer
       (insert-file-contents file-name)
       (let* ((source (current-buffer)) (used last-coding-system-used)
-             (text (and (not (memq 'eight-bit (find-charset-region (point-min) (point-max))))
+             (text (and (romacs-revert--unicode-p)
                         (romacs-revert--visit-agrees-p file-name used))))
         (with-current-buffer buffer
           (when (and text (romacs-revert--same-coding-p used))
