@@ -161,6 +161,9 @@ impl Leaf<'_> {
         let head = items.first().map(|&h| self.symbol_name(h)).transpose()?.unwrap_or_default();
         let n = |i: usize| items.get(i).copied().ok_or_else(|| error("Too few arguments in a document query"));
         Ok(match head.as_str() {
+            "snapshot" => DocumentQuery::Snapshot,
+            "release" => DocumentQuery::Release(n(1)?.integer_value().and_then(|v| u64::try_from(v).ok())
+                .ok_or_else(|| error("Expected a document generation id"))?),
             "info" => DocumentQuery::Info,
             "labels" => DocumentQuery::Labels,
             "outline" => DocumentQuery::Outline,
@@ -211,6 +214,10 @@ impl Leaf<'_> {
     fn doc_answer(&mut self, answer: DocumentAnswer) -> Value {
         let natural = doc_natural;
         match answer {
+            DocumentAnswer::Snapshot { id, file } => {
+                let file = self.doc_string(&file);
+                self.doc_plist(vec![(":id", Value::expect_fixnum(id)), (":file", file)])
+            }
             DocumentAnswer::Info { pages, title } => {
                 let title = self.doc_optional_string(title.as_deref());
                 self.doc_plist(vec![(":pages", natural(pages)), (":title", title)])

@@ -54,7 +54,9 @@ fn romacs_document_unselect(cx, id: Value) { cx.document_update(id, DocumentChan
 
 // Ask the document engine QUERY about the document in PATH (PASSWORD nil
 // for none), without showing it.  QUERY and its answer: (info) gives
-// (:pages N :title TITLE); (labels) every page's label; (outline) the
+// (:pages N :title TITLE); (snapshot) makes a checked private PDF and
+// returns (:id ID :file FILE). Use (release ID) on FILE after its last use.
+// (labels) every page's label; (outline) the
 // headings, each (:level N :title TITLE :page PAGE); (text PAGE) its text;
 // (links PAGE) each ((X0 Y0 X1 Y1) :page N :y Y) or (RECT :uri URI);
 // (search FIRST LAST TEXT) each (PAGE RECT HIT) where TEXT is, any case,

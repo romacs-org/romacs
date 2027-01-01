@@ -19,6 +19,7 @@ pub(crate) struct Source {
 
 /// One open document.
 pub(crate) struct Entry {
+    pub(crate) artifact: OnceLock<crate::artifact::Artifact>,
     pub(crate) source: Source,
     pub(crate) info: DocInfo,
     pub(crate) sizes: OnceLock<Arc<Vec<(f32, f32)>>>,
@@ -101,6 +102,13 @@ impl Registry {
             .ok_or(Error::NotOpen(id))
     }
 
+    /// Keep a private file alive from submission through the worker's callback.
+    pub(crate) fn hold_artifact(&self, id: DocId) -> Option<DocInfo> {
+        let mut table = lock(&self.table);
+        table.slots.get(&id)?.entry.artifact.get()?;
+        table.hold(id, Hold::Lease)
+    }
+
     pub(crate) fn is_open(&self, id: DocId) -> bool {
         lock(&self.table).slots.contains_key(&id)
     }
@@ -123,6 +131,7 @@ impl Registry {
             first_page: summary.first_page,
         };
         let entry = Entry {
+            artifact: OnceLock::new(),
             source: source.clone(),
             info: info.clone(),
             sizes: OnceLock::new(),
@@ -149,6 +158,10 @@ impl Registry {
         slot.leases = slot.leases.saturating_sub(1);
         if slot.pinned || slot.leases > 0 {
             return Vec::new();
+        }
+        if slot.entry.artifact.get().is_some() {
+            table.remove(id);
+            return vec![id];
         }
         table.idle.push_back(id);
         let excess = table.idle.len().saturating_sub(keep);

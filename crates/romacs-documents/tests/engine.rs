@@ -551,3 +551,65 @@ fn search_pages_answers_each_page_and_a_cancel_withdraws_the_rest() {
     drain(&engine, doc);
     assert!(receiver.try_recv().is_err());
 }
+
+#[test]
+fn snapshot_refuses_partial_and_repaired_pdfs() {
+    let path = fixture("incomplete");
+    let engine = Engine::with_workers(1);
+    let bytes = pdf_bytes();
+    let trailer = bytes.windows(9).position(|w| w == b"startxref").unwrap();
+    for cut in [bytes.len() / 2, trailer] {
+        std::fs::write(&path, &bytes[..cut]).unwrap();
+        assert!(engine.snapshot(&path, None).is_err(), "accepted {cut} bytes");
+    }
+}
+
+#[test]
+fn snapshot_keeps_an_unseen_page_and_search_on_the_same_revision() {
+    let path = fixture("snapshot");
+    let Held { engine, doc, release } = held("deferred");
+    let (id, file) = engine.snapshot(&path, None).unwrap();
+    let (view, _) = engine.view(&file, None).unwrap();
+    assert!(engine.snapshot(&file, None).is_err());
+    assert_eq!(view.info().id, id);
+    let (staged, copy) = engine.view(&file, None).unwrap();
+    assert!(copy.is_none());
+    assert_eq!(staged.info().id, id);
+    drop(staged);
+    std::fs::write(&path, b"being rebuilt").unwrap();
+    engine.release_snapshot(id, &file);
+    engine.release_snapshot(id, &file);
+    assert!(file.exists(), "double release consumed the viewer's lease");
+    let (pixels, result) = channel();
+    engine.render(job(view.info().id, 3, 300, Priority::Ahead), Box::new(move |p| pixels.send(p).unwrap()));
+    let (tx, rx) = channel();
+    let _job = engine.search_pages(id, &[2], "Target", move |_, hits| tx.send(hits).unwrap());
+    drop(view);
+    assert!(file.exists(), "a queued reader still needs the file");
+    release.send(()).unwrap();
+    drain(&engine, doc);
+    assert!(!rx.recv_timeout(WAIT).unwrap().unwrap().is_empty());
+    assert_eq!(result.recv_timeout(WAIT).unwrap().unwrap().height, 400);
+    assert!(!file.exists());
+    assert_eq!(std::fs::read(path).unwrap(), b"being rebuilt");
+}
+
+#[test]
+fn an_ordinary_view_can_fall_back_but_a_replacement_needs_a_complete_trailer() {
+    let path = fixture("padded");
+    let engine = Engine::with_workers(1);
+    let mut bytes = pdf_bytes();
+    bytes.extend_from_slice(b"\0\0printer job ends here");
+    std::fs::write(&path, &bytes).unwrap();
+    let (id, file) = engine.snapshot(&path, None).unwrap();
+    engine.release_snapshot(id, &file);
+    assert!(!file.exists());
+    let trailer = bytes.windows(9).position(|w| w == b"startxref").unwrap();
+    bytes.truncate(trailer);
+    bytes.extend_from_slice(b"startxref\n9999999\n%%EOF");
+    std::fs::write(&path, bytes).unwrap();
+    assert!(engine.snapshot(&path, None).is_err());
+    let (view, file) = engine.view(&path, None).unwrap();
+    assert!(file.is_none());
+    assert_eq!(view.info().pages, 3);
+}

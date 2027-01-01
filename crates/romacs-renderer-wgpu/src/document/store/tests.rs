@@ -206,7 +206,7 @@ fn an_unchanged_jump_still_answers_the_latest_request() {
 fn opening_tells_lisp_and_draws_the_first_page() {
     let (mut store, source, host, _) = opened(10);
     let events = store.take_events();
-    assert!(events.contains(&(1, DocumentEvent::Ready { pages: 10 })));
+    assert!(events.contains(&(1, DocumentEvent::Ready { pages: 10, file: None })));
     assert!(matches!(events.last(), Some((1, DocumentEvent::Moved(place))) if place.page == 1));
     let draw = host.draws.last().unwrap();
     assert_eq!(draw.pages[0].key.page, 1);
@@ -232,7 +232,7 @@ fn until_sized(store: &mut DocumentStore, host: &mut Host, now: Instant) {
 fn the_first_page_is_asked_for_before_every_page_size() {
     let (mut store, source, mut host, now) = opened_uneven(&[2]);
     store.tick(now, &mut host);
-    assert!(store.take_events().contains(&(1, DocumentEvent::Ready { pages: 10 })), "ready at once, sizes unread");
+    assert!(store.take_events().contains(&(1, DocumentEvent::Ready { pages: 10, file: None })), "ready at once, sizes unread");
     assert_eq!(source.calls.lock().unwrap().first().map(String::as_str), Some("render 1"));
     assert!(!source.calls.lock().unwrap().iter().any(|call| call == "sizes"), "no sizes before a page is shown");
     until_sized(&mut store, &mut host, now);

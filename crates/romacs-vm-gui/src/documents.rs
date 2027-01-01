@@ -46,6 +46,19 @@ impl romacs_vm::DocumentHost for Host {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<DocumentAnswer, DocumentHostError> {
         let engine = &self.0;
+        if let DocumentQuery::Release(id) = query {
+            engine.release_snapshot(DocId(id), Path::new(path));
+            return Ok(DocumentAnswer::Text(String::new()));
+        }
+        if query == DocumentQuery::Snapshot {
+            let (id, file) = engine.snapshot(Path::new(path), password)
+                .map_err(|e| DocumentHostError::Failed(e.to_string()))?;
+            if cancelled() {
+                engine.release_snapshot(id, &file);
+                return Err(DocumentHostError::Cancelled);
+            }
+            return Ok(DocumentAnswer::Snapshot { id: id.0, file: file.to_string_lossy().into_owned() });
+        }
         let lease = engine
             .lease(Path::new(path), password)
             .map_err(|e| DocumentHostError::Failed(e.to_string()))?;
@@ -67,6 +80,8 @@ fn answer(
 ) -> Result<DocumentAnswer, DocumentHostError> {
     let text = |e: romacs_documents::Error| DocumentHostError::Failed(e.to_string());
     Ok(match query {
+        DocumentQuery::Snapshot | DocumentQuery::Release(_) =>
+            return Err(DocumentHostError::Failed("Expected a page query".into())),
         DocumentQuery::Info => DocumentAnswer::Info { pages, title },
         DocumentQuery::Labels => DocumentAnswer::Labels(engine.labels(id).map_err(text)?),
         DocumentQuery::Outline => DocumentAnswer::Outline(

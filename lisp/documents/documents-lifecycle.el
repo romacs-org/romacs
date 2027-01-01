@@ -68,6 +68,50 @@
   "The background pages are shown on: the default face's, as (R G B)."
   (or (color-name-to-rgb (or (face-background 'default nil t) "gray50")) '(0.5 0.5 0.5)))
 
+;;;; Checked generations
+
+(defvar-local documents--generation nil "The generation this buffer displays.")
+(defvar documents--leases (make-hash-table :test 'eq :weakness 'key)
+  "Keep a worker lease while any consumer holds the generation's file.")
+
+(defun documents-generation ()
+  "The generation on view, or nil.  Keep it across related queries."
+  documents--generation)
+
+(defun documents--lease (file id)
+  "Hold engine lease ID until FILE becomes unreachable."
+  (let ((path (copy-sequence file)))
+    (puthash file (make-finalizer
+                   (lambda () (run-with-timer 0 nil #'romacs-document-query path nil (list 'release id))))
+             documents--leases)))
+
+(cl-defun documents-make-generation (file &key password paper sync cwd inputs origins)
+  "Capture and check PDF FILE, with PASSWORD if needed.
+PAPER is the canonical root or nil for a standalone PDF.  SYNC names
+an optional private sidecar owned by the producer.  CWD resolves its
+names.  INPUTS pairs paths with revisions and ORIGINS maps exported text.
+The returned plist owns its private :file.  Keep it while reading."
+  (pcase-let* ((source (expand-file-name file))
+               (copy (romacs-document-query source password '(snapshot)))
+               (path (plist-get copy :file))
+               (id (plist-get copy :id)))
+    (documents--lease path id)
+    (list :id id :paper paper :file path :sync sync :cwd (or cwd (file-name-directory source))
+          :inputs inputs :origins origins :made (current-time))))
+
+(put 'documents-make-generation 'romacs-lint-cost '(wait . "checks a PDF on a document worker"))
+
+(defun documents--pdf-p ()
+  "Whether the visited file is a PDF."
+  (and buffer-file-name (equal (downcase (or (file-name-extension buffer-file-name) "")) "pdf")))
+
+(defun documents--file ()
+  "The file backing this view, independent of the name it visits."
+  (or (plist-get documents--generation :file)
+      (and documents--id (not documents--pages) (documents--pdf-p)
+           (signal 'document-error '("The PDF is still opening")))
+      buffer-file-name))
+
 ;;;; Asking the engine
 
 (defun documents-query (query)
@@ -134,7 +178,7 @@ The width leaves a column for the line's end, which would truncate it."
 
 (defun documents--close ()
   "Let go of this buffer's view."
-  (setq documents--saved-place nil)
+  (setq documents--saved-place nil documents--generation nil)
   (when documents--id
     (setq documents--views (assq-delete-all documents--id documents--views))
     (romacs-surface-destroy documents--id))
@@ -160,7 +204,7 @@ The width leaves a column for the line's end, which would truncate it."
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (pcase type
-          ('ready (documents--ready (plist-get plist :pages)))
+          ('ready (documents--opened id plist))
           ('failed (documents--failed plist))
           ('moved (documents--moved plist))
           ('link (documents--follow plist))
@@ -168,6 +212,19 @@ The width leaves a column for the line's end, which would truncate it."
                      (message "%s" (substitute-command-keys "Selected: \\<documents-mode-map>\\[documents-copy] copies it"))))))))
 
 (define-key special-event-map [romacs-document] #'documents--event)
+
+(defun documents--opened (id plist)
+  "Claim the checked file in ID's PLIST while its native view holds it.
+The renderer is already drawing.  If we closed during the claim, let the
+unclaimed generation go without restoring the view."
+  (let* ((file (plist-get plist :file))
+         (buffer (current-buffer))
+         (generation (and file (documents-make-generation
+                                file :password documents--password
+                                :cwd (file-name-directory buffer-file-name)))))
+    (when (and (buffer-live-p buffer) (eql id documents--id))
+      (setq documents--generation generation)
+      (documents--ready (plist-get plist :pages)))))
 
 (defun documents--ready (pages)
   "The document is open, with PAGES pages: go where it was left."

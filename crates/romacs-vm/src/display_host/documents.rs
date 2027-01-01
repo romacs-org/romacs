@@ -13,7 +13,10 @@ impl Vm {
         let ty = self.intern(event.kind());
         let mut items = Vec::with_capacity(4);
         match event {
-            DocumentEvent::Ready { pages } => items.push((":pages", Value::expect_fixnum(*pages))),
+            DocumentEvent::Ready { pages, file } => {
+                items.push((":pages", Value::expect_fixnum(*pages)));
+                if let Some(file) = file { items.push((":file", self.event_text(file))); }
+            }
             DocumentEvent::Failed { error, password } => {
                 items.push((":error", self.event_text(error)));
                 items.push((":password", Value::from_bool(*password)));

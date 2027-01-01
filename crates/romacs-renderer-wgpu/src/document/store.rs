@@ -55,6 +55,8 @@ pub trait Pending: Send {
 /// engine threads; `link_at` and `select` may wait, and are made off the
 /// render thread.
 pub trait PageSource: Send + Sync {
+    /// The checked file for Lisp to claim when an initial PDF view opens.
+    fn snapshot(&self) -> Option<String> { None }
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending>;
     fn link_at(&self, page: u32, x: f32, y: f32) -> Option<DocumentEvent>;
     /// Extract the selected text and highlight rectangles between `from` and `to`.
@@ -489,13 +491,14 @@ impl DocumentStore {
         let Some(doc) = self.docs.get_mut(&id) else { return };
         match opened {
             Ok(Opening { source, pages, first_page }) => {
+                let file = source.snapshot();
                 doc.source = Some(source);
                 doc.sizes = vec![first_page; pages as usize];
                 doc.relayout();
                 if let Some((page, y, center)) = doc.goal {
                     doc.goto(page, y, center);
                 }
-                self.events.push((id, DocumentEvent::Ready { pages }));
+                self.events.push((id, DocumentEvent::Ready { pages, file }));
             }
             Err((error, password)) => {
                 doc.failed = true;

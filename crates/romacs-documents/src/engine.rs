@@ -25,6 +25,7 @@ struct Pool {
     shared: Arc<Shared>,
     workers: usize,
     started: Once,
+    reap: Once,
 }
 
 impl Drop for Pool {
@@ -76,12 +77,21 @@ impl Engine {
             shared: Arc::default(),
             workers: workers.max(1),
             started: Once::new(),
+            reap: Once::new(),
         }))
     }
 
-    fn submit(&self, lane: Lane, doc: Option<DocId>, job: Job) {
+    fn submit(&self, lane: Lane, doc: Option<DocId>, mut job: Job) {
         let pool = &self.0;
         pool.started.call_once(|| spawn_workers(&pool.shared, pool.workers));
+        if let Some(info) = doc.and_then(|id| pool.shared.registry.hold_artifact(id)) {
+            let lease = Lease { engine: self.clone(), info };
+            let work = job.work;
+            job.work = Box::new(move |handles| {
+                let _lease = lease;
+                work(handles);
+            });
+        }
         pool.shared.push(lane, doc, job);
     }
 
@@ -126,7 +136,7 @@ impl Engine {
         self.doc_query(id, move |doc| f(&mupdf_doc::load_page(doc, page)?))
     }
 
-    fn entry(&self, id: DocId) -> Result<Arc<Entry>, Error> {
+    pub(crate) fn entry(&self, id: DocId) -> Result<Arc<Entry>, Error> {
         self.0.shared.registry.entry(id)
     }
 
@@ -148,20 +158,49 @@ impl Engine {
         Ok(Lease { engine: self.clone(), info })
     }
 
-    fn acquire(&self, path: &Path, password: Option<&str>, hold: Hold) -> Result<DocInfo, Error> {
+    pub(crate) fn existing_snapshot(&self, path: &Path, password: Option<&str>) -> Option<Lease> {
+        let source = Self::source(path, password);
+        let info = self.0.shared.registry.find(&source, Hold::Lease)?;
+        let lease = Lease { engine: self.clone(), info };
+        self.entry(lease.info.id).ok()?.artifact.get()?;
+        Some(lease)
+    }
+
+    fn source(path: &Path, password: Option<&str>) -> Source {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let revision = std::fs::metadata(&path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
-        let source = Source {
+        Source {
             path,
             revision,
             password: password.map(str::to_owned),
-        };
+        }
+    }
+
+    fn acquire(&self, path: &Path, password: Option<&str>, hold: Hold) -> Result<DocInfo, Error> {
+        let source = Self::source(path, password);
         let registry = &self.0.shared.registry;
         if let Some(info) = registry.find(&source, hold) {
             return Ok(info);
         }
         let summary = catch_panic(|| mupdf_doc::summary(&mupdf_doc::open(&source)?))?;
         Ok(registry.register(source, summary, hold).0)
+    }
+
+    pub(crate) fn reap_once(&self, dir: &Path) {
+        self.0.reap.call_once(|| { let _ = crate::artifact::reap(dir); });
+    }
+
+    pub(crate) fn pin_snapshot(&self, source: &Source) {
+        self.0.shared.registry.find(source, Hold::Lease);
+    }
+
+    /// Relinquish the generation's lease, leaving views and questions intact.
+    pub fn release_snapshot(&self, id: DocId, path: &Path) {
+        if let Ok(entry) = self.entry(id)
+            && entry.source.path == path && entry.artifact.get().is_some_and(crate::artifact::Artifact::release)
+        {
+            self.release(id);
+        }
     }
 
     fn release(&self, id: DocId) {

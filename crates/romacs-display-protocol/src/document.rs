@@ -65,8 +65,8 @@ pub struct DocumentPlace {
 /// What the render thread reports about one document view.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentEvent {
-    /// Open: its page count.
-    Ready { pages: u32 },
+    /// Page count and, on initial PDF open, the private file the view holds.
+    Ready { pages: u32, file: Option<String> },
     /// Could not be opened. Terminal. `password` when it needs one.
     Failed { error: String, password: bool },
     /// The view moved or answered a jump, even one to the same place.
@@ -95,6 +95,10 @@ impl DocumentEvent {
 /// showing it (text for agents, the outline, search).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentQuery {
+    /// Capture a stable private PDF on a worker.
+    Snapshot,
+    /// Drop only the matching snapshot's generation lease.
+    Release(u64),
     /// Its page count and title.
     Info,
     /// Every page's label, in order.
@@ -127,6 +131,7 @@ pub enum LinkTarget {
 /// The engine's answer to a [`DocumentQuery`], in the same order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocumentAnswer {
+    Snapshot { id: u64, file: String },
     Info { pages: u32, title: Option<String> },
     Labels(Vec<Option<String>>),
     /// (LEVEL TITLE PAGE) each.

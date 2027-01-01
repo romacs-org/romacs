@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+mod artifact;
 mod engine;
 mod error;
 mod geometry;

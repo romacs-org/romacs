@@ -72,8 +72,8 @@ impl Handles {
     /// This worker's handle on `id`, opened now if it has none.
     pub(crate) fn document(&mut self, id: DocId) -> Result<&Document, Error> {
         if !self.docs.contains_key(&id) {
-            let source = self.registry.entry(id)?.source.clone();
-            self.docs.insert(id, mupdf_doc::open(&source)?);
+            let entry = self.registry.entry(id)?;
+            self.docs.insert(id, mupdf_doc::open(&entry.source)?);
         }
         self.docs.get(&id).ok_or(Error::NotOpen(id))
     }

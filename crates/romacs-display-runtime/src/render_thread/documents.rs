@@ -28,6 +28,7 @@ const ENGINE_POLL: std::time::Duration = std::time::Duration::from_millis(8);
 struct Source {
     engine: &'static Engine,
     lease: Lease,
+    file: Option<PathBuf>,
 }
 
 impl Source {
@@ -45,6 +46,10 @@ impl Pending for Job {
 }
 
 impl PageSource for Source {
+    fn snapshot(&self) -> Option<String> {
+        self.file.as_ref().map(|file| file.to_string_lossy().into_owned())
+    }
+
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending> {
         let priority = if ahead { Priority::Ahead } else { Priority::Visible };
         let job = RenderJob { doc: self.doc(), page: key.page, width: key.width, rect: None, invert: key.invert, priority };
@@ -81,9 +86,9 @@ fn needs_password(error: &romacs_documents::Error) -> bool {
 /// size, or why not. Every page's size is asked for later, by the store.
 fn open(path: &std::path::Path, password: Option<&str>) -> Opened {
     let engine = Engine::global();
-    let lease = engine.lease(path, password).map_err(|e| (e.to_string(), needs_password(&e)))?;
+    let (lease, file) = engine.view(path, password).map_err(|e| (e.to_string(), needs_password(&e)))?;
     let (pages, first_page) = (lease.info().pages, lease.info().first_page);
-    Ok(Opening { source: Arc::new(Source { engine, lease }), pages, first_page })
+    Ok(Opening { source: Arc::new(Source { engine, lease, file }), pages, first_page })
 }
 
 /// RENDERER as the store's GPU, borrowed apart from the store.
