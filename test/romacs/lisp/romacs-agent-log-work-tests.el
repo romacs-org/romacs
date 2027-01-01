@@ -583,5 +583,117 @@
     (should (ends "commentary"))
     (should-not (ends "final_answer"))))
 
+;; Defect: a Write overwriting an existing file reported every written line
+;; as added and zero deleted (e.g. "+36 −0" when shrinking a 73-line file).
+(ert-deftest romacs-agent-log-tally-write-counts-only-create-and-append ()
+  (require 'romacs-agent-agy-tools)
+  (cl-flet ((entry (input output &optional prior)
+              (let ((tally (or prior (romacs-agent-log-tally-make))))
+                (romacs-agent-log-tally-call tally input output)
+                tally))
+            (file-of (tally path)
+              (seq-find (lambda (f) (equal (plist-get f :file) path))
+                        (romacs-agent-log-tally-files tally)))
+            (row-text (tally path)
+              (substring-no-properties
+               (car (seq-filter (lambda (r) (equal (get-text-property 0 'romacs-agent-log-outcome r)
+                                                   (cons 'file path)))
+                                (romacs-agent-log-tally-rows tally "/w/"))))))
+    ;; Agy: Overwrite says "Created file." too; it must not invent +N −0.
+    (let* ((over (cadr (romacs-agent--agy-tool
+                        (romacs-agent-log-tests--input
+                         "title" "write_file"
+                         "rawInput" (romacs-agent-log-tests--input
+                                     "Path" "/w/a.el" "Content" "1\n2\n" "Overwrite" t)))))
+           (app (cadr (romacs-agent--agy-tool
+                       (romacs-agent-log-tests--input
+                        "title" "write_file"
+                        "rawInput" (romacs-agent-log-tests--input
+                                    "Path" "/w/b.el" "Content" "1\n2\n" "Append" t)))))
+           (mk (cadr (romacs-agent--agy-tool
+                      (romacs-agent-log-tests--input
+                       "title" "write_file"
+                       "rawInput" (romacs-agent-log-tests--input
+                                   "Path" "/w/new.el" "Content" "1\n2\n")))))
+           (tally (entry over "Created file.")))
+      (should (equal (plist-get (file-of tally "/w/a.el") :status) 'modified))
+      (should-not (plist-get (file-of tally "/w/a.el") :added))
+      (should-not (plist-get (file-of tally "/w/a.el") :deleted))
+      (should-not (romacs-agent-log-tally-counts tally))
+      (should (equal (row-text tally "/w/a.el") "M a.el"))
+      ;; Empty output does not prove creation either.
+      (let ((empty (entry mk "")))
+        (should (equal (plist-get (file-of empty "/w/new.el") :status) 'modified))
+        (should-not (plist-get (file-of empty "/w/new.el") :added)))
+      ;; Append genuinely adds lines with 0 deletions.
+      (let ((at (entry app "Created file.")))
+        (should (equal (plist-get (file-of at "/w/b.el") :status) 'modified))
+        (should (= (plist-get (file-of at "/w/b.el") :added) 2))
+        (should (= (plist-get (file-of at "/w/b.el") :deleted) 0)))
+      ;; Create genuinely adds lines with 0 deletions.
+      (let ((ct (entry mk "Created file.")))
+        (should (equal (plist-get (file-of ct "/w/new.el") :status) 'added))
+        (should (= (plist-get (file-of ct "/w/new.el") :added) 2))
+        (should (= (plist-get (file-of ct "/w/new.el") :deleted) 0)))
+      ;; Live Agy ACP sends rawOutput {} and a type=diff content entry, with
+      ;; oldText only on overwrite.
+      (let* ((diff-new (cadr (romacs-agent--agy-tool
+                              (romacs-agent-log-tests--input
+                               "title" "write_file"
+                               "rawInput" (romacs-agent-log-tests--input
+                                           "Path" "/w/new.el" "Content" "1\n2\n")
+                               "content" (vector (romacs-agent-log-tests--input
+                                                  "type" "diff" "newText" "1\n2\n"))))))
+             (diff-old (cadr (romacs-agent--agy-tool
+                              (romacs-agent-log-tests--input
+                               "title" "write_file"
+                               "rawInput" (romacs-agent-log-tests--input
+                                           "Path" "/w/a.el" "Content" "1\n2\n")
+                               "content" (vector (romacs-agent-log-tests--input
+                                                  "type" "diff" "oldText" "old\n" "newText" "1\n2\n"))))))
+             (ct (entry diff-new "{}"))
+             (ot (entry diff-old "{}")))
+        (should (equal (plist-get (file-of ct "/w/new.el") :status) 'added))
+        (should (= (plist-get (file-of ct "/w/new.el") :added) 2))
+        (should (= (plist-get (file-of ct "/w/new.el") :deleted) 0))
+        (should (equal (plist-get (file-of ot "/w/a.el") :status) 'modified))
+        (should-not (plist-get (file-of ot "/w/a.el") :added))
+        (should (equal (row-text ot "/w/a.el") "M a.el"))))
+    ;; Claude: created vs updated.
+    (let* ((write (romacs-agent-log-tests--input "file_path" "/w/c.el" "content" "x\ny\n"))
+           (created (entry write "File created successfully at: /w/c.el"))
+           (updated (entry write "The file /w/c.el has been updated successfully.")))
+      (should (equal (plist-get (file-of created "/w/c.el") :status) 'added))
+      (should (= (plist-get (file-of created "/w/c.el") :added) 2))
+      (should (equal (plist-get (file-of updated "/w/c.el") :status) 'modified))
+      (should-not (plist-get (file-of updated "/w/c.el") :added))
+      (should (equal (row-text updated "/w/c.el") "M c.el")))
+    ;; Overwriting a file after editing it clears its counts; editing another
+    ;; keeps the other file's counts while leaving the turn total unknown.
+    (let* ((tally (entry (romacs-agent-log-tests--input
+                          "file_path" "/w/c.el" "old_string" "1\n2\n" "new_string" "1\n")
+                         "ok"))
+           (tally (entry (romacs-agent-log-tests--input
+                          "file_path" "/w/d.el" "old_string" "1\n" "new_string" "1\n2\n")
+                         "ok" tally)))
+      (entry (romacs-agent-log-tests--input "file_path" "/w/c.el" "content" "z\n")
+             "The file /w/c.el has been updated successfully." tally)
+      (should-not (plist-get (file-of tally "/w/c.el") :added))
+      (should (= (plist-get (file-of tally "/w/d.el") :added) 2))
+      (should (= (plist-get (file-of tally "/w/d.el") :deleted) 1))
+      (should-not (romacs-agent-log-tally-counts tally)))
+    ;; Codex: unified diff keeps exact counts for add and update.
+    (let* ((changes (vector (romacs-agent-log-tests--input
+                             "path" "/w/x.el" "diff" "+a\n-b\n-c\n"
+                             "kind" (romacs-agent-log-tests--input "type" "update"))
+                            (romacs-agent-log-tests--input
+                             "path" "/w/y.el" "diff" "+1\n+2\n"
+                             "kind" (romacs-agent-log-tests--input "type" "add"))))
+           (tally (entry (romacs-agent-log-tests--input "changes" changes) "ok")))
+      (should (= (plist-get (file-of tally "/w/x.el") :added) 1))
+      (should (= (plist-get (file-of tally "/w/x.el") :deleted) 2))
+      (should (equal (plist-get (file-of tally "/w/y.el") :status) 'added))
+      (should (= (plist-get (file-of tally "/w/y.el") :added) 2)))))
+
 (provide 'romacs-agent-log-work-tests)
 ;;; romacs-agent-log-work-tests.el ends here
