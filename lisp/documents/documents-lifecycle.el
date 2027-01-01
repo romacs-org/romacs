@@ -644,20 +644,40 @@ Notes remain with the digest of the PDF on which they were made."
   (when hits
     (documents--goto-page (caar hits) (nth 1 (cadar hits)) t)))
 
-(defun documents-keep-note (page &rest note)
-  "Keep NOTE on PAGE, `documents-store-add-note''s keywords: its id."
-  (let ((generation documents--generation))
+(defun documents-note-target (page)
+  "Identify PAGE and its edition before asking the user for a note.
+Pass the result to `documents-keep-note' even if a rebuild intervenes."
+  (let ((generation (documents--ensure-view)))
     (documents--identify)
     (let ((identity documents--identity) (label (documents-label page)) (title (documents--title)))
       (documents--check generation)
       (unless (documents--holds-p generation)
         (signal 'document-error '("The document changed on disk, reload before saving a note")))
       (documents-store-know identity buffer-file-name title)
-      (prog1 (apply #'documents-store-add-note identity page :label label note)
+      (list generation identity page label))))
+
+(defun documents-keep-note (page &rest note)
+  "Keep NOTE on PAGE, returning its id.
+PAGE is a physical page number or the result of `documents-note-target'
+taken before a prompt.  NOTE takes `documents-store-add-note' keywords."
+  (pcase-let* ((`(,generation ,identity ,number ,label)
+                (if (integerp page) (documents-note-target page) page))
+               (id (condition-case err
+                       (apply #'documents-store-add-note identity number :label label note)
+                     ((error quit)
+                      (if-let* ((text (plist-get note :note))
+                                ((not (plist-get note :author))))
+                          (progn (kill-new text)
+                                 (user-error "Note not saved (%s). Text is in the kill ring"
+                                             (error-message-string err)))
+                        (signal (car err) (cdr err)))))))
+    (if (eq generation documents--generation)
         (let ((notes (documents-store-notes identity)))
           (when (eq generation documents--generation)
             (setq documents--notes notes)
-            (documents--paint-marks)))))))
+            (documents--paint-marks)))
+      (message "The PDF was rebuilt. Your note stays with the earlier version."))
+    id))
 
 (defun documents-kept-notes ()
   "The document's notes, read once.
@@ -677,6 +697,10 @@ Each is (:id :page :label :quote :note :areas :author)."
   "Stop the search, and drop the marks and the selection."
   (interactive)
   (documents--discard "cancelled")
+  (documents--clear-marks))
+
+(defun documents--clear-marks ()
+  "Clear the search and selection without cancelling a staged reload."
   (setq documents--seeking nil documents--marks nil documents--selection nil)
   (when documents--id (romacs-document--unselect documents--id))
   (documents--paint-marks))

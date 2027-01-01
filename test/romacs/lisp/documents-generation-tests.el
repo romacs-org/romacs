@@ -358,6 +358,36 @@
               (should-not painted)))
         (kill-buffer buffer)))))
 
+(ert-deftest documents-note-rechecks-the-edition-after-reading-the-store-and-label ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file))
+          (notes (symbol-function 'documents-store-notes))
+          (label (symbol-function 'documents-label)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (let ((id (documents-store-identity file)))
+              (cl-letf (((symbol-function 'documents-store-notes)
+                         (lambda (identity)
+                           (prog1 (funcall notes identity)
+                             (setq documents--generation (documents--public file))))))
+                (should-error (documents-keep-note 1 :note "during identification") :type 'document-error)
+                (should-not documents--identity))
+              (documents--identify)
+              (cl-letf (((symbol-function 'documents-label)
+                         (lambda (page)
+                           (prog1 (funcall label page)
+                             (setq documents--generation (documents--public file))))))
+                (should-error (documents-keep-note 1 :note "after identification") :type 'document-error))
+              (should-not (documents-store-notes id))))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-a-failed-public-read-follows-the-clone-until-close ()
+  (documents-tests--pin-during file 'text nil (delete-file file)
+    (let ((reader (documents-reader file)))
+      (should (string-search "First page" (documents-query-file reader '(text 1))))
+      (kill-buffer buffer)
+      (should-error (documents-check-reader reader) :type 'document-error))))
+
 (ert-deftest documents-a-survivor-of-the-kill-hook-reads-a-fresh-edition ()
   (documents-tests--with-pdf file
     (let ((buffer (find-file-noselect file)))
@@ -371,6 +401,28 @@
             (should (equal "new" (plist-get (car (documents-store-notes (documents-store-identity file))) :note))))
         (kill-buffer buffer)))))
 
+(ert-deftest documents-a-rebuild-during-the-note-prompt-keeps-the-original-passage ()
+  (require 'documents-notes)
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file))
+          (id (documents-store-identity file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq documents--selection '(:page 2 :text "kidney" :rects ((1 2 3 4))))
+            (cl-letf (((symbol-function 'read-string)
+                       (lambda (&rest _)
+                         (documents-tests--pdf file t)
+                         (revert-buffer t t)
+                         (setq documents--selection '(:page 1 :text "new"))
+                         "my note")))
+              (call-interactively #'documents-add-note))
+            (should (equal (plist-get documents--selection :text) "new"))
+            (let ((note (car (documents-store-notes id))))
+              (should (equal (list 2 "kidney" '((1 2 3 4)) "my note")
+                             (mapcar (lambda (key) (plist-get note key)) '(:page :quote :areas :note))))
+              (should-not (documents-kept-notes))))
+        (kill-buffer buffer)))))
+
 (ert-deftest documents-saving-a-copy-rechecks-after-overwrite-confirmation ()
   (documents-tests--with-pdf file
     (let ((buffer (find-file-noselect file)) (target (concat file ".saved")))
@@ -381,6 +433,19 @@
                        (lambda (&rest _) (documents-tests--pdf file t) (revert-buffer t t) t)))
               (should-error (documents-save-copy target) :type 'document-error))
             (should (equal "original" (with-temp-buffer (insert-file-contents target) (buffer-string)))))
+        (kill-buffer buffer)))))
+
+(ert-deftest documents-unsaved-note-text-survives-a-store-error ()
+  (require 'documents-notes)
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)) (kill-ring nil))
+      (unwind-protect
+          (with-current-buffer buffer
+            (cl-letf (((symbol-function 'documents-store-add-note)
+                       (lambda (&rest _) (error "Database locked"))))
+              (should-error (documents-add-note "typed here") :type 'user-error))
+            (should (equal "typed here" (car kill-ring)))
+            (should-not (documents-store-notes (documents-store-identity file))))
         (kill-buffer buffer)))))
 
 ;;; documents-generation-tests.el ends here

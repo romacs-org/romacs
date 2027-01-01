@@ -19,8 +19,9 @@
 (declare-function documents-current-page "documents" ())
 (declare-function documents-kept-notes "documents" ())
 (declare-function documents-goto-page "documents" (page &optional y center))
+(declare-function documents-note-target "documents-lifecycle" (page))
 (declare-function documents-keep-note "documents" (page &rest note))
-(declare-function documents-cancel "documents" ())
+(declare-function documents--clear-marks "documents-lifecycle" ())
 (declare-function documents--follow "documents" (plist))
 (defvar documents--selection)
 
@@ -57,16 +58,17 @@
     (documents--follow (cdr (assoc chosen links)))))
 
 ;;;###autoload
-(defun documents-add-note (note)
+(defun documents-add-note (&optional note)
   "Keep NOTE on the text selected with the pointer, or on the page."
-  (interactive "sNote: " documents-mode)
-  (let ((selection documents--selection))
+  (interactive nil documents-mode)
+  (let* ((selection documents--selection)
+         (target (documents-note-target (or (plist-get selection :page) (documents-current-page))))
+         (note (or note (read-string "Note: "))))
     (when (and (not selection) (string-blank-p note))
       (user-error "Write a note or select a passage first"))
-    (documents-keep-note (or (plist-get selection :page) (documents-current-page))
-                         :quote (plist-get selection :text) :areas (plist-get selection :rects)
+    (documents-keep-note target :quote (plist-get selection :text) :areas (plist-get selection :rects)
                          :note (unless (string-blank-p note) note))
-    (documents-cancel)))
+    (when (eq selection documents--selection) (documents--clear-marks))))
 
 ;;;###autoload
 (defun documents-goto-note ()

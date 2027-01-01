@@ -32,7 +32,7 @@
 (declare-function documents-copy "documents-notes" ())
 (declare-function documents-page-text "documents-notes" ())
 (declare-function documents-follow-link "documents-notes" ())
-(declare-function documents-add-note "documents-notes" (note))
+(declare-function documents-add-note "documents-notes" (&optional note))
 (declare-function documents-goto-note "documents-notes" ())
 (declare-function documents-point-to-register "documents-places" (register))
 (define-error 'document-error "Document error")
