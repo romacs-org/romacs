@@ -11,7 +11,9 @@
 (require 'json)
 (require 'seq)
 
-(declare-function romacs--references-sync "crates/romacs-vm/src/prims/references.rs" (file buffer mode &optional coding))
+(declare-function romacs--references-state "crates/romacs-vm/src/prims/references.rs" (file buffer))
+(declare-function romacs--references-read "crates/romacs-vm/src/prims/references.rs" (file asked buffer coding stamp mode))
+(declare-function romacs--references-decoded "crates/romacs-vm/src/prims/references.rs" (file asked stamp text &optional fallback background))
 (declare-function romacs--references-trim "crates/romacs-vm/src/prims/references.rs" (bytes idle))
 (declare-function romacs--references-source "crates/romacs-vm/src/prims/references.rs" (file revision &optional damaged))
 (declare-function romacs--references-page "crates/romacs-vm/src/prims/references.rs" (file revision start query))
@@ -112,52 +114,76 @@
     (sxhash-equal (list (file-attribute-file-identifier a) (file-attribute-size a)
                         (file-attribute-modification-time a) (file-attribute-status-change-time a)))))
 
-(defun references--read (path mode handler cache)
-  (let* ((refresh (memq mode '(read refresh)))
-         (alias (if (or handler (not refresh)) (car cache)
-                  (setcar cache (abbreviate-file-name (file-truename path)))))
-         (buffer (or (get-file-buffer path) (get-truename-buffer path)
-                     (and alias (not (equal alias path)) (get-truename-buffer alias))))
-         (coding (or coding-system-for-read
-                     (let ((cs (car-safe (find-operation-coding-system 'insert-file-contents path nil))))
-                       (unless (eq cs 'undecided) cs))))
-         (before (and handler refresh (references--attributes path)))
-         (state (romacs--references-sync
-                 path buffer (cond (before 'handler) (refresh 'refresh) (t 'poll))
-                 (or before (and coding (sxhash-equal coding))))))
-    (if (not (plist-get state :decode)) state
-      (let (finished)
-        (unwind-protect
-            (setq finished (references--decode path before coding))
-          (unless finished
-            (romacs--references-sync path "Bibliography read interrupted" 'failed)))))))
+;; Reserve the order before a handler, truename walk or read can yield.
+;; Evicting a file must never reset its request order.
+(defvar references--request 0)
 
-(defun references--decode (path before coding)
-  (with-temp-buffer
-    (insert-file-contents path)
-    (when (and before (not (equal before (references--attributes path))))
-      (error "Bibliography changed during read"))
-    ;; Flag unmarked Latin-1 fallback, including JabRef's % Encoding:.
-    (romacs--references-sync
-     path (current-buffer) 'decoded
-     (and (eq (coding-system-base last-coding-system-used) 'iso-latin-1)
-          (not coding) (not (looking-at-p ".*-\\*-.*coding:.*-\\*-"))))))
+(defun references--cached (path)
+  (or (gethash path references--cache)
+      (puthash path (list nil) references--cache)))
+
+(defun references--buffer (path refresh)
+  (let* ((cache (references--cached path))
+         (alias (if refresh (setcar cache (abbreviate-file-name (file-truename path)))
+                  (car cache))))
+    (or (get-file-buffer path) (get-truename-buffer path)
+        (and alias (not (equal alias path)) (get-truename-buffer alias)))))
+
+(defun references--decode (path asked stamp coding background)
+  (condition-case err
+      (let ((before (references--attributes path)))
+        (with-temp-buffer
+          (insert-file-contents path)
+          (unless (equal before (references--attributes path))
+            (error "Bibliography changed during read"))
+          ;; Flag unmarked Latin-1 fallback, including JabRef's % Encoding:.
+          (romacs--references-decoded
+           path asked stamp (current-buffer)
+           (and (eq (coding-system-base last-coding-system-used) 'iso-latin-1)
+                (not coding) (not (looking-at-p ".*-\\*-.*coding:.*-\\*-")))
+           background)))
+    (error (romacs--references-decoded path asked nil (error-message-string err)))))
+
+(defun references--read (path mode handler)
+  "Check PATH explicitly, or advance one passive read in MODE poll or refresh."
+  (let ((asked (cl-incf references--request)))
+    (condition-case err
+        (let* ((coding (or coding-system-for-read
+                           (let ((cs (car-safe (find-operation-coding-system 'insert-file-contents path nil))))
+                             (unless (eq cs 'undecided) cs))))
+               (id (and coding (sxhash-equal coding)))
+               (stamp (and handler (references--attributes path)))
+               (buffer (references--buffer path (not (or handler (eq mode 'poll)))))
+               (answer (romacs--references-read path asked buffer id stamp mode)))
+          (cond ((consp answer) (references--decode path (car answer) (cdr answer) coding mode))
+                ((eq answer t) (references--read path mode handler))
+                (t answer)))
+      (error (romacs--references-decoded path asked nil (error-message-string err))))))
 
 (defun references--source (file mode)
   (let* ((handler (find-file-name-handler file 'insert-file-contents))
-         (path (if handler file (expand-file-name file)))
-         (cache (or (gethash path references--cache)
-                    (puthash path (list nil) references--cache)))
-         (observe (or (eq mode 'cached) (and handler (not (memq mode '(read await))))))
-         (state (if observe (romacs--references-sync path (unless handler (get-file-buffer path)) nil)
-                  (condition-case err (references--read path mode handler cache)
-                    (error (romacs--references-sync path (error-message-string err) 'failed))))))
-    (when (and handler observe)
-      (plist-put state :pending nil)
-      (when (and (zerop (plist-get state :revision)) (not (plist-get state :error)))
-        (setq state (plist-put state :unread t))))
+         (path (if handler file (expand-file-name file))))
+    (cons path (unless (or (eq mode 'cached) (and handler mode))
+                 (references--read path mode handler)))))
+
+(defun references--published (source mode)
+  "Collect SOURCE after all files have had their turn to wait."
+  (let* ((path (car source))
+         (handler (find-file-name-handler path 'insert-file-contents))
+         (buffer (unless handler (if (eq mode 'cached) (get-file-buffer path)
+                                   (references--buffer path nil))))
+         (state (romacs--references-state path buffer)))
+    ;; A draft changed during a wait. Read it and collect the whole
+    ;; list again so a later publication cannot invalidate an earlier one.
+    (when (and (not mode) (not handler) (not (cdr source)) (plist-get state :changed))
+      (setcdr source (references--read path nil nil))
+      (throw 'references--changed nil))
+    (unless mode (plist-put state :error (cdr source)))
+    (when (or handler (not mode)) (plist-put state :pending nil))
+    (when (and handler (zerop (plist-get state :revision)) (not (plist-get state :error)))
+      (setq state (plist-put state :unread t)))
     (cons path (if (string-suffix-p ".json" path)
-                   (references--json-source path state cache)
+                   (references--json-source path state (references--cached path))
                  state))))
 
 (defun references-pending-p (sources)
@@ -168,15 +194,12 @@
   "Return revisioned SOURCES for FILES in order.
 MODE cached inspects published text, refresh starts checks and poll
 takes ready answers.  Only an explicit call (nil MODE) waits or uses
-file name handlers.  Recheck unsaved buffers after each wait."
-  (let ((sources (mapcar (lambda (file) (references--source file (or mode 'read))) files)))
-    (unless mode
-      (let ((deadline (+ (float-time) 10)) (delay 0.002))
-        (while (references-pending-p sources)
-          (when (> (float-time) deadline) (error "Bibliography read timed out"))
-          (sleep-for delay)
-          (setq delay (min 0.016 (* 2 delay))
-                sources (mapcar (lambda (file) (references--source file 'await)) files)))))
+file name handlers.  Its text is as new as the call, or has :error."
+  (let* ((reads (mapcar (lambda (file) (references--source file mode)) files))
+         sources)
+    (while (and reads (not sources))
+      (setq sources (catch 'references--changed
+                      (mapcar (lambda (read) (references--published read mode)) reads))))
     (unless (or (eq mode 'cached) (references-pending-p sources))
       (references--trim (* 32 1024 1024) 60))
     sources))
@@ -239,15 +262,15 @@ String keys use Org precedence, last file and last definition first."
       (romacs--references-page (car source) (plist-get state :revision) start text))))
 
 (defun references-prepare (sources)
-  "Prepare native completion over SOURCES, yielding until indexing finishes."
-  (let ((waiting sources))
-    (while waiting
-      (setq waiting (seq-remove (lambda (s)
-                                  (or (plist-member (cdr s) :json)
-                                      (romacs--references-prepare (car s) (plist-get (cdr s) :revision))))
-                                waiting))
-      (when waiting (sleep-for 0.005))))
-  (references-revisions sources))
+  "Prepare native completion over SOURCES, yielding until indexing finishes.
+Return them as published then: another reader may have read a file again."
+  (while (seq-remove (lambda (s)
+                       (or (plist-member (cdr s) :json)
+                           (romacs--references-prepare (car s) (plist-get (cdr s) :revision))))
+                     sources)
+    (sleep-for 0.005)
+    (setq sources (references-open (mapcar #'car sources) 'cached)))
+  sources)
 
 (defun references--rank (rows text &optional names table)
   (let* ((key (and (or (not table) (gethash text table))

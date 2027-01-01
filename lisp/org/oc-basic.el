@@ -833,7 +833,7 @@ Return chosen style as a string."
 
 (defun org-cite-basic--key-completion-table ()
   "Return a dynamic table of matching rows, including keys for tied titles."
-  (let ((revisions (references-prepare (org-cite-basic--sources))) input last matches)
+  (let ((revisions (references-revisions (references-prepare (org-cite-basic--sources)))) input last matches)
     (when revisions
       (lambda (text pred action)
         ;; Flex and substring send the input with their boundaries request.
@@ -859,9 +859,10 @@ Return chosen style as a string."
                      (seq-some (lambda (s) (references-lookup s key)) sources))
                 t
               (unless (equal request last)
-                (references-prepare sources)
-                (setq matches (mapcar #'org-cite-basic--candidate (references-matches sources query exact))
-                      last request))
+                (setq sources (references-prepare sources)
+                      revisions (references-revisions sources)
+                      matches (mapcar #'org-cite-basic--candidate (references-matches sources query exact))
+                      last (list query exact revisions)))
               (cond
                ((eq action t) (all-completions "" (org-cite-basic--annotate matches) pred))
                (action (complete-with-action action matches text pred))

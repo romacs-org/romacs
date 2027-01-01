@@ -6,11 +6,23 @@ pub(crate) use super::leaf::references::References;
 use romacs_core::fzf::{self, Corpus};
 use romacs_core::bib::{Bibliography, Entry};
 
-// MODE nil only observes the last publication. refresh checks the file,
-// poll collects its ticket. BUFFER is the visiting buffer or nil.
-defsubr! { name = "romacs--references-sync", gnu = "romacs:references", effect = Global,
-fn references_sync(cx, file: Value, buffer: Value, mode: Value; optional coding: Value) {
-    cx.reference_sync(file, buffer, mode, coding)
+// Observe the last publication without collecting or starting any work.
+defsubr! { name = "romacs--references-state", gnu = "romacs:references", effect = Global,
+fn references_state(cx, file: Value, buffer: Value) {
+    cx.reference_state(file, buffer)
+}}
+
+// MODE nil parks. Poll and refresh share one job without waiting.
+// Return nil, an error, a (request . stamp) to decode or t to retry after eviction.
+defsubr! { name = "romacs--references-read", gnu = "romacs:references", effect = Global,
+fn references_read(cx, file: Value, asked: Integer, buffer: Value, coding: Value, stamp: Value, mode: Value) -> Next {
+    cx.reference_read(file, asked.0, buffer, coding, stamp, mode)
+}}
+
+// Finish REQUEST with TEXT, a decoded buffer or an error message.
+defsubr! { name = "romacs--references-decoded", gnu = "romacs:references", effect = Global,
+fn references_decoded(cx, file: Value, asked: Integer, stamp: Value, text: Value; optional fallback: Value, background: Value) -> Next {
+    cx.reference_decoded(file, asked.0, stamp, text, fallback != Value::NIL, background != Value::NIL)
 }}
 
 // Return the files evicted so Lisp can discard their CSL tables too.

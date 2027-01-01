@@ -183,6 +183,9 @@
           (should (equal (get-text-property 12 'help-echo) "Bibliography pending"))
           (cl-letf (((symbol-function 'font-lock-flush)
                      (lambda (&rest _) (cl-incf flushes))))
+            (cancel-timer org-cite-basic--timer)
+            (org-cite-basic--refresh (current-buffer) 'refresh)
+            (should (timerp org-cite-basic--timer))
             (dotimes (_ 2)
               (cancel-timer org-cite-basic--timer)
               (references-open (list file))
@@ -570,26 +573,19 @@
             (should (equal "Ã¼" (alist-get 'title (references-entry files "k"))))))
       (delete-file file))))
 
-(ert-deftest references-read-during-decoding ()
-  (dolist (mode '(replace poll refresh))
-    (let* ((coding-system-for-write 'iso-8859-7)
-           (file (make-temp-file "refs-" nil ".bib" "% -*- coding: iso-8859-7 -*-\n@book{k,title={Ελλάδα}}"))
-           (files (list file)) (read-file (symbol-function 'insert-file-contents)) (reads 0))
-      (unwind-protect
-          (cl-letf (((symbol-function 'insert-file-contents)
-                     (lambda (&rest args)
-                       (prog1 (apply read-file args)
-                         (when (= (cl-incf reads) 1)
-                           (if (eq mode 'replace) (with-temp-file file (insert "@book{k,title={New}}"))
-                             (references-open files mode)))))))
-            (let ((source (car (references-open files))))
-              (if (eq mode 'replace)
-                  (progn (should (plist-get (cdr source) :error))
-                         (should-not (references-lookup source "k")))
-                (should-not (plist-get (cdr source) :error))
-                (should (equal "Ελλάδα" (alist-get 'title (references-lookup source "k"))))
-                (should (= reads 1)))))
-        (delete-file file)))))
+(ert-deftest references-save-during-decode-rejects-torn-read ()
+  (let* ((coding-system-for-write 'iso-8859-7)
+         (file (make-temp-file "refs-" nil ".bib" "% -*- coding: iso-8859-7 -*-\n@book{k,title={Ελλάδα}}"))
+         (read-file (symbol-function 'insert-file-contents)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'insert-file-contents)
+                   (lambda (&rest args)
+                     (prog1 (apply read-file args)
+                       (with-temp-file file (insert "@book{k,title={New}}"))))))
+          (let ((source (car (references-open (list file)))))
+            (should (plist-get (cdr source) :error))
+            (should-not (references-lookup source "k"))))
+      (delete-file file))))
 
 (ert-deftest references-trim-protects-recent-and-stops-at-budget ()
   (let* ((body "@book{k,title={A}}")
@@ -630,5 +626,84 @@
               (should (equal "exact" (plist-get (car matches) :key))))))
       (delete-file bib)
       (delete-file json))))
+
+(ert-deftest references-nested-reader-survives-older-result-or-quit ()
+  ;; The handler holds the first snapshot while the nested reader publishes.
+  (dolist (finish '(quit return))
+    (let* ((file (format "/remote:%s.bib" finish)) (files (list file))
+           (reads 0) inner
+           (handler (lambda (op &rest _)
+                      (pcase op
+                        ('file-attributes '(nil 1 1 1 nil 10 10 18 nil nil 1 2))
+                        ('insert-file-contents
+                         (if (= (cl-incf reads) 1)
+                             (progn
+                               (insert "@book{k,title={Old}}")
+                               (setq inner (references-entry files "k"))
+                               (when (eq finish 'quit) (signal 'quit nil)))
+                           (insert "@book{k,title={New}}"))
+                         (list file 20))
+                        ('get-file-buffer nil)
+                        (_ file))))
+           (file-name-handler-alist (cons (cons "\\`/remote:" handler) file-name-handler-alist))
+           (outer (condition-case nil (references-entry files "k") (quit 'quit))))
+      (should (equal "New" (alist-get 'title inner)))
+      (if (eq finish 'quit) (should (eq outer 'quit))
+        (should (equal "New" (alist-get 'title outer))))
+      (let ((state (car (references-open files 'cached))))
+        (should-not (plist-get (cdr state) :error))
+        (should (equal "New" (alist-get 'title (references-lookup state "k"))))))))
+
+(ert-deftest references-completion-follows-a-publisher-during-prepare ()
+  (let* ((file (make-temp-file "refs-" nil ".bib" "@book{old,title={Old}}"))
+         (org-cite-global-bibliography (list file))
+         (prepare (symbol-function 'romacs--references-prepare)) published)
+    (unwind-protect
+        (with-temp-buffer
+          (org-mode)
+          (references-open (list file))
+          (cl-letf (((symbol-function 'romacs--references-prepare)
+                     (lambda (&rest args)
+                       (prog1 (apply prepare args)
+                         (unless published
+                           (setq published t)
+                           (with-temp-file file (insert "@book{new,title={New}}"))
+                           (references-open (list file)))))))
+            (let ((table (org-cite-basic--key-completion-table)))
+              (should published)
+              (should (equal '("new") (mapcar #'org-cite-basic--choice (all-completions "" table)))))))
+      (delete-file file))))
+
+(ert-deftest references-explicit-read-sees-a-save-during-a-background-read ()
+  (let* ((file (make-temp-file "refs-" nil ".bib")) (files (list file)))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (dotimes (i 20000) (insert (format "@book{k%d,author={A},title={T%d}}\n" i i)))
+            (insert "@book{k,title={Old}}\n"))
+          (references-open files 'refresh)
+          (should (references-pending-p (references-open files 'cached)))
+          (write-region "@book{k,title={New}}\n" nil file t 'silent)
+          (should (equal "New" (alist-get 'title (references-entry files "k")))))
+      (delete-file file))))
+
+(ert-deftest references-edit-during-another-files-read ()
+  (let* ((file (make-temp-file "refs-" nil ".bib" "@book{k,title={Disk}}"))
+         (buffer (find-file-noselect file))
+         (remote "/remote:edit.bib")
+         (handler (lambda (op &rest _)
+                    (pcase op
+                      ('file-attributes '(nil 1 1 1 nil 10 10 18 nil nil 1 2))
+                      ('insert-file-contents
+                       (with-current-buffer buffer (erase-buffer) (insert "@book{k,title={Draft}}"))
+                       (insert "@book{x,title={Other}}") (list remote 22))
+                      ('get-file-buffer nil)
+                      (_ remote))))
+         (file-name-handler-alist (cons (cons "\\`/remote:" handler) file-name-handler-alist)))
+    (unwind-protect
+        (should (equal "Draft" (alist-get 'title (references-entry (list file remote) "k"))))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
 
 ;;; references-tests.el ends here

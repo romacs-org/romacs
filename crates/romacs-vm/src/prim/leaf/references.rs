@@ -1,9 +1,12 @@
-//! Readers share one outstanding read per file. A changed buffer takes
-//! precedence, and a fresh check never trusts a completed, abandoned ticket.
+//! An explicit reader parks on a read of its own (`job_wait.rs`), so no
+//! other reader can fail it or hand it older text. A slot holds what was
+//! published, newest request first, and one read for those who only look.
 use super::{Fault, Leaf, Out, Value};
+use super::job_wait::Parked;
+use crate::prim::{Next, Step};
 use crate::host;
 use crate::text::FrozenText;
-use crate::worker_jobs::{Ticket, Stop};
+use crate::worker_jobs::{JobTickets, Ticket, Stop};
 use romacs_core::bib::{Bibliography, Dialect};
 use std::collections::HashMap;
 use std::io;
@@ -16,19 +19,27 @@ use romacs_core::fzf::Corpus;
 #[derive(Default)]
 pub(crate) struct References {
     files: HashMap<PathBuf, Slot>,
+    // CELL(Plain): a read returns owned data and never carries Lisp values.
+    waits: JobTickets<Answer>,
 }
 
+/// What a text was read from: a buffer and its tick, or a file's stamp.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Buffer(u64, u64),
-    Handler(i64),
-    Disk { device: u64, inode: u64, size: u64, modified: (i64, i64), changed: (i64, i64), coding: Option<i64> },
+    File(i64),
 }
 
-fn stamp(path: &Path, coding: Option<i64>) -> io::Result<Source> {
+fn fixnum(value: &impl Hash) -> i64 {
+    let mut hash = DefaultHasher::new();
+    value.hash(&mut hash);
+    (hash.finish().cast_signed() & Value::MAX_FIXNUM).max(1)
+}
+
+fn stamp(path: &Path, coding: Option<i64>) -> io::Result<i64> {
     let m = host::metadata(path)?;
     if !m.file_type().is_file() { return Err(io::Error::other("Expected a regular bibliography file")); }
-    Ok(Source::Disk { device: m.dev(), inode: m.ino(), size: m.len(), modified: (m.mtime(), m.mtime_nsec()), changed: (m.ctime(), m.ctime_nsec()), coding })
+    Ok(fixnum(&(m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec(), coding)))
 }
 
 pub(crate) enum Content {
@@ -43,21 +54,38 @@ struct Edition {
     damaged: Vec<usize>,
 }
 
-type Answer = io::Result<Read>;
+pub(crate) struct Answer(io::Result<Read>);
 
 enum Read {
-    Same,
-    Decode(Source),
+    Same(i64),
+    Decode(i64),
     Ready(Source, Edition),
 }
 
-fn disk_bytes(path: &Path, previous: Option<Source>, coding: Option<i64>, load: impl FnOnce(&Path) -> io::Result<Vec<u8>>)
-    -> io::Result<Option<(Source, Vec<u8>)>> {
-    let source = stamp(path, coding)?;
-    if Some(source) == previous { return Ok(None); }
+/// What a read starts from.
+enum Input {
+    File { previous: Option<Source>, coding: Option<i64> },
+    Text { source: Source, text: FrozenText, fallback: bool },
+}
+
+impl Input {
+    fn read(self, path: &Path, stop: Stop<'_>) -> Answer {
+        Answer(match self {
+            Input::File { previous, coding } => read_disk(path, previous, coding, stop),
+            Input::Text { source, text, fallback } => buffer_text(&text, fallback, stop)
+                .and_then(|(text, damaged)| index(path, source, text, damaged, stop)),
+        })
+    }
+}
+
+impl Answer {
+    fn panicked() -> Self { Answer(Err(io::Error::other("Bibliography worker failed"))) }
+}
+
+fn disk_bytes(path: &Path, coding: Option<i64>, source: i64, load: impl FnOnce(&Path) -> io::Result<Vec<u8>>) -> io::Result<Vec<u8>> {
     let bytes = load(path)?;
     if source != stamp(path, coding)? { return Err(io::Error::other("Bibliography changed during read")); }
-    Ok(Some((source, bytes)))
+    Ok(bytes)
 }
 
 fn cancelled() -> io::Error { io::Error::other("Bibliography read cancelled") }
@@ -117,26 +145,27 @@ fn repair_utf8(bytes: &[u8], stop: Stop<'_>) -> io::Result<Option<(String, Vec<u
     Ok((bad == 0 || valid > bad).then_some((text, lines)))
 }
 
-fn read_disk(path: &Path, previous: Option<Source>, coding: Option<i64>, stop: Stop<'_>) -> Answer {
-    let Some((source, bytes)) = disk_bytes(path, previous, coding, |p| host::read_file(p))? else { return Ok(Read::Same) };
-    if coding.is_some() { return Ok(Read::Decode(source)); }
+fn read_disk(path: &Path, previous: Option<Source>, coding: Option<i64>, stop: Stop<'_>) -> io::Result<Read> {
+    let stamp = stamp(path, coding)?;
+    let source = Source::File(stamp);
+    if previous == Some(source) { return Ok(Read::Same(stamp)); }
+    let bytes = disk_bytes(path, coding, stamp, |p| host::read_file(p))?;
+    if coding.is_some() { return Ok(Read::Decode(stamp)); }
     let bytes = match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => return index(path, source, text, vec![], stop),
         Ok(text) => text.into_bytes(),
-        Err(e) if e.as_bytes().contains(&27) || coding_cookie(e.as_bytes()) => return Ok(Read::Decode(source)),
+        Err(e) if e.as_bytes().contains(&27) || coding_cookie(e.as_bytes()) => return Ok(Read::Decode(stamp)),
         Err(e) => e.into_bytes(),
     };
     match repair_utf8(&bytes, stop)? {
         Some((text, damaged)) => index(path, source, text, damaged, stop),
-        None => Ok(Read::Decode(source)),
+        None => Ok(Read::Decode(stamp)),
     }
 }
 
-fn index(path: &Path, source: Source, text: String, damaged: Vec<usize>, stop: Stop<'_>) -> Answer {
+fn index(path: &Path, source: Source, text: String, damaged: Vec<usize>, stop: Stop<'_>) -> io::Result<Read> {
     if stop() { return Err(cancelled()); }
-    let mut hash = DefaultHasher::new();
-    text.hash(&mut hash);
-    let revision = (hash.finish().cast_signed() & Value::MAX_FIXNUM).max(1);
+    let revision = fixnum(&text);
     let bytes = text.len();
     let content = match path.extension().and_then(|s| s.to_str()) {
         Some("json") => Content::Json(text),
@@ -158,88 +187,120 @@ enum Index {
     Ready(Arc<Corpus>),
 }
 
+struct Failure {
+    asked: i64,
+    text: String,
+    lines: Vec<usize>,
+}
+
+struct Background {
+    asked: i64,
+    wanted: Option<Source>,
+    // CELL(Plain)
+    ticket: Ticket<Answer>,
+}
+
 #[derive(Default)]
 struct Slot {
     touched: Option<std::time::Instant>,
+    /// What GOOD, or the malformed text that failed after it, was read from.
     source: Option<Source>,
     good: Option<Edition>,
+    /// When GOOD was asked for. Text asked for earlier never replaces it.
+    asked: i64,
     index: Index,
-    error: Option<String>,
-    broken: Vec<usize>,
-    decode: Option<Source>,
-    // CELL(Plain): a read returns owned data and never carries Lisp values.
-    pending: Option<(Option<Source>, Ticket<Answer>)>,
+    failure: Option<Failure>,
+    background: Option<Background>,
+}
+
+/// What a reader does with its answer.
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    /// The slot holds text no older than its request, unless it failed.
+    Done(Option<String>),
+    /// Lisp must decode the file with this stamp.
+    Decode(i64, i64),
+    /// The text it was compared with is gone.
+    Again,
 }
 
 impl Slot {
-    fn accept(&mut self, answer: Answer) {
-        let wanted = self.pending.take().and_then(|(source, _)| source);
-        self.decode = None;
-        match answer {
-            Ok(Read::Ready(source, edition)) => {
-                self.source = Some(source);
-                self.broken.clear();
-                if let Content::Bib(book) = edition.content.as_ref()
-                    && book.entries.is_empty() && !book.problems.is_empty() && self.good.is_some() {
-                    self.broken.clone_from(&book.problems);
-                    self.error = Some("Malformed bibliography".into());
-                    return;
-                }
-                self.error = None;
-                if self.revision() != edition.revision { self.index = Index::Empty; }
-                self.good = Some(edition);
-            }
-            Ok(Read::Same) => {}
-            Ok(Read::Decode(source)) => self.decode = Some(source),
-            Err(error) => {
-                self.source = wanted;
-                self.error = Some(error.to_string());
-            }
+    fn accept(&mut self, asked: i64, wanted: Option<Source>, answer: Answer) -> Outcome {
+        let outcome = match answer.0 {
+            _ if self.asked > asked => Outcome::Done(None),
+            Ok(Read::Same(stamp) | Read::Decode(stamp)) if self.source == Some(Source::File(stamp)) =>
+                self.reuse(asked),
+            Ok(Read::Same(_)) => Outcome::Again,
+            Ok(Read::Decode(stamp)) => Outcome::Decode(asked, stamp),
+            Ok(Read::Ready(source, edition)) => self.publish(asked, source, edition),
+            Err(error) => self.fail(asked, wanted, error.to_string(), vec![]),
+        };
+        if matches!(outcome, Outcome::Done(_)) && self.background.as_ref().is_some_and(|job| job.asked < asked) {
+            self.background = None;
         }
+        outcome
     }
+
+    // A hit on an unchanged stamp is a successful check too. An older
+    // worker must not be able to publish over it when it finishes.
+    fn reuse(&mut self, asked: i64) -> Outcome {
+        if let Some(failure) = &mut self.failure {
+            failure.asked = failure.asked.max(asked);
+        } else {
+            self.asked = self.asked.max(asked);
+        }
+        Outcome::Done(self.error())
+    }
+
+    fn publish(&mut self, asked: i64, source: Source, edition: Edition) -> Outcome {
+        if let Content::Bib(book) = edition.content.as_ref()
+            && book.entries.is_empty() && !book.problems.is_empty() && self.good.is_some() {
+            return self.fail(asked, Some(source), "Malformed bibliography".into(), book.problems.clone());
+        }
+        if self.revision() != edition.revision { self.index = Index::Empty; }
+        self.good = Some(edition);
+        self.asked = asked;
+        if self.failure.as_ref().is_none_or(|f| f.asked < asked) {
+            self.failure = None;
+            self.source = Some(source);
+        }
+        Outcome::Done(None)
+    }
+
+    fn fail(&mut self, asked: i64, source: Option<Source>, text: String, lines: Vec<usize>) -> Outcome {
+        if self.failure.as_ref().is_none_or(|f| f.asked < asked) {
+            self.source = source;
+            self.failure = Some(Failure { asked, text: text.clone(), lines });
+        }
+        Outcome::Done(Some(text))
+    }
+
+    fn error(&self) -> Option<String> { self.failure.as_ref().map(|f| f.text.clone()) }
 
     fn revision(&self) -> i64 { self.good.as_ref().map_or(0, |e| e.revision) }
 
     fn current(&self, wanted: Option<Source>) -> bool {
         match self.source {
-            None => self.error.is_some() && wanted.is_none(),
+            None => self.failure.is_some() && wanted.is_none(),
             Some(Source::Buffer(..)) => self.source == wanted,
-            Some(_) => wanted.is_none(),
+            Some(Source::File(_)) => wanted.is_none(),
         }
     }
 
-    fn needs_read(&mut self, wanted: Option<Source>, refresh: bool) -> bool {
-        if self.pending.as_ref().is_some_and(|(source, _)| *source != wanted) {
-            self.pending = None;
-        }
-        if let Some((_, ticket)) = &self.pending {
-            let Some(answer) = ticket.take() else { return false };
-            if refresh && matches!(answer, Ok(Read::Decode(_))) {
-                self.pending = None;
-                return true;
+    /// None means start a job. Leave a matching, unfinished ticket alone.
+    fn poll(&mut self, wanted: Option<Source>, refresh: bool) -> Option<Outcome> {
+        if let Some(read) = self.background.take().filter(|read| read.wanted == wanted) {
+            let Some(answer) = read.ticket.take() else {
+                self.background = Some(read);
+                return Some(Outcome::Done(None));
+            };
+            match self.accept(read.asked, wanted, answer) {
+                decode @ Outcome::Decode(..) => return Some(decode),
+                Outcome::Again => return None,
+                Outcome::Done(_) => {}
             }
-            self.accept(answer);
-            if !refresh { return false; }
         }
-        refresh || !self.current(wanted)
-    }
-
-    fn start(&mut self, path: PathBuf, wanted: Option<Source>, coding: Option<i64>,
-             snapshot: Option<FrozenText>, fallback: bool) -> Result<(), Fault> {
-        let previous = self.source;
-        let decoded = self.decode.take();
-        let pool = Leaf::directory_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
-        let ticket = pool.start(move |stop| {
-            let Some(text) = snapshot else { return read_disk(&path, previous, coding, stop) };
-            let source = wanted.or(decoded).ok_or_else(cancelled)?;
-            if let Source::Disk { coding, .. } = source && stamp(&path, coding)? != source {
-                return Err(io::Error::other("Bibliography changed during read"));
-            }
-            let (text, damaged) = buffer_text(&text, fallback, stop)?;
-            index(&path, source, text, damaged, stop)
-        }, || Err(io::Error::other("Bibliography worker failed"))).map_err(|e| Fault::Error(e.to_string()))?;
-        self.pending = Some((wanted, ticket));
-        Ok(())
+        (self.current(wanted) && !(refresh && wanted.is_none())).then_some(Outcome::Done(None))
     }
 }
 
@@ -250,7 +311,6 @@ impl Leaf<'_> {
         if total <= bytes { return Ok(Value::NIL); }
         let now = host::monotonic();
         let mut oldest: Vec<_> = files.iter().filter_map(|(file, slot)| {
-            if slot.decode.is_some() { return None; }
             let time = slot.touched?;
             (now.duration_since(time).as_secs() >= idle)
                 .then(|| (time, file.clone(), slot.good.as_ref().map_or(0, |e| e.bytes)))
@@ -274,40 +334,92 @@ impl Leaf<'_> {
         Ok(Some(Source::Buffer(id, state.chars_modiff)))
     }
 
-    pub(crate) fn reference_sync(&mut self, file: Value, buffer: Value, mode: Value, coding: Value) -> Out {
+    fn reference_slot(&mut self, file: Value) -> Result<&mut Slot, Fault> {
         let path = self.file_name_path(file)?;
-        let decoded = mode == self.intern("decoded");
-        let handler = mode == self.intern("handler");
-        let failure = (mode == self.intern("failed")).then(|| self.string_text(buffer)).transpose()?;
-        let wanted = if decoded || failure.is_some() { None } else { self.reference_buffer(buffer)? };
-        let refresh = (handler || mode == self.intern("refresh")) && wanted.is_none();
-        let text = (decoded || mode != Value::NIL && wanted.is_some()).then(|| self.frozen_buffer_text(buffer)).transpose()?;
-        let slot = self.vm.references.files.entry(path.clone()).or_default();
+        let slot = self.vm.references.files.entry(path).or_default();
         slot.touched = Some(host::monotonic());
-        // Only the caller that received Decode may perform file I/O.
-        // Another turn can enter during insert-file-contents and must wait
-        // for its owner to publish the snapshot or report an error.
-        let decoding = slot.decode.is_some();
-        if let Some(error) = failure {
-            slot.pending = None;
-            slot.accept(Err(io::Error::other(error)));
-        } else if decoded {
-            slot.start(path, None, None, text, coding == Value::TRUE)?;
-        } else if !decoding && handler && refresh {
-            let source = coding.integer_value().map(Source::Handler);
-            if slot.needs_read(None, true) {
-                slot.decode = source.filter(|s| slot.source != Some(*s));
-            }
-        } else if !decoding && mode != Value::NIL && slot.needs_read(wanted, refresh) {
-            slot.start(path, wanted, coding.integer_value(), text, false)?;
+        Ok(slot)
+    }
+
+    fn reference_start(&mut self, file: Value, asked: i64, input: Input, passive: bool) -> Next {
+        let path = self.file_name_path(file)?;
+        if !passive {
+            let id = Value::integer(asked).map_err(Fault::Error)?;
+            return self.file_job(Self::directory_pool(), move |stop| input.read(&path, stop), Answer::panicked, &[file, id]);
         }
-        let pending = slot.pending.is_some() || slot.decode.is_some() || !slot.current(wanted);
-        let decode = Value::from_bool(!decoding && slot.decode.is_some());
-        let revision = Value::integer(slot.revision()).map_err(Fault::Error)?;
+        let slot = self.reference_slot(file)?;
+        if slot.asked > asked || slot.background.as_ref().is_some_and(|job| job.asked > asked) {
+            return Ok(Step::Done(Value::NIL));
+        }
+        let wanted = match input {
+            Input::Text { source: source @ Source::Buffer(..), .. } => Some(source),
+            _ => None,
+        };
+        let pool = Self::directory_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
+        let ticket = pool.start(move |stop| input.read(&path, stop), Answer::panicked).map_err(|e| Fault::Error(e.to_string()))?;
+        slot.background = Some(Background { asked, wanted, ticket });
+        Ok(Step::Done(Value::NIL))
+    }
+
+    /// Observe only. The caller collects all files after its last wait.
+    pub(crate) fn reference_state(&mut self, file: Value, buffer: Value) -> Out {
+        let wanted = self.reference_buffer(buffer)?;
+        let slot = self.reference_slot(file)?;
+        let changed = !slot.current(wanted);
+        let pending = Value::from_bool(slot.background.is_some() || changed);
         let damaged = Value::from_bool(slot.good.as_ref().is_some_and(|e| !e.damaged.is_empty()));
-        let error = slot.error.clone().map_or(Value::NIL, |s| self.string(&s));
-        Ok(self.plist(&[(":revision", revision), (":pending", Value::from_bool(pending)), (":error", error),
-                        (":decode", decode), (":damaged", damaged)]))
+        let (revision, error) = (slot.revision(), slot.error());
+        let revision = Value::integer(revision).map_err(Fault::Error)?;
+        let error = error.map_or(Value::NIL, |s| self.string(&s));
+        Ok(self.plist(&[(":revision", revision), (":pending", pending), (":error", error),
+                        (":changed", Value::from_bool(changed)), (":damaged", damaged)]))
+    }
+
+    /// Explicit reads park on a private job. Only passive reads poll.
+    pub(crate) fn reference_read(&mut self, file: Value, asked: i64, buffer: Value, coding: Value, stamp: Value, mode: Value) -> Next {
+        let wanted = self.reference_buffer(buffer)?;
+        let refresh = mode == self.intern("refresh");
+        let slot = self.reference_slot(file)?;
+        if mode != Value::NIL && let Some(outcome) = slot.poll(wanted, refresh) {
+            return self.reference_outcome(outcome);
+        }
+        let previous = slot.source;
+        let input = match (wanted, stamp.integer_value()) {
+            (Some(_), _) if previous == wanted => {
+                let outcome = slot.reuse(asked);
+                return self.reference_outcome(outcome);
+            }
+            (Some(source), _) => Input::Text { source, text: self.frozen_buffer_text(buffer)?, fallback: false },
+            (None, Some(stamp)) => {
+                let outcome = slot.accept(asked, None, Answer(Ok(Read::Decode(stamp))));
+                return self.reference_outcome(outcome);
+            }
+            (None, None) => Input::File { previous, coding: coding.integer_value() },
+        };
+        self.reference_start(file, asked, input, mode != Value::NIL)
+    }
+
+    /// Finish REQUEST with the buffer or the failure message in TEXT. A
+    /// reader that only looks leaves the indexing in the BACKGROUND.
+    pub(crate) fn reference_decoded(&mut self, file: Value, asked: i64, stamp: Value, text: Value, fallback: bool, background: bool) -> Next {
+        let Some(stamp) = stamp.integer_value().filter(|_| !self.is_string(text)) else {
+            let error = io::Error::other(self.string_text(text)?);
+            let outcome = self.reference_slot(file)?.accept(asked, None, Answer(Err(error)));
+            return self.reference_outcome(outcome);
+        };
+        let input = Input::Text { source: Source::File(stamp), text: self.frozen_buffer_text(text)?, fallback };
+        self.reference_start(file, asked, input, background)
+    }
+
+    fn reference_outcome(&mut self, outcome: Outcome) -> Next {
+        match outcome {
+            Outcome::Done(error) => Ok(Step::Done(error.map_or(Value::NIL, |s| self.string(&s)))),
+            Outcome::Decode(asked, stamp) => {
+                let id = Value::integer(asked).map_err(Fault::Error)?;
+                Ok(Step::Done(self.cons(id, Value::integer(stamp).map_err(Fault::Error)?)))
+            }
+            Outcome::Again => Ok(Step::Done(Value::TRUE)),
+        }
     }
 
     pub(crate) fn reference_index(&mut self, file: Value, content: Arc<Content>,
@@ -337,7 +449,7 @@ impl Leaf<'_> {
     pub(crate) fn reference_problems(&self, file: Value, damaged: bool) -> Result<&[usize], Fault> {
         let path = self.file_name_path(file)?;
         let Some(slot) = self.vm.references.files.get(&path) else { return Ok(&[]) };
-        if !damaged { return Ok(&slot.broken); }
+        if !damaged { return Ok(slot.failure.as_ref().map_or(&[], |f| f.lines.as_slice())); }
         Ok(slot.good.as_ref().map_or(&[], |e| e.damaged.as_slice()))
     }
 
@@ -351,27 +463,75 @@ impl Leaf<'_> {
     }
 }
 
+impl Parked for Answer {
+    const SITE: &'static str = "bibliography";
+    const WAITING: &'static str = "Reading bibliography";
+    fn waits(vm: &mut crate::Vm) -> &mut JobTickets<Self> { &mut vm.references.waits }
+    fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
+        let asked = args[1].integer_value().unwrap_or_default();
+        let slot = cx.reference_slot(args[0])?;
+        let outcome = slot.accept(asked, None, self);
+        cx.reference_outcome(outcome)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
 
+    fn text(slot: &Slot) -> String {
+        let Some(Content::Json(text)) = slot.good.as_ref().map(|e| e.content.as_ref()) else { return String::new() };
+        text.clone()
+    }
+
+    fn ready(stamp: i64, text: &str) -> Answer { Answer(index(Path::new("a.json"), Source::File(stamp), text.into(), vec![], &|| false)) }
+
     #[test]
-    fn replacement_between_stat_and_read_or_before_refresh_rejects_the_snapshot() -> io::Result<()> {
+    fn a_save_during_the_read_rejects_the_bytes() -> io::Result<()> {
         let mut file = tempfile::NamedTempFile::new()?;
         file.write_all(b"@book{k,title={old}}")?;
         let path = file.path().to_owned();
-        let result = disk_bytes(&path, None, None, |path| {
+        let result = disk_bytes(&path, None, stamp(&path, None)?, |path| {
             let bytes = host::read_file(path)?;
             file.write_all(b"\n@book{second}")?;
             Ok(bytes)
         });
-        let (ticket, answer) = Ticket::promised(host::monotonic(), || Err(cancelled()), || Err(cancelled()))?;
-        answer.keep(Ok(Read::Same));
-        let mut slot = Slot { pending: Some((None, ticket)), ..Slot::default() };
-        // A refresh after a quit has to check again even if the answer is ready.
-        let fresh = slot.needs_read(None, true);
-        assert_eq!((result.is_err(), fresh), (true, true));
+        assert!(result.is_err());
         Ok(())
+    }
+
+    #[test]
+    fn unchanged_check_blocks_a_late_read() {
+        let mut slot = Slot::default();
+        slot.accept(1, None, ready(1, "current"));
+        slot.accept(3, None, Answer(Ok(Read::Same(1))));
+        slot.accept(2, None, ready(2, "late"));
+        assert_eq!(text(&slot), "current");
+    }
+
+    // Every order in which three overlapping reads can end, each a success
+    // or a failure: a reader sees text as new as its request or its own
+    // failure, and a failure never outlives a later success.
+    #[test]
+    fn overlapping_reads_end_in_any_order() {
+        for order in [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]] {
+            for failing in 0..8 {
+                let fails = |asked: i64| failing & (1 << (asked - 1)) != 0;
+                let mut slot = Slot::default();
+                for asked in order {
+                    let answer = if fails(asked) { Answer(Err(io::Error::other(asked.to_string()))) }
+                        else { ready(asked, &asked.to_string()) };
+                    match slot.accept(asked, None, answer) {
+                        Outcome::Done(None) => assert!(text(&slot).parse::<i64>().is_ok_and(|n| n >= asked), "{order:?} {failing} {asked}"),
+                        other => assert!(fails(asked) && other == Outcome::Done(Some(asked.to_string()))),
+                    }
+                }
+                let good = (1..=3).rev().find(|n| !fails(*n)).unwrap_or(0);
+                let bad = (1..=3).rev().find(|n| fails(*n)).filter(|n| *n > good);
+                assert_eq!((slot.asked, slot.error()), (good, bad.map(|n| n.to_string())), "{order:?} {failing}");
+                assert!(slot.source == bad.is_none().then(|| Source::File(good)));
+            }
+        }
     }
 }
