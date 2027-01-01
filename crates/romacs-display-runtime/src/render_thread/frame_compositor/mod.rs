@@ -70,7 +70,6 @@ pub(crate) struct FrameCompositor {
     /// aggregation cannot observe stale state.
     pub current_scene_generation: u64,
     pub child_frames: ChildFrameManager,
-    hidden_child_frames: HashSet<u64>,
     pub(super) pending_child_frame_removals_to_present: Vec<u64>,
     pub glyph_atlas: Option<WgpuGlyphAtlas>,
     /// Content of the scene changed: the next frame must repaint layers.
@@ -153,7 +152,6 @@ impl FrameCompositor {
             unwatched: Unwatched::default(),
             current_scene_generation: 0,
             child_frames: ChildFrameManager::new(),
-            hidden_child_frames: HashSet::new(),
             pending_child_frame_removals_to_present: Vec::new(),
             glyph_atlas,
             dirty: false,
