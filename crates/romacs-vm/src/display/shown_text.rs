@@ -536,8 +536,12 @@ impl Vm {
     /// An ordinary iterator refusal leaves the choice of fallback to
     /// the caller. A quit or a redisplay stop must leave the query.
     pub(crate) fn glyph_substitution(&mut self, buffer: Value, spans: &[std::ops::Range<usize>]) -> Result<Option<bool>> {
+        self.check_glyphs(buffer, spans, None)
+    }
+
+    fn check_glyphs(&mut self, buffer: Value, spans: &[std::ops::Range<usize>], plain_len: Option<usize>) -> Result<Option<bool>> {
         if self.display_state.hosted && !self.ui.has_layout() { return Ok(None); }
-        match crate::prim::Leaf::new(self).buffer_text_shows_glyphs(buffer, spans) {
+        match crate::prim::Leaf::new(self).buffer_text_shows_glyphs(buffer, spans, plain_len) {
             Ok(found) => Ok(Some(found)),
             Err(fault) => self.iterator_refused(&fault).map(|()| None),
         }
@@ -604,10 +608,8 @@ impl Vm {
         }
         false
     }
-    /// Whether WINDOW shows BUFFER's bytes SHOWN as more than its
-    /// characters: text there has a `display' or `invisible' property, maybe
-    /// through a category or an alias, or an overlay there has one, or a
-    /// string to show.
+    /// Whether properties, overlays or glyph substitutions in BUFFER's
+    /// SHOWN range require the element iterator for WINDOW.
     fn shows_elements(&mut self, window: Value, buffer: Value, shown: std::ops::Range<usize>) -> Result<bool> {
         use crate::properties::Key;
         let display = [Key::DISPLAY.symbol(), Key::INVISIBLE.symbol()];
@@ -639,16 +641,14 @@ impl Vm {
             })?;
             if found? { return Ok(true); }
         }
-        // A character GNU shows as an escape, a control sequence, a box or a
-        // display table's glyphs: the elements carry them, each glyph in
-        // its own face, for the host to paint and measure as GNU shows them.
+        // Even printable ASCII can have a glyphless override or a display vector.
         if self.glyphless_override(buffer, true)? { return Ok(true); }
         let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
         let plain = b.store_text().chunks(shown.clone()).is_ok_and(|mut it| {
             it.all(|(slice, _)| plain_bytes(slice.as_bytes()))
         });
         if !plain || self.display_table_shows(buffer)? {
-            return Ok(self.glyph_substitution(buffer, std::slice::from_ref(&shown))?.unwrap_or(false));
+            return Ok(self.check_glyphs(buffer, std::slice::from_ref(&shown), plain.then_some(shown.len()))?.unwrap_or(false));
         }
         Ok(false)
     }
