@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
@@ -158,6 +159,16 @@ class HeadlessPureTests(unittest.TestCase):
             cargo_bin.write_text('')
             self.assertEqual(hl.resolve_runtime_root(cargo_bin, None), (None, ()))
 
+    def test_failed_git_probes_leave_the_worktree_usable_without_warning(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (root / 'lisp').mkdir()
+        (root / hl.lisp_layout.LAYOUT).write_text('{}')
+        clean = subprocess.CompletedProcess(['git'], 0, b'')
+        slow = subprocess.TimeoutExpired(['git'], 5)
+        for replies in ((slow,), (clean, slow), (OSError('no git'),)):
+            with self.subTest(replies=replies), patch.object(hl.subprocess, 'run', side_effect=replies):
+                self.assertEqual(hl.resolve_runtime_root(root / 'romacs-vm-gui', root), (root, ()))
+
     def test_init_elisp_and_launch_script(self):
         paths = hl.build_paths('t1', Path('/run/user/1000'), Path('/tmp/st'))
         spec = hl.HeadlessSpec(
@@ -268,6 +279,29 @@ class UnixMcpClientTests(unittest.TestCase):
 
 
 class CliContractTests(unittest.TestCase):
+    def test_vm_lisp_warning_handles_non_utf8_git_output(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ('labwc', 'romacs-vm-gui', 'git'):
+            (root / name).touch(0o755)
+        (root / 'lisp').mkdir()
+        (root / hl.lisp_layout.LAYOUT).write_text('{}')
+        env = {'PATH': f'{root}:{os.environ["PATH"]}', 'HOME': str(root), 'LC_ALL': 'C.UTF-8',
+               'XDG_RUNTIME_DIR': '/run/user/1'}
+        for script, changed in ((r"printf 'fatal: \377' >&2; exit 128", False),
+                                (r"printf ' M lisp/vm/\377.el'", True),
+                                (r"""[ "$3" = status ] || printf 'lisp/vm/\377.el'""", True)):
+            (root / 'git').write_text(f'#!/bin/sh\n{script}\n')
+            with self.subTest(script=script):
+                done = subprocess.run(
+                    [sys.executable, '-B', str(CLI), 'start', '--dry-run', '--id', 'bytes',
+                     '--binary', str(root / 'romacs-vm-gui'), '--worktree', root, '--tools', root],
+                    env=env, capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                warnings = json.loads(done.stdout)['warnings']
+                self.assertEqual(len(warnings), int(changed), warnings)
+                if changed:
+                    self.assertIn('worktree modifies lisp/vm/', warnings[0])
+
     def test_dry_run_and_validation_exit_codes(self):
         with tempfile.TemporaryDirectory(prefix='hcli-', dir='/tmp') as tmp:
             root = Path(tmp)

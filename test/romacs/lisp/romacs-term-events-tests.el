@@ -14,6 +14,7 @@
 (require 'cl-lib)
 (require 'romacs-term-events)
 (require 'romacs-term-keep)
+(require 'romacs-agent-term)
 
 (defmacro romacs-term-events-tests--with-terminal (&rest body)
   "Run BODY in a temporary buffer that owns fake terminal session 7."
@@ -215,6 +216,184 @@ of the batch in order and lets the exit propagate outward."
       (kill-buffer b1)
       (kill-buffer b2)
       (kill-buffer b3))))
+
+;;;; A hook that leaves or ends its terminal
+
+(defconst romacs-term-events-tests--fields
+  '(romacs-term-program-status romacs-term-progress romacs-term-last-exit-code
+    romacs-term-resume-command romacs-term-resume-directory romacs-term--exit-notified)
+  "What an event's news after its title is written to.")
+
+(defconst romacs-term-events-tests--tail
+  '(:status (:state error) :progress (:state error :percent 9)
+    :resume (:command "again" :directory "/a/") :completions (3)
+    :notifications (("note" . "body")) :output t :exited t)
+  "An event with every field after the title.")
+
+(defun romacs-term-events-tests--state (buffer)
+  "Return the event fields of BUFFER."
+  (mapcar (lambda (field) (buffer-local-value field buffer)) romacs-term-events-tests--fields))
+
+(defun romacs-term-events-tests--deliver (event leave)
+  "Deliver EVENT to terminal A, whose every hook first calls LEAVE with A and B.
+Return a plist: `:seen', the hooks that ran after LEAVE as (HOOK . BUFFER),
+in order, `:a' and `:b', the buffers' names, `:state', A's fields or nil
+when it is dead, and `:before' and `:after', the fields of terminal B."
+  (let* ((a (generate-new-buffer " *term-a*")) (b (generate-new-buffer " *term-b*"))
+         (names (list :a (buffer-name a) :b (buffer-name b)))
+         (seen nil)
+         (note (lambda (hook) (list (lambda (&rest _) (funcall leave a b))
+                                    (lambda (&rest _) (push (cons hook (buffer-name)) seen)))))
+         (romacs-term-title-functions (funcall note 'title))
+         (romacs-term-status-change-functions (funcall note 'status))
+         (romacs-term-progress-change-functions (funcall note 'progress))
+         (romacs-term-command-finished-functions (funcall note 'command))
+         (romacs-term-notification-functions (funcall note 'notification))
+         (romacs-term-output-hook (funcall note 'output))
+         (romacs-term-exit-hook (cdr (funcall note 'exit)))
+         (romacs-term-attach-failed-functions (cdr (funcall note 'attach-failed)))
+         (romacs-term-bell-function (lambda () (funcall leave a b))))
+    (unwind-protect
+        (progn
+          (dolist (buffer (list a b))
+            (with-current-buffer buffer (setq-local romacs-term-session 7)))
+          (with-current-buffer b
+            (setq romacs-term-program-status '(:state working)
+                  romacs-term-progress '(:state normal :percent 50)
+                  romacs-term-last-exit-code 42
+                  romacs-term-resume-command "b" romacs-term-resume-directory "/b/")
+            (setq-local romacs-term--exit-notified nil))
+          (let ((before (romacs-term-events-tests--state b)))
+            (romacs-term--apply-event a event)
+            (append (list :seen (reverse seen) :before before
+                          :after (romacs-term-events-tests--state b)
+                          :state (and (buffer-live-p a) (romacs-term-events-tests--state a)))
+                    names)))
+      (when (buffer-live-p a) (kill-buffer a))
+      (kill-buffer b))))
+
+(ert-deftest romacs-term-events-a-hook-that-selects-another-terminal-moves-no-news ()
+  "Every field and hook of an event stays with its own terminal, in order."
+  (let* ((got (romacs-term-events-tests--deliver romacs-term-events-tests--tail
+                                                 (lambda (_a b) (set-buffer b))))
+         (a (plist-get got :a)))
+    (should (equal (plist-get got :after) (plist-get got :before)))
+    (should (equal (plist-get got :seen)
+                   (mapcar (lambda (hook) (cons hook a))
+                           '(status progress command notification output exit))))
+    (pcase-let ((`(,status . ,rest) (plist-get got :state)))
+      (should (eq (plist-get status :state) 'error))
+      (should (equal rest '((:state error :percent 9) 3 "again" "/a/" t))))))
+
+(ert-deftest romacs-term-events-a-hook-that-kills-its-terminal-ends-the-event ()
+  "The rest of a dead terminal's event reaches neither hooks nor another terminal."
+  (let ((got (romacs-term-events-tests--deliver
+              romacs-term-events-tests--tail
+              (lambda (a b) (with-current-buffer a (setq romacs-term-session nil))
+                (kill-buffer a) (set-buffer b)))))
+    (should (equal (plist-get got :after) (plist-get got :before)))
+    (should-not (plist-get got :seen))))
+
+(ert-deftest romacs-term-events-a-hook-that-ends-its-session-keeps-the-attach-failure ()
+  "A live terminal without a session hears its failed attach and nothing else."
+  (let ((got (romacs-term-events-tests--deliver
+              (append '(:title "t" :attach-failed "refused") romacs-term-events-tests--tail)
+              (lambda (a _b) (with-current-buffer a (setq romacs-term-session nil))))))
+    (should (equal (plist-get got :seen) (list (cons 'attach-failed (plist-get got :a)))))
+    (should (equal (plist-get got :state) '(nil nil nil nil nil nil)))))
+
+(ert-deftest romacs-term-events-a-bell-that-selects-another-terminal-moves-no-news ()
+  "What follows the bell, a failed attach first, is still its own terminal's."
+  (let* ((got (romacs-term-events-tests--deliver '(:bell t :attach-failed "refused" :resume (:command "again"))
+                                                 (lambda (_a b) (set-buffer b)))))
+    (should (equal (plist-get got :seen) (list (cons 'attach-failed (plist-get got :a)))))
+    (should (equal (plist-get got :after) (plist-get got :before)))
+    (should (equal (nth 3 (plist-get got :state)) "again"))))
+
+;;;; A listener that leaves its terminal to the ones after it
+
+(defun romacs-term-events-tests--select (_a b)
+  "Make terminal B current."
+  (set-buffer b))
+
+(defun romacs-term-events-tests--kill (a b)
+  "Kill terminal A and make terminal B current."
+  (let ((kill-buffer-query-functions nil)) (kill-buffer a))
+  (set-buffer b))
+
+(defun romacs-term-events-tests--with-pair (function)
+  "Call FUNCTION with two terminals, A of session 7 and B of session 8.
+Return what it returns.  No native session is closed."
+  (let ((a (generate-new-buffer " *term-a*")) (b (generate-new-buffer " *term-b*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs--term-close) #'ignore))
+          (with-current-buffer a (insert "text a") (setq-local romacs-term-session 7))
+          (with-current-buffer b (insert "text b") (setq-local romacs-term-session 8))
+          (funcall function a b))
+      (when (buffer-live-p a) (kill-buffer a))
+      (kill-buffer b))))
+
+(defun romacs-term-events-tests--attach-failure (leave)
+  "Fail A's attach where the first listener calls LEAVE with A and B.
+Return B's session and text, and where a listener after the keeper's ran."
+  (romacs-term-events-tests--with-pair
+   (lambda (a b)
+     (let* ((last nil)
+            (romacs-term-attach-failed-functions
+             (list (lambda (_) (funcall leave a b)) #'romacs-term-keep--on-attach-failed
+                   (lambda (_) (setq last (buffer-name))))))
+       (romacs-term--apply-event a '(:attach-failed "refused"))
+       (with-current-buffer b (list romacs-term-session (buffer-string) last))))))
+
+(ert-deftest romacs-term-events-an-attach-listener-that-selects-another-terminal ()
+  "The failed terminal is let go, not the selected one, and later listeners run."
+  (should (equal (romacs-term-events-tests--attach-failure #'romacs-term-events-tests--select)
+                 '(8 "text b" " *term-a*"))))
+
+(ert-deftest romacs-term-events-an-attach-listener-that-kills-its-terminal ()
+  "No later listener takes the terminal now current for the failed one."
+  (should (equal (romacs-term-events-tests--attach-failure #'romacs-term-events-tests--kill)
+                 '(8 "text b" nil))))
+
+(defun romacs-term-events-tests--exit-watches (leave)
+  "Exit A where the first listener calls LEAVE with A and B.
+Return whether the agent watches on A and on B saw an exit."
+  (romacs-term-events-tests--with-pair
+   (lambda (a b)
+     (let* ((watch-a (list :buffer a :exited nil)) (watch-b (list :buffer b :exited nil))
+            (romacs-agent-term--watches (list watch-a watch-b))
+            (romacs-term-exit-hook (list (lambda () (funcall leave a b))
+                                         #'romacs-agent-term-wait--on-exit)))
+       (romacs-term--apply-event a '(:exited t))
+       (list (plist-get watch-a :exited) (plist-get watch-b :exited))))))
+
+(ert-deftest romacs-term-events-an-exit-listener-that-selects-another-terminal ()
+  "The agent waiting on the exited terminal hears of it, no other one."
+  (should (equal (romacs-term-events-tests--exit-watches #'romacs-term-events-tests--select)
+                 '(t nil))))
+
+(ert-deftest romacs-term-events-an-exit-listener-that-kills-its-terminal ()
+  "No agent hears that the terminal now current has exited."
+  (should (equal (romacs-term-events-tests--exit-watches #'romacs-term-events-tests--kill)
+                 '(nil nil))))
+
+(defun romacs-term-events-tests--bell-clipboard (in-a in-b)
+  "Return the kills A's clipboard write makes after its bell selects B.
+IN-A and IN-B say whether each terminal takes clipboard writes."
+  (romacs-term-events-tests--with-pair
+   (lambda (a b)
+     (with-current-buffer a (setq-local romacs-term-osc52-clipboard in-a))
+     (with-current-buffer b (setq-local romacs-term-osc52-clipboard in-b))
+     (let ((kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil)
+           (romacs-term-bell-function (lambda () (set-buffer b))))
+       (romacs-term--apply-event a '(:bell t :clipboard "payload"))
+       (mapcar #'substring-no-properties kill-ring)))))
+
+(ert-deftest romacs-term-events-a-bell-lends-no-clipboard-permission ()
+  "A terminal's own option decides on its clipboard writes, whatever the bell selects."
+  (should (equal (list (romacs-term-events-tests--bell-clipboard nil t)
+                       (romacs-term-events-tests--bell-clipboard t nil))
+                 '(nil ("payload")))))
 
 (provide 'romacs-term-events-tests)
 ;;; romacs-term-events-tests.el ends here

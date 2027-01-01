@@ -365,6 +365,20 @@ class Select(unittest.TestCase):
             self.assertEqual((answer['filter'], answer['harnesses']), ('', {}))
             self.assertEqual(answer['python'], [f'tools/tests/test_{suite}.py'])
 
+    def test_headless_and_cef_tools_reach_the_python_suite_that_runs_them(self):
+        headless, cef = 'tools/tests/test_headless.py', 'tools/tests/test_cef_packaging.py'
+        for path, suite in (('tools/romacs-headless', headless), ('tools/lib/headless_mcp.py', headless), (headless, headless),
+                            ('tools/cef/build-cef.sh', cef), ('tools/cef/package-cef.sh', cef),
+                            ('tools/cef/fetch-widevine.sh', cef), ('tools/cef/widevine.py', cef), (cef, cef)):
+            with self.subTest(path=path):
+                answer = self.select(path)
+                self.assertEqual((answer.get('python'), answer['filter'], answer['harnesses']), ([suite], '', {}))
+        # The library beside them keeps the live harnesses that import it.
+        mixed = self.select('tools/romacs-headless', 'tools/lib/headless_mcp.py', headless, 'tools/lib/headless.py')
+        self.assertEqual((mixed.get('python'), mixed['packages'], mixed['everything']), ([headless], {}, False))
+        self.assertEqual(mixed['harnesses'], self.select('tools/lib/headless.py')['harnesses'])
+        self.assertIn('agent', mixed['harnesses'])
+
     def test_unmapped_lint_and_git_helpers_reach_everything(self):
         for path in ('tools/romacs-lint', 'tools/lib/git_changes.py'):
             self.assertTrue(self.select(path)['everything'])
@@ -771,6 +785,18 @@ class Select(unittest.TestCase):
                                  ({}, {}, [], ''))
                 self.assertEqual(set(found['harnesses']), {'scaling', 'world'})
                 self.assertEqual(impact.runs(found, self.root), [])
+
+    def test_failed_git_grep_cannot_settle_a_deletion(self):
+        gone, match = 'tools/my-tool', 'tools/caller\0'
+        for code, out, answer in ((0, match, ({'tools/caller'}, {gone}, [])), (1, '', (set(), {gone}, [gone])),
+                                  (2, '', None), (2, match, None), (-9, '', None), (-9, match, None)):
+            done = subprocess.CompletedProcess(['git', 'grep'], code, out, '')
+            with self.subTest(code=code, out=out), patch.object(impact.subprocess, 'run', return_value=done):
+                if answer is None:
+                    with self.assertRaises(RuntimeError):
+                        impact.settle_deleted([gone], self.root)
+                else:
+                    self.assertEqual(impact.settle_deleted([gone], self.root), answer)
 
     def test_what_cannot_be_mapped_runs_everything(self):
         for path in ('Cargo.lock', 'tools/test', 'tools/lib/ert_runner.py', 'tools/lib/preflight.py', 'tools/lib/impact.py', 'tools/lib/ert_index.py', 'rust-toolchain.toml'):

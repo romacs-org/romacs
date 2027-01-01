@@ -6,6 +6,7 @@ No file a tool of ours makes from the repository's sources is tracked
 agree with their records, no smell rises above the merge-base's, and the
 Python unit tests pass.
 """
+import os
 import pathlib
 import subprocess
 import sys
@@ -15,7 +16,10 @@ def main():
     if not (root / '.git').exists():
         sys.exit(f'check-derived: {root} is not a worktree')
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'lib'))
+    import git_changes
     import tool_env
+    for name in git_changes.REDIRECTORS:
+        os.environ.pop(name, None)
     tool_env.prepare_shell(pathlib.Path(__file__).resolve().parents[1])
     checks = [('generated', ['tools/lib/generated_files.py', 'check', '--root', str(root)]),
               ('tests', ['tools/lib/python_tests.py', '--root', str(root)]),

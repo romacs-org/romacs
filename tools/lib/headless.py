@@ -260,16 +260,16 @@ def _worktree_touches_vm_lisp(root: Path) -> bool:
     try:
         out = subprocess.run(
             ['git', '-C', str(root), 'status', '--porcelain', '--', 'lisp/vm'],
-            capture_output=True, text=True, timeout=5, check=False,
+            capture_output=True, timeout=5, check=False,
         )
         if out.returncode == 0 and out.stdout.strip():
             return True
         diff = subprocess.run(
             ['git', '-C', str(root), 'diff', '--name-only', 'beta...HEAD', '--', 'lisp/vm'],
-            capture_output=True, text=True, timeout=5, check=False,
+            capture_output=True, timeout=5, check=False,
         )
         return diff.returncode == 0 and bool(diff.stdout.strip())
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
