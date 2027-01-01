@@ -1,7 +1,7 @@
 //! Multiplexed remote process execution (`Exec`) and long-lived async
 //! processes/PTYs (`ProcSpawn`, `ProcInput`, `ProcResize`, `ProcSignal`).
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use crossbeam_channel::{Sender, unbounded};
@@ -448,22 +448,19 @@ fn poll_exec_fds(pidfd: Option<&Pidfd>, out_fd: Option<&OwnedFd>, err_fd: Option
 }
 
 fn resolve_program(program: &str) -> Result<PathBuf, RpcError> {
-    static CACHE: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    find_program(program, std::env::var_os("PATH").as_deref())
+}
+
+/// PROGRAM itself if it is a path, else the first executable file of that name
+/// in `SEARCH_PATH`, looked up each time as files come and go under a daemon.
+fn find_program(program: &str, search_path: Option<&OsStr>) -> Result<PathBuf, RpcError> {
     if program.contains('/') {
         return Ok(PathBuf::from(program));
     }
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(hit) = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(program) {
-        return Ok(hit.clone());
-    }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
+    if let Some(search_path) = search_path {
+        for dir in std::env::split_paths(search_path) {
             let cand = dir.join(program);
             if cand.is_file() && super::fs::access_path(&cand, 1) {
-                cache
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(program.to_owned(), cand.clone());
                 return Ok(cand);
             }
         }
@@ -497,9 +494,12 @@ fn pts_name(master: &OwnedFd) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::fs;
     use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
 
-    use super::merged_env;
+    use super::{ErrorCode, find_program, merged_env};
 
     #[test]
     fn child_environment_preserves_native_bytes_and_overrides() {
@@ -516,5 +516,28 @@ mod tests {
             child(&[("TERM", "dumb"), ("NEW", "1"), ("TERM", "xterm")]),
             [&b"HOME=/h"[..], b"K\xff=v\xfe", b"NEW=1", b"TERM=xterm"]
         );
+    }
+
+    #[test]
+    fn program_lookup_observes_path_order_changes() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let search_path = std::env::join_paths([first.path(), second.path()]).unwrap();
+        let find = |program: &str| find_program(program, Some(&search_path)).map_err(|e| e.code);
+        let (early, late) = (first.path().join("tool"), second.path().join("tool"));
+        let install = |path: &Path, mode| {
+            fs::write(path, "").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        install(&late, 0o755);
+        assert_eq!(find("tool"), Ok(late.clone()));
+        install(&early, 0o644);
+        assert_eq!(find("tool"), Ok(late.clone()), "a file nobody may execute is no program");
+        install(&early, 0o755);
+        assert_eq!(find("tool"), Ok(early.clone()));
+        fs::remove_file(&early).unwrap();
+        assert_eq!(find("tool"), Ok(late.clone()));
+        fs::remove_file(&late).unwrap();
+        assert_eq!(find("tool"), Err(ErrorCode::NotFound));
+        assert_eq!(find("./tool"), Ok(PathBuf::from("./tool")), "a path is taken as it is");
     }
 }
