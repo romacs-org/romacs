@@ -222,11 +222,12 @@ LIVE maps the session's signatures, or is nil."
                (not (and live (gethash (cadr form) live))))
       (puthash (cadr form) 'unknown own))))
 
-(defun romacs-lint-snippet--file (file own targets live declared places)
-  "What is wrong in FILE, a source read, in order, each (PLACE . FINDING).
+(defun romacs-lint-snippet--file (file text own targets live declared places claims)
+  "Findings for FILE read from TEXT, in order, each (PLACE . FINDING).
 OWN, TARGETS, LIVE and DECLARED are as `romacs-lint-snippet--form' takes them.
 PLACE is a plist of what `romacs-lint-places' adds, from the table PLACES
-and `romacs-lint-snippet--site', or nil."
+and `romacs-lint-snippet--site', or nil.
+CLAIMS lists the operations in the supplied files."
   (pcase-let ((`(,path ,line ,problem ,forms ,start ,level) file) (items nil))
     (cl-flet ((emit (rule level name message &optional counted)
                 (when (and path (equal rule "variable-as-function"))
@@ -250,10 +251,11 @@ and `romacs-lint-snippet--site', or nil."
             (romacs-lint-snippet--form (cdr entry) own targets live declared #'emit)
           (let ((romacs-lint-snippet--site (list (cdr entry))))
             (emit "malformed" "error" 'defun "Expected (defun NAME (ARGS...) BODY...)."))))
-      (romacs-lint-reach-check (cl-remove-if #'romacs-lint-snippet--unfinished-p forms :key #'cdr)
-                               (lambda (at rule level name message)
-                                 (setq line at)
-                                 (emit rule level name message))))
+      (let ((report (lambda (at rule level name message)
+                      (setq line at)
+                      (emit rule level name message))))
+        (romacs-lint-modules-check-claims (romacs-lint-modules-check-operations forms text report) claims report)
+        (romacs-lint-reach-check (cl-remove-if #'romacs-lint-snippet--unfinished-p forms :key #'cdr) report)))
     (nreverse items)))
 
 (defun romacs-lint-snippet--lines (items text)
@@ -275,6 +277,7 @@ Return (COMPARISONS . ITEMS), each occurrence an item (PLACE . FINDING)."
            (files (mapcar (lambda (source) (romacs-lint-modules-source source reader)) sources))
            (explicit (mapcar #'romacs-lint-modules-source context))
            (auto (romacs-lint-modules-dependencies (append files explicit)))
+           (claims (cl-loop for file in (append files explicit) append (romacs-lint-modules-check-operations (nth 3 file))))
            (romacs-lint-modules--catalog (romacs-lint-modules-catalog (append files explicit auto)))
            (targets (romacs-lint-snippet--index files (make-hash-table :test #'eq)))
            (own (if (or explicit auto observations) (copy-hash-table targets) targets))
@@ -291,7 +294,7 @@ Return (COMPARISONS . ITEMS), each occurrence an item (PLACE . FINDING)."
             (cl-loop for file in files for source in sources
                      for declared = (romacs-lint-snippet--declared source file)
                      nconc (romacs-lint-snippet--lines
-                            (romacs-lint-snippet--file file own targets live declared places)
+                            (romacs-lint-snippet--file file (cdr source) own targets live declared places claims)
                             (cdr source)))))))
 
 (defun romacs-lint-sources (sources &optional context observations)

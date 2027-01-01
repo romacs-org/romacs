@@ -198,12 +198,13 @@ Of an item of many files each counts the same."
 
 ;;;; Opening
 
-(cl-defstruct (library--request (:constructor library--request (id fields then wanted)))
+(cl-defstruct (library--request (:constructor library--request
+                                              (id fields then wanted &aux (quiet inhibit-interaction))))
   "An item asked for: its ID, a link's FIELDS or nil, and THEN, called once.
 WANTED, if a function, says before it is shown whether it still is to be, or
-in which window.
+in which window.  QUIET preserves the caller's ban on prompts.
 It is DONE when it is told, with the BUFFER that shows it or nil."
-  id fields then wanted done buffer)
+  id fields then wanted done buffer quiet)
 
 (defvar library--awaited nil "The `library--request' made last.")
 (defvar library--opening nil "Whether the Library itself opens what is visited.")
@@ -225,10 +226,14 @@ What it calls may open another or fail, and stops nothing here."
   "Evaluate BODY for REQUEST if it is awaited; if that fails REQUEST is done."
   (declare (indent 1) (debug t))
   `(when (library--awaited-p ,request)
-     (condition-case err (progn ,@body)
+     (condition-case err
+         ;; The worker answers after the call that asked has returned.
+         (let ((inhibit-interaction (or inhibit-interaction (library--request-quiet ,request)))) ,@body)
        ((error quit)
-        (when (library--awaited-p ,request) (message "Cannot open it: %s" (error-message-string err)))
-        (library--finish ,request nil (error-message-string err))))))
+        (let ((why (if (eq (car err) 'inhibited-interaction) "Opening this item needs a prompt.  Ask the user to open it"
+                     (error-message-string err))))
+          (when (library--awaited-p ,request) (message "Cannot open it: %s" why))
+          (library--finish ,request nil why))))))
 
 (defun library--default-place (path)
   "Where to begin PATH, in which there is nothing to play."
@@ -258,7 +263,12 @@ What is beside a film is no more of it."
   (when (buffer-live-p buffer) (pop-to-buffer-same-window buffer)))
 
 (defun library--jump (request path place)
-  "Show the item at PATH at PLACE for REQUEST."
+  "Show the item at PATH at PLACE for REQUEST, or refuse if nothing can.
+`bookmark-jump' stays in the current buffer, silently, for a missing file."
+  (let ((file (alist-get 'filename place)))
+    (unless (or (alist-get 'handler place)
+                (and (file-name-absolute-p path) (stringp file) (file-name-absolute-p file) (file-readable-p file)))
+      (user-error "%s has no file or viewer to open" path)))
   (let ((library--opening t)) (bookmark-jump (cons path place) (lambda (buffer) (library--display buffer request)))))
 
 (defun library--live (id path &optional parts)

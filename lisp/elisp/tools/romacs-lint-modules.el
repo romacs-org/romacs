@@ -442,6 +442,49 @@ Macro bodies are walked as they are written.  Quoted data is no code."
     (when (and (symbolp (car form)) (proper-list-p form)) (funcall visit form))
     (while (consp form) (romacs-lint-modules-each-call (pop form) visit))))
 
+(defun romacs-lint-modules-operations (form)
+  "Return the operation clauses declared by FORM."
+  (when (and (memq (car-safe form) '(defun cl-defun)) (proper-list-p form))
+    (let ((clauses (cdr (assq 'declare (cdddr form)))))
+      (when (proper-list-p clauses)
+        (cl-loop for clause in clauses when (eq (car-safe clause) 'operation) collect clause)))))
+
+(declare-function romacs-lint--docstring "romacs-lint" (form))
+
+(defun romacs-lint-modules-check-operations (entries &optional text emit)
+  "Collect ((SUBJECT ACTION) FUNCTION LINE) claims in ENTRIES.
+With TEXT and EMIT, report declaration errors as in `romacs-lint-reach-check'."
+  (let (lines claims)
+    (pcase-dolist (`(,line . ,form) entries)
+      (when-let* ((clauses (romacs-lint-modules-operations form)) (name (cadr form)) ((symbolp name)))
+        (dolist (clause clauses)
+          (condition-case err
+              (pcase-let ((`(operation-declare ,_ (quote (,subject ,action . ,_)))
+                           (apply #'operation--expand name (caddr form) (cdr clause))))
+                (push (list (list subject action) name line) claims))
+            (error (when emit (funcall emit line "operation-clause" "error" name (error-message-string err))))))
+        (when emit
+          (when (string-blank-p (or (romacs-lint--docstring form) ""))
+            (funcall emit line "operation-docstring" "warning" name (format "%s: add a docstring for tool help" name)))
+          (unless lines (setq lines (vconcat (split-string text "\n"))))
+          (unless (and (> line 1) (string-match-p "^;;;###autoload[ \t]*$" (aref lines (- line 2))))
+            (funcall emit line "operation-autoload" "warning" name
+                     (format "%s: put ;;;###autoload directly above the defun" name))))))
+    claims))
+
+(defun romacs-lint-modules-check-claims (claims all emit)
+  "Report each of CLAIMS that another function in ALL makes too, via EMIT."
+  (when claims
+    (let ((owners (make-hash-table :test #'equal)))
+      (pcase-dolist (`(,key ,name ,_) all)
+        (cl-pushnew name (gethash key owners)))
+      (pcase-dolist (`(,key ,name ,line) claims)
+        (let* ((names (gethash key owners)) (other (if (eq name (car names)) (cadr names) (car names))))
+          (when other
+            (funcall emit line "operation-duplicate" "error" name
+                     (format "%s and %s both declare (operation %s :name %s). Give one a different name."
+                             name other (car key) (cadr key)))))))))
+
 (defun romacs-lint-modules-check-top-level (form own emit)
   "Check declarations and direct dependencies of FORM with OWN and EMIT."
   (romacs-lint-modules-check-accessors form emit)

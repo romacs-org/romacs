@@ -11,8 +11,8 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - `lisp/library/library-query.el` is pure: the grammar of a search, its SQL as text
   and values, what completes it, and `library-types`.
 - `lisp/library/library-ui.el` is the screen, `library-ui-parts.el` a show's page, others its text.
-- A screen, an agent tool and Gnosis use the functions without `--`. The core
-  knows none of them.
+- `lisp/library/library-operations.el` has search, get and open. The screen declares add and tag.
+- Screens, agent tools and Gnosis use public functions without `--`. The core knows none of them.
 
 ## Contracts
 
