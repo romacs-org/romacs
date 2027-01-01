@@ -629,7 +629,7 @@
 
 (ert-deftest references-nested-reader-survives-older-result-or-quit ()
   ;; The handler holds the first snapshot while the nested reader publishes.
-  (dolist (finish '(quit return))
+  (dolist (finish '(quit return evict))
     (let* ((file (format "/remote:%s.bib" finish)) (files (list file))
            (reads 0) inner
            (handler (lambda (op &rest _)
@@ -640,6 +640,7 @@
                              (progn
                                (insert "@book{k,title={Old}}")
                                (setq inner (references-entry files "k"))
+                               (when (eq finish 'evict) (references--trim 0 0))
                                (when (eq finish 'quit) (signal 'quit nil)))
                            (insert "@book{k,title={New}}"))
                          (list file 20))

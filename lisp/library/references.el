@@ -155,9 +155,9 @@
                (stamp (and handler (references--attributes path)))
                (buffer (references--buffer path (not (or handler (eq mode 'poll)))))
                (answer (romacs--references-read path asked buffer id stamp mode)))
-          (cond ((consp answer) (references--decode path (car answer) (cdr answer) coding mode))
-                ((eq answer t) (references--read path mode handler))
-                (t answer)))
+          (when (consp answer)
+            (setq answer (references--decode path (car answer) (cdr answer) coding mode)))
+          (if (and (not mode) (eq answer t)) (references--read path nil handler) answer))
       (error (romacs--references-decoded path asked nil (error-message-string err))))))
 
 (defun references--source (file mode)

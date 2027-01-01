@@ -19,6 +19,9 @@ use romacs_core::fzf::Corpus;
 #[derive(Default)]
 pub(crate) struct References {
     files: HashMap<PathBuf, Slot>,
+    // A worker may outlive eviction. Remember the greatest publication
+    // lost, without retaining paths or asking readers to pin their files.
+    evicted: i64,
     // CELL(Plain): a read returns owned data and never carries Lisp values.
     waits: JobTickets<Answer>,
 }
@@ -319,7 +322,10 @@ impl Leaf<'_> {
         let mut removed = vec![];
         for (_, path, size) in oldest {
             if total <= bytes { break; }
-            self.vm.references.files.remove(&path);
+            let refs = &mut self.vm.references;
+            if let Some(slot) = refs.files.remove(&path) {
+                refs.evicted = refs.evicted.max(slot.failure.map_or(slot.asked, |f| f.asked));
+            }
             removed.push(self.file_name_value(path.as_os_str().as_encoded_bytes()));
             total -= size;
         }
@@ -347,6 +353,7 @@ impl Leaf<'_> {
             let id = Value::integer(asked).map_err(Fault::Error)?;
             return self.file_job(Self::directory_pool(), move |stop| input.read(&path, stop), Answer::panicked, &[file, id]);
         }
+        if asked <= self.vm.references.evicted { return Ok(Step::Done(Value::NIL)); }
         let slot = self.reference_slot(file)?;
         if slot.asked > asked || slot.background.as_ref().is_some_and(|job| job.asked > asked) {
             return Ok(Step::Done(Value::NIL));
@@ -404,11 +411,21 @@ impl Leaf<'_> {
     pub(crate) fn reference_decoded(&mut self, file: Value, asked: i64, stamp: Value, text: Value, fallback: bool, background: bool) -> Next {
         let Some(stamp) = stamp.integer_value().filter(|_| !self.is_string(text)) else {
             let error = io::Error::other(self.string_text(text)?);
-            let outcome = self.reference_slot(file)?.accept(asked, None, Answer(Err(error)));
-            return self.reference_outcome(outcome);
+            return self.reference_finish(file, asked, Answer(Err(error)));
         };
         let input = Input::Text { source: Source::File(stamp), text: self.frozen_buffer_text(text)?, fallback };
         self.reference_start(file, asked, input, background)
+    }
+
+    fn reference_finish(&mut self, file: Value, asked: i64, answer: Answer) -> Next {
+        let evicted = self.vm.references.evicted;
+        let slot = self.reference_slot(file)?;
+        // An empty slot can no longer prove that this answer is current.
+        if slot.asked == 0 && asked <= evicted {
+            return self.reference_outcome(Outcome::Again);
+        }
+        let outcome = slot.accept(asked, None, answer);
+        self.reference_outcome(outcome)
     }
 
     fn reference_outcome(&mut self, outcome: Outcome) -> Next {
@@ -469,9 +486,7 @@ impl Parked for Answer {
     fn waits(vm: &mut crate::Vm) -> &mut JobTickets<Self> { &mut vm.references.waits }
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         let asked = args[1].integer_value().unwrap_or_default();
-        let slot = cx.reference_slot(args[0])?;
-        let outcome = slot.accept(asked, None, self);
-        cx.reference_outcome(outcome)
+        cx.reference_finish(args[0], asked, self)
     }
 }
 
