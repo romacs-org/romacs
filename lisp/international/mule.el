@@ -1362,7 +1362,9 @@ previous `buffer-file-coding-system' value (if it is specified there).
 Otherwise, determine it from the file contents as usual for visiting a file."
   (interactive "zCoding system for visited file (default nil): \nP")
   (check-coding-system coding-system)
-  (if (and coding-system buffer-file-coding-system (null force))
+  ;; What bytes were read with says nothing of the file's line ends.
+  (if (and coding-system buffer-file-coding-system (null force)
+	   (not (coding-system-get buffer-file-coding-system :for-unibyte)))
       (setq coding-system
 	    (merge-coding-systems coding-system buffer-file-coding-system)))
   (let ((coding-system-for-read coding-system))
@@ -2522,18 +2524,26 @@ This function is intended to be added to `auto-coding-functions'."
           ;; another editor that does not help them get the encoding right.
           ;; Detect the encoding and warn the user if it is detected as
           ;; something other than UTF-8.
-	  (let ((detected
-                 (with-coding-priority '(utf-8)
-                   (coding-system-base
-                    (detect-coding-region (point-min) size t)))))
-            ;; Pure ASCII always comes back as undecided.
-            (if (memq detected
-                      '(utf-8 utf-8-with-signature utf-8-hfs undecided))
-                'utf-8
-              (warn "File contents detected as %s.
-  Consider adding an encoding attribute to the xml declaration,
-  or saving as utf-8, as mandated by the xml specification." detected)
-              detected)))))))
+	  ;; A unibyte buffer is a file being visited, which
+	  ;; `prefer-utf-8' settles strictly; else this is a save.
+	  (if enable-multibyte-characters
+	      (xml--undeclared-coding (point-min) size "an encoding attribute to the xml declaration")
+	    'prefer-utf-8))))))
+
+(defun xml--undeclared-coding (from to advice)
+  "Return the coding system detected in the XML text FROM..TO, which names none.
+Warn unless it is Unicode, as it should be, with ADVICE on what to add."
+  (let ((detected (with-coding-priority '(utf-8)
+                    (coding-system-base (detect-coding-region from to t)))))
+    (cond
+     ;; Pure ASCII always comes back as undecided.
+     ((memq detected '(utf-8 utf-8-hfs undecided)) 'utf-8)
+     ((memq detected '(utf-8-with-signature utf-16le-with-signature utf-16be-with-signature))
+      detected)
+     (t (warn "File contents detected as %s.
+  Consider adding %s,
+  or saving as utf-8, as mandated by the xml specification." detected advice)
+        detected))))
 
 (defun sgml-html-meta-auto-coding-function (size)
   "If the buffer has an HTML meta tag, use it to determine encoding.
@@ -2583,32 +2593,18 @@ Strictly speaking, the file should be utf-8, but mistakes are
 made, and there are genuine cases where XML fragments are saved,
 with the encoding properly specified in a master document, or
 added by processing software."
-  (if (eq (car args) 'insert-file-contents)
-      (let ((detected
-             (with-coding-priority '(utf-8)
-               (coding-system-base
-                (detect-coding-region (point-min) (point-max) t))))
-            (bom (list (char-after 1) (char-after 2))))
-        (cond
-         ((equal bom '(#xFE #xFF))
-          'utf-16be-with-signature)
-         ((equal bom '(#xFF #xFE))
-          'utf-16le-with-signature)
-         ;; Pure ASCII always comes back as undecided.
-         ((memq detected '(utf-8 undecided))
-          'utf-8)
-         ((eq detected 'utf-16le-with-signature) 'utf-16le-with-signature)
-         ((eq detected 'utf-16be-with-signature) 'utf-16be-with-signature)
-         (t
-          (warn "File contents detected as %s.
-  Consider adding an xml declaration with the encoding specified,
-  or saving as utf-8, as mandated by the xml specification." detected)
-          detected)))
-    ;; Don't interfere with the user's wishes for saving the buffer.
-    ;; We did what we could when the buffer was created to ensure the
-    ;; correct encoding was used, or the user was warned, so any
-    ;; non-conformity here is deliberate on the part of the user.
-    'undecided))
+  (cond
+   ;; Don't interfere with the user's wishes for saving the buffer.
+   ;; We did what we could when the buffer was created to ensure the
+   ;; correct encoding was used, or the user was warned, so any
+   ;; non-conformity here is deliberate on the part of the user.
+   ((not (eq (car args) 'insert-file-contents)) 'undecided)
+   ;; A visit settles what the file is strictly.
+   ((nth 2 args) 'prefer-utf-8)
+   ((equal (list (char-after 1) (char-after 2)) '(#xFE #xFF)) 'utf-16be-with-signature)
+   ((equal (list (char-after 1) (char-after 2)) '(#xFF #xFE)) 'utf-16le-with-signature)
+   (t (xml--undeclared-coding (point-min) (point-max)
+                              "an xml declaration with the encoding specified"))))
 
 ;;;
 (provide 'mule)

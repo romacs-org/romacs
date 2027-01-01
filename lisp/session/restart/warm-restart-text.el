@@ -54,10 +54,11 @@
 
 (defun warm-restart--put-undo (record)
   "Install RECORD's undo when the text is the captured text; non-nil when
-it was dropped instead."
+it was dropped instead.  Bytes are never the text of the same ASCII."
   ;; The listing has no undo of its own, even before a deferred mode runs.
   (unless (or files--contents-buffer (plist-get record :file-view))
-    (if (equal (buffer-hash) (plist-get record :hash))
+    (if (and (eq (not enable-multibyte-characters) (and (plist-get record :unibyte) t))
+             (equal (buffer-hash) (plist-get record :hash)))
         (progn (setq buffer-undo-list (plist-get record :undo)) nil)
       (setq buffer-undo-list nil)
       t)))

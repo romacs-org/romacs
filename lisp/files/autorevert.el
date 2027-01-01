@@ -966,6 +966,8 @@ This is an internal function used by Auto-Revert Mode."
                       (funcall (or buffer-stale-function
                                    #'buffer-stale--default-function)
                                t)))))
+         ;; A file that could not be reread is tried again once it changes.
+         (revert (and revert (not (romacs-revert-refused-p)) revert))
          eob eoblist)
     (when (timerp auto-revert--lockout-timer)
       (cancel-timer auto-revert--lockout-timer)
@@ -994,10 +996,7 @@ This is an internal function used by Auto-Revert Mode."
         ;; not to forget that.  This gives undesirable results when
         ;; the file's mode changes, but that is less common.
         (let ((buffer-read-only buffer-read-only))
-          ;; Bug#23276: When the file has been deleted, keep the
-          ;; buffer unchanged.
-          (ignore-errors
-            (revert-buffer 'ignore-auto 'dont-ask 'preserve-modes))))
+          (romacs-revert-automatically)))
       (when buffer-file-name
         (when eob (goto-char (point-max)))
         (dolist (window eoblist)
@@ -1022,6 +1021,7 @@ This is an internal function used by Auto-Revert Mode."
   (let ((modified (buffer-modified-p))
 	(inhibit-read-only t)		; Ignore.
 	(file buffer-file-name)
+	(coding-system-for-read (if enable-multibyte-characters coding-system-for-read 'no-conversion))
 	(buffer-file-name nil))		; Ignore that file has changed.
     (when (/= auto-revert-tail-pos size)
       (run-hooks 'before-revert-hook)

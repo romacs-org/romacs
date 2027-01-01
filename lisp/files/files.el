@@ -2896,6 +2896,15 @@ the file contents into it using `insert-file-contents-literally'."
   	  (confirm-nonexistent-file-or-buffer))))
   (switch-to-buffer (find-file-noselect filename nil t)))
 
+(defun files--final-newline-missing-p ()
+  "Non-nil if this buffer's text, if it has any, does not end in a newline.
+One of bytes never lacks it: another byte would change what the file is."
+  (and enable-multibyte-characters
+       (> (point-max) (point-min))
+       (/= (char-after (1- (point-max))) ?\n)
+       (not (and (eq selective-display t)
+                 (= (char-after (1- (point-max))) ?\r)))))
+
 (defun after-find-file (&optional error warn noauto
 				  _after-find-file-from-revert-buffer
 				  nomodes)
@@ -2968,10 +2977,7 @@ unless NOMODES is non-nil."
     (normal-mode t)
     ;; If requested, add a newline at the end of the file.
     (and (memq require-final-newline '(visit visit-save))
-	 (> (point-max) (point-min))
-	 (/= (char-after (1- (point-max))) ?\n)
-	 (not (and (eq selective-display t)
-		   (= (char-after (1- (point-max))) ?\r)))
+	 (files--final-newline-missing-p)
 	 (not buffer-read-only)
 	 (save-excursion
 	   (goto-char (point-max))
@@ -6066,12 +6072,9 @@ Before and after saving the buffer, this function runs
 	  (save-restriction
 	    (widen)
 	    (save-excursion
-	      (and (> (point-max) (point-min))
+	      (and (files--final-newline-missing-p)
 		   (not find-file-literally)
                    (null buffer-read-only)
-		   (/= (char-after (1- (point-max))) ?\n)
-		   (not (and (eq selective-display t)
-			     (= (char-after (1- (point-max))) ?\r)))
 		   (or (eq require-final-newline t)
 		       (eq require-final-newline 'visit-save)
 		       (and require-final-newline
@@ -7233,7 +7236,8 @@ Revert from auto-save file? "))))
            (file-name (if auto-save-p
                           buffer-auto-save-file-name
                         buffer-file-name))
-           old-time)
+           (multibyte enable-multibyte-characters)
+           old-time switched)
       (cond ((null file-name)
              (error "Buffer does not seem to be associated with any file"))
             ((or noconfirm
@@ -7265,18 +7269,14 @@ Revert from auto-save file? "))))
                 (or revert-buffer-insert-file-contents-function
                     #'revert-buffer-insert-file-contents--default-function)
                 file-name auto-save-p)
-               ;; Undo knows the unmodified text by the file's time alone.
-               ;; If the new version has the old one's, no text before it
-               ;; is the file's: nil is the time of no version.
-               (when (and old-time (listp buffer-undo-list)
-                          (time-equal-p old-time (visited-file-modtime)))
-                 (dolist (entry buffer-undo-list)
-                   (when (eq (car-safe entry) t) (setcdr entry nil))))
+               (setq switched (not (eq multibyte enable-multibyte-characters)))
+               (romacs-revert-settle-undo switched old-time)
                ;; Recompute the truename in case changes in symlinks
                ;; have changed the truename.
                (setq buffer-file-truename
                      (abbreviate-file-name (file-truename buffer-file-name)))
-               (after-find-file nil nil t nil revert-buffer-preserve-modes)
+               ;; Modes set up for text do not fit bytes, nor the reverse.
+               (after-find-file nil nil t nil (and revert-buffer-preserve-modes (not switched)))
                ;; Run after-revert-hook as it was before we reverted.
                (setq-default revert-buffer-internal-hook global-hook)
                (if local-hook
@@ -7378,7 +7378,7 @@ auto-save file, if that is more recent than the visited file."
 		 ;; Keep the current buffer-file-coding-system.
 		 (coding-system buffer-file-coding-system)
 		 ;; Auto-saved file should be read with special coding.
-		 (coding-system-for-read 'auto-save-coding))
+		 (coding-system-for-read (romacs-revert-auto-save-coding)))
 	     (erase-buffer)
 	     (insert-file-contents file-name nil)
 	     (set-buffer-file-coding-system coding-system)
