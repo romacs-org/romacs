@@ -213,7 +213,7 @@
   (org-output-tests-with
     (setq-local org-display--active t org-export-async-init-file (expand-file-name "init.el"))
     (org-output-tests-put org-export-async-init-file
-                          "(setq org-latex-pdf-process '(\"false\"))
+                          "(setq org-export-backends '(html) org-latex-pdf-process '(\"false\"))
                            (add-hook 'org-export-before-processing-hook
                              (lambda (_) (when org-display--active (error \"Inherited display state\"))))")
     (org-output-tests-put "paper.tex" "manual")
