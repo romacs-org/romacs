@@ -5,6 +5,8 @@
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
+(require 'loaddefs-gen)
 (require 'romacs-agent-test-state)
 (require 'romacs-agent-tools)
 (require 'romacs-lint)
@@ -54,10 +56,6 @@
 (ert-deftest romacs-agent-operations-invalid-arguments-never-reach-the-body ()
   "A sibling's argument is in the tool schema, but is unknown to this action."
   (let ((operations nil) (romacs-mcp-tools nil))
-    (should-error (eval '(defun sample-bad (x) "Bad." (declare (operation sample (y string))) x) t))
-    (should-error (eval '(defun sample-undocumented () (declare (operation sample)) nil) t))
-    (dolist (wait '(#'ask 'ask))
-      (should-error (eval `(defun sample-wait () "Wait." (declare (operation sample :wait ,wait)) nil) t)))
     (eval '(defun sample-write (text) "Write TEXT."
              (declare (operation sample (text string))) (error "Unexpected write")) t)
     (eval '(defun sample-other (path) "Show PATH."
@@ -115,19 +113,48 @@
       (should (equal "Mine" (gethash "text" (aref (gethash "content" reply) 0))))
       (should (= changes 1)))))
 
-(ert-deftest romacs-agent-operations-lint-requires-cookie-on-the-line-above ()
+(ert-deftest romacs-agent-operations-bad-clauses-cannot-stop-autoloads-or-first-use ()
+  (ert-with-temp-directory dir :suffix "-operations"
+    (let ((load-path (cons dir load-path)) (operations nil) (romacs-mcp-tools nil)
+          (output (expand-file-name "zz-autoloads.el" dir)))
+      (with-temp-file (expand-file-name "romacs-zz-operations.el" dir)
+        (insert ";;; -*- lexical-binding: t -*-\n")
+        (dolist (form '((defun zz-list () (declare (operation zz)) 42)
+                        (defun zz-find (item) (declare (operation zz (item string))) item)
+                        (defun zz-subject () "Wrong." (declare (operation bad/name)) nil)
+                        (defun zz-type (x) "Wrong." (declare (operation zz (x bogus))) x)
+                        (defun zz-args (x) "Wrong." (declare (operation zz (y string))) x)
+                        (defun zz-wait () "Wrong." (declare (operation zz :wait #'ask)) nil)
+                        (defun zz-quote () "Wrong." (declare (operation zz :wait 'ask)) nil)
+                        (defun zz-good () "Ready." (declare (operation zz)) "Good")))
+          (insert ";;;###autoload\n" (prin1-to-string form) "\n")))
+      (loaddefs-generate dir output)
+      (load output nil t)
+      (should (autoloadp (symbol-function 'zz-good)))
+      (let* ((tools (romacs-mcp--tool-list)) (help (gethash "description" (aref tools 0))))
+        (should (= (length tools) 1))
+        (should (equal (sort (cdr (split-string help "\n")) #'string<)
+                       '("find(item)" "good(): Ready." "list()")))
+        (pcase-dolist (`(,action ,expected) '(("list" "42") ("good" "Good")))
+          (let* ((params (romacs-mcp--object "name" "zz" "arguments" (romacs-mcp--object "action" action)))
+                 (reply (romacs-mcp--call params t)))
+            (should (equal (gethash "text" (aref (gethash "content" reply) 0)) expected))))
+        (should (equal help (gethash "description" (aref (romacs-mcp--tool-list) 0))))))))
+
+(ert-deftest romacs-agent-operations-lint-requires-cookie-and-docstring ()
   (let* ((text ";;;###autoload
-(defun k-ok () (declare (operation k)) nil)
+(defun k-ok () \"OK.\" (declare (operation k)) nil)
 ;;;###autoload
 
 (defun k-late () (declare (operation k)) nil)
 (cl-defun k-other () (declare (operation k)) nil)
 (defun k-plain () nil)")
          (hits (romacs-lint--source-findings (car (romacs-lint-read text)) text nil "sample.el" nil)))
-    (should (= (length hits) 2))
+    (should (= (length hits) 4))
     (dolist (name '("k-late" "k-other"))
-      (should (seq-some (lambda (hit) (and (string-search name (caddr hit))
-                                          (string-search ";;;###autoload" (caddr hit)))) hits)))))
+      (dolist (what '(";;;###autoload" "docstring"))
+        (should (seq-some (lambda (hit) (and (string-search name (caddr hit))
+                                            (string-search what (caddr hit)))) hits))))))
 
 (provide 'romacs-agent-operations-tests)
 ;;; romacs-agent-operations-tests.el ends here

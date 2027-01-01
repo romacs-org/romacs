@@ -488,8 +488,8 @@ Use book, paper, course, series, audiobook, film, music, manual, web, video
 or a type of your own."
   (declare (operation library (path string) (title string) (type symbol)
                       (tags strings) (year integer) (author string) :name add))
-  (interactive (list (let ((text (read-string "File, folder, or URL: ")))
-                       (if (or (string-blank-p text) (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" text))
+  (interactive (list (let ((text (library-check-path (read-string "File, folder, or URL: "))))
+                       (if (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" text)
                            text (expand-file-name text)))
                      (read-string "Title: ")
                      (let ((type (completing-read "Type (optional): "

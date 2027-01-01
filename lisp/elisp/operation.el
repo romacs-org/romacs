@@ -44,7 +44,13 @@ Each function's `operation' property describes its action.  Newer names win.")
                  (not (memq (car arg) '(action instance))))
       (error "%s: invalid operation argument %S, expected (ARG TYPE) with TYPE in %S" function arg operation--types))))
 
-(defun operation--declare (function arglist subject &rest spec)
+(defun operation--declare (function arglist &rest clause)
+  "Reject a bad CLAUSE without losing FUNCTION or its file's other autoloads."
+  (condition-case err
+      (apply #'operation--expand function arglist clause)
+    (error (macroexp-warn-and-return (error-message-string err) `(operation-declare ',function nil)))))
+
+(defun operation--expand (function arglist subject &rest spec)
   "Expand FUNCTION's declaration for SUBJECT, checking SPEC against ARGLIST."
   (let* ((args (take-while #'consp spec)) (spec (nthcdr (length args) spec))
          (required (take-while (lambda (arg) (not (eq arg '&optional))) arglist))
@@ -71,13 +77,8 @@ Each function's `operation' property describes its action.  Newer names win.")
 (defun operation-declare (function operation)
   "Make FUNCTION the OPERATION, (SUBJECT NAME . PROPERTIES), or none if nil.
 Saying the same again, as loading its file does, changes nothing."
-  (when operation
-    ;; Loaddefs runs before `function-documentation' is available.
-    (let* ((def (symbol-function function))
-           (doc (if (autoloadp def) (nth 2 def) (documentation function t))))
-      (unless (and (stringp doc) (string-match-p "[^[:space:]]" doc))
-        (error "%s: an operation needs a docstring" function))))
-  (unless (and (memq function operations) (equal operation (function-get function 'operation)))
+  (unless (and (eq (null operation) (not (memq function operations)))
+               (equal operation (function-get function 'operation)))
     (function-put function 'operation operation)
     (if operation (unless (memq function operations) (push function operations))
       (setq operations (delq function operations)))

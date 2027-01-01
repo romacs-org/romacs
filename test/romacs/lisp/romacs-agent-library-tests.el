@@ -58,7 +58,11 @@
     (should (library-item (expand-file-name "local.pdf")))
     (library-ui-tests--keys "a demo:blank RET RET RET")
     (should (equal (plist-get (library-item "demo:blank") :title) ""))
-    (should-error (library-ui-tests--keys "a RET Blank RET RET") :type 'user-error)))
+    (let* ((prompts 0)
+           (minibuffer-setup-hook (cons (lambda () (cl-incf prompts)) minibuffer-setup-hook))
+           (err (should-error (library-ui-tests--keys "a RET") :type 'user-error)))
+      (should (= prompts 1))
+      (should-not (string-search "full" (error-message-string err))))))
 
 (ert-deftest romacs-agent-library-tag-refreshes-a-filtered-screen-after-empty-macro-answers ()
   (library-ui-tests--with (library-ui-tests--books 2 :tags '("topic"))

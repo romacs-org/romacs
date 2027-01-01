@@ -77,10 +77,10 @@
   "Describe ENTRY from the first paragraph of its function documentation."
   (let* ((inhibit-interaction t) (op (cdr entry)) (fn (plist-get op :function))
          (doc (or (ignore-errors (car (split-string (documentation fn t) "\n\n"))) "")))
-    (format "%s(%s): %s" (car entry)
+    (format "%s(%s)%s" (car entry)
             (mapconcat (lambda (arg) (format (if (memq (car arg) (plist-get op :required)) "%s" "%s?") (car arg)))
                        (plist-get op :args) ", ")
-            (string-clean-whitespace doc))))
+            (if (string-blank-p doc) "" (concat ": " (string-clean-whitespace doc))))))
 
 (defun romacs-agent-operations--attempt (op args)
   "Call OP with ARGS and advance a waiting request once per poll."
