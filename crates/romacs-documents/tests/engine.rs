@@ -250,31 +250,56 @@ fn sample_pdf(body: &str, turn: bool) -> Vec<u8> {
     pdf[2] = pdf[2].replace("/F1 6 0 R", "/F1 6 0 R /F2 17 0 R")
         .replace("/MediaBox", &format!("/Rotate {rotation} /MediaBox"));
     pdf[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 16 0 R \
-        /FirstChar 65 /LastChar 81 /Widths [500 0 500 0 500 500 500 0 500 0 500 500 500 0 500 0 500] >>".into();
+        /FirstChar 65 /LastChar 82 /Widths [500 0 500 0 500 500 500 0 500 0 500 500 500 0 500 0 500 500] >>".into();
     pdf[6] = stream(&format!("BT /F1 20 Tf 60 700 Td {body} ET"));
     pdf.push(stream("begincmap
 1 begincodespacerange <00> <FF> endcodespacerange
-17 beginbfchar
+18 beginbfchar
 <41> <006E> <42> <0329> <43> <0071> <44> <0301> <45> <0254> <46> <00E9>
 <47> <05D1> <48> <05B0> <49> <05E8> <4A> <05B5> <4B> <05D0> <4C> <05E9>
-<4D> <0633> <4E> <0652> <4F> <0628> <50> <0650> <51> <0078>
+<4D> <0633> <4E> <0652> <4F> <0628> <50> <0650> <51> <0078> <52> <D800>
 endbfchar
 endcmap"));
     pdf.push(pdf[5].replace("Helvetica", "Times-Roman"));
     encode_pdf(&pdf)
 }
 
-fn search_sample(name: &str, body: &str, turn: bool, needle: &str) -> Vec<(f32, f32)> {
+fn sample_hits(name: &str, body: &str, turn: bool, needle: &str) -> Vec<Vec<romacs_documents::Rect>> {
     let path = scratch(name).join("sample.pdf");
     std::fs::write(&path, sample_pdf(body, turn)).expect("write fixture");
     let engine = Engine::with_workers(1);
     let doc = open(&engine, &path);
-    engine.search(doc, 1, needle).expect("search").iter().map(|hit| {
+    engine.search(doc, 1, needle).expect("search")
+}
+
+fn search_sample(name: &str, body: &str, turn: bool, needle: &str) -> Vec<(f32, f32)> {
+    sample_hits(name, body, turn, needle).iter().map(|hit| {
         assert_eq!(hit.len(), 1);
         let [x, y, right, bottom] = hit[0];
         assert!(x < right && y < bottom);
         if turn { (y, bottom) } else { (x, right) }
     }).collect()
+}
+
+#[test]
+fn a_surrogate_keeps_its_slot_before_a_marked_hit() {
+    // R maps to the unpaired surrogate D800, which has no Rust char.
+    assert_eq!(search_sample("surrogate", "(QRQCDQ) Tj", false, "q́"), [(90., 100.)]);
+}
+
+#[test]
+fn a_search_cluster_stops_before_a_mark_on_the_next_line() {
+    let body = "(ABQ) Tj 0 -40 Td (DC) Tj";
+    assert_eq!(search_sample("line-mark", body, false, "x"), [(70., 80.)]);
+}
+
+#[test]
+fn a_marked_hit_skips_intervening_rtl_letters() {
+    // Visual order q́בראש, reading order q́שארב.
+    let hits = sample_hits("bidi", "(CDGIKL) Tj", false, "q́שא");
+    assert_eq!(hits.len(), 1);
+    let edges: Vec<_> = hits[0].iter().map(|r| (r[0], r[2])).collect();
+    assert_eq!(edges, [(60., 70.), (90., 110.)]);
 }
 
 /// A change to `add_quad` that merges tags would corrupt the matched indices,

@@ -1,5 +1,5 @@
 # crates/vendor/mupdf
-The `mupdf` crate 0.8.0 (mupdf-rs), with one binding added; `ROMACS.md`
+The `mupdf` crate 0.8.0 (mupdf-rs) includes local bindings. `ROMACS.md`
 lists what changed and why.
 
 ## Boundary

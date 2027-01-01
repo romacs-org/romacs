@@ -7,7 +7,7 @@ use mupdf::pdf::{PdfDocument, PdfObject};
 use mupdf::text_page::SearchHitResponse;
 use mupdf::{Document, DestinationKind, MetadataName, Outline, Page, Point, Quad, TextPage, TextPageFlags};
 
-use crate::geometry::{from_quad, from_rect};
+use crate::geometry::{from_quad, from_rect, union};
 use crate::registry::Source;
 use crate::select::{Glyph, clusters, line_rects};
 use crate::{Error, Heading, Link, Rect, Target, Word};
@@ -300,9 +300,18 @@ fn expand_hit(
         }
         last = Some(span.start);
         expanded |= span.len() > 1;
-        chosen.extend_from_slice(&glyphs[span.clone()]);
+        let mut cluster = glyphs[span.start].clone();
+        for mark in &glyphs[span.start + 1..span.end] {
+            cluster.rect = union(cluster.rect, mark.rect);
+        }
+        chosen.push(cluster);
     }
-    Ok((expanded || quads.len() == 1).then(|| line_rects(&chosen)))
+    // Reading order can jump over unmatched text at a direction change.
+    let touching = |a: &Glyph, b: &Glyph| {
+        let [left, top, right, bottom] = a.rect;
+        left <= b.rect[2] && right >= b.rect[0] && top <= b.rect[3] && bottom >= b.rect[1]
+    };
+    Ok((expanded || quads.len() == 1).then(|| chosen.chunk_by(touching).flat_map(line_rects).collect()))
 }
 
 /// The page's characters in reading order, each tagged with its line.
