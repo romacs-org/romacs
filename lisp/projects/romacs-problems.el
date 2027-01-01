@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; The one owner of the problems checkers find.  A checker, a SOURCE, only
-;; gives lists: `romacs-problems-publish' says what it now finds from a
+;; gives lists: `romacs-problems-report' says what it now finds from a
 ;; buffer, there or in other files, and this file marks it.
 ;;
 ;; A list is compared with the marks shown.  A problem that is still there
@@ -287,6 +287,13 @@ One that fails keeps neither the others nor a checker from going on."
 
 ;;;; Publishing
 
+(defvar romacs-problems-prepare-functions nil
+  "Functions given the incoming problems to set their levels and mark properties.")
+
+(defvar romacs-problems-reported-functions nil
+  "Functions called after a report, with the buffers whose marks changed.
+A report can change listings even when no mark changed.")
+
 (defun romacs-problems--buffer (locus)
   "The live buffer LOCUS, a buffer or a file's name, is or is visited in."
   (if (bufferp locus) (and (buffer-live-p locus) locus)
@@ -390,12 +397,30 @@ MARKED has its source's items there by key.  Nil if HOME said it before."
                    for item = (romacs-problems--settle problem home marked)
                    when item collect item))))))
 
+(defun romacs-problems-report (source problems current-p &optional accept)
+  "Prepare and replace SOURCE's PROBLEMS from this buffer if still current.
+Call CURRENT-P with no arguments before preparing and after grouping by
+buffer, which can wait.  Return nil for a stale report, t after running
+`romacs-problems-reported-functions' for an accepted one, even if empty.
+By default replace all of SOURCE's findings.  A checker can supply ACCEPT,
+called without arguments just before replacement to return KEEP as in
+`romacs-problems-publish'.  Neither callback may wait."
+  (when (funcall current-p)
+    (run-hook-with-args 'romacs-problems-prepare-functions problems)
+    (let ((groups (romacs-problems--by-buffer problems source)))
+      (when (funcall current-p)
+        (let ((keep (and accept (funcall accept))))
+          (run-hook-with-args 'romacs-problems-reported-functions
+                              (romacs-problems--replace source groups keep)))
+        t))))
+
 (defun romacs-problems-publish (source problems &optional keep)
-  "Say that PROBLEMS are what SOURCE now finds from this buffer.
+  "Store SOURCE's prepared PROBLEMS from this buffer without report hooks.
 They replace all it found before.  KEEP says what stays: all if t, and if
 a function those it is non-nil for, given a problem and its mark or nil.
 A problem said before stays the same one unless something in it is new.
-Return the buffers whose marks changed."
+Return the buffers whose marks changed.
+For diagnostics from a running checker use `romacs-problems-report'."
   (romacs-problems--replace source (romacs-problems--by-buffer problems source) keep))
 
 (defun romacs-problems--replace (source groups keep)

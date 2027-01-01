@@ -361,31 +361,33 @@ A buried list can keep old rows until shown.  Lisp callers should use
   (add-hook 'change-major-mode-hook #'romacs-problems--cancel-list-refresh nil t))
 
 (cl-defun romacs-problems-project-diagnostics (&optional (project (project-current)))
-  "Get all known relevant diagnostics for PROJECT."
+  "Get diagnostics for PROJECT, listing each marked problem only once."
   (let ((root (expand-file-name (project-root project)))
-        (visited-buffers (cl-remove-if-not #'buffer-file-name (project-buffers project)))
-        (annotated-diag-files (make-hash-table :test #'equal))
-        groups)
-    (dolist (buf visited-buffers)
-      (let ((diags (with-current-buffer buf (romacs-problems))))
-        (when diags
-          (puthash (buffer-file-name buf) t annotated-diag-files)
-          (push (cl-sort diags #'< :key #'romacs-problem-beg) groups))))
-    (cl-loop
-     for buf in visited-buffers
-     do (with-current-buffer buf
-          (when flymake-mode
-            ;; FIXME: This is not right if more than one visited
-            ;; source targets the same foreign file.
-            (pcase-dolist (`(,file . ,diags) (romacs-problems-elsewhere))
-              (unless (gethash file annotated-diag-files)
-                (puthash file t annotated-diag-files)
-                (push diags groups))))))
-    (pcase-dolist (`(,file-name . ,diags) romacs-problems-list-only)
-      (when (and (string-prefix-p root file-name)
-                 (not (gethash file-name annotated-diag-files)))
-        (push diags groups)))
-    (apply #'append (nreverse (cons nil groups)))))
+        (buffers (project-buffers project))
+        (seen (make-hash-table :test #'eq))
+        (files (make-hash-table :test #'equal))
+        result)
+    ;; A foreign mark and its home refer to the same problem.  Only
+    ;; list-only placeholders yield to an entire file's findings.
+    (cl-flet ((include (file problems)
+                (when problems
+                  (puthash file t files)
+                  (dolist (problem problems)
+                    (unless (gethash problem seen)
+                      (puthash problem t seen)
+                      (push problem result))))))
+      (dolist (buffer buffers)
+        (when-let* ((file (buffer-file-name buffer)))
+          (include file (cl-sort (with-current-buffer buffer (romacs-problems))
+                                 #'< :key #'romacs-problem-beg))))
+      (dolist (buffer buffers)
+        (when (romacs-problems--shown-p buffer)
+          (pcase-dolist (`(,file . ,problems) (with-current-buffer buffer (romacs-problems-elsewhere)))
+            (include file problems)))))
+    (pcase-dolist (`(,file . ,problems) romacs-problems-list-only)
+      (when (and (string-prefix-p root file) (not (gethash file files)))
+        (dolist (problem problems) (push problem result))))
+    (nreverse result)))
 
 (defun romacs-problems--project-list-buffer (root)
   (get-buffer-create (format "*Flymake diagnostics for `%s'*" root)))
