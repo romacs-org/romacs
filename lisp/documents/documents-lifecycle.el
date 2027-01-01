@@ -97,7 +97,7 @@ the renderer pins the same bytes in a private copy."
   "Name the public edition of FILE before the renderer starts opening it."
   (list :id (cl-incf documents--serial) :paper nil :file file :sync nil
         :cwd (file-name-directory file) :inputs nil :origins nil :made (current-time)
-        :revision (documents--revision file)))
+        :revision (documents--revision file) :captured nil))
 
 (defun documents--holds-p (generation &optional revision)
   "Whether GENERATION is pinned or its public file still has REVISION.
@@ -186,9 +186,12 @@ The returned plist owns its private :file.  Keep it while reading."
 
 (defun documents--title ()
   "The document's title, or its file's name."
+  ;; A header or place save should never start a replacement view.
   (unless documents--title
-    (when-let* ((info (ignore-errors (documents-query '(info)))))
-      (setq documents--title (or (plist-get info :title) ""))))
+    (when-let* ((generation documents--generation)
+                (info (ignore-errors (documents--ask generation documents--password '(info)))))
+      (when (eq generation documents--generation)
+        (setq documents--title (or (plist-get info :title) "")))))
   (if (string-blank-p (or documents--title "")) (file-name-base (or buffer-file-name (buffer-name))) documents--title))
 
 ;;;; The view
