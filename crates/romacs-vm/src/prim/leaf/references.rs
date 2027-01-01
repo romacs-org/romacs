@@ -187,14 +187,23 @@ fn index(path: &Path, source: Source, text: String, damaged: Vec<usize>, stop: S
     Ok(Read::Ready(source, Edition { revision, bytes, content: Arc::new(content), damaged }))
 }
 
-#[derive(Default)]
-// CELL(Plain): the completion worker returns only native character buffers.
-enum Index {
-    #[default]
-    Empty,
-    Building(Ticket<Option<Corpus>>),
-    Ready(Arc<Corpus>),
+// A buffer can disappear before its next poll, or quit while building
+// the completion index. Keep the answer for other readers, never its fd.
+// CELL(Generic)
+enum CachedJob<T> {
+    Running(Ticket<T>),
+    Ready(T),
 }
+
+impl<T> CachedJob<T> {
+    fn reap(&mut self) {
+        if let Self::Running(ticket) = self && let Some(answer) = ticket.take() {
+            *self = Self::Ready(answer);
+        }
+    }
+}
+
+type BuiltIndex = Option<Arc<Corpus>>;
 
 struct Failure {
     asked: i64,
@@ -206,7 +215,7 @@ struct Background {
     asked: i64,
     wanted: Option<Source>,
     // CELL(Plain)
-    ticket: Ticket<Answer>,
+    job: CachedJob<Answer>,
 }
 
 #[derive(Default)]
@@ -217,7 +226,8 @@ struct Slot {
     good: Option<Edition>,
     /// When GOOD was asked for. Text asked for earlier never replaces it.
     asked: i64,
-    index: Index,
+    // CELL(Plain): the completion worker returns only native character buffers.
+    index: Option<CachedJob<BuiltIndex>>,
     failure: Option<Failure>,
     background: Option<Background>,
 }
@@ -234,6 +244,20 @@ enum Outcome {
 }
 
 impl Slot {
+    fn reap(&mut self) {
+        if let Some(read) = &mut self.background { read.job.reap(); }
+        if let Some(index) = &mut self.index { index.reap(); }
+    }
+
+    fn bytes(&self) -> usize {
+        let pending = match self.background.as_ref().map(|read| &read.job) {
+            Some(CachedJob::Ready(Answer(Ok(Read::Ready(_, edition))))) => edition.bytes,
+            _ => 0,
+        };
+        let errors = self.failure.as_ref().map_or(0, |f| f.text.len() + size_of_val(f.lines.as_slice()));
+        self.good.as_ref().map_or(size_of::<Self>(), |e| e.bytes.max(1)) + pending + errors
+    }
+
     fn accept(&mut self, asked: i64, wanted: Option<Source>, answer: Answer) -> Outcome {
         match answer.0 {
             _ if self.asked > asked => Outcome::Done(None),
@@ -262,7 +286,7 @@ impl Slot {
             && book.entries.is_empty() && !book.problems.is_empty() && self.good.is_some() {
             return self.fail(asked, Some(source), "Malformed bibliography".into(), book.problems.clone());
         }
-        if self.revision() != edition.revision { self.index = Index::Empty; }
+        if self.revision() != edition.revision { self.index = None; }
         self.good = Some(edition);
         self.asked = asked;
         if self.failure.as_ref().is_none_or(|f| f.asked < asked) {
@@ -294,8 +318,9 @@ impl Slot {
 
     /// None means start a job. Leave a matching, unfinished ticket alone.
     fn poll(&mut self, wanted: Option<Source>, refresh: bool) -> Option<Outcome> {
-        if let Some(read) = self.background.take().filter(|read| read.wanted == wanted) {
-            let Some(answer) = read.ticket.take() else {
+        if let Some(mut read) = self.background.take().filter(|read| read.wanted == wanted) {
+            read.job.reap();
+            let CachedJob::Ready(answer) = read.job else {
                 self.background = Some(read);
                 return Some(Outcome::Done(None));
             };
@@ -311,14 +336,18 @@ impl Slot {
 
 impl Leaf<'_> {
     pub(crate) fn reference_trim(&mut self, bytes: usize, idle: u64) -> Out {
-        let files = &self.vm.references.files;
-        let mut total: usize = files.values().filter_map(|s| s.good.as_ref()).map(|e| e.bytes).sum();
+        let files = &mut self.vm.references.files;
+        let mut total = 0;
+        for slot in files.values_mut() {
+            slot.reap();
+            total += slot.bytes();
+        }
         if total <= bytes { return Ok(Value::NIL); }
         let now = host::monotonic();
         let mut oldest: Vec<_> = files.iter().filter_map(|(file, slot)| {
             let time = slot.touched?;
             (now.duration_since(time).as_secs() >= idle)
-                .then(|| (time, file.clone(), slot.good.as_ref().map_or(0, |e| e.bytes)))
+                .then(|| (time, file.clone(), slot.bytes()))
         }).collect();
         oldest.sort_unstable();
         let mut removed = vec![];
@@ -364,7 +393,7 @@ impl Leaf<'_> {
         };
         let pool = bibliography_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
         let ticket = pool.start(move |stop| input.read(&path, stop), Answer::panicked).map_err(|e| Fault::Error(e.to_string()))?;
-        slot.background = Some(Background { asked, wanted, ticket });
+        slot.background = Some(Background { asked, wanted, job: CachedJob::Running(ticket) });
         Ok(Step::Done(Value::NIL))
     }
 
@@ -440,26 +469,24 @@ impl Leaf<'_> {
     }
 
     pub(crate) fn reference_index(&mut self, file: Value, content: Arc<Content>,
-        build: fn(&Content, Stop<'_>) -> Option<Corpus>) -> Result<Option<Arc<Corpus>>, Fault> {
+        build: fn(&Content, Stop<'_>) -> Option<Corpus>) -> Result<BuiltIndex, Fault> {
         let path = self.file_name_path(file)?;
         let slot = self.vm.references.files.get_mut(&path).ok_or_else(|| Fault::Error("Stale bibliography".into()))?;
-        match &slot.index {
-            Index::Ready(corpus) => return Ok(Some(corpus.clone())),
-            Index::Building(ticket) => {
-                if let Some(result) = ticket.take() {
-                    slot.index = Index::Empty;
-                    let corpus = Arc::new(result.ok_or_else(|| Fault::Error("Indexing bibliography failed".into()))?);
-                    slot.index = Index::Ready(corpus.clone());
-                    return Ok(Some(corpus));
+        if let Some(index) = &mut slot.index {
+            index.reap();
+            return match index {
+                CachedJob::Running(_) => Ok(None),
+                CachedJob::Ready(Some(corpus)) => Ok(Some(corpus.clone())),
+                CachedJob::Ready(None) => {
+                    slot.index = None;
+                    Err(Fault::Error("Indexing bibliography failed".into()))
                 }
-            }
-            Index::Empty => {
-                let pool = bibliography_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
-                let ticket = pool.start(move |stop| build(&content, stop), || None)
-                    .map_err(|e| Fault::Error(e.to_string()))?;
-                slot.index = Index::Building(ticket);
-            }
+            };
         }
+        let pool = bibliography_pool().ok_or_else(|| Fault::Error("File workers unavailable".into()))?;
+        let ticket = pool.start(move |stop| build(&content, stop).map(Arc::new), || None)
+            .map_err(|e| Fault::Error(e.to_string()))?;
+        slot.index = Some(CachedJob::Running(ticket));
         Ok(None)
     }
 
@@ -501,6 +528,44 @@ mod tests {
     }
 
     fn ready(stamp: i64, text: &str) -> Answer { Answer(index(Path::new("a.json"), Source::File(stamp), text.into(), vec![], &|| false)) }
+
+    #[test]
+    fn trim_reaps_abandoned_jobs_and_preserves_a_shared_read() -> io::Result<()> {
+        let mut vm = crate::Vm::new();
+        let now = host::monotonic();
+        let deadline = now + std::time::Duration::from_mins(1);
+        let (ticket, answer) = Ticket::promised(deadline, Answer::panicked, Answer::panicked)?;
+        let (index, built) = Ticket::promised(deadline, || None, || None)?;
+        let files = &mut vm.references.files;
+        let slot = files.entry("shared".into()).or_default();
+        slot.touched = Some(now);
+        slot.background = Some(Background { asked: 1, wanted: None, job: CachedJob::Running(ticket) });
+        let slot = files.entry("indexed".into()).or_default();
+        slot.touched = Some(now);
+        slot.accept(2, None, ready(2, "text"));
+        slot.index = Some(CachedJob::Running(index));
+        let slot = files.entry("failed".into()).or_default();
+        slot.touched = Some(now);
+        slot.accept(3, None, Answer::panicked());
+        files.entry("empty".into()).or_default().touched = Some(now);
+        let tickets = |vm: &crate::Vm| vm.references.files.values()
+            .filter(|s| matches!(s.background, Some(Background { job: CachedJob::Running(_), .. }))
+                || matches!(s.index, Some(CachedJob::Running(_)))).count();
+        assert!(Leaf::new(&mut vm).reference_trim(usize::MAX, 0).is_ok());
+        assert_eq!(tickets(&vm), 2);
+        answer.keep(ready(1, "shared text"));
+        built.keep(Some(Arc::new(Corpus::default())));
+        assert!(Leaf::new(&mut vm).reference_trim(usize::MAX, 0).is_ok());
+        assert_eq!(tickets(&vm), 0);
+        let files = &mut vm.references.files;
+        assert!(matches!(files[Path::new("indexed")].index, Some(CachedJob::Ready(Some(_)))));
+        let slot = files.get_mut(Path::new("shared")).ok_or_else(|| io::Error::other("lost shared read"))?;
+        assert_eq!(slot.poll(None, false), Some(Outcome::Done(None)));
+        assert_eq!(text(slot), "shared text");
+        assert!(Leaf::new(&mut vm).reference_trim(0, 0).is_ok());
+        assert_eq!(vm.references.files.len(), 0);
+        Ok(())
+    }
 
     #[test]
     fn a_save_during_the_read_rejects_the_bytes() -> io::Result<()> {
