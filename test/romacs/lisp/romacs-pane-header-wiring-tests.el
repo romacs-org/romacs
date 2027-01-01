@@ -126,12 +126,29 @@
       (emacs-lisp-mode)
       (romacs-pane-header--refresh-mode-icon)
       (should (string-prefix-p (string (romacs-icons-glyph "nf-custom-emacs") ?\s) romacs-pane-header--mode-icon)))
-    ;; A mode no icon names (fundamental, special) shows Romacs's R.
-    (dolist (mode '(fundamental-mode special-mode))
-      (with-temp-buffer
-        (funcall mode)
-        (romacs-pane-header--refresh-mode-icon)
-        (should (string-prefix-p (string #xFE038 ?\s) romacs-pane-header--mode-icon))))))
+    ;; A view no icon names shows Romacs's R, a file its own icon as in lists.
+    (with-temp-buffer
+      (special-mode)
+      (romacs-pane-header--refresh-mode-icon)
+      (should (string-prefix-p (string #xFE038 ?\s) romacs-pane-header--mode-icon))
+      (setq buffer-file-name "/tmp/main.rs")
+      (romacs-pane-header--refresh-mode-icon)
+      (setq buffer-file-name nil)
+      (should (string-prefix-p (string (romacs-icons-glyph "nf-dev-rust") ?\s) romacs-pane-header--mode-icon)))))
+
+(ert-deftest romacs-pane-header-icon-follows-the-files-name ()
+  (let ((romacs-icons--font t) (dir (make-temp-file "romacs-header-" t)))
+    (unwind-protect
+        (romacs-pane-header-test--with-mode
+          (with-temp-buffer
+            (text-mode)
+            (set-visited-file-name (expand-file-name "note.txt" dir) t)
+            (let ((before romacs-pane-header--mode-icon))
+              (set-visited-file-name (expand-file-name "README.txt" dir) t)
+              (should-not (equal romacs-pane-header--mode-icon before))
+              (should (equal romacs-pane-header--mode-icon (concat (romacs-icons-for-file "README.txt") " "))))
+            (set-buffer-modified-p nil)))
+      (delete-directory dir t))))
 
 (ert-deftest romacs-pane-header-refreshes-diagnostics-on-icon-change ()
   (let ((before romacs-icons-ascii))

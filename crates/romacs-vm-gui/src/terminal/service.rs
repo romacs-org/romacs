@@ -534,7 +534,7 @@ impl TerminalHost for Service {
             cwd: directory.as_bytes().to_vec(),
             umask: romacs_vm::host::umask().unwrap_or(0o022),
             setsid: true,
-            fds: vec![(0, End::Null), (1, End::Null), (2, End::Null), (3, End::Socket)],
+            fds: vec![(0, End::Socket), (1, End::Null), (2, End::Null)],
             ..Spec::default()
         };
         let mut child = spawn::spawn(&spec).map_err(|e| format!("Cannot start the terminal's helper {}: {e}", self.program.display()))?;

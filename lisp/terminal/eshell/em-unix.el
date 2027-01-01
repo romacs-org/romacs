@@ -245,8 +245,8 @@ For example:
 		(or em-preview
 		    (and em-interactive
 			 (not (y-or-n-p
-			       (format-message "rm: remove directory `%s'? "
-					       (car files))))))
+			       (romacs-icons-question 'delete (format-message "rm: remove directory `%s'? "
+					                                      (car files)))))))
 	      (eshell-funcalln 'delete-directory (car files) t t)))
 	(if em-verbose
 	    (eshell-printn (format-message "rm: removing file `%s'"
@@ -254,8 +254,8 @@ For example:
 	(unless (or em-preview
 		    (and em-interactive
 			 (not (y-or-n-p
-			       (format-message "rm: remove `%s'? "
-					       (car files))))))
+			       (romacs-icons-question 'delete (format-message "rm: remove `%s'? "
+					                                      (car files)))))))
 	  (eshell-funcalln 'delete-file (car files) t))))
     (setq files (cdr files))))
 

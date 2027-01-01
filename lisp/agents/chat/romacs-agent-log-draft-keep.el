@@ -208,7 +208,7 @@ An agent or a timer that kills one is not held up: the draft stays."
               (seq-every-p #'string-blank-p
                            (if (eq chat closing) (romacs-agent-log--draft-pieces)
                              (romacs-agent-log--draft-composed-pieces)))
-              (and (y-or-n-p "Discard this chat's unsent draft? ")
+              (and (y-or-n-p (romacs-icons-question 'delete "Discard this chat's unsent draft? "))
                    (setq romacs-agent-log--draft-discarded t)))))))
 
 (defun romacs-agent-log-queue--release ()

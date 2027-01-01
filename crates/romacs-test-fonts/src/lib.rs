@@ -5,6 +5,8 @@
 //! the cache, `ROMACS_TEST_FONTS_DIR` or `~/.cache/romacs-test-fonts`. A test
 //! asking for an asset the cache lacks panics and names that script.
 
+#![forbid(unsafe_code)]
+
 use std::fmt::Write as _;
 use std::fs;
 use std::io;

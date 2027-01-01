@@ -12,6 +12,8 @@
 #![cfg(target_os = "linux")]
 #[path = "support/disk_tempdir.rs"]
 mod disk_tempdir;
+#[path = "support/fork_count.rs"]
+mod fork_count;
 #[path = "support/reaped_child.rs"]
 mod reaped_child;
 use disk_tempdir::disk_tempdir;
@@ -69,11 +71,25 @@ extern "C" fn premap() {
     // SAFETY: AT is getenv's NUL-terminated value; a null end pointer is allowed.
     let address = unsafe { libc::strtoull(at, std::ptr::null_mut(), 16) };
     let Ok(at) = usize::try_from(address) else { return };
+    // Refused, the launch finds nothing at its image's base and restores: the test sees it.
+    let _ = map_page(at, PageAccess::None);
+}
+
+/// What a page `map_page` maps lets this process do.
+#[derive(Clone, Copy)]
+enum PageAccess { None, Read }
+
+/// A new anonymous page at AT, where nothing is mapped: its address, or the
+/// error that refused it (EEXIST where something is). It allocates nothing
+/// and cannot unwind, as `premap` runs it before main.
+fn map_page(at: usize, access: PageAccess) -> Result<*mut libc::c_void, Option<i32>> {
+    let access = match access { PageAccess::None => libc::PROT_NONE, PageAccess::Read => libc::PROT_READ };
     let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE;
     // UNSAFE(rustix's mmap_anonymous is itself unsafe, and a fixed address is the point of the probe)
-    // SAFETY: MAP_FIXED_NOREPLACE never replaces a mapping: the page is new or
-    // the call fails, which this test then sees. Nothing reads the page.
-    unsafe { libc::mmap(at as *mut libc::c_void, 4096, libc::PROT_NONE, flags, -1, 0) };
+    // SAFETY: MAP_FIXED_NOREPLACE never replaces a mapping: at any address
+    // the page is new or the call fails.
+    let page = unsafe { libc::mmap(at as *mut libc::c_void, 4096, access, flags, -1, 0) };
+    if page == libc::MAP_FAILED { Err(std::io::Error::last_os_error().raw_os_error()) } else { Ok(page) }
 }
 
 /// COMMAND run under a stack limit of STACK bytes and an address-space
@@ -205,14 +221,6 @@ fn census(store: &Path) {
     }));
 }
 
-thread_local! {
-    /// The forks this thread made since `launch` registered the handler.
-    static FORKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-extern "C" fn count_fork() {
-    FORKS.with(|forks| forks.set(forks.get() + 1));
-}
-
 /// A launch says whether it forked: it spawns its builder, never forks it,
 /// as fork runs every library's atfork handlers while the launch's GPU
 /// thread may be unloading a driver (`World::start_builder`).
@@ -222,10 +230,7 @@ fn launch(store: &Path) {
 
 /// `launch`, of the world of RECIPE.
 fn launch_world(store: &Path, recipe: &str) {
-    // UNSAFE(rustix lists pthread_atfork as not implemented; in Cargo.lock only libc binds it, unsafely)
-    // SAFETY: COUNT_FORK, the prepare handler, takes nothing and only bumps a
-    // thread-local counter; null parent and child handlers are allowed.
-    unsafe { libc::pthread_atfork(Some(count_fork), None, None) };
+    fork_count::register();
     let world = match World::new(store.to_owned(), vec![recipe.into()]) {
         Ok(world) => world,
         Err(error) => {
@@ -241,7 +246,7 @@ fn launch_world(store: &Path, recipe: &str) {
             let matched = eval_display(&mut vm, "(match-data)").unwrap();
             let value = eval_display(&mut vm, "(world-image-probe)").unwrap();
             println!("WORLD-IMAGE {}", json!({"mode": "restored", "carry": carry, "value": value, "match": matched,
-                                               "forked": FORKS.with(std::cell::Cell::get) > 0}));
+                                               "forked": fork_count::forks() > 0}));
         }
         Launch::Build => {
             // An input beside the store: the word "fail" in it fails the build.
@@ -357,17 +362,13 @@ fn image_base(store: &Path) -> usize {
 
 /// Whether a page can be mapped at AT: the error that refuses it, if any.
 fn mapping_at(at: usize) -> Option<i32> {
-    let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE;
-    // UNSAFE(rustix's mmap_anonymous is itself unsafe, and a fixed address is the point of the probe)
-    // SAFETY: MAP_FIXED_NOREPLACE never replaces a mapping: the page is new or
-    // the call fails. Nothing reads the page.
-    let mapped = unsafe { libc::mmap(at as *mut libc::c_void, 4096, libc::PROT_NONE, flags, -1, 0) };
-    if mapped == libc::MAP_FAILED {
-        return std::io::Error::last_os_error().raw_os_error();
-    }
+    let page = match map_page(at, PageAccess::None) {
+        Ok(page) => page,
+        Err(refused) => return refused,
+    };
     // UNSAFE(rustix's munmap is itself unsafe)
-    // SAFETY: MAPPED is the one page just mapped above, and nothing refers to it.
-    unsafe { libc::munmap(mapped, 4096) };
+    // SAFETY: PAGE is the one page just mapped above, and nothing refers to it.
+    unsafe { libc::munmap(page, 4096) };
     None
 }
 
@@ -411,11 +412,8 @@ fn permissions_at(at: usize) -> Option<String> {
 fn guard(store: &Path) {
     let old = image_executable(store);
     if std::env::var_os("ROMACS_WORLD_IMAGE_TEST_TAKE").is_some() {
-        let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE;
-        // UNSAFE(rustix's mmap_anonymous is itself unsafe, and a fixed address is the point of the probe)
-        // SAFETY: a new anonymous page where nothing of this process is
-        // (MAP_FIXED_NOREPLACE): it replaces nothing, and is never freed.
-        unsafe { libc::mmap(old as *mut libc::c_void, 4096, libc::PROT_READ, flags, -1, 0) };
+        // Refused, something of this process lies there already: taken all the same.
+        let _ = map_page(old, PageAccess::Read);
     }
     launch(store);
     println!("WORLD-IMAGE {}", json!({"guard": format!("{:?}", arena::executable_guard()),

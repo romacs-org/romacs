@@ -93,9 +93,9 @@ fn detached() -> std::io::Result<std::fs::File> {
 fn serve(table: Table, build: Build) -> Result<(), String> {
     let path = PathBuf::from(String::from_utf8_lossy(&table.socket_path).into_owned());
     let mut keeper = Keeper::new(table, build).map_err(|e| e.to_string())?;
-    keeper.run();
+    let result = keeper.run();
     let _ = std::fs::remove_file(path);
-    Ok(())
+    result.map_err(|error| format!("child notifications: {error}"))
 }
 
 fn start(socket: &Path, detaching: bool, idle_ms: Option<u64>, build: Build) -> Result<(), String> {

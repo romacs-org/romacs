@@ -440,4 +440,55 @@ mod tests {
             "{".repeat(1010), "}".repeat(1010));
         assert_eq!(eval_text(&mut vm, &deep), "(\"init_declarator\" (0 1 2) (0 1 1) (nil nil nil) (nil nil nil))");
     }
+
+    #[test]
+    fn query_literal_with_nul_signals_node_type_error() {
+        let mut vm = Vm::new();
+        let controls = eval_text(&mut vm, r#"(progn
+            (insert "if (x) { \"a\\0b\"; }")
+            (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                   (ok-if (treesit-query-p (treesit-query-compile 'c "\"if\" @k" t)))
+                   (ok-err (treesit-query-p (treesit-query-compile 'c "(ERROR) @e" t)))
+                   (ok-miss (treesit-query-p (treesit-query-compile 'c "(MISSING \";\") @m" t)))
+                   (prefix (condition-case e (treesit-query-compile 'c "\"i\" @k" t)
+                             (treesit-query-error (list (nth 1 e) (nth 2 e)))))
+                   (pred-ok (treesit-query-p (treesit-query-compile 'c "((string_literal) @s (#eq? @s \"a\\0b\"))" t)))
+                   (bad-str nil) (bad-sexp nil) (bad-miss nil) (k 0))
+              (while (<= k 64)
+                (let* ((pad (make-string k ?x))
+                       (q-str (format "\"if\\0%s\" @k" pad))
+                       (q-sexp (list (concat "if" (string 0) pad) '@k))
+                       (q-miss (format "(MISSING \"if\\0%s\") @m" pad))
+                       (check (lambda (q want)
+                                (condition-case e (progn (treesit-query-compile 'c q t) 'compiled)
+                                  (treesit-query-error (unless (equal (list (nth 1 e) (nth 2 e)) want) (list (nth 1 e) (nth 2 e)))))))
+                       (r-str (funcall check q-str '("Node type error at" 2)))
+                       (r-sexp (funcall check q-sexp '("Node type error at" 2)))
+                       (r-miss (funcall check q-miss '("Node type error at" 11))))
+                  (if r-str (setq bad-str (cons (cons k r-str) bad-str)))
+                  (if r-sexp (setq bad-sexp (cons (cons k r-sexp) bad-sexp)))
+                  (if r-miss (setq bad-miss (cons (cons k r-miss) bad-miss))))
+                (setq k (1+ k)))
+              (list (treesit-node-type root) ok-if ok-err ok-miss prefix pred-ok
+                    (nreverse bad-str) (nreverse bad-sexp) (nreverse bad-miss))))"#);
+        assert_eq!(controls, "(\"translation_unit\" t t t (\"Node type error at\" 2) t nil nil nil)");
+    }
+
+    #[test]
+    fn child_by_field_name_with_nul_returns_nil() {
+        let mut vm = Vm::new();
+        let got = eval_text(&mut vm, r#"(progn
+            (insert "int f(void) { return 0; }")
+            (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                   (fn (treesit-search-subtree root "function_definition"))
+                   (valid (treesit-node-type (treesit-node-child-by-field-name fn "body")))
+                   (prefix (treesit-node-child-by-field-name fn "bod"))
+                   (matched nil) (k 0))
+              (while (<= k 64)
+                (let ((child (treesit-node-child-by-field-name fn (concat "body" (string 0) (make-string k ?x)))))
+                  (if child (setq matched (cons (list k (treesit-node-type child)) matched))))
+                (setq k (1+ k)))
+              (list valid prefix (nreverse matched))))"#);
+        assert_eq!(got, "(\"compound_statement\" nil nil)");
+    }
 }

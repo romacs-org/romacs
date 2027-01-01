@@ -165,7 +165,7 @@ value if and only if `a' is \"less than\" `b'.
 				  interactive
 				  mark
 				  modifier-p
-				  dangerous
+				  dangerous question
 				  (opstring "operated on")
 				  (active-opstring "Operate on")
                                   before
@@ -193,6 +193,8 @@ values are:
   buffer's modification flag.
 DANGEROUS is a boolean which should be set if the user should be
 prompted before performing this operation.
+QUESTION is the role of that prompt's icon (`romacs-icons-question'),
+`delete' where what is lost does not come back; nil for a plain prompt.
 OPSTRING is a string which will be displayed to the user after the
 operation is complete, in the form:
  \"Operation complete; OPSTRING x buffers\"
@@ -213,7 +215,7 @@ BODY define the operation; they are forms to evaluate per each
 marked buffer.  BODY is evaluated with `buf' bound to the
 buffer object.
 
-\(fn OP ARGS DOCUMENTATION (&key INTERACTIVE MARK MODIFIER-P DANGEROUS OPSTRING ACTIVE-OPSTRING BEFORE AFTER COMPLEX) &rest BODY)"
+\(fn OP ARGS DOCUMENTATION (&key INTERACTIVE MARK MODIFIER-P DANGEROUS QUESTION OPSTRING ACTIVE-OPSTRING BEFORE AFTER COMPLEX) &rest BODY)"
   (declare (indent 2) (doc-string 3))
   (let ((opstring-sym (make-symbol "opstring"))
         (active-opstring-sym (make-symbol "active-opstring")))
@@ -301,7 +303,7 @@ buffer object.
                                   ;; FIXME: Unused?
                                   (funcall ,active-opstring-sym)
                                 ,active-opstring-sym)
-                              marked-names)
+                              marked-names ',question)
                          ,body)
                     body))))))
        :autoload-end)))

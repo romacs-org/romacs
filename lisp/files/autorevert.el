@@ -514,8 +514,8 @@ Use `auto-revert-mode' for changes other than appends!"
       ;; between visiting the file and activating a-r-t-mode.
       (and (zerop auto-revert-tail-pos)
            (not (verify-visited-file-modtime (current-buffer)))
-           (y-or-n-p "File changed on disk, content may be missing.  \
-Perform a full revert? ")
+           (y-or-n-p (romacs-icons-question 'file "File changed on disk, content may be missing.  \
+Perform a full revert? "))
            ;; Use this (not just revert-buffer) for point-preservation.
            (auto-revert-buffer (current-buffer)))
       ;; else we might reappend our own end when we save

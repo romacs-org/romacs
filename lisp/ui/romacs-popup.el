@@ -355,8 +355,8 @@ as hints at the bottom of the selected window, after a pause."
 
 ;;;; Prefix cards
 
-(defface romacs-popup-group '((t :inherit romacs-popup-group-title))
-  "A prefix's name in a key-hint card: `+name'."
+(defface romacs-popup-group '((t :inherit romacs-popup-description))
+  "A prefix's name in a key-hint card."
   :group 'romacs-popup)
 
 (defcustom romacs-popup-prefix-names
@@ -471,9 +471,8 @@ global ones), one command's keys in one row (`romacs-popup--card-merge')."
 
 (defun romacs-popup--card-text (entry &optional bare)
   "Render ENTRY's label with its aliases unless BARE."
-  (let ((label (if (nth 2 entry)
-                   (propertize (concat "+" (nth 1 entry)) 'face 'romacs-popup-group)
-                 (propertize (nth 1 entry) 'face 'romacs-popup-description))))
+  (let* ((face (if (nth 2 entry) 'romacs-popup-group 'romacs-popup-description))
+         (label (romacs-menu-row (nth 5 entry) (propertize (nth 1 entry) 'face face) (nth 2 entry))))
     (if (or bare (null (nth 6 entry))) label
       (concat label (propertize (concat "  " (string-join (nth 6 entry) "  ")) 'face 'romacs-popup-also)))))
 
@@ -547,7 +546,8 @@ below a blank one, is `N/M · C-h next' (`first' on the last), a label
 cut at a word where one column is too narrow for it; each as painted
 within the room.  Nil when no layout fits: a key wider than the room,
 or no rows to spare."
-  (let ((key-width (seq-reduce (lambda (w e) (max w (string-width (car e)))) entries 0)))
+  (let ((romacs-menu-icon-column (romacs-popup-menu-icons entries))
+        (key-width (seq-reduce (lambda (w e) (max w (string-width (car e)))) entries 0)))
     (when (and entries (>= rows 1) (< (+ key-width 2) width))
       (let* ((one (and (romacs-popup--card-may-fit entries rows width)
                        (romacs-grid-pages (romacs-popup--card-blocks entries rows width) rows width nil rows)))

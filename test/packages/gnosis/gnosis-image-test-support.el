@@ -227,7 +227,8 @@ Omitted REGIONS use legacy rectangles; omitted POLICY keeps legacy fields."
                      ((symbol-function 'y-or-n-p)
                       (lambda (prompt)
                         (cl-incf confirmations)
-                        (should (equal prompt "Remove this target from the new image revision? "))
+                        ;; An icon leads it where the font has one.
+                        (should (string-suffix-p "Remove this target from the new image revision? " prompt))
                         t))
                      ((symbol-function 'recursion-depth) (lambda () 1))
                      ((symbol-function 'abort-recursive-edit) (lambda () (cl-incf cancelled)))

@@ -1789,7 +1789,7 @@ after the current record."
 
   (forms--checkmod)
   (if (or arg
-	  (y-or-n-p "Really delete this record? "))
+	  (y-or-n-p (romacs-icons-question 'delete "Really delete this record? ")))
       (let ((ln forms--current-record))
 	(with-current-buffer forms--file-buffer
 	  (forms--goto-record ln)
@@ -1910,7 +1910,7 @@ after writing out the data."
   "Reverts current form to un-modified."
   (interactive "P")
   (if (or noconfirm
-	  (yes-or-no-p "Revert form to unmodified? "))
+	  (yes-or-no-p (romacs-icons-question 'delete "Revert form to unmodified? ")))
       (progn
 	(set-buffer-modified-p nil)
 	(forms-jump-record forms--current-record))))

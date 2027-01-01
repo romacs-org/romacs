@@ -19,6 +19,7 @@
 (require 'romacs-truncate)
 (require 'romacs-ui)
 (require 'vc-change)
+(require 'vc-commit-message)
 (require 'vc-icon)
 (require 'vc-ref-tag)
 
@@ -47,7 +48,7 @@
 (defface vc-status-stash '((t :inherit font-lock-type-face))
   "A stash reference name such as stash@{0}.")
 
-(defface vc-status-worktree-path '((t :inherit font-lock-type-face :weight semi-bold))
+(defface vc-status-worktree-path '((t :inherit romacs-icons-cyan :weight semi-bold))
   "A worktree directory name in a status buffer.")
 
 (defface vc-status-worktree-owner '((t :inherit font-lock-variable-name-face))
@@ -99,14 +100,16 @@ another script may be drawn wider than its columns."
                           'display `(space :align-to (- right ,(string-width age))))
               (propertize age 'face 'vc-change-time)))))
 
+(defun vc-status-render--marked-count (count role mark face)
+  "COUNT after ROLE's icon, or MARK where it has none, in FACE; nil for none."
+  (when (and (numberp count) (> count 0))
+    (concat (vc-icon-mark role mark face) (propertize (number-to-string count) 'face face))))
+
 (defun vc-status-render--ab (ahead behind)
-  "Format AHEAD and BEHIND counts as colored arrow badges, or empty string."
-  (let ((parts (delq nil
-                     (list (and (numberp ahead) (> ahead 0)
-                                (propertize (format "↑%d" ahead) 'face 'vc-status-ahead))
-                           (and (numberp behind) (> behind 0)
-                                (propertize (format "↓%d" behind) 'face 'vc-status-behind))))))
-    (if parts (string-join parts " ") "")))
+  "Format AHEAD and BEHIND counts as colored badges, or empty string."
+  (string-join (delq nil (list (vc-status-render--marked-count ahead 'vc-ahead "+" 'vc-status-ahead)
+                               (vc-status-render--marked-count behind 'vc-behind "-" 'vc-status-behind)))
+               " "))
 
 (defun vc-status-render--label (name)
   "Format header label NAME padded to `vc-status-render--label-width'."
@@ -211,7 +214,7 @@ scanning DATA's files."
   (let* ((branch (plist-get data :branch))
          (ab (vc-status-render--ab (plist-get data :ahead) (plist-get data :behind)))
          (path (abbreviate-file-name (directory-file-name (or root "")))) (folder (file-name-nondirectory path))
-         (root (lambda (text) (concat (vc-icon-space 'worktree 'vc-status-worktree-path)
+         (root (lambda (text) (concat (vc-icon-space 'worktree 'romacs-icons-cyan)
                                       (propertize (vc-status-render--escape-ml text) 'face 'vc-status-worktree-path)))))
     (vc-status-render--header-forms
      (cl-loop for name in (if branch (vc-ref-tag-header-names branch) '(nil))
@@ -391,10 +394,9 @@ unix time and WIDTH is window width in columns."
   "A section heading with TITLE, ICON, COUNT and optional EXTRA text after
 it, ruled to the edge: a function of whether the section is open, for
 `romacs-sections-insert'."
-  (let ((icon (vc-icon icon 'romacs-ui-section-heading))
-        (meta (and extra (not (string-empty-p extra)) extra)))
+  (let ((meta (and extra (not (string-empty-p extra)) extra)))
     (lambda (open)
-      (romacs-ui-section-heading title :icon icon :count count :open open :meta meta :rule t))))
+      (romacs-ui-section-heading title :icon (vc-icon icon 'romacs-ui-section-heading) :count count :open open :meta meta :rule t))))
 
 (defun vc-status-render-file-totals (files)
   "Return `+N −M' for FILES when any line counts are known, else nil."
@@ -409,7 +411,7 @@ it, ruled to the edge: a function of whether the section is open, for
   (let* ((short (or (plist-get commit :short) (vc-change-short (or (plist-get commit :id) ""))))
          (author (or (plist-get commit :author) ""))
          (age (vc-status-render--age (plist-get commit :time) now))
-         (subject (or (plist-get commit :subject) ""))
+         (subject (vc-commit-format-subject (or (plist-get commit :subject) "")))
          (show-author (and (>= width 68) (not (string-empty-p author))))
          (author-w (if show-author (min 15 (max 10 (/ width 7))) 0))
          (tail-w (+ (if show-author (+ 2 author-w) 0) (string-width age)))

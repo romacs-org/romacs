@@ -68,6 +68,11 @@ May either be a string or a list of strings.")
 
 (put 'epa-file-encrypt-to 'permanent-local t)
 
+;; A password buffer can change modes before the picker is loaded.
+(defvar-local romacs-preview-private nil
+  "Non-nil means never show this buffer's contents in a preview.")
+(put 'romacs-preview-private 'permanent-local t)
+
 ;; Romacs: decrypted text never reaches a session image or a checkpoint
 ;; (lisp/session/restart/warm-restart-kept-out.el), whatever the buffer's mode
 ;; or `auto-encryption-mode' become.

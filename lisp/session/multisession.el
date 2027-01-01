@@ -437,7 +437,7 @@ storage method to list."
                multisession-edit-mode)
   (unless id
     (error "No value on the current line"))
-  (unless (yes-or-no-p "Really delete this item? ")
+  (unless (yes-or-no-p (romacs-icons-question 'delete "Really delete this item? "))
     (user-error "Not deleting"))
   (multisession--backend-delete multisession-storage
                                 (make-multisession :package (car id)

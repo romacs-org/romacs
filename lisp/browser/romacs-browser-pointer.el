@@ -17,6 +17,7 @@
 ;;; Code:
 
 (require 'romacs-browser-view)
+(require 'romacs-browser-menu)
 
 (declare-function romacs-browser--mouse "prims/browser.rs" (id action x y mods))
 (declare-function romacs-browser--live-p "romacs-browser-mode" ())
@@ -63,7 +64,9 @@ on no window, or a page that is dead, does nothing."
         (when (romacs-browser--live-p)
           (let ((xy (romacs-browser--css-xy position window))
                 (mods (seq-filter (lambda (m) (memq m '(shift control meta))) (event-modifiers event))))
-            (romacs-browser--mouse romacs-browser-page action (car xy) (cdr xy) mods)))))))
+            (when (eq (car-safe action) 'down) (romacs-browser-menu-press event xy))
+            (romacs-browser--mouse romacs-browser-page action (car xy) (cdr xy) mods)
+            (when (eq (car-safe action) 'up) (romacs-browser-menu-release event))))))))
 
 (defun romacs-browser--button (event)
   "EVENT's mouse button number: 1 for `mouse-1'."

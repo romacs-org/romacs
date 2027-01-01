@@ -94,7 +94,7 @@ one pick does not answer it all.  Each choosing row carries
 `romacs-agent-ask' (INDEX . WHAT), WHAT a label, (edit . LABEL),
 `other' or `send'."
   (concat
-   (unless (string-blank-p (or title "")) (propertize (concat title "\n\n") 'face 'romacs-popup-title))
+   (unless (string-blank-p (or title "")) (concat (romacs-icons-question 'agent (propertize title 'face 'romacs-popup-title)) "\n\n"))
    (cl-loop
     for (question . props) in questions
     for index from 0

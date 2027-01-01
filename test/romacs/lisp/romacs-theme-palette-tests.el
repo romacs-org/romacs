@@ -241,8 +241,7 @@
         (should (memq face faces))))))
 
 (defconst romacs-theme-test-dim
-  '(shadow line-number mode-line-inactive font-lock-comment-face romacs-comment completions-annotations org-done
-    romacs-icons-dim)
+  '(shadow line-number mode-line-inactive font-lock-comment-face romacs-comment completions-annotations org-done)
   "Faces whose text is de-emphasised: floored at 3:1, not 4.5:1.")
 
 (ert-deftest romacs-theme-text-reads-on-its-background ()

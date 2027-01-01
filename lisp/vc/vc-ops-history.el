@@ -198,7 +198,7 @@ loses and overwrites, ask, and reset to that id; then FINISH."
           (vc-ops--hard-losses
            root id finish
            (lambda (losses)
-             (vc-ops-ask finish (vc-ops--hard-question id (length (nth 2 losses)) (length (nth 3 losses)))
+             (vc-ops-ask finish (romacs-icons-question 'delete (vc-ops--hard-question id (length (nth 2 losses)) (length (nth 3 losses))))
                          (lambda () (vc-ops--reset-hard-as-asked root id losses finish)))))
         (funcall finish (format "No revision %s" revision)))))))
 
@@ -210,6 +210,7 @@ untracked files or directories in the way of REVISION's are overwritten."
   (let ((root (vc-ops-root)))
     (vc-ops-run root (format "Resetting to %s" revision) (format "reset hard to %s" revision)
                 (lambda (finish) (vc-ops--reset-hard-step root revision finish)))))
+(put 'vc-ops-reset-hard 'romacs-danger t)
 
 (romacs-mode-menu-define-default vc-ops-reset-map
   "Reset"
@@ -242,6 +243,7 @@ MESSAGE."
   (interactive (list (vc-ops-read "Delete tag: " 'ops-tags #'identity)))
   (vc-ops-act (vc-ops-root) (format "Deleting tag %s" name) (format "deleted tag %s" name)
               'ops-tag-delete (list name)))
+(put 'vc-ops-tag-delete 'romacs-danger t)
 
 (romacs-mode-menu-define-default vc-ops-tag-map
   "Tag"

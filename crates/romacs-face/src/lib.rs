@@ -11,6 +11,8 @@
 //! This crate depends on no evaluator and no layout engine. It holds no
 //! Lisp handles: the moving collector has nothing here to trace.
 
+#![forbid(unsafe_code)]
+
 pub mod attr;
 mod base;
 pub mod datum;

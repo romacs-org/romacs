@@ -323,6 +323,7 @@ as the composer says it; an empty composer leaves it as it was."
     (romacs-agent-log-queue--change 'drop item t)
     (romacs-agent-log--separator t)
     (when next (romacs-agent-log-queue--goto next))))
+(put 'romacs-agent-log-queue-drop 'romacs-danger t)
 
 (defun romacs-agent-log-queue--move (delta)
   "Move the queued message at point (else the first) DELTA places."

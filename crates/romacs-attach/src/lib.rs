@@ -4,6 +4,8 @@
 //! (romacs-imaging), `sweep` bounds the attach cache.  The store is
 //! content-addressed and written by atomic rename.
 
+#![forbid(unsafe_code)]
+
 pub mod prepare;
 mod store;
 mod strip;

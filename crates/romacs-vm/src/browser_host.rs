@@ -32,6 +32,8 @@ pub struct BrowserPageState {
     pub can_go_forward: bool,
     /// The focused element takes text.
     pub editable_focus: bool,
+    /// Main-frame document counter; advances on every main-frame load start.
+    pub document: u64,
     /// Its helper is gone, or it crashed: nothing more will change.
     pub dead: bool,
 }
@@ -66,6 +68,8 @@ pub enum BrowserEventKind {
     /// The user followed a `mailto:` link of the page: the fields give its
     /// `:url`.
     Mailto,
+    /// The page left the clicked targets to the session.
+    ContextMenu,
 }
 
 impl BrowserEventKind {
@@ -86,6 +90,7 @@ impl BrowserEventKind {
             BrowserEventKind::Download => "download",
             BrowserEventKind::Popup => "popup",
             BrowserEventKind::Mailto => "mailto",
+            BrowserEventKind::ContextMenu => "context-menu",
         }
     }
 }
@@ -93,7 +98,7 @@ impl BrowserEventKind {
 /// One event of PAGE: a `State` carries the page's state, an edge its
 /// STATUS (an HTTP status, an error code, a termination status, or 0), and
 /// a failed start the MESSAGE the user should read. A prompt, a download,
-/// a popup or a mailto link carries its FIELDS instead, each a keyword's name and its value: the VM
+/// a popup, a context menu or a mailto link carries its FIELDS instead, each a keyword's name and its value: the VM
 /// passes them to Lisp as they are, and only Lisp reads their kinds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BrowserEvent {

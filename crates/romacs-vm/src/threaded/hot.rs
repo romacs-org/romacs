@@ -12,7 +12,7 @@ use super::audited::{
     cold_lend, direct_call, direct_miss, go, invoke, invoke_call, invoke_direct, invoke_prim,
     legacy, mapped_half, not_fixnums, poll, return_fast, return_slow, sealed, slow, stop, Branch,
     Bytes, Call, Closure, Cold, Direct, FloatOp, Hot, Kernel, Map, Pc, PointOp, Prim, Regs, Step,
-    ThroughOp, TraversalOp, TypePred, Vars, Wides,
+    ThroughOp, TraversalOp, TypePred, Unless, UnlessWide, Vars, Wides,
 };
 use super::Value;
 use crate::symbols::with_pos::{heap_object, may_be_positioned};
@@ -46,12 +46,12 @@ pub(super) fn t_constant_wide<'f>(mut e: Hot<'f, '_, '_>, mut r: Regs<'f>, pc: P
     go(e, r, pc.next())
 }
 #[inline]
-pub(super) fn t_unless<'f>(mut e: Hot<'f, '_, '_>, mut r: Regs<'f>, pc: Pc<'f, Bytes>) -> Value {
+pub(super) fn t_unless<'f>(mut e: Hot<'f, '_, '_>, mut r: Regs<'f>, pc: Pc<'f, Unless>) -> Value {
     let to = if r.window(&mut e)[pc.a()] == Value::NIL { pc.branch() } else { pc.next() };
     go(e, r, to)
 }
 #[inline]
-pub(super) fn t_unless_wide<'f>(mut e: Hot<'f, '_, '_>, mut r: Regs<'f>, pc: Pc<'f, Wides>) -> Value {
+pub(super) fn t_unless_wide<'f>(mut e: Hot<'f, '_, '_>, mut r: Regs<'f>, pc: Pc<'f, UnlessWide>) -> Value {
     let to = if *r.slot(&mut e, pc.wide_a()) == Value::NIL { pc.branch() } else { pc.next() };
     go(e, r, to)
 }

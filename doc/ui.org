@@ -88,6 +88,46 @@ A module says what it has.  The shared parts show it.
 (samples-mode)
 #+end_src
 
+** Icons
+
+- An icon says what a row is, or what an action does.  One thing has one icon
+  and one hue in every view.  A column where every row would have the same
+  icon has none, and a wrong icon is worse than none.
+- Lisp names a role (=romacs-icons-roles=), never a glyph's code.  Every glyph is
+  in the bundled font.  =romacs-icons-for-role=, =-for-command=, =-for-mode=,
+  =-for-buffer= and =-for-file= give an icon in its hue.
+- Rows put it in =romacs-icons-cell=: two columns, blank where a row has no
+  icon, so text starts at the same place in each.  Never pad one by hand.
+- The hue says what kind of act it is: green makes or keeps, blue looks or
+  opens, yellow changes, cyan goes or sends, and red destroys or is an error.
+  The bin is for what throws work away, the octagon for a danger with no
+  better picture.  The rest are dim, as are Git's mark and what only says whose
+  a command is.  Dim still reads on a card.  Hues are the faces
+  =romacs-icons-green= and so on, never a color.  An icon is quieter than the
+  chosen row's text, and the words say all that it says.
+- =romacs-icons-mode=, =romacs-icons-surfaces=, =romacs-icons-source= and
+  =romacs-icons-ascii= are the user's.  Off means no icon and no gap.
+- Only rows on screen pay for theirs.
+- A command's icon comes from its name: =samples-refresh= refreshes.  Where the
+  name misleads or says nothing, the command says its role.  In a view's own menu
+  leave out the owner's icon, which each row would repeat, with the second
+  argument of =romacs-icons-for-command=.
+
+#+begin_src emacs-lisp
+(put 'samples-open 'romacs-icon 'view)
+#+end_src
+
+- A question about a file on disk, a lock, something that does not come back
+  or an agent leads with that kind's icon: wrap its prompt in
+  =romacs-icons-question= with =file=, =lock=, =delete= or =agent=.  One that
+  discards edits has the bin, even where undo may restore them.  One before an
+  act that edits the buffer, as any command does, is plain, as is any other yes
+  or no.  A notice names its kind, a role, as the second argument of
+  =romacs-layer-toast= or =romacs-layer-notify=; =error= glows too.
+- A mode has the icon of its row in =romacs-icons-modes=, a glyph or the role it
+  shares with its commands, else of what its name is about, else its parent's.
+  A view with none has Romacs's R in its header.
+
 ** Questions
 
 - Every key that answers is on screen.  Give =read-multiple-choice= a
@@ -139,6 +179,10 @@ A module says what it has.  The shared parts show it.
   or =completing-read-multiple= for several from the same table.
 - The panel opens on a line boundary where it can.  The prompt stays put
   as results change and the count stays at the far edge while it fits.
+- On a wide frame =C-c C-p= toggles the preview beside the rows.  Set
+  =romacs-complete-file-preview= for future readers.  Private buffers
+  (=romacs-preview-private=) and names matching =romacs-complete-private-files=
+  show only their heading.
 - “No match” replaces the count only when the search has finished.
 - Each reader hears about a failure once per cause.
 - Long names shift only their own =annotation-function= or =affixation-function=
@@ -370,22 +414,22 @@ selecting a style, it stays enabled.
 
 ** Extending the leader
 
-The root is =romacs-evil-leader-map=. Each group above is a native prefix
-map. Use =keymap-popup-add-entry= to bind a command or a new submenu and
-label it in the popup. Use =keymap-popup-remove-entry= to remove both.
-This example adds a file command and a notes menu when the leader loads.
+Each group under =romacs-evil-leader-map= is a prefix map.
+=keymap-popup-add-entry= binds and labels an action or submenu.
+=keymap-popup-remove-entry= removes both the binding and the label.
 
 #+begin_src emacs-lisp
 (with-eval-after-load 'romacs-evil-leader
   (keymap-popup-add-entry romacs-evil-file-map "d" "Directory" #'dired)
-  (keymap-popup-add-entry
-   romacs-evil-leader-map "n" "Notes"
-   (romacs-evil-leader-prefix
-    '(:group "Notes"
-      "a" ("Agenda" org-agenda)
-      "c" ("Capture" org-capture)))
-   "Work"))
+  (keymap-popup-add-entry romacs-evil-leader-map "n" "Notes"
+    (romacs-evil-leader-prefix '(:group "Notes" "a" ("Agenda" org-agenda)
+                                 "c" ("Capture" org-capture))) "Work"))
 #+end_src
+
+Mark destructive commands once with =(put 'my-delete 'romacs-danger t)=.
+For a conditional warning use the variable's symbol in place of =t=.
+A =keymap-popup-define= row can set its own role and warning, as in
+=("Force with lease" :switch my-force :icon danger :danger t)=.
 
 To move the entire leader, change =romacs-evil-prefix-map=. This map
 also drives the preview and navigation in Dired and VC status.
@@ -518,35 +562,38 @@ or =romacs-pane-header= in the buffer to place =header-line-format=.
 
 ** The mouse on layers
 
-- A click in a layer runs only what the layer binds: its own keys and the
-  text's, never the global map, a second or third press too.  With no
-  binding it does nothing.  Text one
-  types in, a composer's, an input line's or a prompt's, has
-  =romacs-floater-text-mouse-map= in its own: the left button places the
-  cursor and selects, the middle one pastes what was last selected, and the
-  wheel scrolls.
-- A press belongs to the layer it was made on.  Released on another frame it
-  runs nothing, and a selection being dragged ends there.
-- Rows are buttons: the press selects the row, the release on that same row
-  does what =RET= does.  Anything between the two ends the click for good: a
-  key, another button, the wheel, a drag off the row and back, other rows, the
-  layer hiding.  A layer keeps no press of its own: it calls
-  =romacs-gesture-hold= at the press and =romacs-gesture-choose-p= at the
-  release, with the row and what its rows are drawn from.
-  Neither is a press made while another button is down a click.
-- A press made on rows that were replaced or moved before Romacs read it does
-  nothing: a click is on what the screen showed.  A click that is none runs no
-  command, so what waits for one catches up by itself.
-- The wheel scrolls the rows under the pointer.
-- While a menu takes keys, a click outside closes it and is used up
-  (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker
-  as it is.
-- A click bound to a keymap shows it as a menu at the click
-  (=romacs-click-menu=), and what is chosen goes on as the rest of the key
-  sequence, which is what a keyboard macro records.  =x-popup-menu= shows its
-  menus the same way, and =x-popup-dialog= asks its question in the minibuffer
-  with each answer's key beside it.  =romacs-menu-answer= gives an item of
-  either the key that chooses it.
+- Only a layer's local and text bindings apply to clicks on it, even repeated
+  clicks.  On editable layers =romacs-floater-text-mouse-map= places point and
+  selects with the left button, pastes with the middle and scrolls with the wheel.
+- A press belongs to its layer.  Release on another frame ends a drag without
+  acting.  Press a row to select it and release there to do what =RET= does.
+  Use =romacs-gesture-hold= and =romacs-gesture-choose-p= with the row and its
+  source.  A key, another button, the wheel, leaving the row, moving or replacing
+  rows before the click is read, or hiding the layer cancels it for good.
+  Holding another button prevents a click.  The wheel scrolls the rows under it.
+- An outside click closes a menu and is spent (=romacs-floater-spend-click=).
+  A picker stays open.  Clicking a keymap shows =romacs-click-menu= and the
+  chosen keys complete the sequence, including in macros.  =x-popup-menu= uses
+  the same menu.  =x-popup-dialog= reads in the minibuffer.  Both show the
+  keys assigned by =romacs-menu-answer=.
+
+Right-click a web page to act on a link, image, selection or field unless the
+site handles the click.  Chromium offers spelling once it has its dictionary.
+Save Image sends no Referer; images without a usable URL show "Image URL
+Unavailable".  Edits check the clicked frame and focused field in the renderer
+before acting.  Accepted limits: a selection moved inside the same field,
+focus handed on by the page inside its own =contextmenu= handler, or two
+fields inside one closed shadow root.  Browser buffers replace
+=context-menu-functions= locally, so =S-F10= shows only items you add there.
+This adds Stop in browser buffers.
+
+#+begin_src emacs-lisp
+(defun my-page-menu (menu _click)
+  (define-key-after menu [my-stop] '(menu-item "Stop" romacs-browser-stop))
+  menu)
+(add-hook 'romacs-browser-mode-hook
+          (lambda () (add-hook 'context-menu-functions #'my-page-menu nil t)))
+#+end_src
 
 ** Files dropped on a pane
 

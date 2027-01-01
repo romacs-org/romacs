@@ -690,7 +690,7 @@ POLICY defaults to hide-target, or hide-all masks every annotated target."
          (rects (gnosis-image--region-rectangles
                  (gnosis-image-target `((regions . ,gnosis-image--regions)) id))))
     (when (or (and (not whole) (> (length rects) 1))
-              (prog1 (y-or-n-p "Remove this target from the new image revision? ")
+              (prog1 (y-or-n-p (romacs-icons-question 'delete "Remove this target from the new image revision? "))
                 (gnosis-image--editor-check snapshot)))
       (let ((remaining (unless whole
                          (cl-loop for r in rects for i from 0
@@ -726,7 +726,7 @@ POLICY defaults to hide-target, or hide-all masks every annotated target."
              (destination (unless label (gnosis-image-target `((regions . ,regions)) id)))
              (existing (and destination (gnosis-image--region-rectangles destination))))
         (when (or (> (length rects) 1)
-                  (prog1 (y-or-n-p "Moving the last rectangle removes its old target; continue? ")
+                  (prog1 (y-or-n-p (romacs-icons-question 'delete "Moving the last rectangle removes its old target; continue? "))
                     (gnosis-image--editor-check snapshot)))
           (let* ((moved (nth gnosis-image--rectangle rects))
                  (remaining (cl-loop for r in rects for i from 0

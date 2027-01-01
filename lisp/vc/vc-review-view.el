@@ -25,13 +25,13 @@
 
 (defface vc-review-group '((t :inherit bold))
   "A group's title: Worktrees, Branches.")
-(defface vc-review-path '((t :inherit font-lock-type-face :weight semi-bold))
+(defface vc-review-path '((t :inherit romacs-icons-cyan :weight semi-bold))
   "A worktree's directory.")
 (defface vc-review-branch '((t :inherit font-lock-constant-face))
   "A branch's name.")
 (defface vc-review-detached '((t :inherit font-lock-comment-face))
   "A detached worktree's commit.")
-(defface vc-review-ahead '((t :inherit success))
+(defface vc-review-ahead '((t :inherit romacs-ui-success))
   "The commits a branch has that the trunk lacks.")
 (defface vc-review-behind '((t :inherit warning))
   "The commits the trunk has that a branch lacks.")
@@ -44,6 +44,8 @@
 (defface vc-review-chip '((t :inherit (vc-review-branch romacs-layer-glass) :weight bold))
   "A ref set off as a chip, the trunk in the header: bold in the branch
 colour on the glass background.")
+(defface vc-review-chip-icon '((t :inherit vc-review-chip :weight normal))
+  "The icon in a chip: the font has one weight, and a bold one smears.")
 (defface vc-review-owner '((t :inherit font-lock-keyword-face))
   "Who works in a worktree.")
 (defface vc-review-merged '((t :inherit shadow))
@@ -94,7 +96,7 @@ no WORK."
              (cons (group 'worktrees "Worktrees to review" 'worktree rows) rows)))
          (when branches
            (let ((rows (seq-remove #'vc-worktree-settled-p branches)))
-             (cons (group 'branches "Branches to review" 'vc-branch rows) rows)))
+             (cons (group 'branches "Branches to review" 'branch rows) rows)))
          (when settled
            (cons (group 'settled "Settled" 'vc-settled settled :folded (not show-settled))
                  (and show-settled settled))))))))
@@ -137,12 +139,13 @@ recorded its files at the commit ROW is at."
 (defun vc-review-count-widths (rows)
   "The widths (AHEAD . BEHIND) of the ahead and behind parts of ROWS' counts
 cells: each its widest, at least one column for the ahead part."
-  (let ((ahead 1) (behind 0))
+  (let ((ahead 1) (behind 0)
+        (plus (string-width (vc-icon-mark 'vc-ahead "+" nil))) (minus (string-width (vc-icon-mark 'vc-behind "-" nil))))
     (dolist (row rows (cons ahead behind))
       (when (and (numberp (plist-get row :ahead)) (> (plist-get row :ahead) 0))
-        (setq ahead (max ahead (1+ (length (number-to-string (plist-get row :ahead)))))))
+        (setq ahead (max ahead (+ plus (length (number-to-string (plist-get row :ahead)))))))
       (when (and (numberp (plist-get row :behind)) (> (plist-get row :behind) 0))
-        (setq behind (max behind (1+ (length (number-to-string (plist-get row :behind))))))))))
+        (setq behind (max behind (+ minus (length (number-to-string (plist-get row :behind))))))))))
 
 (defun vc-review--count-width (widths)
   "The columns a counts cell of WIDTHS (`vc-review-count-widths') takes."
@@ -206,7 +209,7 @@ PROGRESS is zero when absent and OWNER is nil when absent."
 aligned in WIDTH columns; blank when COUNT is zero."
   (let* ((face (vc-review--face row face))
          (text (if (> count 0)
-                   (concat (or (vc-icon role face) (propertize mark 'face face))
+                   (concat (vc-icon-mark role mark face)
                            (propertize (number-to-string count) 'face face))
                  "")))
     (concat (make-string (max 0 (- width (string-width text))) ?\s) text)))
@@ -264,12 +267,11 @@ listed (:progress), as `3/12' after a check icon; nil when unknown."
   (propertize (romacs-age (plist-get row :time) (plist-get row :now)) 'face 'vc-review-age))
 
 (defun vc-review--head (row role)
-  "The start of ROW's line: its ROLE icon, two columns, or indent alone.
+  "The start of ROW's line: an indent, then its ROLE icon's two columns.
 A worktree an agent works in shows the agent's icon instead."
-  (concat "  " (romacs-list-cell (vc-icon-space (if (plist-get row :owner) 'vc-agent role)
-                                                         (if (plist-get row :owner) 'vc-review-owner
-                                                           (vc-review--face row nil)))
-                                 2)))
+  (concat "  " (vc-icon-space (if (plist-get row :owner) 'vc-agent role)
+                              (if (plist-get row :owner) 'vc-review-owner
+                                (vc-review--face row (and (eq role 'worktree) 'vc-review-path))))))
 
 (defun vc-review--path-cell (row width)
   "ROW's worktree directory's own name in WIDTH columns, its start cut

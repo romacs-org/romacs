@@ -494,8 +494,13 @@ impl Vm {
             self.row_blocks(window, buffer, &mut shown)?;
             self.display_state.faces.note_shown(self.window(window)?.id, &shown);
         }
+        let skipped = matches!(query, Window(_)) && !self.display_state.reported.skipped_condition && walk.skipped_condition_in(&shown);
         self.keep_walk(window, walk)?;
         if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), at, width, &shown)?; }
+        if skipped {
+            self.display_state.reported.skipped_condition = true;
+            self.display_diagnostic("display: skipped a (when ...) specification because redisplay cannot evaluate its Lisp condition".into());
+        }
         Ok(shown)
     }
     /// Ask the layout host for a bounded publication only when the

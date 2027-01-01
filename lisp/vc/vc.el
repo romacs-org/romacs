@@ -1906,7 +1906,7 @@ from which to check out the file(s)."
 		   (write-file buffer-file-name)
 		   (vc-mode-line file backend))
 	  (if (not (yes-or-no-p
-		    "Revert to checked-in revision, instead? "))
+		    (romacs-icons-question 'delete "Revert to checked-in revision, instead? ")))
 	      (error "Checkout aborted")
 	    (vc-revert-buffer-internal t t)
 	    (vc-checkout file)))))
@@ -2117,8 +2117,8 @@ Type \\[vc-next-action] to check in changes.")
     (if rev
 	(setq file-description (format "%s:%s" file rev))
       (setq file-description file))
-    (when (not (yes-or-no-p (format "Steal the lock on %s from %s? "
-				    file-description owner)))
+    (when (not (yes-or-no-p (romacs-icons-question 'lock (format "Steal the lock on %s from %s? "
+								 file-description owner))))
       (error "Steal canceled"))
     (message "Stealing lock on %s..." file)
     (with-vc-properties
@@ -2334,8 +2334,8 @@ Any other return value means we called `vc-start-logentry'."
     ;; which is probably a less good UI than this.
     (cond ((or (eq interactive 'no-confirm)
                (yes-or-no-p
-                (format "Permanently delete %s from the revision history?"
-                        rev)))
+                (romacs-icons-question 'delete (format "Permanently delete %s from the revision history?"
+                                                       rev))))
            (vc-call-backend backend 'delete-revision rev)
            'deleted)
           ((derived-mode-p 'log-view-mode)
@@ -2375,8 +2375,8 @@ Use \\[vc-revert-revision] to create a new commit undoing %s's changes")
      (published
       (user-error "Will not rewrite likely-public history"))
      ((yes-or-no-p
-       (format "Permanently delete %s from the revision history?"
-               rev))
+       (romacs-icons-question 'delete (format "Permanently delete %s from the revision history?"
+                                              rev)))
       (vc-call-backend backend 'delete-revision rev)
       'deleted)
      (t
@@ -2575,8 +2575,8 @@ BACKEND is the VC backend."
             ;; REV would be permanently deleted -- only those which are
             ;; unpushed.  So this prompt is a little misleading.
             (not (yes-or-no-p
-                  (format "Permanently delete revisions newer than %s?"
-                          rev))))
+                  (romacs-icons-question 'delete (format "Permanently delete revisions newer than %s?"
+                                                         rev)))))
       (user-error "Aborted"))
     (if delete
         ;; FIXME: As discussed in bug#79408, instead of just failing if
@@ -4827,8 +4827,8 @@ to the working revision (except for keyword expansion)."
 	  (when (and buf (buffer-modified-p buf))
             (push buf needs-save)))
         (when (vc-up-to-date-p file)
-	  (if (yes-or-no-p (format "%s seems up-to-date.  Revert anyway? "
-                                   file))
+	  (if (yes-or-no-p (romacs-icons-question 'delete (format "%s seems up-to-date.  Revert anyway? "
+                                                                  file)))
 	      (setq queried t)
 	    (error "Revert canceled"))))
       (when needs-save
@@ -4843,14 +4843,14 @@ to the working revision (except for keyword expansion)."
 		;; Avoid querying the user again.
 		(null queried))
 	  (unless (yes-or-no-p
-		   (format "Discard changes in %s? "
-			   (let ((str (vc-delistify files))
-				 (nfiles (length files)))
-			     (if (length< str 50)
-				 str
-                               (format (ngettext "%d file" "%d files"
-                                                 nfiles)
-                                       nfiles)))))
+		   (romacs-icons-question 'delete (format "Discard changes in %s? "
+			                                  (let ((str (vc-delistify files))
+				                                (nfiles (length files)))
+			                                    (if (length< str 50)
+				                                str
+                                                              (format (ngettext "%d file" "%d files"
+                                                                                nfiles)
+                                                                      nfiles))))))
 	    (error "Revert canceled")))
       (when diff-buffer
 	(quit-windows-on diff-buffer (eq vc-revert-show-diff 'kill))))
@@ -5170,11 +5170,11 @@ These are recursively deleted."
         (when (eq state 'conflict)
           (error "Please resolve the conflicts before deleting %s" file)))))
   (unless (or noconfirm
-              (y-or-n-p (if (cdr file-or-files)
-                            (format "Really want to delete these %d files? "
-                                    (length file-or-files))
-                          (format "Really want to delete %s? "
-			          (file-name-nondirectory (car file-or-files))))))
+              (y-or-n-p (romacs-icons-question 'delete (if (cdr file-or-files)
+                                                           (format "Really want to delete these %d files? "
+                                                                   (length file-or-files))
+                                                         (format "Really want to delete %s? "
+			                                         (file-name-nondirectory (car file-or-files)))))))
     (error "Abort!"))
   (let ((post-backend-deletion
          ;; Things to do after calling the backend's `delete-file' or
@@ -5893,12 +5893,12 @@ BACKEND is the VC backend."
             default-directory))
          (status (vc-dir-status-files directory nil backend)))
     (when (and status
-               (not (yes-or-no-p (format "\
-%s contains uncommitted work.  Continue to recursively delete it?" directory))))
+               (not (yes-or-no-p (romacs-icons-question 'delete (format "\
+%s contains uncommitted work.  Continue to recursively delete it?" directory)))))
       (user-error "Aborted due to uncommitted work in %s" directory))
     (when (and (not status) delete-this
-               (not (yes-or-no-p (format "Really delete working tree %s?"
-                                         directory))))
+               (not (yes-or-no-p (romacs-icons-question 'delete (format "Really delete working tree %s?"
+									directory)))))
       (user-error "Aborted"))
     (vc-call-backend backend 'delete-working-tree directory)
     (project-forget-project directory)

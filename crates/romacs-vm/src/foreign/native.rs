@@ -7,7 +7,7 @@ use super::{Datum, Encoded, Type, decode};
 use libffi::middle::{Arg, Cif, CodePtr, Ret, Type as CType};
 use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_LAZY};
 use std::collections::HashMap;
-use std::ffi::{CStr, OsStr, c_char, c_void};
+use std::ffi::{CStr, OsStr, c_char};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -50,10 +50,8 @@ fn first_library(names: &[Vec<u8>]) -> Result<&'static Library, String> {
 /// itself when there are none.
 pub(crate) fn symbol(names: &[Vec<u8>], symbol: &[u8]) -> Result<usize, String> {
     let library = if names.is_empty() { library(None)? } else { first_library(names)? };
-    // UNSAFE(libloading's symbol lookup is an unsafe fn)
-    // SAFETY: the symbol is read as an address only.
-    let found = unsafe { library.get::<*mut c_void>(symbol) }.map_err(|e| e.to_string())?;
-    Ok(found.as_raw_ptr().expose_provenance())
+    let found = crate::dynlib::symbol_address(library, symbol).map_err(|e| e.to_string())?;
+    Ok(found.expose_provenance())
 }
 
 fn c_type(ty: &Type) -> CType {

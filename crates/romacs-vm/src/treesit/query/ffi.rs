@@ -86,15 +86,17 @@ impl Grammar for CGrammar<'_> {
     }
 
     fn symbol(&self, name: &[u8], named: bool) -> Option<Symbol> {
-        let len = u32::try_from(name.len()).ok()?;
-        // UNSAFE(symbol lookup accepts length-delimited query bytes)
-        // SAFETY: the grammar is live and the query byte slice is valid.
-        nonzero(unsafe {
-            ffi::ts_language_symbol_for_name(self.raw, name.as_ptr().cast(), len, named)
-        })
+        // Grammars like Go declare an anonymous "\0" token; C compares it as "".
+        let name = if !named && name == b"\0" {
+            ""
+        } else {
+            std::str::from_utf8(crate::treesit::native::valid_c_name(name)?).ok()?
+        };
+        nonzero(self.language.id_for_node_kind(name, named))
     }
 
     fn field(&self, name: &[u8]) -> Option<Field> {
+        let name = crate::treesit::native::valid_c_name(name)?;
         self.language
             .field_id_for_name(name)
             .map(std::num::NonZero::get)

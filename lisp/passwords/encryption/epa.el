@@ -872,11 +872,10 @@ For example:
 	 (epa-display-error context)
 	 (signal error)))
       (message "Decrypting...done")
-      (setq plain (decode-coding-string
-		   plain
-		   (or coding-system-for-read
-		       (get-text-property start 'epa-coding-system-used)
-		       'undecided)))
+      (let ((coding (or coding-system-for-read
+                        (get-text-property start 'epa-coding-system-used)
+                        'undecided)))
+        (setq plain (propertize (decode-coding-string plain coding) 'romacs-secret t)))
       (if make-buffer-function
 	  (with-current-buffer (funcall make-buffer-function)
 	    (let ((inhibit-read-only t))
@@ -1177,8 +1176,7 @@ If no one is selected, symmetric encryption will be performed.  ")
    (let ((keys (epa--marked-keys)))
      (unless keys
        (error "No keys selected"))
-     (list keys
-	   (eq (nth 1 epa-list-keys-arguments) t))))
+     (list keys (eq (nth 1 epa-list-keys-arguments) t))))
   (let ((context (epg-make-context epa-protocol)))
     (message "Deleting...")
     (condition-case error
@@ -1188,6 +1186,7 @@ If no one is selected, symmetric encryption will be performed.  ")
        (signal error)))
     (message "Deleting...done")
     (apply #'epa--list-keys epa-list-keys-arguments)))
+(put 'epa-delete-keys 'romacs-danger t)
 
 ;;;###autoload
 (defun epa-import-keys (file)

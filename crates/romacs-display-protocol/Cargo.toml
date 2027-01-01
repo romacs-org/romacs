@@ -23,6 +23,7 @@ romacs-snapshot = { path = "../romacs-snapshot" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
+rustix = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 romacs-infra.workspace = true

@@ -1120,12 +1120,12 @@ no questions asked."
       (when
 	  (or (not new-modtime)		; nothing to overwrite
 	      (time-equal-p desktop-file-modtime new-modtime)
-	      (yes-or-no-p (if desktop-file-modtime
-			       (if (time-less-p desktop-file-modtime
-						new-modtime)
-				   "Desktop file is more recent than the one loaded.  Save anyway? "
-				 "Desktop file isn't the one loaded.  Overwrite it? ")
-			     "Current desktop was not loaded from a file.  Overwrite this desktop file? "))
+	      (yes-or-no-p (romacs-icons-question 'delete (if desktop-file-modtime
+			                                    (if (time-less-p desktop-file-modtime
+						                             new-modtime)
+				                                "Desktop file is more recent than the one loaded.  Save anyway? "
+				                              "Desktop file isn't the one loaded.  Overwrite it? ")
+			                                  "Current desktop was not loaded from a file.  Overwrite this desktop file? ")))
 	      (unless release (error "Desktop file conflict")))
 
 	;; If we're done with it, release the lock.

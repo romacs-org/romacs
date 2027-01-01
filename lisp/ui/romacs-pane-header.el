@@ -323,7 +323,7 @@ is typed over a page.  Its own show while that is nil or killed.")
 
 (defun romacs-pane-header--refresh-mode-icon ()
   "Refresh `romacs-pane-header--mode-icon' in the current buffer."
-  (let ((g (or (and (fboundp 'romacs-icons-for-mode) (romacs-icons-for-mode major-mode))
+  (let ((g (or (and (fboundp 'romacs-icons-for-buffer) (if buffer-file-name (romacs-icons-for-buffer) (romacs-icons-for-mode major-mode)))
                (romacs-pane-header--glyph 'romacs 'romacs-pane-header-mark))))
     (setq romacs-pane-header--mode-icon (if (or (null g) (string-empty-p g)) "" (concat g " ")))))
 
@@ -740,6 +740,7 @@ restore the bindings it replaced; a press starts no drag."
   "Add the header's hooks when ON, else remove them."
   (let ((hook (if on (lambda (h f) (add-hook h f 90)) #'remove-hook)))
     (funcall hook 'after-change-major-mode-hook #'romacs-pane-header--refresh-mode-icon)
+    (funcall hook 'after-set-visited-file-name-hook #'romacs-pane-header--refresh-mode-icon)
     (funcall hook 'after-change-major-mode-hook #'romacs-pane-header--column-mode)
     (funcall hook 'after-change-major-mode-hook #'romacs-pane-header-sync-buffer)
     (funcall hook 'ruler-mode-hook #'romacs-pane-header--ruler)

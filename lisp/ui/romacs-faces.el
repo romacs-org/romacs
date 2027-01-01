@@ -68,6 +68,10 @@ in the theme's accent.")
 (defface romacs-ui-rule-label '((t :inherit shadow :slant normal))
   "The label and meta text of a labelled rule.")
 
+(defface romacs-menu-danger '((t :inherit error))
+  "What destroys, an action's label and its icon: red in every theme, and
+legible on glass and on the selected row.")
+
 (defface romacs-complete-name '((t))
   "The name of a candidate on glass, stronger than its group label.")
 

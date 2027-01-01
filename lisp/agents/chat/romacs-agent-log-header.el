@@ -154,7 +154,7 @@ when what it reads of them changed (`romacs-agent-ui--chip')."
     (cdr romacs-agent-ui--chip)))
 
 (defun romacs-agent-ui--resume (time)
-  (propertize (concat (romacs-agent-glyph 'resume) (format-time-string "%H:%M" time))
+  (propertize (concat (romacs-agent-glyph 'resume) " " (format-time-string "%H:%M" time))
               'face 'warning 'help-echo
               (if (featurep 'romacs-agent-menu)
                   (romacs-key-hint

@@ -129,6 +129,7 @@ pub use terminal::{DEFAULT_ANSI, KITTY_DISAMBIGUATE, KITTY_REPORT_ALL_KEYS, KITT
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Arc;
 mod sqlite;
+mod dynlib;
 mod foreign;
 mod document_host;
 mod worker_jobs;
@@ -492,6 +493,9 @@ pub struct Vm {
     // GC_CLASS(Free)
     // CELL(Plain)
     fsrs_jobs: worker_jobs::JobTickets<prim::prims::fsrs::Fitted>,
+    #[snapshot(at_rest)]
+    // GC_CLASS(Free)
+    references: prim::prims::references::References,
     // GC_CLASS(Free)
     scan_ids: syntax_index::ScanIds,
     // An alias names a symbol slot, a Value in all but type.

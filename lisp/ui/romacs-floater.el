@@ -236,6 +236,10 @@ buffer.  Return non-nil when FRAME was visible."
   "Whether BUFFER owns the keys of a visible menu, even under a popup."
   (and (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-window)))
 
+(defun romacs-floater-keys-buffer ()
+  "The buffer of the floater currently taking keys, or nil."
+  (and (buffer-live-p romacs-floater--keys-buffer) romacs-floater--keys-buffer))
+
 (defun romacs-floater--sync-interaction (buffer)
   "Give BUFFER's live floater frame its interaction's parameters now
 \(`romacs-floater-interaction-parameters')."

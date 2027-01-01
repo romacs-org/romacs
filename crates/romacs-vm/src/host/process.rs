@@ -490,7 +490,7 @@ pub fn spawn_child(argv: &[Vec<u8>], env: &[Vec<u8>], dir: &[u8], fds: [std::os:
 // HOST(escape): a signal to a process
 pub fn kill(pid: i32, signal: i32) -> io::Result<()> {
     gate(|| format!("signal {signal} to {pid}"))?;
-    sys::kill(pid, signal)
+    romacs_keeper::process::kill(pid, signal)
 }
 
 /// A pidfd for PID, readable once it exits: on macOS a kqueue watching

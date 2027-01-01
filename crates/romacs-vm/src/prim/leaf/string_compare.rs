@@ -57,6 +57,65 @@ fn parting(a: impl Iterator<Item = u32>, b: impl Iterator<Item = u32>, fold: imp
     }
 }
 
+/// The complete characters in the first END bytes of VIEW. A chunk can
+/// split a character even when its bytes match in both strings.
+fn whole_prefix(view: StrView<'_>, mut end: usize) -> (usize, usize) {
+    if end == view.bytes.len() { return (end, view.chars); }
+    if !view.multibyte || view.bytes.len() == view.chars { return (end, end); }
+    while view.bytes[end] & 0xc0 == 0x80 { end -= 1; }
+    (end, view.bytes[..end].iter().filter(|&&byte| byte & 0xc0 != 0x80).count())
+}
+
+/// Byte offsets after each matching chunk, possibly inside a character.
+fn matching_chunks<'a>(a: &'a [u8], b: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    let mut off = 0;
+    std::iter::from_fn(move || {
+        let end = a.len().min(off + crate::quit::KERNEL_CHUNK);
+        if end == off || a[off..end] != b[off..end] { return None; }
+        off = end;
+        Some(end)
+    })
+}
+
+const PIECE: usize = 64;
+
+/// Equal bytes up to the piece containing the first difference, leaving
+/// at most PIECE - 1 matching bytes for the decoder.
+fn shared_bytes(a: &[u8], b: &[u8]) -> usize {
+    let low = matching_chunks(a, b).last().unwrap_or(0);
+    let pieces = a[low..].chunks(PIECE).zip(b[low..].chunks(PIECE))
+        .take_while(|(x, y)| x == y).count();
+    a.len().min(low + PIECE * pieces)
+}
+
+fn view_parting(
+    (mut a, sa, na): (StrView<'_>, usize, usize),
+    (mut b, sb, nb): (StrView<'_>, usize, usize),
+    fold: impl Fn(u32) -> std::result::Result<u32, Fault>,
+) -> std::result::Result<(Ordering, usize, bool), Fault> {
+    if sa != 0 || sb != 0 {
+        return parting(after(a, sa, na), after(b, sb, nb), fold);
+    }
+    let mut matched = 0;
+    if a.multibyte == b.multibyte {
+        // N bytes cover at most N characters. Repeat for dense multibyte text.
+        let limit = na.min(nb).min(a.chars).min(b.chars);
+        while limit - matched >= PIECE {
+            let n = limit - matched;
+            let bytes = shared_bytes(&a.bytes[..n], &b.bytes[..n]);
+            let (off, chars) = whole_prefix(a, bytes);
+            matched += chars;
+            a.bytes = &a.bytes[off..];
+            b.bytes = &b.bytes[off..];
+            a.chars -= chars;
+            b.chars -= chars;
+            if bytes < n { break; }
+        }
+    }
+    let (order, rest, differ) = parting(codes(a, na - matched), codes(b, nb - matched), fold)?;
+    Ok((order, matched + rest, differ))
+}
+
 /// A prefix query compared with names still in the buffer model.
 pub(crate) struct BufferNamePrefix {
     input: Vec<u32>,
@@ -118,7 +177,7 @@ impl Leaf<'_> {
         let (from_a, from_b) = (a.start + skip, b.start + skip);
         let (count_a, count_b) = (a.end.saturating_sub(from_a), b.end.saturating_sub(from_b));
         let (order, matched, differ) = self.with_compared(a.text, from_a, |va, sa| {
-            self.with_compared(b.text, from_b, |vb, sb| parting(after(va, sa, count_a), after(vb, sb, count_b), &fold))
+            self.with_compared(b.text, from_b, |vb, sb| view_parting((va, sa, count_a), (vb, sb, count_b), &fold))
         })???;
         Ok((order, skip + matched, differ))
     }
@@ -208,26 +267,13 @@ fn bytes_equal_polled(
     fold: bool,
     vm: &crate::Vm,
 ) -> Option<AssocOutcome> {
-    const PART: usize = crate::quit::KERNEL_CHUNK;
-    let mut off = 0usize;
-    while off < va.bytes.len() {
-        if off != 0 && vm.native_stop_due() {
-            let delta = if !va.multibyte || va.bytes.len() == va.chars {
-                off
-            } else {
-                let mut b = off;
-                while b > 0 && va.bytes[b] & 0xc0 == 0x80 { b -= 1; }
-                va.bytes[..b].iter().filter(|&&byte| byte & 0xc0 != 0x80).count()
-            };
-            return Some(AssocOutcome::Poll(skip + delta));
+    for off in matching_chunks(va.bytes, vb.bytes) {
+        if off == va.bytes.len() { return Some(AssocOutcome::Equal); }
+        if vm.native_stop_due() {
+            return Some(AssocOutcome::Poll(skip + whole_prefix(va, off).1));
         }
-        let end = va.bytes.len().min(off + PART);
-        if va.bytes[off..end] != vb.bytes[off..end] {
-            return (!fold).then_some(AssocOutcome::Different);
-        }
-        off = end;
     }
-    Some(AssocOutcome::Equal)
+    if va.bytes.is_empty() { Some(AssocOutcome::Equal) } else { (!fold).then_some(AssocOutcome::Different) }
 }
 
 fn parting_polled(
@@ -292,6 +338,24 @@ fn compare_assoc_views(
 mod assoc_tests {
     use super::{Fault, Leaf};
     use crate::{QuitSignal, Value, Vm};
+
+    #[test]
+    fn compare_strings_counts_whole_characters_at_shared_byte_boundaries() {
+        let mut vm = Vm::new();
+        // The last byte of the first chunk starts either α or β.
+        let n = crate::quit::KERNEL_CHUNK;
+        let result = vm.eval_source_raw(&format!(r#"
+            (let* ((prefix (concat "γ" (make-string {} ?x)))
+                   (a (concat prefix "α!"))
+                   (b (concat prefix "β!"))
+                   (pad (string-to-unibyte (make-string 80 ?x))))
+              (list (compare-strings a nil nil b nil nil)
+                    (compare-strings (concat pad "é!") nil nil
+                                     (concat pad (unibyte-string 195 169 33)) nil nil)
+                    (compare-strings a nil 100 b nil 100)
+                    (compare-strings b nil nil a nil 100)))"#, n - 3)).unwrap();
+        assert_eq!(vm.display(result).unwrap(), format!("(-{} -81 t 101)", n - 1));
+    }
 
     #[test]
     fn assoc_string_covers_cycles_early_match_dotted_lazy_key_raw_bytes_and_custom_fold() {

@@ -704,7 +704,7 @@ BACK, a function, makes it the one that a question closed."
   "Start the session of DATA, and have SHOW, called with it and FIELD, show it."
   (romacs-capf--hooks t)
   (with-current-buffer romacs-capf--card
-    (use-local-map romacs-capf--mouse-map)
+    (romacs-complete-mouse--install romacs-capf--mouse-map)
     (setq-local romacs-layer-choice t
                 face-remapping-alist (cons '(shadow romacs-complete-note) (romacs-complete--row-faces nil))
                 truncate-lines t cursor-type nil mode-line-format nil

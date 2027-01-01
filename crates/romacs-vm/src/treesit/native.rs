@@ -28,6 +28,14 @@ pub(super) fn runtime_field(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
+/// Validate a grammar symbol or field name for the C runtime: reject embedded
+/// NULs (which truncate C's `strncmp` before it indexes `name[length]`) and
+/// lengths that cannot be represented as `u32`.
+pub(super) fn valid_c_name(name: &[u8]) -> Option<&[u8]> {
+    u32::try_from(name.len()).ok()?;
+    (!name.contains(&0)).then_some(name)
+}
+
 /// A grammar: the `TSLanguage` of a library that is never closed (GNU
 /// keeps every grammar for the session), or one linked in.
 #[derive(Clone, PartialEq, Eq)]
@@ -83,10 +91,8 @@ pub(crate) fn open_first(stems: &[Vec<u8>], suffixes: &[Vec<u8>], errors: &mut V
 /// and the library's file name (`dynlib_addr`), or dlerror's message.
 pub(crate) fn language_symbol(library: Library, name: &[u8]) -> Result<(Language, Option<String>), String> {
     let name = CString::new(name).map_err(|_| "invalid symbol name".to_string())?;
-    // SAFETY: the symbol is read as an address only, never called through
-    // this type.
-    let symbol: *mut std::ffi::c_void = match unsafe { library.0.get::<*mut std::ffi::c_void>(name.as_bytes_with_nul()) } {
-        Ok(symbol) => *symbol,
+    let symbol = match crate::dynlib::symbol_address(library.0, name.as_bytes_with_nul()) {
+        Ok(symbol) => symbol,
         Err(libloading::Error::DlSymUnknown) => std::ptr::null_mut(),
         Err(error) => return Err(error.to_string()),
     };
@@ -588,6 +594,7 @@ impl Node {
         self.ts().field_name_for_child(index).map(str::as_bytes)
     }
     pub(crate) fn child_by_field_name(self, name: &[u8]) -> Option<Node> {
+        let name = valid_c_name(name)?;
         self.0.child_by_field_name(name).map(Node)
     }
     pub(crate) fn descendant_for_range(self, start: u32, end: u32, named: bool) -> Option<Node> {
@@ -763,5 +770,20 @@ mod literal_match_tests {
         assert_eq!(literal_type_match(b"^comment$", b"line_comment"), Some(false));
         assert_eq!(literal_type_match(b"\\`comment\\|string\\'", b"comment"), None);
         assert_eq!(literal_type_match(b"comment.*", b"comment"), None);
+    }
+
+    #[test]
+    fn dynlib_treesit_preserves_success_missing_and_nul_diagnostics() {
+        let suffix = if cfg!(target_os = "macos") { b".dylib".to_vec() } else { b".so".to_vec() };
+        let mut errors = Vec::new();
+        let (lib, _) = super::open_first(&[b"libtree-sitter-c".to_vec()], &[suffix], &mut errors)
+            .unwrap_or_else(|| panic!("system C grammar must open: {errors:?}"));
+        let (_, file) = super::language_symbol(lib, b"tree_sitter_c").expect("tree_sitter_c");
+        assert!(file.is_some(), "dladdr should report the C grammar file");
+        assert_eq!(super::open_library(b"bad\0path").err().as_deref(), Some("invalid file name"));
+        assert!(super::open_library(b"no-such-romacs-lib.so").is_err());
+        assert_eq!(super::language_symbol(lib, b"tree_sitter\0c").err().as_deref(), Some("invalid symbol name"));
+        assert_eq!(super::language_symbol(lib, b"tree_sitter_c\0").err().as_deref(), Some("invalid symbol name"));
+        assert!(super::language_symbol(lib, b"no_such_romacs_symbol").is_err());
     }
 }

@@ -1770,10 +1770,10 @@ no active region, move point to the next line when done."
                                            kmacro-menu--deletion-flags)
                                 (setq num-deletes (1+ num-deletes))
                               (push (kmacro-menu--id-kmacro id) res))))
-    (when (yes-or-no-p (if (= 1 num-deletes)
-                           "Delete 1 flagged keyboard macro?"
-                         (format "Delete %d flagged keyboard macros?"
-                                 num-deletes)))
+    (when (yes-or-no-p (romacs-icons-question 'delete (if (= 1 num-deletes)
+                                                          "Delete 1 flagged keyboard macro?"
+                                                        (format "Delete %d flagged keyboard macros?"
+                                                                num-deletes))))
       (kmacro-menu--replace-all
        (nreverse res))
       (tabulated-list-revert))))
@@ -1847,10 +1847,10 @@ current line."
                                              id-alist)
                                   (setq num-deletes (1+ num-deletes))
                                 (push (kmacro-menu--id-kmacro id) res))))
-      (when (yes-or-no-p (if (= 1 num-deletes)
-                             "Delete 1 keyboard macro?"
-                           (format "Delete %d keyboard macros?"
-                                   num-deletes)))
+      (when (yes-or-no-p (romacs-icons-question 'delete (if (= 1 num-deletes)
+                                                            "Delete 1 keyboard macro?"
+                                                          (format "Delete %d keyboard macros?"
+                                                                  num-deletes))))
         (kmacro-menu--replace-all (nreverse res))
         (tabulated-list-revert)))))
 

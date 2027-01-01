@@ -88,7 +88,15 @@ pub(super) struct Shown {
 pub(super) fn changed_frame(vm: &mut Vm, shown: &Shown, next: Frame, presentation: u64, force: bool) -> Result<Option<Frame>, String> {
     if force || shown.presentation != presentation || shown.frame != next { return Ok(Some(next)); }
     vm.display_apply_kept_layout(&next.snapshot, &shown.ends)?;
+    report_display_diagnostics(vm, presentation);
     Ok(None)
+}
+
+/// A new snapshot can diagnose a skipped display without changing any pixels.
+pub(super) fn report_display_diagnostics(vm: &mut Vm, presentation: u64) {
+    for message in vm.take_display_diagnostics() {
+        crate::diagnostic_line(&json!({"diagnostic":"mode-line","presentation":presentation,"message":message}));
+    }
 }
 
 /// The selected frame's top-level frame, frozen for its native window.
@@ -304,10 +312,7 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
     vm.display_apply_layout(&ends)?;
     let layout_apply_ns = apply_start.map_or(0, |start| start.elapsed().as_nanos());
     let mode_line_start = tracing().then(Instant::now);
-    for message in vm.take_display_diagnostics() {
-        crate::diagnostic_line(&json!({"diagnostic":"mode-line","presentation":presentation,"message":message})
-        );
-    }
+    report_display_diagnostics(vm, presentation);
     if let Some(start) = mode_line_start {
         *timings = Some(latency::Paint { layout: layout_ns,
             diagnostic: diagnostics_prepare_ns + diagnostics_write_ns + start.elapsed().as_nanos(),

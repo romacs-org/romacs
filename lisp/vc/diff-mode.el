@@ -2276,8 +2276,8 @@ END."
 		   "Hunk has already been applied; undo it? ")))))
     (message "(Nothing done)"))
    ((and deletion (not switched))
-    (when (y-or-n-p (format-message "Delete file `%s'?"
-                                    (buffer-file-name buf)))
+    (when (y-or-n-p (romacs-icons-question 'delete (format-message "Delete file `%s'?"
+                                                                   (buffer-file-name buf))))
       (delete-file (buffer-file-name buf) delete-by-moving-to-trash)
       (kill-buffer buf)))
    (t
@@ -2420,7 +2420,7 @@ BEG and END."
   (when (xor beg end)
     (error "Invalid call to `diff-revert-and-kill-hunk'"))
   (when (or (not diff-ask-before-revert-and-kill-hunk)
-            (y-or-n-p "Really reverse-apply and kill hunk(s)?"))
+            (y-or-n-p (romacs-icons-question 'delete "Really reverse-apply and kill hunk(s)?")))
     (diff--revert-kill-hunks beg end t)))
 
 (defun diff-apply-buffer (&optional beg end reverse test-or-no-save)

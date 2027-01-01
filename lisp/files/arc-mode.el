@@ -1140,8 +1140,8 @@ NEW-NAME."
                          new-name))
              (write-to-dir (file-name-directory write-to)))
         (when (and (file-exists-p write-to)
-                   (not (yes-or-no-p (format "%s already exists; overwrite? "
-                                             write-to))))
+                   (not (yes-or-no-p (romacs-icons-question 'delete (format "%s already exists; overwrite? "
+                                                                          write-to)))))
           (user-error "Not overwriting %s" write-to))
         (unless (file-directory-p write-to-dir)
           (make-directory write-to-dir t))
@@ -1586,9 +1586,9 @@ as a relative change like \"g+rw\" as for chmod(2)."
 	 (or (not archive-read-only)
 	     (error "Archive is read-only"))
          (or force
-             (yes-or-no-p (format "Really delete %d member%s? "
-				  (length files)
-				  (if (null (cdr files)) "" "s")))
+             (yes-or-no-p (romacs-icons-question 'delete (format "Really delete %d member%s? "
+				                                 (length files)
+				                                 (if (null (cdr files)) "" "s"))))
 	     (error "Operation aborted"))
 	 (let ((archive (archive-maybe-copy (buffer-file-name)))
 	       (expunger (archive-name "expunge")))

@@ -2,6 +2,8 @@
 //! committed: `modules!()`, the `all` target's module list (build.rs lists
 //! it).
 
+#![forbid(unsafe_code)]
+
 /// Each `tests/FILE.rs` of romacs-vm-gui that `tests/all/standalone.txt`
 /// does not name, as the module `FILE` (`#[path = "../FILE.rs"] mod FILE;`).
 ///

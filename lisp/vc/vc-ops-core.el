@@ -334,6 +334,7 @@ conflicts resolved."
   "Give up the merge, rebase, pick or revert in progress: back to before it."
   (interactive)
   (vc-ops--sequence 'abort "Aborting" "aborted"))
+(put 'vc-ops-abort 'romacs-danger t)
 
 (provide 'vc-ops-core)
 ;;; vc-ops-core.el ends here

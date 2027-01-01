@@ -757,7 +757,7 @@ delete the footnote with that number."
     (setq arg (footnote--under-cursor)))
   (when (and arg
 	     (or (not footnote-prompt-before-deletion)
-		 (y-or-n-p (format "Really delete footnote %d?" arg))))
+		 (y-or-n-p (romacs-icons-question 'delete (format "Really delete footnote %d?" arg)))))
     (let ((alist-elem (or (assq arg footnote--markers-alist)
                           (error "Can't delete footnote %d" arg)))
           (fn-regexp (footnote--current-regexp)))

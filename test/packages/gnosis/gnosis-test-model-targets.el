@@ -60,6 +60,32 @@
          (should-error (gnosis-model-target (plist-get context :scene) "tip"))
          (should (equal original (gnosis-model--scene file))))))))
 
+;; Yes to removing such a target changed nothing: the mesh's own came straight back.
+(ert-deftest gnosis-model-targets-refuse-to-remove-what-comes-back ()
+  (with-temp-buffer
+    (gnosis-test-with-db
+     (let* ((file (gnosis-test-model-targets--fixture))
+            (scene (gnosis-model--scene file))
+            (authored (alist-get 'targets scene))
+            (asked 0))
+       (cl-letf (((symbol-function 'gnosis-model--author-check) #'ignore)
+                 ((symbol-function 'canvas-3d--request) #'ignore)
+                 ((symbol-function 'yes-or-no-p) (lambda (&rest _) (cl-incf asked) t)))
+         (pcase-dolist (`(,version ,targets ,id ,removed)
+                        `((2 ,(cdr authored) "mesh" nil)
+                          (1 nil "mesh" nil)
+                          (2 ,authored "whole" t)
+                          ;; Another whole target covers the mesh, so this one does go.
+                          (2 ,(cons (gnosis-model--object-target (car (alist-get 'objects scene))) authored) "mesh" t)))
+           (let* ((draft (append `((version . ,version) (targets . ,targets)) (copy-tree scene)))
+                  (gnosis-model--author-context (list :scene draft :directory (file-name-directory file) :target id)))
+             (setq asked 0)
+             (if removed (gnosis-model-author-remove)
+               (should-error (gnosis-model-author-remove) :type 'user-error))
+             (should (= asked (if removed 1 0)))
+             (should (eq removed (not (seq-find (lambda (target) (equal id (alist-get 'id target)))
+                                                (gnosis-model--targets (plist-get gnosis-model--author-context :scene)))))))))))))
+
 (ert-deftest gnosis-model-targets-native-region-and-point-move ()
   (with-temp-buffer
     (setq-local canvas-3d--question-target nil)

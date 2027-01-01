@@ -77,6 +77,10 @@ takes both keys for itself and names only the first."
       (ceiling (string-pixel-width key) (max 1 (frame-char-width)))
     (string-width key)))
 
+(defun keymap-popup--key-name (key)
+  "KEY, a key description, normalized: \"C-m\" as \"RET\"."
+  (key-description (key-parse key)))
+
 (defun keymap-popup--key-events (key)
   "Return native keymap events for key string KEY, or nil for nil.
 Expand Meta characters using `meta-prefix-char', as `define-key' does."

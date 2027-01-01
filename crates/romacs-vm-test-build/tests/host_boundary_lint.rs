@@ -198,6 +198,9 @@ const APIS: &[Api] = &[
          "rustix::fs::lremovexattr", "rustix::fs::sync", "rustix::fs::inotify", "rustix::fs::ioctl_ficlone"),
     api!("rustix::process", "rustix::process::kill*", "rustix::process::test_kill*", "rustix::process::pidfd_*",
          "rustix::process::set*", "rustix::process::chdir", "rustix::process::fchdir"),
+    // The keeper's signals pass no gate of ours: host.rs's do.
+    api!("romacs_keeper::signal", "romacs_keeper::process::kill", "romacs_keeper::process::pidfd_send_signal",
+         "romacs_keeper::spawn::signal"),
     api!("rustix::descriptor", "rustix::pipe::*", "rustix::event::eventfd", "rustix::pty::*", "rustix::net::socket*",
          "rustix::net::connect*", "rustix::net::bind*", "rustix::net::listen", "rustix::net::accept*"),
     slot("slot:process-environment", &["\"process-environment\""], ENVIRONMENT_OWNERS),
@@ -228,7 +231,7 @@ const USE_ALIAS: &str = "use-alias";
 const USE_GLOB: &str = "use-glob";
 const TYPE_ALIAS: &str = "type-alias";
 const FORMS: &[&str] = &[USE_HOST, USE_ALIAS, USE_GLOB, TYPE_ALIAS];
-/// The std paths that bear host APIs, which outside host.rs are only ever
+/// The paths that bear host APIs, which outside host.rs are only ever
 /// spelled in full.
 const HOST_PATHS: &[&[&str]] = &[
     &["std", "env"], &["std", "fs"], &["std", "process"], &["std", "net"],
@@ -236,7 +239,7 @@ const HOST_PATHS: &[&[&str]] = &[
     &["std", "os", "unix", "fs"], &["std", "os", "unix", "net"],
     &["rustix", "fs"], &["rustix", "process"], &["rustix", "thread"], &["rustix", "net"], &["rustix", "pipe"],
     &["rustix", "pty"], &["rustix", "event"], &["rustix", "system"], &["rustix", "param"], &["rustix", "time"],
-    &["rustix", "rand"],
+    &["rustix", "rand"], &["romacs_keeper", "process"], &["romacs_keeper", "spawn"],
 ];
 /// The crates whose items no import may rename or glob.
 const ROOTS: &[&str] = &["std", "core", "alloc", "libc", "rustix"];

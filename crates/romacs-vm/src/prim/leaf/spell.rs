@@ -12,7 +12,8 @@ use std::time::Duration;
 
 type R<T> = std::result::Result<T, Fault>;
 
-/// How long a wait on the spell thread sleeps between polls for C-g.
+/// How long a wait on the spell thread goes between polls for C-g; the
+/// answer ends it at once.
 const POLL: Duration = Duration::from_millis(10);
 
 /// How far past a region a check reads to see its edge chunks whole.
@@ -57,13 +58,10 @@ impl Leaf<'_> {
     /// TEXTS checked against LANGUAGES, waiting for the thread; an error
     /// when their dictionaries failed to load.
     fn spell_check_now(&mut self, languages: Vec<Language>, texts: Vec<String>) -> R<service::Checked> {
-        let slot = service::check(service::Job { languages, spans: texts }, None);
-        let checked = self.quittable(|cx| loop {
-            if let Some(checked) = service::take(&slot) { return Ok(checked); }
-            // The spell thread's answer, between polls for C-g.
-            std::thread::sleep(POLL);
-            cx.native_poll()?;
-        })?;
+        let (wake, arrived) = service::arrival(None);
+        let slot = service::check(service::Job { languages, spans: texts }, Some(wake));
+        self.spell_wait(&arrived)?;
+        let checked = service::take(&slot).unwrap_or_default();
         if checked.problems.is_empty() { Ok(checked) } else { Err(Fault::Error(checked.problems.join("; "))) }
     }
 
@@ -104,7 +102,7 @@ impl Leaf<'_> {
     pub(crate) fn spell_check_region(&mut self, beg: Value, end: Value) -> R<Value> {
         let (b, e) = self.validate_region(beg, end)?;
         let buffer = self.current_buffer()?;
-        {
+        let arrived = {
             let text = self.spell_of(buffer)?;
             if !text.spell.borrow().on() { return Ok(Value::NIL); }
             if text.spell.borrow_mut().land() { self.vm.spell_marks_changed(buffer); }
@@ -115,17 +113,12 @@ impl Leaf<'_> {
             let texts = vec![chars[local.clone()].iter().collect()];
             let span = local.start + from..local.end + from;
             // The loop's wake too: a check C-g leaves out lands when it answers.
-            let wake = self.vm.process_jobs.wake();
-            self.spell_of(buffer)?.spell.borrow_mut().send(std::slice::from_ref(&span), texts, wake);
-        }
-        self.quittable(|cx| loop {
-            let landed = cx.spell_of(buffer)?.spell.borrow_mut().land();
-            if landed { cx.vm.spell_marks_changed(buffer); }
-            if !cx.spell_of(buffer)?.spell.borrow().out() { return Ok(()); }
-            // The spell thread's answer, between polls for C-g.
-            std::thread::sleep(POLL);
-            cx.native_poll()?;
-        })?;
+            let (wake, arrived) = service::arrival(self.vm.process_jobs.wake());
+            self.spell_of(buffer)?.spell.borrow_mut().send(std::slice::from_ref(&span), texts, Some(wake));
+            arrived
+        };
+        self.spell_wait(&arrived)?;
+        if self.spell_of(buffer)?.spell.borrow_mut().land() { self.vm.spell_marks_changed(buffer); }
         let problems = self.spell_of(buffer)?.spell.borrow().problems().join("; ");
         if !problems.is_empty() { return Err(Fault::Error(problems)); }
         self.spell_errors(beg, end)

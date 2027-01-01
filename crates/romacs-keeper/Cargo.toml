@@ -40,5 +40,8 @@ rustix = { workspace = true, features = ["fs", "net", "pipe", "process", "pty", 
 [target.'cfg(target_os = "macos")'.dependencies]
 getrandom.workspace = true
 
+[dev-dependencies]
+rustix = { workspace = true, features = ["system"] }
+
 [lints]
 workspace = true

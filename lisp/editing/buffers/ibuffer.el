@@ -48,6 +48,7 @@
   (require 'ibuf-macs)
   (require 'dired))
 
+(require 'romacs-fit)
 (require 'path-fit)
 (require 'seq)
 
@@ -89,6 +90,7 @@ and filter displayed buffers by various criteria."
 				   " " (mode 16 16 :left :elide) " " filename-and-process)
 			     (mark " " (name 16 -1) " " filename))
   "A list of ways to display buffer lines.
+The first built-in format widens Name to fit the window and buffer names.
 
 With Ibuffer, you are not limited to displaying just certain
 attributes of a buffer such as size, name, and mode in a particular
@@ -159,19 +161,7 @@ This will increase the redisplay speed, at the cost of loading the
 elisp byte-compiler."
   :type 'boolean)
 
-(defcustom ibuffer-fontification-alist
-  '((10 buffer-read-only font-lock-constant-face)
-    (15 (and buffer-file-name
-	     (string-match ibuffer-compressed-file-name-regexp
-			   buffer-file-name))
-	font-lock-doc-face)
-    ;; An ordinary name, though read-only: a theme may draw code's faces
-    ;; in its error red.
-    (20 (string-match "^\\*" (buffer-name)) bold)
-    (25 (ibuffer-hidden-buffer-p) italic)
-    (30 (memq major-mode ibuffer-help-buffer-modes) font-lock-comment-face)
-    (35 (derived-mode-p 'dired-mode) bold)
-    (40 (and (boundp 'emacs-lock-mode) emacs-lock-mode) ibuffer-locked-buffer))
+(defcustom ibuffer-fontification-alist nil
   "An alist describing how to fontify buffers.
 Each element should be of the form (PRIORITY FORM FACE), where
 PRIORITY is an integer, FORM is an arbitrary form to evaluate in the
@@ -187,7 +177,7 @@ recreate it for the change to take effect."
 		(sexp :tag "Test Form")
                 face)))
 
-(defcustom ibuffer-human-readable-size nil
+(defcustom ibuffer-human-readable-size t
   "Show buffer sizes in human-readable format.
 Use the function `file-size-human-readable' for formatting."
   :type 'boolean
@@ -1103,11 +1093,12 @@ a new window in the current frame, splitting vertically."
               (/ (frame-height)
 	         (length (window-list (selected-frame))))))))
 
-(defun ibuffer-confirm-operation-on (operation names)
-  "Display a buffer asking whether to perform OPERATION on NAMES."
+(defun ibuffer-confirm-operation-on (operation names &optional role)
+  "Display a buffer asking whether to perform OPERATION on NAMES.
+ROLE, if any, is that of the question's icon (`romacs-icons-question')."
   (or ibuffer-expert
       (if (= (length names) 1)
-	  (y-or-n-p (format "Really %s buffer %s? " operation (car names)))
+	  (y-or-n-p (romacs-icons-question role (format "Really %s buffer %s? " operation (car names))))
 	(let ((buf (get-buffer-create "*Ibuffer confirmation*")))
 	  (with-current-buffer buf
 	    (setq buffer-read-only t)
@@ -1147,8 +1138,7 @@ a new window in the current frame, splitting vertically."
 	      (unwind-protect
 		  (progn
 		    (fit-window-to-buffer)
-		    (y-or-n-p (format "Really %s %d buffers? "
-				      operation (length names))))
+		    (y-or-n-p (romacs-icons-question role (format "Really %s %d buffers? " operation (length names)))))
 		(kill-buffer buf))))))))
 
 (defsubst ibuffer-map-lines-nomodify (function)
@@ -1252,7 +1242,7 @@ Otherwise, toggle lock status."
   "Kill marked buffers as with `kill-this-buffer'."
   (:opstring "killed"
    :active-opstring "kill"
-   :dangerous t
+   :dangerous t :question delete
    :complex t
    :modifier-p t)
   (if (kill-buffer buf)
@@ -1263,7 +1253,7 @@ Otherwise, toggle lock status."
   "Kill buffers marked for deletion as with `kill-this-buffer'."
   (:opstring "killed"
    :active-opstring "kill"
-   :dangerous t
+   :dangerous t :question delete
    :complex t
    :mark :deletion
    :modifier-p t)
@@ -1424,55 +1414,65 @@ If point is on a group name, this function operates on that group."
     buf))
 
 (defun ibuffer-active-formats-name ()
-  (if (boundp 'ibuffer-filter-format-alist)
-      (let ((ret nil))
-	(dolist (filter ibuffer-filtering-qualifiers ret)
-	  (let ((val (assq (car filter) ibuffer-filter-format-alist)))
-	    (when val
-	      (setq ret (car filter)))))
-	(if ret
-	    ret
-	  :ibuffer-formats))
-    :ibuffer-formats))
+  (let ((name :ibuffer-formats))
+    (when (boundp 'ibuffer-filter-format-alist)
+      (dolist (filter ibuffer-filtering-qualifiers)
+        (when (assq (car filter) ibuffer-filter-format-alist)
+          (setq name (car filter)))))
+    name))
 
 (defun ibuffer-current-formats (uncompiledp)
-  (let* ((name (ibuffer-active-formats-name)))
+  (let ((name (ibuffer-active-formats-name)))
     (ibuffer-check-formats)
     (if (eq name :ibuffer-formats)
-	(if uncompiledp
-	    ibuffer-formats
-	  ibuffer-compiled-formats)
-      (cadr (assq name
-		  (if uncompiledp
-		      ibuffer-filter-format-alist
-		    ibuffer-compiled-filter-formats))))))
+        (if uncompiledp ibuffer-formats ibuffer-compiled-formats)
+      (cadr (assq name (if uncompiledp ibuffer-filter-format-alist ibuffer-compiled-filter-formats))))))
 
 (defun ibuffer-current-format (&optional uncompiledp)
   (or ibuffer-current-format
       (setq ibuffer-current-format 0))
   (nth ibuffer-current-format (ibuffer-current-formats uncompiledp)))
 
+(defvar-local ibuffer--name-width nil)
+
+(defun ibuffer--name-room (columns name path)
+  "Name width for COLUMNS and the longest NAME and PATH in the stock format.
+After 35 fixed columns, reserve up to three fifths for paths."
+  (let ((shared (- columns 35)))
+    (max 18 (min name 60 (- shared (max 20 (min path (/ (* 3 shared) 5))))))))
+
+(defvar-local ibuffer--name-limits nil "Longest name and path among the rows shown.")
+
+(defun ibuffer--measure-names (groups)
+  "Measure the stock format once per listing, excluding collapsed groups."
+  (when (and (zerop (or ibuffer-current-format 0)) (eq (ibuffer-active-formats-name) :ibuffer-formats)
+             (eq ibuffer-formats (custom--standard-value 'ibuffer-formats)))
+    (let ((name 0) (path 0))
+      (dolist (group groups)
+        (unless (member (car group) ibuffer-hidden-filter-groups)
+          (pcase-dolist (`(,buf . ,mark) (cdr group))
+            (setq name (max name (string-width (buffer-name buf)))
+                  path (max path (string-width (ibuffer-make-column-filename buf mark)))))))
+      (list name path))))
+
+(defun ibuffer--fit-names ()
+  "Recompile the format only when its name width changes."
+  (let ((width (and ibuffer--name-limits
+                    (apply #'ibuffer--name-room (romacs-fit-columns) ibuffer--name-limits))))
+    (unless (eq ibuffer--name-width width)
+      (setq ibuffer--name-width width ibuffer-compiled-formats nil)
+      t)))
+
 (defun ibuffer-expand-format-entry (form)
-  (if (or (consp form)
-	  (symbolp form))
-      (let ((sym (intern (concat "ibuffer-make-column-"
-				 (symbol-name (if (consp form)
-						  (car form)
-						form))))))
-	(unless (or (fboundp sym)
-		    (assq sym ibuffer-inline-columns))
-	  (error "Unknown column %s in ibuffer-formats" form))
-	(let (min max align elide)
-	  (if (consp form)
-	      (setq min (or (nth 1 form) 0)
-		    max (or (nth 2 form) -1)
-		    align (or (nth 3 form) :left)
-		    elide (or (nth 4 form) nil))
-	    (setq min 0
-		  max -1
-		  align :left
-		  elide nil))
-	  (list sym min max align elide)))
+  (if (or (consp form) (symbolp form))
+      (let* ((column (if (consp form) form (list form)))
+             (sym (intern (concat "ibuffer-make-column-" (symbol-name (car column))))))
+        (unless (or (fboundp sym) (assq sym ibuffer-inline-columns))
+          (error "Unknown column %s in ibuffer-formats" form))
+        (if (and ibuffer--name-width (eq form (assq 'name (car ibuffer-formats))))
+            (list sym ibuffer--name-width ibuffer--name-width :left :middle)
+          (list sym (or (nth 1 column) 0) (or (nth 2 column) -1)
+                (or (nth 3 column) :left) (nth 4 column))))
     form))
 
 (defun ibuffer-compile-make-eliding-form (strvar elide from-end-p)
@@ -1523,12 +1523,7 @@ If point is on a group name, this function operates on that group."
        (if (stringp form)
 	   ;; It's a string; all we need to do is insert it.
 	   `(insert ,form)
-	 (let* ((form (ibuffer-expand-format-entry form))
-		(sym (nth 0 form))
-		(min (nth 1 form))
-		(max (nth 2 form))
-		(align (nth 3 form))
-		(elide (nth 4 form)))
+         (pcase-let ((`(,sym ,min ,max ,align ,elide) (ibuffer-expand-format-entry form)))
 	   (let* ((from-end-p (when (minusp min)
 				(setq min (- min))
 				t))
@@ -1570,7 +1565,7 @@ If point is on a group name, this function operates on that group."
 				      ,(ibuffer-compile-make-eliding-form
                                         'str elide from-end-p)))))
 	     ;; Now, put these forms together with the rest of the code.
-	     (let ((callform
+	     (let* ((raw
 		    ;; Is this an "inline" column?  This means we have
 		    ;; to get the code from the
 		    ;; `ibuffer-inline-columns' alist and insert it
@@ -1579,6 +1574,7 @@ If point is on a group name, this function operates on that group."
                     (if-let* ((it (assq sym ibuffer-inline-columns)))
 			(nth 1 it)
 		      `(or (,sym buffer mark) "")))
+                    (callform (if (eq elide :middle) `(romacs-truncate-middle ,raw ,max) raw))
 		   ;; You're not expected to understand this.  Hell, I
 		   ;; don't even understand it, and I wrote it five
 		   ;; minutes ago.
@@ -1645,7 +1641,7 @@ If point is on a group name, this function operates on that group."
              ;; inserts all the generated forms for each entry
              ;; in the format string.
              `(lambda (buffer mark)
-                (let ,vars-used
+                (let ((ibuffer-buf (current-buffer)) ,@vars-used)
                   ,@(nreverse result))))))
 
 (defun ibuffer-recompile-formats ()
@@ -1741,6 +1737,11 @@ If point is on a group name, this function operates on that group."
       (string-replace
        "\n" (propertize "^J" 'font-lock-face 'escape-glyph) string))))
 
+(defun ibuffer--size-string (size readable)
+  (if readable
+      (upcase (file-size-human-readable size))
+    (number-to-string size)))
+
 (define-ibuffer-column size
   (:inline t
    :header-mouse-map ibuffer-size-header-map
@@ -1751,14 +1752,10 @@ If point is on a group name, this function operates on that group."
              for s in strings
              for i = (text-property-not-all 0 (length s) 'ibuffer-size nil s)
              if i sum (get-text-property i 'ibuffer-size s))))
-       (if ibuffer-human-readable-size
-           (file-size-human-readable total)
-         (number-to-string total)))))
-  (let ((size (buffer-size)))
-    (propertize (if ibuffer-human-readable-size
-                    (file-size-human-readable size)
-                  (number-to-string size))
-                'ibuffer-size size)))
+       (ibuffer--size-string total ibuffer-human-readable-size))))
+  (let ((size (buffer-size))
+        (readable (buffer-local-value 'ibuffer-human-readable-size ibuffer-buf)))
+    (propertize (ibuffer--size-string size readable) 'ibuffer-size size)))
 
 (define-ibuffer-column recency
   (:inline t :summarizer ignore :header-mouse-map ibuffer-recency-header-map)
@@ -2262,88 +2259,66 @@ If optional arg SILENT is non-nil, do not display progress messages."
   (unless ibuffer-sorting-functions-alist
     ;; make sure the sorting functions are loaded
     (require 'ibuf-ext))
-  (let* ((sortdat (assq ibuffer-sorting-mode
-			ibuffer-sorting-functions-alist))
-	 (func (nth 2 sortdat)))
-    (let ((result
-	   ;; actually sort the buffers
-	   (if (and sortdat func)
-	       (sort bmarklist func)
-	     bmarklist)))
-      ;; perhaps reverse the sorted buffer list
-      (if ibuffer-sorting-reversep
-	  (nreverse result)
-	result))))
+  (let* ((order (nth 2 (assq ibuffer-sorting-mode ibuffer-sorting-functions-alist)))
+         (result (if order (sort bmarklist order) bmarklist)))
+    (if ibuffer-sorting-reversep (nreverse result) result)))
 
 (defun ibuffer-insert-filter-group (name display-name filter-string format bmarklist)
-  (add-text-properties
-   (point)
-   (progn
-     (insert "[ " display-name " ]")
-     (point))
-   `(ibuffer-filter-group-name
-     ,name
-     font-lock-face ,ibuffer-filter-group-name-face
-     keymap ,ibuffer-mode-filter-group-map
-     mouse-face highlight
-     help-echo ,(let ((echo '(if tooltip-mode
-				 "mouse-1: toggle marks in this group\nmouse-2: hide/show this filtering group"
-			       "mouse-1: toggle marks  mouse-2: hide/show")))
-		  (if (> (length filter-string) 0)
-		      `(concat ,filter-string
-			       (if tooltip-mode "\n" " ")
-			       ,echo)
-		    echo))))
-  (insert "\n")
-  (when bmarklist
-    (put-text-property
-     (point)
-     (progn
-       (dolist (entry bmarklist)
-	 (ibuffer-insert-buffer-line (car entry) (cdr entry) format))
-       (point))
-     'ibuffer-filter-group
-     name)))
+  "Insert the rows for NAME, leaving out the heading if DISPLAY-NAME is nil."
+  (when display-name
+    (require 'romacs-ui)
+    (let ((open (not (member name ibuffer-hidden-filter-groups))))
+      (insert (propertize
+               (romacs-ui-section-heading display-name :count (and open (length bmarklist))
+                                          :open open :rule t)
+               'ibuffer-filter-group-name name 'font-lock-face ibuffer-filter-group-name-face
+               'keymap ibuffer-mode-filter-group-map 'mouse-face 'highlight
+               'help-echo (concat (unless (equal filter-string "") (concat filter-string "  "))
+                                  "mouse-1: toggle marks  mouse-2: hide/show"))
+              "\n")))
+  (let ((start (point)))
+    (dolist (entry bmarklist)
+      (ibuffer-insert-buffer-line (car entry) (cdr entry) format))
+    (put-text-property start (point) 'ibuffer-filter-group name)))
+
+(defun ibuffer--shown-groups (buffers)
+  "Keep collapsed groups even when their rows are absent from BUFFERS."
+  (if (not (featurep 'ibuf-ext))
+      (list (cons "Default" buffers))
+    (let ((groups (nreverse (ibuffer-generate-filter-groups buffers))))
+      (if ibuffer-show-empty-filter-groups groups
+        (seq-filter (lambda (group) (or (cdr group) (member (car group) ibuffer-hidden-filter-groups)))
+                    groups)))))
 
 (defun ibuffer-redisplay-engine (bmarklist &optional _ignore)
   (ibuffer-assert-ibuffer-mode)
-  (let* ((--ibuffer-insert-buffers-and-marks-format
-	  (ibuffer-current-format))
+  (let ((groups (ibuffer--shown-groups bmarklist)))
+    (setq ibuffer--name-limits (ibuffer--measure-names groups))
+    (ibuffer--fit-names)
+    (ibuffer--draw-groups groups nil)))
+
+(defun ibuffer--draw-groups (groups refit)
+  "On REFIT the rows of GROUPS are already in display order."
+  (let* ((format (ibuffer-current-format))
 	 (--ibuffer-expanded-format (mapcar #'ibuffer-expand-format-entry
 					    (ibuffer-current-format t)))
 	 (orig (count-lines (point-min) (point)))
 	 ;; Inhibit font-lock caching tricks, since we're modifying the
 	 ;; entire buffer at once
-	 (inhibit-modification-hooks t)
-	 (ext-loaded (featurep 'ibuf-ext))
-	 (bgroups (if ext-loaded
-		      (ibuffer-generate-filter-groups bmarklist)
-		    (list (cons "Default" bmarklist)))))
+	 (inhibit-modification-hooks t))
     (ibuffer-clear-summary-columns --ibuffer-expanded-format)
     (unwind-protect
 	(progn
 	  (setq buffer-read-only nil)
 	  (erase-buffer)
 	  (ibuffer-update-format)
-	  (dolist (group (nreverse bgroups))
-	    (let* ((name (car group))
-		   (disabled (and ext-loaded
-				  (member name ibuffer-hidden-filter-groups)))
-		   (bmarklist (cdr group)))
-	      (unless (and (null bmarklist)
-			   (not disabled)
-			   ext-loaded
-			   (null ibuffer-show-empty-filter-groups))
-		(ibuffer-insert-filter-group
-		 name
-		 (if disabled (concat name " ...") name)
-		 (if ext-loaded
-		     (ibuffer-format-filter-group-data name)
-		   "")
-		 --ibuffer-insert-buffers-and-marks-format
-		 (if disabled
-		     nil
-		   (ibuffer-sort-bufferlist bmarklist))))))
+          (dolist (group groups)
+            (let* ((name (car group))
+                   (hidden (member name ibuffer-hidden-filter-groups))
+                   (heading (or hidden (cdr groups) (not (equal name "Default")))))
+              (ibuffer-insert-filter-group
+               name (and heading name) (and heading (ibuffer-format-filter-group-data name))
+               format (unless hidden (if refit (cdr group) (ibuffer-sort-bufferlist (cdr group)))))))
 	  (ibuffer-update-title-and-summary --ibuffer-expanded-format))
       (setq buffer-read-only t)
       (set-buffer-modified-p ibuffer-did-modification)
@@ -2479,10 +2454,19 @@ Beside the column titles they do where they fit whole."
       (<= (+ ibuffer--titles-width (string-width (ibuffer--filter-text))) (window-width))
     header-line-format))
 
-(defun ibuffer--refit-filters (window)
-  "Place the filters anew in WINDOW, whose size changed.
-The pane header keeps a text until its buffer asks for another."
-  (with-current-buffer (window-buffer window) (force-mode-line-update)))
+(defun ibuffer--refit-filters (&optional _window)
+  "Refit the list to its windows without moving any window to another row."
+  (when (ibuffer--fit-names)
+    (romacs-list-keep-places
+     (lambda (window) (cons (line-number-at-pos (window-start window)) (line-number-at-pos)))
+     (lambda (window place)
+       (goto-char (point-min))
+       (forward-line (1- (car place)))
+       (set-window-start window (point) t)
+       (forward-line (- (cdr place) (car place))))
+     (lambda () (ibuffer--draw-groups (ibuffer--shown-groups (ibuffer-current-state-list)) t)))
+    (romacs-list-highlight))
+  (force-mode-line-update))
 
 (defun ibuffer--row-name ()
   "What names the row at point, a buffer's or a filter group's, or nil."
@@ -2704,7 +2688,8 @@ will be inserted before the group at point."
           `("" header-line-indent
             ,(propertize " " 'display '(space :align-to header-line-indent-width))
             ,mode-name ,@state (:eval (ibuffer--filter-construct)))))
-  (add-hook 'window-size-change-functions #'ibuffer--refit-filters nil t)
+  (dolist (hook '(window-size-change-functions window-buffer-change-functions romacs-window-left-hook text-scale-mode-hook))
+    (add-hook hook #'ibuffer--refit-filters nil t))
 
   (setq buffer-read-only t)
   (buffer-disable-undo)

@@ -178,7 +178,7 @@ must not close a shell that still runs."
                                      (list host "--terminal-helper" shell)
                                      :environment process-environment
                                      :directory (directory-file-name (expand-file-name directory))
-                                     :descriptors '((0 . null) (1 . null) (2 . null) (3 . socket) (4 . pty))
+                                     :descriptors '((0 . socket) (1 . pty) (2 . null))
                                      :metadata (encode-coding-string (buffer-name) 'utf-8)))
            (handle (plist-get row :handle))
            (bound nil))

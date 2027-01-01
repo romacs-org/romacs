@@ -21,11 +21,14 @@
 //!   ends with `terminator`. Since `Lowered` has no handler field, validation
 //!   alone installs a `Code`'s typed handlers and kernels, from the checked
 //!   operation and its target. A handler's `Pc` offers only the operands its
-//!   kind names (`Bytes`, `Wides`, `Kernel`, `Branch`, `Map`, `Vars`, `Prim`,
-//!   `Closure`, `Direct`), and validation writes each of those from that
-//!   operation: registers of the frame, an argument window inside the frame,
-//!   a validated closure site, a symbol slot (an index the VM's safe code
-//!   checks), and for a `Kernel` or `Direct` the fallback or kernel it runs.
+//!   kind names (`Bytes`, `Wides`, `Unless`, `UnlessWide`, `Kernel`, `Branch`,
+//!   `Map`, `Vars`, `Prim`, `Closure`, `Direct`), and validation writes each
+//!   of those from that operation: registers of the frame, an argument window
+//!   inside the frame, a validated closure site, a symbol slot (an index the
+//!   VM's safe code checks), and for a `Kernel` or `Direct` the fallback or
+//!   kernel it runs. Only a branching op's kinds offer a branch
+//!   (`threaded/audited/successor.rs`): in any other instruction those bits
+//!   are an argument count, half of a Value or zero.
 //!   One typed handler runs outside a `Code`: the static `K_CODE`
 //!   (`threaded/continuation.rs`) installs `t_return` through `Inst::k`, on
 //!   `K_RES`, a register of every continuation's frame.
@@ -44,6 +47,11 @@ use super::{
     slot_version_matches, through_op, type_pred, unbind_step, Eng, Engine, Handler, Inst, Value,
 };
 use std::marker::PhantomData;
+
+// By path, for the misuse fixtures: they mount this file by path, which
+// would look for a plain `mod successor` beside it.
+#[path = "audited/successor.rs"]
+mod successor;
 
 /// One handler call's brand (I7): invariant in `'f`.
 type Brand<'f> = PhantomData<fn(&'f ()) -> &'f ()>;
@@ -77,6 +85,10 @@ impl<K> Copy for Pc<'_, K> {}
 pub(super) enum Bytes {}
 /// A handler whose two wide operands are registers of its frame.
 pub(super) enum Wides {}
+/// An `Op::Unless`: the register it tests, as a byte, and its branch.
+pub(super) enum Unless {}
+/// An `Op::Unless` of a wider frame: the same, its register a wide operand.
+pub(super) enum UnlessWide {}
 /// A sealed kernel call's fast path: its result and first argument as byte
 /// registers, and the kernel's general path behind `legacy`.
 pub(super) enum Kernel {}
@@ -161,7 +173,10 @@ pub(super) enum TraversalOp {
 pub(super) struct Wide<'f>(usize, Brand<'f>);
 
 /// Where an instruction goes. It can only be dispatched to, so a handler
-/// takes one step at most and reads nothing through it.
+/// takes one step at most and reads nothing through it. Its pointer is always
+/// a live instruction of its `Pc`'s own code (I3, I4), validated and perhaps
+/// the terminator, or the static `K_CODE`: `successor` alone steps to one and
+/// proves each step, and `Pc::into_lend` names the `Pc`'s own.
 #[repr(transparent)]
 pub(super) struct Next<'f>(*const Inst, Brand<'f>);
 
@@ -386,11 +401,15 @@ impl<'f> Next<'f> {
     fn into_raw(self) -> *const Inst {
         self.0
     }
-    /// Hand a validated successor pointer into orchestration's `lend::Pc`,
+    /// Hand a successor's pointer into orchestration's `lend::Pc`,
     /// bounded by this handler call's brand `'f`.
     #[inline]
     fn into_lend(self) -> lend::LendPc<'f> {
-        Pc::<'f, Branch>(self.0, self.1, PhantomData).into_lend()
+        // UNSAFE(an instruction crosses from typed handlers into orchestration's lend::Pc)
+        // SAFETY: I3, I4 and I7: a Next's pointer is a live instruction, for this handler
+        // call's brand `'f`, of validated code, perhaps its terminator, or of the static
+        // `K_CODE`: `successor` proved its step, or it is a Pc's own (`Pc::into_lend`).
+        unsafe { lend::LendPc::new(self.0) }
     }
 }
 
@@ -398,9 +417,10 @@ impl<'f, K> Pc<'f, K> {
     #[inline]
     fn inst(&self) -> &Inst {
         // UNSAFE(a Pc is dispatch's raw instruction pointer: a reference would tie each handler to its code's lifetime)
-        // SAFETY: I3, I4 and I7: a Pc is made from an instruction of validated
-        // code that outlives its handler's call, and this reference never
-        // leaves this module.
+        // SAFETY: I3, I4 and I7: `enter` makes a Pc of the instruction dispatch
+        // runs, one of validated code or `K_CODE[2]`, which a `Next` led to or
+        // the engine entered at. That code outlives the handler's call, and
+        // this reference never leaves this module.
         unsafe { &*self.0 }
     }
     /// A `Const`'s Value.
@@ -413,37 +433,16 @@ impl<'f, K> Pc<'f, K> {
     fn cold<'h>(self, hot: &'h Hot<'f, '_, '_>) -> &'h super::inst::Cold {
         hot.e.cold(self.inst().at(), self.0)
     }
-    #[inline]
-    fn step(self, distance: isize) -> Next<'f> {
-        // UNSAFE(a branch is a pointer offset within validated code, as dispatch takes it)
-        // SAFETY: I3: every instruction's branch distance lands in its code,
-        // and 1 does too, as validated code ends in the terminator and no
-        // typed handler is handed the terminator's Pc.
-        Next(unsafe { self.0.offset(distance) }, PhantomData)
-    }
-    /// The following instruction.
-    #[inline]
-    pub(super) fn next(self) -> Next<'f> {
-        self.step(1)
-    }
-    /// This instruction's branch target (`Inst::branch`).
-    #[inline]
-    pub(super) fn branch(self) -> Next<'f> {
-        self.step(self.inst().branch() as isize)
-    }
     /// Whether TO runs backward from here: a loop's poll.
     #[inline]
     pub(super) fn is_back(self, to: &Next<'f>) -> bool {
         to.0 <= self.0
     }
-    /// Hand a validated instruction pointer into orchestration's `lend::Pc`,
+    /// Hand this instruction's pointer into orchestration's `lend::Pc`,
     /// bounded by this handler call's brand `'f`.
     #[inline]
     fn into_lend(self) -> lend::LendPc<'f> {
-        // UNSAFE(a validated Pc crosses from typed handlers into orchestration's lend::Pc)
-        // SAFETY: I3, I4 and I7: `self.0` points to an instruction of live validated code
-        // for this handler call's brand `'f`.
-        unsafe { lend::LendPc::new(self.0) }
+        Next(self.0, self.1).into_lend()
     }
 }
 
@@ -585,9 +584,11 @@ impl<'f> Pc<'f, Call> {
 fn call(handler: Handler, hot: Hot<'_, '_, '_>, r: Regs<'_>, at: *const Inst) -> Value {
     let r = r.into_raw();
     // UNSAFE(a Handler is an unsafe fn pointer: the threaded engine's calling convention)
-    // SAFETY: I1, I3, I4, I7: R is the running frame, made only by `enter`,
-    // and AT an instruction of its function's validated code (a `Pc`'s or a
-    // `Next`'s of the same call), which is what every `Handler` requires.
+    // SAFETY: I1, I3, I4, I7: R is the running frame, made only by `enter`, and
+    // AT a live instruction of the code running in it, validated or `K_CODE`: a
+    // `Pc`'s of the same call, or a `Next`'s, whose step `successor` proved.
+    // HANDLER suits AT's operands and successors: it is AT's own (by `next`),
+    // its validated `Cold::kernel` or a general path of its kind.
     unsafe { handler(hot.e, r, at) }
 }
 /// Run TO in the same frame.
@@ -751,8 +752,10 @@ macro_rules! handlers {
                 unsafe(link_section = concat!(".text.vm2.", stringify!($name)))
             )]
             /// # Safety
-            /// R is the running engine's current frame (`Engine::regs`) and PC an
-            /// instruction of the validated code of the function running in it.
+            /// R is the running engine's current frame (`Engine::regs`) and PC a live
+            /// instruction of the code running in it, validated or `K_CODE`, with this
+            /// kind's operands and successors: this is its own handler, its validated
+            /// `Cold::kernel` or a general path of its kind.
             // UNSAFE(the Handler signature: raw frame and instruction pointers, the threaded calling convention)
             pub(super) unsafe fn $name(e: Eng<'_, '_>, r: *mut Value, pc: *const Inst) -> Value {
                 enter::<$kind, _>(e, r, pc, super::hot::$name)
@@ -766,7 +769,7 @@ macro_rules! handlers {
 }
 handlers!(
     t_mov: Bytes, t_mov_wide: Wides, t_constant: Bytes, t_constant_wide: Wides,
-    t_unless: Bytes, t_unless_wide: Wides, t_jump: Branch, t_map_call: Map, t_map_next: Map,
+    t_unless: Unless, t_unless_wide: UnlessWide, t_jump: Branch, t_map_call: Map, t_map_next: Map,
     t_car: Kernel, t_cdr: Kernel, t_add: Kernel, t_sub: Kernel, t_mul: Kernel, t_inc: Kernel, t_dec: Kernel,
     t_less: Kernel, t_greater: Kernel, t_less_equal: Kernel, t_greater_equal: Kernel, t_equal: Kernel,
     t_divide: Kernel, t_null: Kernel, t_consp: Kernel, t_eq: Kernel,

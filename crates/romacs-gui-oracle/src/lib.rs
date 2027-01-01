@@ -14,6 +14,8 @@
 //! * [`check`] spec mode: compares a read-back with the declaration;
 //! * [`pair`] pair mode: compares the read-backs of two captures.
 
+#![forbid(unsafe_code)]
+
 pub mod bank;
 pub mod capture;
 pub mod check;

@@ -15833,8 +15833,8 @@ changes from another.  I believe the procedure must be like this:
 2. Pull changes from the other machine, resolve conflicts
 3. \\[org-revert-all-org-buffers]"
   (interactive)
-  (unless (yes-or-no-p "Revert all Org buffers from their files? ")
-    (user-error "Abort"))
+  (unless (yes-or-no-p (romacs-icons-question (if (seq-some (lambda (b) (and (buffer-file-name b) (buffer-modified-p b))) (org-buffer-list 'files)) 'delete 'file)
+					      "Revert all Org buffers from their files? ")) (user-error "Abort"))
   (save-excursion
     (save-window-excursion
       (dolist (b (buffer-list))

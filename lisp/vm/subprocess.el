@@ -74,12 +74,13 @@
 
 (defun romacs--kill-buffer-processes (buffer)
   "process.c kill_buffer_processes: BUFFER's processes, as it is killed."
-  (dolist (proc (process-list))
-    (if (or (null buffer) (eq (process-buffer proc) buffer))
-        (if (memq (process-type proc) '(network serial pipe))
-            (delete-process proc)
-          (if (romacs--proc-get proc 'infd)
-              (romacs--proc-signal proc 1 nil))))))
+  (when (or (null buffer) (get-buffer-process buffer))
+    (dolist (proc (process-list))
+      (if (or (null buffer) (eq (process-buffer proc) buffer))
+          (if (memq (process-type proc) '(network serial pipe))
+              (delete-process proc)
+            (if (romacs--proc-get proc 'infd)
+                (romacs--proc-signal proc 1 nil)))))))
 
 ;;;; Signals
 

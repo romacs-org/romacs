@@ -73,11 +73,12 @@ leave that others have come to be more used than."
 
 (defun library-ui-home--card (item)
   "The card of ITEM: where it was left, and when."
-  (let ((left (delq nil (list (library-ui--place-text item) (library-ui--ago (plist-get item :opened))))))
-    (romacs-page-item (cons 'card (plist-get item :id)) (plist-get item :title)
+  (let ((title (romacs-mask-url-passwords (plist-get item :title)))
+        (left (delq nil (list (library-ui--place-text item) (library-ui--ago (plist-get item :opened))))))
+    (romacs-page-item (cons 'card (plist-get item :id)) title
                       :icon (library-ui--icon (plist-get item :type) 'romacs-ui-accent)
                       :note (and left (string-join left " · ")) :progress (library-ui--progress item)
-                      :help (format "Open %s" (plist-get item :title)))))
+                      :help (format "Open %s" title))))
 
 (defun library-ui-home--link (field help)
   "A function that makes (NAME . COUNT) the link (FIELD . NAME), its help what

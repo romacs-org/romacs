@@ -488,6 +488,34 @@ mod tests {
         assert_eq!(s.shown(6), [255, 0, 0]);
     }
 
+    /// C-g ends the wait for a region's check; the answer then wakes the
+    /// loop and lands like any other. The press comes before the check and
+    /// the spell thread is held in another's wake, so the wait's first poll
+    /// finds the one and no answer.
+    #[test]
+    fn a_region_check_left_by_a_quit_wakes_the_loop_and_lands() {
+        use crate::spell::service::{self, Job};
+        use std::sync::{Arc, Mutex, mpsc};
+        let mut s = Session::new("quit", r#"(insert "hello qwzx\n") (goto-char 1)"#);
+        s.shown(0);
+        let signal = s.vm.quit_signal();
+        s.vm.share_quit_signal(signal.clone());
+        s.vm.enter_busy();
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let wait_for_release = Arc::new(move || { let _ = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10)); });
+        let _ = service::check(Job { languages: Vec::new(), spans: Vec::new() }, Some(wait_for_release));
+        assert!(signal.interrupt());
+        let [from, to] = [1, 12].map(|at| Value::integer(at).unwrap());
+        let left = crate::prim::Leaf::new(&mut s.vm).spell_check_region(from, to);
+        assert!(left.is_err(), "the wait took the C-g");
+        assert!(s.vm.spell_text(s.buffer).unwrap().spell.borrow().out());
+        // A word another test accepts meanwhile sends the text again.
+        let release = std::cell::Cell::new(Some(release));
+        assert!(s.settle_with(|s| { drop(release.take()); s.vm.dispatch_spell(); }));
+        assert_eq!(s.vm.spell_text(s.buffer).unwrap().spell.borrow().errors_in(0..11), [6..10]);
+    }
+
     /// Text a fold hides is not what a window shows: a long one leaves the
     /// lines after it checked.
     #[test]

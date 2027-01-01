@@ -2,6 +2,8 @@
 //! `modules!()`, `gnu_modules!()` and `counting_modules!()`, the module lists
 //! of the `all`, `gnu` and `counting` targets (build.rs lists them).
 
+#![forbid(unsafe_code)]
+
 #[cfg(test)]
 #[path = "../gnu.rs"]
 mod gnu;

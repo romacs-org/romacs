@@ -1238,7 +1238,7 @@ tracked by a VCS."
                             "Cannot clean tracked files: %s"
                             (length tracked))
                   (mapconcat #'file-name-nondirectory tracked ", ")))
-    (map-y-or-n-p "Delete %s? " #'delete-file files)
+    (map-y-or-n-p (romacs-icons-question 'delete "Delete %s? ") #'delete-file files)
     (revert-buffer)))
 
 (defun vc-dir-delete-file ()

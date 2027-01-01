@@ -3601,7 +3601,7 @@ wish to overrule other, higher priority settings."
   (if (or (not (file-writable-p file))
 	  (and (file-exists-p file)
 	       (if (called-interactively-p 'any)
-		   (not (y-or-n-p (format "Overwrite existing file %s? " file))))))
+		   (not (y-or-n-p (romacs-icons-question 'delete (format "Overwrite existing file %s? " file)))))))
       (user-error "Cannot write agenda to file %s" file))
   (cl-progv
       (if nosettings nil (mapcar #'car org-agenda-exporter-settings))
@@ -9270,8 +9270,8 @@ Pass ARG, FORCE-ARG, DELETE and BODY to `org-agenda-do-in-region'."
 		(prog2
 		    (org-agenda-tree-to-indirect-buffer nil)
 		    (not (y-or-n-p
-			(format "Delete entry with %d lines in buffer \"%s\"? "
-				n (buffer-name buffer))))
+			(romacs-icons-question 'delete (format "Delete entry with %d lines in buffer \"%s\"? "
+				                               n (buffer-name buffer)))))
 		  (kill-buffer org-last-indirect-buffer))
 		(error "Abort"))
 	     (set-window-configuration win-conf))))

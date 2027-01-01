@@ -22,6 +22,7 @@ pub(crate) struct Elements {
     pub images: Vec<InlineImage>,
     pub trees: Vec<Stretch>,
     pub indicators: Vec<(usize, crate::fringe::Indicator)>,
+    pub skipped_conditions: Vec<std::ops::Range<usize>>,
     pub end: i64,
 }
 
@@ -208,7 +209,8 @@ impl Leaf<'_> {
                 break;
             }
         }
-        Ok(Elements { shown: out, images, trees, indicators: source.indicators, end })
+        let super::display_elements::Annotations { indicators, skipped_conditions } = source.annotations;
+        Ok(Elements { shown: out, images, trees, indicators, skipped_conditions, end })
     }
 }
 
