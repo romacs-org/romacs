@@ -67,6 +67,17 @@ impl Drop for Session {
 impl Session {
     fn start(root: &Path) -> io::Result<Self> {
         reap(root)?;
+        // A concurrent reaper can lock the empty file first or unlink it
+        // just before we lock it. Try one fresh directory in either case.
+        for _ in 0..2 {
+            if let Some(session) = Self::try_start(root)? {
+                return Ok(session);
+            }
+        }
+        Err(io::Error::other("Document cache was cleared during startup"))
+    }
+
+    fn try_start(root: &Path) -> io::Result<Option<Self>> {
         let fresh = tempfile::Builder::new()
             .prefix("session-")
             .permissions(fs::Permissions::from_mode(0o700))
@@ -76,17 +87,17 @@ impl Session {
             .write(true)
             .mode(0o600)
             .open(fresh.path().join("lock"))?;
-        lock.try_lock().map_err(io::Error::other)?;
+        match lock.try_lock() {
+            Ok(()) => (),
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
         lock.write_all(MARKER)?;
         let session = Self {
             dir: fresh.keep(),
             lock,
         };
-        // A reaper may have locked the still-empty lock first.
-        if !session.owns_directory() {
-            return Err(io::Error::other("Document cache was cleared"));
-        }
-        Ok(session)
+        Ok(session.owns_directory().then_some(session))
     }
 
     fn owns_directory(&self) -> bool {

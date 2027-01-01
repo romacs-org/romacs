@@ -93,15 +93,16 @@ CENTER shows Y a third of the way down the window rather than at its top."
     (push (documents--navigation-page) documents--back)
     (documents--goto page nil nil)))
 
-(defun documents--reset-viewport (id pages place)
-  "Start view ID with PAGES and pending PLACE, or clear it."
-  (setq documents--id id documents--pages pages documents--pending place documents--sequence 0))
+(defun documents--set-pages (pages)
+  "Record the view's count of PAGES."
+  (setq documents--pages pages))
 
-(defun documents--accept-place (id place)
-  "Adopt view ID and its drawn PLACE, dropping history for the old pages."
-  (documents--reset-viewport id (plist-get place :pages) nil)
-  (setq documents--back nil documents--forward nil)
-  (documents--report-place place))
+(defun documents--accept-place (id place pending)
+  "Start view ID at its drawn PLACE or with a PENDING jump."
+  (setq documents--sequence 0 documents--pending pending documents--back nil documents--forward nil)
+  (documents--set-pages (and id (if place (plist-get place :pages) documents--pages)))
+  (when place (documents--report-place place))
+  (setq documents--id id))
 
 (provide 'documents-viewport)
 ;;; documents-viewport.el ends here

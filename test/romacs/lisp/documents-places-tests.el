@@ -5,6 +5,7 @@
 (require 'bookmark)
 (require 'documents)
 (require 'documents-places)
+(require 'documents-test-fixture)
 
 (defmacro documents-places-tests--opening (page top &rest body)
   "Run BODY while the view is opening at PAGE and TOP."
@@ -118,8 +119,11 @@
 (ert-deftest documents-places-wait-for-a-password ()
   "A document that needs one opens where it was to open, after a wrong one too."
   (documents-places-tests--opening 42 17
+    (documents-tests--pdf buffer-file-name)
     (cl-letf (((symbol-function 'display-graphic-p) #'always)
-              ((symbol-function 'documents--show) (lambda () (setq documents--id 23))))
+              ((symbol-function 'romacs-document--create) (lambda (&rest _) 23))
+              ((symbol-function 'romacs-document--background) #'ignore)
+              ((symbol-function 'romacs-document--fit) #'ignore))
       (dotimes (_ 2)
         (documents--failed '(:password t))
         (should-error (bookmark-make-record) :type 'user-error)
