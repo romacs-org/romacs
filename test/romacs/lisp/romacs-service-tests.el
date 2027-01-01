@@ -1270,6 +1270,52 @@ for its exit instead of reaching its socket."
             (should (eq (plist-get (romacs-service-status svc) :supervise) 'child)))
         (delete-process server)))))
 
+(defun romacs-service-test--connect-awaiting-exit (svc)
+  "Connect SVC and check both the return value and the status Jabber reads."
+  (let* ((state (romacs-service-connect svc))
+         (status (romacs-service-status svc)))
+    (should (equal (list (romacs-service-state-phase state) (romacs-service-state-last-error state)
+                         (plist-get status :phase) (plist-get status :last-error))
+                   '(stopped nil stopped nil)))
+    (should (romacs-service-reconnect-timer svc))))
+
+(ert-deftest romacs-service-failed-connect-waits-for-keeper-even-after-detach ()
+  "Leaving keeper from failed never connects until the keeper confirms exit."
+  (romacs-service-test--with-keeper (list (romacs-service-test--keeper-row 7 (romacs-service-test--note sock)))
+    (let* ((accepts (list 0))
+           (server (romacs-service-test--echo-server sock accepts)))
+      (unwind-protect
+          (progn
+            (romacs-service--step svc '(fail incompatible-protocol . "Bad greeting"))
+            (should (romacs-service-set-supervise svc 'external))
+            (let ((romacs-service-keeper-exit-wait 0.05))
+              (romacs-service-test--connect-awaiting-exit svc)
+              (should (romacs-service-test--wait
+                       (lambda () (or (> (car accepts) 0)
+                                      (eq (romacs-service-test--last-error-kind svc) 'stop-timeout))))))
+            (should (= (car accepts) 0))
+            (cl-letf (((symbol-function 'romacs-keeper-attached-p) #'ignore))
+              (romacs-service-test--connect-awaiting-exit svc)
+              (should (romacs-service-test--wait
+                       (lambda () (eq (romacs-service-test--last-error-kind svc) 'stop-failed)))))
+            (should (eq (romacs-service-test--phase svc) 'failed))
+            (should (equal (romacs-service-keeper-stopping svc) '("i2" . 7)))
+            (should (= (car accepts) 0))
+            (let (answer)
+              (romacs-service-request svc "echo" (romacs-service-object "text" "hi")
+                                      (lambda (reply) (setq answer reply)))
+              (romacs-service-test--connect-awaiting-exit svc)
+              (should (= (length (romacs-service-queue svc)) 1))
+              (should (= (car accepts) 0))
+              (setq romacs-service-test--keeper-rows nil)
+              (should (romacs-service-test--wait (lambda () answer)))
+              (should (equal (gethash "text" answer) "hi")))
+            (should (romacs-service-connected-p svc))
+            (should-not (romacs-service-keeper-stopping svc))
+            (should (equal romacs-service-test--keeper-closes '((7 15))))
+            (should (= (car accepts) 1)))
+        (delete-process server)))))
+
 ;;; Built-in daemons in the services list
 
 (ert-deftest romacs-services-ui-built-in-daemons-are-read-only-rows ()

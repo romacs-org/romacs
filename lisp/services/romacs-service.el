@@ -660,16 +660,22 @@ A child that ended before its sentinel ran is let go of first."
 (defun romacs-service-connect (name-or-svc)
   "Connect NAME-OR-SVC, spawning it first when configured and not listening.
 While a stopped keeper daemon's exit is unconfirmed (a restart, or a
-`romacs-service-set-supervise' leaving `keeper'), the wait connects."
+`romacs-service-set-supervise' leaving `keeper'), the wait connects.
+Retrying a failure during this wait reports `stopped' until exit is known."
   (let* ((svc (romacs-service--resolve name-or-svc))
          (spec (romacs-service-spec svc))
          (phase (romacs-service-state-phase (romacs-service-state svc))))
     (cond
      ((memq phase '(starting connecting handshaking configuring ready))
       (romacs-service-state svc))
-     ((and (eq phase 'stopped) (romacs-service-keeper-stopping svc))
+     ((and (memq phase '(stopped failed)) (romacs-service-keeper-stopping svc))
       (unless (romacs-service-reconnect-timer svc)
-        (funcall (plist-get (alist-get 'keeper romacs-service-supervisors) :restart) svc))
+        (funcall (plist-get (alist-get 'keeper romacs-service-supervisors) :restart) svc)
+        (when (eq phase 'failed)
+          ;; Publish the same wait as a restart, without closing queued requests.
+          (setf (romacs-service-state svc)
+                (romacs-service-core--with (romacs-service-state svc) :phase 'stopped :last-error nil))
+          (romacs-service--notify-state svc phase 'stopped)))
       (romacs-service-state svc))
      (t
       (let ((socket (romacs-service-socket-path svc)))
