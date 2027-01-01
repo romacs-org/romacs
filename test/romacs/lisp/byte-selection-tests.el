@@ -225,9 +225,45 @@ A policy function that supersedes the command deletes, and inserts nothing."
   (byte-selection-tests--with 'hook
     (setq-local orgtbl-mode t
                 minor-mode-overriding-map-alist
-                '((orgtbl-mode keymap (remap keymap (self-insert-command . orgtbl-self-insert-command)))))
+                '((orgtbl-mode keymap (945 . orgtbl-self-insert-command)
+                                       (remap keymap (self-insert-command . orgtbl-self-insert-command)))))
     (should (eq (key-binding "x") 'orgtbl-self-insert-command))
+    ;; The next command may be an electric one of the mode.
+    (dolist (insert (list (lambda () (self-insert-command 1)) (lambda () (funcall 'insert "α"))))
+      (local-set-key [945] (lambda () (interactive) (funcall insert)))
+      (should (eq (key-binding [945]) 'orgtbl-self-insert-command))
+      (let ((before (byte-selection-tests--state)))
+        (should-error (execute-kbd-macro [945]))
+        (should (equal (byte-selection-tests--state) before))))
     (byte-selection-tests--should-refuse [233])))
+
+(ert-deftest byte-selection-is-for-its-command-alone ()
+  "What runs to read an argument inserts at point and replaces nothing."
+  (byte-selection-tests--with 'hook
+    (local-set-key "q" #'insert-register)
+    (let ((register-alist '((?r . "α"))))
+      (cl-letf (((symbol-function 'register-read-with-preview)
+                 (lambda (&rest _) (insert-char ?!) (self-insert-command 1 ??) ?r)))
+        (should-error (execute-kbd-macro "q"))))
+    (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?! ?? ?z))))
+  (byte-selection-tests--with 'hook
+    (cl-letf (((symbol-function 'read-char-by-name)
+               (lambda (&rest _) (insert-char ?!) ?A)))
+      (should-error (execute-kbd-macro [?\C-x ?8 return]) :type 'user-error))
+    (should (equal (byte-selection-tests--bytes) '(?a 206 177 255 ?! ?z)))))
+
+(ert-deftest byte-selection-insert-char-runs-its-advice-once ()
+  "Advice on insert-char runs once, whether or not it replaces the selection."
+  (let* ((calls nil) (advice (lambda (&rest args) (push args calls))))
+    (advice-add 'insert-char :before advice)
+    (unwind-protect
+        (dolist (case '((t . "aAz") (nil . "a\316\261\377Az")))
+          (byte-selection-tests--with 'hook
+            (setq mark-active (car case) calls nil)
+            (execute-kbd-macro [?\C-x ?8 return ?4 ?1 return])
+            (should (equal (byte-selection-tests--bytes) (append (cdr case) nil)))
+            (should (equal calls '((?A 1 t))))))
+      (advice-remove 'insert-char advice))))
 
 ;;; Yanking
 
@@ -257,7 +293,7 @@ Nor does one whose handler inserts what nobody can check."
     (dolist (command '(yank clipboard-yank yank-from-kill-ring))
       (ert-info ((format "%s %S" command kill))
         (byte-selection-tests--with-kills (list kill "old")
-          (cl-letf (((symbol-function 'read-from-kill-ring) (lambda (_) kill)))
+          (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) kill)))
             (local-set-key "q" command)
             (let ((pointer kill-ring-yank-pointer))
               (byte-selection-tests--should-refuse "q")
@@ -386,6 +422,38 @@ The next kill then takes its place, and no clipboard is read."
             (should (equal (buffer-string) "α")))
           (setq romacs-clipboard-last-text "before"))))))
 
+(ert-deftest byte-selection-picked-kill-is-refused-first ()
+  "Picking a kill for a byte buffer changes the kill ring once it is in.
+Until then new clipboard text is only offered, and no kill loses properties."
+  (let ((romacs-clipboard-last-text "before")
+        (picked nil))
+    (cl-letf (((symbol-function 'romacs--clipboard-text) (lambda () "α"))
+              ((symbol-function 'completing-read)
+               (lambda (_prompt table &rest _)
+                 (should (member "α" (all-completions "" table)))
+                 (copy-sequence picked))))
+      (dolist (command '(yank-from-kill-ring yank-pop))
+        (byte-selection-tests--with-kills (list "QQ" (propertize "old" 'button t))
+          (local-set-key "q" command)
+          (setq interprogram-paste-function #'romacs-clipboard-selection-value
+                kill-ring-yank-pointer (cdr kill-ring)
+                romacs-clipboard-last-text "before")
+          (let ((pointer kill-ring-yank-pointer)
+                (before (byte-selection-tests--state)))
+            (setq picked "α")
+            (should-error (execute-kbd-macro "q"))
+            (should (equal (byte-selection-tests--state) before))
+            (should (eq kill-ring-yank-pointer pointer))
+            (should (equal kill-ring '("QQ" "old")))
+            (should (equal romacs-clipboard-last-text "before")))
+          (setq picked "old")
+          (execute-kbd-macro "q")
+          (should (equal (buffer-string) "aoldz"))
+          (should (equal kill-ring '("α" "QQ" "old")))
+          (should (equal (car kill-ring-yank-pointer) "old"))
+          (should (get-text-property 0 'button (nth 2 kill-ring)))
+          (should (equal romacs-clipboard-last-text "α")))))))
+
 (ert-deftest byte-selection-yank-makes-what-it-inserted-current ()
   "The kill ring turns to the kill that was inserted, and only then."
   (dolist (keys '([?\C-u ?2 ?\C-y] [?\C-u ?1 ?\C-y]))
@@ -491,9 +559,9 @@ The next kill takes the place of all its lines."
 (ert-deftest byte-selection-yank-pop-undoes-the-yank-before-it ()
   "A yank that a transform makes elsewhere does not take the place of the last.
 A rectangle is then still taken back line by line, or kept if refused."
-  (dolist (next '("old" "α"))
+  (dolist (case '(("old" [?\M-y]) ("α" [?\M-y]) ("old" [?\C-u ?0 ?\M-y]) ("α" [?\C-u ?0 ?\M-y])))
     (byte-selection-tests--with-kills
-        (list (byte-selection-tests--rectangle "ab" "cd") next)
+        (list (byte-selection-tests--rectangle "ab" "cd") (car case))
       (erase-buffer)
       (insert "12\n34")
       (goto-char 2)
@@ -501,15 +569,18 @@ A rectangle is then still taken back line by line, or kept if refused."
       (execute-kbd-macro [?\C-y])
       (should (equal (buffer-string) "1ab2\n3cd4"))
       (undo-boundary)
-      (setq yank-transform-functions
-            (list (lambda (string)
-                    (let ((yank-transform-functions nil))
-                      (with-temp-buffer (insert-for-yank "elsewhere")))
-                    string)))
-      (let ((undo yank-undo-function))
+      (let* ((undo yank-undo-function)
+             (elsewhere (lambda (string)
+                          (let ((yank-transform-functions nil))
+                            (with-temp-buffer (insert-for-yank "elsewhere")))
+                          string)))
+        ;; With 0 it is the clipboard that is read, and that yanks.
+        (if (eq (aref (cadr case) 0) ?\M-y)
+            (setq yank-transform-functions (list elsewhere))
+          (setq interprogram-paste-function (lambda () (funcall elsewhere (car case)))))
         (setq this-command 'yank)
-        (condition-case nil (execute-kbd-macro [?\M-y]) (error nil))
-        (if (equal next "old")
+        (condition-case nil (execute-kbd-macro (cadr case)) (error nil))
+        (if (equal (car case) "old")
             (should (equal (buffer-string) "1old2\n34"))
           (should (equal (buffer-string) "1ab2\n3cd4"))
           (should (eq yank-undo-function undo)))))))

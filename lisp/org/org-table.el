@@ -5366,11 +5366,8 @@ overwritten, and the table is not marked as requiring realignment."
 			      (cdr (assoc last-command-event function-key-map)))
 			 (vector last-command-event)))
 		    'self-insert-command)))
-      ;; Another command, such as an electric one, leaves the selection of a
-      ;; byte buffer alone.
-      (unless (function-get cmd 'replaces-selection)
-	(when-let* ((selection (romacs-take-selection)))
-	  (romacs-selection-replace selection)))
+      ;; In a byte buffer another command, such as an electric one, replaces
+      ;; the selection if it inserts by `self-insert-command', or keeps it.
       (call-interactively cmd)
       (if (and org-self-insert-cluster-for-undo
 	       (eq cmd 'self-insert-command))

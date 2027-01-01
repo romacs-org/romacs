@@ -852,7 +852,8 @@ Second argument VERBOSE means produce a more detailed description."
      (t
       (princ "the empty string")))))
 
-(put 'insert-register 'replaces-selection t)
+(defvar romacs--selection-claim)
+(put 'insert-register 'replaces-selection 'insert-register)
 (defun insert-register (register &optional arg)
   "Insert contents of REGISTER at point.
 REGISTER is a character, the name of the register.
@@ -867,11 +868,12 @@ changes, the selection that it was to replace included.
 Interactively, prompt for REGISTER using `register-read-with-preview'."
   (interactive (progn
 		 (barf-if-buffer-read-only)
-		 (list (register-read-with-preview
-		        "Insert register: "
-		        #'register--insertable-p)
+		 (list (let ((romacs--selection-claim nil))
+                         (register-read-with-preview
+		          "Insert register: "
+		          #'register--insertable-p))
 		       (not current-prefix-arg))))
-  (let* ((selection (romacs-take-selection))
+  (let* ((selection (romacs-take-selection 'insert-register))
          (val (get-register register))
          (insert (if enable-multibyte-characters
                      (lambda () (register-val-insert val))

@@ -129,7 +129,7 @@ again nor after it."
 (declare-function romacs--insertion-character "prims/insdel.rs" (character))
 (declare-function romacs--check-replacement "prims/insdel.rs" (source))
 (declare-function romacs-selection-replace "simple" (claim))
-(declare-function romacs-take-selection "simple" ())
+(declare-function romacs-take-selection "simple" (taker))
 
 (defun romacs--self-insert (n c &optional typed)
   "The rest of cmds.c `self-insert-command' once N and C are checked:
@@ -142,7 +142,8 @@ refused.  A non-character calls `ding'."
   (let* ((translated (if (and (characterp c) (char-table-p translation-table-for-input))
                          (aref translation-table-for-input c)))
          (character (if (characterp translated) translated c))
-         (selection (if (fboundp 'romacs-take-selection) (romacs-take-selection))))
+         (selection (if (fboundp 'romacs-take-selection)
+                        (romacs-take-selection 'self-insert-command))))
     (when (characterp character)
       (if (> n 0)
           (if typed (romacs--check-replacement (string character))

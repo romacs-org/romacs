@@ -16998,8 +16998,9 @@ Use `delete-char' from Lisp.  Mark tables for realignment if a field was full."
 (put 'org-delete-backward-char 'delete-selection 'supersede)
 (put 'org-yank 'delete-selection 'yank)
 ;; What these call replaces a selection of bytes, once it has checked the text.
-(dolist (command '(org-self-insert-command orgtbl-self-insert-command org-yank))
-  (put command 'replaces-selection t))
+(put 'org-self-insert-command 'replaces-selection 'self-insert-command)
+(put 'orgtbl-self-insert-command 'replaces-selection 'self-insert-command)
+(put 'org-yank 'replaces-selection 'yank)
 (put 'org-return 'delete-selection t)
 
 ;; Make `flyspell-mode' delay after some commands
