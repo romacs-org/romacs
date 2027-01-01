@@ -724,3 +724,17 @@ fn a_new_scale_or_lost_renderer_needs_a_new_draw_before_presentation() {
     store.presented(|id| id == 2);
     assert!(matches!(store.take_events().as_slice(), [(2, DocumentEvent::Presented)]));
 }
+
+#[test]
+fn publication_retires_only_an_unpresented_predecessor() {
+    let (mut store, _, mut host, now) = staged_pair(None);
+    store.tick(now, &mut host);
+    assert_eq!(store.update(2, DocumentChange::Publish), None);
+    store.create(3, (600, 800));
+    store.update(3, DocumentChange::Stage { source: 2, revision: 1 });
+    store.opened(3, Ok(opening(Arc::new(Source { pages: 10, ..Source::default() }), 10)));
+    store.sized(3, Ok(vec![(576.0, 776.0); 10]));
+    store.tick(now, &mut host);
+    store.tick(now, &mut host);
+    assert_eq!(store.update(3, DocumentChange::Publish), Some(2));
+}

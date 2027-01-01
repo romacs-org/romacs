@@ -171,4 +171,77 @@
                 (should-not (file-exists-p previous))))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
+(ert-deftest documents-public-reader-rejects-a-rebuild-during-its-query ()
+  (documents-tests--with-pdf file
+    (let ((reader (documents-reader file))
+          (query (symbol-function 'romacs-document-query)))
+      (should (string-search "First page" (documents-query-file reader '(text 1))))
+      (cl-letf (((symbol-function 'romacs-document-query)
+                 (lambda (&rest args)
+                   (prog1 (apply query args) (documents-tests--pdf file t)))))
+        (should-error (documents-query-file reader '(text 2)) :type 'document-error)))))
+
+(ert-deftest documents-revert-keeps-the-captured-time-password-and-new-outline ()
+  (documents-tests--with-pdf file
+    (with-temp-buffer
+      (setq buffer-file-name file documents--id 23 documents--size '(600 . 800) documents--pages 3
+            documents--outline '((:title "Old")) documents--password "secret")
+      (documents--draw)
+      (let ((query (symbol-function 'romacs-document-query))
+            (documents--views nil))
+        (cl-letf (((symbol-function 'romacs-document-query)
+                   (lambda (path password request)
+                     (prog1 (funcall query path password request)
+                       (when (eq (car request) 'snapshot)
+                         (should (equal "secret" password))
+                         (set-file-times file (time-add (current-time) 300))))))
+                  ((symbol-function 'romacs-document--create) (lambda (&rest _) 24))
+                  ((symbol-function 'romacs-document--stage) #'ignore)
+                  ((symbol-function 'romacs-document--publish) #'ignore)
+                  ((symbol-function 'romacs-document--marks) #'ignore)
+                  ((symbol-function 'romacs-surface-destroy) #'ignore))
+          (unwind-protect
+              (progn
+                (documents--revert)
+                (documents--event '(romacs-document 24 staged (:revision 1 :pages 3 :page 2 :top 0)))
+                (should (= documents--id 24))
+                (let (asked)
+                  (cl-letf (((symbol-function 'romacs-document-query) (lambda (&rest _) (setq asked t))))
+                    (should (equal "book" (documents--title)))
+                    (should-not asked)))
+                (should-not (verify-visited-file-modtime (current-buffer)))
+                (should (equal "Renal" (plist-get (car (documents-outline)) :title))))
+            (documents--close)))))))
+
+(ert-deftest documents-unpresented-reloads-keep-only-the-last-frame-until-exit ()
+  (documents-tests--with-pdf file
+    (let ((documents--views nil)
+          (documents--leases (make-hash-table :test 'eq))
+          (documents--accepted (make-hash-table :test 'equal))
+          (next 10) freed)
+      (with-temp-buffer
+        (save-window-excursion
+          (switch-to-buffer (current-buffer))
+          (setq buffer-file-name file documents--id 10 documents--pages 3 documents--size '(600 . 800))
+          (documents--draw)
+          (cl-letf (((symbol-function 'romacs-document--create) (lambda (&rest _) (cl-incf next)))
+                    ((symbol-function 'romacs-document--stage) #'ignore)
+                    ((symbol-function 'romacs-document--publish) #'ignore)
+                    ((symbol-function 'romacs-document--marks) #'ignore)
+                    ((symbol-function 'romacs-surface-destroy) (lambda (id) (push id freed))))
+            (let ((paper (documents-make-generation file :paper "/paper"))
+                  (middle (documents-make-generation file))
+                  (live (documents-make-generation file)))
+              (dolist (generation (list paper middle live))
+                (documents-show-generation (current-buffer) generation)
+                (documents--event (list 'romacs-document next 'staged '(:revision 1 :pages 3 :page 1 :top 0))))
+              (should (equal freed '(12 11)))
+              (should-not (file-exists-p (plist-get middle :file)))
+              (should (file-exists-p (plist-get paper :file)))
+              (should (file-exists-p (plist-get live :file)))
+              (documents--shutdown)
+              (should (equal freed '(10 13 12 11)))
+              (should-not (file-exists-p (plist-get live :file)))
+              (should-not (file-exists-p (plist-get paper :file))))))))))
+
 ;;; documents-generation-tests.el ends here

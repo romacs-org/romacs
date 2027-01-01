@@ -570,7 +570,10 @@ fn snapshot_keeps_an_unseen_page_and_search_on_the_same_revision() {
     let Held { engine, doc, release } = held("deferred");
     let (id, file) = engine.snapshot(&path, None).unwrap();
     let (view, _) = engine.view(&file, None).unwrap();
-    assert!(engine.snapshot(&file, None).is_err());
+    let (other, second) = engine.snapshot(&file, None).unwrap();
+    assert_ne!(second, file);
+    engine.release_snapshot(other, &second);
+    assert!(!second.exists());
     assert_eq!(view.info().id, id);
     let (staged, copy) = engine.view(&file, None).unwrap();
     assert!(copy.is_none());
@@ -612,4 +615,29 @@ fn an_ordinary_view_can_fall_back_but_a_replacement_needs_a_complete_trailer() {
     let (view, file) = engine.view(&path, None).unwrap();
     assert!(file.is_none());
     assert_eq!(view.info().pages, 3);
+}
+
+#[test]
+fn first_view_uses_the_public_source_when_cloning_is_unavailable() {
+    // tmpfs cannot clone into the cache. A byte copy would silently give
+    // this ordinary view a second path and a different engine identity.
+    let root = if cfg!(target_os = "linux") {
+        PathBuf::from("/dev/shm")
+    } else {
+        std::env::temp_dir()
+    };
+    let dir = root.join(format!("romacs-first-view-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("book.pdf");
+    std::fs::write(&path, pdf_bytes()).unwrap();
+    let engine = Engine::with_workers(1);
+    let (view, copy) = engine.view(&path, None).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(copy.is_none());
+    }
+    let file = copy.as_deref().unwrap_or(&path);
+    assert_eq!(view.info().id, engine.lease(file, None).unwrap().info().id);
+    drop(view);
+    assert_eq!(std::fs::read(path).unwrap(), pdf_bytes());
+    std::fs::remove_dir_all(dir).unwrap();
 }

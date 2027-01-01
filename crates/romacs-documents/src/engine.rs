@@ -191,15 +191,16 @@ impl Engine {
     }
 
     pub(crate) fn pin_snapshot(&self, source: &Source) {
-        self.0.shared.registry.find(source, Hold::Lease);
+        self.0.shared.registry.find(source, Hold::Pin);
     }
 
     /// Relinquish the generation's lease, leaving views and questions intact.
     pub fn release_snapshot(&self, id: DocId, path: &Path) {
         if let Ok(entry) = self.entry(id)
-            && entry.source.path == path && entry.artifact.get().is_some_and(crate::artifact::Artifact::release)
+            && entry.source.path == path && entry.artifact.get().is_some()
+            && self.0.shared.registry.unpin(id)
         {
-            self.release(id);
+            self.0.shared.drop_doc(id);
         }
     }
 

@@ -58,7 +58,7 @@ pub trait Pending: Send {
 /// engine threads; `link_at` and `select` may wait, and are made off the
 /// render thread.
 pub trait PageSource: Send + Sync {
-    /// The checked file for Lisp to claim when an initial PDF view opens.
+    /// The private file held by this view when an initial PDF opens.
     fn snapshot(&self) -> Option<String> { None }
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending>;
     fn link_at(&self, page: u32, x: f32, y: f32) -> Option<DocumentEvent>;
@@ -366,15 +366,22 @@ impl DocumentStore {
         }
     }
 
-    pub fn update(&mut self, id: u32, change: DocumentChange) {
-        let Some(doc) = self.docs.get_mut(&id) else { return };
+    /// Return the superseded view to free immediately if it never reached
+    /// the screen. Ordinary surface retirement waits for a frame, which
+    /// may never come while the window is minimized.
+    pub fn update(&mut self, id: u32, change: DocumentChange) -> Option<u32> {
+        let doc = self.docs.get_mut(&id)?;
         match change {
             DocumentChange::Stage { source, revision } => {
                 doc.presentation.invalidate();
                 doc.presentation = Presentation::Following { source, revision, target: None, ticket: None };
                 doc.dirty = true;
             }
-            DocumentChange::Publish => doc.presentation = Presentation::Publishing,
+            DocumentChange::Publish => {
+                let Presentation::Following { source, .. } = doc.presentation else { return None };
+                doc.presentation = Presentation::Publishing;
+                return matches!(self.docs.get(&source)?.presentation, Presentation::Publishing).then_some(source);
+            }
             DocumentChange::Scroll { lines, pages } => doc.scroll_by(lines * LINE + pages * (doc.surface().1 - 2.0 * LINE)),
             DocumentChange::Goto { page, y, center, sequence } => {
                 doc.answer = Some(sequence);
@@ -393,6 +400,7 @@ impl DocumentStore {
             DocumentChange::Background(color) => { doc.background = color; doc.dirty = true; }
             DocumentChange::Unselect => { doc.selection = None; doc.drag = None; doc.dirty = true; }
         }
+        None
     }
 
     pub fn free(&mut self, id: u32, host: Option<&mut dyn DocumentGpuHost>) {

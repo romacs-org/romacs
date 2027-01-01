@@ -123,12 +123,13 @@ impl Leaf<'_> {
     /// while the turn parks on its ticket (`Step::Park`), so other turns
     /// run meanwhile; where the engine may not park, the same wait is made
     /// in place. An isolate worker, which must hold no thread and is off
-    /// the main VM already, asks in place.
+    /// the main VM already, asks in place. Releasing a registry pin needs
+    /// no document worker and must not wait behind queued searches.
     pub(crate) fn document_query(&mut self, path: Value, password: Value, query: Value) -> Next {
         let path = self.string_text(path)?;
         let password = if password == Value::NIL { None } else { Some(self.string_text(password)?) };
         let query = self.doc_query(query)?;
-        if self.vm.isolate_has_parent() {
+        if matches!(query, DocumentQuery::Release(_)) || self.vm.isolate_has_parent() {
             return self.document_query_in_place(&path, password.as_deref(), query).map(Step::Done);
         }
         let ticket = crate::document_host::start(path, password, query).map_err(|err| self.document_host_fault(err))?;

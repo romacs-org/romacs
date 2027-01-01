@@ -120,7 +120,9 @@ impl RenderApp {
     }
 
     pub(super) fn handle_document_update(&mut self, id: u32, change: DocumentChange) {
-        self.documents.update(id, change);
+        if let Some(retired) = self.documents.update(id, change) {
+            self.handle_document_free(retired);
+        }
     }
 
     pub(super) fn handle_document_free(&mut self, id: u32) {

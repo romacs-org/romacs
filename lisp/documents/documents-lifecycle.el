@@ -235,7 +235,7 @@ The width leaves a column for the line's end, which would truncate it."
 (declare-function romacs-document--publish "prims/document.rs" (id))
 
 (cl-defstruct (documents--stage (:constructor documents--make-stage))
-  id generation identity notes modtime (revision 0))
+  id generation identity notes title modtime (revision 0))
 
 (defvar-local documents--candidate nil "The only view allowed to replace this one.")
 (defvar-local documents--retired nil "Views still possibly on screen.")
@@ -253,11 +253,12 @@ The width leaves a column for the line's end, which would truncate it."
     (setq documents--views (assq-delete-all id documents--views))
     (romacs-surface-destroy id)))
 
-(defun documents--retire ()
-  "Release views displaced by a presented frame or a closed buffer."
+(defun documents--retire (&optional awaiting-frame)
+  "Release displaced views, keeping the last frame while AWAITING-FRAME.
+Without a presentation event the intervening views never reached the screen."
   (let ((retired documents--retired))
-    (setq documents--retired nil)
-    (pcase-dolist (`(,id . ,generation) retired)
+    (setq documents--retired (and awaiting-frame (last retired)))
+    (pcase-dolist (`(,id . ,generation) (if awaiting-frame (butlast retired) retired))
       (documents--destroy id)
       (documents--drop generation))))
 
@@ -283,6 +284,10 @@ The width leaves a column for the line's end, which would truncate it."
          (notes (documents-store-notes identity)))
     ;; Keep the live viewport, but never overwrite an unread saved place.
     (documents-store-page identity)
+    ;; A bookmark or place save at close must not queue behind searches.
+    (when (eq stage documents--candidate)
+      (let ((info (romacs-document-query file documents--password '(info))))
+        (setf (documents--stage-title stage) (or (plist-get info :title) ""))))
     (when (eq stage documents--candidate)
       (let ((id (romacs-document--create file documents--password (car documents--size) (cdr documents--size))))
         (setf (documents--stage-id stage) id
@@ -335,7 +340,8 @@ request may replace the displayed view, after a complete offscreen draw."
           documents--identity (documents--stage-identity stage)
           documents--notes (documents--stage-notes stage)
           documents--saved-place nil documents--outline 'unknown documents--labels 'unknown
-          documents--title nil documents--selection nil documents--marks nil documents--seeking nil)
+          documents--title (documents--stage-title stage)
+          documents--selection nil documents--marks nil documents--seeking nil)
     (documents--accept-place id place)
     (set-visited-file-modtime (documents--stage-modtime stage))
     (when paper
@@ -356,7 +362,7 @@ request may replace the displayed view, after a complete offscreen draw."
            (condition-case err
                (progn
                  (documents--publish stage plist)
-                 (unless (documents--window) (documents--retire)))
+                 (documents--retire (documents--window)))
              (error (documents--discard (error-message-string err))))))))))
 
 ;;;; Events

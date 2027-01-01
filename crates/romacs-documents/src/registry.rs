@@ -172,6 +172,19 @@ impl Registry {
         evicted
     }
 
+    /// End the producer's pin without consuming a reader's lease on a
+    /// repeated release. Return whether the private document was removed.
+    pub(crate) fn unpin(&self, id: DocId) -> bool {
+        let mut table = lock(&self.table);
+        let Some(slot) = table.slots.get_mut(&id) else { return false };
+        slot.pinned = false;
+        if slot.leases != 0 {
+            return false;
+        }
+        table.remove(id);
+        true
+    }
+
     pub(crate) fn forget(&self, id: DocId) {
         lock(&self.table).remove(id);
     }

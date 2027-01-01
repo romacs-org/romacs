@@ -6,14 +6,12 @@ use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{DocId, Engine, Error, Lease};
 
 pub(crate) struct Artifact {
     path: PathBuf,
     file: File,
-    claimed: AtomicBool,
 }
 
 fn identity(m: &Metadata) -> (u64, u64) {
@@ -79,11 +77,7 @@ pub(crate) fn reap(dir: &Path) -> io::Result<()> {
                 .metadata()
                 .is_ok_and(|m| identity(&m) == identity(&meta))
         {
-            drop(Artifact {
-                path,
-                file,
-                claimed: AtomicBool::default(),
-            });
+            drop(Artifact { path, file });
         }
     }
     Ok(())
@@ -130,19 +124,11 @@ fn clone_file(source: &mut File, dir: &Path) -> io::Result<Artifact> {
 type Capture = fn(&mut File, &Path) -> io::Result<Artifact>;
 
 impl Artifact {
-    pub(crate) fn release(&self) -> bool {
-        self.claimed.swap(false, Ordering::Relaxed)
-    }
-
     fn create(dir: &Path, create: impl FnOnce(&Path) -> io::Result<File>) -> io::Result<Self> {
         let token = std::thread::current().id();
         let path = dir.join(format!("new-{}-{token:?}", std::process::id()));
         let file = create(&path)?;
-        let mut artifact = Self {
-            path,
-            file,
-            claimed: AtomicBool::default(),
-        };
+        let mut artifact = Self { path, file };
         artifact.file.try_lock().map_err(io::Error::other)?;
         let name = dir.join(private_name(&artifact.file.metadata()?));
         fs::hard_link(&artifact.path, &name)?;
@@ -263,19 +249,9 @@ impl Engine {
     /// # Errors
     /// I/O, a changing source, incomplete trailer or unreadable document.
     pub fn snapshot(&self, path: &Path, password: Option<&str>) -> Result<(DocId, PathBuf), Error> {
-        let (lease, file) = if let Some(lease) = self.existing_snapshot(path, password) {
-            let file = self.entry(lease.info().id)?.source.path.clone();
-            (lease, file)
-        } else {
-            self.capture_pdf(path, password, copy_file)?
-        };
+        let (lease, file) = self.capture_pdf(path, password, copy_file)?;
         let id = lease.info().id;
-        let entry = self.entry(id)?;
-        let artifact = entry.artifact.get().ok_or(Error::NotOpen(id))?;
-        if artifact.claimed.swap(true, Ordering::Relaxed) {
-            return Err(Error::MuPdf("PDF generation already claimed".into()));
-        }
-        self.pin_snapshot(&entry.source);
+        self.pin_snapshot(&self.entry(id)?.source);
         Ok((id, file))
     }
 }

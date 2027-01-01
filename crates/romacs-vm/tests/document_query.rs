@@ -28,7 +28,10 @@ struct Seen {
 }
 
 impl DocumentHost for Gated {
-    fn query(&self, path: &str, _: Option<&str>, _: DocumentQuery, cancelled: &dyn Fn() -> bool) -> Result<DocumentAnswer, DocumentHostError> {
+    fn query(&self, path: &str, _: Option<&str>, query: DocumentQuery, cancelled: &dyn Fn() -> bool) -> Result<DocumentAnswer, DocumentHostError> {
+        if let DocumentQuery::Release(_) = query {
+            return Ok(DocumentAnswer::Text(format!("{:?}", std::thread::current().id())));
+        }
         if path == "fail" { return Err(DocumentHostError::Failed("Broken document".into())); }
         if let Some(name) = path.strip_prefix("gate:") {
             let mut seen = self.state.lock().unwrap();
@@ -121,6 +124,14 @@ fn host_wait(step: &Step) -> Woke {
         if polled.iter().any(|&r| r != 0) || std::time::Instant::now() > end { return Woke::Polled(polled); }
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+#[test]
+fn releasing_a_snapshot_bypasses_the_worker_queue() {
+    let _serial = serial();
+    let mut vm = vm();
+    let result = text(&mut vm, r#"(romacs-document-query "snapshot" nil '(release 42))"#);
+    assert_eq!(result, format!("\"{:?}\"", std::thread::current().id()));
 }
 
 #[test]
