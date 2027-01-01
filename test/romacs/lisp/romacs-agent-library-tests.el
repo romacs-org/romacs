@@ -152,14 +152,25 @@
     (let* ((default-directory (file-name-as-directory dir)) (id (library-add "Gray Atlas" "Atlas")) told)
       ;; A missing file and a file beside this buffer are both unrelated.
       (dolist (beside '(nil t))
-        (when beside (with-temp-file "Gray Atlas" (insert "Other notes")))
+        (when beside (with-temp-file "Gray Atlas" (insert "Week 1\nWeek 2\n")))
         (let ((agent (should-error (romacs-agent-library-tests--answer "action" "open" "id" id))))
           (setq told nil)
           (library-open id nil (lambda (&rest result) (setq told result)))
           (should-not (car told))
           (should (equal (error-message-string agent) (cadr told)))))
       (should-not library--item)
-      (should-not (plist-get (library-item id) :opened)))))
+      (should-not (plist-get (library-item id) :opened))
+      ;; The same file is a valid target when the saved place names it.
+      (let* ((file (expand-file-name "Gray Atlas"))
+             (week (library-add "seminar:week-2" "Week 2" :place `((filename . ,file) (position . 8)))))
+        (save-window-excursion
+          (unwind-protect
+              (progn
+                (romacs-agent-library-tests--answer "action" "open" "id" week)
+                (should (eq (window-buffer) (get-file-buffer file)))
+                (should (= (window-point) 8))
+                (should (equal (car (buffer-local-value 'library--item (window-buffer))) week)))
+            (when-let* ((buffer (get-file-buffer file))) (kill-buffer buffer))))))))
 
 (defun romacs-agent-library-tests--finish-open ()
   "Deliver the worker callback outside the agent's guarded poll."
