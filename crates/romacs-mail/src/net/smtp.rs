@@ -295,21 +295,12 @@ impl<S: Read + Write> SmtpClient<S> {
     }
 }
 
-/// Parse a single SMTP reply line into `(code, is_continued, text)`.
-///
-/// # Errors
-///
-/// Returns `ErrorKind::Smtp` for a malformed code, separator or embedded line break.
-pub fn parse_smtp_line(raw: &str) -> Result<(u16, bool, String), NetError> {
-    parse_reply_bytes(raw.trim_end_matches(['\r', '\n']).as_bytes())
-}
-
 fn parse_reply_bytes(line: &[u8]) -> Result<(u16, bool, String), NetError> {
     let Some((digits, rest)) = line.split_at_checked(3) else {
         return Err(NetError::new(ErrorKind::Smtp, "short SMTP reply code"));
     };
-    if !digits.iter().all(u8::is_ascii_digit) {
-        return Err(NetError::new(ErrorKind::Smtp, "non-numeric SMTP reply code"));
+    if !matches!(digits, [b'2'..=b'5', b'0'..=b'5', b'0'..=b'9']) {
+        return Err(NetError::new(ErrorKind::Smtp, "invalid SMTP reply code"));
     }
     let code = digits.iter().fold(0u16, |n, b| n * 10 + u16::from(b - b'0'));
     let (continued, text) = match rest {
@@ -318,9 +309,6 @@ fn parse_reply_bytes(line: &[u8]) -> Result<(u16, bool, String), NetError> {
         [b'-', text @ ..] => (true, text),
         _ => return Err(NetError::new(ErrorKind::Smtp, "unexpected SMTP separator")),
     };
-    if text.contains(&b'\r') || text.contains(&b'\n') {
-        return Err(NetError::new(ErrorKind::Smtp, "unexpected SMTP line break"));
-    }
     Ok((code, continued, String::from_utf8_lossy(text).into_owned()))
 }
 
@@ -408,7 +396,7 @@ mod tests {
 
     #[test]
     fn a_reply_whose_code_ends_inside_a_character_is_an_error() {
-        assert_eq!(parse_smtp_line("25\u{e9} ok").expect_err("no code").kind, ErrorKind::Smtp);
+        assert_eq!(parse_reply_bytes("25\u{e9} ok".as_bytes()).expect_err("no code").kind, ErrorKind::Smtp);
     }
 
     #[test]
@@ -494,13 +482,19 @@ mod tests {
             (b"250 OK", unknown),
             (b"250 accept\xe9\r\n", Ok(())),
             (b"554 refus\xe9\r\n", Err(ErrorKind::Smtp)),
+            (b"999 unknown\xe9\r\n", unknown),
+            (b"150 bad class\r\n", unknown),
+            (b"600 bad class\r\n", unknown),
+            (b"260 bad subject\r\n", unknown),
+            (b"250 OK\r\r\n", Ok(())),
             (b"250-start\r\n554 no\r\n", unknown),
             (b"250:bad\n", unknown),
             (b"+25 bad\n", unknown),
             (&oversized, unknown),
             (b"250\n", Ok(())),
         ] {
-            assert_eq!(submit(answer), expected, "answer length {}", answer.len());
+            let prefix = &answer[..answer.len().min(16)];
+            assert_eq!(submit(answer), expected, "reply prefix {prefix:?}");
         }
     }
 
