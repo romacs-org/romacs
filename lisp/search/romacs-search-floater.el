@@ -338,10 +338,12 @@ index of lines, which the mode line reads, where a window shows it."
   (max 20 (- (romacs-popup-window-columns 'hints window) 3)))
 
 (defun romacs-search-floater-show (session)
-  "Show SESSION's floater at its window's bottom, as its state has it."
-  (let ((window (romacs-search-session-window session)))
-    (when (and (window-live-p window) (display-graphic-p)
-               (> (window-body-height window) 6))
+  "Show the current SESSION's floater at its window's bottom if it fits."
+  (when-let* (((eq session romacs-search--session))
+              (window (romacs-search-session-window session)))
+    (if (or (not (window-live-p window)) (not (display-graphic-p))
+            (<= (window-body-height window) 6))
+        (romacs-search-floater-hide)
       (romacs-search-floater--scroll session)
       (let* ((width (romacs-search-floater--width window))
              (rows (with-current-buffer (romacs-search-session-buffer session)

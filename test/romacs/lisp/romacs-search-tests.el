@@ -481,6 +481,27 @@
             (should (equal (cons height most) (cons height (length rows))))
             (should (cl-some #'romacs-search-floater-row-current rows))))))))
 
+(ert-deftest romacs-search-a-short-window-hides-only-its-own-floater ()
+  (romacs-search-tests--with "foo a\nfoo b\n"
+    (let ((height 7) previous actions)
+      (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                ((symbol-function 'window-body-height) (lambda (&rest _) height))
+                ((symbol-function 'romacs-popup-show) (lambda (&rest _) (push 'show actions) nil))
+                ((symbol-function 'romacs-popup-hide) (lambda (_) (push 'hide actions))))
+        (romacs-search-tests--session "foo"
+          (setq previous session)
+          (romacs-search-floater-show session)
+          (setq height 6)
+          (romacs-search-floater-show session)
+          (should (equal '(hide show) actions)))
+        (romacs-search-tests--session "foo"
+          (setq height 7 actions nil)
+          (romacs-search-floater-show session)
+          (setq height 6)
+          (romacs-search-floater-show previous)
+          (let ((noninteractive nil)) (romacs-search--refresh previous))
+          (should (equal '(show) actions)))))))
+
 (ert-deftest romacs-search-a-hidden-row-keeps-its-match ()
   (romacs-search-tests--with "abcdefghijklmnopqrstuvwxyz z1\n"
     (let ((fold (make-overlay 1 (point-max))))
@@ -817,6 +838,44 @@ command after them sets out from there."
                                (romacs-search-narrow-char ?a))
   (romacs-search-tests--broken (romacs-search-tests--busy (romacs-search-narrow) (romacs-search-narrow-char ?a))
                                (should-error (romacs-search-tests--key "\r") :type 'user-error)))
+
+(ert-deftest romacs-search-a-failed-scan-cleans-up-before-the-count-hook ()
+  (romacs-search-tests--broken
+   (romacs-search-tests--busy (romacs-search-narrow) (romacs-search-narrow-char ?a))
+   (let* ((isearch-lazy-count nil) (isearch-lazy-count-total 1) seen
+          (lazy-count-update-hook
+           (list (lambda ()
+                   (setq seen (list (and (romacs-search-session-set session) t)
+                                    (and (romacs-search-session-narrowed session) t)
+                                    (and (romacs-search--pending-p session) t)
+                                    (romacs-search-session-terms session)
+                                    (romacs-search-session-active session)
+                                    (> hidden 0)))
+                   (error "Count hook")))))
+     (should (equal '(error "Count hook") (should-error (romacs-search-tests--slice session))))
+     (should (equal '(nil nil nil nil nil t) seen)))))
+
+(ert-deftest romacs-search-a-miss-keeps-the-terms ()
+  (romacs-search-tests--live "foo a\nfoo b\n"
+    (isearch-forward nil t)
+    (isearch-yank-string "foo")
+    (romacs-search-narrow)
+    (romacs-search-narrow-char ?a)
+    (isearch-process-search-string "z" "z")
+    (should-not (romacs-search--shown romacs-search--session))
+    (should (equal "a" (romacs-search-session-terms romacs-search--session)))
+    (should (romacs-search-session-active romacs-search--session))))
+
+(ert-deftest romacs-search-fontification-can-end-the-search ()
+  (romacs-search-tests--with "foo\n"
+    (isearch-forward nil t)
+    (isearch-yank-string "foo")
+    (let (shown)
+      (cl-letf (((symbol-function 'romacs-search-floater-fontify) (lambda (_) (isearch-done) t))
+                ((symbol-function 'romacs-search-floater-show) (lambda (_) (setq shown t))))
+        (romacs-search--faces romacs-search--session)
+        (should-not romacs-search--session)
+        (should-not shown)))))
 
 (ert-deftest romacs-search-timers-leave-match-data ()
   (romacs-search-tests--live "foo\nfoo b\n"
