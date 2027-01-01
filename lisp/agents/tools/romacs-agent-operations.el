@@ -2,6 +2,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;;; Commentary:
+;; Each subject owns one tool.  Register its schema when declarations change,
+;; so listing tools neither loads the owners nor walks the registry.  The
+;; transport owns wire limits and cancellation, the operation owns its state.
+
 ;;; Code:
 
 (require 'cl-lib)

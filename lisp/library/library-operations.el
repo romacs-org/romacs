@@ -2,6 +2,10 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;;; Commentary:
+;; Searches advance by one bounded slice per call.  Visits keep their own
+;; callback so withdrawing a request cannot cancel another reader.
+
 ;;; Code:
 
 (require 'library)
