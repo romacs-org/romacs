@@ -48,8 +48,8 @@ impl Leaf<'_> {
     /// `create_pty`: a pty-only process (make-process without :command).
     pub(crate) fn process_pty_only(&mut self, proc: Value) -> Out {
         let p = self.process(proc)?;
-        if (p.pty_in || p.pty_out) && let Some(pty) = sp::Pty::open().map_err(|e| self.file_errno("Opening pty", &e))? {
-            let (mut channel, name) = pty.into_channel().map_err(|e| self.file_errno("Opening pty", &e))?;
+        if (p.pty_in || p.pty_out) && let Ok((master, name)) = host::allocate_pty() {
+            let mut channel = Channel::pty_only(master).map_err(|e| self.file_errno("Opening pty", &e))?;
             let name = self.make_string(name, false);
             let run = self.intern("run");
             let p = self.process_mut(proc);

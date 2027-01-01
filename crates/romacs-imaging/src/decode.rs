@@ -423,115 +423,85 @@ impl SemanticImageDecoder {
     ///
     /// # Errors
     /// Reports unreadable sources, inadmissible dimensions or a failed decode.
+    /// A panic in either the main decode or its diagnostic returns
+    /// [`ImageDiagnostic::NotDrawable`].
     pub fn decode_pixels(
         &self,
         request: SemanticImageRequest,
     ) -> Result<SemanticImageDecoded, ImageDiagnostic> {
+        let result = catch_unwind(AssertUnwindSafe(|| self.decode_source(request)));
+        self.sequences.publish_size_snapshot(&self.sequence_bytes);
+        result
+            .unwrap_or(Err(ImageDiagnostic::NotDrawable))
+            .map(SemanticImageDecoded::from_pixels)
+    }
+
+    fn decode_source(&self, request: SemanticImageRequest) -> Result<DecodedPixels, ImageDiagnostic> {
         let identity = &request.identity;
-        let (failure, data, resources) = match request.source {
+        let (data, resources) = match request.source {
             SemanticImageSource::File(path) => {
-                let failure = DecodeFailureSource::File { path: path.clone() };
-                let data = std::fs::read(&path)
-                    .map(EncodedBytes::new)
-                    .map_err(|_| failure.diagnostic(identity))?;
-                (failure, data, crate::svg::SvgResourceContext::BaseUri(path))
+                let bytes = std::fs::read(&path).map_err(|_| {
+                    if identity.is_unspecified() {
+                        ImageDiagnostic::NotDrawable
+                    } else {
+                        identity.not_found()
+                    }
+                })?;
+                (
+                    EncodedBytes::new(bytes),
+                    crate::svg::SvgResourceContext::BaseUri(path),
+                )
             }
-            SemanticImageSource::Data { data, resources } => (
-                DecodeFailureSource::Bytes { data: data.clone() },
-                data,
-                resources,
-            ),
+            SemanticImageSource::Data { data, resources } => (data, resources),
         };
-        if crate::image_probe::admit(
+        crate::image_probe::admit(
             crate::image_probe::ImageProbeSource::Data(&data),
             request.limit,
         )
-        .is_err()
+        .map_err(|_| ImageDiagnostic::InvalidSize)?;
+        Decode::decode_data(
+            &data,
+            request.size,
+            request.rotation,
+            request.colors,
+            request.realization,
+            request.mask,
+            request.frame,
+            resources,
+            &self.sequences,
+            request.sequence,
+        )
+        .ok_or_else(|| from_bytes(identity, &data))
+    }
+}
+
+/// The fallback chain loses the decoder's error. Recover it from the same
+/// bytes that passed admission, even if the file has since changed.
+fn from_bytes(identity: &ImageLoadIdentity, data: &[u8]) -> ImageDiagnostic {
+    if identity.is_unspecified() {
+        return ImageDiagnostic::NotDrawable;
+    }
+    if image::guess_format(data).is_err() {
+        return identity.wrong_format();
+    }
+    // The format was recognised and the decode failed inside it, which is
+    // GNU's `PNG error: %s` / `Error reading JPEG image ...` arm.
+    let format = identity.format().clone();
+    match decode_image_bytes(data) {
+        // libpng reports UnexpectedEof as `Read error` (image.c:8184).
+        Err(image::ImageError::IoError(error))
+            if error.kind() == std::io::ErrorKind::UnexpectedEof =>
         {
-            return Err(ImageDiagnostic::InvalidSize);
-        }
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            Decode::decode_data(
-                data,
-                request.size,
-                request.rotation,
-                request.colors,
-                request.realization,
-                request.mask,
-                request.frame,
-                resources,
-                &self.sequences,
-                request.sequence,
-            )
-        }));
-        self.sequences.publish_size_snapshot(&self.sequence_bytes);
-        match result {
-            Ok(Some(pixels)) => Ok(SemanticImageDecoded::from_pixels(pixels)),
-            Ok(None) | Err(_) => Err(failure.diagnostic(identity)),
-        }
-    }
-}
-
-/// What a decode job can still say about a source once the decode chain has
-/// collapsed every reason to `None`.
-///
-/// The chain that answers `Option` — raster decode, XPM, XBM, SVG — loses its
-/// reason at every fallback: each format that cannot read the bytes hands them
-/// to the next. GNU does not have this problem because each of its loaders
-/// checks its own signature and reports its own decoder's message, so the
-/// reason is recovered here from the two facts that survive: which source was
-/// asked for, and what its bytes turned out to be.
-enum DecodeFailureSource {
-    /// A `:file` source, named by the path a load command was given.
-    File { path: String },
-    /// A `:data` source, whose bytes are already in hand.
-    Bytes { data: EncodedBytes },
-}
-
-impl DecodeFailureSource {
-    fn diagnostic(&self, identity: &ImageLoadIdentity) -> ImageDiagnostic {
-        // A source that arrived without a specification has no declared type
-        // and no printed spec, so there is no GNU sentence that is true of it.
-        if identity.is_unspecified() {
-            return ImageDiagnostic::NotDrawable;
-        }
-        match self {
-            // GNU asks `emacs_open` first and only then checks the signature
-            // (`src/image.c:8282-8303`), so "the file is not there" and "the
-            // file is not a PNG" are different sentences. Re-reading on the
-            // failure path is what recovers that distinction: it happens once,
-            // only when the decode has already failed.
-            Self::File { path } => match std::fs::read(path) {
-                Err(_) => identity.not_found(),
-                Ok(bytes) => Self::from_bytes(identity, &bytes),
-            },
-            Self::Bytes { data } => Self::from_bytes(identity, data.as_slice()),
-        }
-    }
-
-    fn from_bytes(identity: &ImageLoadIdentity, data: &[u8]) -> ImageDiagnostic {
-        if image::guess_format(data).is_err() {
-            return identity.wrong_format();
-        }
-        // The format was recognised and the decode failed inside it, which is
-        // GNU's `PNG error: %s` / `Error reading JPEG image ...` arm.
-        let format = identity.format().clone();
-        match decode_image_bytes(data) {
-            // Map UnexpectedEof to libpng's `Read error`; keep other messages verbatim (image.c:8184).
-            Err(image::ImageError::IoError(error))
-                if error.kind() == std::io::ErrorKind::UnexpectedEof =>
-            {
-                ImageDiagnostic::FormatError {
-                    format,
-                    detail: "Read error".to_owned(),
-                }
-            }
-            Err(error) => ImageDiagnostic::FormatError {
+            ImageDiagnostic::FormatError {
                 format,
-                detail: error.to_string(),
-            },
-            Ok(_) => ImageDiagnostic::NotDrawable,
+                detail: "Read error".to_owned(),
+            }
         }
+        Err(error) => ImageDiagnostic::FormatError {
+            format,
+            detail: error.to_string(),
+        },
+        Ok(_) => ImageDiagnostic::NotDrawable,
     }
 }
 

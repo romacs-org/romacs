@@ -6,6 +6,7 @@ use std::os::fd::AsFd;
 impl Leaf<'_> {
     /// `read_process_output`'s read and decode: (NBYTES . TEXT), NBYTES < 0
     /// with TEXT the errno when the read failed, NBYTES = 0 at end of file.
+    /// A decoder flush counts as progress even without new input bytes.
     pub(crate) fn process_read(&mut self, proc: Value) -> Out {
         let mut buf = std::mem::take(&mut self.vm.subprocesses.read_buffer);
         let out = self.process_read_into(proc, &mut buf);
@@ -25,9 +26,10 @@ impl Leaf<'_> {
                 // A PTY ends so, for as long as nobody has it open. What was
                 // held is given first; the next read reports the end.
                 let held = if errno == libc::EIO { std::mem::take(&mut channel.carryover) } else { Vec::new() };
-                if !held.is_empty() {
+                if !held.is_empty() || (errno == libc::EIO && channel.decode.utf16_surrogate != 0) {
                     let text = self.process_decode(proc, &held, true)?;
-                    return Ok(self.cons(Value::expect_fixnum(held.len()), text));
+                    if let Some(ch) = self.channel_mut(proc) { ch.decode.utf16_surrogate = 0; }
+                    return Ok(self.cons(Value::expect_fixnum(held.len().max(1)), text));
                 }
                 return Ok(self.cons(Value::expect_fixnum(-1), Value::expect_fixnum(errno)));
             }
@@ -50,7 +52,8 @@ impl Leaf<'_> {
         let last = channel.last_block;
         self.process_mut(proc).nbytes_read += nbytes as u64;
         let text = self.process_decode(proc, bytes, last)?;
-        Ok(self.cons(Value::expect_fixnum(bytes.len()), text))
+        let delivered = if bytes.is_empty() && !self.empty_text(text) { 1 } else { bytes.len() };
+        Ok(self.cons(Value::expect_fixnum(delivered), text))
     }
     /// `decode_coding_c_string` into a string with PROC's decoding coding
     /// system, holding as carryover unless LAST an incomplete UTF-8 tail or
@@ -170,9 +173,10 @@ impl Leaf<'_> {
         let network = self.process_type_is(proc, "network") || self.process_type_is(proc, "serial");
         let pipe = self.process_type_is(proc, "pipe");
         let run = self.intern("run");
-        if nread < 0 && errno == i64::from(libc::EIO) {
+        let pty_only = self.process(proc)?.pid == -2;
+        if (nread < 0 && errno == i64::from(libc::EIO)) || (nread == 0 && pty_only) {
             self.set_process_reading(proc, false);
-            if self.process(proc)?.pid == -2 {
+            if pty_only {
                 self.process_tick(proc);
                 let failed = self.intern("failed");
                 self.process_mut(proc).set(Slot::Status, failed);

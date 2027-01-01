@@ -1,6 +1,6 @@
 //! GNU Freverse at the held GNU pin.
 use super::{Fault, Leaf, Out, Value};
-use crate::tails::TailWalk;
+use crate::tails::{TailWalk, tail_poll_due};
 
 // Leaf allocation cannot collect or call Lisp. The copied values and GNU's
 // cycle witness stay valid until the engine publishes the result or fault.
@@ -10,7 +10,8 @@ fn reverse_list(cx: &mut Leaf<'_>, mut tail: Value) -> Out {
     while let Some((car, cdr)) = cx.pair(tail) {
         result = cx.cons(car, result);
         tail = cdr;
-        if walk.cycle(tail) { return Err(Fault::Circular(tail)); }
+        let steps = walk.checked_step(tail)?;
+        if tail_poll_due(steps) { cx.quittable(Leaf::native_poll)?; }
     }
     if tail != Value::NIL { return Err(Fault::Wrong("listp", tail)); }
     Ok(result)
@@ -77,5 +78,22 @@ mod tests {
         vm.collect_garbage();
         assert_ne!(old, vm.var(slot).0, "REVERSE_GC_MOVED");
         assert_eq!(vm.eval_source("reverse-moving-result").unwrap().display().unwrap(), "((22) (11))", "REVERSE_MOVED_CONTENTS");
+    }
+
+    #[test]
+    fn reverse_polls_quit_on_long_list() {
+        use crate::{prim::{Body, Fault, Leaf, generated}, quit::QuitSignal};
+        use std::sync::Arc;
+        let mut vm = Vm::new();
+        let signal = Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let quit = vm.intern("quit");
+        let list = vm.eval_source_raw("(make-list 10000 'a)").unwrap();
+        let Body::Leaf(f) = generated(vm.eval_source_raw("(symbol-function 'reverse)").unwrap()).unwrap().body else { panic!("reverse") };
+        assert!(signal.interrupt());
+        let res = f(&mut Leaf::new(&mut vm), &[list]);
+        assert!(matches!(res, Err(Fault::Signal(c, _)) if c == quit));
+        assert!(!signal.due());
     }
 }

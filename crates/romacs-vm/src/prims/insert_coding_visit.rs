@@ -2,15 +2,17 @@
 use super::{Fault, Leaf, Next, Step, Value, checked_fixnum};
 use super::file_error::file_errno;
 use super::insert_coding::{
-    CODING, EMPTY_UNDO, ERRNO, HANDLER, INSERTED, MODTIME, ORIG, VAL, VISIT,
-    cached_closure_then, count, has, modtime_of, restore_point, spread_point,
+    CODING, EMPTY_UNDO, ERRNO, HANDLER, INSERTED, MODTIME, ORIG, REASON, SWITCH, VAL, VISIT,
+    cached_closure_then, count, has, modtime_of,
 };
+use super::insert_replace::{forget_undo, restore_point, spread_point};
 
 pub(super) fn visited(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     spread_point(cx, &mut r)?;
     let native = r[HANDLER] == Value::NIL;
     if r[VISIT] != Value::NIL {
         if has(&r, EMPTY_UNDO) { cx.bset("buffer-undo-list", Value::NIL)?; }
+        if has(&r, SWITCH) { forget_undo(cx)?; }
         if native {
             cx.bset("buffer-file-name", r[ORIG])?;
             let modtime = modtime_of(cx, r[MODTIME]);
@@ -96,7 +98,7 @@ fn format(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
 }
 
 /// fileio.c:5308-5333: a visited missing file signals now; else
-/// (ORIG INSERTED).
+/// (ORIG INSERTED), once the user is told of a file shown as bytes.
 fn finish(cx: &mut Leaf<'_>, inserted: Value, r: &[Value]) -> Next {
     restore_point(cx, r)?;
     if r[VAL] != Value::NIL { return Ok(Step::Done(r[VAL])); }
@@ -106,7 +108,9 @@ fn finish(cx: &mut Leaf<'_>, inserted: Value, r: &[Value]) -> Next {
         return Err(file_errno(cx, "Opening input file", r[ORIG], &error));
     }
     let tail = cx.cons(inserted, Value::NIL);
-    Ok(Step::Done(cx.cons(r[ORIG], tail)))
+    let value = cx.cons(r[ORIG], tail);
+    if r[REASON] == Value::NIL { return Ok(Step::Done(value)); }
+    Ok(Step::Call { f: cx.intern("message"), args: vec![r[REASON]], then: super::RETURN_SAVED, saved: vec![value] })
 }
 
 // The format-decode extent's registers: the arguments, the undo list it

@@ -64,6 +64,40 @@
                    (should-not (file-exists-p (concat file "-new")))))))))
        (should (= sent 0))))))
 
+(ert-deftest romacs-utf16-exact-file-position-inside-a-unit ()
+  "An odd offset or surrogate midpoint refers to the enclosing character."
+  (with-temp-buffer
+    (insert "ab")
+    (should (= (filepos-to-bufferpos 3 'exact 'utf-16le-unix) 2))
+    (should (= (filepos-to-bufferpos 5 'exact 'utf-16be-with-signature-unix) 2))
+    (erase-buffer)
+    (insert "😀a")
+    (should (= (filepos-to-bufferpos 2 'exact 'utf-16le-unix) 1))
+    (should (= (filepos-to-bufferpos 3 'exact 'utf-16le-unix) 1))
+    (should (= (filepos-to-bufferpos 4 'exact 'utf-16le-unix) 2))
+    (erase-buffer)
+    (insert (char-to-string #xd83d) "a")
+    (should (= (filepos-to-bufferpos 2 'exact 'utf-16le-unix) 2))))
+
+(ert-deftest romacs-lossy-write-utf16-incomplete-units ()
+  "Keep lone surrogates intact and never expand an odd byte on save."
+  (romacs-lossy-write-tests--with-file
+   (pcase-dolist (`(,coding ,bytes)
+                  '((utf-16le-unix "A\0=\330B\0\0\336=\330")
+                    (utf-16be-with-signature-unix "\376\377\0A\330=\0B\336\0\330=")))
+     (let ((coding-system-for-write 'no-conversion))
+       (write-region bytes nil file nil 'silent))
+     (with-temp-buffer
+       (let ((coding-system-for-read coding) (coding-system-for-write coding))
+         (insert-file-contents file)
+         (should (equal (string-to-list (buffer-string)) '(65 #xd83d 66 #xde00 #xd83d)))
+         (write-region (point-min) (point-max) file nil 'silent)
+         (should (equal (romacs-lossy-write-tests--bytes file) bytes))
+         (should-error (decode-coding-string (concat bytes "b") coding))
+         (let ((odd (decode-coding-string (concat bytes "\377") coding)))
+           (should-error (write-region odd nil file nil 'silent))
+           (should (equal (romacs-lossy-write-tests--bytes file) bytes))))))))
+
 (ert-deftest romacs-lossy-write-is-refused-by-every-encoder ()
   "Each kind of coding system writes what it has and refuses the rest."
   (romacs-lossy-write-tests--with-file
@@ -143,7 +177,7 @@ buffer that is unibyte if TEXT is."
      (let ((coding-system-for-write 'no-conversion)) (write-region "caf\351\n" nil file nil 'silent))
      (let ((select-safe-coding-system-function 'romacs-lossy-write-tests--select)
            (create-lockfiles t) (auto-save-list-file-name nil) (auto-save-hook nil)
-           (buffer (find-file-noselect (concat host file))))
+           (buffer (let ((coding-system-for-read 'iso-latin-1)) (find-file-noselect (concat host file)))))
        (unwind-protect
            (with-current-buffer buffer
              (should (eq (coding-system-base buffer-file-coding-system) 'iso-latin-1))
