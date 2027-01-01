@@ -15,7 +15,7 @@ use super::clip::moved;
 use super::text_geometry::{UnderlineRun, underline_segments};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData, TextBlock};
 
-use super::super::glyph_atlas::WgpuGlyphAtlas;
+use super::super::glyph_atlas::{GlyphKey, WgpuGlyphAtlas};
 use super::super::vertex::{QUAD_VERTICES, RectInstance};
 use super::dynamic_buffer::VertexUpload;
 use super::films::FilmRuns;
@@ -226,7 +226,20 @@ impl WgpuRenderer {
         if rf.overline {
             add_rect(vertices, gx, gy, *width, ul_thick.max(1.0), &rf.overline_color.unwrap_or_else(ink));
         }
-        if rf.strike_through {
+        if rf.strike_through
+            && let Some(edge) = rf.strike_through_color
+            && let FrameGlyph::Char { char: '\u{F60E}', composed: None, .. } = glyph
+        {
+            // A coloured strike supplies the second ink of a branch crossing.
+            let context = (frame.faces.get(&face_id), glyph.box_vertical_edges().unwrap_or_default());
+            let scale = params.device_scale.get();
+            let cell = (Rect::new(gx, gy, *width, *height), baseline_y, scale);
+            if let Some(bounds) = GlyphKey::for_cell('\u{F60E}', face_id, rf.font_size.to_bits(), context, cell).cell_box {
+                let r = bounds.bridge_edge(gx, baseline_y, scale);
+                let color = super::blocks::ink(boxes, glyph, edge, super::blocks::base_behind(boxes, glyph, rf.bg));
+                add_rect(vertices, r.x, r.y, r.width, r.height, &color);
+            }
+        } else if rf.strike_through {
             // About a third of the ascent above the baseline.
             let color = rf.strike_through_color.unwrap_or_else(ink);
             add_rect(vertices, gx, baseline_y - *ascent / 3.0, *width, ul_thick.max(1.0), &color);

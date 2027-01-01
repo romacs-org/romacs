@@ -5,6 +5,7 @@
 //! column's width the frame's character width whatever the weight, in
 //! `line-pixel-height`, `window-text-pixel-size`, `buffer-text-pixel-size`
 //! and `fit-window-to-buffer` alike, on the GUI's display with its layout.
+#![forbid(unsafe_code)]
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
@@ -12,6 +13,8 @@ use romacs_vm_gui::{fonts, measure, startup};
 use romacs_vm::Vm;
 #[path = "support/home.rs"]
 mod home;
+#[path = "../../romacs-font/tests/support/fontconfig_child.rs"]
+mod fontconfig_child;
 
 fn forms(text: &str) -> impl Iterator<Item = &str> {
     text.lines().filter(|line| !line.is_empty() && !line.starts_with(';'))
@@ -19,13 +22,15 @@ fn forms(text: &str) -> impl Iterator<Item = &str> {
 
 #[test]
 fn bold_rows_measure_and_lay_out_as_gnu() {
-    let expected: Vec<String> = forms(include_str!("bold_metrics.gnu")).map(String::from).collect();
     // The fonts pinned GNU saw: the gate's fontconfig, where the
-    // environment names it (romacs-env.sh), as the oracle and popup_live use.
-    if let Some(config) = std::env::var_os("ROMACS_GATE_FONTCONFIG") {
-        // SAFETY: before any thread of this test process reads the environment.
-        unsafe { std::env::set_var("FONTCONFIG_FILE", config) };
+    // environment names it (romacs-env.sh), as the oracle and popup_live
+    // use, in a child that has it from its start.
+    if let Some(config) = std::env::var_os("ROMACS_GATE_FONTCONFIG").map(std::path::PathBuf::from)
+        && fontconfig_child::root().is_none() {
+        fontconfig_child::run("bold_rows_measure_and_lay_out_as_gnu", &config, &config);
+        return;
     }
+    let expected: Vec<String> = forms(include_str!("bold_metrics.gnu")).map(String::from).collect();
     let actual = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1280, 800, 20, 10).unwrap();

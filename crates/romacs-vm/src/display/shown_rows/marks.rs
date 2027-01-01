@@ -68,6 +68,8 @@ pub(in crate::display) struct Published {
 pub(super) struct Marks {
     runs: Vec<Mark>,
     newlines: Vec<usize>,
+    /// Absolute buffer ranges, including skips that produced no glyph.
+    pub(super) skipped_conditions: Vec<std::ops::Range<usize>>,
 }
 
 impl Marks {
@@ -118,6 +120,7 @@ impl Marks {
 
     /// Append `more` shifted forward by `shift` display bytes.
     pub(super) fn extend(&mut self, more: Self, shift: usize) {
+        self.skipped_conditions.extend(more.skipped_conditions);
         self.newlines.extend(more.newlines.into_iter().map(|d| d + shift));
         let mut iter = more.runs.into_iter().map(|m| Mark { display: m.display + shift, ..m });
         if let Some(first) = iter.next() {

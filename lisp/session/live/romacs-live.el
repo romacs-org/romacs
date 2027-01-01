@@ -620,10 +620,10 @@ too.  The same supervised restart as
   (let ((target (romacs-session-reset-target))
         (live (length (plist-get romacs-live-ledger :entries))))
     (when (or (not (called-interactively-p 'any))
-              (yes-or-no-p (format "Reset onto %s%s, dropping the kill ring and registers%s? "
-                                   (abbreviate-file-name target)
-                                   (if (> live 0) (format " without its %d live files" live) "")
-                                   (if keep-buffers "" " and every buffer but unsaved ones"))))
+              (yes-or-no-p (romacs-icons-question 'delete (format "Reset onto %s%s, dropping the kill ring and registers%s? "
+                                                                  (abbreviate-file-name target)
+                                                                  (if (> live 0) (format " without its %d live files" live) "")
+                                                                  (if keep-buffers "" " and every buffer but unsaved ones")))))
       (warm-restart-request :target target :fresh (if keep-buffers 'buffers 'unsaved))
       ;; What no session needs goes from the store with the reset.
       (romacs-live-prune-store)

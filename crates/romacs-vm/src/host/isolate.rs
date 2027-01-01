@@ -208,10 +208,6 @@ pub fn recv_packet(socket: BorrowedFd<'_>, capacity: usize) -> io::Result<Option
     Ok(Some((bytes, fds)))
 }
 
-/// `PIDFD_SIGNAL_PROCESS_GROUP` (linux/pidfd.h, Linux 6.9): SIGNAL goes to
-/// the process group of the process PIDFD names.
-const PIDFD_SIGNAL_PROCESS_GROUP: libc::c_uint = 1 << 2;
-
 /// SIGNAL through PIDFD, to the process or, with GROUP, to its whole
 /// process group (Linux 6.9 and later; `EINVAL` before). A pidfd names one
 /// process for good, so this never reaches a reused pid: a reaped process
@@ -222,8 +218,9 @@ const PIDFD_SIGNAL_PROCESS_GROUP: libc::c_uint = 1 << 2;
 /// PIDFD, SIGNAL and the requested target.
 // HOST(escape): a signal to a process
 pub fn pidfd_send_signal(pidfd: BorrowedFd<'_>, signal: i32, group: bool) -> io::Result<()> {
+    use romacs_keeper::process::{PidfdTarget, pidfd_send_signal as send};
     gate(|| format!("pidfd signal {signal}"))?;
-    sys::pidfd_send_signal(pidfd, signal, if group { PIDFD_SIGNAL_PROCESS_GROUP } else { 0 })
+    send(pidfd, signal, if group { PidfdTarget::Group } else { PidfdTarget::Process })
 }
 
 /// SIGNAL to the worker PID, a child this VM has not reaped or a zygote's,

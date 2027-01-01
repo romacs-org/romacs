@@ -283,7 +283,7 @@
      ((and prior id
            (y-or-n-p (format "Reuse draft for %s to amend %s? "
                              (substring prior 0 10) (substring id 0 10)))) draft)
-     ((y-or-n-p "Discard the previous unsaved journal draft? ") nil)
+     ((y-or-n-p (romacs-icons-question 'delete "Discard the previous unsaved journal draft? ")) nil)
      (t (user-error "Journal draft retained")))))
 
 (defun romacs-agent-research-view--record (entry)

@@ -372,7 +372,7 @@ impl TextTessellator<'_, '_> {
     /// The atlas handle of PAINT's character: a composed run's, or a
     /// single character's.
     fn atlas_handle(&mut self, paint: &CharPaint<'_>) -> Option<GlyphAtlasHandle> {
-        let FrameGlyph::Char { char, composed, y, baseline, width, height, .. } = paint.glyph else {
+        let FrameGlyph::Char { char, composed, x, y, baseline, width, height, .. } = paint.glyph else {
             return None;
         };
         let (renderer, params) = (self.renderer, self.params);
@@ -394,7 +394,8 @@ impl TextTessellator<'_, '_> {
             );
         }
         let edges = paint.glyph.box_vertical_edges().unwrap_or_default();
-        let cell = (*width, *height, *baseline - *y, renderer.scale_factor);
+        let (dx, dy) = params.offset;
+        let cell = (Rect::new(*x + dx, *y + dy, *width, *height), *baseline + dy, renderer.scale_factor);
         let key = GlyphKey::for_cell(*char, paint.face_id, font_size_bits, (face, edges), cell);
         if let Some(seen) = self.seen.as_deref_mut() {
             seen.single.insert(key.clone());

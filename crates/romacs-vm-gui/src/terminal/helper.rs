@@ -1,13 +1,13 @@
 //! Terminal helper process: `romacs-vm-gui --terminal-helper SHELL`.
 //!
 //! One process per terminal: owns the PTY, the shell, and the Alacritty
-//! emulator. Speaks Protocol v5 over a conversation socketpair
-//! received across descriptor 3 (`CONTROL`).
+//! emulator. Its standard input is its control socket, over which it is
+//! handed the socket of each conversation, in Protocol v5.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Write;
-use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -25,9 +25,6 @@ use super::proto::{self, Damage, State, kind};
 use super::publication::{Publisher, Wanted};
 use super::sideband::{self, Directory};
 use super::tap::Tap;
-
-pub const CONTROL: i32 = 3;
-pub const SLAVE: i32 = 4;
 
 enum Wake {
     Terminal,
@@ -620,21 +617,30 @@ fn accept(control: UnixStream, wake: crossbeam_channel::Sender<Wake>) {
     });
 }
 
+/// The control socket this helper was started with as its standard input,
+/// and the PTY slave where its spawner made one, its standard output. Both
+/// are null from here on: no child inherits them, a second call finds no
+/// socket, and the PTY closes with its shell.
+fn take_ends() -> std::io::Result<(UnixStream, Option<OwnedFd>)> {
+    use std::io::IsTerminal;
+    if rustix::net::sockopt::socket_type(std::io::stdin())? != rustix::net::SocketType::STREAM {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let control = romacs_vm::host::take_control_socket()?;
+    let output = std::io::stdout();
+    if !output.is_terminal() { return Ok((control.into(), None)); }
+    let slave = output.as_fd().try_clone_to_owned()?;
+    rustix::stdio::dup2_stdout(std::fs::File::options().write(true).open("/dev/null")?)?;
+    Ok((control.into(), Some(slave)))
+}
+
 /// Run a helper for SHELL (empty for the user's `$SHELL`) until closed.
 ///
 /// # Errors
-/// Returns an error if descriptor 3 is missing or spawning the shell fails.
+/// Returns an error if standard input is no control socket or spawning the
+/// shell fails.
 pub fn run(shell: &str) -> Result<(), String> {
-    // UNSAFE(inherited descriptors 3 and 4 have no safe adoption API)
-    // SAFETY: a helper is started with its control socket at descriptor 3, owned solely here.
-    let control = UnixStream::from(unsafe { OwnedFd::from_raw_fd(CONTROL) });
-    // UNSAFE(inherited descriptor 4 existence check requires fcntl F_GETFD before adoption)
-    // SAFETY: F_GETFD checks whether descriptor 4 is open; if so the spawner placed the PTY slave there.
-    let mut slave = unsafe { (libc::fcntl(SLAVE, libc::F_GETFD) >= 0).then(|| OwnedFd::from_raw_fd(SLAVE)) };
-    control
-        .as_fd()
-        .try_clone_to_owned()
-        .map_err(|_| "a terminal helper needs its control socket at descriptor 3")?;
+    let (control, mut slave) = take_ends().map_err(|error| format!("a terminal helper needs its control socket as standard input: {error}"))?;
     let (wake, woken) = crossbeam_channel::unbounded();
     let (notify, notified) = crossbeam_channel::bounded(1);
     accept(control, wake.clone());

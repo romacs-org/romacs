@@ -1060,8 +1060,7 @@ Return nil for background; reject stale or in-flight renderer state."
   "Return current owned surface hit for the authoring session."
   (gnosis-model--author-check gnosis-model--author-context)
   (let ((hit (gnosis-model-backend-get :selection)))
-    (unless (and (eq (plist-get gnosis-model--author-context :process)
-                     (gnosis-model-backend-get :owner))
+    (unless (and (eq (plist-get gnosis-model--author-context :process) (gnosis-model-backend-get :owner))
                  (gnosis-model-backend-selection-current-p hit t)
                  (plist-get hit :mesh) (integerp (plist-get hit :face)))
       (user-error "Click a surface and wait for the renderer"))
@@ -1074,8 +1073,7 @@ Return nil for background; reject stale or in-flight renderer state."
 (defun gnosis-model--author-triangle (context mesh face)
   "Return original-coordinate triangle FACE of MESH in authoring CONTEXT."
   (let* ((scene (plist-get context :scene))
-         (object (seq-find (lambda (o) (equal mesh (alist-get 'id o)))
-                           (alist-get 'objects scene)))
+         (object (seq-find (lambda (o) (equal mesh (alist-get 'id o))) (alist-get 'objects scene)))
          (path (and object (alist-get 'path object))))
     (unless path (user-error "Unknown model mesh %s" mesh))
     (romacs-model-obj-triangle
@@ -1090,8 +1088,7 @@ Return nil for background; reject stale or in-flight renderer state."
     (setf (alist-get 'version scene) 2
           (alist-get 'target_serial scene) (or (plist-get context :serial) 0)
           (alist-get 'targets scene) (if remove targets (append targets (list target))))
-    (gnosis-model--validate-targets scene (plist-get context :directory)
-                                    (plist-get context :counts))
+    (gnosis-model--validate-targets scene (plist-get context :directory) (plist-get context :counts))
     ;; The reader and viewer share this list.  Adding a missing plist key
     ;; with `plist-put' may replace only the local head, losing the flag.
     (unless (plist-member context :changed)
@@ -1175,8 +1172,7 @@ Return nil for background; reject stale or in-flight renderer state."
   (interactive)
   (let* ((context gnosis-model--author-context)
          (targets (gnosis-model--targets (plist-get context :scene)))
-         (choices (mapcar (lambda (item) (cons (format "%s (%s)" (alist-get 'label item)
-                                                       (alist-get 'id item)) (alist-get 'id item))) targets))
+         (choices (mapcar (lambda (item) (let-alist item (cons (format "%s (%s)" .label .id) .id))) targets))
          (id (cdr (assoc (completing-read "Target: " choices nil t) choices))))
     (gnosis-model--author-check context)
     (setf (plist-get context :target) id)
@@ -1196,11 +1192,15 @@ Return nil for background; reject stale or in-flight renderer state."
     (gnosis-model--author-change target)))
 
 (defun gnosis-model-author-remove ()
-  "Remove selected target from the private draft, retaining other targets."
+  "Remove selected target from the private draft, unless its mesh gets it back."
   (interactive)
   (let* ((context gnosis-model--author-context)
-         (target (gnosis-model-target (plist-get context :scene) (plist-get context :target))))
-    (when (yes-or-no-p "Remove selected target? ")
+         (scene (plist-get context :scene))
+         (target (gnosis-model-target scene (plist-get context :target)))
+         (rest (remove target (gnosis-model--authored-targets scene))))
+    (when (member target (gnosis-model--targets `((version . 2) (targets . ,rest) ,(assq 'objects scene))))
+      (user-error "%s names its whole mesh, which always has a target" (alist-get 'label target)))
+    (when (yes-or-no-p (romacs-icons-question 'delete "Remove selected target? "))
       (gnosis-model--author-check context)
       (gnosis-model--author-change target t))))
 

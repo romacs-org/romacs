@@ -185,8 +185,8 @@ requires `gnosis-nodes-db-force-sync'."
         (user-error "Deletion recovery belongs to another database"))
       (when (memq gnosis-db gnosis-sqlite--transaction-dbs)
         (user-error "Cannot delete a node file inside a database transaction"))
-      (when (y-or-n-p (if exists (format "Delete file: %s? " file)
-                       (format "File missing; reconcile index for %s? " file)))
+      (when (y-or-n-p (romacs-icons-question 'delete (if exists (format "Delete file: %s? " file)
+                                                      (format "File missing; reconcile index for %s? " file))))
         (unless (equal confirmed-state (gnosis-nodes--deletion-state file))
           (user-error "File changed; retry deletion of %s" file))
         ;; Retain source evidence for legacy ownership and recovery until the

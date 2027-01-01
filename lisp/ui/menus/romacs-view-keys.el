@@ -65,7 +65,10 @@ The pane can shorten a prefix to make room for the marked menu key."
          (menu (romacs-key-hints (last keys) face))
          (gap (propertize " · " 'face face))
          (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
-         (actions (romacs-key-hints (butlast keys) face limit)))
+         (full (and (not (equal menu ""))
+                    (gethash major-mode (car romacs-mode-menu--modes))
+                    (current-local-map) (keymap-popup--meta (current-local-map) 'launcher)))
+         (actions (romacs-key-hints (append (butlast keys) (and full (list (cons full "full menu")))) face limit)))
     (string-join (delete "" (list actions (propertize menu 'romacs-pane-reserve t))) gap)))
 
 ;;;###autoload

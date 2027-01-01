@@ -184,7 +184,10 @@ fn restarting<T>(mut call: impl FnMut() -> rustix::io::Result<T>) -> io::Result<
     }
 }
 
-fn pid(raw: i32) -> io::Result<Pid> { Pid::from_raw(raw).ok_or_else(|| io::ErrorKind::InvalidInput.into()) }
+fn pid(raw: i32) -> io::Result<Pid> {
+    if raw < 0 { return Err(io::ErrorKind::InvalidInput.into()); }
+    Pid::from_raw(raw).ok_or_else(|| io::ErrorKind::InvalidInput.into())
+}
 
 use crate::sys::{pipe, socketpair};
 
@@ -474,25 +477,12 @@ pub fn wait_any() -> Option<(i32, Status)> {
 pub fn signal(pidfd: &Pidfd, group: Option<i32>, signal: i32) -> io::Result<()> {
     // The pidfd names one process for good; the group call is made by the
     // unreaped leader's parent, so the pid still names that group.
+    // kill(-1, ...) is a broadcast, never a request for one group.
+    if group.is_some_and(|leader| leader <= 1) { return Err(io::ErrorKind::InvalidInput.into()); }
     match (Signal::from_named_raw(signal), group) {
         (Some(named), Some(leader)) => Ok(rustix::process::kill_process_group(pid(leader)?, named)?),
         (Some(named), None) => crate::sys::signal_process(pidfd.as_fd(), pidfd.pid, named),
-        (None, group) => signal_by_number(pidfd, group, signal),
+        (None, Some(leader)) => crate::sys::kill(-leader, signal),
+        (None, None) => crate::sys::signal_process_by_number(pidfd.as_fd(), pidfd.pid, signal),
     }
-}
-
-/// [`signal`] for a number rustix's safe `Signal` does not name: a
-/// realtime signal, or 0, which only asks whether the process is there.
-/// rustix makes one only by an unsafe constructor, so the system calls are
-/// made directly.
-#[expect(unsafe_code, reason = "kill by number: see the SAFETY comment")]
-fn signal_by_number(pidfd: &Pidfd, group: Option<i32>, signal: i32) -> io::Result<()> {
-    // A leader is a pid, as for a named signal: never 0, which would name
-    // the keeper's own group.
-    let Some(leader) = group.map(pid).transpose()? else {
-        return crate::sys::signal_process_by_number(pidfd.as_fd(), pidfd.pid, signal);
-    };
-    // SAFETY: kill takes integers, no memory of this process.
-    // UNSAFE(rustix makes a signal it does not name only by an unsafe constructor)
-    os(unsafe { libc::kill(-leader.as_raw_nonzero().get(), signal) }).map(drop)
 }

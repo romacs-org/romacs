@@ -1,0 +1,1 @@
+romacs-term-keep-open starts a terminal helper with its control socket on standard input and its pty on standard output, where the helper now takes them.

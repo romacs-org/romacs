@@ -24,6 +24,7 @@
 (require 'library-parts)
 (require 'library-scan)
 (require 'library-store)
+(require 'romacs-truncate)
 (require 'url-util)
 (declare-function romacs-media-tell-again "romacs-media" ())
 (declare-function org-link-make-string "ol" (link &optional description))
@@ -356,7 +357,8 @@ or the window to show it in, which is not selected, or t for the selected one."
   "Say that ITEM is being opened, and at which episode if PLACE names one."
   (let* ((part (library-part-left (list :path (plist-get item :path) :place place)))
          (label (and part (library-parts-label (library-parts-named part) (eq (plist-get item :type) 'series)))))
-    (message "Opening %s…" (string-join (delq nil (list (plist-get item :title) label)) " "))))
+    (message "Opening %s…" (romacs-mask-url-passwords
+                            (string-join (delq nil (list (plist-get item :title) label)) " ")))))
 
 (defun library--probe (request)
   "Read what REQUEST asks for where it is now, then show it."

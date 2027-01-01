@@ -76,7 +76,8 @@
         (dolist (key keys) (keymap-set map key #'ignore))
         (keymap-popup-attach map (cons :group (cons "Keys" (mapcan (lambda (key) (list key (list (concat "Do " key) #'ignore))) keys)))
                              :exit-key "C-g" :description "Menu")
-        (cl-letf (((symbol-function 'keymap-popup--room) (lambda (&rest _) (cons 20 rows))))
+        ;; Two nine-column blocks fit side by side at 20, leaving no page to turn.
+        (cl-letf (((symbol-function 'keymap-popup--room) (lambda (&rest _) (cons 19 rows))))
           (keymap-popup map))
         (with-current-buffer (keymap-popup--popup-buffer)
           (goto-char (point-min))

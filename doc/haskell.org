@@ -1,0 +1,37 @@
+#+title: Editing Haskell
+
+Visit a =.hs= file for Haskell mode. In =.lhs= files, Literate Haskell
+mode treats lines starting with =>= and blocks between =\begin{code}=
+and =\end{code}= as code. Other lines are prose.
+
+* Layout
+
+=TAB= suggests indentation on empty code lines. It follows the previous
+code line and adds one step after openers such as =do=, =of= and =where=.
+Use =haskell-indent-spaces= to change the two-space step.
+
+Haskell layout affects meaning. =TAB= leaves populated lines unchanged,
+even at column zero. Plain =indent-region= and =TAB= on a selection also
+leave the text unchanged. Indent before typing, insert spaces yourself,
+or shift a selection with =indent-rigidly=.
+
+With electric indentation on, =RET= before the first token keeps its
+column. Splitting an expression adds one step. At the end of a line,
+=RET= uses the empty-line rule. Both splits and new code lines continue
+Bird tracks. =C-j= inserts a plain newline. Turning electric indentation
+off exchanges the roles of =RET= and =C-j=. Use =M-j= to continue a
+comment.
+
+Electric Pair still inserts matching delimiters when enabled. Both
+Haskell modes set =electric-pair-open-newline-between-pairs= to nil
+locally so =RET= keeps the closer on the line where you type.
+
+* Try a definition in GHCi
+
+With =ghci= on your path, save a file containing =double x = 2 * x=.
+Press =C-c C-l= to load it, then =C-c C-e= and enter =double 21=.
+The result, =42=, appears in =*GHCi*=. Switch there with =C-c C-z=
+to work at the prompt. These commands share one Comint session and
+start GHCi with =-ignore-dot-ghci=. Loading changes to the file's
+directory so GHCi can find sibling modules. This unloads previously
+loaded modules. Editing alone needs no compiler.

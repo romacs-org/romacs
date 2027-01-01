@@ -708,11 +708,11 @@ invocations return to earlier marks."
 	     (when (buffer-modified-p buf)
 	       (setq file (file-name-nondirectory file))
 	       (not (yes-or-no-p
-		     (format
-		      "File %s changed on disk.  Discard your edits%s? "
-		      file
-		      (if (string= bufname file) ""
-			(concat " in " bufname))))))
+		     (romacs-icons-question
+		      'delete
+		      (format
+		       "File %s changed on disk.  Discard your edits%s? " file
+		       (if (string= bufname file) "" (concat " in " bufname)))))))
 	     (progn
 	       (revert-buffer t t t)
 	       (pos-visible-in-window-p (point-max)))))))

@@ -35,6 +35,11 @@
   (dolist (title '(nil "" "  "))
     (let ((questions '(("First?" :options ("Yes") :no-other t) ("Second?" :options ("No")))))
       (should (string-prefix-p "First?\n 1 ○ Yes\n\nSecond?\n" (romacs-agent-ask-text title questions nil)))))
+  ;; The title's face leaves its icon the hue it has.
+  (let ((romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-source 'romacs) (romacs-icons-ascii nil))
+    (let ((text (romacs-agent-ask-text "asker" romacs-agent-ask-tests--questions nil)))
+      (should (equal (get-text-property 0 'face text) (get-text-property 0 'face (romacs-icons-for-role 'agent))))
+      (should (eq (get-text-property 2 'face text) 'romacs-popup-title))))
   ;; Several choices: boxes, the picked ones checked, a Send row.
   (let ((text (substring-no-properties
                (romacs-agent-ask-text "asker" '(("A?" :options ("x" "y") :multi t)) '((0 "y" "own words"))))))

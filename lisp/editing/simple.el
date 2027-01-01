@@ -4500,9 +4500,9 @@ This variable matters only if `undo-ask-before-discard' is non-nil.")
 	;; but we don't want to ask the question again.
 	(setq undo-extra-outer-limit (+ size 50000))
 	(if (let (use-dialog-box track-mouse executing-kbd-macro )
-	      (yes-or-no-p (format-message
-                            "Buffer `%s' undo info is %d bytes long; discard it? "
-                            (buffer-name) size)))
+	      (yes-or-no-p (romacs-icons-question 'delete (format-message
+                                                           "Buffer `%s' undo info is %d bytes long; discard it? "
+                                                           (buffer-name) size))))
 	    (progn (setq buffer-undo-list nil)
 		   (setq undo-extra-outer-limit nil)
 		   t)
@@ -11349,8 +11349,8 @@ killed."
   (let ((response
          (cadr
           (read-multiple-choice
-           (format "Buffer %s modified; kill anyway?"
-                   (buffer-name))
+           (romacs-icons-question 'delete (format "Buffer %s modified; kill anyway?"
+                                                  (buffer-name)))
            '((?y "yes" "kill buffer without saving")
              (?n "no" "exit without doing anything")
              (?s "save and then kill" "save the buffer and then kill it"))

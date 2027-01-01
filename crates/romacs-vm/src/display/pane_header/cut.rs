@@ -411,10 +411,12 @@ fn fit_hints(p: &mut PieceOut, room: usize, menu: usize, rule: Option<&WidthRule
     if let Some(end) = p.reserve { splice(p, start.min(end), end, ""); }
 }
 
-/// A mode already named by the tab, alone or as its title before a colon.
+/// A mode already named by the tab, alone or as its title before a colon
+/// or a middle dot ("Log · main").
 pub(super) fn repeats_mode(full: &str, label: &str) -> bool {
     let name = full.trim_matches('*').trim();
-    label.eq_ignore_ascii_case(name) || name.split_once(':').is_some_and(|(title, _)| label.eq_ignore_ascii_case(title))
+    let titles = |gap: &str| name.split_once(gap).is_some_and(|(title, _)| label.eq_ignore_ascii_case(title));
+    label.eq_ignore_ascii_case(name) || titles(":") || titles(" · ")
 }
 
 /// The columns a tab's buffer name may take beside an embedded header
@@ -579,6 +581,12 @@ mod tests {
         }
         for name in ["*status report*", "*StatusBar: A*", "*My Status: A*"] {
             assert!(!super::repeats_mode(name, "Status"), "{name}");
+        }
+        for (name, mode) in [("Status · repo", "Status"), ("Log · repo", "Log"), ("Log · fix: a word", "Log")] {
+            assert!(super::repeats_mode(name, mode), "{name}");
+        }
+        for name in ["Login · repo", "Change Log · repo", "repo · Log", "Log of repo"] {
+            assert!(!super::repeats_mode(name, "Log"), "{name}");
         }
     }
 

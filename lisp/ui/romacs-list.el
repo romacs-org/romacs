@@ -410,6 +410,17 @@ A window that shows the list no more by then is left alone."
             (when (and (window-live-p window) (eq (window-buffer window) buffer))
               (set-window-point window (save-excursion (funcall back window place) (point))))))))))
 
+(defun romacs-list-keep-narrowing (draw)
+  "Call DRAW, which draws every row of the list, and return its value.
+A list narrowed to some rows is then narrowed to them again, wherever they are."
+  (if (not (buffer-narrowed-p)) (funcall draw)
+    (let* ((first (point-min)) (last (save-excursion (goto-char (point-max)) (pos-bol (if (bolp) 0 1))))
+           (spots (save-restriction (widen) (mapcar #'romacs-list--spot (list first last)))))
+      (widen)
+      (prog1 (funcall draw)
+        (pcase-let ((`(,start ,end) (mapcar #'romacs-list--back spots)))
+          (narrow-to-region start (save-excursion (goto-char end) (pos-bol 2))))))))
+
 (defun romacs-list--window-columns (window)
   "The columns of WINDOW's text, in the font it shows its buffer in."
   (/ (window-body-width window t) (window-font-width window)))

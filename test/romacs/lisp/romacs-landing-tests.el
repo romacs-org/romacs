@@ -537,6 +537,24 @@
          (romacs-landing--draw)
          (should (equal (romacs-landing-tests--scrolled nil) (list (point-min) 0))))))))
 
+;; Defect: icons turned off stayed on the page, and on one opened after that.
+(ert-deftest romacs-landing-shows-icons-only-while-they-are-on ()
+  (let ((romacs-icons--font t) (on romacs-icons-mode))
+    (unwind-protect
+        (romacs-landing-tests--visit
+         (lambda ()
+           (let ((icons (lambda () (how-many "[\xE000-\xF8FF\xF0000-\xFFFFD]" (point-min) (point-max)))) (shown nil))
+             (romacs-icons-mode 1)
+             (setq shown (funcall icons))
+             (should (> shown 10))
+             (romacs-icons-mode -1)
+             (should (= (funcall icons) 0))
+             (romacs-landing--draw)
+             (should (= (funcall icons) 0))
+             (romacs-icons-mode 1)
+             (should (= (funcall icons) shown)))))
+      (romacs-icons-mode (if on 1 -1)))))
+
 ;; Defect: a key cut off with the end of a long name.
 (ert-deftest romacs-landing-keeps-the-key-of-a-long-name-whole ()
   (romacs-landing-tests--visit

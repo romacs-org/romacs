@@ -50,7 +50,7 @@
     ("l" library-ui "Library" library romacs-ui-hue-6)
     ("g" gnosis-dashboard "Study" gnosis romacs-ui-hue-1)
     ("s" romacs-term "Terminal" term romacs-ui-hue-4)
-    ("o" project-switch-project "Open project" worktree romacs-ui-hue-2)
+    ("o" project-switch-project "Open project" dired romacs-icons-blue)
     ("f" find-file "Open file" text romacs-ui-hue-5)))
 
 (defconst romacs-landing--checkout
@@ -87,9 +87,13 @@
   (when-let* ((key (romacs-key-hint-key command)))
     (propertize (romacs-key-hint-description key) 'face 'romacs-landing-key)))
 
+(defun romacs-landing--glyph (role face)
+  "The icon of ROLE in FACE, or nil while menus show none."
+  (and (romacs-icons-show-p 'menu) (romacs-icon role face)))
+
 (defun romacs-landing--icon (entry)
-  "The icon of the shortcut ENTRY."
-  (pcase-let ((`(,_ ,_ ,_ ,icon ,face) entry)) (romacs-icon icon face)))
+  "The icon of the shortcut ENTRY, or nil for none."
+  (pcase-let ((`(,_ ,_ ,_ ,icon ,face) entry)) (romacs-landing--glyph icon face)))
 
 (defun romacs-landing--name (entry)
   "The name of the shortcut ENTRY.  A command added may have a long one, which
@@ -100,8 +104,9 @@ is cut to leave its key whole."
 
 (defun romacs-landing--spare (entry width)
   "The pixels a shortcut for ENTRY with a text of WIDTH has before its key."
-  (- width (string-pixel-width (concat (romacs-landing--icon entry) " " (romacs-landing--name entry) (romacs-landing--key (cadr entry)))
-                               (current-buffer))))
+  (let ((icon (romacs-landing--icon entry)))
+    (- width (string-pixel-width (concat icon (and icon " ") (romacs-landing--name entry) (romacs-landing--key (cadr entry)))
+                                 (current-buffer)))))
 
 (defun romacs-landing--share (n room)
   "The pixels the text of each of N shortcuts beside each other has in ROOM."
@@ -263,7 +268,7 @@ AIR pixels are over it.  One that is not WHOLE is a fifth lower."
                                         ('trace "Trace a key to the screen.")
                                         ('study "Quiz me on a chapter.")))
                                     'face 'romacs-landing-question)
-                      :action example :icon (romacs-icon role 'romacs-ui-accent)
+                      :action example :icon (romacs-landing--glyph role 'romacs-ui-accent)
                       :note path :help "Open an editable draft")))
 
 (defvar-local romacs-landing--show-styles nil)
@@ -524,6 +529,13 @@ What another has it say stays."
                      (not (eql (nth 2 romacs-landing--drawn) (romacs-key-hint-generation)))
                      (not (seq-set-equal-p (car romacs-landing--drawn) (romacs-landing--panes) #'eq))))
         (romacs-landing--draw)))))
+
+(defun romacs-landing--refresh-icons ()
+  "Draw the visible page again as icons show now; another is drawn once shown."
+  (when-let* ((buffer (get-buffer "*Romacs*")) ((buffer-local-value 'romacs-landing--parent buffer)))
+    (with-current-buffer buffer (romacs-landing--draw))))
+
+(add-hook 'romacs-icons-refresh-hook #'romacs-landing--refresh-icons)
 
 (defun romacs-landing--resize (window)
   "Reflow the page when WINDOW changes dimensions, or shows another buffer."

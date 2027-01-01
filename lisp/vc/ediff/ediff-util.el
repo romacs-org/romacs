@@ -2672,7 +2672,7 @@ only if this merge job is part of a group, i.e., was invoked from within
 	(sit-for 2))
     (ediff-with-current-buffer buf
       (if (or (not (file-exists-p file))
-	      (y-or-n-p (format "File %s exists, overwrite? " file)))
+	      (y-or-n-p (romacs-icons-question 'delete (format "File %s exists, overwrite? " file))))
 	  (progn
 	    ;;(write-region nil nil file)
 	    (ediff-with-current-buffer buf
@@ -3119,10 +3119,10 @@ Hit \\[ediff-recenter] to reset the windows afterward."
 	nil)
     ;; If buffer is obsolete, offer to revert
     (if (yes-or-no-p
-	 (format "File %s was modified since visited by buffer %s.  REVERT file %s? "
-		 buffer-file-name
-		 (buffer-name)
-		 buffer-file-name))
+	 (romacs-icons-question
+	  (if (buffer-modified-p) 'delete 'file)
+	  (format "File %s was modified since visited by buffer %s.  REVERT file %s? "
+		  buffer-file-name (buffer-name) buffer-file-name)))
 	(progn
 	  (if file-magic                ;FIXME: Why?
 	      (erase-buffer))

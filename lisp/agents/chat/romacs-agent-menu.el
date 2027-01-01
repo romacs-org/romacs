@@ -168,7 +168,7 @@ tasks are still at work: their results wait for it."
 (defun romacs-agent-chat-stop ()
   "Stop the session."
   (interactive nil romacs-agent-log-mode)
-  (when (yes-or-no-p "Stop this agent session? ") (romacs-agent-stop (romacs-agent-menu--session))))
+  (when (yes-or-no-p (romacs-icons-question 'agent "Stop this agent session? ")) (romacs-agent-stop (romacs-agent-menu--session))))
 
 (defun romacs-agent-chat-resume () "Resume the session." (interactive nil romacs-agent-log-mode) (romacs-agent-resume (romacs-agent-menu--session)))
 
@@ -532,8 +532,8 @@ you say so."
          (files (seq-find (lambda (c) (and (equal (car c) request) (eq (nth 1 c) 'start)))
                           (romacs-agent-diff--checkpoints session))))
     (unless (let ((turn (truncate-string-to-width (or (romacs-agent-log-turns-text request) "the last turn") 50 nil nil t)))
-              (if files (y-or-n-p (format "Roll back to before %s, its conversation and its files? " turn))
-                (y-or-n-p (format "No checkpoint of %s's files: roll back its conversation only? " turn))))
+              (if files (y-or-n-p (romacs-icons-question 'delete (format "Roll back to before %s, its conversation and its files? " turn)))
+                (y-or-n-p (romacs-icons-question 'agent (format "No checkpoint of %s's files: roll back its conversation only? " turn)))))
       (user-error "Not rolled back"))
     (cl-labels ((go (force)
                   (romacs-agent-rollback
@@ -545,13 +545,14 @@ you say so."
                                     (pcase outcome
                                       (`(:done ,n) (message "Rolled back %s" (romacs-counted n "turn")))
                                       (`(:clobbered ,names)
-                                       (if (yes-or-no-p (format "Changed meanwhile by something else: %s.  Restore them anyway? "
-                                                                (string-join names ", ")))
+                                       (if (yes-or-no-p (romacs-icons-question 'delete (format "Changed meanwhile by something else: %s.  Restore them anyway? "
+                                                                                               (string-join names ", "))))
                                            (go t)
                                          (message "Not rolled back")))
                                       (`(:error ,why) (message "Not rolled back: %s" why))))))
                    :files (and files t) :force force)))
       (go nil))))
+(put 'romacs-agent-chat-rollback 'romacs-danger t)
 
 (defun romacs-agent-chat-diff (&optional all)
   "Show what the turn at point changed in the project (the last turn

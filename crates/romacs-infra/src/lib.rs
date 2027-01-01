@@ -8,6 +8,8 @@
 //! The one test for whether something belongs here: is it environment a
 //! test mounts, or assertion logic?  Assertion logic stays in the suite.
 
+#![forbid(unsafe_code)]
+
 pub mod display;
 
 use std::path::PathBuf;

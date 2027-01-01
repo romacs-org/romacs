@@ -537,19 +537,11 @@ fn raw_poll(set: &mut [libc::pollfd], millis: i32) -> i32 {
         errno::set_errno(errno::Errno(libc::EINVAL));
         return -1;
     };
-    if millis != 0 {
-        // HOST(block): the process wait
-        // UNSAFE(rustix's poll takes borrowed descriptors; these are numbers polled across threads)
-        // SAFETY: poll reads and writes the `set.len()' pollfds `set' owns. A
-        // descriptor is only a number to it: one closed meanwhile answers
-        // POLLNVAL, and no memory is reached through it.
-        unsafe { libc::poll(set.as_mut_ptr(), count, millis) }
-    } else {
-        // HOST(pure): a poll with no timeout, which never waits: a query
-        // UNSAFE(rustix's poll takes borrowed descriptors; these are numbers polled across threads)
-        // SAFETY: as the wait's, returning at once.
-        unsafe { libc::poll(set.as_mut_ptr(), count, 0) }
-    }
+    // HOST(block): poll_millis meters waits and treats zero timeout as a pure query.
+    // UNSAFE(rustix's poll takes borrowed descriptors; these are numbers polled across threads)
+    // SAFETY: the exclusive slice holds count live entries, the only memory
+    // poll reads or writes. A descriptor is a number to it, never a pointer.
+    unsafe { libc::poll(set.as_mut_ptr(), count, millis) }
 }
 
 /// FDS's events, polled by RAW (`raw_poll`) for at most MILLIS (-1: no
@@ -562,8 +554,10 @@ fn poll_millis(fds: &[(RawFd, i16)], millis: i32, raw: fn(&mut [libc::pollfd], i
         n => Ok(n),
     };
     if millis != 0 {
+        // Capture errno before the wait meter ends.
         crate::host::blocking("poll", "block", || polled(&mut set))?;
     } else {
+        // A zero-timeout readiness query is pure and never metered.
         polled(&mut set)?;
     }
     Ok(set.iter().map(|p| p.revents).collect())

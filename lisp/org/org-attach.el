@@ -516,7 +516,7 @@ Return the directory."
                 (not old))
       (when (yes-or-no-p "Copy over attachments from old directory? ")
         (copy-directory old new t t t))
-      (when (yes-or-no-p (concat "Delete " old))
+      (when (yes-or-no-p (romacs-icons-question 'delete (concat "Delete " old)))
         (delete-directory old t)))
     new))
 
@@ -542,7 +542,7 @@ DIR-property exists (that is different from the unset one)."
                 (not old))
       (when (and new (yes-or-no-p "Copy over attachments from old directory? "))
         (copy-directory old new t nil t))
-      (when (yes-or-no-p (concat "Delete " old))
+      (when (yes-or-no-p (romacs-icons-question 'delete (concat "Delete " old)))
         (delete-directory old t)))))
 
 (defun org-attach-tag (&optional off)
@@ -704,7 +704,7 @@ with no prompts."
   (let ((attach-dir (org-attach-dir)))
     (when (and attach-dir
 	       (or force
-		   (yes-or-no-p "Really remove all attachments of this entry? ")))
+		   (yes-or-no-p (romacs-icons-question 'delete "Really remove all attachments of this entry? "))))
       (delete-directory attach-dir
 			(or force (yes-or-no-p "Recursive?"))
 			t)
@@ -727,7 +727,7 @@ empty attachment directories."
       (when org-attach-sync-delete-empty-dir
         (when (and (org-directory-empty-p attach-dir)
                    (if (eq 'query org-attach-sync-delete-empty-dir)
-                       (yes-or-no-p "Attachment directory is empty.  Delete?")
+                       (yes-or-no-p (romacs-icons-question 'delete "Attachment directory is empty.  Delete?"))
                      t))
           (delete-directory attach-dir))))))
 

@@ -2,29 +2,29 @@
 //! safely. Each is a small safe function around one unsafe call, declared
 //! with its reason. With macOS's process table (`proc_table.rs`) and its
 //! Mach and spawn calls (`darwin.rs`), it is the whole of the host
-//! boundary's unsafe code. host.rs records, refuses and replays; these only call.
+//! boundary's unsafe code. host.rs records, refuses and replays; these only
+//! call. Signals by number are romacs-keeper's (`romacs_keeper::process`).
 //!
 //! rustix, the system-call layer, has no user database (NSS is the C
 //! library's), `posix_spawn`, getaddrinfo, sysconf, alarm, getrusage,
 //! `ioprio_set`, `perf_event_open`, another thread's CPU clock, or
 //! the C library's error and signal texts. Its close is unsafe, its read and
 //! write need a borrowed descriptor (and borrowing a raw number is unsafe),
-//! its fchmodat refuses NOFOLLOW, and its kill and `pidfd_send_signal` take
-//! only named signals and no flags. Its fork, sigaction, sigprocmask and
+//! and its fchmodat refuses NOFOLLOW. Its fork, sigaction, sigprocmask and
 //! `exit_group` are in its runtime module, a feature left off here: it is for
 //! C runtimes that replace the C library rather than run beside it.
 //!
 //! On macOS: no `ioprio_set` (a priority class or a thread's quality of
 //! service stands in), no
-//! `perf_event_open` (no instruction counter), entropy from
-//! `getentropy`, and no pidfd (`ENOSYS`).
+//! `perf_event_open` (no instruction counter), and entropy from
+//! `getentropy`.
 use super::Priority;
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io;
 #[cfg(target_os = "linux")]
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::fd::{BorrowedFd, IntoRawFd, OwnedFd, RawFd};
+use std::os::fd::FromRawFd;
+use std::os::fd::{IntoRawFd, OwnedFd, RawFd};
 use std::time::Duration;
 
 /// A C call's 0-or-error result.
@@ -463,29 +463,6 @@ pub(super) fn spawn(argv: &[CString], env: &[CString], dir: &CStr, fds: [RawFd; 
         libc::posix_spawn_file_actions_destroy(actions);
         spawned.map(|()| pid)
     }
-}
-
-/// kill(2): SIGNAL, any number (0 only asks), to PID, a group when
-/// negative. rustix takes only named signals.
-pub(super) fn kill(pid: i32, signal: i32) -> io::Result<()> {
-    // UNSAFE(rustix's kill takes only named signals, and Signal::from_raw_unchecked, which makes any number one, is unsafe)
-    // SAFETY: kill takes two integers and reads no memory.
-    status(unsafe { libc::kill(pid, signal) })
-}
-
-/// `pidfd_send_signal(2)` with FLAGS, which rustix's takes none of.
-#[cfg(target_os = "linux")]
-pub(super) fn pidfd_send_signal(pidfd: BorrowedFd<'_>, signal: i32, flags: libc::c_uint) -> io::Result<()> {
-    // UNSAFE(rustix's pidfd_send_signal takes no flags and only named signals)
-    // SAFETY: a null siginfo asks for the kernel's default; the rest are
-    // integers.
-    status(unsafe { libc::syscall(libc::SYS_pidfd_send_signal, pidfd.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), flags) })
-}
-
-/// Refused: macOS has no pidfd.
-#[cfg(target_os = "macos")]
-pub(super) fn pidfd_send_signal(_pidfd: BorrowedFd<'_>, _signal: i32, _flags: libc::c_uint) -> io::Result<()> {
-    Err(io::Error::from_raw_os_error(libc::ENOSYS))
 }
 
 /// Name the calling thread NAME (rustix's `set_name` is Linux's).

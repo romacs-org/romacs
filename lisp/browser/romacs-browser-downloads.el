@@ -115,7 +115,7 @@ replace it."
         (when (or (not (romacs-browser-downloads--taken-p chosen))
                   (if (plist-get plist :exclusive)
                       (user-error "Choose an unused download name")
-                    (y-or-n-p (format "%s exists; replace it? " (abbreviate-file-name chosen)))))
+                    (y-or-n-p (romacs-icons-question 'delete (format "%s exists; replace it? " (abbreviate-file-name chosen))))))
           (setq file chosen))))
     file))
 

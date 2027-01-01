@@ -10,6 +10,7 @@
 (require 'romacs-link)
 (require 'romacs-icons-roles)
 (require 'romacs-ui-card)
+(require 'romacs-truncate)
 (require 'url-parse)
 
 (defvar romacs-complete-preselect)
@@ -82,7 +83,9 @@ Leave DIRECTORY nil to skip file existence checks."
   (pcase type
     ("id" "Note")
     ("file" (file-name-nondirectory (directory-file-name path)))
-    (_ (and (string-match-p "://" link) (url-host (url-generic-parse-url link))))))
+    (_ (when-let* (((string-match-p "://" link)) (host (url-host (url-generic-parse-url link))))
+         ;; The parser splits at the first @, even in an email username.
+         (car (last (split-string host "@")))))))
 
 (defun romacs-link-read--static (types)
   "Stored links and pickers in TYPES as (LABEL GROUP ICON TARGET ORIGIN) rows.
@@ -134,12 +137,44 @@ A stored TARGET is a pair of link and title, a type is a string."
         (add-face-text-property (car span) (cdr span) 'completions-common-part nil text)))
     text))
 
+(declare-function romacs-complete-preview-file "romacs-complete-preview" (name width lines deliver))
+(autoload 'library-ui-pick-preview-link "library-ui-pick")
+
+(defvar gnosis-nodes-dir)
+(declare-function gnosis-get "gnosis-db")
+
+(defun romacs-link-read--note-file (id)
+  "Use the open index only.  Following ID can refresh it on acceptance."
+  (when-let* ((dir (bound-and-true-p gnosis-nodes-dir))
+              ((bound-and-true-p gnosis-db))
+              (file (gnosis-get 'file 'nodes `(= id ,id))))
+    (expand-file-name file dir)))
+
+(defun romacs-link-read--preview (reader name width lines deliver)
+  "Show the destination of NAME in READER without following the link."
+  (pcase-let* ((`(,_ ,group ,icon ,target ,origin . ,_) (assoc name (romacs-link-read--rows reader)))
+               (link (car-safe target))
+               (id (and (stringp link) (romacs-link-path "id" link)))
+               (item (and (stringp link) (romacs-link-path "library" link)))
+               (file (and (stringp link) (if id (romacs-link-read--note-file id) (romacs-link-path "file" link)))))
+    (cond
+     (item (library-ui-pick-preview-link item width lines deliver))
+     (file (romacs-complete-preview-file (substring file 0 (string-search "::" file)) width lines deliver))
+     (t (funcall deliver
+                 (romacs-mask-url-passwords
+                  (concat (romacs-icons-cell (if (stringp icon) icon (and icon (romacs-icon icon))) 'completion)
+                          (propertize name 'face 'romacs-popup-title) "  "
+                          (propertize (or origin group "") 'face 'romacs-complete-note)
+                          (when (stringp link) (concat "\n\n" link)))))))))
+
 (defun romacs-link-read--table (reader)
   "Complete the current page of READER with group headings and origins."
   (lambda (string predicate action)
     (if (eq action 'metadata)
         `(metadata
           (category . romacs-link)
+          (romacs-complete-preview-item . ,(lambda (name) (nth 3 (assoc name (romacs-link-read--rows reader)))))
+          (romacs-complete-preview . ,(apply-partially #'romacs-link-read--preview reader))
           (display-sort-function . identity)
           (group-function . ,(lambda (name transform)
                                (if transform
@@ -157,7 +192,7 @@ A stored TARGET is a pair of link and title, a type is a string."
   "Affix the icon and source of NAME in READER."
   (let* ((row (assoc name (romacs-link-read--rows reader)))
          (icon (nth 2 row)) (note (nth 4 row)))
-    (list name (concat (if (stringp icon) icon (romacs-icon icon 'romacs-ui-accent)) "  ")
+    (list name (romacs-icons-cell (if (stringp icon) icon (romacs-icon icon 'romacs-ui-accent)) 'completion)
           (if note (romacs-ui-at-right (propertize note 'face 'completions-annotations) 1 2)
             ""))))
 

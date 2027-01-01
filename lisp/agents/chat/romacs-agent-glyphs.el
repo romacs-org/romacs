@@ -31,7 +31,7 @@
     (subagent "│" "The rule a subagent's work hangs on")
     (turn-end agent-turn "Before a turn's footer")
     (asks agent-you "Before what waits on the user, as on the board")
-    (warning agent-warning "Before what went wrong in a view")
+    (warning warning "Before what went wrong in a view")
     (allowed agent-done "Before an approval allowed")
     (denied agent-failed "Before an approval denied, or an error")
     (plan agent-plan "Before a plan")
@@ -54,7 +54,7 @@
     (read agent-read "A file read")
     (skill agent-skill "A skill loaded")
     (edit agent-edit "A file written or edited")
-    (search agent-search "A search of files")
+    (search search "A search of files")
     (fetch agent-fetch "A page fetched")
     (web-search agent-web "A search of the web")
     (todos agent-plan "A todo list")
@@ -242,12 +242,14 @@ it; a role left out draws its default."
 
 (defun romacs-agent-glyph (role)
   "The text of ROLE's mark, as `romacs-agent-glyph-alist' says, else its
-default.  It has no face: whoever draws it gives one."
-  (let ((mark (or (alist-get role romacs-agent-glyph-alist)
-                  (nth 1 (assq role romacs-agent-glyphs--roles))
-                  (error "No mark has the role %S" role))))
-    (if (stringp mark) mark
-      (or (romacs-icon-text mark) (error "No icon has the role %S" mark)))))
+default, also where the icon named there is no more or shows nothing here.
+It has no face: whoever draws it gives one."
+  (let ((marks (delq nil (list (alist-get role romacs-agent-glyph-alist)
+                               (nth 1 (assq role romacs-agent-glyphs--roles))))))
+    (unless marks (error "No mark has the role %S" role))
+    (or (seq-some (lambda (mark) (if (stringp mark) mark (romacs-icon-text mark))) marks)
+        (romacs-icons-shipped-text (car (last marks)))
+        (error "No icon has the role %S" (car marks)))))
 
 (defun romacs-agent-glyph-face (role)
   "Semantic face for glyph ROLE, or nil when its context styles it."

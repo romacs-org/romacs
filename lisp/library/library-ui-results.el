@@ -15,8 +15,6 @@
 (require 'romacs-list-rows)
 (require 'romacs-truncate)
 
-(defvar-local library-ui-picking nil "Whether this screen is a link picker.")
-
 (defun library-ui-results-box (row)
   "The box of ROW when selected, its own: the row left glows a while.
 It is as wide as the search line, and looks as what is selected on Home."
@@ -28,12 +26,11 @@ It is as wide as the search line, and looks as what is selected on Home."
 :end is the column a title ends before, sooner beside a long place.
 :place is that places end before, or nil: they show where titles have 30
 columns beside them."
-  (let* ((single (and library-ui-picking (< width 80)))
-         (tags (and (>= width 66) (if single 10 (min 34 (/ width (if library-ui-picking 4 3))))))
+  (let* ((tags (and (>= width 66) (min 34 (/ width 3))))
          (year (and (>= width 44) (- width 8 (or tags 0))))
-         (place (and (>= width (if library-ui-picking 90 60)) (>= (- year 16) 36) (- year 3))))
+         (place (and (>= width 60) (>= (- year 16) 36) (- year 3))))
     (list :width width :words (let ((words (seq-remove #'string-empty-p words))) (and words (regexp-opt words)))
-          :tags tags :single-tag single :year year :place place
+          :tags tags :year year :place place
           :end (if year (- year 2) (- width 2))
           :icons (make-hash-table :test #'eq))))
 
@@ -87,7 +84,8 @@ columns beside them."
 (defun library-ui-results--title (title room regexp)
   "TITLE in ROOM columns.  What is cut is its end or, when what REGEXP finds
 first would go with that, its middle."
-  (let* ((marked (library-ui-results--matches title regexp))
+  (let* ((title (romacs-mask-url-passwords title))
+         (marked (library-ui-results--matches title regexp))
          (beg (and (> (string-width title) room)
                    (text-property-not-all 0 (length marked) 'face nil marked)))
          (end (and beg (next-single-property-change beg 'face marked (length marked)))))
@@ -125,8 +123,7 @@ out again, in a way that takes several times as long for each key."
 (defun library-ui-results--chips (tags layout)
   "Those of TAGS that fit in LAYOUT, or nil: short ones first, else a long one cut."
   (when-let* ((room (plist-get layout :tags)) (tags) (made library-ui-results--made)
-              (tags (library-ui--short-first tags))
-              (tags (if (plist-get layout :single-tag) (take 1 tags) tags)))
+              (tags (library-ui--short-first tags)))
     (when (> (hash-table-count made) 1000) (clrhash made))
     (romacs-ui-fit-chips
      (mapcar (lambda (tag)
@@ -160,10 +157,8 @@ out again, in a way that takes several times as long for each key."
          (title (library-ui-results--title
                  (plist-get item :title) (max 10 (- end (string-width lead)))
                  (plist-get layout :words))))
-    (when library-ui-picking
-      (add-face-text-property 0 (length title) 'romacs-complete-name t title))
     (library-ui-results--joined
-     lead (propertize title 'mouse-face 'highlight 'help-echo (if library-ui-picking "Insert link" "Open"))
+     lead (propertize title 'mouse-face 'highlight 'help-echo "Open")
      (list (and place (cons (- place-end (string-width place)) place))
            (and year (cons year-at (library-ui--muted (number-to-string year))))
            (and chips (cons (+ year-at 7) chips))))))
@@ -182,12 +177,6 @@ out again, in a way that takes several times as long for each key."
 (defun library-ui-results--row (item layout &optional row)
   "A result for ITEM in LAYOUT, keeping its source ROW for paging when present."
   (vector (plist-get item :id) (library-ui-results-line item layout) item row))
-
-(defun library-ui-results-recent ()
-  "The last 50 unfinished items opened, newest first, or nil if none."
-  (when-let* ((items (library-continue 50))
-              (layout (library-ui-results--layout nil (library-ui-width))))
-    (romacs-rows-sequence (vconcat (mapcar (lambda (item) (library-ui-results--row item layout)) items)))))
 
 (defun library-ui-results-source (query)
   "The items QUERY finds as the rows of the current buffer's list, each
@@ -213,15 +202,11 @@ out again, in a way that takes several times as long for each key."
   "The item of the row at point, or nil."
   (when-let* ((row (plist-get (romacs-list-row) :cells))) (and (vectorp row) (aref row 2))))
 
-(defun library-ui-results-count (stored held &optional all)
-  "How many results there are, in words, or nil while nothing is known.
-STORED is the known count, nil or `recent' for the picker.  HELD is how many
-the list has.  ALL means the whole catalog in a picker."
+(defun library-ui-results-count (stored held)
+  "How many results the store knows, or how many the list has in HELD."
   (pcase (if stored (cons stored t) held)
     ('nil nil)
-    ('(recent . t) "recently opened")
-    ((and `(,n . t) (guard all)) (format "%s %s" (romacs-grouped n) (if (= n 1) "item" "items")))
-    ('(0 . t) (unless library-ui-picking "no results"))
+    ('(0 . t) "no results")
     ('(1 . t) "1 result")
     (`(,n . ,whole) (format "%s%s results" (romacs-grouped n) (if whole "" "+")))))
 

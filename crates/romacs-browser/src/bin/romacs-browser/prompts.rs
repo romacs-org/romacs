@@ -148,8 +148,7 @@ impl Helper {
         if self.pages.get(&page).is_none_or(|entry| matches!(entry.life, state::Life::Closing)) {
             return;
         }
-        self.next_prompt += 1;
-        let prompt = self.next_prompt;
+        let prompt = self.next_interaction();
         self.flush_page(page);
         if self.send(&Push::Prompt { page, prompt, ask }).is_err() {
             return;

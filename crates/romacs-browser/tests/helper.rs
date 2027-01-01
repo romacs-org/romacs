@@ -18,8 +18,8 @@ mod hold;
 mod http;
 #[path = "support/loads.rs"]
 mod loads;
-#[path = "support/mailto.rs"]
-mod mailto;
+#[path = "support/mailto.rs"] mod mailto;
+#[path = "support/menu.rs"] mod menu;
 #[path = "support/paint.rs"]
 mod paint;
 #[path = "support/private.rs"]

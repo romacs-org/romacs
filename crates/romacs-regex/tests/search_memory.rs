@@ -1,11 +1,13 @@
 //! Only one test in this binary. Count live requested bytes across the
 //! entire search, including transient allocations the matcher never reports.
 mod common;
+#[path = "../../romacs-vm/tests/support/counting_alloc.rs"]
+mod counting_alloc;
 
 use common::Case;
+use counting_alloc::{Counting, LIVE, PEAK, measure};
 use romacs_regex::{Search, Window, regex_compile};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 
 const CASES: [Case; 16] = [
     Case::Square(4000), Case::Square(60_000), Case::Empty, Case::Rollback, Case::Captures, Case::Stars, Case::Slots,
@@ -15,49 +17,13 @@ const CASES: [Case; 16] = [
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
 
-struct Counting;
-
-fn add(bytes: usize) {
-    PEAK.fetch_max(LIVE.fetch_add(bytes, Relaxed) + bytes, Relaxed);
-}
-
-// SAFETY: All requests go unchanged to System. Bookkeeping uses only atomics.
-// UNSAFE(allocator): GlobalAlloc is the standard allocation interception point.
-unsafe impl GlobalAlloc for Counting {
-    // SAFETY: the caller keeps `GlobalAlloc`'s contract, which is all System asks.
-    // UNSAFE(allocator): the trait declares it unsafe.
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: Forward the caller's valid nonempty layout unchanged.
-        // UNSAFE(allocator): System allocation requires GlobalAlloc.
-        let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() { add(layout.size()); }
-        ptr
-    }
-
-    // SAFETY: as for `alloc`: PTR came from System with LAYOUT.
-    // UNSAFE(allocator): the trait declares it unsafe.
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Relaxed);
-        // SAFETY: The original System allocation and matching layout are passed through.
-        // UNSAFE(allocator): Only the allocating backend can free this pointer.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    // SAFETY: as for `alloc`: PTR came from System with OLD.
-    // UNSAFE(allocator): the trait declares it unsafe.
-    unsafe fn realloc(&self, ptr: *mut u8, old: Layout, size: usize) -> *mut u8 {
-        // SAFETY: System owns ptr and receives the caller's original layout and valid size.
-        // UNSAFE(allocator): Forward realloc to preserve the normal growth behavior.
-        let new = unsafe { System.realloc(ptr, old, size) };
-        if !new.is_null() {
-            LIVE.fetch_sub(old.size(), Relaxed);
-            add(size);
-        }
-        new
-    }
+/// The most bytes F held live at once, beyond those live before it.
+fn peak_of(f: impl FnOnce()) -> usize {
+    let baseline = LIVE.load(Relaxed);
+    PEAK.store(baseline, Relaxed);
+    f();
+    PEAK.load(Relaxed) - baseline
 }
 
 fn peak(case: Case) -> usize {
@@ -65,16 +31,26 @@ fn peak(case: Case) -> usize {
     let pattern = regex_compile(&source, false).expect("compiles");
     let (start, last) = case.bounds(text.len());
     let window = Window { text: text.as_bytes(), stop: text.len(), more: false, base: 0, facts: None, mark: 0, quit: &|| false };
-    let baseline = LIVE.load(Relaxed);
-    PEAK.store(baseline, Relaxed);
-    let mut search = Search::default();
-    let _answer = search.find(&pattern, window, start, last);
-    drop(search);
-    PEAK.load(Relaxed) - baseline
+    peak_of(|| {
+        let mut search = Search::default();
+        let _answer = search.find(&pattern, window, start, last);
+    })
+}
+
+/// The count itself: a block that grows is one block, never the old and the
+/// new at once, and what is gone by the end was still held.
+fn counts_a_grown_block_once() {
+    let (peak, requests, ..) = measure(|| peak_of(|| {
+        let mut block = Vec::<u8>::with_capacity(40 << 20);
+        std::hint::black_box(&mut block).reserve_exact(60 << 20);
+    }));
+    assert_eq!(requests, 2, "an allocation and a reallocation");
+    assert!((60 << 20..61 << 20).contains(&peak), "a block grown from 40 to 60 MiB: {peak} live bytes");
 }
 
 #[test]
 fn one_search_fits_in_64_mib() {
+    counts_a_grown_block_once();
     // Search caches storage in thread locals. Start each measurement cold.
     let over: Vec<_> = CASES.into_iter().filter(|&case| {
         let bytes = std::thread::spawn(move || peak(case)).join().expect("search completed");

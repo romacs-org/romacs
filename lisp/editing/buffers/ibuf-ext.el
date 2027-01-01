@@ -499,23 +499,11 @@ format.  See `ibuffer-update-saved-filters-format' and
 
 ;;;###autoload
 (defun ibuffer-backward-filter-group (&optional count)
-  "Move point backwards by COUNT filtering groups."
-  (interactive "P")
-  (unless count
-    (setq count 1))
-  (when (> count 0)
-    (when (get-text-property (point) 'ibuffer-filter-group-name)
-      (goto-char (previous-single-property-change
-		  (point) 'ibuffer-filter-group-name
-		  nil (point-min))))
-    (goto-char (previous-single-property-change
-		(point) 'ibuffer-filter-group-name
-		nil (point-min)))
-    (ibuffer-backward-filter-group (1- count)))
-  (when (= (point) (point-min))
-    (goto-char (point-max))
-    (ibuffer-backward-filter-group 1))
-  (ibuffer-forward-line 0))
+  "Move point backwards by COUNT filtering groups, wrapping at the first."
+  (interactive "p")
+  (when-let* ((groups (ibuffer-current-filter-groups-with-position)))
+    (let ((before (cl-count-if (lambda (group) (< (cdr group) (pos-bol))) groups)))
+      (goto-char (cdr (nth (mod (- before (or count 1)) (length groups)) groups))))))
 
 (defun ibuffer--maybe-erase-shell-cmd-output ()
   (let ((buf (get-buffer shell-command-buffer-name)))
@@ -611,7 +599,7 @@ To evaluate a form without viewing the buffer, see `ibuffer-do-eval'."
 ;;;###autoload (autoload 'ibuffer-do-revert "ibuf-ext")
 (define-ibuffer-op revert ()
   "Revert marked buffers as with `revert-buffer'."
-  (:dangerous t
+  (:dangerous t :question delete
    :opstring "reverted"
    :active-opstring "revert"
    :modifier-p :maybe)
@@ -927,20 +915,13 @@ specification, with the same structure as an element of the list
   (ibuffer-update nil t))
 
 (defun ibuffer-current-filter-groups-with-position ()
-  (save-excursion
-    (goto-char (point-min))
-    (let ((pos nil)
-	  (result nil))
-      (while (and (not (eobp))
-		  (setq pos (next-single-property-change
-			     (point) 'ibuffer-filter-group-name)))
-	(goto-char pos)
-	(push (cons (get-text-property (point) 'ibuffer-filter-group-name)
-		    pos)
-	      result)
-	(goto-char (next-single-property-change
-		    pos 'ibuffer-filter-group-name)))
-      (nreverse result))))
+  "Return each visible group name and its heading position, in order."
+  (let ((pos (point-min)) groups)
+    (while pos
+      (when-let* ((name (get-text-property pos 'ibuffer-filter-group-name)))
+        (push (cons name pos) groups))
+      (setq pos (next-single-property-change pos 'ibuffer-filter-group-name)))
+    (nreverse groups)))
 
 ;;;###autoload
 (defun ibuffer-jump-to-filter-group (name)

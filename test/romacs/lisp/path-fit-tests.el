@@ -31,6 +31,17 @@
         (should (string-suffix-p path-fit-tests--path copied))
         (should-not (text-property-not-all 0 (length copied) 'display nil copied))))))
 
+(ert-deftest path-fit-bookmarks-keep-url-passwords-out-of-view ()
+  (let* ((url "https://demo:invented@example.invalid/page")
+         (bookmark-alist (list (list url (cons 'location url))))
+         (bookmark-bmenu-toggle-filenames t))
+    (with-temp-buffer
+      (bookmark-bmenu-mode)
+      (bookmark-bmenu--revert)
+      (should (string-search "example.invalid/page" (buffer-string)))
+      (should-not (string-search "invented" (buffer-string)))
+      (should (equal (bookmark-bmenu-bookmark) url)))))
+
 (ert-deftest path-fit-shows-the-name-at-the-end-of-a-long-path ()
   "In a list drawn for any width, again in another, and drawn anew."
   (let ((bookmark-alist `(("one" (filename . ,path-fit-tests--path))))

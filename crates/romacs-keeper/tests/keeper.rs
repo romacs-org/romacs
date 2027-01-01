@@ -190,9 +190,11 @@ fn a_child_starts_with_exactly_what_its_spec_names() {
     let keeper = Fixture::start(60_000);
     let mut client = keeper.client();
     let dir = keeper.dir.to_str().unwrap();
+    // The shell reads its own blocked signals: dash clears those of the
+    // programs it starts.
     let spec = Spec { env: vec![b"PATH=/usr/bin:/bin".to_vec(), b"GREETING=hello keeper".to_vec()], cwd: dir.as_bytes().to_vec(), umask: 0o027,
                       sigmask: 1 << (libc::SIGUSR1 - 1), setsid: true,
-                      ..shell("umask; pwd; echo \"$GREETING\"; env | grep -c -e ^HOME= -e ^USER= -e ^XDG_; grep SigBlk /proc/self/status; ps -o sid= -p $$; ls /proc/self/fd | wc -l; echo $PPID") };
+                      ..shell("umask; pwd; echo \"$GREETING\"; env | grep -c -e ^HOME= -e ^USER= -e ^XDG_; while read -r name mask; do [ \"$name\" = SigBlk: ] && echo \"$mask\"; done < /proc/self/status; ps -o sid= -p $$; ls /proc/self/fd | wc -l; echo $PPID") };
     let (row, fds) = client.spawn("test", 1, b"meta", false, &spec).unwrap();
     let text = read_all(&fds[0]);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
@@ -200,7 +202,7 @@ fn a_child_starts_with_exactly_what_its_spec_names() {
     assert_eq!(lines[1], dir);
     assert_eq!(lines[2], "hello keeper");
     assert_eq!(lines[3], "0", "nothing of the keeper's or the session's environment: {text}");
-    assert_eq!(u64::from_str_radix(lines[4].trim_start_matches("SigBlk:").trim(), 16).unwrap(), 1 << (libc::SIGUSR1 - 1));
+    assert_eq!(u64::from_str_radix(lines[4], 16).unwrap(), 1 << (libc::SIGUSR1 - 1));
     assert_eq!(lines[5], row.pid.to_string(), "it leads its own session");
     assert_eq!(lines[6], "4", "only the three named descriptors, and the directory ls reads: {text}");
     assert_eq!((row.tag.as_str(), row.version, row.metadata.as_slice()), ("test", 1, &b"meta"[..]));

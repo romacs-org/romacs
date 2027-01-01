@@ -2,6 +2,68 @@ use super::*;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
 
 #[test]
+fn conditional_display_reports_only_at_publication_and_only_once() {
+    let mut vm = Vm::new();
+    vm.eval_source(r#"
+        (insert (propertize "AAAA" 'display '(when t . "constant: shown")) "\n"
+                (propertize "BBBB" 'display '(when (identity t) . "call: shown")) "\n")
+        (goto-char 1)
+    "#).unwrap();
+    // The iterator looks at BBBB to finish the first row.
+    let window = vm.selected_window_value().unwrap();
+    let first = vm.snapshot_window(window, 640, 1).unwrap();
+    assert_eq!(first.text.utf8, "constant: shown\n");
+    assert!(vm.take_display_diagnostics().is_empty());
+    assert_eq!(vm.eval_source("(vertical-motion 1)").unwrap().display().unwrap(), "1");
+    assert_eq!(vm.eval_source("(point)").unwrap().display().unwrap(), "6");
+    vm.eval_source("(window-text-pixel-size)").unwrap();
+    let constant = vm.eval_source_raw("(get-text-property 1 'display)").unwrap();
+    assert!(crate::prim::Leaf::new(&mut vm).display_replaces(constant));
+    let call = vm.eval_source_raw("(get-text-property 6 'display)").unwrap();
+    assert!(!crate::prim::Leaf::new(&mut vm).display_replaces(call));
+    let window = vm.selected_window_value().unwrap();
+    let query = vm.window_text_for_query(window, 0..10, None, None).unwrap();
+    assert_eq!(query.text.utf8, "constant: shown\nBBBB\n");
+    assert!(vm.take_display_diagnostics().is_empty());
+
+    let frame = vm.frame_snapshot(640, 480).unwrap();
+    assert_eq!(frame.windows[0].snapshot.text.utf8, query.text.utf8);
+    let messages = vm.take_display_diagnostics();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("when") && !messages[0].contains("identity") && !messages[0].contains("call: shown"));
+    vm.frame_snapshot(640, 480).unwrap();
+    vm.eval_source("(force-window-update)").unwrap();
+    vm.frame_snapshot(640, 480).unwrap();
+    assert!(vm.take_display_diagnostics().is_empty());
+}
+
+#[test]
+fn conditional_display_keeps_string_indicators_and_reports_skipped_overlay_images() {
+    let mut vm = Vm::new();
+    vm.eval_source(r#"
+        (insert (propertize "a" 'display '(when nil . "hidden"))
+                (propertize "b" 'display '(disable-eval (when (identity t) . "hidden")))
+                (propertize "c" 'display '(when t . "C"))
+                (propertize "d" 'display '(when (predicate))))
+        (overlay-put (make-overlay 1 2) 'before-string
+                     (propertize "!" 'display '(when (identity t) (margin left-margin) "mark")))
+    "#).unwrap();
+    let shown = vm.display_snapshot(640, 480).unwrap();
+    assert_eq!(shown.text.utf8, "abCd");
+    assert_eq!(shown.chrome.indicators.rows.len(), 1);
+    assert!(vm.take_display_diagnostics().is_empty());
+
+    vm.eval_source(r#"
+        (overlay-put (make-overlay 1 2) 'display
+                     '(when (private-call "secret") image :data "private-image"))
+    "#).unwrap();
+    assert_eq!(vm.display_snapshot(640, 480).unwrap().text.utf8, "abCd");
+    let messages = vm.take_display_diagnostics();
+    assert_eq!(messages.len(), 1);
+    assert!(!messages[0].contains("private") && !messages[0].contains("secret"));
+}
+
+#[test]
 fn idle_frame_snapshots_read_no_busy_badge_options_or_faces() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();

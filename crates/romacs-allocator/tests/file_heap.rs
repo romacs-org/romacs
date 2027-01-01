@@ -4,10 +4,12 @@
 //! elsewhere), and so are the scenarios' own calls.
 #![cfg(target_os = "linux")]
 use romacs_allocator::file_heap::{self, Fold, Refused};
+use std::cell::Cell;
 use std::ffi::{c_int, c_ulong, c_void};
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 
 #[global_allocator]
@@ -29,7 +31,10 @@ fn own_process(name: &str, scenarios: fn()) {
         .env(OWN_PROCESS, "1")
         .output()
         .unwrap();
-    assert!(run.status.success(), "the scenarios failed in their own process: {}\n{}", run.status, String::from_utf8_lossy(&run.stderr));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    // A name that selects no test exits 0 too.
+    assert!(run.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "the scenarios failed in their own process: {}\n{stdout}{}", run.status, String::from_utf8_lossy(&run.stderr));
 }
 
 #[test]
@@ -65,9 +70,11 @@ unsafe extern "C" {
 /// The C library's `pthread_atfork`, defined here as the library itself
 /// defines it, in the program, so that a test can make it fail.
 // SAFETY: the name and signature are the C library's own; the definition
-// it replaces is that library's weak one, which makes this same call.
+// it replaces is that library's weak one, which makes this same call. The
+// caller owes what that one asks: handlers fit to run at any fork, for good.
+// UNSAFE(the C library's symbol is the one place where its refusal can be played without a hook in the allocator)
 #[unsafe(no_mangle)]
-extern "C" fn pthread_atfork(prepare: Handler, parent: Handler, child: Handler) -> c_int {
+unsafe extern "C" fn pthread_atfork(prepare: Handler, parent: Handler, child: Handler) -> c_int {
     if REFUSE_HANDLERS.load(Ordering::Relaxed) {
         return libc::ENOMEM;
     }
@@ -83,9 +90,10 @@ const UFFDIO_REGISTER: c_ulong = 0xc020_aa00;
 /// one request fail; every other request goes to the kernel as it was.
 // SAFETY: the name is the C library's own and the three fixed arguments are
 // how every caller here passes its variadic ones; the system call is the
-// one the library's function makes.
+// one the library's function makes. The caller owes an ARG that REQUEST may use.
+// UNSAFE(the C library's symbol is the one place where the kernel's refusal can be played without a hook in the allocator)
 #[unsafe(no_mangle)]
-extern "C" fn ioctl(fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int {
+unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int {
     if request == UFFDIO_REGISTER && REFUSE_WATCH.load(Ordering::Relaxed) {
         // SAFETY: the calling thread's own errno.
         unsafe { *libc::__errno_location() = libc::ENOMEM };
@@ -100,7 +108,7 @@ const QUIET: u8 = 0;
 /// In the prepare step: have the writer allocate a fresh block, which the
 /// child then probes.
 const ALLOCATE: u8 = 1;
-/// In the prepare step: store 2 in the cell at `PROBE_AT`.
+/// In the prepare step: store 2 in the first of `STORED`, set by then.
 const STORE: u8 = 2;
 /// In the prepare step, which runs with the heap's lock held: have another
 /// thread free a block and purge, and end the process if it has not within
@@ -111,6 +119,9 @@ static MODE: AtomicU8 = AtomicU8::new(QUIET);
 /// own handler ran there: 1 when that page was mapped, 2 when not.
 static PROBE_AT: AtomicUsize = AtomicUsize::new(0);
 static PROBED: AtomicU8 = AtomicU8::new(0);
+/// The block of the file heap that `STORE` writes: the handler only reads
+/// this, so it neither waits for the block nor allocates it.
+static STORED: OnceLock<Vec<AtomicUsize>> = OnceLock::new();
 /// The pipes between a forking thread's prepare step and the writer (`ALLOCATE`).
 static ASK: AtomicI32 = AtomicI32::new(-1);
 static ANSWER: AtomicI32 = AtomicI32::new(-1);
@@ -126,8 +137,11 @@ extern "C" fn probe_prepare() {
                 libc::read(ANSWER.load(Ordering::Relaxed), [0u8].as_mut_ptr().cast(), 1);
             }
         }
-        // SAFETY: the cell is the test's live `AtomicUsize`, read only through atomics.
-        STORE => unsafe { (*(PROBE_AT.load(Ordering::Relaxed) as *const AtomicUsize)).store(2, Ordering::Relaxed) },
+        STORE => {
+            if let Some([cell, ..]) = STORED.get().map(Vec::as_slice) {
+                cell.store(2, Ordering::Relaxed);
+            }
+        }
         PURGE => {
             let mut answered = libc::pollfd { fd: ANSWER.load(Ordering::Relaxed), events: libc::POLLIN, revents: 0 };
             // SAFETY: a pipe descriptor the test keeps open, one live `pollfd`, and `_exit` with a status.
@@ -178,7 +192,10 @@ fn reaped(pid: Option<rustix::process::Pid>) -> bool {
 
 fn fork(body: impl FnOnce(&dyn Fn()) -> bool) -> Child {
     let (wait, go) = std::io::pipe().unwrap();
-    // SAFETY: fork takes no argument; the child leaves by `_exit` below.
+    // SAFETY: the child of a process with other threads runs BODY, which
+    // allocates and takes locks. The allocator's fork handlers leave its own
+    // usable there, no other thread holds one of std's that BODY wants, and
+    // the child leaves by `_exit` below.
     let pid = unsafe { libc::fork() };
     if pid == 0 {
         // The child holds no way to say `go`: should the parent die, the wait ends too.
@@ -317,30 +334,35 @@ fn racing_forks() {
     let (answer_read, answer_write) = std::io::pipe().unwrap();
     ASK.store(ask_write.as_raw_fd(), Ordering::Relaxed);
     ANSWER.store(answer_read.as_raw_fd(), Ordering::Relaxed);
-    let (fresh, child_ok) = std::thread::scope(|scope| {
+    let published = OnceLock::new();
+    let before = file_heap::stats().mapped;
+    let child_ok = std::thread::scope(|scope| {
         let forker = scope.spawn(|| {
             MODE.store(ALLOCATE, Ordering::Relaxed);
-            fork(|_| {
-                let at = PROBE_AT.load(Ordering::Relaxed);
-                // SAFETY: the writer's live block of 64 MB at AT, as inherited.
-                inherited() && all(unsafe { std::slice::from_raw_parts(at as *const u8, 64 * MB) }, 0x42)
-            }).ok()
+            fork(|_| inherited() && published.get().is_some_and(|fresh: &Vec<u8>| fresh.len() == 64 * MB && all(fresh, 0x42))).ok()
         });
         read_byte(&ask_read);
-        let fresh = vec![0x42u8; 64 * MB];
+        // More room than earlier scenarios freed at one place, or no span would be mapped for it.
+        let mut fresh = Vec::with_capacity(512 * MB);
+        fresh.resize(64 * MB, 0x42);
         PROBE_AT.store(fresh.as_ptr() as usize, Ordering::Relaxed);
+        published.set(fresh).expect("one block");
         write_byte(&answer_write);
-        let child_ok = forker.join().unwrap();
-        (fresh, child_ok)
+        forker.join().unwrap()
     });
+    let fresh = published.into_inner().expect("the writer's block");
     assert!(file_heap::owns(fresh.as_ptr() as usize), "the block is the writer's");
+    assert!(file_heap::stats().mapped >= before + 512 * MB, "the block took a fresh span");
     assert!(child_ok, "the child of a fork made while the writer mapped a fresh span");
 
     // The writer's fork that nobody asked to be lazy shows its child the heap
     // as the fork makes it, writes made while it was being prepared included.
-    let cell = Box::new(AtomicUsize::new(1));
+    // A megabyte: a cell in a small box of its own was not the file heap's.
+    let cell = &STORED.get_or_init(|| (0..MB / size_of::<AtomicUsize>()).map(|_| AtomicUsize::new(1)).collect())[0];
+    let at = &raw const *cell as usize;
+    assert!(file_heap::owns(at), "the cell is the file heap's");
     assert!(file_heap::fold().is_some());
-    PROBE_AT.store(&raw const *cell as usize, Ordering::Relaxed);
+    PROBE_AT.store(at, Ordering::Relaxed);
     MODE.store(STORE, Ordering::Relaxed);
     assert!(fork(|_| cell.load(Ordering::Relaxed) == 2).ok(), "the child saw the write made after the heap's prepare step");
 }
@@ -370,13 +392,14 @@ fn descendants(text: &mut [u8]) {
     // memory in a child is the child's, and zeroed.
     rustix::process::set_child_subreaper(Some(rustix::process::getpid())).unwrap();
     let (released, release) = std::io::pipe().unwrap();
+    let release = Cell::new(Some(release));
     let nested = lazy(|_| {
         text.fill(b'n');
         let fresh = vec![0u8; 8 * MB];
         let text = &*text;
         fork(|_| {
-            // SAFETY: closes this process's copy of the write end, as `fork` does for its own pipe.
-            unsafe { libc::close(release.as_raw_fd()) };
+            // This process's copy of the write end, as `fork` drops its own pipe's.
+            drop(release.take());
             read_byte(&released);
             all(text, b'n')
         });
@@ -386,6 +409,7 @@ fn descendants(text: &mut [u8]) {
     text.fill(b'e');
     assert_eq!(file_heap::stats().readers, 1, "the grandchild outlives its parent and still reads the file");
     assert_eq!(file_heap::fold(), None);
+    let release = release.into_inner().expect("only the grandchild dropped its copy");
     write_byte(&release);
     assert!(reaped(None), "the grandchild read its parent's heap");
     assert_eq!(file_heap::stats().readers, 0);
@@ -396,9 +420,12 @@ fn descendants(text: &mut [u8]) {
     assert!(file_heap::owns(script.as_ptr() as usize));
     let mut command = std::process::Command::new("/bin/sh");
     command.args(["-c", &script]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
-    // SAFETY: the closure does nothing; it is there so that the child is forked, not spawned.
-    unsafe { command.pre_exec(|| Ok(())) };
+    // A uid makes the standard library fork, not spawn. This process's own
+    // keeps its credentials, but for root's extra groups, which the shell does not need.
+    command.uid(rustix::process::getuid().as_raw());
+    let before = file_heap::stats().plain_forks;
     let mut shell = command.spawn().expect("a shell");
+    assert_eq!(file_heap::stats().plain_forks, before + 1, "the shell was forked");
     let mut line = String::new();
     BufReader::new(shell.stdout.take().unwrap()).read_line(&mut line).unwrap();
     assert_eq!((line.as_str(), file_heap::stats().readers), ("running\n", 0), "the shell runs, and is no reader");

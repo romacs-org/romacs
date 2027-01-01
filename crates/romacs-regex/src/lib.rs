@@ -31,8 +31,7 @@
 //! [`CompiledPattern`], then ask a [`Search`] for a match at a position or the
 //! first in a direction, as [`MatchRegisters`] (per-group byte spans).
 
-// Every unsafe block says why it holds (the unsafe census keeps the count).
-#![deny(clippy::undocumented_unsafe_blocks)]
+#![forbid(unsafe_code)]
 // The API seal, checked by doctests.
 #![doc = r#"
 ## The seal

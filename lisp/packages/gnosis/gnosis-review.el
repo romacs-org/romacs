@@ -2115,7 +2115,6 @@ Missing assets and cancellation never produce a grade."
     (user-error "Thema is not a model-name question"))
   (gnosis-review-model id))
 
-
 ;;; Image encounters
 
 (defun gnosis-review--image-thema (id)
@@ -2641,7 +2640,6 @@ This is a helper function for `gnosis-review-session'."
     (force-mode-line-update)
     state)))
 
-
 (defun gnosis-review-session (state)
   "Review the bounded remaining queue in review STATE.
 Return STATE after completion."
@@ -3094,7 +3092,7 @@ From a summary, require its original database and unchanged checkpoint."
   (when gnosis-review--running (user-error "Finish the active review first"))
   (let* ((owner (gnosis-review--summary-owner))
          (target (gnosis-review--action-target owner)))
-    (when (y-or-n-p "Discard batch progress (keep accepted grades)? ")
+    (when (y-or-n-p (romacs-icons-question 'delete "Discard batch progress (keep accepted grades)? "))
       (gnosis-sqlite-with-transaction (car target)
         (gnosis-review--check-summary-owner owner)
         (gnosis-review--check-action-target target)
@@ -3103,6 +3101,7 @@ From a summary, require its original database and unchanged checkpoint."
                 (gnosis-review-state-launch-token state) nil)
           (gnosis-review--save-history state))
         (gnosis--delete 'study-session)))))
+(put 'gnosis-review-discard 'romacs-danger t)
 
 ;;;###autoload
 (defun gnosis-review-continue ()
@@ -3586,6 +3585,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   "Request confirmation to delete the pending thema."
   (interactive nil gnosis-review-feedback-mode)
   (gnosis-review--feedback-select ?d))
+(put 'gnosis-review-feedback-delete 'romacs-danger t)
 
 (defun gnosis-review-feedback-cancel ()
   "Abort feedback input without accepting the pending answer."

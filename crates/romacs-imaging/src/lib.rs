@@ -4,6 +4,8 @@
 //! off the evaluator with it; the attach helper prepares outgoing copies
 //! with it, so what is shown is what is sent.
 
+#![forbid(unsafe_code)]
+
 pub mod decode;
 pub mod image_probe;
 pub mod image_sequence;

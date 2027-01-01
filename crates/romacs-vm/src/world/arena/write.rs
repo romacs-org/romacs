@@ -127,25 +127,6 @@ pub(super) fn touched(base: usize, zero: usize, len: usize) -> usize {
     zero.saturating_sub(base).next_multiple_of(map::os_page()).min(len)
 }
 
-/// Copy the image of a private arena at BASE into TO, a fresh memory file
-/// of LEN bytes, through a shared mapping: Darwin's shared memory takes no
-/// write(2). Only the DATA bytes from BASE are moved (`touched`).
-///
-/// # Safety
-/// BASE..BASE+DATA is mapped readable and nothing writes it meanwhile.
-// UNSAFE(only the caller knows the arena's range is mapped and its copy done)
-pub(super) unsafe fn copy_mapped(base: usize, data: usize, to: BorrowedFd<'_>, len: usize) -> std::io::Result<()> {
-    if data == 0 {
-        return Ok(());
-    }
-    let mut window = map::Shared::map(to, len, true)?;
-    // UNSAFE(raw arena bytes, some never initialized)
-    // SAFETY: by the contract BASE's DATA bytes are readable and stable;
-    // the window is writable and DATA <= LEN.
-    unsafe { window.copy_in(base, data.min(len)) };
-    Ok(())
-}
-
 /// Copy the data extents of FROM's first LEN bytes to the same offsets
 /// of TO, and make TO LEN bytes long: its holes stay holes.
 pub(super) fn copy_extents(from: BorrowedFd<'_>, to: BorrowedFd<'_>, len: usize) -> std::io::Result<()> {

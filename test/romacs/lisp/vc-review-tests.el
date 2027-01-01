@@ -134,7 +134,7 @@
         (members (get 'vc-review 'custom-group)))
     (dolist (face '(vc-review-group vc-review-path vc-review-branch vc-review-detached
                     vc-review-ahead vc-review-behind vc-review-age vc-review-dirty
-                    vc-review-untracked vc-review-chip vc-review-owner vc-review-merged
+                    vc-review-untracked vc-review-chip vc-review-chip-icon vc-review-owner vc-review-merged
                     vc-review-hint))
       (should (facep face))
       (should (equal (symbol-file face 'defface) view))
@@ -169,8 +169,8 @@
                            '(nil (12 . 12) (1 . 2))))
              (vc-review--progress-width (vc-review--widest-progress rows))
              (worktree (eq (plist-get base :kind) 'worktree))
-             (prefix (if worktree (format "      %-14s %-18s" "tree" "topic")
-                       (format "    %-30s" "topic")))
+             (prefix (if worktree (format "    %-14s %-18s" "tree" "topic")
+                       (format "  %-30s" "topic")))
              (suffix (if worktree (format "%-11s Patch" "Ada") "Patch")))
         (should (zerop (vc-review--widest-progress (list (car rows)))))
         (should (= vc-review--progress-width 5))
@@ -202,7 +202,15 @@
     (should (equal widths '(5 . 5)))
     ;; Every cell as wide, each part right-aligned, behind in one column.
     (should (equal (mapcar #'string-width cells) '(11 11 11)))
-    (should (equal (mapcar #'substring-no-properties cells) '("  +13 -1013" "+1104      " "    ≡      ")))))
+    (should (equal (mapcar #'substring-no-properties cells) '("  +13 -1013" "+1104      " "    ≡      "))))
+  ;; A glyph, wider than its column, keeps a space before its count.
+  (let* ((romacs-icons-mode t) (romacs-icons-ascii nil) (romacs-icons-surfaces '(vc))
+         (romacs-icons-source 'romacs) (romacs-icons--font t)
+         (row '(:ahead 13 :behind 1013))
+         (widths (vc-review-count-widths (list row '(:ahead 1104 :behind 0)))))
+    (should (equal widths '(6 . 6)))
+    (should (string= (vc-review--counts row widths)
+                     (concat "  " (vc-icon 'vc-ahead) " 13 " (vc-icon 'vc-behind) " 1013")))))
 
 ;;; Temp repositories
 
@@ -628,7 +636,7 @@ dirty, an even one clean."
     (should (equal vc-review--tally '(60 1 nil)))
     (should (string-match-p "60 worktrees  1 branch" (vc-review--header)))
     (let ((line (vc-review--header)))
-      (should (string-search (concat "against " (vc-icon-space 'vc-branch) "beta  ") line))
+      (should (string-search (concat "against " (vc-icon-space 'branch) "beta  ") line))
       (should (eq (get-text-property (string-search "beta  " line) 'face line) 'vc-review-chip)))
     (should (romacs-list-row))
     (vc-review--probe-shown (current-buffer))

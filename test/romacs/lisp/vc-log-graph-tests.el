@@ -9,11 +9,12 @@
 ;;; Parsing git's lines
 
 (defconst vc-log-graph-tests--commit
-  (concat "\e[32m|\e[m * \0" "a24c3c85b284081b788d0bb84e8154645f55d2fb\0a24c3c85b\0"
+  (vc-git--log-entry
+   (concat "a24c3c85b284081b788d0bb84e8154645f55d2fb\0"
           "8935c4b85c10134a755d05e9634b3258deeb154d f2983a5b0a968787b9d3ee5391ad00b187161673\0"
-          "HEAD -> refs/heads/feat, refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v1.0, refs/stash\0"
-          "Ann Author\0" "1796492849\0" "Merge: a subject, with\0 a NUL-free tail")
-  "A merge commit's line of `git log --graph' as `vc-git-log-graph' runs it.")
+          "a24c3c85b\0HEAD -> refs/heads/feat, refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v1.0, refs/stash\0"
+          "Ann Author\0" "1796492849\0" "Merge: a subject, with\0 a NUL-free tail"))
+  "A merge commit's line of `git log' as `vc-git-log-graph' runs it.")
 
 (ert-deftest vc-log-graph-git-parses-a-commit-line ()
   (let ((record (vc-git-log-graph-parse vc-log-graph-tests--commit)))
@@ -26,18 +27,7 @@
     (should (equal (plist-get record :author) "Ann Author"))
     (should (equal (plist-get record :time) 1796492849))
     (should (equal (plist-get record :subject) "Merge: a subject, with\0 a NUL-free tail"))
-    (let ((graph (plist-get record :graph)))
-      (should (equal (substring-no-properties graph) "| *"))
-      (should (equal (get-text-property 0 'vc-log-lane graph) 1))
-      (should-not (get-text-property 2 'vc-log-lane graph)))))
-
-(ert-deftest vc-log-graph-git-parses-graph-lines ()
-  (let ((record (vc-git-log-graph-parse "\e[34m|\e[m\e[35m\\\e[m \e[1;33m\\\e[m  ")))
-    (should (equal (plist-get record :graph) (propertize "|\\ \\" 'vc-log-lane nil)))
-    (should-not (plist-get record :id))
-    (let ((graph (plist-get record :graph)))
-      (should (equal (mapcar (lambda (i) (get-text-property i 'vc-log-lane graph)) '(0 1 2 3)) '(3 4 nil 2)))))
-  (should (equal (plist-get (vc-git-log-graph-parse "...") :graph) "...")))
+    (should (stringp (plist-get record :id)))))
 
 (ert-deftest vc-log-graph-git-reads-decorations ()
   (should (equal (vc-git--log-ref "HEAD") '(head . "HEAD")))
@@ -48,7 +38,9 @@
 (ert-deftest vc-log-graph-git-args ()
   (let ((args (vc-git--log-args nil)))
     (should (equal (last args 3) '("--end-of-options" "HEAD" "--")))
-    (should (member "--graph" args))
+    (should (member "--topo-order" args))
+    (should-not (member "--graph" args))
+    (should-not (member "--parents" args))
     (should (member "--no-show-signature" args)))
   (should (equal (last (vc-git--log-args '(:all t)) 2) '("--end-of-options" "--")))
   (should (member "--all" (vc-git--log-args '(:all t))))
@@ -61,18 +53,21 @@
 ;;; Rows
 
 (ert-deftest vc-log-graph-row-of-a-commit ()
-  (let* ((vc-log-graph-glyphs '((?* . "●") (?| . "│")))
-         (row (vc-log-graph-row 3 (vc-git-log-graph-parse vc-log-graph-tests--commit) (+ 1796492849 7200)))
+  (let* ((record (vc-git-log-graph-parse vc-log-graph-tests--commit))
+         (row (vc-log-graph-row 3 (plist-put record :graph [3 43 6]) (+ 1796492849 7200)))
          (text (aref row 2)))
     (should (equal (aref row 0) "a24c3c85b284081b788d0bb84e8154645f55d2fb"))
     (should (equal (aref row 1) "a24c3c85b"))
     (should (equal (aref row 3) "Ann Author"))
     (should (equal (aref row 4) "2h"))
     (should (equal (aref row 5) 3))
-    (should (string-prefix-p "│ ● " text))
-    (should (eq (get-text-property 0 'face text) 'vc-log-graph-lane-2))
-    (should (eq (get-text-property 2 'face text) 'vc-log-graph-commit))
-    (should (string-suffix-p "Merge: a subject, with\0 a NUL-free tail" text))
+    (should (string-prefix-p "│\uF605╮" text))
+    (should (eq (get-text-property 0 'face text) 'vc-log-graph-lane-1))
+    (should (eq (get-text-property 1 'face text) 'vc-log-graph-lane-2))
+    (let ((romacs-icons-ascii t))
+      (should (equal (get-text-property 1 'face (vc-log-graph--graph [3 43 6] 3))
+                     '(vc-log-graph-lane-2 vc-log-graph-commit))))
+    (should (string-search "Merge: a subject, with\0 a NUL-free tail" text))
     (dolist (ref '((current . "feat") (branch . "main") (remote . "origin/main") (tag . "v1.0") (other . "stash")))
       (let ((at (string-search (substring-no-properties (vc-ref-tag (car ref) (cdr ref))) text)))
         (should at)
@@ -84,57 +79,45 @@
     ;; The checked-out branch's chip comes first.
     (should (< (string-search "feat" text) (string-search "main" text)))))
 
-(ert-deftest vc-log-graph-row-of-graph-alone ()
-  (let* ((vc-log-graph-glyphs nil)
-         (row (vc-log-graph-row 7 (list :graph "|\\") 0)))
-    (should (equal (aref row 0) 7))
-    (should (equal (substring-no-properties (aref row 2)) "|\\"))
-    (should (equal (aref row 1) ""))))
-
-;; A wide merge's lanes are cut past the width, never its commit's mark.
-(ert-deftest vc-log-graph-graph-is-cut-past-its-width ()
-  (let ((vc-log-graph-glyphs nil) (truncate-string-ellipsis "…"))
-    (should (equal (substring-no-properties (vc-log-graph--graph "| * | | | | |" 6)) "| * | …"))
-    ;; A mark past the width: the columns ending at it, after an ellipsis.
-    (should (equal (substring-no-properties (vc-log-graph--graph "| | | | | | *" 6)) "…| | *"))
-    (should (equal (substring-no-properties (vc-log-graph--graph "| | | | | | * | |" 6)) "…| | *…"))
-    (should (equal (substring-no-properties (vc-log-graph--graph "| *" 6)) "| *"))))
-
-;; At 80 columns the graph takes a quarter, chips are cut, the subject keeps room.
 (ert-deftest vc-log-graph-row-fits-a-narrow-cell ()
-  (let* ((vc-log-graph-glyphs nil) (truncate-string-ellipsis "…")
+  (let* ((truncate-string-ellipsis "…")
          (subject "A subject that says what the commit does at some length")
-         (record (list :graph (string-join (make-list 30 "|") " ") :id "c" :short "c" :time 0 :author "a"
-                       :refs '((branch . "a-rather-long-branch-name") (tag . "v1.0.0-release-candidate"))
-                       :subject subject))
+         (record (list :graph [3 3 3 3 3 3 3 3 3 19] :id "c" :short "c" :time 0
+                       :author "a" :subject subject
+                       :refs '((branch . "a-rather-long-branch-name") (tag . "v1.0.0-release-candidate"))))
          (text (aref (vc-log-graph-row 0 record 0 80) 2)))
-    ;; A quarter of the cell for the graph, whole chips that fit, then a count.
-    (should (string-match-p "\\`\\(| \\)\\{10\\}… " text))
-    (should (string-search " a-rather-long-branch-name  +1 " text))
+    (should (string-prefix-p "│││││││\uF5EE  A subject" text))
+    (should (string-search "a-rather-long-branch-name  +1" text))
     (should-not (string-search "v1.0.0" text))
-    (should (>= (- 80 (string-width (substring text 0 (string-search subject text)))) vc-log-graph--subject-room))
-    ;; A chip too long for the room is cut inside its box.
+    (should (<= (string-width text) 80))
     (let* ((one (plist-put (copy-sequence record) :refs '((branch . "agent/a-branch-with-a-long-name"))))
            (text (aref (vc-log-graph-row 0 one 0 60) 2))
-           (cut (string-search "…" text 16)))
-      (should cut)
-      ;; Its name, the ellipsis and the space after it are on one box.
-      (let ((box (get-text-property (string-search "agent/" text) 'romacs-block text)))
-        (should box)
-        (should (eq box (get-text-property cut 'romacs-block text)))
-        (should (eq box (get-text-property (1+ cut) 'romacs-block text)))
-        (should-not (get-text-property (+ cut 2) 'romacs-block text)))
+           (cut (string-search "…" text (string-search "agent/" text)))
+           (box (get-text-property (string-search "agent/" text) 'romacs-block text)))
+      (should box)
+      (should (eq box (get-text-property cut 'romacs-block text)))
+      (should (eq box (get-text-property (1+ cut) 'romacs-block text)))
       (should-not (string-search "+1" text)))
-    ;; Nothing fits beside a long graph in a cell this narrow: only the count.
-    (should (string-search "… +2 A subject" (aref (vc-log-graph-row 0 record 0 48) 2))))
-  ;; Unbounded, nothing is cut.
-  (let ((text (aref (vc-log-graph-row 0 (list :graph "*" :id "c" :short "c" :time 0 :refs '((tag . "v1")) :subject "s") 0) 2)))
-    (should (string-search "v1" text))))
+    (should (string-suffix-p " +1" (aref (vc-log-graph-row 0 record 0 48) 2)))
+    (should (string-suffix-p " +2" (aref (vc-log-graph-row 0 record 0 42) 2)))))
+
+(ert-deftest vc-log-graph-refs-respect-disabled-icons ()
+  (dolist (romacs-icons-ascii '(t nil))
+    (let ((romacs-icons-mode t) (romacs-icons-surfaces '(dired)))
+      (should (equal (vc-ref-tag-words 'head "HEAD") "HEAD"))
+      (should (equal (vc-ref-tag-words 'branch "topic") "topic"))
+      (should (equal (vc-ref-tag-words 'current "beta") "* beta")))))
+
+(ert-deftest vc-log-graph-trunk-pair-before-topics ()
+  (let ((tags (vc-ref-tag-fit '((branch . "topic") (branch . "beta") (head . "HEAD")
+                                (remote . "origin/beta")) nil "beta")))
+    (should (< (string-search "HEAD" tags) (string-search "beta" tags)
+               (string-search "origin/beta" tags) (string-search "topic" tags)))))
 
 (ert-deftest vc-log-graph-rows-are-printed-natively ()
   "Printed in Lisp, a row costs ten times as much."
   (with-temp-buffer
-    (let ((row (vc-log-graph-row 0 '(:graph "*" :id "c" :short "c" :refs ((branch . "b")) :author "a" :time 0 :subject "s") 7200 60)))
+    (let ((row (vc-log-graph-row 0 '(:graph [16] :id "c" :short "c" :refs ((branch . "b")) :author "a" :time 0 :subject "s") 7200 60)))
       (setq romacs-list-rows--source (romacs-rows-sequence (vector row))
             romacs-list-rows--printed (romacs-list-rows--spec (vc-log-graph--columns 7) 90))
       (cl-letf (((symbol-function 'romacs-list-rows--line) (lambda (_row) (ert-fail "Printed in Lisp"))))
@@ -148,9 +131,9 @@
         (tag (symbol-function 'vc-ref-tag)) (made 0))
     (cl-letf (((symbol-function 'vc-ref-tag) (lambda (&rest args) (cl-incf made) (apply tag args))))
       (cl-flet ((shown (text) (seq-count (lambda (word) (string-prefix-p "topic-" word)) (split-string text))))
-        (let ((text (aref (vc-log-graph-row 0 (list :graph "*" :id "c" :short "c" :time 0 :refs refs :subject "s") 0 60) 2)))
+        (let ((text (aref (vc-log-graph-row 0 (list :graph [16] :id "c" :short "c" :time 0 :refs refs :subject "s") 0 60) 2)))
           (should (> (shown text) 1))
-          (should (string-match "\\+\\([0-9]+\\) s\\'" text))
+          (should (string-match "\\+\\([0-9]+\\)\\'" text))
           (should (= (+ (string-to-number (match-string 1 text)) (shown text)) 200))
           (should (< made 10)))
         ;; With room for all of them, all of them.
@@ -160,13 +143,12 @@
 
 (defun vc-log-graph-tests--line (i)
   "A commit line I, as the tests' parser reads it."
-  (format "c%d|s%d|author%d" i i (% i 3)))
+  (list (format "c%d" i) nil (format "s%d" i) (format "author%d" (% i 3))))
 
 (defun vc-log-graph-tests--parse (line)
-  "LINE of the tests as a record: id, subject, author; `|' alone for graph."
-  (if (equal line "|") (list :graph "|")
-    (pcase-let ((`(,id ,subject ,author) (split-string line "|")))
-      (list :graph "*" :id id :short id :subject subject :author author :time 0 :parents nil))))
+  "Decode one test entry."
+  (pcase-let ((`(,id ,parents ,subject ,author) line))
+    (list :id id :short id :subject subject :author author :time 0 :parents parents)))
 
 (defun vc-log-graph-tests--feed ()
   "A feed of the tests' lines."
@@ -178,16 +160,32 @@
     (mapcar (lambda (i) (aref (elt rows (+ start i)) 0))
             (number-sequence 0 (1- (or (plist-get page :n) (length rows)))))))
 
+(ert-deftest vc-log-graph-refreshes-cached-icons-without-restarting-git ()
+  (with-temp-buffer
+    (vc-log-graph-mode)
+    (let ((romacs-icons-ascii nil)
+          (romacs-icons-mode t)
+          (vc-log-graph--feed (vc-log-graph-tests--feed)))
+      (vc-log-graph--feed-add vc-log-graph--feed '(("a" ("b") "fix: subject" "author")))
+      (vc-log-graph--feed-end vc-log-graph--feed nil)
+      (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
+      (should (string-search "\uF5F6" (buffer-string)))
+      (setq romacs-icons-ascii t)
+      (run-hooks 'romacs-icons-refresh-hook)
+      (should (string-search "*" (buffer-string)))
+      (should-not (string-search "\uF5F6" (buffer-string)))
+      (should (equal (vc-log-graph--commit-at-point) "a")))))
+
 (ert-deftest vc-log-graph-feed-lands-pages-as-lines-come ()
   (let* ((feed (vc-log-graph-tests--feed))
          (source (vc-log-graph-source feed))
          (landed nil)
          (ticket (romacs-rows-ask source nil 'first 3 (lambda (page) (push page landed)))))
     (should-not (romacs-rows-page-p ticket))
-    (vc-log-graph--feed-add feed (list (vc-log-graph-tests--line 0) "|"))
+    (vc-log-graph--feed-add feed (list (vc-log-graph-tests--line 0) (vc-log-graph-tests--line 1)))
     (vc-log-graph--feed-land feed)
     (should (= (length landed) 1))
-    (should (equal (vc-log-graph-tests--ids (car landed)) '("c0" 1)))
+    (should (equal (vc-log-graph-tests--ids (car landed)) '("c0" "c1")))
     (should (plist-get (car landed) :more))
     ;; Asked past what came, it waits again.
     (should-not (romacs-rows-page-p (romacs-rows-ask source nil '(after nil . 1) 3 (lambda (page) (push page landed)))))
@@ -232,10 +230,9 @@
 
 (ert-deftest vc-log-graph-id-width-is-the-first-commits ()
   (let ((feed (vc-log-graph-tests--feed)))
-    (vc-log-graph--feed-add feed '("|"))
     (should-not (vc-log-graph--id-width feed 0))
     (vc-log-graph--feed-add feed (list (vc-log-graph-tests--line 123456789)))
-    (should (= (vc-log-graph--id-width feed 1) 10))))
+    (should (= (vc-log-graph--id-width feed 0) 10))))
 
 (ert-deftest vc-log-graph-feed-ends-empty ()
   (let* ((feed (vc-log-graph-tests--feed)) (landed :none))
@@ -294,7 +291,7 @@
 
 (ert-deftest vc-log-graph-filter-matches-subject-author-and-id ()
   (let ((feed (vc-log-graph-tests--feed)))
-    (vc-log-graph--feed-add feed (append (mapcar #'vc-log-graph-tests--line (number-sequence 0 29)) '("|")))
+    (vc-log-graph--feed-add feed (mapcar #'vc-log-graph-tests--line (number-sequence 0 29)))
     (vc-log-graph--feed-end feed nil)
     (let ((source (vc-log-graph-source feed))
           ;; Too narrow to show the author, which matches all the same.
@@ -368,8 +365,7 @@ configured only there."
         (pcase-let ((`(,records ,error) (vc-log-graph-tests--records root nil)))
           (should-not error)
           (should (equal (vc-log-graph-tests--subjects records) '("merge feat" "feature one" "trunk two" "trunk one")))
-          ;; Lines of graph alone come between the merge and its parents.
-          (should (seq-some (lambda (r) (null (plist-get r :id))) records))
+          (should (= (length records) 4))
           (let ((top (car records)))
             (should (equal (plist-get top :id) merge))
             (should (equal (car (plist-get top :parents)) trunk))
@@ -467,7 +463,10 @@ TARGET) once its files are listed, and the files."
                   (accept-process-output nil 0.02))
                 (should (derived-mode-p 'vc-commit-mode))
                 (should (string-match-p "second commit" (buffer-string)))
-                (should (string-match-p "b.txt" (buffer-string))))
+                (should (string-match-p "b.txt" (buffer-string)))
+                (goto-char (point-min))
+                (search-forward "Parent  ")
+                (should (equal (button-get (point) 'button-data) first)))
             (when (buffer-live-p inspector) (kill-buffer inspector))))
         (vc-log-graph-tests--commit root "c.txt" "c\n" "third commit")
         (vc-log-graph-refresh)
@@ -544,14 +543,12 @@ TARGET) once its files are listed, and the files."
           (vc-log-graph-tests--goto "merge feat")
           (should (equal (vc-log-graph-tests--opened #'vc-log-graph-show-commit)
                          (list (list root trunk merge) '("b.txt"))))
-          ;; A line of graph alone is no commit, and no place to stop.
           (goto-char (point-min))
-          (romacs-list-next 1)
-          (should (stringp (plist-get (romacs-list-row) :id)))
-          (goto-char (point-min))
-          (while (and (not (eobp)) (stringp (plist-get (romacs-list-row) :id))) (forward-line 1))
-          (should (integerp (plist-get (romacs-list-row) :id)))
-          (should-error (vc-log-graph-show-commit) :type 'user-error))
+          (dotimes (index 4)
+            (should (stringp (plist-get (romacs-list-row) :id)))
+            (should (= index (aref (vc-log-graph--commit) 5)))
+            (forward-line 1))
+          (should (eobp)))
         (vc-log-graph-tests--in-log (save-window-excursion (vc-log-graph-repository t))
           (should (equal vc-log-graph--scope '(:all t)))
           (should (string-match-p "feature one" (buffer-string))))))))

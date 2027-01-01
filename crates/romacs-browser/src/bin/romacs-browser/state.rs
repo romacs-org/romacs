@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::Write;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use arc_swap::ArcSwap;
 use cef::{Browser, Registration, RequestContext};
@@ -61,8 +61,7 @@ pub struct Page {
     pub video: crate::video::Documents,
     /// The session hid it.
     pub hidden: bool,
-    /// The mouse buttons down on the page, as CEF's event flags.
-    pub buttons: u32,
+    pub pointer: crate::pointer::Pointer,
     /// Current main-frame host, shared lock-free with `TID_IO`.
     pub host: Arc<ArcSwap<String>>,
     /// Subresources blocked during the current document load.
@@ -88,7 +87,7 @@ impl Page {
     pub fn new(life: Life, url: String, loads: Loads, viewport: Viewport, hidden: bool, host: Arc<ArcSwap<String>>, blocked_count: Arc<AtomicU64>) -> Self {
         Page {
             browser: None, viewport, state: PageState { url, loading: true, ..PageState::default() }, dirty: true, observer: None,
-            loads, hold: Hold::default(), video: crate::video::Documents::default(), hidden, buttons: 0, host, blocked_count, cosmetics: PageCosmetics::default(),
+            loads, hold: Hold::default(), video: crate::video::Documents::default(), hidden, pointer: crate::pointer::Pointer::default(), host, blocked_count, cosmetics: PageCosmetics::default(),
             life, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), oversized: HashSet::new(),
         }
     }
@@ -98,6 +97,20 @@ impl Page {
         let before = self.state.clone();
         change(&mut self.state);
         self.dirty |= self.state != before;
+    }
+
+    /// A new main-frame document started at URL on HOST.
+    pub fn start_document(&mut self, url: &str, host: String) -> u64 {
+        self.loads.started(url);
+        self.blocked_count.store(0, Ordering::Relaxed);
+        self.host.store(Arc::new(host));
+        self.pointer.focused = None;
+        // Nor is a button down on it.
+        self.pointer.buttons = 0;
+        self.update(|state| state.editable_focus = false);
+        self.video.current += 1;
+        self.dirty = true;
+        self.video.current
     }
 
     /// The address became URL: the end that makes, if any.
@@ -139,8 +152,7 @@ pub struct Helper {
     /// Why the last configuration the session sent it was refused.
     pub config_error: Option<String>,
     next_call: i32,
-    /// The last prompt id given: ids are the helper's, never reused.
-    pub next_prompt: u64,
+    last_interaction: u64,
     /// The downloads under way (`downloads.rs`).
     pub downloads: romacs_browser::downloads::Downloads<Rc<cef::DownloadItemCallback>>,
     /// A flush of dirty pages is posted and not yet run.
@@ -168,7 +180,7 @@ pub fn install(control: Sender, diagnostics: File, frames: Option<Frames>) {
         blocker: Arc::new(Blocker::new(Arc::new(crate::adblock_cef::post_reprepare_all))),
         config_error: None,
         next_call: 0,
-        next_prompt: 0,
+        last_interaction: 0,
         downloads: romacs_browser::downloads::Downloads::default(),
         flush_posted: false,
         ending: false,
@@ -196,6 +208,12 @@ pub enum Painting {
 }
 
 impl Helper {
+    /// Fresh across all pages, including after a prompt or menu is gone.
+    pub fn next_interaction(&mut self) -> u64 {
+        self.last_interaction += 1;
+        self.last_interaction
+    }
+
     pub fn diagnostic(&self, message: std::fmt::Arguments<'_>) {
         let _ = writeln!(&self.diagnostics, "{message}");
     }
@@ -233,13 +251,18 @@ impl Helper {
         self.next_call
     }
 
-    /// Push PAGE's state if it changed.
+    /// Push PAGE's state if it changed, sending any new document counter first.
     pub fn flush_page(&mut self, page: u64) {
         let Some(entry) = self.pages.get_mut(&page).filter(|entry| entry.dirty) else { return };
         entry.dirty = false;
+        let document = (entry.video.current != entry.video.sent).then_some(entry.video.current);
         let navigation = Push::Navigation { page, count: entry.loads.navigations, error: entry.loads.error.clone() };
         let push = Push::State { page, state: entry.state.clone() };
         self.push(&navigation);
+        if let Some(document) = document && self.send(&Push::Document { page, document }).is_ok()
+            && let Some(entry) = self.pages.get_mut(&page) {
+            entry.video.sent = document;
+        }
         self.push(&push);
     }
 
@@ -307,8 +330,8 @@ impl Helper {
     /// The buttons down on PAGE before ACTION, now updated to after it.
     pub fn buttons(&mut self, page: u64, action: romacs_browser_proto::Mouse) -> u32 {
         self.pages.get_mut(&page).map_or(0, |entry| {
-            let held = entry.buttons;
-            entry.buttons = crate::pointer::held_after(held, action);
+            let held = entry.pointer.buttons;
+            entry.pointer.buttons = crate::pointer::held_after(held, action);
             held
         })
     }

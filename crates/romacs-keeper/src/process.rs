@@ -5,6 +5,8 @@
 //! the two apart: whoever records a pid keeps [`start`] beside it, and
 //! whoever reads the record asks [`alive`] with both.
 
+pub use crate::sys::{PidfdTarget, kill, pidfd_send_signal};
+
 /// PID's state letter, as `ps` gives it, and its start: on Linux in clock
 /// ticks since boot, on macOS in microseconds since the epoch. `None` when
 /// no process has that pid. Only a start read here compares with another.

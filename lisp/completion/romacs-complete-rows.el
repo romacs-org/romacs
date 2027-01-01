@@ -194,7 +194,7 @@ With KEEP-OFFER, lose a choice that scrolls away instead of choosing another."
   "ROWS, each (CANDIDATE PREFIX SUFFIX), with each candidate's icon before
 its prefix, where its category has icons (`romacs-icons-for-completion').
 While nerd-icons-completion's mode is on, that package's show instead."
-  (if (or (not (romacs-icons-p 'completion)) (bound-and-true-p nerd-icons-completion-mode))
+  (if (or (not (romacs-icons-show-p 'completion)) (bound-and-true-p nerd-icons-completion-mode))
       rows
     (mapcar (lambda (row)
               (if-let* ((icon (romacs-icons-for-completion category (car row))))
@@ -250,6 +250,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
   (when (or (text-property-not-all 0 (length str) 'display nil str)
             (text-property-not-all 0 (length str) 'invisible nil str))
     (setq str (romacs-complete--expand-display str)))
+  (setq str (romacs-mask-url-passwords str))
   (if (or (string-search "\n" str) (string-search "\r" str) (string-search "\t" str))
       (replace-regexp-in-string "[\n\r\t]+" " " str)
     str))
@@ -297,7 +298,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
     (romacs-complete--remove-face 0 (length title) 'completions-first-difference title))
   (setq title (substring title))
   (add-face-text-property 0 (length title) 'romacs-complete-group-title t title)
-  (format romacs-complete-group-format title))
+  (format romacs-complete-group-format (romacs-mask-url-passwords title)))
 
 (defun romacs-complete--key-mark (row width hint)
   "Right-align HINT after ROW if it fits within WIDTH."
@@ -343,7 +344,7 @@ Measure all NAMES but only the display text and prefixes in visible ROWS."
      ((eq kind 'file)
       (romacs-complete--file-text name (max 1 (/ width 2) (- width (string-width suffix)))))
      ;; Allow at least sixteen columns for a command.  A key alone needs no column.
-     ((and (eq kind 'command) (>= (- column start 2) 16)
+     ((and (memq kind '(command library-item)) (>= (- column start 2) 16)
            (not (string-empty-p suffix)) (not (eq (get-text-property 0 'face suffix) 'romacs-popup-key)))
       (romacs-complete--middle name (- column start 2)))
      (t (romacs-complete--middle name width)))))
@@ -355,7 +356,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
   (let ((truncate-string-ellipsis "…") (room (- width (or indent 0))))
     ;; A kill can have a display string on each newline.
     (when (string-search "\n" cand)
-      (setq cand (romacs-complete--truncate-multiline cand width)))
+      (setq cand (romacs-complete--truncate-multiline (romacs-mask-url-passwords cand) width)))
     (setq cand (romacs-complete--display-string cand)
           prefix (romacs-complete--display-string (or prefix ""))
           suffix (romacs-complete--display-string (or suffix "")))
@@ -368,7 +369,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
       ;; Let a note extend into free space, unless the name itself filled its row.
       (let ((used (string-width cand)))
         (when (and gutter (< used room)) (setq room (+ room gutter)))
-        (setq suffix (romacs-complete--note suffix column used room (eq kind 'command)))))
+        (setq suffix (romacs-complete--note suffix column used room (memq kind '(command library-item))))))
     (setq cand (concat cand suffix))
     (when (and (eq kind 'file) (or (not (string-empty-p suffix)) (string-search "/" cand)))
       (setq cand (romacs-complete--cut cand room)))
@@ -377,7 +378,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
     (when (and hint (= index (max 0 selected)))
       (setq cand (concat cand (romacs-complete--key-mark cand width hint))))
     (setq cand (concat cand "\n"))
-    (when (or (eql index selected) (and (= index 0) indent (eql selected -1)))
+    (when (or (eql index selected) (and (= index 0) hint (eql selected -1)))
       ;; On a box in a field: the ground of its text would reach over the room there.
       ;; Fields outline a choice.  Cards and panels fill the selected line.
       (if (and indent hint)
@@ -390,7 +391,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
 (defun romacs-complete--prepare-rows (start count &optional titles)
   "Decorate the candidates fitting COUNT lines from START in the source.
 TITLES gives the group of each candidate.  Repeat the top heading.
-Return the row kind (file, command or nil) followed by the rows."
+Return the row kind (file, command, library-item or nil) followed by the rows."
   (pcase-let* ((first start)
                (capacity (if titles (romacs-complete--capacity titles count start 1) count))
                (`(,category ,group ,affixes) (romacs-complete--visible-candidates start capacity))
@@ -409,7 +410,7 @@ Return the row kind (file, command or nil) followed by the rows."
     ;; A heading and its first candidate move together.
     (when (and titles (or (< start romacs-complete--total) (> first 0)))
       (dotimes (_ (- count (length rows))) (push "\n" rows)))
-    (cons (pcase category ((or 'file 'project-file) 'file) ('command 'command)) (nreverse rows))))
+    (cons (pcase category ((or 'file 'project-file) 'file) ('command 'command) ('library-item 'library-item)) (nreverse rows))))
 
 (defun romacs-complete--heading (line width indent)
   "Fit a heading LINE inside WIDTH with the candidates’ INDENT."
@@ -423,7 +424,7 @@ Return the row kind (file, command or nil) followed by the rows."
   (let ((column (romacs-complete--cached-column width)))
     (when (and (not column) (not (eq (car prepared) 'file)) (seq-some #'consp (cdr prepared)))
       ;; Command names keep their half of the panel as the matches narrow.
-      (setq column (if (and names (eq (car prepared) 'command))
+      (setq column (if (or (eq (car prepared) 'library-item) (and names (eq (car prepared) 'command)))
                        (/ width 2)
                      (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100))))
             romacs-complete--note-column (cons width column)))
@@ -439,7 +440,10 @@ Above the last line, notes can use the GUTTER reserved for the count.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
          (kind (car prepared))
-         (column (unless (eq kind 'file) (min (/ width 2) (or column (romacs-complete--column rows)))))
+         (column (pcase kind
+                   ('file nil)
+                   ('library-item (max (/ width 2) (- width 21)))
+                   (_ (min (/ width 2) (or column (romacs-complete--column rows))))))
          (current (or (if (natnump selected)
                           (cl-position selected rows :key #'car-safe)
                         (cl-position-if #'consp rows)) 0))

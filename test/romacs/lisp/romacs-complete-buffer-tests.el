@@ -5,6 +5,7 @@
 (require 'cl-lib)
 (require 'romacs-complete)
 (require 'romacs-fzf)
+(require 'romacs-theme-test-support)
 
 (defun romacs-complete-buffer-tests--contrast (surface faces)
   "Check the actual row remappings FACES on SURFACE."
@@ -33,8 +34,9 @@
     (dolist (face '(default romacs-list-row))
       (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
 
-(defun romacs-complete-buffer-tests--overlay (row text words)
-  "Each of WORDS in TEXT must keep its own ink under ROW and read on both grounds."
+(defun romacs-complete-buffer-tests--overlay (row text words &optional least)
+  "Each of WORDS in TEXT must keep its own ink under ROW and read on both
+grounds, at LEAST, or 4.5:1."
   (dolist (word words)
     (let* ((face (get-text-property (string-search word text) 'face text))
            (plain (face-attributes-as-vector (list face 'default)))
@@ -42,22 +44,50 @@
            (ink (aref plain 9)))
       (ert-info ((format "%s on %s" word row))
         (should (equal (aref selected 9) ink))
-        (should (>= (romacs-color-contrast ink (aref selected 10)) 4.5))
-        (should (>= (romacs-color-contrast ink (face-background 'romacs-popup nil t)) 4.5))))))
+        (should (>= (romacs-color-contrast ink (aref selected 10)) (or least 4.5)))
+        (should (>= (romacs-color-contrast ink (face-background 'romacs-popup nil t)) (or least 4.5)))))))
 
-(defun romacs-complete-buffer-tests--selected ()
-  "Each view using the selected row's fill needs readable text."
+(defun romacs-complete-buffer-tests--selected (theme)
+  "Each view using the selected row's fill needs readable text in THEME."
   (dolist (face '(calendar-selected romacs-attach-selected romacs-search-selected romacs-complete-current))
     (let ((ink (or (face-foreground face nil t) (face-foreground 'default nil t))))
       (ert-info ((symbol-name face))
         (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
   (let ((question '(("Which?" :multi t :options ("First" "Second") :notes (("First" . "Note")))))
-        (item (romacs-click-menu--row :kind 'item :enabled t :label "Open" :keys "C-o")))
+        (item (romacs-click-menu--row :kind 'item :enabled t :label "Open" :keys "C-o"))
+        (kill (romacs-click-menu--item "Kill" 'ibuffer-do-delete '(kill) nil)))
     (romacs-complete-buffer-tests--overlay
      'romacs-agent-ask-row (romacs-agent-ask-text "Ask" question '((0 "First")))
      '("First" "Second" "1" "Note" "Other" "Send"))
-    (romacs-complete-buffer-tests--overlay
-     'romacs-click-menu-row (car (romacs-click-menu--text (list item) 60)) '("Open" "C-o"))))
+    (let ((text (car (romacs-click-menu--text (list item kill) 60))))
+      (romacs-complete-buffer-tests--overlay 'romacs-click-menu-row text '("Open" "C-o"))
+      (romacs-complete-buffer-tests--overlay 'romacs-click-menu-row text '("Kill") (romacs-theme-test-danger-least theme))
+      (cl-flet ((ink (word) (face-foreground (get-text-property (string-search word text) 'face text) nil t)))
+        (should-not (romacs-color-alike-p (ink "Open") (ink "Kill")))))))
+
+(ert-deftest romacs-complete-play-only-the-selected-preview ()
+  (save-window-excursion
+    (let ((romacs-complete--preview-window (split-window-below))
+          (romacs-complete--preview-state nil) (romacs-complete--preview-timer nil)
+          (romacs-complete--provider #'romacs-complete-preview-file)
+          (romacs-complete--input '("a" . 1)) (romacs-complete--index 0)
+          (romacs-complete--candidates ["a.mp3" "b.mp3"])
+          (display (generate-new-buffer romacs-complete--preview-buffer)) played)
+      (set-window-buffer romacs-complete--preview-window display)
+      ;; SMELL(test-stub): record the requested file without launching an audio player.
+      (cl-letf (((symbol-function 'romacs-media-preview--start)
+                 (lambda (ov) (push (overlay-get ov 'romacs-media-file) played))))
+        (unwind-protect
+            (progn
+              (romacs-complete--preview nil)
+              (romacs-complete--preview-draw romacs-complete--preview-state '(media "a.mp3" 80 10))
+              (romacs-complete-play-preview)
+              (setq romacs-complete--index 1)
+              (romacs-complete--preview nil)
+              (should-error (romacs-complete-play-preview) :type 'user-error)
+              (should (equal played '("a.mp3"))))
+          (romacs-complete--preview-stop)
+          (kill-buffer display))))))
 
 (ert-deftest romacs-complete-group-contrast ()
   (require 'romacs-agent-ask)
@@ -83,7 +113,7 @@
                                                (face-background 'romacs-layer-glass nil t)) 4.5))
             (should (>= (romacs-color-contrast (face-foreground drawer nil t)
                                                (face-background 'romacs-popup-drawer-header nil t)) 4.5))
-            (romacs-complete-buffer-tests--selected)
+            (romacs-complete-buffer-tests--selected (car row))
             (romacs-complete-buffer-tests--match)
             (romacs-complete-buffer-tests--contrast 'romacs-layer-glass faces)
             (romacs-complete-buffer-tests--contrast 'romacs-complete-current faces))
@@ -437,10 +467,14 @@
 ;; SMELL(phantom-stub): an autoload of a command that is not there is what it describes
 (ert-deftest romacs-complete-autoload-note ()
   (cl-letf (((symbol-function 'romacs-test-command)
-             '(autoload "no-such-command" "Read \\[goto-char] here.\nMore." t)))
+             '(autoload "no-such-command" "Read \\[goto-char] here.\nMore about (fn X).\n\n(fn ARG)" t))
+            ((symbol-function 'minibuffer-selected-window) #'selected-window))
     (let ((note (caddar (read-extended-command--affixation '("romacs-test-command")))))
       (should (string-search (substitute-command-keys "Read \\[goto-char] here.") note))
-      (should-not (string-search "More." note))
+      (should-not (string-search "More about" note))
+      (let (text)
+        (romacs-complete--command-preview "romacs-test-command" 60 12 (lambda (s) (setq text s)))
+        (should (string-suffix-p "More about (fn X)." text)))
       (should (autoloadp (symbol-function 'romacs-test-command))))))
 
 (ert-deftest romacs-complete-command-name-order ()
@@ -566,7 +600,8 @@
     (switch-to-buffer (current-buffer))
     (use-local-map (make-sparse-keymap))
     (local-set-key (kbd "C-c C-g") #'goto-char)
-    (let* ((romacs-complete--candidates ["goto-char" "forward-char" "find-file"])
+    (let* ((romacs-icons-mode nil)
+           (romacs-complete--candidates ["goto-char" "forward-char" "find-file"])
            (romacs-complete--total 3)
            (completion-extra-properties '(:category command :affixation-function read-extended-command--affixation))
            (rows (romacs-complete--prepare-rows 0 2))

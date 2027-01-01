@@ -1581,7 +1581,6 @@ probably because we were called from there."
   (when (bookmark-time-to-save-p)
     (bookmark-save)))
 
-
 ;;;###autoload
 (defun bookmark-delete-all (&optional no-confirm)
   "Permanently delete all bookmarks.
@@ -1596,7 +1595,7 @@ confirmation."
   ;; is quite different, by contrast: the user got to this point by a
   ;; sequence of keystrokes unlikely to be typed by chance.
   (when (or no-confirm
-            (yes-or-no-p "Permanently delete all bookmarks? "))
+            (yes-or-no-p (romacs-icons-question 'delete "Permanently delete all bookmarks? ")))
     (bookmark-maybe-load-default-file)
     (dolist (bm bookmark-alist)
       (bookmark--remove-fringe-mark bm))
@@ -1606,7 +1605,6 @@ confirmation."
     (bookmark-bmenu-surreptitiously-rebuild-list)
     (when (bookmark-time-to-save-p)
       (bookmark-save))))
-
 
 (defun bookmark-time-to-save-p (&optional final-time)
   "Return t if it is time to save bookmarks to disk, nil otherwise.
@@ -1968,7 +1966,7 @@ The words are no text of the buffer, so no command takes them for a row."
     (unless (equal (mapcar #'car format) (mapcar #'car tabulated-list-format))
       (setq tabulated-list-format format))
     (dolist (full-record (bookmark-maybe-sort-alist))
-      (let* ((name       (bookmark-name-from-full-record full-record))
+      (let* ((name       (romacs-mask-url-passwords (bookmark-name-from-full-record full-record)))
              (type       (bookmark-type-from-full-record full-record))
              (annotation (bookmark-get-annotation full-record))
              (location   (bookmark-location full-record)))
@@ -1985,7 +1983,7 @@ The words are no text of the buffer, so no command takes them for a row."
                     name)
                  ,@(if typed (list (or type "")))
                  ,@(if bookmark-bmenu-toggle-filenames
-                       (list (path-fit-text location)))])
+                       (list (path-fit-text (romacs-mask-url-passwords location))))])
               entries)))
     ;; The value of `bookmark-sort-flag' might have changed since the
     ;; last time the buffer contents were generated, so re-check it.
@@ -2470,7 +2468,7 @@ If `bookmark-menu-confirm-deletion' is non-nil, prompt for
 confirmation first."
   (interactive nil bookmark-bmenu-mode)
   (if (and bookmark-menu-confirm-deletion
-           (not (yes-or-no-p "Delete selected bookmarks? ")))
+           (not (yes-or-no-p (romacs-icons-question 'delete "Delete selected bookmarks? "))))
       (message "Bookmarks not deleted.")
     (let ((reporter (make-progress-reporter "Deleting bookmarks..."))
           (o-point  (point))

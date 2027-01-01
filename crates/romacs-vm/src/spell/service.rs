@@ -33,8 +33,19 @@ pub struct Checked {
 // CELL(Plain): spell check answer slot holding plain character ranges, no Lisp value
 pub type SpellAnswer = Arc<Mutex<Option<Checked>>>;
 
-fn put(answer: &SpellAnswer, checked: Checked) {
-    if let Ok(mut slot) = answer.lock() { *slot = Some(checked); }
+/// An answer a check owes its slot, put there when this is dropped: one
+/// dropped unserved, as when the thread ends with it queued, flags nothing,
+/// so no text waits for ever.
+struct Owed {
+    // CELL(Plain): spell check answer slot, no Lisp value
+    slot: SpellAnswer,
+    checked: Checked,
+}
+
+impl Drop for Owed {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.slot.lock() { *slot = Some(std::mem::take(&mut self.checked)); }
+    }
 }
 
 /// The answer in ANSWER, if it arrived.
@@ -43,9 +54,10 @@ pub fn take(answer: &SpellAnswer) -> Option<Checked> {
     answer.lock().ok().and_then(|mut slot| slot.take())
 }
 
-// CELL(Plain): worker request carrying a SpellAnswer slot, no Lisp value
 enum Request {
-    Check { job: Job, answer: SpellAnswer, wake: Option<Wake> },
+    /// OWED before WAKE: dropped unserved, the slot is filled before the
+    /// receiver of an `arrival` disconnects.
+    Check { job: Job, owed: Owed, wake: Option<Wake> },
     Suggest { languages: Vec<Language>, word: String, reply: Sender<Vec<String>> },
     Accept { word: String },
 }
@@ -86,14 +98,13 @@ impl Worker {
 
     fn serve(&mut self, request: Request) {
         match request {
-            Request::Check { job, answer, wake } => {
-                // A check always answers, so no text waits for ever: a
-                // panic in a dictionary answers with nothing flagged.
-                let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Request::Check { job, mut owed, wake } => {
+                // A panic in a dictionary answers with nothing flagged.
+                owed.checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let (dicts, problems) = self.dictionaries(&job.languages);
                     Checked { errors: job.spans.iter().map(|text| misspelled(&dicts, text)).collect(), problems }
                 })).unwrap_or_default();
-                put(&answer, checked);
+                drop(owed);
                 if let Some(wake) = wake { wake(); }
             }
             Request::Suggest { languages, word, reply } => {
@@ -134,9 +145,22 @@ fn requests() -> &'static Sender<Request> {
 #[must_use]
 pub fn check(job: Job, wake: Option<Wake>) -> SpellAnswer {
     let answer = SpellAnswer::default();
-    let request = Request::Check { job, answer: answer.clone(), wake };
-    if requests().send(request).is_err() { put(&answer, Checked::default()); }
+    let owed = Owed { slot: answer.clone(), checked: Checked::default() };
+    let _ = requests().send(Request::Check { job, owed, wake });
     answer
+}
+
+/// A wake for a check its caller waits for. It tells the receiver, then
+/// calls NEXT, even if the caller quit its wait and dropped the receiver.
+/// With the thread gone it disconnects, the answer in its slot all the same.
+#[must_use]
+pub fn arrival(next: Option<Wake>) -> (Wake, Receiver<()>) {
+    let (told, arrived) = mpsc::channel();
+    let wake = Arc::new(move || {
+        let _ = told.send(());
+        if let Some(next) = &next { next(); }
+    });
+    (wake, arrived)
 }
 
 /// Suggestions for WORD from LANGUAGES, computed on the thread.
@@ -176,11 +200,12 @@ mod tests {
         Language { name: "t".into(), aff: dir.join("t.aff"), dic: dir.join("t.dic"), personal: Some(dir.join("personal")) }
     }
 
-    fn wait(answer: &SpellAnswer) -> Checked {
-        loop {
-            if let Some(checked) = take(answer) { return checked; }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+    /// JOB's answer, in its slot by the time its arrival is told.
+    fn checked(job: Job) -> Checked {
+        let (wake, arrived) = arrival(None);
+        let answer = check(job, Some(wake));
+        arrived.recv().expect("told");
+        take(&answer).expect("answered")
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -194,20 +219,58 @@ mod tests {
         let dir = scratch("thread");
         let language = fixture(&dir);
         let job = |text: &str| Job { languages: vec![language.clone()], spans: vec![text.into()] };
-        let answer = wait(&check(job("hello Romacs wrld zork"), None));
+        let answer = checked(job("hello Romacs wrld zork"));
         assert_eq!(answer.errors, [vec![13..17, 18..22]]);
         accept("zork".into());
-        let answer = wait(&check(job("zork worlds"), None));
+        let answer = checked(job("zork worlds"));
         assert_eq!(answer.errors, [Vec::<Range<usize>>::new()]);
         let first = suggestions(vec![language], "helo".into()).recv().expect("suggestions");
         assert_eq!(first.first().map(String::as_str), Some("hello"));
         std::fs::remove_dir_all(dir).expect("cleanup");
     }
 
+    /// A check of nothing, and the slot its answer goes to.
+    fn request(wake: Wake) -> (Request, SpellAnswer) {
+        let slot = SpellAnswer::default();
+        let owed = Owed { slot: slot.clone(), checked: Checked::default() };
+        (Request::Check { job: Job { languages: Vec::new(), spans: Vec::new() }, owed, wake: Some(wake) }, slot)
+    }
+
+    /// A caller told of an arrival reads the slot at once, and one that
+    /// quit its wait leaves the answer to the loop, which must still wake.
+    #[test]
+    fn an_arrival_follows_its_answer_and_wakes_the_loop_with_no_one_waiting() {
+        let slot = Arc::new(OnceLock::<SpellAnswer>::new());
+        let (looked, found) = mpsc::channel();
+        let (wake, arrived) = arrival(Some(Arc::new({
+            let slot = slot.clone();
+            move || { let _ = looked.send(slot.get().and_then(take).is_some()); }
+        })));
+        drop(arrived);
+        let (request, answer) = request(wake);
+        slot.set(answer).expect("unset");
+        Worker::default().serve(request);
+        assert_eq!(found.try_recv(), Ok(true));
+    }
+
+    /// A check queued when the thread ends ends its caller's wait, and its
+    /// text has no check out, so later frames check it again.
+    #[test]
+    fn a_check_dropped_unserved_leaves_no_text_waiting() {
+        let (wake, arrived) = arrival(None);
+        let (request, slot) = request(wake);
+        let mut text = crate::spell::SpellText::default();
+        text.out = Some((text.marks.begin(&[]), slot));
+        drop(request);
+        assert_eq!(arrived.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        text.land();
+        assert!(!text.out());
+    }
+
     #[test]
     fn a_missing_language_is_a_problem_not_a_flag() {
         let missing = Language { name: "xx".into(), aff: "/nonexistent/xx.aff".into(), dic: "/nonexistent/xx.dic".into(), personal: None };
-        let answer = wait(&check(Job { languages: vec![missing], spans: vec!["anything".into()] }, None));
+        let answer = checked(Job { languages: vec![missing], spans: vec!["anything".into()] });
         assert_eq!(answer.errors, [Vec::<Range<usize>>::new()]);
         assert_eq!(answer.problems.len(), 1);
     }

@@ -1,4 +1,5 @@
 //! Seam L: owned layout input. No evaluator, heap reference or glyph matrix.
+#![forbid(unsafe_code)]
 use std::ops::Range;
 mod advance;
 mod blocks;
@@ -136,8 +137,7 @@ pub struct FrameSnapshot {
     pub font_alternatives: FontAlternativeState,
     /// The fontsets characters resolve through.
     pub fontsets: std::sync::Arc<FontsetState>,
-    pub id: u64, pub width: u32,
-    pub height: u32,
+    pub id: u64, pub width: u32, pub height: u32,
     pub windows: Vec<PlacedWindowSnapshot>,
     /// The opacity of every background the frame paints, as its
     /// `alpha-background` setter last applied it (frame.c:6098).

@@ -146,6 +146,9 @@ nil for an error already reported.  The region clears this on exit.")
        (length> (car-safe romacs-complete--input) 0)
        (equal romacs-complete--input (romacs-complete--query))))
 
+(defvar-local romacs-complete-known-total nil
+  "Total matches when the reader has loaded only part of a known result.")
+
 (defun romacs-complete--format-count ()
   "The count to show for this selection."
   (pcase-let ((`(,outer . ,inner) romacs-complete-count-format))
@@ -158,7 +161,7 @@ nil for an error already reported.  The region clears this on exit.")
              (t (format inner (cond ((>= romacs-complete--index 0) (1+ romacs-complete--index))
                                     (romacs-complete--allow-prompt "*")
                                     (t "!"))
-                        romacs-complete--total))))))
+                        (or romacs-complete-known-total romacs-complete--total)))))))
 
 (defvar-local romacs-complete--count-ov nil
   "Overlay aligning the prompt and the count on the first input line.")
@@ -174,6 +177,9 @@ ROOM is the space left after the input in pixels, estimated in columns."
                    (<= 1 pixels room))
           (concat (propertize " " 'cursor t)
                   (propertize " " 'display `(space :align-to (- right (,pixels))))))))))
+
+(defvar-local romacs-complete-count-hint nil
+  "Optional reader hint to the left of the count, if both fit.")
 
 (defun romacs-complete--count-suffix ()
   "The count on the first input line, unless it would crowd the input or
@@ -196,9 +202,13 @@ Point is at the line's end.  Include the icon indent and depth indicator."
                   (line (apply #'concat parts))
                   ((not (string-match-p "[\n\t]" count)))
                   ((not (string-match-p "[\n\t]" line)))
-                  (room (- width (* column (+ 2 (string-width line)))))
-                  (gap (romacs-complete--count-gap count room)))
-        (concat gap count)))))
+                  (room (- width (* column (+ 2 (string-width line))))))
+        (or (when-let* ((hint romacs-complete-count-hint)
+                        (both (concat hint "  " count))
+                        (gap (romacs-complete--count-gap both room)))
+              (concat gap both))
+            (when-let* ((gap (romacs-complete--count-gap count room)))
+              (concat gap count)))))))
 
 (defun romacs-complete--align-count (indent)
   "Show INDENT before the prompt and the count after the first input line."

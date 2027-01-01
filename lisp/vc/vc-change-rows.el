@@ -7,7 +7,8 @@
 ;; stash, a worktree, or the heading over them.  What names one outlives a
 ;; refresh, which makes every section anew.  A file's fits the narrowest
 ;; window of its buffer: as it shows, `display' properties shorten what is
-;; too long there, and its text stays as it is.
+;; too long there and put its icon before its status, and its text stays as it
+;; is: what icons and widths change costs only the rows that show.
 
 ;;; Code:
 
@@ -17,6 +18,8 @@
 (require 'vc-file-row)
 (require 'romacs-fit)
 (require 'vc-icon)
+
+(defvar vc-change--change)               ; Of vc-change.el, which requires this.
 
 ;;;; What names a row
 
@@ -52,8 +55,8 @@ have their own colours."
 (defun vc-change--file-heading (entry)
   "ENTRY's heading line, dimmed when marked reviewed."
   (let* ((reviewed (vc-change--reviewed-p entry)) (rows (plist-get entry :rows))
-         (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " "
-                       (vc-file-row entry (vc-file-rows-width rows) (vc-file-rows-largest rows) t))))
+         (line (concat (if reviewed (propertize "+" 'vc-file-part 'mark) " ") " "
+                       (vc-file-row entry rows t))))
     (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
     line))
 
@@ -74,29 +77,53 @@ a tile, by a list of its own: a run of one list is read whole at each motion."
                          'romacs-tiles (list :min 1 :max 1))))
   section)
 
+(defun vc-change--draw-again (sections)
+  "Have the rows of SECTIONS, files', drawn anew, each as it shows."
+  (with-silent-modifications
+    (dolist (section sections)
+      (let ((start (romacs-section-start section))) (put-text-property start (1+ start) 'fontified nil)))))
+
+(defun vc-change-redraw-icons (draw)
+  "Show icons as they are wanted now, in a view of files that has its change:
+in its headings, then where DRAW, a function, draws, and in each file's row as
+it shows."
+  (when vc-change--change
+    (save-restriction
+      (widen)
+      (dolist (top (romacs-sections-roots))
+        (when-let* ((heading (romacs-section-heading top)))
+          (romacs-sections-set-heading top (funcall heading (not (romacs-section-hidden top)))))
+        (vc-change--draw-again (seq-filter (lambda (section) (plist-get (romacs-section-data section) :rows))
+                                           (cons top (romacs-section-children top)))))
+      (funcall draw))))
+
 (defun vc-change-fit-files (sections columns)
   "Have the rows of SECTIONS, files' of one `vc-change-file-rows', drawn anew
 to fit COLUMNS, each as it shows."
   (when-let* ((sections) (rows (plist-get (romacs-section-data (car sections)) :rows)))
     (let ((layout (vc-file-rows-layout-in rows (- columns 2))))
       (unless (equal layout (vc-file-rows-layout rows))
-        (with-silent-modifications
-          (dolist (section sections)
-            (let ((start (romacs-section-start section))) (put-text-property start (1+ start) 'fontified nil))))
+        (vc-change--draw-again sections)
         (setf (vc-file-rows-layout rows) layout)))))
+
+(defun vc-change--draw-icons (entry end)
+  "Draw the icons of ENTRY's row, from point to END: its reviewed mark's, and
+its file's before its status."
+  (let ((dimmed (and (vc-change--reviewed-p entry) 'vc-change-reviewed))
+        (mark (text-property-any (point) end 'vc-file-part 'mark))
+        (status (text-property-any (point) end 'vc-file-part 'status)))
+    (when-let* ((mark) (check (vc-icon 'check dimmed))) (put-text-property mark (1+ mark) 'display check))
+    (when-let* ((status) (drawn (vc-file-row-drawn-status entry (buffer-substring status (1+ status)))))
+      (when dimmed (add-face-text-property 0 (- (length drawn) 2) dimmed t drawn))
+      (put-text-property status (1+ status) 'display drawn))))
 
 (defun vc-change--draw-row (entry end)
   "Draw ENTRY's row, from point to END, as its rows are now."
-  (let* ((path (text-property-any (point) end 'vc-file-part 'path))
-         (cuts (vc-file-row-cuts entry (plist-get entry :rows) 2)))
-    (remove-list-of-text-properties path end '(display help-echo))
-    (pcase-dolist (`(,part ,from ,to . ,display) cuts)
-      (when-let* ((start (text-property-any path end 'vc-file-part part)))
-        (put-text-property (+ start from) (if to (+ start to) (next-single-property-change start 'vc-file-part nil end))
-                           'display display)
-        (when (eq part 'path)
-          (put-text-property path (next-single-property-change path 'vc-file-part nil end) 'help-echo
-                             (substring-no-properties (vc-file-row-path entry))))))))
+  (remove-list-of-text-properties (point) end '(display help-echo))
+  (vc-change--draw-icons entry end)
+  (when-let* ((path (vc-file-row-fit entry (plist-get entry :rows) 2 (point) end)))
+    (put-text-property path (next-single-property-change path 'vc-file-part nil end) 'help-echo
+                       (substring-no-properties (vc-file-row-path entry)))))
 
 (defun vc-change--draw-rows (start end)
   "Draw the files' rows between START and END as they show, for `jit-lock-mode'."

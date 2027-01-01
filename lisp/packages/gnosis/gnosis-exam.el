@@ -1001,7 +1001,7 @@ CONTEXT is the owner captured before the prompt; refuse when it changed."
   (interactive)
   (let* ((context (gnosis-exam--context))
          (exam (gnosis-exam--selected (gnosis-exam--at-point) context)))
-    (when (yes-or-no-p (format "Delete exam %s? " (plist-get exam :name)))
+    (when (yes-or-no-p (romacs-icons-question 'delete (format "Delete exam %s? " (plist-get exam :name))))
       (gnosis-exam--write-delete exam (gnosis-exam--check context))
       (gnosis-exam--rerender context))))
 

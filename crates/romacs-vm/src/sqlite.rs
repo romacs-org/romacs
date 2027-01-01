@@ -364,18 +364,7 @@ impl Connection {
     /// `SQLITE_INTERRUPT` as a loaded function may, though no handler asked.
     #[cfg(test)]
     pub(crate) fn define_interrupt_itself(&self) {
-        extern "C" fn interrupt_itself(context: *mut ffi::sqlite3_context, _: c_int, _: *mut *mut ffi::sqlite3_value) {
-            // UNSAFE(this module is libsqlite3-sys's one boundary: a test's SQL function)
-            // SAFETY: SQLite passes the live context of this call.
-            unsafe { ffi::sqlite3_result_error_code(context, ffi::SQLITE_INTERRUPT) };
-        }
-        // UNSAFE(this module is libsqlite3-sys's one boundary: a test's SQL function)
-        // SAFETY: `db` is open; the name is NUL-terminated; no user data.
-        let code = unsafe {
-            ffi::sqlite3_create_function_v2(self.db, c"interrupt_itself".as_ptr(), 0, ffi::SQLITE_UTF8, std::ptr::null_mut(),
-                                            Some(interrupt_itself), None, None, None)
-        };
-        assert_eq!(code, ffi::SQLITE_OK);
+        self.define_test_function(TestSqlFunction::InterruptItself);
     }
     /// Defines the SQL function `recover_nested()`, which runs a long query
     /// on its own connection and recovers from whatever ends it, as a loaded
@@ -383,6 +372,15 @@ impl Connection {
     /// nested query, and the function returns its result code.
     #[cfg(test)]
     pub(crate) fn define_recover_nested(&self) {
+        self.define_test_function(TestSqlFunction::RecoverNested);
+    }
+    #[cfg(test)]
+    fn define_test_function(&self, function: TestSqlFunction) {
+        extern "C" fn interrupt_itself(context: *mut ffi::sqlite3_context, _: c_int, _: *mut *mut ffi::sqlite3_value) {
+            // UNSAFE(this module is libsqlite3-sys's one boundary: a test's SQL function)
+            // SAFETY: SQLite passes the live context of this call.
+            unsafe { ffi::sqlite3_result_error_code(context, ffi::SQLITE_INTERRUPT) };
+        }
         extern "C" fn recover_nested(context: *mut ffi::sqlite3_context, _: c_int, _: *mut *mut ffi::sqlite3_value) {
             let sql = c"WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<200000) SELECT count(*) FROM c";
             // UNSAFE(this module is libsqlite3-sys's one boundary: a test's SQL function)
@@ -397,11 +395,18 @@ impl Connection {
                 ffi::sqlite3_result_int(context, code);
             }
         }
+        type Callback = unsafe extern "C" fn(*mut ffi::sqlite3_context, c_int, *mut *mut ffi::sqlite3_value);
+        let (name, callback): (&CStr, Callback) = match function {
+            TestSqlFunction::InterruptItself => (c"interrupt_itself", interrupt_itself),
+            TestSqlFunction::RecoverNested => (c"recover_nested", recover_nested),
+        };
         // UNSAFE(this module is libsqlite3-sys's one boundary: a test's SQL function)
         // SAFETY: `db` is open; the name is NUL-terminated; no user data.
         let code = unsafe {
-            ffi::sqlite3_create_function_v2(self.db, c"recover_nested".as_ptr(), 0, ffi::SQLITE_UTF8, std::ptr::null_mut(),
-                                            Some(recover_nested), None, None, None)
+            ffi::sqlite3_create_function_v2(
+                self.db, name.as_ptr(), 0, ffi::SQLITE_UTF8, std::ptr::null_mut(),
+                Some(callback), None, None, None,
+            )
         };
         assert_eq!(code, ffi::SQLITE_OK);
     }
@@ -445,6 +450,13 @@ impl Connection {
         let used = tail.addr().saturating_sub(sql.as_ptr().addr()).min(sql.len());
         Ok((Statement { stmt: std::sync::atomic::AtomicPtr::new(stmt), connection: self.clone() }, used))
     }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum TestSqlFunction {
+    InterruptItself,
+    RecoverNested,
 }
 
 impl Statement {

@@ -197,3 +197,36 @@ fn a_registered_font_drops_the_sorts() {
     let _ = std::fs::remove_dir_all(&root);
     result.unwrap();
 }
+
+/// A listing's faces meet every requirement. A character required by a
+/// number that is no `char` (Lisp names them by
+/// `script-representative-chars`) is one: no face has it, so none is
+/// listed, rather than those its neighbours alone would allow.
+#[test]
+fn a_listing_drops_no_required_character_or_language() {
+    let [regular, ..] = romacs_test_fonts::bundled_iosevka();
+    if std::env::var_os(CHILD).is_some() {
+        assert!(crate::register_font_file(&regular));
+        let count = |spec: &ListSpec| list_constrained(spec).map(|list| list.faces.len());
+        let listed = |chars: &[u32]| count(&ListSpec { chars: chars.to_vec(), ..ListSpec::default() });
+        assert_eq!(listed(&[0x41]), Some(1));
+        for number in [0xD800, 0x11_0000] {
+            assert_eq!(listed(&[number]), Some(0), "{number:#x}");
+            assert_eq!(listed(&[0x41, number]), Some(0), "'A' and {number:#x}");
+        }
+        assert_eq!(listed(&[0x41, u32::from(NONE)]), Some(0), "'A' and a character the face lacks");
+        let covering = |langs: &[&str]| {
+            count(&ListSpec { langs: langs.iter().map(|&lang| lang.to_owned()).collect(), ..ListSpec::default() })
+        };
+        assert_eq!(covering(&["en"]), Some(1));
+        assert_eq!(covering(&["en", "ja"]), Some(0), "the face has no Japanese");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("romacs-listing-requirements-{}", std::process::id()));
+    let config = romacs_test_fonts::isolated_fontconfig(&root, &[]).unwrap();
+    let child = spawn(&own("a_listing_drops_no_required_character_or_language"),
+                      &[(CHILD, std::ffi::OsStr::new(MEMO)), ("FONTCONFIG_FILE", config.as_os_str())]);
+    let result = finish(child);
+    let _ = std::fs::remove_dir_all(&root);
+    result.unwrap();
+}

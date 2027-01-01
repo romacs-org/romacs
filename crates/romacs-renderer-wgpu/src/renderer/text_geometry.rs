@@ -1,6 +1,7 @@
 //! Pure text geometry the glyph pass draws by: where a glyph's origin
 //! snaps to, and where its underline goes.
 
+use crate::glyph_atlas::snap_pixel;
 use romacs_display_protocol::px;
 use romacs_display_protocol::types::Px;
 use romacs_display_protocol::face::{UnderlineGeometry, UnderlinePosition, UnderlineStyle};
@@ -12,14 +13,7 @@ use romacs_display_protocol::face::{UnderlineGeometry, UnderlinePosition, Underl
 /// position: a glyph rasterizes once however its origin falls, and the vertex
 /// lands on the returned whole pixel, keeping bitmap and placement consistent.
 pub(super) fn snap_glyph_origin(phys_x: f32, phys_y: f32) -> (i32, i32) {
-    (snap(phys_x), snap(phys_y))
-}
-
-/// V's nearest whole pixel, a half rounding up: moved by whole pixels, it
-/// moves by as many (`f32::round` takes a negative half away from zero,
-/// so a row drawn from its own origin would snap apart from the frame).
-fn snap(v: f32) -> i32 {
-    px::position((v + 0.5).floor())
+    (px::position(snap_pixel(phys_x)), px::position(snap_pixel(phys_y)))
 }
 
 /// The underline of a run of underlined glyphs on one row (pgtkterm.c

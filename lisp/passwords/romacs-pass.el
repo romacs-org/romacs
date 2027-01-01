@@ -435,7 +435,7 @@ window, and must not land in a buffer.  Both strings are wiped."
 (defun romacs-pass--refuse-existing (entry)
   "Signal unless ENTRY is new, or the user agrees to replace it."
   (when (and (romacs-pass-entry-p entry)
-             (not (yes-or-no-p (format "%s exists; replace it? " entry))))
+             (not (yes-or-no-p (romacs-icons-question 'delete (format "%s exists; replace it? " entry)))))
     (user-error "Kept %s" entry)))
 
 (defun romacs-pass-alphabet ()
@@ -460,7 +460,7 @@ is replaced, after confirmation."
     (if (not (romacs-pass-entry-p entry))
         (let ((password (funcall generate length)))
           (romacs-pass--store-generated entry password password))
-      (unless (yes-or-no-p (format "Replace %s's password? " entry))
+      (unless (yes-or-no-p (romacs-icons-question 'delete (format "Replace %s's password? " entry)))
         (user-error "Kept %s" entry))
       (romacs-pass-with-entry
        entry (lambda (text)
@@ -503,6 +503,7 @@ is replaced, after confirmation."
 The buffer visits no file, makes no auto-save and is never carried
 by a session image."
   (setq-local buffer-auto-save-file-name nil
+              romacs-preview-private t
               backup-inhibited t)
   (auto-save-mode -1)
   ;; Text taken out of the buffer (a kill, a copy, a register) is a secret.

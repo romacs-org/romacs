@@ -186,6 +186,7 @@ fn normalize_subpixel_mask(
 
 use pages::GlyphAtlasPages;
 use types::GlyphAtlasConfig;
+pub(crate) use geometric::snap_pixel;
 pub(crate) use keys::{ComposedGlyphKey, GlyphKey};
 use keys::{ComposedGlyphIdentity, GlyphIdentity, ResolvedGlyphStreamIdentity, resolved_glyph_stream_identity};
 

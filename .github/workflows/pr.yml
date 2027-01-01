@@ -48,7 +48,7 @@ jobs:
           key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
           restore-keys: |
             v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
-      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay
+      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay -p romacs-keeper
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
       # The helper's own tests need a CEF: macos.yml runs them.
@@ -69,7 +69,7 @@ jobs:
           # One filter a run, so that none can match nothing unseen. The first
           # failure ends the group, and its status the step.
           {
-            for tests in file_watch:: isolate:: proc_table:: system_process:: world::arena::save:: world::save::; do
+            for tests in file_watch:: isolate:: proc_table:: system_process:: world::arena::save:: world::arena::restore::live:: world::save::; do
               cargo test --locked -p romacs-vm --lib -- "$tests" || exit
             done
             for tests in clipboard:: process_attributes_native::; do

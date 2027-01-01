@@ -171,6 +171,7 @@ when its drawing was interrupted, or not yet the filter ASKED."
   "Mark what is at point deleted (`+deleted -inbox'), and go to the next."
   (interactive)
   (romacs-mail--dispose '("deleted") '("inbox")))
+(put 'romacs-mail-delete 'romacs-danger t)
 
 (romacs-mode-menu-define-default romacs-mail-tag-jump-map
   "Tag"

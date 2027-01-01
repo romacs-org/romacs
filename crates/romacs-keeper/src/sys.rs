@@ -133,28 +133,61 @@ pub(crate) fn signal_process(fd: BorrowedFd<'_>, pid: i32, signal: rustix::proce
     Ok(rustix::process::kill_process(pid, signal)?)
 }
 
-/// Send SIGNAL by number (0, or one rustix does not name) to the process
-/// FD names.
+/// Send any signal number, including a zero probe, to a signed kill(2)
+/// target. Negative numbers retain the kernel's group semantics.
+///
+/// # Errors
+/// Returns the kernel's refusal.
+#[expect(unsafe_code, reason = "kill by number: see the SAFETY comment")]
+pub fn kill(pid: i32, signal: i32) -> io::Result<()> {
+    // SAFETY: kill takes two integers, no memory of this process.
+    // UNSAFE(rustix makes a signal it does not name only by an unsafe constructor)
+    os(unsafe { libc::kill(pid, signal) }).map(drop)
+}
+
+/// The scope of a signal sent through a pidfd.
+#[derive(Clone, Copy)]
+pub enum PidfdTarget {
+    Process,
+    Group,
+}
+
+/// Signal the process FD names or its group by number, including a zero probe.
+///
+/// # Errors
+/// Returns the kernel's refusal, including EINVAL for groups before Linux 6.9.
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "pidfd_send_signal by number: see the SAFETY comment")]
-pub(crate) fn signal_process_by_number(fd: BorrowedFd<'_>, _pid: i32, signal: i32) -> io::Result<()> {
+pub fn pidfd_send_signal(fd: BorrowedFd<'_>, signal: i32, target: PidfdTarget) -> io::Result<()> {
     use std::os::fd::AsRawFd;
-    // SAFETY: the call takes integers and a null siginfo, no memory of
-    // this process.
-    // UNSAFE(rustix makes a signal it does not name only by an unsafe constructor)
-    let result = unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), 0) };
+    // PIDFD_SIGNAL_PROCESS_GROUP (linux/pidfd.h).
+    let flags: libc::c_uint = match target {
+        PidfdTarget::Process => 0,
+        PidfdTarget::Group => 1 << 2,
+    };
+    // SAFETY: the call takes integers and a null siginfo, no memory of this process.
+    // UNSAFE(rustix's pidfd_send_signal takes no flags and only named signals)
+    let result = unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), flags) };
     if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// # Errors
+/// Always returns ENOSYS. A Darwin exit watch is not a pidfd.
+#[cfg(target_os = "macos")]
+pub fn pidfd_send_signal(_fd: BorrowedFd<'_>, _signal: i32, _target: PidfdTarget) -> io::Result<()> {
+    Err(io::Error::from_raw_os_error(libc::ENOSYS))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn signal_process_by_number(fd: BorrowedFd<'_>, _pid: i32, signal: i32) -> io::Result<()> {
+    pidfd_send_signal(fd, signal, PidfdTarget::Process)
 }
 
 /// Send SIGNAL by number to PID, which FD watches, as [`signal_process`].
 #[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "kill by number: see the SAFETY comment")]
 pub(crate) fn signal_process_by_number(fd: BorrowedFd<'_>, pid: i32, signal: i32) -> io::Result<()> {
     if pid <= 0 || exited(fd) { return Err(io::Error::from_raw_os_error(libc::ESRCH)); }
-    // SAFETY: kill takes two integers, no memory of this process.
-    // UNSAFE(rustix makes a signal it does not name only by an unsafe constructor)
-    let result = unsafe { libc::kill(pid, signal) };
-    if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    kill(pid, signal)
 }
 
 /// The pending change of state of the child FD names, without waiting.
@@ -194,6 +227,11 @@ fn block_child_signals() {
     }
 }
 
+/// Whether a stopped child that continues sends its parent SIGCHLD. macOS
+/// only marks it for waitpid(2). Its `NOTE_SIGNAL` cannot stand in: that
+/// fires before the mark is set, so a parent it wakes may look too early.
+pub(crate) const CONTINUING_SIGNALS: bool = cfg!(target_os = "linux");
+
 /// A descriptor that reads when SIGCHLD arrives; the signal stays blocked.
 /// rustix has no signalfd.
 #[cfg(target_os = "linux")]
@@ -226,20 +264,31 @@ pub(crate) fn child_signals() -> io::Result<OwnedFd> {
 
 /// Take what [`child_signals`] has read, so it waits again.
 #[cfg(target_os = "linux")]
-pub(crate) fn drain_child_signals(fd: &OwnedFd) {
+pub(crate) fn drain_child_signals(fd: &OwnedFd) -> io::Result<()> {
     let mut buffer = [0u8; 512];
-    while rustix::io::read(fd, &mut buffer).is_ok_and(|read| read > 0) {}
+    loop {
+        match rustix::io::retry_on_intr(|| rustix::io::read(fd, &mut buffer)) {
+            Ok(0) | Err(rustix::io::Errno::AGAIN) => return Ok(()),
+            Ok(_) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 /// Take what [`child_signals`] has read, so it waits again.
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "kevent: see the SAFETY comment")]
-pub(crate) fn drain_child_signals(fd: &OwnedFd) {
-    let mut events: Vec<rustix::event::kqueue::Event> = Vec::with_capacity(4);
-    // SAFETY: the queue's one event names a signal, no descriptor, and
-    // carries a null user pointer.
-    // UNSAFE(rustix's kevent is unsafe for the descriptors events may name)
-    let _ = unsafe { rustix::event::kqueue::kevent_timespec(fd, &[], &mut events, Some(&rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 })) };
+pub(crate) fn drain_child_signals(fd: &OwnedFd) -> io::Result<()> {
+    // One EV_CLEAR filter counts all pending occurrences. A zero-length
+    // output would leave the queue readable even after the children exit.
+    let mut event = [std::mem::MaybeUninit::uninit()];
+    let now = rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 };
+    rustix::io::retry_on_intr(|| {
+        // SAFETY: no changes, and the sole filter names a signal, no descriptor.
+        // UNSAFE(rustix's kevent is unsafe for the descriptors events may name)
+        unsafe { rustix::event::kqueue::kevent_timespec(fd, &[], &mut event, Some(&now)) }.map(drop)
+    })?;
+    Ok(())
 }
 
 /// The pid of the process at the other end of SOCKET, and the kernel's
@@ -406,27 +455,19 @@ pub(crate) fn pty_slave(master: &OwnedFd) -> io::Result<OwnedFd> {
     Ok(rustix::fs::open(name.as_c_str(), OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())?)
 }
 
-/// The calling thread's errno.
-///
-/// # Safety
-/// None beyond the call's own; callable between fork and exec.
-// UNSAFE(std reads errno only through io::Error, which a forked child should not build)
+/// The calling thread's errno, readable between fork and exec.
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "reading errno in a forked child: see the SAFETY comment")]
-pub(crate) unsafe fn errno() -> i32 {
+pub(crate) fn errno() -> i32 {
     // SAFETY: the C library's errno location is valid for the thread.
     // UNSAFE(std reads errno only through io::Error, which a forked child should not build)
     unsafe { *libc::__errno_location() }
 }
 
-/// The calling thread's errno.
-///
-/// # Safety
-/// None beyond the call's own; callable between fork and exec.
-// UNSAFE(std reads errno only through io::Error, which a forked child should not build)
+/// The calling thread's errno, readable between fork and exec.
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "reading errno in a forked child: see the SAFETY comment")]
-pub(crate) unsafe fn errno() -> i32 {
+pub(crate) fn errno() -> i32 {
     // SAFETY: the C library's errno location is valid for the thread.
     // UNSAFE(std reads errno only through io::Error, which a forked child should not build)
     unsafe { *libc::__error() }
@@ -546,5 +587,47 @@ mod tests {
     fn a_command_name_does_not_shift_the_stat_fields() {
         let text = "42 (romacs (agent)) S 1 42 42 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 123456 0";
         assert_eq!(super::parse_stat(text), Some((b'S', 123_456)));
+    }
+}
+
+/// Re-exec with SIGCHLD blocked so every test harness thread inherits the
+/// mask. Only this process's children can make the descriptor readable.
+#[test]
+fn draining_child_signals_clears_readiness() {
+    use rustix::event::{PollFd, PollFlags, Timespec};
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+    const STAGE: &str = "ROMACS_TEST_CHILD_SIGNALS";
+    let mut test = Command::new(std::env::current_exe().unwrap());
+    test.args(["--exact", "sys::draining_child_signals_clears_readiness"]);
+    match std::env::var(STAGE).as_deref() {
+        Ok("masked") => {}
+        Ok("mask") => {
+            block_child_signals();
+            panic!("{}", test.env(STAGE, "masked").exec());
+        }
+        _ => {
+            let run = test.env(STAGE, "mask").output().unwrap();
+            let stdout = String::from_utf8_lossy(&run.stdout);
+            // A name that selects no test exits 0 too.
+            assert!(run.status.success() && stdout.contains("test result: ok. 1 passed;"),
+                    "{}\n{stdout}{}", run.status, String::from_utf8_lossy(&run.stderr));
+            return;
+        }
+    }
+
+    let signals = child_signals().unwrap();
+    let ready = |tv_sec| {
+        let timeout = Timespec { tv_sec, tv_nsec: 0 };
+        rustix::event::poll(&mut [PollFd::new(&signals, PollFlags::IN)], Some(&timeout)).unwrap()
+    };
+    for count in [1, 1, 8] {
+        let mut children: Vec<_> = (0..count).map(|_| Command::new("true").spawn().unwrap()).collect();
+        assert_eq!(ready(10), 1);
+        drain_child_signals(&signals).unwrap();
+        for child in &mut children { assert!(child.wait().unwrap().success()); }
+        // Further exits in the burst can arrive during the first drain.
+        if count > 1 { drain_child_signals(&signals).unwrap(); }
+        assert_eq!(ready(0), 0);
     }
 }

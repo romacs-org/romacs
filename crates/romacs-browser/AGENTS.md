@@ -3,10 +3,8 @@ The one process that loads libcef. A session starts it staged beside the user's 
 and drives its pages over one control socket; Chromium runs it again as each subprocess.
 
 ## Boundary
-- Romacs ships no CEF or Widevine CDM: it uses the user's. Only the binary
-  loads CEF (Linux stub link, macOS staged framework via application.m).
-- Records and staging (`stage`: leased, repaired) are `crates/romacs-browser-proto`'s; the
-  bindings `crates/vendor/cef` and `crates/vendor/cef-dll-sys`.
+- Romacs ships no CEF or Widevine CDM: it uses the user's. Only the binary loads CEF (Linux stub link, macOS staged framework via application.m).
+- Records and staging (`stage`: leased, repaired) are `crates/romacs-browser-proto`'s; the bindings `crates/vendor/cef` and `crates/vendor/cef-dll-sys`.
 - No GPU code: the Wayland endpoint (`crates/romacs-browser/src/display.rs`)
   advertises the render node and formats the session's `Display` names.
 
@@ -17,6 +15,8 @@ and drives its pages over one control socket; Chromium runs it again as each sub
 - The first libcef call in every process is `cef_api_hash(15100, 0)`.
 - A reply over a record's size is sent as a failed call saying so.
 - A `mailto:` navigation never loads: a followed one is a `Push::Mailto`.
+- `menu.rs` clears Chromium's menu and pushes the targets. An edit needs the last
+  click's serial, and `guard.rs` in the renderer checks it still meets the clicked element.
 - A page's pending state is pushed before each of its events, changed
   state at most once per loop turn. Requests wait in one queue (`loads.rs`): a start
   (not `chrome-error:`) serves the oldest, a failure the one of its URL

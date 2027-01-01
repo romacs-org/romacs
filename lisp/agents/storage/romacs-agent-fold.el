@@ -727,7 +727,7 @@ Resending can duplicate a message the harness has already received."
      (unless rows (user-error "No unconfirmed messages"))
      (let* ((choice (completing-read "Unconfirmed message: " rows nil t))
             (action (completing-read "Resending may duplicate this message: " '("discard" "resend") nil t)))
-       (unless (yes-or-no-p (format "%s %s? " (capitalize action) choice)) (user-error "Message kept"))
+       (unless (yes-or-no-p (romacs-icons-question (and (equal action "discard") 'delete) (format "%s %s? " (capitalize action) choice))) (user-error "Message kept"))
        (list session (cdr (assoc choice rows)) (intern action)))))
   (let ((item (cl-find id (romacs-agent-unconfirmed-messages session) :key #'romacs-agent-item-id :test #'equal)))
     (unless item (user-error "That message is no longer unconfirmed"))

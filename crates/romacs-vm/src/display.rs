@@ -62,6 +62,13 @@ thread_local! {
 /// A cons of `FONT_ALTERNATIVES`' spines, with the car and cdr it held, as bits.
 type CellBits = (u64, u64, u64);
 
+/// Unsupported constructs already reported by this VM.
+#[derive(Default, romacs_snapshot::Snapshot)]
+struct Reported {
+    mode_specs: Vec<u32>,
+    skipped_condition: bool,
+}
+
 #[derive(Default, romacs_snapshot::Snapshot)]
 pub(super) struct DisplayState {
     pub(super) faces: faces::Tables,
@@ -185,8 +192,7 @@ pub(super) struct DisplayState {
     pub(super) width: u32,
     pub(super) height: u32,
     building_band: bool,
-    /// Unsupported `%`-specifiers already logged once (`display/mode_line.rs`).
-    pub(super) unsupported_mode_specs: Vec<u32>,
+    reported: Reported,
     // CELL(Plain)
     diagnostics: std::cell::RefCell<Vec<String>>,
     /// Every evaluator entry a mode-line expansion made (`Vm::mode_line_evals`).
@@ -230,6 +236,10 @@ struct Recoloured {
 const _: fn() = || { fn send<T: Send>() {} send::<DisplayState>(); };
 
 impl DisplayState {
+    pub(crate) fn track_skipped_conditions(&self) -> bool {
+        self.conversion.is_some() && !self.reported.skipped_condition
+    }
+
     /// Release cached frame-specific palettes and invalidate the scene.
     pub(super) fn frame_deleted(&mut self) {
         self.faces_changed();

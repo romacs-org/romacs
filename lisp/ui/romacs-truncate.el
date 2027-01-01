@@ -11,6 +11,14 @@
 (require 'mule-util)
 (require 'subr-x)
 
+(defun romacs-mask-url-passwords (text)
+  "Hide passwords in URLs in display TEXT before cutting it to fit.
+Keep the original URL for following the link."
+  (if (not (string-search "://" text)) text
+    (replace-regexp-in-string
+     (rx (group "://" (* (not (any "/?#: \t\r\n"))) ":") (+ (not (any "/?# \t\r\n"))) "@")
+     "\\1***@" text t)))
+
 ;;; Cutting to a width
 
 ;; What is drawn as one character can be several: a mark on its letter, a

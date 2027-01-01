@@ -1,5 +1,7 @@
 //! Shared protocol types between layout, renderer, and runtime crates.
 
+#![forbid(unsafe_code)]
+
 pub mod call_count;
 pub mod busy_logo;
 pub mod cursor;
