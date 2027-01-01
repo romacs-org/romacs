@@ -334,7 +334,7 @@ fn self_insert_command(cx, n: Value; optional c: Value) -> Next {
 }}
 
 /// Whether the command being run may have a selection of bytes to replace
-/// here (simple.el `romacs--selection-claim'), which the Lisp then settles.
+/// here (simple.el `romacs--selection-claim`), which the Lisp then settles.
 pub(super) fn selection_claimed(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
     Ok(!super::command_twins::nil(cx, Known::SelectionClaim)? && !cx.buffer_multibyte()?)
 }
