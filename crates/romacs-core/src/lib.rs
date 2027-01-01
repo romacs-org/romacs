@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bib;
 pub mod bidi;
 pub mod claims;
 pub mod file_encoding;

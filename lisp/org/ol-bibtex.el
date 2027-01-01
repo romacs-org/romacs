@@ -127,6 +127,9 @@
 (defvar bibtex-autokey-titlewords)
 (defvar bibtex-autokey-year-length)
 (defvar bibtex-autokey-year-title-separator)
+(defvar bibtex-entry-type)
+(defvar imenu-case-fold-search)
+(defvar imenu-generic-expression)
 (defvar org-agenda-overriding-header)
 (defvar org-agenda-search-view-always-boolean)
 (defvar org-bibtex-description nil)
@@ -139,6 +142,7 @@
 (declare-function bibtex-beginning-of-entry "bibtex" ())
 (declare-function bibtex-generate-autokey "bibtex" ())
 (declare-function bibtex-parse-entry "bibtex" (&optional content keep-opt-alt))
+(declare-function bibtex-set-dialect "bibtex" (&optional dialect local))
 (declare-function bibtex-url "bibtex" (&optional pos no-browse))
 
 (declare-function org-back-to-heading "org" (&optional invisible-ok))
@@ -356,6 +360,13 @@ and `org-tags-exclude-from-inheritance'."
 
 
 ;;; Utility functions
+(defun org-bibtex--ensure-dialect ()
+  "Initialize the entry regexps when parsing outside BibTeX mode."
+  (require 'bibtex)
+  (unless bibtex-entry-type
+    (let (imenu-generic-expression imenu-case-fold-search)
+      (bibtex-set-dialect))))
+
 (defun org-bibtex-get (property)
   (let ((it (let ((org-special-properties
                    (delete "FILE" (copy-sequence org-special-properties))))
@@ -468,7 +479,7 @@ at point."
 			     (key
 			      (with-temp-buffer
 				(insert entry)
-				(require 'bibtex)
+				(org-bibtex--ensure-dialect)
 				(bibtex-generate-autokey))))
 			;; test for duplicate IDs if using global ID
 			(when (and
@@ -563,7 +574,7 @@ ARG, when non-nil, is a universal prefix argument.  See
   "Create the search string and description for a BibTeX database entry."
   ;; Make a good description for this entry, using names, year and the title
   ;; Put it into the `description' variable which is dynamically scoped.
-  (require 'bibtex)
+  (org-bibtex--ensure-dialect)
   (let ((bibtex-autokey-names 1)
 	(bibtex-autokey-names-stretch 1)
 	(bibtex-autokey-name-case-convert-function 'identity)
@@ -627,10 +638,12 @@ Headlines are exported using `org-bibtex-headline'."
                                  (condition-case nil
                                      (org-bibtex-headline)
                                    (error (throw 'bib (point)))))))))
-             (with-temp-file filename
-               (insert (mapconcat #'identity bibtex-entries "\n")))
-             (message "Successfully exported %d BibTeX entries to %s"
-                      (length bibtex-entries) filename)
+             (with-temp-buffer
+               (insert (mapconcat #'identity bibtex-entries "\n"))
+               (org-with-output filename
+                 (write-region nil nil filename nil 0)
+                 (message "Successfully exported %d BibTeX entries to %s"
+                          (length bibtex-entries) filename)))
 	     nil))))
     (when error-point
       (goto-char error-point)
@@ -693,7 +706,7 @@ With a prefix arg, query for optional fields."
 This uses `bibtex-parse-entry'.
 Return the new value of `org-bibtex-entries'."
   (interactive)
-  (require 'bibtex)
+  (org-bibtex--ensure-dialect)
   (let ((keyword (lambda (str) (intern (concat ":" (downcase str)))))
 	(clean-space (lambda (str) (replace-regexp-in-string
 			            "[[:space:]\n\r]+" " " str)))

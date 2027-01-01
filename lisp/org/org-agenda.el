@@ -3565,7 +3565,7 @@ This ensures the export commands can easily use it."
 	    (set-buffer bufname)
 	    (while files
 	      (cl-progv vars vals
-	        (org-agenda-write (expand-file-name (pop files) dir) nil t))))
+                (org-agenda-write (expand-file-name (pop files) dir) nil t))))
 	  (and (get-buffer bufname)
 	       (kill-buffer bufname)))))))
 
@@ -3609,61 +3609,61 @@ wish to overrule other, higher priority settings."
                                  org-agenda-exporter-settings))
     (save-excursion
       (save-window-excursion
-	(let ((bs (copy-sequence (buffer-string)))
-	      (extension (file-name-extension file))
-	      (default-directory (file-name-directory file))
-	      ) ;; beg content
-	  (with-temp-buffer
-	    (rename-buffer org-agenda-write-buffer-name t)
-	    (set-buffer-modified-p nil)
-	    (insert bs)
-	    (org-agenda-remove-marked-text 'invisible 'org-filtered)
-	    (run-hooks 'org-agenda-before-write-hook)
-	    (cond
-	     ((bound-and-true-p org-mobile-creating-agendas)
-	      (org-mobile-write-agenda-for-mobile file))
-	     ((string= "org" extension)
-	      (let (content p m message-log-max)
-		(goto-char (point-min))
-		(while (setq p (next-single-property-change (point) 'org-hd-marker nil))
-		  (goto-char p)
-		  (setq m (get-text-property (point) 'org-hd-marker))
-		  (when m
-		    (cl-pushnew (with-current-buffer (marker-buffer m)
-			          (goto-char m)
-			          (org-copy-subtree 1 nil t t)
-			          org-subtree-clip)
-			        content
-                                :test #'equal)))
-		(find-file file)
-		(erase-buffer)
-		(dolist (s content) (org-paste-subtree 1 s))
-		(write-file file)
-		(kill-buffer (current-buffer))
-		(message "Org file written to %s" file)))
-	     ((member extension '("html" "htm"))
-              (org-require-package 'htmlize)
-	      (declare-function htmlize-buffer "ext:htmlize" (&optional buffer))
-	      (set-buffer (htmlize-buffer (current-buffer)))
-	      (when org-agenda-export-html-style
-		;; replace <style> section with org-agenda-export-html-style
-		(goto-char (point-min))
-		(kill-region (- (search-forward "<style") 6)
-			     (search-forward "</style>"))
-		(insert org-agenda-export-html-style))
-	      (write-file file)
-	      (kill-buffer (current-buffer))
-	      (message "HTML written to %s" file))
-	     ((or (string= "ps" extension) (string= "pdf" extension))
-	      (user-error "PostScript/PDF agenda export requires ps-print, which is not included"))
-	     ((string= "ics" extension)
-	      (require 'ox-icalendar)
-	      (declare-function org-icalendar-export-current-agenda
-	                        "ox-icalendar" (file))
-	      (org-icalendar-export-current-agenda (expand-file-name file)))
-	     (t
-              (write-region nil nil file)
-              (message "Plain text written to %s" file))))))))
+        (org-with-output nil
+          (let ((bs (copy-sequence (buffer-string)))
+                (extension (file-name-extension file))
+                (default-directory (file-name-directory file)))
+            (with-temp-buffer
+              (rename-buffer org-agenda-write-buffer-name t)
+              (set-buffer-modified-p nil)
+              (insert bs)
+              (org-agenda-remove-marked-text 'invisible 'org-filtered)
+              (run-hooks 'org-agenda-before-write-hook)
+              (cond
+               ((bound-and-true-p org-mobile-creating-agendas)
+                (org-mobile-write-agenda-for-mobile file))
+               ((string= "org" extension)
+                (let (content p m message-log-max)
+                  (goto-char (point-min))
+                  (while (setq p (next-single-property-change (point) 'org-hd-marker nil))
+                    (goto-char p)
+                    (setq m (get-text-property (point) 'org-hd-marker))
+                    (when m
+                      (cl-pushnew (with-current-buffer (marker-buffer m)
+                                    (goto-char m)
+                                    (org-copy-subtree 1 nil t t)
+                                    org-subtree-clip)
+                                  content
+                                  :test #'equal)))
+                  (find-file file)
+                  (erase-buffer)
+                  (dolist (s content) (org-paste-subtree 1 s))
+                  (org-with-output file (write-file file))
+                  (kill-buffer (current-buffer))
+                  (message "Org file written to %s" file)))
+               ((member extension '("html" "htm"))
+                (org-require-package 'htmlize)
+                (declare-function htmlize-buffer "ext:htmlize" (&optional buffer))
+                (set-buffer (htmlize-buffer (current-buffer)))
+                (when org-agenda-export-html-style
+                  ;; replace <style> section with org-agenda-export-html-style
+                  (goto-char (point-min))
+                  (kill-region (- (search-forward "<style") 6)
+                               (search-forward "</style>"))
+                  (insert org-agenda-export-html-style))
+                (org-with-output file (write-file file))
+                (kill-buffer (current-buffer))
+                (message "HTML written to %s" file))
+               ((or (string= "ps" extension) (string= "pdf" extension))
+                (user-error "PostScript/PDF agenda export requires ps-print, which is not included"))
+               ((string= "ics" extension)
+                (require 'ox-icalendar)
+                (declare-function org-icalendar-export-current-agenda
+                                  "ox-icalendar" (file))
+                (org-icalendar-export-current-agenda (expand-file-name file)))
+               (t
+                (org-output-write-buffer file)
+                (message "Plain text written to %s" file)))))))))
   (when open (org-open-file file)))
 
 (defun org-agenda-remove-marked-text (property &optional value)
