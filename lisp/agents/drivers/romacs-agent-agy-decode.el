@@ -398,12 +398,16 @@ in a list, or nil when it gave no step list."
          (shown (plist-get context :shown))
          (ended (member status '("completed" "failed" "cancelled" "error")))
          (failed (romacs-agent--agy-tool-failed-p status update))
-         (has-input (romacs-agent--agy-tool-has-input-p update)))
+         (has-input (romacs-agent--agy-tool-has-input-p update))
+         (prior (and (not has-input) (cddr saved)))
+         (write (and prior (equal raw-name "write_file"))))
     (when id
       (pcase-let* ((`(,name ,parsed-input)
-                    (romacs-agent--agy-tool update (plist-get state :subagents)
-                                            (plist-get state :retired-subagents) raw-name))
-                   (input (if (and (not has-input) saved) (cddr saved) parsed-input))
+                    (if write
+                        (list "Write" (romacs-agent--agy-write-diff prior update))
+                      (romacs-agent--agy-tool update (plist-get state :subagents)
+                                              (plist-get state :retired-subagents) raw-name)))
+                   (input (if write parsed-input (or prior parsed-input)))
                    (patch (romacs-agent--agy-tool-patch state id raw-name input shown ended))
                    (steps (and ended (not failed) (romacs-agent--agy-tool-steps raw-name input)))
                    ;; A step list says all its call does: the call is told
@@ -421,7 +425,7 @@ in a list, or nil when it gave no step list."
          (when (and ended (not untold))
            (list (append (list :type 'tool :state (if failed 'failed 'completed) :id id
                                :output (romacs-agent--agy-output update))
-                         (when (or has-input (not shown)) (list :input input)))))
+                         (when (or has-input write (not shown)) (list :input input)))))
          (when (and ended (member id (plist-get state :bg-tools)))
            (list (list :type 'task-end :id id :state (if failed 'failed 'completed))))
          (romacs-agent--agy-subagent-ended raw-name id input update shown ended failed state))))))
