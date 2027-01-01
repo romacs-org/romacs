@@ -200,11 +200,11 @@ Keep its state for resumption when SUSPEND is non-nil."
 
 (defun romacs-search--forget (session)
   "Leave SESSION with no set: the search has no match."
-  (romacs-search--say nil nil)
   (setf (romacs-search-session-set session) nil
         (romacs-search-session-narrowed session) nil
         (romacs-search-session-seeking session) nil
-        (romacs-search-session-moves session) nil))
+        (romacs-search-session-moves session) nil)
+  (romacs-search--say nil nil))
 
 (defun romacs-search--follow (session start)
   "Give SESSION the set of Isearch's query, read from START when it is new
@@ -265,12 +265,14 @@ Keep a narrowed match if it still qualifies and no move is pending."
   (when (and (romacs-search--live-p session) (romacs-search-session-set session)
              (not (romacs-search--renew session))
              (with-current-buffer (romacs-search-session-buffer session)
-               (romacs-search-floater-fontify session)))
+               (romacs-search-floater-fontify session))
+             (romacs-search--live-p session))
     (romacs-search-floater-show session)))
 
-(defun romacs-search--hide (_session)
-  "Hide the floater."
-  (when (featurep 'romacs-search-floater) (romacs-search-floater-hide)))
+(defun romacs-search--hide (session)
+  "Hide the floater if SESSION still owns it."
+  (when (and (eq session romacs-search--session) (featurep 'romacs-search-floater))
+    (romacs-search-floater-hide)))
 
 (defun romacs-search--wanted-p (session)
   "Whether SESSION's floater shows now."
@@ -293,10 +295,10 @@ If the search or its filter fails, leave Isearch running on its own."
         (romacs-search-set-scan set seconds enough)
       (error
        (romacs-search--cancel session)
-       (romacs-search--forget session)
        (setf (romacs-search-session-terms session) nil
              (romacs-search-session-active session) nil)
        (romacs-search--hide session)
+       (romacs-search--forget session)
        nil))))
 
 (defconst romacs-search--slice 0.004 "Seconds a slice of finding matches takes.")
