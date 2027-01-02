@@ -157,3 +157,76 @@ fn cursor_property_on_overlay_string_wins_over_replaces_in_vm() {
     assert_eq!(with_runs, no_runs);
     assert_eq!(with_runs.point_byte, 2, "cursor lands on `<` (display byte 2), not `XX` (byte 3)");
 }
+
+#[test]
+fn unibyte_ascii_span_keeps_identity_and_escape_glyphs_share_one_origin() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 280, 20, 10).unwrap();
+    vm.eval_source("(set-buffer-multibyte nil) (insert (unibyte-string 65 233 66))")
+        .unwrap();
+    let window = vm.selected_window_value().unwrap();
+    let ascii = vm.window_text_for_query(window, 0..1, None, None).unwrap();
+    assert!(!ascii.has_segments());
+    let buffer = vm.window(window).unwrap().buffer;
+    let text = vm.shown_text(buffer).unwrap();
+    let end = text.len_bytes();
+    let last = text.char_start_before(end);
+    let shown = vm
+        .window_text_for_query(window, 0..end, None, None)
+        .unwrap();
+    assert_eq!(shown.text.utf8, "A\\351B");
+    assert_eq!(shown.display_byte(last), 5);
+    for glyph in 1..5 {
+        assert_eq!(shown.buffer_byte(glyph), 1);
+    }
+    assert_eq!(shown.buffer_byte(5), last);
+}
+
+#[test]
+fn hosted_octets_publish_before_layout_attaches() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 280, 20, 10).unwrap();
+    vm.eval_source("(set-buffer-multibyte nil) (insert (unibyte-string 233 66))")
+        .unwrap();
+    let window = vm.selected_window_value().unwrap();
+    let buffer = vm.window(window).unwrap().buffer;
+    vm.mirror_shown(buffer).unwrap();
+    let end = vm.shown_text(buffer).unwrap().len_bytes();
+    vm.display_state.hosted = true;
+    let shown = vm
+        .window_text_for_query(window, 0..end, None, None)
+        .unwrap();
+    assert_eq!(shown.text.utf8, "\\351B");
+    assert_eq!(shown.buffer_byte(5), end);
+}
+
+#[test]
+fn element_walk_advances_one_byte_per_native_octet() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 280, 20, 10).unwrap();
+    let window = vm.selected_window_value().unwrap();
+    let buffer = vm.window(window).unwrap().buffer;
+    let crate::data::Object::Buffer(own) = vm.object_mut(buffer).unwrap() else {
+        panic!("expected the initial text buffer");
+    };
+    let piece = romacs_store::Piece::from_raw(vec![b'A', 0xff, 0xe9, b'B'], false);
+    own.text = crate::text::Text::from_store(romacs_store::Buffer::new(&piece, false));
+    assert!(!own.text.store_text().is_multibyte());
+    assert_eq!(own.text.len_bytes(), 4);
+    let elements = crate::prim::Leaf::new(&mut vm)
+        .window_shown_elements(window, 1, 5, None, 10)
+        .unwrap_or_else(|_| panic!("native element walk refused"));
+    let escapes: Vec<_> = elements
+        .shown
+        .iter()
+        .filter(|e| matches!(e.charpos, 2 | 3))
+        .map(|e| (e.c, e.charpos))
+        .collect();
+    let expected: Vec<_> = "\\377"
+        .chars()
+        .map(|c| (c, 2))
+        .chain("\\351".chars().map(|c| (c, 3)))
+        .collect();
+    assert_eq!(escapes, expected);
+    assert_eq!(elements.end, 5);
+}

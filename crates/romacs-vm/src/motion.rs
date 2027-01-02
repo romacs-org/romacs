@@ -311,7 +311,9 @@ impl Vm {
     pub(crate) fn window_rows_down(&mut self, window: Value, top: usize, body: u32) -> Result<Option<(usize, SpanRows)>> {
         if !self.ui.has_layout() { return Ok(None); }
         self.with_window_buffer(window, |vm, buffer| {
-            let zv = vm.shown_text(buffer)?.accessible().end.0;
+            let accessible = vm.shown_text(buffer)?.accessible();
+            let zv = accessible.end.0;
+            let top = top.clamp(accessible.start.0, zv);
             let limit = px::of(body);
             let opts = QueryOpts { body_height: Some(limit), ..ZERO_VSCROLL };
             if vm.is_plain_for_query(window, buffer)? {
@@ -323,10 +325,14 @@ impl Vm {
             loop {
                 let to = vm.visible_lines_end(window, buffer, top..zv, lines)?;
                 let shown = vm.window_text_down(window, from..to, None, top, lines)?;
+                let shortened = shown.range.end < to;
                 let to = shown.range.end;
                 let q = Query::RowsBetween { row_start: true, from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
-                if to >= zv || span.reach(&shown.text.utf8, limit) {
+                // A screen probe can stop mid-line. A continuation beyond
+                // the measured rows makes the artificial last row irrelevant.
+                let covered = shortened && span.end < shown.text.utf8.len() && span.height >= limit;
+                if to >= zv || covered || span.reach(&shown.text.utf8, limit) {
                     // Hidden text at the end is in the window where the row
                     // it is on is: the last one, or an empty one after it.
                     let last = shown.text.utf8.len();

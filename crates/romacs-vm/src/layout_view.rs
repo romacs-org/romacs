@@ -400,8 +400,11 @@ impl Vm {
         if defaults != Value::NIL || (aliases != Value::NIL && (!b.overlay_values.is_empty() || !self.valid_aliases(aliases, annotated))) {
             return Ok(false);
         }
-        // A unibyte buffer's properties and overlays run in its own bytes.
-        if let Some(Object::ByteBuffer(own)) = self.object_if(buffer) && (spelling || has_annotations(own)) { return Ok(false); }
+        if let Some(Object::ByteBuffer(own)) = self.object_if(buffer)
+            && (!is_ascii || spelling || has_annotations(own))
+        {
+            return Ok(false);
+        }
         if !props_empty {
             // The first property symbols have collision-free store bits.
             let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY, Key::ROMACS_TILES].map(store_key);
@@ -558,11 +561,8 @@ impl Vm {
     }
 
     fn query_buffer(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query, prefixes: Option<bool>) -> Result<Option<Reply>> {
-        // One table for every round, as `convert_rows' holds one: taken
-        // again, a table past its limit would start empty. Each round makes
-        // the faces the last lacked, which the table then knows, so a round
-        // lacks only faces no round met before: the rounds end. A face a
-        // round could not make answers None, never a reply in a wrong face.
+        // Reuse one table so each round realizes previously missing faces
+        // without dropping earlier ones at the table limit.
         let table = self.window_faces(window)?;
         loop {
             let (reply, missing) = self.query_window(window, buffer, None, Some((&table, prefixes)), opts, q)?;

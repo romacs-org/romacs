@@ -26,6 +26,7 @@
 //! as their width depends on point).
 mod coverage;
 mod marks;
+mod octets;
 use crate::terminal::binding::TerminalBinding;
 use coverage::Input;
 pub(super) use coverage::Screen;
@@ -104,6 +105,7 @@ pub(super) struct Walk {
 /// What one question asks of a window's text: the buffer bytes SHOWN,
 /// where its display starts (`START_BYTE`, START) and point (`POINT_BYTE`,
 /// POINT), and whether SHOWN reaches ZV.
+#[derive(Clone)]
 pub(super) struct Question {
     pub shown: std::ops::Range<usize>,
     pub start_byte: usize,
@@ -230,6 +232,9 @@ impl Vm {
         let id = self.window(window)?.id;
         let kept = key.as_ref().and_then(|key| self.display_state.walks.remove(&id).filter(|walk| walk.key.as_ref() == Some(key)));
         let walk = if elements {
+            if let Some(clipped) = self.truncated_octets(window, question, highlight)? {
+                return Ok(Some(clipped));
+            }
             self.convert_screen(window, question, highlight, kept)?
         } else {
             self.walk_over(window, question.shown.clone(), Input::Characters, highlight, kept)?
@@ -298,12 +303,14 @@ impl Vm {
         Ok(shown)
     }
 
-    /// Keep WALK for its window's next question, under the key it holds,
-    /// while that window is redisplayed.
-    pub(super) fn keep_walk(&mut self, window: Value, walk: Walk) -> Result<()> {
+    /// Return whether redisplay retained this keyed walk for the next question.
+    pub(super) fn keep_walk(&mut self, window: Value, walk: Walk) -> Result<bool> {
         let id = self.window(window)?.id;
-        if walk.key.is_some() && self.display_state.converting(id) { self.display_state.walks.insert(id, walk); }
-        Ok(())
+        if walk.key.is_none() || !self.display_state.converting(id) {
+            return Ok(false);
+        }
+        self.display_state.walks.insert(id, walk);
+        Ok(true)
     }
 
     /// WINDOW's rows over buffer bytes SHOWN converted in TABLE's faces.
@@ -328,11 +335,14 @@ impl Vm {
                         }
                         Some(elements)
                     }
-                    Err(fault) => return self.iterator_refused(&fault).map(|()| None),
+                    Err(fault) => return self.refused_rows(buffer, &shown, fault),
                 }
             }
         };
         let region_face = self.known_symbol(crate::known::Known::Region);
+        if elements.is_none() && self.shows_octets(buffer, &shown) {
+            return Ok(None);
+        }
         let mut sources = ElementFaces::new(self, window, buffer, shown.clone())?;
         match highlight {
             Highlight::None => {}
