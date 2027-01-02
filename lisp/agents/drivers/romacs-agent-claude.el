@@ -560,10 +560,6 @@ name is longer than Claude Code keeps."
              (romacs-agent-claude-history--find home id (romacs-agent-cwd session)))
         (romacs-agent-claude-history--file home id (romacs-agent-cwd session)))))
 
-(defun romacs-agent--claude-mode-kind (mode)
-  "Claude Code's permission MODE among every harness's (`romacs-agent-mode-kind')."
-  (romacs-agent-driver-mode-kind romacs-agent--claude-modes mode))
-
 (romacs-agent-define-harness 'claude
   :display "Claude Code" :icon 'claude :t3-driver "claudeAgent"
   :skills-probe #'romacs-agent--claude-skills-probe :skill-commands t
@@ -571,7 +567,6 @@ name is longer than Claude Code keeps."
   :program-option 'romacs-agent-claude-program :arguments-option 'romacs-agent-claude-arguments
   :slash-commands t
   :idle-compact-prompt "/compact"
-  :mode-kind #'romacs-agent--claude-mode-kind
   :modes romacs-agent--claude-modes
   :set-mode #'romacs-agent--claude-set-mode
   ;; What Claude Code sets for the commands it runs (a parent session's).
