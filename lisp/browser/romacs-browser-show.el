@@ -5,7 +5,7 @@
 ;;; Commentary:
 
 ;; A page can live in a buffer of no browser mode, out of sight, as an
-;; agent's page does (lisp/agents/tools/romacs-agent-browser.el).  Showing it
+;; automated page does (lisp/browser/romacs-browser-auto.el).  Showing it
 ;; makes that buffer a browser buffer like any other.
 
 ;;; Code:
