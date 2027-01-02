@@ -224,8 +224,8 @@ impl StorePool {
         true
     }
 
-    /// Trace all store property pools owned by a `ByteBuffer` (its main store,
-    /// any held multibyte buffer, and its display mirror).
+    /// Trace all store property pools owned by a `ByteBuffer` (its own store
+    /// and any held multibyte buffer's). Its display mirror owns none.
     pub(crate) fn trace_byte_buffer_props(
         &self,
         b: &crate::bytes::ByteBuffer,
@@ -233,10 +233,7 @@ impl StorePool {
         mut push: impl FnMut(Value),
     ) -> bool {
         if !self.trace_runs_props(b.store().props(), b.has_uninterned_key, stop, &mut push) { return false; }
-        for view in b.held.as_deref().into_iter().chain(b.shown()) {
-            if !self.trace_runs_props(view.store().props(), view.has_uninterned_key, stop, &mut push) { return false; }
-        }
-        true
+        b.held.as_ref().is_none_or(|held| self.trace_runs_props(held.store().props(), held.has_uninterned_key, stop, &mut push))
     }
 
     /// Reclaim any slot added since the last collection whose count fell to 0, O(newly added).

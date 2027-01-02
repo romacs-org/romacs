@@ -156,7 +156,7 @@ impl Vm {
         // or overlay strings. Only shortcut text without substitutions.
         // A continuation needs its hard-line head even for pure ASCII.
         let simple = matches!(self.object_if(buffer), Some(Object::ByteBuffer(_))) || b.is_ascii();
-        if simple && self.text(buffer)?.prop_store().props_is_empty() && b.overlay_values.is_empty()
+        if simple && self.text(buffer)?.prop_store().props_is_empty() && !self.buffer_has_overlays(buffer.object_index()?)
             && self.textget_variables_in(buffer).1 == Value::NIL
             && self.prefix_defaults(buffer)? == [Value::NIL; 2]
         {

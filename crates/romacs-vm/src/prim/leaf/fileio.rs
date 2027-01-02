@@ -473,9 +473,9 @@ impl Leaf<'_> {
     }
 
     /// GNU `bset_enable_multibyte_characters` on the current buffer while it
-    /// holds no text: only the representation changes. A unibyte buffer holds
-    /// no markers, so the empty multibyte buffer, whose markers and overlays
-    /// all stay at BEG, is held aside until the toggle back.
+    /// holds no text: only the representation changes. The empty multibyte
+    /// buffer, whose overlays all stay at BEG, is held aside until the
+    /// toggle back, which brings in any overlay made meanwhile.
     pub fn fileio_set_multibyte_flag(&mut self, multibyte: bool) -> std::result::Result<(), Fault> {
         if !multibyte { self.fileio_refuse_shared()?; }
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
@@ -487,6 +487,8 @@ impl Leaf<'_> {
                 let (mut b, _) = t.binary();
                 b.case_tables = t.case_tables;
                 b.local_keymap = t.local_keymap;
+                b.overlay_insertions = t.overlay_insertions;
+                b.overlay_revision = t.overlay_revision;
                 // Its markers, all at its start, live in the unibyte buffer
                 // meanwhile; the held buffer keeps its overlays. Its
                 // per-buffer values and Lisp locals live only in the unibyte
@@ -515,23 +517,32 @@ impl Leaf<'_> {
                 a.local_keymap = b.local_keymap;
                 a.syntax_table = b.syntax_table;
                 a.category_table = b.category_table;
+                a.overlay_revision = a.overlay_revision.max(b.overlay_revision);
                 data::Object::Buffer(Box::new(a))
             }
             _ => return Ok(()),
         };
+        let buffer = self.vm.buffer_cell();
+        let made = if multibyte { self.vm.overlay_ends(buffer).map_err(Fault::Error)? } else { vec![] };
         let conses = self.vm.conses.with_regions(&self.vm.regions);
-        self.vm.objects.treesit_toggle_held(index, self.vm.buffer_cell(), replacement, conses);
-        Ok(())
+        self.vm.objects.treesit_toggle_held(index, buffer, replacement, conses);
+        self.vm.adopt_overlays(buffer, made).map_err(Fault::Error)
     }
 
     /// `fileio_set_multibyte_flag` to unibyte for good, as visiting by a
     /// for-unibyte coding leaves the buffer: the parsers its held multibyte
-    /// text kept are deleted (`treesit_retire_held`).
+    /// text kept are deleted (`treesit_retire_held`), and its overlays, all
+    /// at BEG, join the bytes.
     pub fn fileio_commit_unibyte(&mut self) -> std::result::Result<(), Fault> {
         self.fileio_set_multibyte_flag(false)?;
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
-        self.vm.objects.treesit_retire_held(index, self.vm.buffer_cell());
-        Ok(())
+        let buffer = self.vm.buffer_cell();
+        let aside: Vec<_> = match &self.vm.objects[index] {
+            data::Object::ByteBuffer(b) => b.held.iter().flat_map(|held| held.overlay_values.values().copied()).collect(),
+            _ => vec![],
+        };
+        self.vm.objects.treesit_retire_held(index, buffer);
+        self.vm.rejoin_held_overlays(buffer, aside).map_err(Fault::Error)
     }
 
     /// The coding decision's exchange (fileio.c:5044 `insert_from_gap_1`):

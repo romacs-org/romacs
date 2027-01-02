@@ -14,9 +14,7 @@ use crate::{Result, Value};
 use romacs_store::{Buffer as StoreBuffer, Piece, PropSet, Runs, Slice};
 use std::ops::Range;
 
-pub(crate) use edit::{
-    apply_store_marker, apply_store_overlay, apply_store_overwrite, apply_store_replace, apply_store_rewrite,
-};
+pub(crate) use edit::{apply_store_marker, apply_store_overlay};
 use encoding::collect_unibyte_bytes;
 pub(crate) use encoding::{
     internal_with_stand_ins,
@@ -288,7 +286,7 @@ pub struct Text {
     // CELL(Held): Text shared by indirect buffers (`treesit` holds Lisp Values; properties live in `StorePool`).
     // methods.
     pub(crate) body: Shared<TextBody>,
-    restriction: Range<ByteOffset>,
+    pub(crate) restriction: Range<ByteOffset>,
     pub(crate) state: crate::bytes::BufferState,
     pub(crate) point: ByteOffset,
     pub(crate) syntax_table: Value,
@@ -333,9 +331,8 @@ impl Text {
     pub(crate) fn from_piece(piece: &Piece) -> Self {
         Self::from_store(StoreBuffer::new(piece, true))
     }
-    /// A new multibyte text from a multibyte store buffer.
+    /// A new text over STORE, which a unibyte buffer's may also be.
     pub(crate) fn from_store(store: StoreBuf) -> Self {
-        debug_assert!(store.text().is_multibyte());
         Self::of(TextBody::from_store(store))
     }
     /// An empty text, a new buffer's.
@@ -427,9 +424,11 @@ impl Text {
     }
 
     /// O(1) multibyte view of an all-ASCII unibyte buffer, reusing its
-    /// store's text chunks, property runs, and markers without copying.
+    /// store's text chunks, property runs, and markers without copying. Its
+    /// overlays belong to B: `Vm::adopt_overlays` makes them anew.
     pub(crate) fn from_ascii_bytes(b: &crate::bytes::ByteBuffer) -> Result<Self> {
-        let store = recode_ascii_store(b.store(), true)?;
+        let mut store = recode_ascii_store(b.store(), true)?;
+        store.clear_overlays();
         let mut text = Self::from_store(store);
         text.point = b.point;
         text.state = b.state.clone();
