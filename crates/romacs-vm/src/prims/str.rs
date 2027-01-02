@@ -368,14 +368,30 @@ mod tests {
             let actual = vm.eval_source(&form).unwrap().display().unwrap();
             assert_eq!(actual, expected, "{expr}");
         }
-        for expr in ["(make-string 0 #x3fffff)", "(make-string 0 #xd800)"] {
+        for (expr, expected) in [
+            ("(make-string 0 #x3fffff)", ""),
+            ("(make-string 0 #xd800)", ""),
+            ("(make-string 3 ?a)", "aaa"),
+            ("(make-string 3 255)", "ÿÿÿ"),
+            ("(make-string 3 ?α)", "ααα"),
+        ] {
             let value = vm.eval_source_raw(expr).unwrap();
-            let leaf = Leaf::new(&mut vm);
-            assert!(matches!(leaf.string_shape(value), Ok((0, true))), "{expr}");
-            assert!(
-                leaf.string_text(value).is_ok_and(|s| s.is_empty()),
-                "{expr}"
-            );
+            let data::Object::String(s) = vm.object(value).unwrap() else {
+                panic!("expected String for {expr}");
+            };
+            assert!(s.is_multibyte() && s.is_utf8(), "{expr}");
+            let text = Leaf::new(&mut vm).string_text(value);
+            assert!(text.is_ok_and(|s| s == expected), "{expr}");
+        }
+        for code in ["#xd800", "#x110000", "#x3fffff"] {
+            let value = vm
+                .eval_source_raw(&format!("(make-string 3 {code})"))
+                .unwrap();
+            let data::Object::RawString(s) = vm.object(value).unwrap() else {
+                panic!("expected RawString for {code}");
+            };
+            assert!(s.is_multibyte() && !s.is_utf8(), "{code}");
+            assert!(Leaf::new(&mut vm).string_text(value).is_err(), "{code}");
         }
     }
     #[test] fn str_characterp_ignored_argument() {
