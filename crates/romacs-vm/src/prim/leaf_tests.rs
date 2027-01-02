@@ -454,3 +454,108 @@ fn a_held_representation_keeps_its_overlays() {
     assert!(Leaf::new(&mut vm).fileio_commit_unibyte().is_ok());
     assert_eq!(held(&mut vm, all), "(1 nil 1 2)");
 }
+
+/// End a coding decision: unibyte for good with COMMIT, else multibyte again.
+fn decide(vm: &mut Vm, commit: bool) {
+    let mut leaf = Leaf::new(vm);
+    let done = if commit { leaf.fileio_commit_unibyte() } else { leaf.fileio_set_multibyte_flag(true) };
+    assert!(done.is_ok(), "commit: {commit}");
+}
+
+/// An overlay from BEG to END for each of NAMES, its `n`, that grows with an
+/// insertion at its end and has a modification hook.
+fn name_overlays(vm: &mut Vm, names: std::ops::Range<i64>, end: i64) {
+    for n in names {
+        vm.eval_source_raw(&format!("(setq named (make-overlay 1 {end} nil nil t))
+            (overlay-put named 'n {n}) (overlay-put named 'modification-hooks '(ignore))")).unwrap();
+    }
+}
+
+/// The `n` of each overlay of the current buffer's first character, as
+/// `overlays-at`, `overlays-in` and the character's deletion meet them.
+fn overlay_traversals(vm: &mut Vm) -> [Vec<i64>; 3] {
+    use crate::coordinates::ByteOffset;
+    let n = vm.intern("n");
+    let [at, inside] = ["(overlays-at 1)", "(overlays-in 1 2)"].map(|query| {
+        let found = vm.eval_source_raw(query).unwrap();
+        vm.list_prefix(found).collect::<Vec<_>>()
+    });
+    let hooks = ok(vm.overlay_change_hooks(vm.buffer_cell(), ByteOffset(0), ByteOffset(1)));
+    let hooked = hooks.into_iter().map(|(_, overlay)| overlay).collect();
+    [at, inside, hooked].map(|found| {
+        found.into_iter().map(|overlay| vm.overlay_get(overlay, n).unwrap().integer_value().unwrap()).collect()
+    })
+}
+
+/// Overlays of one start are met in an order only their insertion decides:
+/// neither a conversion nor a coding decision, which make them anew in
+/// another store, may change it.
+#[test]
+fn equal_starts_keep_their_order_in_a_new_store() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source_raw(r#"(set-buffer (get-buffer-create "converted")) (insert "abc")"#).unwrap();
+    name_overlays(&mut vm, 0..12, 4);
+    let made = overlay_traversals(&mut vm);
+    assert!(made.iter().all(|met| met.len() == 12), "{made:?}");
+    for flag in ["nil", "t"] {
+        vm.eval_source_raw(&format!("(set-buffer-multibyte {flag})")).unwrap();
+        assert_eq!(overlay_traversals(&mut vm), made, "to {flag}");
+    }
+    for commit in [false, true] {
+        vm.eval_source_raw(&format!("(set-buffer (get-buffer-create \"decided-{commit}\"))")).unwrap();
+        name_overlays(&mut vm, 0..6, 1);
+        assert!(Leaf::new(&mut vm).fileio_set_multibyte_flag(false).is_ok());
+        name_overlays(&mut vm, 6..12, 1);
+        decide(&mut vm, commit);
+        vm.eval_source_raw("(insert \"abc\")").unwrap();
+        assert_eq!(overlay_traversals(&mut vm), made, "commit: {commit}");
+    }
+}
+
+/// An overlay held aside is `equal` to one made meanwhile at the same place,
+/// and hashes as it did, so a table still finds it.
+#[test]
+fn a_held_overlay_equals_an_active_one() {
+    for commit in [false, true] {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.eval_source_raw("(set-buffer (get-buffer-create \"he\"))
+          (setq he-a (make-overlay 1 1) he-b (make-overlay 1 1) he-table (make-hash-table :test 'equal))
+          (puthash he-a 'found he-table)").unwrap();
+        let same = |vm: &mut Vm, when: &str| {
+            let value = vm.eval_source_raw("(list (equal he-a he-b) (= (sxhash-equal he-a) (sxhash-equal he-b))
+                (gethash he-a he-table) (gethash he-b he-table))").unwrap();
+            assert_eq!(vm.display(value).unwrap(), "(t t found found)", "{when}, commit: {commit}");
+        };
+        same(&mut vm, "before");
+        assert!(Leaf::new(&mut vm).fileio_set_multibyte_flag(false).is_ok());
+        vm.eval_source_raw("(setq he-b (make-overlay 1 1))").unwrap();
+        same(&mut vm, "during");
+        decide(&mut vm, commit);
+        same(&mut vm, "after");
+    }
+}
+
+/// `delete-all-overlays` takes the overlays held aside too, and a deletion
+/// there changes what the windows compare, whichever way the decision goes.
+#[test]
+fn deletions_of_held_overlays_outlast_the_decision() {
+    for commit in [false, true] {
+        for deletion in ["(delete-overlay hd-a)", "(delete-all-overlays)"] {
+            let mut vm = Vm::new();
+            vm.eval_source_raw("(set-buffer (get-buffer-create \"hd\"))
+              (setq hd-a (make-overlay 1 1)) (overlay-put hd-a 'face 'bold)").unwrap();
+            let buffer = vm.buffer_cell();
+            let revision = |vm: &Vm| vm.overlay_store(buffer).unwrap().overlay_revision;
+            let before = revision(&vm);
+            assert!(Leaf::new(&mut vm).fileio_set_multibyte_flag(false).is_ok());
+            assert_eq!(revision(&vm), before, "held aside, none has changed");
+            vm.eval_source_raw(deletion).unwrap();
+            decide(&mut vm, commit);
+            assert!(revision(&vm) > before, "{deletion}, commit: {commit}");
+            let left = vm.eval_source_raw("(list (overlay-buffer hd-a) (overlays-in 1 1))").unwrap();
+            assert_eq!(vm.display(left).unwrap(), "(nil nil)", "{deletion}, commit: {commit}");
+        }
+    }
+}

@@ -391,11 +391,11 @@ impl ByteBuffer {
     pub(crate) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
         self.visit_values_but(None, visit);
     }
-    /// `visit_values`, passing over per-buffer slot SKIP.
+    /// `visit_values`, passing over per-buffer slot SKIP. The mirror holds
+    /// no Lisp value.
     pub(crate) fn visit_values_but(&mut self, skip: Option<u16>, visit: &mut impl FnMut(&mut Value)) {
         self.own.visit_values_but(skip, visit);
         if let Some(held) = &mut self.held { held.visit_values(visit); }
-        if let Some(mirror) = &mut self.mirror { mirror.text.visit_values(visit); }
     }
 }
 

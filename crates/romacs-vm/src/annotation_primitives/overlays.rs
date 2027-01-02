@@ -74,6 +74,17 @@ impl AnnotatedBuffer {
         self.overlay_values.insert(id, overlay);
         Ok(())
     }
+
+    /// Empty this buffer's overlay index; the overlays it held, in no order.
+    pub(crate) fn take_overlays(&mut self) -> Vec<Value> {
+        let owner = self.overlay_owner;
+        let _ = crate::text::apply_store_overlay(
+            self.store_mut(),
+            romacs_store::AnchorId { origin: OVERLAY_ORIGIN, serial: 0 },
+            romacs_store::OverlayEdit::ClearOwner(owner),
+        );
+        std::mem::take(&mut self.overlay_values).into_values().collect()
+    }
 }
 
 impl Overlay {
@@ -206,11 +217,16 @@ impl Vm {
     /// Where overlay ID of BUFFER lies: its store, or the text held aside
     /// while insert-file-contents decides a coding (`ByteBuffer::held`).
     fn overlay_holder(&self, buffer: Value, id: OverlayId) -> Result<&AnnotatedBuffer> {
-        let held = match self.object_if(buffer) {
-            Some(Object::ByteBuffer(b)) => b.held.as_deref().filter(|held| held.overlay_values.contains_key(&id)),
+        self.held_text(buffer)
+            .filter(|held| held.overlay_values.contains_key(&id))
+            .map_or_else(|| self.annotated(buffer), Ok)
+    }
+
+    fn held_text(&self, buffer: Value) -> Option<&AnnotatedBuffer> {
+        match self.object_if(buffer)? {
+            Object::ByteBuffer(b) => b.held.as_deref(),
             _ => None,
-        };
-        held.map_or_else(|| self.annotated(buffer), Ok)
+        }
     }
 
     pub(super) fn overlay_holder_mut(&mut self, buffer: Value, id: OverlayId) -> Result<&mut AnnotatedBuffer> {
@@ -236,7 +252,7 @@ impl Vm {
         self.buffer_position(buffer, v, clip)
     }
 
-    /// Every overlay of BUFFER with its ends in BUFFER's own bytes.
+    /// Every overlay of BUFFER with its ends in BUFFER's own bytes, in no order.
     pub(crate) fn overlay_ends(&self, buffer: Value) -> Result<Vec<(Value, usize, usize)>> {
         let Some(t) = self.overlay_store(buffer) else { return Ok(vec![]) };
         let mut out = Vec::with_capacity(t.overlay_values.len());
@@ -248,10 +264,11 @@ impl Vm {
     }
 
     /// OVERLAYS, as `overlay_ends` gave them, into BUFFER's store: the text
-    /// that held them was replaced. Each keeps its place in the insertion
-    /// order, and later ones come after them all.
-    pub(crate) fn adopt_overlays(&mut self, buffer: Value, overlays: Vec<(Value, usize, usize)>) -> Result<()> {
+    /// that held them was replaced. They enter in their insertion order, as
+    /// the store meets equal starts by it, and later ones come after them all.
+    pub(crate) fn adopt_overlays(&mut self, buffer: Value, mut overlays: Vec<(Value, usize, usize)>) -> Result<()> {
         if overlays.is_empty() { return Ok(()); }
+        overlays.sort_by_key(|&(v, ..)| self.overlay(v).map_or(0, |o| o.inserted));
         for (v, start, end) in overlays {
             let o = self.overlay(v)?;
             let (bias, inserted) = ((o.front, o.rear), o.inserted);
@@ -265,6 +282,17 @@ impl Vm {
         }
         self.overlay_buffer_changed(buffer);
         Ok(())
+    }
+
+    /// The coding decision left BUFFER unibyte for good: the overlays HELD
+    /// aside, all at BEG, and those made since are one buffer's again. The
+    /// older must enter first, so all are made anew.
+    pub(crate) fn rejoin_held_overlays(&mut self, buffer: Value, held: Vec<Value>) -> Result<()> {
+        if held.is_empty() { return Ok(()); }
+        let mut overlays = self.overlay_ends(buffer)?;
+        overlays.extend(held.into_iter().map(|v| (v, 0, 0)));
+        self.overlay_store_mut(buffer)?.take_overlays();
+        self.adopt_overlays(buffer, overlays)
     }
 
     pub(crate) fn overlay(&self, v: Value) -> Result<&Overlay> {
@@ -349,21 +377,17 @@ impl Vm {
         Ok(())
     }
 
+    /// Detach every overlay of BUFFER, those held aside (`overlay_holder`) too.
     pub(crate) fn clear_overlay_index(&mut self, buffer: Value) -> Result<()> {
-        if self.overlay_store(buffer).is_none_or(|b| b.overlay_values.is_empty()) {
-            return Ok(());
+        let mut texts = self.overlay_store(buffer).into_iter().chain(self.held_text(buffer));
+        if texts.all(|text| text.overlay_values.is_empty()) { return Ok(()); }
+        let mut values = self.overlay_store_mut(buffer)?.take_overlays();
+        if let Object::ByteBuffer(b) = self.object_mut(buffer)? && let Some(held) = &mut b.held {
+            values.extend(held.take_overlays());
         }
-        let target = self.overlay_store_mut(buffer)?;
-        let owner = target.overlay_owner;
-        let values = std::mem::take(&mut target.overlay_values);
-        let _ = crate::text::apply_store_overlay(
-            target.store_mut(),
-            romacs_store::AnchorId { origin: OVERLAY_ORIGIN, serial: 0 },
-            romacs_store::OverlayEdit::ClearOwner(owner),
-        );
         self.overlay_buffer_changed(buffer);
         // The detached overlay objects keep their Lisp properties.
-        for v in values.into_values() {
+        for v in values {
             self.detach_overlay_handle(v)?;
         }
         Ok(())

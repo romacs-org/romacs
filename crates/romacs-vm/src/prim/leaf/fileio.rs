@@ -488,6 +488,7 @@ impl Leaf<'_> {
                 b.case_tables = t.case_tables;
                 b.local_keymap = t.local_keymap;
                 b.overlay_insertions = t.overlay_insertions;
+                b.overlay_revision = t.overlay_revision;
                 // Its markers, all at its start, live in the unibyte buffer
                 // meanwhile; the held buffer keeps its overlays. Its
                 // per-buffer values and Lisp locals live only in the unibyte
@@ -516,6 +517,7 @@ impl Leaf<'_> {
                 a.local_keymap = b.local_keymap;
                 a.syntax_table = b.syntax_table;
                 a.category_table = b.category_table;
+                a.overlay_revision = a.overlay_revision.max(b.overlay_revision);
                 data::Object::Buffer(Box::new(a))
             }
             _ => return Ok(()),
@@ -536,11 +538,11 @@ impl Leaf<'_> {
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         let buffer = self.vm.buffer_cell();
         let aside: Vec<_> = match &self.vm.objects[index] {
-            data::Object::ByteBuffer(b) => b.held.iter().flat_map(|held| held.overlay_values.values()).map(|&v| (v, 0, 0)).collect(),
+            data::Object::ByteBuffer(b) => b.held.iter().flat_map(|held| held.overlay_values.values().copied()).collect(),
             _ => vec![],
         };
         self.vm.objects.treesit_retire_held(index, buffer);
-        self.vm.adopt_overlays(buffer, aside).map_err(Fault::Error)
+        self.vm.rejoin_held_overlays(buffer, aside).map_err(Fault::Error)
     }
 
     /// The coding decision's exchange (fileio.c:5044 `insert_from_gap_1`):

@@ -251,6 +251,38 @@ fn young_cons_text_property_survives_minor_and_compacting_gc_eq() {
     assert_eq!(vm.store_pool.allocated_slots(), 0);
 }
 
+fn visits_of(b: &mut crate::bytes::ByteBuffer, value: Value) -> usize {
+    let mut visits = 0;
+    b.visit_values(&mut |v| visits += usize::from(*v == value));
+    visits
+}
+
+/// An overlay only the text held aside for a coding decision reaches is
+/// visited once and comes back with its properties.
+#[test]
+fn a_held_overlay_survives_each_collection() {
+    let mut vm = Vm::new();
+    vm.set_gc_verify(true);
+    vm.set_gc_moving(true);
+    vm.eval_source_raw(
+        "(progn
+           (set-buffer (get-buffer-create \" *held-gc*\"))
+           (overlay-put (make-overlay 1 1) 'tag (cons 'gamma 'delta)))",
+    )
+    .unwrap();
+    assert!(crate::prim::Leaf::new(&mut vm).fileio_set_multibyte_flag(false).is_ok());
+    assert!(vm.collect_minor(&[]));
+    vm.collect(&mut []);
+    let index = vm.buffer_index().unwrap();
+    let crate::data::Object::ByteBuffer(b) = vm.objects.entry_mut(index) else { panic!("unibyte buffer") };
+    assert!(b.overlay_values.is_empty());
+    let overlay = *b.held.as_ref().unwrap().overlay_values.values().next().unwrap();
+    assert_eq!(visits_of(b, overlay), 1);
+    assert!(crate::prim::Leaf::new(&mut vm).fileio_set_multibyte_flag(true).is_ok());
+    let found = vm.eval_source_raw("(overlay-get (car (overlays-in 1 1)) 'tag)").unwrap();
+    assert_eq!(vm.display(found).unwrap(), "(gamma . delta)");
+}
+
 /// A unibyte buffer holds its overlays and properties alone, mirrored or not:
 /// each overlay is visited once, and a value the buffer and a handle outside
 /// every buffer share stays while the handle does.
@@ -268,20 +300,19 @@ fn a_byte_buffers_overlays_and_shared_values_survive_each_collection() {
            (overlay-put (make-overlay 2 4) 'tag (cons 'gamma 'delta)))",
     )
     .unwrap();
-    let buffer = vm.buffer_cell();
     let key = store_key(crate::properties::Key::of(vm.intern("p")).unwrap());
-    let outside = vm.overlay_store(buffer).unwrap().store().props_at(0).get(key).unwrap().value.clone();
+    let outside = vm.overlay_store(vm.buffer_cell()).unwrap().store().props_at(0).get(key).unwrap().value.clone();
     for mirrored in [false, true] {
-        if mirrored { vm.mirror_shown(buffer).unwrap(); }
+        if mirrored { vm.mirror_shown(vm.buffer_cell()).unwrap(); }
         assert!(vm.collect_minor(&[]));
         vm.collect(&mut []);
         let found = vm.eval_source_raw("(list (get-text-property 2 'p) (overlay-get (car (overlays-at 3)) 'tag))").unwrap();
         assert_eq!(vm.display(found).unwrap(), "((alpha . beta) (gamma . delta))", "mirrored: {mirrored}");
         let index = vm.buffer_index().unwrap();
         let crate::data::Object::ByteBuffer(b) = vm.objects.entry_mut(index) else { panic!("unibyte buffer") };
-        let (overlay, mut visits) = (*b.overlay_values.values().next().unwrap(), 0);
-        b.visit_values(&mut |v| visits += usize::from(*v == overlay));
-        assert_eq!(visits, 1, "mirrored: {mirrored}");
+        assert_eq!(b.shown().is_some(), mirrored);
+        let overlay = *b.overlay_values.values().next().unwrap();
+        assert_eq!(visits_of(b, overlay), 1, "mirrored: {mirrored}");
     }
     vm.eval_source_raw("(remove-text-properties 1 5 '(p nil))").unwrap();
     assert!(vm.collect_minor(&[]));

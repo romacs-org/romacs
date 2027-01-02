@@ -400,8 +400,8 @@ impl Vm {
         if defaults != Value::NIL || (aliases != Value::NIL && (!b.overlay_values.is_empty() || !self.valid_aliases(aliases, annotated))) {
             return Ok(false);
         }
-        // A unibyte buffer's overlays run in its own bytes.
-        if let Some(Object::ByteBuffer(own)) = self.object_if(buffer) && (spelling || !own.overlay_values.is_empty()) { return Ok(false); }
+        // A unibyte buffer's properties and overlays run in its own bytes.
+        if let Some(Object::ByteBuffer(own)) = self.object_if(buffer) && (spelling || has_annotations(own)) { return Ok(false); }
         if !props_empty {
             // The first property symbols have collision-free store bits.
             let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY, Key::ROMACS_TILES].map(store_key);
