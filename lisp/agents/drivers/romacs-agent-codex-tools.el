@@ -13,7 +13,7 @@
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
 (require 'romacs-agent-shell)
-(require 'romacs-mcp)
+(require 'romacs-rpc)
 
 (defun romacs-agent--codex-reads (actions)
   "Describe ACTIONS together when every action reads a named file."
@@ -30,7 +30,7 @@
   "Keep ITEM's command intact and describe recognized actions."
   (let* ((actions (gethash "commandActions" item))
          (action (and (vectorp actions) (= 1 (length actions)) (aref actions 0)))
-         (input (romacs-mcp--object "command" (gethash "command" item))))
+         (input (romacs-rpc-object "command" (gethash "command" item))))
     (when-let* ((paths (romacs-agent--codex-reads actions)))
       (puthash "read_paths" paths input))
     (when-let* ((cwd (romacs-agent--value (gethash "cwd" item)))) (puthash "cwd" cwd input))
@@ -54,22 +54,22 @@
     ("commandExecution" (list "Bash" (romacs-agent--codex-shell-input item)))
     ("mcpToolCall" (list (format "mcp__%s__%s" (gethash "server" item) (gethash "tool" item))
                          (gethash "arguments" item)))
-    ("imageView" (list "imageView" (romacs-mcp--object "file_path" (gethash "path" item))))
+    ("imageView" (list "imageView" (romacs-rpc-object "file_path" (gethash "path" item))))
     ("imageGeneration"
-     (let ((input (romacs-mcp--object)))
+     (let ((input (romacs-rpc-object)))
        (when-let* ((path (romacs-agent--value (gethash "savedPath" item)))) (puthash "file_path" path input))
        (when-let* ((prompt (romacs-agent--value (gethash "revisedPrompt" item)))) (puthash "prompt" prompt input))
        (list "imageGeneration" input)))
     ("dynamicToolCall" (list (or (romacs-agent--required-field item "tool" 'codex) "dynamicToolCall")
                              (gethash "arguments" item)))
-    ("fileChange" (list "Edit" (romacs-mcp--object "changes" (gethash "changes" item))))
-    ("webSearch" (list "WebSearch" (romacs-mcp--object "query" (gethash "query" item))))
+    ("fileChange" (list "Edit" (romacs-rpc-object "changes" (gethash "changes" item))))
+    ("webSearch" (list "WebSearch" (romacs-rpc-object "query" (gethash "query" item))))
     ("collabAgentToolCall"
      (list (pcase (gethash "tool" item)
              ("spawnAgent" "Start subagent") ("sendInput" "Message subagent")
              ("resumeAgent" "Resume subagent") ("wait" "Wait for subagents")
              ("closeAgent" "Close subagent") (_ "Subagent action"))
-           (romacs-mcp--object "prompt" (gethash "prompt" item :null)
+           (romacs-rpc-object "prompt" (gethash "prompt" item :null)
                                "receivers" (gethash "receiverThreadIds" item []))))
     (_ (list (or (romacs-agent--required-field item "type" 'codex) "tool") nil))))
 

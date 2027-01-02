@@ -351,8 +351,8 @@ stay where they were in their own message while it is there."
 (defun romacs-mail-show--asks ()
   "Request this message or the thread by its known members."
   (if romacs-mail-show--message-id
-      (romacs-agent-rpc-object "message" romacs-mail-show--message-id)
-    (romacs-agent-rpc-object
+      (romacs-rpc-object "message" romacs-mail-show--message-id)
+    (romacs-rpc-object
      "thread" (romacs-mail-desktop-thread-names romacs-mail-show--thread-id romacs-mail-show--messages))))
 
 (defun romacs-mail-show--fetch (&optional mark-read)

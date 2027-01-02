@@ -171,7 +171,7 @@ JOB is hashed, journal CALL.  A request gone, or a file changed since it
 was checked, ends JOB."
   (cond
    ((romacs-agent-attachments--gone-p job) (romacs-agent-attachments--finish job (list :error "cancelled")))
-   ((not (equal (romacs-attach--identity (plist-get file :path)) (plist-get file :identity)))
+   ((not (equal (romacs-attach-identity (plist-get file :path)) (plist-get file :identity)))
     (romacs-agent-attachments--finish
      job (list :error (format "%s changed while it was attached: attach it again" (gethash "path" item)))))
    (t

@@ -50,7 +50,7 @@
   "Return the inactive GOAL's settings on ID, with only unspent tokens."
   (when (and goal (not (equal (gethash "status" goal) "complete")))
     (let ((budget (romacs-agent--value (gethash "tokenBudget" goal))))
-      (romacs-mcp--object "threadId" id "origin" "automatic"
+      (romacs-rpc-object "threadId" id "origin" "automatic"
                           "objective" (gethash "objective" goal) "status" (gethash "status" goal)
                           "tokenBudget" (if budget (- budget (gethash "tokensUsed" goal)) :null)))))
 
@@ -70,9 +70,9 @@
 
 (defun romacs-agent-codex-stage--seed (id brief)
   "Seed ID with BRIEF as user context without beginning a turn."
-  (let* ((part (romacs-mcp--object "type" "input_text" "text" brief))
-         (item (romacs-mcp--object "type" "message" "role" "user" "content" (vector part))))
-    (romacs-mcp--object "threadId" id "items" (vector item))))
+  (let* ((part (romacs-rpc-object "type" "input_text" "text" brief))
+         (item (romacs-rpc-object "type" "message" "role" "user" "content" (vector part))))
+    (romacs-rpc-object "threadId" id "items" (vector item))))
 
 (defun romacs-agent-codex-stage--brief-p (record brief)
   "Whether native rollout RECORD is the injected BRIEF."
@@ -118,7 +118,7 @@ new rollout, never the source conversation."
          (goal (romacs-agent-codex-stage-goal result source)))
     (romacs-agent-codex-stage--same (plist-get stage :goal) goal)
     (list :ready (plist-get stage :candidate) :goal (plist-get stage :verified)
-          :usage (and goal (romacs-mcp--object "threadId" source "tokensUsed" (gethash "tokensUsed" goal)
+          :usage (and goal (romacs-rpc-object "threadId" source "tokensUsed" (gethash "tokensUsed" goal)
                                              "timeUsedSeconds" (gethash "timeUsedSeconds" goal))))))
 
 (defun romacs-agent-codex-stage--open (session stage result)
@@ -145,8 +145,8 @@ Begin with :source, :brief and :initial-goal and nil RESULT.  Return
 :method, :params and the next :stage, or :ready, :goal and :usage."
   (let* ((source (plist-get stage :source))
          (id (plist-get stage :candidate))
-         (target (romacs-mcp--object "threadId" id))
-         (original (romacs-mcp--object "threadId" source)))
+         (target (romacs-rpc-object "threadId" id))
+         (original (romacs-rpc-object "threadId" source)))
     (when (and (plist-get stage :step) (not (hash-table-p result)))
       (error "Missing Codex staging result"))
     (pcase (plist-get stage :step)

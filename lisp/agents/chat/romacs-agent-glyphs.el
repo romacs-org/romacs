@@ -101,7 +101,7 @@
     (unchecked agent-unchecked "A choice not picked, any of several")
     (own agent-edit "Before the user's own answer")
     (send "↵" "Before the key that sends the answers")
-    (attachment agent-attachment "An attachment, where its icon cannot be drawn")
+    (attachment attachment "An attachment, where its icon cannot be drawn")
     ;; The *Limits* view
     (limits-bar "▅" "A usage bar's fill, a cell of it: short of the row's top")
     (limits-slack "╌" "The unused rest of a usage bar: a light track")

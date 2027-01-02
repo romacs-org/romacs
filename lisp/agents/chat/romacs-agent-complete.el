@@ -9,7 +9,6 @@
 (require 'romacs-agent-complete-engine)
 (require 'romacs-agent-log-core)
 
-(autoload 'romacs-agent-complete-skills "romacs-agent-complete-skills")
 (autoload 'romacs-agent-complete-slash "romacs-agent-complete-slash")
 
 (defvar romacs-agent-complete-sources
@@ -153,6 +152,11 @@ TEXT.  Call `romacs-agent-complete-refresh' when new results arrive.")
         (unless (eq failure (alist-get trigger romacs-agent-complete--reported))
           (setf (alist-get trigger romacs-agent-complete--reported) failure)
           (when failure (message "%s" failure)))))))
+
+(defun romacs-agent-complete-skills (session _query)
+  "Return enabled skills for SESSION.  The composer filters by QUERY."
+  (romacs-agent-complete-skill-rows
+   (romacs-agent-skills-discover session #'romacs-agent-complete-refresh)))
 
 (provide 'romacs-agent-complete)
 ;;; romacs-agent-complete.el ends here

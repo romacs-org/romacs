@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 ;; Real mail views on Mail's real connection, whose daemon is this file.  Only
-;; `romacs-agent-rpc-send' is replaced, and only for that connection: a request
+;; `romacs-rpc-send' is replaced, and only for that connection: a request
 ;; is answered as it is sent, by `romacs-mail--receive', unless the test holds
 ;; or defers it.  So requests are queued, admitted, numbered and routed by the
 ;; code that users run.
@@ -16,7 +16,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'minibuffer)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-list-rows)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
@@ -75,7 +75,7 @@ FAILURE is the first error of a callback."
 (defun romacs-mail-wire-test--message (spec)
   "The message of SPEC, as `tree' and `show' answer it."
   (pcase-let ((`(,id ,short ,subject ,parent ,depth ,body ,tags) spec))
-    (romacs-agent-rpc-object
+    (romacs-rpc-object
      "id" id "thread" 7 "mail" (romacs-mail-wire-test--name short) "message_id" (concat short "@example.org")
      "from" "Ann <ann@example.org>" "to" "Me <me@example.org>"
      "subject" subject "date" (+ 1764900000 id) "parent" (or parent :null) "depth" (or depth 0)
@@ -120,7 +120,7 @@ FAILURE is the first error of a callback."
                  ("subject:two" '("subject = ?" . ["Two"]))
                  ("subject:zzz" '("subject = ?" . ["zzz"]))
                  (other (error "Unexpected in-process search query: %S" other)))))
-    (romacs-agent-rpc-object
+    (romacs-rpc-object
      "from" "threads" "mail" "mail" "mails" "mails" "seen" "1.0000000000000001"
      "thread" "select id from threads where mail = ?" "where" where "args" args)))
 
@@ -129,14 +129,14 @@ FAILURE is the first error of a callback."
   (cl-flet ((messages () (vconcat (mapcar #'romacs-mail-wire-test--message (romacs-mail-wire-test-messages wire)))))
     (pcase method
       ("search" (romacs-mail-wire-test--search-result (gethash "query" params)))
-      ("tree" (romacs-agent-rpc-object "thread" 7 "rows" (messages)))
-      ("show" (romacs-agent-rpc-object "thread" 7 "messages" (messages)))
-      ("tag" (romacs-agent-rpc-object "messages" 1))
-      (_ (romacs-agent-rpc-object)))))
+      ("tree" (romacs-rpc-object "thread" 7 "rows" (messages)))
+      ("show" (romacs-rpc-object "thread" 7 "messages" (messages)))
+      ("tag" (romacs-rpc-object "messages" 1))
+      (_ (romacs-rpc-object)))))
 
 (defun romacs-mail-wire-test--reply (wire id result)
   "Have RESULT, the answer to request ID, come in on WIRE."
-  (romacs-mail--receive (romacs-mail-wire-test-conn wire) (romacs-agent-rpc-result id result)))
+  (romacs-mail--receive (romacs-mail-wire-test-conn wire) (romacs-rpc-result id result)))
 
 (defun romacs-mail-wire-test--take (wire message)
   "Take MESSAGE, a request just sent on WIRE, and answer it unless that waits."
@@ -168,7 +168,7 @@ FAILURE is the first error of a callback."
   "Have WIRE say hello.  Mail queues what is asked before."
   (romacs-mail--receive
    (romacs-mail-wire-test-conn wire)
-   (romacs-agent-rpc-object "hello" "romacs-mail" "version" [1 1] "index" ":memory:"
+   (romacs-rpc-object "hello" "romacs-mail" "version" [1 1] "index" ":memory:"
                             "capabilities" ["client" "seen" "cancel" "release" "sent_copy_error"])))
 
 ;;; Its connection
@@ -179,7 +179,7 @@ FAILURE is the first error of a callback."
         (process (make-pipe-process :name "romacs-mail-wire" :buffer nil :noquery t :coding 'no-conversion
                                     :filter #'romacs-mail--filter :sentinel #'romacs-mail--sentinel)))
     (process-put process 'romacs-mail-conn conn)
-    (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make process conn))
+    (setf (romacs-mail--conn-rpc conn) (romacs-rpc-make process conn))
     conn))
 
 (defun romacs-mail-wire-test--watched (wire callback)
@@ -202,9 +202,9 @@ A withdrawn request's callback, which waits for a timer, is called first."
   "Call BODY with WIRE, whose requests alone are taken here, and end WIRE.
 A callback's failure is signaled then, unless BODY failed itself."
   (let ((conn (romacs-mail-wire-test-conn wire))
-        (send (symbol-function 'romacs-agent-rpc-send))
+        (send (symbol-function 'romacs-rpc-send))
         (request (symbol-function 'romacs-mail-request)))
-    (cl-letf (((symbol-function 'romacs-agent-rpc-send)
+    (cl-letf (((symbol-function 'romacs-rpc-send)
                (lambda (rpc message)
                  (if (eq rpc (romacs-mail--conn-rpc conn)) (romacs-mail-wire-test--take wire message)
                    (funcall send rpc message))))

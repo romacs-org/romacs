@@ -94,7 +94,7 @@
             (should (eq (window-buffer) buffer))
             (should (= 2 (cl-count method held :key #'car :test #'equal)))
             (setq held nil)
-            (funcall stale (romacs-agent-rpc-object
+            (funcall stale (romacs-rpc-object
                             "rows" romacs-mail-desktop-tests--rows
                             "messages" (vconcat romacs-mail-desktop-tests--messages)
                             "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
@@ -119,7 +119,7 @@
             (insert "my own words"))
           (pcase-dolist (`(,_ . ,callback) held)
             (when callback
-              (funcall callback (romacs-agent-rpc-object
+              (funcall callback (romacs-rpc-object
                                  "rows" romacs-mail-desktop-tests--rows
                                  "messages" (vconcat romacs-mail-desktop-tests--messages)
                                  "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3 "count" 4 "tags" [] "folders" [])
@@ -142,7 +142,7 @@
               (should (equal condition
                              (condition-case err
                                  (progn (funcall (cdr (assoc method held))
-                                                 (romacs-agent-rpc-object
+                                                 (romacs-rpc-object
                                                   "rows" romacs-mail-desktop-tests--rows
                                                   "messages" (vconcat romacs-mail-desktop-tests--messages)
                                                   "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
@@ -233,7 +233,7 @@ the shown file's, by Message-ID and digest."
     (let ((message (car romacs-mail-desktop-tests--messages)))
       (puthash "digest" "d1" message)
       (puthash "path" (locate-library "romacs-mail") message)
-      (puthash "attachments" (vector (romacs-agent-rpc-object "name" "a.txt" "part" 2)) message))
+      (puthash "attachments" (vector (romacs-rpc-object "name" "a.txt" "part" 2)) message))
     (romacs-mail-desktop-tests--viewer)
     (cl-letf (((symbol-function 'read-file-name)
                (lambda (&rest _)
@@ -268,8 +268,8 @@ the shown file's, by Message-ID and digest."
       (cl-letf (((symbol-function 'romacs-mail-tests--default-handler)
                  (lambda (method params id)
                    (if (not (equal method "search")) (funcall answer method params id)
-                     (romacs-agent-rpc-result
-                      id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "? > 0" "args" (vector slot)
+                     (romacs-rpc-result
+                      id (romacs-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "? > 0" "args" (vector slot)
                                                   "total" 3 "search" slot))))))
         (let ((buffer (romacs-mail-desktop-tests--search "*")))
           (romacs-desktop-view-goto (romacs-list-goto 3))
@@ -428,7 +428,7 @@ of it then stays, whatever is heard, until it is asked for again."
       (remove-hook 'after-change-functions stops t)
       (let ((said (buffer-string)))
         (should (string-prefix-p "Reading was stopped.\n" said))
-        (romacs-mail--take-status (romacs-agent-rpc-object "accounts" [] "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
+        (romacs-mail--take-status (romacs-rpc-object "accounts" [] "index" (romacs-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
         (run-hooks 'romacs-chrome-faces-functions)
         (should (equal-including-properties (buffer-string) said)))
       (call-interactively (key-binding "g"))
@@ -625,7 +625,7 @@ of it then stays, whatever is heard, until it is asked for again."
       (setq romacs-mail-desktop-tests--rows own)
       (romacs-mail-desktop-tests--asks 1 "tree"
         (dotimes (_ 3)
-          (run-hook-with-args 'romacs-mail-changed-functions (romacs-agent-rpc-object "threads" [90])))
+          (run-hook-with-args 'romacs-mail-changed-functions (romacs-rpc-object "threads" [90])))
         (romacs-mail-desktop-tests--settled buffer))
       (should (= (length (romacs-list-shown-rows)) 5)))))
 
@@ -758,7 +758,7 @@ of it then stays, whatever is heard, until it is asked for again."
         (should-not romacs-mail-show--number)
         (should-error (romacs-mail-show--current-message) :type 'user-error)
         (romacs-mail-desktop-tests--asks 1 "show"
-          (romacs-mail-show--on-changed (romacs-agent-rpc-object "threads" [90])))
+          (romacs-mail-show--on-changed (romacs-rpc-object "threads" [90])))
         ;; An index without it answers with no message, or with an error.
         (setq romacs-mail-desktop-tests--messages nil)
         (romacs-mail-desktop-tests--asks 1 "show" (call-interactively (key-binding "g")))

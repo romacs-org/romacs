@@ -143,7 +143,7 @@ tree has not read it, or found it gone."
   "Select the opening row on FIRST or a refresh replacing that fetch."
   (let ((query romacs-mail-tree--query) (first (or first (romacs-mail-view-asked-p "tree" 'open))))
     (romacs-mail-view-request
-     "tree" (apply #'romacs-agent-rpc-object "thread" (romacs-mail-tree--names)
+     "tree" (apply #'romacs-rpc-object "thread" (romacs-mail-tree--names)
                    (and query (list "query" query "utc_offset" (romacs-mail-utc-offset))))
      (lambda (result err) (romacs-mail-tree--take result err first query))
      nil nil (and first 'open))))
@@ -345,7 +345,7 @@ of the row at point."
     (if shown
         (romacs-mail-with-file shown fn)
       (romacs-mail-request
-       "show" (romacs-agent-rpc-object "message" id)
+       "show" (romacs-rpc-object "message" id)
        (lambda (result err)
          (let ((msgs (and (hash-table-p result) (gethash "messages" result))))
            (if (or err (not (vectorp msgs)) (= (length msgs) 0))
@@ -494,7 +494,7 @@ Its words go to the daemon, the tree following its answer."
 (defun romacs-mail-tree--ask-filter (words)
   "Ask which messages hold WORDS, keeping each window on its row on refresh."
   (romacs-mail-view-request
-   "filter" (romacs-agent-rpc-object "thread" (romacs-mail-tree--names) "words" (vconcat words))
+   "filter" (romacs-rpc-object "thread" (romacs-mail-tree--names) "words" (vconcat words))
    (lambda (result err)
      (let ((keep (romacs-mail-tree--found)) (found (make-hash-table :test #'equal)))
        (if err (romacs-mail--notify (format "Filter failed: %s" (romacs-mail-error-text err)) 'error)

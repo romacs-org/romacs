@@ -12,7 +12,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'json)
-(require 'romacs-mcp)
+(require 'romacs-rpc)
 (require 'romacs-agent-core)
 (require 'romacs-agent-driver)
 (require 'romacs-agent-providers)
@@ -58,8 +58,8 @@ managed app-server binary exists under its home, return that path so
   "Romacs's `initialize' request with id NUMBER."
   (romacs-agent-driver-rpc-request
    "initialize" number
-   (romacs-mcp--object "clientInfo" (romacs-mcp--object "name" "romacs" "title" "Romacs" "version" emacs-version)
-                       "capabilities" (romacs-mcp--object "experimentalApi" t "requestAttestation" :false
+   (romacs-rpc-object "clientInfo" (romacs-rpc-object "name" "romacs" "title" "Romacs" "version" emacs-version)
+                       "capabilities" (romacs-rpc-object "experimentalApi" t "requestAttestation" :false
                                                           "optOutNotificationMethods" ["turn/diff/updated"]))))
 
 (defun romacs-agent--codex-models (result)
@@ -90,14 +90,14 @@ managed app-server binary exists under its home, return that path so
                       (plist-get instance :arguments))
         :input (mapconcat (lambda (object) (concat (json-serialize object) "\n"))
                           (list (romacs-agent--codex-initialize 1)
-                                (romacs-mcp--object "method" "initialized")
+                                (romacs-rpc-object "method" "initialized")
                                 (romacs-agent-driver-rpc-request method 2 params))
                           "")
         :read read))
 
 (defun romacs-agent--codex-models-probe (instance)
   "Build the model discovery request for Codex INSTANCE."
-  (romacs-agent--codex-probe instance "model/list" (romacs-mcp--object)
+  (romacs-agent--codex-probe instance "model/list" (romacs-rpc-object)
                              #'romacs-agent--codex-probed-models))
 
 (defun romacs-agent--codex-skills (result)
@@ -129,7 +129,7 @@ managed app-server binary exists under its home, return that path so
 (defun romacs-agent--codex-skills-probe (instance cwd)
   "Build the skill discovery request for Codex INSTANCE in CWD."
   (romacs-agent--codex-probe
-   instance "skills/list" (romacs-mcp--object "cwds" (vector cwd))
+   instance "skills/list" (romacs-rpc-object "cwds" (vector cwd))
    (lambda (line)
      (let ((err (romacs-agent-driver-rpc-error line)))
        (pcase (gethash "id" line)

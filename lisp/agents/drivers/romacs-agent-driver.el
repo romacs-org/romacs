@@ -12,22 +12,22 @@
 (require 'cl-lib)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
-(require 'romacs-mcp)
+(require 'romacs-rpc)
 
 ;;; JSON-RPC wire helpers
 
 (defun romacs-agent-driver-rpc-request (method key params &optional version)
   "Build a JSON-RPC request for METHOD with PARAMS, keyed by KEY.
 When VERSION is non-nil (e.g. \"2.0\"), include a \"jsonrpc\" field."
-  (let ((obj (romacs-mcp--object "id" (format "%s:%s" method key)
-                                 "method" method "params" params)))
+  (let ((obj (romacs-rpc-object "id" (format "%s:%s" method key)
+                                "method" method "params" params)))
     (when version (puthash "jsonrpc" version obj))
     obj))
 
 (defun romacs-agent-driver-rpc-notification (method params &optional version)
   "Build a JSON-RPC notification for METHOD with PARAMS.
 When VERSION is non-nil (e.g. \"2.0\"), include a \"jsonrpc\" field."
-  (let ((obj (romacs-mcp--object "method" method "params" params)))
+  (let ((obj (romacs-rpc-object "method" method "params" params)))
     (when version (puthash "jsonrpc" version obj))
     obj))
 
@@ -51,10 +51,10 @@ When VERSION is non-nil (e.g. \"2.0\"), include a \"jsonrpc\" field."
 (defun romacs-agent-driver-rpc-refuse (id method &optional version)
   "Build a JSON-RPC -32601 refusal response for server request ID and METHOD.
 When VERSION is non-nil, include a \"jsonrpc\" field."
-  (let ((obj (romacs-mcp--object
+  (let ((obj (romacs-rpc-object
               "id" id
-              "error" (romacs-mcp--object "code" -32601
-                                          "message" (format "Romacs does not answer %s" method)))))
+              "error" (romacs-rpc-object "code" -32601
+                                         "message" (format "Romacs does not answer %s" method)))))
     (when version (puthash "jsonrpc" version obj))
     obj))
 

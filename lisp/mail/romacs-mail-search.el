@@ -262,7 +262,7 @@ typed, asks only the newest threads and keeps quiet about one not yet whole."
     (romacs-mail-search--become
      (romacs-mail-search-state-asking romacs-mail-search--state (list query filter live) romacs-mail--conn))
     (romacs-mail-view-request
-     "search" (apply #'romacs-agent-rpc-object
+     "search" (apply #'romacs-rpc-object
                      "query" query "utc_offset" (romacs-mail-utc-offset)
                      (append (and slot (list "replace" slot))
                              (and live (list "limit" romacs-mail-search-live-limit))))
@@ -505,7 +505,7 @@ persists in the image, as `romacs-option-save' does."
   (require 'romacs-mail-send)
   (let ((thread (or thread (plist-get (romacs-mail-point) :thread))))
     (romacs-mail-request
-     "show" (romacs-agent-rpc-object "thread" thread)
+     "show" (romacs-rpc-object "thread" thread)
      (lambda (result err)
        (if err
            (romacs-mail--notify (format "Show failed: %s" (romacs-mail-error-text err)) 'error)

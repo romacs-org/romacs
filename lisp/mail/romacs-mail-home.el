@@ -84,7 +84,7 @@ on, else `built', or nil when it is unknown."
     (if (and (vectorp from-status) (> (length from-status) 0))
         (append from-status nil)
       (mapcar (lambda (entry)
-                (romacs-agent-rpc-object "name" (car entry) "state" "idle"
+                (romacs-rpc-object "name" (car entry) "state" "idle"
                                          "error" :null "last" :null))
               romacs-mail-accounts))))
 
@@ -222,7 +222,7 @@ were indexed before and IS are now, and of each account that syncs."
     (dolist (entry romacs-mail-saved-searches)
       (let ((query (plist-get entry :query)))
         (romacs-mail-view-request
-         "count" (romacs-agent-rpc-object "query" query
+         "count" (romacs-rpc-object "query" query
                                           "utc_offset" (romacs-mail-utc-offset))
          (lambda (result err)
            (when (and (not err) (hash-table-p result))
@@ -234,7 +234,7 @@ were indexed before and IS are now, and of each account that syncs."
 (defun romacs-mail-home--fetch-status ()
   "Request current daemon status asynchronously."
   (romacs-mail-view-request
-   "status" (romacs-agent-rpc-object)
+   "status" (romacs-rpc-object)
    (lambda (result err)
      (cond (err (setq romacs-mail-home--failure (format "unavailable: %s" (romacs-mail-error-text err)))
                 (romacs-page-replace (romacs-mail-home--top nil)))

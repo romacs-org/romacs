@@ -6,7 +6,7 @@
 (require 'ert)
 (require 'ert-x)
 (require 'cl-lib)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-defaults)
 (require 'romacs-mail)
 (require 'romacs-mail-bridge)
@@ -82,7 +82,7 @@
             :noquery t :coding 'no-conversion
             :filter #'ignore ; Each peer would have a buffer else.
             :log (lambda (_srv peer _msg)
-                   (let ((rpc (romacs-agent-rpc-make peer)))
+                   (let ((rpc (romacs-rpc-make peer)))
                      (push peer fake-peers)
                      (process-put peer 'rpc rpc)
                      (setq fake-peer rpc)
@@ -90,24 +90,24 @@
                       peer
                       (lambda (p chunk)
                         (let* ((r (process-get p 'rpc))
-                               (lines (romacs-agent-rpc-lines r chunk)))
+                               (lines (romacs-rpc-lines r chunk)))
                           (when (listp lines)
                             (dolist (line lines)
-                              (when-let* ((msg (romacs-agent-rpc-parse line)))
+                              (when-let* ((msg (romacs-rpc-parse line)))
                                 (let ((id (gethash "id" msg))
                                       (method (gethash "method" msg))
                                       (params (gethash "params" msg)))
                                   (push (list method params id) fake-requests)
                                   (let ((reply (funcall ,handler method params id)))
-                                    (when reply (romacs-agent-rpc-send r reply))))))))))
-                     (romacs-agent-rpc-send
+                                    (when reply (romacs-rpc-send r reply))))))))))
+                     (romacs-rpc-send
                       rpc
-                      (romacs-agent-rpc-object
+                      (romacs-rpc-object
                        "hello" "romacs-mail" "version" [1 1]
                        "capabilities" romacs-mail-tests--capabilities
                        "max_line" 1048576 "index" fake-db))))))
      (cl-flet ((fake-send-event (method params)
-                 (romacs-agent-rpc-send fake-peer (romacs-agent-rpc-notification method params))))
+                 (romacs-rpc-send fake-peer (romacs-rpc-notification method params))))
        (ignore #'fake-send-event)
        ,@body)))
 
@@ -161,16 +161,16 @@ the one that took its number has its own.")
 (defun romacs-mail-tests--default-handler (method params id)
   "Standard fake daemon responder for METHOD, PARAMS, and ID."
   (pcase method
-    ("configure" (romacs-agent-rpc-result id (romacs-agent-rpc-object)))
+    ("configure" (romacs-rpc-result id (romacs-rpc-object)))
     ("status"
-     (romacs-agent-rpc-result
-      id (romacs-agent-rpc-object
-          "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900300))
-          "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null))))
+     (romacs-rpc-result
+      id (romacs-rpc-object
+          "accounts" (vector (romacs-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900300))
+          "index" (romacs-rpc-object "messages" 6 "threads" 3 "indexing" :null))))
     ("count"
      (let ((q (gethash "query" params)))
-       (romacs-agent-rpc-result
-        id (romacs-agent-rpc-object
+       (romacs-rpc-result
+        id (romacs-rpc-object
             "count" (cond ((equal q "tag:inbox") 2)
                           ((equal q "tag:unread") 1)
                           ((equal q "*") 3)
@@ -178,18 +178,18 @@ the one that took its number has its own.")
     ("search"
      (let ((q (gethash "query" params)))
        (if (equal q "tag:inbox")
-           (romacs-agent-rpc-result
-            id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
+           (romacs-rpc-result
+            id (romacs-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
                                         "where" "tags like ?" "args" ["%inbox%"]))
-         (romacs-agent-rpc-result
-          id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
+         (romacs-rpc-result
+          id (romacs-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
                                       "where" :null "args" [])))))
-    ("tag" (romacs-agent-rpc-result id (romacs-agent-rpc-object "messages" 1)))
-    (_ (romacs-agent-rpc-result id (romacs-agent-rpc-object)))))
+    ("tag" (romacs-rpc-result id (romacs-rpc-object "messages" 1)))
+    (_ (romacs-rpc-result id (romacs-rpc-object)))))
 
 (defun romacs-mail-tests--tree-row (id parent depth from tags snippet subject changed)
   "A `tree' reply row hash table for ID under PARENT."
-  (romacs-agent-rpc-object
+  (romacs-rpc-object
    "id" id "mail" (format "m%d@example.org" id) "message_id" (format "m%d@example.org" id) "parent" (or parent :null) "depth" depth
    "name" (car (split-string from " <")) "from" from "date" (+ 1764900000 id)
    "tags" (vconcat tags) "snippet" snippet "subject" subject

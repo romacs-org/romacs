@@ -2966,3 +2966,16 @@ connected the way a machine is, and the one the board shows."
          (lambda (_r e) (setq err e)))
         (should (wait err))
         (should (equal (gethash "kind" (gethash "data" err)) "bad-params"))))))
+
+(ert-deftest romacs-agent-service-ping-answers-empty-object ()
+  ;; `agents/ping' requires `agents/hello' first and then answers with `{}'.
+  (let* ((uninit (romacs-agent-rpc-make nil (romacs-agent-service--peer-make)))
+         (ready (romacs-agent-rpc-make nil (romacs-agent-service--peer-make :hello t)))
+         (before (romacs-agent-service--answer uninit 1 "agents/ping" (romacs-agent-rpc-object)))
+         (after (romacs-agent-service--answer ready 2 "agents/ping" (romacs-agent-rpc-object)))
+         (result (gethash "result" after)))
+    (should (= -32002 (gethash "code" (gethash "error" before))))
+    (should-not (gethash "error" after))
+    (should (hash-table-p result))
+    (should (= 0 (hash-table-count result)))
+    (should (equal (json-serialize result) "{}"))))

@@ -28,8 +28,8 @@
   "The first status arrives while the second request is still unanswered."
   (romacs-mail-test-buffers--excursion
     (let ((now 0.0) (first nil) (retried nil) (answered nil)
-          (status (romacs-agent-rpc-object
-                   "index" (romacs-agent-rpc-object "messages" 1 "indexing" :null))))
+          (status (romacs-rpc-object
+                   "index" (romacs-rpc-object "messages" 1 "indexing" :null))))
       (cl-letf (((symbol-function 'float-time) (lambda () now))
                 ((symbol-function 'romacs-mail-request)
                  (lambda (_method _params callback)
@@ -147,13 +147,13 @@
                       (archived-count nil)
                       (fts-count nil))
                   (romacs-mail-request
-                   "count" (romacs-agent-rpc-object "query" "tag:inbox")
+                   "count" (romacs-rpc-object "query" "tag:inbox")
                    (lambda (res _err) (setq inbox-count (gethash "count" res))))
                   (romacs-mail-request
-                   "count" (romacs-agent-rpc-object "query" "tag:archived")
+                   "count" (romacs-rpc-object "query" "tag:archived")
                    (lambda (res _err) (setq archived-count (gethash "count" res))))
                   (romacs-mail-request
-                   "count" (romacs-agent-rpc-object "query" "unique_e2e_token")
+                   "count" (romacs-rpc-object "query" "unique_e2e_token")
                    (lambda (res _err) (setq fts-count (gethash "count" res))))
                   (should (romacs-mail-e2e--wait
                            (lambda () (and inbox-count archived-count fts-count))
@@ -417,7 +417,7 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
                   (kill-buffer)))
               ;; Read or restored, the unread message is still unread.
               (let ((unread nil))
-                (romacs-mail-request "count" (romacs-agent-rpc-object "query" "tag:unread" "utc_offset" 0)
+                (romacs-mail-request "count" (romacs-rpc-object "query" "tag:unread" "utc_offset" 0)
                                      (lambda (res _err) (setq unread (gethash "count" res))))
                 (should (romacs-mail-e2e--wait (lambda () unread)))
                 (should (= unread 1)))))

@@ -79,7 +79,7 @@ def run(output):
     mcp_socket = root / "run/mcp"
     command = [str(executable), "-Q", "--fg-daemon=native-mcp-regression", "-L", str(repo / "lisp/agents"),
                "--eval", f'(setq server-socket-dir {json.dumps(str(root / "run"))})',
-               "--eval", '(progn (require \'romacs-mcp-companion) (romacs-mcp-enable-companion-tools))',
+               "--eval", "(require 'romacs-mcp)",
                "--eval", f'(romacs-mcp-start {json.dumps(str(mcp_socket))})']
     output.mkdir(parents=True, exist_ok=True)
     rows, peers = [], []
@@ -111,7 +111,7 @@ def run(output):
                all(name in discover.get("instructions", "") for name in ("romacs_observe", "romacs_eval", "romacs_identity", "romacs_help"))
                and len(discover["instructions"]) < 800, discover.get("instructions"))
         tools = w.request("tools/list")["result"]
-        record("current-native-tools", len(tools["tools"]) == 9 and tools["cacheScope"] == "private", tools)
+        record("current-native-tools", len(tools["tools"]) == 3 and tools["cacheScope"] == "private", tools)
         helped = w.request("tools/call", {"name": "romacs_help", "arguments": {}})["result"]
         record("current-help-groups", not helped["isError"] and "core:" in helped["content"][0]["text"]
                and "romacs_eval" in helped["content"][0]["text"], helped)
@@ -159,7 +159,7 @@ def run(output):
             legacy.sock.sendall(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
             listed = legacy.request("tools/list", modern=False)["result"]
             record("legacy-" + version + "-list-envelope",
-                   len(listed["tools"]) == 9 and "resultType" not in listed)
+                   len(listed["tools"]) == 3 and "resultType" not in listed)
             for name, meta in [("progress", {"progressToken": "wire-progress"}),
                                ("unrelated", {"example.com/context": "fixture"})]:
                 response = legacy.request("tools/call", {"name": "romacs_eval", "arguments": {
@@ -219,27 +219,12 @@ def run(output):
         b.sock.sendall(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": request_id}}).encode()+b"\n")
         a.receive()
         record("cancel-before-admission", evaluate("(boundp 'native-mcp-forbidden)")["content"][0]["text"] == "nil")
-        # Claim/edit/read/receipt/undo while preserving the native study surface.
+        # Establish the native study surface before optional read tools run.
         evaluate('(switch-to-buffer (get-buffer-create "*MCP study fixture*")) (erase-buffer) (insert "learner text") (goto-char 3) (setq native-mcp-study-state (list (selected-window) (window-buffer) (point) (window-start) (buffer-string) buffer-undo-list))')
-        claim = w.data("romacs_companion_claim", {"instance": instance})
-        args = {"instance": instance, "handle": claim["handle"], "operationId": "wire-edit-1", "tick": claim["tick"], "start": 1, "end": 1, "text": "Companion Ελλάδα\n"}
-        receipt = w.data("romacs_companion_edit", args)
-        state = w.data("romacs_companion_read", {"instance": instance, "handle": claim["handle"]})
-        repeat = w.data("romacs_companion_edit", args)
-        record("companion-once-and-readback", receipt == repeat and state["text"] == args["text"], receipt)
-        stale = w.tool("romacs_companion_edit", dict(args, operationId="stale-tick"))
-        record("companion-conflict", stale["isError"], stale)
-        undo = w.data("romacs_companion_undo", {"instance": instance, "handle": claim["handle"], "tick": state["tick"]})
-        empty = w.data("romacs_companion_read", {"instance": instance, "handle": claim["handle"]})
-        historical = w.data("romacs_companion_receipt", {"instance": instance, "operationId": "wire-edit-1"})
-        record("ordinary-undo-historical-receipt", empty["text"] == "" and historical == receipt, undo)
-        preserved = evaluate('(with-current-buffer (window-buffer (selected-window)) (equal native-mcp-study-state (list (selected-window) (window-buffer) (point) (window-start) (buffer-string) buffer-undo-list)))')
-        record("study-selection-point-text-undo-preserved", preserved["content"][0]["text"] == "t", preserved)
         # Optional native reads use this same owned daemon and real timers.
-        # Preserve the predecessor eight-tool control before enabling the module.
         evaluate("(require 'romacs-mcp-editor) (romacs-mcp-enable-editor-tools)")
         read_tools = w.request("tools/list")["result"]["tools"]
-        record("optional-native-read-discovery", len(read_tools) == 11 and
+        record("optional-native-read-discovery", len(read_tools) == 5 and
                {"romacs_eval", "romacs_buffer_list", "romacs_buffer_read"} <=
                {tool["name"] for tool in read_tools})
         evaluate('(with-current-buffer (get-buffer-create "*MCP read fixture*") (erase-buffer) (insert (make-string 100000 ?x) "Ελλάδα\\n\\\"\\\\🙂") (goto-char 100005) (narrow-to-region 100003 100008) (setq native-mcp-read-state (list (point) (point-min) (point-max) (buffer-modified-tick) buffer-undo-list)))')
@@ -272,12 +257,12 @@ def run(output):
         record("native-read-target-and-study-preservation", reader_preserved["content"][0]["text"] == "t"
                and study_preserved["content"][0]["text"] == "t")
         # Lose a reply after effect, reconnect and query without replay.
+        evaluate('(progn (setq native-mcp-receipts (make-hash-table :test #\'equal)) (romacs-mcp-register-tool "test_record" "Fixture" (romacs-mcp--schema \'(("operationId" . "string")) \'("operationId")) (lambda (args) (let ((op (gethash "operationId" args))) (puthash op "succeeded" native-mcp-receipts) (romacs-mcp--object "operationId" op "status" "succeeded")))))')
         lost = connect()
-        edit2 = dict(args, operationId="lost-reply", tick=empty["tick"], text="second")
-        lost.send("tools/call", {"name": "romacs_companion_edit", "arguments": edit2})
+        lost.send("tools/call", {"name": "test_record", "arguments": {"operationId": "lost-reply"}})
         time.sleep(.03); lost.close()
-        recovered = w.data("romacs_companion_receipt", {"instance": instance, "operationId": "lost-reply"})
-        record("disconnect-after-effect-receipt", recovered["status"] == "succeeded", recovered)
+        recovered = evaluate('(gethash "lost-reply" native-mcp-receipts)')["content"][0]["text"]
+        record("disconnect-after-effect-receipt", recovered == '"succeeded"', recovered)
         # A custom large-output handler exercises real native send backpressure.
         evaluate('(romacs-mcp-register-tool "test_large" "Fixture" (romacs-mcp--schema nil nil) (lambda (_) (make-string 120000 ?x)))')
         slow = connect(); slow.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
@@ -306,7 +291,7 @@ def run(output):
         record("legacy-initialize-instructions", "romacs_observe" in init["result"].get("instructions", ""), init)
         legacy.sock.sendall(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         listed = legacy.request("tools/list", modern=False)
-        record("legacy-list-envelope", "resultType" not in listed["result"] and len(listed["result"]["tools"]) == 12, listed)
+        record("legacy-list-envelope", "resultType" not in listed["result"] and len(listed["result"]["tools"]) == 7, listed)
         client = executable.with_name("emacsclient" if executable.name.startswith("emacs") else "romacsclient")
         # Retire the endpoint while an active eval yields; old queued work must
         # not migrate to its successor. Active effects are not rolled back.
@@ -318,7 +303,7 @@ def run(output):
         replacement = connect()
         next_identity = replacement.data("romacs_identity", {})
         stale_effect = evaluate("(boundp 'native-mcp-old-generation-effect)", replacement)
-        historical = replacement.data("romacs_companion_receipt", {"instance": instance, "operationId": "lost-reply"})
+        historical = evaluate('(gethash "lost-reply" native-mcp-receipts)', replacement)["content"][0]["text"]
         record("endpoint-restart-generation-fence-stable-boot-receipt", restart.returncode == 0 and next_identity["instance"] == instance and next_identity["endpointGeneration"] > identity["endpointGeneration"] and stale_effect["content"][0]["text"] == "nil" and historical == recovered, next_identity)
         # EOF must remove exact peer; shutdown must remove owned socket.
         for peer in peers:
