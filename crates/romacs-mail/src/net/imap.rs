@@ -576,7 +576,7 @@ impl<S: Read + Write + TimeoutControl> ImapClient<S> {
                     ..
                 } if got == tag => {
                     return Err(NetError::new(
-                        ErrorKind::Imap,
+                        ErrorKind::ImapRefused.if_refused(status),
                         format!("IMAP IDLE rejected ({status:?}): {text}"),
                     ));
                 }
