@@ -441,36 +441,31 @@ This affects the following commands:
                          (file-name-nondirectory thumb-file)))
     thumb-file))
 
-(defun image-dired-insert-thumbnail (file original-file-name
-                                          associated-dired-buffer)
+(defun image-dired-insert-thumbnail (file original-file-name associated-dired-buffer)
   "Insert thumbnail image FILE.
 Add text properties ORIGINAL-FILE-NAME, ASSOCIATED-DIRED-BUFFER."
-  (let (beg end)
-    (setq beg (point))
+  (image-dired--insert-thumbnail file original-file-name associated-dired-buffer
+                                 (gethash original-file-name (image-dired--metadata))))
+
+(defun image-dired--insert-thumbnail (file original-file-name associated-dired-buffer record)
+  "Insert thumbnail FILE for ORIGINAL-FILE-NAME with its Dired buffer and metadata RECORD."
+  (let ((beg (point)))
     (image-dired-insert-image
      file
-     ;; Thumbnails are created asynchronously, so we might not yet
-     ;; have a file.  But if it exists, it might have been cached from
-     ;; before and we should use it instead of our current settings.
-     (or (and (file-exists-p file)
-              (image-type-from-file-header file))
+     ;; Use a cached thumbnail's actual type while new ones are pending.
+     (or (and (file-exists-p file) (image-type-from-file-header file))
          (and (memq image-dired-thumbnail-storage
                     image-dired--thumbnail-standard-sizes)
               'png)
          'jpeg)
-     image-dired-thumb-relief
-     image-dired-thumb-margin)
-    (setq end (point))
+     image-dired-thumb-relief image-dired-thumb-margin)
     (add-text-properties
-     beg end
-     (list 'image-dired-thumbnail t
-           ;; Disable `image-map' on thumbnails.
-           'keymap nil
+     beg (point)
+     ;; Disable `image-map' so thumbnail commands handle clicks.
+     (list 'image-dired-thumbnail t 'keymap nil
            'original-file-name original-file-name
            'associated-dired-buffer associated-dired-buffer
-           'tags (image-dired-list-tags original-file-name)
-           'mouse-face 'highlight
-           'comment (image-dired-get-comment original-file-name)))))
+           'tags (cdr record) 'mouse-face 'highlight 'comment (car record)))))
 
 (defmacro image-dired--with-marked (&rest body)
   "Eval BODY with point on each marked thumbnail.
@@ -593,7 +588,7 @@ thumbnail buffer to be selected."
       (setq files (dired-get-marked-files)))
     (setq dired-buf (current-buffer))
     (with-current-buffer buf
-      (let ((inhibit-read-only t))
+      (let ((inhibit-read-only t) (index (image-dired--metadata)))
         (if (not append)
             (progn
               (setq image-dired--number-of-thumbnails 0)
@@ -601,8 +596,8 @@ thumbnail buffer to be selected."
           (goto-char (point-max)))
         (dolist (file files)
           (when (string-match-p (image-dired--file-name-regexp) file)
-            (image-dired-insert-thumbnail
-             (image-dired--get-create-thumbnail-file file) file dired-buf)
+            (image-dired--insert-thumbnail
+             (image-dired--get-create-thumbnail-file file) file dired-buf (gethash file index))
             (incf image-dired--number-of-thumbnails))))
       (if (plusp image-dired--number-of-thumbnails)
           (if do-not-pop
@@ -1765,27 +1760,32 @@ Dired."
                   (cons (list tag file) (cdr image-dired-tag-file-list))))
       (setq image-dired-tag-file-list (list (list tag file))))))
 
+(defun image-dired--edit-thumbnail-tags (kind tag)
+  "Apply KIND (add or remove) to TAG on the selected thumbnails."
+  (let (edits positions)
+    (image-dired--with-marked
+     (push (list (image-dired-original-file-name) kind tag) edits)
+     (push (point) positions))
+    (let ((index (image-dired--metadata (nreverse edits))))
+      (with-current-buffer image-dired-thumbnail-buffer
+        (save-excursion
+          (dolist (pos positions)
+            (goto-char pos)
+            (image-dired-update-property 'tags (cdr (gethash (image-dired-original-file-name) index)))))))))
+
 (defun image-dired-tag-thumbnail-remove ()
   "Remove tag from current or marked thumbnails."
   (interactive nil image-dired-thumbnail-mode)
-  (let ((tag (completing-read "Tag to remove: " image-dired-tag-history
-                              nil nil nil 'image-dired-tag-history)))
-    (image-dired--with-marked
-     (image-dired-remove-tag (image-dired-original-file-name) tag)
-     (image-dired-update-property
-      'tags (image-dired-list-tags (image-dired-original-file-name))))))
+  (image-dired--edit-thumbnail-tags
+   'remove (completing-read "Tag to remove: " image-dired-tag-history
+                            nil nil nil 'image-dired-tag-history)))
 
 (defun image-dired-tag-thumbnail ()
   "Tag current or marked thumbnails."
   (interactive nil image-dired-thumbnail-mode)
-  (let ((tag (completing-read
-              "Tags to add (separate tags with a semicolon): "
-              image-dired-tag-history nil nil nil 'image-dired-tag-history)))
-    (image-dired--with-marked
-     (image-dired-write-tags
-      (list (cons (image-dired-original-file-name) tag)))
-     (image-dired-update-property
-      'tags (image-dired-list-tags (image-dired-original-file-name))))))
+  (image-dired--edit-thumbnail-tags
+   'add (completing-read "Tags to add (separate tags with a semicolon): "
+                         image-dired-tag-history nil nil nil 'image-dired-tag-history)))
 
 (defvar image-dired-slideshow-count 0
   "Keeping track on number of images in slideshow.")
