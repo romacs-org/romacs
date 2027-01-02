@@ -26,7 +26,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 - `lisp/mail/romacs-mail-tree.el` handles `tree` and `filter`. `RET` opens a message and marks it read.
   `lisp/mail/romacs-mail-tree-rows.el` folds, filters and pages rows, dimming context; `lisp/mail/romacs-mail-tree-format.el` draws them.
 - `lisp/mail/romacs-mail-send.el`: `romacs-mail-user-agent`, compose, reply/forward
-  account matching, non-blocking outbox spool sending; `lisp/mail/romacs-mail-bridge.el` exposes public mail helpers and, by its `romacs-mail-context-function`, what each view shows; `lisp/mail/romacs-mail-address.el` completes recipients (`addresses`) at point and finds the account a mail was sent to. A send that may have gone is said (`message-romacs-mail-unconfirmed`) and asked about, whatever a later try fails for, until the daemon says that one went.
+  account matching, non-blocking outbox spool sending; `lisp/mail/romacs-mail-bridge.el` exposes public mail helpers and `romacs-mail-context-function`; `lisp/mail/romacs-mail-address.el` completes recipients (`addresses`) and matches sent accounts; `lisp/mail/romacs-mail-api-{core,query,compose,ops,read}.el` own the headless mail API. A send that may have gone is said (`message-romacs-mail-unconfirmed`) and asked about, whatever a later try fails for, until the daemon says that one went.
 
 ## Contracts
 

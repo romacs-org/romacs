@@ -105,7 +105,7 @@ def withdraw(meta, a, control, p, lost, performing):
 
         def watches(count):
             deadline = time.monotonic() + 3
-            query = f"(cl-count {page} romacs-agent-browser--watches :key #'car)"
+            query = f"(cl-count {page} romacs-browser-wait--watches :key #'car)"
             while control.call('romacs_eval', dict(code=query)) != str(count):
                 assert time.monotonic() < deadline, count
                 time.sleep(0.03)

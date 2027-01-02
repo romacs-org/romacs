@@ -14,9 +14,9 @@
 (defmacro romacs-agent-browser-line--with-page (&rest body)
   "Give BODY a page and a controlled clock, recording input in SENT."
   (declare (indent 0))
-  `(let ((romacs-agent-browser--watches nil) (romacs-agent-browser--opened (make-hash-table))
-         (romacs-agent-browser--owners (make-hash-table)) (romacs-agent-browser--downloads (make-hash-table))
-         (romacs-agent-browser--last (make-hash-table)) (romacs-agent-browser--late (make-hash-table))
+  `(let ((romacs-browser-wait--watches nil) (romacs-browser-wait--opened (make-hash-table))
+         (romacs-browser-auto--owners (make-hash-table)) (romacs-browser-auto--downloads (make-hash-table))
+         (romacs-browser-wait--last (make-hash-table)) (romacs-browser-wait--late (make-hash-table))
          (romacs-browser-page-functions nil) (romacs-browser-popup-claim-functions nil)
          (romacs-browser-dialogs-claim-functions nil) (romacs-browser-mailto-claim-functions nil)
          (romacs-mcp--deferred nil) (now 10.0) (state '(:url "u" :title "A"))
@@ -41,8 +41,8 @@
 (ert-deftest romacs-agent-browser-line-owns-events-before-input ()
   (dolist (hidden '(nil t))
     (romacs-agent-browser-line--with-page
-      (when hidden (puthash 1 'owner romacs-agent-browser--owners))
-      (setq effect (lambda () (romacs-agent-browser--hear 1 'popup '(:popup-page 8 :url "p"))))
+      (when hidden (puthash 1 'owner romacs-browser-auto--owners))
+      (setq effect (lambda () (romacs-browser-auto-hear 1 'popup '(:popup-page 8 :url "p"))))
       (let ((job (romacs-agent-browser-line--click 4)))
         (should (equal sent '((1 . 4))))
         (setq now 10.3)
@@ -50,7 +50,7 @@
           (should (= (gethash "page" (aref (gethash "opened" answer) 0)) 8))
           (should-not (gethash "earlier" answer)))
         (funcall (nth 3 job))
-        (should-not romacs-agent-browser--watches)))))
+        (should-not romacs-browser-wait--watches)))))
 
 (ert-deftest romacs-agent-browser-line-cancel-middle-and-expire ()
   (romacs-agent-browser-line--with-page
@@ -70,14 +70,14 @@
                                 (gethash "note" (car (funcall (nth 1 e))))))
         (funcall (nth 3 e)))
       (mapc (lambda (job) (funcall (nth 3 job))) (list c d))
-      (should-not romacs-agent-browser--watches))))
+      (should-not romacs-browser-wait--watches))))
 
 (ert-deftest romacs-agent-browser-line-download-before-prompt ()
   "A click can predict a download before its prompt reaches the page."
   (romacs-agent-browser-line--with-page
     (setq result '(:downloads t))
     (let ((job (romacs-agent-browser-line--click 4)))
-      (setq now (+ now romacs-agent-browser--click-start))
+      (setq now (+ now romacs-browser-settle-click-start))
       (should (string-match-p "Download requested" (gethash "note" (car (funcall (nth 1 job))))))
       (funcall (nth 3 job)))))
 
@@ -87,8 +87,8 @@
       (cl-letf (((symbol-function 'romacs-browser-navigate)
                  (lambda (_ url) (push url moves) (setq state '(:url "u" :loading t)))))
         (let ((b (romacs-agent-browser--navigate (romacs-mcp--object "page" 1 "url" "http://127.0.0.1/next" "include" "none"))))
-          (romacs-agent-browser--hear 1 'download '(:path "/test" :download 1))
-          (romacs-agent-browser--hear 1 'load-finished '(:status 200))
+          (romacs-browser-auto-hear 1 'download '(:path "/test" :download 1))
+          (romacs-browser-auto-hear 1 'load-finished '(:status 200))
           (should-not moves)
           (funcall (nth 3 a))
           (should-not (funcall (nth 1 b)))
@@ -96,7 +96,7 @@
           (setq now 13.0)
           (should-not (funcall (nth 1 b)))
           (setq state '(:url "http://127.0.0.1/next" :title "B" :token "new"))
-          (romacs-agent-browser--hear 1 'load-finished '(:status 200))
+          (romacs-browser-auto-hear 1 'load-finished '(:status 200))
           (let ((answer (car (funcall (nth 1 b)))))
             (should (equal "B" (gethash "title" answer)))
             (should-not (gethash "downloads" answer)))
@@ -119,7 +119,7 @@
       (funcall (nth 1 c))
       (should (equal sent '((1 . 5) (1 . 2) (1 . 1))))
       (funcall (nth 3 c))
-      (should-not romacs-agent-browser--watches))))
+      (should-not romacs-browser-wait--watches))))
 
 (ert-deftest romacs-agent-browser-line-closed-or-quit ()
   (dolist (why '(closed quit))
@@ -138,7 +138,7 @@
                 (should (equal sent '((1 . 1)))))
             (should (string-match-p "C-g" (gethash "note" answer)))))
         (funcall (nth 3 b))
-        (should-not romacs-agent-browser--watches)))))
+        (should-not romacs-browser-wait--watches)))))
 
 (ert-deftest romacs-agent-browser-line-quit-boundary ()
   "C-g after returning a watch must not strand it before MCP owns cleanup."
@@ -156,18 +156,18 @@
            (job (romacs-mcp--call (romacs-mcp--object "name" "watch") t)))
       (should (equal seen '(t nil)))
       (funcall (nth 4 job))
-      (should-not romacs-agent-browser--watches)))
+      (should-not romacs-browser-wait--watches)))
   (romacs-agent-browser-line--with-page
-    (let ((watch (symbol-function 'romacs-agent-browser--watch)) (quit-flag nil))
+    (let ((watch (symbol-function 'romacs-browser-wait-watch)) (quit-flag nil))
       ;; SMELL(test-stub): Quit just after the real watch joins the line, before cleanup owns it.
-      (cl-letf (((symbol-function 'romacs-agent-browser--watch)
+      (cl-letf (((symbol-function 'romacs-browser-wait-watch)
                  (lambda (&rest args)
                    (prog1 (apply watch args) (setq quit-flag t) (romacs--maybe-quit)))))
         (condition-case nil
             (let* ((inhibit-quit nil) (job (romacs-agent-browser-line--click 1)))
               (when (consp job) (funcall (nth 3 job))))
           (quit nil))
-        (should-not romacs-agent-browser--watches)))))
+        (should-not romacs-browser-wait--watches)))))
 
 (ert-deftest romacs-agent-browser-line-caller-lost-during-input ()
   "An active peer can disappear before MCP has registered deferred cleanup."
@@ -178,17 +178,17 @@
         (romacs-agent-browser--act (romacs-mcp--object "page" 1 "fill" [[2 "a"] [3 "b"]]
                                                        "action" "click" "ref" 4))
         (should (equal sent '((1 . 2))))
-        (should-not romacs-agent-browser--watches)))))
+        (should-not romacs-browser-wait--watches)))))
 
 (ert-deftest romacs-agent-browser-line-close-during-input ()
   "A close while the first fill is parked stops all remaining input."
   (romacs-agent-browser-line--with-page
-    (setq effect (lambda () (setq state nil) (romacs-agent-browser--hear 1 'closed nil)))
+    (setq effect (lambda () (setq state nil) (romacs-browser-auto-hear 1 'closed nil)))
     (let ((answer (romacs-agent-browser--act (romacs-mcp--object "page" 1 "fill" [[2 "a"] [3 "b"]]
                                                                  "action" "click" "ref" 4))))
       (should (equal sent '((1 . 2))))
       (should (eq (gethash "url" answer) :null))
-      (should-not romacs-agent-browser--watches))))
+      (should-not romacs-browser-wait--watches))))
 
 (ert-deftest romacs-agent-browser-line-quit-while-queued ()
   "Quitting a waiter neither performs it nor releases the first act."
@@ -202,7 +202,7 @@
           (should (string-match-p "C-g.*nothing was done" (gethash "note" answer)))))
       (funcall (nth 3 b))
       (should (equal sent '((1 . 1))))
-      (should (= (length romacs-agent-browser--watches) 1))
+      (should (= (length romacs-browser-wait--watches) 1))
       (funcall (nth 3 a))))
   ;; The timer's with-local-quit would turn a quit into a pending poll.
   (require 'romacs-browser-show)
@@ -236,16 +236,16 @@
   (romacs-agent-browser-line--with-page
     (setq effect
           (lambda ()
-            (romacs-agent-browser--hear 1 'popup '(:popup-page 8 :url "p"))
+            (romacs-browser-auto-hear 1 'popup '(:popup-page 8 :url "p"))
             (setq effect (lambda ()
-                           (romacs-agent-browser--hear 1 'prompt '(:type confirm :message "Continue?"))
+                           (romacs-browser-auto-hear 1 'prompt '(:type confirm :message "Continue?"))
                            (signal 'romacs-browser-asking '(1 not-sent))))))
     (let ((answer (romacs-agent-browser--act (romacs-mcp--object "page" 1 "fill" [[2 "a"]]
                                                                  "action" "click" "ref" 4))))
       (should (string-match-p "Not done: click" (gethash "note" answer)))
       (should (equal (gethash "fields" answer) "set"))
       (should (= (gethash "page" (aref (gethash "opened" answer) 0)) 8))
-      (should-not romacs-agent-browser--watches))))
+      (should-not romacs-browser-wait--watches))))
 
 (ert-deftest romacs-agent-browser-line-mail-claim ()
   "The selected page reports its agent link and composes again after release."
@@ -268,13 +268,13 @@
 
 (defun romacs-agent-browser-line--loading-open ()
   "Start a browser_open on the test page, without launching a helper."
-  (let ((romacs-agent-browser--timer nil) (romacs-browser-opened-functions nil)
+  (let ((romacs-browser-auto--timer nil) (romacs-browser-opened-functions nil)
         (romacs-browser--buffers (make-hash-table)))
     (cl-letf (((symbol-function 'romacs-browser--open) (lambda (&rest _) 1))
               ((symbol-function 'romacs-browser-close-page) #'ignore))
       (unwind-protect
           (romacs-agent-browser--open (romacs-mcp--object "url" "http://127.0.0.1/" "include" "none"))
-        (when (timerp romacs-agent-browser--timer) (cancel-timer romacs-agent-browser--timer))
+        (when (timerp romacs-browser-auto--timer) (cancel-timer romacs-browser-auto--timer))
         (when-let* ((buffer (gethash 1 romacs-browser--buffers))) (kill-buffer buffer))))))
 
 (ert-deftest romacs-agent-browser-line-waits-for-the-initial-open ()
@@ -290,7 +290,7 @@
         (pcase outcome
           ('finish
            (setq now 11.0 state '(:url "u" :loading nil))
-           (romacs-agent-browser--hear 1 'load-finished '(:status 200))
+           (romacs-browser-auto-hear 1 'load-finished '(:status 200))
            (should (funcall (nth 1 open)))
            (should-not sent))
           ('expire
@@ -305,21 +305,21 @@
           (funcall (nth 1 click))
           (should (equal sent '((1 . 3)))))
         (funcall (nth 3 click))
-        (should-not romacs-agent-browser--watches)))))
+        (should-not romacs-browser-wait--watches)))))
 
 (ert-deftest romacs-agent-browser-a-download-is-told-once-while-it-runs ()
   "An interruption after page death ends the download without reporting it twice."
-  (let ((romacs-agent-browser--late (make-hash-table))
-        (romacs-agent-browser--last (make-hash-table))
-        (romacs-agent-browser--owners (make-hash-table))
-        (romacs-agent-browser--downloads (make-hash-table))
-        (romacs-agent-browser--watches nil))
-    (puthash 6 "agent" romacs-agent-browser--owners)
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status progress))
-    (romacs-agent-browser--hear 6 'dead nil)
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status interrupted))
-    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a")))
-    (should (hash-table-empty-p romacs-agent-browser--downloads))))
+  (let ((romacs-browser-wait--late (make-hash-table))
+        (romacs-browser-wait--last (make-hash-table))
+        (romacs-browser-auto--owners (make-hash-table))
+        (romacs-browser-auto--downloads (make-hash-table))
+        (romacs-browser-wait--watches nil))
+    (puthash 6 "agent" romacs-browser-auto--owners)
+    (romacs-browser-auto-hear 6 'download '(:download 1 :path "/d/a" :status progress))
+    (romacs-browser-auto-hear 6 'dead nil)
+    (romacs-browser-auto-hear 6 'download '(:download 1 :path "/d/a" :status interrupted))
+    (should (equal (gethash 6 romacs-browser-wait--late) '("download: /d/a")))
+    (should (hash-table-empty-p romacs-browser-auto--downloads))))
 
 (ert-deftest romacs-agent-browser-line-undelivered-events-survive ()
   "An error or cancellation must not erase the effects of earlier steps."
@@ -327,27 +327,27 @@
     (romacs-agent-browser-line--with-page
       (setq effect
             (lambda ()
-              (romacs-agent-browser--tell 1 :questions "confirm: send (accepted)")
-              (romacs-agent-browser--hear 1 'popup '(:popup-page 8 :url "p"))
-              (romacs-agent-browser--hear 1 'download '(:download 4 :status complete :path "/d/a"))
-              (romacs-agent-browser--hear 1 'mailto '(:url "mailto:a"))
+              (romacs-browser-wait-tell 1 :questions "confirm: send (accepted)")
+              (romacs-browser-auto-hear 1 'popup '(:popup-page 8 :url "p"))
+              (romacs-browser-auto-hear 1 'download '(:download 4 :status complete :path "/d/a"))
+              (romacs-browser-auto-hear 1 'mailto '(:url "mailto:a"))
               (when (eq end 'error) (user-error "Locked"))))
       (if (eq end 'error)
           (should-error (romacs-agent-browser-line--click 3) :type 'user-error)
         (let ((job (romacs-agent-browser-line--click 3)))
           (funcall (nth 3 job))
           (funcall (nth 3 job))))
-      (should (equal (romacs-agent-browser--take-late 1)
+      (should (equal (romacs-browser-wait-take-late 1)
                      '("after browser_act click 3: confirm: send (accepted)"
                        "after browser_act click 3: opened page 8 p"
                        "after browser_act click 3: download: /d/a"
                        "after browser_act click 3: mail link: mailto:a")))
-      (should-not romacs-agent-browser--watches))))
+      (should-not romacs-browser-wait--watches))))
 
 (ert-deftest romacs-agent-browser-line-hidden-question-before-promotion ()
   "A deferred confirm belongs to the interrupted click, even with an opposite policy queued."
   (romacs-agent-browser-line--with-page
-    (puthash 1 (cons (current-buffer) now) romacs-agent-browser--opened)
+    (puthash 1 (cons (current-buffer) now) romacs-browser-wait--opened)
     (setq effect (lambda () (signal 'romacs-browser-asking '(1))))
     (let* ((romacs-mcp--active '(:peer first))
            (act (lambda (ref policy)
@@ -359,14 +359,14 @@
       (should-not (funcall (nth 1 b)))
       (cl-letf (((symbol-function 'romacs-browser-answer) (lambda (_ ok &rest _) (push ok answers))))
         (setq now 10.6)
-        (romacs-agent-browser--claim-question 1 prompt)
+        (romacs-browser-auto-claim-question 1 prompt)
         (setq now 11.1)
         (let ((answer (car (funcall (nth 1 a)))))
           (should (equal (gethash "dialogs" answer) "confirm: Send? (accepted)"))
           (should-not (string-search "waits for an answer" (or (gethash "note" answer) ""))))
         (funcall (nth 3 a))
         (should-not (funcall (nth 1 b)))
-        (romacs-agent-browser--claim-question 1 prompt)
+        (romacs-browser-auto-claim-question 1 prompt)
         (setq now 12.2)
         (let ((answer (car (funcall (nth 1 b)))))
           (should (equal (gethash "dialogs" answer) "confirm: Send? (dismissed)"))
@@ -377,7 +377,7 @@
 (ert-deftest romacs-agent-browser-line-old-confirm-never-accepted ()
   "The previous caller's dismiss timed out.  Accept only the new click's confirm."
   (romacs-agent-browser-line--with-page
-    (puthash 1 (cons (current-buffer) now) romacs-agent-browser--opened)
+    (puthash 1 (cons (current-buffer) now) romacs-browser-wait--opened)
     (setq effect (lambda () (signal 'romacs-browser-asking '(1))))
     (let* ((a (romacs-agent-browser--act (romacs-mcp--object "page" 1 "action" "click" "ref" 3 "dialog" "dismiss")))
            (b (romacs-agent-browser--act (romacs-mcp--object "page" 1 "action" "click" "ref" 4 "dialog" "accept")))
@@ -393,10 +393,10 @@
           (should-not (funcall (nth 1 b)))
           (setq now 13.9)
           (should-not (funcall (nth 1 b)))
-          (romacs-agent-browser--claim-question 1 '(:type confirm :prompt 5 :message "Old?"))
+          (romacs-browser-auto-claim-question 1 '(:type confirm :prompt 5 :message "Old?"))
           (should (equal answers '(nil)))
           (should (string-match-p "interrupted click.*before trying again" (gethash "note" answer))))
-        (setq effect (lambda () (romacs-agent-browser--claim-question 1 '(:type confirm :prompt 6 :message "New?"))))
+        (setq effect (lambda () (romacs-browser-auto-claim-question 1 '(:type confirm :prompt 6 :message "New?"))))
         (should-not (funcall (nth 1 b)))
         (should (equal answers '(t nil))))
       (setq now 14.4)
@@ -409,14 +409,14 @@
 (ert-deftest romacs-agent-browser-line-own-question-after-first-fill ()
   "A refused click after a fill cannot make the fill’s question predate the act."
   (romacs-agent-browser-line--with-page
-    (puthash 1 (cons (current-buffer) now) romacs-agent-browser--opened)
+    (puthash 1 (cons (current-buffer) now) romacs-browser-wait--opened)
     (let ((n 0) answers)
       (setq effect (lambda () (when (= (cl-incf n) 2) (signal 'romacs-browser-asking '(1 not-sent)))))
       (cl-letf (((symbol-function 'romacs-browser-answer) (lambda (_ ok &rest _) (push ok answers))))
         (let ((a (romacs-agent-browser--act
                   (romacs-mcp--object "page" 1 "fill" [[2 "a"]] "action" "click" "ref" 4 "dialog" "accept"))))
           (should (eq (car-safe a) 'romacs-mcp--deferred))
-          (romacs-agent-browser--claim-question 1 '(:type confirm :prompt 5 :message "Send?"))
+          (romacs-browser-auto-claim-question 1 '(:type confirm :prompt 5 :message "Send?"))
           (should (equal answers '(t)))
           (setq now 11.1)
           (should (funcall (nth 1 a)))
@@ -448,22 +448,22 @@
   (romacs-agent-browser-line--with-page
     (let ((a (romacs-agent-browser-line--click 3)) (b (romacs-agent-browser-line--click 4)))
       (setq state '(:url "u" :dead t))
-      (romacs-agent-browser--hear 1 'dead nil)
+      (romacs-browser-auto-hear 1 'dead nil)
       (should (string-match-p "browser ended" (gethash "note" (car (funcall (nth 1 a))))))
       (funcall (nth 3 a))
       (should (string-match-p "died.*nothing was done" (gethash "note" (car (funcall (nth 1 b))))))
       (funcall (nth 3 b))
       (should (equal sent '((1 . 3))))
-      (should-not romacs-agent-browser--watches))))
+      (should-not romacs-browser-wait--watches))))
 
 (ert-deftest romacs-agent-browser-line-reset-during-inline-read ()
   "A document replaced during the read needs its own head, text and question."
   (dolist (asked '(nil t))
     (romacs-agent-browser-line--with-page
       (let ((reads 0) (heads 0) (looks 0)
-            (watch (romacs-agent-browser--watch 1 'act 0 :read '(:include "text"))))
+            (watch (romacs-browser-wait-watch 1 'act 0 :read '(:include "text"))))
         (setq now 11.0)
-        (cl-letf (((symbol-function 'romacs-agent-browser--state)
+        (cl-letf (((symbol-function 'romacs-browser-wait-state)
                    (lambda (_) (when (> (cl-incf looks) 12) (error "Reset did not converge")) state))
                   ((symbol-function 'romacs-browser-read-head)
                    (lambda (&rest _) (cl-incf heads) (append state '(:quiet 900))))
@@ -472,7 +472,7 @@
                      (cond ((= (cl-incf reads) 1) (setq state '(:url "v" :title "B" :navigations 1)) '(:text "old"))
                            (asked (signal 'romacs-browser-asking '(1)))
                            (t '(:text "new"))))))
-          (let ((answer (car (romacs-agent-browser--answer watch))))
+          (let ((answer (car (romacs-browser-wait-answer watch))))
             (should (= heads 2))
             (should (= reads 2))
             (should (equal (gethash "title" answer) "B"))
@@ -481,12 +481,12 @@
                        (should-not (gethash "text" answer)))
               (should (equal (gethash "text" answer) "new"))))))))
   (romacs-agent-browser-line--with-page
-    (let ((watch (romacs-agent-browser--watch 1 'act 0 :read '(:include "text"))) (reads 0))
+    (let ((watch (romacs-browser-wait-watch 1 'act 0 :read '(:include "text"))) (reads 0))
       (setq now 11.0)
       (cl-letf (((symbol-function 'romacs-browser-read-head)
-                 (lambda (&rest _) (romacs-agent-browser--unwatch watch) '(:quiet 900 :url "u")))
+                 (lambda (&rest _) (romacs-browser-wait-unwatch watch) '(:quiet 900 :url "u")))
                 ((symbol-function 'romacs-browser-read) (lambda (&rest _) (cl-incf reads) '(:text "unused"))))
-        (romacs-agent-browser--answer watch)
+        (romacs-browser-wait-answer watch)
         (should (zerop reads))))))
 
 (ert-deftest romacs-agent-browser-line-fill-navigates ()
@@ -501,30 +501,30 @@
       (funcall (nth 3 job))))
   ;; An alert during the fill may shorten that step, never the following click.
   (romacs-agent-browser-line--with-page
-    (puthash 1 (cons (current-buffer) now) romacs-agent-browser--opened)
+    (puthash 1 (cons (current-buffer) now) romacs-browser-wait--opened)
     (setq effect (lambda ()
                    (when (equal sent '((1 . 2)))
-                     (romacs-agent-browser--claim-question 1 '(:type alert :prompt 9 :message "Hi"))
+                     (romacs-browser-auto-claim-question 1 '(:type alert :prompt 9 :message "Hi"))
                      (setq now 10.5))))
     (cl-letf (((symbol-function 'romacs-browser-answer) #'ignore))
       (let ((job (romacs-agent-browser--act (romacs-mcp--object "page" 1 "fill" [[2 "a"]] "action" "click" "ref" 4))))
-        (should (= (nth 2 job) (+ now romacs-agent-browser--click-start)))
+        (should (= (nth 2 job) (+ now romacs-browser-settle-click-start)))
         (funcall (nth 3 job))))))
 
 (ert-deftest romacs-agent-browser-line-wait-for-own-act-only ()
   "Calls on a second connection of the same session must wait for the act."
   (require 'romacs-browser-show)
   (romacs-agent-browser-line--with-page
-    (let* ((romacs-mcp-serving t) (romacs-agent-browser--previews (make-hash-table))
+    (let* ((romacs-mcp-serving t) (romacs-browser-auto--previews (make-hash-table))
            (first (make-pipe-process :name "first" :noquery t))
            (second (make-pipe-process :name "second" :noquery t))
            (romacs-mcp--peers (list first second))
            (args (romacs-mcp--object "page" 1))
-           (call (lambda (page) (romacs-agent-browser--call page "Page.reload" nil 10))))
+           (call (lambda (page) (romacs-browser-cdp-call page "Page.reload" nil 10 nil (romacs-agent-browser--caller)))))
       (unwind-protect
           (with-temp-buffer
             (dolist (peer romacs-mcp--peers) (process-put peer 'romacs-agent-session (copy-sequence "mine")))
-            (romacs-agent-browser--set-hidden 1 (current-buffer))
+            (romacs-browser-wait-set-hidden 1 (current-buffer))
             (cl-letf (((symbol-function 'romacs-browser-send) (lambda (page &rest _) (push page sent) page))
                       ((symbol-function 'romacs-browser-take-reply) (lambda (_) "{}"))
                       ((symbol-function 'romacs-browser-show-page-in-buffer) #'always))
@@ -537,12 +537,12 @@
                 (dolist (job own)
                   (should (consp job))
                   (should-not (funcall (nth 1 job))))
-                (should (gethash 1 romacs-agent-browser--opened))
+                (should (gethash 1 romacs-browser-wait--opened))
                 (should-not sent)
                 (should (funcall (nth 1 other)))
                 (should (funcall (nth 1 (funcall call 2))))
                 (should (equal sent '(2 1)))
-                (setq effect (lambda () (romacs-agent-browser--hear 1 'title '(:title "new"))))
+                (setq effect (lambda () (romacs-browser-auto-hear 1 'title '(:title "new"))))
                 (funcall (nth 1 act))
                 (setq now 19.0)
                 (let ((romacs-mcp--deferred (list (list nil 2 (nth 1 (car own)) t (nth 2 (car own)))))
@@ -559,7 +559,7 @@
     (romacs-agent-browser-line--with-page
       (let* ((romacs-mcp-serving t) (romacs-mcp--active '(:peer mine))
              (act (romacs-agent-browser-line--click 4))
-             (read (romacs-agent-browser--await-match 1 '(:find "x") 100))
+             (read (romacs-browser-auto-await-match 1 '(:find "x") 100 (romacs-agent-browser--caller)))
              (close (and dead (romacs-agent-browser--close (romacs-mcp--object "page" 1)))))
         (should (= (nth 2 read) 10.1))
         (if dead (setq state '(:dead t)) (setq now 10.1))
@@ -592,7 +592,7 @@
                   ((symbol-function 'romacs-mcp--send)
                    (lambda (_ response) (push (gethash "result" response) replies))))
           (setq effect (lambda ()
-                         (romacs-agent-browser--hear 1 'prompt '(:type confirm :message "Keep?"))
+                         (romacs-browser-auto-hear 1 'prompt '(:type confirm :message "Keep?"))
                          (fire romacs-mcp--timer)
                          (setq during (list romacs-mcp--active (car replies)))))
           (romacs-mcp--enqueue 'actor (romacs-mcp--object "id" 1))
@@ -602,7 +602,7 @@
           (should (= now (nth 4 (car romacs-mcp--deferred))))
           (fire romacs-mcp--deferred-alarm)
           (should (equal during '(nil "ready")))
-          (should-not romacs-agent-browser--watches))))))
+          (should-not romacs-browser-wait--watches))))))
 
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here

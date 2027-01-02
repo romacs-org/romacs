@@ -214,7 +214,6 @@ lines if FROM is nil."
 Within the endpoint's output limit, measured as the MCP response encodes
 it: without faces if they do not fit, then with fewer rows, then with
 fewer *Messages* lines; `truncated' says which."
-  (romacs-mcp-check-instance arguments)
   (let ((faces (eq (gethash "faces" arguments) t))
         (limit (or (gethash "maxRows" arguments) 60))
         (lines 60) (truncated :false) result)
@@ -385,7 +384,6 @@ those of KIND (bufferKind) or matching bufferRegexp, conversations'
 Paced (the default), each event waits until the previous one is consumed
 and the loop has been idle `gap' seconds, as typing does; a burst queues
 them all at once.  Answers once all are consumed or `timeout' passes."
-  (romacs-mcp-check-instance arguments)
   (let* ((events (romacs-mcp-session--events arguments))
          (count (length events))
          (paced (not (eq (gethash "burst" arguments) t)))
@@ -442,7 +440,6 @@ Idle means input drained and `settle' seconds waiting for input; timers
 settled means no one-shot timer due within `horizon' seconds; processes
 settled means no process changed status or buffer for `settle' seconds.
 At `timeout', answer with which of those had not happened."
-  (romacs-mcp-check-instance arguments)
   (let* ((timeout (or (gethash "timeout" arguments) 10))
          (settle (or (gethash "settle" arguments) 0.3))
          (horizon (or (gethash "horizon" arguments) 1.0))
@@ -477,28 +474,19 @@ At `timeout', answer with which of those had not happened."
   ;; Advice, as the usage log's: enabling again, before or after another
   ;; recorder, leaves one of each around the report.
   (add-function :before command-error-function #'romacs-mcp-session--command-error)
-  (let ((instance '("instance" . "string")))
-    (romacs-mcp-register-tool
-     "romacs_send_keys"
-     "Type keys (a kbd string) or literal text through the command loop, paced like typing unless burst; answers when consumed."
-     (romacs-mcp--schema (list instance '("keys" . "string") '("text" . "string") '("burst" . "boolean")
-                               '("gap" . "number") '("timeout" . "number"))
-                         nil)
-     #'romacs-mcp-session--send-keys)
-    (romacs-mcp-register-tool
-     "romacs_wait_idle"
-     "Answer when the command loop is idle and timers and process output settled, or at timeout; says which."
-     (romacs-mcp--schema (list instance '("timeout" . "number") '("settle" . "number") '("horizon" . "number"))
-                         nil)
-     #'romacs-mcp-session--wait-idle (romacs-mcp--object "readOnlyHint" t))
-    (romacs-mcp-register-tool
-     "romacs_observe"
-     "The frame as shown: selected window and buffer (its mode, point, project), window tree, rows, mode and header lines, minibuffer, echo, *Messages* since messagesFrom, last error (faults; the user's own apart, lastUserError), modes, and how many buffers of each kind. buffers true lists their names (bufferKind or bufferRegexp narrows it); conversations (agent, chat, mail) are named only with private true or their kind asked for."
-     (romacs-mcp--schema (list instance '("faces" . "boolean") '("maxRows" . "integer") '("messagesFrom" . "integer")
-                               '("buffers" . "boolean") '("bufferKind" . "string") '("bufferRegexp" . "string")
-                               '("private" . "boolean"))
-                         nil)
-     #'romacs-mcp-session--observe (romacs-mcp--object "readOnlyHint" t))))
+  (romacs-mcp-register-instance-tool "romacs_send_keys"
+    "Type keys (a kbd string) or literal text through the command loop, paced like typing unless burst; answers when consumed."
+    '(("keys" . "string") ("text" . "string") ("burst" . "boolean") ("gap" . "number") ("timeout" . "number"))
+    nil #'romacs-mcp-session--send-keys)
+  (romacs-mcp-register-instance-tool "romacs_wait_idle"
+    "Answer when the command loop is idle and timers and process output settled, or at timeout; says which."
+    '(("timeout" . "number") ("settle" . "number") ("horizon" . "number"))
+    nil #'romacs-mcp-session--wait-idle (romacs-mcp--object "readOnlyHint" t))
+  (romacs-mcp-register-instance-tool "romacs_observe"
+    "The frame as shown: selected window and buffer (its mode, point, project), window tree, rows, mode and header lines, minibuffer, echo, *Messages* since messagesFrom, last error (faults; the user's own apart, lastUserError), modes, and how many buffers of each kind. buffers true lists their names (bufferKind or bufferRegexp narrows it); conversations (agent, chat, mail) are named only with private true or their kind asked for."
+    '(("faces" . "boolean") ("maxRows" . "integer") ("messagesFrom" . "integer")
+      ("buffers" . "boolean") ("bufferKind" . "string") ("bufferRegexp" . "string") ("private" . "boolean"))
+    nil #'romacs-mcp-session--observe (romacs-mcp--object "readOnlyHint" t)))
 
 (provide 'romacs-mcp-session)
 ;;; romacs-mcp-session.el ends here

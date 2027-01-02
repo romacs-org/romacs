@@ -70,13 +70,11 @@ Return non-nil if there is an attachment connection after the attempt."
 ;; Record delivery before a written prompt changes the session's settle grant.
 (add-hook 'romacs-agent-dequeued-functions #'romacs-agent-settle--written 1)
 
-(romacs-mcp-register-tool
- "romacs_settle"
- "Only when the user ends a chat message with /settle on its own line, call once the task is complete, \
+(romacs-mcp-register-instance-tool "romacs_settle"
+  "Only when the user ends a chat message with /settle on its own line, call once the task is complete, \
 just before your final reply. Schedules your own root chat to close after that reply is recorded. \
 Pending work, a new message or a failed turn keeps it open. Recoverable from the board."
- (romacs-mcp--schema '(("instance" . "string")) nil)
- #'romacs-agent-tools--settle)
+  nil nil #'romacs-agent-tools--settle)
 
 (romacs-mcp-register-method
  "romacs/hello"

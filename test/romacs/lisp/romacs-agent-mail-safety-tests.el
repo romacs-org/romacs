@@ -53,7 +53,7 @@ so that a hook bound in BODY is bound for all."
        (with-temp-buffer
          (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
                 (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me" :smtp "smtp.example.org:587")))
-                (romacs-mail--conn nil) (romacs-agent-mail--free-slots nil)
+                (romacs-mail--conn nil) (romacs-mail-api-free-slots nil)
                 (romacs-mail--folders nil) (romacs-mail--tag-counts nil) (romacs-mail-tags-functions nil)
                 (romacs-mail--tags-asked 0) (romacs-mail--tags-read 0) (romacs-mail--tags-old 0)
                 (romacs-mail-changed-functions '(romacs-mail--tags-changed))
@@ -314,9 +314,9 @@ With the regexp NAME it kills the one of that name, when there is one."
   "Where a hook kills what is sent and goes to a saved mail, nothing goes, and
 that one is as it was."
   (pcase-dolist (`(,from ,name . ,ways)
-                 '((message-mode-hook "\\` \\*romacs-agent-mail-encode" live dry) (message-send-hook nil live dry hand)
+                 '((message-mode-hook "\\` \\*romacs-mail-api-encode" live dry) (message-send-hook nil live dry hand)
                    (message-header-hook nil live dry hand) (sign "\\` message temp" live dry hand)
-                   (sign "\\` \\*romacs-agent-mail-encode" live dry)))
+                   (sign "\\` \\*romacs-mail-api-encode" live dry)))
     (dolist (how ways)
       (ert-info ((format "%s, %s" from how) :prefix "Killed by: ")
         (romacs-agent-mail-safety-tests--with

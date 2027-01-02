@@ -570,7 +570,6 @@ request, unless a stop of it comes meanwhile."
   "Watch, or with stop no longer watch, ARGUMENTS' unit or file for the
 task taskId (the caller's own by default), which the caller is or
 delegated; a unit not running now is refused."
-  (romacs-mcp-check-instance arguments)
   (let* ((caller (romacs-agent-tools--caller))
          (task (romacs-agent-tools--known
                 (or (gethash "taskId" arguments) caller (user-error "taskId is required: you are no task"))))
@@ -608,9 +607,8 @@ STOP means a watch was removed."
                  "Warning: duplicate entry IDs. Only new IDs wake the task. Use distinct first words, e.g. - A1 decide.")
                 (t "End your turn now: entries new in it come as your next message. Do not poll it."))))
 
-(romacs-mcp-register-tool
- "romacs_task_watch"
- "Watch a systemd --user unit (a check, a build) a task waits on, instead of holding a waiter: when it ends, the \
+(romacs-mcp-register-instance-tool "romacs_task_watch"
+  "Watch a systemd --user unit (a check, a build) a task waits on, instead of holding a waiter: when it ends, the \
 task (taskId, default your own session) is sent the unit, its status from the matching invocation's record at \
 $XDG_RUNTIME_DIR/unit-exit/UNIT (the full unit name) or else from what systemd keeps of it, and the last 20 lines of output from a file the job writes, \
 relative to the task's directory, as its next message. Cite with link. Its parent is not \
@@ -625,12 +623,11 @@ A watched job blocked by something else can have its task look again once: befor
 SECONDS INVOCATION_ID [SUBJECT], to $XDG_RUNTIME_DIR/unit-exit/UNIT.again. SECONDS is at least 60, INVOCATION_ID is \
 the job's own $INVOCATION_ID and SUBJECT is one word naming the work. The reminder is the interval reassess-UNIT: it waits \
 for a busy task, and watching or ending the unit again replaces it."
- (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("unit" . "string") ("output" . "string")
-                       ("file" . "string") ("section" . "string") ("interval" . "string")
-                       ("everySeconds" . "integer") ("prompt" . "string") ("maxTicks" . "integer")
-                       ("stop" . "boolean"))
-                     nil)
- #'romacs-agent-watch--watch)
+  '(("taskId" . "string") ("unit" . "string") ("output" . "string")
+    ("file" . "string") ("section" . "string") ("interval" . "string")
+    ("everySeconds" . "integer") ("prompt" . "string") ("maxTicks" . "integer")
+    ("stop" . "boolean"))
+  nil #'romacs-agent-watch--watch)
 
 ;;; Session-local schedules
 
@@ -728,7 +725,6 @@ for a busy task, and watching or ending the unit again replaces it."
     (romacs-agent-watch--status id (gethash id romacs-agent-watch--schedules))))
 
 (defun romacs-agent-watch--schedule-tool (arguments)
-  (romacs-mcp-check-instance arguments)
   (let ((caller (or (romacs-agent-tools--caller) (user-error "An agent session is required")))
         (action (gethash "action" arguments)))
     (if (equal action "list")
@@ -744,15 +740,13 @@ for a busy task, and watching or ending the unit again replaces it."
           (romacs-agent-tools--own task caller "schedule it"))
         (romacs-agent-watch--manage task action arguments)))))
 
-(romacs-mcp-register-tool
- "romacs_task_schedule"
- "Schedule a prompt in your own chat or a direct child (taskId, default self). Cite with link. action: create with prompt and \
+(romacs-mcp-register-instance-tool "romacs_task_schedule"
+  "Schedule a prompt in your own chat or a direct child (taskId, default self). Cite with link. action: create with prompt and \
 everySeconds (minimum 60, e.g. 1800), status, list, runNow or cancel. One per chat until stop, settlement or \
 restart. Identical creates preserve nextAt (Unix seconds). Busy chats and active workers skip a period. \
 runNow uses the same checks and resets the deadline. Cancel before changing the prompt or interval."
- (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("action" . "string")
-                       ("prompt" . "string") ("everySeconds" . "integer")) '("action"))
- #'romacs-agent-watch--schedule-tool)
+  '(("taskId" . "string") ("action" . "string") ("prompt" . "string") ("everySeconds" . "integer"))
+  '("action") #'romacs-agent-watch--schedule-tool)
 
 (provide 'romacs-agent-watch)
 ;;; romacs-agent-watch.el ends here

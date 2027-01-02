@@ -7,7 +7,7 @@
   (require 'romacs-mail-daemon-test-support))
 (require 'romacs-mail-show)
 (require 'romacs-mail-send)
-(require 'romacs-agent-mail-compose)
+(require 'romacs-mail-api-compose)
 
 (defun romacs-mail-compose-tests--original (dir name body)
   "Make a message in DIR from NAME with BODY."
@@ -47,16 +47,16 @@
                       #'message-insert-citation-line))
                    (message-citation-line-format "%f wrote:\n")
                    (draft (pcase kind
-                            ('agent (romacs-agent-mail--build-compose
+                            ('agent (romacs-mail-api-build-compose
                                      "reply" (romacs-rpc-object "body" (concat "Thanks " tag)) msg))
                             ('forward (romacs-mail-forward msg) (current-buffer))
                             (_ (romacs-mail-reply msg (eq kind 'all)) (current-buffer)))))
               (unwind-protect
                   (with-current-buffer draft
-                    (should (equal (romacs-agent-mail--compose-attachments draft) []))
+                    (should (equal (romacs-mail-api-compose-attachments draft) []))
                     (goto-char (point-max))
                     (mml-attach-file chosen "text/plain" nil "attachment")
-                    (should (equal (romacs-agent-mail--compose-attachments draft) (vector chosen)))
+                    (should (equal (romacs-mail-api-compose-attachments draft) (vector chosen)))
                     (let ((wire (romacs-mail-compose-tests--encode draft)))
                       (should-not (string-search "application/octet-stream" wire))
                       (should-not (string-search (base64-encode-string "local contents" t) wire))
@@ -234,11 +234,11 @@
                                       mail-header-separator "\n" tag)
                     "body" "Hello")))
         (with-temp-file file (insert "local contents"))
-        (let ((draft (romacs-agent-mail--build-compose "compose" args)))
+        (let ((draft (romacs-mail-api-build-compose "compose" args)))
           (unwind-protect
               (with-current-buffer draft
-                (should-not (romacs-agent-mail--header-field "bcc"))
-                (should (equal (romacs-agent-mail--compose-attachments draft) []))
+                (should-not (romacs-mail-api-header-field "bcc"))
+                (should (equal (romacs-mail-api-compose-attachments draft) []))
                 (let ((wire (romacs-mail-compose-tests--encode draft)))
                   (should-not (string-search (base64-encode-string "local contents" t) wire))
                   (should (string-search "Hello" wire))))
@@ -285,7 +285,7 @@
 (ert-deftest romacs-mail-agent-forward-errors-and-cancel-with-attachment ()
   "Agent forward reports compose errors and creates no draft after cancel when attachments exist."
   (romacs-mail-test-buffers--excursion
-    (require 'romacs-agent-mail-ops)
+    (require 'romacs-agent-mail)
     (ert-with-temp-directory root :suffix "-agent-fwd-err"
       (romacs-mail-e2e--with-daemon root "me@example.org"
         (romacs-mail-e2e--write-msg

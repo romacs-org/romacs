@@ -22,6 +22,8 @@
 
 (defvar romacs-agent-messages--worker nil)
 (defvar romacs-agent-messages--expiry nil)
+(defvar romacs-agent-messages--waiters nil
+  "Queued query requests `(LOG QUERY CALLBACK)' waiting on a busy flush.")
 
 (defun romacs-agent-messages--acquire ()
   "Reuse the correspondence worker so bursts need only one launch."
@@ -51,11 +53,25 @@
   "Release LOG, give ROWS or FAILURE to CALLBACK and drain new arrivals."
   (setf (romacs-agent-messages--busy log) nil)
   (when failure (setf (romacs-agent-messages--gap log) failure))
-  (when callback (funcall callback rows failure))
-  (when romacs-agent-messages--worker
-    (setq romacs-agent-messages--expiry
-          (run-at-time 60 nil #'isolate-retire romacs-agent-messages--worker)))
-  (romacs-agent-messages--schedule log))
+  (unwind-protect
+      (when callback (funcall callback rows failure))
+    (when romacs-agent-messages--worker
+      (setq romacs-agent-messages--expiry
+            (run-at-time 60 nil #'isolate-retire romacs-agent-messages--worker)))
+    (if-let* ((waiter (assq log romacs-agent-messages--waiters)))
+        (progn
+          (setq romacs-agent-messages--waiters (delq waiter romacs-agent-messages--waiters))
+          (romacs-agent-messages--flush log (nth 1 waiter) (nth 2 waiter)))
+      (romacs-agent-messages--schedule log))))
+
+(defun romacs-agent-messages--submit (log query callback)
+  "Flush LOG with QUERY for CALLBACK, or queue a waiter while LOG is busy."
+  (if (romacs-agent-messages--busy log)
+      (let ((waiter (list log query callback)))
+        (setq romacs-agent-messages--waiters (nconc romacs-agent-messages--waiters (list waiter)))
+        waiter)
+    (romacs-agent-messages--flush log query callback)
+    nil))
 
 (defun romacs-agent-messages--flush (log &optional query callback)
   "Send LOG's pending entries and optional QUERY to one worker for CALLBACK."
@@ -170,14 +186,19 @@
 See the tool romacs_task_messages for filters.  Never load a session."
   (let ((query (romacs-agent-messages--query arguments))
         (log (romacs-agent-messages--current))
-        started result)
-    (romacs-mcp-defer
+        waiter)
+    (romacs-mcp-defer-callback
+     nil
+     (lambda (resolve reject)
+       (setq waiter (romacs-agent-messages--submit
+                     log query
+                     (lambda (rows _error)
+                       (condition-case err
+                           (funcall resolve (romacs-agent-messages--page log rows query))
+                         (error (funcall reject err)))))))
      (lambda ()
-       (unless (or started (romacs-agent-messages--busy log))
-         (setq started t)
-         (romacs-agent-messages--flush log query (lambda (rows _error) (setq result (list rows)))))
-       (when (and noninteractive (not result)) (isolate-poll))
-       (when result (list (romacs-agent-messages--page log (car result) query)))))))
+       (when waiter
+         (setq romacs-agent-messages--waiters (delq waiter romacs-agent-messages--waiters)))))))
 
 (provide 'romacs-agent-messages)
 ;;; romacs-agent-messages.el ends here

@@ -9,7 +9,7 @@
 (require 'romacs-browser-dialogs)
 (require 'romacs-browser-downloads)
 (require 'romacs-browser-questions)
-(require 'romacs-agent-browser)
+(require 'romacs-browser-auto)
 
 (defmacro romacs-browser-questions-tests--isolated (&rest body)
   "Run BODY with independent page, prompt and download stores."
@@ -144,8 +144,8 @@
             (romacs-browser-helper-program romacs-browser-questions-tests--stub)
             (romacs-browser-cef-path (list dir))
             (romacs-browser-download-directory (expand-file-name "saved" dir))
-            (romacs-agent-browser--opened (make-hash-table))
-            (romacs-agent-browser--watches nil))
+            (romacs-browser-wait--opened (make-hash-table))
+            (romacs-browser-wait--watches nil))
        (unwind-protect
            (progn
              (dolist (name '("libcef.so" "icudtl.dat"))
@@ -168,8 +168,8 @@
         (progn
           (romacs-browser-wait-load page 30)
           (when agent
-            (puthash page (cons (current-buffer) (float-time)) romacs-agent-browser--opened)
-            (setq romacs-browser-dialogs-claim-functions '(romacs-agent-browser--claim-question)))
+            (puthash page (cons (current-buffer) (float-time)) romacs-browser-wait--opened)
+            (setq romacs-browser-dialogs-claim-functions '(romacs-browser-auto-claim-question)))
           (let ((romacs-browser-dialogs--asking t))
             (romacs-browser-call page "Stub.download" nil 10)
             (romacs-browser-questions-tests--barrier page)
@@ -209,24 +209,24 @@
   "A bad destination must not leave the hidden page waiting for an answer."
   (romacs-browser-questions-tests--isolated
     (let* ((romacs-browser-download-directory (make-temp-file "not-a-directory"))
-           (romacs-browser-dialogs-claim-functions '(romacs-agent-browser--claim-question))
-           (romacs-agent-browser--opened (make-hash-table))
-           (romacs-agent-browser--last (make-hash-table))
-           (romacs-agent-browser--late (make-hash-table))
-           (romacs-agent-browser--watches nil)
-           (watch (romacs-agent-browser--watch 3 'act 1 :requested t))
+           (romacs-browser-dialogs-claim-functions '(romacs-browser-auto-claim-question))
+           (romacs-browser-wait--opened (make-hash-table))
+           (romacs-browser-wait--last (make-hash-table))
+           (romacs-browser-wait--late (make-hash-table))
+           (romacs-browser-wait--watches nil)
+           (watch (romacs-browser-wait-watch 3 'act 1 :requested t))
            answers)
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-browser-answer)
                      (lambda (&rest args) (push args answers))))
-            (puthash 3 (cons (current-buffer) (float-time)) romacs-agent-browser--opened)
+            (puthash 3 (cons (current-buffer) (float-time)) romacs-browser-wait--opened)
             (romacs-browser--deliver 3 'prompt '(:prompt 9 :type download :download 5 :name "a.txt"))
             (should (equal answers '((9 nil))))
             (should-not (plist-get (cdr watch) :requested))
             (should (plist-get (gethash 5 romacs-browser-downloads--live) :quiet))
             (romacs-browser--deliver 3 'download '(:download 5 :status canceled :path ""))
             (should-not (gethash 5 romacs-browser-downloads--live))
-            (let ((answer (romacs-agent-browser--reply watch nil nil nil nil)))
+            (let ((answer (romacs-browser-wait-reply watch nil nil nil nil)))
               (should-not (gethash "downloads" answer))
               (should (string-search romacs-browser-download-directory (gethash "dialogs" answer))))
             (let ((romacs-browser-download-directory (file-name-directory romacs-browser-download-directory)))

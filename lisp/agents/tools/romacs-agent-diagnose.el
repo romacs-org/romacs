@@ -25,7 +25,6 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'romacs-absent)
 (require 'romacs-agent-budget)
 (require 'romacs-debug-explain)
 
@@ -172,13 +171,6 @@ return at once, and read its result in a later call"
 and read its result in a later call; or give it a larger budgetMs"
             :guide "isolate-spawn"))))
 
-(defun romacs-agent-diagnose--absent (err _frames)
-  "A primitive Romacs leaves out by design (`romacs-absent-functions')."
-  (when-let* (((memq 'void-function (get (car err) 'error-conditions)))
-              (instead (alist-get (cadr err) romacs-absent-functions)))
-    (list :cause (format "`%s' is absent from Romacs by design" (cadr err))
-          :next instead :guide (symbol-name (cadr err)))))
-
 (defun romacs-agent-diagnose--argument (string)
   "STRING as a step's argument: printed when short and no secret, else
 a placeholder, so a step never echoes more than it shows."
@@ -211,41 +203,10 @@ a placeholder, so a step never echoes more than it shows."
 \(`romacs-agent-diagnose--explanation'): a fact, ahead of name guesses."
   romacs-agent-diagnose--explanation)
 
-(defun romacs-agent-diagnose--library (symbol)
-  "The library whose name is the longest `-' prefix of SYMBOL's that
-names one, when it is not loaded (no feature, no `load-history' entry),
-else nil."
-  (let ((parts (split-string (symbol-name symbol) "-" t)) found)
-    (while (and parts (not found))
-      (let ((name (string-join parts "-")))
-        (when (locate-library name)
-          (setq found (if (or (featurep (intern name))
-                              (load-history-filename-element (load-history-regexp name)))
-                          'loaded name))))
-      (setq parts (butlast parts)))
-    (and (stringp found) found)))
-
-(defun romacs-agent-diagnose--unloaded (err _frames)
-  "A function of a library not loaded yet: a missing `require'."
-  (when-let* (((memq (car err) '(void-function invalid-function)))
-              ((symbolp (cadr err)))
-              ((cadr err))
-              (library (romacs-agent-diagnose--library (cadr err))))
-    (list :cause (format "`%s' is likely defined by the library %s, which is not loaded" (cadr err) library)
-          :next (format "(require '%s) first" library)
-          :guide (symbol-name (cadr err)))))
-
-(defun romacs-agent-diagnose--not-a-function (err _frames)
-  "A macro or a non-function called as a function."
-  (when (and (eq (car err) 'invalid-function) (null (cadr err)))
-    (list :cause "something called is not a function: a macro given to funcall, apply or mapcar, \
-or a list or number first in a call"
-          :next "write a macro as a form, (MACRO ...), or wrap it in a lambda; check the car of the failing form")))
-
 (defvar romacs-agent-diagnose-patterns
-  '(romacs-agent-diagnose--deadline romacs-agent-diagnose--absent romacs-agent-diagnose--session-type
+  '(romacs-agent-diagnose--deadline romacs-debug-explain-absent romacs-agent-diagnose--session-type
     romacs-agent-diagnose--explained romacs-agent-diagnose--agent-internal
-    romacs-agent-diagnose--unloaded romacs-agent-diagnose--not-a-function)
+    romacs-debug-explain-unloaded romacs-debug-explain-not-a-function)
   "Functions that say what an agent's failed Lisp likely means, the first
 to answer wins: each called with the error (SYMBOL . DATA) and its frames
 \((FUNCTION . PRINTED-ARGUMENTS) ..., innermost first), returning nil or a
