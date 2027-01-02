@@ -245,9 +245,19 @@ fn why_a_thread_matched() {
 
 #[test]
 fn a_hit_is_in_the_newest_mail_that_matches() {
-    let (_dir, conn) = fixture();
+    // All have the word, so only the sender tells them apart.
+    let mail = |from: &str, id: &str, reply_to, hour: u32| {
+        message(from, "devel@example.org", id, reply_to, &format!("Mon, 01 Dec 2025 {hour}:00:00 +0000"), "Lists", "More macros here.\n")
+    };
+    let (_dir, conn) = indexed([
+        mail("Ann Example <ann@example.org>", "q1@example.org", None, 10),
+        mail("Bob Example <bob@example.org>", "a1@example.org", Some("q1@example.org"), 11),
+        mail("Carl Kamensky <carl@example.org>", "l1@example.org", None, 12),
+    ]);
     let fi = RwLock::new(FastIndex::load(&conn).unwrap());
     let threads = ["q1@example.org", "l1@example.org"].map(|id| thread_of(&conn, id));
+    let all = thread_hits(&fi, &conn, &parse_query("macros").unwrap(), NOW, &threads).unwrap();
+    assert_eq!(all.iter().map(|hit| hit.message).collect::<Vec<_>>(), ["a1@example.org", "l1@example.org"].map(|id| id_of(&conn, id)));
     let hits = thread_hits(&fi, &conn, &parse_query("from:ann macros").unwrap(), NOW, &threads).unwrap();
     assert_eq!(hits.iter().map(|hit| (hit.thread, hit.message)).collect::<Vec<_>>(), [(threads[0], id_of(&conn, "q1@example.org"))]);
     assert_eq!(hits[0].author, "Ann Example <ann@example.org>");
