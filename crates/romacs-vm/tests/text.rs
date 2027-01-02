@@ -44,7 +44,7 @@ fn scalar_mutation_d001_and_byte_strings_remain_strict() {
 fn aset_unibyte_store_matches_gnu() {
     let mut vm = Vm::new();
     let value = vm.eval_source(r"
-        (let* ((s (make-string 3 0))
+        (let* ((s (string-to-unibyte (make-string 3 0)))
                (alias s)
                (first (aset s 1 255))
                (second (aset s 1 128))
