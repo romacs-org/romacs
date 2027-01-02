@@ -84,7 +84,7 @@ the test to what it has on a failed call."
                   (let ((table (make-hash-table :test #'equal)))
                     (dolist (name names table) (puthash name t table)))))
          (page (lambda (&rest how)
-                 (pcase-let ((`(,page . ,rest) (apply #'romacs-agent-mail-core-page rows how)))
+                 (pcase-let ((`(,page . ,rest) (apply #'romacs-mail-api-core-page rows how)))
                    (cons (mapcar (lambda (row) (gethash "mail" row)) page) rest)))))
     (pcase-dolist (`(,named ,unread ,offset ,limit ,expected)
                    `((nil nil 0 2 (("a" "b") 5 2))
