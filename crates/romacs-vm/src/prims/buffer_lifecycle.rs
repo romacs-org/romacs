@@ -90,6 +90,119 @@ mod tests {
         assert_eq!(vm.display(result)?, "(error t t t nil nil)");
         Ok(())
     }
+
+    /// Kill a modified file's base with one indirect buffer and a process,
+    /// recording its stages. EXTRA runs once, at STAGE, with an indirect
+    /// buffer B just made on the base, whose query answers ANSWER. The
+    /// result is the kill's value, whether the base and B live, and the
+    /// stages in order.
+    fn kill_with_late_indirect(stage: &str, answer: &str, extra: &str) -> crate::Result<String> {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude()?;
+        let result = vm.eval_source_raw(&format!(r#"
+            (let* ((base (get-buffer-create "late-base"))
+                   (a (make-indirect-buffer base "late-a"))
+                   (b nil) (events nil)
+                   (note (lambda (event) (setq events (cons event events))))
+                   (reach (lambda (stage)
+                            (funcall note stage)
+                            (if (or b (not (eq stage '{stage}))) nil
+                              (setq b (make-indirect-buffer base "late-b"))
+                              (with-current-buffer b
+                                (set (make-local-variable 'kill-buffer-query-functions)
+                                     (list (lambda () (funcall note 'query) {answer})))
+                                (set (make-local-variable 'kill-buffer-hook)
+                                     (list (lambda () (funcall note 'kill)))))
+                              {extra}))))
+              (with-current-buffer a
+                (set (make-local-variable 'kill-buffer-hook) (list (lambda () (funcall reach 'hook)))))
+              (with-current-buffer base (insert "text") (setq buffer-file-truename "/late-base"))
+              (fset 'replace-buffer-in-windows
+                    (lambda (buffer) (if (eq buffer base) (funcall reach 'windows))))
+              (fset 'unlock-file (lambda (_file) (funcall reach 'unlock)))
+              (make-pipe-process :name "late" :buffer base :noquery t
+                                 :sentinel (lambda (_process _event) (funcall reach 'processes)))
+              (list (condition-case err (kill-buffer base) (error (car err)))
+                    (buffer-live-p base) (buffer-live-p b) (reverse events)))"#))?;
+        vm.display(result)
+    }
+
+    const STAGES: [&str; 4] = ["hook", "windows", "unlock", "processes"];
+
+    #[test]
+    fn a_late_indirect_buffers_veto_keeps_the_base_alive() -> crate::Result<()> {
+        let got = STAGES.map(|stage| kill_with_late_indirect(stage, "nil", "nil"));
+        let got = got.into_iter().collect::<crate::Result<Vec<_>>>()?;
+        assert_eq!(got, [
+            "(error t t (hook windows query))",
+            "(error t t (hook windows query))",
+            "(error t t (hook windows unlock query))",
+            "(error t t (hook windows unlock processes query))",
+        ]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_indirect_buffer_runs_its_hooks_once_and_dies_first() -> crate::Result<()> {
+        let got = STAGES.map(|stage| kill_with_late_indirect(stage, "t", "nil"));
+        let got = got.into_iter().collect::<crate::Result<Vec<_>>>()?;
+        assert_eq!(got, [
+            "(t nil nil (hook windows query kill windows unlock processes))",
+            "(t nil nil (hook windows query kill windows unlock processes))",
+            "(t nil nil (hook windows unlock query kill windows unlock processes))",
+            "(t nil nil (hook windows unlock processes query kill windows unlock))",
+        ]);
+        Ok(())
+    }
+
+    /// A base the minibuffer took meanwhile is not killed: its file stays
+    /// locked, its process runs and its late indirect buffer is not asked.
+    #[test]
+    fn a_base_that_became_unkillable_is_left_whole() -> crate::Result<()> {
+        let got = kill_with_late_indirect("windows", "t", "(set-window-buffer (minibuffer-window) base)")?;
+        assert_eq!(got, "(nil t t (hook windows))");
+        Ok(())
+    }
+
+    /// Each indirect buffer's hook makes the next, so only C-g ends the kill
+    /// (or, should that fail, the hook's own limit).
+    #[test]
+    fn a_quit_ends_a_kill_whose_hook_keeps_making_indirect_buffers() -> crate::Result<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude()?;
+        let signal = std::sync::Arc::new(crate::QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        // The hook makes this directory once the kill has gone round fifty times.
+        let marker = std::env::temp_dir().join(format!("kill-late-quit-{}", std::process::id()));
+        let form = format!(r#"
+            (let* ((base (get-buffer-create "endless-base"))
+                   (made 0) (limit 100000)
+                   (next (lambda ()
+                           (setq made (1+ made))
+                           (if (= made 50) (make-directory-internal {marker:?}))
+                           (if (< made limit) (make-indirect-buffer base (format "endless-%d" made)))))
+                   (kill-buffer-hook (list (lambda () (if (eq (current-buffer) base) nil (funcall next))))))
+              (funcall next)
+              (list (condition-case nil (kill-buffer base) (quit 'quit))
+                    (buffer-live-p base)
+                    (progn (setq limit 0) (kill-buffer base))
+                    (buffer-live-p base)))"#);
+        let ended = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !marker.exists() && !ended.load(Ordering::Acquire) { std::thread::yield_now(); }
+                signal.interrupt();
+            });
+            let result = vm.eval_source_raw(&form);
+            ended.store(true, Ordering::Release);
+            result
+        });
+        let _ = std::fs::remove_dir(&marker);
+        assert_eq!(vm.display(result?)?, "(quit t t nil)");
+        Ok(())
+    }
 }
 
 defsubr! { name = "kill-buffer", gnu = "buffer.c:1902", effect = Global,
@@ -264,19 +377,25 @@ fn kill_dependents(cx: &mut Leaf<'_>, mut saved: Vec<Value>, phase: i64, live: b
 // Unlock a modified file and finish the buffer's processes before detaching it.
 fn kill_finish(cx: &mut Leaf<'_>, saved: Vec<Value>, phase: i64, live: bool) -> Next {
     let buffer = saved[K_BUFFER];
-    if phase == UNLOCK && live && let Some(truename) = cx.kill_unlocks(buffer)? {
+    if !live { return Ok(Step::Done(Value::TRUE)); }
+    // Each Lisp call since the hooks, and each below, returns here, so these
+    // two hold until the kill. The call can have parked while another turn
+    // took BUFFER, or have made an indirect buffer, which dies as any other
+    // does, its query asked, or keeps BUFFER alive.
+    if !cx.lifecycle_killable(buffer) { return Ok(Step::Done(Value::NIL)); }
+    if cx.buffer_base(buffer) == Value::NIL && cx.indirect_buffers(buffer) != Value::NIL {
+        return kill_dependents(cx, saved, INDIRECT, live);
+    }
+    if phase == UNLOCK && let Some(truename) = cx.kill_unlocks(buffer)? {
         let f = cx.known_symbol(Known::UnlockFile);
         return Ok(call(saved, UNLOCK, f, vec![truename]));
     }
     if matches!(phase, UNLOCK | PROCESSES) {
         let f = cx.known_symbol(Known::KillBufferProcesses);
-        if live && cx.buffer_process(buffer) != Value::NIL && cx.fboundp(f) {
+        if cx.buffer_process(buffer) != Value::NIL && cx.fboundp(f) {
             return Ok(call(saved, PROCESSES, f, vec![buffer]));
         }
     }
-    if !live { return Ok(Step::Done(Value::TRUE)); }
-    // These later Lisp calls can park too, including an indirect buffer's query.
-    if !cx.lifecycle_killable(buffer) { return Ok(Step::Done(Value::NIL)); }
     let inhibited = cx.buffer_state(buffer).is_some_and(|s| s.inhibit_buffer_hooks);
     cx.kill_buffer(buffer)?;
     if inhibited { Ok(Step::Done(Value::TRUE)) } else { list_updated(cx, Value::TRUE) }
