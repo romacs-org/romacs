@@ -21,13 +21,6 @@
 (defvar romacs-problems-before-check-hook nil
   "Functions run before invoking this buffer's checkers.")
 
-(defvar romacs-problems-prepare-functions nil
-  "Functions given the incoming problems to set their levels and mark properties.")
-
-(defvar romacs-problems-reported-functions nil
-  "Functions called after a report, with the buffers whose marks changed.
-A report can change listings even when no mark changed.")
-
 (defvar-local flymake-timer nil
   "Timer for starting syntax check.")
 
@@ -149,15 +142,13 @@ A disabled checker keeps its findings and has no token."
 
 (defun romacs-problems--report (backend checker token problems region)
   "Publish PROBLEMS from CHECKER for REGION while BACKEND still owns TOKEN."
-  (run-hook-with-args 'romacs-problems-prepare-functions problems)
-  ;; Finding a file's buffer can admit another run or another reply.
-  (let ((groups (romacs-problems--by-buffer problems backend)))
-    (if (not (romacs-problems--current-p backend checker token))
+  (cl-flet ((current-p () (romacs-problems--current-p backend checker token))
+            (accept ()
+              ;; Another reply can arrive while we find a file's buffer.
+              (prog1 (romacs-problems--keep region (romacs-problems--checker-reported checker))
+                (setf (romacs-problems--checker-reported checker) t))))
+    (if (not (romacs-problems-report backend problems #'current-p #'accept))
         (romacs-problems--late backend)
-      (let ((keep (romacs-problems--keep region (romacs-problems--checker-reported checker))))
-        (setf (romacs-problems--checker-reported checker) t)
-        (run-hook-with-args 'romacs-problems-reported-functions
-                            (romacs-problems--replace backend groups keep)))
       (when flymake-check-start-time
         (flymake--log-1 :debug 'flymake "backend %s reported %d diagnostics in %.2f second(s)"
                         backend (length problems) (- (float-time) flymake-check-start-time))))))
@@ -172,18 +163,18 @@ A forced reply can override the token only within the same registration."
           (romacs-problems--late backend)
         (with-current-buffer buffer
           (let ((run (if (plist-get options :force) (romacs-problems--checker-token checker) token)))
-            (if (not (romacs-problems--current-p backend checker run))
-                (romacs-problems--late backend)
-              (save-excursion
-                (goto-char position)
-                (cond ((listp action)
-                       (romacs-problems--report backend checker run action (plist-get options :region)))
-                      ((eq action :panic)
-                       (romacs-problems--disable backend checker (plist-get options :explanation))
-                       (run-hook-with-args 'romacs-problems-reported-functions nil))
-                      (t
-                       (romacs-problems--disable backend checker (format "Unknown action %S" action))
-                       (error "[Flymake] Expected report, but got unknown key %s" action)))))))))))
+            (save-excursion
+              (goto-char position)
+              (cond ((listp action)
+                     (romacs-problems--report backend checker run action (plist-get options :region)))
+                    ((not (romacs-problems--current-p backend checker run))
+                     (romacs-problems--late backend))
+                    ((eq action :panic)
+                     (romacs-problems--disable backend checker (plist-get options :explanation))
+                     (run-hook-with-args 'romacs-problems-reported-functions nil))
+                    (t
+                     (romacs-problems--disable backend checker (format "Unknown action %S" action))
+                     (error "[Flymake] Expected report, but got unknown key %s" action))))))))))
 
 (defun romacs-problems--invoke (backend checker)
   "Ask BACKEND to report to CHECKER.  Isolate a failing checker."

@@ -257,6 +257,29 @@ impl TextPage {
         }
     }
 
+    /// Replace character quads in block, line and character order. Includes
+    /// characters without a Unicode scalar. Line and block bounds are unchanged.
+    pub fn replace_char_quads(&mut self, mut quad: impl FnMut(usize, Quad) -> Quad) {
+        let mut index = 0;
+        for block in self.blocks() {
+            for line in block.lines() {
+                let mut ch = line.inner.first_char;
+                while !ch.is_null() {
+                    // SAFETY: The page owns this null-terminated list. The exclusive
+                    // page borrow excludes character views, and the block and line
+                    // references do not borrow the separately allocated characters.
+                    // UNSAFE(reason): mupdf-sys exposes only raw character links.
+                    unsafe {
+                        let replacement = quad(index, (*ch).quad.into());
+                        (*ch).quad = replacement.into();
+                        ch = (*ch).next;
+                    }
+                    index += 1;
+                }
+            }
+        }
+    }
+
     pub fn words(&self) -> Vec<TextWord> {
         let mut words = Vec::new();
 

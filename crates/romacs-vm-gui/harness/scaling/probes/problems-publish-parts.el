@@ -1,8 +1,9 @@
 ;;; problems-publish-parts.el --- scaling probe  -*- lexical-binding: t -*-
 
 ;; A language server that says N problems one at a time, twice over, each
-;; added to those it said before.  Neither what is kept nor the other marks
-;; are looked at to add one, so a report costs itself: linear in all.
+;; added to those it said before.  Then it reports N nested ranges and
+;; repeats all but one together.  Scanning every mark for each addition
+;; or visiting a nested mark at each start would make the work quadratic.
 (scaling-probe problems-publish-parts :n 100 :k 16
   :setup (progn
            (require 'romacs-problems)
@@ -20,4 +21,10 @@
                                           :message (format "problem %d" i)))
                t)
               (forward-line 1)))
-          (cl-assert (= n (length (romacs-problems)) (length (romacs-problems-found 'server))))))
+          (cl-assert (= n (length (romacs-problems)) (length (romacs-problems-found 'server))))
+          (let ((nested (cl-loop for beg from 1 to n
+                                 collect (make-romacs-problem :locus it :beg beg :end (point-max)
+                                                              :level 'error :message "nested"))))
+            (romacs-problems-publish 'server nested)
+            (romacs-problems-publish 'server (cdr nested) t)
+            (cl-assert (= n (length (romacs-problems)) (length (romacs-problems-found 'server)))))))

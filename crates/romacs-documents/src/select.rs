@@ -1,8 +1,11 @@
 //! Text selection between two points, as a PDF viewer drags it: pure.
 //!
 //! Each point picks the character nearest it, preferring the nearest line
-//! for ties. Everything between the two
-//! characters, in reading order, is selected.
+//! for ties. Include both endpoint graphemes in full, in reading order.
+
+use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::geometry::{distance, union};
 use crate::{Rect, Selection};
@@ -19,11 +22,32 @@ pub(crate) fn select(glyphs: &[Glyph], from: (f32, f32), to: (f32, f32)) -> Sele
     let (Some(a), Some(b)) = (nearest(glyphs, from), nearest(glyphs, to)) else {
         return Selection::default();
     };
-    let chosen = &glyphs[a.min(b)..=a.max(b)];
+    let start = cluster_at(glyphs, a.min(b)).start;
+    let end = cluster_at(glyphs, a.max(b)).end;
+    let chosen = &glyphs[start..end];
     Selection {
         text: text(chosen),
         rects: line_rects(chosen),
     }
+}
+
+/// Extended graphemes in a structured line, indexed by scalar, like its glyphs.
+pub(crate) fn clusters(text: &str) -> impl Iterator<Item = Range<usize>> {
+    text.graphemes(true).scan(0, |offset, cluster| {
+        let start = *offset;
+        *offset += cluster.chars().count();
+        Some(start..*offset)
+    })
+}
+
+fn cluster_at(glyphs: &[Glyph], index: usize) -> Range<usize> {
+    let line = glyphs[index].line;
+    let start = glyphs.partition_point(|g| g.line < line);
+    let end = glyphs.partition_point(|g| g.line <= line);
+    let text: String = glyphs[start..end].iter().map(|g| g.ch).collect();
+    clusters(&text)
+        .find(|span| span.contains(&(index - start)))
+        .map_or(index..index + 1, |span| start + span.start..start + span.end)
 }
 
 /// The index of the glyph nearest `point`: break ties by line distance,
@@ -51,7 +75,7 @@ fn text(glyphs: &[Glyph]) -> String {
     text
 }
 
-fn line_rects(glyphs: &[Glyph]) -> Vec<Rect> {
+pub(crate) fn line_rects(glyphs: &[Glyph]) -> Vec<Rect> {
     glyphs
         .chunk_by(|a, b| a.line == b.line)
         .map(|line| line.iter().map(|glyph| glyph.rect).reduce(union).unwrap_or_default())
@@ -109,6 +133,24 @@ mod tests {
             Glyph { ch: 'c', rect: [320., 108., 330., 120.], line: 2 },
         ];
         assert_eq!(select(&glyphs, (325., 105.), (325., 114.)).text, "b\nc");
+    }
+
+    #[test]
+    fn dragging_from_a_mark_includes_its_base() {
+        let mut glyphs = page();
+        glyphs[1].ch = '\u{301}';
+        let start = (15., 5.);
+        let end = (5., 25.);
+        for (a, b) in [(start, end), (end, start)] {
+            assert_eq!(select(&glyphs, a, b).text, "a\u{301}\nc");
+        }
+    }
+
+    #[test]
+    fn a_mark_on_the_next_line_cannot_extend_the_last_letter() {
+        let mut glyphs = page();
+        glyphs[2].ch = '\u{301}';
+        assert_eq!(select(&glyphs, (5., 5.), (15., 5.)).text, "ab");
     }
 
     #[test]
