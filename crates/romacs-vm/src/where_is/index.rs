@@ -137,7 +137,8 @@ impl Reads {
             self.cells.push(table);
             // A walk decodes the strings of a Unicode property table.
             if cx.is_uniprop(table) { return Err(Halt::Unkept); }
-            for binding in cx.map_table_bindings(table) { self.binding(cx, wrappers, binding)?; }
+            let bindings = cx.map_table_bindings(table, &mut self.steps).map_err(Halt::Quit)?;
+            for binding in bindings { self.binding(cx, wrappers, binding)?; }
             table = cx.map_table_parent(table);
         }
         Ok(())
@@ -451,5 +452,60 @@ mod tests {
         // The tail has 2,000 conses and as many bindings, and each keymap two
         // or three conses and bindings more; a poll for each 1,024 or so.
         assert_eq!(costs, [(4401, 4401, 9, 4), (4801, 4801, 10, 5), (4401, 4402, 8, 4)]);
+    }
+
+    /// The names of a keymap are followed once however many lead to it, and a
+    /// press ends that: the first of 5,000 names, each the next one's, 200
+    /// times over in a list, also in one that leads back into itself, and all
+    /// of them. The walk of such a list follows each anew, and polls too.
+    #[test]
+    fn names_of_a_keymap_are_followed_once_and_a_press_ends_it() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let parts = vm.eval_source_raw("(let ((names (list (make-symbol \"c\"))) (i 1) circle)
+                                          (fset (car names) (list 'keymap))
+                                          (while (< i 5000) (let ((name (make-symbol \"c\"))) (fset name (car names)) (setq names (cons name names) i (1+ i))))
+                                          (setq circle (cons 'keymap (make-list 200 (car names))))
+                                          (setcdr (nthcdr 200 circle) circle)
+                                          (vector (cons 'keymap (make-list 200 (car names))) circle (cons 'keymap names)))").unwrap();
+        vm.enter_busy();
+        let (signal, quit) = (vm.quit_signal(), vm.intern("quit"));
+        let lists = Leaf::new(&mut vm).vector_values(parts).ok().expect("a vector");
+        let mut check = |map| match check_ends(&mut Leaf::new(&mut vm), &mut Steps::default(), &mut HashMap::default(), map) {
+            Ok(()) => "ends",
+            Err(Fault::Signal(condition, _)) if condition == quit => "quits",
+            Err(_) => "is circular",
+        };
+        // Two steps for each name and two for each cons of the list.
+        for (&list, wanted) in lists.iter().zip([("ends", 10), ("is circular", 10), ("ends", 24)]) {
+            assert_eq!(count(None, || check(list)), wanted);
+            for at in 1..=wanted.1 { assert_eq!(press(&signal, at, || check(list)), ("quits", at)); }
+        }
+        let mut walk = || accessible(&mut Leaf::new(&mut vm), Some(Reached { keys: Vec::new(), map: lists[0] }), 0).map_or(0, |reached| reached.len());
+        assert_eq!(press(&signal, 1000, &mut walk), (0, 1000));
+        assert_eq!(walk(), 1);
+    }
+
+    /// A press ends the read of a char-table's slots, and a walk over those
+    /// with one value, which gives a single binding for them all.
+    #[test]
+    fn a_press_ends_each_loop_over_a_char_table() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let parts = vm.eval_source_raw("(let ((filled (lambda (value)
+                                                (let ((table (make-char-table 'keymap)) (i 1000))
+                                                  (while (< i 6300) (aset table i (or value i)) (setq i (1+ i)))
+                                                  (list 'keymap table)))))
+                                          (vector (funcall filled nil) (funcall filled 'c)))").unwrap();
+        vm.enter_busy();
+        let signal = vm.quit_signal();
+        let [map, uniform] = Leaf::new(&mut vm).vector_values(parts).ok().expect("a vector")[..] else { panic!("two parts") };
+        let mut read = || Reads::of(&mut Leaf::new(&mut vm), map).is_ok_and(|reads| reads.is_some());
+        // A step for each of some 5,600 slots, and one for each binding.
+        assert_eq!(count(None, &mut read), (true, 10));
+        for at in 1..=10 { assert_eq!(press(&signal, at, &mut read), (false, at)); }
+        let mut walk = || accessible(&mut Leaf::new(&mut vm), Some(Reached { keys: Vec::new(), map: uniform }), 0).is_ok();
+        for at in 1..=5 { assert_eq!(press(&signal, at, &mut walk), (false, at)); }
+        assert!(walk());
     }
 }

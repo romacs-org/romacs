@@ -159,12 +159,20 @@ fn keyelt(cx: &Leaf<'_>, wrappers: Wrappers, object: Value) -> Faulty<Value> {
 
 /// `get_keymap` (OBJECT, 0, 0): the keymap OBJECT is or names, OBJECT itself
 /// when it names an autoloaded keymap, which is not loaded.
-pub(crate) fn keymap_noload(cx: &Leaf<'_>, object: Value) -> Option<Value> {
-    cx.map_resolve(object, false).ok().flatten().map(|(map, _)| map)
+pub(crate) fn keymap_noload(cx: &mut Leaf<'_>, object: Value) -> Option<Value> {
+    cx.map_resolve(object, false, None).ok().flatten().map(|(map, _)| map)
+}
+/// `keymap_noload` in a walk, with a step for each name on the way.
+fn keymap_met(cx: &mut Leaf<'_>, steps: &mut Steps, object: Value) -> Faulty<Option<Value>> {
+    match cx.map_resolve(object, false, Some(steps)) {
+        Ok(found) => Ok(found.map(|(map, _)| map)),
+        Err(Fault::CyclicFunctionIndirection(_)) => Ok(None),
+        Err(fault) => Err(fault),
+    }
 }
 /// `get_keymap` (OBJECT, 1, 0): OBJECT's keymap, which must be loaded.
-fn keymap_loaded(cx: &Leaf<'_>, object: Value) -> Faulty<Value> {
-    keymap_noload(cx, object).filter(|map| map.tag() == 3).ok_or_else(|| Fault::Wrong("keymapp", object))
+fn keymap_loaded(cx: &mut Leaf<'_>, object: Value) -> Faulty<Value> {
+    keymap_met(cx, &mut Steps::default(), object)?.filter(|map| map.tag() == 3).ok_or_else(|| Fault::Wrong("keymapp", object))
 }
 
 /// `map_keymap` without AUTOLOAD over a keymap and its parents: each event
@@ -210,14 +218,36 @@ struct Rows<'a> {
     found: Vec<(Value, Value)>,
 }
 
-/// The keymap an ELEMENT of a keymap's list is or names. Every binding is
-/// asked, and most are conses with an event for a head.
-fn embedded(cx: &Leaf<'_>, element: Value) -> Option<Value> {
-    match element.tag() {
-        3 => cx.pair(element).is_some_and(|(head, _)| cx.map_is_head(head)).then_some(element),
-        0 | 1 => None,
-        _ => keymap_noload(cx, element).filter(|map| map.tag() == 3),
+/// What `check_ends` knows of an object it met.
+#[derive(Clone, Copy)]
+enum Met {
+    /// A cons: what it leads into is still looked at.
+    Open,
+    /// A cons: a walk from it ends.
+    Ends,
+    /// A symbol: the keymap it names, or nil.
+    Names(Value),
+}
+/// The keymap an ELEMENT of a keymap's list is or names, with a step for each
+/// name on the way. MET has each name once it is known, so names that lead to
+/// one another are followed once in all, in a circle too.
+fn embedded(cx: &mut Leaf<'_>, steps: &mut Steps, met: &mut HashMap<u64, Met>, element: Value) -> Faulty<Option<Value>> {
+    let (mut value, mut names) = (element, Vec::new());
+    let map = loop {
+        if value == Value::NIL || cx.kind(value) != Kind::Symbol {
+            break if cx.pair(value).is_some_and(|(head, _)| cx.map_is_head(head)) { value } else { Value::NIL };
+        }
+        if let Some(Met::Names(map)) = met.get(&value.0) { break *map; }
+        cx.map_step(steps)?;
+        met.insert(value.0, Met::Names(Value::NIL));
+        names.push(value);
+        value = cx.symbol_function(value)?;
+    };
+    for name in names {
+        cx.map_step(steps)?;
+        met.insert(name.0, Met::Names(map));
     }
+    Ok((map != Value::NIL).then_some(map))
 }
 fn circular() -> Fault {
     Fault::Error("circular keymap".into())
@@ -226,25 +256,25 @@ fn circular() -> Fault {
 /// as a prefix may. A cons leads into the rest of its list, be it a tail that
 /// keymaps share or the keymap this one inherits from, and into a keymap it
 /// embeds; its head is an element too, as the symbol `keymap` may itself name
-/// a keymap (`Cursor::outer`). MET has each cons looked at, once in all: true
-/// while what it leads into is, and false when a walk from it is known to end.
-fn check_ends(cx: &mut Leaf<'_>, steps: &mut Steps, met: &mut HashMap<u64, bool>, map: Value) -> Faulty<()> {
+/// a keymap (`Cursor::outer`). MET has each cons looked at, once in all.
+fn check_ends(cx: &mut Leaf<'_>, steps: &mut Steps, met: &mut HashMap<u64, Met>, map: Value) -> Faulty<()> {
     let mut pending = vec![(map, false)];
     while let Some((cons, done)) = pending.pop() {
         cx.map_step(steps)?;
         let Some((element, rest)) = cx.pair(cons) else { continue };
-        if done { met.insert(cons.0, false); continue; }
+        if done { met.insert(cons.0, Met::Ends); continue; }
         match met.get(&cons.0) {
-            Some(true) => return Err(circular()),
-            Some(false) => continue,
+            Some(Met::Open) => return Err(circular()),
+            Some(_) => continue,
             None => {}
         }
-        met.insert(cons.0, true);
+        met.insert(cons.0, Met::Open);
         pending.push((cons, true));
         // The element is looked at first: one that leads back ends the check
         // before a long rest is read.
-        let rest = if cx.pair(rest).is_some() { Some(rest) } else { embedded(cx, rest) };
-        pending.extend([rest, embedded(cx, element)].into_iter().flatten().map(|cons| (cons, false)));
+        let rest = if cx.pair(rest).is_some() { Some(rest) } else { embedded(cx, steps, met, rest)? };
+        let element = embedded(cx, steps, met, element)?;
+        pending.extend([rest, element].into_iter().flatten().map(|cons| (cons, false)));
     }
     Ok(())
 }
@@ -286,7 +316,7 @@ fn accessible_rows(cx: &mut Leaf<'_>, start: Option<Reached>, prefix_length: usi
                 let sequence = cx.vector_from(append(&keys, event, fold)?);
                 rows.found.push((selected, sequence));
             }
-            let Some(child) = keymap_noload(cx, keyelt(cx, wrappers, binding)?) else { continue };
+            let Some(child) = keymap_met(cx, &mut steps, keyelt(cx, wrappers, binding)?)? else { continue };
             let sequences = reached_by.entry(child.0).or_default();
             if (0..=here.len()).any(|length| sequences.contains(&here[..length])) { continue; }
             let entry = Reached { keys: append(&keys, event, fold)?, map: child };

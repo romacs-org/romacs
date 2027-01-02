@@ -116,20 +116,32 @@ impl Leaf<'_> {
     pub(crate) fn map_step(&mut self, steps: &mut crate::quit::Steps) -> std::result::Result<(), Fault> {
         if steps.tick() { self.map_poll() } else { Ok(()) }
     }
-    /// The bindings TABLE itself holds, its default among them, in no order
-    /// a walk gives them.
-    pub(crate) fn map_table_bindings(&self, table: Value) -> Vec<Value> {
-        let Some(data::Object::CharTable(t)) = self.vm.object_if(table) else { return Vec::new() };
-        let mut bindings = t.entry_values();
-        bindings.push(t.default());
-        bindings
+    /// The bindings the char-table TABLE itself holds, its default among them,
+    /// in no order a walk gives them: a step of STEPS for each slot, those of a
+    /// node the table shares once.
+    pub(crate) fn map_table_bindings(&mut self, table: Value, steps: &mut crate::quit::Steps) -> std::result::Result<Vec<Value>, Fault> {
+        let (mut bindings, mut seen) = (vec![self.map_table_default(table)], crate::HashSet::default());
+        let mut nodes = vec![self.map_table_root(table)];
+        while let Some(node) = nodes.pop() {
+            if !seen.insert(std::sync::Arc::as_ptr(&node)) { continue; }
+            for slot in node.slots() {
+                self.map_step(steps)?;
+                match slot {
+                    char_table::CharTableSlot::Value(value) => if value.get() != Value::NIL { bindings.push(value.get()); },
+                    char_table::CharTableSlot::Node(child) => nodes.push(child.clone()),
+                }
+            }
+        }
+        Ok(bindings)
     }
     /// GNU `get_keymap`: non-loading predicates recognize keymap autoloads;
-    /// loading callers return the descriptor for a traced T2 call.
+    /// loading callers return the descriptor for a traced T2 call. A walk
+    /// gives its STEPS, one of which each name on the way takes.
     pub(crate) fn map_resolve(
-        &self,
+        &mut self,
         original: Value,
         load: bool,
+        mut steps: Option<&mut crate::quit::Steps>,
     ) -> std::result::Result<Option<(Value, bool)>, Fault> {
         if original == Value::NIL {
             return Ok(None);
@@ -138,6 +150,7 @@ impl Leaf<'_> {
         // so following a function chain allocates nothing.
         let (mut value, mut mark, mut hops) = (original, original, 0usize);
         while self.kind(value) == Kind::Symbol && value != Value::NIL {
+            if let Some(steps) = steps.as_deref_mut() { self.map_step(steps)?; }
             value = self.symbol_function(value)?;
             if value == mark {
                 return Err(Fault::CyclicFunctionIndirection(original));

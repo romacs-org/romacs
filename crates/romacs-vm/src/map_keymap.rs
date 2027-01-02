@@ -5,6 +5,7 @@ use crate::char_table::{
     CharTableNode, CharTableNodeHandle, CharTableSlot, collector_visit_node,
 };
 use crate::prim::{Fault, Leaf};
+use crate::quit::Steps;
 #[cfg(test)]
 mod gc_tests;
 
@@ -177,9 +178,12 @@ impl Chartab {
         Ok(None)
     }
 
-    fn next(&mut self, cx: &mut Leaf<'_>) -> Result<Option<(Value, Value)>, Fault> {
+    /// The next run of characters with one value, a step of STEPS for each slot
+    /// read on the way.
+    fn next(&mut self, cx: &mut Leaf<'_>, steps: &mut Steps) -> Result<Option<(Value, Value)>, Fault> {
         self.follow_writes(cx)?;
         loop {
+            cx.map_step(steps)?;
             let Some(frame) = self.frames.last() else {
                 if self.final_emitted { return Ok(None); }
                 if self.val == Value::NIL && self.parent(cx, self.table, self.from, self.to)? {
@@ -385,8 +389,8 @@ impl Cursor {
             result: Value::NIL,
         })
     }
-    fn resolve(&mut self, cx: &Leaf<'_>, object: Value, required: bool) -> Result<Option<Advance>, Fault> {
-        match cx.map_resolve(object, true)? {
+    fn resolve(&mut self, cx: &mut Leaf<'_>, steps: &mut Steps, object: Value, required: bool) -> Result<Option<Advance>, Fault> {
+        match cx.map_resolve(object, true, Some(steps))? {
             Some((definition, true)) => {
                 self.stack.push(MapFrame::Resolve { object, required });
                 return Ok(Some(Advance::Load(definition, object)));
@@ -402,9 +406,9 @@ impl Cursor {
         Ok(None)
     }
 
-    fn outer(&mut self, cx: &Leaf<'_>, map: Value) -> Result<(), Fault> {
+    fn outer(&mut self, cx: &mut Leaf<'_>, steps: &mut Steps, map: Value) -> Result<(), Fault> {
         let Some((head, tail)) = cx.pair(map) else { return Ok(()); };
-        if cx.map_resolve(head, false)?.is_some() {
+        if cx.map_resolve(head, false, Some(steps))?.is_some() {
             self.stack.push(MapFrame::Embedded(map));
             self.stack.push(MapFrame::Resolve { object: head, required: true });
         } else {
@@ -422,9 +426,9 @@ impl Cursor {
         });
     }
 
-    fn tail(&mut self, cx: &mut Leaf<'_>, tail: Value) -> Result<Option<Advance>, Fault> {
+    fn tail(&mut self, cx: &mut Leaf<'_>, steps: &mut Steps, tail: Value) -> Result<Option<Advance>, Fault> {
         if let Some((binding, _)) = cx.pair(tail)
-            && !cx.map_is_head(binding) && cx.map_resolve(binding, false)?.is_none()
+            && !cx.map_is_head(binding) && cx.map_resolve(binding, false, Some(steps))?.is_none()
         {
             if let Some((event, value)) = cx.pair(binding) {
                 self.stack.push(MapFrame::Advance(tail));
@@ -451,19 +455,19 @@ impl Cursor {
     /// The next step that needs its caller. Keymaps with no binding need none,
     /// however many, so the frames that give the caller nothing poll here, in
     /// STEPS, which a caller that declines a load keeps for the next step.
-    pub(super) fn next(&mut self, cx: &mut Leaf<'_>, steps: &mut crate::quit::Steps) -> Result<Advance, Fault> {
+    pub(super) fn next(&mut self, cx: &mut Leaf<'_>, steps: &mut Steps) -> Result<Advance, Fault> {
         while let Some(frame) = self.stack.pop() {
             match frame {
                 MapFrame::Resolve { object, required } => {
-                    if let Some(load) = self.resolve(cx, object, required)? { return Ok(load); }
+                    if let Some(load) = self.resolve(cx, steps, object, required)? { return Ok(load); }
                 }
-                MapFrame::Outer(map) => self.outer(cx, map)?,
+                MapFrame::Outer(map) => self.outer(cx, steps, map)?,
                 MapFrame::Embedded(map) => self.parent(cx, cx.pair(map).map_or(Value::NIL, |p| p.1)),
                 MapFrame::Advance(tail) => {
                     self.stack.push(MapFrame::Tail(cx.pair(tail).map_or(Value::NIL, |p| p.1)));
                 }
                 MapFrame::Tail(tail) => {
-                    if let Some(binding) = self.tail(cx, tail)? { return Ok(binding); }
+                    if let Some(binding) = self.tail(cx, steps, tail)? { return Ok(binding); }
                 }
                 MapFrame::Vector { tail, vector, index, len } => {
                     if index == len {
@@ -475,7 +479,7 @@ impl Cursor {
                     return Ok(Advance::Binding(key, cx.vector_get(vector, key)?));
                 }
                 MapFrame::Table { tail, mut table } => {
-                    if let Some((key, value)) = table.next(cx)? {
+                    if let Some((key, value)) = table.next(cx, steps)? {
                         self.stack.push(MapFrame::Table { tail, table });
                         return Ok(Advance::Binding(key, value));
                     }
