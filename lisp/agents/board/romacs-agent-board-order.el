@@ -183,7 +183,7 @@ a move was held back."
                                       (when (buffer-live-p buffer)
                                         (with-current-buffer buffer
                                           (set variable nil)
-                                          (when (romacs-list-windows buffer) (funcall function))))))))))
+                                          (when (romacs-list-windows buffer) (romacs-list-keep-selection function))))))))))
 
 (defvar romacs-agent-board--return-seconds 2
   "Seconds an ordinary finish may resume before it returns to Needs you.")

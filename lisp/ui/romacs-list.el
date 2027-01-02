@@ -186,6 +186,62 @@ multi-line list or when a lost row would leave point past the last row."
             (unless (romacs-list-row) (romacs-list-previous 1))
             (point))))))
 
+;;; The selection
+
+(declare-function evil-exit-visual-state "evil-states" (&optional later buffer))
+
+(defvar romacs-list--kept nil
+  "The selection that `romacs-list-keep-selection' puts back after this draw.")
+
+(defun romacs-list--own-text ()
+  "(START . END) of what point's row says, past the blank lines that open it:
+a row has them or not by where it stands.  Nil off a row."
+  (when-let* ((bounds (romacs-list-row-bounds)))
+    (cons (save-excursion (goto-char (car bounds)) (romacs-list--to-text) (point)) (cdr bounds))))
+
+(defun romacs-list--evil-visual-p ()
+  "Whether Evil selects here, by bounds of its own and not only the region."
+  (eq (bound-and-true-p evil-state) 'visual))
+
+(defun romacs-list--selection ()
+  "The selected window's region as (ID MARK POINT TEXT): its row, its ends from
+where that row's text starts, and the text M-w copies.  Nil for any other."
+  (when-let* (((and (region-active-p) (not (or (bound-and-true-p rectangle-mark-mode) (romacs-list--evil-visual-p)))
+                    (eq (window-buffer) (current-buffer))))
+              (text (romacs-list--own-text))
+              ((<= (car text) (region-beginning) (region-end) (1- (cdr text)))))
+    (list (plist-get (romacs-list-row) :id) (- (mark) (car text)) (- (point) (car text))
+          (buffer-substring-no-properties (mark) (point)))))
+
+(defun romacs-list--reselect (selection)
+  "Put the region back on SELECTION, or return nil where point's row lacks it."
+  (when-let* ((selection) (text (romacs-list--own-text)) (at (point)))
+    (goto-char (+ (car text) (nth 2 selection)))
+    (set-marker (mark-marker) (+ (car text) (nth 1 selection)))
+    (or (equal selection (romacs-list--selection)) (progn (goto-char at) nil))))
+
+(defun romacs-list--settle (draw selection)
+  "Return what DRAW does in the current list, SELECTION put back.  Else, and if
+DRAW fails, clear the mark: M-w copies up to an inactive one as well."
+  (let ((buffer (current-buffer)) (pending deactivate-mark) (kept nil))
+    (unwind-protect
+        (prog1 (let ((romacs-list--kept selection)) (funcall draw))
+          ;; The edits of a draw ask for the region to end after this command.
+          (when (setq kept (romacs-list--reselect selection)) (setq deactivate-mark pending)))
+      (unless (or kept (not (buffer-live-p buffer)))
+        (with-current-buffer buffer
+          ;; What is between the ends by now was not selected: offer it to none.
+          (let ((deactivate-mark 'dont-save))
+            (unwind-protect (cond ((romacs-list--evil-visual-p) (save-excursion (evil-exit-visual-state)))
+                                  (mark-active (deactivate-mark t)))
+              (set-marker (mark-marker) nil))))))))
+
+(defun romacs-list-keep-selection (draw)
+  "Call DRAW, the current list's own update with all it moves point by.
+Text selected in a row stays so if that row has it still and point is there
+after.  Not for a draw that a command makes: it may go elsewhere after."
+  (if-let* ((selection (romacs-list--selection))) (romacs-list--settle draw selection) (funcall draw)))
+
 ;;; Columns
 
 (defun romacs-list-cell (text width)
@@ -441,7 +497,17 @@ its windows: each window showing it keeps the row at its point and at
 its start, or once drawn first, the row the draw put point on.
 With REUSE, keep rows matching by `equal-including-properties' in a
 flat list with unique IDs, no hints and unchanged formatting.  Supply
-fresh rows instead of mutating them."
+fresh rows instead of mutating them.  BUFFER has no mark after, unless
+`romacs-list-keep-selection' calls this."
+  (with-current-buffer buffer
+    (let ((draw (lambda () (romacs-list--render buffer rows width reuse))))
+      ;; Another turn may have selected anew since the keeper looked.
+      (if (and romacs-list--kept (equal romacs-list--kept (romacs-list--selection)))
+          (funcall draw)
+        (romacs-list--settle draw nil)))))
+
+(defun romacs-list--render (buffer rows width reuse)
+  "Draw ROWS in BUFFER's list and place its windows (`romacs-list-render')."
   (with-current-buffer buffer
     ;; A draw is of every row, those a narrowing leaves out too.
     (widen)

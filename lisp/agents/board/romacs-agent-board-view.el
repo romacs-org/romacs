@@ -481,7 +481,7 @@ another machine's, only in the settled view."
 (defun romacs-agent-board--draw-soon ()
   "Draw this board for what threads did: paced, but at once from a new source."
   (let* ((buffer (current-buffer))
-         (draw (lambda () (with-current-buffer buffer (romacs-agent-board--redraw)))))
+         (draw (lambda () (with-current-buffer buffer (romacs-list-keep-selection #'romacs-agent-board--redraw)))))
     (if (eq romacs-agent-board-source romacs-agent-board--drawn-source)
         (romacs-agent-board--draw-paced draw)
       (funcall draw))))
@@ -656,7 +656,7 @@ On REFRESH keep unchanged rows of the same source and layout."
 
 (defun romacs-agent-board--catch-up ()
   "Know what others recorded once the current board has painted, and draw it."
-  (romacs-agent-board--know-soon #'romacs-agent-board--draw-read))
+  (romacs-agent-board--know-soon (lambda () (romacs-list-keep-selection #'romacs-agent-board--draw-read))))
 
 (defun romacs-agent-board--windows-at-top ()
   "The windows that show the board from its start, point on its first row."
