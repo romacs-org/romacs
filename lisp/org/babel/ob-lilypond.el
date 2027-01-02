@@ -160,8 +160,9 @@ Otherwise, execute block according to header settings."
 (defun org-babel-lilypond-tangle ()
   "Tangle lilypond blocks, then `org-babel-lilypond-execute-tangled-ly'."
   (interactive)
-  (if (org-babel-tangle nil "yes" "lilypond")
-      (org-babel-lilypond-execute-tangled-ly) nil))
+  (org-with-output nil
+    (when (org-babel-tangle nil "yes" "lilypond")
+      (org-babel-lilypond-execute-tangled-ly))))
 
 ;; https://lilypond.org/doc/v2.24/Documentation/usage/other-programs
 (defvar org-babel-lilypond-paper-settings
@@ -184,6 +185,8 @@ They are needed for mixing music and text in basic-mode.")
 See `org-babel-execute-src-block' for BODY and PARAMS."
   (let* ((out-file (cdr (assq :file params)))
          (file-type (file-name-extension out-file))
+         (format (if (member file-type '("pdf" "eps")) file-type "png"))
+         (base (file-name-sans-extension out-file))
 	 (cmdline (or (cdr (assq :cmdline params))
 		      ""))
 	 (in-file (org-babel-temp-file "lilypond-")))
@@ -192,22 +195,12 @@ See `org-babel-execute-src-block' for BODY and PARAMS."
       (insert
        (format org-babel-lilypond-paper-settings file-type)
        (org-babel-expand-body:generic body params)))
-    (org-babel-eval
-     (concat
-      org-babel-lilypond-ly-command
-      " -dbackend=eps "
-      "-dno-gs-load-fonts "
-      "-dinclude-eps-fonts "
-      (or (assoc-default file-type
-                         '(("pdf" . "--pdf ")
-			   ("eps" . "--eps ")))
-	  "--png ")
-      "--output="
-      (file-name-sans-extension out-file)
-      " "
-      cmdline
-      in-file)
-     ""))
+    (org-with-output (list (concat base "." format) (concat base ".midi"))
+      (org-babel-eval
+       (concat org-babel-lilypond-ly-command
+               " -dbackend=eps -dno-gs-load-fonts -dinclude-eps-fonts "
+               "--" format " --output=" base " " cmdline in-file)
+       "")))
   nil)
 
 (defun org-babel-prep-session:lilypond (_session _params)
@@ -224,10 +217,10 @@ If error in compilation, attempt to mark the error in lilypond org file."
                                          (buffer-file-name) ".ly")))
       (if (not (file-exists-p org-babel-lilypond-tangled-file))
 	  (error "Error: Tangle Failed!")
-	(when (file-exists-p org-babel-lilypond-temp-file)
-	  (delete-file org-babel-lilypond-temp-file))
-	(rename-file org-babel-lilypond-tangled-file
-		     org-babel-lilypond-temp-file))
+        (org-with-output org-babel-lilypond-temp-file
+          (when (file-exists-p org-babel-lilypond-temp-file)
+            (delete-file org-babel-lilypond-temp-file))
+          (rename-file org-babel-lilypond-tangled-file org-babel-lilypond-temp-file)))
       (switch-to-buffer-other-window "*lilypond*")
       (erase-buffer)
       (org-babel-lilypond-compile-lilyfile org-babel-lilypond-temp-file)
@@ -242,16 +235,19 @@ If error in compilation, attempt to mark the error in lilypond org file."
 (defun org-babel-lilypond-compile-lilyfile (filename &optional _)
   "Compile Lilypond FILENAME and check for compile errors."
   (message "Compiling %s..." filename)
-  (let ((args (delq nil (list
-                         (and org-babel-lilypond-gen-png  "--png")
-                         (and org-babel-lilypond-gen-html "--html")
-                         (and org-babel-lilypond-gen-pdf  "--pdf")
-                         (and org-babel-lilypond-use-eps  "-dbackend=eps")
-                         (and org-babel-lilypond-gen-svg  "-dbackend=svg")
-                         (concat "--output=" (file-name-sans-extension filename))
-                         filename))))
-    (apply #'call-process org-babel-lilypond-ly-command nil
-           "*lilypond*" 'display args)))
+  (let* ((base (file-name-sans-extension filename))
+         (formats (delq nil (list (and org-babel-lilypond-gen-png "png")
+                                  (and org-babel-lilypond-gen-html "html")
+                                  (and org-babel-lilypond-gen-pdf "pdf"))))
+         (extensions (append (or formats '("pdf")) '("midi")
+                             (when org-babel-lilypond-use-eps '("eps"))
+                             (when org-babel-lilypond-gen-svg '("svg"))))
+         (args (append (mapcar (lambda (ext) (concat "--" ext)) formats)
+                       (when org-babel-lilypond-use-eps '("-dbackend=eps"))
+                       (when org-babel-lilypond-gen-svg '("-dbackend=svg"))
+                       (list (concat "--output=" base) filename))))
+    (org-with-output (mapcar (lambda (ext) (concat base "." ext)) extensions)
+      (apply #'call-process org-babel-lilypond-ly-command nil "*lilypond*" 'display args))))
 
 (defun org-babel-lilypond-check-for-compile-error (file-name &optional test)
   "Check for compile error.
