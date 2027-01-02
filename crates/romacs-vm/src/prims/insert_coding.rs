@@ -35,7 +35,7 @@ pub(super) const ORIG: usize = 0;
 pub(super) const VISIT: usize = 1;
 const BEG: usize = 2;
 const END: usize = 3;
-const REPLACE: usize = 4;
+pub(super) const REPLACE: usize = 4;
 pub(super) const BYTES: usize = 5;
 pub(super) const CODING: usize = 6;
 pub(super) const INSERTED: usize = 7;
@@ -81,7 +81,9 @@ const DECIDED_FIRST: i64 = 8;
 const OVERRIDDEN: i64 = 16;
 /// The read leaves the buffer in its other representation.
 pub(super) const SWITCH: i64 = 32;
-const STAGE: i64 = 64;
+/// The bytes are a file name handler's (`romacs--insert-file-bytes`).
+pub(super) const SUPPLIED: i64 = 64;
+const STAGE: i64 = 128;
 
 #[derive(Clone, Copy)]
 enum Stage {
@@ -105,14 +107,21 @@ fn at(r: &mut [Value], stage: Stage) {
 }
 pub(super) fn count(r: &[Value]) -> i64 { r[INSERTED].integer_value().expect("inserted register") }
 
+/// Where a read's bytes came from, and what its visit then records.
+pub(super) enum Source {
+    /// A file of this host, which the buffer then visits.
+    File { modtime: VisitedModtime, errno: i32 },
+    /// A file name handler, which records the visit itself.
+    Handler,
+}
+
 /// What `insert-file-contents` read before the decision.
 pub(super) struct Read {
     pub orig: Value,
     pub args: [Value; 4],
     /// The file's bytes as a zero-copy unibyte store piece; None for a visited missing file.
     pub bytes: Option<romacs_store::Piece>,
-    pub modtime: VisitedModtime,
-    pub errno: i32,
+    pub source: Source,
     pub empty_undo: bool,
     pub had_text: bool,
     pub modifying: bool,
@@ -148,22 +157,43 @@ pub(super) fn modtime_of(cx: &Leaf<'_>, value: Value) -> VisitedModtime {
     VisitedModtime::Known { seconds: seconds.integer_value().unwrap(), nanos: nanos.integer_value().unwrap(), size }
 }
 
-/// Start the decision for what `insert-file-contents` read.
-pub(super) fn start(cx: &mut Leaf<'_>, read: Read) -> Next {
+/// The registers of a read. OVERRIDDEN: `coding-system-for-read` is set.
+fn registers(
+    cx: &mut Leaf<'_>,
+    read: Read,
+    overridden: bool,
+) -> std::result::Result<Vec<Value>, Fault> {
     let mut r = vec![Value::NIL; REGISTERS];
     r[ORIG] = read.orig;
     r[VISIT..=REPLACE].copy_from_slice(&read.args);
     let inserted = read.bytes.as_ref().map_or(0, romacs_store::Piece::len);
     if let Some(piece) = read.bytes { r[BYTES] = cx.make_file_chunks(piece); }
     r[INSERTED] = checked_fixnum(inserted)?;
-    r[MODTIME] = modtime_value(cx, read.modtime)?;
-    r[ERRNO] = checked_fixnum(read.errno)?;
+    let supplied = matches!(read.source, Source::Handler);
+    if let Source::File { modtime, errno } = read.source {
+        r[MODTIME] = modtime_value(cx, modtime)?;
+        r[ERRNO] = checked_fixnum(errno)?;
+    }
     r[TAIL] = match read.tail { Some(tail) => checked_fixnum(tail)?, None => Value::NIL };
-    let csr = cx.variable_or_nil("coding-system-for-read")?;
-    let overridden = csr != Value::NIL;
-    let bits = [(read.empty_undo, EMPTY_UNDO), (read.had_text, HAD_TEXT), (read.modifying, MODIFYING), (overridden, OVERRIDDEN)]
-        .iter().filter(|(on, _)| *on).map(|(_, bit)| bit).sum::<i64>();
+    let bits = [
+        (read.empty_undo, EMPTY_UNDO),
+        (read.had_text, HAD_TEXT),
+        (read.modifying, MODIFYING),
+        (overridden, OVERRIDDEN),
+        (supplied, SUPPLIED),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, bit)| bit)
+    .sum::<i64>();
     r[FLAGS] = checked_fixnum(bits)?;
+    Ok(r)
+}
+
+/// Start the decision for what `insert-file-contents` read.
+pub(super) fn start(cx: &mut Leaf<'_>, read: Read) -> Next {
+    let csr = cx.variable_or_nil("coding-system-for-read")?;
+    let mut r = registers(cx, read, csr != Value::NIL)?;
     if r[BYTES] == Value::NIL {
         // fileio.c:4201: a visited missing file keeps coding-system-for-read
         // in buffer-file-coding-system, then decides at notfound.
@@ -188,12 +218,17 @@ pub(super) fn start(cx: &mut Leaf<'_>, read: Read) -> Next {
             at(&mut r, Stage::Check);
             return advance(cx, r);
         }
+        if has(&r, SUPPLIED) {
+            return decide_beside(cx, r);
+        }
         if cx.variable_or_nil("set-auto-coding-function")? != Value::NIL {
             return auto_coding_work(cx, r);
         }
         return alist(cx, r, Value::NIL);
     }
-    if has(&r, MODIFYING) && inserted > 0 { return prepare(cx, r, RESUME_UNDECIDED); }
+    if has(&r, MODIFYING) && count(&r) > 0 {
+        return prepare(cx, r, RESUME_UNDECIDED);
+    }
     read_undecided(cx, r)
 }
 
@@ -320,6 +355,43 @@ fn auto_answered(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     alist(cx, saved.to_vec(), value)
 }
 
+/// The decision for a handler's bytes when the buffer has text. No function
+/// of `file-coding-system-alist` can read FILENAME itself, so each sees all
+/// the bytes, in a buffer of their own.
+fn decide_beside(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
+    at(&mut r, Stage::Check);
+    cached_closure_then(
+        cx,
+        "romacs--insert-file-bytes-decide",
+        "(lambda (romacs--name romacs--orig romacs--visit romacs--beg romacs--end romacs--replace romacs--bytes)
+           (with-temp-buffer
+             (set-buffer-multibyte nil)
+             (insert romacs--bytes)
+             (goto-char (point-min))
+             (or (and (> (buffer-size) 0) set-auto-coding-function
+                      (let ((romacs--visit-decides-coding romacs--visit))
+                        (funcall set-auto-coding-function romacs--name (buffer-size))))
+                 (car-safe (find-operation-coding-system
+                            'insert-file-contents (cons romacs--orig (current-buffer))
+                            romacs--visit romacs--beg romacs--end romacs--replace)))))",
+        beside_closure,
+        r,
+    )
+}
+
+fn beside_closure(cx: &mut Leaf<'_>, closure: Value, r: &[Value]) -> Next {
+    let bytes = cx.file_chunks_sample(r[BYTES], None)?;
+    let bytes = cx.make_string(bytes, false);
+    let name = encoded_name(cx, r[ORIG])?;
+    let args = vec![name, r[ORIG], r[VISIT], r[BEG], r[END], r[REPLACE], bytes];
+    Ok(Step::Call {
+        f: closure,
+        args,
+        then: alist_answered,
+        saved: r.to_vec(),
+    })
+}
+
 /// If VALUE (the auto-coding answer) is nil, `file-coding-system-alist`
 /// through `Ffind_operation_coding_system` with REPLACE as given.
 fn alist(cx: &mut Leaf<'_>, mut r: Vec<Value>, value: Value) -> Next {
@@ -396,7 +468,22 @@ fn decide_closure(cx: &mut Leaf<'_>, closure: Value, saved: &[Value]) -> Next {
     r[DATA] = cx.cons(multibyte, tail);
     cx.bset("buffer-undo-list", Value::TRUE)?;
     cx.fileio_fill_decision(r[BYTES])?;
-    let args = vec![name, r[INSERTED], r[ORIG], r[VISIT], r[BEG], r[END], buffer, r[DATA]];
+    // No function of the alist can read a handler's file: it finds the bytes here.
+    let target = if has(&r, SUPPLIED) {
+        cx.cons(r[ORIG], buffer)
+    } else {
+        r[ORIG]
+    };
+    let args = vec![
+        name,
+        r[INSERTED],
+        target,
+        r[VISIT],
+        r[BEG],
+        r[END],
+        buffer,
+        r[DATA],
+    ];
     Ok(Step::Call { f: closure, args, then: empty_decided, saved: r })
 }
 

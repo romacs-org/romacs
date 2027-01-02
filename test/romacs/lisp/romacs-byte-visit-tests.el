@@ -5,6 +5,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'autorevert)
+(require 'romacs-remote)
 (require 'warm-restart)
 
 (defvar romacs-progress-state)
@@ -372,6 +373,198 @@
                 (auto-revert-handler)
                 (should (equal (buffer-string) text))))
           (kill-buffer indirect))))))
+
+;;;; Files a handler reads
+
+(defvar jka-compr-inhibit)
+
+(defun romacs-byte-visit--write (name bytes &optional time)
+  "Put BYTES in the file that a visit of NAME reads, changed at TIME."
+  (let ((file (file-local-name name)))
+    (with-temp-buffer
+      (let ((coding-system-for-write 'no-conversion))
+        (write-region bytes nil file nil 'silent)))
+    (when time (set-file-times file time))
+    (when (file-remote-p name) (romacs--remote-invalidate name))))
+
+(defun romacs-byte-visit--everywhere (base function)
+  "Return what FUNCTION says of a local, a remote and a compressed file.
+It gets the name of each, which starts as BASE."
+  (let ((dir (file-name-as-directory (make-temp-file "byte-visit-" t)))
+        (make-backup-files nil) (create-lockfiles nil))
+    (unwind-protect
+        (mapcar (lambda (name) (ert-info (name) (funcall function name)))
+                (list (concat dir "local-" base) (concat "/mock:h:" dir "remote-" base)
+                      (concat dir "packed-" base ".gz")))
+      (delete-directory dir t))))
+
+(defun romacs-byte-visit--visiting (name bytes asked function)
+  "Call FUNCTION in a buffer visiting NAME, which holds BYTES, read with ASKED."
+  (romacs-byte-visit--write name bytes)
+  (let ((buffer (let ((coding-system-for-read asked)) (find-file-noselect name))))
+    (unwind-protect (with-current-buffer buffer (funcall function))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer))))
+
+(defun romacs-byte-visit--seen ()
+  "All that must not depend on where the visited file is."
+  (should-not (buffer-modified-p))
+  (should (verify-visited-file-modtime))
+  (list (romacs-byte-visit--state) buffer-file-coding-system buffer-file-coding-system-explicit
+        major-mode (point) (null buffer-undo-list)))
+
+(defun romacs-byte-visit--bytes-in (name)
+  "The bytes a visit of NAME starts from."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((coding-system-for-read 'no-conversion)) (insert-file-contents name))
+    (buffer-string)))
+
+(ert-deftest romacs-byte-visit-is-the-same-through-a-handler ()
+  (pcase-dolist (`(,bytes ,asked . ,expected)
+                 '(("a\0b" nil nil "a\0b" no-conversion)
+                   ("a\0\r\nb\r\n" nil nil "a\0\r\nb\r\n" no-conversion)
+                   ("caf\351\n" nil nil "caf\351\n" no-conversion)
+                   ("\316\261 \377\n" nil nil "\316\261 \377\n" no-conversion)
+                   ("\357\273\277a\377\n" nil nil "\357\273\277a\377\n" no-conversion)
+                   ("\377\376a\0b" nil nil "\377\376a\0b" no-conversion)
+                   ("\377\376a\0" nil t "a" utf-16le-with-signature)
+                   ("\316\261\n" nil t "α\n" utf-8)
+                   ("\316\261\r\nb\r\n" nil t "α\nb\n" utf-8)
+                   ("caf\351\n" iso-latin-1 t "café\n" iso-latin-1)))
+    (ert-info ((format "%S read with %s" bytes asked))
+      (let ((seen (romacs-byte-visit--everywhere
+                   "f.txt"
+                   (lambda (name)
+                     (romacs-byte-visit--visiting
+                      name bytes asked
+                      (lambda ()
+                        (setq-local require-final-newline nil)
+                        (prog1 (romacs-byte-visit--seen)
+                          (unless (eq (nth 2 expected) 'utf-16le-with-signature)
+                            (goto-char (point-max))
+                            (insert "z")
+                            (save-buffer)
+                            (should (equal (romacs-byte-visit--bytes-in name) (concat bytes "z")))))))))))
+        (should (equal (caar seen) expected))
+        (should (equal (nth 1 seen) (car seen)))
+        (should (equal (nth 2 seen) (car seen)))))))
+
+(ert-deftest romacs-byte-visit-reverts-the-same-through-a-handler ()
+  (dolist (revert '(revert-buffer revert-buffer-with-fine-grain))
+    (pcase-dolist (`(,before ,asked ,after . ,expected)
+                   '(("plain\n" nil "a\0\351" nil "a\0\351")
+                     ("a\0\351" nil "\316\261\r\nb\r\n" t "α\nb\n")
+                     ("" nil "\0" nil "\0")
+                     ("\0" nil "" t "")
+                     ("plain\n" nil "\377\376a\0b" nil "\377\376a\0b")
+                     ("\377\376a\0" nil "\377\376a\0b" nil "\377\376a\0b")
+                     (";; -*- coding: latin-1 -*-\n\351\n" nil "\316\261\n" t "α\n")
+                     ("\316\261\n" nil ";; -*- coding: latin-1 -*-\n\351\n" t ";; -*- coding: latin-1 -*-\né\n")
+                     ("\351\n" iso-latin-1 "\350\n" t "è\n")))
+      (ert-info ((format "%s %S to %S" revert before after))
+        (let ((seen (romacs-byte-visit--everywhere
+                     "f.txt"
+                     (lambda (name)
+                       (romacs-byte-visit--visiting
+                        name before asked
+                        (lambda ()
+                          (romacs-byte-visit--write name after 1000)
+                          (funcall revert t t)
+                          (romacs-byte-visit--seen)))))))
+          (should (equal (take 2 (caar seen)) expected))
+          (should (equal (nth 1 seen) (car seen)))
+          (should (equal (nth 2 seen) (car seen))))))))
+
+(ert-deftest romacs-byte-visit-handler-finds-the-charset-a-po-file-names ()
+  "The function that looks for it cannot read a compressed file by name."
+  (let ((po (lambda (text) (concat "msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=ISO-8859-1\\n\"\n# " text "\n"))))
+    (romacs-byte-visit--everywhere
+     "f.po"
+     (lambda (name)
+       (romacs-byte-visit--visiting
+        name (funcall po "caf\351") nil
+        (lambda ()
+          (dolist (text '("café" "thé"))
+            (romacs-byte-visit--write name (encode-coding-string (funcall po text) 'iso-latin-1) 1000)
+            (revert-buffer t t)
+            (should (equal (romacs-byte-visit--state) (list t (funcall po text) 'iso-latin-1))))))))))
+
+(defun romacs-byte-visit--refuses (name after function)
+  "Check that FUNCTION fails to reread NAME, now AFTER, and changes nothing."
+  (let ((before (romacs-byte-visit--all)))
+    (when after (romacs-byte-visit--write name after 1000))
+    (should-error (funcall function))
+    (should (equal (romacs-byte-visit--all) before))
+    (should (equal buffer-file-name name))))
+
+(ert-deftest romacs-byte-visit-handler-refusals-change-nothing ()
+  (romacs-byte-visit--everywhere
+   "f.txt"
+   (lambda (name)
+     (romacs-byte-visit--visiting
+      name "\316\261\nb\n" nil
+      (lambda ()
+        (buffer-enable-undo)
+        (insert "unsaved")
+        (let ((reread (lambda () (insert-file-contents name t nil nil t)))
+              (indirect (make-indirect-buffer (current-buffer) (generate-new-buffer-name "byte-visit-indirect"))))
+          (unwind-protect
+              (progn (romacs-byte-visit--refuses name "a\0\351" (lambda () (revert-buffer t t)))
+                     (with-current-buffer indirect (should-error (insert-file-contents name t nil nil t))))
+            (kill-buffer indirect))
+          (save-restriction
+            (narrow-to-region 1 3)
+            (romacs-byte-visit--refuses name "a\0\351" reread))
+          (let ((buffer-read-only t)) (romacs-byte-visit--refuses name "a\0\351" reread))
+          (delete-file (file-local-name name))
+          (when (file-remote-p name) (romacs--remote-invalidate name))
+          (romacs-byte-visit--refuses name nil reread)))))))
+
+(ert-deftest romacs-byte-visit-damaged-gzip-changes-nothing ()
+  (let ((name (make-temp-file "byte-visit-" nil ".txt.gz")))
+    (unwind-protect
+        (romacs-byte-visit--visiting
+         name "\316\261\n" nil
+         (lambda ()
+           (insert "unsaved")
+           (let ((jka-compr-inhibit t)) (romacs-byte-visit--write name "\37\213\10\0damaged" 1000))
+           (romacs-byte-visit--refuses name nil (lambda () (revert-buffer t t)))
+           (with-temp-buffer
+             (should-error (insert-file-contents name t) :type 'compression-error)
+             (should (equal (list buffer-file-name (buffer-size) enable-multibyte-characters) '(nil 0 t))))))
+      (delete-file name))))
+
+(ert-deftest romacs-byte-visit-handler-runs-insertion-functions-once ()
+  "They see the text that was inserted, after a REPLACE too."
+  (romacs-byte-visit--everywhere
+   "f.txt"
+   (lambda (name)
+     (romacs-byte-visit--write name "top\nnew\nend\n")
+     (let* ((seen nil)
+            (after-insert-file-functions
+             (list (lambda (count) (push (buffer-substring (point) (+ (point) count)) seen) nil))))
+       (with-temp-buffer
+         (should (= (cadr (insert-file-contents name)) 12)))
+       (with-temp-buffer
+         (insert "top\nold\nend\n")
+         (goto-char 2)
+         (insert-file-contents name nil nil nil t)
+         (should (equal (list (point) (buffer-string)) '(2 "top\nnew\nend\n"))))
+       (should (equal seen '("new" "top\nnew\nend\n")))))))
+
+(ert-deftest romacs-byte-visit-inserts-the-bytes-it-is-given ()
+  (pcase-dolist (`(,beg ,end ,text) '((nil nil "abcdef") (1 3 "bc") (4 nil "ef") (2 99 "cdef") (9 12 "") (4 2 "")))
+    (with-temp-buffer
+      (should (equal (list (romacs--insert-file-bytes "abcdef" "/f" nil beg end nil) (buffer-string))
+                     (list (length text) text)))))
+  (with-temp-buffer
+    (should-error (romacs--insert-file-bytes "α" "/f" nil nil nil nil))
+    (should-error (romacs--insert-file-bytes "abc" "/f" t 1 nil nil))
+    (should (= (romacs--insert-file-bytes (string-to-multibyte "abc") "/f" t nil nil nil) 3))
+    (should-not buffer-file-name)
+    (should-error (romacs--insert-file-bytes "abc" "/f" t nil nil nil))
+    (should (equal (buffer-string) "abc"))))
 
 ;;;; Another session
 

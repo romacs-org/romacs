@@ -193,7 +193,7 @@ to keep: LEN chars starting BEG chars from the beginning."
      (delete-region (+ start prefix len) (point)))
 
     ;; Delete the stuff before what we want.
-    (delete-region start (+ start prefix))))
+    (delete-region start (min (point-max) (+ start prefix)))))
 
 
 (defun jka-compr-call-process (prog message infile output args)
@@ -357,164 +357,93 @@ There should be no more than seven characters after the final `/'."
 					lockname mustbenew)))))
 
 
-(defun jka-compr-insert-file-contents (file &optional visit beg end replace)
-  (barf-if-buffer-read-only)
+(declare-function romacs--insert-file-bytes "insert_file.rs" (bytes filename visit beg end replace))
 
+(defun jka-compr--uncompress-natively (function file beg end)
+  "Insert FILE, uncompressed by FUNCTION, in the current unibyte buffer.
+BEG and END are offsets in the result, or nil."
+  (insert-file-contents-literally file)
+  (or (funcall function (point-min) (point-max))
+      (not (eq function 'zlib-decompress-region))
+      (signal 'compression-error (list "Opening input file" "damaged" file)))
+  (when end (delete-region (min (point-max) (1+ end)) (point-max)))
+  (when beg (delete-region (point-min) (min (point-max) (1+ beg)))))
+
+(defun jka-compr--uncompress-failed (err file)
+  "Signal ERR, met while uncompressing FILE, as `insert-file-contents' would."
+  (cond
+   ;; Not a file error, which `find-file-noselect-1' would handle.
+   ((equal (cadr err) "Searching for program")
+    (error "Uncompression program `%s' not found" (nth 3 err)))
+   ((and (eq (car err) 'file-missing) (equal (nth 3 err) file))
+    (signal 'file-missing (list "Opening input file" (nth 2 err) file)))
+   (t (signal (car err) (cdr err)))))
+
+(defun jka-compr--uncompress (info file doing beg end)
+  "Insert FILE, uncompressed as INFO says, in the current unibyte buffer.
+DOING names the work in an error.  BEG and END are offsets in the result,
+or nil."
+  (let ((program (jka-compr-info-uncompress-program info))
+        (function (jka-compr-info-uncompress-function info))
+        (arguments (jka-compr-info-uncompress-args info))
+        (coding-system-for-read 'no-conversion))
+    (condition-case err
+        (cond
+         ((and function (fboundp function) (not (executable-find program)))
+          (jka-compr--uncompress-natively function file beg end))
+         ((or beg end)
+          (jka-compr-partial-uncompress program doing arguments file (or beg 0) (if (and beg end) (- end beg) end)))
+         (t (jka-compr-call-process program doing file t arguments)))
+      (file-error (jka-compr--uncompress-failed err file)))))
+
+(defun jka-compr--bytes (info filename beg end)
+  "The bytes of FILENAME, uncompressed as INFO says, from offset BEG to END.
+The current buffer is as it was, also after an error."
+  (let* ((told (and jka-compr-verbose (jka-compr-info-uncompress-message info)))
+         (doing (concat (jka-compr-info-uncompress-message info) " " (file-name-nondirectory filename)))
+         (local-copy (jka-compr-run-real-handler 'file-local-copy (list filename))))
+    (unwind-protect
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (when told (message "%s..." doing))
+          (jka-compr--uncompress info (or local-copy filename) doing beg end)
+          (when told (message "%s...done" doing))
+          (buffer-string))
+      (when (and local-copy (file-exists-p local-copy))
+        (delete-file local-copy)))))
+
+(defun jka-compr--set-visited (filename)
+  "Make the current buffer visit FILENAME, which a save compresses again."
+  (unlock-buffer)
+  (setq buffer-file-name filename)
+  (setq jka-compr-really-do-compress t)
+  (set-visited-file-modtime))
+
+(defun jka-compr-insert-file-contents (file &optional visit beg end replace)
+  "Insert FILE, uncompressed if its name says it is compressed.
+The arguments are those of `insert-file-contents'.  The count returned for a
+compressed file is 0 after a REPLACE, as `romacs--insert-file-bytes' asks."
+  (barf-if-buffer-read-only)
   (and (or beg end)
        visit
        (error "Attempt to visit less than an entire file"))
-
   (let* ((filename (expand-file-name file))
-	 (info (jka-compr-get-compression-info filename)))
-
+         (info (jka-compr-get-compression-info filename)))
     (if (not info)
-
-	(jka-compr-run-real-handler 'insert-file-contents
-                                    (list file visit beg end replace))
-
-      (let ((uncompress-message (jka-compr-info-uncompress-message info))
-            (uncompress-program (jka-compr-info-uncompress-program info))
-            (uncompress-function (jka-compr-info-uncompress-function info))
-            (uncompress-args (jka-compr-info-uncompress-args info))
-            (base-name (file-name-nondirectory filename))
-            (notfound nil)
-            (local-copy
-             (jka-compr-run-real-handler 'file-local-copy (list filename)))
-            local-file
-            size start)
-
-        (setq local-file (or local-copy filename))
-
-        (and
-         visit
-         (setq buffer-file-name filename))
-
-        (unwind-protect               ; to make sure local-copy gets deleted
-            (progn
-              (and
-               uncompress-message
-	       jka-compr-verbose
-               (message "%s %s..." uncompress-message base-name))
-              (if (and (not (executable-find uncompress-program))
-                       uncompress-function
-                       (fboundp uncompress-function))
-                  ;; If we don't have the uncompression program, then use the
-                  ;; internal uncompression function (if we have one).
-                  (let ((buf (current-buffer)))
-                    (with-temp-buffer
-                      (set-buffer-multibyte nil)
-                      (insert-file-contents-literally file)
-                      (funcall uncompress-function (point-min) (point-max))
-                      (when end
-                        (delete-region end (point-max)))
-                      (when beg
-                        (delete-region (point-min) beg))
-                      (setq size (buffer-size))
-                      (insert-into-buffer buf))
-                    (goto-char (point-min)))
-                ;; Use the external uncompression program.
-                (condition-case error-code
-
-                    (let ((coding-system-for-read 'no-conversion))
-                      (if replace
-                          (goto-char (point-min)))
-                      (setq start (point))
-                      (if (or beg end)
-                          (jka-compr-partial-uncompress
-                           uncompress-program
-                           (concat uncompress-message " " base-name)
-                           uncompress-args
-                           local-file
-                           (or beg 0)
-                           (if (and beg end)
-                               (- end beg)
-                             end))
-                        ;; If visiting, bind off buffer-file-name so that
-                        ;; file-locking will not ask whether we should
-                        ;; really edit the buffer.
-                        (let ((buffer-file-name
-                               (if visit nil buffer-file-name)))
-                          (jka-compr-call-process uncompress-program
-                                                  (concat uncompress-message
-                                                          " " base-name)
-                                                  local-file
-                                                  t
-                                                  uncompress-args)))
-                      (setq size (- (point) start))
-                      (if replace
-                          (delete-region (point) (point-max)))
-                      (goto-char start))
-                  (error
-                   ;; If the file we wanted to uncompress does not exist,
-                   ;; handle that according to VISIT as `insert-file-contents'
-                   ;; would, maybe signaling the same error it normally would.
-                   (if (and (error-has-type-p error-code 'file-missing)
-                            (eq (error-slot-value error-code 3) local-file))
-                       (if visit
-                           (setq notfound error-code)
-                         (setf (error-slot-value error-code 1)
-                               "Opening input file")
-                         (signal error-code))
-                     ;; If the uncompression program can't be found,
-                     ;; signal that as a non-file error
-                     ;; so that find-file-noselect-1 won't handle it.
-                     (if (and (error-has-type-p error-code 'file-error)
-                              (equal (cadr error-code) "Searching for program"))
-                         (error "Uncompression program `%s' not found"
-                                (error-slot-value error-code 3))
-                       (signal error-code)))))))
-
-          (and
-           local-copy
-           (file-exists-p local-copy)
-           (delete-file local-copy)))
-
-        (unless notfound
-          (decode-coding-inserted-region
-           (point) (+ (point) size)
-           (jka-compr-byte-compiler-base-file-name file)
-           visit beg end replace))
-
-        (and
-         visit
-         (progn
-           (unlock-buffer)
-           (setq buffer-file-name filename)
-           (setq jka-compr-really-do-compress t)
-           (set-visited-file-modtime)))
-
-        (and
-         uncompress-message
-	 jka-compr-verbose
-         (message "%s %s...done" uncompress-message base-name))
-
-        (and
-         visit
-         notfound
-         (signal 'file-missing
-                 (cons "Opening input file" (nth 2 notfound))))
-
-        ;; This is done in insert-file-contents after we return.
-        ;; That is a little weird, but better to go along with it now
-        ;; than to change it now.
-
-        ;; ;; Run the functions that insert-file-contents would.
-        ;; (let ((p after-insert-file-functions)
-        ;;       (insval size))
-        ;;   (while p
-        ;;     (setq insval (funcall (car p) size))
-        ;;     (if insval
-        ;;         (progn
-        ;;           (or (integerp insval)
-        ;;       	(signal 'wrong-type-argument
-        ;;       		(list 'integerp insval)))
-        ;;           (setq size insval)))
-        ;;     (setq p (cdr p))))
-
-        (or (jka-compr-info-compress-program info)
-            (message "You can't save this buffer because compression program is not defined"))
-
-        (list filename size)))))
+        (jka-compr-run-real-handler 'insert-file-contents (list file visit beg end replace))
+      (let* ((bytes (condition-case err
+                        (jka-compr--bytes info filename beg end)
+                      (file-missing
+                       (when (and visit (zerop (buffer-size)) (not (file-exists-p filename)))
+                         (jka-compr--set-visited filename))
+                       (signal (car err) (cdr err)))))
+             ;; The name inside says what the file holds.
+             (name (jka-compr-byte-compiler-base-file-name filename))
+             (size (romacs--insert-file-bytes bytes name visit nil nil replace)))
+        (when visit (jka-compr--set-visited filename))
+        (unless (jka-compr-info-compress-program info)
+          (message "You can't save this buffer because compression program is not defined"))
+        (list filename (if replace 0 size))))))
 
 
 (defun jka-compr-file-local-copy (file)
