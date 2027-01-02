@@ -469,13 +469,16 @@ fn ascii_set_buffer_multibyte_reuses_store_in_o1() {
     }
     let state = vm.eval_source("(list (point) (marker-position s2-m1) (marker-position s2-m2) (marker-insertion-type s2-m1) (marker-insertion-type s2-m2) (get-text-property 50 'face))").unwrap();
     assert_eq!(state.display().unwrap(), "(70000 50 120000 nil t bold)");
-    // With an overlay, flipping to unibyte also keeps empty ByteBuffer.store overlays and O(1) mirror chunks.
+    // An overlay moves into the byte store under its new owner alone, with no mirror and no copied chunk.
     vm.eval_source_raw("(progn (setq s2-ov (make-overlay 10 200)) (overlay-put s2-ov 'face 'highlight) (set-buffer-multibyte nil))").unwrap();
     let Object::ByteBuffer(b) = &vm.objects[index] else { panic!("expected ByteBuffer") };
-    assert!(b.store().overlays().is_empty(), "ByteBuffer.store must not retain Buffer overlays");
+    assert_eq!((b.overlay_values.len(), b.store().overlays().all_entries().len()), (1, 1));
+    assert_eq!(b.store().overlays().owner_len(b.overlay_owner), 1);
+    assert!(b.shown().is_none(), "no window has shown the bytes");
     assert_eq!(b.store_text().bytes(0..64).as_ptr(), before.0);
-    assert_eq!(b.shown().expect("overlay mirror").store_text().bytes(0..64).as_ptr(), before.0);
     vm.eval_source_raw("(set-buffer-multibyte t)").unwrap();
+    let Object::Buffer(t) = &vm.objects[index] else { panic!("expected Buffer") };
+    assert_eq!(t.store().overlays().all_entries().len(), 1, "the byte owner's overlay must not come along");
     assert_eq!(buffer_chunk_and_marker_ptrs(&vm, index), before);
     let ov_state = vm.eval_source("(list (overlay-start s2-ov) (overlay-end s2-ov) (overlay-get s2-ov 'face))").unwrap();
     assert_eq!(ov_state.display().unwrap(), "(10 200 highlight)");

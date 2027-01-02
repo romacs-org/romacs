@@ -111,6 +111,22 @@ fn overlays_only_face_stays_sound_across_moves_splits_unibyte_and_indirect() {
     assert_ne!(vm.owner_overlay_prop_mask(ub) & overlay_display_non_face_mask(), 0);
 }
 
+/// A unibyte buffer's mirror, which the plain view reads, has none of the
+/// buffer's text properties: the buffer itself must be asked.
+#[test]
+fn a_unibyte_buffers_text_properties_disable_the_plain_view() {
+    let (mut vm, win, buf) = plain_vm();
+    vm.eval_source("(set-buffer-multibyte nil)").unwrap();
+    vm.mirror_shown(buf).unwrap();
+    assert!(vm.is_plain_for_query(win, buf).unwrap(), "no property yet");
+    for (key, val) in [("invisible", "t"), ("display", "\"X\""), ("face", "'bold")] {
+        vm.eval_source(&format!("(put-text-property 1 4 '{key} {val})")).unwrap();
+        assert!(!vm.is_plain_for_query(win, buf).unwrap(), "{key}");
+        vm.eval_source(&format!("(remove-text-properties 1 4 '({key} nil))")).unwrap();
+        assert!(vm.is_plain_for_query(win, buf).unwrap(), "{key} removed");
+    }
+}
+
 fn hooks_len(vm: &Vm, buf: Value, start: usize, end: usize) -> usize {
     vm.overlay_change_hooks(buf, ByteOffset(start), ByteOffset(end))
         .unwrap_or_else(|_| panic!("overlay_change_hooks failed for {start}..{end}"))

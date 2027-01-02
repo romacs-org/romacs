@@ -121,7 +121,6 @@ impl Vm {
         };
         // Validate before creating identity.
         self.require_live_buffer(buffer)?;
-        self.mirror_shown(buffer)?;
         self.overlay_position(buffer, args[0], true)?;
         self.overlay_position(buffer, args[1], true)?;
         let o = self.allocate_object(Object::Overlay(Box::new(Overlay {

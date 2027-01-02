@@ -110,10 +110,8 @@ impl Vm {
                 ),
                 Some(data::Object::Overlay(o)) => Shape::Overlay(
                     o.buffer,
-                    o.id.and_then(|id| {
-                        let r = self.overlay_store(o.buffer)?.store().overlays().range(id)?;
-                        Some((u32::try_from(r.start).ok()?, u32::try_from(r.end).ok()?))
-                    }),
+                    self.overlay_range(v).ok().flatten()
+                        .and_then(|(start, end)| Some((u32::try_from(start).ok()?, u32::try_from(end).ok()?))),
                     &o.properties,
                 ),
                 Some(data::Object::Treesit(t)) => match &**t {

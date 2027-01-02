@@ -5,8 +5,11 @@
 use super::{Fault, Leaf, Value, Vm, data};
 use romacs_store::Bias;
 use crate::annotations::Marker;
+use crate::lstring::StrView;
+use crate::names::key_of;
 use crate::prim::Out;
 use crate::subprocess::{self as sp, Channel, Process, Slot, Writer};
+use std::borrow::Cow;
 use std::os::fd::{AsFd, AsRawFd, RawFd};
 
 type Result<T> = std::result::Result<T, Fault>;
@@ -96,13 +99,12 @@ impl Leaf<'_> {
         while let Some((_, proc)) = self.next_process(&mut tail) { processes.push(proc); }
         self.list(&processes)
     }
-    /// `Fget_process` compares the original storage bytes, including
-    /// unibyte names that have no Unicode representation.
+    /// `Fget_process`: the process whose name has NAME's key (`name_key`).
     pub(crate) fn process_named(&mut self, name: Value) -> Out {
         let mut tail = self.process_alist();
-        let wanted = self.string_ref(name).ok_or_else(|| Fault::Wrong("stringp", name))?;
+        let wanted = name_key(self.string_ref(name).ok_or_else(|| Fault::Wrong("stringp", name))?);
         while let Some((key, proc)) = self.next_process(&mut tail) {
-            if self.string_ref(key).is_some_and(|k| k.bytes() == wanted.bytes()) {
+            if self.string_ref(key).is_some_and(|k| name_key(k) == wanted) {
                 return Ok(proc);
             }
         }
@@ -147,15 +149,15 @@ impl Leaf<'_> {
     fn unique_process_name(&mut self, name: Value) -> Out {
         let mut tail = self.process_alist();
         let base = self.string_ref(name).ok_or_else(|| Fault::Wrong("stringp", name))?;
+        let base_key = name_key(base);
         let mut collided = false;
         let mut suffixes = Vec::new();
         while let Some((key, proc)) = self.next_process(&mut tail) {
             if proc == Value::NIL {
                 continue;
             }
-            let Some(rest) = self.string_ref(key).and_then(|k| k.bytes().strip_prefix(base.bytes())) else {
-                continue;
-            };
+            let Some(key) = self.string_ref(key).map(name_key) else { continue };
+            let Some(rest) = key.strip_prefix(&*base_key) else { continue };
             if rest.is_empty() {
                 collided = true;
             } else if let Some(n) = parse_angle_suffix(rest) {
@@ -430,16 +432,18 @@ impl Leaf<'_> {
         Fault::Signal(self.intern(condition), data)
     }
 
+    /// PROC's name for an error message (`BufferName::shown`).
+    pub(super) fn process_shown_name(&self, proc: Value) -> Result<String> {
+        let name = self.process(proc)?.get(Slot::Name);
+        Ok(self.buffer_name_text(name)?.shown().into_owned())
+    }
     /// The pid of a live real process (`process_send_signal`'s checks).
     fn signal_target(&mut self, proc: Value) -> Result<()> {
-        let name = self.string_text(self.process(proc)?.get(Slot::Name))?;
-        if !self.process_type_is(proc, "real") {
-            return Err(Fault::Error(format!("Process {name} is not a subprocess")));
-        }
-        if !self.process_infd(proc) {
-            return Err(Fault::Error(format!("Process {name} is not active")));
-        }
-        Ok(())
+        self.process(proc)?;
+        let real = self.process_type_is(proc, "real");
+        if real && self.process_infd(proc) { return Ok(()); }
+        let problem = if real { "not active" } else { "not a subprocess" };
+        Err(Fault::Error(format!("Process {} is {problem}", self.process_shown_name(proc)?)))
     }
     /// `process_send_signal`. `CURRENT_GROUP` is nil, t or `lambda`. Returns t
     /// when SIGCONT made the status `run` (the caller runs `status_notify`).
@@ -515,6 +519,12 @@ impl Leaf<'_> {
         };
         Ok(Value::from_bool(set.is_ok()))
     }
+}
+
+/// What a process name is compared by, as a symbol's is: ASCII names are the
+/// same in either representation, and other unibyte names are never text.
+fn name_key(name: StrView<'_>) -> Cow<'_, [u8]> {
+    key_of(name.bytes, name.multibyte)
 }
 
 /// Parse a canonical `<N>` suffix (`N >= 1`, no leading zeros or sign).
@@ -648,5 +658,105 @@ mod tests {
         let (_, actual, mode) = make_named(&mut cx, b"asc", true);
         assert!(mode);
         assert_eq!(actual, b"asc<1>");
+    }
+
+    /// The text "é" and the two bytes that encode it name two processes.
+    #[test]
+    fn text_and_bytes_with_the_same_storage_name_two_processes() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let result = vm.eval_source(r#"(let* ((bytes (unibyte-string 195 169))
+              (start (lambda (name) (make-process :name name :connection-type 'pipe :noquery t :command '("/bin/sleep" "30"))))
+              (text (funcall start "é"))
+              (raw (funcall start bytes))
+              (names (list (equal (process-name text) "é") (equal (process-name raw) bytes)))
+              (found (list (eq (get-process "é") text) (eq (get-process bytes) raw))))
+            (romacs--proc-signal (get-process bytes) 'SIGTERM nil)
+            (while (eq (process-status raw) 'run) (accept-process-output raw 1))
+            (let ((after (list (process-status raw) (process-status text))))
+              (delete-process raw)
+              (let ((kept (list (get-process bytes) (eq (get-process "é") text))))
+                (delete-process (get-process "é"))
+                (list names found after kept (get-process "é")))))"#).and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok("((t t) (t t) (signal run) (nil t) nil)"));
+    }
+
+    /// A pty process with a raw-byte name takes input and its terminal's
+    /// interrupt. Once it is gone, errors name it with its bytes in octal.
+    #[test]
+    fn a_raw_byte_name_is_text_only_in_error_messages() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let result = vm.eval_source(r#"(let* ((out "") (name (unibyte-string 195 169))
+              (failure (lambda (f &rest args) (condition-case e (apply f args) (error (error-message-string e)))))
+              (p (make-process :name name :connection-type 'pty :noquery t :command '("/bin/cat")
+                   :filter (lambda (_p s) (setq out (concat out s)))))
+              (pipe (make-pipe-process :name (unibyte-string 255) :noquery t))
+              (tries 0))
+            (process-send-string p "hi\n")
+            (while (and (not (string-match "hi" out)) (< (setq tries (1+ tries)) 100)) (accept-process-output p 0.1))
+            (interrupt-process p t)
+            (while (and (eq (process-status p) 'run) (< (setq tries (1+ tries)) 200)) (accept-process-output p 0.1))
+            (let ((ended (list (and (string-match "hi" out) t) (process-status p) (process-exit-status p))))
+              (delete-process p)
+              (prog1 (list ended
+                       (equal (funcall failure 'interrupt-process p) "Process \\303\\251 is not active")
+                       (equal 0 (string-search "Process \\303\\251 not running: " (funcall failure 'process-send-string p "x")))
+                       (equal (funcall failure 'interrupt-process pipe) "Process \\377 is not a subprocess"))
+                (delete-process pipe))))"#).and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok("((t signal 2) t t t)"));
+    }
+
+    /// Process diagnostics reuse `BufferName::shown`, keeping `#x110000`
+    /// distinct from `#xfffd` just like missing-process errors.
+    #[test]
+    fn non_unicode_and_replacement_process_names_stay_distinct_in_errors() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let result = vm
+            .eval_source(
+                r#"(let* ((hi (string #x110000))
+                          (rep (string #xfffd))
+                          (failure (lambda (f &rest args)
+                                     (condition-case e (apply f args) (error (error-message-string e)))))
+                          (p-hi (make-pipe-process :name hi :buffer nil :noquery t))
+                          (p-rep (make-pipe-process :name rep :buffer nil :noquery t))
+                          (sig-hi (funcall failure 'interrupt-process p-hi))
+                          (sig-rep (funcall failure 'interrupt-process p-rep)))
+                     (delete-process p-hi)
+                     (delete-process p-rep)
+                     (list (equal sig-hi "Process \\x110000 is not a subprocess")
+                           (equal sig-rep (concat "Process " rep " is not a subprocess"))
+                           (not (equal sig-hi sig-rep))
+                           (equal (funcall failure 'delete-process hi) "Process \\x110000 does not exist")
+                           (equal (funcall failure 'delete-process rep) (concat "Process " rep " does not exist"))
+                           (equal 0 (string-search "Process \\x110000 not running: "
+                                                   (funcall failure 'process-send-string p-hi "x")))
+                           (equal 0 (string-search (concat "Process " rep " not running: ")
+                                                   (funcall failure 'process-send-string p-rep "x")))))"#,
+            )
+            .and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok("(t t t t t t t)"));
+    }
+
+    /// Each of the two takes its own suffixes, and ASCII is one name in
+    /// either representation.
+    #[test]
+    fn a_suffix_counts_only_processes_of_the_same_name() {
+        let mut vm = Vm::new();
+        let mut cx = Leaf::new(&mut vm);
+        let text = "é".as_bytes();
+        for multibyte in [true, false] {
+            for want in [text.to_vec(), [text, b"<1>"].concat(), [text, b"<2>"].concat()] {
+                let (proc, actual, mode) = make_named(&mut cx, text, multibyte);
+                assert_eq!((&actual, mode), (&want, multibyte));
+                let name = cx.make_string(want, multibyte);
+                assert_eq!(cx.process_named(name).ok(), Some(proc));
+            }
+        }
+        let (ascii, ..) = make_named(&mut cx, b"asc", true);
+        let name = cx.make_string(b"asc".to_vec(), false);
+        assert_eq!(cx.process_named(name).ok(), Some(ascii));
+        assert_eq!(make_named(&mut cx, b"asc", false).1, b"asc<1>");
     }
 }

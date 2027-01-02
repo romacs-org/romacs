@@ -62,23 +62,28 @@ the command loop waits behind it, twenty times a second.")
 (defun romacs-mcp-dev--run (command directory environment answer)
   "Run COMMAND in DIRECTORY with ENVIRONMENT ahead of this Romacs's, and
 answer the request when it ends with what ANSWER makes of its exit status
-and output.  The sentinel runs once the process has ended and its output
-is read: it keeps the answer and drops the buffer, whether or not the
-request is still there to poll for it."
-  (let ((buffer (generate-new-buffer " *romacs-dev-check*"))
-        (result nil))
-    (condition-case err
-        (let ((default-directory directory)
-              (process-environment (append environment process-environment)))
-          (make-process :name "romacs-dev-check" :buffer buffer :command command
-                        :connection-type 'pipe :noquery t
-                        :sentinel (lambda (process _event)
-                                    (unless (process-live-p process)
-                                      (setq result (list (funcall answer (process-exit-status process)
-                                                                  (with-current-buffer buffer (buffer-string)))))
-                                      (kill-buffer buffer)))))
-      (error (kill-buffer buffer) (signal (car err) (cdr err))))
-    (romacs-mcp-defer (lambda () result))))
+and output."
+  (let ((buffer (generate-new-buffer " *romacs-dev-check*")))
+    (romacs-mcp-defer-process
+     nil
+     (lambda (resolve reject)
+       (let ((default-directory directory)
+             (process-environment (append environment process-environment)))
+         (make-process
+          :name "romacs-dev-check" :buffer buffer :command command
+          :connection-type 'pipe :noquery t
+          :sentinel (lambda (process _event)
+                      (unless (process-live-p process)
+                        (unwind-protect
+                            (condition-case err
+                                (funcall resolve
+                                         (funcall answer (process-exit-status process)
+                                                  (if (buffer-live-p buffer)
+                                                      (with-current-buffer buffer (buffer-string))
+                                                    "")))
+                              ((error quit) (funcall reject err)))
+                          (when (buffer-live-p buffer) (kill-buffer buffer))))))))
+     (lambda () (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
 (defvar romacs-mcp-dev-watch-function nil
   "Called after launch with a check's UNIT, REPORT file and INVOCATION ID.
@@ -144,7 +149,6 @@ Return the invocation ID printed by systemd-run, or nil if absent."
 (defun romacs-mcp-dev--check (arguments)
   "Start the check of the worktree ARGUMENTS name as a unit; answer at once
 with the unit, its report file, and whether the caller will be told."
-  (romacs-mcp-check-instance arguments)
   (let* ((worktree (romacs-mcp-dev--worktree arguments))
          (target (gethash "targetDir" arguments))
          (command (romacs-mcp-dev--command worktree arguments))
@@ -183,7 +187,6 @@ With a worktree instead, the module AGENTS.md files over what its
 branch changes.  A search of every docstring is taken a step at each poll
 of the request, the command loop running between them; a function by
 name and the empty query are answered at once."
-  (romacs-mcp-check-instance arguments)
   (let ((query (or (gethash "query" arguments) ""))
         (limit (gethash "limit" arguments)))
     (cond
@@ -199,81 +202,56 @@ name and the empty query are answered at once."
 
 (autoload 'romacs-mcp-lint "romacs-mcp-lint")
 
-(defun romacs-mcp-dev--lint-schema ()
+(defun romacs-mcp-dev--string-array ()
+  "Schema for an array of strings."
+  (romacs-mcp--object "type" "array" "items" (romacs-mcp--object "type" "string")))
+
+(defun romacs-mcp-dev--lint-properties ()
   "Describe draft sources and continuations for all clients."
-  (let ((schema (romacs-mcp--schema
-                 '(("instance" . "string") ("code" . "string") ("file" . "string")
-                   ("files" . "array") ("context" . "array") ("image" . "array")
-                   ("worktree" . "string") ("cursor" . "string")) nil)))
-    (dolist (field '("files" "context" "image"))
-      (puthash "items" (romacs-mcp--object "type" "string")
-               (gethash field (gethash "properties" schema))))
-    schema))
+  (let ((strings (romacs-mcp-dev--string-array)))
+    `(("code" . "string") ("file" . "string") ("files" . ,strings)
+      ("context" . ,strings) ("image" . ,strings)
+      ("worktree" . "string") ("cursor" . "string"))))
 
-(defun romacs-mcp-dev--live-test-schema ()
+(defun romacs-mcp-dev--live-test-properties ()
   "Describe `romacs_live_test' arguments for all clients."
-  (let ((schema (romacs-mcp--schema
-                 '(("instance" . "string") ("worktree" . "string") ("modules" . "array")
-                   ("changed" . "boolean") ("base" . "string") ("related" . "array")
-                   ("files" . "array") ("transitive" . "boolean") ("selector" . "string")
-                   ("failFast" . "boolean") ("jobs" . "integer") ("binary" . "string"))
-                 nil)))
-    (dolist (field '("modules" "related" "files"))
-      (puthash "items" (romacs-mcp--object "type" "string")
-               (gethash field (gethash "properties" schema))))
-    schema))
-
-(defun romacs-mcp-dev--lint (arguments)
-  "Check the Lisp snippet in ARGUMENTS without evaluating it."
-  (romacs-mcp-check-instance arguments)
-  (romacs-mcp-lint arguments))
+  (let ((strings (romacs-mcp-dev--string-array)))
+    `(("worktree" . "string") ("modules" . ,strings) ("changed" . "boolean")
+      ("base" . "string") ("related" . ,strings) ("files" . ,strings)
+      ("transitive" . "boolean") ("selector" . "string")
+      ("failFast" . "boolean") ("jobs" . "integer") ("binary" . "string"))))
 
 (defun romacs-mcp-dev--usage (arguments)
   "This session's errors and slow commands since the time ARGUMENTS give
 \(`romacs-usage-query')."
-  (romacs-mcp-check-instance arguments)
   (romacs-usage-query (gethash "since" arguments) (gethash "limit" arguments)))
 
 ;;;###autoload
 (defun romacs-mcp-enable-dev-tools ()
   "Register the tools that check a Romacs source tree."
   (interactive)
-  (romacs-mcp-register-tool
-   "romacs_dev_check"
-   "Check a Romacs worktree before its branch is submitted, cheapest first: the merge forecast with the trunk (each conflicting file as additive, overlap or whole), tracked generated files, romacs-lint on the Lisp it touches (run by this Romacs), the source rules on the Rust it touches (a small build, run with tests false too), then the Rust tests the change can reach (tools/lib/impact.py; they build test targets into targetDir, default this Romacs's CARGO_TARGET_DIR; tests false leaves them out). Starts it as a systemd --user unit and answers at once: unit, report (the file the report goes to: a line a stage and a finding, each with its fix, the last line the verdict), watched (true: your task is sent the unit's exit, 0 ok, 1 fail, 2 incomplete, and the report's last lines when it ends; end your turn). One check of a worktree runs at a time; it goes on through a restart."
-   (romacs-mcp--schema '(("instance" . "string") ("worktree" . "string") ("trunk" . "string")
-                         ("tests" . "boolean") ("targetDir" . "string"))
-                       '("worktree"))
-   #'romacs-mcp-dev--check (romacs-mcp--object "readOnlyHint" t))
-  (romacs-mcp-register-tool
-   "romacs_dev_guide"
-   "What this Romacs offers for writing Lisp for it, read from the machine. query a function's name: its arguments, kind, a primitive's effect class (pure, reads, mutates-args, global) and Rust file, its docstring, what callers are told of it. query words: the functions whose name or docstring has them all, names first, at most limit (30). No query: the better paths declared for callers, and the primitives by effect class. worktree instead of query: the module AGENTS.md files (boundary, contracts, tests, traps, decisions) over the paths that worktree's branch changes since trunk (beta)."
-   (romacs-mcp--schema '(("instance" . "string") ("query" . "string") ("limit" . "integer")
-                         ("worktree" . "string") ("trunk" . "string"))
-                       nil)
-   #'romacs-mcp-dev--guide (romacs-mcp--object "readOnlyHint" t))
-  (romacs-mcp-register-tool
-   "romacs_lint"
-   "Check code, file or files (local path strings relative to optional worktree, full access for files). For file or files, context is an optional nonempty array of local dependency paths resolved the same way. Their definitions inform checks without reporting findings from those files. A pooled worker checks direct calls against shared draft defuns and worker definitions without evaluation or macroexpansion. With full access, pass image (nonempty array of function names) alone or alongside sources to compare source, live session and lint worker arities. Reports oversized definitions and files using Romacs style rules. Returns findings with library hints and tentative worker candidates. Repeated file hints and warnings are grouped with occurrence line numbers in lines. Pass nextCursor alone as cursor until absent (10 minutes idle). Join fragment strings through moreFragment=false and parse as one finding."
-   (romacs-mcp-dev--lint-schema)
-   #'romacs-mcp-dev--lint (romacs-mcp--object "readOnlyHint" t))
-  (romacs-mcp-register-tool
-   "romacs_usage_query"
-   "This session's command errors and slow commands, from its usage log, grouped so a storm is one row: errors by command, mode and error symbol (count, first, last, the latest message, a backtrace when logged), slow commands by command and mode (count, totalMs, maxMs: commands of 100 ms or more; turns, turnMs, redisplayMs, turnMaxMs: turns whose loop and redisplay took 50 ms or more), the largest first, at most limit (20, up to 30) of each with errorGroups and slowGroups the totals. The user's own errors (end or beginning of buffer, C-g, user-error, read-only text) are left out and counted as noise. since: seconds since the epoch, such as an earlier answer's now; only what was logged since then, records without a time counted as undated; malformed counts records whose fields have the wrong types. log is null when the session keeps no usage log (ROMACS_USAGE_LOG unset), and the answer is then empty."
-   (romacs-mcp--schema '(("instance" . "string") ("since" . "number") ("limit" . "integer")) nil)
-   #'romacs-mcp-dev--usage (romacs-mcp--object "readOnlyHint" t))
-  (romacs-mcp-register-tool
-   "romacs_live_update"
-   "Load into this Romacs the Lisp a source has that it lacks, without a restart. source is beta, a branch or a commit (of repository, default romacs-live-repository), or a worktree directory; files instead names Lisp files. The session is its build plus a ledger of live files (romacs-live-ledger): every file whose content differs from what the session loaded loads, in require order; a file it never loaded is staged first on load-path. A changed keymap is replaced in place (buffers, derived maps and text properties see it; your keys stay), an option you left alone takes its new default, defvars keep their values, advice stays. Refused whole, before anything loads, for a struct layout change, a runtime epoch or a lisp/vm/ file. plan true: say what would load, load nothing. unbindGone true: unbind the functions the files no longer define. A restart onto the same build loads the live files again; one onto another build, an exit or a crash does not: update again, or after a restart that left some out call romacs-live-reapply in romacs_eval. Answers with the report: summary, rows (a file each: action, ms, the definitions added, changed and removed, keymaps, options, warnings, error), gone, refusals."
-   (romacs-mcp--schema '(("instance" . "string") ("source" . "string") ("files" . "array") ("repository" . "string")
-                         ("plan" . "boolean") ("unbindGone" . "boolean"))
-                       nil)
-   #'romacs-live-mcp-update)
-  (romacs-mcp-register-tool
-   "romacs_live_test"
-   "Run ERT suites from a Romacs source tree with its own runner (tools/test ert) in fresh isolated processes; nothing runs in this session. worktree: source tree (default: last live update's worktree). Choose at most one selection: modules (library names, default: live ledger), changed (true: diff since base, default beta), related (Lisp paths), or files (suite paths). Optional: base (with changed), transitive (with changed or related), selector (ERT selector expression), failFast (stop starting suites after a failure), jobs (parallel workers; omitted uses runner default), binary (host executable override). Answers when done with summary, passed, exit, verdict, counts, elapsedMs, partial, files, failed, failures, unstartedFiles, logs and truncated."
-   (romacs-mcp-dev--live-test-schema)
-   #'romacs-live-test-mcp))
+  (romacs-mcp-register-instance-tool "romacs_dev_check"
+    "Check a Romacs worktree before its branch is submitted, cheapest first: the merge forecast with the trunk (each conflicting file as additive, overlap or whole), tracked generated files, romacs-lint on the Lisp it touches (run by this Romacs), the source rules on the Rust it touches (a small build, run with tests false too), then the Rust tests the change can reach (tools/lib/impact.py; they build test targets into targetDir, default this Romacs's CARGO_TARGET_DIR; tests false leaves them out). Starts it as a systemd --user unit and answers at once: unit, report (the file the report goes to: a line a stage and a finding, each with its fix, the last line the verdict), watched (true: your task is sent the unit's exit, 0 ok, 1 fail, 2 incomplete, and the report's last lines when it ends; end your turn). One check of a worktree runs at a time; it goes on through a restart."
+    '(("worktree" . "string") ("trunk" . "string") ("tests" . "boolean") ("targetDir" . "string"))
+    '("worktree") #'romacs-mcp-dev--check (romacs-mcp--object "readOnlyHint" t))
+  (romacs-mcp-register-instance-tool "romacs_dev_guide"
+    "What this Romacs offers for writing Lisp for it, read from the machine. query a function's name: its arguments, kind, a primitive's effect class (pure, reads, mutates-args, global) and Rust file, its docstring, what callers are told of it. query words: the functions whose name or docstring has them all, names first, at most limit (30). No query: the better paths declared for callers, and the primitives by effect class. worktree instead of query: the module AGENTS.md files (boundary, contracts, tests, traps, decisions) over the paths that worktree's branch changes since trunk (beta)."
+    '(("query" . "string") ("limit" . "integer") ("worktree" . "string") ("trunk" . "string"))
+    nil #'romacs-mcp-dev--guide (romacs-mcp--object "readOnlyHint" t))
+  (romacs-mcp-register-instance-tool "romacs_lint"
+    "Check code, file or files (local path strings relative to optional worktree, full access for files). For file or files, context is an optional nonempty array of local dependency paths resolved the same way. Their definitions inform checks without reporting findings from those files. A pooled worker checks direct calls against shared draft defuns and worker definitions without evaluation or macroexpansion. With full access, pass image (nonempty array of function names) alone or alongside sources to compare source, live session and lint worker arities. Reports oversized definitions and files using Romacs style rules. Returns findings with library hints and tentative worker candidates. Repeated file hints and warnings are grouped with occurrence line numbers in lines. Pass nextCursor alone as cursor until absent (10 minutes idle). Join fragment strings through moreFragment=false and parse as one finding."
+    (romacs-mcp-dev--lint-properties) nil #'romacs-mcp-lint (romacs-mcp--object "readOnlyHint" t))
+  (romacs-mcp-register-instance-tool "romacs_usage_query"
+    "This session's command errors and slow commands, from its usage log, grouped so a storm is one row: errors by command, mode and error symbol (count, first, last, the latest message, a backtrace when logged), slow commands by command and mode (count, totalMs, maxMs: commands of 100 ms or more; turns, turnMs, redisplayMs, turnMaxMs: turns whose loop and redisplay took 50 ms or more), the largest first, at most limit (20, up to 30) of each with errorGroups and slowGroups the totals. The user's own errors (end or beginning of buffer, C-g, user-error, read-only text) are left out and counted as noise. since: seconds since the epoch, such as an earlier answer's now; only what was logged since then, records without a time counted as undated; malformed counts records whose fields have the wrong types. log is null when the session keeps no usage log (ROMACS_USAGE_LOG unset), and the answer is then empty."
+    '(("since" . "number") ("limit" . "integer")) nil #'romacs-mcp-dev--usage (romacs-mcp--object "readOnlyHint" t))
+  (romacs-mcp-register-instance-tool "romacs_live_update"
+    "Load into this Romacs the Lisp a source has that it lacks, without a restart. source is beta, a branch or a commit (of repository, default romacs-live-repository), or a worktree directory; files instead names Lisp files. The session is its build plus a ledger of live files (romacs-live-ledger): every file whose content differs from what the session loaded loads, in require order; a file it never loaded is staged first on load-path. A changed keymap is replaced in place (buffers, derived maps and text properties see it; your keys stay), an option you left alone takes its new default, defvars keep their values, advice stays. Refused whole, before anything loads, for a struct layout change, a runtime epoch or a lisp/vm/ file. plan true: say what would load, load nothing. unbindGone true: unbind the functions the files no longer define. A restart onto the same build loads the live files again; one onto another build, an exit or a crash does not: update again, or after a restart that left some out call romacs-live-reapply in romacs_eval. Answers with the report: summary, rows (a file each: action, ms, the definitions added, changed and removed, keymaps, options, warnings, error), gone, refusals."
+    '(("source" . "string") ("files" . "array") ("repository" . "string")
+      ("plan" . "boolean") ("unbindGone" . "boolean"))
+    nil #'romacs-live-mcp-update)
+  (romacs-mcp-register-instance-tool "romacs_live_test"
+    "Run ERT suites from a Romacs source tree with its own runner (tools/test ert) in fresh isolated processes; nothing runs in this session. worktree: source tree (default: last live update's worktree). Choose at most one selection: modules (library names, default: live ledger), changed (true: diff since base, default beta), related (Lisp paths), or files (suite paths). Optional: base (with changed), transitive (with changed or related), selector (ERT selector expression), failFast (stop starting suites after a failure), jobs (parallel workers; omitted uses runner default), binary (host executable override). Answers when done with summary, passed, exit, verdict, counts, elapsedMs, partial, files, failed, failures, unstartedFiles, logs and truncated."
+    (romacs-mcp-dev--live-test-properties) nil #'romacs-live-test-mcp))
 
 (provide 'romacs-mcp-dev)
 ;;; romacs-mcp-dev.el ends here

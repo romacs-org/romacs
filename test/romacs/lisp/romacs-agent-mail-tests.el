@@ -33,7 +33,7 @@
 (defvar romacs-mail-readonly)
 (defvar romacs-mail-accounts)
 (defvar romacs-mail--conn)
-(declare-function romacs-mail--error "romacs-mail" (kind message))
+(declare-function romacs-mail--error "romacs-mail-error" (kind message))
 (declare-function romacs-mail--ready "romacs-mail" (conn))
 (defvar romacs-mail--was-connected)
 (defvar message-confirm-send)
@@ -185,7 +185,7 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
                ("Personal" :address "home@example.net" :name "Home"
                 :maildir "Personal")))
             (romacs-mail--conn nil)
-            (romacs-agent-mail--free-slots nil) (daemon-proc nil))
+            (romacs-mail-api-free-slots nil) (daemon-proc nil))
        (make-directory run-dir t)
        (make-directory data-dir t)
        (unwind-protect
@@ -529,8 +529,8 @@ is read only when there is none."
         (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "kept")))))))
 
 (ert-deftest romacs-agent-mail-brackets-are-nothing-only-for-a-name ()
-  (romacs-agent-mail--refuse-blank (romacs-mcp--object "subject" "<>" "text" "<") '("subject" "text" "message"))
-  (should-error (romacs-agent-mail--refuse-blank (romacs-mcp--object "message" "<>") '("message")) :type 'user-error))
+  (romacs-mail-api-refuse-blank (romacs-mcp--object "subject" "<>" "text" "<") '("subject" "text" "message"))
+  (should-error (romacs-mail-api-refuse-blank (romacs-mcp--object "message" "<>") '("message")) :type 'user-error))
 
 ;;; Pure unit tests
 
@@ -545,19 +545,19 @@ is read only when there is none."
 (ert-deftest romacs-agent-mail-query-builder-and-actions ()
   (let ((romacs-mail-accounts '(("Work" :address "me@example.org" :maildir "Work")))
         (romacs-mail-root "~/Mail"))
-    (should (equal (romacs-agent-mail--build-query (romacs-mcp--object)) "*"))
-    (should (equal (romacs-agent-mail--build-query
+    (should (equal (romacs-mail-api-build-query (romacs-mcp--object)) "*"))
+    (should (equal (romacs-mail-api-build-query
                     (romacs-mcp--object "from" "Alice Smith" "tags" ["inbox" "work"]
                                         "exclude_tags" "sent" "unread" t "date" "7d.."))
                    "from:\"Alice Smith\" and date:7d.. and tag:inbox and tag:work and not tag:sent and tag:unread"))
-    (should (equal (romacs-agent-mail--build-query
+    (should (equal (romacs-mail-api-build-query
                     (romacs-mcp--object "account" "Work" "flagged" :false)
                     '("Work/Inbox" "Work/Sent" "Personal/Inbox"))
                    "(folder:Work/Inbox or folder:Work/Sent) and not tag:flagged"))
-    (should (equal (romacs-agent-mail--action-tags (romacs-mcp--object "action" "archive" "add" "done"))
+    (should (equal (romacs-mail-api-action-tags (romacs-mcp--object "action" "archive" "add" "done"))
                    '(("archived" "done") . ("inbox" "unread"))))
-    (should-error (romacs-agent-mail--action-tags (romacs-mcp--object)) :type 'user-error)
-    (should-error (romacs-agent-mail--action-tags (romacs-mcp--object "action" "bogus")) :type 'user-error)))
+    (should-error (romacs-mail-api-action-tags (romacs-mcp--object)) :type 'user-error)
+    (should-error (romacs-mail-api-action-tags (romacs-mcp--object "action" "bogus")) :type 'user-error)))
 
 (ert-deftest romacs-agent-mail-rows-renderers ()
   (let* ((romacs-agent-rows (make-hash-table :test #'equal)) ; The session's can have others.
@@ -729,7 +729,7 @@ is read only when there is none."
              (part (expand-file-name "part" root))
              (victim (expand-file-name "victim" root))
              (save (lambda (name to)
-                     (gethash "path" (romacs-agent-mail--attachment-result
+                     (gethash "path" (romacs-mail-api-attachment-result
                                       "id~0123456789abcdef0123456789abcdef" (romacs-mcp--object "part" 2 "name" name) part to :false 100))))
              (text (lambda (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))))
         (make-directory dir)
@@ -782,7 +782,7 @@ BODY sees `spool', its `buffer', and `answer', what the agent got."
              (with-temp-file spool (insert "Subject: s\n\nbody\n"))
              (cl-letf (((symbol-function 'romacs-mail-request)
                         (lambda (_method _params callback &rest _) (funcall callback ,result ,err))))
-               (romacs-agent-mail--send-encoded
+               (romacs-mail-api-send-encoded
                 (list :spool spool :from "me@example.org" :replied-id "<a@example.org>"
                       :summary (romacs-mcp--object "draft" "agent draft"))
                 nil buffer nil
@@ -1012,9 +1012,9 @@ BODY sees `written', the methods of the requests written, newest first,
 (ert-deftest romacs-agent-mail-send-retired-in-the-fetch-sends-nothing ()
   (dolist (how '(nil timeout cancel))
     (romacs-agent-mail-tests--with-written t
-      (let ((build (symbol-function 'romacs-agent-mail--build-compose)))
+      (let ((build (symbol-function 'romacs-mail-api-build-compose)))
         (romacs-agent-mail-tests--with-clock late
-          (cl-letf (((symbol-function 'romacs-agent-mail--build-compose)
+          (cl-letf (((symbol-function 'romacs-mail-api-build-compose)
                      (lambda (_mode arguments _orig) (funcall build "compose" arguments nil))))
             (let ((deferred (romacs-agent-mail--send
                              (apply #'romacs-mcp--object "mode" "reply" "message" "five@example.org"
@@ -1039,12 +1039,12 @@ BODY sees `written', the methods of the requests written, newest first,
              (romacs-mcp--deferred-index (make-hash-table :test #'equal))
              (romacs-mcp--deferred-timer nil) (romacs-mcp--deferred-alarm nil)
              (romacs-mcp-peer-close-functions nil)
-             (encode (symbol-function 'romacs-agent-mail--encode-to-spool)))
+             (encode (symbol-function 'romacs-mail-api-encode-to-spool)))
         (process-put peer 'legacy 'ready)
         (unwind-protect
             (romacs-agent-mail-tests--with-written t
               (romacs-agent-mail-tests--with-clock late
-                (cl-letf (((symbol-function 'romacs-agent-mail--encode-to-spool)
+                (cl-letf (((symbol-function 'romacs-mail-api-encode-to-spool)
                            (lambda (buf)
                              (prog1 (funcall encode buf)
                                (pcase how
@@ -1095,7 +1095,7 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
 
 (defun romacs-agent-mail-tests--drafts ()
   "The names of the drafts the agent is told of."
-  (mapcar (lambda (draft) (gethash "draft" draft)) (romacs-agent-mail--list-drafts)))
+  (mapcar (lambda (draft) (gethash "draft" draft)) (romacs-mail-api-list-drafts)))
 
 (ert-deftest romacs-agent-mail-send-sends-a-draft-once ()
   (pcase-dolist (`(,first ,second) '((agent agent) (user agent) (agent user)))
@@ -1141,8 +1141,8 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
     (message-goto-body)
     (narrow-to-region (point-min) (line-end-position))
     (let* ((encoded nil)
-           (encode (symbol-function 'romacs-agent-mail--encode-to-spool)))
-      (cl-letf (((symbol-function 'romacs-agent-mail--encode-to-spool)
+           (encode (symbol-function 'romacs-mail-api-encode-to-spool)))
+      (cl-letf (((symbol-function 'romacs-mail-api-encode-to-spool)
                  (lambda (buf) (setq encoded (funcall encode buf)))))
         (funcall send))
       (should (string-match-p "and the rest" (with-temp-buffer
@@ -1344,7 +1344,7 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
         (romacs-mail-accounts
          '(("Gmail" :address "u@gmail.com" :name "User" :provider gmail
             :maildir "Gmail" :pass "google/u"))))
-    (let* ((merged (romacs-agent-mail--merge-accounts (make-hash-table :test #'equal)))
+    (let* ((merged (romacs-mail-api-merge-accounts (make-hash-table :test #'equal)))
            (acct (aref merged 0)))
       (should (eq (gethash "can_send" acct) t))
       (should (eq (gethash "can_sync" acct) t)))))

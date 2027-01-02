@@ -7,6 +7,7 @@
 
 ;;; Code:
 
+(require 'romacs-absent)
 (require 'romacs-call)
 
 (defun romacs-debug-explain--name (symbol)
@@ -595,6 +596,46 @@ CALLER and CALLER-ARGS describe the immediate calling frame."
                                 (romacs-debug-explain--caller err callee args caller caller-args (plist-get hint :guide)))))
                    (plist-put hint :next next))))))
         hint)))
+
+(defun romacs-debug-explain-absent (err &optional _frames)
+  "Explain ERR when it names a primitive Romacs leaves out by design.
+Reads `romacs-absent-functions' without loading any library."
+  (when-let* (((memq 'void-function (get (car-safe err) 'error-conditions)))
+              (instead (alist-get (cadr err) romacs-absent-functions)))
+    (list :cause (format "`%s' is absent from Romacs by design" (cadr err))
+          :next instead :guide (symbol-name (cadr err)))))
+
+(defun romacs-debug-explain--library (symbol)
+  "Longest `-' prefix of SYMBOL naming an unloaded library, else nil.
+Checks `locate-library', `featurep', and `load-history' without loading."
+  (let ((parts (split-string (symbol-name symbol) "-" t)) found)
+    (while (and parts (not found))
+      (let* ((name (mapconcat #'identity parts "-"))
+             (feature (intern-soft name)))
+        (when (locate-library name)
+          (setq found (if (or (and feature (featurep feature))
+                              (load-history-filename-element (load-history-regexp name)))
+                          'loaded name))))
+      (setq parts (butlast parts)))
+    (and (stringp found) found)))
+
+(defun romacs-debug-explain-unloaded (err &optional _frames)
+  "Explain ERR when its missing function belongs to an unloaded library.
+Checks `locate-library', `featurep', and `load-history' without loading."
+  (when-let* (((memq (car-safe err) '(void-function invalid-function)))
+              ((symbolp (cadr err)))
+              ((cadr err))
+              (library (romacs-debug-explain--library (cadr err))))
+    (list :cause (format "`%s' is likely defined by the library %s, which is not loaded" (cadr err) library)
+          :next (format "(require '%s) first" library)
+          :guide (symbol-name (cadr err)))))
+
+(defun romacs-debug-explain-not-a-function (err &optional _frames)
+  "Explain ERR when a macro or non-function was called as a function."
+  (when (and (eq (car-safe err) 'invalid-function) (null (cadr err)))
+    (list :cause "something called is not a function: a macro given to funcall, apply or mapcar, \
+or a list or number first in a call"
+          :next "write a macro as a form, (MACRO ...), or wrap it in a lambda; check the car of the failing form")))
 
 (provide 'romacs-debug-explain)
 ;;; romacs-debug-explain.el ends here

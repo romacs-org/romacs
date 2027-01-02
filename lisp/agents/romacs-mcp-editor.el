@@ -167,35 +167,27 @@ end-exclusive.  A name plus tick is not an enduring buffer or mutation identity.
               (user-error "No character fits in encoded output budget"))
             result))))))
 
+(defun romacs-mcp--bounded-int (minimum maximum)
+  "Return an integer schema bounded by MINIMUM and MAXIMUM."
+  (romacs-mcp--object "type" "integer" "minimum" minimum "maximum" maximum))
+
 ;;;###autoload
 (defun romacs-mcp-enable-editor-tools ()
   "Register two optional native observation tools without editor side effects.
 Preserve trusted owner eval."
   (interactive)
-  (let* ((instance '("instance" . "string"))
-         (list-schema (romacs-mcp--schema
-                       (list instance '("offset" . "integer") '("limit" . "integer"))
-                       '("offset" "limit")))
-         (read-schema (romacs-mcp--schema
-                       (list instance '("name" . "string") '("start" . "integer")
-                             '("maxChars" . "integer") '("expectedTick" . "integer"))
-                       '("name" "start" "maxChars"))))
-    (dolist (spec (list (list list-schema "offset" 0 most-positive-fixnum)
-                       (list list-schema "limit" 1 32)
-                       (list read-schema "start" 1 most-positive-fixnum)
-                       (list read-schema "maxChars" 1 4096)
-                       (list read-schema "expectedTick" 0 most-positive-fixnum)))
-      (let ((property (gethash (nth 1 spec) (gethash "properties" (car spec)))))
-        (puthash "minimum" (nth 2 spec) property)
-        (puthash "maximum" (nth 3 spec) property)))
-    (puthash "maxLength" romacs-mcp--editor-name-limit
-             (gethash "name" (gethash "properties" read-schema)))
-    (romacs-mcp-register-tool
-     "romacs_buffer_list" "Observe bounded native metadata. Unstable slot pagination; names are not handles."
-     list-schema #'romacs-mcp--buffer-list (romacs-mcp--object "readOnlyHint" t))
-    (romacs-mcp-register-tool
-     "romacs_buffer_read" "Read current named buffer in widened character coordinates; optional expectedTick; no mutation authority."
-     read-schema #'romacs-mcp--buffer-read (romacs-mcp--object "readOnlyHint" t))))
+  (romacs-mcp-register-instance-tool "romacs_buffer_list"
+    "Observe bounded native metadata. Unstable slot pagination; names are not handles."
+    `(("offset" . ,(romacs-mcp--bounded-int 0 most-positive-fixnum))
+      ("limit" . ,(romacs-mcp--bounded-int 1 32)))
+    '("offset" "limit") #'romacs-mcp--buffer-list (romacs-mcp--object "readOnlyHint" t))
+  (romacs-mcp-register-instance-tool "romacs_buffer_read"
+    "Read current named buffer in widened character coordinates; optional expectedTick; no mutation authority."
+    `(("name" . ,(romacs-mcp--object "type" "string" "maxLength" romacs-mcp--editor-name-limit))
+      ("start" . ,(romacs-mcp--bounded-int 1 most-positive-fixnum))
+      ("maxChars" . ,(romacs-mcp--bounded-int 1 4096))
+      ("expectedTick" . ,(romacs-mcp--bounded-int 0 most-positive-fixnum)))
+    '("name" "start" "maxChars") #'romacs-mcp--buffer-read (romacs-mcp--object "readOnlyHint" t)))
 
 (provide 'romacs-mcp-editor)
 ;;; romacs-mcp-editor.el ends here

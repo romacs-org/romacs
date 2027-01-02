@@ -3,6 +3,16 @@ use crate::{Value, data::Object};
 include!("oracle_tests.rs");
 
 #[test]
+fn source_strings_lower_by_content() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    let ascii = vm.byte_string(b"ab");
+    assert!(matches!(vm.source_form(ascii, 0)?, crate::Form::Bytes(b) if b == b"ab"));
+    let text = vm.make_lisp_string("é".as_bytes().to_vec(), true);
+    assert!(matches!(vm.source_form(text, 0)?, crate::Form::String(s) if s == "é"));
+    Ok(())
+}
+
+#[test]
 fn reader_string_basic() {
     let mut vm = Vm::new();
     let value = vm

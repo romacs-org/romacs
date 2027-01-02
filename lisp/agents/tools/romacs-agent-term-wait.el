@@ -1,17 +1,14 @@
-;;; romacs-agent-term-wait.el --- Terminal snapshots and deferred waits for agents -*- lexical-binding: t; -*-
+;;; romacs-agent-term-wait.el --- Deferred terminal waits for MCP tools -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
 
-;; Reading terminal snapshots (visible, recent, recent-unwrapped,
-;; last-output) and non-blocking deferred `term_wait' replies via
-;; `romacs-mcp-defer'.  Watches wake on `romacs-term-output-hook',
-;; `romacs-term-status-change-functions',
-;; `romacs-term-command-finished-functions', `romacs-term-close-hook'
-;; and `kill-buffer-hook'.  Hooks are installed only while at least one
-;; watch is active so the native side reports no output events when idle.
+;; Thin MCP deferred-wait adapter over `romacs-term-snapshot'.
+;; Validates `term_wait' arguments, shapes and fits JSON replies, and
+;; wakes `romacs-mcp-defer' polls through `romacs-term-watch-add-hooks'
+;; only while at least one watch is active.
 
 ;;; Code:
 
@@ -22,9 +19,7 @@
 (require 'romacs-term)
 (require 'romacs-term-events)
 (require 'romacs-term-attention)
-
-(defconst romacs-agent-term-wait--sources '("visible" "recent" "recent-unwrapped" "last-output")
-  "Allowed `source' values for `term_read' and `term_wait'.")
+(require 'romacs-term-snapshot)
 
 (defconst romacs-agent-term-wait--states '("idle" "working" "blocked" "done" "error")
   "Allowed OSC 7501 / attention state names for `term_wait' `until_status'.")
@@ -44,7 +39,7 @@
 (defvar romacs-agent-term--watches nil
   "Active deferred `term_wait' watch plists.")
 
-;;;; Pure helpers
+;;;; Pure validation and JSON shaping
 
 (defun romacs-agent-term-wait--clamp-lines (lines)
   "Validate and clamp LINES to 1..`romacs-agent-term-wait--max-lines'."
@@ -56,8 +51,8 @@
 (defun romacs-agent-term-wait--check-source (source default)
   "Validate read SOURCE, defaulting to DEFAULT when nil."
   (let ((resolved (or source default)))
-    (unless (member resolved romacs-agent-term-wait--sources)
-      (user-error "source must be one of %s" (string-join romacs-agent-term-wait--sources ", ")))
+    (unless (member resolved romacs-term-snapshot-sources)
+      (user-error "source must be one of %s" (string-join romacs-term-snapshot-sources ", ")))
     resolved))
 
 (defun romacs-agent-term-wait--check-timeout (timeout-ms)
@@ -89,17 +84,20 @@
 
 (defun romacs-agent-term-wait--last-lines (text count)
   "Return the last COUNT lines of TEXT without a trailing newline."
-  (if (or (null text) (string-empty-p text))
-      ""
-    (let* ((trimmed (string-remove-suffix "\n" text))
-           (parts (split-string trimmed "\n")))
-      (string-join (last parts count) "\n"))))
+  (romacs-term-snapshot-last-lines text count))
 
 (defun romacs-agent-term-wait--line-count (text)
   "Return the number of lines in TEXT (0 for an empty string)."
-  (if (or (null text) (string-empty-p text))
-      0
-    (length (split-string (string-remove-suffix "\n" text) "\n"))))
+  (romacs-term-snapshot-line-count text))
+
+(defun romacs-agent-term-wait--unwrap-region (start end)
+  "Return text from START to END with `romacs-term-soft-wrap' newlines joined."
+  (romacs-term-snapshot-unwrap-region start end))
+
+(defun romacs-agent-term-read-snapshot (buffer source lines)
+  "Read terminal BUFFER text according to SOURCE and line limit LINES.
+Returns a plist `(:text STR :note STR-OR-NIL)'."
+  (romacs-term-snapshot-read buffer source lines))
 
 (defun romacs-agent-term-wait--status-object (status)
   "Convert OSC 7501 STATUS plist to a JSON hash table, or `:null'."
@@ -121,73 +119,6 @@
      "state" (let ((s (plist-get progress :state))) (if s (symbol-name s) :null))
      "percent" (or (plist-get progress :percent) :null))))
 
-;;;; Buffer snapshot reading
-
-(defun romacs-agent-term-wait--unwrap-region (start end)
-  "Return text from START to END with `romacs-term-soft-wrap' newlines joined.
-Romacs's terminal projection already omits newlines for Alacritty
-`WRAPLINE' rows; this additionally joins any explicit soft-wrap breaks."
-  (let ((pos start) (chunks nil))
-    (while (< pos end)
-      (let ((next (or (next-single-property-change pos 'romacs-term-soft-wrap nil end) end)))
-        (unless (and (get-text-property pos 'romacs-term-soft-wrap)
-                     (= (- next pos) 1)
-                     (eq (char-after pos) ?\n))
-          (push (buffer-substring-no-properties pos next) chunks))
-        (setq pos next)))
-    (apply #'concat (nreverse chunks))))
-
-(defun romacs-agent-term-wait--mask-span (out base from to)
-  "Replace non-newline characters in OUT covering buffer positions FROM..TO.
-BASE is the buffer position corresponding to index 0 of OUT."
-  (let ((i (max 0 (- from base)))
-        (limit (min (length out) (- to base))))
-    (while (< i limit)
-      (unless (= (aref out i) ?\n)
-        (aset out i ?\s))
-      (setq i (1+ i)))))
-
-(defun romacs-agent-term-wait--mask-hidden-props (out start end)
-  "Mask characters with `romacs-term-hidden' or `invisible' properties in OUT."
-  (let ((pos start))
-    (while (< pos end)
-      (let* ((hidden (or (get-text-property pos 'romacs-term-hidden)
-                         (and (fboundp 'invisible-p) (invisible-p pos))))
-             (next-h (or (next-single-property-change pos 'romacs-term-hidden nil end) end))
-             (next-i (or (next-single-property-change pos 'invisible nil end) end))
-             (next (min next-h next-i)))
-        (when hidden
-          (romacs-agent-term-wait--mask-span out start pos next))
-        (setq pos next)))))
-
-(defun romacs-agent-term-wait--redact-concealed (start end hidden-ranges)
-  "Return text from START to END with concealed characters replaced by spaces.
-Applies native SGR-8 HIDDEN-RANGES and `romacs-term-hidden'/`invisible' spans."
-  (let ((out (copy-sequence (buffer-substring-no-properties start end))))
-    (dolist (span hidden-ranges)
-      (when (and (consp span) (integerp (car span)) (integerp (cdr span)))
-        (romacs-agent-term-wait--mask-span out start (car span) (cdr span))))
-    (romacs-agent-term-wait--mask-hidden-props out start end)
-    out))
-
-(defun romacs-agent-term-wait--visible-text (buffer state)
-  "Return the currently visible terminal viewport text for BUFFER and STATE."
-  (with-current-buffer buffer
-    (let* ((screen-start (plist-get state :screen-start))
-           (hidden (plist-get state :hidden-ranges))
-           (win (get-buffer-window buffer t)))
-      (cond ((and (integerp screen-start)
-                  (>= screen-start (point-min))
-                  (<= screen-start (point-max)))
-             (romacs-agent-term-wait--redact-concealed screen-start (point-max) hidden))
-            ((window-live-p win)
-             (let ((ws (max (point-min) (min (point-max) (window-start win))))
-                   (we (max (point-min) (min (point-max) (window-end win t)))))
-               (romacs-agent-term-wait--redact-concealed ws (max ws we) hidden)))
-            (t (romacs-agent-term-wait--last-lines
-                (romacs-agent-term-wait--redact-concealed (point-min) (point-max) hidden)
-                (or (plist-get state :rows) 24)))))))
-
 (defun romacs-agent-term-wait--fit (obj)
   "Fit OBJ by shortening output and program strings, preserving exit codes."
   (let* ((key (if (gethash "last_output" obj) "last_output" "text"))
@@ -205,40 +136,6 @@ Applies native SGR-8 HIDDEN-RANGES and `romacs-term-hidden'/`invisible' spans."
                (puthash "lines" (romacs-agent-term-wait--line-count (gethash key obj)) obj))
              (puthash "note" "Output or status truncated to tail. Use romacs_buffer_read for earlier text." obj))))
        obj))))
-
-(defun romacs-agent-term-wait--recent (lines unwrap)
-  "Copy LINES from the end, counting only hard breaks when UNWRAP.
-Keep one extra boundary for the optional trailing newline."
-  (save-excursion
-    (goto-char (point-max))
-    (while (and (>= lines 0) (search-backward "\n" nil t))
-      (unless (and unwrap (get-text-property (point) 'romacs-term-soft-wrap))
-        (cl-decf lines)))
-    (let ((start (if (< lines 0) (1+ (point)) (point-min))))
-      (if unwrap (romacs-agent-term-wait--unwrap-region start (point-max))
-        (buffer-substring-no-properties start (point-max))))))
-
-(defun romacs-agent-term-read-snapshot (buffer source lines)
-  "Read terminal BUFFER text according to SOURCE and line limit LINES.
-Returns a plist `(:text STR :note STR-OR-NIL)'."
-  (with-current-buffer buffer
-    (save-restriction
-      (widen)
-      (let* ((state (romacs-term-attention-safe-state romacs-term-session))
-             (note nil)
-             (text (pcase source
-                     ("visible"
-                      (romacs-agent-term-wait--visible-text buffer state))
-                     ((or "recent" "recent-unwrapped")
-                      (romacs-agent-term-wait--last-lines
-                       (romacs-agent-term-wait--recent lines (equal source "recent-unwrapped")) lines))
-                     ("last-output"
-                      (let ((bounds (romacs-term-last-output-bounds)))
-                        (if bounds
-                            (buffer-substring-no-properties (car bounds) (cdr bounds))
-                          (setq note "No OSC 133 command output marks recorded yet")
-                          ""))))))
-        (list :text text :note note)))))
 
 ;;;; Watch parsing, matching and answer shaping
 
@@ -264,16 +161,6 @@ Returns a plist `(:text STR :note STR-OR-NIL)'."
           :match match :regex regex :source source :lines lines
           :until-status statuses :until-command-done cmd-done :until-exit until-exit
           :deadline (+ (float-time) (/ timeout-ms 1000.0)))))
-
-(defun romacs-agent-term-wait--status-matches-p (buffer statuses)
-  "Return the matching state symbol if BUFFER's state is in STATUSES, else nil."
-  (when statuses
-    (with-current-buffer buffer
-      (let* ((reported (plist-get romacs-term-program-status :state))
-             (effective (romacs-term-attention-effective-state
-                         romacs-term-attention-state romacs-term-program-status romacs-term-progress)))
-        (cond ((and reported (memq reported statuses)) reported)
-              ((memq effective statuses) effective))))))
 
 (defun romacs-agent-term-wait--text-matches-p (watch text)
   "Return match reason string (`\"match\"' or `\"regex\"') for WATCH on TEXT."
@@ -307,7 +194,7 @@ Returns a plist `(:text STR :note STR-OR-NIL)'."
 Returns a JSON object when finished, or nil to keep waiting."
   (let* ((buf (plist-get watch :buffer))
          (running (with-current-buffer buf (and (romacs-term-running-p) t)))
-         (status-hit (romacs-agent-term-wait--status-matches-p buf (plist-get watch :until-status))))
+         (status-hit (romacs-term-status-matches-p buf (plist-get watch :until-status))))
     (cond ((and (plist-get watch :until-exit)
                 (or (plist-get watch :exited) (plist-get watch :closed) (not running)))
            (romacs-agent-term-wait--build-answer watch t "exit"))
@@ -395,39 +282,25 @@ Wake them.  A later command's completion does not replace the first."
    (current-buffer)
    (lambda (w) (plist-put w :killed t))))
 
-(defun romacs-agent-term-wait--ensure-hooks (buffer)
-  "Install terminal wait hooks globally and buffer-local kill hook on BUFFER."
-  (add-hook 'romacs-term-output-hook #'romacs-agent-term-wait--on-output)
-  (add-hook 'romacs-term-status-change-functions #'romacs-agent-term-wait--on-status)
-  (add-hook 'romacs-term-progress-change-functions #'romacs-agent-term-wait--on-status)
-  (add-hook 'romacs-term-attention-change-functions #'romacs-agent-term-wait--on-status)
-  (add-hook 'romacs-term-command-finished-functions #'romacs-agent-term-wait--on-command-finished)
-  (add-hook 'romacs-term-exit-hook #'romacs-agent-term-wait--on-exit)
-  (add-hook 'romacs-term-close-hook #'romacs-agent-term-wait--on-close)
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (add-hook 'kill-buffer-hook #'romacs-agent-term-wait--on-kill-buffer nil t))))
-
-(defun romacs-agent-term-wait--remove-hooks ()
-  "Remove global terminal wait hooks once no watches remain."
-  (remove-hook 'romacs-term-output-hook #'romacs-agent-term-wait--on-output)
-  (remove-hook 'romacs-term-status-change-functions #'romacs-agent-term-wait--on-status)
-  (remove-hook 'romacs-term-progress-change-functions #'romacs-agent-term-wait--on-status)
-  (remove-hook 'romacs-term-attention-change-functions #'romacs-agent-term-wait--on-status)
-  (remove-hook 'romacs-term-command-finished-functions #'romacs-agent-term-wait--on-command-finished)
-  (remove-hook 'romacs-term-exit-hook #'romacs-agent-term-wait--on-exit)
-  (remove-hook 'romacs-term-close-hook #'romacs-agent-term-wait--on-close))
+(defconst romacs-agent-term-wait--handlers
+  (list :output #'romacs-agent-term-wait--on-output
+        :status #'romacs-agent-term-wait--on-status
+        :progress #'romacs-agent-term-wait--on-status
+        :attention #'romacs-agent-term-wait--on-status
+        :command-finished #'romacs-agent-term-wait--on-command-finished
+        :exit #'romacs-agent-term-wait--on-exit
+        :close #'romacs-agent-term-wait--on-close
+        :kill #'romacs-agent-term-wait--on-kill-buffer)
+  "Hook handlers registered with `romacs-term-watch-add-hooks'.")
 
 (defun romacs-agent-term-wait--unwatch (watch)
   "Remove WATCH from active watches and uninstall hooks when none remain."
   (let ((buf (plist-get watch :buffer)))
     (setq romacs-agent-term--watches (delq watch romacs-agent-term--watches))
-    (when (and (buffer-live-p buf)
-               (not (cl-some (lambda (w) (eq (plist-get w :buffer) buf)) romacs-agent-term--watches)))
-      (with-current-buffer buf
-        (remove-hook 'kill-buffer-hook #'romacs-agent-term-wait--on-kill-buffer t)))
+    (unless (cl-some (lambda (w) (eq (plist-get w :buffer) buf)) romacs-agent-term--watches)
+      (romacs-term-watch-remove-buffer-hook buf #'romacs-agent-term-wait--on-kill-buffer))
     (unless romacs-agent-term--watches
-      (romacs-agent-term-wait--remove-hooks))))
+      (romacs-term-watch-remove-hooks romacs-agent-term-wait--handlers))))
 
 (defun romacs-agent-term-wait-start (buffer arguments)
   "Start a `term_wait' on BUFFER with ARGUMENTS: immediate result or deferred."
@@ -436,7 +309,7 @@ Wake them.  A later command's completion does not replace the first."
     (if immediate
         (car immediate)
       (push watch romacs-agent-term--watches)
-      (romacs-agent-term-wait--ensure-hooks buffer)
+      (romacs-term-watch-add-hooks romacs-agent-term-wait--handlers buffer)
       (romacs-mcp-defer
        (lambda () (romacs-agent-term-wait--poll watch))
        (plist-get watch :deadline)

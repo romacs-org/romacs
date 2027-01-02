@@ -38,7 +38,6 @@
 
 (defun romacs-agent-tools--eval (arguments)
   "`romacs_eval' with a budget and a diagnosed failure."
-  (romacs-mcp-check-instance arguments)
   (romacs-agent-diagnose-call
    arguments
    ;; A command the agent's code starts gets no editor launch variable
@@ -93,12 +92,11 @@ new work draws on now."
                                             "live" (gethash (plist-get i :name) live 0))))
                                        pool))))))
 
-(defun romacs-agent-tools--capabilities (arguments)
+(defun romacs-agent-tools--capabilities (_arguments)
   "Each provider instance (`romacs-agent-instances'): its harness,
 directory, program, models, whether it is enabled and where it comes
 from; and each one Romacs cannot run, with why.  The models are those
 known: a harness not asked yet in this run is asked in the background."
-  (romacs-mcp-check-instance arguments)
   (pcase-let ((`(,instances . ,constraints) (romacs-agent-instances t)))
     (romacs-agent--want-models (cl-remove-if-not (lambda (i) (plist-get i :enabled)) instances))
     (romacs-mcp--object
@@ -151,7 +149,6 @@ known: a harness not asked yet in this run is asked in the background."
 
 (defun romacs-agent-tools--restart (arguments &optional after-turn)
   "Schedule a supervised restart, waiting for the caller when AFTER-TURN."
-  (romacs-mcp-check-instance arguments)
   (let* ((id (romacs-agent-tools--caller))
          (session (and id (romacs-agent-get id)))
          (ready (and after-turn session (romacs-agent-tools--turn-obstacle session)))
@@ -209,7 +206,6 @@ romacs_restart_status reads the request and the record"))))
   "The record of a restart: its plan, its phases with times, its verdict.
 Unless ARGUMENTS name a restart, also the last request, which has no
 record before it starts or when it is refused."
-  (romacs-mcp-check-instance arguments)
   (require 'warm-restart)
   (let* ((id (gethash "restart" arguments))
          (answer (or (romacs-restart-record id)
@@ -292,12 +288,10 @@ wake file says `verdict' is told by the restart's supervisor instead
     (car parsed)))
 
 (defun romacs-agent-tools--option-describe (arguments)
-  (romacs-mcp-check-instance arguments)
   (require 'romacs-option)
   (romacs-agent-tools--object (romacs-option-describe (romacs-agent-tools--option-symbol arguments))))
 
 (defun romacs-agent-tools--option-search (arguments)
-  (romacs-mcp-check-instance arguments)
   (require 'romacs-option)
   (let* ((name (gethash "group" arguments)) (kind (gethash "kind" arguments))
          (group (and name (intern-soft name)))
@@ -321,7 +315,6 @@ wake file says `verdict' is told by the restart's supervisor instead
 (defun romacs-agent-tools--option-write (write verb arguments)
   "Call WRITE, `romacs-option-set' or `-save', for ARGUMENTS, and say so:
 the user sees what an agent changed.  VERB names it."
-  (romacs-mcp-check-instance arguments)
   (require 'romacs-option)
   (let ((outcome (romacs-agent-budget-call
                   arguments
@@ -333,34 +326,31 @@ the user sees what an agent changed.  VERB names it."
 
 ;;; Registration
 
-(romacs-mcp-register-tool
- "romacs_eval"
- "Evaluate Elisp in the running editor (its buffers, frames and state) and return the last value printed. \
+(romacs-mcp-register-instance-tool "romacs_eval"
+  "Evaluate Elisp in the running editor (its buffers, frames and state) and return the last value printed. \
 Runs at a wait point of the editor's command loop; C-g or budgetMs (default 0, none) quits it at its next safepoint. \
 A failure answers its message, then a JSON diagnosis (failingForm, frames, likelyCause, nextStep, devGuideQuery). \
 failingForm can show fn(evaluated-args), a call preview that cannot be replayed as Lisp. \
 instance (from romacs_identity) is optional: across a Romacs restart a call is held, sent again if it never ran, or \
 answered what it did; never repeat blind after `outcome unknown' or `Romacs instance mismatch': call romacs_call_outcome. \
 description: what it is for, in a few plain words; the user reads it in place of the code."
- (romacs-mcp--schema '(("instance" . "string") ("code" . "string") ("description" . "string") ("budgetMs" . "integer")) '("code"))
- #'romacs-agent-tools--eval)
+  '(("code" . "string") ("description" . "string") ("budgetMs" . "integer")) '("code")
+  #'romacs-agent-tools--eval)
 
-(romacs-mcp-register-tool
- "romacs_buffer_edit"
- "Replace ranges of a buffer's text, atomically and as one undo group. Positions are buffer positions (1 is the \
+(romacs-mcp-register-instance-tool "romacs_buffer_edit"
+  "Replace ranges of a buffer's text, atomically and as one undo group. Positions are buffer positions (1 is the \
 first character); edits must not overlap. With expectedTick the edit is refused if the buffer changed since you \
 read it (romacs_buffer_read gives the tick). Safe to repeat with expectedTick."
- (romacs-mcp--schema '(("instance" . "string") ("name" . "string") ("expectedTick" . "integer") ("edits" . "array"))
-                     '("name" "edits"))
- (romacs-agent-tools--no-prompts #'romacs-agent-tools--buffer-edit))
+  '(("name" . "string") ("expectedTick" . "integer") ("edits" . "array"))
+  '("name" "edits")
+  (romacs-agent-tools--no-prompts #'romacs-agent-tools--buffer-edit))
 
-(romacs-mcp-register-tool
- "romacs_file_write"
- "Make a file's buffer text TEXT (visiting it first), as one undo group; save it only when save is true. The \
+(romacs-mcp-register-instance-tool "romacs_file_write"
+  "Make a file's buffer text TEXT (visiting it first), as one undo group; save it only when save is true. The \
 file's earlier content is kept for this session."
- (romacs-mcp--schema '(("instance" . "string") ("path" . "string") ("text" . "string") ("save" . "boolean"))
-                     '("path" "text"))
- (romacs-agent-tools--no-prompts #'romacs-agent-tools--file-write))
+  '(("path" . "string") ("text" . "string") ("save" . "boolean"))
+  '("path" "text")
+  (romacs-agent-tools--no-prompts #'romacs-agent-tools--file-write))
 
 (romacs-mcp-register-tool
  "romacs_visit"
@@ -408,37 +398,29 @@ title, provider, model, worktree and branch, next, and resultChars, its last res
 result it waited for (cut as a wake's), never one you had. romacs_task_status reads a task's whole record and \
 result. Talk to a running task with romacs_task_send; romacs_task_list finds your tasks again."))
 
-(romacs-mcp-register-tool
- "romacs_delegate_task"
- #'romacs-agent-tools--delegate-description
- (romacs-mcp--object
-  "type" "object"
-  "properties" (romacs-mcp--object
-                "instance" (romacs-mcp--object "type" "string")
-                "task" (romacs-mcp--object "type" "string") "role" (romacs-mcp--object "type" "string")
-                "mode" (romacs-mcp--object "type" "string" "enum" ["async" "wait"])
-                "wake" (romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-tools--wake-rules))
-                "target" (romacs-mcp--object
-                          "type" "object"
-                          "properties" (romacs-mcp--object
-                                        "provider" (romacs-mcp--object
-                                                    "type" "string"
-                                                    "description" "An instance (providerInstanceId, or a T3 instance id); default your own session's.")
-                                        "model" (romacs-mcp--object "type" "string")
-                                        "options" (romacs-mcp--object "type" "object")))
-                "cwd" (romacs-mcp--object "type" "string") "title" (romacs-mcp--object "type" "string")
-                "isolation" (romacs-mcp--object "type" "string" "enum" ["shared" "worktree"])
-                "timeoutMs" (romacs-mcp--object "type" "integer")
-                "clientRequestId" (romacs-mcp--object "type" "string")
-                "resume" (romacs-mcp--object
-                          "type" "string"
-                          "description" "A conversation id of the provider's to go on with, in cwd, instead of a new one."))
-  "required" ["task"] "additionalProperties" :false)
- #'romacs-agent-tools--delegate)
+(romacs-mcp-register-instance-tool "romacs_delegate_task"
+  #'romacs-agent-tools--delegate-description
+  `(("task" . "string") ("role" . "string")
+    ("mode" . ,(romacs-mcp--object "type" "string" "enum" ["async" "wait"]))
+    ("wake" . ,(romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-tools--wake-rules)))
+    ("target" . ,(romacs-mcp--object
+                  "type" "object"
+                  "properties" (romacs-mcp--object
+                                "provider" (romacs-mcp--object
+                                            "type" "string"
+                                            "description" "An instance (providerInstanceId, or a T3 instance id); default your own session's.")
+                                "model" (romacs-mcp--object "type" "string")
+                                "options" (romacs-mcp--object "type" "object"))))
+    ("cwd" . "string") ("title" . "string")
+    ("isolation" . ,(romacs-mcp--object "type" "string" "enum" ["shared" "worktree"]))
+    ("timeoutMs" . "integer") ("clientRequestId" . "string")
+    ("resume" . ,(romacs-mcp--object
+                  "type" "string"
+                  "description" "A conversation id of the provider's to go on with, in cwd, instead of a new one.")))
+  '("task") #'romacs-agent-tools--delegate)
 
-(romacs-mcp-register-tool
- "romacs_task_status"
- "Read a delegated task's status by taskId or agent: link. Status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
+(romacs-mcp-register-instance-tool "romacs_task_status"
+  "Read a delegated task's status by taskId or agent: link. Status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
 limit, limit.resets when; completed once nothing remains; failed (failureReason when the provider said why); cancelled), provider, model, turns, cost and its last result \
 (result:false for length only, resultId and resultOffset=nextResultOffset to continue a large result): the \
 tools that act on a task answer only its length (resultChars). Cite with link. What it does now: stateKey (as its chat shows it: working, waiting, \
@@ -447,14 +429,11 @@ lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its delega
 commands, each with kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, messageNumber, \
 state (queued, delivered, superseded by a replace, dropped, replied), turn (its turn that took it), replyId}. Sent numbered messages by its \
 parent: lastMessageRead, the last its last result's turn had (null: none known), and unreadMessages, those that result predates. queued: what waits for it, oldest first, each {firstLine, from, messageNumber, sentAt}; at its turn's end they go together as one turn. work and sharedWithYou as romacs_task_list has them. romacs_task_read reads its history."
- (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("result" . "boolean")
-                       ("resultOffset" . "integer") ("resultId" . "string")) '("taskId"))
- #'romacs-agent-tools--status-of
- (romacs-mcp--object "readOnlyHint" t))
+  '(("taskId" . "string") ("result" . "boolean") ("resultOffset" . "integer") ("resultId" . "string"))
+  '("taskId") #'romacs-agent-tools--status-of (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-mcp-register-tool
- "romacs_task_read"
- "Read a task's latest history (taskId or agent: link, default your own session), as T3 Code's thread_read: task, its record \
+(romacs-mcp-register-instance-tool "romacs_task_read"
+  "Read a task's latest history (taskId or agent: link, default your own session), as T3 Code's thread_read: task, its record \
 (romacs_task_status's, its result's length alone), and items, chronological, each {position, itemId, type, status, \
 title, text, textTruncated, nextTextOffset, time}. Cite with link. view messages (default): prompts, messages from other sessions, \
 wakes, assistant messages (one still streaming says so); activity adds tool calls (name and argument, status, output), \
@@ -464,22 +443,14 @@ newer ones remain). Text past maxCharsPerItem (default 4000, at most 20000) is c
 nextTextOffset reads on. Read from the harness's own log, a message shows once the harness writes it. Numeric before/after \
 (earlierPosition/nextPosition) are relative to this snapshot and can skip items as history slides. IDs can expire \
 when records leave the window (historyCut) or the history source changes."
- (romacs-mcp--object
-  "type" "object"
-  "properties" (romacs-mcp--object
-                "instance" (romacs-mcp--object "type" "string") "taskId" (romacs-mcp--object "type" "string")
-                "view" (romacs-mcp--object "type" "string" "enum" ["messages" "activity"])
-                "limit" (romacs-mcp--object "type" "integer" "description" "Max 100.")
-                "beforeItemId" (romacs-mcp--object "type" "string")
-                "afterItemId" (romacs-mcp--object "type" "string")
-                "before" (romacs-mcp--object "type" "integer")
-                "after" (romacs-mcp--object "type" "integer" "description" "-1 reads from the start.")
-                "maxCharsPerItem" (romacs-mcp--object "type" "integer" "description" "Max 20000.")
-                "itemId" (romacs-mcp--object "type" "string")
-                "textOffset" (romacs-mcp--object "type" "integer"))
-  "additionalProperties" :false)
- #'romacs-agent-tools--read
- (romacs-mcp--object "readOnlyHint" t))
+  `(("taskId" . "string")
+    ("view" . ,(romacs-mcp--object "type" "string" "enum" ["messages" "activity"]))
+    ("limit" . ,(romacs-mcp--object "type" "integer" "description" "Max 100."))
+    ("beforeItemId" . "string") ("afterItemId" . "string") ("before" . "integer")
+    ("after" . ,(romacs-mcp--object "type" "integer" "description" "-1 reads from the start."))
+    ("maxCharsPerItem" . ,(romacs-mcp--object "type" "integer" "description" "Max 20000."))
+    ("itemId" . "string") ("textOffset" . "integer"))
+  nil #'romacs-agent-tools--read (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool
     "romacs_task_messages"
@@ -492,9 +463,8 @@ A missing reply link does not establish first contact. For delegation, results a
     ("cursor" . "string") ("limit" . "integer") ("messageId" . "string") ("textOffset" . "integer"))
   nil #'romacs-agent-messages (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-mcp-register-tool
- "romacs_task_send"
- "Delivery: mode auto (default) starts an idle task, steers a running steerable turn at its next tool \
+(romacs-mcp-register-instance-tool "romacs_task_send"
+  "Delivery: mode auto (default) starts an idle task, steers a running steerable turn at its next tool \
 boundary, or queues behind it (while starting, waiting on approval, or unsteerable). Cite with link. Send a message to a task you delegated, or to another task of your own parent (your parent gets a copy with its \
 next wake, never woken for it). An independent root session may message another one about work they share (romacs_task_list with independent lists them), any mode but interrupt, unless the user \
 set romacs-agent-contact to nil: then only the user's final line /contact ID permits one \
@@ -506,39 +476,27 @@ it at once; one whose harness ended is resumed for it. mode auto (default); queu
 interrupt: its turn cut short, then this first. A task's next turn end wakes its parent with its reply by its wake rule. Continue independent work, do not poll. Answers the messageId (and messageNumber: a parent's messages to its task are numbered 1, 2, 3..., the task sees each, and \
 results and wakes name the last they had), its delivery (steered into the running turn, interrupting it, queued behind it, or sent as its next turn now: a steer no turn can take is queued or sent), deliveryReason when an interrupt queues instead, and the task's short record \
 (taskId, status, title, provider, model, next, resultChars, lastMessageRead, unreadMessages, queued), never its last result: romacs_task_status reads that."
- (romacs-mcp--object
-  "type" "object"
-  "properties" (romacs-mcp--object
-                "instance" (romacs-mcp--object "type" "string") "taskId" (romacs-mcp--object "type" "string")
-                "message" (romacs-mcp--object "type" "string")
-                "steer" (romacs-mcp--object "type" "boolean"
-                                            "description" "true steers into the running turn; false forces mode queue (default unset: mode auto).")
-                "mode" (romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-tools--send-modes))
-                "inReplyTo" (romacs-mcp--object "type" "string"
-                                                "description" "The id of a message this one answers."))
-  "required" ["taskId" "message"] "additionalProperties" :false)
- #'romacs-agent-tools--send)
+  `(("taskId" . "string") ("message" . "string")
+    ("steer" . ,(romacs-mcp--object "type" "boolean"
+                                    "description" "true steers into the running turn; false forces mode queue (default unset: mode auto)."))
+    ("mode" . ,(romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-tools--send-modes)))
+    ("inReplyTo" . ,(romacs-mcp--object "type" "string"
+                                        "description" "The id of a message this one answers.")))
+  '("taskId" "message") #'romacs-agent-tools--send)
 
-(romacs-mcp-register-tool
- "romacs_task_reply"
- "Answer a message another session sent you (a <romacs-message>, by its id): routed back to its sender, whatever \
+(romacs-mcp-register-instance-tool "romacs_task_reply"
+  "Answer a message another session sent you (a <romacs-message>, by its id): routed back to its sender, whatever \
 it is to you (parent, child, sibling or independent session), linked to the message it answers. Cite with link. When a message's last line says your \
 turn's reply answers it, use this only for an interim note to its sender while you work. mode as romacs_task_send's. \
 Answers the reply's messageId and the sender's short record, as romacs_task_send's."
- (romacs-mcp--object
-  "type" "object"
-  "properties" (romacs-mcp--object
-                "instance" (romacs-mcp--object "type" "string")
-                "messageId" (romacs-mcp--object "type" "string") "text" (romacs-mcp--object "type" "string")
-                "steer" (romacs-mcp--object "type" "boolean"
-                                            "description" "true steers into the running turn; false forces mode queue (default unset: mode auto).")
-                "mode" (romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-tools--send-modes)))
-  "required" ["messageId" "text"] "additionalProperties" :false)
- #'romacs-agent-tools--reply)
+  `(("messageId" . "string") ("text" . "string")
+    ("steer" . ,(romacs-mcp--object "type" "boolean"
+                                    "description" "true steers into the running turn; false forces mode queue (default unset: mode auto)."))
+    ("mode" . ,(romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-tools--send-modes))))
+  '("messageId" "text") #'romacs-agent-tools--reply)
 
-(romacs-mcp-register-tool
- "romacs_task_list"
- "The tasks you delegated (with all, every session's; with parent, that task's own; with independent, the sessions no \
+(romacs-mcp-register-instance-tool "romacs_task_list"
+  "The tasks you delegated (with all, every session's; with parent, that task's own; with independent, the sessions no \
 other delegated, your own among them), most recently active first: \
 each task's record with the first 300 characters of its result and resultChars, its whole length, its stateKey, \
 activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. Cite with link. status keeps those whose status or stateKey is \
@@ -550,86 +508,57 @@ on disk, so a restarted Romacs or a lead that lost its context finds them again.
 (default 50, at most 200) from offset; total counts them all and nextOffset reads on. Pass prefixId=nextPrefixId to detect reordering. \
 If restart is true start over. Offset alone can skip or repeat tasks as activity changes. Read one whole with \
 romacs_task_status, its history with romacs_task_read; talk to one with romacs_task_send."
- (romacs-mcp--object
-  "type" "object"
-  "properties" (romacs-mcp--object
-                "instance" (romacs-mcp--object "type" "string") "all" (romacs-mcp--object "type" "boolean")
-                "independent" (romacs-mcp--object "type" "boolean")
-                "parent" (romacs-mcp--object "type" "string" "description" "A task id: list the tasks it delegated.")
-                "status" (romacs-mcp--object
-                          "anyOf" (vector (romacs-mcp--object "type" "string")
-                                          (romacs-mcp--object "type" "array" "items" (romacs-mcp--object "type" "string")))
-                          "description" "A status or stateKey, or several (none: every task); active for running, waiting or watching.")
-                "prefixId" (romacs-mcp--object "type" "string")
-                "titleContains" (romacs-mcp--object "type" "string")
-                "limit" (romacs-mcp--object "type" "integer") "offset" (romacs-mcp--object "type" "integer"))
-  "additionalProperties" :false)
- #'romacs-agent-tools--list
- (romacs-mcp--object "readOnlyHint" t))
+  `(("all" . "boolean") ("independent" . "boolean")
+    ("parent" . ,(romacs-mcp--object "type" "string" "description" "A task id: list the tasks it delegated."))
+    ("status" . ,(romacs-mcp--object
+                  "anyOf" (vector (romacs-mcp--object "type" "string")
+                                  (romacs-mcp--object "type" "array" "items" (romacs-mcp--object "type" "string")))
+                  "description" "A status or stateKey, or several (none: every task); active for running, waiting or watching."))
+    ("prefixId" . "string") ("titleContains" . "string") ("limit" . "integer") ("offset" . "integer"))
+  nil #'romacs-agent-tools--list (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-mcp-register-tool
- "romacs_task_switch"
- "Change a task's model or effort, or go on with it under another provider instance (taskId, default your own \
+(romacs-mcp-register-instance-tool "romacs_task_switch"
+  "Change a task's model or effort, or go on with it under another provider instance (taskId, default your own \
 session), for example when its model or instance hits a usage limit. Cite with link. The same session and conversation go on, once its \
 running turn ends (your own: end your turn): in place with model or effort alone (provider defaults to its own), \
 or moved as is to an instance of the same harness (claude to claude2); on another harness, the same task goes on \
 there in a new conversation that starts on a brief of this one. model and effort default to the task's; next is a message \
 it is given. A task's record names its usage limit and the instances with room."
- (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("provider" . "string") ("model" . "string")
-                       ("effort" . "string") ("next" . "string"))
-                     nil)
- #'romacs-agent-tools--switch)
+  '(("taskId" . "string") ("provider" . "string") ("model" . "string") ("effort" . "string") ("next" . "string"))
+  nil #'romacs-agent-tools--switch)
 
-(romacs-mcp-register-tool
- "romacs_task_renew"
- "Go on with a task (taskId, default your own session) in a new conversation of its harness, to free its \
+(romacs-mcp-register-instance-tool "romacs_task_renew"
+  "Go on with a task (taskId, default your own session) in a new conversation of its harness, to free its \
 context: the same task, parent, wake rule and worktree; its next message carries a brief of the conversation so \
 far (its first request, the latest turns, its tool calls). Cite with link. Now when it is idle, else once its running turn ends \
 (your own: end your turn). The old conversation stays in its journal."
- (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("why" . "string")) nil)
- #'romacs-agent-tools--renew)
+  '(("taskId" . "string") ("why" . "string")) nil #'romacs-agent-tools--renew)
 
-(romacs-mcp-register-tool
- "romacs_task_cancel"
- "Cancel a delegated task: its session stops, with everything its harness started. Cite with link."
- (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string")) '("taskId"))
- #'romacs-agent-tools--cancel)
+(romacs-mcp-register-instance-tool "romacs_task_cancel"
+  "Cancel a delegated task: its session stops, with everything its harness started. Cite with link."
+  '(("taskId" . "string")) '("taskId") #'romacs-agent-tools--cancel)
 
-(romacs-mcp-register-tool
- "romacs_task_adopt"
- "Become a session's parent, as if you had delegated it: its turn ends wake you by wake (default its rule so far, \
+(romacs-mcp-register-instance-tool "romacs_task_adopt"
+  "Become a session's parent, as if you had delegated it: its turn ends wake you by wake (default its rule so far, \
 else end), and you may send it messages, answer or cancel it; its own tasks stay under it. Cite with link. Ends it had before wake no \
 one. A session another session owns is refused unless steal is true, which takes it over. Answers the task's short \
 record (taskId, status, title, provider, model, next, resultChars) with parent, previousParent and wake."
- (romacs-mcp--object
-  "type" "object"
-  "properties" (romacs-mcp--object
-                "instance" (romacs-mcp--object "type" "string") "taskId" (romacs-mcp--object "type" "string")
-                "wake" (romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-tools--wake-rules))
-                "steal" (romacs-mcp--object "type" "boolean"
-                                            "description" "Take it from the session that owns it (default false)."))
-  "required" ["taskId"] "additionalProperties" :false)
- #'romacs-agent-tools--adopt-task)
+  `(("taskId" . "string")
+    ("wake" . ,(romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-tools--wake-rules)))
+    ("steal" . ,(romacs-mcp--object "type" "boolean"
+                                    "description" "Take it from the session that owns it (default false).")))
+  '("taskId") #'romacs-agent-tools--adopt-task)
 
-(romacs-mcp-register-tool
- "romacs_task_answer"
- "Answer a request a task you delegated waits on (a question it asks, a plan it presents, a call it asks to run), \
+(romacs-mcp-register-instance-tool "romacs_task_answer"
+  "Answer a request a task you delegated waits on (a question it asks, a plan it presents, a call it asks to run), \
 as its user would: you are told of each with its requestId. Cite with link. allow (default true) with answers, an object from each \
 question's text to the answer chosen; allow false denies. Romacs records message as the reason. Only Claude receives it. \
 The user may answer in the task's chat instead. A request answered already is refused."
- (romacs-mcp--object
-  "type" "object"
-  "properties" (romacs-mcp--object
-                "instance" (romacs-mcp--object "type" "string")
-                "taskId" (romacs-mcp--object "type" "string") "requestId" (romacs-mcp--object "type" "string")
-                "allow" (romacs-mcp--object "type" "boolean") "answers" (romacs-mcp--object "type" "object")
-                "message" (romacs-mcp--object "type" "string"))
-  "required" ["taskId" "requestId"] "additionalProperties" :false)
- #'romacs-agent-tools--answer-request)
+  '(("taskId" . "string") ("requestId" . "string") ("allow" . "boolean") ("answers" . "object") ("message" . "string"))
+  '("taskId" "requestId") #'romacs-agent-tools--answer-request)
 
-(romacs-mcp-register-tool
- "romacs_restart"
- "Restart Romacs into a new process, supervised: the session (buffers, windows) and its agent sessions \
+(romacs-mcp-register-instance-tool "romacs_restart"
+  "Restart Romacs into a new process, supervised: the session (buffers, windows) and its agent sessions \
 carry over, histories and recent files as savehist-mode and recentf-mode save them, live Lisp files too when it is \
 this build again, and the new process must show its socket, a window, \
 its init done and its restore done within deadlines, or the old build is started again with the same session. target is a build directory (one holding \
@@ -638,82 +567,61 @@ editor is between commands. Another build is checked first, in the background: i
 ROMACS_WORLD=off or its launch mode has none, have a world (a missing one is built), or the restart is refused and \
 this session told why. This session is told the verdict (verified, rolled back and why) when it is known; \
 romacs_restart_status reads the record."
- (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number") ("expiry" . "number")) nil)
- #'romacs-agent-tools--restart)
+  '(("target" . "string") ("delay" . "number") ("expiry" . "number")) nil #'romacs-agent-tools--restart)
 
-(romacs-mcp-register-tool
- "romacs_restart_status"
- "A restart's record, the newest when restart (its id) is omitted: its plan, each phase with its time, the \
+(romacs-mcp-register-instance-tool "romacs_restart_status"
+  "A restart's record, the newest when restart (its id) is omitted: its plan, each phase with its time, the \
 checks that failed and the verdict (verified, rolled-back, rollback-failed, superseded by another session). With restart omitted, request is \
 this process's last request, null when it made none: its status (scheduled, deferred, expired, restarting, \
 cancelled, failed), target (null: the session's own restart command), what it waits for (obstacles), error (null \
 unless failed) and check, null once it ended for another reason: checking, building (its world), rechecking, ready \
 or failed. failure is null unless the check failed: its step, exit (null: it did not start) and output."
- (romacs-mcp--schema '(("instance" . "string") ("restart" . "string")) nil)
- #'romacs-agent-tools--restart-status
- (romacs-mcp--object "readOnlyHint" t))
+  '(("restart" . "string")) nil #'romacs-agent-tools--restart-status (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-mcp-register-tool
- "romacs_restart_request"
- "Like romacs_restart, also wait for the calling agent's current turn to end when known. \
+(romacs-mcp-register-instance-tool "romacs_restart_request"
+  "Like romacs_restart, also wait for the calling agent's current turn to end when known. \
 Wait for delay seconds (default 2) of readiness within expiry seconds (default 900). Both tools ignore process \
 objections regardless of force. Unsaved work that cannot carry over still blocks. fresh resets to unsaved text \
 and agent sessions on target (default installed build). keepBuffers also carries file buffers and windows."
- (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number")
-                       ("expiry" . "number") ("force" . "boolean") ("fresh" . "boolean")
-                       ("keepBuffers" . "boolean"))
-                     nil)
- (lambda (args) (romacs-agent-tools--restart args t)))
+  '(("target" . "string") ("delay" . "number") ("expiry" . "number")
+    ("force" . "boolean") ("fresh" . "boolean") ("keepBuffers" . "boolean"))
+  nil (lambda (args) (romacs-agent-tools--restart args t)))
 
-(romacs-mcp-register-tool
- "romacs_orchestrator_capabilities"
- "The provider instances romacs_delegate_task can start: harness, configuration directory, program and options; \
+(romacs-mcp-register-instance-tool "romacs_orchestrator_capabilities"
+  "The provider instances romacs_delegate_task can start: harness, configuration directory, program and options; \
 and each harness's pool of accounts in order, each with its last usage-limit report (status, used, resets) and \
 the sessions at work on it. A target provider naming a harness (\"claude\") draws on its pool: the first account \
 with room, `next'; naming an instance pins it."
- (romacs-mcp--schema '(("instance" . "string")) nil)
- #'romacs-agent-tools--capabilities
- (romacs-mcp--object "readOnlyHint" t))
+  nil nil #'romacs-agent-tools--capabilities (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-mcp-register-tool
- "romacs_option_search"
- "Find user options and faces by words in their names, or in their documentation with docs. group keeps one \
+(romacs-mcp-register-instance-tool "romacs_option_search"
+  "Find user options and faces by words in their names, or in their documentation with docs. group keeps one \
 customization group, kind `variable' or `face' one kind, limit (default 50) bounds the rows. Only options whose \
 library is loaded are known: load it first to find the rest. Obsolete options are left out."
- (romacs-mcp--schema '(("instance" . "string") ("query" . "string") ("group" . "string") ("kind" . "string")
-                       ("docs" . "boolean") ("limit" . "integer"))
-                     '("query"))
- #'romacs-agent-tools--option-search
- (romacs-mcp--object "readOnlyHint" t))
+  '(("query" . "string") ("group" . "string") ("kind" . "string") ("docs" . "boolean") ("limit" . "integer"))
+  '("query") #'romacs-agent-tools--option-search (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-mcp-register-tool
- "romacs_option_describe"
- "One option or face: documentation, groups, its raw :type as Lisp, standard and current values printed as Lisp, \
+(romacs-mcp-register-instance-tool "romacs_option_describe"
+  "One option or face: documentation, groups, its raw :type as Lisp, standard and current values printed as Lisp, \
 state (standard, saved, set, themed, changed, rogue), the themes setting it, and whether it is risky. An \
 autoloaded option whose library is not loaded says loaded false and little else."
- (romacs-mcp--schema '(("instance" . "string") ("name" . "string")) '("name"))
- #'romacs-agent-tools--option-describe
- (romacs-mcp--object "readOnlyHint" t))
+  '(("name" . "string")) '("name") #'romacs-agent-tools--option-describe (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-mcp-register-tool
- "romacs_option_set"
- "Set a user option for this session, through its :set. value is Lisp syntax, read and not evaluated: \
+(romacs-mcp-register-instance-tool "romacs_option_set"
+  "Set a user option for this session, through its :set. value is Lisp syntax, read and not evaluated: \
 72, t, nil, \"text\", (a b). A value that does not fit :type is refused and nothing changes. The answer gives \
 previous, value and state: set previous back to restore the value, though what a :set function did stays done. \
 A value is null when it has no printed form or is past 8 KB. A setter that waits for input quits at budgetMs \
 (default 0, none). Faces are read-only here. Loads the option's library when it must."
- (romacs-mcp--schema '(("instance" . "string") ("name" . "string") ("value" . "string") ("budgetMs" . "integer"))
-                     '("name" "value"))
- (lambda (arguments) (romacs-agent-tools--option-write #'romacs-option-set "set" arguments)))
+  '(("name" . "string") ("value" . "string") ("budgetMs" . "integer")) '("name" "value")
+  (lambda (arguments) (romacs-agent-tools--option-write #'romacs-option-set "set" arguments)))
 
-(romacs-mcp-register-tool
- "romacs_option_save"
- "As romacs_option_set, and mark the value saved: it persists in the live image, the source of truth, and the \
+(romacs-mcp-register-instance-tool "romacs_option_save"
+  "As romacs_option_set, and mark the value saved: it persists in the live image, the source of truth, and the \
 answer says persists \"image\". Nothing is written to any file. A value meant to survive an image reset belongs \
 in the user's init.el, which only its owner writes: propose that edit to the user as code."
- (romacs-mcp--schema '(("instance" . "string") ("name" . "string") ("value" . "string") ("budgetMs" . "integer"))
-                     '("name" "value"))
- (lambda (arguments) (romacs-agent-tools--option-write #'romacs-option-save "saved" arguments)))
+  '(("name" . "string") ("value" . "string") ("budgetMs" . "integer")) '("name" "value")
+  (lambda (arguments) (romacs-agent-tools--option-write #'romacs-option-save "saved" arguments)))
 
 (romacs-mcp-enable-editor-tools)
 (require 'romacs-agent-research-tools)

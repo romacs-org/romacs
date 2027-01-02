@@ -103,20 +103,43 @@ impl Leaf<'_> {
         self.browser_do(|host| host.go(page, go))
     }
 
+    /// Parse EVENT, a Lisp input event, and encode it with F.
+    fn browser_with_event<T>(
+        &mut self,
+        event: Value,
+        f: impl FnOnce(crate::terminal::keys::KeyEvent<'_>) -> Result<T, String>,
+    ) -> R<T> {
+        use crate::terminal::keys::{character_event, symbol_event};
+        if let Ok(code) = event.as_integer() {
+            let key = character_event(code).ok_or_else(|| Fault::Error("Invalid character event".into()))?;
+            return f(key).map_err(Fault::Error);
+        }
+        if event.tag() == 7 || event == Value::NIL || event == Value::TRUE {
+            let name = self.symbol_name(event)?;
+            return f(symbol_event(&name)).map_err(Fault::Error);
+        }
+        Err(Fault::Error("A page key is a character or a key symbol".into()))
+    }
+
     /// EVENT, a Lisp input event, as a press on a page (`browser_keys`):
     /// none for a key that stays Romacs's. When EDITING is set, Emacs
     /// editing chords carry their Chromium commands.
     fn browser_event_key(&mut self, event: Value, editing: bool) -> R<Option<BrowserKey>> {
-        use crate::terminal::keys::{character_event, symbol_event};
-        if let Ok(code) = event.as_integer() {
-            let key = character_event(code).ok_or_else(|| Fault::Error("Invalid character event".into()))?;
-            return crate::browser_keys::page_key(key, editing).map_err(Fault::Error);
-        }
-        if event.tag() == 7 || event == Value::NIL || event == Value::TRUE {
-            let name = self.symbol_name(event)?;
-            return crate::browser_keys::page_key(symbol_event(&name), editing).map_err(Fault::Error);
-        }
-        Err(Fault::Error("A page key is a character or a key symbol".into()))
+        self.browser_with_event(event, |key| crate::browser_keys::page_key(key, editing))
+    }
+
+    /// `romacs-browser-encode-key` EVENT: `(KEY CODE TEXT MODIFIERS)` for
+    /// `DevTools` `Input.dispatchKeyEvent`, or nil for a key with Super, Hyper
+    /// or Alt. Signals an error for an event that names no page key.
+    pub(crate) fn browser_encode_key(&mut self, event: Value) -> Out {
+        let Some(dom) = self.browser_with_event(event, crate::browser_keys::dom_key)? else {
+            return Ok(Value::NIL);
+        };
+        let key = self.browser_text(&dom.key);
+        let code = Value::integer(i64::from(dom.code)).map_err(Fault::Error)?;
+        let text = dom.text.as_deref().map_or(Value::NIL, |t| self.browser_text(t));
+        let modifiers = Value::integer(i64::from(dom.modifiers)).map_err(Fault::Error)?;
+        Ok(self.vm.list_value(&[key, code, text, modifiers]))
     }
 
     /// `romacs-browser--key` ID EVENT &optional EDITING: press EVENT's key

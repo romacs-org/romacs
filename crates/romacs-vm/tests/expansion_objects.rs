@@ -66,6 +66,33 @@ fn eval_preserves_identity_of_objects_in_the_datum() {
 }
 
 #[test]
+fn macro_expansion_keeps_mutable_string_identity() {
+    let mut vm = Vm::new();
+    vm.eval_source(r#"(defvar eo-string (string-to-multibyte "ab"))"#)
+        .unwrap();
+    vm.eval_source("(defalias 'eo-text (cons 'macro (function (lambda () eo-string))))")
+        .unwrap();
+    assert_eq!(shown(&mut vm, "(eq eo-string (eo-text))"), "t");
+}
+
+#[test]
+fn eval_keeps_mutable_string_objects() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        shown(
+            &mut vm,
+            r#"(let ((s (string-to-multibyte "ab"))) (eq s (eval (list 'identity s) t)))"#
+        ),
+        "t"
+    );
+    let source = r#"(let ((s (string-to-multibyte "ab")) (raw (unibyte-string 255)))
+                      (eval (list 'aset s 1 99) t)
+                      (eval (list 'aset raw 0 128) t)
+                      (list (aref s 1) (aref raw 0)))"#;
+    assert_eq!(shown(&mut vm, source), "(99 128)");
+}
+
+#[test]
 fn a_non_function_object_in_head_position_is_invalid_function() {
     // GNU: (condition-case e (eval (list (current-buffer)) t) (error (car e)))
     //      => invalid-function

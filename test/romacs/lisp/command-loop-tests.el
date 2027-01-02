@@ -583,6 +583,23 @@ Romacs walks the string as one event (ledger/divergences/VM2-KEYSEQ-TEXT1.md)."
                          '([f5] [f5]) '([f5] [f5]))))
     (should (equal (command-loop-tests--queues) '(nil nil nil)))))
 
+(ert-deftest command-loop-tests-macro-string-text-and-raw-bytes ()
+  "A raw byte of a macro string is a meta character, and text is itself."
+  (command-loop-tests--with-input nil
+    (dolist (key '([?é] [?\M-i] [?\M-x] [?λ]))
+      (local-set-key key #'command-loop-tests--note-keys))
+    (pcase-dolist (`(,macro . ,events)
+                   `(("é" ?é)
+                     ("\M-i" ?\M-i)
+                     ("\351" ?\M-i)
+                     (,(string #x3fffe9) ?\M-i)
+                     (,(concat "\M-x" "λ") ?\M-x ?λ)))
+      (setq command-loop-tests--log nil)
+      (execute-kbd-macro macro)
+      (should (equal (reverse command-loop-tests--log)
+                     (mapcar (lambda (event) (list (vector event) (vector event)))
+                             events))))))
+
 (ert-deftest command-loop-tests-macro-loopfunc-and-termination ()
   (command-loop-tests--with-input nil
     (local-set-key [f5] #'command-loop-tests--note-keys)

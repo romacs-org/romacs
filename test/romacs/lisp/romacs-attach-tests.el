@@ -6,6 +6,16 @@
 (require 'cl-lib)
 (require 'romacs-attach)
 
+(ert-deftest romacs-attach-glued-keeps-propertized-octets ()
+  ;; With ASCII-neutral concat, an empty text prefix cannot widen high octets.
+  (let* ((name (propertize (unibyte-string 255 ?\s ?x) 'face 'bold))
+         (chip (romacs-attach--glued name)))
+    (should (multibyte-string-p chip))
+    (should (equal (string-to-list chip)
+                   (list (unibyte-char-to-multibyte 255) ?\u00a0 ?x)))
+    (should (eq (get-text-property 0 'face chip) 'bold))
+    (should (equal (get-text-property 1 'display chip) '(space :width 1)))))
+
 (ert-deftest romacs-attach-cache-directory-ignores-working-directory ()
   (dolist (directory '("/one/" "/two/"))
     (let ((default-directory directory))

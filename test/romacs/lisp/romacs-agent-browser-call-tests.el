@@ -67,7 +67,7 @@
               ((symbol-function 'romacs-browser-take-reply)
                (lambda (_) (cl-incf takes) "{\"ok\":true}"))
               ((symbol-function 'romacs-browser-cancel) (lambda (id) (push id retired))))
-      (let* ((job (romacs-agent-browser--call
+      (let* ((job (romacs-browser-cdp-call
                    5 "Page.reload" nil 10
                    (lambda (reply) (if (= (cl-incf tries) 1) (throw 'escape 'left) (gethash "ok" reply)))))
              (poll (nth 1 job))
@@ -88,11 +88,11 @@
               ((symbol-function 'romacs-browser-take-reply) #'ignore)
               ((symbol-function 'romacs-browser-cancel) (lambda (id) (push id retired)))
               ((symbol-function 'romacs-mcp-deferred-retime) (lambda (at) (setq alarm at))))
-      (let ((job (romacs-agent-browser--call 7 "Page.reload" nil 1)))
+      (let ((job (romacs-browser-cdp-call 7 "Page.reload" nil 1)))
         (funcall (nth 3 job))
         (should (zerop sends)))
       (dolist (expiry '(nil t))
-        (let ((job (if expiry (romacs-agent-browser--call 7 "Page.reload" nil 0.125)
+        (let ((job (if expiry (romacs-browser-cdp-call 7 "Page.reload" nil 0.125)
                      (romacs-agent-browser--eval (romacs-mcp--object "page" 7 "expression" "1")))))
           (should-not (funcall (nth 1 job)))
           (should (= alarm (if expiry 50.125 60.0)))
@@ -107,7 +107,7 @@
                (lambda (&rest _) (setq quit-flag t) (romacs--maybe-quit) 7))
               ((symbol-function 'romacs-browser-take-reply) #'ignore)
               ((symbol-function 'romacs-browser-cancel) (lambda (id) (setq cancelled id))))
-      (let ((job (romacs-agent-browser--call 7 "Page.reload" nil 10)))
+      (let ((job (romacs-browser-cdp-call 7 "Page.reload" nil 10)))
         (condition-case nil (let ((inhibit-quit nil)) (funcall (nth 1 job)))
           ((quit user-error) nil))
         (funcall (nth 3 job))
@@ -223,7 +223,7 @@
           (romacs-agent-browser-call-tests--park page)
           (romacs-agent-browser-call-tests--journey page))
       (delete-process server)
-      (when-let* ((buffer (and page (romacs-agent-browser--buffer page)))) (kill-buffer buffer))
+      (when-let* ((buffer (and page (romacs-browser-auto-buffer page)))) (kill-buffer buffer))
       (romacs-browser-shutdown)
       (romacs--browser-dispatch))))
 
@@ -263,8 +263,8 @@
 (ert-deftest romacs-agent-browser-withdrawn-snapshot-preserves-earlier ()
   "Withdrawal while reading leaves late events for a subsequent answer."
   (dolist (ms '(0 9000))
-    (let ((wanted t) (reads 0) (romacs-agent-browser--late (make-hash-table)))
-      (puthash 4 '("confirm dismissed") romacs-agent-browser--late)
+    (let ((wanted t) (reads 0) (romacs-browser-wait--late (make-hash-table)))
+      (puthash 4 '("confirm dismissed") romacs-browser-wait--late)
       (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
                 ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
                 ((symbol-function 'romacs-mcp-call-wanted-function) (lambda () (lambda () wanted)))
@@ -274,7 +274,7 @@
           (should (zerop reads))
           (funcall (nth 1 job))
           (should (= reads 1))
-          (should (equal (romacs-agent-browser--take-late 4) '("confirm dismissed"))))))))
+          (should (equal (romacs-browser-wait-take-late 4) '("confirm dismissed"))))))))
 
 (ert-deftest romacs-agent-browser-quit-ends-snapshot ()
   "A quit during either read must not look like a poll still pending."
@@ -307,7 +307,7 @@
           (setq page (gethash "page" (funcall open good)))
           (funcall check page good bad open))
       (delete-process server)
-      (when-let* ((buffer (and page (romacs-agent-browser--buffer page)))) (kill-buffer buffer))
+      (when-let* ((buffer (and page (romacs-browser-auto-buffer page)))) (kill-buffer buffer))
       (romacs-browser-shutdown)
       (romacs--browser-dispatch))))
 
@@ -349,7 +349,7 @@
    (lambda (page good _bad _open)
      (let ((romacs-browser-dialogs--asking t) (romacs-browser-dialogs--queue nil)
            (target (concat good "next")))
-       (romacs-agent-browser--set-hidden page nil)
+       (romacs-browser-wait-set-hidden page nil)
        (romacs-agent-browser-call-tests--run #'romacs-agent-browser--eval "page" page
                                              "expression" "setTimeout(()=>confirm('Pay now?'),50);1")
        (let ((end (+ (float-time) 4)))

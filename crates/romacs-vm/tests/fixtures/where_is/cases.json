@@ -192,6 +192,8 @@
   {
     "name": "firstonly_cache_shared_sequences_unchanged",
     "source": "(let ((g (make-sparse-keymap)) (m (make-sparse-keymap))) (use-global-map g) (define-key m [97] 'wi-target) (let ((first (where-is-internal 'wi-target (list m) t))) (aset first 0 98) (list first (where-is-internal 'wi-target (list m) t) (where-is-internal 'wi-target (list m)))))",
-    "expected": "([98] nil ([97]))"
+    "expected": "([98] nil ([97]))",
+    "romacs_expected": "([98] [97] ([97]))",
+    "divergence": "where-is-internal returns a fresh copy of each key in Romacs, not a mutable vector its cache shares, so what Lisp stores in one is in no later answer, instead of a stale nil."
   }
 ]

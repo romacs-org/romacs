@@ -7,7 +7,6 @@
 
 ;;; Code:
 
-(require 'isolate)
 (require 'romacs-mcp)
 (require 'romacs-link)
 (require 'romacs-agent-relay)
@@ -25,22 +24,22 @@ independent result. Cite evidence and use supersedes to correct obsolete conclus
          (session (and id (romacs-agent-loaded id)))
          (cwd (and session (romacs-agent-cwd session)))
          (harness (and session (romacs-agent-harness session)))
-         answer failure)
+         cancel)
     (unless (and cwd harness)
       (user-error "Project research requires a loaded agent session"))
-    (let ((cancel (romacs-agent-research-submit
-                   cwd id (symbol-name harness) request
-                   (lambda (result error) (setq answer result failure error)))))
-      (romacs-mcp-defer
-       (lambda ()
-         (when (and noninteractive (not (or answer failure))) (isolate-poll))
-         (unless (and (eq session (romacs-agent-loaded id))
-                      (equal cwd (romacs-agent-cwd session))
-                      (eq harness (romacs-agent-harness session)))
-           (user-error "Research session or directory changed"))
-         (when failure (user-error "%s" failure))
-         (when answer (list answer)))
-       nil cancel))))
+    (romacs-mcp-defer-callback
+     nil
+     (lambda (resolve reject)
+       (setq cancel (romacs-agent-research-submit
+                     cwd id (symbol-name harness) request
+                     (lambda (result error)
+                       (if error (funcall reject error) (funcall resolve result))))))
+     (lambda () (when cancel (funcall cancel)))
+     (lambda ()
+       (unless (and (eq session (romacs-agent-loaded id))
+                    (equal cwd (romacs-agent-cwd session))
+                    (eq harness (romacs-agent-harness session)))
+         (user-error "Research session or directory changed"))))))
 
 (defun romacs-agent-research-tools--search (args)
   (let ((history (gethash "history" args :false))

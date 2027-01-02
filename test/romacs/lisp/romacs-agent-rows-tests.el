@@ -380,4 +380,24 @@
     (should (string-prefix-p "◧ " (funcall draw "Read" :row (funcall T "file_path" "/tmp/notes/skill.md"))))
     (should (string-prefix-p "◧ " (funcall draw "Read" :row (funcall T "file_path" "/SKILL.md"))))))
 
+(ert-deftest romacs-agent-rows-declarative-summary-formatter ()
+  "Declarative summary and spec helpers format dimmed details, counts and widths."
+  (should (equal (romacs-agent-rows-format-summary "mail status" nil "") "mail status"))
+  (let ((row (romacs-agent-rows-format-summary
+              "search mail" '("abcdefghijklmnop" . 8) '(:count 1 "thread") nil)))
+    (should (equal (substring-no-properties row) "search mail · abcdefg… · 1 thread"))
+    (should-not (get-text-property 0 'face row))
+    (should (eq (get-text-property (string-search "·" row) 'face row) 'romacs-agent-dim)))
+  (let ((in (romacs-agent-rows-tests--table "action" "search" "query" "tag:inbox and subject:very-long-line"))
+        (out "{\"contacts\":[{\"a\":1},{\"a\":2}],\"total\":5,\"draft\":\"d1\"}"))
+    (should (equal (substring-no-properties
+                    (romacs-agent-rows-format-spec
+                     '("find" (:in "action") (:in "query" 12) (:out "draft") (:count-out "contacts" "contact"))
+                     in out))
+                   "find · search · tag:inbox a… · d1 · 2 contacts"))
+    (should (equal (substring-no-properties
+                    (romacs-agent-rows-format-spec
+                     '("search" (:count-out "total" "thread")) in out))
+                   "search · 5 threads"))))
+
 ;;; romacs-agent-rows-tests.el ends here

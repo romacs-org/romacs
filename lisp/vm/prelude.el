@@ -391,7 +391,10 @@ is encoded in the caller's buffer."
   (cond
    ((stringp object)
     (let* ((multibyte (multibyte-string-p object))
-           (coding (or coding-system (if multibyte (coding-system-priority-list t) 'raw-text)))
+           (coding (or coding-system
+                       (if (= (length object) (string-bytes object))
+                           'raw-text
+                         (coding-system-priority-list t))))
            (checked (romacs--hash-check-coding coding noerror)))
       (when multibyte
         (let ((last-coding-system-used last-coding-system-used))

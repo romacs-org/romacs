@@ -2,8 +2,8 @@
 use super::runs::Search;
 use crate::{
     Result, Value, Vm,
-    annotations::{PropertyText, key_boundary}, coordinates::{ByteOffset, CharOffset}, data::Object,
-    prim::{Fault, Out}, text_access::TextRef,
+    annotations::{PropertyText, key_boundary}, coordinates::ByteOffset, data::Object,
+    prim::{Fault, Out},
 };
 use romacs_store::Dir::{self, Backward, Forward};
 
@@ -167,17 +167,7 @@ impl Vm {
             steps = steps.wrapping_add(1);
             at = self.char_boundary(object, Forward, (at, stop), keys.as_deref(), mask).map_err(&err)?;
             if at >= stop { break; }
-            let text = self.text(object).map_err(&err)?;
-            let display = match text {
-                TextRef::Multibyte(_) => Some(at),
-                TextRef::Unibyte(b) => b.shown().map(|s| s.byte_of_char(CharOffset(at.0))).transpose().map_err(&err)?,
-            };
-            let value = if let Some(byte) = display {
-                self.char_property_at_byte_masked(object, byte.0, property, window, Some(mask)).map_err(&err)?.0
-            } else {
-                let place = PropertyText::Buffer(text).place_at_byte(&self.store_pool, at).map_err(&err)?;
-                self.annotation_resolve(&place, property).map_err(&err)?
-            };
+            let value = self.char_property_own(object, at, property, window, Some(mask), |_| true).map_err(&err)?.0;
             if value != initial { return Ok(Some(at)); }
         }
         Ok(None)
@@ -186,8 +176,7 @@ impl Vm {
     /// The character before POSITION supplies the initial value. Validate
     /// LIMIT (including `wholenump`) before comparing `position <= limit` or
     /// reading POSITION's initial property. Walk over deciding text runs and
-    /// overlay ends, including in an octet buffer whose overlays live in a
-    /// multibyte mirror.
+    /// overlay ends.
     fn previous_char_change(&mut self, position: Value, property: Value, object: Value, limit: Value) -> Out {
         let position = self.text_property_position(position)?;
         let (begv, zv) = self.text(object).map_err(Fault::Error)?.bounds().map_err(Fault::Error)?;
@@ -219,10 +208,7 @@ impl Vm {
         let range = text.accessible();
         let byte = text.byte_of_position(position).ok()
             .filter(|b| range.start <= *b && *b <= range.end).ok_or_else(|| Fault::Range1(at))?;
-        if text.multibyte() {
-            return self.char_property_at_byte(object, byte.0, property, None).map(|hit| hit.0).map_err(Fault::Error);
-        }
-        self.get_char_property_values(at, property, object).map_err(Fault::Error)
+        self.char_property_own(object, byte, property, None, None, |_| true).map(|hit| hit.0).map_err(Fault::Error)
     }
 
     /// Accessible run starts, merging adjacent equal plists as GNU does.
@@ -243,15 +229,12 @@ impl Vm {
     pub(crate) fn next_property_boundary(&self, object: Value, at: ByteOffset, end: ByteOffset) -> Result<ByteOffset> {
         let Some(text) = self.object_if(object).and_then(PropertyText::of) else { return Ok(end) };
         match text {
-            PropertyText::Buffer(TextRef::Unibyte(b)) if let Some(shown) = b.shown() => {
-                let end = end.min(ByteOffset(shown.len_bytes()));
-                let own = |b| shown.char_of_byte(b).map(|c| c.0);
-                let next = b.store().props().next_change(own(at)?, own(end)?);
-                Ok(shown.overlay_boundary(Forward, at, shown.byte_of_char(CharOffset(next))?))
-            }
             PropertyText::Buffer(b) => {
-                if let TextRef::Multibyte(t) = b { t.char_of_byte(at)?; }
-                self.char_boundary(object, Forward, (at, end.min(ByteOffset(b.len_bytes()))), None, u64::MAX)
+                let projection = self.projection(object);
+                let at = projection.own(at)?;
+                b.overlay_text().char_of_byte(at)?;
+                let end = projection.own(end.min(projection.shown(ByteOffset(b.len_bytes()))?))?;
+                projection.shown(self.char_boundary(object, Forward, (at, end), None, u64::MAX)?)
             }
             _ => Ok(text.runs().map_or(end, |r| ByteOffset(r.next_change(at.0, end.0)))),
         }

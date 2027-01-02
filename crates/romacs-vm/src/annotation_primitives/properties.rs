@@ -36,8 +36,8 @@ impl Vm {
             _ => (object, None),
         };
         if self.overlay_store(object).is_some() {
-            let byte = self.overlay_position(object, position, false)?;
-            return self.char_property_at_byte(object, byte, property, window);
+            let at = ByteOffset(self.overlay_position(object, position, false)?);
+            return self.char_property_own(object, at, property, window, None, |_| true);
         }
         let at = position.as_integer()?;
         if at < 0 { return Err("index out of range".into()); }
@@ -60,13 +60,8 @@ impl Vm {
         self.annotation_resolve(&place, property).map_err(Fault::Error)
     }
 
-    /// textprop.c `get_char_property_and_overlay` at BYTE of BUFFER's overlay
-    /// store, as the display iterator and the field checks ask: PROPERTY
-    /// of the character there from the highest overlay that applies to
-    /// WINDOW (any overlay when None; one whose `window` property is
-    /// another window does not), read as `overlay-get` reads it, else from
-    /// the text, together with that overlay or nil. A multibyte buffer is
-    /// read at BYTE, with no position converted.
+    /// `char_property_own` at BYTE of the text display reads, as the
+    /// display iterator and the field checks ask.
     pub(crate) fn char_property_at_byte(&self, buffer: Value, byte: usize, property: Value, window: Option<Value>) -> Result<(Value, Value)> {
         self.char_property_at_byte_masked(buffer, byte, property, window, None)
     }
@@ -82,30 +77,44 @@ impl Vm {
     pub(crate) fn char_property_at_byte_from(
         &self, buffer: Value, byte: usize, property: Value, window: Option<Value>, mask: Option<u64>, counts: impl Fn(Value) -> bool,
     ) -> Result<(Value, Value)> {
+        let at = self.projection(buffer).own(ByteOffset(byte))?;
+        self.char_property_own(buffer, at, property, window, mask, counts)
+    }
+
+    /// textprop.c `get_char_property_and_overlay` at AT, of BUFFER's own
+    /// bytes: PROPERTY of the character there from the highest overlay that
+    /// applies to WINDOW (any overlay when None; one whose `window` property
+    /// is another window does not) and whose own value COUNTS, read as
+    /// `overlay-get` reads it, else from the text, together with that
+    /// overlay or nil.
+    pub(super) fn char_property_own(
+        &self, buffer: Value, at: ByteOffset, property: Value, window: Option<Value>, mask: Option<u64>, counts: impl Fn(Value) -> bool,
+    ) -> Result<(Value, Value)> {
         let mask = mask.unwrap_or_else(|| self.overlay_query_mask_for(buffer, property));
         let buffer = self.text(buffer)?;
-        let text = buffer.overlay_text().ok_or("unibyte buffer not mirrored")?;
-        let hit = self.overlay_hit(text, Query::At(byte), mask, |overlay, _| {
+        let hit = self.overlay_hit(buffer.overlay_text(), Query::At(at.0), mask, |overlay, _| {
             if window.is_some_and(|w| !self.overlay_applies_to(overlay, w)) { return Ok(Value::NIL); }
             let value = self.overlay_get(overlay, property)?;
             Ok(if counts(value) { value } else { Value::NIL })
         })?;
         if let Some(hit) = hit { return Ok(hit); }
-        let at = if buffer.multibyte() { ByteOffset(byte) } else { ByteOffset(text.char_of_byte(ByteOffset(byte))?.0) };
         let place = PropertyText::Buffer(buffer).place_at_byte(&self.store_pool, at)?;
         Ok((self.annotation_resolve(&place, property)?, Value::NIL))
     }
 
     /// Each value PROPERTY has in an overlay, of those of MASK, that applies
-    /// to WINDOW and meets BYTES of BUFFER, and the bytes it covers.
+    /// to WINDOW and meets BYTES of the text display reads of BUFFER, and the
+    /// bytes it covers.
     pub(crate) fn overlay_values_in(&self, buffer: Value, bytes: Range<usize>, property: Value, window: Value, mask: u64) -> Result<Vec<(Value, Range<usize>)>> {
-        let text = self.text(buffer)?.overlay_text().ok_or("unibyte buffer not mirrored")?;
         let mut found = vec![];
         if mask == 0 { return Ok(found); }
-        text.visit_owned_masked(Query::In(bytes), mask, |overlay, span| {
+        let (text, projection) = (self.text(buffer)?.overlay_text(), self.projection(buffer));
+        let own = |at| projection.own(ByteOffset(at)).map(|at| at.0);
+        let shown = |at| projection.shown(ByteOffset(at)).map(|at| at.0);
+        text.visit_owned_masked(Query::In(own(bytes.start)?..own(bytes.end)?), mask, |overlay, span| {
             if !self.overlay_applies_to(overlay, window) { return Ok(()); }
             let value = self.overlay_get(overlay, property)?;
-            if value != Value::NIL { found.push((value, span)); }
+            if value != Value::NIL { found.push((value, shown(span.start)?..shown(span.end)?)); }
             Ok(())
         })?;
         Ok(found)
@@ -189,10 +198,6 @@ impl Vm {
             Some(Object::Window(w)) => w.buffer,
             _ => object,
         };
-        // A unibyte buffer's overlays and its narrowing are its mirror's.
-        if matches!(self.object_if(object), Some(Object::ByteBuffer(_))) {
-            self.mirror_shown(object).map_err(Fault::Error)?;
-        }
         let Some(text) = self.overlay_store(object) else {
             return self.text_property_at(object, pos, property);
         };
