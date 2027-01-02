@@ -98,6 +98,14 @@ impl Vm {
         changed
     }
 
+    /// The dictionary problems new to the texts shown in windows, each text's
+    /// once however many windows or indirect buffers show it. They are for
+    /// the host to tell once `land_spell` is done with the texts.
+    pub fn take_spell_notices(&mut self) -> Vec<String> {
+        let buffers = self.displayed_windows().into_iter().filter_map(|window| self.window(window).ok().map(|w| w.buffer));
+        buffers.filter_map(|buffer| self.spell_text(buffer)?.spell.borrow_mut().take_notice()).collect()
+    }
+
     fn land_buffer_spell(&mut self, buffer: Value) -> bool {
         let Some(text) = self.spell_text(buffer) else { return false };
         if !text.spell.borrow().on() { return false; }
@@ -552,5 +560,182 @@ mod tests {
         s.shown(0);
         assert!(s.settle(), "the answers changed the marks");
         assert_eq!(s.shown(7), [255, 0, 0]);
+    }
+
+    impl Session {
+        /// Write the dictionary anew: one that is not UTF-8, or the first.
+        fn dictionary(&self, broken: bool) {
+            let words: &[u8] = if broken { b"1\nhe\xffllo\n" } else { b"1\nhello\n" };
+            std::fs::write(self.dir.join("t.dic"), words).expect("dic");
+        }
+
+        /// Choose the dictionary BUFFER has again.
+        fn choose_again(&mut self, buffer: &str) {
+            let [aff, dic] = ["t.aff", "t.dic"].map(|file| self.dir.join(file).display().to_string());
+            self.vm.eval_source_raw(&format!(r#"(romacs-spell-set-languages (list (list "t" {aff:?} {dic:?} nil)) (get-buffer {buffer:?}))"#))
+                .expect("choose");
+        }
+
+        /// Dispatch and land until no shown text has a check out: whether a
+        /// window needed repainting. `settle` waits for the one buffer.
+        fn settle_shown(&mut self) -> bool {
+            let (start, mut landed) = (std::time::Instant::now(), false);
+            loop {
+                self.vm.dispatch_spell();
+                let out = |window| self.vm.window(window).ok().and_then(|w| self.vm.spell_text(w.buffer)).is_some_and(|t| t.spell.borrow().out());
+                if !self.vm.displayed_windows().into_iter().any(out) { return landed; }
+                assert!(start.elapsed().as_secs() < 10, "a check never answered");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                landed |= self.vm.land_spell();
+            }
+        }
+
+        /// Add a line to BUFFER, which a frame then shows.
+        fn add_line(&mut self, buffer: &str, line: &str) {
+            self.vm.eval_source_raw(&format!(r#"(with-current-buffer {buffer:?} (goto-char (point-max)) (insert "{line}\n"))"#)).expect("insert");
+            self.shown(0);
+        }
+
+        fn errors(&self) -> Vec<Range<usize>> {
+            self.vm.spell_text(self.buffer).expect("text").spell.borrow().errors_in(0..100)
+        }
+    }
+
+    /// Two windows, the second showing OTHER.
+    fn beside(other: &str) -> String {
+        format!(r"(set-window-new-pixel (selected-window) 288)
+            (set-window-buffer (split-window-internal (selected-window) 288 nil 0.5) {other})")
+    }
+
+    /// A dictionary that is not UTF-8 is told once for a text two buffers
+    /// show. Frames never read it again, repaired or not. Choosing it again
+    /// does, and then the text shown all along is marked.
+    #[test]
+    fn a_broken_dictionary_is_told_once_and_read_again_when_chosen_again() {
+        let mut s = Session::new("broken", &format!(r#"(insert "hello qwzx\n") (goto-char 1) {}"#,
+            beside(r#"(make-indirect-buffer (current-buffer) "other")"#)));
+        s.dictionary(true);
+        s.shown(0);
+        assert!(!s.settle_shown(), "no mark changed");
+        let told = s.vm.take_spell_notices();
+        assert!(matches!(told.as_slice(), [problem] if problem.contains("t.dic") && problem.contains("UTF-8")), "{told:?}");
+        s.add_line("spell", "jkzq");
+        assert!(!s.settle_shown());
+        assert!(s.vm.take_spell_notices().is_empty(), "the same problem is not new");
+
+        s.choose_again("other");
+        assert!(!s.settle_shown());
+        assert_eq!(s.vm.take_spell_notices(), told, "what the user asked again failed again");
+
+        s.dictionary(false);
+        s.add_line("spell", "vvkq");
+        assert!(!s.settle_shown(), "a frame reads no failed dictionary again");
+        assert!(s.errors().is_empty());
+        s.choose_again("spell");
+        assert!(s.settle_shown());
+        assert_eq!(s.errors(), [6..10, 11..15, 16..20]);
+        s.choose_again("spell");
+        assert_eq!(s.errors().len(), 3, "a dictionary that loaded keeps its marks");
+        assert!(s.vm.take_spell_notices().is_empty());
+    }
+
+    /// Each text is told of its own failure. One repaired by another's
+    /// retry checks again all it checked without the dictionary, as soon as
+    /// an answer shows that it loads.
+    #[test]
+    fn a_text_recovers_when_another_repaired_its_dictionary() {
+        let mut s = Session::new("sibling", &format!(r#"(insert "hello qwzx\n") (goto-char 1) {}"#,
+            beside(r#"(get-buffer-create "sibling")"#)));
+        s.choose_again("sibling");
+        s.dictionary(true);
+        s.add_line("sibling", "hello jkzq");
+        let sibling = s.vm.eval_source_raw(r#"(get-buffer "sibling")"#).expect("sibling");
+        assert!(!s.settle_shown());
+        assert_eq!(s.vm.take_spell_notices().len(), 2);
+
+        s.dictionary(false);
+        s.choose_again("spell");
+        assert!(s.settle_shown());
+        assert_eq!(s.errors(), [6..10]);
+        s.buffer = sibling;
+        assert!(s.errors().is_empty(), "the sibling asked nothing yet");
+        s.add_line("sibling", "vvkq");
+        assert!(s.settle_shown());
+        assert_eq!(s.errors(), [6..10, 11..15], "its first line is checked again");
+        assert!(s.vm.take_spell_notices().is_empty());
+    }
+
+    /// Two languages with one broken personal word list fail alike. When
+    /// another text's request repaired only the first, the second's problem
+    /// reads the same, and the words settled without the first are checked
+    /// again all the same.
+    #[test]
+    fn a_text_recovers_from_one_of_two_dictionaries_that_failed_alike() {
+        let mut s = Session::new("alike", &format!(r#"(insert "hello qwzx\n") (goto-char 1) {}"#,
+            beside(r#"(get-buffer-create "sibling")"#)));
+        let personal = s.dir.join("personal");
+        std::fs::write(&personal, b"Rom\xffacs\n").expect("broken personal");
+        let choose = |s: &mut Session, buffer: &str, names: &[&str]| {
+            let [aff, dic, personal] = ["t.aff", "t.dic", "personal"].map(|file| s.dir.join(file).display().to_string());
+            let languages: Vec<String> = names.iter().map(|name| format!("(list {name:?} {aff:?} {dic:?} {personal:?})")).collect();
+            s.vm.eval_source_raw(&format!("(romacs-spell-set-languages (list {}) (get-buffer {buffer:?}))", languages.join(" "))).expect("choose");
+        };
+        choose(&mut s, "spell", &["t", "u"]);
+        choose(&mut s, "sibling", &["t"]);
+        s.add_line("sibling", "hello vvkq");
+        assert!(!s.settle_shown());
+        let told = s.vm.take_spell_notices();
+
+        std::fs::write(&personal, "Romacs\n").expect("repaired personal");
+        choose(&mut s, "sibling", &["t"]);
+        assert!(s.settle_shown(), "the sibling recovers");
+        assert!(s.errors().is_empty(), "this text asked nothing yet");
+        s.add_line("spell", "jkzq");
+        assert!(s.settle_shown());
+        assert_eq!(s.errors(), [6..10, 11..15], "the first line is checked again");
+        assert!(s.vm.take_spell_notices().is_empty(), "no problem is new");
+        assert_eq!(told.len(), 2, "each text is told");
+        assert!(told.iter().all(|problems| problems.matches("UTF-8").count() == 1), "a shared problem once: {told:?}");
+    }
+
+    /// Of two broken dictionaries one is repaired. A request that reads it
+    /// again still fails for the other, and the words shown all along are
+    /// checked with the one that now loads.
+    #[test]
+    fn a_request_that_still_fails_has_the_repaired_dictionary_mark_the_text() {
+        for (name, form) in [("suggest", r#"(romacs-spell-suggest "helo")"#), ("misspelled", r#"(romacs-spell-misspelled "helo")"#)] {
+            let mut s = Session::new(&format!("partial-{name}"), r#"(insert "hello qwzx\n") (goto-char 1)"#);
+            let [aff, dic, other] = ["t.aff", "t.dic", "u.dic"].map(|file| s.dir.join(file).display().to_string());
+            s.dictionary(true);
+            std::fs::copy(&dic, &other).expect("broken too");
+            s.vm.eval_source_raw(&format!(r#"(romacs-spell-set-languages (list (list "t" {aff:?} {dic:?} nil) (list "u" {aff:?} {other:?} nil)))"#))
+                .expect("choose");
+            s.shown(0);
+            assert!(!s.settle_shown());
+            assert_eq!(s.vm.take_spell_notices().len(), 1, "{name}");
+
+            s.dictionary(false);
+            let error = s.vm.eval_source(form).and_then(crate::Local::display).expect_err("one is still broken");
+            assert!(error.contains("u.dic") && !error.contains("t.dic"), "{name}: {error}");
+            s.shown(0);
+            assert!(s.settle_shown(), "{name}: the settled words are checked again");
+            assert_eq!(s.errors(), [6..10], "{name}");
+            assert!(s.vm.take_spell_notices().is_empty(), "{name}: the error told what is left");
+        }
+    }
+
+    /// One answer can hold both: marks from the dictionary that loaded, and
+    /// why the other did not.
+    #[test]
+    fn a_problem_and_a_changed_mark_are_reported_apart() {
+        let mut s = Session::new("both", r#"(insert "hello qwzx\n") (goto-char 1)"#);
+        let [aff, dic] = ["t.aff", "t.dic"].map(|file| s.dir.join(file).display().to_string());
+        let missing = s.dir.join("u.dic").display().to_string();
+        s.vm.eval_source_raw(&format!(r#"(romacs-spell-set-languages (list (list "t" {aff:?} {dic:?} nil) (list "u" {aff:?} {missing:?} nil)))"#))
+            .expect("choose");
+        s.shown(0);
+        assert!(s.settle_shown(), "the mark counts");
+        assert_eq!(s.errors(), [6..10]);
+        assert_eq!(s.vm.take_spell_notices().len(), 1);
     }
 }
