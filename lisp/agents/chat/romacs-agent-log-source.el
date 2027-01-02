@@ -362,10 +362,6 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
       (romacs-agent-log--note '(:journal t)
                               (format "earlier %s log missing: open the journal view" label)))))
 
-(defun romacs-agent-log--renderable-run-p (run)
-  "Whether segment plan RUN is directly renderable (`paged')."
-  (eq (plist-get run :kind) 'paged))
-
 (defun romacs-agent-log--keep-earlier-segments (segments)
   "Keep SEGMENTS, a plan's, to draw above the current chat as asked."
   (setq romacs-agent-log--earlier-segments segments))
@@ -479,7 +475,7 @@ separate and may repeat the turns in the records."
                (first-at (romacs-agent-log--first-at))
                (late nil) (above nil)
                (inline-missing (and (not more) romacs-agent-log--earlier-segments
-                                    (cl-every (lambda (r) (not (romacs-agent-log--renderable-run-p r)))
+                                    (cl-every (lambda (r) (not (romacs-agent-history-paged-run-p r)))
                                               romacs-agent-log--earlier-segments)
                                     romacs-agent-log--earlier-segments)))
     (dolist (event events)
@@ -521,7 +517,7 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
 Remember FAILED-IMPORT so Earlier does not report it twice."
   (setq romacs-agent-log--failed-import (plist-get failed-import :path))
   (when opened
-    (unless (or (cdr opened) (seq-some #'romacs-agent-log--renderable-run-p before))
+    (unless (or (cdr opened) (seq-some #'romacs-agent-history-paged-run-p before))
       (dolist (seg before) (romacs-agent-log--draw-missing-segment seg))
       (setq before nil))
     (romacs-agent-log--draw-opened-logs session harness opened before)

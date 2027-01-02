@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'romacs-agent-history-scan)
+(require 'romacs-agent-events)
 (require 'romacs-quantity)
 
 (defcustom romacs-agent-history-view-bytes (* 2 1024 1024)
@@ -211,6 +212,10 @@ For a child, look for a human request only in the opening prefix."
   "Whether HARNESS's history reads its transcripts a page at a time."
   (and (romacs-agent-history--get harness :page-records) t))
 
+(defun romacs-agent-history-paged-run-p (run)
+  "Whether segment plan RUN is directly renderable (`paged')."
+  (eq (plist-get run :kind) 'paged))
+
 (declare-function romacs-agent--record-answer "romacs-agent-record" (note))
 
 (defun romacs-agent-history--resolve-segment (session seg)
@@ -261,12 +266,98 @@ path and any run left empty.  Without both bounds return PLAN as is."
       plan
     (let ((out nil))
       (dolist (seg plan)
-        (if (eq (plist-get seg :kind) 'paged)
+        (if (romacs-agent-history-paged-run-p seg)
             (when-let* ((paths (romacs-agent-history--bound-paths
                                 (plist-get seg :harness) (plist-get seg :paths) log-path log-end)))
               (push (plist-put (copy-sequence seg) :paths paths) out))
           (push seg out)))
       (nreverse out))))
+
+(defun romacs-agent-history--active-missing-p (entry log-path active-id)
+  "Whether missing segment ENTRY names the active segment."
+  (and (eq (plist-get entry :kind) 'missing)
+       (let ((id (plist-get entry :id)))
+         (or (and active-id (equal id active-id))
+             (and (stringp log-path) id (string-suffix-p id (file-name-base log-path)))))))
+
+(defun romacs-agent-history-plan-before-active (session plan &optional log-path)
+  "Return SESSION's segment PLAN without a trailing missing active segment.
+LOG-PATH, when non-nil, also identifies the active segment by file name."
+  ;; Only the original tail can stand for the active segment.
+  (if (romacs-agent-history--active-missing-p (car (last plan)) log-path (romacs-agent-harness-session session))
+      (butlast plan)
+    plan))
+
+(defun romacs-agent-history-ring-plan (session meta)
+  "Return SESSION's segment plan up to where ring META begins.
+When META is nil, return SESSION's full segment plan."
+  (if (not meta)
+      (romacs-agent-history-segment-plan session)
+    (let ((path (romacs-agent--value (gethash "logPath" meta))))
+      (romacs-agent-history-bound-plan
+       (romacs-agent-history-plan-before-active session (romacs-agent-history-segment-plan session t) path)
+       path (romacs-agent--value (gethash "logEnd" meta))))))
+
+(defun romacs-agent-history-journal-file (session)
+  "Return SESSION's readable `journal.jsonl' path, or nil."
+  (when-let* ((dir (romacs-agent-dir session))
+              (journal (expand-file-name "journal.jsonl" dir))
+              ((and (file-readable-p journal) (not (file-directory-p journal)))))
+    journal))
+
+(defun romacs-agent-history-open-journal (session)
+  "Open SESSION's `journal.jsonl' for Rust paging, or return nil."
+  (when-let* ((journal (romacs-agent-history-journal-file session)))
+    (condition-case nil (romacs--harness-log-open (list journal) 'journal) (error nil))))
+
+(defun romacs-agent-history--logs-after-start-p (session)
+  "Whether SESSION switched before its first conversation, all in logs.
+The initial harness can leave a journal starting at record one even
+when it exited before opening a conversation."
+  (when-let* ((segments (romacs-agent-segments session))
+              (start (romacs-agent--switched-from session)))
+    (and (not (eq (intern start) (plist-get (car segments) :harness)))
+         (or (romacs-agent--ring-host-p session) (romacs-agent--notes-host-p session))
+         (cl-every (lambda (seg) (romacs-agent-history-paged-p (plist-get seg :harness))) segments))))
+
+(defun romacs-agent-history--journal-reaches-p (journal upto)
+  "Whether JOURNAL's first seq is at or before UPTO (always t if UPTO nil)."
+  (or (null upto)
+      (<= (or (romacs-agent-events--first-seq journal) most-positive-fixnum) upto)))
+
+(defun romacs-agent-history--journal-selected-p (session journal upto no-logs-fn whole-journal)
+  "Whether JOURNAL should serve SESSION at cursor UPTO (nil for latest).
+When WHOLE-JOURNAL is non-nil, a complete journal starting at seq 1 wins
+unless SESSION switched to logs before its first conversation.
+NO-LOGS-FN, when called for a non-negative UPTO, returns `empty' when no
+log runs exist, `gaps' when all runs are gaps, or nil otherwise."
+  (and journal
+       (or (and whole-journal
+                (romacs-agent-events-journal-whole-p session)
+                (not (romacs-agent-history--logs-after-start-p session)))
+           (and (not (romacs-agent-history-paged-p (romacs-agent--run-harness session)))
+                (romacs-agent-history--journal-reaches-p journal upto))
+           (and (or (null upto) (>= upto 0))
+                no-logs-fn
+                (let ((status (funcall no-logs-fn)))
+                  (or (eq status 'empty)
+                      (and (eq status 'gaps)
+                           (romacs-agent-history--journal-reaches-p journal upto))))))))
+
+(cl-defun romacs-agent-history-backend (session &key (live :auto) upto no-logs-fn (whole-journal t))
+  "Select SESSION's history backend: `sqlite', `ring', `journal', or `transcript'.
+LIVE overrides `(romacs-agent--live-host-p session)' when not `:auto'.
+UPTO is an optional cursor seq (negative for earlier transcript pages).
+NO-LOGS-FN, called lazily when checking transcript fallback, returns
+`empty', `gaps', or nil.  When WHOLE-JOURNAL is nil, a paged harness
+prefers `transcript' over a whole `journal.jsonl'."
+  (let ((live-p (if (eq live :auto) (romacs-agent--live-host-p session) live))
+        (journal (romacs-agent-history-journal-file session)))
+    (cond
+     ((and live-p (romacs-agent--ring-host-p session)) 'ring)
+     ((romacs-agent-events-p session) 'sqlite)
+     ((romacs-agent-history--journal-selected-p session journal upto no-logs-fn whole-journal) 'journal)
+     (t 'transcript))))
 
 (defun romacs-agent-history-unavailable-note (session)
   "Note to show when SESSION's harness history is unavailable, or nil.
@@ -501,11 +592,61 @@ event with its generation."
 (cl-defun romacs-agent-history-open-run (run &key budget session selections current)
   "Open a paged RUN. Return (EVENTS . HANDLE), (nil) for an empty
 log, nil for a missing one, or a counted segment failure."
-  (when (eq (plist-get run :kind) 'paged)
+  (when (romacs-agent-history-paged-run-p run)
     (let ((harness (plist-get run :harness)))
       (romacs-agent-history-read-segment
        harness #'romacs-agent-history-open-logs harness (plist-get run :paths)
        :budget budget :session session :selections selections :current current))))
+
+(defun romacs-agent-history-read-tail-page (harness files &optional budget max-fills)
+  "Read one tail page up from HARNESS's FILES and close its handle.
+Skip up to MAX-FILLS (default 1) empty pages while a hole remains.
+Return the raw pager plist, or nil if FILES could not be opened."
+  (when-let* ((handle (romacs-agent-history-log-open harness files)))
+    (unwind-protect
+        (let ((budget (or budget romacs-agent-history-page)))
+          (cl-loop repeat (or max-fills 1)
+                   for page = (romacs-agent-history--fill harness handle 'up budget)
+                   while (and (plist-get page :hole) (null (plist-get page :items)))
+                   finally return page))
+      (romacs-agent-history-close handle))))
+
+(cl-defun romacs-agent-history-decode-read-page (harness read &key below session selections)
+  "Decode raw segment READ (pager plist, `gone', or failure) into events.
+BELOW, SESSION and SELECTIONS pass to `romacs-agent-history-decode-page'."
+  (cond ((or (null read) (romacs-agent-history-gap-p read))
+         (car (romacs-agent-history-gap read)))
+        ((and (plist-get read :hole) (null (plist-get read :items)))
+         (list '(:type status :text "Gap in history: oversized record or hidden entries")))
+        (t (romacs-agent-history-decode-page harness (plist-get read :items)
+                                             :above (plist-get read :hole) :below below
+                                             :session session :selections selections))))
+
+(cl-defun romacs-agent-history-open-plan-tail (session plan &key budget selections local)
+  "Walk segment PLAN from newest to oldest until a non-empty page is opened.
+Return `(:before RUNS :run RUN :page PAGE :missing LIST :skip-import IMPORT)'.
+PAGE is `(EVENTS . HANDLE)' or nil; MISSING holds skipped missing or failed
+runs in chronological order; SKIP-IMPORT names a failed import when LOCAL
+is non-nil."
+  (let ((left (reverse plan)) run page empty missing skip-import)
+    (while (and left (not page))
+      (setq run (pop left))
+      (let ((read (romacs-agent-history-open-run
+                   run :budget budget :session session :selections selections)))
+        (cond
+         ((or (null read) (romacs-agent-history-failure-p read))
+          (push (or read run) missing)
+          (when empty (setq left nil))
+          (when (and read local)
+            (setq skip-import (or skip-import
+                                  (romacs-agent-history-import-for
+                                   session (plist-get run :harness) (car (plist-get run :paths)))))))
+         ((or (car read) (cdr read)) (setq page read))
+         ;; Only contiguous readable logs of one harness form a run.
+         ;; A gap or a harness change ends an empty run.
+         ((eq (plist-get run :harness) (plist-get (car left) :harness)) (setq empty t))
+         (t (setq left nil)))))
+    (list :before (nreverse left) :run run :page page :missing missing :skip-import skip-import)))
 
 (defun romacs-agent-history-open-page (harness imported &optional budget)
   "The last page of the transcript IMPORTED names (:path, and :size, how
