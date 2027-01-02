@@ -94,34 +94,24 @@
           (should-not loaded))))))
 
 (ert-deftest romacs-agent-context-gnosis-reports-node-encounter-models ()
-  "Gnosis context reports Org node, running encounter (no answers), and open viewers."
-  (let ((gnosis-review--running "sess-1"))
-    (cl-letf (((symbol-function 'featurep)
-               (lambda (feat &rest _)
-                 (memq feat '(gnosis-agent-romacs gnosis-review gnosis-model-explore))))
-              ((symbol-function 'derived-mode-p)
-               (lambda (&rest modes) (memq 'org-mode modes)))
-              ((symbol-function 'gnosis-agent-romacs--current-node)
-               (lambda () '(:id "node-1" :title "Heme" :file "/tmp/heme.org")))
-              ((symbol-function 'gnosis-agent-content-encounter)
-               (lambda () '(:api-version 1 :busy t
-                            :items [(:id "42" :session-id "sess-1" :mode "practice" :phase "answering")])))
-              ((symbol-function 'gnosis-model-explore-viewers)
-               (lambda () '("model-viewer-1")))
-              ((symbol-function 'gnosis-model-explore-observe)
-               (lambda (id) (list :viewer id :resource "abc/scene.json" :live t :ready t :picks 2))))
-      (with-temp-buffer
-        (setq buffer-file-name "/tmp/heme.org")
-        (save-window-excursion
-          (set-window-buffer (selected-window) (current-buffer))
-          (let* ((g (romacs-agent-gnosis--context))
-                 (enc (plist-get g :encounter))
-                 (models (plist-get g :models)))
-            (should (equal (plist-get (plist-get g :node) :id) "node-1"))
-            (should (eq t (plist-get enc :busy)))
-            (should-not (plist-member (aref (plist-get enc :items) 0) :answer))
-            (should (= 1 (length models)))
-            (should (equal (plist-get (aref models 0) :viewer) "model-viewer-1"))))))))
+  "Gnosis context delegates lazily to `gnosis-agent-romacs-context' when loaded."
+  (cl-letf (((symbol-function 'featurep)
+             (lambda (feat &rest _)
+               (memq feat '(gnosis-agent-romacs gnosis-review gnosis-model-explore))))
+            ((symbol-function 'gnosis-agent-romacs-context)
+             (lambda ()
+               '(:node (:id "node-1" :title "Heme" :file "/tmp/heme.org")
+                 :encounter (:api-version 1 :busy t
+                             :items [(:id "42" :session-id "sess-1" :mode "practice" :phase "answering")])
+                 :models [(:viewer "model-viewer-1" :resource "abc/scene.json" :live t :ready t :picks 2)]))))
+    (let* ((g (romacs-agent-gnosis--context))
+           (enc (plist-get g :encounter))
+           (models (plist-get g :models)))
+      (should (equal (plist-get (plist-get g :node) :id) "node-1"))
+      (should (eq t (plist-get enc :busy)))
+      (should-not (plist-member (aref (plist-get enc :items) 0) :answer))
+      (should (= 1 (length models)))
+      (should (equal (plist-get (aref models 0) :viewer) "model-viewer-1")))))
 
 (ert-deftest romacs-agent-gnosis-row-renderers-are-text-only ()
   "All five `gnosis_*' tools have crisp text-only row renderers and plain-text bodies."

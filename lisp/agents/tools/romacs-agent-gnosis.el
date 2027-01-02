@@ -23,25 +23,14 @@
 (require 'romacs-agent-gnosis-rows)
 (require 'romacs-link)
 
-(defvar gnosis-review--running)
 (defvar gnosis-nodes-dir)
-(autoload 'gnosis-card-collection "gnosis-card")
-(declare-function gnosis--ensure-db "gnosis-db" ())
-(declare-function gnosis-select "gnosis-db" (value table &optional restrictions flatten))
-(declare-function gnosis-weak-nodes "gnosis-weak" (&optional node-ids threshold today))
-(declare-function gnosis-leeches "gnosis-leech" (&key ids include-suspended all db))
-(declare-function gnosis--today-int "gnosis-db" ())
-(declare-function gnosis-review-count-due "gnosis-review" (&optional scope tags))
-(declare-function gnosis-review-count-overdue "gnosis-review" ())
-(declare-function gnosis-exam-status "gnosis-exam" (&optional db today))
-(declare-function gnosis-scheduler-active-retention "gnosis-scheduler" (&optional db))
-(declare-function gnosis-scheduler-fit-parameters "gnosis-scheduler" (&optional db))
 (declare-function gnosis-inbox-check "gnosis-inbox" (drafts))
-(declare-function gnosis-agent-romacs--current-node "gnosis-agent-romacs" ())
-(declare-function gnosis-org-get-id "gnosis-org" ())
-(declare-function gnosis-org-get-data--topic "gnosis-org" (&optional parsed-data))
-(declare-function gnosis-model-explore-viewers "gnosis-model-explore" ())
-(declare-function gnosis-model-explore-observe "gnosis-model-explore" (id))
+(declare-function gnosis-agent-romacs-context "gnosis-agent-romacs" ())
+(declare-function gnosis-agent-study-weak "gnosis-agent-study" (&key topics tag threshold limit))
+(declare-function gnosis-agent-study-schedule "gnosis-agent-study" (&key limit fit))
+(declare-function gnosis-agent-study-leeches "gnosis-agent-study" (&key ids tag topic include-suspended limit))
+(declare-function gnosis-agent-study-sessions "gnosis-agent-study" (&key limit cursor kind))
+(declare-function gnosis-agent-study-close-rework-requests "gnosis-agent-study" (drafts results))
 (declare-function gnosis-agent-start-practice "gnosis-agent" (&key thema-ids topic-ids limit policy))
 (declare-function gnosis-agent-start-practice-groups "gnosis-agent" (&key tags thema-groups limit policy))
 (declare-function gnosis-agent-start-review-groups "gnosis-agent" (&key tags thema-groups limit))
@@ -50,7 +39,6 @@
 (declare-function gnosis-agent-results "gnosis-agent" (session-id))
 (declare-function gnosis-agent-resume "gnosis-agent" (session-id))
 (declare-function gnosis-agent-cancel "gnosis-agent" (session-id))
-(declare-function gnosis-agent-sessions "gnosis-agent" (&key connection limit cursor kind))
 (declare-function gnosis-agent-start-review-session "gnosis-agent-review" (&key questions goal source))
 (declare-function gnosis-agent-review-status "gnosis-agent-review" (session-id))
 (declare-function gnosis-agent-review-results "gnosis-agent-review" (session-id))
@@ -68,7 +56,6 @@
 (declare-function gnosis-inbox-add "gnosis-inbox" (drafts))
 (declare-function gnosis-inbox-file "gnosis-inbox" ())
 (declare-function gnosis-inbox-entries "gnosis-inbox" (&optional state limit))
-(declare-function gnosis-leech--close-requests "gnosis-leech" (id state &optional revision draft-key))
 (declare-function gnosis-agent-model-status "gnosis-agent-model" ())
 (declare-function gnosis-agent-model-scenes "gnosis-agent-model" ())
 (declare-function gnosis-agent-model-describe "gnosis-agent-model" (resource))
@@ -184,19 +171,6 @@ KEYS lists allowed fields; WHAT names the field in error messages."
 
 ;;; Study tool (loads each module on demand)
 
-(defun romacs-agent-gnosis--filter-weak-by-tag (nodes tag)
-  "Filter weak NODES to items carrying TAG, recomputing counts and scores."
-  (let ((allowed (make-hash-table :test #'eql)) out)
-    (dolist (id (gnosis-select 'thema-id 'thema-tag `(= tag ,tag) t)) (puthash id t allowed))
-    (dolist (node nodes)
-      (when-let* ((items (seq-filter (lambda (it) (gethash (plist-get it :thema) allowed))
-                                     (plist-get node :items))))
-        (push (list :node (plist-get node :node) :title (plist-get node :title)
-                    :themata (plist-get node :themata) :unscored (plist-get node :unscored)
-                    :weak (length items) :score (plist-get (car items) :score) :items items)
-              out)))
-    (sort out (lambda (a b) (> (plist-get a :score) (plist-get b :score))))))
-
 (defun romacs-agent-gnosis--topic (key)
   "Decode a study topic KEY."
   (or (romacs-link-node-id key) (user-error "Expected a node key")))
@@ -205,19 +179,6 @@ KEYS lists allowed fields; WHAT names the field in error messages."
   "Decode the topic keys in ARGUMENTS."
   (mapcar #'romacs-agent-gnosis--topic
           (romacs-agent-gnosis--list (gethash "topic-ids" arguments) #'stringp "topic-ids")))
-
-(defun romacs-agent-gnosis--study-weak (arguments)
-  "Handle `gnosis_study' action `weak' with JSON ARGUMENTS."
-  (require 'gnosis-weak)
-  (let* ((topic (when-let* ((key (romacs-mcp-arg arguments "topic"))) (romacs-agent-gnosis--topic key)))
-         (topics (romacs-agent-gnosis--topics arguments))
-         (tag (romacs-mcp-arg arguments "tag"))
-         (limit (romacs-agent-gnosis--pos-limit arguments))
-         (nodes (gnosis-weak-nodes (append (and topic (list topic)) topics)
-                                   (romacs-mcp-arg arguments "threshold")))
-         (filtered (if tag (romacs-agent-gnosis--filter-weak-by-tag nodes tag) nodes)))
-    (list :api-version 1 :total (length filtered)
-          :nodes (romacs-agent-gnosis--weak-json filtered limit))))
 
 (defun romacs-agent-gnosis--links (ids)
   "Return citation links in card IDS order, preserving decimal precision."
@@ -229,79 +190,34 @@ KEYS lists allowed fields; WHAT names the field in error messages."
       (append item (list :link (format "card:%s" id)))
     item))
 
-(defun romacs-agent-gnosis--weak-json (nodes limit)
-  "Return weak NODES, the first LIMIT when non-nil, as a JSON-safe vector."
-  (vconcat (mapcar (lambda (n)
-                     (let ((row (copy-sequence n)))
-                       (plist-put row :node (romacs-link-node-key (plist-get n :node)))
-                       (plist-put row :items
-                                  (vconcat (mapcar (lambda (item) (romacs-agent-gnosis--linked item :thema))
-                                                   (plist-get n :items))))))
-                   (if limit (seq-take nodes limit) nodes))))
-
-(defconst romacs-agent-gnosis--schedule-weak 5
-  "Weakest nodes `gnosis_study' action `schedule' returns without a `limit'.")
-
-(defun romacs-agent-gnosis--fit-json (fit)
-  "Return `gnosis-scheduler-fit-parameters' result FIT as JSON-safe data."
-  (list :parameters (plist-get fit :parameters) :items (plist-get fit :items)
-        :fitted (symbol-name (plist-get fit :fitted))))
+(defun romacs-agent-gnosis--study-weak (arguments)
+  "Handle `gnosis_study' action `weak' with JSON ARGUMENTS."
+  (let ((topic (when-let* ((key (romacs-mcp-arg arguments "topic"))) (romacs-agent-gnosis--topic key)))
+        (topics (romacs-agent-gnosis--topics arguments))
+        (limit (romacs-agent-gnosis--pos-limit arguments)))
+    (require 'gnosis-agent-study)
+    (gnosis-agent-study-weak
+     :topics (append (and topic (list topic)) topics)
+     :tag (romacs-mcp-arg arguments "tag")
+     :threshold (romacs-mcp-arg arguments "threshold")
+     :limit limit)))
 
 (defun romacs-agent-gnosis--study-schedule (arguments)
-  "Handle `gnosis_study' action `schedule' with JSON ARGUMENTS.
-Read-only: every value is Gnosis's own function's, and a missing collection
-is refused, not created.  The FSRS fit runs the optimizer over the whole
-review history, so it is computed only for `fit'."
-  (let ((limit (or (romacs-agent-gnosis--pos-limit arguments) romacs-agent-gnosis--schedule-weak)))
-    (require 'gnosis-review)
-    (require 'gnosis-weak)
-    (romacs-agent-gnosis--schedule (gnosis-card-collection) limit
-                                   (eq (gethash "fit" arguments) t))))
-
-(defun romacs-agent-gnosis--schedule (db limit fit)
-  "Return open DB's schedule: LIMIT weakest nodes, and the fit when FIT."
-  (let ((weak (gnosis-weak-nodes)))
-    (list :api-version 1 :today (gnosis--today-int)
-          :due (gnosis-review-count-due) :overdue (gnosis-review-count-overdue)
-          :retention (gnosis-scheduler-active-retention db)
-          :exams (vconcat (gnosis-exam-status db))
-          :weak-total (length weak)
-          :weak (romacs-agent-gnosis--weak-json weak limit)
-          :fit (and fit (romacs-agent-gnosis--fit-json (gnosis-scheduler-fit-parameters db))))))
-
-(defun romacs-agent-gnosis--leech-item (item)
-  "Convert one `gnosis-leeches' ITEM plist to JSON-safe API v1 data."
-  (let ((out (copy-sequence item)) (req (plist-get item :request)))
-    (dolist (k '(:hypothesis :answer :aliases :tags :rejected))
-      (setq out (plist-put out k (vconcat (plist-get item k)))))
-    (setq out (plist-put out :suspended (if (plist-get item :suspended) t :false))
-          out (plist-put out :reasons (vconcat (mapcar #'symbol-name (plist-get item :reasons))))
-          out (plist-put out :recent-wrong
-                         (vconcat (mapcar (lambda (w) (plist-put (copy-sequence w) :source
-                                                                 (symbol-name (plist-get w :source))))
-                                          (plist-get item :recent-wrong))))
-          out (plist-put out :request
-                         (and req (plist-put (copy-sequence req) :state (symbol-name (plist-get req :state))))))
-    (romacs-agent-gnosis--linked out :id)))
+  "Handle `gnosis_study' action `schedule' with JSON ARGUMENTS."
+  (let ((limit (romacs-agent-gnosis--pos-limit arguments)))
+    (require 'gnosis-agent-study)
+    (gnosis-agent-study-schedule :limit limit :fit (eq (gethash "fit" arguments) t))))
 
 (defun romacs-agent-gnosis--study-leeches (arguments)
   "Handle `gnosis_study' action `leeches' with JSON ARGUMENTS."
-  (require 'gnosis-leech)
-  (require 'gnosis-study)
-  (let* ((ids (romacs-agent-gnosis--list (gethash "thema-ids" arguments) #'integerp "thema-ids"))
-         (tag (romacs-mcp-arg arguments "tag"))
-         (topic (when-let* ((key (romacs-mcp-arg arguments "topic"))) (romacs-agent-gnosis--topic key)))
-         (limit (romacs-agent-gnosis--pos-limit arguments))
-         (items (gnosis-leeches :ids ids :include-suspended (eq (gethash "include-suspended" arguments) t))))
-    (when tag (setq items (seq-filter (lambda (it) (member tag (plist-get it :tags))) items)))
-    (when topic
-      (let ((linked (make-hash-table :test #'eql)))
-        (dolist (src (gnosis-study--topic-linked-ids (list topic)))
-          (puthash (if (stringp src) (string-to-number src) src) t linked))
-        (setq items (seq-filter (lambda (it) (gethash (plist-get it :id) linked)) items))))
-    (list :api-version 1 :total (length items)
-          :items (vconcat (mapcar #'romacs-agent-gnosis--leech-item
-                                  (if limit (seq-take items limit) items))))))
+  (let ((ids (romacs-agent-gnosis--list (gethash "thema-ids" arguments) #'integerp "thema-ids"))
+        (topic (when-let* ((key (romacs-mcp-arg arguments "topic"))) (romacs-agent-gnosis--topic key)))
+        (limit (romacs-agent-gnosis--pos-limit arguments)))
+    (require 'gnosis-agent-study)
+    (gnosis-agent-study-leeches
+     :ids ids :tag (romacs-mcp-arg arguments "tag") :topic topic
+     :include-suspended (eq (gethash "include-suspended" arguments) t)
+     :limit limit)))
 
 (defun romacs-agent-gnosis--study (action arguments)
   "Dispatch `gnosis_study' ACTION with JSON ARGUMENTS, returning node keys."
@@ -349,10 +265,11 @@ review history, so it is computed only for `fit'."
        ("resume" (gnosis-agent-resume (romacs-agent-gnosis--session arguments)))
        ("cancel" (gnosis-agent-cancel (romacs-agent-gnosis--session arguments)))
        ("sessions"
+        (require 'gnosis-agent-study)
         (romacs-agent-gnosis--paged
-         (gnosis-agent-sessions :connection (gnosis--ensure-db) :limit (or (romacs-mcp-arg arguments "limit") 10)
-                                :cursor (romacs-agent-gnosis--value-of (gethash "cursor" arguments))
-                                :kind (romacs-mcp-arg arguments "kind"))
+         (gnosis-agent-study-sessions :limit (romacs-mcp-arg arguments "limit")
+                                      :cursor (romacs-agent-gnosis--value-of (gethash "cursor" arguments))
+                                      :kind (romacs-mcp-arg arguments "kind"))
          :next-cursor))
        (_ (user-error "Unknown gnosis_study action: %s" action))))))
 
@@ -517,21 +434,6 @@ apply (atomically apply plan-token). Source IDs are destination keys. Only node 
           :resource (plist-get raw :resource) :policy (plist-get raw :policy)
           :attribution (plist-get raw :attribution))))
 
-(defun romacs-agent-gnosis--close-rework-requests (drafts results)
-  "Close pending leech requests for rework targets/revisions in DRAFTS/RESULTS."
-  (let (items)
-    (cl-mapc (lambda (draft result)
-               (let ((target (plist-get draft :target)) (rev (plist-get draft :target-revision))
-                     (key (plist-get result :key)))
-                 (when (and (integerp target) (stringp rev) (not (string-empty-p rev)) (stringp key)
-                            (member (plist-get draft :kind) '("rework-replace" "rework-split" "rework-annotate"))
-                            (memq (plist-get result :status) '(added duplicate)))
-                   (cl-pushnew (list target rev key) items :test #'equal))))
-             drafts results)
-    (when (and items (require 'gnosis-leech nil t))
-      (dolist (item (nreverse items))
-        (gnosis-leech--close-requests (nth 0 item) 'proposed (nth 1 item) (nth 2 item))))))
-
 (defun romacs-agent-gnosis--draft-result (r)
   "Convert one inbox add/check result plist R to JSON-safe API v1 data."
   (let ((item (list :key (plist-get r :key) :status (symbol-name (plist-get r :status)))))
@@ -553,7 +455,8 @@ apply (atomically apply plan-token). Source IDs are destination keys. Only node 
   "Stage draft cards from ARGUMENTS into `gnosis-inbox' without opening the DB."
   (let* ((drafts (romacs-agent-gnosis--cards-drafts arguments))
          (results (gnosis-inbox-add drafts)))
-    (romacs-agent-gnosis--close-rework-requests drafts results)
+    (require 'gnosis-agent-study)
+    (gnosis-agent-study-close-rework-requests drafts results)
     (list :inbox (gnosis-inbox-file) :results (vconcat (mapcar #'romacs-agent-gnosis--draft-result results)))))
 
 (defun romacs-agent-gnosis--inbox-item (entry)
@@ -689,44 +592,15 @@ plan-token), card_save (save plan-token idempotently)."
 
 ;;; Live context provider (lazy: never force-loads Gnosis)
 
-(defun romacs-agent-gnosis--context-node ()
-  "Return active Org node plist at point without loading Gnosis."
-  (when-let* ((buf (window-buffer (selected-window))))
-    (with-current-buffer buf
-      (when (and (derived-mode-p 'org-mode) buffer-file-name)
-        (cond
-         ((and (featurep 'gnosis-agent-romacs) (fboundp 'gnosis-agent-romacs--current-node))
-          (gnosis-agent-romacs--current-node))
-         ((and (featurep 'gnosis-org) (fboundp 'gnosis-org-get-id))
-          (when-let* ((id (gnosis-org-get-id)))
-            (list :id id :title (or (ignore-errors (car (gnosis-org-get-data--topic)))
-                                    (file-name-base buffer-file-name))
-                  :file (expand-file-name buffer-file-name)))))))))
-
-(defun romacs-agent-gnosis--context-models ()
-  "Return summary vector of open 3D viewers when `gnosis-model-explore' is loaded."
-  (when (and (featurep 'gnosis-model-explore) (fboundp 'gnosis-model-explore-viewers))
-    (when-let* ((ids (gnosis-model-explore-viewers)))
-      (vconcat
-       (delq nil (mapcar (lambda (id)
-                           (when-let* ((obs (ignore-errors (gnosis-model-explore-observe id))))
-                             (list :viewer id :resource (plist-get obs :resource)
-                                   :live (if (plist-get obs :live) t :false)
-                                   :ready (if (plist-get obs :ready) t :false)
-                                   :picks (or (plist-get obs :picks) 0))))
-                         ids))))))
-
 (defun romacs-agent-gnosis--context ()
   "Return live Gnosis context snapshot for `romacs_context'."
-  (let ((node (romacs-agent-gnosis--context-node))
-        (encounter (when (bound-and-true-p gnosis-review--running)
-                     (when (or (fboundp 'gnosis-agent-content-encounter)
-                               (and (featurep 'gnosis-review) (require 'gnosis-agent-content nil t)))
-                       (gnosis-agent-content-encounter))))
-        (models (romacs-agent-gnosis--context-models)))
-    (append (and node (list :node node))
-            (and encounter (list :encounter encounter))
-            (and models (list :models models)))))
+  (when (or (featurep 'gnosis-agent-romacs)
+            (featurep 'gnosis-org)
+            (featurep 'gnosis-review)
+            (featurep 'gnosis-model-explore))
+    (when (or (fboundp 'gnosis-agent-romacs-context)
+              (require 'gnosis-agent-romacs nil t))
+      (gnosis-agent-romacs-context))))
 
 (romacs-agent-register-context-provider "gnosis" #'romacs-agent-gnosis--context)
 
