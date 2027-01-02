@@ -82,7 +82,7 @@ Call FAILED with no arguments on error."
 Call DONE with how many messages changed, or FAILED with no arguments on error."
   (let ((again (romacs-mail--look-again)))
     (romacs-mail-request
-     "tag" (apply #'romacs-agent-rpc-object
+     "tag" (apply #'romacs-rpc-object
                   "utc_offset" (romacs-mail-utc-offset) "add" (vconcat add) "remove" (vconcat remove) which)
      (lambda (result err)
        (when (and err failed) (funcall failed))

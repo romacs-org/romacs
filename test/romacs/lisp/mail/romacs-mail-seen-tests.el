@@ -188,7 +188,7 @@ With the loss drawn it asks; before, it is for the mail lost and changes none."
 
 (ert-deftest romacs-mail-seen-what-leaves-by-another-tag-is-asked-about-once ()
   (romacs-mail-place-tests--with-view 'list
-    (romacs-mail-request "tag" (romacs-agent-rpc-object "query" "*" "add" ["new"] "remove" []) #'ignore)
+    (romacs-mail-request "tag" (romacs-rpc-object "query" "*" "add" ["new"] "remove" []) #'ignore)
     (let ((list (romacs-mail-identity-tests--search "tag:new" 2)))
       (delete-other-windows)
       (switch-to-buffer list)
@@ -207,7 +207,7 @@ m100 to m107, point on the second."
        (cl-loop for n from 100 to 107 collect
                 (list (number-to-string n) (format "m%d" n) (if ,tree "Plans" (format "Mail %d" n))
                       (format "In-Reply-To: <%s@example.org>" (if (and ,tree (> n 100)) "m100" (format "none%d" n)))))
-     (romacs-mail-request "tag" (romacs-agent-rpc-object "query" "*" "add" ["inbox"] "remove" []) #'ignore)
+     (romacs-mail-request "tag" (romacs-rpc-object "query" "*" "add" ["inbox"] "remove" []) #'ignore)
      (let ((buffer (if ,tree (romacs-mail-identity-tests--open "subject:plans" t)
                      (romacs-mail-identity-tests--search "tag:inbox" 8))))
        (delete-other-windows)

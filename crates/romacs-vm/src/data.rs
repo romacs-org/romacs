@@ -92,6 +92,10 @@ pub(super) enum Object {
     #[snapshot(at_rest)]
     // GC_CLASS(Free)
     Sqlite(Rc<crate::sqlite::Handle>),
+    /// A process-local hold. An image copy disarms it to a free slot.
+    #[snapshot(at_rest)]
+    // GC_CLASS(Free)
+    DocumentEdition(Option<std::sync::Arc<romacs_display_protocol::document::EditionHandle>>),
     /// At rest in an image: `foreign_resource` refuses every live treesit
     /// object.
     #[snapshot(at_rest)]
@@ -175,6 +179,7 @@ impl Object {
     /// here, so a new one is classified before it compiles.
     pub(super) fn foreign_resource(&self) -> Option<&'static str> {
         match self {
+            Object::DocumentEdition(edition) => edition.as_ref().map(|_| "a live document edition"),
             Object::Sqlite(handle) => handle.is_live().then_some("a live sqlite object"),
             Object::Treesit(t) => t.foreign_resource(),
             // Its pipes, pty and child are the subprocess table's, which a

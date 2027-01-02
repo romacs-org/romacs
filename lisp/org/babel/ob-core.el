@@ -928,10 +928,9 @@ guess will be made."
 		(when (and result
 			   (not (or (member "link" result-params)
 				    (member "graphics" result-params))))
-		  (with-temp-file file
-		    (insert (org-babel-format-result
-			     result
-			     (cdr (assq :sep params)))))
+		  (with-temp-buffer
+		    (insert (org-babel-format-result result (cdr (assq :sep params))))
+                    (org-output-write-buffer file 0))
 		  ;; Set file permissions if header argument
 		  ;; `:file-mode' is provided.
 		  (when (assq :file-mode params)

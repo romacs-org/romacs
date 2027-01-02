@@ -36,7 +36,7 @@
 (ert-deftest romacs-media-links-mail-explicit-play ()
   (with-temp-buffer
     (insert (propertize "clip" 'romacs-mail-attachment
-                        `(:message ,(romacs-agent-rpc-object "mail" "clip@example.org") :part 2)))
+                        `(:message ,(romacs-rpc-object "mail" "clip@example.org") :part 2)))
     (goto-char (point-min))
     (setq-local romacs-mail-point-function (lambda () '("clip@example.org" nil "Clip")))
     (let (callback played)
@@ -48,7 +48,7 @@
                    (setq callback fn))))
         (romacs-mail-show-open-or-toggle t)
         (should-not played)
-        (funcall callback (romacs-agent-rpc-object "path" "/tmp/part-2") nil)
+        (funcall callback (romacs-rpc-object "path" "/tmp/part-2") nil)
         (should (equal played "/tmp/part-2"))))))
 
 (ert-deftest romacs-media-links-mailcap-user-viewer ()

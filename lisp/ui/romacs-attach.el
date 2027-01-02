@@ -25,17 +25,18 @@
 
 ;;;###autoload
 (cl-defun romacs-attach-define-consumer (name &key display (style 'tray) rules max-count max-total
-                                              paste-text-limit insert)
+                                              paste-text-limit insert glyph)
   "Declare the consumer NAME, shown as DISPLAY.  STYLE `tray' keeps items
 for the host's send; `inline' inserts each at attach with INSERT, called
 with the item and the context.  RULES are ((MIME-REGEXP KIND . LIMITS)
 ...), the first match winning, or a function of the context returning
 them; KIND is one of `image', `document', `text', `path', `upload' and
 `file'; LIMITS hold `:max-bytes', `:max-edge', `:formats', `:still' and
-`:strip'.  MAX-COUNT and MAX-TOTAL bound a message's items and bytes."
+`:strip'.  MAX-COUNT and MAX-TOTAL bound a message's items and bytes.
+GLYPH, if given, returns chip glyph text for a role symbol."
   (puthash name (list :display (or display (symbol-name name)) :style style :rules rules
                       :max-count max-count :max-total max-total
-                      :paste-text-limit paste-text-limit :insert insert)
+                      :paste-text-limit paste-text-limit :insert insert :glyph glyph)
            romacs-attach--consumers)
   name)
 
@@ -145,7 +146,12 @@ point is on."
   "The tray's chips, at most LIMIT with the current one among them, the
 others counted: each as CHIP makes it of its plan entry, its number and
 whether it is lit, GAP between them."
-  (pcase-let* ((current (plist-get (nth (romacs-attach--current) romacs-attach-items) :id))
+  (pcase-let* ((romacs-attach-glyph-function
+                (or (when-let* (((plist-get romacs-attach--tray :consumer))
+                                (consumer (car (romacs-attach--consumer))))
+                      (plist-get (romacs-attach-consumer consumer) :glyph))
+                    romacs-attach-glyph-function))
+               (current (plist-get (nth (romacs-attach--current) romacs-attach-items) :id))
                (`(,shown ,before ,after)
                 (romacs-attach--shown (plist-get romacs-attach--tray :plan) current limit)))
     (concat (and (> before 0) (propertize (format "+%d%s" before gap) 'face 'romacs-attach-badge))

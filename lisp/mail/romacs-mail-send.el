@@ -677,7 +677,7 @@ UNCONFIRMED says that it may have gone before, or is nil
   (when (equal (plist-get romacs-mail-send--last-failed :spool) spool)
     (setq romacs-mail-send--last-failed nil))
   (romacs-mail-request
-   "send" (romacs-agent-rpc-object "path" spool "from" from)
+   "send" (romacs-rpc-object "path" spool "from" from)
    (lambda (result err)
      (if err
          (romacs-mail-send--failed

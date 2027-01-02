@@ -1,0 +1,1 @@
+Isolate callbacks run through romacs--call-in-claim-scope: a buffer one claims is its own until it ends.

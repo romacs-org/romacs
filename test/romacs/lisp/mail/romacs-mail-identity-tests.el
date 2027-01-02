@@ -284,7 +284,7 @@ shown as the second's."
     (romacs-mail-identity-tests--forge root)
     (index nil)
     (let ((error nil))
-      (romacs-mail-request "tag" (romacs-agent-rpc-object "query" (romacs-mail-term 'id "mine@example.org") "add" ["deleted"])
+      (romacs-mail-request "tag" (romacs-rpc-object "query" (romacs-mail-term 'id "mine@example.org") "add" ["deleted"])
                            (lambda (_ err) (setq error err)))
       (should (romacs-mail-e2e--wait (lambda () error)))
       (should-not (romacs-mail-identity-tests--tagged "deleted")))))
@@ -579,7 +579,7 @@ of it; the send was asked of the last one, and only the user repeats it."
         (with-current-buffer buffer
           (romacs-mail-show-archive-thread)
           (romacs-mail-show-refresh))
-        (romacs-mail-request "search" (romacs-agent-rpc-object "query" "*") (lambda (_ err) (setq error err)))
+        (romacs-mail-request "search" (romacs-rpc-object "query" "*") (lambda (_ err) (setq error err)))
         (romacs-mail-search "tag:new")
         (setq list (current-buffer))
         (accept-process-output nil 0.1)
@@ -604,7 +604,7 @@ of it; the send was asked of the last one, and only the user repeats it."
   (let ((romacs-mail-tests--capabilities (vconcat (remove "seen" romacs-mail-tests--capabilities))) (said nil))
     (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
       (romacs-mail-tag-query "*" '("x") nil "1.0000000000000001")
-      (romacs-mail-request "tag" (romacs-agent-rpc-object "change" "id:\"a\"") (lambda (_ err) (setq said (romacs-mail-error-text err))))
+      (romacs-mail-request "tag" (romacs-rpc-object "change" "id:\"a\"") (lambda (_ err) (setq said (romacs-mail-error-text err))))
       (should (romacs-mail-tests--wait (lambda () said)))
       (should (string-search "romacs-mail-restart-daemon" said))
       (accept-process-output nil 0.1)
@@ -739,7 +739,7 @@ of it; the send was asked of the last one, and only the user repeats it."
   (romacs-mail-desktop-tests--with
     (should (romacs-mail-desktop-tests--home-on '(tags "tag:travel")))
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer)))
-          (tags (romacs-agent-rpc-object "tags" (vector (romacs-agent-rpc-object "tag" "travel" "threads" 2)) "folders" [])))
+          (tags (romacs-rpc-object "tags" (vector (romacs-rpc-object "tag" "travel" "threads" 2)) "folders" [])))
       (setq romacs-mail--tag-counts nil)
       (romacs-mail-desktop-tests--holding
         (romacs-mail-desktop-tests--show buffer)
@@ -748,7 +748,7 @@ of it; the send was asked of the last one, and only the user repeats it."
           (call-interactively (key-binding "g"))
           (let ((new (cdr (assoc "tags" held))))
             (setq romacs-mail--tag-counts nil)
-            (funcall old (romacs-agent-rpc-object "tags" [] "folders" []) nil)
+            (funcall old (romacs-rpc-object "tags" [] "folders" []) nil)
             (should (romacs-desktop-view-recipe))
             (funcall new tags nil)
             (should-not (romacs-desktop-view-recipe))

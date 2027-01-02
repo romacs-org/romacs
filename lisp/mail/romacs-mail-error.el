@@ -8,14 +8,14 @@
 
 ;;; Code:
 
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-mail-look)
 
 (defun romacs-mail--error (kind message)
   "Construct a synthetic JSON-RPC error hash table with KIND and MESSAGE."
-  (romacs-agent-rpc-object
+  (romacs-rpc-object
    "code" -32603 "message" message
-   "data" (romacs-agent-rpc-object "kind" kind)))
+   "data" (romacs-rpc-object "kind" kind)))
 
 (defun romacs-mail-error-kind (err)
   "The `kind' of ERR, a request's error, or nil."

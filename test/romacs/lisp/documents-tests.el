@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'documents)
+(require 'romacs-agent-test-state)
 (require 'romacs-agent-documents)
 (require 'documents-study)
 (defvar org-id-locations-file)
@@ -10,52 +11,7 @@
 (defvar org-id-locations)
 (defvar org-id-files)
 
-;;;; A PDF of our own
-
-(defun documents-tests--objects (&optional dense)
-  "The objects of a PDF of three pages, each saying which, with an outline.
-With DENSE, repeat the word page 100 times on the first page."
-  (let ((page (lambda (text &optional more size)
-                (let ((content (format "BT /F1 %d Tf 72 700 Td (%s) Tj %sET" (or size 24) text
-                                       (if more (format "0 -30 Td (%s) Tj " more) ""))))
-                  (format "<< /Length %d >>\nstream\n%s\nendstream" (length content) content)))))
-    (list "<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R /PageLabels << /Nums [0 << /S /r >> 1 << /S /D /St 1 >>] >> >>"
-          "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>"
-          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 6 0 R /Resources << /Font << /F1 11 0 R >> >> /Annots [<< /Type /Annot /Subtype /Link /Rect [72 690 300 730] /Dest [5 0 R /Fit] >>] >>"
-          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 7 0 R /Resources << /Font << /F1 11 0 R >> >> >>"
-          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 8 0 R /Resources << /Font << /F1 11 0 R >> >> >>"
-          (if dense
-              (funcall page (apply #'concat (make-list 100 "page ")) nil 1)
-            (funcall page "First page"))
-          (funcall page "Second kidney page" "renal artery here") (funcall page "Third page")
-          "<< /Type /Outlines /First 10 0 R /Last 10 0 R /Count 1 >>"
-          "<< /Title (Renal) /Parent 9 0 R /Dest [4 0 R /Fit] >>"
-          "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")))
-
-(defun documents-tests--pdf (file &optional dense)
-  "Write FILE with the three pages from `documents-tests--objects' for DENSE."
-  (let ((offsets nil) (coding-system-for-write 'binary))
-    (with-temp-file file
-      (set-buffer-multibyte nil)
-      (insert "%PDF-1.4\n")
-      (cl-loop for object in (documents-tests--objects dense) for n from 1
-               do (push (1- (point)) offsets)
-               (insert (format "%d 0 obj\n%s\nendobj\n" n object)))
-      (let ((xref (1- (point))))
-        (insert (format "xref\n0 %d\n0000000000 65535 f \n" (1+ (length offsets))))
-        (dolist (offset (reverse offsets)) (insert (format "%010d 00000 n \n" offset)))
-        (insert (format "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" (1+ (length offsets)) xref))))
-    file))
-
-(defmacro documents-tests--with-pdf (file &rest body)
-  "Evaluate BODY with FILE the name of a PDF of three pages."
-  (declare (indent 1))
-  `(let* ((directory (make-temp-file "documents-tests-" t))
-          (,file (expand-file-name "book.pdf" directory))
-          (documents-database (expand-file-name "documents.sqlite" directory)))
-     (documents-tests--pdf ,file)
-     (unwind-protect (progn ,@body)
-       (delete-directory directory t))))
+(require 'documents-test-fixture)
 
 (defun documents-tests--query (file query)
   "QUERY of the document FILE."
@@ -289,10 +245,10 @@ With DENSE, repeat the word page 100 times on the first page."
       (should-not (documents-store-page id))
       (documents-store-visit id file "Book" 2)
       (should (= 2 (documents-store-page id)))
-      (let ((note (documents-store-add-note id 2 :quote "kidney" :note "Learn" :areas '((1 2 3 4)))))
-        (should (equal '((1 2 3 4)) (plist-get (car (documents-store-notes id)) :areas)))
-        (documents-store-delete-note note)
-        (should-not (documents-store-notes id)))
+      (documents-store-add-note id 2 :quote "kidney" :note "Learn" :areas '((1 2 3 4)))
+      (should (equal '((1 2 3 4)) (plist-get (car (documents-store-notes id)) :areas)))
+      (documents-store-delete-note id (car (documents-store-notes id)))
+      (should-not (documents-store-notes id))
       (copy-file file (concat file "-moved.pdf"))
       (should (equal id (documents-store-identity (concat file "-moved.pdf")))))))
 
@@ -399,6 +355,25 @@ database is not made, and the selected window and current buffer stay."
          (should (eq window (selected-window)))
          (should (eq current (current-buffer)))))))
 
+(ert-deftest documents-agent-never-combines-pages-or-note-areas-across-a-reload ()
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file))
+          (query (symbol-function 'documents-query-file))
+          (args (documents-tests--arguments "file" file "pages" "1-3" "page" 2 "quote" "kidney" "note" "n")))
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq documents--generation (documents-make-generation file))
+            (cl-letf (((symbol-function 'documents-query-file)
+                       (lambda (source request)
+                         (prog1 (funcall query source request)
+                           (when (memq (car request) '(text search))
+                             (with-current-buffer buffer
+                               (setq documents--generation (documents-make-generation file))))))))
+              (should-error (romacs-agent-documents--read args) :type 'document-error)
+              (should-error (romacs-agent-documents--note args) :type 'document-error)
+              (should-not (documents-kept-notes))))
+        (kill-buffer buffer)))))
+
 (ert-deftest documents-agent-picture-quit-removes-file ()
   (let (path)
     (cl-letf (((symbol-function 'romacs-agent-documents--query)
@@ -495,10 +470,10 @@ database is not made, and the selected window and current buffer stay."
         (setq passwords nil)
         (let ((buffer (find-file-noselect file)))
           (unwind-protect
-              (progn (with-current-buffer buffer (setq documents--password "top-secret"))
+              (progn (with-current-buffer buffer (documents--open "top-secret"))
                      (romacs-agent-documents--search (documents-tests--arguments "file" file "text" "kidney"))
                      (should passwords)
-                     (should (equal '("top-secret") (delete-dups passwords))))
+                     (should (equal '("top-secret") (delq nil passwords))))
             (kill-buffer buffer)))))))
 
 (ert-deftest documents-agent-oversized-page-resumes-before-reading-the-book ()
@@ -690,10 +665,10 @@ database is not made, and the selected window and current buffer stay."
       (unwind-protect
           (progn
             (with-current-buffer buffer
-              (setq documents--password "top-secret"))
+              (documents--open "top-secret"))
             (cl-letf (((symbol-function 'romacs-document-query)
                        (lambda (path password query)
-                         (setq seen (list path password query))
+                         (when (eq (car query) 'edition) (setq seen (list path password query)))
                          (funcall real-query path nil query))))
               (should (= 3 (plist-get (documents-query-file file '(info)) :pages)))
               (should (equal (nth 1 seen) "top-secret"))))
@@ -785,7 +760,7 @@ database is not made, and the selected window and current buffer stay."
       (unwind-protect
           (with-temp-buffer
             (setq buffer-file-name file documents--identity "book"
-                  documents--pages 3 documents--title "Book")
+                  documents--pages 3 documents--page 1 documents--title "Book")
             (sqlite-pragma db "foreign_keys = ON")
             (sqlite-execute db "CREATE TABLE missing (id TEXT REFERENCES documents(id) DEFERRABLE INITIALLY DEFERRED)")
             (sqlite-execute db "CREATE TRIGGER broken AFTER INSERT ON documents BEGIN INSERT INTO missing VALUES ('other'); END")
@@ -835,7 +810,7 @@ database is not made, and the selected window and current buffer stay."
                       buffer-file-name (nth 1 pair)
                       documents--id (nth 2 pair)
                       documents--identity (nth 1 pair)
-                      documents--pages 3
+                      documents--pages 3 documents--page 1
                       documents--title "Book")
                 (add-hook 'kill-buffer-hook #'documents--forget nil t)))
             ;; Exit hook saves the healthy buffer even when the first errors.

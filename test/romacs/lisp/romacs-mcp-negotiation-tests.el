@@ -103,6 +103,7 @@
 (ert-deftest romacs-mcp-negotiation-tools-list-changed ()
   ;; Advertised, and sent once to each initialized peer however many
   ;; tools a command registers.
+  (require 'romacs-agent-operations)
   (romacs-mcp-test-with-peer
     (let* ((romacs-mcp--peers (list peer))
            (romacs-mcp-tools (copy-alist romacs-mcp-tools))
@@ -121,6 +122,12 @@
         (setq scheduled 0)
         (romacs-mcp-register-tool "romacs_test_one" "Replaced." (romacs-mcp--schema nil nil) #'ignore)
         (romacs-mcp-register-tool "romacs_test_two" "Two." (romacs-mcp--schema nil nil) #'ignore)
+        (should (= scheduled 1))
+        (romacs-mcp--tell-tools-changed)
+        (should (equal sent (list (cons peer "notifications/tools/list_changed"))))
+        (setq scheduled 0 sent nil)
+        (let ((operations nil))
+          (eval '(defun sample-show () "Show." (declare (operation sample)) t) t))
         (should (= scheduled 1))
         (romacs-mcp--tell-tools-changed)
         (should (equal sent (list (cons peer "notifications/tools/list_changed"))))))))

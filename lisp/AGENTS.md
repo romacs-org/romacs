@@ -28,7 +28,8 @@ Keep the root free of .el files. Keep library names stable when moving files.
   `tools/lisp-upstream port`. Port what Romacs or its packages need.
 
 ## Contracts
-
+- Put `;;;###autoload` directly above a defun with `(declare (operation SUBJECT (ARG TYPE)...))`.
+  Its first paragraph is tool help. Keep prompts and selection in `interactive`. See `lisp/elisp/operation.el`.
 - For a new view or reader see “The UI language” in `doc/ui.org`.
 - Give public definitions and commands in Romacs Lisp accurate docstrings.
   Declare a function only when its library is not loaded. Name the defining

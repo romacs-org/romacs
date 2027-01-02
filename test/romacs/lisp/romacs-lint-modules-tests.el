@@ -11,6 +11,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-lint)
+(require 'romacs-lint-snippet)
 
 (defconst romacs-lint-modules-tests--cookie ";;; x.el --- x  -*- lexical-binding: t -*-")
 
@@ -47,6 +48,45 @@ return ((PATH . FINDINGS)...), each finding \"LINE LEVEL: TEXT\"."
                           (mapcar (lambda (finding) (format "%d %s: %s" (nth 0 finding) (nth 1 finding) (nth 2 finding)))
                                   (cdr result))))
                   (romacs-lint-files (mapcar (lambda (entry) (expand-file-name (car entry) root)) files))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-lint-modules-tests-action-already-owned-by-another-file ()
+  (let* ((root (make-temp-file "romacs-actions-" t)) (romacs-lint-root nil)
+         (first (list "lisp/agents/romacs-a.el" romacs-lint-modules-tests--cookie
+                      "(defvar romacs-shelf--state nil \"Shelf state.\")"
+                      ";;;###autoload"
+                      "(defun one-show () \"Show.\" (declare (operation shelf)) t)"
+                      "(defun romacs-shelf-poll (item) \"Read ITEM.\" item)"))
+         (other (list "lisp/org/outline.el" romacs-lint-modules-tests--cookie
+                      "(defvar romacs-shelf--state)"
+                      "(setq romacs-shelf--state 1)"
+                      ";;;###autoload"
+                      "(cl-defun two-view () \"View.\""
+                      "  (declare (operation shelf :name show :wait (romacs-shelf-poll romacs-shelf-stpo))) t)")))
+    (unwind-protect
+        (progn
+          (romacs-lint-modules-tests--write-tree root (list first other))
+          (let ((romacs-lint-modules-nodes-file (expand-file-name "nodes.eld" root)))
+            (romacs-lint-modules-write-nodes root romacs-lint-modules-nodes-file)
+            (should (seq-some (lambda (hit) (string-search "operation-duplicate" (caddr hit)))
+                              (romacs-lint-file (expand-file-name (car first) root)))))
+          (let ((issues (romacs-lint-file (expand-file-name (car other) root))))
+            (should (= (length issues) 2))
+            (should (seq-some (lambda (issue) (string-search "romacs-shelf-stpo" (caddr issue))) issues))
+            (should-not (seq-some (lambda (issue) (string-search "romacs-shelf-poll" (caddr issue))) issues))
+            (should (seq-some (lambda (issue)
+                                (and (eq (cadr issue) 'error)
+                                     (cl-every (lambda (part) (string-search part (caddr issue)))
+                                               '("one-show" "two-view" "shelf" "show"))))
+                              issues)))
+          (cl-flet ((source (entry) (list (cons (car entry) (string-join (cdr entry) "\n")))))
+            (let ((draft (romacs-lint-sources (source other) (source first))))
+              (should (equal (mapcar (lambda (hit) (plist-get hit :symbol))
+                                     (seq-filter (lambda (hit) (equal (plist-get hit :rule) "operation-wait"))
+                                                 (plist-get draft :findings)))
+                             '("romacs-shelf-stpo")))
+              (should (seq-some (lambda (hit) (equal (plist-get hit :rule) "operation-duplicate"))
+                                (plist-get draft :findings))))))
       (delete-directory root t))))
 
 (ert-deftest romacs-lint-modules-tests-own-docstrings ()

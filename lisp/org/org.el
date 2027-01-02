@@ -16754,7 +16754,7 @@ a HTML file."
 	     image-input-file image-converter image-output-type err-msg log-buf
 	     `((?D . ,(shell-quote-argument (format "%s" dpi)))
 	       (?S . ,(shell-quote-argument (format "%s" (/ dpi 140.0))))))))
-      (copy-file image-output-file tofile 'replace)
+      (org-with-output tofile (copy-file image-output-file tofile 'replace))
       (dolist (e post-clean)
 	(when (file-exists-p (concat texfilebase e))
 	  (delete-file (concat texfilebase e))))

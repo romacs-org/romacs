@@ -9,7 +9,7 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-codex)
-  (require 'romacs-agent-complete-skills))
+  (require 'romacs-agent-complete))
 
 (ert-deftest romacs-agent-complete-skills-probes-once-and-keeps-models-separate ()
   (let* ((root (make-temp-file "romacs-skills-" t))

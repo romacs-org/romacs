@@ -290,7 +290,7 @@ Pass PARAMS through to `orgtbl-to-generic' when exporting TABLE."
   (require 'ox-org)
   (require 'ox-ascii)
   (declare-function org-export-create-backend "ox")
-  (with-temp-file data-file
+  (with-temp-buffer
     (insert (let ((org-babel-gnuplot-timestamp-fmt
 		   (or (plist-get params :timefmt) "%Y-%m-%d-%H:%M:%S"))
                   ;; Create custom limited backend that will disable
@@ -316,7 +316,8 @@ Pass PARAMS through to `orgtbl-to-generic' when exporting TABLE."
                    :raw t
                    :with-special-rows nil
                    :backend ,ob-gnuplot-data)
-		params)))))
+		params))))
+    (org-output-write-buffer data-file 0))
   data-file)
 
 (provide 'ob-gnuplot)

@@ -34,7 +34,7 @@ failed, or `passed'."
 
 (defun romacs-mail-wire-tests--drop (wire)
   "Have WIRE's process end, and Mail see that."
-  (delete-process (romacs-agent-rpc-process (romacs-mail--conn-rpc (romacs-mail-wire-test-conn wire))))
+  (delete-process (romacs-rpc-process (romacs-mail--conn-rpc (romacs-mail-wire-test-conn wire))))
   (with-timeout (3) (while romacs-mail--conn (accept-process-output nil 0.01)))
   (should-not romacs-mail--conn))
 
@@ -117,7 +117,7 @@ failed, or `passed'."
      nil
      (lambda (wire)
        (cl-flet ((ask (method &optional query)
-                   (romacs-mail-request method (romacs-agent-rpc-object "query" query)
+                   (romacs-mail-request method (romacs-rpc-object "query" query)
                                         (lambda (result err)
                                           (should-not err)
                                           (push (if query (gethash "args" result) method) came)))))

@@ -12,7 +12,7 @@
 (require 'subr-x)
 (require 'romacs-agent-research)
 (require 'romacs-agent-research-org)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-view-keys)
 (require 'romacs-list)
 
@@ -305,7 +305,7 @@
       (when (or (string-blank-p text) (string-blank-p evidence))
         (user-error "Both entry and evidence are required"))
       (let ((request (romacs-agent-research-view--record-request
-                      draft kind text evidence id #'romacs-agent--uuid)))
+                      draft kind text evidence id #'romacs-rpc-uuid)))
         (setq romacs-agent-research-view--draft request)
         (romacs-agent-research-view--request request)))))
 

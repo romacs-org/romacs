@@ -113,7 +113,7 @@ impl<'a> Seen<'a> {
             Object::String(s) | Object::RawString(s) => Seen::Text { bytes: s.bytes().len(), properties: !s.properties.is_empty() },
             Object::Bignum(_) | Object::Bytes(..) | Object::BoolVector(_) => Seen::Memory(data::payload_bytes(object)),
             Object::HashTable(t) => Seen::Table(t),
-            Object::Sqlite(_) | Object::Backing(_) | Object::FileChunks(_) => Seen::Inert,
+            Object::DocumentEdition(_) | Object::Sqlite(_) | Object::Backing(_) | Object::FileChunks(_) => Seen::Inert,
             Object::Finalizer(function) | Object::SymbolWithPos(function, _) => Seen::Finalizer(*function),
             Object::Buffer(_) | Object::ByteBuffer(_) => Seen::Buffer,
             // Each kind is named, so a new one is classified before it compiles.

@@ -268,6 +268,11 @@ impl Leaf<'_> {
         }
     }
 
+    fn sqlite_step_error(&mut self, statement: &Statement, code: i32) -> Fault {
+        let message = self.sqlite_string(&statement.connection().errmsg());
+        self.sqlite_signal(locked(code), message)
+    }
+
     pub(crate) fn sqlite_execute(&mut self, db: Value, query: Value, values: Value) -> Out {
         let mut statement = self.sqlite_prepare(db, query, values, Command::Execute)?;
         let probe = self.native_stop();
@@ -279,15 +284,15 @@ impl Leaf<'_> {
             Ok(())
         })?;
         let end = self.sqlite_outcome(end)?;
-        if !rows.is_empty() { return Ok(self.list(&rows)); }
+        // A read keeps delivered rows. RETURNING yields tentative rows
+        // before the final step commits the write.
+        if !rows.is_empty() && (statement.readonly() || matches!(end, Step::Done)) {
+            return Ok(self.list(&rows));
+        }
         match end {
             Step::Done => Value::integer(statement.connection().changes()).map_err(Fault::Error),
             Step::Row | Step::Stopped => unreachable!("all rows visited and stop delivered"),
-            Step::Error(code) => {
-                let message = statement.connection().errmsg();
-                let message = self.sqlite_string(&message);
-                Err(self.sqlite_signal(locked(code), message))
-            }
+            Step::Error(code) => Err(self.sqlite_step_error(&statement, code)),
         }
     }
 
@@ -300,17 +305,18 @@ impl Leaf<'_> {
         }
         let mut rows = vec![];
         let probe = self.native_stop();
-        // A step that fails ends the rows, as in GNU. Polled between rows
-        // only when it writes nothing: a writing statement's quit comes only
-        // through its steps, as `sqlite_execute`'s does.
-        let polled = statement.readonly();
+        // Poll between rows only for a read. A write must quit in its step.
+        let readonly = statement.readonly();
         let mut steps = super::quit_poll::Steps::default();
         let end = statement.visit_rows(&probe, |statement| {
-            if polled && steps.tick() { self.native_poll()?; }
+            if readonly && steps.tick() { self.native_poll()?; }
             rows.push(self.sqlite_row(statement)?);
             Ok(())
         })?;
-        self.sqlite_outcome(end)?;
+        // As in sqlite_execute, only a write needs to confirm its rows.
+        if let Step::Error(code) = self.sqlite_outcome(end)? && !readonly && !rows.is_empty() {
+            return Err(self.sqlite_step_error(&statement, code));
+        }
         let rows = self.list(&rows);
         if return_type == self.intern("full") {
             let columns = self.sqlite_column_names(&mut statement);

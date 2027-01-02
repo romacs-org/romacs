@@ -238,6 +238,8 @@ impl StartingApp {
 
 pub(super) fn run(event_loop: EventLoop, mut app: RenderApp, end: SessionEnd) -> ! {
     event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+    app.documents.wake_with(move || proxy.wake_up());
     // A server can already be evaluating client requests with no
     // primary window. Its first GPU is not the start of its session.
     let server = app.comms.keep_alive_without_frames;

@@ -126,7 +126,7 @@ its lines their meaning, in Lisp.
   - /Editor tools/, which need a live editor:
     - =romacs_eval=, =_observe=, =_buffer_*=, =_file_write=, =_visit=;
     - =_send_keys=, =_wait_idle=, =_option_*=, =_restart*=;
-    - =_dev_check=, =_dev_guide=, =_companion_*=;
+    - =_dev_check=, =_dev_guide=;
     - =library=, =document_*=, =gnosis_*=.
 
 ** Library sources
@@ -144,9 +144,10 @@ alone may stop working if a new item moves. For a specific page, write
 inserts the page of an open document. Gnosis shows the citing notes and
 themata in the Library preview when its database is open.
 
-Use =get= or =open= with an =id= or =path=. Only =open= visits the item.
-Use =add= with =path=, =title= and =type=, then =tag= with arrays =add= and
-=remove= to change personal tags. Folder tags belong to the scanner.
+For =get=, =open= and =tag=, pass the item ID or path in =id=. Only
+=open= visits the item. Use =add= with =path= and =title=. The =type=
+is optional. To change personal tags, use =tag= with an =add= array,
+a =remove= array or both. Folder tags belong to the scanner.
 
 ** Scheduled prompts
 Call =romacs_task_schedule= from the dedicated chat with
@@ -998,8 +999,9 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   the client allows two extra intervals even without visible progress
   (60 s total).  A full 1 MiB page needs about 17 KB/s.  Including the
   wait before sending the ping, detecting a dead URL link can take about
-  80 s instead of 40 s on a silent stream.  The check is a request any service
-  answers at once; =agents/ping=, an unknown method, is refused at once.  ssh's
+  80 s instead of 40 s on a silent stream.  The check is =agents/ping=, which
+  returns ={}= at once (older services that lack it refuse it with =-32601=,
+  which also proves liveness).  ssh's
   =RemoteCommand= is set to none, so a host's configuration cannot
   replace the relay; a master's socket name with a space or a =%= is
   no master.

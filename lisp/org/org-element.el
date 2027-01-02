@@ -557,7 +557,7 @@ past the brackets."
   "List of variable symbols holding cache state.")
 
 (defconst org-element-ignored-local-variables
-  `( org-font-lock-keywords
+  `( org-font-lock-keywords org-display--active
      ,@org-element--cache-variables)
   "List of variables not copied through upon Org buffer duplication.
 Export process and parsing in `org-element-parse-secondary-string'
@@ -571,7 +571,7 @@ ignored.")
      &key
      copy-unreadable drop-visibility drop-narrowing
      drop-contents drop-text-properties drop-locals)
-  "Generate a function duplicating BUFFER.
+  "Collect what duplicates BUFFER.
 
 The copy will preserve local variables, visibility, contents and
 narrowing of the original buffer.  If a region was active in
@@ -585,8 +585,8 @@ DROP-TEXT-PROPERTIES, or DROP-LOCALS are non-nil, do not preserve
 visibility, narrowing, contents, text properties of contents, or local
 variables correspondingly.
 
-The resulting function can be evaluated at a later time, from
-another buffer, effectively cloning the original buffer there.
+Return the arguments with which `org-element--restore-copy' clones the
+buffer in another one, later or in another process that reads them.
 
 The function assumes BUFFER's major mode is `org-mode'."
   (with-current-buffer buffer
@@ -637,38 +637,41 @@ The function assumes BUFFER's major mode is `org-mode'."
 			         (overlay-properties ov))
 			   ov-set))))
 	       ov-set))))
-      (lambda ()
-	(let ((inhibit-modification-hooks t))
-	  ;; Set major mode. Ignore `org-mode-hook' and other hooks as
-	  ;; they have been run already in BUFFER.
-          (unless (eq major-mode 'org-mode)
-            (delay-mode-hooks
-              (let ((org-inhibit-startup t)) (org-mode))))
-	  ;; Copy specific buffer local variables.
-	  (pcase-dolist (`(,var . ,val) varvals)
-	    (set (make-local-variable var) val))
-	  ;; Whole buffer contents when requested.
-          (when str
-            (let ((inhibit-read-only t))
-              (erase-buffer) (insert str)))
-          ;; Make org-element-cache not complain about changed buffer
-          ;; state.
-          (org-element-cache-reset nil 'no-persistence)
-	  ;; Narrowing.
-          (when narrowing
-	    (apply #'narrow-to-region narrowing))
-	  ;; Current position of point.
-	  (goto-char pos)
-	  ;; Overlays with invisible property.
-	  (pcase-dolist (`(,start ,end ,props) ols)
-            (let ((ov (make-overlay start end)))
-              (while props
-                (overlay-put ov (pop props) (pop props)))))
-          ;; Text property folds.
-          (unless drop-visibility (org-fold-core--update-buffer-folds))
-          ;; Never write the buffer copy to disk, despite
-          ;; `buffer-file-name' not being nil.
-          (setq write-contents-functions (list (lambda (&rest _) t))))))))
+      (list str varvals narrowing pos ols drop-visibility))))
+
+(defun org-element--restore-copy (str varvals narrowing pos ols drop-visibility)
+  "Make the current buffer the copy `org-element--generate-copy-script' took."
+  (let ((inhibit-modification-hooks t))
+    ;; Set major mode. Ignore `org-mode-hook' and other hooks as
+    ;; they have been run already in BUFFER.
+    (unless (eq major-mode 'org-mode)
+      (delay-mode-hooks
+        (let ((org-inhibit-startup t)) (org-mode))))
+    ;; Copy specific buffer local variables.
+    (pcase-dolist (`(,var . ,val) varvals)
+      (set (make-local-variable var) val))
+    ;; Whole buffer contents when requested.
+    (when str
+      (let ((inhibit-read-only t))
+        (erase-buffer) (insert str)))
+    ;; Make org-element-cache not complain about changed buffer
+    ;; state.
+    (org-element-cache-reset nil 'no-persistence)
+    ;; Narrowing.
+    (when narrowing
+      (apply #'narrow-to-region narrowing))
+    ;; Current position of point.
+    (goto-char pos)
+    ;; Overlays with invisible property.
+    (pcase-dolist (`(,start ,end ,props) ols)
+      (let ((ov (make-overlay start end)))
+        (while props
+          (overlay-put ov (pop props) (pop props)))))
+    ;; Text property folds.
+    (unless drop-visibility (org-fold-core--update-buffer-folds))
+    ;; Never write the buffer copy to disk, despite
+    ;; `buffer-file-name' not being nil.
+    (setq write-contents-functions (list (lambda (&rest _) t)))))
 
 (cl-defun org-element-copy-buffer (&key to-buffer drop-visibility
                                         drop-narrowing drop-contents
@@ -693,16 +696,16 @@ When optional key TO-BUFFER is non-nil, copy into BUFFER.
 
 Optional keys DROP-VISIBILITY, DROP-NARROWING, DROP-CONTENTS, and
 DROP-LOCALS are passed to `org-element--generate-copy-script'."
-  (let ((copy-buffer-fun (org-element--generate-copy-script
-                          (current-buffer)
-                          :copy-unreadable 'do-not-check
-                          :drop-visibility drop-visibility
-                          :drop-narrowing drop-narrowing
-                          :drop-contents drop-contents
-                          :drop-locals drop-locals))
+  (let ((copy-args (org-element--generate-copy-script
+                    (current-buffer)
+                    :copy-unreadable 'do-not-check
+                    :drop-visibility drop-visibility
+                    :drop-narrowing drop-narrowing
+                    :drop-contents drop-contents
+                    :drop-locals drop-locals))
 	(new-buf (or to-buffer (generate-new-buffer (buffer-name)))))
     (with-current-buffer new-buf
-      (funcall copy-buffer-fun)
+      (apply #'org-element--restore-copy copy-args)
       (set-buffer-modified-p nil))
     new-buf))
 

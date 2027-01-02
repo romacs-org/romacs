@@ -79,12 +79,17 @@ impl Vm {
     }
 
     /// The lock and unlock calls share one activation. Unbinding on
-    /// either return or escape releases its pipe, like a held cursor. So
-    /// does a borrowed write that waited for its buffer (`turn_claims.rs`).
+    /// either return or escape releases its pipe, like a held cursor.
     pub(crate) fn hold_output(&mut self, key: romacs_core::ClaimKey) {
         let depth = self.mutator_rest.output_claims.len();
         self.mutator_rest.output_claims.push(key);
         self.push_hold(Hold::Output, Value::expect_fixnum(depth), Value::NIL);
+    }
+
+    /// The next `Step::Call` is a claim scope: its return or escape ends the
+    /// claims made in it (`TurnClaims::leave_scope`).
+    pub(crate) fn hold_claim_scope(&mut self) {
+        if self.turn_claims.enter_scope() { self.push_hold(Hold::Claims, Value::NIL, Value::NIL); }
     }
 
     /// The anchors of the positions held in BUFFERS, by object index.
@@ -142,6 +147,10 @@ impl Vm {
         match hold {
             Hold::Cursor => if let Some(index) = payload.index_value() { self.map_cursors.close(index); },
             Hold::Output => if let Some(depth) = payload.index_value() { self.release_output_claim(depth); },
+            Hold::Claims => {
+                let own = self.owner_turns.owner.and_then(|buffer| self.buffer_claim(buffer));
+                self.turn_claims.leave_scope(own);
+            }
             Hold::Buffer => if self.live_buffer_value(payload) { self.set_buffer_cell(payload); },
             Hold::Excursion => if self.marker(payload).is_ok_and(|m| self.live_buffer_value(m.buffer)) {
                 self.restore_excursion_data(payload)?;

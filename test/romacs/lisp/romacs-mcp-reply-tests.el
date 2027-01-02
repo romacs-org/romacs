@@ -2,7 +2,6 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-mcp)
-(require 'romacs-mcp-companion)
 (require 'romacs-test-socket)
 
 (defvar romacs-mcp-test-reply-effect nil)
@@ -209,14 +208,13 @@ Return nil if the server closes the connection without replying."
   (let ((romacs-mcp-full-access t))
     (should (member "romacs_eval" (romacs-mcp-test--listed-names)))))
 
-(ert-deftest romacs-mcp-full-access-off-keeps-companion-tools ()
+(ert-deftest romacs-mcp-full-access-off-keeps-registered-tools ()
   (let ((romacs-mcp-tools (copy-sequence romacs-mcp-tools))
         (romacs-mcp-full-access nil))
-    (romacs-mcp-enable-companion-tools)
-    (dolist (name '("romacs_companion_claim" "romacs_companion_read"
-                    "romacs_companion_edit" "romacs_companion_receipt"
-                    "romacs_companion_undo" "romacs_companion_retire"))
-      (should (member name (romacs-mcp-test--listed-names))))
+    (romacs-mcp-register-tool
+     "romacs_fixture_read" "Non-eval fixture tool."
+     (romacs-mcp--schema nil nil) (lambda (_) (romacs-mcp--object "ok" t)))
+    (should (member "romacs_fixture_read" (romacs-mcp-test--listed-names)))
     (should-not (member "romacs_eval" (romacs-mcp-test--listed-names)))))
 
 (provide 'romacs-mcp-reply-tests)

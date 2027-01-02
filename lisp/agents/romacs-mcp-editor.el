@@ -170,7 +170,7 @@ end-exclusive.  A name plus tick is not an enduring buffer or mutation identity.
 ;;;###autoload
 (defun romacs-mcp-enable-editor-tools ()
   "Register two optional native observation tools without editor side effects.
-Preserve trusted owner eval and the separate companion claim/receipt authority."
+Preserve trusted owner eval."
   (interactive)
   (let* ((instance '("instance" . "string"))
          (list-schema (romacs-mcp--schema

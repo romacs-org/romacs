@@ -19,6 +19,7 @@ fn kill_emacs(cx; optional arg: Value, restart: Value) -> Next {
 fn installed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next { run_hook(cx, saved) }
 
 fn run_hook(cx: &mut Leaf<'_>, saved: &[Value]) -> Next {
+    crate::document_host::cancel_copies();
     let noninteractive = cx.intern("noninteractive");
     let batch = cx.variable_value(noninteractive)?.unwrap_or(Value::NIL) != Value::NIL;
     // A VM without subr.el has only the batch runner.

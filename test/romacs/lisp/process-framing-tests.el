@@ -5,8 +5,8 @@
 ;;; Commentary:
 ;; `set-process-framing' over real processes and sockets: what a framed
 ;; filter is called with, what an accepted connection takes from its
-;; server, what turning framing off gives back, and the agent protocol's
-;; connection (romacs-agent-rpc.el) on it.  The framer's byte cases
+;; server, what turning framing off gives back, and the RPC
+;; connection (romacs-rpc.el) on it.  The framer's byte cases
 ;; (partial frames, limits, UTF-8 and CRLF split across reads) are its
 ;; Rust tests (crates/romacs-vm/src/framing/tests.rs).
 

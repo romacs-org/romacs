@@ -122,15 +122,15 @@ its command line gives (`romacs-agent--claude-head')."
 (defun romacs-agent--claude-mcp-servers (session)
   "The mcpServers object of SESSION's mcp.json: Romacs's relay, then the
 `romacs-agent-extra-mcp-servers'."
-  (let ((servers (romacs-mcp--object
-                  "romacs" (romacs-mcp--object
+  (let ((servers (romacs-rpc-object
+                  "romacs" (romacs-rpc-object
                             "command" (romacs-agent--program "romacs-mcp")
                             "args" (vconcat (romacs-agent--relay-args session))
                             ;; Claude Code's own limit on a call, in ms: past
                             ;; the relay's, so the relay's answer is the one.
                             "timeout" (* 1000 (+ (truncate romacs-agent-reply-timeout) 15))))))
     (pcase-dolist (`(,name ,command ,args ,env) (romacs-agent--extra-mcp-servers session) servers)
-      (puthash name (apply #'romacs-mcp--object "command" command "args" (vconcat args)
+      (puthash name (apply #'romacs-rpc-object "command" command "args" (vconcat args)
                            (and env (list "env" (let ((object (make-hash-table :test #'equal)))
                                                   (pcase-dolist (`(,variable . ,value) env object)
                                                     (puthash variable value object))))))
@@ -143,7 +143,7 @@ RESUME is non-nil."
         (instance (romacs-agent--instance (romacs-agent-provider session) (romacs-agent-harness session))))
     (romacs-agent--keep-json
      (expand-file-name "mcp.json" dir)
-     (romacs-mcp--object "mcpServers" (romacs-agent--claude-mcp-servers session)))
+     (romacs-rpc-object "mcpServers" (romacs-agent--claude-mcp-servers session)))
     (append (romacs-agent--environment-words session)
             (list (format "MCP_TOOL_TIMEOUT=%d" (* 1000 (+ (truncate romacs-agent-reply-timeout) 15))))
             (list (plist-get instance :program) "-p" "--output-format" "stream-json"
@@ -168,9 +168,9 @@ RESUME is non-nil."
 
 (defun romacs-agent--claude-image (file)
   "FILE as a message's image content block."
-  (romacs-mcp--object
+  (romacs-rpc-object
    "type" "image"
-   "source" (romacs-mcp--object
+   "source" (romacs-rpc-object
              "type" "base64"
              "media_type" (romacs-agent-driver-image-mime file)
              "data" (romacs-agent-driver-image-base64 file))))
@@ -210,7 +210,7 @@ as LEADING when there is text before that invocation."
                      tail))))))
 
 (defun romacs-agent--claude-text-block (text)
-  (romacs-mcp--object "type" "text" "text" text))
+  (romacs-rpc-object "type" "text" "text" text))
 
 (defun romacs-agent--claude-content (text images dispatch)
   "Compose TEXT and captioned IMAGES with DISPATCH's command last."
@@ -230,9 +230,9 @@ as LEADING when there is text before that invocation."
          (mentions romacs-agent--message-skill-spans)
          (dispatch (romacs-agent--claude-dispatch text mentions))
          (content (romacs-agent--claude-content text images dispatch))
-         (msg (romacs-mcp--object
+         (msg (romacs-rpc-object
                "type" "user"
-               "message" (romacs-mcp--object "role" "user" "content" content))))
+               "message" (romacs-rpc-object "role" "user" "content" content))))
     (when (bound-and-true-p romacs-agent--message-uuid)
       (puthash "uuid" romacs-agent--message-uuid msg))
     msg))
@@ -366,12 +366,12 @@ EFFORT.  Neither can be cleared in a live harness: `restart' then."
         (append (unless (equal model (plist-get now :model))
                   (list (request "set_model" "model" model)))
                 (unless (equal effort (plist-get now :effort))
-                  (list (request "apply_flag_settings" "settings" (romacs-mcp--object "effortLevel" effort)))))))))
+                  (list (request "apply_flag_settings" "settings" (romacs-rpc-object "effortLevel" effort)))))))))
 
 ;;; Romacs on Claude Code's own hooks
 
 (defconst romacs-agent--claude-hooks
-  (romacs-mcp--object "PreToolUse" (vector (romacs-mcp--object "matcher" "Edit|Write|MultiEdit"
+  (romacs-rpc-object "PreToolUse" (vector (romacs-rpc-object "matcher" "Edit|Write|MultiEdit"
                                                                "hookCallbackIds" ["romacs-gate"])))
   "The hooks Romacs takes on each run: Claude Code tells it of every
 edit before writing it (`romacs-agent-gate-check').")
@@ -406,9 +406,9 @@ else nothing to say.  Judged as it is written, on the file as it is then."
          (why (and (hash-table-p input) (equal (gethash "hook_event_name" input) "PreToolUse")
                    (romacs-agent-gate-check (gethash "tool_name" input) (gethash "tool_input" input)))))
     (if why
-        (romacs-mcp--object "hookSpecificOutput"
-                            (romacs-mcp--object "hookEventName" "PreToolUse" "additionalContext" why))
-      (romacs-mcp--object))))
+        (romacs-rpc-object "hookSpecificOutput"
+                            (romacs-rpc-object "hookEventName" "PreToolUse" "additionalContext" why))
+      (romacs-rpc-object))))
 
 (defun romacs-agent--claude-reply (_session owed)
   "The line OWED asks for, written live only: (:hook ID REQUEST), the
@@ -416,12 +416,12 @@ answer to a hook; (:elicitation ID), an unsupported form; (:line ID MODE),
 a switch to permission mode MODE."
   (pcase (car owed)
     (:elicitation
-     (romacs-mcp--object "type" "control_response"
-                         "response" (romacs-mcp--object "subtype" "error" "request_id" (cadr owed)
+     (romacs-rpc-object "type" "control_response"
+                         "response" (romacs-rpc-object "subtype" "error" "request_id" (cadr owed)
                                                         "error" "Romacs does not support MCP elicitation in Claude Code")))
     (:line (romacs-agent--claude-request (cadr owed) "set_permission_mode" "mode" (nth 2 owed)))
-    (_ (romacs-mcp--object "type" "control_response"
-                           "response" (romacs-mcp--object "subtype" "success" "request_id" (cadr owed)
+    (_ (romacs-rpc-object "type" "control_response"
+                           "response" (romacs-rpc-object "subtype" "success" "request_id" (cadr owed)
                                                           "response" (romacs-agent--claude-hook (nth 2 owed)))))))
 
 (defun romacs-agent--claude-held-messages (session)
@@ -491,30 +491,30 @@ session: what Claude Code suggests, kept to the session, else its tool."
                              (puthash "destination" "session" update)
                              update))
                          suggestions))
-      (vector (romacs-mcp--object "type" "addRules" "behavior" "allow" "destination" "session"
-                                  "rules" (vector (romacs-mcp--object "toolName" (gethash "tool_name" request))))))))
+      (vector (romacs-rpc-object "type" "addRules" "behavior" "allow" "destination" "session"
+                                  "rules" (vector (romacs-rpc-object "toolName" (gethash "tool_name" request))))))))
 
 (defun romacs-agent--claude-respond (session request-id allow message)
   "The control_response answering approval REQUEST-ID: denied with MESSAGE
 when ALLOW is nil, else allowed (`romacs-agent-respond'): with the user's
 answers in its input, and for the session when asked."
   (let* ((request (gethash request-id (romacs-agent-approvals session)))
-         (input (copy-hash-table (or (gethash "input" request) (romacs-mcp--object))))
+         (input (copy-hash-table (or (gethash "input" request) (romacs-rpc-object))))
          (answers (and (consp allow) (plist-get allow :answers))))
     (when answers
-      (puthash "answers" (let ((object (romacs-mcp--object)))
+      (puthash "answers" (let ((object (romacs-rpc-object)))
                            (dolist (answer answers object) (puthash (car answer) (cdr answer) object)))
                input))
-    (romacs-mcp--object
+    (romacs-rpc-object
      "type" "control_response"
-     "response" (romacs-mcp--object
+     "response" (romacs-rpc-object
                  "subtype" "success" "request_id" request-id
                  "response" (cond ((null allow)
-                                   (romacs-mcp--object "behavior" "deny" "message" (or message "Denied by the user")))
+                                   (romacs-rpc-object "behavior" "deny" "message" (or message "Denied by the user")))
                                   ((and (consp allow) (plist-get allow :always))
-                                   (romacs-mcp--object "behavior" "allow" "updatedInput" input
+                                   (romacs-rpc-object "behavior" "allow" "updatedInput" input
                                                        "updatedPermissions" (romacs-agent--claude-session-rules request)))
-                                  (t (romacs-mcp--object "behavior" "allow" "updatedInput" input)))))))
+                                  (t (romacs-rpc-object "behavior" "allow" "updatedInput" input)))))))
 
 (defun romacs-agent--claude-conversation-files (home session)
   "The files under HOME, relative to it, that hold SESSION's Claude Code
@@ -560,10 +560,6 @@ name is longer than Claude Code keeps."
              (romacs-agent-claude-history--find home id (romacs-agent-cwd session)))
         (romacs-agent-claude-history--file home id (romacs-agent-cwd session)))))
 
-(defun romacs-agent--claude-mode-kind (mode)
-  "Claude Code's permission MODE among every harness's (`romacs-agent-mode-kind')."
-  (romacs-agent-driver-mode-kind romacs-agent--claude-modes mode))
-
 (romacs-agent-define-harness 'claude
   :display "Claude Code" :icon 'claude :t3-driver "claudeAgent"
   :skills-probe #'romacs-agent--claude-skills-probe :skill-commands t
@@ -571,7 +567,6 @@ name is longer than Claude Code keeps."
   :program-option 'romacs-agent-claude-program :arguments-option 'romacs-agent-claude-arguments
   :slash-commands t
   :idle-compact-prompt "/compact"
-  :mode-kind #'romacs-agent--claude-mode-kind
   :modes romacs-agent--claude-modes
   :set-mode #'romacs-agent--claude-set-mode
   ;; What Claude Code sets for the commands it runs (a parent session's).

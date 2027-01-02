@@ -36,7 +36,7 @@
 (defun romacs-mail-search-slot--release (slot)
   "Have the daemon that keeps rows in SLOT, or nil, drop them."
   (when (and slot (eq (car slot) romacs-mail--conn) (romacs-mail-connected-p) (romacs-mail-find-capable-p "release"))
-    (romacs-mail-request "release" (romacs-agent-rpc-object "search" (cdr slot)))))
+    (romacs-mail-request "release" (romacs-rpc-object "search" (cdr slot)))))
 
 (defun romacs-mail-search-slot-set (slot)
   "Have this list own SLOT, or none if nil, and no more what it had."

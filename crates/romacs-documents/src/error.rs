@@ -13,6 +13,8 @@ pub enum Error {
     NeedsPassword,
     /// No open document has this id: never opened, or closed.
     NotOpen(DocId),
+    /// The public file no longer holds the edition this document was opened as.
+    Changed,
     /// The page is not in 1..=pages.
     PageOutOfRange { page: u32, pages: u32 },
     /// A render was asked for zero pixels, or the page has no area.
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
             Error::MuPdf(message) => write!(f, "MuPDF: {message}"),
             Error::NeedsPassword => f.write_str("the document needs a password"),
             Error::NotOpen(DocId(id)) => write!(f, "document {id} is not open"),
+            Error::Changed => f.write_str("the document changed on disk, press g to reload"),
             Error::PageOutOfRange { page, pages } => {
                 write!(f, "page {page} is not in 1..={pages}")
             }

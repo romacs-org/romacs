@@ -20,6 +20,10 @@ const PAGE_TWO: &str = "BT /F1 24 Tf 72 700 Td (Target page) Tj ET";
 const PAGE_THREE: &str =
     "BT /F1 12 Tf 20 300 Td (Small page) Tj ET BT /F1 10 Tf 0 1 -1 0 250 100 Tm (Deep palmar arch) Tj ET";
 
+fn stream(body: &str) -> String {
+    format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len())
+}
+
 fn objects() -> Vec<String> {
     let page = |contents: u32, media: &str, extra: &str| {
         format!(
@@ -27,7 +31,6 @@ fn objects() -> Vec<String> {
              /Resources << /Font << /F1 6 0 R >> >> /Contents {contents} 0 R {extra}>>"
         )
     };
-    let stream = |body: &str| format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len());
     vec![
         "<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R \
          /PageLabels << /Nums [0 << /S /r >> 1 << /S /D >>] >> >>"
@@ -57,9 +60,13 @@ fn objects() -> Vec<String> {
 
 /// The objects as a PDF file, with the cross-reference table computed.
 fn pdf_bytes() -> Vec<u8> {
+    encode_pdf(&objects())
+}
+
+fn encode_pdf(objects: &[String]) -> Vec<u8> {
     let mut out = String::from("%PDF-1.4\n");
     let mut offsets = Vec::new();
-    for (index, object) in objects().iter().enumerate() {
+    for (index, object) in objects.iter().enumerate() {
         offsets.push(out.len());
         let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index + 1);
     }
@@ -87,6 +94,10 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+fn private_engine(workers: usize) -> Engine {
+    Engine::with_cache(workers, Some(scratch("cache")))
+}
+
 fn fixture(name: &str) -> PathBuf {
     let path = scratch(name).join("fixture.pdf");
     std::fs::write(&path, pdf_bytes()).expect("write fixture");
@@ -94,7 +105,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn open(engine: &Engine, path: &Path) -> DocId {
-    engine.open(path, None).expect("open fixture").id
+    engine.lease(path, None).expect("open fixture").info().id
 }
 
 fn render_now(engine: &Engine, job: RenderJob) -> Result<Pixels, Error> {
@@ -118,10 +129,11 @@ fn job(doc: DocId, page: u32, width: u32, priority: Priority) -> RenderJob {
 fn open_reports_pages_and_reuses_the_id() {
     let engine = Engine::with_workers(2);
     let path = fixture("open");
-    let info = engine.open(&path, None).expect("open");
+    let held = engine.lease(&path, None).expect("open");
+    let info = held.info();
     assert_eq!(info.pages, 3);
     assert_eq!(info.title, None);
-    assert_eq!(engine.open(&path, None).expect("again").id, info.id);
+    assert_eq!(engine.lease(&path, None).expect("again").info().id, info.id);
 }
 
 #[test]
@@ -159,6 +171,219 @@ fn text_and_words_come_in_reading_order() {
     let hello = words[0].rect;
     assert!(hello[0] >= 71.0 && hello[0] < 74.0, "{hello:?}");
     assert!(hello[1] > 60.0 && hello[3] < 100.0, "top-left origin: {hello:?}");
+}
+
+/// Hand-built analogue of the Noto Serif IPA sample. A `ToUnicode` map
+/// supplies the text, with ten-point letters and zero-advance marks.
+/// The surrounding x's make a whole-word highlight fail.
+fn grapheme_page(engine: &Engine, name: &str) -> DocId {
+    let mut pdf = objects();
+    pdf[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 16 0 R \
+              /FirstChar 65 /LastChar 76 /Widths [500 500 0 500 0 500 0 500 500 500 500 500] >>".into();
+    pdf[6] = stream("BT /F1 20 Tf 50 700 Td (ABCADEABCAFGHAIJEKJLBCDEA) Tj ET");
+    pdf.push(stream("begincmap
+1 begincodespacerange <00> <FF> endcodespacerange
+12 beginbfchar
+<41> <0078> <42> <006E> <43> <0329> <44> <0071> <45> <0301> <46> <0074>
+<47> <0361> <48> <0283> <49> <03BB> <4A> <03BF> <4B> <03B3> <4C> <03C2>
+endbfchar
+endcmap"));
+    let path = scratch(name).join("marks.pdf");
+    std::fs::write(&path, encode_pdf(&pdf)).expect("write fixture");
+    let doc = open(engine, &path);
+    assert_eq!(engine.text(doc, 1).expect("text").trim(), "xn̩xq́xn̩xt͡ʃxλο\u{301}γοςn̩q́x");
+    doc
+}
+
+#[test]
+fn dragging_either_way_copies_the_whole_grapheme() {
+    let engine = Engine::with_workers(2);
+    let doc = grapheme_page(&engine, "drag");
+    let drag = |x: f32| {
+        let a = (x + 1., 85.);
+        let b = (x + 9., 85.);
+        [engine.select(doc, 1, a, b), engine.select(doc, 1, b, a)]
+            .map(|s| s.expect("select").text)
+    };
+    assert_eq!([drag(60.), drag(80.)], [["n̩", "n̩"], ["q́", "q́"]]);
+}
+
+fn hit_edges(name: &str, needles: &[&str]) -> Vec<Vec<(f32, f32)>> {
+    let engine = Engine::with_workers(2);
+    let doc = grapheme_page(&engine, name);
+    needles.iter().map(|needle| {
+        engine.search(doc, 1, needle).expect("search").iter().map(|hit| {
+            assert_eq!(hit.len(), 1);
+            let [left, top, right, bottom] = hit[0];
+            assert!(top < bottom);
+            (left, right)
+        }).collect()
+    }).collect()
+}
+
+#[test]
+fn repeated_hits_cover_each_grapheme_without_its_neighbors() {
+    let hits = hit_edges("repeated", &["n̩", "q́", "q", "X"]);
+    assert_eq!(hits[0], [(60., 70.), (100., 110.), (200., 210.)]);
+    assert_eq!(hits[1], [(80., 90.), (210., 220.)]);
+    assert_eq!(hits[2], hits[1]);
+    assert_eq!(hits[3], [(50., 60.), (70., 80.), (90., 100.), (110., 120.), (140., 150.), (220., 230.)]);
+}
+
+#[test]
+fn tied_phone_hit_covers_both_phones() {
+    let hits = hit_edges("tied", &["t͡ʃ", "ʃ", "tʃ"]);
+    assert_eq!(hits[0], [(120., 140.)]);
+    assert_eq!(hits[1], [(130., 140.)]);
+    assert!(hits[2].is_empty());
+}
+
+#[test]
+fn greek_hit_keeps_the_accent_and_matches_final_sigma() {
+    let hits = hit_edges("greek", &["ΌΓΟΣ", "ο\u{301}γοσ", "ογος"]);
+    assert_eq!(hits[0], [(160., 200.)]);
+    assert_eq!(hits[1], hits[0]);
+    assert!(hits[2].is_empty());
+}
+
+/// Hand-set reductions of the reviewer's IPA and RTL examples. The widths
+/// and `ToUnicode` map give us ten-point letters and independently positioned
+/// marks without embedding fonts or requiring a typesetter.
+fn sample_pdf(body: &str, turn: bool) -> Vec<u8> {
+    let mut pdf = objects();
+    let rotation = if turn { 90 } else { 0 };
+    pdf[2] = pdf[2].replace("/F1 6 0 R", "/F1 6 0 R /F2 17 0 R")
+        .replace("/MediaBox", &format!("/Rotate {rotation} /MediaBox"));
+    pdf[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 16 0 R \
+        /FirstChar 65 /LastChar 82 /Widths [500 0 500 0 500 500 500 0 500 0 500 500 500 0 500 0 500 500] >>".into();
+    pdf[6] = stream(&format!("BT /F1 20 Tf 60 700 Td {body} ET"));
+    pdf.push(stream("begincmap
+1 begincodespacerange <00> <FF> endcodespacerange
+18 beginbfchar
+<41> <006E> <42> <0329> <43> <0071> <44> <0301> <45> <0254> <46> <00E9>
+<47> <05D1> <48> <05B0> <49> <05E8> <4A> <05B5> <4B> <05D0> <4C> <05E9>
+<4D> <0633> <4E> <0652> <4F> <0628> <50> <0650> <51> <0078> <52> <D800>
+endbfchar
+endcmap"));
+    pdf.push(pdf[5].replace("Helvetica", "Times-Roman"));
+    encode_pdf(&pdf)
+}
+
+fn sample_hits(name: &str, body: &str, turn: bool, needle: &str) -> Vec<Vec<romacs_documents::Rect>> {
+    let path = scratch(name).join("sample.pdf");
+    std::fs::write(&path, sample_pdf(body, turn)).expect("write fixture");
+    let engine = Engine::with_workers(1);
+    let doc = open(&engine, &path);
+    engine.search(doc, 1, needle).expect("search")
+}
+
+fn search_sample(name: &str, body: &str, turn: bool, needle: &str) -> Vec<(f32, f32)> {
+    sample_hits(name, body, turn, needle).iter().map(|hit| {
+        assert_eq!(hit.len(), 1);
+        let [x, y, right, bottom] = hit[0];
+        assert!(x < right && y < bottom);
+        if turn { (y, bottom) } else { (x, right) }
+    }).collect()
+}
+
+#[test]
+fn a_surrogate_keeps_its_slot_before_a_marked_hit() {
+    // R maps to the unpaired surrogate D800, which has no Rust char.
+    assert_eq!(search_sample("surrogate", "(QRQCDQ) Tj", false, "q́"), [(90., 100.)]);
+}
+
+#[test]
+fn a_search_cluster_stops_before_a_mark_on_the_next_line() {
+    let body = "(ABQ) Tj 0 -40 Td (DC) Tj";
+    assert_eq!(search_sample("line-mark", body, false, "x"), [(70., 80.)]);
+}
+
+#[test]
+fn letter_spacing_keeps_a_marked_word_in_one_box() {
+    // Ten-point letters with two points of extra advance between clusters.
+    let body = "(CD) Tj 12 0 Td (Q) Tj 12 0 Td (Q) Tj";
+    for (name, turn) in [("spaced", false), ("spaced-turned", true)] {
+        assert_eq!(search_sample(name, body, turn, "q́xx"), [(60., 94.)]);
+    }
+}
+
+#[test]
+fn a_marked_hit_skips_intervening_rtl_letters() {
+    // Visual order q́בראש, reading order q́שארב.
+    let hits = sample_hits("bidi", "(CDGIKL) Tj", false, "q́שא");
+    assert_eq!(hits.len(), 1);
+    let edges: Vec<_> = hits[0].iter().map(|r| (r[0], r[2])).collect();
+    assert_eq!(edges, [(60., 70.), (90., 110.)]);
+}
+
+/// A change to `add_quad` that merges tags would corrupt the matched indices,
+/// even on the first two ordinary letters. A font-size change separates
+/// the third letter in the original result.
+#[test]
+fn tagged_search_preserves_native_splits_for_unmarked_hits() {
+    let pdf = sample_pdf("(ABQQ) Tj /F2 8 Tf (Q) Tj", false);
+    let path = scratch("native-split").join("sample.pdf");
+    std::fs::write(&path, &pdf).expect("write fixture");
+    let page = mupdf::Document::from_bytes(&pdf, "application/pdf").expect("pdf")
+        .load_page(0).expect("page").to_text_page(mupdf::TextPageFlags::empty()).expect("text");
+    let native: Vec<_> = page.search("xxx").expect("native search").into_iter()
+        .map(|q| [q.ul.x, q.ul.y, q.lr.x, q.lr.y]).collect();
+    assert_eq!(native.len(), 2);
+    let engine = Engine::with_workers(1);
+    let hits = engine.search(open(&engine, &path), 1, "xxx").expect("search");
+    assert_eq!(hits, [native]);
+}
+
+#[test]
+fn doubled_accents_include_the_first_letter() {
+    assert_eq!(search_sample("double", "(EDED) Tj", false, "ɔ́ɔ́"), [(60., 80.)]);
+}
+
+#[test]
+fn rotated_adjacent_clusters_keep_both_bases() {
+    assert_eq!(search_sample("turned-q", "(CDCD) Tj", true, "q́q́"), [(60., 80.)]);
+}
+
+#[test]
+fn a_plain_hit_and_a_longer_hit_can_end_at_the_same_n() {
+    let body = "(ABA) Tj";
+    assert_eq!(search_sample("plain-n", body, false, "n"), [(60., 70.), (70., 80.)]);
+    assert_eq!(search_sample("long-n", body, false, "n̩n"), [(60., 80.)]);
+}
+
+#[test]
+fn marks_in_a_smaller_font_still_cover_both_bases() {
+    let body = "(A) Tj /F2 8 Tf (B) Tj /F1 20 Tf (A) Tj /F2 8 Tf (B) Tj";
+    assert_eq!(search_sample("small", body, false, "n̩n̩"), [(60., 80.)]);
+}
+
+#[test]
+fn a_decomposed_query_for_a_precomposed_letter_leaves_its_neighbor_alone() {
+    assert_eq!(search_sample("decomp", "(EDF) Tj", false, "e\u{301}"), [(70., 80.)]);
+}
+
+#[test]
+fn a_hebrew_letter_excludes_the_previous_vowel() {
+    let body = "(G) Tj 0 0 Td (H) Tj -10 0 Td (I) Tj 0 0 Td (J) Tj -10 0 Td (K) Tj -10 0 Td (L) Tj";
+    assert_eq!(search_sample("hebrew", body, false, "א"), [(40., 50.)]);
+}
+
+#[test]
+fn arabic_sukun_belongs_to_the_letter_on_its_right() {
+    let body = "(M) Tj 0 0 Td (N) Tj -10 0 Td (O) Tj 0 0 Td (P) Tj";
+    assert_eq!(search_sample("arabic", body, false, "سْ"), [(60., 70.)]);
+}
+
+#[test]
+fn an_isolated_mark_does_not_take_the_following_cluster() {
+    assert_eq!(search_sample("adjacent", "(ABAB) Tj", false, "n̩"), [(60., 70.), (70., 80.)]);
+}
+
+#[test]
+fn coincident_marks_identify_distinct_letters() {
+    let body = "(ABC) Tj 10 0 Td (D) Tj";
+    assert_eq!(search_sample("second-mark", body, false, "q́"), [(70., 80.)]);
+    assert_eq!(search_sample("first-mark", body, false, "n̩"), [(60., 70.)]);
 }
 
 #[test]
@@ -361,14 +586,15 @@ fn a_corrupt_or_missing_file_is_an_error() {
     let dir = scratch("corrupt");
     let garbage = dir.join("garbage.pdf");
     std::fs::write(&garbage, b"%PDF-1.4\nthis is not a document\x00\xff").expect("write");
-    assert!(engine.open(&garbage, None).is_err());
+    assert!(engine.lease(&garbage, None).is_err());
     let truncated = dir.join("truncated.pdf");
     std::fs::write(&truncated, &pdf_bytes()[..200]).expect("write");
-    if let Ok(info) = engine.open(&truncated, None) {
+    if let Ok(lease) = engine.lease(&truncated, None) {
+        let info = lease.info();
         let _ = engine.text(info.id, 1);
         let _ = render_now(&engine, job(info.id, 1, 50, Priority::Visible));
     }
-    assert!(engine.open(&dir.join("missing.pdf"), None).is_err());
+    assert!(engine.lease(&dir.join("missing.pdf"), None).is_err());
 }
 
 #[test]
@@ -382,10 +608,15 @@ fn an_encrypted_file_needs_its_password() {
         .set_user_password("secret")
         .set_owner_password("owner");
     pdf.save_with_options(locked.to_str().expect("utf-8"), options).expect("save");
-    let engine = Engine::with_workers(2);
-    assert_eq!(engine.open(&locked, None), Err(Error::NeedsPassword));
-    assert_eq!(engine.open(&locked, Some("wrong")), Err(Error::NeedsPassword));
-    let doc = engine.open(&locked, Some("secret")).expect("open").id;
+    let engine = private_engine(2);
+    assert_eq!(engine.lease(&locked, None).err(), Some(Error::NeedsPassword));
+    assert_eq!(engine.lease(&locked, Some("wrong")).err(), Some(Error::NeedsPassword));
+    let view = engine.view(&locked, Some("secret")).unwrap();
+    let (doc, copy) = (view.id(), view.file().to_path_buf());
+    drop(view);
+    assert!(matches!(engine.view(&locked, Some("wrong")), Err(Error::NeedsPassword)));
+    let again = engine.view(&locked, Some("secret")).unwrap();
+    assert_eq!((again.id(), again.file()), (doc, copy.as_path()));
     // Another worker opens its own handle with the same password.
     let texts: Vec<_> = (0..4).map(|_| engine.text(doc, 2)).collect();
     assert!(texts.iter().all(|text| text.as_ref().is_ok_and(|t| t.contains("Target"))));
@@ -399,7 +630,7 @@ struct Held {
 }
 
 fn held(name: &str) -> Held {
-    let engine = Engine::with_workers(1);
+    let engine = private_engine(1);
     let doc = open(&engine, &fixture(name));
     let (started, has_started) = channel();
     let (release, released): (Sender<()>, Receiver<()>) = channel();
@@ -493,7 +724,7 @@ fn churn(engine: &Engine, name: &str, count: usize) -> DocId {
 
 #[test]
 fn a_released_lease_stays_warm_until_many_others_follow_it() {
-    let engine = Engine::with_workers(2);
+    let engine = Engine::with_workers(1);
     let path = fixture("lease-warm");
     let first = engine.lease(&path, None).expect("lease").info().id;
     let again = engine.lease(&path, None).expect("lease again");
@@ -501,6 +732,7 @@ fn a_released_lease_stays_warm_until_many_others_follow_it() {
     assert_eq!(again.info().pages, 3);
     drop(again);
     let latest = churn(&engine, "lease-churn", 20);
+    engine.text(latest, 1).unwrap(); // the one worker reaps before it answers
     assert_eq!(engine.text(first, 1), Err(Error::NotOpen(first)));
     assert!(engine.text(latest, 1).expect("the latest stays open").contains("Hello"));
     let reopened = engine.lease(&path, None).expect("lease after eviction");
@@ -511,7 +743,8 @@ fn a_released_lease_stays_warm_until_many_others_follow_it() {
 fn a_held_lease_and_a_viewer_open_outlive_any_number_of_released_ones() {
     let engine = Engine::with_workers(2);
     let path = fixture("lease-viewed");
-    let viewed = engine.open(&path, None).expect("open").id;
+    let view = engine.lease(&path, None).expect("open");
+    let viewed = view.info().id;
     let held = engine.lease(&fixture("lease-held"), None).expect("lease");
     let asked = engine.lease(&path, None).expect("lease the viewed one");
     assert_eq!(asked.info().id, viewed);
@@ -519,17 +752,6 @@ fn a_held_lease_and_a_viewer_open_outlive_any_number_of_released_ones() {
     churn(&engine, "lease-pressure", 20);
     assert!(engine.text(viewed, 1).expect("viewed stays open").contains("Hello"));
     assert!(engine.text(held.info().id, 1).expect("held stays open").contains("Hello"));
-}
-
-#[test]
-fn a_file_rewritten_in_place_leases_afresh() {
-    let engine = Engine::with_workers(1);
-    let path = fixture("lease-rewritten");
-    let before = engine.lease(&path, None).expect("lease").info().id;
-    let mut bytes = pdf_bytes();
-    bytes.extend_from_slice(b"% rewritten\n");
-    std::fs::write(&path, bytes).expect("rewrite");
-    assert_ne!(engine.lease(&path, None).expect("lease again").info().id, before);
 }
 
 #[test]
@@ -551,3 +773,6 @@ fn search_pages_answers_each_page_and_a_cancel_withdraws_the_rest() {
     drain(&engine, doc);
     assert!(receiver.try_recv().is_err());
 }
+
+#[path = "engine/editions.rs"]
+mod editions;
