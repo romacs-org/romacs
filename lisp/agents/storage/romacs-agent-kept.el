@@ -17,6 +17,7 @@
 (require 'romacs-agent-ends)
 (require 'romacs-agent-index)
 (require 'romacs-agent-record)
+(require 'romacs-agent-sqlite)
 (require 'romacs-agent-events)
 
 (declare-function romacs--journal-run-note-at "crates/romacs-vm/src/prims/agent_log.rs" (path start end started))
@@ -322,7 +323,7 @@ prompt on (`romacs-agent--load-events-tail'), not from its first.")
 is more than `romacs-agent--events-tail-seqs' records in: one indexed
 query finds it.  Non-nil when handled."
   (when-let* (((romacs-agent-events-p session))
-              (from (romacs-agent-events-last-prompt session))
+              (from (romacs-agent-sqlite-last-prompt (romacs-agent-id session)))
               ((> from romacs-agent--events-tail-seqs)))
     (puthash session 0 romacs-agent--turns-partial)
     (when (and (hash-table-p manifest) (stringp (gethash "harness" manifest)))

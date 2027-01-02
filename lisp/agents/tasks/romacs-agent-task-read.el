@@ -30,6 +30,7 @@
 (require 'romacs-agent-summary)
 (require 'romacs-agent-handoff)
 (require 'romacs-agent-history-read)
+(require 'romacs-agent-sqlite)
 (require 'romacs-agent-events)
 
 ;;; Progress: what a task does now
@@ -197,10 +198,8 @@ MORE), MORE when the journal goes on above them; nil for no journal."
       (romacs-agent-history-close handle))))
 
 (defun romacs-agent-task-read--sqlite-records (session start end)
-  "SESSION's SQLite records from seq START to seq END, oldest first."
-  (let ((records nil))
-    (romacs-agent-events-read session (lambda (record) (push record records)) start end)
-    (nreverse records)))
+  "Return SESSION's SQLite records from seq START to seq END, oldest first."
+  (romacs-agent-sqlite-collect-events (romacs-agent-id session) start end))
 
 (defun romacs-agent-task-read--past (records end)
   "Journal RECORDS after the last whose seq is before END, SQLite's end:
