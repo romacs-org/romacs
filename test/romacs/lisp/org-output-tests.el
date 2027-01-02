@@ -209,14 +209,25 @@
            (find-file-hook
             (list (lambda () (when (equal buffer-file-name target) (switch-to-buffer draft))))))
       (unwind-protect
-          (save-window-excursion
+          (progn
             (with-current-buffer draft (insert "draft "))
-            (org-babel-tangle)
+            (save-window-excursion (org-babel-tangle))
             (should (buffer-live-p draft))
             (should (buffer-modified-p draft))
             (should (equal "draft old" (with-current-buffer draft (buffer-string))))
             (should (equal seen (list target "42\n")))
-            (should-not (find-buffer-visiting target)))
+            (should-not (find-buffer-visiting target))
+            ;; The same draft can become the target's visitor during the visit.
+            (let ((find-file-hook
+                   (list (lambda ()
+                           (let ((new (current-buffer)))
+                             (set-buffer draft)
+                             (set-visited-file-name target t t)
+                             (kill-buffer new))))))
+              (org-babel-tangle))
+            (should (eq draft (find-buffer-visiting target)))
+            (should (buffer-modified-p draft))
+            (should (equal "draft old" (with-current-buffer draft (buffer-string)))))
         (when (buffer-live-p draft)
           (with-current-buffer draft (set-buffer-modified-p nil))
           (kill-buffer draft))))))
@@ -246,6 +257,36 @@
             (kill-buffer visitor))))
       (should (equal "42\n" (org-output-tests-get "code.el")))
       (should-not asked))))
+
+(ert-deftest org-output-tangle-displayed-scratch-never-shadows-the-visitor ()
+  (dolist (literal '(nil t))
+    (org-output-tests-with
+      (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+      (org-output-tests-put "code.el" "old\n")
+      (let* ((visitor (find-file-noselect "code.el" nil literal))
+             (org-babel-pre-tangle-hook nil)
+             (shown nil)
+             (org-babel-post-tangle-hook
+              (list (lambda () (push (current-buffer) shown) (pop-to-buffer (current-buffer))))))
+        (unwind-protect
+            (save-window-excursion
+              (unless literal (with-current-buffer visitor (insert "draft ")))
+              (org-babel-tangle)
+              ;; Acknowledge the first write without giving up the draft.
+              (unless literal (with-current-buffer visitor (set-visited-file-modtime)))
+              (goto-char (point-min)) (search-forward "42") (replace-match "43")
+              (ert-with-message-capture messages
+                (org-babel-tangle)
+                (unless literal (should (string-search "Unsaved edits kept" messages))))
+              (should (= 2 (length shown)))
+              (should-not (seq-some #'buffer-live-p shown))
+              (should (eq visitor (find-buffer-visiting "code.el")))
+              (should (equal (if literal "43\n" "draft old\n")
+                             (with-current-buffer visitor (buffer-string)))))
+          (dolist (buffer (cons visitor shown))
+            (when (buffer-live-p buffer)
+              (with-current-buffer buffer (set-buffer-modified-p nil))
+              (kill-buffer buffer))))))))
 
 (ert-deftest org-output-tangle-keeps-literal-visits ()
   (org-output-tests-with

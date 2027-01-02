@@ -193,8 +193,8 @@ replace contents otherwise."
   (or (find-buffer-visiting file) (error "No buffer visiting %s after file hooks" file)))
 
 (defun org-babel--discard-tangle-buffer (buffer)
-  "Discard a BUFFER created for a tangle hook unless it is now on display."
-  (when (and (buffer-live-p buffer) (not (get-buffer-window buffer t)))
+  "Discard a BUFFER created for a tangle hook, including any unsaved changes."
+  (when (buffer-live-p buffer)
     (with-current-buffer buffer (set-buffer-modified-p nil))
     (kill-buffer buffer)))
 
