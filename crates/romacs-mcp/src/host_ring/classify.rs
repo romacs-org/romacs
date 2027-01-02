@@ -1,6 +1,11 @@
 //! Pure payload classification helpers for `host_ring`.
 
+use romacs_agent_log::wire;
 use serde_json::Value as Json;
+
+pub(super) use romacs_agent_log::wire::{
+    claude_block_ids, is_agy_prompt_reply, is_input_turn_start, rpc_id_prefix,
+};
 
 /// Parse output at most once. Mid-turn settings are retained for reattach
 /// even when no lifecycle event needs to be interpreted.
@@ -53,14 +58,6 @@ fn out_needs_parse(text: &str, idle: bool) -> bool {
         || text.contains("\"message_start\"")
 }
 
-pub(super) fn is_input_turn_start(payload: &Json) -> bool {
-    let kind = payload.get("type").and_then(Json::as_str);
-    let method = payload.get("method").and_then(Json::as_str);
-    kind == Some("user")
-        || matches!(method, Some("turn/start" | "session/prompt"))
-        || payload.get("prompt").is_some()
-}
-
 pub(super) fn is_claude_turn_start(harness: &str, kind: Option<&str>, payload: &Json, saw_init: bool) -> bool {
     if harness != "claude" {
         return false;
@@ -84,26 +81,6 @@ pub(super) fn is_claude_task_event(kind: Option<&str>, payload: &Json) -> bool {
         )
 }
 
-/// The ids Claude's message PAYLOAD gives in FIELD of its content blocks of KIND.
-pub(super) fn claude_block_ids<'a>(payload: &'a Json, kind: &'a str, field: &'a str) -> impl Iterator<Item = &'a str> {
-    payload
-        .pointer("/message/content")
-        .and_then(Json::as_array)
-        .into_iter()
-        .flatten()
-        .filter(move |block| block.get("type").and_then(Json::as_str) == Some(kind))
-        .filter_map(move |block| block.get(field)?.as_str())
-}
-
-pub(super) fn rpc_id_prefix(payload: &Json, prefix: &str) -> bool {
-    payload.get("id").and_then(Json::as_str).is_some_and(|s| s.starts_with(prefix))
-}
-
-pub(super) fn is_agy_prompt_reply(payload: &Json) -> bool {
-    payload.pointer("/result/stopReason").is_some()
-        || (payload.get("error").is_some() && rpc_id_prefix(payload, "session/prompt:"))
-}
-
 pub(super) fn is_codex_plan_offer(method: Option<&str>, payload: &Json) -> bool {
     method == Some("item/completed")
         && payload.pointer("/params/item/type").and_then(Json::as_str) == Some("plan")
@@ -111,13 +88,8 @@ pub(super) fn is_codex_plan_offer(method: Option<&str>, payload: &Json) -> bool 
 }
 
 pub(super) fn is_turn_end(kind: Option<&str>, method: Option<&str>, payload: &Json, in_turn: bool) -> bool {
-    kind == Some("result")
-        || matches!(kind, Some("turn.completed" | "turn.failed"))
-        || method == Some("turn/completed")
-        || (in_turn && payload.pointer("/result/stopReason").is_some())
-        || (in_turn
-            && payload.get("error").is_some()
-            && (rpc_id_prefix(payload, "turn/start:") || rpc_id_prefix(payload, "session/prompt:")))
+    wire::is_unconditional_turn_end(kind, method)
+        || (in_turn && (wire::is_agy_prompt_reply(payload) || wire::is_turn_start_error(payload)))
 }
 
 /// Claude repeats init on later turns. Only its first init belongs in

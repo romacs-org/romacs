@@ -12,6 +12,7 @@ use romacs_agent_log::{Budget, Direction, Error, Format, Item, Log, Page, SeamKi
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+mod journal;
 mod store;
 
 type Result<T> = std::result::Result<T, Fault>;
@@ -89,7 +90,7 @@ impl super::job_wait::Parked for Scanned {
             }
             Scanned::Transcripts(walk, found) => cx.agent_transcripts_list(walk, &found).map(Step::Done),
             Scanned::Store(ask) => cx.agent_answer(ask, args[0], store::Wait::Park),
-            Scanned::Turns(turns) => number(turns.map_err(|error| journal_failed(&error))?).map(Step::Done),
+            Scanned::Turns(turns) => number(turns.map_err(|error| journal::journal_failed(&error))?).map(Step::Done),
             Scanned::Failed => Err(Fault::Error("Agent rows: the scan failed".into())),
         }
     }
@@ -108,15 +109,6 @@ fn transcript_scans() -> Result<&'static crate::worker_jobs::Pool> {
     POOL.get_or_init(|| crate::worker_jobs::Pool::new("agent-transcripts", 1)).as_ref()
         .ok_or_else(|| Fault::Error("Agent transcripts: could not start the worker".into()))
 }
-
-/// One worker for whole passes over a journal, which hold up no other look.
-fn journal_counts() -> Result<&'static crate::worker_jobs::Pool> {
-    static POOL: std::sync::OnceLock<Option<crate::worker_jobs::Pool>> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| crate::worker_jobs::Pool::new("agent-journals", 1)).as_ref()
-        .ok_or_else(|| Fault::Error("Agent journal: could not start the worker".into()))
-}
-
-fn journal_failed(error: &std::io::Error) -> Fault { Fault::Error(format!("Agent journal: {error}")) }
 
 /// The crate's ERROR as Lisp's `error`.
 fn fault(error: &Error) -> Fault {
@@ -190,38 +182,6 @@ impl Leaf<'_> {
     pub(crate) fn agent_log_close(&mut self, handle: i64) {
         self.vm.agent_logs.open.remove(&handle);
         self.vm.agent_logs.walks.remove(&handle);
-    }
-
-    /// The turns the `journal.jsonl` at PATH saw end up to seq UPTO, counted
-    /// on a worker while the turn waits; nil where it cannot wait.
-    pub(crate) fn agent_journal_turns(&mut self, path: Value, upto: i64) -> Next {
-        gated()?;
-        let path = self.file_name_path(path)?;
-        if self.agent_wait_would_block() { return Ok(Step::Done(Value::NIL)); }
-        let upto = u64::try_from(upto).unwrap_or(0);
-        let ticket = journal_counts()?.start(
-            move |stop| Scanned::Turns(romacs_agent_log::journal::count_turns(&path, upto, stop)), || Scanned::Failed);
-        self.job_park(ticket.map_err(|error| journal_failed(&error))?, &[])
-    }
-
-    /// Which of IDS the journal at PATH names as inputs.
-    pub(crate) fn agent_journal_inputs(&mut self, path: Value, ids: Value) -> Out {
-        gated()?;
-        let path = self.file_name_path(path)?;
-        let mut steps = super::quit_poll::Steps::default();
-        let mut pending = HashSet::new();
-        for id in self.list_elements(ids)? {
-            if steps.tick() { self.native_poll()?; }
-            pending.insert(self.string_text(id)?);
-        }
-        let (complete, matched) = romacs_agent_log::journal::inputs(&path, pending, || self.native_poll())?;
-        let mut result = Value::NIL;
-        for id in matched {
-            if steps.tick() { self.native_poll()?; }
-            let value = self.string(&id);
-            result = self.cons(value, result);
-        }
-        Ok(self.cons(Value::from_bool(complete), result))
     }
 
     /// PAGE as `romacs--harness-log-fill` gives it.
@@ -607,45 +567,4 @@ mod tests {
         assert_eq!(step, Step::Done);
     }
 
-}
-
-/// A long journal is counted while other turns run, and a quit ends the
-/// wait; one that cannot be read is an error, never no turns.
-#[cfg(test)]
-#[test]
-fn a_journal_s_turns_are_counted_while_other_turns_run() {
-    use romacs_core::{Step, TurnId, Woke};
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.jsonl");
-    std::fs::write(&path, "{\"out\":{\"type\":\"result\"},\"seq\":1}\n".repeat(200_000)).unwrap();
-    let mut vm = tests::vm();
-    let count = |name: &str| format!("(setq {name} (condition-case nil (romacs--journal-turn-count {path:?} 1) (quit 'quit)))");
-    let quit = vm.run_turn(TurnId(1), &count("first")).unwrap();
-    let step = vm.run_turn(TurnId(2), &count("second")).unwrap();
-    assert!(matches!((&quit, &step), (Step::Waiting(_), Step::Waiting(_))), "both turns parked");
-    assert_eq!(tests::text(&mut vm, "(+ 1 1)"), "2", "another turn runs");
-    assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
-    tests::resumed(&mut vm, TurnId(2), step);
-    assert_eq!(tests::text(&mut vm, "(list first second)"), "(quit 200000)");
-    let missing = format!("(condition-case nil (romacs--journal-turn-count {:?} 1) (error 'failed))", dir.path().join("none"));
-    let step = vm.run_turn(TurnId(3), &format!("(setq third {missing})")).unwrap();
-    tests::resumed(&mut vm, TurnId(3), step);
-    assert_eq!(tests::text(&mut vm, "third"), "failed");
-}
-
-#[cfg(test)]
-#[test]
-fn journal_inputs_reports_partial_results_and_signals_argument_errors() -> crate::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.jsonl");
-    std::fs::write(&path, b"{\"in\":{\"romacsQueued\":\"sent\"}}\ntorn").unwrap();
-    let mut vm = crate::Vm::new();
-    let path = serde_json::to_string(&path).unwrap();
-    let query = format!(r#"(equal (romacs--journal-inputs {path} '("sent" "other" "sent")) '(nil "sent"))"#);
-    assert!(vm.eval_source(&query)?.is_t());
-    for args in ["nil nil", r#""" '("id" . 1)"#, r#""" '(42)"#] {
-        let query = format!("(condition-case nil (romacs--journal-inputs {args}) (wrong-type-argument t))");
-        assert!(vm.eval_source(&query)?.is_t(), "{args}");
-    }
-    Ok(())
 }
