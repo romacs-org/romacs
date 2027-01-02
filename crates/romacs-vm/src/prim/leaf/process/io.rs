@@ -205,18 +205,22 @@ impl Leaf<'_> {
     /// write.
     pub(crate) fn process_send(&mut self, proc: Value, bytes: Vec<u8>, writer: Writer) -> Out {
         let status = self.update_status(proc)?;
-        let name = self.string_text(self.process(proc)?.get(Slot::Name))?;
         if status != self.intern("run") {
             let message = self.status_message(proc, status)?;
             let message = self.string_text(message)?;
+            let name = self.process_shown_name(proc)?;
             return Err(Fault::Error(format!("Process {name} not running: {message}")));
         }
         let Some(channel) = self.channel_mut(proc).filter(|c| c.outfd.is_some()) else {
+            let name = self.process_shown_name(proc)?;
             return Err(Fault::Error(format!("Output file descriptor of {name} is closed")));
         };
         match channel.send(bytes, writer) {
             Ok(done) => Ok(Value::from_bool(done)),
-            Err(_) if channel.outfd.is_none() => Err(Fault::Error(format!("Process {name} no longer connected to pipe; closed it"))),
+            Err(_) if channel.outfd.is_none() => {
+                let name = self.process_shown_name(proc)?;
+                Err(Fault::Error(format!("Process {name} no longer connected to pipe; closed it")))
+            }
             Err(error) => Err(self.file_errno_value("Writing to process", &error, proc)),
         }
     }

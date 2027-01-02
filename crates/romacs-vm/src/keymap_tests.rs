@@ -352,6 +352,21 @@ fn a_filter_that_narrows_a_read_character_leaves_the_walk_at_the_next_one() {
   (list (lookup-key m key) (append key nil) hits))"#, "(changed-ok (120 97 98) 1)");
 }
 
+/// A raw byte in a key string is a meta character, in a unibyte string or in
+/// multibyte text. Text é and a vector's raw-byte character are themselves.
+#[test]
+fn a_raw_byte_in_a_key_string_is_meta_and_text_is_itself() {
+    let mut vm = Vm::new();
+    check(&mut vm, r#"(let ((m (make-sparse-keymap)))
+  (define-key m [?\M-i] 'meta-i) (define-key m [?é] 'e-acute) (define-key m [?\M-x ?λ] 'greek)
+  (list (lookup-key m "\M-i") (lookup-key m "\351") (lookup-key m (string #x3fffe9)) (lookup-key m "é")
+        (lookup-key m (concat "\M-x" "λ")) (lookup-key m [#x3fffe9])))"#, "(meta-i meta-i meta-i e-acute greek nil)");
+    check(&mut vm, r#"(let ((m (make-sparse-keymap)))
+  (define-key m (string #x3fffe9) 'meta-i) (define-key m "é" 'e-acute) (define-key m (concat "\M-x" "λ") 'greek)
+  (list (lookup-key m [?\M-i]) (lookup-key m [27 ?i]) (lookup-key m [?é]) (lookup-key m [?\M-x ?λ])))"#,
+        "(meta-i meta-i e-acute greek)");
+}
+
 /// The terminal fast path's lookups (`lookup_one_event`) put nothing on the
 /// Lisp heap: the event, or [remap EVENT], is walked where it is held.
 #[test]

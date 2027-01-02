@@ -25,6 +25,17 @@ enum Element {
     Default(Value),
 }
 
+/// The event character C of a key or macro string stands for. A raw byte,
+/// from a unibyte string or in multibyte text, is its ASCII character with
+/// meta; any other character, é (U+00E9) included, is itself.
+pub(crate) fn string_event(c: u32, multibyte: bool) -> i64 {
+    let byte = if multibyte { c.checked_sub(crate::lstring::BYTE8_OFFSET) } else { Some(c) };
+    match byte {
+        Some(byte @ 0x80..) => i64::from(byte & 0x7f) | (1 << 27),
+        _ => i64::from(c),
+    }
+}
+
 #[inline]
 fn character_index(event: Value) -> Option<usize> {
     event.index_value().filter(|&c| c < char_table::CharTable::LEN)
@@ -482,7 +493,7 @@ impl Vm {
     /// the characters stepped since its last use, not INDEX.
     fn key_event_at(&mut self, key: Value, index: usize, at: &mut Option<usize>) -> Result<Decoded> {
         let short = "key sequence shorter than its length";
-        let (event, bytes) = if let Some(view) = self.str_view(key) {
+        let event = if let Some(view) = self.str_view(key) {
             let (text, multibyte) = (view.bytes(), view.is_multibyte());
             let start = match *at {
                 Some(byte) => byte,
@@ -490,16 +501,15 @@ impl Vm {
             };
             let (c, width) = if multibyte { char_at(text, start) } else { text.get(start).map(|&b| (u32::from(b), 1)) }.ok_or(short)?;
             *at = Some(start + width);
-            (Value::integer(c)?, !multibyte)
+            Value::integer(string_event(c, multibyte))?
         } else { match self.object_if(key) {
-            Some(Object::Vector(v)) => (*v.get(index).ok_or(short)?, false),
+            Some(Object::Vector(v)) => *v.get(index).ok_or(short)?,
             _ => return Err("key sequence string or vector required".into()),
         }};
-        self.decode_key_event(event, bytes)
+        self.decode_key_event(event)
     }
-    /// EVENT of a key sequence as a lookup reads it; BYTES when the
-    /// sequence is a unibyte string, whose 0x80 bit is meta.
-    fn decode_key_event(&mut self, mut event: Value, bytes: bool) -> Result<Decoded> {
+    /// EVENT of a key sequence as a lookup reads it.
+    fn decode_key_event(&mut self, mut event: Value) -> Result<Decoded> {
         if event.tag_is(3) {
             // keymap.c: a modifier list (lucid_event_type_list_p) is
             // converted; a (FROM . TO) character range stays as it is
@@ -518,7 +528,7 @@ impl Vm {
         }
         if let Some(c) = event.integer_value() {
             if c < 0 { return Err("invalid event".into()); }
-            let meta = if bytes { 128 } else { 1 << 27 };
+            let meta = 1 << 27;
             if c & meta != 0 {
                 let prefix = self.var(self.names["meta-prefix-char"]);
                 return Ok(Decoded::Meta(prefix, Value::integer(c & !meta)?));

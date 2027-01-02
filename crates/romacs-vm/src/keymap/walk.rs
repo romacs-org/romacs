@@ -338,7 +338,7 @@ impl KeyWalk {
     fn begin_event(&mut self, vm: &mut Vm, map: Value) -> Result<()> {
         let decoded = match self.keys {
             Keys::Lisp(key) => vm.key_event_at(key, self.next, &mut self.byte)?,
-            Keys::Inline(events) => vm.decode_key_event(events[self.next.min(1)], false)?,
+            Keys::Inline(events) => vm.decode_key_event(events[self.next.min(1)])?,
         };
         self.next += 1;
         self.event = match decoded {
