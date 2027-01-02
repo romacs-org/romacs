@@ -1,0 +1,1 @@
+romacs--timer-next and romacs--set-idle, which only tests called, are gone.
