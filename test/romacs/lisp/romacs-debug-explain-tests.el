@@ -129,4 +129,46 @@
                  (wrong-number-of-arguments car -1)))
     (should-not (romacs-debug-explain err))))
 
+(ert-deftest romacs-debug-explain-absent-by-design ()
+  "Absent primitives explain their replacement for both signal kinds."
+  (dolist (err '((void-function make-terminal-frame)
+                 (romacs-absent-by-design make-byte-code "ignored")))
+    (let ((answer (romacs-debug-explain-absent err)))
+      (should (string-search "absent from Romacs by design" (plist-get answer :cause)))
+      (should (stringp (plist-get answer :next)))
+      (should (equal (plist-get answer :guide) (symbol-name (cadr err))))))
+  (should-not (romacs-debug-explain-absent '(void-function no-such-function)))
+  (should-not (romacs-debug-explain-absent '(error "other")))
+  (should-not (romacs-debug-explain-absent nil)))
+
+(ert-deftest romacs-debug-explain-unloaded-library ()
+  "Unloaded library detection checks `load-path' without loading the library."
+  (let* ((dir (make-temp-file "romacs-explain-unloaded-" t))
+         (load-path (cons dir load-path)))
+    (unwind-protect
+        (progn
+          (with-temp-file (expand-file-name "romacs-explain-probe.el" dir)
+            (insert "(error \"Must never load\")\n(provide 'romacs-explain-probe)\n"))
+          (dolist (sym '(void-function invalid-function))
+            (let ((answer (romacs-debug-explain-unloaded (list sym 'romacs-explain-probe-run))))
+              (should (string-search "library romacs-explain-probe, which is not loaded"
+                                     (plist-get answer :cause)))
+              (should (equal (plist-get answer :next) "(require 'romacs-explain-probe) first"))
+              (should (equal (plist-get answer :guide) "romacs-explain-probe-run"))))
+          (should-not (featurep 'romacs-explain-probe)))
+      (delete-directory dir t)))
+  (should-not (romacs-debug-explain-unloaded '(void-function romacs-debug-explain-missing)))
+  (should-not (romacs-debug-explain-unloaded '(void-function subr-no-such-function)))
+  (should-not (romacs-debug-explain-unloaded '(void-function nil)))
+  (should-not (romacs-debug-explain-unloaded '(error "other"))))
+
+(ert-deftest romacs-debug-explain-not-a-function-error ()
+  "Only `(invalid-function nil)' matches the non-function call pattern."
+  (let ((answer (romacs-debug-explain-not-a-function '(invalid-function nil))))
+    (should (string-search "not a function" (plist-get answer :cause)))
+    (should (string-search "macro" (plist-get answer :next))))
+  (should-not (romacs-debug-explain-not-a-function '(invalid-function when)))
+  (should-not (romacs-debug-explain-not-a-function '(void-function nil)))
+  (should-not (romacs-debug-explain-not-a-function nil)))
+
 ;;; romacs-debug-explain-tests.el ends here
