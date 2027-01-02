@@ -166,20 +166,25 @@ fn scan_lines_backward<E, T>(
 /// Scan `journal.jsonl` at `path` between byte offsets `from` (inclusive) and
 /// `end` (exclusive, clamped to EOF) for note records whose `note.type` equals
 /// `note_type`. Return the raw JSON strings of matching `note` objects, oldest
-/// first. Missing or unreadable files return an empty list.
+/// first. Missing paths return an empty list.
 ///
 /// # Errors
 ///
-/// Returns whatever `poll` returned if the caller cancelled the scan.
+/// Returns `JournalErr::Quit` if `poll` cancels the scan, or `JournalErr::Io`
+/// on an unexpected open or read failure.
 pub fn notes<E>(
     path: &Path,
     note_type: &str,
     from: u64,
     end: Option<u64>,
     mut poll: impl FnMut() -> Result<(), E>,
-) -> Result<Vec<String>, E> {
-    let Ok((file, size)) = open_file(path) else {
-        return Ok(Vec::new());
+) -> Result<Vec<String>, JournalErr<E>> {
+    let (file, size) = match open_file(path) {
+        Ok(opened) => opened,
+        Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+            return Ok(Vec::new());
+        }
+        Err(err) => return Err(JournalErr::Io(err)),
     };
     let hi = end.map_or(size, |limit| limit.min(size));
     if from >= hi {
@@ -212,7 +217,7 @@ fn scan_notes<E>(
     note_type: &str,
     finder: &memmem::Finder<'_>,
     poll: &mut impl FnMut() -> Result<(), E>,
-) -> Result<Vec<String>, E> {
+) -> Result<Vec<String>, JournalErr<E>> {
     let max_line = usize::try_from(Transcript::LARGE).unwrap_or(usize::MAX);
     let mut buf = vec![0u8; CHUNK];
     let mut line = Vec::new();
@@ -220,11 +225,9 @@ fn scan_notes<E>(
     let mut out = Vec::new();
     let mut pos = from;
     while pos < hi {
-        poll()?;
+        poll().map_err(JournalErr::Quit)?;
         let take = usize::try_from((hi - pos).min(CHUNK as u64)).unwrap_or(0);
-        if read_exact_slice(file, pos, &mut buf[..take]).is_err() {
-            return Ok(out);
-        }
+        read_exact_slice(file, pos, &mut buf[..take]).map_err(JournalErr::Io)?;
         pos += take as u64;
         let mut rest = &buf[..take];
         while let Some(nl) = memchr::memchr(b'\n', rest) {
@@ -317,16 +320,11 @@ fn last_seq_in_file(file: &File, end: u64) -> io::Result<Option<u64>> {
 ///
 /// # Errors
 ///
-/// Returns any I/O error other than a missing path or directory.
+/// Returns any I/O error other than a missing path.
 pub fn last_seq(path: &Path, end: Option<u64>) -> io::Result<Option<u64>> {
     let (file, size) = match open_file(path) {
         Ok(opened) => opened,
-        Err(err)
-            if matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory
-            ) =>
-        {
+        Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
             return Ok(None);
         }
         Err(err) => return Err(err),
@@ -351,8 +349,12 @@ pub fn after_seq<E>(
     at: bool,
     mut poll: impl FnMut() -> Result<(), E>,
 ) -> Result<AfterSeq, JournalErr<E>> {
-    let Ok((file, size)) = open_file(path) else {
-        return Ok(AfterSeq::NotFound);
+    let (file, size) = match open_file(path) {
+        Ok(opened) => opened,
+        Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+            return Ok(AfterSeq::NotFound);
+        }
+        Err(err) => return Err(JournalErr::Io(err)),
     };
     if size == 0 {
         return Ok(AfterSeq::NotFound);

@@ -105,7 +105,8 @@ impl Leaf<'_> {
         let note_type = self.string_text(note_type)?;
         let from = opt_natnum(from)?.unwrap_or(0);
         let end = opt_natnum(end)?;
-        let found = journal::notes(&path, &note_type, from, end, || self.native_poll())?;
+        let found = journal::notes(&path, &note_type, from, end, || self.native_poll())
+            .map_err(|err| self.journal_scan_fault(err))?;
         let mut steps = Steps::default();
         let mut result = Value::NIL;
         for text in found.into_iter().rev() {
@@ -123,7 +124,8 @@ impl Leaf<'_> {
         gated()?;
         let path = self.file_name_path(path)?;
         self.native_poll()?;
-        let seq = journal::first_seq(&path).map_err(|error| self.file_errno("Opening input file", &error))?;
+        let seq = journal::first_seq(&path)
+            .map_err(|error| self.journal_scan_fault(JournalErr::Io(error)))?;
         opt_number(seq)
     }
 
@@ -133,7 +135,8 @@ impl Leaf<'_> {
         let path = self.file_name_path(path)?;
         let end = opt_natnum(end)?;
         self.native_poll()?;
-        let seq = journal::last_seq(&path, end).map_err(|error| self.file_errno("Opening input file", &error))?;
+        let seq = journal::last_seq(&path, end)
+            .map_err(|error| self.journal_scan_fault(JournalErr::Io(error)))?;
         opt_number(seq)
     }
 

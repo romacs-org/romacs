@@ -344,16 +344,18 @@ log runs exist, `gaps' when all runs are gaps, or nil otherwise."
                       (and (eq status 'gaps)
                            (romacs-agent-history--journal-reaches-p journal upto))))))))
 
-(cl-defun romacs-agent-history-backend (session &key (live :auto) upto no-logs-fn (whole-journal t) prefer-sqlite)
+(cl-defun romacs-agent-history-backend
+    (session &key (live :auto) (journal :auto) upto no-logs-fn (whole-journal t) prefer-sqlite)
   "Select SESSION's history backend: `sqlite', `ring', `journal', or `transcript'.
 LIVE overrides `(romacs-agent--live-host-p session)' when not `:auto'.
+JOURNAL overrides `(romacs-agent-history-journal-file session)' when not `:auto'.
 UPTO is an optional cursor seq (negative for earlier transcript pages).
 NO-LOGS-FN, called lazily when checking transcript fallback, returns
 `empty', `gaps', or nil.  When WHOLE-JOURNAL is nil, a paged harness
 prefers `transcript' over a whole `journal.jsonl'.  With PREFER-SQLITE,
 `sqlite' takes precedence over a live `ring' host."
   (let ((live-p (if (eq live :auto) (romacs-agent--live-host-p session) live))
-        (journal (romacs-agent-history-journal-file session)))
+        (journal (if (eq journal :auto) (romacs-agent-history-journal-file session) journal)))
     (cond
      ((and prefer-sqlite (romacs-agent-events-p session)) 'sqlite)
      ((and live-p (romacs-agent--ring-host-p session)) 'ring)

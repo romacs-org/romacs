@@ -228,13 +228,25 @@ fn notes_filters_by_type_byte_bounds_and_skips_oversized_lines() {
     assert!(notes(&dir.path().join("missing.jsonl"), "cwd", 0, None, poll).unwrap().is_empty());
 
     let mut polls = 0;
-    assert_eq!(
+    assert!(matches!(
         notes(&path, "cwd", 0, None, || {
             polls += 1;
             if polls == 3 { Err("quit") } else { Ok(()) }
         }),
-        Err("quit")
+        Err(JournalErr::Quit("quit"))
+    ));
+    assert!(matches!(
+        notes(dir.path(), "cwd", 0, None, poll),
+        Err(JournalErr::Io(err)) if err.raw_os_error() == Some(rustix::io::Errno::ISDIR.raw_os_error())
+    ));
+    assert_eq!(
+        last_seq(dir.path(), None).unwrap_err().raw_os_error(),
+        Some(rustix::io::Errno::ISDIR.raw_os_error())
     );
+    assert!(matches!(
+        after_seq(dir.path(), 1, None, false, poll),
+        Err(JournalErr::Io(err)) if err.raw_os_error() == Some(rustix::io::Errno::ISDIR.raw_os_error())
+    ));
 }
 
 #[test]

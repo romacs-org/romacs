@@ -1850,3 +1850,17 @@ chat opens and it resumes with that."
               (should (string-search "sqlite reply" (json-serialize (gethash "units" reply))))))
         (setf (romacs-agent-connection session) nil)
         (when (process-live-p pipe) (delete-process pipe))))))
+
+(ert-deftest romacs-agent-history-backend-respects-pre-resolved-journal ()
+  "Supplying `:journal' uses that snapshot without re-probing disk."
+  (let* ((dir (make-temp-file "romacs-history-snap-" t))
+         (journal (expand-file-name "journal.jsonl" dir))
+         (session (romacs-agent--make :id "snap-1" :harness 'claude :provider "claude" :dir dir)))
+    (unwind-protect
+        (progn
+          (write-region "{\"seq\":1,\"t\":1.0}\n" nil journal nil 'silent)
+          (should (eq (romacs-agent-history-backend session :live nil :journal nil :no-logs-fn (lambda () 'empty))
+                      'transcript))
+          (should (eq (romacs-agent-history-backend session :live nil :journal journal :no-logs-fn (lambda () 'empty))
+                      'journal)))
+      (delete-directory dir t))))

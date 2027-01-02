@@ -527,7 +527,7 @@ Returns either a JSON-RPC reply hash-table or an async responder function."
     (if (and after (>= after upto))
         (romacs-agent-service-history--reply rpc ops session upto epoch nil nil nil)
       (pcase (romacs-agent-history-backend
-              session :upto upto :prefer-sqlite t
+              session :journal journal :upto upto :prefer-sqlite t
               :no-logs-fn (lambda ()
                             (let ((runs (romacs-agent-service-history--indexed-runs
                                          (romacs-agent-history-segment-plan session))))

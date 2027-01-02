@@ -281,3 +281,33 @@ fn row_projects_native_identity_and_owner_lock_excludes_second_open() {
     drop(lock1);
     assert!(try_lock_owner(tmp.path()).unwrap().is_some());
 }
+
+#[test]
+fn markers_clear_status_seq_so_quiet_checks_fall_back() {
+    let tmp = TempDir::new().unwrap();
+    let pid = std::process::id();
+    let started_at = romacs_keeper::process::start(pid).unwrap();
+    for (id, marker_file, marker_body, status_state) in [
+        ("s-stop", "stopped", "", "idle"),
+        ("s-reap", "stopped", "reaped", "running"),
+        ("s-cancel", "cancelled", "", "running"),
+    ] {
+        write_session(
+            tmp.path(),
+            id,
+            "claude",
+            None,
+            None,
+            Some(json!({"harness": "claude", "hostRun": format!("{pid}-1"), "state": status_state, "seq": 12, "doneSeq": 12})),
+            1_700_000_200,
+        );
+        std::fs::write(
+            tmp.path().join(id).join("host.json"),
+            json!({"pid": pid, "startTime": started_at, "hostRun": format!("{pid}-1")}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(read_one(tmp.path(), id).unwrap().unwrap().status_seq, Some(12), "{id} before marker");
+        std::fs::write(tmp.path().join(id).join(marker_file), marker_body).unwrap();
+        assert_eq!(read_one(tmp.path(), id).unwrap().unwrap().status_seq, None, "{id} with marker");
+    }
+}

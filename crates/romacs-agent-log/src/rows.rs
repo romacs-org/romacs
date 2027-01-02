@@ -419,13 +419,20 @@ fn read_session(root: &Path, root_fd: &OwnedFd, id: &str, alive: Alive, rel: &mu
     };
     let status = valid.as_ref().map(|(status, _)| status);
     let used = journal_stamp.is_some() || json_i64(&manifest, "seenSeq").is_some();
-    let state = state_of(read_marker(root_fd, id, rel, buf), status, used);
+    let marker = read_marker(root_fd, id, rel, buf);
+    let state = state_of(marker, status, used);
     let last_time = row_display_time(root_fd, id, &manifest, status, journal_stamp, rel);
     let dir = root.join(id).to_string_lossy().into_owned();
     let mut row = build_row(id, dir, &manifest, status, state, last_time)?;
+    if marker.is_some() {
+        row.status_seq = None;
+    }
     row.owed = statx_exists(root_fd, &format!("marks/{id}.owed"));
     let mut host = valid.as_ref().filter(|_| row.busy()).and_then(|(_, host)| host_process(host));
-    if !runs(host, alive) { (row.state, host) = (SessionState::Ended, None); }
+    if !runs(host, alive) {
+        (row.state, host) = (SessionState::Ended, None);
+        row.status_seq = None;
+    }
     Some(Session { row, host, status: valid.is_some() })
 }
 

@@ -334,5 +334,38 @@ to disk status/journal when `host.json' is absent or unmatched."
       (should (eql (romacs-agent--dir-activity dir manifest) 7))
       (should (eql (romacs-agent--quiet-status-end look) most-positive-fixnum)))))
 
+(ert-deftest romacs-agent-store-markers-fall-back-to-host-status ()
+  "Stopped/reaped markers clear indexed `:status-seq' so quiet checks read `status.json'."
+  (romacs-agent-store-tests--with
+    ;; 1. User Stop (`stopped' = "") beside idle status: still quiet (stays unloaded).
+    (let* ((id1 "aaaaaaaa-0000-4000-8000-000000000902")
+           (s1 (romacs-agent--make :id id1 :harness 'claude :provider "claude"
+                                   :state 'idle :input-seq 7 :done-seq 7))
+           (dir1 (romacs-agent-test-write-row s1 'idle)))
+      (write-region "" nil (expand-file-name "stopped" dir1) nil 'silent)
+      (let ((row (romacs-agent-index-one id1)))
+        (should (equal (romacs-agent-row-state row) "ended"))
+        (should-not (romacs-agent-row-status-seq row)))
+      (should (eql (romacs-agent-index-quiet-p dir1) 7)))
+    ;; 2. Stale `reaped' marker beside running status (even with inactive settlement): active!
+    (let* ((id2 "aaaaaaaa-0000-4000-8000-000000000903")
+           (s2 (romacs-agent--make :id id2 :harness 'claude :provider "claude"
+                                   :state 'running :input-seq 9 :done-seq 9
+                                   :settled-seq romacs-agent--inactive-settlement))
+           (dir2 (romacs-agent-test-write-row s2 'running))
+           (look (romacs-agent--quiet-look-make :mark 9 :dir dir2 :socket (romacs-agent--host-socket id2))))
+      (write-region "reaped" nil (expand-file-name "stopped" dir2) nil 'silent)
+      (let ((row (romacs-agent-index-one id2)))
+        (should (equal (romacs-agent-row-state row) "idle"))
+        (should-not (romacs-agent-row-status-seq row)))
+      (should-not (romacs-agent-index-quiet-p dir2))
+      (should (eql (romacs-agent--quiet-status-end look) most-positive-fixnum)))
+    ;; 3. Journal scanners propagate EISDIR as `file-error' rather than returning nil.
+    (let ((dir (romacs-agent--state-root)))
+      (make-directory dir t)
+      (should-error (romacs--journal-notes dir "run") :type 'file-error)
+      (should-error (romacs--journal-after-seq dir 1) :type 'file-error)
+      (should-error (romacs--journal-last-seq dir) :type 'file-error))))
+
 (provide 'romacs-agent-store-tests)
 ;;; romacs-agent-store-tests.el ends here
