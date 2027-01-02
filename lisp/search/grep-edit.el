@@ -23,14 +23,11 @@
           (goto-char marker)
           (buffer-substring-no-properties (pos-bol) (pos-eol)))))))
 
-(defun grep-edit--decode (text)
-  "Grep can retain a CR that visiting the file decoded away."
-  (string-remove-suffix "\r" text))
-
 (defun grep-edit--of-source-p (start marker)
   "Whether the row's text from START is still the line of MARKER."
-  (let ((text (save-excursion (goto-char start) (buffer-substring-no-properties start (pos-eol)))))
-    (equal (grep-edit--decode text) (grep-edit--source-line marker))))
+  (when-let* ((source (grep-edit--source-line marker))
+              (text (save-excursion (goto-char start) (buffer-substring-no-properties start (pos-eol)))))
+    (eq (romacs-result-edit--change text text source nil) 'current)))
 
 (defun grep-edit--prepare-buffer ()
   "Leave only the text of hits to edit, and give those their occur properties.
@@ -111,7 +108,7 @@ The only editable texts in a Grep-Edit buffer are the match results."
     (buffer-enable-undo)
     (set-buffer-modified-p nil)
     (setq buffer-undo-list nil)
-    (romacs-result-edit-start nil #'grep-edit--decode)
+    (romacs-result-edit-start)
     (setq-local query-replace-skip-read-only t)
     (run-mode-hooks 'grep-edit-mode-hook)
     (message "%s%s" (substitute-command-keys

@@ -73,6 +73,43 @@
           (funcall edit source)))
     (when (get-buffer "*Occur*") (kill-buffer "*Occur*"))))
 
+(ert-deftest occur-edit-change-across-rows-keeps-every-row ()
+  (with-temp-buffer
+    (insert "foo a\nfoo b\nfoo c\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (forward-line)
+       (let ((inhibit-read-only t) said)
+         (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+           (upcase-region (point) (point-max)))
+         (should (equal (with-current-buffer src (buffer-string)) "foo a\nfoo b\nfoo c\n"))
+         (should (equal (count-lines (point-min) (point-max)) 4))
+         (should (string-search "Not written" said)))))))
+
+(ert-deftest occur-edit-undo-back-in-sync ()
+  (with-temp-buffer
+    (insert "foo a\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (search-forward "foo a") (undo-boundary) (insert "!") (undo-boundary)
+       (with-current-buffer src (goto-char (point-min)) (search-forward "!") (delete-char -1))
+       (let ((last-command nil)) (undo))
+       (end-of-line) (insert "?")
+       (should (equal (with-current-buffer src (buffer-string)) "foo a?\n"))))))
+
+(ert-deftest occur-edit-source-column-and-markers ()
+  (with-temp-buffer
+    (insert "foo alpha beta\n")
+    (let ((tail (copy-marker 12)))
+      (occur-tests--edit
+       (current-buffer) "foo"
+       (lambda (src)
+         (search-forward "alpha") (insert "!")
+         (should (= (marker-position tail) 13))
+         (should (= 8 (with-selected-window (get-buffer-window src) (current-column)))))))))
+
 (ert-deftest occur-edit-deleted-line ()
   (with-temp-buffer
     (insert "one\nfoo alpha\nthree\n")

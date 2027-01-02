@@ -115,4 +115,42 @@
      (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
                     "goal a\ngoal b!\n")))))
 
+(ert-deftest xref-edit-visits-crlf-and-mixed-endings ()
+  (dolist (case '(("goal dos\r\nx\r\n" "goal! dos\nx\n")
+                  ("goal dos\r\nx\n" "goal! dos\r\nx\n")))
+    (xref-rows-tests--edit
+     (car case)
+     (lambda (file)
+       (insert "!")
+       (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
+                      (cadr case)))))))
+
+(ert-deftest xref-edit-quit-reread-stops-replace-and-keeps-writing ()
+  (xref-rows-tests--edit
+   "goal a\ngoal b\ngoal c\n"
+   (lambda (file)
+     (beginning-of-line)
+     (let ((source (find-file-noselect file)) stopped said)
+       (with-current-buffer source (set-visited-file-modtime '(1 1)))
+       (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) (signal 'quit nil)))
+                 ((symbol-function 'message) (lambda (&rest args) (push (apply #'format args) said))))
+         (condition-case nil (perform-replace "goal" "aim" nil nil nil)
+           (quit (setq stopped t))))
+       (should stopped)
+       (with-current-buffer source (set-visited-file-modtime))
+       (goto-char (point-min)) (search-forward "goal c") (insert "!")
+       (should (equal (with-current-buffer source (buffer-string)) "goal a\ngoal b\ngoal c!\n"))
+       (should (string-search "Not written" (string-join said)))))))
+
+(ert-deftest xref-edit-revisits-killed-source ()
+  (xref-rows-tests--edit
+   "goal a\n"
+   (lambda (file)
+     (insert "!")
+     (with-current-buffer (find-buffer-visiting file) (save-buffer) (kill-buffer))
+     (insert "?")
+     (should (find-buffer-visiting file))
+     (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
+                    "goal!? a\n")))))
+
 ;;; xref-rows-tests.el ends here
