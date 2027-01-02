@@ -45,6 +45,29 @@
        (should-error (image-dired-remove-tag (list a file) "pet") :type 'user-error)
        (should (equal before (image-dired-edit-tests--database)))))))
 
+(ert-deftest image-dired-metadata-rejects-ambiguous-tags ()
+  (image-dired-edit-tests--with-form
+   (let ((before (image-dired-edit-tests--database)))
+     (dolist (tags '("comment:blue" "sky;comment:blue" "sky;sea\nblue"))
+       (should-error (image-dired-write-tags (list (cons a "new") (cons b tags)))
+                     :type 'user-error)
+       (should (equal before (image-dired-edit-tests--database)))))))
+
+(ert-deftest image-dired-metadata-rejects-comment-delimiters ()
+  (image-dired-edit-tests--with-form
+   (let ((before (image-dired-edit-tests--database)))
+     (dolist (comment '("sky;blue" "sky\nblue"))
+       (should-error (image-dired-write-comments (list (cons a comment))) :type 'user-error)
+       (should (equal before (image-dired-edit-tests--database)))))))
+
+(ert-deftest image-dired-metadata-clearing-a-comment-cannot-promote-a-tag ()
+  (image-dired-edit-tests--with-form
+   (write-region (concat b ";comment:old;comment:blue\n") nil image-dired-tags-db-file t 'silent)
+   (let ((before (image-dired-edit-tests--database)))
+     (should-error (image-dired-write-comments (list (cons a "new") (cons b "")))
+                   :type 'user-error)
+     (should (equal before (image-dired-edit-tests--database))))))
+
 (ert-deftest image-dired-metadata-reads-and-updates-the-first-duplicate ()
   (image-dired-edit-tests--with-form
    (let ((duplicate (concat a ";comment:second;other\n")))
@@ -111,6 +134,21 @@
                  (apply save args))))
       (funcall operation))
     (list reads saves)))
+
+(ert-deftest image-dired-metadata-first-write-saves-once ()
+  (let* ((dir (make-temp-file "image-dired-first-" t))
+         (parent (expand-file-name "private" dir))
+         (image-dired-tags-db-file (expand-file-name "db" parent)))
+    (unwind-protect
+        (progn
+          (should-not (file-exists-p image-dired-tags-db-file))
+          (should (equal (image-dired-edit-tests--io
+                          (lambda () (image-dired-write-tags '(("photo.jpg" . "sky;sea")))))
+                         '(0 1)))
+          (should (equal (image-dired-edit-tests--database) "photo.jpg;sky;sea\n"))
+          (should (= (file-modes parent) #o700))
+          (should (= (file-modes image-dired-tags-db-file) #o600)))
+      (delete-directory dir t))))
 
 (ert-deftest image-dired-metadata-one-read-per-display-and-form ()
   (image-dired-edit-tests--with-form
