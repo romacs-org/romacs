@@ -231,6 +231,25 @@ impl TextBody {
             apply_store_replace(store, bytes, text, before_markers)
         })
     }
+    /// Replace R of a unibyte text with the octets of PIECE. An insertion
+    /// puts every marker at it after the octets with `BEFORE_MARKERS`; a
+    /// replacement inserts before the markers at its end, then deletes
+    /// (`adjust_markers_for_replace`). Returns overlays left zero-sized.
+    pub(crate) fn replace_octets(
+        &mut self,
+        r: Range<usize>,
+        piece: Piece,
+        before_markers: bool,
+    ) -> Result<Vec<romacs_store::overlays::OverlayId>> {
+        let (_, emptied) = self.edit_range(r, piece, |store, bytes, octets| {
+            if bytes.is_empty() {
+                apply_store_replace(store, bytes, octets, before_markers)
+            } else {
+                apply_store_rewrite(store, bytes, octets, false)
+            }
+        })?;
+        Ok(emptied)
+    }
     pub(super) fn rewrite_body(&mut self, r: Range<ByteOffset>, piece: Piece) -> Result<()> {
         self.edit_range(r.start.0..r.end.0, piece, |store, bytes, text| {
             apply_store_rewrite(store, bytes, text, true)
@@ -263,7 +282,7 @@ impl TextBody {
     }
     /// Overwrite the characters of R with a prebuilt piece of the same byte
     /// length, keeping text properties, point and markers.
-    pub(super) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: Piece) -> Result<()> {
+    pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: Piece) -> Result<()> {
         self.validate_range(&r)?;
         if piece.len() != r.end.0 - r.start.0 {
             return Err("overwrite length differs".into());
@@ -279,7 +298,7 @@ fn empty_props() -> romacs_store::ops::PropRuns<StoreVal> {
 }
 
 /// Apply a delete+insert edit to any store buffer (shared by multibyte and unibyte buffers).
-pub(crate) fn apply_store_replace(
+fn apply_store_replace(
     store: &mut StoreBuf,
     r: Range<usize>,
     piece: Piece,
@@ -324,14 +343,14 @@ pub(crate) fn apply_store_replace(
 /// Coordinate-only rewrite (GNU `replace_range_2` for casing / byte-width
 /// changes): insert PIECE at `r.end` before all markers, then delete `r` so
 /// markers at `r.start` stay and markers at `r.end` follow PIECE. With
-/// `STRETCH_PROPS`, stretches `r.start`'s properties over PIECE. Never reports
-/// overlay evaporation candidates.
-pub(crate) fn apply_store_rewrite(
+/// `STRETCH_PROPS`, stretches `r.start`'s properties over PIECE. Returns the
+/// overlays the deletion left zero-sized.
+fn apply_store_rewrite(
     store: &mut StoreBuf,
     r: Range<usize>,
     piece: Piece,
     stretch_props: bool,
-) -> Result<()> {
+) -> Result<Vec<romacs_store::overlays::OverlayId>> {
     let len = store.text().len_bytes();
     let piece_len = piece.len();
     let after = len
@@ -365,19 +384,21 @@ pub(crate) fn apply_store_rewrite(
             })?;
     }
     let start = r.start;
+    let mut emptied = Vec::new();
     if !r.is_empty() {
-        let _ = store
+        emptied = store
             .apply(Op::Delete { range: r, keep: false }, &mut place)
-            .map_err(|_| "index out of range")?;
+            .map_err(|_| "index out of range")?
+            .emptied;
     }
     if !kept.is_empty() {
         store.set_prop_set(start..start + piece_len, kept);
     }
-    Ok(())
+    Ok(emptied)
 }
 
 /// Overwrite R in place with a same-byte-length PIECE without moving markers or overlays.
-pub(crate) fn apply_store_overwrite(store: &mut StoreBuf, r: Range<usize>, piece: Piece) -> Result<()> {
+fn apply_store_overwrite(store: &mut StoreBuf, r: Range<usize>, piece: Piece) -> Result<()> {
     let mut place = Place::whole(store.text().len_bytes());
     store
         .apply(Op::Overwrite { range: r, piece }, &mut place)

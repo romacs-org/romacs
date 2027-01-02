@@ -54,13 +54,7 @@ impl Leaf<'_> {
     ) -> std::result::Result<Value, Fault> {
         let position = self.fix_position(position)?;
         let buffer = self.decode_buffer(Value::NIL)?;
-        if self.vm.overlay_store(buffer).is_some() { self.vm.mirror_shown(buffer).map_err(Fault::Error)?; }
-        let Some(b) = self.vm.overlay_store(buffer) else {
-            let Object::ByteBuffer(b) = self.vm.object(buffer).map_err(Fault::Error)? else {
-                unreachable!("decode_buffer validated the buffer")
-            };
-            return Value::integer(CharOffset(b.restriction.start.0).position()).map_err(Fault::Error);
-        };
+        let b = self.vm.overlay_store(buffer).ok_or_else(|| Fault::Error("text buffer required".into()))?;
         // GNU bounds the search below by BEGV, not above by ZV. POS can
         // lie outside the buffer, so clamp only for character-to-byte conversion.
         let cutoff = if position <= 1 {

@@ -537,14 +537,9 @@ impl Vm {
     fn hidden_run_start_in(&mut self, window: Value, buffer: Value, at: usize, begv: usize) -> Result<usize> {
         let invisible = self.known_symbol(Known::Invisible);
         let initial = self.char_property_at_byte(buffer, at, invisible, Some(window))?.0;
-        let (start, floor) = match self.object_if(buffer) {
-            Some(crate::data::Object::Buffer(_)) => (ByteOffset(self.shown_text(buffer)?.char_end_at(at)), ByteOffset(begv)),
-            Some(crate::data::Object::ByteBuffer(_)) => {
-                let shown = self.shown_text(buffer)?;
-                (ByteOffset(shown.char_of_byte(ByteOffset(shown.char_end_at(at)))?.0), ByteOffset(shown.char_of_byte(ByteOffset(begv))?.0))
-            }
-            _ => return Err("buffer required".into()),
-        };
+        let (shown, projection) = (self.shown_text(buffer)?, self.projection(buffer));
+        let start = projection.own(ByteOffset(shown.char_end_at(at)))?;
+        let floor = projection.own(ByteOffset(begv))?;
         let found = self.previous_value_change_with(
             (buffer, invisible, initial),
             (start, floor),
@@ -553,11 +548,7 @@ impl Vm {
             std::convert::identity,
         )?;
         let Some(byte) = found else { return Ok(begv) };
-        match self.object_if(buffer) {
-            Some(crate::data::Object::Buffer(_)) => Ok(byte.0),
-            Some(crate::data::Object::ByteBuffer(_)) => Ok(self.shown_text(buffer)?.byte_of_char(CharOffset(byte.0))?.0),
-            _ => Err("buffer required".into()),
-        }
+        Ok(self.projection(buffer).shown(byte)?.0)
     }
 
     pub(crate) fn hidden_run_end(&mut self, window: Value, buffer: Value, at: usize, zv: usize) -> Result<usize> {
@@ -570,14 +561,8 @@ impl Vm {
     fn hidden_run_end_in(&mut self, window: Value, buffer: Value, at: usize, zv: usize) -> Result<usize> {
         let invisible = self.known_symbol(Known::Invisible);
         let initial = self.char_property_at_byte(buffer, at, invisible, Some(window))?.0;
-        let (start, stop) = match self.object_if(buffer) {
-            Some(crate::data::Object::Buffer(_)) => (ByteOffset(at), ByteOffset(zv)),
-            Some(crate::data::Object::ByteBuffer(_)) => {
-                let shown = self.shown_text(buffer)?;
-                (ByteOffset(shown.char_of_byte(ByteOffset(at))?.0), ByteOffset(shown.char_of_byte(ByteOffset(zv))?.0))
-            }
-            _ => return Err("buffer required".into()),
-        };
+        let projection = self.projection(buffer);
+        let (start, stop) = (projection.own(ByteOffset(at))?, projection.own(ByteOffset(zv))?);
         let found = self.next_value_change_with(
             (buffer, invisible, initial),
             (start, stop),
@@ -586,11 +571,7 @@ impl Vm {
             std::convert::identity,
         )?;
         let Some(byte) = found else { return Ok(zv) };
-        match self.object_if(buffer) {
-            Some(crate::data::Object::Buffer(_)) => Ok(byte.0),
-            Some(crate::data::Object::ByteBuffer(_)) => Ok(self.shown_text(buffer)?.byte_of_char(CharOffset(byte.0))?.0),
-            _ => Err("buffer required".into()),
-        }
+        Ok(self.projection(buffer).shown(byte)?.0)
     }
 
     fn rows_are_lines(&mut self, window: Value, buffer: Value, at: std::ops::Range<usize>) -> Result<bool> {

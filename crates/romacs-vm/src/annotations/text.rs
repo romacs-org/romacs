@@ -1,5 +1,5 @@
 //! Byte runs in the property's own text. Lisp indexes strings from zero,
-//! buffers from one. The display mirror never owns unibyte properties.
+//! buffers from one. The display mirror owns no properties or overlays.
 use super::AnnotatedBuffer;
 use crate::{
     Result, Value, coordinates::{ByteOffset, CharOffset, text_count},
@@ -42,10 +42,11 @@ impl<'a> TextRef<'a> {
         }
     }
 
-    pub(crate) fn overlay_text(self) -> Option<&'a AnnotatedBuffer> {
+    /// What holds the buffer's overlays, in its own bytes.
+    pub(crate) fn overlay_text(self) -> &'a AnnotatedBuffer {
         match self {
-            Self::Multibyte(b) => Some(b),
-            Self::Unibyte(b) => b.shown(),
+            Self::Multibyte(b) => b,
+            Self::Unibyte(b) => b,
         }
     }
 }

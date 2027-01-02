@@ -274,37 +274,120 @@ fn tag_is_answers_as_tag_compared() {
     }
 }
 
-/// A unibyte buffer's mirror follows every kind of edit without a rebuild,
-/// through raw bytes whose width in it differs from the ASCII they replace.
+/// Edits through every editor of a unibyte buffer's bytes, with raw bytes
+/// whose width in the mirror differs from the ASCII they replace. Multibyte
+/// text refuses `subst-char-in-region` such a pair, which moves no overlay.
+const BYTE_EDITS: [&str; 14] = [
+    "(insert (unibyte-string 200 97))",
+    "(progn (goto-char 2) (insert (unibyte-string 255)))",
+    "(delete-region 3 5)",
+    "(progn (goto-char 1) (insert-before-markers (unibyte-string 128 66)))",
+    "(or enable-multibyte-characters (subst-char-in-region 1 (point-max) 66 200))",
+    "(or enable-multibyte-characters (subst-char-in-region 1 (point-max) 200 66))",
+    "(upcase-region 1 (point-max))",
+    "(downcase-region 1 (point-max))",
+    "(progn (narrow-to-region 2 4) (goto-char 3) (insert (unibyte-string 250)) (widen))",
+    "(progn (goto-char (point-max)) (insert 10 (unibyte-string 129)))",
+    "(transpose-regions 1 2 4 5)",
+    "(transpose-regions 1 3 5 6 t)",
+    "(erase-buffer)",
+    "(insert (unibyte-string 255 65))",
+];
+/// Each overlay's ends in the current buffer, nil for one that evaporated.
+const OVERLAY_ENDS: &str =
+    "(mapcar #'(lambda (o) (and (overlay-buffer o) (list (overlay-start o) (overlay-end o)))) edit-ovs)";
+
+/// `edit-bytes`, unibyte, and `edit-chars`, of the same characters: in each the
+/// four pairs of advance flags over one span, an overlay that evaporates and
+/// an empty one.
+fn byte_and_character_buffers(vm: &mut Vm) -> Value {
+    vm.eval_source(r#"(progn
+        (setq edit-chars (get-buffer-create "edit-chars") edit-bytes (get-buffer-create "edit-bytes"))
+        (set-buffer edit-bytes)
+        (set-buffer-multibyte nil)
+        (mapc #'(lambda (buffer)
+                  (set-buffer buffer)
+                  (insert (unibyte-string 65 195 169 10 66 255 67))
+                  (set (make-local-variable 'edit-ovs)
+                       (list (make-overlay 2 8) (make-overlay 2 8 nil t) (make-overlay 2 8 nil nil t)
+                             (make-overlay 2 8 nil t t) (make-overlay 2 4 nil t) (make-overlay 6 6)))
+                  (overlay-put (nth 4 edit-ovs) 'evaporate t))
+              (list edit-chars edit-bytes)))"#).unwrap();
+    vm.eval_source_raw("edit-bytes").unwrap()
+}
+
+/// A unibyte buffer's overlays follow every kind of edit as a multibyte
+/// buffer's of the same characters do, whether or not a window has shown the
+/// bytes, and its mirror follows too without a rebuild.
 #[test]
 fn a_unibyte_buffers_mirror_follows_every_edit() {
+    for mirrored in [false, true] {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let buffer = byte_and_character_buffers(&mut vm);
+        if mirrored { vm.mirror_shown(buffer).unwrap(); }
+        for (i, edit) in BYTE_EDITS.into_iter().enumerate() {
+            let [chars, bytes] = ["edit-chars", "edit-bytes"].map(|name| {
+                let ends = vm.eval_source(&format!("(progn (set-buffer {name}) {edit} {OVERLAY_ENDS})")).unwrap();
+                ends.display().unwrap()
+            });
+            assert_eq!(bytes, chars, "after {edit}, mirrored: {mirrored}");
+            if i == 2 { assert_eq!(bytes, "((2 7) (3 7) (2 9) (3 9) nil (5 5))", "advance flags and evaporation"); }
+            let crate::data::Object::ByteBuffer(b) = vm.object(buffer).unwrap() else { panic!("unibyte buffer") };
+            assert_eq!(b.shown().is_some(), mirrored, "after {edit}");
+            let Some(shown) = b.shown() else { continue };
+            let all = crate::coordinates::ByteOffset(0)..crate::coordinates::ByteOffset(shown.len_bytes());
+            assert_eq!(shown.internal(all).unwrap().as_ref(), crate::text::octets_to_multibyte(&b.all_bytes()).as_slice(), "after {edit}");
+        }
+    }
+}
+
+/// `buffer-swap-text` takes a unibyte buffer's overlays with its bytes, and a
+/// kill detaches them and leaves none behind.
+#[test]
+fn a_unibyte_buffers_overlays_go_with_its_bytes() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    vm.eval_source(r#"(progn (set-buffer (get-buffer-create "mirror")) (set-buffer-multibyte nil)
-                        (insert (unibyte-string 65 195 169 10 66 255 67)))"#).unwrap();
+    let swapped = vm.eval_source(r#"(progn
+        (setq swap-a (get-buffer-create "swap-a") swap-b (get-buffer-create "swap-b"))
+        (set-buffer swap-b)
+        (insert "λxyz")
+        (setq swap-ob (make-overlay 1 3))
+        (set-buffer swap-a)
+        (set-buffer-multibyte nil)
+        (insert (unibyte-string 255 65 66 67))
+        (setq swap-oa (make-overlay 2 4))
+        (buffer-swap-text swap-b)
+        (list (eq (overlay-buffer swap-oa) swap-b) (overlay-start swap-oa) (overlay-end swap-oa)
+              (eq (overlay-buffer swap-ob) swap-a) (overlay-start swap-ob) (overlay-end swap-ob)
+              (equal (overlays-in 1 5) (list swap-ob))
+              (progn (set-buffer swap-b) (equal (overlays-in 1 5) (list swap-oa)))))"#).unwrap();
+    assert_eq!(swapped.display().unwrap(), "(t 2 4 t 1 3 t t)");
+    let killed = vm.eval_source_raw("swap-b").unwrap();
+    let after = vm.eval_source("(progn (set-buffer swap-a) (kill-buffer swap-b)
+        (list (overlay-buffer swap-oa) (overlay-start swap-oa) (eq (overlay-buffer swap-ob) swap-a)))").unwrap();
+    assert_eq!(after.display().unwrap(), "(nil nil t)");
+    let crate::data::Object::ByteBuffer(b) = vm.object(killed).unwrap() else { panic!("unibyte buffer") };
+    assert!(b.overlay_values.is_empty() && b.store().overlays().is_empty());
+}
+
+/// Conversion either way keeps the overlays' insertion order, puts later ones
+/// after them, and tells the windows that the overlays changed.
+#[test]
+fn conversion_keeps_the_overlays_insertion_order() {
+    let mut vm = Vm::new();
+    vm.eval_source_raw("(setq io (get-buffer-create \"io\"))
+      (set-buffer io) (insert \"abc\")
+      (setq io-ovs (list (make-overlay 1 3)))
+      (setq io-ovs (cons (make-overlay 1 3) io-ovs))").unwrap();
     let buffer = vm.buffer_cell();
-    vm.mirror_shown(buffer).unwrap();
-    for edit in [
-        "(insert (unibyte-string 200 97))",
-        "(progn (goto-char 2) (insert (unibyte-string 255)))",
-        "(delete-region 3 5)",
-        "(progn (goto-char 1) (insert-before-markers (unibyte-string 128 66)))",
-        "(subst-char-in-region 1 (point-max) 66 200)",
-        "(subst-char-in-region 1 (point-max) 200 66)",
-        "(upcase-region 1 (point-max))",
-        "(downcase-region 1 (point-max))",
-        "(progn (narrow-to-region 2 4) (goto-char 3) (insert (unibyte-string 250)) (widen))",
-        "(progn (goto-char (point-max)) (insert 10 (unibyte-string 129)))",
-        "(transpose-regions 1 2 4 5)",
-        "(transpose-regions 1 3 5 6 t)",
-        "(erase-buffer)",
-        "(insert (unibyte-string 255 65))",
-    ] {
-        vm.eval_source(edit).unwrap();
-        let crate::data::Object::ByteBuffer(b) = vm.object(buffer).unwrap() else { panic!("unibyte buffer") };
-        let shown = b.shown().unwrap();
-        let all = crate::coordinates::ByteOffset(0)..crate::coordinates::ByteOffset(shown.len_bytes());
-        assert_eq!(shown.internal(all).unwrap().as_ref(), crate::text::octets_to_multibyte(&b.all_bytes()).as_slice(), "after {edit}");
+    for flag in ["nil", "t"] {
+        let before = vm.overlay_store(buffer).unwrap().overlay_revision;
+        vm.eval_source_raw(&format!("(set-buffer-multibyte {flag})")).unwrap();
+        assert!(vm.overlay_store(buffer).unwrap().overlay_revision > before, "to {flag}");
+        let newest_first = vm.eval_source_raw("(setq io-ovs (cons (make-overlay 1 3) io-ovs))").unwrap();
+        let order: Vec<_> = vm.list_prefix(newest_first).map(|o| vm.overlay(o).unwrap().inserted).collect();
+        assert!(order.is_sorted_by(|a, b| a > b), "to {flag}: {order:?}");
     }
 }
 
@@ -324,6 +407,9 @@ fn a_unibyte_buffers_boundaries_are_the_mirrors() {
     assert_eq!((next(&vm, 0), next(&vm, 2), next(&vm, 3)), (2, 3, 7));
     vm.eval_source("(make-overlay 5 6)").unwrap();
     assert_eq!((next(&vm, 3), next(&vm, 6)), (6, 7), "from the overlay's start, past the raw byte at 4");
+    let mut shown = Vec::new();
+    vm.visit_overlays_at(buffer, ByteOffset(6), |_, span| shown.push((span.start.0, span.end.0))).unwrap();
+    assert_eq!(shown, [(6, 7)], "display meets an overlay in the mirror's bytes");
 }
 
 /// While insert-file-contents decides a coding, the buffer's multibyte
@@ -345,4 +431,26 @@ fn a_held_representation_keeps_no_copy_of_the_locals() {
     assert!(Leaf::new(&mut vm).fileio_set_multibyte_flag(true).is_ok());
     let after = vm.eval_source_raw("(list enable-multibyte-characters (local-variable-p 'hb-dropped) hb-kept)").unwrap();
     assert_eq!(vm.display(after).unwrap(), "(t nil kept)");
+}
+
+/// While the representation is held aside its overlays stay in the held
+/// text: they still answer from BEG and can be deleted, and the toggle back
+/// brings in one made meanwhile. Leaving the buffer unibyte for good keeps
+/// them all.
+#[test]
+fn a_held_representation_keeps_its_overlays() {
+    let mut vm = Vm::new();
+    vm.eval_source_raw("(set-buffer (get-buffer-create \"ho\"))
+      (setq ho-a (make-overlay 1 1) ho-b (make-overlay 1 1))").unwrap();
+    let held = |vm: &mut Vm, source: &str| {
+        let value = vm.eval_source_raw(source).unwrap();
+        vm.display(value).unwrap()
+    };
+    assert!(Leaf::new(&mut vm).fileio_set_multibyte_flag(false).is_ok());
+    assert_eq!(held(&mut vm, "(setq ho-c (make-overlay 1 1)) (delete-overlay ho-b) (overlay-start ho-a)"), "1");
+    assert!(Leaf::new(&mut vm).fileio_set_multibyte_flag(true).is_ok());
+    let all = "(list (overlay-start ho-a) (overlay-buffer ho-b) (overlay-start ho-c) (length (overlays-in 1 1)))";
+    assert_eq!(held(&mut vm, all), "(1 nil 1 2)");
+    assert!(Leaf::new(&mut vm).fileio_commit_unibyte().is_ok());
+    assert_eq!(held(&mut vm, all), "(1 nil 1 2)");
 }

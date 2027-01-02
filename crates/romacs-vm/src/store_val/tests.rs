@@ -251,6 +251,47 @@ fn young_cons_text_property_survives_minor_and_compacting_gc_eq() {
     assert_eq!(vm.store_pool.allocated_slots(), 0);
 }
 
+/// A unibyte buffer holds its overlays and properties alone, mirrored or not:
+/// each overlay is visited once, and a value the buffer and a handle outside
+/// every buffer share stays while the handle does.
+#[test]
+fn a_byte_buffers_overlays_and_shared_values_survive_each_collection() {
+    let mut vm = Vm::new();
+    vm.set_gc_verify(true);
+    vm.set_gc_moving(true);
+    vm.eval_source_raw(
+        "(progn
+           (set-buffer (get-buffer-create \" *byte-gc*\"))
+           (set-buffer-multibyte nil)
+           (insert \"abcdef\")
+           (put-text-property 1 5 'p (cons 'alpha 'beta))
+           (overlay-put (make-overlay 2 4) 'tag (cons 'gamma 'delta)))",
+    )
+    .unwrap();
+    let buffer = vm.buffer_cell();
+    let key = store_key(crate::properties::Key::of(vm.intern("p")).unwrap());
+    let outside = vm.overlay_store(buffer).unwrap().store().props_at(0).get(key).unwrap().value.clone();
+    for mirrored in [false, true] {
+        if mirrored { vm.mirror_shown(buffer).unwrap(); }
+        assert!(vm.collect_minor(&[]));
+        vm.collect(&mut []);
+        let found = vm.eval_source_raw("(list (get-text-property 2 'p) (overlay-get (car (overlays-at 3)) 'tag))").unwrap();
+        assert_eq!(vm.display(found).unwrap(), "((alpha . beta) (gamma . delta))", "mirrored: {mirrored}");
+        let index = vm.buffer_index().unwrap();
+        let crate::data::Object::ByteBuffer(b) = vm.objects.entry_mut(index) else { panic!("unibyte buffer") };
+        let (overlay, mut visits) = (*b.overlay_values.values().next().unwrap(), 0);
+        b.visit_values(&mut |v| visits += usize::from(*v == overlay));
+        assert_eq!(visits, 1, "mirrored: {mirrored}");
+    }
+    vm.eval_source_raw("(remove-text-properties 1 5 '(p nil))").unwrap();
+    assert!(vm.collect_minor(&[]));
+    vm.collect(&mut []);
+    let value = vm.store_pool.resolve(&outside);
+    assert_eq!(vm.display(value).unwrap(), "(alpha . beta)", "only the outside handle holds it");
+    drop(outside);
+    assert_eq!(vm.store_pool.live_slots(), 0);
+}
+
 #[test]
 fn kill_buffer_releases_text_property_handles_and_uninterned_keys() {
     let mut vm = Vm::new();
