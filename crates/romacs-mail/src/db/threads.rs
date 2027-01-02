@@ -1,48 +1,10 @@
 //! Thread union-find construction and maintained `threads` / `thread_tags` rollups.
 
+use crate::db::disjoint_set::DisjointSet;
 use crate::db::name;
 use crate::model::{EXCLUDED_TAGS, MailError};
 use rusqlite::{Connection, params, params_from_iter};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// Union-Find over integer node indices for linking messages into threads.
-struct DisjointSet {
-    parent: Vec<usize>,
-}
-
-impl DisjointSet {
-    fn new(len: usize) -> Self {
-        Self {
-            parent: (0..len).collect(),
-        }
-    }
-
-    fn push(&mut self) -> usize {
-        let id = self.parent.len();
-        self.parent.push(id);
-        id
-    }
-
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.parent[x] != x {
-            self.parent[x] = self.parent[self.parent[x]];
-            x = self.parent[x];
-        }
-        x
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra != rb {
-            if ra < rb {
-                self.parent[rb] = ra;
-            } else {
-                self.parent[ra] = rb;
-            }
-        }
-    }
-}
 
 /// Recompute `messages.thread_id` for all messages via union-find over
 /// `message_id`, `in_reply_to`, and `references_ids`, then rebuild `threads` and `thread_tags`,
