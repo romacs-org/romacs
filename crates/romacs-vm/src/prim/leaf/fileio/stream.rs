@@ -302,7 +302,7 @@ impl Leaf<'_> {
         let Some(data::Object::FileChunks(piece)) = self.vm.object_if(value) else {
             let view = self.string_view(value)?;
             if view.is_multibyte() { return Ok(None); }
-            let piece = romacs_store::Piece::octets(view.bytes());
+            let piece = romacs_store::BytePiece::octets(view.bytes());
             return self.scan_file_text(&piece, nul_is_bytes).map(Some);
         };
         let piece = (**piece).clone();
@@ -313,7 +313,7 @@ impl Leaf<'_> {
     }
 
     /// PIECE classified from where the last poll stopped it.
-    fn scan_file_text(&mut self, piece: &romacs_store::Piece, nul_is_bytes: bool) -> std::result::Result<FileText, Fault> {
+    fn scan_file_text(&mut self, piece: &romacs_store::BytePiece, nul_is_bytes: bool) -> std::result::Result<FileText, Fault> {
         let mut scan = FileTextScan::new(nul_is_bytes);
         let mut scanned = 0usize;
         let mut stop = self.native_stop();

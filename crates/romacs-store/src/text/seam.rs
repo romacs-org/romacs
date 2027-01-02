@@ -68,7 +68,7 @@ fn join(a: &mut Chunk, b: &Chunk) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Piece, Text};
+    use super::super::{BytePiece, Text, TextPiece};
     use crate::chunk::{BLOCK_BYTES, COPY_BYTES};
     use std::fmt::Write;
 
@@ -104,7 +104,7 @@ mod tests {
             }
             let here = at.checked_add_signed(shift).expect("inside the text");
             if edit == Edit::Insert {
-                text.insert(here, &Piece::plain("x"));
+                text.insert(here, &TextPiece::plain("x"));
                 want.extend_from_slice(&bytes[from..at]);
                 want.push(b'x');
                 (from, shift) = (at, shift + 1);
@@ -115,7 +115,7 @@ mod tests {
             (from, shift) = (at, shift - 1);
             if edit == Edit::Replace {
                 text.remove(here - 1..here + 3, false);
-                text.insert(here - 1, &Piece::plain("x"));
+                text.insert(here - 1, &TextPiece::plain("x"));
                 want.push(b'x');
                 (from, shift) = (at + 4, shift - 3);
             }
@@ -126,7 +126,7 @@ mod tests {
 
     /// The edited text reads and counts as the same bytes built whole.
     fn check_same(text: &Text, want: &[u8]) {
-        let fresh = Text::new(&Piece::from_bytes(want.to_vec(), true), true);
+        let fresh = Text::new(&BytePiece::from_raw(want.to_vec()).decode_utf8_mixed());
         assert_eq!(text.bytes(0..text.len_bytes()).as_ref(), want);
         assert_eq!((text.len_chars(), text.len_lines()), (fresh.len_chars(), fresh.len_lines()));
         for at in (0..want.len()).step_by(997) {
@@ -142,7 +142,7 @@ mod tests {
             let bytes = paragraphs(8_000, word);
             let cuts: Vec<_> = macro_starts(&bytes).into_iter().map(|at| at - 1..at).collect();
             let want = String::from_utf8(bytes.clone()).expect("paragraphs").replace(" {{{m", "{{{m");
-            let mut text = Text::new(&Piece::from_bytes(bytes.clone(), true), true);
+            let mut text = Text::new(&BytePiece::from_raw(bytes.clone()).decode_utf8_mixed());
             let snapshot = text.clone();
             text.remove_spans(&cuts);
             check_same(&text, want.as_bytes());
@@ -165,8 +165,8 @@ mod tests {
             for edit in [Edit::Delete, Edit::Replace, Edit::Insert] {
                 for (shared, hold) in [(false, false), (true, false), (true, true)] {
                     let bytes = paragraphs(n, word);
-                    let piece = Piece::from_bytes(bytes.clone(), true);
-                    let mut text = Text::new(&piece, true);
+                    let piece = BytePiece::from_raw(bytes.clone()).decode_utf8_mixed();
+                    let mut text = Text::new(&piece);
                     if !shared { drop(piece); }
                     let (want, kept) = edit_each(&mut text, &bytes, hold, edit);
                     check_same(&text, &want);

@@ -1,6 +1,6 @@
 //! Lossless GNU-internal bytes and same-width stand-ins for Unicode readers.
 use crate::Result;
-use romacs_store::{Piece, Slice};
+use romacs_store::{Slice, TextPiece};
 
 /// The lead byte of the placeholder for a non-Unicode internal character
 /// (raw byte `C0/C1` -> `C2/C3`, lone surrogate `ED` -> `EE`, `>U+10FFFF` `F4..F7` -> `F0..F3`).
@@ -35,7 +35,7 @@ pub(crate) fn unheld_message(unheld: &romacs_store::internal::Unheld, at: usize)
 /// The error a write of GNU-internal BYTES at Lisp position AT signals,
 /// found before anything is written or recorded.
 pub(crate) fn check_held(bytes: &[u8], at: usize) -> Result<()> {
-    Piece::internal(bytes)
+    TextPiece::internal(bytes)
         .map(drop)
         .map_err(|unheld| unheld_message(&unheld, at))
 }

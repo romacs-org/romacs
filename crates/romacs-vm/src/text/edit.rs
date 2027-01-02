@@ -4,7 +4,7 @@ use super::{StoreBuf, TextBody};
 use crate::Result;
 use crate::coordinates::ByteOffset;
 use crate::store_val::{StoreVal, store_key};
-use romacs_store::{Insert, Op, Piece, Place, PropSet, Runs, Typed};
+use romacs_store::{BytePiece, Insert, Op, Piece, Place, PropSet, Runs, TextPiece, Typed};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -174,12 +174,14 @@ impl TextBody {
 
     /// Translate the original byte range before writing. Publish the change
     /// to the character indexes only after the store has accepted the edit.
+    /// WRITE may take two ops, so a PIECE of the other mode is refused first.
     fn edit_range<T>(
         &mut self,
         bytes: Range<usize>,
         piece: Piece,
         write: impl FnOnce(&mut StoreBuf, Range<usize>, Piece) -> Result<T>,
     ) -> Result<(usize, T)> {
+        self.store.text().check_piece(&piece).map_err(|e| edit_error(&e))?;
         self.sync_syntax_properties();
         let start = self.store.text().char_of_byte(bytes.start);
         let end = self.store.text().char_of_byte(bytes.end);
@@ -215,8 +217,8 @@ impl TextBody {
         self.sync_syntax_properties();
         let end = self.len_bytes();
         let end_chars = self.len_chars();
-        let piece = Piece::plain(s);
-        apply_store_replace(&mut self.store, end..end, piece, before_markers)?;
+        let piece = TextPiece::plain(s);
+        apply_store_replace(&mut self.store, end..end, piece.into(), before_markers)?;
         self.invalidate_positions();
         self.edit_derived(end_chars..end_chars, chars, end..end, s.len());
         Ok(())
@@ -231,17 +233,17 @@ impl TextBody {
             apply_store_replace(store, bytes, text, before_markers)
         })
     }
-    /// Replace R of a unibyte text with the octets of PIECE. An insertion
+    /// Replace R of a unibyte text with PIECE. An insertion
     /// puts every marker at it after the octets with `BEFORE_MARKERS`; a
     /// replacement inserts before the markers at its end, then deletes
     /// (`adjust_markers_for_replace`). Returns overlays left zero-sized.
     pub(crate) fn replace_octets(
         &mut self,
         r: Range<usize>,
-        piece: Piece,
+        piece: BytePiece,
         before_markers: bool,
     ) -> Result<Vec<romacs_store::overlays::OverlayId>> {
-        let (_, emptied) = self.edit_range(r, piece, |store, bytes, octets| {
+        let (_, emptied) = self.edit_range(r, piece.into(), |store, bytes, octets| {
             if bytes.is_empty() {
                 apply_store_replace(store, bytes, octets, before_markers)
             } else {
@@ -250,8 +252,8 @@ impl TextBody {
         })?;
         Ok(emptied)
     }
-    pub(super) fn rewrite_body(&mut self, r: Range<ByteOffset>, piece: Piece) -> Result<()> {
-        self.edit_range(r.start.0..r.end.0, piece, |store, bytes, text| {
+    pub(super) fn rewrite_body(&mut self, r: Range<ByteOffset>, piece: TextPiece) -> Result<()> {
+        self.edit_range(r.start.0..r.end.0, piece.into(), |store, bytes, text| {
             apply_store_rewrite(store, bytes, text, true)
         })?;
         Ok(())
@@ -277,8 +279,8 @@ impl TextBody {
     /// length, keeping text properties, point and markers.
     pub(super) fn overwrite(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {
         self.validate_range(&r)?;
-        let piece = Piece::internal(replacement).map_err(|unheld| self.unheld(r.start, &unheld))?;
-        self.overwrite_piece(r, piece)
+        let piece = TextPiece::internal(replacement).map_err(|unheld| self.unheld(r.start, &unheld))?;
+        self.overwrite_piece(r, piece.into())
     }
     /// Overwrite the characters of R with a prebuilt piece of the same byte
     /// length, keeping text properties, point and markers.
@@ -295,6 +297,16 @@ impl TextBody {
 fn empty_props() -> romacs_store::ops::PropRuns<StoreVal> {
     static EMPTY: std::sync::OnceLock<romacs_store::ops::PropRuns<StoreVal>> = std::sync::OnceLock::new();
     Arc::clone(EMPTY.get_or_init(|| Arc::from([])))
+}
+
+/// Why the store refused a text edit, as Lisp signals it.
+pub(crate) fn edit_error(error: &romacs_store::Error) -> String {
+    match error {
+        romacs_store::Error::TooLong(_) => "buffer too large",
+        romacs_store::Error::Mode => "text and buffer differ in multibyteness",
+        _ => "index out of range",
+    }
+    .to_owned()
 }
 
 /// Apply a delete+insert edit to any store buffer (shared by multibyte and unibyte buffers).
@@ -332,10 +344,7 @@ fn apply_store_replace(
                 }),
                 &mut place,
             )
-            .map_err(|e| match e {
-                romacs_store::Error::TooLong(_) => "buffer too large".to_owned(),
-                _ => "index out of range".to_owned(),
-            })?;
+            .map_err(|e| edit_error(&e))?;
     }
     Ok(emptied)
 }
@@ -378,10 +387,7 @@ fn apply_store_rewrite(
                 }),
                 &mut place,
             )
-            .map_err(|e| match e {
-                romacs_store::Error::TooLong(_) => "buffer too large".to_owned(),
-                _ => "index out of range".to_owned(),
-            })?;
+            .map_err(|e| edit_error(&e))?;
     }
     let start = r.start;
     let mut emptied = Vec::new();
@@ -402,7 +408,7 @@ fn apply_store_overwrite(store: &mut StoreBuf, r: Range<usize>, piece: Piece) ->
     let mut place = Place::whole(store.text().len_bytes());
     store
         .apply(Op::Overwrite { range: r, piece }, &mut place)
-        .map_err(|_| "index out of range".to_owned())?;
+        .map_err(|e| edit_error(&e))?;
     Ok(())
 }
 

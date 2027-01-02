@@ -58,7 +58,7 @@ fn recode_raw(text: &Text, wanted: &[usize]) -> (Text, Vec<usize>) {
     let (mut old_base, mut new_base) = (0usize, 0usize);
     for chunk in text.tree().items() {
         let old_len = chunk.gnu_len();
-        let next = chunk.with_raw_multibyte(true);
+        let next = chunk.to_raw_multibyte();
         let new_len = next.gnu_len();
         if wanted.get(moved.len()).is_some_and(|&p| p < old_base + old_len) {
             if next.is_expanded_raw() {
@@ -173,12 +173,12 @@ mod tests {
     use crate::ops::Op;
     use crate::props::tests::V;
     use crate::recode::Recode;
-    use crate::text::Piece;
+    use crate::text::BytePiece;
 
     #[test]
     fn a_recode_past_the_limit_is_refused_and_changes_nothing() {
         TEST_MAX_LEN.with(|l| l.set(12));
-        let mut b: Buffer<V> = Buffer::new(&Piece::octets(&[0xFF; 8]), false);
+        let mut b: Buffer<V> = Buffer::unibyte(&BytePiece::octets(&[0xFF; 8]));
         let mut place = b.whole();
         let refused = b.apply(Op::SetMultibyte(Recode::Raw), &mut place).err();
         TEST_MAX_LEN.with(|l| l.set(MAX_LEN));

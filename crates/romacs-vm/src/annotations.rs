@@ -360,11 +360,11 @@ impl AnnotatedBuffer {
     ) -> Result<Vec<romacs_store::overlays::OverlayId>> {
         self.text.replace_with_bias_emptied(range, bytes, before)
     }
-    /// Replace RANGE with a pre-built multibyte store PIECE.
+    /// Replace RANGE with a pre-built store PIECE.
     pub(crate) fn replace_piece_with_bias(
         &mut self,
         range: Range<ByteOffset>,
-        piece: romacs_store::Piece,
+        piece: romacs_store::TextPiece,
         before: bool,
     ) -> Result<()> {
         self.text.replace_piece_with_bias(range, piece, before)

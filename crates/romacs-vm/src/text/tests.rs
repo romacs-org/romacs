@@ -228,7 +228,7 @@ fn bounded_raw_conversion_and_motion_work() {
         raw.push(if b == b'\n' { 0x0b } else { b });
     }
     let mut text = crate::text::Text::new(&[]).unwrap();
-    text.replace_piece(ByteOffset(0)..ByteOffset(0), Piece::from_raw(raw.clone(), true))
+    text.replace_piece(ByteOffset(0)..ByteOffset(0), romacs_store::BytePiece::from_raw(raw.clone()).into_raw_text())
         .unwrap();
     let before = text.body.cursor.borrow().work();
     for (i, &b) in raw.iter().enumerate() {
@@ -606,7 +606,7 @@ fn column_prefix_handles_raw_bytes_and_verbatim_non_unicode() {
         raw_octets.extend_from_slice(&[b'a', 0xe9, b'\t', 0x01]);
     }
     let mut raw_text = crate::text::Text::new(&[]).unwrap();
-    raw_text.replace_piece(ByteOffset(0)..ByteOffset(0), Piece::from_raw(raw_octets, true)).unwrap();
+    raw_text.replace_piece(ByteOffset(0)..ByteOffset(0), romacs_store::BytePiece::from_raw(raw_octets).into_raw_text()).unwrap();
     let mid = raw_text.byte_of_char(CharOffset(400)).unwrap().0;
     let end = raw_text.len_bytes();
     let first = raw_text.body().column_range(0..mid, &rule, None).unwrap();

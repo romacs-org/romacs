@@ -7,7 +7,7 @@ use super::{Fault, Leaf, Value};
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::insdel::integer_octet;
 use crate::lstring::BYTE8_OFFSET;
-use romacs_store::{Piece, Slice};
+use romacs_store::{BytePiece, Piece, Slice, TextPiece};
 
 /// Byte budget between quit polls while scanning chunks in `find_subst_hits`.
 const POLL_BYTES: usize = crate::quit::KERNEL_CHUNK;
@@ -123,10 +123,10 @@ impl Leaf<'_> {
                         hit_idx += 1;
                     }
                     substitute_hits(&mut buf, chunk_start, &hits[start_hit..hit_idx], replacement);
-                    let piece = if multibyte {
-                        Piece::from_internal(buf).map_err(|e| Fault::Error(format!("{e:?}")))?
+                    let piece: Piece = if multibyte {
+                        TextPiece::from_internal(buf).map_err(|e| Fault::Error(format!("{e:?}")))?.into()
                     } else {
-                        Piece::from_raw(buf, false)
+                        BytePiece::from_raw(buf).into()
                     };
                     pieces.push(piece);
                     built += chunk_end - chunk_start;
@@ -138,7 +138,7 @@ impl Leaf<'_> {
                 self.native_poll()?;
             }
         }
-        Ok(Piece::concat(pieces, multibyte))
+        Piece::concat(pieces).map_err(|e| Fault::Error(crate::text::edit_error(&e)))
     }
 
     /// `modify_text`'s tail for a change of POS..END once its hooks ran: the

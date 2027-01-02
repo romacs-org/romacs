@@ -208,10 +208,10 @@ fn text_is_copied_in_steps() {
 
 #[test]
 fn buffers_resume_at_internal_byte_offsets() {
-    use romacs_store::{Buffer, Piece};
+    use romacs_store::{Buffer, Piece, Text};
     let raw = [0x80, b'a', 0xff].repeat(100_000);
     for multibyte in [true, false] {
-        let source = Buffer::<()>::new(&Piece::from_raw(raw.clone(), multibyte), multibyte);
+        let source = Buffer::<()>::from_text(Text::from(&Piece::from_raw(raw.clone(), multibyte)));
         let (copy, steps) = stepped(&source);
         assert!(steps > 1);
         assert_eq!(copy.text().is_multibyte(), multibyte);
