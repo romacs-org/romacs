@@ -104,11 +104,29 @@ Prefer a buffer that holds a password when more than one matches."
   buffer generation)
 
 (defun documents-reader (file &optional buffer)
-  "Name one edition of FILE or its viewing BUFFER across worker queries.
-Each query holds its edition. A changed or closed view invalidates the reader."
-  (let* ((view (or buffer (documents-find-buffer file)))
-         (generation (if view (with-current-buffer view (documents--ensure-view)) (documents--generation file nil))))
-    (documents--reader :buffer view :generation generation)))
+  "Borrow the edition of BUFFER viewing FILE.  Closing it ends the loan.
+For a file without a viewer use `documents-call-with-reader'."
+  (let ((view (or buffer (documents-find-buffer file))))
+    (unless (buffer-live-p view) (signal 'document-error '("The document has no viewer")))
+    (documents--reader :buffer view :generation (with-current-buffer view (documents--ensure-view)))))
+
+(defun documents-call-with-reader (source function)
+  "Call FUNCTION on a reader for SOURCE, a file, viewing buffer or nil.
+A view owns its edition.  An unvisited file is held just for this call.
+Pass nil through for an image."
+  (let ((view (if (stringp source) (documents-find-buffer source) source)))
+    (cond (view (funcall function (documents-reader nil view)))
+          (source
+           (let ((generation (documents--generation source nil)))
+             (documents--acquire generation 'edition
+                                 (lambda () (funcall function (documents--reader :generation generation))))))
+          (t (funcall function nil)))))
+
+(defun documents-reader-identity (reader)
+  "The notes identity of READER's opened bytes."
+  (let ((generation (documents-reader-generation reader)))
+    (documents--edition generation)
+    (plist-get generation :identity)))
 
 (defun documents-reader-file (reader)
   "Where the bytes of READER's edition are now."
@@ -132,7 +150,8 @@ Each query holds its edition. A changed or closed view invalidates the reader."
 Read the generation of a live buffer visiting FILE with its password."
   (cond
    ((documents-reader-p file)
-    (documents-check-reader file)
+    ;; The worker checks the opened file before it reads. Check again
+    ;; after the wait, including changes while its answer was in transit.
     (prog1 (documents--ask (documents-reader-generation file) query)
       (documents-check-reader file)))
    (t (if-let* ((buffer (documents-find-buffer file)))
@@ -358,11 +377,12 @@ A document no longer at FILE opens where it was opened since
 
 (defun documents--header ()
   "The header line: the page, the document and what goes on."
-  (let ((label (and documents--pages (not (eq documents--labels 'unknown)) (documents-label documents--page))))
+  (let* ((page (car (documents--place)))
+         (label (and page documents--pages (not (eq documents--labels 'unknown)) (documents-label page))))
     (concat " "
-            (propertize (concat (format "%d" documents--page)
+            (propertize (concat (if page (number-to-string page) (or documents--problem "Opening…"))
                                 (when documents--pages (format " of %d" documents--pages))
-                                (when (and label (not (equal label (number-to-string documents--page))))
+                                (when (and label (not (equal label (number-to-string page))))
                                   (format " (label %s)" label)))
                         'face 'documents-page)
             "  " (propertize (if documents--pages (documents--title) (file-name-nondirectory buffer-file-name))

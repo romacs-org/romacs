@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::{DocId, DocInfo, Error, Lease, registry::Entry};
+use crate::{DocId, DocInfo, Error, Lease, artifact::Revision, mupdf_doc, registry::Entry};
 
 const END: u64 = 64 * 1024;
 
@@ -22,16 +22,24 @@ pub struct Edition {
 
 impl Edition {
     pub(crate) fn new(lease: Lease, entry: &Entry) -> Result<Self, Error> {
+        // Keep the public inode even if its name moves. Private files are
+        // already owned by the entry and may be recaptured if cleared.
+        if entry.artifact.get().is_none() && entry.file.get().is_none() {
+            let file = File::open(&entry.source.path).map_err(|_| Error::Changed)?;
+            entry.verify(&file)?;
+            let _ = entry.file.set(file);
+        }
+        let file = entry.path()?;
         let identity = if let Some(known) = entry.identity.get() {
             entry.unchanged()?;
             known.clone()
         } else {
-            let read = identity(&entry.source.path);
+            let read = identity(&file);
             entry.unchanged()?;
             let digest = read.map_err(|e| Error::MuPdf(e.to_string()))?;
             entry.identity.get_or_init(|| digest).clone()
         };
-        Ok(Self { lease, file: entry.source.path.clone(), private: entry.artifact.get().is_some(), identity })
+        Ok(Self { lease, file, private: entry.artifact.get().is_some(), identity })
     }
 
     #[must_use]
@@ -62,11 +70,70 @@ impl Edition {
     }
 }
 
+impl Entry {
+    fn path(&self) -> Result<PathBuf, Error> {
+        self.file.get().map_or_else(|| Ok(self.source.path.clone()), |file| {
+            descriptor_path(file).map_err(|_| Error::Changed)
+        })
+    }
+
+    /// Each worker needs its own seek position on the opened inode.
+    pub(crate) fn open(&self) -> Result<mupdf::Document, Error> {
+        let Some(file) = self.file.get() else { return mupdf_doc::open(&self.source) };
+        let source = crate::registry::Source { path: self.path()?, ..self.source.clone() };
+        let doc = mupdf_doc::open(&source)?;
+        // A native path obtained from the descriptor may itself have moved.
+        if source.path.metadata().ok().as_ref().map(Revision::from) != file.metadata().ok().as_ref().map(Revision::from) {
+            return Err(Error::Changed);
+        }
+        Ok(doc)
+    }
+
+    /// Check the opened bytes before and after each read, including cache hits.
+    pub(crate) fn unchanged(&self) -> Result<(), Error> {
+        if let Some(file) = self.file.get() {
+            self.verify(file)
+        } else if self.artifact.get().is_none() && self.source.has_changed() {
+            Err(Error::Changed)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn verify(&self, file: &File) -> Result<(), Error> {
+        let revision = || file.metadata().map(|m| Revision::from(&m)).map_err(|_| Error::Changed);
+        let before = self.source.revision.as_ref().ok_or(Error::Changed)?;
+        let now = revision()?;
+        if *before == now { return Ok(()); }
+        if before.only_ctime_differs(&now)
+            && let Some(original) = self.identity.get()
+            && identity(&self.path()?).as_ref().is_ok_and(|id| id == original)
+            && revision()? == now
+        {
+            return Ok(());
+        }
+        Err(Error::Changed)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn descriptor_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    Ok(PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())))
+}
+
+#[cfg(target_os = "macos")]
+fn descriptor_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    Ok(std::ffi::OsString::from_vec(rustix::fs::getpath(file)?.into_bytes()).into())
+}
+
 /// SHA-256 of the length in decimal, a newline, and the two 64 KiB ends.
 pub(crate) fn identity(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
     let mut bytes = format!("{size}\n").into_bytes();
+    bytes.reserve_exact(usize::try_from(size.min(2 * END)).map_err(io::Error::other)?);
     (&mut file).take(END).read_to_end(&mut bytes)?;
     if size > END {
         file.seek(SeekFrom::Start(END.max(size - END)))?;

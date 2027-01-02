@@ -36,32 +36,17 @@ pub(crate) struct Entry {
     pub(crate) source: Source,
     pub(crate) info: DocInfo,
     pub(crate) identity: OnceLock<String>,
+    pub(crate) file: OnceLock<std::fs::File>,
     pub(crate) sizes: OnceLock<Arc<Vec<(f32, f32)>>>,
     pub(crate) labels: OnceLock<Arc<Vec<Option<String>>>>,
 }
 
 impl Entry {
-    /// An id names bytes, not a path. Only a public file can change under it.
-    pub(crate) fn unchanged(&self) -> Result<(), Error> {
-        if self.artifact.get().is_none() && self.source.has_changed() {
-            return Err(Error::Changed);
-        }
-        Ok(())
-    }
-
     /// Whether a later open can find this by the public file it clones, which
     /// shares its room on disk until that file is replaced.
     fn stays_warm(&self, current: &impl Fn(&Source) -> bool) -> bool {
         self.artifact.get().is_none_or(|copy| copy.clone_of.as_ref().is_some_and(current))
     }
-}
-
-/// How a caller holds a document open: a pin until `close`, as a view
-/// holds it, or a lease until released, as one question holds it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Hold {
-    Pin,
-    Lease,
 }
 
 /// How many documents nobody holds stay open, the least recently released
@@ -71,7 +56,6 @@ pub(crate) const IDLE_KEEP: usize = 8;
 
 struct Slot {
     entry: Arc<Entry>,
-    pinned: bool,
     leases: usize,
 }
 
@@ -85,13 +69,10 @@ struct Table {
 }
 
 impl Table {
-    /// Takes `hold` on `id`, which leaves the idle list if it was there.
-    fn hold(&mut self, id: DocId, hold: Hold) -> Option<DocInfo> {
+    /// Takes a lease on `id`, which leaves the idle list if it was there.
+    fn hold(&mut self, id: DocId) -> Option<DocInfo> {
         let slot = self.slots.get_mut(&id)?;
-        match hold {
-            Hold::Pin => slot.pinned = true,
-            Hold::Lease => slot.leases += 1,
-        }
+        slot.leases += 1;
         let info = slot.entry.info.clone();
         self.idle.retain(|idle| *idle != id);
         Some(info)
@@ -139,8 +120,8 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Registry {
-    /// `source`'s info, with `hold` taken on it, if it is open.
-    pub(crate) fn find(&self, source: &Source, hold: Hold) -> Option<DocInfo> {
+    /// `source`'s info, with a lease on it, if it is open.
+    pub(crate) fn find(&self, source: &Source) -> Option<DocInfo> {
         let (id, entry) = {
             let table = lock(&self.table);
             let id = *table.by_source.get(source)?;
@@ -155,7 +136,7 @@ impl Registry {
             }
             return None;
         }
-        table.hold(id, hold)
+        table.hold(id)
     }
 
     pub(crate) fn entry(&self, id: DocId) -> Result<Arc<Entry>, Error> {
@@ -188,7 +169,7 @@ impl Registry {
     pub(crate) fn hold_artifact(&self, id: DocId) -> Option<DocInfo> {
         let mut table = lock(&self.table);
         table.slots.get(&id)?.entry.artifact.get()?;
-        table.hold(id, Hold::Lease)
+        table.hold(id)
     }
 
     pub(crate) fn is_open(&self, id: DocId) -> bool {
@@ -196,12 +177,12 @@ impl Registry {
     }
 
     /// Records `source` as open, unless an open raced this one in first,
-    /// and takes `hold` on it. Returns its info, and whether this call made
+    /// and takes a lease on it. Returns its info, and whether this call made
     /// the entry.
-    pub(crate) fn register(&self, source: Source, summary: Summary, hold: Hold) -> (DocInfo, bool) {
+    pub(crate) fn register(&self, source: Source, summary: Summary) -> (DocInfo, bool) {
         let mut table = lock(&self.table);
         if let Some(id) = table.by_source.get(&source).copied()
-            && let Some(info) = table.hold(id, hold)
+            && let Some(info) = table.hold(id)
         {
             return (info, false);
         }
@@ -217,13 +198,13 @@ impl Registry {
             source: source.clone(),
             info: info.clone(),
             identity: OnceLock::new(),
+            file: OnceLock::new(),
             sizes: OnceLock::new(),
             labels: OnceLock::new(),
         };
         let slot = Slot {
             entry: Arc::new(entry),
-            pinned: hold == Hold::Pin,
-            leases: usize::from(hold == Hold::Lease),
+            leases: 1,
         };
         table.by_source.insert(source, info.id);
         table.slots.insert(info.id, slot);
@@ -236,7 +217,7 @@ impl Registry {
         let mut table = lock(&self.table);
         let Some(slot) = table.slots.get_mut(&id) else { return false };
         slot.leases = slot.leases.saturating_sub(1);
-        if slot.pinned || slot.leases > 0 {
+        if slot.leases > 0 {
             return false;
         }
         table.idle.push_back(id);
@@ -255,7 +236,12 @@ impl Registry {
             table.idle.iter().filter_map(|id| table.slots.get(id)).map(|slot| Arc::clone(&slot.entry)).collect()
         };
         let stale: Vec<DocId> = idle.iter().filter(|entry| !entry.stays_warm(&current)).map(|entry| entry.info.id).collect();
-        let gone = lock(&self.table).retire(&stale, keep);
+        self.retire(&stale, keep)
+    }
+
+    /// Drop files only after releasing the table lock.
+    pub(crate) fn retire(&self, stale: &[DocId], keep: usize) -> Vec<DocId> {
+        let gone = lock(&self.table).retire(stale, keep);
         gone.iter().map(|slot| slot.entry.info.id).collect()
     }
 
@@ -298,16 +284,16 @@ mod tests {
     #[test]
     fn the_same_source_keeps_its_id_until_forgotten() {
         let registry = Registry::default();
-        let (first, made) = registry.register(source("/a.pdf"), summary(), Hold::Pin);
+        let (first, made) = registry.register(source("/a.pdf"), summary());
         assert!(made);
-        let (again, made) = registry.register(source("/a.pdf"), summary(), Hold::Pin);
+        let (again, made) = registry.register(source("/a.pdf"), summary());
         assert!(!made);
         assert_eq!(first.id, again.id);
-        assert_eq!(registry.find(&source("/a.pdf"), Hold::Pin), Some(first.clone()));
+        assert_eq!(registry.find(&source("/a.pdf")), Some(first.clone()));
         registry.forget(first.id);
         assert!(!registry.is_open(first.id));
-        assert_eq!(registry.find(&source("/a.pdf"), Hold::Pin), None);
-        let (reopened, _) = registry.register(source("/a.pdf"), summary(), Hold::Pin);
+        assert_eq!(registry.find(&source("/a.pdf")), None);
+        let (reopened, _) = registry.register(source("/a.pdf"), summary());
         assert_ne!(reopened.id, first.id);
     }
 
@@ -316,17 +302,17 @@ mod tests {
         let registry = Registry::default();
         let ids: Vec<DocId> = ["/a", "/b", "/c"]
             .iter()
-            .map(|path| registry.register(source(path), summary(), Hold::Lease).0.id)
+            .map(|path| registry.register(source(path), summary()).0.id)
             .collect();
         assert!(let_go(&registry, ids[0], 2).is_empty());
         assert!(let_go(&registry, ids[1], 2).is_empty());
         assert_eq!(let_go(&registry, ids[2], 2), [ids[0]]);
         assert!(!registry.is_open(ids[0]));
-        assert_eq!(registry.find(&source("/a"), Hold::Lease), None);
+        assert_eq!(registry.find(&source("/a")), None);
         // Leased again, an idle document leaves the idle list, so the next
         // release evicts the other one.
-        assert_eq!(registry.find(&source("/b"), Hold::Lease).map(|i| i.id), Some(ids[1]));
-        let (d, _) = registry.register(source("/d"), summary(), Hold::Lease);
+        assert_eq!(registry.find(&source("/b")).map(|i| i.id), Some(ids[1]));
+        let (d, _) = registry.register(source("/d"), summary());
         assert_eq!(let_go(&registry, d.id, 2), Vec::<DocId>::new());
         assert_eq!(let_go(&registry, ids[1], 2), [ids[2]]);
     }
@@ -335,7 +321,7 @@ mod tests {
         let path = tempfile::NamedTempFile::new().unwrap().into_temp_path();
         let file = path.to_path_buf();
         let source = crate::Engine::source(&file, None);
-        let id = registry.register(source, summary(), Hold::Lease).0.id;
+        let id = registry.register(source, summary()).0.id;
         let copy = Artifact { path, clone_of: public.cloned() };
         let first = registry.attach(id, copy).unwrap();
         assert_eq!(first, file.exists(), "a second clone of one edition goes");
@@ -354,17 +340,17 @@ mod tests {
         let (clone, clone_file) = attach_copy(&registry, Some(&public));
         assert!(let_go(&registry, clone, 8).is_empty());
         assert_eq!(
-            registry.find(&public, Hold::Lease).map(|i| i.id),
+            registry.find(&public).map(|i| i.id),
             Some(clone)
         );
         let other = Source {
             password: Some("different".into()),
             ..public.clone()
         };
-        assert_eq!(registry.find(&other, Hold::Lease), None);
+        assert_eq!(registry.find(&other), None);
         // Two opens at once each cloned: the edition keeps its first id.
         let (twin, _) = attach_copy(&registry, Some(&public));
-        assert_eq!(registry.find(&public, Hold::Lease).map(|i| i.id), Some(clone));
+        assert_eq!(registry.find(&public).map(|i| i.id), Some(clone));
         assert!(let_go(&registry, twin, 8).is_empty());
         // Found twice above: two holds end before it is idle.
         assert!(let_go(&registry, clone, 8).is_empty());
@@ -374,7 +360,7 @@ mod tests {
         assert_eq!(registry.hold_artifact(clone).map(|i| i.id), Some(clone));
         assert_eq!(let_go(&registry, clone, 8), [clone]);
         assert!(!clone_file.exists());
-        assert_eq!(registry.find(&public, Hold::Lease), None);
+        assert_eq!(registry.find(&public), None);
     }
 
     #[test]
@@ -383,7 +369,7 @@ mod tests {
         use std::time::Duration;
         let registry = Registry::default();
         let other = source("/other");
-        let (info, _) = registry.register(other.clone(), summary(), Hold::Lease);
+        let (info, _) = registry.register(other.clone(), summary());
         let (clone, _) = attach_copy(&registry, Some(&source("/book")));
         assert!(registry.release(clone));
         let (checking, started) = channel();
@@ -401,7 +387,7 @@ mod tests {
             started.recv_timeout(Duration::from_secs(5)).unwrap();
             scope.spawn(|| {
                 assert!(registry.release(info.id));
-                assert_eq!(registry.find(&other, Hold::Lease).unwrap().id, info.id);
+                assert_eq!(registry.find(&other).unwrap().id, info.id);
                 done.send(()).unwrap();
             });
             let result = progress.recv_timeout(Duration::from_secs(5));
@@ -413,24 +399,21 @@ mod tests {
     #[test]
     fn held_documents_are_never_evicted() {
         let registry = Registry::default();
-        let (pinned, _) = registry.register(source("/pinned"), summary(), Hold::Pin);
-        let (leased, _) = registry.register(source("/leased"), summary(), Hold::Lease);
-        // A view opening a document a question holds pins it too.
-        let (both, _) = registry.register(source("/both"), summary(), Hold::Lease);
+        let (leased, _) = registry.register(source("/leased"), summary());
+        // A view and a question each hold one lease.
+        let (both, _) = registry.register(source("/both"), summary());
         assert_eq!(
-            registry.find(&source("/both"), Hold::Pin).map(|i| i.id),
+            registry.find(&source("/both")).map(|i| i.id),
             Some(both.id)
         );
         assert_eq!(
-            registry.find(&source("/leased"), Hold::Lease).map(|i| i.id),
+            registry.find(&source("/leased")).map(|i| i.id),
             Some(leased.id)
         );
         assert!(let_go(&registry, leased.id, 0).is_empty());
         assert!(let_go(&registry, both.id, 0).is_empty());
-        assert!(let_go(&registry, pinned.id, 0).is_empty());
-        assert!(
-            registry.is_open(pinned.id) && registry.is_open(leased.id) && registry.is_open(both.id)
-        );
+        assert_eq!(let_go(&registry, both.id, 0), [both.id]);
+        assert!(registry.is_open(leased.id));
         assert_eq!(let_go(&registry, leased.id, 0), [leased.id]);
         assert!(let_go(&registry, DocId(999), 0).is_empty());
     }

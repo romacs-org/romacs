@@ -97,14 +97,29 @@ the renderer opened, even when the public file has since changed."
   (dolist (key '(:edition :doc :identity :private :file) generation)
     (setf (plist-get generation key) (plist-get opened key))))
 
+(defun documents--acquire (generation operation &optional body)
+  "Open GENERATION with OPERATION.  Release after BODY or transfer to a view.
+The worker puts its answer in RECEIVER before Lisp resumes.  Even a quit
+on return, before binding the handle, leaves the cleanup able to see it."
+  (let ((receiver (list nil))
+        (view (and (eq generation documents--generation) (current-buffer))))
+    (unwind-protect
+        (let ((opened (romacs-document-query (plist-get generation :file) (plist-get generation :password)
+                                             (list operation receiver))))
+          ;; The view can report or close while this waits. Its edition wins.
+          (when view
+            (unless (buffer-live-p view) (signal 'document-error '("The document was closed meanwhile")))
+            (with-current-buffer view (documents--check generation)))
+          (unless (plist-get generation :edition)
+            (documents--bind generation opened)
+            (unless body (setcar receiver nil)))
+          (if body (funcall body) generation))
+      (when (car receiver) (romacs-document-release (plist-get (car receiver) :edition))))))
+
 (defun documents--edition (generation)
   "GENERATION's edition, opened now if its view has not reported one."
   (or (plist-get generation :edition)
-      (let ((opened (romacs-document-query (plist-get generation :file) (plist-get generation :password) '(edition))))
-        ;; The view can report while this waits.
-        (if-let* ((bound (plist-get generation :edition)))
-            (progn (romacs-document-release (plist-get opened :edition)) bound)
-          (plist-get (documents--bind generation opened) :edition)))))
+      (plist-get (documents--acquire generation 'edition) :edition)))
 
 (defun documents--ask (generation query)
   "Ask QUERY of the exact bytes GENERATION names."
@@ -129,7 +144,7 @@ The returned generation holds its private copy until its last use."
          (generation (documents--generation source password)))
     (setf (plist-get generation :modtime)
           (file-attribute-modification-time (file-attributes (file-truename source))))
-    (documents--bind generation (romacs-document-query source password '(snapshot)))))
+    (documents--acquire generation 'snapshot)))
 
 (put 'documents-make-generation 'romacs-lint-cost '(wait . "checks a PDF on a document worker"))
 
@@ -412,8 +427,10 @@ Show STAGE drawn at PLACE, or display PROBLEM."
             ((and (documents--pdf-p) (not (plist-get documents--generation :private))
                   (not documents--candidate))
              (documents--revert))
+            ((not (plist-get documents--generation :private))
+             (message "Could not draw this page (%s)" (plist-get plist :error)))
             (t (message "Could not draw a document page")))
-    (error (message "Document reload failed: %s" (error-message-string err)))))
+    (error (message "Document reload failed (%s). Press g to retry." (error-message-string err)))))
 
 (defun documents--opened (plist)
   "Bind this view to the edition PLIST says it opened.

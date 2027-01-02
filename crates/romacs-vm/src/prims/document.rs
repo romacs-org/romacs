@@ -70,6 +70,8 @@ fn romacs_document_release(cx, edition: Value) { cx.document_release(edition) }}
 // (snapshot) makes a checked private PDF. Both return (:edition HANDLE
 // :doc ID :identity DIGEST :private BOOL :file FILE). Pass HANDLE in place
 // of PATH for subsequent questions. Release it with `romacs-document-release'.
+// (edition CELL) and (snapshot CELL) also put the result in the car of
+// the caller's fresh cons CELL before returning, for unwind-protect.
 // A changed public file signals `document-error'.
 // (labels) every page's label; (outline) the
 // headings, each (:level N :title TITLE :page PAGE); (text PAGE) its text;

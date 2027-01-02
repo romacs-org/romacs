@@ -450,27 +450,28 @@ content export, never the original document."
   (interactive nil gnosis-edit-mode)
   (let ((job (gnosis-lecture--begin-job)))
     (unwind-protect
-        (pcase-let* ((`(,resolved ,resolved-page ,document)
-                      (gnosis-lecture--read-source file page))
-                     (reader (and document (documents-reader resolved))))
-          (gnosis-lecture--check job)
-          (when (and document (not (and (integerp resolved-page) (> resolved-page 0))))
-            (user-error "Physical page must be a positive integer"))
-          (setf (plist-get job :file) resolved
-                (plist-get job :page) resolved-page
-                (plist-get job :document) document
-                (plist-get job :reader) reader
-                (plist-get job :digest) (gnosis-lecture--digest (if reader (documents-reader-file reader) resolved)
-                                                               document)
-                (plist-get job :directory) (make-temp-file "gnosis-lecture-" t))
-          (let ((image (if document
-                           (gnosis-lecture--render-page reader resolved-page
-                                                        (plist-get job :directory))
-                         (gnosis-lecture--stage-image job))))
-            (gnosis-lecture--publish job image)
-            (message (if document "Lecture page attached to Parathema"
-                       "Lecture image attached to Parathema")))
-          job)
+        (pcase-let ((`(,resolved ,resolved-page ,document) (gnosis-lecture--read-source file page)))
+          (documents-call-with-reader
+           (and document resolved)
+           (lambda (reader)
+             (gnosis-lecture--check job)
+             (when (and document (not (and (integerp resolved-page) (> resolved-page 0))))
+               (user-error "Physical page must be a positive integer"))
+             (setf (plist-get job :file) resolved
+                   (plist-get job :page) resolved-page
+                   (plist-get job :document) document
+                   (plist-get job :reader) reader
+                   (plist-get job :digest) (gnosis-lecture--digest (if reader (documents-reader-file reader) resolved)
+                                                                  document)
+                   (plist-get job :directory) (make-temp-file "gnosis-lecture-" t))
+             (let ((image (if document
+                              (gnosis-lecture--render-page reader resolved-page
+                                                           (plist-get job :directory))
+                            (gnosis-lecture--stage-image job))))
+               (gnosis-lecture--publish job image)
+               (message (if document "Lecture page attached to Parathema"
+                          "Lecture image attached to Parathema")))
+             job)))
       (gnosis-lecture--cleanup job))))
 
 (defun gnosis-lecture--pick-document (&optional prompt)

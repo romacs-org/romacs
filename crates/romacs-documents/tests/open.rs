@@ -100,9 +100,9 @@ fn bytes_read() -> u64 {
 }
 
 fn render_first(engine: &Engine, path: &Path) -> u32 {
-    let info = engine.open(path, None).expect("open");
+    let lease = engine.lease(path, None).expect("open");
     let (sender, receiver) = channel();
-    let job = RenderJob { doc: info.id, page: 1, width: 100, rect: None, invert: false, priority: Priority::Visible };
+    let job = RenderJob { doc: lease.info().id, page: 1, width: 100, rect: None, invert: false, priority: Priority::Visible };
     engine.render(job, Box::new(move |result| sender.send(result.map(|p| p.height)).expect("send")));
     receiver.recv_timeout(WAIT).expect("render calls back").expect("render")
 }
@@ -116,14 +116,14 @@ fn the_first_page_reads_one_branch_of_a_large_book() {
     let path = write_book("large", pages);
     let engine = Engine::with_workers(1);
     let before = bytes_read();
-    let info = engine.open(&path, None).expect("open");
-    assert_eq!((info.pages, info.first_page), (600, COVER));
-    assert_eq!(engine.labels(info.id).expect("labels").len(), 600);
+    let lease = engine.lease(&path, None).expect("open");
+    assert_eq!((lease.info().pages, lease.info().first_page), (600, COVER));
+    assert_eq!(engine.labels(lease.info().id).expect("labels").len(), 600);
     assert_eq!(render_first(&engine, &path), 140);
     let read = bytes_read() - before;
     let every_page = (pages * SPACING) as u64;
     assert!(read < every_page / 8, "open and page 1 read {read} bytes; every page object is {every_page}");
-    let sizes = engine.page_sizes(info.id).expect("page sizes");
+    let sizes = engine.page_sizes(lease.info().id).expect("page sizes");
     assert_eq!((sizes.len(), sizes[0], sizes[1], sizes[599]), (600, COVER, LETTER, LETTER));
 }
 
@@ -132,7 +132,7 @@ fn the_first_page_reads_one_branch_of_a_large_book() {
 #[test]
 fn an_open_never_waits_behind_a_busy_worker() {
     let engine = Engine::with_workers(1);
-    let held = engine.open(&write_book("held", 3), None).expect("open").id;
+    let held = engine.lease(&write_book("held", 3), None).expect("open").info().id;
     let (started, has_started) = channel();
     let (release, released) = channel::<()>();
     let gate = RenderJob { doc: held, page: 1, width: 10, rect: None, invert: false, priority: Priority::Visible };
@@ -144,7 +144,7 @@ fn an_open_never_waits_behind_a_busy_worker() {
     let other = write_book("other", 3);
     let (opened, has_opened) = channel();
     let worker = engine.clone();
-    std::thread::spawn(move || opened.send(worker.open(&other, None).map(|info| info.pages)));
+    std::thread::spawn(move || opened.send(worker.lease(&other, None).map(|lease| lease.info().pages)));
     let pages = has_opened.recv_timeout(Duration::from_secs(10));
     release.send(()).expect("release");
     assert_eq!(pages.expect("the open answers while the worker is busy"), Ok(3));
@@ -155,7 +155,7 @@ fn an_open_never_waits_behind_a_busy_worker() {
 #[test]
 fn page_sizes_count_the_pages_the_tree_holds() {
     let engine = Engine::with_workers(1);
-    let info = engine.open(&write_claiming("claims", 30, 32), None).expect("open");
-    assert_eq!(info.pages, 32);
-    assert_eq!(engine.page_sizes(info.id).expect("page sizes").len(), 30);
+    let lease = engine.lease(&write_claiming("claims", 30, 32), None).expect("open");
+    assert_eq!(lease.info().pages, 32);
+    assert_eq!(engine.page_sizes(lease.info().id).expect("page sizes").len(), 30);
 }

@@ -150,6 +150,20 @@ fn opened(pages: usize) -> (DocumentStore, Arc<Source>, Host, Instant) {
 }
 
 #[test]
+fn document_replies_wake_the_render_loop_without_a_poll() {
+    let mut store = DocumentStore::default();
+    let (wake, notifications) = channel();
+    store.wake_with(move || wake.send(()).unwrap());
+    store.create(1, (600, 800));
+    let sender = store.sender();
+    sender.send(Message::Opened(1, Ok(opening(source(1), 1)))).unwrap();
+    notifications.try_recv().expect("opened");
+    store.serve(Instant::now(), &mut Host::default());
+    notifications.try_recv().expect("first picture");
+    assert!(matches!(store.receiver.try_recv(), Ok(Message::Picture(1, _, Ok(_)))));
+}
+
+#[test]
 fn clamped_scroll_does_not_claim_a_later_layout() {
     for (page, lines) in [(1, -1.0), (10, 1.0)] {
         for layout in [DocumentChange::Zoom(1.1), DocumentChange::Resize { width: 660, height: 800 }] {

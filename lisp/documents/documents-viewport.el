@@ -59,14 +59,15 @@ A first layout says nothing of where the reader was."
 
 (defun documents--restore-place (page top)
   "Go to PAGE at TOP, once the view is ready."
-  (if documents--pages
-      (documents--goto page (and top (> top 0) top) nil)
-    (setq documents--pending (cons page (or top 0)))))
+  (when page
+    (if documents--pages
+        (documents--goto page (and top (> top 0) top) nil)
+      (setq documents--pending (cons page (or top 0))))))
 
 (defun documents--desktop-data (_directory)
   "What a saved session keeps of this buffer."
-  (pcase-let ((`(,page . ,top) (or (documents--place) '(1 . 0))))
-    (list :page page :top top)))
+  (when-let* ((place (documents--place)))
+    (list :page (car place) :top (cdr place))))
 
 (defvar-local documents--back nil "Pages left by a jump, latest first.")
 (defvar-local documents--forward nil "Pages left by going back, latest first.")

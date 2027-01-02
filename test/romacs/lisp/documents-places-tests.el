@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'bookmark)
+(require 'register)
 (require 'documents)
 (require 'documents-places)
 (require 'documents-test-fixture)
@@ -52,6 +53,12 @@
 (ert-deftest documents-places-ready-resumes-history-alone ()
   (documents-places-tests--opening nil nil
     (documents-store-visit documents--identity buffer-file-name documents--title 42)
+    (let ((register-alist nil))
+      (documents-point-to-register ?q)
+      (should-not (documents-register-page (get-register ?q))))
+    (should-not (assq 'page (cdr (documents-bookmark-record))))
+    (should-not (documents--desktop-data nil))
+    (documents--restore-place nil nil)
     (should-not documents--pending)
     (documents--ready 50)
     (documents--moved '(:page 1 :top 0 :goto 0))
@@ -128,6 +135,13 @@
     (should-not documents--id)
     (should-error (bookmark-make-record) :type 'user-error)
     (should-not documents-store--connection)))
+
+(ert-deftest documents-places-header-without-a-page ()
+  (documents-places-tests--opening nil nil
+    (should (string-search "book.pdf" (documents--header)))
+    (dolist (failure '((:password t) (:error "Cannot open")))
+      (documents--failed failure)
+      (should (string-search documents--problem (documents--header))))))
 
 (ert-deftest documents-places-wait-for-a-password ()
   "A document that needs one opens where it was to open, after a wrong one too."

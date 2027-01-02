@@ -11,7 +11,7 @@ use mupdf::Page;
 
 use crate::artifact::{Artifact, Session};
 use crate::queue::Lane;
-use crate::registry::{Entry, Hold, Source, lock};
+use crate::registry::{Entry, IDLE_KEEP, Source, lock};
 use crate::select::select;
 use crate::worker::{self, Handles, Job, Shared};
 use crate::{
@@ -155,27 +155,16 @@ impl Engine {
         self.0.shared.registry.entry(id)
     }
 
-    /// Opens the document at `path` on the calling thread, so an open never
-    /// waits behind other documents' jobs; workers open their own handles
-    /// when they first need one. The same path, file revision and password
-    /// give the same id while it stays open, which it does until
-    /// [`Engine::close`].
-    pub fn open(&self, path: &Path, password: Option<&str>) -> Result<DocInfo, Error> {
-        self.acquire(path, password, Hold::Pin)
-    }
-
-    /// Opens the document at `path` as [`Engine::open`] does, but only for
-    /// as long as the lease lives. A document nothing holds stays open
-    /// while it is among the few released last, so a reader asking one
-    /// question after another of it finds it warm.
+    /// Open on the caller's thread, without waiting behind worker jobs.
+    /// The last lease leaves the document warm for a later reader.
     pub fn lease(&self, path: &Path, password: Option<&str>) -> Result<Lease, Error> {
-        let info = self.acquire(path, password, Hold::Lease)?;
+        let info = self.acquire(path, password)?;
         Ok(Lease { engine: self.clone(), info })
     }
 
     /// A private copy of `path` as it is now, if one is open.
     pub(crate) fn existing_copy(&self, path: &Path, password: Option<&str>) -> Result<Option<Edition>, Error> {
-        let Some(info) = self.0.shared.registry.find(&Self::source(path, password), Hold::Lease) else { return Ok(None) };
+        let Some(info) = self.0.shared.registry.find(&Self::source(path, password)) else { return Ok(None) };
         let lease = Lease { engine: self.clone(), info };
         let entry = self.entry(lease.info.id)?;
         if entry.artifact.get().is_none() {
@@ -203,10 +192,10 @@ impl Engine {
         }
     }
 
-    fn acquire(&self, path: &Path, password: Option<&str>, hold: Hold) -> Result<DocInfo, Error> {
+    fn acquire(&self, path: &Path, password: Option<&str>) -> Result<DocInfo, Error> {
         let source = Self::source(path, password);
         let registry = &self.0.shared.registry;
-        if let Some(info) = registry.find(&source, hold) {
+        if let Some(info) = registry.find(&source) {
             return Ok(info);
         }
         let summary = catch_panic(|| mupdf_doc::summary(&mupdf_doc::open(&source)?));
@@ -214,11 +203,19 @@ impl Engine {
             return Err(Error::Changed);
         }
         let summary = summary?;
-        Ok(registry.register(source, summary, hold).0)
+        Ok(registry.register(source, summary).0)
     }
 
     pub(crate) fn attach(&self, id: DocId, copy: Artifact) -> Result<bool, Error> {
-        self.0.shared.registry.attach(id, copy)
+        let shared = &self.0.shared;
+        // Reserve the clone's cache slot here on the opening thread. Its
+        // reader can release it without waiting for a worker to make room.
+        if copy.clone_of.is_some() {
+            for gone in shared.registry.retire(&[], IDLE_KEEP - 1) {
+                shared.drop_doc(gone);
+            }
+        }
+        shared.registry.attach(id, copy)
     }
 
     /// End all document work immediately before process exit. The VM and

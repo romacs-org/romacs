@@ -10,7 +10,7 @@ use mupdf::Document;
 
 use crate::queue::{Lane, Queue};
 use crate::registry::{IDLE_KEEP, Registry, lock};
-use crate::{DocId, Error, mupdf_doc};
+use crate::{DocId, Error};
 
 /// What a job does, given the handles of the worker that runs it.
 pub(crate) type Work = Box<dyn FnOnce(&mut Handles) + Send>;
@@ -86,7 +86,7 @@ impl Handles {
     pub(crate) fn document(&mut self, id: DocId) -> Result<&Document, Error> {
         if !self.docs.contains_key(&id) {
             let entry = self.registry.entry(id)?;
-            self.docs.insert(id, mupdf_doc::open(&entry.source)?);
+            self.docs.insert(id, entry.open()?);
         }
         self.docs.get(&id).ok_or(Error::NotOpen(id))
     }
@@ -190,8 +190,9 @@ fn next_job(shared: &Shared, handles: &mut Handles) -> Option<Job> {
 
 #[cfg(test)]
 mod tests {
+    use crate::mupdf_doc;
     use super::*;
-    use crate::registry::{Hold, Source};
+    use crate::registry::Source;
 
     const PAGE: &str = "%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
         2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n\
@@ -225,7 +226,7 @@ mod tests {
         let source = Source { path: path.clone(), revision: None, password: None };
         let shared = Shared::default();
         let summary = mupdf_doc::summary(&mupdf_doc::open(&source).expect("open")).expect("summary");
-        let id = shared.registry.register(source, summary, Hold::Pin).0.id;
+        let id = shared.registry.register(source, summary).0.id;
         let mut handles = Handles {
             registry: Arc::clone(&shared.registry),
             docs: HashMap::new(),

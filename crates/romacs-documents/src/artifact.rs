@@ -29,6 +29,12 @@ pub(crate) struct Revision {
     changed: (i64, i64),
 }
 
+impl Revision {
+    pub(crate) fn only_ctime_differs(&self, other: &Self) -> bool {
+        self.inode == other.inode && self.size == other.size && self.modified == other.modified
+    }
+}
+
 impl From<&Metadata> for Revision {
     fn from(m: &Metadata) -> Self {
         Self {

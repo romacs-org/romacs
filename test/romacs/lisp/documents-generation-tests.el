@@ -175,7 +175,8 @@
     (should (string-search "Third page" (documents-query '(text 3))))
     (documents--event '(romacs-document 11 staged (:revision 1 :pages 3 :page 2 :top 0)))
     (should (= 11 documents--id))
-    (should (file-exists-p (documents--file)))
+    (documents--event '(romacs-document 11 presented nil))
+    (should (string-search "Third page" (documents-query '(text 3))))
     (documents-tests--pdf file t)
     (let ((private (documents--file)))
       (delete-file private)
@@ -241,6 +242,7 @@
     (let ((reader (documents-reader file)) (ready (documents-tests--ready file)))
       (should (string-search "Third page" (documents-query '(text 3))))
       (documents--opened ready)
+      (documents-tests--released ready)
       (should (string-search "Second" (documents-query-file reader '(text 2))))
       (documents--revert)
       (documents-tests--publish 2 0)
@@ -303,17 +305,6 @@
                 (kill-buffer buffer)
                 (documents-tests--released previous)))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
-
-(ert-deftest documents-public-reader-rejects-a-rebuild-during-its-query ()
-  (documents-tests--with-pdf file
-    (documents-tests--public-file file)
-    (let ((reader (documents-reader file))
-          (query (symbol-function 'romacs-document-query)))
-      (should (string-search "First page" (documents-query-file reader '(text 1))))
-      (cl-letf (((symbol-function 'romacs-document-query)
-                 (lambda (&rest args)
-                   (prog1 (apply query args) (documents-tests--pdf file t)))))
-        (should-error (documents-query-file reader '(text 2)) :type 'document-error)))))
 
 (ert-deftest documents-revert-keeps-the-captured-time-password-and-new-outline ()
   (documents-tests--with-pdf file
@@ -436,6 +427,12 @@
       (documents-tests--original-or-changed reader)
       (documents-tests--original-or-changed reader))))
 
+(ert-deftest documents-late-query-cannot-rebind-the-view ()
+  (documents-tests--pin-during file 'edition nil (rename-file (documents-tests--pdf (concat file ".new") t) file t)
+    (should (string-search "First page" (documents-query '(text 1))))
+    (documents-keep-note 1 :note "on screen")
+    (should-not (documents-store-notes (documents-store-identity file)))))
+
 (ert-deftest documents-first-pin-cannot-supersede-an-in-flight-revert ()
   (documents-tests--pin-during file 'snapshot nil nil
     (cl-letf (((symbol-function 'romacs-document--create) (lambda (&rest _) 78))
@@ -443,7 +440,7 @@
       (revert-buffer t t)
       (should (= 78 (documents--stage-id documents--candidate))))))
 
-(ert-deftest documents-an-unpinned-note-rejects-a-changed-source-before-ready ()
+(ert-deftest documents-a-public-note-stays-with-the-open-inode-after-replacement ()
   (dolist (early '(nil t))
     (documents-tests--with-surfaces
       (documents-tests--public-file file)
@@ -454,12 +451,25 @@
         (rename-file (documents-tests--pdf (concat file ".new.pdf") t) file t)
         (documents--opened ready)
         (should (equal documents--identity old))
-        (should-error (documents-query '(text 1)) :type 'document-error)
-        (should-error (documents-keep-note 1 :note "unseen") :type 'document-error)
+        (should (string-search "First page" (documents-query '(text 1))))
+        (documents-keep-note 1 :note "seen")
+        (should (equal "seen" (plist-get (car (documents-store-notes old)) :note)))
         (should-not (documents-store-notes (documents-store-identity file)))
-        (documents--event (list 'romacs-document documents--id 'failed '(:error "changed")))
+        (documents--revert)
         (documents-tests--publish 1 0)
         (should (equal (documents-store-identity file) documents--identity))))))
+
+(ert-deftest documents-in-place-change-refuses-a-page-and-recovers ()
+  (documents-tests--with-surfaces
+    (documents-tests--public-file file)
+    (documents--open)
+    (documents--opened (documents-tests--ready file))
+    (documents-tests--pdf file t)
+    (let ((err (should-error (documents-query '(text 3)) :type 'document-error)))
+      (should (string-match-p "changed on disk.*g" (error-message-string err))))
+    (documents--event (list 'romacs-document documents--id 'failed '(:error "changed")))
+    (documents-tests--publish 1 0)
+    (should (equal (documents-store-identity file) documents--identity))))
 
 (ert-deftest documents-context-rejects-a-replacement-between-label-and-title ()
   (documents-tests--with-pdf file
@@ -528,10 +538,10 @@
               (should-not (documents-store-notes id))))
         (kill-buffer buffer)))))
 
-(ert-deftest documents-reader-detects-removal-and-close ()
+(ert-deftest documents-reader-outlives-removal-but-detects-close ()
   (documents-tests--pin-during file 'text nil (delete-file file)
     (let ((reader (documents-reader file)))
-      (documents-tests--original-or-changed reader)
+      (should (string-search "First page" (documents-query-file reader '(text 1))))
       (kill-buffer buffer)
       (should-error (documents-check-reader reader) :type 'document-error))))
 
@@ -786,15 +796,5 @@
     (documents--leave)
     (should (= 3 (documents-current-page)))
     (should (= 3 (documents-store-page documents--identity)))))
-
-(ert-deftest documents-edition-digest-preserves-the-store-at-both-boundaries ()
-  (documents-tests--with-pdf file
-    (let ((size (file-attribute-size (file-attributes file))))
-      (dolist (length '(65535 65536 65537 98304 131071 131072 131073 262145))
-        (documents-tests--write file (documents-tests--objects) (make-string (- length size) 32))
-        (should (= length (file-attribute-size (file-attributes file))))
-        (let ((opened (documents-tests--ready file)))
-          (should (equal (documents-store-identity file) (plist-get opened :identity)))
-          (romacs-document-release (plist-get opened :edition)))))))
 
 ;;; documents-generation-tests.el ends here

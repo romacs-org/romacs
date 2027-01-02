@@ -32,8 +32,8 @@
 (defun documents-point-to-register (register)
   "Keep the place shown in REGISTER, for \\[jump-to-register]."
   (interactive (list (register-read-with-preview "Place to register: ")) documents-mode)
-  (pcase-let ((`(,page . ,top) (or (documents--place) '(1 . 0))))
-    (set-register register (documents--make-register :file buffer-file-name :page page :top top))))
+  (let ((place (documents--place)))
+    (set-register register (documents--make-register :file buffer-file-name :page (car place) :top (cdr place)))))
 
 (defun documents-visit-place (file page top)
   "Show FILE with PAGE's point TOP at the window's top."
@@ -46,8 +46,8 @@
     (documents-visit-place (documents-register-file value) (documents-register-page value)
                            (documents-register-top value)))
   (cl-defmethod register-val-describe ((value documents-register) _verbose)
-    (princ (format "%s, page %d" (file-name-nondirectory (documents-register-file value))
-                   (documents-register-page value)))))
+    (princ (file-name-nondirectory (documents-register-file value)))
+    (when-let* ((page (documents-register-page value))) (princ (format ", page %d" page)))))
 
 ;;;; Bookmarks
 
@@ -55,15 +55,17 @@
 (defun documents-bookmark-record ()
   "A bookmark of the place shown, or of the one the view is still on its way to.
 Until the document is open its file names it, for its title is long to wait for."
-  (pcase-let ((`(,page . ,top) (or (documents--place) '(1 . 0))))
-    `(,(format "%s, p. %d" (if documents--pages (documents--title) (file-name-base buffer-file-name)) page)
-      (filename . ,buffer-file-name) (page . ,page) (top . ,top) (pages . ,documents--pages)
+  (let ((place (documents--place))
+        (name (if documents--pages (documents--title) (file-name-base buffer-file-name))))
+    `(,(if place (format "%s, p. %d" name (car place)) name)
+      (filename . ,buffer-file-name) ,@(when place `((page . ,(car place)) (top . ,(cdr place))))
+      (pages . ,documents--pages)
       (handler . documents-bookmark-jump))))
 
 ;;;###autoload
 (defun documents-bookmark-jump (bookmark)
   "Show the place BOOKMARK holds."
-  (documents-visit-place (bookmark-get-filename bookmark) (or (bookmark-prop-get bookmark 'page) 1)
+  (documents-visit-place (bookmark-get-filename bookmark) (bookmark-prop-get bookmark 'page)
                          (bookmark-prop-get bookmark 'top)))
 
 ;;;; Saved sessions
@@ -74,7 +76,7 @@ Until the document is open its file names it, for its title is long to wait for.
   (let ((buffer (find-file-noselect file t)))
     (with-current-buffer buffer
       (when (derived-mode-p 'documents-mode)
-        (documents--restore-place (or (plist-get data :page) 1) (plist-get data :top))))
+        (documents--restore-place (plist-get data :page) (plist-get data :top))))
     buffer))
 
 ;;;###autoload

@@ -253,14 +253,6 @@ A symbolic link is what it points to."
         (insert-file-contents-literally file nil (max end (- size end)) size))
       (secure-hash 'sha256 (current-buffer)))))
 
-(defun documents-store-adopt (file id)
-  "Keep under ID what was kept under FILE's identity before links were followed.
-Then a FILE that is a symbolic link was known by the link's own size, so
-its place, notes and paths move to ID, joining what ID has."
-  (when (file-symlink-p file)
-    (let ((old (documents-store--digest file (file-attribute-size (file-attributes file)))))
-      (unless (equal old id) (documents-store--move old id)))))
-
 (defun documents-store--move (old id)
   "Move what document OLD has to document ID; ID's own place wins."
   (let ((database (documents-store--database)))

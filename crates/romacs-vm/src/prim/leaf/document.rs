@@ -130,7 +130,15 @@ impl Leaf<'_> {
 
     /// Convert a query into an owned request before the turn parks.
     pub(crate) fn document_query(&mut self, path: Value, password: Value, query: Value) -> Next {
-        let query = self.doc_query(query)?;
+        let items = self.doc_items(query, 7)?;
+        let query = self.doc_query(&items)?;
+        let receiver = match query {
+            DocumentQuery::Edition | DocumentQuery::Snapshot => &items[1..],
+            _ => &[],
+        };
+        if let Some(&cell) = receiver.first() {
+            self.setcar(cell, Value::NIL)?;
+        }
         let password = if password == Value::NIL { None } else { Some(self.string_text(password)?) };
         let (path, query) = match self.vm.object_if(path) {
             Some(data::Object::DocumentEdition(Some(handle))) =>
@@ -146,7 +154,7 @@ impl Leaf<'_> {
             return self.document_query_in_place(&path, password.as_deref(), query).map(Step::Done);
         }
         let ticket = crate::document_host::start(path, password, query).map_err(|err| self.document_host_fault(err))?;
-        self.job_park(ticket, &[])
+        self.job_park(ticket, receiver)
     }
 
     /// The query asked on this thread, as an isolate worker asks it.
@@ -175,8 +183,7 @@ impl Leaf<'_> {
         Fault::Signal(condition, self.cons(data, Value::NIL))
     }
 
-    fn doc_query(&self, query: Value) -> R<DocumentQuery> {
-        let items = self.doc_items(query, 7)?;
+    fn doc_query(&self, items: &[Value]) -> R<DocumentQuery> {
         let head = items.first().map(|&h| self.symbol_name(h)).transpose()?.unwrap_or_default();
         let n = |i: usize| items.get(i).copied().ok_or_else(|| error("Too few arguments in a document query"));
         Ok(match head.as_str() {
@@ -325,8 +332,14 @@ impl super::job_wait::Parked for crate::document_host::Answer {
     fn waits(vm: &mut crate::Vm) -> &mut crate::worker_jobs::JobTickets<Self> {
         &mut vm.owner_turns.documents
     }
-    fn finish(self, cx: &mut Leaf<'_>, _: &[Value]) -> Next {
-        self.map(|answer| Step::Done(cx.doc_answer(answer))).map_err(|err| cx.document_host_fault(err))
+    fn finish(self, cx: &mut Leaf<'_>, receiver: &[Value]) -> Next {
+        let answer = self.map_err(|err| cx.document_host_fault(err))?;
+        let result = cx.doc_answer(answer);
+        // Give the caller's unwind-protect ownership before Lisp can quit.
+        if let Some(&cell) = receiver.first() {
+            cx.setcar(cell, result)?;
+        }
+        Ok(Step::Done(result))
     }
 }
 

@@ -31,7 +31,7 @@ impl fmt::Display for Error {
             Error::MuPdf(message) => write!(f, "MuPDF: {message}"),
             Error::NeedsPassword => f.write_str("the document needs a password"),
             Error::NotOpen(DocId(id)) => write!(f, "document {id} is not open"),
-            Error::Changed => f.write_str("the document changed on disk"),
+            Error::Changed => f.write_str("the document changed on disk, press g to reload"),
             Error::PageOutOfRange { page, pages } => {
                 write!(f, "page {page} is not in 1..={pages}")
             }
