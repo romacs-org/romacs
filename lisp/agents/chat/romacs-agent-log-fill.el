@@ -28,8 +28,6 @@
 (declare-function romacs-agent--replaying-p "romacs-agent-core" (session))
 (declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
-(declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
-(declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
 
 (defvar-local romacs-agent-log--title nil "The title the chat's name was made from.")
 (defvar-local romacs-agent-log--preparing nil
@@ -81,60 +79,25 @@
 
 ;;; A live host's ring
 
-(defun romacs-agent-log--active-missing-p (entry log-path active-id)
-  "Whether missing segment ENTRY names the live ring's active segment."
-  (and (eq (plist-get entry :kind) 'missing)
-       (let ((id (plist-get entry :id)))
-         (or (and active-id (equal id active-id))
-             (and (stringp log-path) id (string-suffix-p id (file-name-base log-path)))))))
-
-(defun romacs-agent-log--plan-before-active (session plan &optional log-path)
-  "SESSION's segment PLAN without its active segment, of LOG-PATH, when
-that has no log."
-  ;; Only the original tail can stand for the active segment.
-  (if (romacs-agent-log--active-missing-p (car (last plan)) log-path (romacs-agent-harness-session session))
-      (butlast plan)
-    plan))
-
-(defun romacs-agent-log--ring-plan (session meta)
-  "SESSION's segment plan up to where the ring META describes begins."
-  (let ((path (romacs-agent--value (gethash "logPath" meta))))
-    (romacs-agent-history-bound-plan
-     (romacs-agent-log--plan-before-active session (romacs-agent-history-segment-plan session t) path)
-     path (romacs-agent--value (gethash "logEnd" meta)))))
-
 (defun romacs-agent-log--prepare-plan (session plan &optional local)
   "Read back to SESSION's newest page in PLAN, keeping missing rows.
 For a LOCAL chat with no page, prefer its journal when available."
-  (let ((left (reverse plan)) run page empty missing skip-import)
-    (while (and left (not page))
-      (setq run (pop left))
-      (let ((read (romacs-agent-history-open-run
-                   run :session session :selections romacs-agent-log--selections)))
-        (cond
-         ((or (null read) (romacs-agent-history-failure-p read))
-          (push (or read run) missing)
-          (when empty (setq left nil))
-          (when (and read local)
-            (setq skip-import (or skip-import
-                                  (romacs-agent-history-import-for
-                                   session (plist-get run :harness) (car (plist-get run :paths)))))))
-         ((or (car read) (cdr read)) (setq page read))
-         ;; Only contiguous readable logs of one harness form a run.
-         ;; A gap or a harness change ends an empty run.
-         ((eq (plist-get run :harness) (plist-get (car left) :harness)) (setq empty t))
-         (t (setq left nil)))))
-    (let* ((before (nreverse left))
-           (harness (plist-get run :harness))
-           (backup (and local (not page)
-                        (or (romacs-agent-log--fill-journal session skip-import)
-                            (and (or (romacs-agent-events-p session) (romacs-agent-imported session))
-                                 (romacs-agent-log--prepare-records session skip-import))))))
-      (when (or plan backup)
-        (cons (lambda ()
-                (when backup (funcall (car backup)))
-                (romacs-agent-log--draw-segment-plan session before harness page missing skip-import))
-              (or (cdr page) (cdr backup)))))))
+  (let* ((tail (romacs-agent-history-open-plan-tail
+                session plan :selections romacs-agent-log--selections :local local))
+         (before (plist-get tail :before))
+         (harness (plist-get (plist-get tail :run) :harness))
+         (page (plist-get tail :page))
+         (missing (plist-get tail :missing))
+         (skip-import (plist-get tail :skip-import))
+         (backup (and local (not page)
+                      (or (romacs-agent-log--fill-journal session skip-import)
+                          (and (or (romacs-agent-events-p session) (romacs-agent-imported session))
+                               (romacs-agent-log--prepare-records session skip-import))))))
+    (when (or plan backup)
+      (cons (lambda ()
+              (when backup (funcall (car backup)))
+              (romacs-agent-log--draw-segment-plan session before harness page missing skip-import))
+            (or (cdr page) (cdr backup))))))
 
 (defun romacs-agent-log--prepare-ring (session snap)
   "Find a nonblank tail before changing the chat, returning (DRAW . HANDLE)."
@@ -152,7 +115,7 @@ For a LOCAL chat with no page, prefer its journal when available."
       (let* ((selections (romacs-agent-log--selection-index meta))
              (logs (unless window
                      (let ((romacs-agent-log--selections selections))
-                       (romacs-agent-log--prepare-plan session (romacs-agent-log--ring-plan session meta))))))
+                       (romacs-agent-log--prepare-plan session (romacs-agent-history-ring-plan session meta))))))
         (cons (lambda ()
                 (romacs-agent-log--resume-tail selections window)
                 (when logs (funcall (car logs)))
@@ -463,7 +426,7 @@ replayed: draw in the current chat those it missed."
   (setq romacs-agent-log--ring nil
         romacs-agent-log--selections (when-let* ((said (romacs-agent-log-ring-selections session)))
                                        (romacs-agent-log--selection-index said))
-        romacs-agent-log--earlier-segments (romacs-agent-log--ring-plan session meta))
+        romacs-agent-log--earlier-segments (romacs-agent-history-ring-plan session meta))
   (and romacs-agent-log--earlier-segments 'transcript))
 
 (cl-defmethod romacs-agent-log-source-earlier ((_source romacs-agent-log-local-source) session)
@@ -518,7 +481,7 @@ entry begins in it, a longer one."
 harnesses it switched from, when its own keeps no log."
   (unless (or (romacs-agent-history-paged-p (romacs-agent-harness session))
               (romacs-agent-events-journal-whole-p session))
-    (romacs-agent-log--plan-before-active session (romacs-agent-history-segment-plan session))))
+    (romacs-agent-history-plan-before-active session (romacs-agent-history-segment-plan session))))
 
 (defun romacs-agent-log--prepare-import (session)
   "Prepare SESSION's import if its records start in this page."
@@ -528,10 +491,7 @@ harnesses it switched from, when its own keeps no log."
 (defun romacs-agent-log--fill-journal (session &optional skip-import)
   "Prepare SESSION's journal as (DRAW . HANDLE).
 With SKIP-IMPORT, omit the import already reported as a gap."
-  (when-let* ((dir (romacs-agent-dir session))
-              (journal (expand-file-name "journal.jsonl" dir))
-              ((and (file-exists-p journal) (not (file-directory-p journal))))
-              (handle (condition-case nil (romacs--harness-log-open (list journal) 'journal) (error nil))))
+  (when-let* ((handle (romacs-agent-history-open-journal session)))
     (let (keep)
       (unwind-protect
           (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
@@ -579,11 +539,18 @@ With SKIP-IMPORT, omit the import already reported as a gap."
 (defun romacs-agent-log--prepare-local (session live)
   "Prepare SESSION's local tail, with LIVE indicating a running host."
   (let* ((plan (unless live (romacs-agent-history-segment-plan session)))
-         (paged (romacs-agent-history-paged-p (romacs-agent--run-harness session)))
+         (backend (romacs-agent-history-backend session :live nil :whole-journal nil))
          (note (unless live (romacs-agent-log--unavailable-note session)))
-         (page (or (and (not paged) (romacs-agent-log--fill-journal session))
-                   (romacs-agent-log--prepare-plan session plan t)
-                   (romacs-agent-log--prepare-records session))))
+         (page (pcase backend
+                 ('journal (or (romacs-agent-log--fill-journal session)
+                               (romacs-agent-log--prepare-plan session plan t)
+                               (romacs-agent-log--prepare-records session)))
+                 ('sqlite (or (and (not (romacs-agent-history-paged-p (romacs-agent--run-harness session)))
+                                   (romacs-agent-log--fill-journal session))
+                              (romacs-agent-log--prepare-plan session plan t)
+                              (romacs-agent-log--prepare-records session)))
+                 (_ (or (romacs-agent-log--prepare-plan session plan t)
+                        (romacs-agent-log--prepare-records session))))))
     (cons (lambda ()
             (funcall (car page))
             (save-restriction
@@ -600,7 +567,8 @@ With SKIP-IMPORT, omit the import already reported as a gap."
 (cl-defmethod romacs-agent-log-source-fill ((_source romacs-agent-log-local-source) session)
   "Draw SESSION's last turns from its ring, harness logs, journal or older records."
   (let ((live (romacs-agent--live-host-p session)))
-    (unless (and live (romacs-agent--ring-host-p session) (romacs-agent-log--fill-live session))
+    (unless (and (eq (romacs-agent-history-backend session :live live :whole-journal nil) 'ring)
+                 (romacs-agent-log--fill-live session))
       (funcall (car (romacs-agent-log--prepare-local session live))))))
 
 (provide 'romacs-agent-log-fill)
