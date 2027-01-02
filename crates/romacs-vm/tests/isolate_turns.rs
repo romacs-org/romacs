@@ -199,6 +199,79 @@ fn an_await_whose_resume_takes_another_s_answer_wakes_that_other() {
     text(&mut vm, "(progn (isolate-kill-all) nil)");
 }
 
+/// An await's wait ran another job's callback, and the buffer it wrote was
+/// the awaiting command's until that ended: a prompt whose preview is drawn
+/// there froze. A buffer it waited for went to the next in line after one
+/// write: the preview was drawn over what had cleared it.
+#[test]
+fn a_buffer_another_job_s_callback_wrote_in_a_wait_stays_free() {
+    let mut vm = vm();
+    text(&mut vm, "(setq isolate-pool-size 3)");
+    let gates = [gate("own"), gate("free"), gate("held")];
+    spawn(&mut vm, &[("t-own", "own", &gates[0]), ("t-free", "F", &gates[1]), ("t-held", "H", &gates[2])]);
+    text(&mut vm, r#"(progn (get-buffer-create "t-C")
+        (dolist (future (list t-free t-held))
+          (isolate-on-done future (lambda (future) (with-current-buffer "t-C" (insert (symbol-name (isolate-await future))) (insert "!"))))))"#);
+    let drawn = |vm: &mut Vm| text(vm, r#"(with-current-buffer "t-C" (buffer-string))"#);
+    let types = |vm: &mut Vm, id| vm.run_turn(TurnId(id), r#"(with-current-buffer "t-C" (erase-buffer))"#).unwrap();
+    let a = TurnId(1);
+    let mut step = vm.run_turn(a, "(setq t-a (isolate-await t-own 20))").unwrap();
+    release(&gates[1]);
+    while drawn(&mut vm) == r#""""# { step = vm.resume_turn(a, host_wait(&step)).unwrap(); }
+    assert_eq!(types(&mut vm, 2), Step::Done, "the callback's buffer is not the command's");
+    // Held by a peer, the buffer is waited for in line, and let go after.
+    let peer = vm.run_turn(TurnId(3), r#"(progn (with-current-buffer "t-C" (insert "P")) (sleep-for 0.01))"#).unwrap();
+    release(&gates[2]);
+    while matches!(step, Step::Waiting(Wait::Poll { .. })) { step = vm.resume_turn(a, host_wait(&step)).unwrap(); }
+    assert!(matches!(step, Step::Waiting(Wait::Claim(_))), "the callback waits for the peer: {step:?}");
+    assert!(matches!(types(&mut vm, 4), Step::Waiting(Wait::Claim(_))), "another waits behind it");
+    finish(&mut vm, TurnId(3), peer);
+    let [(turn, buffer)] = vm.take_handed_turns()[..] else { panic!("one turn handed the buffer") };
+    assert_eq!(turn, a);
+    step = vm.resume_turn(a, Woke::Claimed(buffer)).unwrap();
+    assert_eq!(drawn(&mut vm), r#""PH!""#, "all its edits before the next in line");
+    let [(next, buffer)] = vm.take_handed_turns()[..] else { panic!("the ended callback handed its buffer on") };
+    assert_eq!((next, vm.resume_turn(next, Woke::Claimed(buffer)).unwrap()), (TurnId(4), Step::Done));
+    release(&gates[0]);
+    finish(&mut vm, a, step);
+    assert_eq!(text(&mut vm, "t-a"), "own");
+    text(&mut vm, "(progn (isolate-kill-all) nil)");
+}
+
+/// The callback's buffer was anyone's while the callback itself waited, and
+/// it then deleted what a user had typed there. It is the callback's until
+/// that ends, by an error too, and the next in line's while the command
+/// whose wait ran it goes on.
+#[test]
+fn a_callback_keeps_the_buffer_it_wrote_through_its_own_wait() {
+    for end in ["nil", r#"(error "Failed")"#] {
+        let mut vm = vm();
+        text(&mut vm, "(setq isolate-pool-size 3)");
+        let gates = [gate("draws"), gate("waits"), gate("command")];
+        spawn(&mut vm, &[("t-draws", "drew", &gates[0]), ("t-waits", "waited", &gates[1]), ("t-own", "own", &gates[2])]);
+        text(&mut vm, &format!(r#"(progn (get-buffer-create "t-C") (setq t-phase nil)
+            (isolate-on-done t-draws (lambda (_) (with-current-buffer "t-C"
+              (insert "marker") (setq t-phase 'waits) (isolate-await t-waits 20)
+              (delete-region 1 7) (insert "done") (setq t-phase 'ends) {end}))) nil)"#));
+        let (a, typist) = (TurnId(1), TurnId(2));
+        let mut step = vm.run_turn(a, "(progn (condition-case nil (isolate-await t-waits 20) (error nil)) (setq t-a (isolate-await t-own 20)))").unwrap();
+        release(&gates[0]);
+        while text(&mut vm, "t-phase") == "nil" { step = vm.resume_turn(a, host_wait(&step)).unwrap(); }
+        let typed = vm.run_turn(typist, r#"(with-current-buffer "t-C" (goto-char 1) (insert "typed"))"#).unwrap();
+        assert!(matches!(typed, Step::Waiting(Wait::Claim(_))), "the edit waits for the callback to end: {typed:?}");
+        release(&gates[1]);
+        while text(&mut vm, "t-phase") == "waits" { step = vm.resume_turn(a, host_wait(&step)).unwrap(); }
+        assert_ne!(step, Step::Done, "the command still waits");
+        let [(turn, buffer)] = vm.take_handed_turns()[..] else { panic!("the ended callback handed its buffer on") };
+        assert_eq!((turn, vm.resume_turn(turn, Woke::Claimed(buffer)).unwrap()), (typist, Step::Done));
+        assert_eq!(text(&mut vm, r#"(with-current-buffer "t-C" (buffer-string))"#), r#""typeddone""#);
+        release(&gates[2]);
+        finish(&mut vm, a, step);
+        assert_eq!(text(&mut vm, "t-a"), "own");
+        text(&mut vm, "(progn (isolate-kill-all) nil)");
+    }
+}
+
 /// A future resolved with no frame read for it (a queued job cancelled by
 /// another turn) still wakes the turn parked awaiting it.
 #[test]

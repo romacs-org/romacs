@@ -1,0 +1,1 @@
+A timer run in a command's wait runs through romacs--call-in-claim-scope, and romacs--timer-run's BORROWS and romacs--timer-borrows are gone.

@@ -543,20 +543,14 @@ network stream queues one per stanza) then holds the key behind it.  Past
 this budget, with input pending, the ripe timers left run on the next pass,
 in order, after the key.  Nil runs them all.")
 
-(defvar romacs--timer-borrows nil
-  "Non-nil in a timer run by a command's wait.
-Its edits claim no buffer for the command.")
-
-(defun romacs--timer-run (timer &optional borrows)
+(defun romacs--timer-run (timer)
   "Run the ripe TIMER for `romacs--timer-check', as keyboard.c
 timer_check_2 does: triggered first, in case its Lisp fails to reschedule
-it, with quits held and `deactivate-mark' kept.  BORROWS non-nil says it
-runs in the wait of another turn (`romacs--timer-borrows')."
+it, with quits held and `deactivate-mark' kept."
   (let ((buffer (current-buffer)) (old-deactivate-mark deactivate-mark))
     (romacs--timer-aset timer 0 t)
     (unwind-protect
         (let ((inhibit-quit t)
-              (romacs--timer-borrows borrows)
               (inhibit-message (if romacs--message-hold (car romacs--message-hold) inhibit-message))
               (message-log-max (if romacs--message-hold (cdr romacs--message-hold) message-log-max))
               (romacs--message-hold nil))
