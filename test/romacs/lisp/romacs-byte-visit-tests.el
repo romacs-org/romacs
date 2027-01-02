@@ -654,6 +654,21 @@ No other host is asked for a part that cannot be."
              (when (file-remote-p name) (romacs--remote-invalidate name))
              (funcall check))))))))
 
+;; No fixnum holds 2^61.
+(ert-deftest romacs-byte-visit-far-remote-part-is-not-the-beginning ()
+  (romacs-byte-visit--everywhere
+   "f.txt"
+   (lambda (name)
+     (romacs-byte-visit--write name "abc")
+     (pcase-dolist (`(,beg ,end) '((2305843009213693952.0 nil) (2305843009213693952.0 4611686018427387904.0)))
+       (let ((part (romacs-byte-visit--part name beg end)))
+         ;; Some file systems refuse to seek that far.
+         (should (or (equal part '(0 "")) (memq 'file-error (get (car part) 'error-conditions))))))
+     (should (equal (romacs-byte-visit--part name 1 2305843009213696000.0) '(2 "bc")))
+     (when (file-remote-p name)
+       (pcase-dolist (`(,offset ,length) `((-1 nil) (,(expt 2 64) nil) (0 -1) (0 ,(expt 2 64)) (1.5 nil)))
+         (should-error (romacs--remote-read-file name offset length) :type 'wrong-type-argument))))))
+
 (ert-deftest romacs-byte-visit-compressed-remote-file-is-the-same ()
   (pcase-dolist (`(,before ,after . ,expected)
                  '(("plain\n" "a\0\351" nil "a\0\351") ("caf\351\n" "\316\261\r\nb\r\n" t "α\nb\n")))

@@ -321,14 +321,22 @@ impl Leaf<'_> {
         Ok(self.list(&items))
     }
 
+    /// A file offset or length, a bignum too; None for nil.
+    fn file_extent(&self, v: Value) -> std::result::Result<Option<u64>, Fault> {
+        if v == Value::NIL {
+            return Ok(None);
+        }
+        self.bigint_value(v)
+            .and_then(|n| i64::try_from(n).ok())
+            .and_then(|n| u64::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| Fault::Wrong("file-offset", v))
+    }
+
     pub(crate) fn remote_read_file(&mut self, filename: Value, offset: Value, max_bytes: Value) -> Out {
         let rp = self.parse_remote_arg(filename)?;
-        let off = offset.integer_value().and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
-        let max = if max_bytes == Value::NIL {
-            None
-        } else {
-            max_bytes.integer_value().and_then(|n| u64::try_from(n).ok())
-        };
+        let off = self.file_extent(offset)?.unwrap_or(0);
+        let max = self.file_extent(max_bytes)?;
         let (bytes, total, msec, mnsec) = self.remote_call("Opening input file", &rp, |remote, quit| remote.read_file(&rp, off, max, quit))?;
         let data_v = self.make_string(bytes, false);
         let total_v = self.bigint(total.into());

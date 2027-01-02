@@ -148,8 +148,8 @@ pub(super) fn insert_expanded(cx: &mut Leaf<'_>, orig: Value, saved: &[Value]) -
 
 /// Call the handler at the end of SAVED (`handled`'s). Its value comes back as
 /// (VAL . FROM), where FROM is nil or where a REPLACE of this buffer by
-/// `romacs--insert-file-bytes' put its text (insert_coding_visit.rs
-/// `left_to_caller'). The binding nests with the reads, and leaves with an
+/// `romacs--insert-file-bytes` put its text (`insert_coding_visit.rs`
+/// `left_to_caller`). The binding nests with the reads, and leaves with an
 /// error or a waiting turn.
 fn through_handler(cx: &mut Leaf<'_>, saved: Vec<Value>) -> Next {
     insert_coding::cached_closure_then(
