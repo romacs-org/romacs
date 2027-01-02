@@ -91,8 +91,8 @@ impl Vm {
                 }
                 Some(data::Object::ByteBuffer(b)) => {
                     owners.count(b.store().props(), slots, &mut stop)?;
-                    for view in b.held.as_deref().into_iter().chain(b.shown()) {
-                        owners.count(view.store().props(), slots, &mut stop)?;
+                    if let Some(held) = &b.held {
+                        owners.count(held.store().props(), slots, &mut stop)?;
                     }
                 }
                 Some(data::Object::String(s) | data::Object::RawString(s)) => {

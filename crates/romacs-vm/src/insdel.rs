@@ -12,6 +12,7 @@ use crate::coordinates::{ByteOffset, CharOffset, text_count};
 use crate::known::Known;
 use crate::prim::Fault;
 use crate::properties::Key;
+use crate::text_access::TextRef;
 
 type Faulty<T> = std::result::Result<T, Fault>;
 
@@ -393,11 +394,7 @@ impl Vm {
     }
 
     pub(crate) fn buffer_has_overlays(&self, index: usize) -> bool {
-        match &self.objects[index] {
-            Object::Buffer(b) => !b.overlay_values.is_empty(),
-            Object::ByteBuffer(b) => b.shown().is_some_and(|text| !text.overlay_values.is_empty()),
-            _ => false,
-        }
+        TextRef::of(&self.objects[index]).is_ok_and(|text| !text.overlay_text().overlay_values.is_empty())
     }
 
     /// `overlay_change_hooks` for character positions START..END of the
@@ -466,7 +463,10 @@ impl Vm {
         let Some(b) = self.overlay_store(buffer) else { return Ok(Vec::new()) };
         let whole = ByteOffset(0)..ByteOffset(b.len_bytes());
         let mut spans = Vec::new();
-        self.visit_overlays_in_masked(buffer, whole, mask, |overlay, span| spans.push((span.start, span.end, overlay))).map_err(Fault::Error)?;
+        b.visit_overlay_bytes_masked(whole, false, mask, |overlay, span| {
+            spans.push((span.start, span.end, overlay));
+            Ok(())
+        }).map_err(Fault::Error)?;
         let (low, high) = if insertion { (begin - 1, end + 1) } else { (begin, end) };
         let mut found = Vec::new();
         for (s, e, overlay) in spans {
@@ -490,13 +490,6 @@ impl Vm {
             return Ok(Vec::new());
         }
         let Some(b) = self.overlay_store(buffer) else { return Ok(Vec::new()) };
-        // A unibyte buffer's offsets are its characters.
-        let (start, end) = if matches!(self.object_if(buffer), Some(Object::ByteBuffer(_))) {
-            let byte = |at: ByteOffset| b.byte_of_char(CharOffset(at.0)).map_err(Fault::Error);
-            (byte(start)?, byte(end)?)
-        } else {
-            (start, end)
-        };
         // An insertion also meets the overlays that end or start at it.
         let (low, high) = if insertion {
             let c = b.char_of_byte(start).map_err(Fault::Error)?.0;
@@ -507,7 +500,10 @@ impl Vm {
             (start, end)
         };
         let mut found = Vec::new();
-        self.visit_overlays_in_masked(buffer, low..high, mask, |overlay, span| found.push((span.start, span.end, overlay))).map_err(Fault::Error)?;
+        b.visit_overlay_bytes_masked(low..high, false, mask, |overlay, span| {
+            found.push((span.start, span.end, overlay));
+            Ok(())
+        }).map_err(Fault::Error)?;
         self.collect_overlay_change_hooks(found, start, end)
     }
 

@@ -4,7 +4,6 @@
 use crate::{
     Result, Value, Vm,
     coordinates::{ByteOffset, CharOffset},
-    data::Object,
 };
 
 /// Conservative fallback bit reserved for overlays carrying `category` or any
@@ -67,7 +66,7 @@ impl Vm {
             return Ok(());
         };
         let mask = overlay_prop_mask(&o.properties);
-        self.overlay_store_mut(buffer)?.store_mut().set_overlay_prop_mask(id, mask);
+        self.overlay_holder_mut(buffer, id)?.store_mut().set_overlay_prop_mask(id, mask);
         Ok(())
     }
 
@@ -197,62 +196,6 @@ impl Vm {
         mask
     }
 
-    /// Next overlay endpoint strictly after AT, at most LIMIT, matching MASK,
-    /// in OBJECT's own byte coordinates.
-    pub(super) fn next_overlay_change_masked_own(
-        &self,
-        object: Value,
-        at: ByteOffset,
-        limit: ByteOffset,
-        mask: u64,
-    ) -> Result<ByteOffset> {
-        match self.object_if(object) {
-            Some(Object::Buffer(b)) => Ok(ByteOffset(
-                b.store().overlays().next_change_masked(b.overlay_owner, at.0, limit.0, mask),
-            )),
-            Some(Object::ByteBuffer(b)) => {
-                let Some(shown) = b.shown() else { return Ok(limit); };
-                let overlays = shown.store().overlays();
-                if mask != u64::MAX && (overlays.prop_mask(shown.overlay_owner) & mask) == 0 {
-                    return Ok(limit);
-                }
-                let at_m = shown.byte_of_char(CharOffset(at.0))?;
-                let lim_m = shown.byte_of_char(CharOffset(limit.0))?;
-                let next_m = overlays.next_change_masked(shown.overlay_owner, at_m.0, lim_m.0, mask);
-                Ok(ByteOffset(shown.char_of_byte(ByteOffset(next_m))?.0))
-            }
-            _ => self.next_overlay_change_byte(object, at),
-        }
-    }
-
-    /// Previous overlay endpoint strictly before AT, at least FLOOR, matching
-    /// MASK, in OBJECT's own byte coordinates.
-    pub(super) fn previous_overlay_change_masked_own(
-        &self,
-        object: Value,
-        at: ByteOffset,
-        floor: ByteOffset,
-        mask: u64,
-    ) -> Result<ByteOffset> {
-        match self.object_if(object) {
-            Some(Object::Buffer(b)) => Ok(ByteOffset(
-                b.store().overlays().previous_change_masked(b.overlay_owner, at.0, floor.0, mask),
-            )),
-            Some(Object::ByteBuffer(b)) => {
-                let Some(shown) = b.shown() else { return Ok(floor); };
-                let overlays = shown.store().overlays();
-                if mask != u64::MAX && (overlays.prop_mask(shown.overlay_owner) & mask) == 0 {
-                    return Ok(floor);
-                }
-                let at_m = shown.byte_of_char(CharOffset(at.0))?;
-                let floor_m = shown.byte_of_char(CharOffset(floor.0))?;
-                let prev_m = overlays.previous_change_masked(shown.overlay_owner, at_m.0, floor_m.0, mask);
-                Ok(ByteOffset(shown.char_of_byte(ByteOffset(prev_m))?.0))
-            }
-            _ => Err("buffer required".into()),
-        }
-    }
-
     /// Convert `(position, floor)` 1-based positions to OBJECT's own byte bounds
     /// for backward char-property change streaming.
     pub(super) fn previous_change_bounds(
@@ -261,22 +204,14 @@ impl Vm {
         position: i64,
         floor: i64,
     ) -> Result<(ByteOffset, ByteOffset)> {
-        match self.object_if(object) {
-            Some(Object::Buffer(b)) => {
-                let byte = |n: i64| b.byte_of_char(CharOffset(usize::try_from(n.saturating_sub(1)).unwrap_or(0).min(b.len_chars())));
-                Ok((byte(position)?.min(b.accessible().end), byte(floor)?))
-            }
-            Some(Object::ByteBuffer(b)) => {
-                let byte = |n: i64| ByteOffset(usize::try_from(n.saturating_sub(1)).unwrap_or(0).min(b.len_bytes()));
-                Ok((byte(position).min(b.restriction.end), byte(floor)))
-            }
-            _ => Err("buffer required".into()),
-        }
+        let b = self.overlay_store(object).ok_or("buffer required")?;
+        let byte = |n: i64| b.byte_of_char(CharOffset(usize::try_from(n.saturating_sub(1)).unwrap_or(0).min(b.len_chars())));
+        Ok((byte(position)?.min(b.accessible().end), byte(floor)?))
     }
 
     /// PROPERTY of the character immediately before AT in OBJECT (multibyte or unibyte),
     /// reusing precomputed overlay query mask `ov_mask` across the walk.
-    fn char_property_before_own(
+    fn char_property_before(
         &self,
         object: Value,
         at: ByteOffset,
@@ -284,23 +219,8 @@ impl Vm {
         window: Option<Value>,
         ov_mask: u64,
     ) -> Result<Value> {
-        match self.object_if(object) {
-            Some(Object::Buffer(b)) => {
-                let before = b.body().char_start_before(at.0);
-                Ok(self.char_property_at_byte_masked(object, before, property, window, Some(ov_mask))?.0)
-            }
-            Some(Object::ByteBuffer(b)) => {
-                let before = at.0 - 1;
-                if let Some(shown) = b.shown() {
-                    let byte = shown.byte_of_char(CharOffset(before))?.0;
-                    Ok(self.char_property_at_byte_masked(object, byte, property, window, Some(ov_mask))?.0)
-                } else {
-                    let raw = self.annotation_raw(object, before + 1)?;
-                    self.annotation_resolve(&raw, property)
-                }
-            }
-            _ => Err("buffer required".into()),
-        }
+        let before = self.overlay_store(object).ok_or("buffer required")?.body().char_start_before(at.0);
+        Ok(self.char_property_own(object, ByteOffset(before), property, window, Some(ov_mask), |_| true)?.0)
     }
 
     /// Last byte in `(floor, at)` where PROPERTY of the character before it in
@@ -334,12 +254,12 @@ impl Vm {
                 }),
                 _ => self.property_previous_text_boundary(object, at, floor),
             };
-            let overlay = self.previous_overlay_change_masked_own(object, at, text, ov_mask).map_err(&err)?;
+            let overlay = self.annotated(object).map_err(&err)?.overlay_boundary_masked(romacs_store::Dir::Backward, at, text, ov_mask);
             let previous = text.max(overlay);
             if previous <= floor {
                 return Ok(None);
             }
-            let value = self.char_property_before_own(object, previous, property, window, ov_mask).map_err(&err)?;
+            let value = self.char_property_before(object, previous, property, window, ov_mask).map_err(&err)?;
             if value != initial {
                 return Ok(Some(previous));
             }

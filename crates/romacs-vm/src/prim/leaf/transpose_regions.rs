@@ -169,10 +169,9 @@ impl Leaf<'_> {
     ) -> Result<(), Fault> {
         for &owner in family {
             let buf = Value::reference(owner + 1, 0);
-            let Some(store) = self.vm.overlay_store(buf) else { continue };
+            let text = self.vm.text(buf).map_err(Fault::Error)?;
+            let store = text.overlay_text();
             if store.overlay_values.is_empty() { continue; }
-            // A unibyte buffer's overlays live in its multibyte mirror.
-            let text = TextRef::Multibyte(store);
             let b1 = byte_at(text, span.start)?.0;
             let f2 = byte_at(text, span.end)?.0;
             let mut found = Vec::new();
@@ -232,9 +231,9 @@ impl Leaf<'_> {
                 Place::Overlay(buffer, overlay, a, z) => {
                     let Some(data::Object::Overlay(o)) = self.vm.object_if(overlay) else { continue };
                     let Some(id) = o.id else { continue };
-                    let target = self.vm.overlay_store_mut(buffer).map_err(Fault::Error)?;
-                    let text = TextRef::Multibyte(target);
+                    let text = self.vm.text(buffer).map_err(Fault::Error)?;
                     let range = byte_at(text, a)?.0..byte_at(text, z)?.0;
+                    let target = self.vm.overlay_store_mut(buffer).map_err(Fault::Error)?;
                     crate::text::apply_store_overlay(target.store_mut(), id, romacs_store::OverlayEdit::Move { range })
                         .map_err(Fault::Error)?;
                 }
