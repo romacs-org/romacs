@@ -218,12 +218,12 @@ fn a_missing_mail_that_comes_late_is_with_its_replies() {
     assert_late_reply_joins(&mut mail, "went again");
 }
 
-/// Builds from before kept a row for each reply, which do no harm.
+/// Builds from before kept a row for each reply, here also in two threads.
 #[test]
 fn an_index_with_a_row_for_each_reply_gets_no_more() {
     let mut mail = replies_to_a_missing_mail(4);
     mail.conn
-        .execute("INSERT OR IGNORE INTO message_refs SELECT 'gone@x', id FROM messages WHERE message_id LIKE 'reply%'", [])
+        .execute_batch("INSERT OR IGNORE INTO message_refs SELECT 'gone@x', id FROM messages WHERE id > 1; UPDATE messages SET thread_id = 4 WHERE id > 3")
         .expect("as before");
     assert_late_reply_joins(&mut mail, "late");
     assert_eq!(mail.waiting_for("gone@x").len(), 4);
@@ -231,6 +231,20 @@ fn an_index_with_a_row_for_each_reply_gets_no_more() {
     mail.index();
     assert!(mail.waiting_for("gone@x").is_empty());
     mail.assert_as_rebuilt("came");
+}
+
+/// A build from before that dropped a mail kept no row for its replies, so the
+/// next one was put in a thread of its own.
+#[test]
+fn a_reply_joins_every_thread_that_lacks_the_same_mail() {
+    let mut mail = replies_to_a_missing_mail(3);
+    mail.conn.execute("DELETE FROM message_refs", []).expect("as before");
+    mail.put("D/1", "apart@x", "cid", TO_GONE, "text");
+    mail.index();
+    mail.remove("B/1");
+    mail.index();
+    assert_eq!(mail.waiting_for("gone@x").len(), 2);
+    assert_late_reply_joins(&mut mail, "late");
 }
 
 #[test]
