@@ -54,6 +54,15 @@ fn romacs_browser_focus(cx, id: Value, flag: Value) {
 defsubr! { name = "romacs-browser--key", gnu = "romacs:browser", effect = Global,
 fn romacs_browser_key(cx, id: Value, event: Value; optional editing: Value) { cx.browser_key(id, event, editing) }}
 
+// Encode EVENT, a Lisp input event, as a page's DevTools key press:
+// (KEY CODE TEXT MODIFIERS), where KEY is its DOM key name, CODE its
+// Windows key code, TEXT what it types or nil, and MODIFIERS DevTools'
+// bits (1 Alt for Meta, 2 Control, 8 Shift).  Returns nil for a key
+// with Alt (A-), Super or Hyper, which stays Romacs's.  Signals an
+// error for an event that names no page key.
+defsubr! { name = "romacs-browser-encode-key", gnu = "romacs:browser", effect = Pure,
+fn romacs_browser_encode_key(cx, event: Value) { cx.browser_encode_key(event) }}
+
 // Type STRING into page ID's focused element at once, as an input method
 // commits text.
 defsubr! { name = "romacs-browser--text", gnu = "romacs:browser", effect = Global,

@@ -314,9 +314,7 @@ class Romacs(Arm):
         pages = self.instance.eval(
             '(progn (romacs-browser-shutdown) '
             '(dolist (b (buffer-list)) (when (buffer-local-value (quote romacs-browser-page) b) (kill-buffer b))) '
-            '(dolist (table (list romacs-agent-browser--late romacs-agent-browser--last romacs-agent-browser--opened '
-            'romacs-agent-browser--owners romacs-agent-browser--downloads)) (clrhash table)) '
-            '(setq romacs-agent-browser--watches nil) '
+            '(romacs-browser-auto-reset) '
             '(plist-get (romacs-browser-status) :pages))')
         if pages not in ('0', 'nil'):
             raise RuntimeError(f'the Romacs browser kept {pages} pages after its shutdown')

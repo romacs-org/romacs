@@ -1,33 +1,42 @@
-;;; romacs-agent-browser-call.el --- One deferred browser call  -*- lexical-binding: t; -*-
+;;; romacs-browser-cdp.el --- Deferred DevTools calls and reply helpers  -*- lexical-binding: t; -*-
+
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
 
-;; The peer owns cancellation and the alarm.  Each poll checks the same
-;; ticket until a wake or the absolute deadline yields an answer.
+;; Deferred Chrome DevTools Protocol ticket polling, PNG screenshot
+;; writing, and JavaScript evaluation exception formatting.  The caller
+;; owns cancellation and the alarm; each poll checks the same ticket
+;; until a wake or the absolute deadline yields an answer.
 
 ;;; Code:
 
-(require 'romacs-mcp)
-(require 'romacs-agent-browser-wait)
+(require 'romacs-rpc)
+(require 'romacs-browser-wait)
 
 (declare-function romacs-browser-send "romacs-browser" (page method params))
 (declare-function romacs-browser-take-reply "romacs-browser" (ticket))
 (declare-function romacs-browser-cancel "romacs-browser" (ticket))
+(declare-function romacs-mcp-deferred-retime "romacs-mcp-peer" (deadline))
+(declare-function romacs-mcp-deferred-wake "romacs-mcp-peer" ())
 (defvar romacs-browser-replies-ready-hook)
 
-(add-hook 'romacs-browser-replies-ready-hook #'romacs-mcp-deferred-wake)
+(defun romacs-browser-cdp--wake ()
+  "Wake deferred callers when a browser DevTools reply arrives."
+  (when (fboundp 'romacs-mcp-deferred-wake) (romacs-mcp-deferred-wake)))
 
-(defun romacs-agent-browser--call (page method params timeout &optional finish)
-  "Defer METHOD with PARAMS on PAGE for up to TIMEOUT seconds.
+(add-hook 'romacs-browser-replies-ready-hook #'romacs-browser-cdp--wake)
+
+(defun romacs-browser-cdp-call (page method params timeout &optional finish caller)
+  "Defer METHOD with PARAMS on PAGE for up to TIMEOUT seconds for CALLER.
 Apply FINISH to the decoded reply, or return the reply itself."
   (let ((end (+ (float-time) timeout)) ticket json)
-    (romacs-agent-browser--after-acts
+    (romacs-browser-wait-after-acts
      (list page) end
      (lambda ()
        (condition-case nil
            (progn
-             ;; Start only after the peer owns cleanup.  Publish the ticket
+             ;; Start only after the caller owns cleanup.  Publish the ticket
              ;; and save a taken answer before allowing quit.
              (let ((inhibit-quit t))
                (unless (or ticket json)
@@ -43,9 +52,10 @@ Apply FINISH to the decoded reply, or return the reply itself."
                    (t (romacs-mcp-deferred-retime end) nil)))
          (romacs-browser-asking
           (user-error "A page question interrupted this call. No result is available. Check for effects before retrying."))))
-     (lambda () (when ticket (romacs-browser-cancel (prog1 ticket (setq ticket nil))))))))
+     (lambda () (when ticket (romacs-browser-cancel (prog1 ticket (setq ticket nil)))))
+     nil caller)))
 
-(defun romacs-agent-browser--picture (page reply)
+(defun romacs-browser-cdp-picture (page reply)
   "Write PAGE's decoded PNG from REPLY, removing a partial file on failure."
   (let* ((data (gethash "data" reply))
          (png (and (stringp data) (base64-decode-string data)))
@@ -57,10 +67,10 @@ Apply FINISH to the decoded reply, or return the reply itself."
         (progn
           (let ((inhibit-quit t)) (setq file (make-temp-file "romacs-web-" nil ".png")))
           (write-region png nil file nil 'silent)
-          (setq done (romacs-mcp--object "page" page "path" file)))
+          (setq done (romacs-rpc-object "page" page "path" file)))
       (when (and file (not done)) (delete-file file)))))
 
-(defun romacs-agent-browser--exception (details)
+(defun romacs-browser-cdp-exception (details)
   "Prefer a script error's stack, then its actual thrown value, in DETAILS."
   (let ((ex (gethash "exception" details)))
     (or (and (hash-table-p ex)
@@ -73,12 +83,12 @@ Apply FINISH to the decoded reply, or return the reply itself."
                    (value value))))
         (gethash "text" details))))
 
-(defun romacs-agent-browser--eval-answer (reply)
+(defun romacs-browser-cdp-eval-answer (reply)
   "Return the script value from REPLY or report what the script threw."
   (let ((thrown (gethash "exceptionDetails" reply))
         (result (gethash "result" reply)))
-    (when thrown (user-error "The script threw: %s" (romacs-agent-browser--exception thrown)))
-    (romacs-mcp--object "value" (or (gethash "unserializableValue" result) (gethash "value" result :null)))))
+    (when thrown (user-error "The script threw: %s" (romacs-browser-cdp-exception thrown)))
+    (romacs-rpc-object "value" (or (gethash "unserializableValue" result) (gethash "value" result :null)))))
 
-(provide 'romacs-agent-browser-call)
-;;; romacs-agent-browser-call.el ends here
+(provide 'romacs-browser-cdp)
+;;; romacs-browser-cdp.el ends here
