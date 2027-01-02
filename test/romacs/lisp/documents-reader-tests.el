@@ -98,6 +98,14 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
               (should-error (romacs-agent-documents--view nil) :type 'document-error)))
         (kill-buffer buffer)))))
 
+(defun documents-tests--await-release (file)
+  "Allow a worker checking idle files to finish releasing FILE."
+  (when file
+    (let ((deadline (+ (float-time) 0.5)))
+      (while (and (file-exists-p file) (< (float-time) deadline))
+        (sleep-for 0.005)))
+    (should-not (file-exists-p file))))
+
 (ert-deftest documents-agent-search-releases-each-edition-before-gc ()
   (documents-tests--with-pdf file
     (let ((args (make-hash-table :test 'equal))
@@ -117,10 +125,7 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
             (should (= 1 (length (gethash "hits" (romacs-agent-documents--search args))))))
           (should-error (funcall query (plist-get answer :edition) nil '(info)) :type 'document-error)
           (when (plist-get answer :private) (push (plist-get answer :file) copies))
-          ;; A worker checking idle files can briefly hold the evicted copy.
-          (let ((evicted (nth 8 copies)) (deadline (+ (float-time) 0.5)))
-            (while (and evicted (file-exists-p evicted) (< (float-time) deadline))
-              (sleep-for 0.005)))
+          (documents-tests--await-release (nth 8 copies))
           (should (<= (cl-count-if #'file-exists-p copies) 8)))))))
 
 (ert-deftest documents-opening-reader-releases-an-answer-overtaken-by-reopen ()
@@ -146,8 +151,7 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
         (condition-case nil (documents-make-generation file) (quit nil)))
       (should (plist-get answer :private))
       (should-error (funcall query (plist-get answer :edition) nil '(info)) :type 'document-error)
-      (funcall query file nil '(text 1))
-      (should-not (file-exists-p (plist-get answer :file))))))
+      (documents-tests--await-release (plist-get answer :file)))))
 
 (ert-deftest documents-note-views-in-distinct-databases-are-independent ()
   (documents-tests--with-pdf file
