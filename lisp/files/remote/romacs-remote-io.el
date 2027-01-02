@@ -299,7 +299,8 @@ Return its path.  The caller is responsible for deleting it."
     (unwind-protect
         (progn
           (setq tmp (make-temp-file "romacs-remote-" nil ext))
-          (let ((coding-system-for-write 'no-conversion))
+          (let ((coding-system-for-write 'no-conversion)
+                (file-name-handler-alist nil))
             (write-region bytes nil tmp nil 'silent))
           (setq ok t)
           tmp)

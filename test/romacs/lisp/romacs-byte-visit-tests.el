@@ -380,11 +380,18 @@
 
 (defun romacs-byte-visit--write (name bytes &optional time)
   "Put BYTES in the file that a visit of NAME reads, changed at TIME."
-  (let ((file (file-local-name name)))
-    (with-temp-buffer
-      (let ((coding-system-for-write 'no-conversion))
-        (write-region bytes nil file nil 'silent)))
-    (when time (set-file-times file time))
+  (let* ((file (file-local-name name))
+         (tmp (concat (file-name-sans-extension file) ".ext" (or (file-name-extension file t) ""))))
+    (unwind-protect
+        (progn
+          (with-temp-buffer
+            (let ((coding-system-for-write 'no-conversion))
+              (write-region bytes nil tmp nil 'silent)))
+          (when time (set-file-times tmp time))
+          (let ((file-name-handler-alist nil))
+            (rename-file tmp file t)))
+      (let ((file-name-handler-alist nil))
+        (when (file-exists-p tmp) (delete-file tmp))))
     (when (file-remote-p name) (romacs--remote-invalidate name))))
 
 (defun romacs-byte-visit--everywhere (base function)
