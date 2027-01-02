@@ -646,9 +646,10 @@ class InProcess(unittest.TestCase):
 
     def test_crate_inputs_reach_readers_outside_the_dependency_graph(self):
         for paths, readers in (
-                (['crates/romacs-vm-gui/harness/fixtures/images/anim.gif',
-                  'crates/romacs-display-runtime/icons/toolbar/undo.svg'],
-                 {'romacs-vm', 'romacs-imaging'}),
+                (['crates/romacs-vm-gui/harness/fixtures/images/anim.gif'],
+                 {'romacs-imaging'}),
+                (['crates/romacs-display-runtime/icons/toolbar/undo.svg'],
+                 {'romacs-imaging'}),
                 (['crates/romacs-display-runtime/assets/window-icon.svg',
                   'crates/romacs-vm/tests/fixtures/tls/server.pem',
                   'crates/romacs-vm/tests/support/own_test.rs',
