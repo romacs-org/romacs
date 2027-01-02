@@ -37,7 +37,7 @@ fn open_file(path: &Path) -> io::Result<(File, u64)> {
     let meta = file.metadata()?;
     // HOST(Path::is_dir, pure): reject directory path
     if meta.is_dir() {
-        return Err(io::Error::from(io::ErrorKind::IsADirectory));
+        return Err(io::Error::from(rustix::io::Errno::ISDIR));
     }
     Ok((file, meta.len()))
 }
@@ -308,7 +308,7 @@ fn last_seq_in_file(file: &File, end: u64) -> io::Result<Option<u64>> {
     let len = usize::try_from(end - start).unwrap_or(0);
     let mut buf = vec![0u8; len];
     read_exact_slice(file, start, &mut buf)?;
-    Ok(last_seq_in_slice(&buf, start == 0))
+    Ok(last_seq_in_slice(&buf, byte_before_is_newline(file, start)?))
 }
 
 /// The integer `seq` of `path`'s last record before byte `end` (default EOF),

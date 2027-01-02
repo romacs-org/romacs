@@ -45,7 +45,16 @@ impl Leaf<'_> {
     fn journal_scan_fault(&mut self, err: JournalErr<Fault>) -> Fault {
         match err {
             JournalErr::Quit(quit) => quit,
-            JournalErr::Io(error) => self.file_errno("Opening input file", &error),
+            JournalErr::Io(error) if error.raw_os_error().is_some() => {
+                self.file_errno("Opening input file", &error)
+            }
+            JournalErr::Io(error) => {
+                let message = self.string("Opening input file");
+                let text = self.string(&super::super::fileio::io_text(&error));
+                let tail = self.cons(text, Value::NIL);
+                let data = self.cons(message, tail);
+                Fault::Signal(self.intern("file-error"), data)
+            }
         }
     }
 
