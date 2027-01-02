@@ -453,6 +453,63 @@ matches may be returned from the message body."
 		    (substring labels (match-end 0))))))
   labels)
 
+
+;;; Address lists of mail aliases
+
+(defun mail--quote-display-name (address)
+  "Return ADDRESS, with its display name in quotes if the name needs them."
+  (if (and (string-match "\\(.+?\\)[ \t]*\\(<.*>\\)" address)
+           (string-match "[^- !#$%&'*+/0-9=?A-Za-z^_`{|}~]"
+                         (match-string 1 address)))
+      (replace-regexp-in-string "\\(.+?\\)[ \t]*\\(<.*>\\)" "\"\\1\" \\2"
+                                address)
+    address))
+
+(defun mail--next-mailrc-address (string start)
+  "Read the mailrc address at START in STRING.
+Spaces end it, unless it is in double quotes.
+Return (ADDRESS . NEXT), NEXT being nil if nothing ends the address."
+  (let* ((quoted (eq ?\" (aref string start)))
+         (start (if quoted (1+ start) start))
+         (end (if quoted
+                  (and (string-match "[^\\]\\(\\([\\][\\]\\)*\\)\"[ \t,]*"
+                                     string start)
+                       (match-end 1))
+                (string-match "[ \t,]+" string start)))
+         (next (and end (match-end 0))))
+    (cons (mail--quote-display-name (substring string start end)) next)))
+
+(defun mail--next-comma-address (string start)
+  "Read the address at START in STRING, which a comma ends.
+Return (ADDRESS . NEXT), NEXT being nil if nothing ends the address."
+  ;; Take [ "foo bar, jr" <foo@example.com> ] literally, commas and all.
+  ;; (Todo: extend rfc822.el to do the work for us.)
+  (if (eq start (string-match
+                 "[ \t,]*\\(\"\\(?:[^\"]\\|[^\\]\\(?:[\\][\\]\\)*\"\\)*\"[ \t]*\
+<[-.!#$%&'*+/0-9=?A-Za-z^_`{|}~@]+>\\)[ \t,]*"
+                 string start))
+      (cons (match-string 1 string) (match-end 0))
+    (let* ((end (string-match "[ \t\n,]*,[ \t\n]*" string start))
+           (next (and end (match-end 0))))
+      (cons (mail--quote-display-name (substring string start end)) next))))
+
+(defun mail--parse-address-list (definition &optional from-mailrc-file)
+  "Return the list of addresses in the mail alias DEFINITION.
+Commas separate them.  If FROM-MAILRC-FILE is non-nil, spaces do too,
+and an address with spaces is in double quotes."
+  (let* ((definition (string-trim definition "[ \t\n,]+" "[ \t\n,]+"))
+         (end (length definition))
+         (next (if from-mailrc-file
+                   #'mail--next-mailrc-address
+                 #'mail--next-comma-address))
+         (start 0)
+         addresses)
+    (while (and start (< start end))
+      (pcase-let ((`(,address . ,after) (funcall next definition start)))
+        (push address addresses)
+        (setq start after)))
+    (nreverse addresses)))
+
 (defun mail-rfc822-time-zone (time)
   (declare (obsolete format-time-string "29.1"))
   (format-time-string "%z" time))
