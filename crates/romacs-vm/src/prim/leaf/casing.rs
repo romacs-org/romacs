@@ -73,10 +73,11 @@ fn ascii_case(byte: u8, down: bool) -> u8 {
     if down { byte.to_ascii_lowercase() } else { byte.to_ascii_uppercase() }
 }
 
-/// Whether CODE is of a script without case: kana, Han, Yi and Hangul, whose
-/// texts would ask ICU about each character.
+/// Whether CODE is of a script without case, whose texts would ask ICU about
+/// each character: Hebrew to Burmese, Hangul and Ethiopic, kana, Han and Yi,
+/// and emoji.
 fn caseless(code: u32) -> bool {
-    matches!(code, 0x2e80..=0xa63f | 0xac00..=0xd7ff | 0x2_0000..=0x3_ffff)
+    matches!(code, 0x590..=0x109f | 0x1100..=0x139f | 0x2e80..=0xa63f | 0xac00..=0xd7ff | 0x1_f000..=0x3_ffff)
 }
 
 fn simple(code: u32, down: bool) -> u32 {
