@@ -3666,7 +3666,10 @@ wish to overrule other, higher priority settings."
                 (message "Plain text written to %s" file)))))))))
   (let ((visitor (org-output-refresh-visitor file)))
     (when open
-      (if visitor (pop-to-buffer visitor) (org-open-file file)))))
+      (if (and visitor (or (buffer-modified-p visitor)
+                           (buffer-local-value 'find-file-literally visitor)))
+          (pop-to-buffer visitor)
+        (org-open-file file)))))
 
 (defun org-agenda-remove-marked-text (property &optional value)
   "Delete all text marked with VALUE of PROPERTY.

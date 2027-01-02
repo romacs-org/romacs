@@ -260,6 +260,21 @@
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer)))))
 
+(ert-deftest org-output-agenda-open-honors-handler-for-clean-visitor ()
+  (org-output-tests-with
+    (org-output-tests-put "view.txt" "old\n")
+    (let* ((file (expand-file-name "view.txt"))
+           (buffer (find-file-noselect file))
+           (opened nil)
+           (handler (lambda (path _link)
+                      (setq opened (list path (with-current-buffer buffer (buffer-string))))))
+           (org-file-apps (list (cons "txt" handler))))
+      (unwind-protect
+          (save-window-excursion
+            (org-agenda-write file t)
+            (should (equal opened (list file "* Heading\n"))))
+        (kill-buffer buffer)))))
+
 (ert-deftest org-output-agenda-refreshes-plain-text ()
   (org-output-tests-with
     (org-output-tests-put "view.txt" "old\n")
