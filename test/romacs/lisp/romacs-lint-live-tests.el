@@ -46,8 +46,23 @@
                             (buffer-substring-no-properties (flymake-diagnostic-beg d) (flymake-diagnostic-end d))))
           (sort (flymake-diagnostics) :key #'flymake-diagnostic-beg)))
 
+;; A worker of a batch host loads all its Lisp from source first.  Of 92 on a
+;; loaded host half said hello within 3 s and the slowest after 37, so a start
+;; has a limit of its own, three times that, and the check's counts from a
+;; worker that takes jobs.
+(defun romacs-lint-live-tests--await-worker ()
+  "Wait until a worker takes the next check at once, starting one if none does."
+  (let* ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
+         (features '(romacs-lint-snippet))
+         (started (isolate-warm features)))
+    (with-timeout (120 (ert-fail "The worker did not finish starting"))
+      (while (not (isolate-idle-worker features))
+        (when (and started (not (isolate-live-p started))) (ert-fail "The worker died as it started"))
+        (isolate-poll) (sleep-for 0.01)))))
+
 (ert-deftest romacs-lint-live-asks-a-worker ()
   "A worker VM marks a wrong call where it is, in text none trusts."
+  (romacs-lint-live-tests--await-worker)
   (with-temp-buffer
     (let ((flymake-start-on-flymake-mode nil) (flymake-no-changes-timeout nil)
           (trusted-content nil) (inhibit-message t))
