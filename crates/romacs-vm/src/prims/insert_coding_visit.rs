@@ -2,14 +2,14 @@
 use super::{Fault, Leaf, Next, Step, Value, checked_fixnum};
 use super::file_error::file_errno;
 use super::insert_coding::{
-    CODING, EMPTY_UNDO, ERRNO, HANDLER, INSERTED, MODTIME, ORIG, REASON, SWITCH, VAL, VISIT,
-    cached_closure_then, count, has, modtime_of,
+    CODING, EMPTY_UNDO, ERRNO, HANDLER, INSERTED, MODTIME, ORIG, REASON, REPLACE, SUPPLIED, SWITCH,
+    VAL, VISIT, cached_closure_then, count, has, modtime_of,
 };
 use super::insert_replace::{forget_undo, restore_point, spread_point};
 
 pub(super) fn visited(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
     spread_point(cx, &mut r)?;
-    let native = r[HANDLER] == Value::NIL;
+    let native = r[HANDLER] == Value::NIL && !has(&r, SUPPLIED);
     if r[VISIT] != Value::NIL {
         if has(&r, EMPTY_UNDO) { cx.bset("buffer-undo-list", Value::NIL)?; }
         if has(&r, SWITCH) { forget_undo(cx)?; }
@@ -18,7 +18,11 @@ pub(super) fn visited(cx: &mut Leaf<'_>, mut r: Vec<Value>) -> Next {
             let modtime = modtime_of(cx, r[MODTIME]);
             cx.fileio_set_modtime(modtime)?;
         }
-        cx.set_buffer_modified(Value::NIL, true)?;
+        // A handler still has to unlock the file, which a buffer without
+        // changes does not do.
+        if !has(&r, SUPPLIED) {
+            cx.set_buffer_modified(Value::NIL, true)?;
+        }
         if native {
             // fileio.c:5164-5167: Funlock_file the truename, then the name.
             let truename = cx.variable_or_nil("buffer-file-truename")?;
@@ -50,12 +54,35 @@ fn unlocked(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
         let lcsu = cx.intern("last-coding-system-used");
         cx.store_variable(lcsu, r[CODING])?;
     }
+    if has(&r, SUPPLIED) {
+        // The rest is done once the handler returns (`handled`).
+        return if r[REPLACE] == Value::NIL || left_to_caller(cx)? {
+            finish(cx, r[INSERTED], &r)
+        } else {
+            format(cx, r)
+        };
+    }
     let set_coding = cx.intern("after-insert-file-set-coding");
     if cx.fboundp(set_coding) {
         let args = vec![r[INSERTED], r[VISIT]];
         return Ok(Step::Call { f: set_coding, args, then: coding_set, saved: r });
     }
     format(cx, r)
+}
+
+/// Tell the `insert-file-contents` whose handler is reading into this buffer
+/// that a REPLACE put its text at point; false when none is.
+fn left_to_caller(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
+    let call = cx.variable_or_nil("romacs--replaced-at")?;
+    let Some((buffer, _)) = cx.pair(call) else {
+        return Ok(false);
+    };
+    if buffer != cx.current_buffer()? {
+        return Ok(false);
+    }
+    let from = checked_fixnum(cx.point()?)?;
+    cx.setcdr(call, from)?;
+    Ok(true)
 }
 
 /// `RANGED_FIXNUMP` (0, INSVAL, ZV - PT), else (wrong-type-argument
@@ -98,7 +125,8 @@ fn format(cx: &mut Leaf<'_>, r: Vec<Value>) -> Next {
 }
 
 /// fileio.c:5308-5333: a visited missing file signals now; else
-/// (ORIG INSERTED), once the user is told of a file shown as bytes.
+/// (ORIG INSERTED), or INSERTED alone to a handler, once the user is told of
+/// a file shown as bytes.
 fn finish(cx: &mut Leaf<'_>, inserted: Value, r: &[Value]) -> Next {
     restore_point(cx, r)?;
     if r[VAL] != Value::NIL { return Ok(Step::Done(r[VAL])); }
@@ -107,8 +135,11 @@ fn finish(cx: &mut Leaf<'_>, inserted: Value, r: &[Value]) -> Next {
         let error = std::io::Error::from_raw_os_error(errno);
         return Err(file_errno(cx, "Opening input file", r[ORIG], &error));
     }
-    let tail = cx.cons(inserted, Value::NIL);
-    let value = cx.cons(r[ORIG], tail);
+    let value = if has(r, SUPPLIED) {
+        inserted
+    } else {
+        cx.list(&[r[ORIG], inserted])
+    };
     if r[REASON] == Value::NIL { return Ok(Step::Done(value)); }
     Ok(Step::Call { f: cx.intern("message"), args: vec![r[REASON]], then: super::RETURN_SAVED, saved: vec![value] })
 }
