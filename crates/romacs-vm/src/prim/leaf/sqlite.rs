@@ -283,10 +283,14 @@ impl Leaf<'_> {
             rows.push(self.sqlite_row(statement)?);
             Ok(())
         })?;
-        // RETURNING yields rows before the final step commits the write.
-        match self.sqlite_outcome(end)? {
-            Step::Done if rows.is_empty() => Value::integer(statement.connection().changes()).map_err(Fault::Error),
-            Step::Done => Ok(self.list(&rows)),
+        let end = self.sqlite_outcome(end)?;
+        // A read keeps delivered rows. RETURNING yields tentative rows
+        // before the final step commits the write.
+        if !rows.is_empty() && (statement.readonly() || matches!(end, Step::Done)) {
+            return Ok(self.list(&rows));
+        }
+        match end {
+            Step::Done => Value::integer(statement.connection().changes()).map_err(Fault::Error),
             Step::Row | Step::Stopped => unreachable!("all rows visited and stop delivered"),
             Step::Error(code) => Err(self.sqlite_step_error(&statement, code)),
         }
@@ -302,16 +306,15 @@ impl Leaf<'_> {
         let mut rows = vec![];
         let probe = self.native_stop();
         // Poll between rows only for a read. A write must quit in its step.
-        let polled = statement.readonly();
+        let readonly = statement.readonly();
         let mut steps = super::quit_poll::Steps::default();
         let end = statement.visit_rows(&probe, |statement| {
-            if polled && steps.tick() { self.native_poll()?; }
+            if readonly && steps.tick() { self.native_poll()?; }
             rows.push(self.sqlite_row(statement)?);
             Ok(())
         })?;
-        // Preserve the empty result on an initial step error, but never
-        // return partial rows or an uncommitted RETURNING result.
-        if let Step::Error(code) = self.sqlite_outcome(end)? && !rows.is_empty() {
+        // As in sqlite_execute, only a write needs to confirm its rows.
+        if let Step::Error(code) = self.sqlite_outcome(end)? && !readonly && !rows.is_empty() {
             return Err(self.sqlite_step_error(&statement, code));
         }
         let rows = self.list(&rows);
