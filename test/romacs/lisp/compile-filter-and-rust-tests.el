@@ -256,6 +256,31 @@
       (kill-buffer source)
       (delete-directory dir t))))
 
+(ert-deftest grep-edit-keeps-cr-out-of-decoded-source ()
+  (require 'grep)
+  (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
+         (file (expand-file-name "one.txt" dir))
+         (source (progn (write-region "needle\n" nil file nil 'quiet) (find-file-noselect file))))
+    (unwind-protect
+        (with-temp-buffer
+          (setq default-directory dir)
+          (grep-mode)
+          (let ((inhibit-read-only t)) (insert "one.txt:1:needle\r\n"))
+          (compilation--ensure-parse (point-max))
+          (grep-change-to-grep-edit-mode)
+          (goto-char (point-min)) (end-of-line) (insert "!") (insert "?")
+          (should (equal (with-current-buffer source (buffer-string)) "needle!?\n"))
+          ;; The number of a pasted row can still be edited on the next entry.
+          (insert-for-yank (buffer-substring (pos-bol) (pos-eol)))
+          (grep-edit-save-changes)
+          (grep-change-to-grep-edit-mode)
+          (goto-char (pos-eol)) (search-backward ":needle") (insert "0")
+          (should (equal (with-current-buffer source (buffer-string))
+                         "needle!?one.txt:10:needle!?\n")))
+      (with-current-buffer source (set-buffer-modified-p nil))
+      (kill-buffer source)
+      (delete-directory dir t))))
+
 (ert-deftest compile-finished-has-the-status-face ()
   (with-temp-buffer
     (compilation-mode)
