@@ -232,10 +232,14 @@ impl Vm {
     pub(super) fn overlay_holder_mut(&mut self, buffer: Value, id: OverlayId) -> Result<&mut AnnotatedBuffer> {
         match self.object_mut(buffer)? {
             Object::Buffer(b) => Ok(b),
-            Object::ByteBuffer(b) if b.held.as_ref().is_some_and(|held| held.overlay_values.contains_key(&id)) => {
-                b.held.as_deref_mut().ok_or_else(|| "text buffer required".into())
+            Object::ByteBuffer(b) => {
+                let in_held = b.held.as_ref().is_some_and(|held| held.overlay_values.contains_key(&id));
+                if in_held {
+                    b.held.as_deref_mut().ok_or_else(|| "text buffer required".into())
+                } else {
+                    Ok(b)
+                }
             }
-            Object::ByteBuffer(b) => Ok(b),
             _ => Err("text buffer required".into()),
         }
     }
