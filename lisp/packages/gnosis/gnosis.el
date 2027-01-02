@@ -517,26 +517,6 @@ LaTeX preview run once, before substitution, as in `gnosis-org-format-string'."
     (gnosis-cloze--replace (gnosis-org-format-string str)
                           clozes cloze-string case-fold)))
 
-(cl-defun gnosis--prompt (prompt &optional (downcase nil) (split nil))
-  "PROMPT user for input until `q' is given.
-
-The user is prompted to provide input for the PROMPT message.
-Returns the list of non-q inputs in reverse order of their entry.
-
-Set DOWNCASE to t to downcase all input given.
-Set SPLIT to t to split all input given."
-  (cl-loop with input = nil
-           for response = (read-string (concat prompt " (q for quit): "))
-	   do (if downcase (setf response (downcase response)))
-           for response-parts = (if split
-                                    (split-string response " ")
-                                  (list response))
-           if (member "q" response-parts) return (nreverse input)
-           do (cl-loop for part in response-parts
-	               unless (string-empty-p part)
-                       do (push part input))))
-
-
 (cl-defun gnosis-toggle-suspend-themata
     (ids &optional suspend-value verification validate)
   "Suspend or unsuspend themata IDS.

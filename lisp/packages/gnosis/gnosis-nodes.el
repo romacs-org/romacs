@@ -386,17 +386,6 @@ for unmatched input unless REQUIRE-MATCH is non-nil."
         (if require-match (user-error "No node selected")
           (list nil choice)))))
 
-(defun gnosis-nodes--find (prompt entries-with-tags entries)
-  "PROMPT user to select from ENTRIES.
-If `gnosis-nodes-show-tags' is non-nil, ENTRIES-WITH-TAGS will be used
-instead."
-  (let* ((entry (if gnosis-nodes-show-tags
-                    (gnosis-nodes-find--with-tags
-                     prompt entries-with-tags)
-                  (funcall gnosis-nodes-completing-read-func
-                           prompt entries))))
-    entry))
-
 ;;;###autoload
 (defun gnosis-nodes-find (&optional title file id directory templates)
   "Select a node by ID, or create a new FILE for an unmatched TITLE.

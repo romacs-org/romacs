@@ -98,13 +98,6 @@ answer quotes and append the answer for basic questions without changing ROW."
     (list (if (equal type "basic") (concat text "\n" (car answers)) text)
           answers)))
 
-(defun gnosis-monkeytype--format-text (text)
-  "Format TEXT using a temp buffer."
-  (with-temp-buffer
-    (insert (propertize text 'face 'gnosis-monkeytype-face-dimmed))
-    (delete-trailing-whitespace)
-    (buffer-string)))
-
 (defun gnosis-monkeytype--handler (_beg end _len)
   "Handler buffer change at END."
   (when (and (gnosis-monkeytype--owned-buffer-p)
