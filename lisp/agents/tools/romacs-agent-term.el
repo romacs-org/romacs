@@ -5,14 +5,11 @@
 
 ;;; Commentary:
 
-;; Leaf MCP bridge exposing `term_*' tools over live `romacs-term'
-;; buffers (`romacs-term.el', `romacs-term-events.el',
-;; `romacs-term-attention.el').  Never enters the `romacs-agent'
-;; session DAG.  Agents list, open (without stealing focus by default),
-;; read (visible, recent, recent-unwrapped, last-output), send validated
-;; keys/text (honoring bracketed paste), run shell commands (guarded by
-;; `require_prompt' by default), and wait non-blockingly via
-;; `romacs-agent-term-wait'.
+;; Thin MCP adapter exposing `term_*' tools over live `romacs-term'
+;; buffers via public `lisp/terminal/' APIs (`romacs-term.el',
+;; `romacs-term-input.el', `romacs-term-snapshot.el',
+;; `romacs-term-events.el', `romacs-term-attention.el').  Never enters
+;; the `romacs-agent' session DAG.
 
 ;;; Code:
 
@@ -23,96 +20,17 @@
 (require 'romacs-term-compat)
 (require 'romacs-term-events)
 (require 'romacs-term-attention)
+(require 'romacs-term-input)
+(require 'romacs-term-snapshot)
 (require 'romacs-agent-term-wait)
-
-(declare-function romacs--term-send "terminal.rs" (session bytes))
-(declare-function romacs--term-encode-event "terminal.rs" (event &optional application-cursor kitty-flags))
-(declare-function romacs--term-marks "terminal.rs" (session))
 
 (defvar-local romacs-agent-term--size nil
   "Recorded `(COLS . ROWS)' for a background terminal opened via `term_open'.")
 
-(defconst romacs-agent-term--key-aliases
-  '(("enter" . "RET") ("return" . "RET") ("ret" . "RET")
-    ("tab" . "TAB") ("backtab" . "<backtab>")
-    ("esc" . "ESC") ("escape" . "ESC")
-    ("bs" . "DEL") ("backspace" . "DEL")
-    ("del" . "<delete>") ("delete" . "<delete>")
-    ("space" . "SPC") ("spc" . "SPC")
-    ("up" . "<up>") ("down" . "<down>") ("left" . "<left>") ("right" . "<right>")
-    ("home" . "<home>") ("end" . "<end>")
-    ("pgup" . "<prior>") ("pageup" . "<prior>")
-    ("pgdn" . "<next>") ("pagedown" . "<next>")
-    ("ins" . "<insert>") ("insert" . "<insert>")
-    ("f1" . "<f1>") ("f2" . "<f2>") ("f3" . "<f3>") ("f4" . "<f4>")
-    ("f5" . "<f5>") ("f6" . "<f6>") ("f7" . "<f7>") ("f8" . "<f8>")
-    ("f9" . "<f9>") ("f10" . "<f10>") ("f11" . "<f11>") ("f12" . "<f12>"))
-  "Case-insensitive logical key aliases mapped to Elisp `key-parse' syntax.")
+(defvar-local romacs-agent-term--sent-mark nil
+  "Session and last OSC 133 mark at the most recent tool input.")
 
-(defconst romacs-agent-term--mod-aliases
-  '(("ctrl" . "C-") ("control" . "C-")
-    ("alt" . "M-") ("meta" . "M-")
-    ("shift" . "S-"))
-  "Modifier prefixes accepted in `mod+key' terminal key names.")
-
-;;;; Pure validation and encoding
-
-(defun romacs-agent-term--normalize-plus-key (spec)
-  "Convert `ctrl+c'-style key SPEC into Elisp `key-parse' syntax."
-  (let* ((parts (split-string spec "+"))
-         (mods (butlast parts))
-         (base (car (last parts)))
-         (prefixes (mapcar (lambda (m)
-                             (or (cdr (assoc (downcase m) romacs-agent-term--mod-aliases))
-                                 (user-error "Invalid terminal key modifier: %s" spec)))
-                           mods))
-         (mapped (or (cdr (assoc (downcase base) romacs-agent-term--key-aliases)) base)))
-    (when (string-empty-p base)
-      (user-error "Invalid terminal key: %s" spec))
-    (concat (apply #'concat prefixes) mapped)))
-
-(defun romacs-agent-term--normalize-key (spec)
-  "Normalize logical key name SPEC into Elisp `key-parse' syntax."
-  (unless (and (stringp spec) (not (string-empty-p spec)))
-    (user-error "Invalid terminal key: %S" spec))
-  (cond ((and (> (length spec) 1) (string-search "+" spec))
-         (romacs-agent-term--normalize-plus-key spec))
-        ((cdr (assoc (downcase spec) romacs-agent-term--key-aliases)))
-        (t spec)))
-
-(defun romacs-agent-term--parse-key-event (spec)
-  "Parse single logical key name SPEC into one Elisp key event."
-  (let* ((normalized (romacs-agent-term--normalize-key spec))
-         (parsed (condition-case nil (key-parse normalized) (error nil))))
-    (unless (and parsed (= (length parsed) 1))
-      (user-error "Invalid terminal key: %s" spec))
-    (aref parsed 0)))
-
-(defun romacs-agent-term--encode-keys (keys app-cursor kitty-flags)
-  "Validate and encode every key in JSON vector KEYS before any write.
-Returns a list of byte strings encoded for APP-CURSOR and KITTY-FLAGS."
-  (unless (and (vectorp keys) (> (length keys) 0))
-    (user-error "keys must be a non-empty array of key names"))
-  (cl-loop for spec across keys
-           for event = (romacs-agent-term--parse-key-event spec)
-           for bytes = (condition-case err
-                           (romacs--term-encode-event event app-cursor kitty-flags)
-                         (error (user-error "Invalid terminal key %s: %s"
-                                            spec (error-message-string err))))
-           when (or (not (stringp bytes)) (string-empty-p bytes))
-           do (user-error "Unsupported terminal key: %s" spec)
-           collect bytes))
-
-(defun romacs-agent-term--encode-text (text paste bracketed)
-  "Encode TEXT for terminal input; honor BRACKETED paste when PASTE or multiline."
-  (let ((as-paste (or paste (and (string-search "\n" text) t))))
-    (cond ((and as-paste bracketed)
-           (concat "\e[200~"
-                   (replace-regexp-in-string "[\e\C-c]" "" text)
-                   "\e[201~"))
-          (as-paste
-           (replace-regexp-in-string "\r?\n" "\r" text))
-          (t text))))
+;;;; Validation and target resolution
 
 (defun romacs-agent-term--check-dimension (value name minimum)
   "Validate terminal dimension VALUE for NAME (>= MINIMUM and <= 65535)."
@@ -120,21 +38,12 @@ Returns a list of byte strings encoded for APP-CURSOR and KITTY-FLAGS."
     (user-error "%s must be an integer between %d and 65535" name minimum))
   value)
 
-;;;; Target resolution and inspection
-
-(defun romacs-agent-term--buffer-by-session (session)
-  "Return the live terminal buffer owning SESSION, or nil."
-  (cl-find-if (lambda (buf)
-                (and (buffer-live-p buf)
-                     (eql (buffer-local-value 'romacs-term-session buf) session)))
-              (buffer-list)))
-
 (defun romacs-agent-term--resolve (arguments)
   "Resolve target terminal buffer from ARGUMENTS' `buffer' or `session'."
   (let* ((buf-name (romacs-mcp-arg arguments "buffer"))
          (session (romacs-mcp-arg arguments "session"))
          (by-name (and buf-name (get-buffer buf-name)))
-         (by-sess (and (integerp session) (romacs-agent-term--buffer-by-session session))))
+         (by-sess (and (integerp session) (romacs-term-buffer-by-session session))))
     (unless (or buf-name session)
       (user-error "Give buffer or session (term_list lists them)"))
     (when (and buf-name (not by-name))
@@ -147,16 +56,6 @@ Returns a list of byte strings encoded for APP-CURSOR and KITTY-FLAGS."
       (unless (romacs-term-attention-terminal-p buf)
         (user-error "Buffer %s is not a terminal" (buffer-name buf)))
       buf)))
-
-(defun romacs-agent-term--require-running (buffer)
-  "Return `(SESSION . STATE)' for running terminal BUFFER.
-Signals `user-error' if BUFFER is not running."
-  (with-current-buffer buffer
-    (let* ((session romacs-term-session)
-           (state (romacs-term-attention-safe-state session)))
-      (unless (and session (or (plist-get state :running) (romacs-term-running-p)))
-        (user-error "Terminal %s is not running" (buffer-name buffer)))
-      (cons session (or state '(:running t))))))
 
 (defun romacs-agent-term--dimensions (buffer state)
   "Return `(COLS . ROWS)' for terminal BUFFER and STATE, elements or `:null'."
@@ -266,36 +165,18 @@ Signals `user-error' if BUFFER is not running."
     (when (plist-get snap :note) (puthash "note" (plist-get snap :note) obj))
     (romacs-agent-term-wait--fit obj)))
 
-(defun romacs-agent-term--check-empty-prompt (mark state &optional waited)
-  "Require an empty prompt for STATE, with an OSC MARK if WAITED."
-  (let ((hint (if waited "" " (pass require_prompt: false to send anyway)"))
-        (input (nth 1 mark)))
-    (unless (and (plist-get state :shell-foreground) (not (plist-get state :alternate)))
-      (user-error "Terminal %s is not at a shell prompt%s" (buffer-name) hint))
-    (save-restriction
-      (widen)
-      (let ((known (and (integerp input) (<= (point-min) input (point-max)))))
-        (when (or (nth 2 mark) (and waited (or (not known) (nth 3 mark) (nth 4 mark))))
-          (user-error "Terminal %s needs an idle shell prompt%s"
-                      (buffer-name) (if waited " with OSC 133 integration" hint)))
-        (when (and known (not (string-blank-p (buffer-substring-no-properties input (point-max)))))
-          (user-error "Terminal %s has non-empty input at prompt%s" (buffer-name) hint))))))
-
-(defvar-local romacs-agent-term--sent-mark nil
-  "Session and last OSC 133 mark at the most recent tool input.")
-
 (defun romacs-agent-term--forget-mark (_exit)
   ;; A command like clear can put the prompt back at the same position.
   (setq romacs-agent-term--sent-mark nil))
 
 (defun romacs-agent-term--write (buffer session chunks &optional prompt ms)
-  "Send CHUNKS to SESSION, checking PROMPT state and waiting MS if requested."
+  "Send CHUNKS to BUFFER's SESSION, checking PROMPT state and waiting MS if given."
   (with-current-buffer buffer
-    (let* ((mark (car (last (ignore-errors (romacs--term-marks session)))))
+    (let* ((mark (romacs-term-latest-mark buffer))
            (stamp (cons session mark))
            (previous romacs-agent-term--sent-mark)
            wait sent)
-      (when prompt (romacs-agent-term--check-empty-prompt mark prompt ms))
+      (when prompt (romacs-term-check-empty-prompt buffer mark prompt ms))
       (when ms
         (when (or (equal stamp previous)
                   (cl-some (lambda (w) (and (eq (plist-get w :buffer) buffer)
@@ -312,7 +193,7 @@ Signals `user-error' if BUFFER is not running."
             (add-hook 'romacs-term-command-finished-functions #'romacs-agent-term--forget-mark nil t)
             (setq romacs-agent-term--sent-mark stamp)
             (dolist (bytes chunks)
-              (unless (string-empty-p bytes) (romacs--term-send session bytes) (setq sent t)))
+              (when (romacs-term-send-bytes buffer (list bytes)) (setq sent t)))
             wait)
         (unless sent
           (setq romacs-agent-term--sent-mark previous)
@@ -325,12 +206,12 @@ Signals `user-error' if BUFFER is not running."
          (keys (romacs-mcp-arg arguments "keys"))
          (paste (eq (romacs-mcp-arg arguments "paste") t)))
     (unless (or text keys) (user-error "Give text or keys to send"))
-    (pcase-let* ((`(,session . ,state) (romacs-agent-term--require-running buf))
+    (pcase-let* ((`(,session . ,state) (romacs-term-require-running buf))
                  (bracketed (and (plist-get state :bracketed-paste) t))
                  (encoded-keys (when keys
-                                 (romacs-agent-term--encode-keys
+                                 (romacs-term-encode-keys
                                   keys (plist-get state :application-cursor) (plist-get state :kitty-flags))))
-                 (encoded-text (when text (romacs-agent-term--encode-text text paste bracketed))))
+                 (encoded-text (when text (romacs-term-encode-text text paste bracketed))))
       (romacs-agent-term--write buf session (if encoded-text (cons encoded-text encoded-keys) encoded-keys))
       (romacs-mcp--object
        "buffer" (buffer-name buf)
@@ -346,11 +227,11 @@ Signals `user-error' if BUFFER is not running."
          (require-prompt (not (eq (romacs-mcp-arg arguments "require_prompt") :false))))
     (unless (and (stringp command) (not (string-blank-p command)))
       (user-error "command must be a non-blank string"))
-    (pcase-let* ((`(,session . ,state) (romacs-agent-term--require-running buf))
+    (pcase-let* ((`(,session . ,state) (romacs-term-require-running buf))
                  (shell-fg (and (plist-get state :shell-foreground) t)))
       (let* ((ms (romacs-mcp-arg arguments "wait_ms"))
              (bracketed (and (plist-get state :bracketed-paste) t))
-             (payload (concat (romacs-agent-term--encode-text command nil bracketed) "\r")))
+             (payload (concat (romacs-term-encode-text command nil bracketed) "\r")))
         (or (romacs-agent-term--write buf session (list payload) (and (or ms require-prompt) state) ms)
             (romacs-mcp--object
              "buffer" (buffer-name buf) "command" command "sent" t
