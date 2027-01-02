@@ -408,7 +408,7 @@ impl Vm {
     pub(super) fn mode_line_state_values(&mut self, window: Value, buffer: Value, text_height: u32) -> Result<mode_line::SpecState> {
         self.mirror_shown(buffer)?;
         // `buffer-name', not a search of every symbol for its registry slot.
-        let buffer_name = self.buffer_state(buffer)?.name.clone().unwrap_or_default();
+        let buffer_name = self.buffer_state(buffer)?.shown_name().into_owned();
         let start = self.marker_position_value(self.window(window)?.start)?.index_value().unwrap_or(1);
         // A buffer the window does not show (`format-mode-line' BUFFER)
         // stands at its own point.

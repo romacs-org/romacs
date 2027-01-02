@@ -27,17 +27,19 @@
 (declare-function documents-viewable-p "documents" (file))
 (declare-function documents-goto-page "documents" (page &optional y center))
 (declare-function documents-mark "documents" (hits))
-(declare-function documents-cancel "documents" ())
+(declare-function documents-clear-marks "documents-lifecycle" ())
 (declare-function documents-keep-note "documents" (page &rest note))
 (declare-function documents-label-page "documents" (label labels))
 (declare-function documents-label "documents" (page))
-(declare-function documents-query "documents" (query))
 (declare-function documents-query-file "documents" (file query))
-(declare-function documents-find-buffer "documents" (file))
+(declare-function documents-reader "documents" (file &optional buffer))
+(declare-function documents-call-with-reader "documents" (source function))
+(declare-function documents-reader-buffer "documents" (reader))
+(declare-function documents-reader-identity "documents" (reader))
+(declare-function documents-check-reader "documents" (reader))
 (declare-function documents-store-page "documents-store" (id))
-(declare-function documents-store-identity "documents-store" (file))
 (declare-function documents-parse-pages "documents" (text pages))
-(declare-function documents-context "documents" ())
+(declare-function documents-context "documents" (&optional reader))
 (declare-function documents-shown "documents" ())
 (declare-function documents-kept-notes "documents" ())
 (declare-function romacs-agent-register-context-provider "romacs-agent-context" (name fn))
@@ -77,10 +79,6 @@
     (or (car (romacs-agent-documents--seen))
         (user-error "The user is looking at no document; give a file"))))
 
-(defun romacs-agent-documents--context (buffer)
-  "What BUFFER's document shows (`documents-context')."
-  (with-current-buffer buffer (documents-context)))
-
 (defun romacs-agent-documents--live-context ()
   "The document the user looks at, for `romacs_context', or nil.
 Only what its buffer holds (`documents-shown'): nothing is opened or
@@ -92,31 +90,31 @@ read, and nil without loading documents.el when no document was opened."
 (with-eval-after-load 'romacs-agent-context
   (romacs-agent-register-context-provider 'documents #'romacs-agent-documents--live-context))
 
-(defun romacs-agent-documents--page (buffer arguments)
-  "The page ARGUMENTS name in BUFFER's document, the one shown if none."
-  (romacs-agent-documents--source-page (romacs-agent-documents--buffer-source buffer) arguments))
-
 ;;;; Sources: a document read where it lies
 
 (defun romacs-agent-documents--source (arguments)
-  "The document ARGUMENTS name, or the one the user looks at: (FILE . BUFFER).
-BUFFER is the `documents-mode' buffer viewing FILE, or nil: a named file
-is read where it lies, never visited."
+  "The document ARGUMENTS name or the buffer the user looks at.
+A named file is read where it lies, never visited."
   (require 'documents)
   (if-let* ((file (romacs-mcp-arg arguments "file")))
       (let ((file (expand-file-name file)))
         (unless (documents-viewable-p file) (user-error "Not a document Romacs views: %s" file))
-        (cons file (documents-find-buffer file)))
-    (romacs-agent-documents--buffer-source
-     (or (car (romacs-agent-documents--seen)) (user-error "The user is looking at no document; give a file")))))
+        file)
+    (or (car (romacs-agent-documents--seen)) (user-error "The user is looking at no document; give a file"))))
+
+(defmacro romacs-agent-documents--with-source (arguments &rest body)
+  "Run BODY with a reader for ARGUMENTS as source."
+  (declare (indent 1))
+  `(documents-call-with-reader (romacs-agent-documents--source ,arguments)
+                               (lambda (source) ,@body)))
 
 (defun romacs-agent-documents--buffer-source (buffer)
   "The source of the document BUFFER views."
-  (cons (buffer-local-value 'buffer-file-name buffer) buffer))
+  (documents-reader (buffer-local-value 'buffer-file-name buffer) buffer))
 
 (defun romacs-agent-documents--query (source query)
   "QUERY of SOURCE's document, with the password the user gave its buffer."
-  (documents-query-file (car source) query))
+  (documents-query-file source query))
 
 (defun romacs-agent-documents--labels (source)
   "SOURCE's pages' labels, a list in page order."
@@ -126,16 +124,13 @@ is read where it lies, never visited."
   "PAGE's label among LABELS, or JSON null."
   (or (nth (1- page) labels) :null))
 
-(defun romacs-agent-documents--left-page (file)
-  "The page the notes' database says FILE was left at, else 1.
-A database that does not exist yet is not made."
-  (or (and (file-exists-p documents-database) (documents-store-page (documents-store-identity file))) 1))
-
 (defun romacs-agent-documents--default-page (source)
   "The page SOURCE's buffer shows or will show, else where its file was left.
 Its buffer reads nothing (`documents-shown')."
-  (or (and (buffer-live-p (cdr source)) (plist-get (with-current-buffer (cdr source) (documents-shown)) :page))
-      (romacs-agent-documents--left-page (car source))))
+  (let ((buffer (documents-reader-buffer source)))
+    (or (and (buffer-live-p buffer) (plist-get (with-current-buffer buffer (documents-shown)) :page))
+        (and (file-exists-p documents-database) (documents-store-page (documents-reader-identity source)))
+        1)))
 
 (defun romacs-agent-documents--source-page (source arguments)
   "The page ARGUMENTS name in SOURCE's document, its default page if none."
@@ -151,13 +146,16 @@ Its buffer reads nothing (`documents-shown')."
 
 ;;;; Results
 
-(defun romacs-agent-documents--state (buffer &optional page)
-  "What BUFFER's document is, at PAGE or the page it shows."
-  (let* ((context (romacs-agent-documents--context buffer))
-         (page (or page (plist-get context :page))))
+(defun romacs-agent-documents--state (source &optional page)
+  "What SOURCE's document is, at PAGE or the page it shows."
+  (let* ((buffer (documents-reader-buffer source))
+         (context (with-current-buffer buffer (documents-context source)))
+         (page (or page (plist-get context :page)))
+         (label (with-current-buffer buffer (documents-label page))))
+    (documents-check-reader source)
     (romacs-mcp--object
      "file" (plist-get context :file) "title" (plist-get context :title)
-     "page" page "label" (or (with-current-buffer buffer (documents-label page)) :null)
+     "page" page "label" (or label :null)
      "pages" (plist-get context :pages)
      "problem" (or (plist-get context :problem) :null)
      "selection" (or (plist-get (plist-get context :selection) :text) :null)
@@ -173,11 +171,12 @@ Its buffer reads nothing (`documents-shown')."
     (when (string-match (regexp-quote (replace-regexp-in-string "[ \t\n]+" " " sought)) flat)
       (substring flat (max 0 (- (match-beginning 0) 80)) (min (length flat) (+ (match-end 0) 120))))))
 
-(defun romacs-agent-documents--point-at (buffer page text)
-  "Point at TEXT on PAGE of BUFFER's document, or go to PAGE.
+(defun romacs-agent-documents--point-at (source page text)
+  "Point at TEXT on PAGE of SOURCE's document, or go to PAGE.
 Answer how often TEXT is there."
-  (with-current-buffer buffer
-    (let ((hits (and text (documents-query (list 'search page page text)))))
+  (with-current-buffer (documents-reader-buffer source)
+    (let ((hits (and text (romacs-agent-documents--query source (list 'search page page text)))))
+      (documents-check-reader source)
       (if hits (documents-mark hits) (documents-goto-page page))
       (length hits))))
 
@@ -186,22 +185,24 @@ Answer how often TEXT is there."
 (defun romacs-agent-documents--open (arguments)
   "Show the page ARGUMENTS name, and the passage they quote on it."
   (let* ((buffer (romacs-agent-documents--buffer arguments))
-         (page (romacs-agent-documents--page buffer arguments))
+         (source (romacs-agent-documents--buffer-source buffer))
+         (page (romacs-agent-documents--source-page source arguments))
          (named (or (romacs-mcp-arg arguments "page") (romacs-mcp-arg arguments "label")
                     (romacs-mcp-arg arguments "mark")))
-         (marked (and named (romacs-agent-documents--point-at buffer page (romacs-mcp-arg arguments "mark")))))
+         (marked (and named (romacs-agent-documents--point-at source page (romacs-mcp-arg arguments "mark")))))
     (romacs-display-buffer-beside buffer)
-    (let ((state (romacs-agent-documents--state buffer page)))
+    (let ((state (romacs-agent-documents--state source page)))
       (puthash "marked" (if (romacs-mcp-arg arguments "mark") marked :null) state)
       state)))
 
 (defun romacs-agent-documents--view (_arguments)
   "What documents the user sees, and the text of the page in the first."
   (require 'documents)
-  (let ((states (mapcar #'romacs-agent-documents--state (romacs-agent-documents--seen))))
+  (let* ((sources (mapcar #'romacs-agent-documents--buffer-source (romacs-agent-documents--seen)))
+         (states (mapcar #'romacs-agent-documents--state sources)))
     (when states
-      (with-current-buffer (car (romacs-agent-documents--seen))
-        (puthash "text" (documents-query (list 'text (gethash "page" (car states)))) (car states))))
+      (puthash "text" (romacs-agent-documents--query (car sources) (list 'text (gethash "page" (car states))))
+               (car states)))
     (romacs-mcp--object "documents" (vconcat states))))
 
 (defun romacs-agent-documents--chunk (range offset labels read-page field value)
@@ -230,17 +231,17 @@ already fetched pages when JSON escaping calls for a smaller chunk."
 
 (defun romacs-agent-documents--read (arguments)
   "The text of the pages ARGUMENTS name."
-  (let* ((source (romacs-agent-documents--source arguments))
-         (pages (plist-get (romacs-agent-documents--query source '(info)) :pages))
-         (range (documents-parse-pages (or (romacs-mcp-arg arguments "pages")
-                                           (number-to-string (romacs-agent-documents--default-page source)))
-                                       pages))
-         (labels (romacs-agent-documents--labels source))
-         (offset (or (romacs-mcp-arg arguments "offset") 0)))
-    (if (eq (romacs-mcp-arg arguments "ocr") t)
-        (romacs-agent-documents--ocr source (car range) labels offset)
-      (romacs-agent-documents--chunk
-       range offset labels (lambda (page) (romacs-agent-documents--query source (list 'text page))) "of" pages))))
+  (romacs-agent-documents--with-source arguments
+    (let* ((pages (plist-get (romacs-agent-documents--query source '(info)) :pages))
+           (range (documents-parse-pages (or (romacs-mcp-arg arguments "pages")
+                                             (number-to-string (romacs-agent-documents--default-page source)))
+                                         pages))
+           (labels (romacs-agent-documents--labels source))
+           (offset (or (romacs-mcp-arg arguments "offset") 0)))
+      (if (eq (romacs-mcp-arg arguments "ocr") t)
+          (romacs-agent-documents--ocr source (car range) labels offset)
+        (romacs-agent-documents--chunk
+         range offset labels (lambda (page) (romacs-agent-documents--query source (list 'text page))) "of" pages)))))
 
 (defun romacs-agent-documents--picture (source page width &optional rect)
   "A PNG of PAGE of SOURCE's document, or of RECT of it, WIDTH pixels wide:
@@ -266,19 +267,19 @@ lines of words, each its text and box."
 
 (defun romacs-agent-documents--page-image (arguments)
   "The path of a picture of the page, or the area of it, ARGUMENTS name."
-  (let* ((source (romacs-agent-documents--source arguments))
-         (page (romacs-agent-documents--source-page source arguments))
-         (rect (romacs-agent-documents--rect arguments))
-         (width (max 100 (or (romacs-mcp-arg arguments "width") 1400)))
-         (label (romacs-agent-documents--label (romacs-agent-documents--labels source) page))
-         (lines (when (eq (romacs-mcp-arg arguments "words") t)
-                  (romacs-agent-documents--lines source page rect)))
-         (made (romacs-agent-documents--picture source page width rect))
-         (answer (romacs-mcp--object "page" page "label" label
-                                     "path" (car made) "width" (plist-get (cdr made) :width)
-                                     "height" (plist-get (cdr made) :height) "area" (vconcat (plist-get (cdr made) :area)))))
-    (when lines (puthash "lines" lines answer))
-    answer))
+  (romacs-agent-documents--with-source arguments
+    (let* ((page (romacs-agent-documents--source-page source arguments))
+           (rect (romacs-agent-documents--rect arguments))
+           (width (max 100 (or (romacs-mcp-arg arguments "width") 1400)))
+           (label (romacs-agent-documents--label (romacs-agent-documents--labels source) page))
+           (lines (when (eq (romacs-mcp-arg arguments "words") t)
+                    (romacs-agent-documents--lines source page rect)))
+           (made (romacs-agent-documents--picture source page width rect))
+           (answer (romacs-mcp--object "page" page "label" label
+                                       "path" (car made) "width" (plist-get (cdr made) :width)
+                                       "height" (plist-get (cdr made) :height) "area" (vconcat (plist-get (cdr made) :area)))))
+      (when lines (puthash "lines" lines answer))
+      answer)))
 
 (defun romacs-agent-documents--ocr (source page labels &optional offset)
   "Read PAGE of SOURCE's document, labelled as LABELS say, with tesseract:
@@ -313,23 +314,23 @@ a deferred result."
 
 (defun romacs-agent-documents--search (arguments)
   "The pages with the text ARGUMENTS name, from a page on, for a while."
-  (let* ((source (romacs-agent-documents--source arguments))
-         (text (romacs-mcp-arg arguments "text"))
-         (pages (plist-get (romacs-agent-documents--query source '(info)) :pages))
-         (limit (max 1 (or (romacs-mcp-arg arguments "limit") 20)))
-         (until (+ (float-time) romacs-agent-documents--search-time))
-         (page (max 1 (or (romacs-mcp-arg arguments "from") 1)))
-         hits)
-    (while (and (<= page pages) (< (length hits) limit) (< (float-time) until))
-      (let ((last (min pages (+ page romacs-agent-documents--search-step -1))))
-        (setq hits (append hits (romacs-agent-documents--query source (list 'search-pages page last text)))
-              page (1+ last))))
-    (romacs-mcp--object
-     "hits" (romacs-agent-documents--hits source (take limit hits) text)
-     "next" (cond ((> (length hits) limit) (1+ (nth (1- limit) hits)))
-                  ((> page pages) :null)
-                  (t page))
-     "pages" pages)))
+  (romacs-agent-documents--with-source arguments
+    (let* ((text (romacs-mcp-arg arguments "text"))
+           (pages (plist-get (romacs-agent-documents--query source '(info)) :pages))
+           (limit (max 1 (or (romacs-mcp-arg arguments "limit") 20)))
+           (until (+ (float-time) romacs-agent-documents--search-time))
+           (page (max 1 (or (romacs-mcp-arg arguments "from") 1)))
+           hits)
+      (while (and (<= page pages) (< (length hits) limit) (< (float-time) until))
+        (let ((last (min pages (+ page romacs-agent-documents--search-step -1))))
+          (setq hits (append hits (romacs-agent-documents--query source (list 'search-pages page last text)))
+                page (1+ last))))
+      (romacs-mcp--object
+       "hits" (romacs-agent-documents--hits source (take limit hits) text)
+       "next" (cond ((> (length hits) limit) (1+ (nth (1- limit) hits)))
+                    ((> page pages) :null)
+                    (t page))
+       "pages" pages))))
 
 (defun romacs-agent-documents--hits (source hits text)
   "HITS, pages of SOURCE's document with TEXT, each with its label and the
@@ -344,23 +345,24 @@ words around TEXT."
 
 (defun romacs-agent-documents--outline (arguments)
   "The outline of the document ARGUMENTS name."
-  (let ((source (romacs-agent-documents--source arguments))
-        (depth (or (romacs-mcp-arg arguments "depth") 2)))
-    (romacs-mcp--object
-     "headings" (vconcat (cl-loop for entry in (romacs-agent-documents--query source '(outline))
-                                  when (<= (plist-get entry :level) depth)
-                                  collect (romacs-mcp--object "level" (plist-get entry :level) "title" (plist-get entry :title)
-                                                              "page" (or (plist-get entry :page) :null)))))))
+  (romacs-agent-documents--with-source arguments
+    (let ((depth (or (romacs-mcp-arg arguments "depth") 2)))
+      (romacs-mcp--object
+       "headings" (vconcat (cl-loop for entry in (romacs-agent-documents--query source '(outline))
+                                    when (<= (plist-get entry :level) depth)
+                                    collect (romacs-mcp--object "level" (plist-get entry :level) "title" (plist-get entry :title)
+                                                                "page" (or (plist-get entry :page) :null))))))))
 
 (defun romacs-agent-documents--mark (arguments)
   "Point at the text ARGUMENTS quote, or at nothing."
-  (let ((buffer (romacs-agent-documents--buffer arguments))
-        (text (romacs-mcp-arg arguments "text")))
+  (let* ((buffer (romacs-agent-documents--buffer arguments))
+         (source (romacs-agent-documents--buffer-source buffer))
+         (text (romacs-mcp-arg arguments "text")))
     (if (null text)
-        (progn (with-current-buffer buffer (documents-cancel)) (romacs-agent-documents--state buffer))
-      (let* ((page (romacs-agent-documents--page buffer arguments))
-             (marked (romacs-agent-documents--point-at buffer page text))
-             (state (romacs-agent-documents--state buffer page)))
+        (progn (with-current-buffer buffer (documents-clear-marks)) (romacs-agent-documents--state source))
+      (let* ((page (romacs-agent-documents--source-page source arguments))
+             (marked (romacs-agent-documents--point-at source page text))
+             (state (romacs-agent-documents--state source page)))
         (puthash "marked" marked state)
         state))))
 
@@ -372,10 +374,13 @@ words around TEXT."
 (defun romacs-agent-documents--note (arguments)
   "Keep the note ARGUMENTS hold."
   (let* ((buffer (romacs-agent-documents--buffer arguments))
-         (page (romacs-agent-documents--page buffer arguments))
+         (source (romacs-agent-documents--buffer-source buffer))
+         (page (romacs-agent-documents--source-page source arguments))
          (quoted (romacs-mcp-arg arguments "quote")))
     (with-current-buffer buffer
-      (let ((areas (and quoted (romacs-agent-documents--first-hit (documents-query (list 'search page page quoted))))))
+      (let ((areas (and quoted (romacs-agent-documents--first-hit
+                                (romacs-agent-documents--query source (list 'search page page quoted))))))
+        (documents-check-reader source)
         (romacs-mcp--object
          "id" (documents-keep-note page :quote quoted :areas areas :author "agent"
                                    :note (romacs-mcp-arg arguments "note"))

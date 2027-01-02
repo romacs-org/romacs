@@ -22,3 +22,6 @@ and the published crate does not expose it.
 - `src/pdf/document.rs`: `PdfDocument::set_page_tree_cache`, calling
   `pdf_set_page_tree_cache`. `crates/romacs-documents` turns the map off on
   every handle it opens, and back on for whole-document work.
+- `src/text_page.rs` adds `TextPage::replace_char_quads` for identifying
+  matched characters in a private search page. This relies on `add_quad`
+  preserving separated quads and on matching being independent of geometry.

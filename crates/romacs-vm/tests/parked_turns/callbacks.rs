@@ -108,6 +108,25 @@ fn a_buffer_a_timer_in_a_wait_wrote_stays_free() {
     assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (and (= (buffer-size) 3) (string-match-p \"P.*T\" (buffer-string)) t))"), "t");
 }
 
+/// What a timer in a command's wait writes is its own through a wait of its
+/// own: it held nothing there, so a key typed meanwhile ran and was lost.
+#[test]
+fn a_timer_in_a_wait_keeps_what_it_writes_until_it_ends() {
+    let (mut vm, keys, _) = waiting_in_a("(sleep-for 30)");
+    let written = |vm: &mut romacs_vm::Vm| text(vm, "(with-current-buffer \"t-C\" (buffer-string))");
+    text(&mut vm, "(progn (switch-to-buffer (get-buffer-create \"t-C\"))
+        (run-at-time 0 nil (lambda () (with-current-buffer \"t-C\"
+          (insert \"draft\") (sleep-for 0.01) (erase-buffer) (insert \"done\")))))");
+    let step = vm.resume_command_turn(TurnId(1), Woke::Polled(Vec::new())).unwrap();
+    assert_eq!(written(&mut vm), "\"draft\"", "the timer waits: {step:?}");
+    assert!(!events_turn(&mut vm, &keys, 2, typed("z")), "the key in t-C waits for the timer");
+    let step = polled_until(&mut vm, 1, step, |vm| written(vm) == "\"done\"");
+    assert!(matches!(step, CommandStep::Waiting(Wait::Poll { .. })), "the command waits on: {step:?}");
+    assert_eq!(handed(&mut vm, 2), Err(None), "the timer's end let the key go in");
+    let text = written(&mut vm);
+    assert!(text.len() == 7 && text.contains("done") && text.contains('z'), "both are there: {text}");
+}
+
 /// An idle timer due while a command waits is the host's to run, in the
 /// user's window: the command's wait ran it in its own.
 #[test]

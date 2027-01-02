@@ -48,7 +48,7 @@ jobs:
           key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
           restore-keys: |
             v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
-      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay -p romacs-keeper
+      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay -p romacs-keeper -p romacs-documents
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
       # The helper's own tests need a CEF: macos.yml runs them.
@@ -144,9 +144,10 @@ jobs:
         run: |
           log="$RUNNER_TEMP/pointer-tests.log"
           cargo test --locked -p romacs-vm-gui -p romacs-display-runtime --lib -- --exact \
+            fonts::decodes::tests::rewritten_and_replaced_animations_start_new_sequences \
             native::pointer_tests::pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not \
             --test-threads=1 2>&1 | tee "$log"
-          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+          grep -Eq '^test result: ok\. 2 passed' "$log"
           log="$RUNNER_TEMP/clipboard-tests.log"
           bin=$(cargo test --locked --no-run --message-format=json \
             -p romacs-vm-gui -p romacs-display-runtime --lib |

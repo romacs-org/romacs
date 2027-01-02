@@ -24,7 +24,7 @@ impl FrameGlyphBuffer {
     }
 
     /// An empty buffer, no room reserved in it.
-    // SMELL(long-function): one line per field of the buffer, which was
+    // One line per field of the buffer, which was
     // `new`'s body; `new` and `with_glyphs` build on it.
     fn unreserved() -> Self {
         Self {

@@ -139,14 +139,14 @@ pub(crate) struct BufferNamePrefix {
 impl BufferNamePrefix {
     pub(crate) fn is_empty(&self) -> bool { self.input.is_empty() }
 
-    pub(crate) fn matches(&self, cx: &Leaf<'_>, name: &str) -> std::result::Result<bool, Fault> {
+    pub(crate) fn matches(&self, cx: &Leaf<'_>, name: &crate::buffer::BufferName) -> std::result::Result<bool, Fault> {
         let length = self.input.len();
         if length == 0 { return Ok(true); }
-        if name.len() < length ||
-            (!name.as_bytes()[..length].is_ascii() && name.chars().take(length).count() < length) {
+        let characters = name.characters();
+        let name_codes = || codes(StrView { bytes: &characters, chars: 0, multibyte: true }, length);
+        if characters.len() < length || (!characters[..length].is_ascii() && name_codes().count() < length) {
             return Ok(false);
         }
-        let name_codes = || name.chars().map(crate::buffer::buffer_name_code).take(length);
         let (order, matched, differ) = parting(name_codes(), self.input.iter().copied(), Ok)?;
         let Some((table, multibyte)) = self.upcase.filter(|_| differ) else {
             return Ok(order == Ordering::Equal);

@@ -1,8 +1,9 @@
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Read};
 
 use super::message::extract_message_id;
 use super::{ErrorKind, NetError};
 
+const MAX_TEXT_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LITERAL_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LIST_DEPTH: usize = 32;
 
@@ -37,6 +38,13 @@ impl ImapValue {
             Self::Atom(s) | Self::Quoted(s) => Some(s.clone()),
             Self::Literal(b) => Some(String::from_utf8_lossy(b).into_owned()),
             Self::List(_) | Self::Nil => None,
+        }
+    }
+
+    fn flag_name(&self) -> Option<String> {
+        match self {
+            Self::Nil => Some("NIL".into()),
+            _ => self.as_text(),
         }
     }
 
@@ -183,20 +191,41 @@ pub enum ImapResponse {
 ///
 /// # Errors
 ///
-/// Propagates underlying read errors or returns `InvalidData`/`UnexpectedEof` on malformed literals.
+/// Only a timeout between responses is recoverable. Oversize or incomplete responses fail.
 pub fn read_raw_line<R: BufRead>(reader: &mut R) -> io::Result<Option<RawLine>> {
+    read_with_text_budget(reader, MAX_TEXT_BYTES)
+}
+
+fn partial_read_error(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => io::Error::other(error),
+        _ => error,
+    }
+}
+
+fn read_with_text_budget<R: BufRead>(
+    reader: &mut R,
+    mut remaining: usize,
+) -> io::Result<Option<RawLine>> {
     let mut segments = Vec::new();
     loop {
         let mut buf = Vec::new();
-        let n = reader.read_until(b'\n', &mut buf)?;
-        if n == 0 {
-            if segments.is_empty() {
-                return Ok(None);
+        let mut text = Read::take(&mut *reader, remaining as u64 + 1);
+        let n = text.read_until(b'\n', &mut buf).map_err(|e| {
+            if segments.is_empty() && buf.is_empty() {
+                e
+            } else {
+                partial_read_error(e)
             }
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "EOF in middle of IMAP literal response",
-            ));
+        })?;
+        remaining = remaining.checked_sub(n).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "IMAP response text too large")
+        })?;
+        if n == 0 && segments.is_empty() {
+            return Ok(None);
+        }
+        if !buf.ends_with(b"\n") {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "incomplete IMAP response"));
         }
         strip_trailing_crlf(&mut buf);
         let text = String::from_utf8_lossy(&buf).into_owned();
@@ -211,7 +240,7 @@ pub fn read_raw_line<R: BufRead>(reader: &mut R) -> io::Result<Option<RawLine>> 
                 segments.push(RawSegment::Text(prefix.to_string()));
             }
             let mut literal = vec![0u8; literal_len];
-            reader.read_exact(&mut literal)?;
+            reader.read_exact(&mut literal).map_err(partial_read_error)?;
             segments.push(RawSegment::Literal(literal));
         } else {
             segments.push(RawSegment::Text(text));
@@ -258,7 +287,7 @@ pub fn fetch_items_to_header_info(items: &[(String, ImapValue)]) -> Option<Messa
             }
         } else if upper == "FLAGS" {
             if let ImapValue::List(list) = val {
-                info.flags = list.iter().filter_map(ImapValue::as_text).collect();
+                info.flags = list.iter().filter_map(ImapValue::flag_name).collect();
             }
         } else if upper == "INTERNALDATE" {
             info.internal_date = val.as_text();
@@ -312,7 +341,7 @@ pub fn untagged_to_event(untagged: &Untagged) -> Option<UntaggedEvent> {
                 } else if k.eq_ignore_ascii_case("FLAGS")
                     && let ImapValue::List(list) = v
                 {
-                    flags = list.iter().filter_map(ImapValue::as_text).collect();
+                    flags = list.iter().filter_map(ImapValue::flag_name).collect();
                 }
             }
             Some(UntaggedEvent::FetchFlags {
@@ -458,7 +487,7 @@ fn parse_untagged_flags(line: &RawLine) -> Result<Untagged, NetError> {
     let offset = "* FLAGS".len();
     let values = tokenize_after_prefix(line, offset)?;
     let flags = match values.into_iter().next() {
-        Some(ImapValue::List(items)) => items.into_iter().filter_map(|v| v.as_text()).collect(),
+        Some(ImapValue::List(items)) => items.iter().filter_map(ImapValue::flag_name).collect(),
         _ => Vec::new(),
     };
     Ok(Untagged::Flags(flags))
@@ -781,6 +810,18 @@ mod tests {
             .expect("io ok")
             .expect("non-empty line");
         parse_raw_line(&raw).expect("parsed response")
+    }
+
+    #[test]
+    fn imap_text_budget_spans_segments_but_excludes_literal_bytes() {
+        let wire = b"* 1 FETCH (BODY[] {3}\r\n\xff\r\n)\r\n";
+        let text_len = wire.len() - 3;
+        let raw = read_with_text_budget(&mut &wire[..], text_len).unwrap().unwrap();
+        assert_eq!(raw.segments[1], RawSegment::Literal(b"\xff\r\n".to_vec()));
+        let mut input = &wire[..];
+        let error = read_with_text_budget(&mut input, text_len - 2).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(input, b"\n");
     }
 
     #[test]

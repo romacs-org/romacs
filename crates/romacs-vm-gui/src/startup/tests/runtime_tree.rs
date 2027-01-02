@@ -70,7 +70,7 @@ fn runtime_root_resolves_each_library_in_its_directory() {
     vm.set_load_path(&bundled_load_path(&dir).unwrap()).unwrap();
     let locate = |vm: &mut Vm, name: &str| printed(vm, &format!("(locate-file-internal {} load-path '(\".elc\" \".el\"))", lisp_string(name)));
     for (name, file) in [("package-x", "config/package-x.el"), ("subr", "elisp/subr.el"),
-                         ("romacs-mcp-companion", "agents/romacs-mcp-companion.el"),
+                         ("romacs-mcp", "agents/romacs-mcp.el"),
                          ("romacs-agent-service-peer", "agents/service/romacs-agent-service-peer.el"),
                          // A language environment, not the input method of its
                          // name, which only `quail/' reaches (leim-list.el).

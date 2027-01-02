@@ -924,7 +924,7 @@ BODY sees `written', the methods of the requests written, newest first,
            (cl-letf (((symbol-function 'romacs-mail-connect) (lambda () romacs-mail--conn))
                      ((symbol-function 'romacs-mail-connected-p)
                       (lambda () (and (romacs-mail--conn-hello romacs-mail--conn) t)))
-                     ((symbol-function 'romacs-agent-rpc-send)
+                     ((symbol-function 'romacs-rpc-send)
                       (lambda (_rpc message) (push (gethash "method" message) written))))
              ,@body)
          (dolist (buf (cl-set-difference (buffer-list) before))

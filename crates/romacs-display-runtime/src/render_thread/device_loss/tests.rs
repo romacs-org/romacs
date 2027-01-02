@@ -1,5 +1,6 @@
 use super::{
-    CONSECUTIVE_SURFACE_LOST_THRESHOLD, DeviceLossDetector, Fault, MAX_FAILED_RECOVERIES, fault,
+    CONSECUTIVE_SURFACE_LOST_THRESHOLD, DeviceLossDetector, Fault, MAX_FAILED_RECOVERIES,
+    SurfaceLostStreak, fault,
 };
 
 #[test]
@@ -26,48 +27,70 @@ fn shared_flag_feeds_take() {
 #[test]
 fn streak_escalates_exactly_at_the_threshold() {
     let mut detector = DeviceLossDetector::new();
+    let mut streak = SurfaceLostStreak::default();
     for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
-        assert!(!detector.record_surface_lost());
+        assert!(!detector.record_surface_lost(&mut streak));
     }
     assert!(!detector.take(), "no latch below the threshold");
 
     assert!(
-        detector.record_surface_lost(),
+        detector.record_surface_lost(&mut streak),
         "the Nth consecutive Lost escalates"
     );
     assert!(detector.take());
 
     // The streak restarted after escalation.
-    assert!(!detector.record_surface_lost());
+    assert!(!detector.record_surface_lost(&mut streak));
     assert!(!detector.take());
 }
 
+/// A window whose surface keeps answering Lost escalates while a healthy
+/// peer window goes on drawing.
 #[test]
-fn successful_acquire_resets_the_streak() {
+fn a_healthy_peer_window_does_not_hide_a_lost_surface() {
     let mut detector = DeviceLossDetector::new();
-    for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
-        assert!(!detector.record_surface_lost());
+    let (mut lost, mut healthy) = (SurfaceLostStreak::default(), SurfaceLostStreak::default());
+    for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD {
+        assert!(!detector.take(), "no latch below the threshold");
+        detector.record_surface_lost(&mut lost);
+        healthy.end();
     }
-    detector.record_surface_acquired();
+    assert!(detector.take(), "window A lost its surface every time");
+}
+
+#[test]
+fn a_window_that_draws_ends_only_its_own_streak() {
+    let mut detector = DeviceLossDetector::new();
+    let (mut a, mut b) = (SurfaceLostStreak::default(), SurfaceLostStreak::default());
+    for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
+        assert!(!detector.record_surface_lost(&mut a));
+        assert!(!detector.record_surface_lost(&mut b));
+    }
+    assert!(!detector.take(), "two windows below the threshold make no device loss");
+    a.end();
+    assert!(detector.record_surface_lost(&mut b), "its peer's goes on");
+    assert!(detector.take());
 
     for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
-        assert!(!detector.record_surface_lost());
+        assert!(!detector.record_surface_lost(&mut a), "its own starts again from none");
     }
-    assert!(!detector.take(), "acquired reset must restart the streak");
-    assert!(detector.record_surface_lost());
+    assert!(!detector.take(), "no latch below the threshold");
+    assert!(detector.record_surface_lost(&mut a));
     assert!(detector.take());
 }
 
 #[test]
-fn taking_a_callback_loss_resets_the_streak() {
+fn windows_lost_together_ask_for_one_rebuild() {
+    use super::Recovery;
+    let now = romacs_display_protocol::frame_time::observe_platform_now();
     let mut detector = DeviceLossDetector::new();
-    for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
-        assert!(!detector.record_surface_lost());
+    let (mut a, mut b) = (SurfaceLostStreak::default(), SurfaceLostStreak::default());
+    for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD {
+        detector.record_surface_lost(&mut a);
+        detector.record_surface_lost(&mut b);
     }
-    detector.mark_lost_now();
-    assert!(detector.take());
-    // The rebuild starts from a clean streak.
-    assert!(!detector.record_surface_lost());
+    assert_eq!(detector.recovery(false, now), Recovery::Rebuild);
+    assert_eq!(detector.recovery(false, now), Recovery::Continue);
 }
 
 fn validation(description: &str) -> wgpu::Error {

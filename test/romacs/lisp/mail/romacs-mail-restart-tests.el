@@ -15,7 +15,7 @@
            (romacs-mail--reconnect-delay 0.25)
            (noninteractive t) (questions 0) answer)
       (cl-letf (((symbol-function 'romacs-mail--socket-live-p) #'always)
-                ((symbol-function 'romacs-agent-rpc-send) #'ignore)
+                ((symbol-function 'romacs-rpc-send) #'ignore)
                 ((symbol-function 'yes-or-no-p) (lambda (_) (cl-incf questions) (if (eq answer 'quit) (signal 'quit nil) answer))))
         (cl-flet ((quit-p () (run-hook-with-args-until-failure 'kill-emacs-query-functions)))
           (romacs-mail-request "send" nil #'ignore)
@@ -26,13 +26,13 @@
             (should-not (quit-p))
             (should (= questions 1))
             (romacs-mail--ready romacs-mail--conn)
-            (romacs-mail--receive romacs-mail--conn (romacs-agent-rpc-object "id" 2))
+            (romacs-mail--receive romacs-mail--conn (romacs-rpc-object "id" 2))
             (setq answer 'quit)
             (should (condition-case nil (progn (quit-p) nil) (quit t)))
             (setq answer t)
             (should (quit-p))
             (should (= questions 3))
-            (romacs-mail--receive romacs-mail--conn (romacs-agent-rpc-object "id" 3))
+            (romacs-mail--receive romacs-mail--conn (romacs-rpc-object "id" 3))
             (romacs-mail-request "search" nil #'ignore)
             (romacs-mail-request "send" nil #'ignore #'ignore)
             (should (quit-p))
@@ -241,7 +241,7 @@
      (ert-with-temp-file original :suffix "-romacs-mail"
        :text "Message-ID: <original@example.invalid>\nFrom: reader@example.invalid\nSubject: Example\n\n"
        (romacs-mail-reply
-        (romacs-agent-rpc-object "mail" "original@example.invalid" "path" original
+        (romacs-rpc-object "mail" "original@example.invalid" "path" original
                                 "body" "Original text"))))
    (lambda ()
      (let ((context (romacs-mail-send-context)))
@@ -514,7 +514,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
        :suffix ".eml"
        :text "Message-ID: <list@example.invalid>\nFrom: 'foo@example.org' via List <list@example.org>\nTo: bar@example.net <bar@example.net>\nSubject: Example\n\n"
        (romacs-mail-reply
-        (romacs-agent-rpc-object "mail" "list@example.invalid" "path" original
+        (romacs-rpc-object "mail" "list@example.invalid" "path" original
                                  "body" "Original text") t)))
    (lambda ()
      (should (equal (message-fetch-field "to") "\"'foo@example.org' via List\" <list@example.org>"))

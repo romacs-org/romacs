@@ -52,7 +52,7 @@
 (ert-deftest romacs-mail-buffer-replies-of-one-subject-have-names-of-their-own ()
   (cl-flet ((title (from date &optional sender)
               (romacs-mail-buffer-title
-               (romacs-agent-rpc-object "subject" "Re: How precisely to reject nonfree software here" "from" from "date" date)
+               (romacs-rpc-object "subject" "Re: How precisely to reject nonfree software here" "from" from "date" date)
                sender)))
     (let ((ann (title "Ann <a@example.org>" 1764900000 t)))
       (should (string-prefix-p "Ann · " ann))

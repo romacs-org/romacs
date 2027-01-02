@@ -8,6 +8,14 @@ use romacs_vm::Vm;
 use romacs_vm_gui::live_image;
 use std::time::{Duration, Instant};
 
+/// Say why a shown text's dictionaries newly failed to load, as an error of
+/// a timer is said: the idle pass shows it.
+fn tell_spell_problems(vm: &mut Vm) {
+    for problem in vm.take_spell_notices() {
+        let _ = echo::say(vm, &format!("Flyspell: {problem}"));
+    }
+}
+
 impl CommandLoop<'_> {
     pub(super) fn after_batch(&mut self, vm: &mut Vm, unread_budget: usize) -> Result<Option<exit::Exit>, String> {
         let host = self.session.host;
@@ -24,8 +32,10 @@ impl CommandLoop<'_> {
         // Pixels landed, a parse a window waits on did, a spell check
         // changed what a window marks, a publication left images to
         // send, or the renderer lost its images (a device reset woke
-        // this wait): paint again.
-        if vm.land_images()? || vm.land_treesit() || vm.land_spell() || self.session.images.borrow().behind(sender.as_ref()) { self.view.presentation.changed(); }
+        // this wait): paint again. Each lands whatever the others did.
+        let (images, parsed, spelled) = (vm.land_images()?, vm.land_treesit(), vm.land_spell());
+        if images || parsed || spelled || self.session.images.borrow().behind(sender.as_ref()) { self.view.presentation.changed(); }
+        tell_spell_problems(vm);
         let redraw = self.view.presentation.after_batch(host.borrow().roots.independent()) && host.borrow().can_paint();
         if redraw {
             let ended = self.redisplay(vm)?;
@@ -136,7 +146,7 @@ impl CommandLoop<'_> {
         // A timer may read input (`read-event' with a timeout, a
         // prompt) as a command may, so it gets the same handoff.
         let auto_save = retired || self.view.presentation.in_flight().is_none()
-            || self.view.presentation.stalled(presentation::render_stall());
+            || self.view.presentation.stalled(presentation::render_stall(), Instant::now());
         let seen = self.looks.seen(sender, &host.borrow());
         let lent = self.view.lend();
         // Timers run non-command Lisp: the first C-g queues as an
@@ -202,7 +212,7 @@ impl CommandLoop<'_> {
         if crate::termination_pending() || vm.debug_event_waiting() { return None; }
         if vm.take_quit_key() { host.borrow_mut().enqueue(quit::quit_key(vm.selected_root_id())); return None; }
         // A live image's pass steps here first, while nothing else is due.
-        let next = timers::sooner(self.view.presentation.wait(presentation::render_stall()), delay);
+        let next = timers::sooner(self.view.presentation.wait(presentation::render_stall(), Instant::now()), delay);
         let next = timers::sooner(next, host.borrow().discard_wait());
         let turn = self.waits.deadline().map(|deadline| deadline.saturating_duration_since(Instant::now()));
         match live_image::wait(vm, sender.input(), &self.session.native_ready, timers::sooner(next, turn), &processes) {
@@ -211,5 +221,55 @@ impl CommandLoop<'_> {
             host_wait::Wake::Native | host_wait::Wake::Process | host_wait::Wake::Timeout => {},
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod spell {
+    use super::*;
+    use crate::test_world::{Boot, editor};
+    use std::sync::{Arc, mpsc};
+
+    /// A pass over a frame showing a new LINE: its check sent, answered and
+    /// landed, then told. Whether a mark changed.
+    fn pass(vm: &mut Vm, woken: &mpsc::Receiver<()>, line: &str) -> bool {
+        vm.eval_source(&format!(r#"(with-current-buffer "spell" (goto-char (point-max)) (insert "{line}\n"))"#)).unwrap();
+        vm.frame_snapshot(1200, 800).unwrap();
+        while woken.try_recv().is_ok() {}
+        vm.dispatch_spell();
+        woken.recv_timeout(Duration::from_secs(10)).expect("the check answered");
+        let changed = vm.land_spell();
+        tell_spell_problems(vm);
+        changed
+    }
+
+    /// A broken dictionary's text, in two windows, says so in the echo area
+    /// once, and the passes after it say nothing more.
+    #[test]
+    fn a_broken_dictionary_reaches_the_echo_area_once() {
+        let mut vm = editor(Boot::LOADUP.frame, "spell-notice");
+        vm.set_echo_area_host(true);
+        let (wake, woken) = mpsc::channel();
+        vm.set_background_wake(Arc::new(move || { let _ = wake.send(()); }));
+        let dir = tempfile::tempdir().unwrap();
+        let [aff, dic] = ["t.aff", "t.dic"].map(|file| dir.path().join(file));
+        std::fs::write(&aff, "SET UTF-8\n").unwrap();
+        std::fs::write(&dic, b"1\nhe\xffllo\n").unwrap();
+        let (aff, dic) = (aff.display().to_string(), dic.display().to_string());
+        vm.eval_source(&format!(r#"(progn (setq timer-list nil timer-idle-list nil) (message nil)
+            (switch-to-buffer "spell") (split-window)
+            (romacs-spell-set-languages (list (list "t" {aff:?} {dic:?} nil))))"#)).unwrap();
+        echo::sync_current_message(&mut vm).unwrap();
+
+        assert!(!pass(&mut vm, &woken, "hello qwzx"));
+        assert!(vm.echo_area_message_unshown(), "the idle pass shows it");
+        echo::sync_current_message(&mut vm).unwrap();
+        let shown = echo::text(&mut vm).unwrap();
+        assert!(shown.starts_with("Flyspell: ") && shown.contains("UTF-8"), "{shown}");
+        assert!(!pass(&mut vm, &woken, "jkzq"));
+        assert!(!vm.echo_area_message_unshown(), "nothing new to say");
+        let logged = vm.eval_source(r#"(with-current-buffer (messages-buffer) (list (count-matches "^Flyspell: " (point-min) (point-max))
+            (count-matches "times\\]" (point-min) (point-max))))"#).unwrap();
+        assert_eq!(logged.display().unwrap(), "(1 0)");
     }
 }

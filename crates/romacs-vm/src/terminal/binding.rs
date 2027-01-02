@@ -590,8 +590,8 @@ impl Vm {
     fn create_dormant_buffer(&mut self, index: usize) -> Result<(), String> {
         let main = self.terminal_bindings.bindings[index].buffer;
         let Object::Buffer(text) = self.object(main)? else { return Err("Missing terminal buffer".into()) };
-        let name = format!(" {} backing", text.state.name.as_deref().unwrap_or("terminal"));
-        let buffer = self.create_named_buffer(&name, true)?;
+        let name = text.state.name.as_ref().map_or_else(|| " terminal backing".to_owned(), |name| format!(" {name} backing"));
+        let buffer = self.create_named_buffer(name.as_str(), true)?;
         self.terminal_bindings.bindings[index].dormant = Some(DormantScreen {
             buffer,
             away: Vec::new(),

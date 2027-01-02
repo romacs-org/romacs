@@ -362,7 +362,7 @@ index of lines, which the mode line reads, where a window shows it."
                                         :lines (1+ (length rows)) :max-lines (1+ romacs-search-rows)))
               (selection (cl-position-if #'romacs-search-floater-row-current rows)))
           (when frame
-            (set-frame-parameter frame 'romacs-layer-selection (and selection (1+ selection)))
+            (romacs-floater-select-row frame (and selection (1+ selection)))
             (unless (memq #'romacs-search-floater--claim romacs-layer-echo-claim-functions)
               (add-hook 'romacs-layer-echo-claim-functions #'romacs-search-floater--claim)
               (romacs-layer-toast-clear))

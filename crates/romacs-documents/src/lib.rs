@@ -12,6 +12,8 @@
 
 #![forbid(unsafe_code)]
 
+mod artifact;
+pub mod edition;
 mod engine;
 mod error;
 mod geometry;
@@ -35,7 +37,7 @@ pub struct DocId(pub u64);
 /// A rectangle in points: x0 y0 x1 y1, origin at the page's top-left.
 pub type Rect = [f32; 4];
 
-/// What `Engine::open` learnt of a document.
+/// What `Engine::lease` learnt of a document.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocInfo {
     pub id: DocId,

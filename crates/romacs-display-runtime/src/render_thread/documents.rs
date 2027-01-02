@@ -9,10 +9,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use romacs_display_protocol::document::{DocumentChange, DocumentEvent, PageRect};
+use romacs_display_protocol::document::{DocumentChange, DocumentEvent, EditionHandle, PageRect};
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_protocol::modifier_policy::EventKind;
-use romacs_documents::{DocId, Engine, Lease, Priority, RenderJob, Target};
+use romacs_documents::{DocId, Engine, Priority, RenderJob, Target};
 use romacs_renderer_wgpu::WgpuRenderer;
 use romacs_renderer_wgpu::document::{DocumentGpuHost, Message, Opened, Opening, PageKey, PageSource, Pending, Picture};
 use romacs_renderer_wgpu::document::store::MAX_PICTURE;
@@ -27,12 +27,12 @@ const ENGINE_POLL: std::time::Duration = std::time::Duration::from_millis(8);
 /// it to the engine's idle list.
 struct Source {
     engine: &'static Engine,
-    lease: Lease,
+    edition: Arc<EditionHandle>,
 }
 
 impl Source {
     fn doc(&self) -> DocId {
-        self.lease.info().id
+        DocId(self.edition.doc)
     }
 }
 
@@ -45,6 +45,10 @@ impl Pending for Job {
 }
 
 impl PageSource for Source {
+    fn edition(&self) -> Option<Arc<EditionHandle>> {
+        Some(self.edition.clone())
+    }
+
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending> {
         let priority = if ahead { Priority::Ahead } else { Priority::Visible };
         let job = RenderJob { doc: self.doc(), page: key.page, width: key.width, rect: None, invert: key.invert, priority };
@@ -81,9 +85,10 @@ fn needs_password(error: &romacs_documents::Error) -> bool {
 /// size, or why not. Every page's size is asked for later, by the store.
 fn open(path: &std::path::Path, password: Option<&str>) -> Opened {
     let engine = Engine::global();
-    let lease = engine.lease(path, password).map_err(|e| (e.to_string(), needs_password(&e)))?;
-    let (pages, first_page) = (lease.info().pages, lease.info().first_page);
-    Ok(Opening { source: Arc::new(Source { engine, lease }), pages, first_page })
+    let edition = engine.view(path, password).map_err(|e| (e.to_string(), needs_password(&e)))?;
+    let (pages, first_page) = (edition.info().pages, edition.info().first_page);
+    let edition = crate::host_types::document_edition(edition);
+    Ok(Opening { source: Arc::new(Source { engine, edition }), pages, first_page })
 }
 
 /// RENDERER as the store's GPU, borrowed apart from the store.
@@ -92,6 +97,13 @@ fn host(renderer: &mut Option<WgpuRenderer>) -> Option<&mut dyn DocumentGpuHost>
 }
 
 impl RenderApp {
+    pub(super) fn note_documents_presented(&mut self, frame: u64) {
+        if !self.documents.is_empty() && let Some(window) = self.frame_windows.get(frame) {
+            self.documents.presented(|id| window.render.compositor.shows(id));
+            self.flush_document_events();
+        }
+    }
+
     /// Send every pending document event to the evaluator, in order.
     pub(super) fn flush_document_events(&mut self) {
         for (id, event) in self.documents.take_events() {
@@ -108,7 +120,9 @@ impl RenderApp {
     }
 
     pub(super) fn handle_document_update(&mut self, id: u32, change: DocumentChange) {
-        self.documents.update(id, change);
+        if let Some(retired) = self.documents.update(id, change) {
+            self.handle_document_free(retired);
+        }
     }
 
     pub(super) fn handle_document_free(&mut self, id: u32) {

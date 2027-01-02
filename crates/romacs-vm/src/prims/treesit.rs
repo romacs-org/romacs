@@ -127,21 +127,6 @@ fn treesit_parser_tracking_line_column_p(cx, parser: Value) {
     cx.ts_parser_tracking(parser)
 }}
 
-defsubr! { name = "treesit--linecol-at", gnu = "treesit.c:5234", effect = Reads,
-fn treesit_linecol_at(cx, pos: Value) {
-    cx.ts_linecol_at(pos)
-}}
-
-defsubr! { name = "treesit--linecol-cache-set", gnu = "treesit.c:5253", effect = Global,
-fn treesit_linecol_cache_set(cx, line: Value, col: Value, bytepos: Value) {
-    cx.ts_linecol_cache_set(line, col, bytepos)
-}}
-
-defsubr! { name = "treesit--linecol-cache", gnu = "treesit.c:5274", effect = Reads,
-fn treesit_linecol_cache(cx) {
-    cx.ts_linecol_cache()
-}}
-
 // Types.
 
 defsubr! { name = "treesit-parser-p", gnu = "treesit.c:2299", effect = Pure,

@@ -576,7 +576,7 @@ impl EmitCtx<'_, '_, '_> {
                 let flags = RunFlags::MOUSE_CLICKABLE.union(RunFlags::FONT_LOCK_MULTILINE).union(RunFlags::FOOTNOTE_REF);
                 self.push(obj.begin..obj.end, depth, FaceKind::Footnote, flags);
             }
-            ObjectKind::Timestamp { .. } => self.push(obj.begin..obj.end, depth, FaceKind::Date, RunFlags::MOUSE_CLICKABLE),
+            ObjectKind::Timestamp => self.push(obj.begin..obj.end, depth, FaceKind::Date, RunFlags::MOUSE_CLICKABLE),
             ObjectKind::Citation { .. } => self.push(obj.begin..obj.end, depth, FaceKind::Cite, RunFlags::NONE),
             ObjectKind::Macro { .. } => self.push(obj.begin..obj.end, depth, FaceKind::Macro, RunFlags::NONE),
             ObjectKind::Target { .. } | ObjectKind::RadioTarget { .. } => {

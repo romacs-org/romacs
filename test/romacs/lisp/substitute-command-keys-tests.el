@@ -55,7 +55,7 @@
       (should (equal-including-properties (substitute-command-keys input) expected))
       (should (multibyte-string-p result))
       (should (equal-including-properties
-               result (concat (string-to-multibyte (substring raw 0 -1)) (caddr case)))))))
+               result (string-to-multibyte (concat (substring raw 0 -1) (caddr case))))))))
 
 (defvar substitute-command-keys-tests-map)
 

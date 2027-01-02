@@ -26,12 +26,48 @@ pub enum ImageSource {
     Data { bytes: Vec<u8>, base_uri: Option<String> },
 }
 
+/// A GIF query and its cache entry share a single assignment. The decoder
+/// fills it from the very bytes it decoded before delivering final facts.
+// CELL(Plain): GIF extension blocks (plain bytes, no Lisp value)
+type GifExtensions = std::sync::Arc<std::sync::OnceLock<Vec<(u8, Vec<u8>)>>>;
+
+impl ImageSource {
+    /// Register the same vnode changes used by file notifications. The
+    /// caller owns a private kqueue and closes the file to unregister.
+    ///
+    /// # Errors
+    /// Returns the host error if the file cannot be opened or watched.
+    #[cfg(target_os = "macos")]
+    pub fn watch_vnode(queue: &std::os::fd::OwnedFd, path: &std::path::Path, tag: i32)
+        -> std::io::Result<std::fs::File>
+    {
+        crate::host::vnode::watch(queue, path, tag, 1)
+    }
+
+    /// Take ready vnode changes on the image queue.
+    ///
+    /// # Errors
+    /// Returns the host error if the queue cannot be read.
+    #[cfg(target_os = "macos")]
+    pub fn changed_vnodes(queue: &std::os::fd::OwnedFd) -> std::io::Result<Vec<i32>> {
+        Ok(crate::host::vnode::wait(queue)?.into_iter().map(|event| event.0).collect())
+    }
+
+    /// Stable content key for owned copies of a Lisp image string.
+    #[must_use]
+    pub fn data_digest(bytes: &[u8]) -> u128 {
+        twox_hash::XxHash3_128::oneshot(bytes)
+    }
+}
+
 /// One decode the VM asks of the display host: GNU's `load_img`.
 #[derive(Clone, Debug)]
 pub struct ImageQuery {
     /// The image type's name: `png`, `jpeg`, `svg` ...
     pub kind: String,
     pub source: ImageSource,
+    // CELL(Plain): GIF extension blocks (plain bytes, no Lisp value)
+    pub gif_extensions: Option<GifExtensions>,
     pub size: ImageSizeSpec,
     pub rotation: ImageRotation,
     pub realization: ImageRealization,
@@ -84,7 +120,7 @@ impl KeyValue {
         if bytes.len() <= Self::INLINE {
             KeyValue::Bytes(bytes.to_vec())
         } else {
-            KeyValue::Digest(bytes.len(), twox_hash::XxHash3_128::oneshot(bytes))
+            KeyValue::Digest(bytes.len(), ImageSource::data_digest(bytes))
         }
     }
 }
@@ -119,7 +155,8 @@ pub(crate) struct ImageEntry {
     /// and `auto' when its scale came from `image-scaling-factor' `auto'.
     pub dependencies: Vec<Dependency>,
     /// A GIF's extension blocks for `image-metadata' (graphics' `extension-data').
-    pub extension: Vec<(u8, Vec<u8>)>,
+    // CELL(Plain): GIF extension blocks (plain bytes, no Lisp value)
+    pub extension: Option<GifExtensions>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

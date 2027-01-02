@@ -60,6 +60,7 @@ enum Request {
     Check { job: Job, owed: Owed, wake: Option<Wake> },
     Suggest { languages: Vec<Language>, word: String, reply: Sender<Vec<String>> },
     Accept { word: String },
+    Retry { languages: Vec<Language> },
 }
 
 /// What the thread holds: its dictionaries, and the words accepted this
@@ -116,13 +117,16 @@ impl Worker {
                 self.loaded.values_mut().flatten().filter(|d| d.script == script).for_each(|d| d.add(&word));
                 self.session.push(word);
             }
+            Request::Retry { languages } => self.loaded.retain(|language, loaded| loaded.is_ok() || !languages.contains(language)),
         }
     }
 }
 
+/// The thread's request channel, once it has started.
+static REQUESTS: OnceLock<Sender<Request>> = OnceLock::new();
+
 /// The thread's request channel, started on first use.
 fn requests() -> &'static Sender<Request> {
-    static REQUESTS: OnceLock<Sender<Request>> = OnceLock::new();
     REQUESTS.get_or_init(|| {
         let (sender, receiver) = mpsc::channel::<Request>();
         // HOST(acquisition): spawn the process-wide background spell-checking thread
@@ -137,6 +141,13 @@ fn requests() -> &'static Sender<Request> {
         drop(spawned);
         sender
     })
+}
+
+/// Load those of LANGUAGES that failed again at their next use: for what
+/// the user asks, never for a paint. A check sent after this sees it, and
+/// the dictionaries that loaded stay. With no thread yet, none has failed.
+pub fn retry(languages: &[Language]) {
+    if let Some(requests) = REQUESTS.get() { let _ = requests.send(Request::Retry { languages: languages.to_vec() }); }
 }
 
 /// Check JOB on the thread; WAKE, if any, is called once the answer is in
@@ -227,6 +238,60 @@ mod tests {
         let first = suggestions(vec![language], "helo".into()).recv().expect("suggestions");
         assert_eq!(first.first().map(String::as_str), Some("hello"));
         std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// What no dictionary can hold: a byte that is not UTF-8.
+    const BROKEN: &[u8] = b"1\nhe\xffllo\n";
+
+    /// WORKER's answer to a check of TEXT, as a frame asks for one.
+    fn served(worker: &mut Worker, languages: &[Language], text: &str) -> Checked {
+        let slot = SpellAnswer::default();
+        let owed = Owed { slot: slot.clone(), checked: Checked::default() };
+        worker.serve(Request::Check { job: Job { languages: languages.to_vec(), spans: vec![text.into()] }, owed, wake: None });
+        take(&slot).expect("answered")
+    }
+
+    /// A failed dictionary is read again only when asked for by name, and
+    /// one that loaded is never read again, even if its file broke since.
+    #[test]
+    fn a_retry_reads_again_only_the_failed_dictionaries_it_names() {
+        let (good, bad) = (scratch("retry-good"), scratch("retry-bad"));
+        let languages = [fixture(&good), fixture(&bad)];
+        let [loaded, failed] = &languages;
+        std::fs::write(&failed.dic, BROKEN).expect("break");
+        let mut worker = Worker::default();
+        let problems = served(&mut worker, &languages, "wrld").problems;
+        assert!(matches!(problems.as_slice(), [problem] if problem.contains("UTF-8")), "{problems:?}");
+
+        fixture(&bad);
+        std::fs::write(&loaded.dic, BROKEN).expect("break");
+        assert_eq!(served(&mut worker, &languages, "wrld").problems, problems, "a frame reads nothing again");
+        worker.serve(Request::Retry { languages: vec![loaded.clone()] });
+        assert_eq!(served(&mut worker, &languages, "wrld").problems, problems, "another language was named");
+        worker.serve(Request::Retry { languages: languages.to_vec() });
+        assert_eq!(served(&mut worker, &languages, "hello wrld wrld"), Checked { errors: vec![vec![6..10, 11..15]], problems: Vec::new() });
+        for dir in [good, bad] { std::fs::remove_dir_all(dir).expect("cleanup"); }
+    }
+
+    /// The answer of a check sent before its languages were chosen again
+    /// may come after: it neither fails the text nor settles its words.
+    #[test]
+    fn an_answer_from_before_a_retry_is_ignored() {
+        let failed = || Checked { errors: vec![Vec::new()], problems: vec!["t: broken".into()] };
+        let language = Language { name: "t".into(), aff: "/t.aff".into(), dic: "/t.dic".into(), personal: None };
+        let mut text = crate::spell::SpellText::default();
+        text.set_languages(vec![language.clone()]);
+        let old = SpellAnswer::default();
+        text.out = Some((text.marks.begin(std::slice::from_ref(&(0..5))), old.clone()));
+        text.set_languages(vec![language]);
+        *old.lock().expect("slot") = Some(failed());
+        assert!(!text.land());
+        assert!(text.problems().is_empty() && text.take_notice().is_none() && !text.settled(0..5));
+        // The next one is no older than the choice: it counts.
+        text.out = Some((text.marks.begin(std::slice::from_ref(&(0..5))), Arc::new(Mutex::new(Some(failed())))));
+        assert!(!text.land());
+        assert_eq!(text.take_notice().as_deref(), Some("t: broken"));
+        assert!(text.take_notice().is_none() && text.settled(0..5));
     }
 
     /// A check of nothing, and the slot its answer goes to.

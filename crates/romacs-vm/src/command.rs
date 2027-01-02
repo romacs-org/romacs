@@ -209,13 +209,12 @@ impl Vm {
             _ => false,
         }
     }
-    /// `defun' (byte-run.el:462-487) first takes its metadata forms in any
-    /// order, as `byte-run--parse-body' does (byte-run.el:324-356): the
-    /// first docstring (a string with more body, or `(:documentation
-    /// FORM)') unless a `declare' or `interactive' came before it, the
-    /// `declare' forms, and the first `interactive'. Out-of-order or
-    /// repeated ones are dropped (GNU warns). It rebuilds the lambda as
-    /// DOC, INTERACTIVE, BODY, with `(nil)' for an empty body.
+    /// Match `byte-run--parse-body' in byte-run.el. Keep the first docstring
+    /// (a string with more body, or `(:documentation FORM)') only before
+    /// any `declare' or `interactive', and the first `interactive'. All
+    /// header declarations leave the body. Misplaced ones still take effect
+    /// during expansion, with a warning. Rebuild the lambda as DOC,
+    /// INTERACTIVE, BODY, with `(nil)' for an empty body.
     fn definition_body(&self, body: &[Form]) -> Vec<Form> {
         let (mut doc, mut declared, mut iform, mut j) = (None, false, None, 0);
         while let Some(form) = body.get(j) {

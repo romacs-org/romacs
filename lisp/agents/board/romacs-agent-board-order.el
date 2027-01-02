@@ -185,6 +185,10 @@ a move was held back."
                                           (set variable nil)
                                           (when (romacs-list-windows buffer) (funcall function))))))))))
 
+(defun romacs-agent-board--update ()
+  "Redraw for the board's own changes, keeping the selected text if it still fits."
+  (romacs-list-keep-selection romacs-list-redraw-function))
+
 (defvar romacs-agent-board--return-seconds 2
   "Seconds an ordinary finish may resume before it returns to Needs you.")
 
@@ -222,23 +226,21 @@ displayed rows carry deadlines: resuming, asking or failing clears one on
 the next draw."
   (when-let* ((first (and previous (> romacs-agent-board--return-seconds 0)
                           (romacs-agent-board--hold-returns rows previous now))))
-    (romacs-agent-board--timer 'romacs-agent-board--return-timer (- first now) romacs-list-redraw-function))
+    (romacs-agent-board--timer 'romacs-agent-board--return-timer (- first now) #'romacs-agent-board--update))
   rows)
 
 (defun romacs-agent-board--move-later ()
   "Draw this board again once its rows may have stayed long enough."
-  (let ((draw romacs-list-redraw-function))
-    (romacs-agent-board--timer 'romacs-agent-board--order-timer romacs-agent-board-still-seconds
-                               (lambda () (romacs-agent-board--draw-paced draw)))))
+  (romacs-agent-board--timer 'romacs-agent-board--order-timer romacs-agent-board-still-seconds
+                             #'romacs-agent-board--draw-paced))
 
-(defun romacs-agent-board--draw-paced (draw)
-  "Call DRAW now, or soon when threads at work had this board drawn just now."
+(defun romacs-agent-board--draw-paced ()
+  "Update now, or soon when threads at work had this board drawn just now."
   (let ((wait (- (+ romacs-agent-board--drawn-at romacs-agent-board--draw-seconds) (float-time))))
     (if (> wait 0)
-        (romacs-agent-board--timer 'romacs-agent-board--draw-timer wait
-                                   (lambda () (romacs-agent-board--draw-paced draw)))
+        (romacs-agent-board--timer 'romacs-agent-board--draw-timer wait #'romacs-agent-board--draw-paced)
       (setq romacs-agent-board--drawn-at (float-time))
-      (funcall draw))))
+      (romacs-agent-board--update))))
 
 (defun romacs-agent-board--order-stop ()
   "Cancel this board's held draws: its buffer goes or changes mode."

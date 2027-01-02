@@ -100,6 +100,19 @@ fn release_claim(cx, buffer: Value) -> Value {
     Value::NIL
 }}
 
+// (romacs--call-in-claim-scope FUNCTION &rest ARGS): FUNCTION's value for
+// ARGS, a timer (`crate::prims::timer`) or an isolate's callback
+// (lisp/vm/isolate-lifecycle.el) that runs in a command's wait. A buffer it
+// newly claims is its own through its waits and let go as it ends, by an
+// error or a quit too. The command's claims and own buffer stay the
+// command's, and those of a timer or callback around it stay that one's.
+defsubr! { name = "romacs--call-in-claim-scope", gnu = "romacs:turns", effect = Calls,
+fn call_in_claim_scope(cx, function: Value; rest args) -> Step {
+    let args = cx.step_vec(args);
+    cx.vm_mut().hold_claim_scope();
+    Step::Call { f: function, args, then: super::RETURNED, saved: Vec::new() }
+}}
+
 // (romacs-turn-waits): the turns the host has parked, as an alist of
 // (ID . WAIT), WAIT the buffer whose claim the turn waits for, else `poll'.
 defsubr! { name = "romacs-turn-waits", gnu = "romacs:turns", effect = Reads,

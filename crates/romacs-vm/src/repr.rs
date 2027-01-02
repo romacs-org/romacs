@@ -392,7 +392,7 @@ pub(crate) enum Let {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
-pub(crate) enum Hold { Position, Excursion, Buffer, Cursor, Output, Reset }
+pub(crate) enum Hold { Position, Excursion, Buffer, Cursor, Output, Reset, Claims }
 
 const _: () = assert!(size_of::<Let>() == 1);
 

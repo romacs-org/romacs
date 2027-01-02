@@ -149,16 +149,16 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
 ;; Red when each key's search is worked through before the last one's.
 (ert-deftest romacs-mail-search-of-the-last-key-gives-up-that-before ()
   (romacs-mail-test-buffers--excursion
-    (let* ((conn (romacs-mail--conn-make :hello (romacs-agent-rpc-object "capabilities" ["search" "cancel"])))
+    (let* ((conn (romacs-mail--conn-make :hello (romacs-rpc-object "capabilities" ["search" "cancel"])))
            (romacs-mail--conn conn) (romacs-mail--reconnect-delay 0.25) (romacs-mail--was-connected nil)
            (sent nil) (shown nil))
       (cl-letf (((symbol-function 'romacs-mail--socket-live-p) #'always)
-                ((symbol-function 'romacs-agent-rpc-send)
+                ((symbol-function 'romacs-rpc-send)
                  (lambda (_rpc request)
                    (push (list (gethash "id" request) (gethash "method" request) (gethash "id" (gethash "params" request))) sent))))
         (romacs-mail--ready conn)
-        (cl-flet ((ask (key) (romacs-mail-view-request "search" (romacs-agent-rpc-object) (lambda (&rest _) (push key shown))))
-                  (answered (id) (romacs-mail--receive conn (romacs-agent-rpc-object "id" id "result" (romacs-agent-rpc-object)))))
+        (cl-flet ((ask (key) (romacs-mail-view-request "search" (romacs-rpc-object) (lambda (&rest _) (push key shown))))
+                  (answered (id) (romacs-mail--receive conn (romacs-rpc-object "id" id "result" (romacs-rpc-object)))))
           (setq sent nil)
           (with-temp-buffer
             (ask 'k) (ask 'ka)
@@ -176,7 +176,7 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
           ;; The daemon can give up nothing else.
           (setq sent nil)
           (with-temp-buffer
-            (dotimes (_ 2) (romacs-mail-view-request "tree" (romacs-agent-rpc-object) #'ignore)))
+            (dotimes (_ 2) (romacs-mail-view-request "tree" (romacs-rpc-object) #'ignore)))
           (should (equal (mapcar #'cadr sent) '("tree" "tree")))
           ;; Nor is another view's.
           (setq sent nil)

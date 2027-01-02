@@ -11,6 +11,14 @@ use romacs_display_protocol::document::DocumentChange;
 defsubr! { name = "romacs-document--create", gnu = "romacs:documents", effect = Global,
 fn romacs_document_create(cx, path: Value, password: Value, width: Value, height: Value) { cx.document_create(path, password, width, height) }}
 
+// Render ID offscreen at SOURCE's viewport. Report REVISION when drawn.
+defsubr! { name = "romacs-document--stage", gnu = "romacs:documents", effect = Global,
+fn romacs_document_stage(cx, id: Value, source: Value, revision: Value) { cx.document_stage(id, source, revision) }}
+
+// Stop following the old view and report the first presentation of ID.
+defsubr! { name = "romacs-document--publish", gnu = "romacs:documents", effect = Global,
+fn romacs_document_publish(cx, id: Value) { cx.document_update(id, DocumentChange::Publish) }}
+
 // Scroll view ID by LINES lines and PAGES windowfuls (negative up), smoothly.
 defsubr! { name = "romacs-document--scroll", gnu = "romacs:documents", effect = Global,
 fn romacs_document_scroll(cx, id: Value, lines: Value, pages: Value) { cx.document_scroll(id, lines, pages) }}
@@ -52,9 +60,20 @@ fn romacs_document_background(cx, id: Value, color: Value) { cx.document_backgro
 defsubr! { name = "romacs-document--unselect", gnu = "romacs:documents", effect = Global,
 fn romacs_document_unselect(cx, id: Value) { cx.document_update(id, DocumentChange::Unselect) }}
 
-// Ask the document engine QUERY about the document in PATH (PASSWORD nil
-// for none), without showing it.  QUERY and its answer: (info) gives
-// (:pages N :title TITLE); (labels) every page's label; (outline) the
+// Release this reference to EDITION. A surface or a running question
+// retains its own reference. Repeated release has no effect.
+defsubr! { name = "romacs-document-release", gnu = "romacs:documents", effect = Global,
+fn romacs_document_release(cx, edition: Value) { cx.document_release(edition) }}
+
+// Ask QUERY about PATH (PASSWORD nil for none) or an edition handle.
+// (info) gives (:pages N :title TITLE). (edition) opens as a view would,
+// (snapshot) makes a checked private PDF. Both return (:edition HANDLE
+// :doc ID :identity DIGEST :private BOOL :file FILE). Pass HANDLE in place
+// of PATH for subsequent questions. Release it with `romacs-document-release'.
+// (edition CELL) and (snapshot CELL) also put the result in the car of
+// the caller's fresh cons CELL before returning, for unwind-protect.
+// A changed public file signals `document-error'.
+// (labels) every page's label; (outline) the
 // headings, each (:level N :title TITLE :page PAGE); (text PAGE) its text;
 // (links PAGE) each ((X0 Y0 X1 Y1) :page N :y Y) or (RECT :uri URI);
 // (search FIRST LAST TEXT) each (PAGE RECT HIT) where TEXT is, any case,

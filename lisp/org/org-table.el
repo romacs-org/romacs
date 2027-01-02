@@ -4310,9 +4310,11 @@ extension of the given file name, and finally on the variable
 		(table (org-table-to-lisp)))
 	    (unless (fboundp transform)
 	      (user-error "No such transformation function %s" transform))
-            (with-temp-file file
-              (insert (funcall transform table params) "\n"))
-	    (message "Export done."))
+            (with-temp-buffer
+              (insert (funcall transform table params) "\n")
+              (org-with-output file
+                (write-region nil nil file nil 0)
+                (message "Export done."))))
 	(user-error "TABLE_EXPORT_FORMAT invalid")))))
 
 ;;;###autoload

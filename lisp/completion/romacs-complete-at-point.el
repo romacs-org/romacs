@@ -124,7 +124,7 @@ Without a choice, TAB and the first forward step use the first visible row."
 (defun romacs-capf--waiting ()
   "Leave old rows visible but remove their selection and highlight."
   (when romacs-capf--frame
-    (when (framep romacs-capf--frame) (set-frame-parameter romacs-capf--frame 'romacs-layer-selection nil))
+    (romacs-floater-select-row romacs-capf--frame nil)
     (with-current-buffer romacs-capf--card
       (set-text-properties (point-min) (point-max) '(face romacs-ui-muted)))))
 
@@ -202,8 +202,7 @@ Scrolling a new row into view alone must not resize the card."
         (insert-and-inherit (romacs-ui-at-right (propertize range 'face 'romacs-complete-note) 1 1)))
       (goto-char (point-min))
       (let ((frame (romacs-popup-show 'card (current-buffer) :columns columns :lines height :anchor (cons left top))))
-        (when (and (framep frame) (not (eq (frame-parameter frame 'romacs-layer-selection) (car layout))))
-          (set-frame-parameter frame 'romacs-layer-selection (car layout)))
+        (romacs-floater-select-row frame (car layout))
         frame))))
 
 (defun romacs-capf--actions (start count)

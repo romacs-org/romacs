@@ -155,8 +155,8 @@ there."
                  (progn (when (and (gethash "cmd" object) (not (gethash "command" object)))
                           (puthash "command" (gethash "cmd" object) object))
                         object)
-               (romacs-mcp--object "code" arguments))))
-          ((stringp input) (romacs-mcp--object "code" input))
+               (romacs-rpc-object "code" arguments))))
+          ((stringp input) (romacs-rpc-object "code" input))
           (t nil))))
 
 (defun romacs-agent-codex-history--output (output)

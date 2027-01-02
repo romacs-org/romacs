@@ -1,19 +1,21 @@
 //! The engine: the public face of the pool. Each call becomes a job on the
 //! shared queue; queries wait for their answer, renders call back.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use mupdf::Page;
 
+use crate::artifact::{Artifact, Session};
 use crate::queue::Lane;
-use crate::registry::{Entry, Hold, IDLE_KEEP, Source};
+use crate::registry::{Entry, IDLE_KEEP, Source, lock};
 use crate::select::select;
 use crate::worker::{self, Handles, Job, Shared};
 use crate::{
-    DocId, DocInfo, Error, Heading, Link, Pixels, Rect, RenderJob, Selection, Word, mupdf_doc,
+    DocId, DocInfo, Error, Heading, Link, Pixels, Rect, RenderJob, Selection, Word, edition::Edition, mupdf_doc,
     render,
 };
 
@@ -25,6 +27,8 @@ struct Pool {
     shared: Arc<Shared>,
     workers: usize,
     started: Once,
+    session: Mutex<Option<Session>>,
+    cache_home: Option<PathBuf>,
 }
 
 impl Drop for Pool {
@@ -72,16 +76,37 @@ impl Engine {
     /// with its first job and stopped when its last clone drops.
     #[must_use]
     pub fn with_workers(workers: usize) -> Engine {
+        Self::with_cache(workers, None)
+    }
+
+    /// Like `with_workers`, using a separate cache home when supplied.
+    #[must_use]
+    pub fn with_cache(workers: usize, cache_home: Option<PathBuf>) -> Engine {
         Engine(Arc::new(Pool {
+            cache_home,
             shared: Arc::default(),
             workers: workers.max(1),
             started: Once::new(),
+            session: Mutex::default(),
         }))
     }
 
-    fn submit(&self, lane: Lane, doc: Option<DocId>, job: Job) {
+    fn start(&self) {
         let pool = &self.0;
         pool.started.call_once(|| spawn_workers(&pool.shared, pool.workers));
+    }
+
+    fn submit(&self, lane: Lane, doc: Option<DocId>, mut job: Job) {
+        self.start();
+        let pool = &self.0;
+        if let Some(info) = doc.and_then(|id| pool.shared.registry.hold_artifact(id)) {
+            let lease = Lease { engine: self.clone(), info };
+            let work = job.work;
+            job.work = Box::new(move |handles| {
+                let _lease = lease;
+                work(handles);
+            });
+        }
         pool.shared.push(lane, doc, job);
     }
 
@@ -126,47 +151,87 @@ impl Engine {
         self.doc_query(id, move |doc| f(&mupdf_doc::load_page(doc, page)?))
     }
 
-    fn entry(&self, id: DocId) -> Result<Arc<Entry>, Error> {
+    pub(crate) fn entry(&self, id: DocId) -> Result<Arc<Entry>, Error> {
         self.0.shared.registry.entry(id)
     }
 
-    /// Opens the document at `path` on the calling thread, so an open never
-    /// waits behind other documents' jobs; workers open their own handles
-    /// when they first need one. The same path, file revision and password
-    /// give the same id while it stays open, which it does until
-    /// [`Engine::close`].
-    pub fn open(&self, path: &Path, password: Option<&str>) -> Result<DocInfo, Error> {
-        self.acquire(path, password, Hold::Pin)
-    }
-
-    /// Opens the document at `path` as [`Engine::open`] does, but only for
-    /// as long as the lease lives. A document nothing holds stays open
-    /// while it is among the few released last, so a reader asking one
-    /// question after another of it finds it warm.
+    /// Open on the caller's thread, without waiting behind worker jobs.
+    /// The last lease leaves the document warm for a later reader.
     pub fn lease(&self, path: &Path, password: Option<&str>) -> Result<Lease, Error> {
-        let info = self.acquire(path, password, Hold::Lease)?;
+        let info = self.acquire(path, password)?;
         Ok(Lease { engine: self.clone(), info })
     }
 
-    fn acquire(&self, path: &Path, password: Option<&str>, hold: Hold) -> Result<DocInfo, Error> {
+    /// A private copy of `path` as it is now, if one is open.
+    pub(crate) fn existing_copy(&self, path: &Path, password: Option<&str>) -> Result<Option<Edition>, Error> {
+        let Some(info) = self.0.shared.registry.find(&Self::source(path, password)) else { return Ok(None) };
+        let lease = Lease { engine: self.clone(), info };
+        let entry = self.entry(lease.info.id)?;
+        if entry.artifact.get().is_none() {
+            return Ok(None);
+        }
+        Edition::new(lease, &entry).map(Some)
+    }
+
+    /// Allocate a session lazily, or again if the cache was cleared.
+    pub(crate) fn copy_directory(&self) -> io::Result<PathBuf> {
+        let mut session = lock(&self.0.session);
+        if lock(&self.0.shared.state).stopping {
+            return Err(io::Error::other("The session is ending"));
+        }
+        Session::for_copy(&mut session, self.0.cache_home.as_deref())
+    }
+
+    pub(crate) fn source(path: &Path, password: Option<&str>) -> Source {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let revision = std::fs::metadata(&path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
-        let source = Source {
+        let revision = std::fs::metadata(&path).ok().as_ref().map(crate::artifact::Revision::from);
+        Source {
             path,
             revision,
             password: password.map(str::to_owned),
-        };
+        }
+    }
+
+    fn acquire(&self, path: &Path, password: Option<&str>) -> Result<DocInfo, Error> {
+        let source = Self::source(path, password);
         let registry = &self.0.shared.registry;
-        if let Some(info) = registry.find(&source, hold) {
+        if let Some(info) = registry.find(&source) {
             return Ok(info);
         }
-        let summary = catch_panic(|| mupdf_doc::summary(&mupdf_doc::open(&source)?))?;
-        Ok(registry.register(source, summary, hold).0)
+        let summary = catch_panic(|| mupdf_doc::summary(&mupdf_doc::open(&source)?));
+        if (source.revision.is_none() && summary.is_ok()) || source.has_changed() {
+            return Err(Error::Changed);
+        }
+        let summary = summary?;
+        Ok(registry.register(source, summary).0)
+    }
+
+    pub(crate) fn attach(&self, id: DocId, copy: Artifact) -> Result<bool, Error> {
+        let shared = &self.0.shared;
+        // Reserve the clone's cache slot here on the opening thread. Its
+        // reader can release it without waiting for a worker to make room.
+        if copy.clone_of.is_some() {
+            for gone in shared.registry.retire(&[], IDLE_KEEP - 1) {
+                shared.drop_doc(gone);
+            }
+        }
+        shared.registry.attach(id, copy)
+    }
+
+    /// End all document work immediately before process exit. The VM and
+    /// display must have ended. No caller can use this engine again.
+    pub fn shutdown(&self) {
+        self.0.shared.stop();
+        self.0.shared.registry.clear();
+        drop(lock(&self.0.session).take());
     }
 
     fn release(&self, id: DocId) {
-        for gone in self.0.shared.registry.release(id, IDLE_KEEP) {
-            self.0.shared.drop_doc(gone);
+        // Any thread may drop a lease, the display's too: a worker looks at
+        // the disk and removes files.
+        if self.0.shared.registry.release(id) {
+            self.start();
+            self.0.shared.reap_soon();
         }
     }
 
@@ -177,10 +242,18 @@ impl Engine {
         self.0.shared.drop_doc(id);
     }
 
+    /// Revalidate a public handle before answering even from cached metadata.
+    pub fn check(&self, id: DocId) -> Result<DocInfo, Error> {
+        let entry = self.entry(id)?;
+        entry.unchanged()?;
+        Ok(entry.info.clone())
+    }
+
     /// Every page's (width, height) in points, computed once.
     pub fn page_sizes(&self, id: DocId) -> Result<Arc<Vec<(f32, f32)>>, Error> {
         let entry = self.entry(id)?;
         if let Some(sizes) = entry.sizes.get() {
+            entry.unchanged()?;
             return Ok(Arc::clone(sizes));
         }
         let sizes = Arc::new(self.doc_query(id, mupdf_doc::page_sizes)?);
@@ -203,6 +276,7 @@ impl Engine {
     fn cached_labels(&self, id: DocId) -> Result<Arc<Vec<Option<String>>>, Error> {
         let entry = self.entry(id)?;
         if let Some(labels) = entry.labels.get() {
+            entry.unchanged()?;
             return Ok(Arc::clone(labels));
         }
         let labels = Arc::new(self.doc_query(id, mupdf_doc::labels)?);

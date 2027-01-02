@@ -5,8 +5,7 @@ use super::types::GlyphAtlasError;
 use super::{
     ComposedGlyphKey, FontconfigSubpixelOrder, GlyphKey, GlyphPixelKind,
     RasterizeResult, SubpixelRequest, WgpuGlyphAtlas, effective_font_size, glyph_font_identity,
-    key_uses_default_font_metrics, normalize_subpixel_mask, rasterize_missing_glyph_box,
-    resolved_glyph_stream_identity,
+    normalize_subpixel_mask, rasterize_missing_glyph_box, resolved_glyph_stream_identity,
 };
 use romacs_display_protocol::FrameFaceMap;
 use romacs_display_protocol::face::Face;
@@ -213,34 +212,10 @@ fn missing_glyph_box_uses_layout_advance_and_face_line_metrics() {
 }
 
 #[test]
-fn default_metrics_ignore_nondefault_face_zero_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 27.0_f32.to_bits());
-
-    assert!(!key_uses_default_font_metrics(&key, 13.0));
-}
-
-#[test]
-fn default_metrics_accept_unspecified_default_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 0.0_f32.to_bits());
-
-    assert!(key_uses_default_font_metrics(&key, 13.0));
-}
-
-#[test]
-fn default_metrics_accept_explicit_default_font_size() {
-    let key = GlyphKey::new('F' as u32, FaceId::new(0), 13.05_f32.to_bits());
-
-    assert!(key_uses_default_font_metrics(&key, 13.0));
-}
-
-#[test]
 fn effective_font_size_resolves_zero_sentinel_to_default() {
     // An explicit, positive size is honored verbatim.
     assert_eq!(Px(effective_font_size(Some(27.0), 13.0)), Px(27.0));
-    // font_size 0.0 is the "unspecified" sentinel (see
-    // key_uses_default_font_metrics): a face that inherits the frame default
-    // font (minibuffer/echo-area) carries it, and it MUST resolve to the
-    // default: a zero size has no glyphs to scale to.
+    // A face inheriting the frame default carries size zero.
     assert_eq!(Px(effective_font_size(Some(0.0), 13.0)), Px(13.0));
     // A degenerate (negative / non-finite) size is equally unusable and falls
     // back to the default.
@@ -422,24 +397,22 @@ fn installing_a_frame_shares_its_font_tables() {
 
 #[test]
 fn frame_font_installation_invalidates_atlas_on_catalog_generation_change() {
-    let Some((_, _, mut atlas)) = try_test_device_and_atlas() else {
+    let Some((device, _, mut atlas)) = try_test_device_and_atlas() else {
         return;
     };
     let mut frame = romacs_display_protocol::FrameGlyphBuffer::default();
     let initial = romacs_display_protocol::font::FontCatalogGeneration::default();
 
     atlas.set_current_frame_fonts(frame.font_bindings());
-    atlas.cached_font_ascent = Some(7.0);
+    let material = super::GlyphMaterialKind::AlphaMask;
+    let size = super::types::PixelSize::new(8, 8).unwrap();
+    let page = atlas.allocate_with_eviction(material, size, &device).unwrap().page_id;
     atlas.set_current_frame_fonts(frame.font_bindings());
-    assert_eq!(
-        atlas.cached_font_ascent,
-        Some(7.0),
-        "the same catalog keeps what the atlas holds"
-    );
+    assert!(atlas.atlas_pages.page(material, page).is_some(), "same catalog lost its page");
 
     frame.font_catalog_generation = initial.next();
     atlas.set_current_frame_fonts(frame.font_bindings());
-    assert_eq!(atlas.cached_font_ascent, None, "a new catalog clears it");
+    assert!(atlas.atlas_pages.page(material, page).is_none(), "new catalog kept a stale page");
 }
 
 #[cfg(target_os = "linux")]

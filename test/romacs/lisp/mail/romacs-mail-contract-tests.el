@@ -5,7 +5,7 @@
 
 (require 'ert)
 (require 'cl-lib)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-mail)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-mail-buffer-test-support))
@@ -59,11 +59,11 @@
 
 (defun romacs-mail-contract--peer (peer record)
   "Return the RPC for PEER and RECORD each (method . id) it receives."
-  (let ((rpc (romacs-agent-rpc-make peer)))
+  (let ((rpc (romacs-rpc-make peer)))
     (set-process-filter
      peer (lambda (_process chunk)
-            (dolist (line (romacs-agent-rpc-lines rpc chunk))
-              (let ((msg (romacs-agent-rpc-parse line)))
+            (dolist (line (romacs-rpc-lines rpc chunk))
+              (let ((msg (romacs-rpc-parse line)))
                 (funcall record (cons (gethash "method" msg) (gethash "id" msg)))))))
     rpc))
 
@@ -77,8 +77,8 @@ Record writes, toasts and hooks in EVENTS."
             (fake-toasts nil)
             (events nil)
             (romacs-mail-reconnect-functions (list (lambda () (push 'reconnect events))))
-            (send (symbol-function 'romacs-agent-rpc-send)))
-       (cl-letf (((symbol-function 'romacs-agent-rpc-send)
+            (send (symbol-function 'romacs-rpc-send)))
+       (cl-letf (((symbol-function 'romacs-rpc-send)
                   (lambda (rpc msg)
                     (when (and (gethash "id" msg) (gethash "method" msg))
                       (push (gethash "method" msg) events))
@@ -95,8 +95,8 @@ Record writes, toasts and hooks in EVENTS."
           (lambda ()
             (should (romacs-mail-contract--wait (lambda () fake-peer)))
             (cl-flet ((greet ()
-                        (romacs-agent-rpc-send
-                         fake-peer (romacs-agent-rpc-object "hello" "romacs-mail" "version" [1 1]
+                        (romacs-rpc-send
+                         fake-peer (romacs-rpc-object "hello" "romacs-mail" "version" [1 1]
                                                             "capabilities" ["client" "seen" "configure"]))
                         (cdr (should (romacs-mail-contract--wait
                                       (lambda () (assoc "client" fake-requests)))))))
@@ -121,7 +121,7 @@ Record writes, toasts and hooks in EVENTS."
             (let ((undo-auto-current-boundary-timer nil))
               (romacs-mail-contract--with-daemon
                 (should-not romacs-mail--autostart-timer)
-                (setq peer-buffer (process-buffer (romacs-agent-rpc-process fake-peer))))
+                (setq peer-buffer (process-buffer (romacs-rpc-process fake-peer))))
               (should-not undo-auto-current-boundary-timer))
             (should-not (buffer-live-p peer-buffer))
             (should (buffer-live-p draft))
@@ -145,9 +145,9 @@ Record writes, toasts and hooks in EVENTS."
   (let* ((answers nil) (record (lambda (answer) (push answer answers))))
     (romacs-mail-contract--ask "status" record)
     (should-not answers)
-    (romacs-agent-rpc-send
-     peer (romacs-agent-rpc-notification
-           method (romacs-agent-rpc-object "op" "index" "message" "failed")))
+    (romacs-rpc-send
+     peer (romacs-rpc-notification
+           method (romacs-rpc-object "op" "index" "message" "failed")))
     (should (romacs-mail-contract--wait (lambda () answers)))
     (romacs-mail-contract--ask "sync" record)
     (should (equal answers (list (list "sync" nil kind) (list "status" nil kind))))
@@ -156,7 +156,7 @@ Record writes, toasts and hooks in EVENTS."
 (defun romacs-mail-contract--drop (peer)
   "Close PEER and wait for its connection to leave."
   (let ((old romacs-mail--conn))
-    (romacs-agent-rpc-close peer)
+    (romacs-rpc-close peer)
     (should (romacs-mail-contract--wait (lambda () (not (eq old romacs-mail--conn)))))))
 
 (defun romacs-mail-contract--ended-p (toasts)
@@ -190,7 +190,7 @@ Record writes, toasts and hooks in EVENTS."
 
 (defun romacs-mail-contract--retire (peer id)
   "Have PEER retire in reply to ID and check the immediate hand-over."
-  (romacs-agent-rpc-send peer (romacs-agent-rpc-result id (romacs-agent-rpc-object "retiring" t)))
+  (romacs-rpc-send peer (romacs-rpc-result id (romacs-rpc-object "retiring" t)))
   (should (romacs-mail-contract--wait (lambda () romacs-mail--replaced)))
   (should-not (romacs-mail-connected-p))
   (romacs-mail-contract--drop peer)
@@ -208,7 +208,7 @@ Record writes, toasts and hooks in EVENTS."
 
 (defun romacs-mail-contract--ready (peer id)
   "Answer client ID normally on PEER and wait for readiness."
-  (romacs-agent-rpc-send peer (romacs-agent-rpc-result id (romacs-agent-rpc-object)))
+  (romacs-rpc-send peer (romacs-rpc-result id (romacs-rpc-object)))
   (should (romacs-mail-contract--wait #'romacs-mail-connected-p)))
 
 (ert-deftest romacs-mail-contract-upgrade-announced-before-configure-and-hook ()
@@ -262,7 +262,7 @@ Record writes, toasts and hooks in EVENTS."
            (second (romacs-mail-request "sync" nil (lambda (r e) (push (list 'sync r e) answers)))))
       (should (romacs-mail-contract--wait (lambda () (assoc "sync" fake-requests))))
       (cl-flet ((answer (id value)
-                  (romacs-agent-rpc-send fake-peer (romacs-agent-rpc-result id value))))
+                  (romacs-rpc-send fake-peer (romacs-rpc-result id value))))
         (answer (+ second 100) "unknown")
         (answer second "two")
         (answer second "duplicate")

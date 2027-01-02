@@ -242,8 +242,8 @@ deletes that mail or, with SAID, first says that it is another's turn."
     ;; A daemon that does not know `cancel' is sent none.
     (should (romacs-mail-find-capable-p "cancel"))
     (dolist (keys '("s boats C-g" "s boats C-a C-k <f6> C-g"))
-      (let ((sent nil) (emptied nil) (send (symbol-function 'romacs-agent-rpc-send)))
-        (cl-letf (((symbol-function 'romacs-agent-rpc-send)
+      (let ((sent nil) (emptied nil) (send (symbol-function 'romacs-rpc-send)))
+        (cl-letf (((symbol-function 'romacs-rpc-send)
                    (lambda (rpc request)
                      (push (cons (gethash "method" request) (gethash "id" (if (equal (gethash "method" request) "cancel") (gethash "params" request) request))) sent)
                      (funcall send rpc request)))
@@ -470,7 +470,7 @@ It keeps those of a preview for a moment: only a number that stays is its last."
            (counts nil))
       (cl-flet ((ask (query)
                   (let ((cell (list query)))
-                    (romacs-mail-request "count" (romacs-agent-rpc-object "query" query)
+                    (romacs-mail-request "count" (romacs-rpc-object "query" query)
                                          (lambda (result err) (setcdr cell (if err 'refused (gethash "count" result)))))
                     cell)))
         (dolist (base sides)
@@ -564,8 +564,8 @@ It keeps those of a preview for a moment: only a number that stays is its last."
 (defun romacs-mail-search-field-tests--noted (keys)
   "Type KEYS and return what is at the right of what is typed at their <f6>,
 nothing having been searched for that."
-  (let ((searched nil) (noted nil) (request (symbol-function 'romacs-agent-rpc-request)))
-    (cl-letf (((symbol-function 'romacs-agent-rpc-request)
+  (let ((searched nil) (noted nil) (request (symbol-function 'romacs-rpc-request)))
+    (cl-letf (((symbol-function 'romacs-rpc-request)
                (lambda (conn method &rest more)
                  (when (equal method "search") (setq searched t))
                  (apply request conn method more))))

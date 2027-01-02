@@ -208,7 +208,7 @@ own empty question as a tool approval under allow.  It gets no content."
               (tool (gethash "tool_name" meta)) ((stringp tool)) ((not (string-blank-p tool)))
               (message (gethash "message" params)) ((stringp message)))
     (list (format "mcp__%s__%s" server tool)
-          (or (romacs-agent--value (gethash "tool_params" meta)) (romacs-mcp--object))
+          (or (romacs-agent--value (gethash "tool_params" meta)) (romacs-rpc-object))
           (format "%s — %s" server message))))
 
 (defun romacs-agent--codex-request-event (id request &optional cwd)
@@ -220,7 +220,7 @@ own empty question as a tool approval under allow.  It gets no content."
                   ("mcpServer/elicitation/request" (romacs-agent--codex-mcp-approval params))
                   ("item/commandExecution/requestApproval"
                    ;; A plain accept grants neither of the proposed policy amendments.
-                   (let ((input (romacs-mcp--object))
+                   (let ((input (romacs-rpc-object))
                          (envelope '("threadId" "turnId" "itemId" "startedAtMs" "approvalId" "reason"
                                      "commandActions" "availableDecisions" "proposedExecpolicyAmendment"
                                      "proposedNetworkPolicyAmendments" "timeout")))
@@ -235,7 +235,7 @@ own empty question as a tool approval under allow.  It gets no content."
                             (gethash "command" params) (gethash "cwd" params) cwd
                             (cons params (append '("command" "cwd" "description") envelope))))))
                   ("item/fileChange/requestApproval"
-                   (list "Edit" (romacs-mcp--object "grantRoot" (or (romacs-agent--value (gethash "grantRoot" params))
+                   (list "Edit" (romacs-rpc-object "grantRoot" (or (romacs-agent--value (gethash "grantRoot" params))
                                                                    :null))))
                   ("item/permissions/requestApproval" (list "Permissions" (gethash "permissions" params)))
                   ("item/tool/requestUserInput" (list "Question" params)))))
@@ -275,7 +275,7 @@ of the user's own too: Codex marks every one isOther."
   "The answers RESULT gives `requestUserInput''s PARAMS, as Claude's are:
 a table from each question to its answers' labels, joined; nil when it
 gives none."
-  (let ((given (and (hash-table-p result) (gethash "answers" result))) (object (romacs-mcp--object)))
+  (let ((given (and (hash-table-p result) (gethash "answers" result))) (object (romacs-rpc-object)))
     (when (and (hash-table-p given) (hash-table-p params) (vectorp (gethash "questions" params)))
       (cl-loop for q across (gethash "questions" params)
                for answer = (gethash (gethash "id" q) given)

@@ -67,7 +67,7 @@ fn a_world_build_records_what_the_bundled_scan_reads() {
         assert!(recorded("dir-list", &root.join(dir)), "{dir} is listed");
     }
     for file in ["lisp/bundled.json", "lisp/packages/goto-chg/goto-chg.el", "lisp/packages/gnosis/gnosis-dashboard.el",
-                 "lisp/agents/romacs-attach.el"] {
+                 "lisp/ui/romacs-attach.el"] {
         assert!(recorded("file-read", &root.join(file)), "{file} is read");
     }
     assert_eq!(trace["uncaptured"], json!([]));

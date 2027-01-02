@@ -59,7 +59,7 @@ for a thread that changed since: it says why that matched before."
             (push id want))))
       (when want
         (romacs-mail-request
-         "hits" (romacs-agent-rpc-object "query" query
+         "hits" (romacs-rpc-object "query" query
                                          "threads" (vconcat want)
                                          "utc_offset" (romacs-mail-utc-offset))
          (lambda (result err)

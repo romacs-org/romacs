@@ -513,7 +513,7 @@ after it."
     (let ((romacs-agent-board--growing t)
           (base (or romacs-agent-board--window-size romacs-agent-board-window-limit)))
       (setq romacs-agent-board--window-size (* 2 (max base 1)))
-      (romacs-agent-board--redraw))))
+      (romacs-agent-board--update))))
 
 ;;; Command hints
 

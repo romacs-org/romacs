@@ -56,6 +56,7 @@ impl Vm {
                 data::Object::Frame(_) => Ok("#<frame initial>".into()),
                 data::Object::Terminal(_) => Ok("#<terminal initial>".into()),
                 data::Object::WindowConfiguration(_) => Ok("#<window-configuration>".into()),
+                data::Object::DocumentEdition(_) => Ok("#<document-edition>".into()),
                 data::Object::Sqlite(h) => Ok(h.describe()),
                 data::Object::Treesit(t) => Ok(crate::treesit::describe(self, t)),
                 // print.c PVEC_FINALIZER.

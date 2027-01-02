@@ -15,9 +15,7 @@ mod referrers;
 pub(crate) mod suffixes;
 
 use names::with_buffer_key;
-pub(crate) use names::{
-    buffer_name_bytes, buffer_name_code, buffer_name_from_view, buffer_name_object, buffer_name_shown,
-};
+pub(crate) use names::BufferName;
 pub(crate) use plan::{PropertyEdit, PropertyPlan};
 pub(crate) use referrers::Referrers;
 
@@ -39,10 +37,6 @@ impl Vm {
     pub(crate) fn file_name_bytes(&self, value: Value) -> Option<Vec<u8>> {
         Some(self.str_view(value)?.external_bytes().into_owned())
     }
-    /// The Lisp string of the buffer name NAME.
-    pub(crate) fn buffer_name_value(&mut self, name: &str) -> Value {
-        self.allocate_object(buffer_name_object(name))
-    }
     /// buffer-name: the one string BUFFER keeps as its name, as GNU's
     /// BVAR (name) is, or nil once killed. It is made when the buffer holds
     /// none, or holds one that no longer spells the name: another buffer's,
@@ -50,23 +44,23 @@ impl Vm {
     pub(crate) fn buffer_name_of(&mut self, buffer: Value) -> Result<Value> {
         let index = buffer.object_index()?;
         let (name, kept) = match self.object(buffer)? {
-            Object::Buffer(b) => (b.state.name.as_deref(), b.per_buffer.name_string()),
-            Object::ByteBuffer(b) => (b.state.name.as_deref(), b.per_buffer.name_string()),
+            Object::Buffer(b) => (b.state.name.as_ref(), b.per_buffer.name_string()),
+            Object::ByteBuffer(b) => (b.state.name.as_ref(), b.per_buffer.name_string()),
             _ => return Err("buffer required".into()),
         };
         let Some(name) = name else { return Ok(Value::NIL) };
-        if let Some(kept) = kept && self.str_view(kept).is_some_and(|view| view.bytes == &*buffer_name_bytes(name)) {
+        if let Some(kept) = kept && self.str_view(kept).is_some_and(|view| name.spells(view)) {
             return Ok(kept);
         }
-        let name = name.to_owned();
-        let made = self.buffer_name_value(&name);
+        let object = name.object();
+        let made = self.allocate_object(object);
         if let Some(store) = self.objects.per_buffer_mut(index) { store.set_name_string(made); }
         Ok(made)
     }
-    /// The model's name for the Lisp string VALUE, or None for another
+    /// The buffer name the Lisp string VALUE spells, or None for another
     /// object.
-    pub(crate) fn buffer_name_text(&self, value: Value) -> Option<String> {
-        self.str_view(value).map(|view| buffer_name_from_view(&view))
+    pub(crate) fn buffer_name_text(&self, value: Value) -> Option<BufferName> {
+        self.str_view(value).map(BufferName::from_view)
     }
     pub(crate) fn buffer_state(&self, value: Value) -> Result<&bytes::BufferState> {
         Ok(self.text(value)?.state())
@@ -134,16 +128,20 @@ impl Vm {
     }
     /// The slot registering the buffer named NAME (`#:vm2-buffer:NAME`),
     /// None when no buffer was ever named so: a lookup makes nothing.
-    pub(crate) fn buffer_name_slot(&self, name: &str) -> Option<usize> {
+    pub(crate) fn buffer_name_slot(&self, name: &BufferName) -> Option<usize> {
         with_buffer_key(name, |key| self.names.get(key).copied())
     }
     /// The slot registering the buffer named NAME, made if need be.
-    pub(crate) fn buffer_name_slot_made(&mut self, name: &str) -> usize {
+    pub(crate) fn buffer_name_slot_made(&mut self, name: &BufferName) -> usize {
         with_buffer_key(name, |key| self.slot(key))
+    }
+    /// The live buffer whose name is the text NAME, spelt in Rust.
+    pub(crate) fn named_buffer(&self, name: &str) -> Option<Value> {
+        self.find_buffer(&name.into())
     }
     /// The live buffer named NAME. A lookup makes nothing, as GNU's: a name
     /// no buffer ever had has no slot, and answers None.
-    pub(crate) fn named_buffer(&self, name: &str) -> Option<Value> {
+    pub(crate) fn find_buffer(&self, name: &BufferName) -> Option<Value> {
         let slot = self.buffer_name_slot(name)?;
         self.buffer_at(slot)
     }
@@ -155,19 +153,20 @@ impl Vm {
     }
     /// `Fget_buffer_create`: the live buffer named NAME, else a new empty
     /// one so named, and whether it is new; the name is looked up once.
-    pub(crate) fn get_or_make_buffer(&mut self, name: String) -> Result<(Value, bool)> {
+    pub(crate) fn get_or_make_buffer(&mut self, name: BufferName) -> Result<(Value, bool)> {
         if name.is_empty() { return Err("empty buffer name".into()); }
         let slot = self.buffer_name_slot_made(&name);
         if let Some(value) = self.buffer_at(slot) { return Ok((value, false)); }
         Ok((self.register_buffer(Text::empty().into(), name, slot)?, true))
     }
-    pub(crate) fn create_named_buffer(&mut self, name: &str, unique: bool) -> Result<Value> {
-        if let Some(value) = self.named_buffer(name) {
+    pub(crate) fn create_named_buffer(&mut self, name: impl Into<BufferName>, unique: bool) -> Result<Value> {
+        let name = name.into();
+        if let Some(value) = self.find_buffer(&name) {
             if !unique { return Ok(value); }
-            let suffix = self.buffer_suffixes.first_free(name);
-            return self.make_buffer(format!("{name}<{suffix}>"));
+            let suffix = self.buffer_suffixes.first_free(name.key());
+            return self.make_buffer(name.with_suffix(suffix));
         }
-        self.make_buffer(name.to_owned())
+        self.make_buffer(name)
     }
     /// A registry slot can be withdrawn independently of buffer lifetime.
     /// Track its live owner at the same boundary as the value cell.
@@ -179,7 +178,7 @@ impl Vm {
         }
     }
     /// A new empty buffer named NAME, which no live buffer has.
-    fn make_buffer(&mut self, name: String) -> Result<Value> {
+    fn make_buffer(&mut self, name: BufferName) -> Result<Value> {
         if name.is_empty() { return Err("empty buffer name".into()); }
         let slot = self.buffer_name_slot_made(&name);
         self.register_buffer(Text::empty().into(), name, slot)
@@ -188,8 +187,8 @@ impl Vm {
     /// buffer has, registered at SLOT (`buffer_name_slot_made`): standard
     /// case tables, the current buffer's directory, at the end of the
     /// buffer list.
-    pub(crate) fn register_buffer(&mut self, mut buffer: crate::annotations::AnnotatedBuffer, name: String, slot: usize) -> Result<Value> {
-        let space = name.starts_with(' ');
+    pub(crate) fn register_buffer(&mut self, mut buffer: crate::annotations::AnnotatedBuffer, name: BufferName, slot: usize) -> Result<Value> {
+        let space = name.is_hidden();
         buffer.state.name = Some(name);
         buffer.state.name_slot = Some(slot);
         buffer.case_tables = crate::prim::Leaf::new(self).standard_case_roots().map_err(|fault| {
@@ -227,13 +226,13 @@ impl Vm {
     /// place in the buffer list.
     /// BUFFER takes NAME; STRING, unless nil, is the string `buffer-name`
     /// then gives (`buffer_name_of`), as `Frename_buffer` keeps its own.
-    pub(crate) fn rename_buffer_model(&mut self, buffer: Value, name: &str, string: Value) -> Result<()> {
+    pub(crate) fn rename_buffer_model(&mut self, buffer: Value, name: BufferName, string: Value) -> Result<()> {
         let old = self.buffer_state(buffer)?.name.clone().ok_or("buffer has no name")?;
         let old_slot = self.buffer_name_slot_made(&old);
         if self.var(old_slot) == buffer { self.set_var(old_slot, Value::UNBOUND); }
-        let slot = self.buffer_name_slot_made(name);
+        let slot = self.buffer_name_slot_made(&name);
         let state = self.buffer_state_mut(buffer)?;
-        state.name = Some(name.to_owned());
+        state.name = Some(name);
         state.name_slot = Some(slot);
         self.set_var(slot, buffer);
         if string != Value::NIL && let Some(store) = self.objects.per_buffer_mut(buffer.object_index()?) {
@@ -263,7 +262,7 @@ impl Vm {
             candidate != buffer
                 && (!show || matches!(self.object_if(candidate), Some(Object::Buffer(_))))
                 && self.buffer_state_if(candidate).is_some_and(|state| {
-                    state.live && state.name.as_deref().is_some_and(|n| !n.starts_with(' '))
+                    state.live && state.name.as_ref().is_some_and(|name| !name.is_hidden())
                 })
                 && self.minibuffer_window_buffer() != Some(candidate)
         });

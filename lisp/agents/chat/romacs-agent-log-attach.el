@@ -30,6 +30,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-attach)
+(require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-images)
 (require 'romacs-agent-log-core)
 
@@ -40,7 +41,8 @@
     (current-buffer)))
 
 (romacs-attach-define-consumer 'agent-chat
-  :display "The chat" :rules '(("\\`image/" image) ("" path)))
+  :display "The chat" :rules '(("\\`image/" image) ("" path))
+  :glyph #'romacs-agent-glyph)
 
 (defvar-local romacs-agent-log-attach--overlay nil
   "The overlay that shows the tray at the composer's start.")

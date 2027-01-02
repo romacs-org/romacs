@@ -445,9 +445,7 @@ what decides where an instance keeps each slot."
   "Heads of the top-level definitions that carry a docstring.")
 
 (defun romacs-lint--docstring (form)
-  "Top-level FORM's docstring, or nil: a function's, a variable's, a face's,
-a group's, a keymap's, a mode's or a structure's.  A function whose body
-is one string returns it, and has none (but an inline one's is its doc)."
+  "Top-level FORM's docstring, or nil.  A lone defun string is its result."
   (let ((doc (pcase (car-safe form)
                ((or 'defun 'defmacro 'defsubst 'cl-defun 'cl-defmacro)
                 (and (nthcdr 4 form) (nth 3 form)))
@@ -472,7 +470,7 @@ file loads) needs no second docstring."
     (and (symbolp name) name
          (not (and (memq (car form) '(defvar defvar-local)) (null (cddr form))))
          (or (not (string-search "--" (symbol-name name))) (romacs-lint-modules-command-p form))
-         (not (romacs-lint--docstring form))
+         (not (or (romacs-lint--docstring form) (romacs-lint-modules-operations form)))
          (not (and variable (get name 'variable-documentation)))
          name)))
 
@@ -665,8 +663,11 @@ functions and own definitions."
 
 (defun romacs-lint--source-findings (forms text root file special)
   "Check FILE's unexpanded FORMS and TEXT under ROOT with SPECIAL variables."
-  (let ((flat (romacs-lint-modules-flatten forms)))
-    (append (romacs-lint-modules-source-findings forms)
+  (let ((flat (romacs-lint-modules-flatten forms)) issues)
+    (romacs-lint-modules-check-operations
+     flat text (lambda (line rule level _name message)
+                 (push (list line (intern level) (format "[%s] %s" rule message)) issues)))
+    (append (romacs-lint-modules-source-findings forms) issues
             (romacs-lint-own-stubs flat text root file)
             (romacs-lint-reach-findings flat)
             (romacs-lint-match-findings flat)
@@ -706,8 +707,9 @@ revision its struct layouts are held to."
                    for untrue = (romacs-lint--declaration function library arglist root)
                    when untrue collect (list line 'error untrue))
           (and base (romacs-lint--layout-changes (car (romacs-lint-read base)) forms))
+          (romacs-lint-modules-findings file forms root)
           (and (romacs-lint-modules-own-file-p file root)
-               (append (romacs-lint--undocumented-findings forms text) (romacs-lint-modules-findings file forms root)
+               (append (romacs-lint--undocumented-findings forms text)
                        (romacs-lint-own-findings forms text root file)))
           (unless (equal cookie "nil")
             (cl-loop for (line . form) in forms
