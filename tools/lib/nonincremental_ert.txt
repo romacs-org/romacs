@@ -9,3 +9,4 @@ test/romacs/lisp/elec-pair-forward-tests.el elec-pair-forward-mismatch-cost  # i
 test/romacs/lisp/perf-org-native-lists-tests.el perf-org-native-list-lookup-stays-cheap  # instruction ratio across list depths
 test/romacs/lisp/perf-org-native-lists-tests.el perf-org-native-odd-lists-cost-what-they-hold  # instruction ratio as a text doubles
 test/romacs/lisp/perf-org-native-lists-tests.el perf-org-native-open-citations-cost-what-they-hold  # instruction ratio as a tag doubles
+test/romacs/lisp/cl-seq-tests.el cl-seq-nsubstitute-from-end-scales-linearly  # instruction ratio across list lengths
