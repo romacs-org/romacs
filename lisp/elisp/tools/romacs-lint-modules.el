@@ -22,6 +22,8 @@
   (require 'romacs-lint-loops (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-read.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-read (and file (file-exists-p file) file)))
+(let ((file (and load-file-name (expand-file-name "romacs-lint-walk.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-walk (and file (file-exists-p file) file)))
 
 ;;;; Reading
 
@@ -262,6 +264,20 @@ SNAPSHOT holds commands visible before a trusted load."
           (funcall emit "accessor-command" "warning" fn
                    (format "Generated function `%s' shadows an editor command. Rename the slot or change the generating struct option (:conc-name, :constructor, :predicate or :copier)." fn)))))))
 
+(defun romacs-lint-modules--dependency (feature dirs seen)
+  "Read FEATURE from DIRS unless SEEN already records its path."
+  (when-let* ((name (symbol-name feature))
+              ((string-match-p (rx bos (+ (any alnum "_+-")) eos) name))
+              (path (locate-file (concat name ".el") dirs '("") #'file-regular-p))
+              ((not (gethash path seen))))
+    (puthash path t seen)
+    (ignore-errors
+      (let ((coding-system-for-read 'utf-8))
+        (with-temp-buffer
+          (insert-file-contents path)
+          (let ((dep (romacs-lint-modules-source (cons path (buffer-string)))))
+            (unless (nth 2 dep) dep)))))))
+
 (defun romacs-lint-modules-dependencies (files)
   "Read direct literal requires of absolute FILES as data, once per path.
 Search siblings and local Lisp directories. Never visit, load or expand."
@@ -274,22 +290,10 @@ Search siblings and local Lisp directories. Never visit, load or expand."
       (when (and (car file) (file-name-absolute-p (car file)))
         (let ((dirs (cons (file-name-directory (car file)) paths)))
           (dolist (entry (nth 3 file))
-            (when-let* ((feature (car (romacs-lint-modules--features 'require (cdr entry))))
-                        (name (symbol-name feature))
-                        ((string-match-p (rx bos (+ (any alnum "_+-")) eos) name))
-                        (path (locate-file (concat name ".el") dirs '("") #'file-regular-p))
-                        ((not (gethash path seen))))
-              (puthash path t seen)
-              (when-let* ((dep (ignore-errors
-                                 (let ((coding-system-for-read 'utf-8))
-                                   (with-temp-buffer
-                                     (insert-file-contents path)
-                                     (romacs-lint-modules-source (cons path (buffer-string))))))))
-                (unless (nth 2 dep) (push dep found))))))))
+            (dolist (feature (romacs-lint-modules--features 'require (cdr entry)))
+              (when-let* ((dep (romacs-lint-modules--dependency feature dirs seen)))
+                (push dep found)))))))
     (nreverse found)))
-
-(defvar romacs-lint--unexpanded)
-(declare-function romacs-lint--walk "romacs-lint" (form env known special emit))
 
 (defun romacs-lint-modules-events (form own &optional special)
   "Collect events for FORM with SPECIAL variables, macros in OWN opaque."
@@ -358,77 +362,6 @@ Before applying edits check buffer liveness and modification tick.")))))
     (romacs-lint-modules-catalog (append files (romacs-lint-modules-dependencies files))
                                  (romacs-lint-modules-commands))))
 
-(defun romacs-lint-modules-guards (condition &optional negated env)
-  "What CONDITION being true establishes: (function . F) for (fboundp \\='F),
-(variable . V) for (boundp \\='V).  With NEGATED, what its being false does.
-ENV distinguishes a local main-thread binding from the runtime flag."
-  (pcase condition
-    (`(,(or 'not 'null) ,inner) (romacs-lint-modules-guards inner (not negated) env))
-    (`(,(or 'fboundp 'functionp) (,(or 'quote 'function) ,(and name (pred symbolp))))
-     (unless negated (list (cons 'function name))))
-    ;; VM2-THREAD1 keeps main-thread bound to nil for fallback branches.
-    ((or (and 'main-thread (guard (not (assq 'main-thread env)))) `(featurep 'threads))
-     (unless negated
-       (mapcar (lambda (fn) (cons 'function fn))
-               '(make-thread thread-join current-thread thread-live-p))))
-    (`(boundp (quote ,(and name (pred symbolp))))
-     (unless negated (list (cons 'variable name))))
-    ((or `(process-buffer ,proc) `(buffer-live-p (process-buffer ,proc)))
-     (and romacs-lint--unexpanded (not negated) (symbolp proc) (list (cons 'process-buffer proc))))
-    ;; All of an `and' hold when it is true, none of an `or' when it is false.
-    (`(,(and head (or 'and 'or)) . ,conditions)
-     (and (eq (eq head 'or) (and negated t)) (proper-list-p conditions)
-          (mapcan (lambda (each) (romacs-lint-modules-guards each negated env)) conditions)))))
-(declare-function romacs-lint--bind "romacs-lint" (name used env special emit))
-
-(defun romacs-lint-modules-shadow (name facts)
-  "Drop FACTS about the process hidden by binding NAME."
-  (if (and facts romacs-lint--unexpanded)
-      (remove (cons 'process-buffer name) facts)
-    facts))
-
-(defun romacs-lint-modules-walk-conditional (form env known special emit)
-  "Walk conditional bindings in FORM, keeping successful tests off the else path."
-  (let ((bindings (cadr form)) (success known) (body (cddr form)))
-    (when (proper-list-p bindings)
-      (when (and (memq (car form) '(if-let when-let))
-                 (<= (length bindings) 2) (not (listp (car bindings))))
-        (setq bindings (list bindings)))
-      (dolist (binding bindings)
-        (let* ((pair (and (consp binding) (cdr binding)))
-               (test (cond (pair (cadr binding)) ((consp binding) (car binding)) (t binding))))
-          (romacs-lint--walk test env success special emit)
-          (setq success (append (romacs-lint-modules-guards test nil env) success))
-          (when pair
-            (setq env (romacs-lint--bind (car binding) t env special emit))
-            (setq known (romacs-lint-modules-shadow (car binding) known)
-                  success (romacs-lint-modules-shadow (car binding) success)))))
-      (if (memq (car form) '(if-let if-let*))
-          (progn
-            (romacs-lint--walk (car body) env success special emit)
-            (dolist (term (cdr body)) (romacs-lint--walk term env known special emit)))
-        (dolist (term body) (romacs-lint--walk term env success special emit))))))
-
-(defun romacs-lint-modules-walk-macro (form env known special emit)
-  "Walk recognized draft FORM without expansion.  Return non-nil if handled."
-  (pcase (car form)
-    ('ignore-errors
-     (dolist (term (cdr form)) (romacs-lint--walk term env known special emit))
-     t)
-    ((or 'with-current-buffer 'with-temp-buffer 'save-current-buffer)
-     (funcall emit '(state))
-     (funcall emit (list 'draft-call form known))
-     (dolist (term (cdr form)) (romacs-lint--walk term env known special emit))
-     t)
-    ((or 'when-let* 'if-let* 'and-let* 'when-let 'if-let)
-     (romacs-lint-modules-walk-conditional form env known special emit)
-     t)
-    ((or 'cl-defstruct 'defface 'declare-function 'defcustom 'defvar-local)
-     (funcall emit '(state))
-     (when (and (memq (car form) '(defcustom defvar-local)) (cddr form))
-       (romacs-lint--walk (nth 2 form) env known special emit))
-     t)))
-
 (defun romacs-lint-modules-comment (line lines)
   "The comment directly above LINE, a number, of LINES, a vector of strings."
   (mapconcat #'identity (cl-loop for at downfrom (- line 2) to 0
@@ -450,7 +383,20 @@ Macro bodies are walked as they are written.  Quoted data is no code."
                             append (cdr part))))
       (when (assq 'operation clauses) clauses))))
 
-(declare-function romacs-lint--docstring "romacs-lint" (form))
+(defun romacs-lint--docstring (form)
+  "Top-level FORM's docstring, or nil.  A lone defun string is its result."
+  (let ((doc (pcase (car-safe form)
+               ((or 'defun 'defmacro 'defsubst 'cl-defun 'cl-defmacro)
+                (and (nthcdr 4 form) (nth 3 form)))
+               ;; A leading string is always its docstring, its body then nil.
+               ('define-inline (nth 3 form))
+               ('cl-defgeneric
+                (if (stringp (nth 3 form)) (nth 3 form) (cadr (assq :documentation (nthcdr 3 form)))))
+               ((or 'defvar 'defconst 'defcustom 'defface 'defvar-local 'defgroup) (nth 3 form))
+               ((or 'define-minor-mode 'cl-defstruct) (nth 2 form))
+               ('define-derived-mode (nth 4 form))
+               ('defvar-keymap (plist-get (cddr form) :doc)))))
+    (and (stringp doc) doc)))
 
 (defun romacs-lint-modules-check-operations (entries &optional text emit)
   "Collect ((SUBJECT ACTION) FUNCTION LINE WAIT) claims in ENTRIES.
@@ -657,9 +603,10 @@ hook and map, a structure's accessors).  A `defvar' with no value, a
 
 (defun romacs-lint-modules--features (head form)
   "The features top-level FORM gives to HEAD, `require' or `provide', as
-it loads: at top level, or in a `progn' or an `eval-*-compile'."
+it loads.  Follow unconditional imports in binding bodies, never initializers."
   (pcase form
-    (`(,(or 'progn 'eval-and-compile 'eval-when-compile) . ,body)
+    ((or `(,(or 'progn 'eval-and-compile 'eval-when-compile) . ,body)
+         (and (guard (eq head 'require)) `(,(or 'let 'let*) ,_ . ,body)))
      (and (proper-list-p body) (mapcan (lambda (inner) (romacs-lint-modules--features head inner)) body)))
     (`(,(pred (eq head)) (quote ,(and feature (pred symbolp))) . ,_) (list feature))))
 

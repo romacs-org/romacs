@@ -306,6 +306,37 @@ in a function is not."
                      ("lisp/ui/romacs-e.el" "2 error: requires lisp/ui/romacs-c.el, which closes a require cycle: lisp/ui/romacs-e.el -> lisp/ui/romacs-c.el -> lisp/ui/romacs-d.el -> lisp/ui/romacs-e.el")
                      ("lisp/ui/romacs-f.el"))))))
 
+(ert-deftest romacs-lint-modules-tests-wrapped-requires ()
+  "Only the second direct import closes a cycle.  Keep lexical scopes intact."
+  (let* ((root (file-name-as-directory (make-temp-file "romacs-wrap-" t)))
+         (path "lisp/ui/romacs-a.el")
+         (file (expand-file-name path root))
+         (body "(let ((x (require 'romacs-hidden)))
+                  (require 'romacs-first)
+                  (let* ((y x))
+                    (require 'romacs-b)
+                    '(require 'romacs-hidden)
+                    (defun later () (require 'romacs-hidden))
+                    (lambda () (require 'romacs-hidden))
+                    (when y (require 'romacs-hidden))))")
+         (source (romacs-lint-modules-source (cons file body))))
+    (unwind-protect
+        (progn
+          (romacs-lint-modules-tests--write-tree
+           root `((,path ,body "(provide 'romacs-a)")
+                  ("lisp/ui/romacs-first.el" "(provide 'romacs-first)")
+                  ("lisp/ui/romacs-b.el" "(require 'romacs-a)" "(provide 'romacs-b)")
+                  ("lisp/ui/romacs-hidden.el" "(require 'romacs-a)" "(provide 'romacs-hidden)")))
+          (should (equal (mapcar #'cadr (nth 3 source)) '(let)))
+          (should (equal (mapcar #'romacs-lint-modules-tests--what
+                                 (romacs-lint-modules-findings
+                                  file (car (romacs-lint-read (romacs-lint--file-text file))) root))
+                         '("1 error: requires lisp/ui/romacs-b.el, which closes a require cycle: lisp/ui/romacs-a.el -> lisp/ui/romacs-b.el -> lisp/ui/romacs-a.el")))
+          (should (equal (mapcar (lambda (dep) (file-name-base (car dep)))
+                                 (romacs-lint-modules-dependencies (list source)))
+                         '("romacs-first" "romacs-b"))))
+      (delete-directory root t))))
+
 (ert-deftest romacs-lint-modules-tests-self-require ()
   "A file that requires the feature it provides is a cycle of one, and
 naming its own definitions is no reach upward."
