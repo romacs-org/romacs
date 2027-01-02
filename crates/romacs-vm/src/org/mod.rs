@@ -42,7 +42,7 @@ pub(crate) use fontify::fontify_runs;
 #[cfg(test)]
 pub(crate) use index::{Anchor, OrgSummary};
 #[cfg(test)]
-pub(crate) use objects::{EmphasisKind, LinkKind, ObjectKind, TimestampKind, object_at, parse_objects};
+pub(crate) use objects::{EmphasisKind, LinkKind, ObjectKind, object_at, parse_objects};
 #[cfg(test)]
 pub(crate) use scanner::{element_at, element_chain_at, parse_elements, parse_section};
 

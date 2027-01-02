@@ -372,16 +372,16 @@ impl Vm {
         cons(self, if append { old } else { face }, tail)
     }
 
-    /// `verify_interval_modification`'s hooks: the distinct `modification-hooks`
-    /// values of the characters in RANGE of BUFFER, in order.
+    /// Collect non-nil `modification-hooks` values in order, suppressing
+    /// consecutive duplicates.
     pub(crate) fn modification_hooks_in(&mut self, buffer: Value, range: Range<ByteOffset>) -> Result<Vec<Value>, Fault> {
         if self.textget_nowhere(buffer, &[Key::MODIFICATION_HOOKS]) { return Ok(Vec::new()); }
-        let runs = self.property_runs(buffer, range, &[Key::MODIFICATION_HOOKS]);
+        let keys = self.conses().textget_keys(self.textget_variables().0, &[Key::MODIFICATION_HOOKS]);
         let current = self.buffer_cell();
         self.set_buffer_cell(buffer);
         let mut hooks = Vec::new();
-        let result = runs.iter().try_for_each(|(_, plist)| {
-            let value = self.text_property_in(plist, Key::MODIFICATION_HOOKS)?;
+        let result = self.visit_property_runs(buffer, range, keys.as_deref(), |vm, plist| {
+            let value = vm.text_property_in(plist, Key::MODIFICATION_HOOKS)?;
             if value != Value::NIL && hooks.last() != Some(&value) { hooks.push(value); }
             Ok(())
         });
@@ -520,37 +520,6 @@ impl Vm {
         Place::at(runs, &self.store_pool, at).pairs()
     }
 
-    /// The property runs of BUFFER over RANGE as `text_property_in` sees
-    /// PROPERTIES: each run's start and its characters' values of the keys
-    /// that textget reads for them, so a run ends only where one could change.
-    pub(crate) fn property_runs(
-        &self,
-        buffer: Value,
-        range: Range<ByteOffset>,
-        properties: &[Key],
-    ) -> Vec<(ByteOffset, Vec<(Key, Value)>)> {
-        let keys = self.conses().textget_keys(self.textget_variables().0, properties);
-        let Some(runs) = self.object_prop_runs(buffer) else { return Vec::new() };
-        let pool = &self.store_pool;
-        match &keys {
-            Some(keys) => {
-                let mut out = Vec::new();
-                let mut at = range.start.0;
-                while at < range.end.0 {
-                    let place = Place::at(Some(runs), pool, ByteOffset(at));
-                    let pairs = keys.iter().filter_map(|&k| place.property(k).map(|v| (k, v))).collect();
-                    out.push((ByteOffset(at), pairs));
-                    at = key_boundary(runs, romacs_store::Dir::Forward, ByteOffset(at), range.end, Some(keys)).0;
-                }
-                out
-            }
-            None => runs
-                .iter(range.start.0..range.end.0)
-                .map(|(r, set)| (ByteOffset(r.start), Place::store(Some(set), pool).pairs()))
-                .collect(),
-        }
-    }
-
     /// Whether textget reads nil for each of PROPERTIES at every character
     /// of BUFFER: the text has none of them, nor `category`, nor one of
     /// their aliases, and no default gives one.  One look at the text's
@@ -623,6 +592,25 @@ impl Vm {
             && conses.visit_text_aliases(aliases, Key::INHIBIT_READ_ONLY, |_| None).is_ok()
     }
 
+    /// Visit each run of the deciding keys, or every physical run when
+    /// malformed aliases prevent narrowing the lookup.
+    fn visit_property_runs(
+        &mut self,
+        object: Value,
+        range: Range<ByteOffset>,
+        keys: Option<&[Key]>,
+        mut visit: impl FnMut(&mut Self, &[(Key, Value)]) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
+        let mut at = range.start;
+        let mut plist = Vec::new();
+        while let Some(next) = self.next_property_run(object, at, range.end, keys, &mut plist) {
+            visit(self, &plist)?;
+            if next >= range.end { break; }
+            at = next;
+        }
+        Ok(())
+    }
+
     /// Populate PLIST with the deciding properties at AT and return the next
     /// run boundary within END, or None when no run exists at AT.
     fn next_property_run(
@@ -636,11 +624,15 @@ impl Vm {
         let runs = self.object_prop_runs(object)?;
         plist.clear();
         if let Some(keys) = keys {
+            if at >= end { return None; }
             let place = Place::at(Some(runs), &self.store_pool, at);
             plist.extend(keys.iter().filter_map(|&k| place.property(k).map(|v| (k, v))));
             Some(key_boundary(runs, romacs_store::Dir::Forward, at, end, Some(keys)))
         } else {
             let (set, run) = runs.at(at.0)?;
+            // Like `Runs::iter`, an empty range meets a physical run only
+            // when it starts strictly inside that run.
+            if run.start >= end.0 { return None; }
             plist.extend(Place::store(Some(set), &self.store_pool).iter());
             Some(ByteOffset(run.end.min(end.0)))
         }
@@ -667,37 +659,6 @@ impl Vm {
         }
         if matches!(policy, EditInhibit::None { buffer_read_only: true }) && !express {
             return Err(self.text_property_signal("buffer-read-only", &[object]));
-        }
-        Ok(())
-    }
-
-    fn check_text_edit_runs(
-        &mut self,
-        object: Value,
-        range: Range<ByteOffset>,
-        policy: EditInhibit,
-    ) -> Result<(), Fault> {
-        let keys = self.conses().textget_keys(self.textget_variables().0, &[Key::READ_ONLY, Key::INHIBIT_READ_ONLY]);
-        if keys.is_none() && range.start >= range.end {
-            // Preserve `Runs::iter`'s containing-run yield when `range.start`
-            // lies strictly inside a physical run (`run.start < range.end`).
-            let plist = self.object_prop_runs(object)
-                .and_then(|runs| runs.at(range.start.0))
-                .filter(|(_, run)| run.start < range.end.0)
-                .map(|(set, _)| Place::store(Some(set), &self.store_pool).pairs());
-            if let Some(plist) = plist {
-                self.check_text_edit_run(object, &plist, policy)?;
-            }
-            return Ok(());
-        }
-        let mut at = range.start;
-        let mut plist = Vec::new();
-        while at < range.end {
-            let Some(next) = self.next_property_run(object, at, range.end, keys.as_deref(), &mut plist) else {
-                break;
-            };
-            self.check_text_edit_run(object, &plist, policy)?;
-            at = next;
         }
         Ok(())
     }
@@ -737,7 +698,10 @@ impl Vm {
                 return Err(self.text_property_signal("buffer-read-only", &[object]));
             }
         }
-        self.check_text_edit_runs(object, range, policy)
+        let keys = self.conses().textget_keys(self.textget_variables().0, &[Key::READ_ONLY, Key::INHIBIT_READ_ONLY]);
+        self.visit_property_runs(object, range, keys.as_deref(), |vm, plist| {
+            vm.check_text_edit_run(object, plist, policy)
+        })
     }
 }
 
@@ -754,6 +718,50 @@ mod tests {
 
     fn eval_str(vm: &mut Vm, src: &str) -> String {
         vm.eval_source(src).unwrap().display().unwrap()
+    }
+
+    #[test]
+    fn modification_hooks_check_empty_range_inside_run_with_circular_aliases() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 1 5 'face 'bold)
+                (let ((c (list 'alias-a)))
+                  (setcdr c c)
+                  (let ((char-property-alias-alist (list (cons 'modification-hooks c))))
+                    (list
+                      (condition-case e (romacs--line-events-check [2 2 2] 0 t) (circular-list (car e)))
+                      (romacs--line-events-check [1 1 1] 0 t)))))"#),
+            "(circular-list nil)"
+        );
+    }
+
+    #[test]
+    fn modification_hooks_deduplicate_only_consecutive_values() {
+        use super::ByteOffset;
+
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.eval_source(r#"(save-current-buffer
+            (setq char-property-alias-alist '((modification-hooks hook-alias)))
+            (set-buffer (get-buffer-create "*hooks*"))
+            (insert "abcd")
+            (let ((hooks (list 'ignore)))
+              (put-text-property 1 2 'modification-hooks hooks)
+              (put 'hook-cat 'modification-hooks hooks)
+              (put-text-property 2 3 'category 'hook-cat)
+              (put-text-property 4 5 'hook-alias hooks))
+            (set (make-local-variable 'default-text-properties) '(modification-hooks (fallback))))"#).unwrap();
+        let current = vm.buffer_cell();
+        let target = vm.named_buffer("*hooks*").unwrap();
+        let Ok(hooks) = vm.modification_hooks_in(target, ByteOffset(0)..ByteOffset(4)) else {
+            panic!("hook lookup failed");
+        };
+        assert_eq!(vm.buffer_cell(), current);
+        let list = vm.list_value(&hooks);
+        assert_eq!(vm.display(list).unwrap(), "((ignore) (fallback) (ignore))");
     }
 
     #[test]
