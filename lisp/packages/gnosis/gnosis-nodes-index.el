@@ -369,6 +369,14 @@ OWNERS is as for `gnosis-nodes--settle-ids'.  Return its problems."
 A transaction must not look at files, since that can let another turn run."
   `(,(gnosis-nodes--file-key file nil) ,(gnosis-nodes--mtime file) . ,info))
 
+(defun gnosis-nodes--id-owners (info)
+  "Return the (ID FILE) index rows of the notes that have an ID in INFO.
+Settling INFO alone asks for no other owner.  Look after its old rows are
+reconciled, since that can move a journal's rows out of the notes."
+  (gnosis-sqlite-select-batch
+   (gnosis--ensure-db) "SELECT id, file FROM nodes WHERE id IN (%s)"
+   (delete-dups (gnosis-nodes--info-ids info))))
+
 (defun gnosis-nodes--update-file (file &optional journal buffer)
   "Replace the index of FILE atomically, preserving incoming links.
 If JOURNAL is non-nil, index journal entries instead of regular nodes.
@@ -386,7 +394,7 @@ Say which IDs of a note stay out because another note has them."
                      (gnosis-sqlite-with-transaction (gnosis--ensure-db)
                        (gnosis-nodes--delete-file path info)
                        (gnosis-nodes--insert-settled
-                        (list parsed) (gnosis-nodes-select '[id file] 'nodes) t))))
+                        (list parsed) (gnosis-nodes--id-owners info) t))))
           (message "Gnosis: %s" (gnosis-nodes--problems-text problems)))))))
 
 (defun gnosis-nodes-update-file (&optional file index-only)

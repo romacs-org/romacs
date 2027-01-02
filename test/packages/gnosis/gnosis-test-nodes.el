@@ -238,6 +238,121 @@ Content with [[id:other-node][a link]].
         (should (equal "2026-12-30" (gnosis-get 'title 'journal '(= id "day"))))
         (should (equal "Replacement" (gnosis-get 'title 'nodes '(= id "node"))))))))
 
+;;; ---- Group 2: Owners of a saved note's IDs ----
+
+(defmacro gnosis-test-nodes--with-vault (&rest body)
+  "Run BODY with an empty vault and its journal in a temporary database."
+  (declare (indent 0) (debug t))
+  `(gnosis-test-with-db
+     (let ((gnosis-nodes-dir gnosis-dir)
+           (gnosis-journal-dir (expand-file-name "journal/" gnosis-dir))
+           (gnosis-journal-file "journal.org"))
+       (make-directory gnosis-journal-dir)
+       ,@body)))
+
+(defun gnosis-test-nodes--note (root &rest ids)
+  "Return the text of a note with ID ROOT and a heading for each of IDS."
+  (concat (format ":PROPERTIES:\n:ID: %s\n:END:\n#+title: %s\n" root root)
+          (mapconcat (lambda (id)
+                       (format "* %s\n:PROPERTIES:\n:ID: %s\n:END:\n" id id))
+                     ids)))
+
+(defun gnosis-test-nodes--save (name content)
+  "Write CONTENT to note NAME and index it.
+Return how many (ID FILE) rows each query that found any decoded."
+  (let ((decode (symbol-function 'gnosis-sqlite--decode-rows)) reads)
+    (gnosis-test-nodes--create-file gnosis-nodes-dir name content)
+    (cl-letf (((symbol-function 'gnosis-sqlite--decode-rows)
+               (lambda (rows)
+                 (let ((decoded (funcall decode rows)))
+                   (pcase (car decoded)
+                     (`(,_ ,(and (pred stringp) (pred (string-suffix-p ".org"))))
+                      (push (length decoded) reads)))
+                   decoded))))
+      (gnosis-nodes-update-file (expand-file-name name gnosis-nodes-dir)))
+    (nreverse reads)))
+
+(defun gnosis-test-nodes--owners (&optional where)
+  "Return the (ID FILE) rows of the notes, or those WHERE selects, by ID."
+  (gnosis-sqlite-select
+   gnosis-db (format "SELECT id, file FROM nodes %s ORDER BY id" (or where ""))))
+
+(ert-deftest gnosis-test-nodes-save-reads-only-its-own-owners ()
+  "A save decodes an owner for each ID of the note, however large the vault."
+  (dolist (size '(5 200))
+    (gnosis-test-nodes--with-vault
+      (gnosis-nodes--add-rows
+       'nodes (cl-loop for i below size
+                       collect (vector (format "old-%d" i) (format "old-%d.org" i)
+                                       "Old" 0 nil "0" "hash")))
+      (make-directory (expand-file-name "sub" gnosis-nodes-dir))
+      (let ((note (gnosis-test-nodes--note "root" "one" "two"))
+            (others (gnosis-test-nodes--owners)))
+        (should-not (gnosis-test-nodes--save "sub/note.org" note))
+        (should (equal '(3) (gnosis-test-nodes--save "sub/note.org" note)))
+        ;; Without an ID there is nothing to look up, and the old rows go.
+        (should-not (gnosis-test-nodes--save "sub/note.org" "#+title: Root\n* One\n"))
+        (should (equal others (gnosis-test-nodes--owners)))))))
+
+(ert-deftest gnosis-test-nodes-save-leaves-taken-ids-in-every-batch ()
+  "IDs of another note stay there, whichever batch of the lookup has them."
+  (gnosis-test-nodes--with-vault
+    (let* ((gnosis-sqlite--max-vars 7)
+           (own (cl-loop for i below 14 collect (format "own-%02d" i)))
+           (note (concat (apply #'gnosis-test-nodes--note "root" "taken"
+                                (append own '("own-03" "πάρθηκε")))
+                         "[[id:away]]\n"))
+           (other (gnosis-test-nodes--note "other" "taken" "πάρθηκε"))
+           said)
+      (gnosis-test-nodes--save "other.org" other)
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (when format (push (apply #'format format args) said)))))
+        (gnosis-test-nodes--save "note.org" note)
+        (should (equal '(7 7 3) (gnosis-test-nodes--save "note.org" note))))
+      (dolist (id '("taken" "πάρθηκε"))
+        (should (string-search (format "ID %s is already in other.org" id) (car said))))
+      (should (equal (mapcar (lambda (id) (list id "note.org")) (append own '("root")))
+                     (gnosis-test-nodes--owners "WHERE file = '\"note.org\"'")))
+      (should (= 3 (length (gnosis-test-nodes--owners "WHERE file = '\"other.org\"'"))))
+      ;; The link under the other note's heading is not this note's to make.
+      (should-not (gnosis-select '* 'node-links '(= dest "away")))
+      ;; Once the other note lets go, the next save takes them.
+      (gnosis-test-nodes--save "other.org" (gnosis-test-nodes--note "other"))
+      (gnosis-test-nodes--save "note.org" note)
+      (should (= 17 (length (gnosis-test-nodes--owners "WHERE file = '\"note.org\"'")))))))
+
+(ert-deftest gnosis-test-nodes-save-keeps-first-indexed-alias ()
+  "Of two indexed names now one file, the first by name owns what is saved.
+So it does for a name the index does not have."
+  (dolist (link '(make-symbolic-link add-name-to-file))
+    (pcase-dolist (`(,replaced ,target ,saved)
+                   '(("a.org" "z.org" "z.org") ("z.org" "a.org" "z.org")
+                     ("m.org" "a.org" "m.org")))
+      (ert-info ((format "%s %s to %s" link replaced target))
+        (gnosis-test-nodes--with-vault
+          (gnosis-test-nodes--save "a.org" (gnosis-test-nodes--note "a"))
+          (gnosis-test-nodes--save "z.org" (gnosis-test-nodes--note "z"))
+          (let ((name (expand-file-name replaced gnosis-nodes-dir)))
+            (when (file-exists-p name) (delete-file name))
+            (funcall link (expand-file-name target gnosis-nodes-dir) name))
+          (gnosis-test-nodes--save saved (gnosis-test-nodes--note "a" "new" "z"))
+          (should (equal '(("a" "a.org") ("new" "a.org") ("z" "z.org"))
+                         (gnosis-test-nodes--owners))))))))
+
+(ert-deftest gnosis-test-nodes-save-takes-id-its-journal-namesake-had ()
+  "Saving a note moves its journal namesake's rows before it looks for owners."
+  (gnosis-test-nodes--with-vault
+    (gnosis-test-nodes--create-file
+     gnosis-journal-dir "journal.org" (gnosis-test-nodes--note "day" "shared"))
+    (gnosis--insert-into
+     'nodes '(["shared" "journal/journal.org" "Shared" 1 nil "0" "hash"]))
+    (gnosis-test-nodes--save "journal.org" (gnosis-test-nodes--note "root" "shared"))
+    (should (equal '(("root" "journal.org") ("shared" "journal.org"))
+                   (gnosis-test-nodes--owners)))
+    (should (equal '("day" "shared")
+                   (sort (gnosis-select 'id 'journal nil t) #'string<)))))
+
 (provide 'gnosis-test-nodes)
 
 ;;; gnosis-test-nodes.el ends here
