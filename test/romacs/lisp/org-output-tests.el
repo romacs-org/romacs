@@ -3,6 +3,7 @@
 (require 'ert)
 (require 'documents) ; Tangling invokes the DocView link store function.
 (require 'ob-emacs-lisp)
+(require 'ob-java)
 (require 'ob-latex)
 (require 'ob-lilypond)
 (require 'ox-html)
@@ -300,6 +301,37 @@
       (org-output-tests-wait)
       (should (equal (caar org-export-stack-contents) (expand-file-name "paper.ics")))
       (should (string-search "BEGIN:VCALENDAR" (org-output-tests-get "paper.ics"))))))
+
+(ert-deftest org-output-custom-publisher-remembers-its-final-page ()
+  (org-output-tests-with
+    (make-directory "src")
+    (let ((org-publish-project-alist
+           '(("pages" :base-directory "src" :publishing-directory "out"
+              :publishing-function org-output-tests-publish))))
+      (cl-letf (((symbol-function 'org-output-tests-publish)
+                 (lambda (plist file dir)
+                   (let ((page (org-md-publish-to-md plist file dir)))
+                     (write-region "footer" nil page t 'silent)
+                     page))))
+        (dotimes (i 2)
+          (org-output-tests-put "src/a.org" (format "* Draft %d\n" i))
+          (org-publish "pages" t))
+        (should (string-match-p "Draft 1" (org-output-tests-get "out/a.md")))
+        (should-not (org-output-tests-kept))))))
+
+(ert-deftest org-output-java-keeps-source-in-block-directory ()
+  (org-output-tests-with
+    (make-directory "src")
+    (org-output-tests-put "src/Foo.java" "manual")
+    (insert "#+begin_src java :dir src :classname Foo :results output\n"
+            "public class Foo { public static void main(String[] args) {} }\n#+end_src\n")
+    (goto-char (point-min))
+    (search-forward "begin_src")
+    (let ((org-confirm-babel-evaluate nil)
+          (org-babel-java-compiler "true") (org-babel-java-command "true"))
+      (org-babel-execute-src-block))
+    (should (string-search "public class Foo" (org-output-tests-get "src/Foo.java")))
+    (should (equal '("manual") (org-output-tests-kept)))))
 
 (ert-deftest org-output-republishes-postprocessed-pages-without-copies ()
   (org-output-tests-with
