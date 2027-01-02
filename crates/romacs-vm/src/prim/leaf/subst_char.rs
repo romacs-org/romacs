@@ -483,7 +483,7 @@ mod tests {
             crate::text_access::TextRef::Unibyte(_) => panic!("expected multibyte buffer"),
         };
         assert!(after > before, "subst-char-in-region must record edit via Text::ts_record");
-        assert_eq!(vm.eval_source("(buffer-string)")?, vm.alloc_string("=nt a; =nt b;"));
+        assert!(vm.eval_source(r#"(string= (buffer-string) "=nt a; =nt b;")"#)?.is_t());
         Ok(())
     }
 }
