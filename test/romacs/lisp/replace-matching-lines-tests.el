@@ -175,6 +175,25 @@
              (goto-char (point-max)) (yank) (search-backward "foo") (insert "?")
              (should (equal (funcall text) written)))))))))
 
+(ert-deftest occur-edit-replacement-by-a-copied-row-is-text ()
+  (dolist (free '("x" "x\ny"))
+    (with-temp-buffer
+      (insert "foo a\nfoo b\n")
+      (occur-tests--edit
+       (current-buffer) "foo"
+       (lambda (src)
+         (forward-line)
+         (let ((copy (buffer-substring (point) (pos-eol)))
+               (text (lambda () (with-current-buffer src (buffer-string)))))
+           (forward-line) (search-forward ":")
+           (replace-region-contents (point) (1+ (point)) copy 0)
+           (should (equal (funcall text) "foo a\n      1:foo aoo b\n"))
+           ;; Lines past the last row are no rows, nor is what replaces them.
+           (goto-char (point-max)) (save-excursion (insert free))
+           (replace-region-contents (point) (point-max) copy 0)
+           (goto-char (point-max)) (insert "?")
+           (should (equal (funcall text) "foo a\n      1:foo aoo b\n"))))))))
+
 (ert-deftest occur-edit-protected-text-refuses-the-whole-change ()
   (with-temp-buffer
     (insert "foo abc\n")
