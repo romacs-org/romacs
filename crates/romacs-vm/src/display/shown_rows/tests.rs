@@ -210,7 +210,9 @@ fn element_walk_advances_one_byte_per_native_octet() {
         panic!("expected the initial text buffer");
     };
     let piece = romacs_store::Piece::from_raw(vec![b'A', 0xff, 0xe9, b'B'], false);
-    own.text = crate::text::Text::from_piece(&piece);
+    own.text = crate::text::Text::from_store(romacs_store::Buffer::new(&piece, false));
+    assert!(!own.text.store_text().is_multibyte());
+    assert_eq!(own.text.len_bytes(), 4);
     let elements = crate::prim::Leaf::new(&mut vm)
         .window_shown_elements(window, 1, 5, None, 10)
         .unwrap_or_else(|_| panic!("native element walk refused"));

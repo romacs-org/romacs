@@ -303,12 +303,14 @@ impl Vm {
         Ok(shown)
     }
 
-    /// Keep WALK for its window's next question, under the key it holds,
-    /// while that window is redisplayed.
-    pub(super) fn keep_walk(&mut self, window: Value, walk: Walk) -> Result<()> {
+    /// Return whether redisplay retained this keyed walk for the next question.
+    pub(super) fn keep_walk(&mut self, window: Value, walk: Walk) -> Result<bool> {
         let id = self.window(window)?.id;
-        if walk.key.is_some() && self.display_state.converting(id) { self.display_state.walks.insert(id, walk); }
-        Ok(())
+        if walk.key.is_none() || !self.display_state.converting(id) {
+            return Ok(false);
+        }
+        self.display_state.walks.insert(id, walk);
+        Ok(true)
     }
 
     /// WINDOW's rows over buffer bytes SHOWN converted in TABLE's faces.

@@ -559,7 +559,8 @@ impl TextBody {
 #[test]
 fn native_octet_columns_advance_one_source_byte() {
     let piece = romacs_store::Piece::from_raw(vec![b'A', 0xff, 0xe9, b'\t', b'B'], false);
-    let text = super::Text::from_piece(&piece);
+    let text = super::Text::from_store(romacs_store::Buffer::new(&piece, false));
+    assert!(!text.store_text().is_multibyte());
     let rule = crate::width_rule::WidthRule::plain(8);
     assert_eq!(text.len_bytes(), 5);
     assert_eq!(

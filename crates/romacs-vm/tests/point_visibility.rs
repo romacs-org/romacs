@@ -676,6 +676,7 @@ fn unibyte_window_end_preserves_truncated_tails_and_bounds_narrowed_probes() {
                (dotimes (_ 17) (setq bytes (concat bytes bytes)))
                (insert bytes))
              (goto-char 1)
+             (setq romacs-display-check t)
              (setq-local truncate-lines t))"#,
     );
     for setup in [
@@ -683,7 +684,7 @@ fn unibyte_window_end_preserves_truncated_tails_and_bounds_narrowed_probes() {
         r#"(save-excursion (goto-char (point-max)) (insert "\nshort\n"))"#,
         r#"(progn (goto-char 1) (insert "a\n")
                   (set-window-start nil 1)
-                  (narrow-to-region 100001 131073)
+                  (narrow-to-region 80001 131073)
                   (goto-char (point-min)))"#,
     ] {
         eval(&mut s, setup);
@@ -692,6 +693,8 @@ fn unibyte_window_end_preserves_truncated_tails_and_bounds_narrowed_probes() {
         assert_binary_window_budget(&mut s);
         eval(&mut s, "(romacs--display-stats t)");
         s.paint();
+        let mismatches = "(cdr (assq 'check-mismatches (romacs--display-stats)))";
+        assert_eq!(eval(&mut s, mismatches), "0");
         assert_eq!(
             eval(&mut s, "(= (window-end) (window-end nil t) (point-max))"),
             "t"
@@ -701,7 +704,7 @@ fn unibyte_window_end_preserves_truncated_tails_and_bounds_narrowed_probes() {
     eval(
         &mut s,
         "(progn (widen) (set-window-start nil 1)
-                (narrow-to-region 100001 131073)
+                (narrow-to-region 80001 131073)
                 (setq-local truncate-lines nil)
                 (romacs--display-stats t))",
     );
