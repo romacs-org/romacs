@@ -193,6 +193,10 @@ impl Output {
             .string_ref(value)
             .ok_or_else(|| Fault::Wrong("stringp", value))?;
         let len = view.bytes.len();
+        // prepare_on_first_match already counted empty literal text.
+        if len == 0 {
+            return Ok(());
+        }
         if len <= KERNEL_CHUNK
             && (self.kind == JoinKind::Text
                 || JoinKind::of(view.bytes, view.multibyte) <= self.kind)
@@ -403,7 +407,6 @@ fn replace_regexp_literal(
     let start_byte = char_to_byte(cx, state.string, start_char, state.in_bytes_len, state.in_plain);
     let matches = find_literal_matches(cx, state.string, pat_bytes, start_byte)?;
     if matches.is_empty() {
-        if start_char == 0 { return Ok(state.string); }
         return slice_bytes(cx, state.string, start_byte..state.in_bytes_len);
     }
     let kind = state.prepare_on_first_match(cx)?;
@@ -454,7 +457,6 @@ fn replace_regexp_general(
         cur = me_adv;
     }
     let Some(mut output) = out else {
-        if start_char == 0 { return Ok(state.string); }
         return cx.substring(state.string, Value::expect_fixnum(start_char), Value::expect_fixnum(len));
     };
     let cur_b = char_to_byte(cx, state.string, cur, state.in_bytes_len, state.in_plain);
@@ -491,7 +493,6 @@ fn romacs_replace_regexp_in_string(
     let (_, rep_multibyte) = cx.string_shape(rep)?;
     let start_char = normalize_replace_start(string, start, len)?;
     if start_char == len {
-        if len == 0 { return Ok(string); }
         return Ok(cx.make_string(Vec::new(), in_multibyte));
     }
     let match_buf_slot = cx.vm_mut().slot("#:vm2-match-buffer");
@@ -607,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn regexp_join_late_pieces_properties_and_identity() {
+    fn regexp_join_late_pieces_and_properties() {
         assert_eq!(
             eval(
                 r#"(let* ((s (unibyte-string 13 10 13 10 255))
@@ -620,11 +621,75 @@ mod tests {
                      (let ((y (romacs--replace-regexp-in-string "a" q z t t)))
                        (list (multibyte-string-p x) (vconcat x)
                              (multibyte-string-p y) (vconcat y)
-                             (get-text-property 0 'face y) (get-text-property 1 'face y)
-                             (eq s (romacs--replace-regexp-in-string "!" r s))
-                             (eq s (romacs--replace-regexp-in-string "[x]" r s)))))"#
+                             (get-text-property 0 'face y) (get-text-property 1 'face y))))"#
             ),
-            "(nil [10 10 255] t [4194303 233] bold italic t t)"
+            "(nil [10 10 255] t [4194303 233] bold italic)"
+        );
+    }
+
+    #[test]
+    fn regexp_join_no_match_returns_fresh_strings() {
+        for pattern in ["!", "[x]"] {
+            for subject in [
+                "(unibyte-string 97 255)",
+                r#"(string-to-multibyte "abc")"#,
+                r#""""#,
+                r#"(string-to-multibyte "")"#,
+            ] {
+                let form = format!(
+                    r#"(let* ((s {subject})
+                              (x (romacs--replace-regexp-in-string "{pattern}" "r" s)))
+                         (put-text-property 0 (length x) 'face 'bold x)
+                         (list (equal s x) (eq s x)
+                               (eq (multibyte-string-p s) (multibyte-string-p x))
+                               (if (> (length x) 0) (get-text-property 0 'face s))
+                               (if (> (length x) 0)
+                                   (eq (get-text-property 0 'face x) 'bold)
+                                 t)))"#
+                );
+                assert_eq!(eval(&form), "(t nil t nil t)", "{form}");
+            }
+        }
+    }
+
+    #[test]
+    fn regexp_join_cased_byte8_literal_and_empty_text() {
+        assert_eq!(
+            eval(
+                r#"(let ((r (string 98 #x3fffff))
+                         (empty (string-to-multibyte "")))
+                     (put-text-property 1 2 'face 'bold r)
+                     (let ((x (romacs--replace-regexp-in-string "A" r "A" nil t))
+                           (y (romacs--replace-regexp-in-string "a" empty (unibyte-string 97))))
+                       (list (multibyte-string-p r) (multibyte-string-p x)
+                             (vconcat x) (get-text-property 1 'face x)
+                             (multibyte-string-p y) (length y))))"#
+            ),
+            "(t nil [66 255] bold t 0)"
+        );
+    }
+
+    #[test]
+    fn regexp_join_chunked_prefix_changes_kind_twice() {
+        let form = format!(
+            r#"(let* ((n {KERNEL_CHUNK})
+                      (end (+ n n 1))
+                      (s (concat (make-string end 97 t) (string #x3fffff) "α")))
+                 (put-text-property (1- n) (1+ n) 'face 'bold s)
+                 (put-text-property end (1+ end) 'face 'italic s)
+                 (let ((x (romacs--replace-regexp-in-string "α" "é" s t t)))
+                   (list (multibyte-string-p x) (= (length x) (+ end 2))
+                         (vconcat (substring x (1- end)))
+                         (get-text-property (- n 2) 'face x)
+                         (get-text-property (1- n) 'face x)
+                         (get-text-property n 'face x)
+                         (get-text-property (1+ n) 'face x)
+                         (get-text-property end 'face x)
+                         (get-text-property (1+ end) 'face x))))"#
+        );
+        assert_eq!(
+            eval(&form),
+            "(t t [97 4194303 233] nil bold bold nil italic nil)"
         );
     }
 
