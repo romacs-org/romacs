@@ -48,30 +48,31 @@ impl Vm {
         self.ensure_windows()?;
         let mut frame = self.selected_root_id();
         // REENTRY(frame_snapshot_once, clean): only a native id and dimensions survive the callbacks
-        let mut result = self.frame_snapshot_once(width, height);
+        let mut result = self.frame_snapshot_once(width, height, false);
         for _ in 0..DELETIONS {
             if self.root_size(frame).is_some() { break; }
             let survivor = self.frame(self.selected_top_frame())?;
             let (width, height) = survivor.native.host;
             frame = survivor.id;
             // REENTRY(frame_snapshot_once, clean): only a native id and dimensions survive the callbacks
-            result = self.frame_snapshot_once(width, height);
+            result = self.frame_snapshot_once(width, height, false);
         }
         result
     }
     /// Freeze every live leaf and the inactive minibuffer of the selected
     /// frame's top-level frame, its native window WIDTH by HEIGHT; no heap
-    /// handles escape.
+    /// handles escape. Only the matching `prepare_redisplay_turn` can
+    /// mark the hooks prepared. Standalone reads and retries start fresh.
     ///
     /// # Errors
     /// Returns an error if redisplay or conversion of the frame fails, or its
     /// Lisp deletes it.
-    pub fn frame_snapshot_once(&mut self, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot> {
+    pub fn frame_snapshot_once(&mut self, width: u32, height: u32, hooks_prepared: bool) -> Result<romacs_layout_input::FrameSnapshot> {
         self.ensure_windows()?;
         let frame = self.selected_root_id();
         let before = self.top_geometry(self.selected_top_frame())?;
         self.publish_input_wishes()?;
-        self.prepare_redisplay()?;
+        if !hooks_prepared { self.prepare_redisplay()?; }
         // A setter or native event in a hook supersedes the caller's size.
         let now = self.top_geometry(self.frame_of_id(frame)?)?;
         let (width, height) = if (before.host, before.asked) == (now.host, now.asked) {
@@ -128,7 +129,6 @@ impl Vm {
     /// `redisplay_internal`'s order: `prepare_menu_bars`, then the window
     /// change functions. Each runs only when it has something to do.
     pub(crate) fn prepare_redisplay(&mut self) -> Result<()> {
-        if std::mem::take(&mut self.display_state.hooks_ran_as_turn) { return Ok(()); }
         if self.redisplay_inhibited()? { return Ok(()); }
         self.run_undeferred_pre_redisplay()?;
         self.run_window_change_functions()
