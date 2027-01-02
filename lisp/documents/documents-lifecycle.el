@@ -491,7 +491,8 @@ both reads succeed and the requested page is known."
             (not (equal (car documents--notes) (cons documents-database documents--identity))))
     (unless documents--identity (documents--ensure-view))
     (let ((generation documents--generation)
-          (identity documents--identity))
+          (identity documents--identity)
+          (previous (cdr documents--notes)))
       (documents--accept generation nil)
       (unless identity (setq identity (documents--store-id)))
       (let ((notes (documents--read-notes identity))
@@ -501,7 +502,7 @@ both reads succeed and the requested page is known."
         (setq documents--notes notes)
         (documents--accept generation identity)
         (when documents--pages
-          (documents--paint-marks)
+          (when (or opening previous (cdr notes)) (documents--paint-marks))
           (force-mode-line-update))))))
 
 (defun documents--leave (&optional buffers)
