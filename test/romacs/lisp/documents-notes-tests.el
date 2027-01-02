@@ -293,6 +293,27 @@
         (documents-store-restore-note "target" deleted)
         (should (= 3 (length (documents-store-notes "target"))))))))
 
+(ert-deftest documents-notes-chooser-follows-the-views-database ()
+  (documents-tests--with-pdf file
+    (let* ((other (concat documents-database ".other"))
+           (id (documents-store-identity file)))
+      (dolist (name (list documents-database other))
+        (let ((documents-database name))
+          (documents-store-know id file "Test")
+          (documents-store-add-note id 1 :note (if (equal name other) "second" "first"))))
+      (let ((buffer (find-file-noselect file)))
+        (unwind-protect
+            (with-current-buffer buffer
+              (should (equal "first" (plist-get (car (documents-kept-notes)) :note)))
+              (setq-local documents-database other)
+              (cl-letf (((symbol-function 'completing-read)
+                         (lambda (_ choices &rest _)
+                           (should (equal "second" (plist-get (cdar choices) :note)))
+                           (caar choices))))
+                (documents-delete-note))
+              (should-not (documents-kept-notes)))
+          (kill-buffer buffer))))))
+
 (ert-deftest documents-notes-preserve-authors-and-restore-only-the-last-version ()
   "An edit must not erase the person's text or make its history restorable as a deletion."
   (documents-notes-tests--with-store

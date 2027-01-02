@@ -495,7 +495,8 @@ Questions asked meanwhile may have opened another: their generation ends."
   "Load notes and resume the stored place on OPENING or after a failed read.
 Only an identified view may save its place.  Leave it unidentified until
 both reads succeed and the requested page is known."
-  (when (or opening (not documents--identity))
+  (when (or opening (not documents--identity)
+            (not (equal (car documents--notes) (cons documents-database documents--identity))))
     (unless documents--identity (documents--ensure-view))
     (let ((generation documents--generation)
           (identity documents--identity))
@@ -508,7 +509,7 @@ both reads succeed and the requested page is known."
         (setq documents--notes notes)
         (documents--accept generation identity)
         (when documents--pages
-          (when (or opening (cdr notes)) (documents--paint-marks))
+          (documents--paint-marks)
           (force-mode-line-update))))))
 
 (defun documents--leave (&optional buffers)
