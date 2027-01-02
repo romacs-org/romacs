@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use crate::BrowserKey;
 use crate::terminal::keys::{Base, KeyEvent};
 
-/// A page key press in DevTools `Input.dispatchKeyEvent` form.
+/// A page key press in `DevTools` `Input.dispatchKeyEvent` form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DomKey {
     pub key: Cow<'static, str>,
@@ -169,7 +169,7 @@ pub(crate) fn page_key(event: KeyEvent<'_>, editing: bool) -> Result<Option<Brow
     Ok(Some(press))
 }
 
-/// EVENT as a DevTools `Input.dispatchKeyEvent` key press: none for a key
+/// EVENT as a `DevTools` `Input.dispatchKeyEvent` key press: none for a key
 /// with Super, Hyper or Alt, which stays Romacs's; an error for a symbol
 /// that names no key.
 pub(crate) fn dom_key(event: KeyEvent<'_>) -> Result<Option<DomKey>, String> {

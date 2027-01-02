@@ -129,7 +129,7 @@ impl Leaf<'_> {
     }
 
     /// `romacs-browser-encode-key` EVENT: `(KEY CODE TEXT MODIFIERS)` for
-    /// DevTools `Input.dispatchKeyEvent`, or nil for a key with Super, Hyper
+    /// `DevTools` `Input.dispatchKeyEvent`, or nil for a key with Super, Hyper
     /// or Alt. Signals an error for an event that names no page key.
     pub(crate) fn browser_encode_key(&mut self, event: Value) -> Out {
         let Some(dom) = self.browser_with_event(event, crate::browser_keys::dom_key)? else {
