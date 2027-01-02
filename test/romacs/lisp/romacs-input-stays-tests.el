@@ -113,6 +113,42 @@ if any, sends what is in the current input.")
     (ert-info (file :prefix "Input of ")
       (romacs-input-stays-tests--with-frame (romacs-input-stays-tests--check owner)))))
 
+(ert-deftest romacs-input-long-draft-fills-the-window ()
+  "Keep the last row occupied on paste, shrink and grow, and C-End."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local scroll-margin 2)
+      (let ((session (romacs-input-create :buffer (current-buffer)))
+            (frame (selected-frame)) (height (frame-height)) (noninteractive nil))
+        (unwind-protect
+            (cl-flet ((filled ()
+                        (redisplay t)
+                        (should (eobp))
+                        (should (= (count-screen-lines (window-start) (point-max))
+                                   (window-body-height)))))
+              (insert (make-string (* 4 height) ?\n) "end")
+              (filled)
+              ;; Batch redisplays the root window.  Fit the input there.
+              (cl-letf (((symbol-function 'romacs-layer-show)
+                         (lambda (_ &rest args)
+                           (set-frame-height frame (plist-get args :lines))
+                           frame)))
+                (dolist (lines (list (/ height 2) height))
+                  (romacs-input--apply-fit session (selected-window) frame
+                                           (list :lines lines :width 60 :header 0) nil)
+                  (filled)))
+              (goto-char (point-min))
+              (redisplay t)
+              ;; Batch has no painted window end.  Walk its visible rows.
+              (let ((end (save-excursion (vertical-motion (window-body-height)) (point))))
+                (cl-letf (((symbol-function 'window-end) (lambda (&rest _) end)))
+                  (call-interactively #'end-of-buffer)))
+              (filled))
+          (setf (romacs-input-session-frame session) nil)
+          (romacs-input-destroy session)
+          (set-frame-height frame height))))))
+
 (ert-deftest romacs-input-every-owner-is-tested-to-stay ()
   "A module that makes a floating input has an entry in the test above."
   (let* ((root (locate-dominating-file (ert-test-file-name (ert-get-test 'romacs-input-every-owner-is-tested-to-stay)) "ARCHITECTURE.md"))

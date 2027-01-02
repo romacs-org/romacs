@@ -84,7 +84,8 @@ The input leaves it that room in its window.")
   (when-let* ((buf (romacs-input-session-buffer session))
               ((buffer-live-p buf)))
     (with-current-buffer buf
-      (setq-local romacs-input--session session)
+      (setq-local romacs-input--session session
+                  scroll-conservatively 101 scroll-margin 0)
       ;; Its rows are spaced by its own value alone (`romacs-layer--own-spacing').
       (unless (and line-spacing (local-variable-p 'line-spacing)) (setq-local line-spacing 0))
       (when (romacs-input-session-foot-fn session)
@@ -465,9 +466,13 @@ its card takes, :above."
         (romacs-input--sync-covered session))
       (if (romacs-input-session-foot-p session) (romacs-input-refresh-foot session)
         (with-current-buffer buf (setq-local mode-line-format nil))))
-    (when (and (frame-live-p (romacs-input-session-frame session)) (plist-get geom :fits))
-      (romacs-input--show-top (frame-root-window (romacs-input-session-frame session))))
-    (romacs-input-session-frame session)))
+    (let ((frame (romacs-input-session-frame session)) (fits (plist-get geom :fits)))
+      (when (and (or changed fits) (frame-live-p frame))
+        (let ((window (frame-root-window frame)))
+          ;; After growth, point can still be visible with empty rows below.
+          (when (or fits (= (window-point window) (with-current-buffer buf (point-max))))
+            (romacs-input--show-top window))))
+      frame)))
 
 (defun romacs-input-fit (session &optional window force)
   "Position and size SESSION's floating input over WINDOW (skipping no-ops)."
