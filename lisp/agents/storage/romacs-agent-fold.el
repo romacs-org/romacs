@@ -13,6 +13,7 @@
 (require 'seq)
 (require 'romacs-agent-kept)
 (require 'romacs-agent-queue)
+(require 'romacs-agent-sqlite)
 (require 'romacs-agent-events)
 (require 'romacs-agent-store)
 
@@ -370,7 +371,7 @@ read only when its inode, size or time is not as when last read."
 of, go now, as (ID . PLACE): one query for those in SQLite, a journal's
 size for the others.  None while the store is not read."
   (ignore-error romacs-agent-store-unread
-    (let* ((imported (and looks (romacs-agent-store--ids-in 'imported))) (ends nil)
+    (let* ((imported (and looks (romacs-agent-sqlite-ids-in 'imported))) (ends nil)
            (in-sqlite (make-hash-table :test #'equal)))
       (pcase-dolist (`(,id . ,look) looks)
         (let ((journal (expand-file-name "journal.jsonl" (romacs-agent--quiet-look-dir look))))
@@ -378,7 +379,7 @@ size for the others.  None while the store is not read."
             (push (cons id (or (file-attribute-size (file-attributes journal)) 0)) ends))))
       ;; Past SQLite's records, an old chat resumed writes its journal.
       (pcase-dolist (`(,id . ,end) (and (< 0 (hash-table-count in-sqlite))
-                                      (romacs-agent-events-ends (hash-table-keys in-sqlite)))
+                                      (romacs-agent-sqlite-events-ends (hash-table-keys in-sqlite)))
                     ends)
         (push (cons id (max end (1+ (or (romacs-agent-store--last-seq (gethash id in-sqlite)) 0)))) ends)))))
 

@@ -951,7 +951,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
            "result" (romacs-agent-agy-tests--session-result "dddddddd-dddd-4ddd-8ddd-dddddddddddd"))
       (setq romacs-agent-event-functions
             (list #'romacs-agent-ui-track-workers (lambda (_s ev) (push ev seen))))
-      (cl-letf (((symbol-function 'romacs-agent-store--file)
+      (cl-letf (((symbol-function 'romacs-agent-sqlite-file)
                  (lambda () (expand-file-name "no-store.sqlite" dir))))
         (let ((prompt (romacs-agent--agy-input session "launch worker" 20)))
           (romacs-agent--line session prompt)
@@ -2334,7 +2334,7 @@ reports not signed in, run without a display and with a failing browser."
            "result" (romacs-agent-agy-tests--session-result "17171717-1717-4171-8171-171717171717"))
       (setq romacs-agent-event-functions
             (list #'romacs-agent-ui-track-workers (lambda (_s ev) (push ev seen))))
-      (cl-letf (((symbol-function 'romacs-agent-store--file)
+      (cl-letf (((symbol-function 'romacs-agent-sqlite-file)
                  (lambda () (expand-file-name "no-store.sqlite" dir))))
         (let ((prompt (romacs-agent--agy-input session "start background build" 101)))
           (romacs-agent--line session prompt)
