@@ -184,4 +184,16 @@
           (should (if selected (string-search "nn" row (string-search selected row))
                     (string-suffix-p "9\u00a0files" row))))))))
 
+(ert-deftest romacs-attach-glyph-falls-back-when-role-blank ()
+  (let ((roles romacs-icons-roles)
+        (romacs-icons-mode nil))
+    (unwind-protect
+        (progn
+          (setopt romacs-icons-roles '((attachment nil nil nil) (warning nil nil nil)))
+          (should (equal (romacs-attach--glyph 'attachment)
+                         (romacs-icons-shipped-text 'attachment)))
+          (should (equal (romacs-attach--glyph 'warning)
+                         (romacs-icons-shipped-text 'warning))))
+      (setopt romacs-icons-roles roles))))
+
 ;;; romacs-attach-tests.el ends here
