@@ -154,32 +154,53 @@ PROPERTY defaults to the buffer's configured piece property."
 
 (defun romacs-fit--pieces-schedule ()
   "Schedule the next idle slice for piece refitting in the current buffer."
+  (when romacs-fit--pieces-timer (cancel-timer romacs-fit--pieces-timer))
   (setq romacs-fit--pieces-timer
         (run-with-idle-timer (time-add (or (current-idle-time) 0) 0.01) nil
                              #'romacs-fit--pieces-slice (current-buffer))))
+
+(defun romacs-fit--pieces-active-p (buffer cursor)
+  "Non-nil when BUFFER is live and still running the pass for CURSOR."
+  (and cursor (buffer-live-p buffer)
+       (eq (buffer-local-value 'romacs-fit--pieces-next buffer) cursor)
+       (marker-buffer cursor)))
+
+(defun romacs-fit--pieces-step (buffer prop cursor)
+  "Fit one piece for CURSOR in BUFFER, guarding against cancel or restart."
+  (if-let* ((end (romacs-fit--pieces-end)))
+      (let ((next (romacs-fit--piece-one prop cursor end romacs-fit--pieces-target)))
+        (when (romacs-fit--pieces-active-p buffer cursor)
+          (with-current-buffer buffer
+            (if next
+                (set-marker cursor next)
+              (romacs-fit-pieces-cancel)))))
+    (setq romacs-fit--pieces-target nil)
+    (romacs-fit-pieces-cancel)))
 
 (defun romacs-fit--pieces-slice (buffer)
   "Fit another short slice of pieces in BUFFER, stopping for pending input."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq romacs-fit--pieces-timer nil)
-      (let ((end (romacs-fit--pieces-end))
-            (prop (or (plist-get romacs-fit--pieces-spec :property) 'romacs-fit)))
-        (if (or (null end) (not (get-buffer-window buffer 'visible)))
-            (progn
-              (setq romacs-fit--pieces-target nil)
-              (romacs-fit-pieces-cancel))
+      (if (not (get-buffer-window buffer 'visible))
+          (progn
+            (setq romacs-fit--pieces-target nil)
+            (romacs-fit-pieces-cancel))
+        (let ((cursor romacs-fit--pieces-next)
+              (prop (or (plist-get romacs-fit--pieces-spec :property) 'romacs-fit))
+              (deadline (+ (float-time) 0.002)))
           (save-restriction
             (widen)
-            (let ((deadline (+ (float-time) 0.002)))
-              (while (and romacs-fit--pieces-next (not (input-pending-p))
-                          (< (float-time) deadline))
-                (if-let* ((next (romacs-fit--piece-one
-                                 prop romacs-fit--pieces-next end
-                                 romacs-fit--pieces-target)))
-                    (set-marker romacs-fit--pieces-next next)
-                  (romacs-fit-pieces-cancel)))))
-          (when romacs-fit--pieces-next (romacs-fit--pieces-schedule)))))))
+            (if (null (romacs-fit--pieces-end))
+                (progn
+                  (setq romacs-fit--pieces-target nil)
+                  (romacs-fit-pieces-cancel))
+              (while (and (romacs-fit--pieces-active-p buffer cursor)
+                          (not (input-pending-p)) (< (float-time) deadline))
+                (romacs-fit--pieces-step buffer prop cursor))))
+          (when (romacs-fit--pieces-active-p buffer cursor)
+            (with-current-buffer buffer
+              (romacs-fit--pieces-schedule))))))))
 
 (defun romacs-fit-pieces (&rest _)
   "At a new width fit visible spans of pieces, then schedule an idle pass."
@@ -213,13 +234,13 @@ PROPERTY defaults to the buffer's configured piece property."
 (defun romacs-fit-pieces-again ()
   "Fit all pieces in the current buffer anew, whatever its width was."
   (when romacs-fit--pieces-spec
-    (when-let* ((end (romacs-fit--pieces-end)))
-      (romacs-fit-pieces-cancel)
-      (setq romacs-fit--pieces-target nil)
-      (if (get-buffer-window-list nil nil 'visible)
-          (romacs-fit-pieces)
-        (save-restriction
-          (widen)
+    (save-restriction
+      (widen)
+      (when-let* ((end (romacs-fit--pieces-end)))
+        (romacs-fit-pieces-cancel)
+        (setq romacs-fit--pieces-target nil)
+        (if (get-buffer-window-list nil nil 'visible)
+            (romacs-fit-pieces)
           (romacs-fit-pieces-range (point-min) end (romacs-fit--pieces-width)))))))
 
 (cl-defun romacs-fit-watch-pieces (property &key width end after)
