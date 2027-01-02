@@ -61,7 +61,7 @@ impl Primitive {
             | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun
             | Op::InsertBeforeMarkers | Op::RemoveOverlays | Op::HashTableKeys | Op::HashTableValues
             | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::Bignump
-            | Op::DisplayDefineFace | Op::FramePixelWidth | Op::FramePixelHeight | Op::SetWindowPoint
+            | Op::DisplayDefineFace | Op::FramePixelWidth | Op::FramePixelHeight
             | Op::WindowChild | Op::LookupKey | Op::MakeObsolete | Op::MakeObsoleteVariable
             | Op::SetAdvertisedCallingConvention | Op::CustomVariableP | Op::DefvarBoundp | Op::DefvarSetDefault
             | Op::DefvarFileLocal | Op::TempBuffer | Op::ClosureMetadata | Op::ClosureDocument => Effect::Global,

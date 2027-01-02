@@ -476,6 +476,7 @@ pub fn start(sender: Arc<PaintSender>, size: (u32, u32), look: Look, profile: Op
         Painter { sender: &sender, look: &look, engine: None, scales: HashMap::new() }
             .run(size, &stopped, &submitted, &first_tx)
     }).map_err(|e| {
+        report().take();
         let error = e.to_string();
         frame_event(Some(&error));
         error

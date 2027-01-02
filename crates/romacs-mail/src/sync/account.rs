@@ -7,13 +7,14 @@ use super::{Statuses, StopSignal, SyncHost, Wake, account_status};
 use crate::db::schema::open_reader;
 use crate::lock::hold;
 use crate::model::{AccountStatus, SyncState};
-use crate::net::imap::ImapClient;
-use crate::net::imap_parse::IdleEvent;
-use crate::net::{AccountConfig, ImapConfig, NetError, NetTimeouts};
+use crate::net::imap::{ImapClient, TimeoutControl};
+use crate::net::imap_parse::{IdleEvent, UntaggedEvent};
+use crate::net::{AccountConfig, ErrorKind, ImapConfig, NetError, NetTimeouts};
 use crate::now_unix;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use rusqlite::Connection;
 use serde::Serialize;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -295,38 +296,136 @@ fn pass(
     Ok(errors)
 }
 
-/// Hold IDLE on `folder` (read-only) on its own connection and wake the
-/// account thread on any mailbox event.  Ends when stopped (which cuts its
-/// socket) or the account thread is gone.  Failures count until an IDLE
-/// round completes, so a server that refuses IDLE is retried ever later.
-fn run_idle(imap: &ImapConfig, folder: &str, tx: &Sender<Wake>, stop: &StopSignal) {
-    let mut failures = 0u32;
-    while !stop.is_set() {
-        if let Ok(mut client) = ImapClient::connect(imap, NetTimeouts::default())
-            && stop.hold_idle(client.socket().ok())
-            && client.examine(folder).is_ok()
-        {
-            loop {
-                if stop.is_set() {
-                    return;
-                }
-                match client.idle(IDLE_SLICE) {
-                    Ok(IdleEvent::Timeout) => failures = 0,
-                    Ok(IdleEvent::Event(crate::net::imap_parse::UntaggedEvent::Bye(_)))
-                    | Err(_) => break,
-                    Ok(IdleEvent::Event(_)) => {
-                        failures = 0;
-                        if tx.send(Wake::Folder(folder.to_owned())).is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-        stop.hold_idle(None);
-        failures += 1;
-        sleep_unless_stopped(backoff(failures), stop);
+/// Why a connection watches the IDLE folder no more.
+enum Lost {
+    /// It never watched, or broke: mail can come unseen.
+    Unwatched(NetError),
+    /// The server answered NO or BAD to IDLE.
+    Refused(NetError),
+}
+
+impl From<NetError> for Lost {
+    fn from(err: NetError) -> Self {
+        Self::Unwatched(err)
     }
+}
+
+impl Lost {
+    fn in_idle(err: NetError) -> Self {
+        if err.kind == ErrorKind::ImapRefused { Self::Refused(err) } else { Self::Unwatched(err) }
+    }
+}
+
+/// What the watch of the IDLE folder knows from one connection to the next.
+#[derive(Default)]
+struct IdleWatch {
+    /// Connections lost since an IDLE round last completed.
+    failures: u32,
+    /// Mail can have come that nobody saw.
+    missed: bool,
+}
+
+impl IdleWatch {
+    /// The folder is open again: whether to look for what was missed.
+    fn examined(&mut self) -> bool {
+        std::mem::take(&mut self.missed)
+    }
+
+    fn held(&mut self) {
+        self.failures = 0;
+    }
+
+    /// A server that goes on refusing IDLE leaves the folder to the full
+    /// poll, rather than have a pass for each try.
+    fn lost(&mut self, lost: &Lost) {
+        self.missed |= self.failures == 0 || matches!(lost, Lost::Unwatched(_));
+        self.failures += 1;
+    }
+}
+
+/// Watch the IDLE folder until stopped or the account thread is gone.
+fn run_idle(imap: &ImapConfig, folder: &str, tx: &Sender<Wake>, stop: &StopSignal) {
+    keep_watch(
+        stop,
+        |watch| {
+            let end = watch_folder(imap, folder, tx, stop, watch);
+            stop.hold_idle(None);
+            end
+        },
+        |err| {
+            let _ = writeln!(std::io::stderr(), "romacs-mail: IDLE on {folder} at {}: {err}", imap.host);
+        },
+        |wait| sleep_unless_stopped(wait, stop),
+    );
+}
+
+/// `connect` again after each loss, ever later until an IDLE round completes.
+/// `tell` of the second loss in a row: a single one is common.
+fn keep_watch(
+    stop: &StopSignal,
+    mut connect: impl FnMut(&mut IdleWatch) -> Result<(), Lost>,
+    tell: impl Fn(&NetError),
+    wait: impl Fn(Duration),
+) {
+    let mut watch = IdleWatch::default();
+    while !stop.is_set() && let Err(lost) = connect(&mut watch) {
+        // To stop cuts the socket, which is no failure.
+        if stop.is_set() {
+            return;
+        }
+        watch.lost(&lost);
+        if watch.failures == 2 {
+            let (Lost::Unwatched(err) | Lost::Refused(err)) = &lost;
+            tell(err);
+        }
+        wait(backoff(watch.failures));
+    }
+}
+
+/// Watch `folder` on a connection of its own, whose socket a stop cuts.
+fn watch_folder(
+    imap: &ImapConfig,
+    folder: &str,
+    tx: &Sender<Wake>,
+    stop: &StopSignal,
+    watch: &mut IdleWatch,
+) -> Result<(), Lost> {
+    let mut client = ImapClient::connect(imap, NetTimeouts::default())?;
+    let socket = client
+        .socket()
+        .map_err(|e| NetError::new(ErrorKind::Network, format!("no second handle on the socket: {e}")))?;
+    if !stop.hold_idle(Some(socket)) {
+        return Ok(());
+    }
+    idle_on(&mut client, folder, tx, stop, watch)
+}
+
+/// Hold IDLE on `folder` (read-only) and wake the account thread on any
+/// mailbox event, and at once for what was missed.  Returns when stopped or
+/// the account thread is gone.
+fn idle_on<S: Read + Write + TimeoutControl>(
+    client: &mut ImapClient<S>,
+    folder: &str,
+    tx: &Sender<Wake>,
+    stop: &StopSignal,
+    watch: &mut IdleWatch,
+) -> Result<(), Lost> {
+    client.examine(folder)?;
+    let wake = || tx.send(Wake::Folder(folder.to_owned())).is_ok();
+    if watch.examined() && !wake() {
+        return Ok(());
+    }
+    while !stop.is_set() {
+        let event = client.idle(IDLE_SLICE).map_err(Lost::in_idle)?;
+        if let IdleEvent::Event(UntaggedEvent::Bye(why)) = event {
+            return Err(NetError::new(ErrorKind::Network, format!("the server said BYE: {why}")).into());
+        }
+        watch.held();
+        if event != IdleEvent::Timeout && !wake() {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 fn sleep_unless_stopped(d: Duration, stop: &StopSignal) {
@@ -346,7 +445,10 @@ fn backoff(failures: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{FolderJob, Wake, backoff, next_wake, pass_order};
+    use super::{FolderJob, Lost, StopSignal, Wake, backoff, idle_on, keep_watch, next_wake, pass_order};
+    use crate::net::{ErrorKind, ImapClient, NetError, TimeoutControl};
+    use std::cell::RefCell;
+    use std::io::{self, Read, Write};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -395,5 +497,97 @@ mod tests {
         assert_eq!(backoff(1), Duration::from_secs(30));
         assert_eq!(backoff(2), Duration::from_mins(1));
         assert_eq!(backoff(40), Duration::from_mins(15));
+    }
+
+    #[test]
+    fn idle_recovery_wakes_once() {
+        let broken = |why: &str| Lost::Unwatched(NetError::new(ErrorKind::Network, why));
+        let refused = || Lost::Refused(NetError::new(ErrorKind::ImapRefused, "no IDLE"));
+        let stop = StopSignal::default();
+        let (mut round, mut wakes) = (0, Vec::new());
+        let (told, waits) = (RefCell::default(), RefCell::default());
+        keep_watch(
+            &stop,
+            |watch| {
+                round += 1;
+                if round == 2 {
+                    return Err(broken("no EXAMINE"));
+                }
+                wakes.push((round, watch.examined()));
+                if [1, 5].contains(&round) {
+                    watch.held();
+                }
+                if round == 6 {
+                    stop.set();
+                }
+                Err(if [1, 6].contains(&round) { broken("cut") } else { refused() })
+            },
+            |err| Vec::push(&mut told.borrow_mut(), err.message.clone()),
+            |wait| Vec::push(&mut waits.borrow_mut(), wait.as_secs()),
+        );
+        assert_eq!(
+            (wakes, told.into_inner(), waits.into_inner()),
+            (
+                // Round 3 recovers. IDLE is then refused, and held again in round 5.
+                vec![(1, false), (3, true), (4, false), (5, false), (6, true)],
+                vec!["no EXAMINE".to_owned()],
+                vec![30, 60, 120, 240, 30],
+            )
+        );
+    }
+
+    /// A connection on which the server says just this.
+    struct Said(&'static [u8]);
+
+    impl Read for Said {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for Said {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl TimeoutControl for Said {
+        fn set_read_timeout(&self, _: Option<Duration>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The wakes that each connection to a server that says `said` sends.
+    fn wakes(said: &[&'static str]) -> Vec<usize> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let stop = StopSignal::default();
+        let mut wakes = Vec::new();
+        let mut said = said.iter();
+        keep_watch(
+            &stop,
+            |watch| {
+                let Some(said) = said.next() else { return Ok(()) };
+                let (mut client, _) = ImapClient::from_connected_stream(Said(said.as_bytes()), Duration::ZERO)?;
+                let end = idle_on(&mut client, "INBOX", &tx, &stop, watch);
+                wakes.push(rx.try_iter().count());
+                end
+            },
+            |_| {},
+            |_| {},
+        );
+        wakes
+    }
+
+    #[test]
+    fn a_broken_idle_wakes_again_and_a_refused_one_does_not() {
+        const CUT: &str = "* OK hello\r\nA0001 OK examined\r\n";
+        const GARBLED: &str = "* OK hello\r\nA0001 OK examined\r\n* 1 FETCH (UID\r\n";
+        const REFUSED: &str = "* OK hello\r\nA0001 OK examined\r\nA0002 BAD no IDLE\r\n";
+        let seen = [CUT, GARBLED, REFUSED].map(|then| wakes(&[CUT, then, then, then]));
+        assert_eq!(seen, [[0, 1, 1, 1], [0, 1, 1, 1], [0, 1, 0, 0]]);
     }
 }

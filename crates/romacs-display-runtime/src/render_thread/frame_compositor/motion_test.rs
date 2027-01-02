@@ -300,7 +300,6 @@ fn a_popup_shown_again_goes_on_from_its_ghost() {
     window.render.remove_child_frame(POPUP);
     let ghost = window.run(MS * 30).last().unwrap().popup;
     assert!(ghost.is_some() && ghost < WHOLE);
-    window.render.show_child_frame(POPUP);
     window.popup();
     let looks = popups(&window.run(SECOND));
     assert!(looks[0] > ghost && looks[0].unwrap().0 - ghost.unwrap().0 < 0.35, "no jump: {ghost:?}, {looks:?}");

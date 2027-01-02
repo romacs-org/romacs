@@ -283,7 +283,6 @@ pub struct WgpuGlyphAtlas {
     scale_factor: f32,
     generation: u64,
     frame_number: u64,
-    cached_font_ascent: Option<f32>,
     subpixel_order: FontconfigSubpixelOrder,
     pub(crate) cache_hits_this_frame: usize,
     pub(crate) cache_misses_this_frame: usize,
@@ -369,7 +368,6 @@ impl WgpuGlyphAtlas {
             scale_factor: 1.0,
             generation: 0,
             frame_number: 0,
-            cached_font_ascent: None,
             subpixel_order: default_subpixel_order(),
             frame_fonts: ResolvedFontTable::default(),
             frame_char_fonts: CharFontTable::default(),
@@ -585,7 +583,6 @@ impl WgpuGlyphAtlas {
         self.films.clear();
         self.whitespace_skip.clear();
         self.atlas_pages.clear();
-        self.cached_font_ascent = None;
         self.color_glyph_rasterizer.clear();
         // A missing/replaced platform font can become available after the
         // render-side generation reset. Keep the faces that opened, but retry
@@ -662,14 +659,6 @@ impl WgpuGlyphAtlas {
     /// Get the default font size
     pub fn default_font_size(&self) -> f32 {
         self.default_font_size
-    }
-
-    /// Get the default font's ascent (logical pixels).
-    /// Measured from the first rasterized `face_id=0` glyph.
-    /// Falls back to `font_size * 0.8` until a glyph is rasterized.
-    pub(crate) fn default_font_ascent(&self) -> f32 {
-        self.cached_font_ascent
-            .unwrap_or(self.default_font_size * 0.8)
     }
 
     /// Set font metrics
@@ -756,21 +745,10 @@ impl WgpuGlyphAtlas {
     }
 }
 
-fn key_uses_default_font_metrics(key: &GlyphKey, default_font_size: f32) -> bool {
-    if key.face_id != FaceId::new(0) {
-        return false;
-    }
-    let font_size = f32::from_bits(key.font_size_bits);
-    font_size == 0.0 || (font_size - default_font_size).abs() <= 0.1
-}
-
 /// Resolve the effective font size for shaping/rasterization.
 ///
-/// A face `font_size` of `0.0` is the "unspecified" sentinel meaning "use the
-/// frame default" — the same convention `key_uses_default_font_metrics`
-/// encodes (a minibuffer/echo-area face, for instance, inherits the frame
-/// default font and carries size 0). A zero, negative, or absent size has no
-/// glyphs to scale to, so it resolves to the default here.
+/// A face inheriting the frame default (e.g. the minibuffer) carries size
+/// zero. Use the default for any missing or unusable size.
 fn effective_font_size(face_size: Option<f32>, default_font_size: f32) -> f32 {
     match face_size {
         Some(size) if size.is_finite() && size > 0.0 => size,

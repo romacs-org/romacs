@@ -10,7 +10,7 @@ use super::types::{
 };
 use super::{
     CachedGlyph, CachedComposedGlyphKey, CachedGlyphKey, ComposedGlyphKey,
-    GlyphIdentity, GlyphKey, RasterizeResult, SingleCharGlyph, WgpuGlyphAtlas, key_uses_default_font_metrics,
+    GlyphIdentity, GlyphKey, RasterizeResult, SingleCharGlyph, WgpuGlyphAtlas,
 };
 use romacs_display_protocol::face::Face;
 use romacs_display_protocol::font::ResolvedGlyph;
@@ -232,7 +232,7 @@ impl WgpuGlyphAtlas {
         let result = whitespace.or_else(|| {
             self.rasterize_glyph(c, face, matches!(subpixel, SubpixelRequest::Enabled), key.cell_box)
         }).ok_or(GlyphAtlasError::RasterizeFailed)?;
-        self.cache_raster(device, queue, Some(key), cache_key, result)
+        self.cache_raster(device, queue, cache_key, result)
     }
 
     fn cached_single(&mut self, key: &CachedGlyphKey) -> Result<Option<GlyphAtlasHandle>, GlyphAtlasError> {
@@ -274,25 +274,18 @@ impl WgpuGlyphAtlas {
         let at_origin = ResolvedGlyph { x: 0.0, y: 0.0, x_advance: 0.0, ..glyph.clone() };
         let raster = self.rasterize_resolved_cluster(&[at_origin], face, size, subpixel == SubpixelRequest::Enabled)
             .ok_or(GlyphAtlasError::RasterizeFailed)?;
-        self.cache_raster(device, queue, None, key, raster)
+        self.cache_raster(device, queue, key, raster)
     }
 
     fn cache_raster(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        key: Option<&GlyphKey>,
         cache_key: CachedGlyphKey,
         result: RasterizeResult,
     ) -> Result<GlyphAtlasHandle, GlyphAtlasError> {
         if result.width == 0 || result.height == 0 {
             return Err(GlyphAtlasError::ZeroSize);
-        }
-
-        if self.cached_font_ascent.is_none()
-            && key.is_some_and(|key| key_uses_default_font_metrics(key, self.default_font_size))
-        {
-            self.cached_font_ascent = Some(result.bearing_y / self.scale_factor);
         }
 
         let entry = self.rasterize_result_to_atlas_entry(device, queue, result)?;

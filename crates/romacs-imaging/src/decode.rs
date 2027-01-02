@@ -102,6 +102,7 @@ pub struct NativePixels {
 
 /// Pixels whose layout, GNU-reported, and GPU extents were resolved together.
 pub struct DecodedPixels {
+    pub extensions: GifBlocks,
     pub geometry: ResolvedImageGeometry,
     pub rgba: Vec<u8>,
     pub mask: ImageMaskKind,
@@ -174,6 +175,7 @@ impl NativePixels {
         };
         let (geometry, rgba) = orient_raster(geometry, rgba, rotation)?;
         Some(DecodedPixels {
+            extensions: Vec::new(),
             geometry,
             rgba,
             mask,
@@ -325,6 +327,7 @@ pub struct ImageMetadata {
 }
 
 /// CPU-only semantic decode source. No GPU or render-command capability.
+#[derive(Clone)]
 pub enum SemanticImageSource {
     File(String),
     Data {
@@ -334,6 +337,7 @@ pub enum SemanticImageSource {
 }
 
 /// Immutable inputs required for a complete semantic decode, not a header probe.
+#[derive(Clone)]
 pub struct SemanticImageRequest {
     pub source: SemanticImageSource,
     pub size: ImageSizeSpec,
@@ -375,6 +379,9 @@ impl SemanticImageDecoded {
         &self.metadata
     }
 }
+
+/// GIF extension blocks for the selected frame, in Lisp order.
+pub type GifBlocks = Vec<(u8, Vec<u8>)>;
 
 /// Decoder-owned sequence state for synchronous semantic queries. Its lifetime
 /// and retirement are independent of renderer residency and GPU reset.
@@ -429,28 +436,43 @@ impl SemanticImageDecoder {
         &self,
         request: SemanticImageRequest,
     ) -> Result<SemanticImageDecoded, ImageDiagnostic> {
-        let result = catch_unwind(AssertUnwindSafe(|| self.decode_source(request)));
-        self.sequences.publish_size_snapshot(&self.sequence_bytes);
-        result
-            .unwrap_or(Err(ImageDiagnostic::NotDrawable))
-            .map(SemanticImageDecoded::from_pixels)
+        self.decode_frame(request, None).map(|(decoded, _)| decoded)
     }
 
-    fn decode_source(&self, request: SemanticImageRequest) -> Result<DecodedPixels, ImageDiagnostic> {
+    /// A validated file is already open and matches a watched sequence
+    /// generation. Only such a generation may answer before reading,
+    /// subject to the current request's size limit.
+    ///
+    /// # Errors
+    /// Returns the same diagnostics as [`Self::decode_pixels`].
+    pub fn decode_frame(&self, request: SemanticImageRequest, file: Option<std::fs::File>)
+        -> Result<(SemanticImageDecoded, GifBlocks), ImageDiagnostic>
+    {
+        let result = catch_unwind(AssertUnwindSafe(|| self.decode_source(request, file)));
+        self.sequences.publish_size_snapshot(&self.sequence_bytes);
+        let mut pixels = result.unwrap_or(Err(ImageDiagnostic::NotDrawable))?;
+        let extensions = std::mem::take(&mut pixels.extensions);
+        Ok((SemanticImageDecoded::from_pixels(pixels), extensions))
+    }
+
+    fn decode_source(&self, request: SemanticImageRequest, file: Option<std::fs::File>)
+        -> Result<DecodedPixels, ImageDiagnostic>
+    {
         let identity = &request.identity;
         let (data, resources) = match request.source {
             SemanticImageSource::File(path) => {
-                let bytes = std::fs::read(&path).map_err(|_| {
-                    if identity.is_unspecified() {
-                        ImageDiagnostic::NotDrawable
-                    } else {
-                        identity.not_found()
-                    }
+                if file.is_some()
+                    && let Some(frame) = self.sequences.cached(request.sequence, request.frame, request.limit)
+                        .map_err(|_| ImageDiagnostic::InvalidSize)?
+                {
+                    return Decode::realize_frame(frame, request.size, request.rotation, request.realization, request.mask)
+                        .ok_or(ImageDiagnostic::NotDrawable);
+                }
+                romacs_display_protocol::call_count::count("image.source.read");
+                let bytes = read_source(file, &path).map_err(|_| {
+                    if identity.is_unspecified() { ImageDiagnostic::NotDrawable } else { identity.not_found() }
                 })?;
-                (
-                    EncodedBytes::new(bytes),
-                    crate::svg::SvgResourceContext::BaseUri(path),
-                )
+                (EncodedBytes::new(bytes), crate::svg::SvgResourceContext::BaseUri(path))
             }
             SemanticImageSource::Data { data, resources } => (data, resources),
         };
@@ -473,6 +495,14 @@ impl SemanticImageDecoder {
         )
         .ok_or_else(|| from_bytes(identity, &data))
     }
+}
+
+fn read_source(file: Option<std::fs::File>, path: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let Some(mut file) = file else { return std::fs::read(path) };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// The fallback chain loses the decoder's error. Recover it from the same
@@ -566,21 +596,26 @@ impl Decode {
         mask_policy: ImageMaskPolicy,
     ) -> Option<DecodedPixels> {
         match animation {
-            ImageSequenceResolution::Frame(frame) => {
-                let (width, height) = frame.dimensions();
-                let (rgba, embedded) = frame.into_parts();
-                NativePixels {
-                    extent: ImageNativeExtent::new(width, height),
-                    rgba,
-                    embedded,
-                }
-                .realize_bitmap(size, rotation, realization, mask_policy)
-            }
+            ImageSequenceResolution::Frame(frame) => Self::realize_frame(frame, size, rotation, realization, mask_policy),
             ImageSequenceResolution::MissingFrame => None,
             ImageSequenceResolution::NotAnimated => {
-                Self::decode_still_image(data, size, rotation, realization, mask_policy)
+                let mut pixels = Self::decode_still_image(data, size, rotation, realization, mask_policy)?;
+                // A damaged later GIF frame can still leave a readable first image.
+                if data.starts_with(b"GIF") { pixels.extensions = crate::image_sequence::extensions(data, 0); }
+                Some(pixels)
             }
         }
+    }
+
+    fn realize_frame(mut frame: crate::image_sequence::ImageSequenceFrame, size: ImageSizeSpec,
+                     rotation: ImageRotation, realization: ImageRealization, mask: ImageMaskPolicy) -> Option<DecodedPixels> {
+        let (width, height) = frame.dimensions();
+        let extensions = std::mem::take(&mut frame.extensions);
+        let (rgba, embedded) = frame.into_parts();
+        let native = NativePixels { extent: ImageNativeExtent::new(width, height), rgba, embedded };
+        let mut pixels = native.realize_bitmap(size, rotation, realization, mask)?;
+        pixels.extensions = extensions;
+        Some(pixels)
     }
 
     /// Decode a still raster source whole, then realize it.
@@ -649,6 +684,7 @@ impl Decode {
             mask_policy,
         );
         Some(DecodedPixels {
+            extensions: Vec::new(),
             geometry: decoded.geometry,
             rgba: decoded.rgba,
             mask,

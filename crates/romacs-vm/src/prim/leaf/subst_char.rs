@@ -20,6 +20,7 @@ pub struct SubstPlan {
     pub hits: Vec<SubstHit>,
     span: std::ops::Range<ByteOffset>,
     piece: Piece,
+    charge: usize,
 }
 
 impl Leaf<'_> {
@@ -51,7 +52,8 @@ impl Leaf<'_> {
         };
         let byte_span = ByteOffset(first_byte)..ByteOffset(last_byte + width);
         let piece = self.build_subst_piece(index, &hits, first_byte, last_byte + width, &encoded[..width], multibyte)?;
-        Ok((Some(SubstPlan { hits, span: byte_span, piece }), hi))
+        let charge = if from_c == to_c { 0 } else { hits.len().saturating_mul(2 * width) };
+        Ok((Some(SubstPlan { hits, span: byte_span, piece, charge }), hi))
     }
 
     /// A quit during this scan leaves the buffer untouched.
@@ -171,7 +173,7 @@ impl Leaf<'_> {
             }
         }
         let mut target = self.vm.text_at_mut(index).map_err(Fault::Error)?;
-        target.overwrite_piece(plan.span, plan.piece).map_err(Fault::Error)?;
+        target.overwrite_piece(plan.span, plan.piece, plan.charge).map_err(Fault::Error)?;
         self.vm.display_state.version += 1;
         Ok(())
     }
@@ -519,6 +521,26 @@ mod tests {
                      (eq buffer-undo-list t)
                      (buffer-modified-p))))"#)?;
         assert!(ok.is_t());
+        Ok(())
+    }
+
+    #[test]
+    fn subst_char_records_text_edit_for_treesit() -> crate::Result<()> {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude()?;
+        vm.eval_source(r#"(set-buffer (get-buffer-create "*subst-ts*")) (insert "int a; int b;")"#)?;
+        let index = vm.buffer_index()?;
+        let before = match vm.text_at(index)? {
+            crate::text_access::TextRef::Multibyte(b) => b.edits_revision(),
+            crate::text_access::TextRef::Unibyte(_) => panic!("expected multibyte buffer"),
+        };
+        vm.eval_source("(subst-char-in-region 1 14 ?i ?=)")?;
+        let after = match vm.text_at(index)? {
+            crate::text_access::TextRef::Multibyte(b) => b.edits_revision(),
+            crate::text_access::TextRef::Unibyte(_) => panic!("expected multibyte buffer"),
+        };
+        assert!(after > before, "subst-char-in-region must record edit via Text::ts_record");
+        assert!(vm.eval_source(r#"(string= (buffer-string) "=nt a; =nt b;")"#)?.is_t());
         Ok(())
     }
 }
