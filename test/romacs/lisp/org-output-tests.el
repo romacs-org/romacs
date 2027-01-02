@@ -1,8 +1,10 @@
 ;;; org-output-tests.el --- Org keeps what it did not write  -*- lexical-binding: t; -*-
 
 (require 'ert)
+(require 'ert-x)
 (require 'documents) ; Tangling invokes the DocView link store function.
 (require 'ob-emacs-lisp)
+(require 'ob-java)
 (require 'ob-latex)
 (require 'ob-lilypond)
 (require 'ox-html)
@@ -124,6 +126,264 @@
           (should (string-search "Heading" (org-output-tests-get "hard")))
           (should (equal '("manual") (org-output-tests-kept))))
       (set-file-modes "locked" #o755))))
+
+(defun org-output-tests-with-edit (file write rewrite)
+  "Run WRITE with unsaved edits to FILE, then REWRITE with a clean visit."
+  (org-output-tests-put file "old\n")
+  (set-file-times file (seconds-to-time 1000000000))
+  (let ((buffer (find-file-noselect file)))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer (insert "draft "))
+          (ert-with-message-capture messages
+            (funcall write)
+            (let ((notice (car (last (split-string messages "\n" t)))))
+              (should (string-search (file-name-nondirectory file) notice))
+              (should (string-search "changed on disk" notice))))
+          (should (buffer-live-p buffer))
+          (should-not (verify-visited-file-modtime buffer))
+          (with-current-buffer buffer
+            (should (buffer-modified-p))
+            (should (equal "draft old\n" (buffer-string))))
+          (should (equal '("old\n") (org-output-tests-kept)))
+          (with-current-buffer buffer (revert-buffer t t t))
+          (ert-with-message-capture messages
+            (funcall rewrite)
+            (should-not (string-search "Unsaved edits kept" messages)))
+          (with-current-buffer buffer
+            (should-not (buffer-modified-p))
+            (should (equal (buffer-string) (org-output-tests-get buffer-file-name)))))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
+(ert-deftest org-output-post-tangle-keeps-unsaved-edits ()
+  (org-output-tests-with
+    (make-directory "src")
+    (make-symbolic-link (expand-file-name "src") "alias")
+    (insert "#+begin_src emacs-lisp :tangle src/code.el\n42\n#+end_src\n")
+    (let ((find-file-existing-other-name nil)
+          (org-babel-pre-tangle-hook nil)
+          (org-babel-post-tangle-hook
+           (list (lambda ()
+                   (should (derived-mode-p 'emacs-lisp-mode))
+                   (goto-char (point-max)) (insert ";; done\n") (save-buffer)))))
+      (org-output-tests-with-edit
+       "alias/code.el" #'org-babel-tangle
+       (lambda ()
+         (should (equal "42\n;; done\n" (org-output-tests-get "src/code.el")))
+         (goto-char (point-min)) (search-forward "42") (replace-match "43")
+         (org-babel-tangle)))
+      (should (equal "43\n;; done\n" (org-output-tests-get "src/code.el")))
+      (let ((find-file-hook (list (lambda () (insert ";; on visit\n")))))
+        (org-babel-tangle)
+        (should (equal "43\n;; done\n" (org-output-tests-get "src/code.el")))
+        (should-not (find-buffer-visiting "src/code.el"))))))
+
+(ert-deftest org-output-agenda-keeps-unsaved-edits ()
+  (org-output-tests-with
+    (org-output-tests-put "agenda.org" "* TODO task\n")
+    (let ((org-agenda-files (list (expand-file-name "agenda.org")))
+          (org-agenda-custom-commands '(("x" "Tasks" alltodo "" nil ("view.org" "second.org")))))
+      (org-output-tests-with-edit
+       "view.org" #'org-store-agenda-views
+       (lambda ()
+         (should (string-match-p "TODO task" (org-output-tests-get "view.org")))
+         (with-current-buffer (find-file-noselect "agenda.org")
+           (goto-char (point-min)) (insert "* TODO another\n") (save-buffer))
+         (save-window-excursion
+           (org-agenda nil "x")
+           (org-agenda-write (expand-file-name "view.org") t))))
+      (should (string-match-p "TODO another" (org-output-tests-get "view.org"))))))
+
+(ert-deftest org-output-tangle-follows-the-target-when-a-visit-hook-switches-buffers ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (org-output-tests-put "draft.txt" "old")
+    (let* ((draft (find-file-noselect "draft.txt"))
+           (target (expand-file-name "code.el"))
+           (org-babel-pre-tangle-hook nil)
+           (seen nil)
+           (org-babel-post-tangle-hook
+            (list (lambda () (setq seen (list buffer-file-name (buffer-string))))))
+           (find-file-hook
+            (list (lambda () (when (equal buffer-file-name target) (switch-to-buffer draft))))))
+      (unwind-protect
+          (progn
+            (with-current-buffer draft (insert "draft "))
+            (save-window-excursion (org-babel-tangle))
+            (should (buffer-live-p draft))
+            (should (buffer-modified-p draft))
+            (should (equal "draft old" (with-current-buffer draft (buffer-string))))
+            (should (equal seen (list target "42\n")))
+            (should-not (find-buffer-visiting target))
+            ;; The same draft can become the target's visitor during the visit.
+            (let ((find-file-hook
+                   (list (lambda ()
+                           (let ((new (current-buffer)))
+                             (set-buffer draft)
+                             (set-visited-file-name target t t)
+                             (kill-buffer new))))))
+              (org-babel-tangle))
+            (should (eq draft (find-buffer-visiting target)))
+            (should (buffer-modified-p draft))
+            (should (equal "draft old" (with-current-buffer draft (buffer-string)))))
+        (when (buffer-live-p draft)
+          (with-current-buffer draft (set-buffer-modified-p nil))
+          (kill-buffer draft))))))
+
+(ert-deftest org-output-tangle-closes-its-own-modified-buffers-without-asking ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (let* ((edit (lambda () (insert ";; unsaved\n")))
+           (org-babel-pre-tangle-hook nil)
+           (org-babel-post-tangle-hook (list edit))
+           asked)
+      ;; SMELL(test-stub): Count interactive kill questions without waiting for input.
+      (cl-letf (((symbol-function 'kill-buffer--possibly-save)
+                 (lambda (buffer) (push (buffer-name buffer) asked) t)))
+        (let ((noninteractive nil))
+          (org-babel-tangle)
+          (let ((find-file-hook (list edit))) (org-babel-tangle)))
+        (should-not (find-buffer-visiting "code.el"))
+        (let ((visitor (find-file-noselect "code.el")))
+          (unwind-protect
+              (progn
+                (with-current-buffer visitor (insert "draft "))
+                (let ((noninteractive nil)) (org-babel-tangle))
+                (should (buffer-modified-p visitor))
+                (should (equal "draft 42\n" (with-current-buffer visitor (buffer-string)))))
+            (with-current-buffer visitor (set-buffer-modified-p nil))
+            (kill-buffer visitor))))
+      (should (equal "42\n" (org-output-tests-get "code.el")))
+      (should-not asked))))
+
+(ert-deftest org-output-tangle-displayed-scratch-never-shadows-the-visitor ()
+  (dolist (literal '(nil t))
+    (org-output-tests-with
+      (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+      (org-output-tests-put "code.el" "old\n")
+      (let* ((visitor (find-file-noselect "code.el" nil literal))
+             (org-babel-pre-tangle-hook nil)
+             (shown nil)
+             (org-babel-post-tangle-hook
+              (list (lambda () (push (current-buffer) shown) (pop-to-buffer (current-buffer))))))
+        (unwind-protect
+            (save-window-excursion
+              (unless literal (with-current-buffer visitor (insert "draft ")))
+              (org-babel-tangle)
+              ;; Acknowledge the first write without giving up the draft.
+              (unless literal (with-current-buffer visitor (set-visited-file-modtime)))
+              (goto-char (point-min)) (search-forward "42") (replace-match "43")
+              (ert-with-message-capture messages
+                (org-babel-tangle)
+                (unless literal (should (string-search "Unsaved edits kept" messages))))
+              (should (= 2 (length shown)))
+              (should-not (seq-some #'buffer-live-p shown))
+              (should (eq visitor (find-buffer-visiting "code.el")))
+              (should (equal (if literal "43\n" "draft old\n")
+                             (with-current-buffer visitor (buffer-string)))))
+          (dolist (buffer (cons visitor shown))
+            (when (buffer-live-p buffer)
+              (with-current-buffer buffer (set-buffer-modified-p nil))
+              (kill-buffer buffer))))))))
+
+(ert-deftest org-output-tangle-keeps-literal-visits ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (org-output-tests-put "code.el" "old\n")
+    (let ((buffer (find-file-noselect "code.el" nil t))
+          (org-babel-pre-tangle-hook nil)
+          (org-babel-post-tangle-hook
+           (list (lambda ()
+                   (should (derived-mode-p 'emacs-lisp-mode))
+                   (goto-char (point-max)) (insert ";; done\n") (save-buffer)))))
+      (unwind-protect
+          (progn
+            (org-babel-tangle)
+            (with-current-buffer buffer
+              (should find-file-literally)
+              (should-not enable-multibyte-characters)
+              (should (equal "42\n;; done\n" (buffer-string)))
+              (insert "draft "))
+            (org-babel-tangle)
+            (with-current-buffer buffer
+              (should find-file-literally)
+              (should-not enable-multibyte-characters)
+              (should (equal "draft 42\n;; done\n" (buffer-string)))
+              (should (buffer-modified-p))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
+(ert-deftest org-output-tangle-runs-visitors-local-hook ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (org-output-tests-put "code.el" "old\n")
+    (let ((buffer (find-file-noselect "code.el"))
+          (org-babel-pre-tangle-hook nil))
+      (unwind-protect
+          (progn
+            (with-current-buffer buffer
+              (insert "draft ")
+              (add-hook 'org-babel-post-tangle-hook
+                        (lambda () (goto-char (point-max)) (insert ";; local\n") (save-buffer))
+                        nil t))
+            (org-babel-tangle)
+            (should (equal "42\n;; local\n" (org-output-tests-get "code.el")))
+            (should (equal "draft old\n" (with-current-buffer buffer (buffer-string)))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
+(ert-deftest org-output-agenda-open-shows-the-unsaved-visit ()
+  (org-output-tests-with
+    (org-output-tests-put "agenda.org" "* TODO task\n")
+    (org-output-tests-put "view.org" "old\n")
+    (set-file-times "view.org" (seconds-to-time 1000000000))
+    (let* ((org-agenda-files (list (expand-file-name "agenda.org")))
+           (file (expand-file-name "view.org"))
+           (buffer (find-file-noselect file)))
+      (unwind-protect
+          (save-window-excursion
+            (with-current-buffer buffer (insert "draft "))
+            (org-agenda nil "t")
+            (org-agenda-write file t)
+            (should (eq buffer (window-buffer)))
+            (should (equal "draft old\n" (with-current-buffer buffer (buffer-string)))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
+(ert-deftest org-output-agenda-open-honors-handler-for-clean-visitor ()
+  (org-output-tests-with
+    (let ((features (cons 'htmlize features)))
+      (cl-letf (((symbol-function 'htmlize-buffer)
+                 (lambda (_buffer)
+                   (with-current-buffer (generate-new-buffer " *html*")
+                     (insert "<html>agenda</html>")
+                     (current-buffer)))))
+        (pcase-dolist (`(,name ,expected) '(("view.html" "<html>agenda</html>\n")
+                                            ("view.txt" "* Heading\n")))
+          (org-output-tests-put name "old\n")
+          (let* ((file (expand-file-name name))
+                 (buffer (find-file-noselect file))
+                 (opened nil)
+                 (handler (lambda (path _link)
+                            (setq opened (list path (with-current-buffer buffer (buffer-string))))))
+                 (org-file-apps (list (cons (file-name-extension file) handler))))
+            (unwind-protect
+                (save-window-excursion
+                  (org-agenda-write file t)
+                  (should (equal opened (list file expected))))
+              (kill-buffer buffer))))))))
+
+(ert-deftest org-output-agenda-refreshes-plain-text ()
+  (org-output-tests-with
+    (org-output-tests-put "view.txt" "old\n")
+    (let ((buffer (find-file-noselect "view.txt")))
+      (unwind-protect
+          (progn
+            (org-agenda-write (expand-file-name "view.txt"))
+            (should (equal "* Heading\n" (with-current-buffer buffer (buffer-string)))))
+        (kill-buffer buffer)))))
 
 (ert-deftest org-output-unchanged-tangle-needs-no-storage ()
   (org-output-tests-with
@@ -265,6 +525,39 @@
       (should (equal (caar org-export-stack-contents) (expand-file-name "paper.ics")))
       (should (string-search "BEGIN:VCALENDAR" (org-output-tests-get "paper.ics"))))))
 
+(ert-deftest org-output-custom-publisher-remembers-its-final-page ()
+  (org-output-tests-with
+    (make-directory "src")
+    (make-directory "out")
+    (org-output-tests-put "out/a.md" "manual")
+    (let ((org-publish-project-alist
+           '(("pages" :base-directory "src" :publishing-directory "out"
+              :publishing-function org-output-tests-publish))))
+      (cl-letf (((symbol-function 'org-output-tests-publish)
+                 (lambda (plist file dir)
+                   (let ((page (org-md-publish-to-md plist file dir)))
+                     (write-region "footer" nil page t 'silent)
+                     page))))
+        (dotimes (i 2)
+          (org-output-tests-put "src/a.org" (format "* Draft %d\n" i))
+          (org-publish "pages" t))
+        (should (string-match-p "Draft 1" (org-output-tests-get "out/a.md")))
+        (should (equal '("manual") (org-output-tests-kept)))))))
+
+(ert-deftest org-output-java-keeps-source-in-block-directory ()
+  (org-output-tests-with
+    (make-directory "src")
+    (org-output-tests-put "src/Foo.java" "manual")
+    (insert "#+begin_src java :dir src :classname Foo :results output\n"
+            "public class Foo { public static void main(String[] args) {} }\n#+end_src\n")
+    (goto-char (point-min))
+    (search-forward "begin_src")
+    (let ((org-confirm-babel-evaluate nil)
+          (org-babel-java-compiler "true") (org-babel-java-command "true"))
+      (org-babel-execute-src-block))
+    (should (string-search "public class Foo" (org-output-tests-get "src/Foo.java")))
+    (should (equal '("manual") (org-output-tests-kept)))))
+
 (ert-deftest org-output-republishes-postprocessed-pages-without-copies ()
   (org-output-tests-with
     (make-directory "src")
@@ -311,6 +604,14 @@
     (let ((org-confirm-babel-evaluate nil)) (org-html-export-to-html))
     (should (equal "\\draw (0,0);" (org-output-tests-get "fig.tikz")))
     (should (equal '("tuned") (org-output-tests-kept)))))
+
+(ert-deftest org-output-htlatex-missing-html-is-a-failure ()
+  (org-output-tests-with
+    (org-output-tests-put "fig.html" "manual")
+    (let ((org-babel-latex-htlatex "true"))
+      (should-error (org-babel-execute:latex "x" '((:file . "fig.html")))))
+    (should (equal "manual" (org-output-tests-get "fig.html")))
+    (should-not (org-output-tests-kept))))
 
 (ert-deftest org-output-babel-failed-compilation-leaves-pdf-in-place ()
   (org-output-tests-with

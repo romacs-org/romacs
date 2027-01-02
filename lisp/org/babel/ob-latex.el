@@ -246,8 +246,9 @@ This function is called by `org-babel-execute-src-block'."
           (let ((html (concat (file-name-sans-extension tex-file) ".html")))
             (when (file-exists-p (concat (file-name-sans-extension tex-file) "-1.svg"))
               (error "SVG file produced but HTML file requested"))
-            (when (file-exists-p html)
-              (org-with-output out-file (rename-file html out-file t)))))
+            (unless (file-exists-p html)
+              (error "htlatex produced no HTML for %s" out-file))
+            (org-with-output out-file (rename-file html out-file t))))
 	 ((or (string= "pdf" extension) imagemagick)
 	  (with-temp-file tex-file
 	    (require 'ox-latex)
