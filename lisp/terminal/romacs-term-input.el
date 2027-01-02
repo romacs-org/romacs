@@ -81,7 +81,7 @@
 KEYS is a non-empty vector or list of logical key names (Emacs `key-parse'
 syntax or aliases such as `ctrl+c', `esc', `enter').  Returns a list of
 byte strings encoded for APP-CURSOR and KITTY-FLAGS."
-  (unless (and (or (vectorp keys) (listp keys)) (> (length keys) 0))
+  (unless (and (or (vectorp keys) (proper-list-p keys)) (> (length keys) 0))
     (user-error "keys must be a non-empty array of key names"))
   (cl-loop for spec in (if (vectorp keys) (append keys nil) keys)
            for event = (romacs-term-input--parse-key-event spec)

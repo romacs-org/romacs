@@ -15,6 +15,7 @@
 (require 'seq)
 (require 'romacs-link)
 
+(defvar gnosis-review--running)
 (autoload 'gnosis-card-collection "gnosis-card")
 (declare-function gnosis--ensure-db "gnosis-db" ())
 (declare-function gnosis--today-int "gnosis-db" ())
@@ -29,6 +30,12 @@
 (declare-function gnosis-scheduler-active-retention "gnosis-scheduler" (&optional db))
 (declare-function gnosis-scheduler-fit-parameters "gnosis-scheduler" (&optional db))
 (declare-function gnosis-agent-sessions "gnosis-agent" (&key connection limit cursor kind))
+(declare-function gnosis-agent-romacs--current-node "gnosis-agent-romacs" ())
+(declare-function gnosis-org-get-id "gnosis-org" ())
+(declare-function gnosis-org-get-data--topic "gnosis-org" (&optional parsed-data))
+(declare-function gnosis-agent-content-encounter "gnosis-agent-content" ())
+(declare-function gnosis-model-explore-viewers "gnosis-model-explore" ())
+(declare-function gnosis-model-explore-observe "gnosis-model-explore" (id))
 
 (defconst gnosis-agent-study--schedule-weak 5
   "Default weakest-node count returned by `gnosis-agent-study-schedule'.")
@@ -158,6 +165,49 @@ LIMIT defaults to 10; CURSOR and KIND are forwarded to `gnosis-agent-sessions'."
     (when (and items (require 'gnosis-leech nil t))
       (dolist (item (nreverse items))
         (gnosis-leech--close-requests (nth 0 item) 'proposed (nth 1 item) (nth 2 item))))))
+
+;;; Live context snapshot (lazy: never loads unloaded Gnosis subsystems)
+
+(defun gnosis-agent-study--context-node ()
+  "Return active Org node plist at point without loading unloaded subsystems."
+  (when-let* ((buf (window-buffer (selected-window))))
+    (with-current-buffer buf
+      (when (and (derived-mode-p 'org-mode) buffer-file-name)
+        (cond
+         ((and (featurep 'gnosis-agent-romacs) (fboundp 'gnosis-agent-romacs--current-node))
+          (gnosis-agent-romacs--current-node))
+         ((and (featurep 'gnosis-org) (fboundp 'gnosis-org-get-id))
+          (when-let* ((id (gnosis-org-get-id)))
+            (list :id id
+                  :title (or (ignore-errors (car (gnosis-org-get-data--topic)))
+                             (file-name-base buffer-file-name))
+                  :file (expand-file-name buffer-file-name)))))))))
+
+(defun gnosis-agent-study--context-models ()
+  "Return summary vector of open 3D viewers when `gnosis-model-explore' is loaded."
+  (when (and (featurep 'gnosis-model-explore) (fboundp 'gnosis-model-explore-viewers))
+    (when-let* ((ids (gnosis-model-explore-viewers)))
+      (vconcat
+       (delq nil (mapcar (lambda (id)
+                           (when-let* ((obs (ignore-errors (gnosis-model-explore-observe id))))
+                             (list :viewer id :resource (plist-get obs :resource)
+                                   :live (if (plist-get obs :live) t :false)
+                                   :ready (if (plist-get obs :ready) t :false)
+                                   :picks (or (plist-get obs :picks) 0))))
+                         ids))))))
+
+(defun gnosis-agent-study-context ()
+  "Return live Gnosis context snapshot (`:node', `:encounter', `:models')."
+  (let ((node (gnosis-agent-study--context-node))
+        (encounter (when (bound-and-true-p gnosis-review--running)
+                     (when (or (fboundp 'gnosis-agent-content-encounter)
+                               (and (featurep 'gnosis-review)
+                                    (require 'gnosis-agent-content nil t)))
+                       (gnosis-agent-content-encounter))))
+        (models (gnosis-agent-study--context-models)))
+    (append (and node (list :node node))
+            (and encounter (list :encounter encounter))
+            (and models (list :models models)))))
 
 (provide 'gnosis-agent-study)
 ;;; gnosis-agent-study.el ends here

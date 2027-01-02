@@ -150,7 +150,10 @@ SOURCE is one of `romacs-term-snapshot-sources'.  Returns a plist
                         (if bounds
                             (buffer-substring-no-properties (car bounds) (cdr bounds))
                           (setq note "No OSC 133 command output marks recorded yet")
-                          ""))))))
+                          "")))
+                     (_
+                      (user-error "source must be one of %s"
+                                  (string-join romacs-term-snapshot-sources ", "))))))
         (list :text text :note note)))))
 
 ;;;; Session lookup, OSC 133 marks and watch hooks
@@ -173,22 +176,23 @@ SOURCE is one of `romacs-term-snapshot-sources'.  Returns a plist
   "Return the most recent OSC 133 command mark for terminal BUFFER, or nil."
   (car (last (romacs-term-marks buffer))))
 
-(defun romacs-term-check-empty-prompt (buffer mark state &optional waited)
+(defun romacs-term-check-empty-prompt (buffer mark state &optional waited hint)
   "Require terminal BUFFER to be at an empty shell prompt for MARK and STATE.
-When WAITED is non-nil, require an idle OSC 133 integrated prompt."
+When WAITED is non-nil, require an idle OSC 133 integrated prompt.
+Optional HINT is appended to non-waited error messages."
   (with-current-buffer buffer
-    (let ((hint (if waited "" " (pass require_prompt: false to send anyway)"))
+    (let ((suffix (if waited "" (or hint "")))
           (input (nth 1 mark)))
       (unless (and (plist-get state :shell-foreground) (not (plist-get state :alternate)))
-        (user-error "Terminal %s is not at a shell prompt%s" (buffer-name) hint))
+        (user-error "Terminal %s is not at a shell prompt%s" (buffer-name) suffix))
       (save-restriction
         (widen)
         (let ((known (and (integerp input) (<= (point-min) input (point-max)))))
           (when (or (nth 2 mark) (and waited (or (not known) (nth 3 mark) (nth 4 mark))))
             (user-error "Terminal %s needs an idle shell prompt%s"
-                        (buffer-name) (if waited " with OSC 133 integration" hint)))
+                        (buffer-name) (if waited " with OSC 133 integration" suffix)))
           (when (and known (not (string-blank-p (buffer-substring-no-properties input (point-max)))))
-            (user-error "Terminal %s has non-empty input at prompt%s" (buffer-name) hint)))))))
+            (user-error "Terminal %s has non-empty input at prompt%s" (buffer-name) suffix)))))))
 
 (defun romacs-term-status-matches-p (buffer statuses)
   "Return the matching state symbol if BUFFER's state is in STATUSES, else nil."

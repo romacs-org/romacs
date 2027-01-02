@@ -176,7 +176,9 @@
            (stamp (cons session mark))
            (previous romacs-agent-term--sent-mark)
            wait sent)
-      (when prompt (romacs-term-check-empty-prompt buffer mark prompt ms))
+      (when prompt
+        (romacs-term-check-empty-prompt
+         buffer mark prompt ms " (pass require_prompt: false to send anyway)"))
       (when ms
         (when (or (equal stamp previous)
                   (cl-some (lambda (w) (and (eq (plist-get w :buffer) buffer)

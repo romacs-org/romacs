@@ -41,7 +41,7 @@
                  '("\C-c" "\e" "\r")))
   (should (equal (romacs-term-encode-keys '("alt+x" "tab") nil 0)
                  '("\ex" "\t")))
-  (dolist (bad (list [] nil [""] ["ctrl+"] ["super+a"] ["not-a-key"]))
+  (dolist (bad (list [] nil [""] ["ctrl+"] ["super+a"] ["not-a-key"] '("RET" . "ESC")))
     (should-error (romacs-term-encode-keys bad nil 0) :type 'user-error)))
 
 (ert-deftest romacs-term-input-encode-text-bracketed-and-plain ()
@@ -106,7 +106,8 @@
                 (should (string-prefix-p "ab\n" (plist-get unw :text))))
               (let ((out (romacs-term-snapshot-read buf "last-output" 80)))
                 (should (equal (plist-get out :text) "pw: secret\ntok!\n"))
-                (should-not (plist-get out :note))))))
+                (should-not (plist-get out :note)))
+              (should-error (romacs-term-snapshot-read buf "bogus" 80) :type 'user-error))))
       (romacs-term-api-tests--kill buf))))
 
 (ert-deftest romacs-term-snapshot-prompt-check-and-watch-hooks ()
@@ -119,9 +120,14 @@
         (kill-fn (lambda () nil)))
     (unwind-protect
         (progn
-          (should-error
-           (romacs-term-check-empty-prompt buf '(1 3 nil nil nil) '(:shell-foreground nil))
-           :type 'user-error)
+          (let ((err (should-error
+                      (romacs-term-check-empty-prompt buf '(1 3 nil nil nil) '(:shell-foreground nil))
+                      :type 'user-error)))
+            (should-not (string-match-p "require_prompt" (error-message-string err))))
+          (let ((err (should-error
+                      (romacs-term-check-empty-prompt buf '(1 3 nil nil nil) '(:shell-foreground nil) nil " (custom hint)")
+                      :type 'user-error)))
+            (should (string-match-p "custom hint" (error-message-string err))))
           (should-error
            (romacs-term-check-empty-prompt buf '(1 3 5 nil nil) '(:shell-foreground t))
            :type 'user-error)

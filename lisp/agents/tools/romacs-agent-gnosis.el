@@ -25,7 +25,7 @@
 
 (defvar gnosis-nodes-dir)
 (declare-function gnosis-inbox-check "gnosis-inbox" (drafts))
-(declare-function gnosis-agent-romacs-context "gnosis-agent-romacs" ())
+(declare-function gnosis-agent-study-context "gnosis-agent-study" ())
 (declare-function gnosis-agent-study-weak "gnosis-agent-study" (&key topics tag threshold limit))
 (declare-function gnosis-agent-study-schedule "gnosis-agent-study" (&key limit fit))
 (declare-function gnosis-agent-study-leeches "gnosis-agent-study" (&key ids tag topic include-suspended limit))
@@ -598,9 +598,9 @@ plan-token), card_save (save plan-token idempotently)."
             (featurep 'gnosis-org)
             (featurep 'gnosis-review)
             (featurep 'gnosis-model-explore))
-    (when (or (fboundp 'gnosis-agent-romacs-context)
-              (require 'gnosis-agent-romacs nil t))
-      (gnosis-agent-romacs-context))))
+    (when (or (fboundp 'gnosis-agent-study-context)
+              (require 'gnosis-agent-study nil t))
+      (gnosis-agent-study-context))))
 
 (romacs-agent-register-context-provider "gnosis" #'romacs-agent-gnosis--context)
 
