@@ -1,7 +1,7 @@
 use image::AnimationDecoder;
 use romacs_display_protocol::{
     ImageEmbeddedMetadata, ImageFrameDelay, ImageFrameIndex, ImageSequenceId,
-    ImageSequenceRetirement,
+    ImageNativeExtent, ImageSequenceRetirement, ImageSizeLimit, OversizedImage,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -248,13 +248,12 @@ impl ImageSequenceCache {
         }
     }
 
-    /// The caller has validated this source generation and admission limit.
     /// Reuse an admitted animation's native extent for the next header probe.
     #[must_use]
-    pub fn extent(&self, sequence: ImageSequenceId) -> Option<romacs_display_protocol::ImageNativeExtent> {
+    pub fn extent(&self, sequence: ImageSequenceId) -> Option<ImageNativeExtent> {
         let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let frame = state.entries.get(&sequence)?.sequence.frames.first()?;
-        Some(romacs_display_protocol::ImageNativeExtent::new(frame.width, frame.height))
+        Some(ImageNativeExtent::new(frame.width, frame.height))
     }
 
     /// A file watch can go once the last queued job and resident frames are gone.
@@ -264,11 +263,18 @@ impl ImageSequenceCache {
         state.entries.contains_key(&sequence) || state.in_flight.contains_key(&sequence)
     }
 
-    pub(crate) fn cached(&self, sequence: ImageSequenceId, frame: ImageFrameIndex) -> Option<ImageSequenceFrame> {
+    pub(crate) fn cached(
+        &self, sequence: ImageSequenceId, frame: ImageFrameIndex, limit: ImageSizeLimit,
+    ) -> Result<Option<ImageSequenceFrame>, OversizedImage> {
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let decoded = Arc::clone(&state.entry_for(sequence)?.sequence);
+        let Some(entry) = state.entry_for(sequence) else { return Ok(None) };
+        let decoded = Arc::clone(&entry.sequence);
         drop(state);
-        decoded.frame(frame)
+        if let Some(first) = decoded.frames.first() {
+            let extent = ImageNativeExtent::new(first.width, first.height);
+            if !limit.permits(extent) { return Err(OversizedImage::new(extent, limit)); }
+        }
+        Ok(decoded.frame(frame))
     }
 
     pub fn resolve(
@@ -386,7 +392,7 @@ impl ImageSequenceCache {
     pub fn publish_size_snapshot(&self, snapshot: &std::sync::atomic::AtomicU64) {
         let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         snapshot.store(
-            state.total_bytes as u64,
+            (state.total_bytes + state.extension_bytes) as u64,
             std::sync::atomic::Ordering::Release,
         );
     }

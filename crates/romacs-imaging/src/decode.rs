@@ -440,8 +440,8 @@ impl SemanticImageDecoder {
     }
 
     /// A validated file is already open and matches a watched sequence
-    /// generation, including its admission limit. Only such a generation
-    /// may answer before reading. Plain paths still read on every call.
+    /// generation. Only such a generation may answer before reading,
+    /// subject to the current request's size limit.
     ///
     /// # Errors
     /// Returns the same diagnostics as [`Self::decode_pixels`].
@@ -461,7 +461,10 @@ impl SemanticImageDecoder {
         let identity = &request.identity;
         let (data, resources) = match request.source {
             SemanticImageSource::File(path) => {
-                if file.is_some() && let Some(frame) = self.sequences.cached(request.sequence, request.frame) {
+                if file.is_some()
+                    && let Some(frame) = self.sequences.cached(request.sequence, request.frame, request.limit)
+                        .map_err(|_| ImageDiagnostic::InvalidSize)?
+                {
                     return Decode::realize_frame(frame, request.size, request.rotation, request.realization, request.mask)
                         .ok_or(ImageDiagnostic::NotDrawable);
                 }

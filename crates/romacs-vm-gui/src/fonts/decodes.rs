@@ -9,18 +9,18 @@ use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, OnceLock};
-use romacs_display_protocol::{ImageSequenceId, ImageSequenceRetirement, ImageSizeLimit};
+use romacs_display_protocol::{ImageSequenceId, ImageSequenceRetirement};
 use romacs_imaging::decode::{GifBlocks, SemanticImageDecoder};
 
-/// Decoder entries contain native composited pixels. Geometry, mask and
-/// colors apply afterwards. Admission, format and resource context do not.
+/// Native composited frames share a source. Admission uses each request's
+/// limit and the native canvas before geometry, mask and colors apply.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Origin {
     File(PathBuf),
     Data(usize, u128, Option<String>),
 }
 
-type SourceKey = (String, ImageSizeLimit, Origin);
+type SourceKey = (String, Origin);
 
 fn source_key(query: &ImageQuery) -> Option<SourceKey> {
     if !matches!(query.kind.as_str(), "gif" | "webp" | "png") { return None; }
@@ -29,7 +29,7 @@ fn source_key(query: &ImageQuery) -> Option<SourceKey> {
         romacs_vm::ImageSource::Data { bytes, base_uri } =>
             Origin::Data(bytes.len(), romacs_vm::ImageSource::data_digest(bytes), base_uri.clone()),
     };
-    Some((query.kind.clone(), query.limit, origin))
+    Some((query.kind.clone(), origin))
 }
 
 #[cfg(target_os = "linux")]
@@ -110,12 +110,21 @@ mod changes {
     pub fn changed(_: &OwnedFd) -> io::Result<Vec<i32>> { Err(io::ErrorKind::Unsupported.into()) }
 }
 
-/// One queue for the display, with a bounded set of pinned inodes. Errors,
+struct Watch {
+    wd: i32,
+    stamp: std::fs::Metadata,
+    // kqueue needs its event-only descriptor. An inotify mark lives on its
+    // own, so close the regular file promptly to allow unmounting.
+    #[cfg(target_os = "macos")]
+    _vnode: File,
+}
+
+/// One queue for the display, with a bounded set of watches. Errors,
 /// overflow and unsupported hosts all fall back to private reads.
 #[derive(Default)]
 struct Watches {
     queue: Option<OwnedFd>,
-    files: HashMap<ImageSequenceId, (i32, File, std::fs::Metadata)>,
+    files: HashMap<ImageSequenceId, Watch>,
 }
 
 impl Watches {
@@ -132,9 +141,9 @@ impl Watches {
 
     fn retain(&mut self, keep: impl Fn(ImageSequenceId, i32) -> bool) {
         let Some(queue) = &self.queue else { return };
-        self.files.retain(|&id, (wd, ..)| {
-            if keep(id, *wd) { return true; }
-            changes::forget(queue, *wd);
+        self.files.retain(|&id, watch| {
+            if keep(id, watch.wd) { return true; }
+            changes::forget(queue, watch.wd);
             false
         });
     }
@@ -145,26 +154,33 @@ impl Watches {
         if self.queue.is_none() { self.queue = changes::queue().ok(); }
         let queue = self.queue.as_ref()?;
         let (wd, file) = changes::watch(queue, path, i32::try_from(id.get()).ok()?).ok()?;
-        // Hard links and other admission limits can name an existing watch.
-        if self.files.values().any(|entry| entry.0 == wd) { return None; }
+        // A hard link may name an existing inotify watch.
+        if self.files.values().any(|entry| entry.wd == wd) { return None; }
         let Some(stamp) = file.metadata().ok().filter(std::fs::Metadata::is_file) else {
             changes::forget(queue, wd);
             return None;
         };
-        self.files.insert(id, (wd, file, stamp));
+        self.files.insert(id, Watch {
+            wd, stamp,
+            #[cfg(target_os = "macos")]
+            _vnode: file,
+        });
         Some(())
     }
+}
 
-    fn open(&mut self, id: ImageSequenceId, path: &std::path::Path) -> Option<File> {
-        use std::os::unix::fs::MetadataExt;
-        if !self.files.contains_key(&id) { return None; }
-        let file = File::open(path).ok()?;
-        let stamp = |m: &std::fs::Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
-        let current = stamp(&file.metadata().ok()?);
-        self.drain();
-        let (_, _, original) = self.files.get(&id)?;
-        (current == stamp(original)).then_some(file)
-    }
+/// Open and stat the exact descriptor to read before taking the shared
+/// lock. The VM also needs that lock to settle unrelated images.
+fn open_watched(watches: &SharedWatches, id: ImageSequenceId, path: &std::path::Path) -> Option<File> {
+    use std::os::unix::fs::MetadataExt;
+    let file = File::open(path).ok()?;
+    let current = file.metadata().ok()?;
+    let stamp = |m: &std::fs::Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+    let mut state = locked(watches);
+    state.drain();
+    let same = stamp(&current) == stamp(&state.files.get(&id)?.stamp);
+    drop(state);
+    same.then_some(file)
 }
 
 type SharedWatches = Arc<std::sync::Mutex<Watches>>;
@@ -188,13 +204,13 @@ struct Owners {
 impl Owners {
     fn acquire(&mut self, id: u32, key: SourceKey, sequence: ImageSequenceId) -> Option<ImageSequenceId> {
         let current = self.current.get(&key).and_then(Weak::upgrade);
-        let generation = if let Some(active) = current.filter(|g| match &key.2 {
-            Origin::File(path) => locked(&self.watches).open(g.sequence, path).is_some(),
+        let generation = if let Some(active) = current.filter(|g| match &key.1 {
+            Origin::File(path) => open_watched(&self.watches, g.sequence, path).is_some(),
             Origin::Data(..) => true,
         }) {
             active
         } else {
-            if let Origin::File(path) = &key.2 {
+            if let Origin::File(path) = &key.1 {
                 locked(&self.watches).add(sequence, path)?;
             }
             let generation = Rc::new(Generation { key, sequence });
@@ -207,12 +223,15 @@ impl Owners {
     }
 
     fn release(&mut self, id: u32) -> Option<ImageSequenceId> {
-        let owner = self.textures.remove(&id)?;
+        let Some(owner) = self.textures.remove(&id) else {
+            // Private decodes use the full texture ID, disjoint from shared serials.
+            return ImageSequenceId::new(u64::from(id));
+        };
         let last = Rc::try_unwrap(owner).ok()?;
         if self.current.get(&last.key).is_some_and(|weak| weak.strong_count() == 0) {
             self.current.remove(&last.key);
         }
-        if matches!(last.key.2, Origin::File(_)) { locked(&self.watches).retain(|seq, _| seq != last.sequence); }
+        if matches!(last.key.1, Origin::File(_)) { locked(&self.watches).retain(|seq, _| seq != last.sequence); }
         Some(last.sequence)
     }
 }
@@ -229,7 +248,7 @@ impl Prepared {
         let result = if let (Some(watches), SemanticImageSource::File(path)) = (watches, &request.source) {
             // Validate the actual descriptor before using the cache and again
             // after decoding. Never publish replacement bytes under an old id.
-            let open = || locked(&watches).open(request.sequence, path.as_ref());
+            let open = || open_watched(&watches, request.sequence, path.as_ref());
             let attempt = open().map(|file| decoder.decode_frame(request.clone(), Some(file)));
             if let Some(result) = attempt && open().is_some() {
                 result
@@ -449,8 +468,9 @@ impl Decodes {
         // The sequence uses the serial without the renderer tag bit, so it also fits a vnode tag.
         let unique = ImageSequenceId::new(u64::from(self.next_image)).expect("image ids start at 1");
         let key = source_key(&query);
-        let watches = matches!(key, Some((_, _, Origin::File(_)))).then(|| self.owners.watches.clone());
-        let sequence = key.and_then(|key| self.owners.acquire(id, key, unique)).unwrap_or(unique);
+        let watches = matches!(key, Some((_, Origin::File(_)))).then(|| self.owners.watches.clone());
+        let shared = key.and_then(|key| self.owners.acquire(id, key, unique));
+        let sequence = shared.unwrap_or_else(|| ImageSequenceId::new(u64::from(id)).expect("allocated texture"));
         let (source, subject) = match query.source {
             romacs_vm::ImageSource::File(path) => {
                 let path = path.to_string_lossy().into_owned();
@@ -465,7 +485,7 @@ impl Decodes {
         };
         // GNU's loaders read only their own format: bytes that are plainly
         // another's fail as the declared type's loader reports them.
-        let head = (sequence == unique).then(|| head(&source, 512)).flatten();
+        let head = shared.is_none_or(|seq| seq == unique).then(|| head(&source, 512)).flatten();
         if let Some(found) = head.as_deref().and_then(romacs_imaging::image_probe::sniff_format) && found != query.kind {
             let diagnostic = romacs_display_protocol::image_diagnostic::ImageDiagnostic::NotAFormat {
                 format: ImageFormatName::from_lisp_type(&query.kind), subject: subject.clone() };
@@ -500,20 +520,20 @@ impl Decodes {
         let (size, rotation, realization, limit) = (query.size, query.rotation, query.realization, query.limit);
         let (id, request) = self.prepare(query)?;
         let probe = |source: &SemanticImageSource| match source {
-            SemanticImageSource::File(_) | SemanticImageSource::Data { .. } if svg => (Ok(()), head(source, 64 * 1024).and_then(|head| {
+            SemanticImageSource::File(_) | SemanticImageSource::Data { .. } if svg => (true, head(source, 64 * 1024).and_then(|head| {
                 probe_svg_reported(&head, size, rotation, realization)
             })),
-            SemanticImageSource::File(path) => (admit(ImageProbeSource::File(path), limit),
+            SemanticImageSource::File(path) => (admit(ImageProbeSource::File(path), limit).is_ok(),
                                                  probe_image_reported(ImageProbeSource::File(path), size, rotation, realization)),
-            SemanticImageSource::Data { data, .. } => (admit(ImageProbeSource::Data(data.as_slice()), limit),
+            SemanticImageSource::Data { data, .. } => (admit(ImageProbeSource::Data(data.as_slice()), limit).is_ok(),
                                                         probe_image_reported(ImageProbeSource::Data(data.as_slice()), size, rotation, realization)),
         };
         let (admitted, reported) = self.decoder.sequences.extent(request.request.sequence).map_or_else(
             || probe(&request.request.source),
-            |extent| (Ok(()), Some(realization.resolve_geometry(size, extent, rotation).reported().dimensions())),
+            |extent| (limit.permits(extent), Some(realization.resolve_geometry(size, extent, rotation).reported().dimensions())),
         );
         // Refused at admission, as the decode would refuse it.
-        if admitted.is_err() {
+        if !admitted {
             self.release_sequence(id);
             return Err(romacs_display_protocol::image_diagnostic::ImageDiagnostic::InvalidSize.message());
         }
@@ -571,211 +591,4 @@ impl Decodes {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    use romacs_display_protocol::{ImageFrameIndex, ImageRealization, ImageRotation, call_count::of,
-        ImageColorContext, ImageSizeSpec, ImageHeuristicMask, ImageMaskPolicy};
-    use romacs_vm::ImageSource;
-
-    const GIF: &[u8] = include_bytes!("../../harness/fixtures/images/anim.gif");
-
-    fn frame(source: ImageSource, index: u64) -> ImageQuery {
-        ImageQuery {
-            kind: "gif".into(), gif_extensions: Some(Arc::default()), source,
-            frame: ImageFrameIndex::new(index), limit: ImageSizeLimit::UNLIMITED,
-            size: ImageSizeSpec::default(), rotation: ImageRotation::None, realization: ImageRealization::default(),
-            colors: ImageColorContext::default(), mask: ImageMaskPolicy::default(),
-        }
-    }
-
-    fn texture(facts: &ImageFacts) -> u32 { u32::try_from(facts.id).unwrap() }
-
-    #[test]
-    fn copied_data_shares_native_frames_until_the_final_texture_is_released() {
-        let mut images = Decodes::default();
-        let data = |bytes: &[u8]| ImageSource::Data { bytes: bytes.to_vec(), base_uri: None };
-        let walks = of("image.animation.walk");
-        let first = images.decode_image(frame(data(GIF), 0)).unwrap();
-        let mut next = frame(data(GIF), 1);
-        next.mask = ImageMaskPolicy::Heuristic(ImageHeuristicMask::FourCorners);
-        next.rotation = ImageRotation::Quarter;
-        next.realization = ImageRealization::new(2.0, 1.0, 1.0);
-        let second = images.decode_image(next).unwrap();
-        assert_ne!(first.id, second.id);
-        assert!(second.mask && !first.mask);
-        assert_eq!((second.width, second.height), (24, 32));
-        assert_eq!(second.metadata.frame_count(), Some(3));
-        images.release_image(texture(&first));
-        assert!(images.decode_image(frame(data(GIF), 3)).is_err());
-        let third = images.decode_image(frame(data(GIF), 2)).unwrap();
-        assert_eq!(of("image.animation.walk") - walks, 1);
-        assert_ne!(first.background, third.background);
-        let mut changed = GIF.to_vec();
-        changed[42] = 50;
-        let other = images.decode_image(frame(data(&changed), 0)).unwrap();
-        assert_ne!(first.metadata, other.metadata);
-        let context = ImageSource::Data { bytes: GIF.to_vec(), base_uri: Some("file:///other/".into()) };
-        let distinct = images.decode_image(frame(context, 0)).unwrap();
-        assert_eq!(of("image.animation.walk") - walks, 3);
-        for facts in [second, third, other, distinct] { images.release_image(texture(&facts)); }
-        assert_eq!(images.decoder.cached_size_bytes(), 0);
-        assert!(images.owners.current.is_empty());
-    }
-
-    #[test]
-    fn a_corrupt_late_frame_keeps_only_the_first_still_and_its_extensions() {
-        let mut bytes = GIF.to_vec();
-        bytes.truncate(bytes.len() - 10);
-        let data = ImageSource::Data { bytes, base_uri: None };
-        let mut images = Decodes::default();
-        let request = frame(data.clone(), 0);
-        let extensions = request.gif_extensions.clone().unwrap();
-        let first = images.decode_image(request).unwrap();
-        assert!(first.metadata.is_empty());
-        assert_eq!(extensions.get().unwrap()[0], (249, vec![0, 10, 0, 0]));
-        assert!(images.decode_image(frame(data, 1)).is_err());
-        assert_eq!(images.decoder.cached_size_bytes(), 0);
-    }
-
-    #[test]
-    fn rewritten_and_replaced_animations_start_new_sequences() {
-        use std::fs;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("anim.gif");
-        fs::write(&path, GIF).unwrap();
-        let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-        let query = |index| frame(ImageSource::File(path.clone()), index);
-        let mut images = Decodes::default();
-        let reads = of("image.source.read");
-        let scans = of("image.gif.scan");
-        let first = images.decode_image(query(0)).unwrap();
-        let sibling = images.decode_image(query(1)).unwrap();
-        images.release_image(texture(&first));
-        let (queued, job) = images.prepare(query(2)).unwrap();
-        assert_eq!(of("image.source.read") - reads, 1);
-        assert_eq!(of("image.gif.scan") - scans, 1);
-
-        let mut bytes = GIF.to_vec();
-        bytes[42] = 50;
-        bytes[114] = 50;
-        fs::write(&path, bytes).unwrap();
-        File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
-        let new = images.decode_image(query(0)).unwrap();
-        let late = images.decode_now(queued, job).unwrap();
-        assert_ne!(new.metadata, first.metadata);
-        assert_eq!(new.metadata, late.metadata);
-        images.release_image(texture(&sibling));
-        images.release_image(texture(&late));
-        let request = query(2);
-        let extensions = request.gif_extensions.clone().unwrap();
-        assert_eq!(images.decode_image(request).unwrap().metadata, new.metadata);
-        assert_eq!(extensions.get().unwrap()[0], (249, vec![0, 50, 0, 0]));
-        assert_eq!(of("image.source.read") - reads, 3);
-        let replacement = dir.path().join("replacement");
-        fs::write(&replacement, GIF).unwrap();
-        fs::rename(replacement, &path).unwrap();
-        assert_eq!(images.decode_image(query(0)).unwrap().metadata, first.metadata);
-        let mut limited = query(1);
-        limited.limit = ImageSizeLimit::from_axis_pixels(10);
-        assert!(images.decode_image(limited).is_err());
-    }
-
-    #[test]
-    fn releasing_one_queued_texture_preserves_its_sibling_until_flush() {
-        let mut images = Decodes::default();
-        let (jobs, inbox) = std::sync::mpsc::channel();
-        let (results, receiver) = std::sync::mpsc::channel();
-        images.worker = Some(Worker { jobs, results: receiver });
-        let query = |i| frame(ImageSource::Data { bytes: GIF.to_vec(), base_uri: None }, i);
-        let first = images.begin_decode(query(0)).unwrap();
-        let second = images.begin_decode(query(1)).unwrap();
-        images.release_image(texture(&first));
-        let (id, job, lease) = inbox.recv().unwrap();
-        results.send((id, job.decode(&images.decoder))).unwrap();
-        drop(lease);
-        assert!(images.decoder.cached_size_bytes() > 0);
-        images.release_image(texture(&second));
-        let (id, job, lease) = inbox.recv().unwrap();
-        results.send((id, job.decode(&images.decoder))).unwrap();
-        drop(lease);
-        images.take_sent();
-        assert!(images.finished_decodes().is_empty());
-        assert!(images.pending.is_empty());
-        assert_eq!(images.decoder.cached_size_bytes(), 0);
-    }
-
-    /// A decode worker that stops (a panicking decode) settles each image
-    /// it left pending once, as an error, whether `finished_decodes` or a
-    /// wait finds it gone; results it sent stay, released images stay
-    /// dropped, and the next decode starts a fresh worker.
-    #[test]
-    fn a_stopped_decode_worker_fails_its_pending_images_once() {
-        use romacs_display_protocol::{AxisSize, ImageColorContext, ImageFrameIndex, ImageMaskPolicy, ImageRealization,
-                                      ImageRotation, ImageSizeLimit, ImageSizeSpec};
-        let png = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/fixtures/images/plain.png");
-        let query = || ImageQuery {
-            kind: "png".into(), gif_extensions: None, source: romacs_vm::ImageSource::File(png.clone()),
-            size: ImageSizeSpec::new(AxisSize::Native, AxisSize::Native), rotation: ImageRotation::None,
-            realization: ImageRealization::new(1.0, 1.0, 1.0), colors: ImageColorContext::default(),
-            mask: ImageMaskPolicy::Preserve, frame: ImageFrameIndex::new(0), limit: ImageSizeLimit::UNLIMITED,
-        };
-        let renderer_id = |facts: ImageFacts| u32::try_from(facts.id).unwrap();
-        for by_wait in [false, true] {
-            let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            let seen = woken.clone();
-            let mut decodes = Decodes {
-                wake: Some(std::sync::Arc::new(move || {
-                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                })),
-                ..Decodes::default()
-            };
-            // The worker's ends, held here: its jobs come to INBOX.
-            let (jobs, inbox) = std::sync::mpsc::channel();
-            let (results, receiver) = std::sync::mpsc::channel();
-            decodes.worker = Some(Worker { jobs, results: receiver });
-            let outbox = Outbox { results: Some(results), landed: decodes.landed.clone(), wake: decodes.wake.clone() };
-            let [ok, failed, sent_released, released, waited]: [u32; 5] = std::array::from_fn(|_| {
-                let facts = decodes.begin_decode(query()).unwrap();
-                assert!(facts.pending);
-                renderer_id(facts)
-            });
-            // Sent before it stopped: a decode, a loader error, and one
-            // released after.
-            let (_, request, _) = inbox.recv().unwrap();
-            assert!(outbox.send(ok, Ok(request.decode(&decodes.decoder).unwrap())));
-            assert!(outbox.send(failed, Err("bad".into())));
-            assert!(outbox.send(sent_released, Err("unseen".into())));
-            decodes.release_image(sent_released);
-            decodes.release_image(released);
-            drop(inbox);
-            let before = woken.load(std::sync::atomic::Ordering::SeqCst);
-            drop(outbox);
-            assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), before + 1, "one wake for the stop");
-            if by_wait {
-                assert_eq!(decodes.finish_decode(waited, &|| false).map(|_| ()), Err(WORKER_STOPPED.into()));
-            }
-            let mut out: Vec<_> = decodes.finished_decodes().into_iter()
-                .map(|(id, result)| (id, result.map(|facts| (facts.width, facts.height, facts.pending)))).collect();
-            out.sort_by_key(|(id, _)| *id);
-            let mut expected = vec![(u64::from(ok), Ok((40, 24, false))), (u64::from(failed), Err("bad".to_owned()))];
-            if !by_wait { expected.push((u64::from(waited), Err(WORKER_STOPPED.into()))); }
-            assert_eq!(out, expected, "by_wait {by_wait}");
-            assert!(decodes.worker.is_none() && decodes.pending.is_empty() && decodes.finished.is_empty());
-            assert!(decodes.finished_decodes().is_empty(), "settled once");
-            assert!(locked(&decodes.owners.watches).files.is_empty());
-            // The next image may also find the thread already gone
-            // before the GUI gets its final wake.
-            if by_wait {
-                let (jobs, inbox) = std::sync::mpsc::channel();
-                let (_, results) = std::sync::mpsc::channel();
-                decodes.worker = Some(Worker { jobs, results });
-                drop(inbox);
-            }
-            // A fresh worker decodes the next image.
-            let next = decodes.begin_decode(query()).unwrap();
-            assert!(next.pending);
-            assert_eq!(decodes.finish_decode(renderer_id(next), &|| false).map(|facts| (facts.width, facts.height)), Ok((40, 24)));
-        }
-    }
-}
+mod tests;
