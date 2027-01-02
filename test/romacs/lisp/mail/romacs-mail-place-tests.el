@@ -364,7 +364,7 @@ had first."
       (dolist (keys '(nil mail "d d d" vim))
         (romacs-mail-place-test--kill-views)
         (romacs-mail-place-test--sync-seed root threads #'index)
-        (romacs-mail-request "tag" (romacs-agent-rpc-object "query" "*" "add" ["inbox"] "remove" ["deleted"]) #'ignore)
+        (romacs-mail-request "tag" (romacs-rpc-object "query" "*" "add" ["inbox"] "remove" ["deleted"]) #'ignore)
         (should-not (romacs-mail-identity-tests--tagged "deleted"))
         (should (= 8 (length (romacs-mail-identity-tests--tagged "inbox"))))
         (romacs-mail-place-test--wait-idle)
@@ -390,7 +390,7 @@ had first."
   (romacs-mail-place-tests--with romacs-mail-identity-tests--mine
     (dolist (tree '(nil t))
       (romacs-mail-place-test--kill-views)
-      (romacs-mail-request "tag" (romacs-agent-rpc-object "query" "*" "add" ["inbox"] "remove" ["held" "deleted"]) #'ignore)
+      (romacs-mail-request "tag" (romacs-rpc-object "query" "*" "add" ["inbox"] "remove" ["held" "deleted"]) #'ignore)
       (should-not (romacs-mail-identity-tests--tagged "deleted"))
       (should-not (romacs-mail-identity-tests--tagged "held"))
       (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "inbox")))

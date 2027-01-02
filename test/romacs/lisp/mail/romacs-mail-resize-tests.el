@@ -34,7 +34,7 @@
             (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
             (romacs-mail--conn (romacs-mail--conn-make))
             (message-confirm-send nil) (message-kill-buffer-on-exit nil) (inhibit-message t) (sent nil))
-        (setf (romacs-mail--conn-hello romacs-mail--conn) (romacs-agent-rpc-object "capabilities" ["send"]))
+        (setf (romacs-mail--conn-hello romacs-mail--conn) (romacs-rpc-object "capabilities" ["send"]))
         (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
                   ((symbol-function 'romacs-mail-request)
                    (lambda (_method params &rest _)

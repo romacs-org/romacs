@@ -153,7 +153,7 @@ READY, and `written' has the messages it was sent, newest first."
                (sqlite-execute index "CREATE TABLE found (id, newest, subject, authors, total, unread, tags, attach, mail, mails)")
                (sqlite-execute index "INSERT INTO found VALUES (1, 1, 's', 'a', 1, 0, '', 0, 'a@example.org', '[\"a@example.org\"]')")
                (cl-letf (((symbol-function 'romacs-mail-request) request)
-                         ((symbol-function 'romacs-agent-rpc-send) (lambda (_rpc message) (push message written))))
+                         ((symbol-function 'romacs-rpc-send) (lambda (_rpc message) (push message written))))
                  (cl-flet ((connect (ready)
                              (push (make-pipe-process :name "mail-daemon" :buffer nil :noquery t :sentinel #'ignore) pipes)
                              (setq romacs-mail--conn

@@ -16,9 +16,9 @@
 
 (defun romacs-mail-home-tests--status (state)
   "A daemon's status with one account, in STATE."
-  (romacs-agent-rpc-object
-   "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" state "error" :null "last" 1764900300))
-   "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
+  (romacs-rpc-object
+   "accounts" (vector (romacs-rpc-object "name" "Work" "state" state "error" :null "last" 1764900300))
+   "index" (romacs-rpc-object "messages" 6 "threads" 3 "indexing" :null)))
 
 (ert-deftest romacs-mail-home-percent-in-a-live-binding ()
   (with-temp-buffer
@@ -41,13 +41,13 @@
 (ert-deftest romacs-mail-home-shows-no-sync-of-a-daemon-that-left ()
   (romacs-mail-tests--with-daemon
       (lambda (method params id)
-        (if (equal method "status") (romacs-agent-rpc-result id (romacs-mail-home-tests--status "syncing"))
+        (if (equal method "status") (romacs-rpc-result id (romacs-mail-home-tests--status "syncing"))
           (romacs-mail-tests--default-handler method params id)))
     (save-window-excursion
       (romacs-mail)
       (should (romacs-mail-tests--wait (lambda () (string-search "syncing" (buffer-string)))))
       (should (text-property-not-all (point-min) (point-max) 'romacs-film nil))
-      (romacs-agent-rpc-close fake-peer)
+      (romacs-rpc-close fake-peer)
       (should (romacs-mail-tests--wait (lambda () romacs-mail--reconnect-timer)))
       (should-not (romacs-mail-syncing-p))
       (should-not (string-search "syncing" (buffer-string)))
@@ -60,10 +60,10 @@ leaves the rest of its line, the other marks and what follows as they are."
   (romacs-mail-test-buffers--excursion
     (let* ((romacs-working--heard nil) (romacs-working--news-time 0)
            (status (lambda (done)
-                     (romacs-agent-rpc-object
-                      "accounts" (vconcat (mapcar (lambda (name) (romacs-agent-rpc-object "name" name "state" "syncing" "error" :null "last" 1764900300))
+                     (romacs-rpc-object
+                      "accounts" (vconcat (mapcar (lambda (name) (romacs-rpc-object "name" name "state" "syncing" "error" :null "last" 1764900300))
                                                   '("Work" "Home")))
-                      "index" (romacs-agent-rpc-object "indexing" (romacs-agent-rpc-object "done" done "total" 200)))))
+                      "index" (romacs-rpc-object "indexing" (romacs-rpc-object "done" done "total" 200)))))
            (romacs-mail--conn (romacs-mail--conn-make :status (funcall status 50))))
       (cl-letf (((symbol-function 'romacs-animate-motion-p) #'always) ((symbol-function 'romacs-animate-seen-p) #'always)
                 ((symbol-function 'run-at-time) #'ignore))
@@ -113,7 +113,7 @@ built.  What it asks for is in `asked', (METHOD . CALLBACK), newest first."
 (ert-deftest romacs-mail-home-counts-wait-for-the-index ()
   "While it is built no count shows, nor is one asked for.  Once it is, each
 is asked for once; and not when the daemon left in the meantime."
-  (let ((indexing (romacs-agent-rpc-object "index" (romacs-agent-rpc-object "indexing" (romacs-agent-rpc-object "done" 1 "total" 9))))
+  (let ((indexing (romacs-rpc-object "index" (romacs-rpc-object "indexing" (romacs-rpc-object "done" 1 "total" 9))))
         (built (romacs-mail-home-tests--status "idle")))
     (romacs-mail-home-tests--drawn '(("inbox" . 0))
       (cl-flet* ((notes (of) (cl-loop for (key _id _text note) in (romacs-page-items) when (eq key of) collect note))
@@ -173,7 +173,7 @@ is said once it is known, too."
   (let ((answers nil))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
-          (if (equal method "status") (and answers (romacs-agent-rpc-result id (romacs-agent-rpc-object "accounts" [] "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null))))
+          (if (equal method "status") (and answers (romacs-rpc-result id (romacs-rpc-object "accounts" [] "index" (romacs-rpc-object "messages" 6 "threads" 3 "indexing" :null))))
             (romacs-mail-tests--default-handler method params id)))
       (setq romacs-mail-accounts nil)
       (save-window-excursion
@@ -181,7 +181,7 @@ is said once it is known, too."
         (should (romacs-mail-tests--wait (lambda () (assoc "status" fake-requests))))
         (cl-flet ((says (key id) (nth 2 (seq-find (lambda (item) (equal (take 2 item) (list key id))) (romacs-page-items)))))
           (should (equal (says 'accounts '(empty)) "…"))
-          (romacs-agent-rpc-close fake-peer)
+          (romacs-rpc-close fake-peer)
           (should (romacs-mail-tests--wait (lambda () romacs-mail--reconnect-timer)))
           (should (string-prefix-p "unavailable: " (says 'search 'summary)))
           (romacs-mail-home--draw)
@@ -203,7 +203,7 @@ is said once it is known, too."
 
 (ert-deftest romacs-mail-home-tags-stay-in-their-lines-while-indexing ()
   "A dash is as wide as the count it stands for, but has more bytes."
-  (let ((indexing (romacs-agent-rpc-object "index" (romacs-agent-rpc-object "indexing" (romacs-agent-rpc-object "done" 1 "total" 9)))))
+  (let ((indexing (romacs-rpc-object "index" (romacs-rpc-object "indexing" (romacs-rpc-object "done" 1 "total" 9)))))
     (dolist (count '(3 412 2210))
       (romacs-mail-home-tests--drawn (cl-loop for n from 1 to 200 collect (cons (format "%054d" n) count))
         (cl-flet ((widths () (mapcar #'string-width (split-string (buffer-string) "\n"))))
@@ -241,7 +241,7 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
           (add-hook 'after-change-functions (lambda (beg end _) (push (buffer-substring-no-properties beg end) written)) nil t)
           (romacs-mail-home--fetch-counts)
           ;; Of the first that was asked for.  Its name turns bold with it.
-          (let ((heard (lambda (count) (funcall (cdar (last asked)) (romacs-agent-rpc-object "count" count) nil))))
+          (let ((heard (lambda (count) (funcall (cdar (last asked)) (romacs-rpc-object "count" count) nil))))
             (funcall heard 17)
             (should (equal (delete "" written) '("Inbox · 17")))
             (setq written nil)
@@ -273,7 +273,7 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
         (should (romacs-mail-tests--wait (lambda () (= (length held) 4))))
         (let ((n 40))
           (pcase-dolist (`(,id . ,_) held)
-            (romacs-agent-rpc-send fake-peer (romacs-agent-rpc-result id (romacs-agent-rpc-object "count" n)))
+            (romacs-rpc-send fake-peer (romacs-rpc-result id (romacs-rpc-object "count" n)))
             (cl-decf n 10)))
         (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-awaiting-p "count")))))
         (should (equal '(30 40) (mapcar (lambda (query) (gethash query romacs-mail-home--counts)) '("tag:a" "tag:b"))))))))
@@ -393,13 +393,13 @@ page stays until something is, and the cursor is after a query had again."
                      (look () (interactive) (push (shown) seen))
                      (answer () (interactive)
                              (romacs-mail-tests--wait (lambda () held))
-                             (let ((reply (romacs-mail-tests--default-handler "search" (romacs-agent-rpc-object "query" "*") (pop held))))
+                             (let ((reply (romacs-mail-tests--default-handler "search" (romacs-rpc-object "query" "*") (pop held))))
                                ;; <f8> answers without their number.
                                (pcase last-command-event
                                  ('f6 (puthash "total" 3 (gethash "result" reply)))
                                  ('f7 (puthash "total" 0 (gethash "result" reply)))
                                  ('f9 (puthash "where" "1 = 0" (gethash "result" reply))))
-                               (romacs-agent-rpc-send fake-peer reply))
+                               (romacs-rpc-send fake-peer reply))
                              (romacs-mail-tests--wait #'ignore 0.2)
                              (push (shown) seen)))
             (minibuffer-with-setup-hook
@@ -585,7 +585,7 @@ page stays until something is, and the cursor is after a query had again."
   "Mail that changes while the view is covered is counted when it shows, and
 several changes at once are one round of counts and tags."
   (let ((romacs-mail-saved-searches '((:name "Inbox" :query "tag:inbox") (:name "All" :query "*")))
-        (changed (romacs-agent-rpc-object "threads" [1])))
+        (changed (romacs-rpc-object "threads" [1])))
     (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
       (cl-flet ((asked () (list (cl-count "count" fake-requests :key #'car :test #'equal)
                                 (cl-count "tags" fake-requests :key #'car :test #'equal)))

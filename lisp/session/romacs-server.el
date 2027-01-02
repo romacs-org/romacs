@@ -29,6 +29,7 @@
 (require 'server)
 (require 'romacs-build)
 (require 'romacs-mcp)
+(require 'romacs-rpc)
 (require 'warm-restart-paths)
 (require 'romacs-service-socket)
 (require 'xdg)
@@ -145,7 +146,7 @@ checks so that sockets keep their short /tmp names on macOS."
     (romacs-mcp-reply (romacs-server--client-handle client)
                       (unless failure
                         (if (eq kind 'ask) (romacs-server--ask)
-                          (romacs-agent-rpc-object "done" t)))
+                          (romacs-rpc-object "done" t)))
                       failure)))
 
 (defun romacs-server--fail-emacsclient (proc failure)
@@ -341,7 +342,7 @@ checkpoint goes with it (`romacs-checkpoint--exit-confirmed')."
 (defun romacs-server--ask ()
   "Schedule the save questions after replying to the stop request."
   (run-at-time 0 nil #'save-buffers-kill-emacs)
-  (romacs-agent-rpc-object "stopping" "asking in the window"))
+  (romacs-rpc-object "stopping" "asking in the window"))
 
 (defun romacs-server--stop (peer params)
   "`romacs/stop': end the session after answering.  SAVE `all' saves every

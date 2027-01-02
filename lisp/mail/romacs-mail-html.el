@@ -10,7 +10,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-buffer)
@@ -184,7 +184,7 @@ any message content."
 
 (defun romacs-mail-html--rpc-params (msg policy)
   "Build daemon `html' RPC parameter object for MSG and POLICY plist."
-  (romacs-agent-rpc-object
+  (romacs-rpc-object
    "message" (romacs-mail-name msg)
    "digest" (gethash "digest" msg :null)
    "allow_scripts" (if (plist-get policy :allow-scripts) t :false)

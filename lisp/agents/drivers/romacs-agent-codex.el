@@ -122,7 +122,7 @@ with, goes with every later one."
                     "Codex never started a turn for that prompt")))
     (romacs-agent-driver-rpc-request
      "thread/revert" (romacs-agent-request-id session)
-     (romacs-mcp--object "threadId" (romacs-agent-harness-session session) "beforeTurnId" turn))))
+     (romacs-rpc-object "threadId" (romacs-agent-harness-session session) "beforeTurnId" turn))))
 
 (defun romacs-agent-codex-maintenance (session method params purpose)
   "Send Codex METHOD with PARAMS to SESSION and return its unique RPC id.
@@ -130,7 +130,7 @@ PURPOSE identifies the renewal phase in both directions of the journal."
   (unless (memq purpose romacs-agent--codex-maintenance-phases)
     (error "Unknown Codex maintenance purpose: %S" purpose))
   (let* ((id (format "renew:%s:%s:%s" purpose method (romacs-agent--uuid)))
-         (line (romacs-mcp--object "id" id "method" method "params" params)))
+         (line (romacs-rpc-object "id" id "method" method "params" params)))
     (romacs-agent--line session line line)
     id))
 
@@ -145,7 +145,7 @@ PURPOSE identifies the renewal phase in both directions of the journal."
 
 (defun romacs-agent--codex-thread-params (session)
   "Build fresh Codex thread parameters from SESSION's configuration."
-  (let ((params (romacs-mcp--object "cwd" (romacs-agent-cwd session)
+  (let ((params (romacs-rpc-object "cwd" (romacs-agent-cwd session)
                                     "developerInstructions" (romacs-agent--codex-instructions session))))
     (when-let* ((model (plist-get (romacs-agent-options session) :model))) (puthash "model" model params))
     params))
@@ -163,7 +163,7 @@ fork of the one its options' :fork names, else a new one."
      (cond (thread "thread/resume") (fork "thread/fork") (t "thread/start")) number params)))
 
 (defun romacs-agent--codex-text (text)
-  (romacs-mcp--object "type" "text" "text" text "text_elements" []))
+  (romacs-rpc-object "type" "text" "text" text "text_elements" []))
 
 (defun romacs-agent--codex-items (text)
   "The input items of a message of TEXT, with the images attached to it,
@@ -171,7 +171,7 @@ each by its path, named in a caption before it."
   (vconcat (list (romacs-agent--codex-text text))
            (mapcan (lambda (file)
                      (list (romacs-agent--codex-text (romacs-agent--image-caption file))
-                           (romacs-mcp--object "type" "localImage" "path" file)))
+                           (romacs-rpc-object "type" "localImage" "path" file)))
                    (seq-filter #'romacs-agent-image-file-p romacs-agent--message-images))))
 
 (defconst romacs-agent--codex-modes
@@ -199,13 +199,13 @@ harness's (`romacs-agent-mode-kind')."
     (`(,approval ,sandbox ,reviewer)
      (puthash "approvalPolicy" approval params)
      (unless (equal current sandbox)
-       (puthash "sandboxPolicy" (romacs-mcp--object "type" sandbox) params))
+       (puthash "sandboxPolicy" (romacs-rpc-object "type" sandbox) params))
      (puthash "approvalsReviewer" reviewer params))))
 
 (defun romacs-agent--codex-turn (session number items)
   "The `turn/start' of ITEMS, on SESSION's model and effort, its reasoning
 summarized in detail."
-  (let* ((params (romacs-mcp--object "threadId" (romacs-agent-harness-session session) "input" items
+  (let* ((params (romacs-rpc-object "threadId" (romacs-agent-harness-session session) "input" items
                                      "summary" "detailed"))
          (options (romacs-agent-options session))
          (model (plist-get options :model))
@@ -220,26 +220,26 @@ summarized in detail."
       (puthash "serviceTier" romacs-agent-codex-service-tier params))
     (when-let* (((plist-get (romacs-agent-driver-state session) :experimental))
                 (selected (or model (romacs-agent-model session)))
-                (settings (romacs-mcp--object "model" selected))
+                (settings (romacs-rpc-object "model" selected))
                 (mode (if (plist-get options :plan) "plan" "default")))
       (let* ((reported (plist-get (romacs-agent-driver-state session) :reported-effort))
              (level (or effort (and (equal selected (car reported)) (cdr reported)))))
         (when level (puthash "reasoning_effort" level settings)))
-      (puthash "collaborationMode" (romacs-mcp--object "mode" mode "settings" settings) params))
+      (puthash "collaborationMode" (romacs-rpc-object "mode" mode "settings" settings) params))
     (romacs-agent-driver-rpc-request "turn/start" number params)))
 
 (defun romacs-agent--codex-compact (record)
   "Compact the thread, keeping RECORD's turn/start id for replies and replay."
   (puthash "romacsCompact" t record)
-  (romacs-mcp--object "id" (gethash "id" record) "method" "thread/compact/start"
-                      "params" (romacs-mcp--object "threadId" (gethash "threadId" (gethash "params" record)))))
+  (romacs-rpc-object "id" (gethash "id" record) "method" "thread/compact/start"
+                      "params" (romacs-rpc-object "threadId" (gethash "threadId" (gethash "params" record)))))
 
 (defun romacs-agent--codex-input (session text id)
   "The message of TEXT: steering the turn running, else a new turn."
   (let ((items (romacs-agent--codex-items text))
         (turn (plist-get (romacs-agent-driver-state session) :turn)))
     (if turn
-        (let* ((params (romacs-mcp--object "threadId" (romacs-agent-harness-session session)
+        (let* ((params (romacs-rpc-object "threadId" (romacs-agent-harness-session session)
                                           "expectedTurnId" turn "input" items))
                (key (or (bound-and-true-p romacs-agent--message-uuid) id))
                (line (romacs-agent-driver-rpc-request "turn/steer" key params)))
@@ -251,20 +251,20 @@ summarized in detail."
   (when-let* ((turn (plist-get (romacs-agent-driver-state session) :turn)))
     (romacs-agent-driver-rpc-request
      "turn/interrupt" (romacs-agent-request-id session)
-     (romacs-mcp--object "threadId" (romacs-agent-harness-session session) "turnId" turn))))
+     (romacs-rpc-object "threadId" (romacs-agent-harness-session session) "turnId" turn))))
 
 (defun romacs-agent--codex-answers (params answers)
   "ANSWERS ((QUESTION . ANSWER) ...) as `requestUserInput''s answers, by
 question id: an option by its label, other words as Codex's own client
 gives them, a user_note."
-  (let ((object (romacs-mcp--object)))
+  (let ((object (romacs-rpc-object)))
     (cl-loop for q across (gethash "questions" params)
              for answer = (string-trim (or (cdr (assoc (gethash "question" q) answers)) ""))
              for labels = (cl-loop for o across (or (romacs-agent--value (gethash "options" q)) [])
                                    collect (gethash "label" o))
              unless (string-empty-p answer)
              do (puthash (gethash "id" q)
-                         (romacs-mcp--object "answers" (vector (if (member answer labels) answer
+                         (romacs-rpc-object "answers" (vector (if (member answer labels) answer
                                                                  (concat "user_note: " answer))))
                          object))
     object))
@@ -276,7 +276,7 @@ when it asked questions; else declined (Codex takes no reason), a
 question by no answers."
   (pcase-let ((`(,wire ,method ,params) (gethash request-id (romacs-agent-approvals session)))
               (always (and (consp allow) (plist-get allow :always))))
-    (romacs-mcp--object
+    (romacs-rpc-object
      "id" wire
      "result" (pcase method
                 ("mcpServer/elicitation/request"
@@ -285,15 +285,15 @@ question by no answers."
                                                    (and (vectorp offer) (seq-contains-p offer "session" #'equal))))))
                    (when (and always (not session-p))
                      (user-error "Codex did not offer session approval for this tool"))
-                   (romacs-mcp--object "action" (if allow "accept" "decline") "content" :null
-                                       "_meta" (if session-p (romacs-mcp--object "persist" "session") :null))))
+                   (romacs-rpc-object "action" (if allow "accept" "decline") "content" :null
+                                       "_meta" (if session-p (romacs-rpc-object "persist" "session") :null))))
                 ("item/permissions/requestApproval"
-                 (romacs-mcp--object "permissions" (if allow (gethash "permissions" params) (romacs-mcp--object))
+                 (romacs-rpc-object "permissions" (if allow (gethash "permissions" params) (romacs-rpc-object))
                                      "scope" (if always "session" "turn")))
                 ("item/tool/requestUserInput"
-                 (romacs-mcp--object "answers" (romacs-agent--codex-answers
+                 (romacs-rpc-object "answers" (romacs-agent--codex-answers
                                                 params (and (consp allow) (plist-get allow :answers)))))
-                (_ (romacs-mcp--object "decision" (cond (always "acceptForSession") (allow "accept") (t "decline"))))))))
+                (_ (romacs-rpc-object "decision" (cond (always "acceptForSession") (allow "accept") (t "decline"))))))))
 
 (defun romacs-agent--codex-select (session model effort)
   "Apply MODEL and EFFORT with the next turn or restart SESSION.
@@ -381,7 +381,7 @@ steers): each (TEXT IMAGES MESSAGES ARRIVALS), oldest first."
         (pcase (romacs-agent--codex-startup-action state)
           (:ready (or (romacs-agent--codex-title-next session state) :ready))
           (:initialize (romacs-agent--codex-initialize (romacs-agent-request-id session)))
-          (:initialized (romacs-mcp--object "method" "initialized"))
+          (:initialized (romacs-rpc-object "method" "initialized"))
           (:thread (romacs-agent--codex-thread session (romacs-agent-request-id session)))))))
 
 ;;; Session context for journal records
@@ -461,7 +461,7 @@ steers): each (TEXT IMAGES MESSAGES ARRIVALS), oldest first."
       (user-error "Resume this Codex thread before sending feedback"))
     (romacs-agent-driver-rpc-request
      "feedback/upload" (romacs-agent-request-id session)
-     (romacs-mcp--object "threadId" thread "classification" category "reason" text
+     (romacs-rpc-object "threadId" thread "classification" category "reason" text
                          "includeLogs" (if logs t :false)))))
 
 ;;; Account usage
@@ -481,7 +481,7 @@ steers): each (TEXT IMAGES MESSAGES ARRIVALS), oldest first."
               ((romacs-agent--ready-p session))
               (thread (plist-get (romacs-agent-driver-state session) :thread))
               ((equal thread (romacs-agent-harness-session session)))
-              (params (romacs-mcp--object "threadId" thread "excludeResetCreditDetails" t))
+              (params (romacs-rpc-object "threadId" thread "excludeResetCreditDetails" t))
               (line (romacs-agent-driver-rpc-request "account/rateLimits/read" (romacs-agent-request-id session) params))
               (id (gethash "id" line)))
     (romacs-agent--apply-driver-state session (list :usage-read (list id (romacs-agent-provider session) thread)))
