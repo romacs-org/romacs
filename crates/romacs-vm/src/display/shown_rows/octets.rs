@@ -230,6 +230,8 @@ impl Vm {
             // and horizontal scrolling. Keep that line whole in this case.
             if end >= limit
                 || (end..=limit).contains(&probe.point_byte)
+                || ((start..end).contains(&probe.point_byte)
+                    && text.char_end_at(probe.point_byte) >= end)
                 || (end..=limit).contains(&screen.anchor)
             {
                 break;

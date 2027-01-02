@@ -64,6 +64,8 @@ impl Text {
                         let chunk = node.item();
                         if chunk.is_ascii() {
                             true
+                        } else if local.len() == chunk.gnu_len() {
+                            false
                         } else {
                             let bytes = chunk.slice_gnu(local).as_bytes();
                             on_item(bytes.len());
@@ -219,16 +221,16 @@ mod tests {
             assert_eq!(text.is_ascii_range(hi_start..hi_start), Ok(true));
             assert_eq!(
                 text.is_ascii_range(hi_end..hi_start),
-                Err(crate::Error::Range)
+                Err(crate::Error::Range(hi_end..hi_start))
             );
             assert_eq!(
                 text.is_ascii_range(0..text.len_bytes() + 1),
-                Err(crate::Error::Range)
+                Err(crate::Error::Range(0..text.len_bytes() + 1))
             );
             if hi_end - hi_start == 2 {
                 assert_eq!(
                     text.is_ascii_range(hi_start + 1..hi_end),
-                    Err(crate::Error::Range)
+                    Err(crate::Error::Range(hi_start + 1..hi_end))
                 );
             }
         }

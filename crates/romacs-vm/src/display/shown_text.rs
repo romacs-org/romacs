@@ -413,7 +413,7 @@ impl Vm {
         };
         let screen = match query {
             Down { anchor, rows } => Some(shown_rows::Screen { anchor, pixels: floor.saturating_mul(u32::try_from(rows).unwrap_or(u32::MAX)), floor, width }),
-            _ => rows.map(|_| height.saturating_add(vscroll)).or_else(|| (matches!(query, Width(None)) && at.is_some() && !mini).then_some(0)).map(|pixels| shown_rows::Screen { anchor: start_byte, pixels, floor, width }),
+            _ => rows.map(|_| shown_rows::Screen { anchor: start_byte, pixels: height.saturating_add(vscroll), floor, width }),
         };
         Ok((shown_rows::Question { shown, start_byte, start, point_byte, point, at_zv, screen }, rows, region, mini))
     }

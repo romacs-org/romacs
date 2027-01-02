@@ -746,9 +746,16 @@ fn unibyte_sparse_high_octet_bounds_truncated_and_wrapped_conversion() {
         "t"
     );
     assert_binary_window_budget(&mut s);
+    assert_eq!(
+        eval(
+            &mut s,
+            "(progn (goto-char (point-min)) (dotimes (_ 200) (move-point-visually 1)) (point))"
+        ),
+        "201"
+    );
     eval(
         &mut s,
-        "(progn (setq-local truncate-lines nil) (romacs--display-stats t))",
+        "(progn (goto-char (point-min)) (setq-local truncate-lines nil) (romacs--display-stats t))",
     );
     assert_eq!(
         eval(&mut s, "(< (point-min) (window-end nil t) (point-max))"),
