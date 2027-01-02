@@ -28,6 +28,7 @@ pub enum ImageSource {
 
 /// A GIF query and its cache entry share a single assignment. The decoder
 /// fills it from the very bytes it decoded before delivering final facts.
+// CELL(Plain): GIF extension blocks (plain bytes, no Lisp value)
 type GifExtensions = std::sync::Arc<std::sync::OnceLock<Vec<(u8, Vec<u8>)>>>;
 
 impl ImageSource {
@@ -65,6 +66,7 @@ pub struct ImageQuery {
     /// The image type's name: `png`, `jpeg`, `svg` ...
     pub kind: String,
     pub source: ImageSource,
+    // CELL(Plain): GIF extension blocks (plain bytes, no Lisp value)
     pub gif_extensions: Option<GifExtensions>,
     pub size: ImageSizeSpec,
     pub rotation: ImageRotation,
@@ -153,6 +155,7 @@ pub(crate) struct ImageEntry {
     /// and `auto' when its scale came from `image-scaling-factor' `auto'.
     pub dependencies: Vec<Dependency>,
     /// A GIF's extension blocks for `image-metadata' (graphics' `extension-data').
+    // CELL(Plain): GIF extension blocks (plain bytes, no Lisp value)
     pub extension: Option<GifExtensions>,
 }
 
