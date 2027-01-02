@@ -112,6 +112,8 @@
     (when copy
       (let ((note (format "Org replaced %s, earlier version in %s" file copy)))
         (if (eq org-output--notes 'stream) (message "%s" note) (push note org-output--notes))))
+    (when-let* ((buffer (get-file-buffer file)) ((buffer-modified-p buffer)))
+      (message "File %s changed on disk. Kept unsaved edits in %s" file (buffer-name buffer)))
     (org-output--record file after)))
 
 (defun org-output--record (file digest)

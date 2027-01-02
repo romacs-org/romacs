@@ -186,29 +186,27 @@ replace contents otherwise."
   :safe #'symbolp)
 
 (defun org-babel-find-file-noselect-refresh (file)
-  "Find file ensuring that the latest changes on disk are represented in the file."
-  (find-file-noselect file 'nowarn)
-  (with-current-buffer (get-file-buffer file)
-    (revert-buffer t t t)))
+  "Visit FILE, refreshing only an unmodified buffer."
+  (with-current-buffer (find-file-noselect file 'nowarn)
+    (unless (buffer-modified-p) (revert-buffer t t t))
+    (current-buffer)))
 
 (defmacro org-babel-with-temp-filebuffer (file &rest body)
-  "Open FILE into a temporary buffer execute BODY there like
-`progn', then kill the FILE buffer returning the result of
-evaluating BODY."
+  "Run BODY on the disk contents of FILE, leaving unsaved edits alone."
   (declare (indent 1) (debug t))
-  (let ((temp-path (make-symbol "temp-path"))
-	(temp-result (make-symbol "temp-result"))
-	(temp-file (make-symbol "temp-file"))
-	(visited-p (make-symbol "visited-p")))
-    `(let* ((,temp-path ,file)
-	    (,visited-p (get-file-buffer ,temp-path))
-	    ,temp-result ,temp-file)
-       (org-babel-find-file-noselect-refresh ,temp-path)
-       (setf ,temp-file (get-file-buffer ,temp-path))
-       (with-current-buffer ,temp-file
-	 (setf ,temp-result (progn ,@body)))
-       (unless ,visited-p (kill-buffer ,temp-file))
-       ,temp-result)))
+  (org-with-gensyms (path visited buffer)
+    `(let* ((,path ,file)
+            (,visited (find-buffer-visiting ,path))
+            (,buffer (org-babel-find-file-noselect-refresh ,path)))
+       (if (buffer-modified-p ,buffer)
+           (with-temp-buffer
+             (setq default-directory (file-name-directory (expand-file-name ,path)))
+             (insert-file-contents (buffer-file-name ,buffer) t)
+             (normal-mode t)
+             ,@body)
+         (unwind-protect
+             (with-current-buffer ,buffer ,@body)
+           (unless ,visited (kill-buffer ,buffer)))))))
 
 ;;;###autoload
 (defun org-babel-tangle-file (file &optional target-file lang-re)
