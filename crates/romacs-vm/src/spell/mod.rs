@@ -96,17 +96,25 @@ impl SpellText {
         recovered && self.marks.reset()
     }
 
-    /// PROBLEMS are the dictionaries' now: whether one they had is gone.
+    /// PROBLEMS are the dictionaries' now: whether one that failed loads. Each
+    /// that fails has one, which two can share (a personal word list), and
+    /// one that loaded never fails again, so then there are fewer.
     fn learn(&mut self, problems: Vec<String>) -> bool {
         let old = std::mem::replace(&mut self.problems, problems);
         let new = self.problems.iter().any(|problem| !old.contains(problem));
         self.untold = new || (self.untold && !self.problems.is_empty());
-        old.iter().any(|problem| !self.problems.contains(problem))
+        self.problems.len() < old.len()
     }
 
-    /// The problems of the last check, if one is new since this was asked.
+    /// The problems of the last check, if one is new since this was asked,
+    /// one that dictionaries share once.
     pub(crate) fn take_notice(&mut self) -> Option<String> {
-        std::mem::take(&mut self.untold).then(|| self.problems.join("; "))
+        if !std::mem::take(&mut self.untold) { return None; }
+        let mut told: Vec<&str> = Vec::new();
+        for problem in &self.problems {
+            if !told.contains(&problem.as_str()) { told.push(problem); }
+        }
+        Some(told.join("; "))
     }
 
     /// The misspelled ranges overlapping R.

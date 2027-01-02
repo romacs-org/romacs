@@ -665,6 +665,39 @@ mod tests {
         assert!(s.vm.take_spell_notices().is_empty());
     }
 
+    /// Two languages with one broken personal word list fail alike. When
+    /// another text's request repaired only the first, the second's problem
+    /// reads the same, and the words settled without the first are checked
+    /// again all the same.
+    #[test]
+    fn a_text_recovers_from_one_of_two_dictionaries_that_failed_alike() {
+        let mut s = Session::new("alike", &format!(r#"(insert "hello qwzx\n") (goto-char 1) {}"#,
+            beside(r#"(get-buffer-create "sibling")"#)));
+        let personal = s.dir.join("personal");
+        std::fs::write(&personal, b"Rom\xffacs\n").expect("broken personal");
+        let choose = |s: &mut Session, buffer: &str, names: &[&str]| {
+            let [aff, dic, personal] = ["t.aff", "t.dic", "personal"].map(|file| s.dir.join(file).display().to_string());
+            let languages: Vec<String> = names.iter().map(|name| format!("(list {name:?} {aff:?} {dic:?} {personal:?})")).collect();
+            s.vm.eval_source_raw(&format!("(romacs-spell-set-languages (list {}) (get-buffer {buffer:?}))", languages.join(" "))).expect("choose");
+        };
+        choose(&mut s, "spell", &["t", "u"]);
+        choose(&mut s, "sibling", &["t"]);
+        s.add_line("sibling", "hello vvkq");
+        assert!(!s.settle_shown());
+        let told = s.vm.take_spell_notices();
+
+        std::fs::write(&personal, "Romacs\n").expect("repaired personal");
+        choose(&mut s, "sibling", &["t"]);
+        assert!(s.settle_shown(), "the sibling recovers");
+        assert!(s.errors().is_empty(), "this text asked nothing yet");
+        s.add_line("spell", "jkzq");
+        assert!(s.settle_shown());
+        assert_eq!(s.errors(), [6..10, 11..15], "the first line is checked again");
+        assert!(s.vm.take_spell_notices().is_empty(), "no problem is new");
+        assert_eq!(told.len(), 2, "each text is told");
+        assert!(told.iter().all(|problems| problems.matches("UTF-8").count() == 1), "a shared problem once: {told:?}");
+    }
+
     /// Of two broken dictionaries one is repaired. A request that reads it
     /// again still fails for the other, and the words shown all along are
     /// checked with the one that now loads.
