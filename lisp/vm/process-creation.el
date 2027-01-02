@@ -230,6 +230,10 @@ is multibyte (DECODE-MULTIBYTE, ENCODE-MULTIBYTE), and then from LOOKUP
   (romacs--proc-set proc 'decode (car coding))
   (romacs--proc-set proc 'encode (cdr coding)))
 
+(defun romacs--process-argument-needs-encoding-p (arg)
+  "Return non-nil if ARG is non-ASCII text.  Pass octets and ASCII unchanged."
+  (/= (length arg) (string-bytes arg)))
+
 (defun romacs--start-child (proc program command current-dir stderr)
   "Start PROGRAM with COMMAND's arguments, or open a pty alone."
   (let (argv arg-encoding)
@@ -243,7 +247,7 @@ is multibyte (DECODE-MULTIBYTE, ENCODE-MULTIBYTE), and then from LOOKUP
         (setq argv (list (romacs--encode-file (romacs--remove-slash-colon path)))))
       (dolist (arg (cdr command))
         (or (stringp arg) (signal 'wrong-type-argument (list 'stringp arg)))
-        (when (multibyte-string-p arg)
+        (when (romacs--process-argument-needs-encoding-p arg)
           (unless arg-encoding
             (setq arg-encoding (romacs--complement-process-encoding-system
                                 (romacs--proc-get proc 'encode))))

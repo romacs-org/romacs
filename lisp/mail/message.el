@@ -3816,7 +3816,7 @@ text was killed."
 (defun message-make-caesar-translation-table (n)
   "Create a rot table with offset N."
   (let ((i -1)
-	(table (make-string 256 0)))
+	(table (string-to-unibyte (make-string 256 0))))
     (while (< (incf i) 256)
       (aset table i i))
     (concat

@@ -32,10 +32,12 @@ It holds the buffer's own characters: internal text, or plain bytes."
 
 (defun romacs-revert--handler-needs-text-p (file-name coding)
   "Non-nil if FILE-NAME's handler must find a text buffer to read CODING into.
-A native read switches the buffer itself.  A handler's cannot yet."
-  (and coding (not enable-multibyte-characters)
-       (find-file-name-handler file-name 'insert-file-contents)
-       (not (memq (coding-system-base coding) '(no-conversion raw-text)))))
+Native reads, remote files and compressed files switch the buffer themselves."
+  (when-let* ((coding)
+              ((not enable-multibyte-characters))
+              (handler (find-file-name-handler file-name 'insert-file-contents)))
+    (and (not (memq handler '(jka-compr-handler romacs-remote-file-name-handler)))
+         (not (memq (coding-system-base coding) '(no-conversion raw-text))))))
 
 (defun romacs-revert--insert (file-name visit)
   "Replace the buffer with FILE-NAME, visiting it if VISIT.  Point is kept."

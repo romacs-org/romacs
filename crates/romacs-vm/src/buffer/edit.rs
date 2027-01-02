@@ -291,7 +291,11 @@ impl Vm {
     pub(crate) fn bytes_value(&self, v: Value) -> Result<&[u8]> {
         match self.object(v)? {
             Object::Bytes(b) => Ok(b),
-            Object::String(s) | Object::RawString(s) if !s.is_multibyte() => Ok(s.bytes()),
+            Object::String(s) | Object::RawString(s)
+                if !s.is_multibyte() || s.bytes().is_ascii() =>
+            {
+                Ok(s.bytes())
+            }
             _ => Err("bytes required".into()),
         }
     }
@@ -430,4 +434,16 @@ impl Vm {
         crate::prim::Leaf::new(self).setup_buffer_process_decoder(buffer)?;
         Ok(flag)
     }
+}
+
+#[test]
+fn bytes_value_accepts_only_ascii_text_and_arbitrary_octets() -> Result<()> {
+    let mut vm = Vm::new();
+    let ascii = vm.make_lisp_string(b"[]".to_vec(), true);
+    assert_eq!(vm.bytes_value(ascii)?, b"[]");
+    let text = vm.make_lisp_string("é".as_bytes().to_vec(), true);
+    assert!(vm.bytes_value(text).is_err());
+    let octets = vm.byte_string(&[255]);
+    assert_eq!(vm.bytes_value(octets)?, &[255]);
+    Ok(())
 }

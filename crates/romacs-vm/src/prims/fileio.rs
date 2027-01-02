@@ -19,7 +19,7 @@ use crate::prim::leaf::{metadata_modtime, visited_modtime_matches};
 use super::file_error::file_errno;
 use super::insert_coding;
 use super::write_visit;
-use super::insert_file::insert_expanded;
+use super::insert_file::{begin, insert_expanded};
 use super::autosave::auto_saving;
 
 defsubr! { name = "visited-file-modtime", gnu = "fileio.c:6165", effect = Global,
@@ -154,12 +154,7 @@ fn file_offsets_require_a_whole_nonnegative_signed_offset() {
 defsubr! { name = "insert-file-contents", gnu = "fileio.c:4057", effect = Global,
 fn insert_file_contents(cx, filename: Value; optional visit: Value, beg: Value, end: Value,
                         replace: Value) -> Next {
-    let buffer = cx.current_buffer()?;
-    if visit != Value::NIL && cx.buffer_base(buffer) != Value::NIL { return Err(Fault::Error("Cannot do file visiting in an indirect buffer".into())); }
-    super::buffer_state::barf_if_read_only(cx, Value::NIL)?;
-    let shape = cx.buffer_shape()?;
-    // fileio.c:4126 empty_undo_list_p.
-    let empty_undo = Value::from_bool(visit != Value::NIL && cx.variable_or_nil("buffer-undo-list")? == Value::NIL && shape.empty);
+    let empty_undo = Value::from_bool(begin(cx, visit)?);
     // fileio.c:4153-4155: CHECK_STRING inside Fexpand_file_name.
     if !cx.is_string(filename) { return Err(Fault::Wrong("stringp", filename)); }
     expanding(cx, filename, insert_expanded, vec![visit, beg, end, replace, empty_undo])
