@@ -522,13 +522,12 @@ pub fn run_note_at<E>(
         if len == 0 || len > Transcript::LARGE {
             return Ok(ControlFlow::Continue(()));
         }
-        let bytes = match slice {
-            Some(bytes) => bytes,
-            None => {
-                owned.resize(usize::try_from(len).unwrap_or(0), 0);
-                read_exact_slice(&file, line_start, &mut owned)?;
-                owned.as_slice()
-            }
+        let bytes = if let Some(bytes) = slice {
+            bytes
+        } else {
+            owned.resize(usize::try_from(len).unwrap_or(0), 0);
+            read_exact_slice(&file, line_start, &mut owned)?;
+            owned.as_slice()
         };
         if matches_run_note(bytes, started) {
             Ok(ControlFlow::Break(line_start))
