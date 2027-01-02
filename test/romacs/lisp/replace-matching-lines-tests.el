@@ -80,14 +80,20 @@
      (current-buffer) "foo"
      (lambda (src)
        (forward-line)
-       (let ((inhibit-read-only t) said)
+       (let ((inhibit-read-only t) (rows (buffer-string))
+             (tick (buffer-chars-modified-tick src)) said)
+         (undo-boundary)
          (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
            (upcase-region (point) (point-max)))
          (should (equal (with-current-buffer src (buffer-string)) "foo a\nfoo b\nfoo c\n"))
          (should (equal (count-lines (point-min) (point-max)) 4))
-         (should (string-search "Not written" said)))))))
+         (should (string-search "Not written" said))
+         (undo-boundary)
+         (let ((last-command nil)) (undo))
+         (should (equal rows (buffer-string)))
+         (should (= tick (buffer-chars-modified-tick src))))))))
 
-(ert-deftest occur-edit-undo-back-in-sync ()
+(ert-deftest occur-edit-undo-cannot-adopt-an-independent-source-edit ()
   (with-temp-buffer
     (insert "foo a\n")
     (occur-tests--edit
@@ -96,8 +102,28 @@
        (search-forward "foo a") (undo-boundary) (insert "!") (undo-boundary)
        (with-current-buffer src (goto-char (point-min)) (search-forward "!") (delete-char -1))
        (let ((last-command nil)) (undo))
-       (end-of-line) (insert "?")
-       (should (equal (with-current-buffer src (buffer-string)) "foo a?\n"))))))
+       (let (said)
+         (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+           (end-of-line) (insert "?")
+           (should (equal (with-current-buffer src (buffer-string)) "foo a\n"))
+           (should (string-search "Not written" said))
+           (occur-cease-edit)
+           (should (string-search "1 row not written" said))))))))
+
+(ert-deftest occur-edit-undo-cannot-adopt-a-displaced-blank ()
+  (with-temp-buffer
+    (insert "one\nfoo a\n\nnext\n")
+    (occur-tests--edit
+     (current-buffer) "foo"
+     (lambda (src)
+       (forward-line) (search-forward ":")
+       (let ((kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil))
+         (undo-boundary) (kill-line) (undo-boundary) (insert "bar") (undo-boundary))
+       (with-current-buffer src
+         (goto-char (point-min)) (forward-line) (delete-region (point) (pos-bol 2)))
+       (let ((last-command nil)) (undo))
+       (insert "typed")
+       (should (equal (with-current-buffer src (buffer-string)) "one\n\nnext\n"))))))
 
 (ert-deftest occur-edit-source-column-and-markers ()
   (with-temp-buffer
@@ -136,12 +162,22 @@
        (forward-line)
        (let ((kill-ring nil) (kill-ring-yank-pointer nil)
              (interprogram-cut-function nil) (interprogram-paste-function nil)
+             (rows (buffer-string))
              (first (buffer-substring-no-properties (point) (pos-eol))))
          (copy-region-as-kill (point) (pos-bol 3))
-         (forward-line 2) (end-of-line) (yank)
+         (forward-line 2) (end-of-line) (undo-boundary) (yank) (undo-boundary)
          (should (= (count-lines (point-min) (point-max)) 4))
-         (should (equal (with-current-buffer src (buffer-string))
-                        (concat "foo a\nfoo b\nfoo c" first "\n"))))))))
+         (let ((pasted (buffer-string)) (written (concat "foo a\nfoo b\nfoo c" first "\n")))
+           (should (equal (with-current-buffer src (buffer-string)) written))
+           (let ((last-command nil)) (undo))
+           (should (equal (buffer-string) rows))
+           (should (equal (with-current-buffer src (buffer-string)) "foo a\nfoo b\nfoo c\n"))
+           (undo-boundary) (undo-redo)
+           (should (equal (buffer-string) pasted))
+           (should (equal (with-current-buffer src (buffer-string)) written))
+           (goto-char (point-min)) (search-forward "foo b") (insert "?")
+           (should (equal (with-current-buffer src (buffer-string))
+                          (concat "foo a\nfoo b?\nfoo c" first "\n")))))))))
 
 (ert-deftest occur-edit-deleted-line ()
   (with-temp-buffer

@@ -4,6 +4,7 @@
 ;;; Commentary:
 ;; A protected prefix holds a (TEXT . MARKER) cell.  Updating the cell
 ;; stays outside undo: undoing the row is itself another source edit.
+;; If the source and row undo the same edit independently, search again.
 ;; A different but identical line at the marker is indistinguishable.
 
 ;;; Code:
@@ -17,13 +18,10 @@
   "Whether the change reached past an existing row boundary.")
 
 (defun romacs-result-edit--before (beg end)
-  ;; Afterwards a replaced boundary can look like a multi-line yank.
+  ;; Undo can temporarily restore discarded yank text, including its newlines.
   (setq romacs-result-edit--crossed
-        (and (< beg end)
-             (save-excursion
-               (goto-char beg)
-               ;; Undo can temporarily restore discarded yank text.
-               (and (> end (pos-eol)) (get-text-property (pos-eol) 'read-only))))))
+        (and (not undo-in-progress) (< beg end)
+             (save-excursion (goto-char beg) (> end (pos-eol))))))
 
 (defun romacs-result-edit--start ()
   (next-single-property-change (pos-bol) 'occur-prefix nil (pos-eol)))
@@ -74,16 +72,15 @@ By default use the Occur target at the start of the row."
             (unless (zerop count)
               (format "  %s not written." (romacs-counted count "row"))))))
 
-(defun romacs-result-edit--change (expected text actual read-only undoing)
-  "Return the text to write, `current', or a reason to refuse the edit."
+(defun romacs-result-edit--source-text (text actual)
   ;; A lazy file visit can decode CRLF.  Mixed line endings retain the CR.
-  (unless (string-suffix-p "\r" actual)
-    (setq expected (string-remove-suffix "\r" expected)
-          text (string-remove-suffix "\r" text)))
-  ;; Typing can briefly match an unrelated line left at the marker.
-  (cond ((and (equal text actual) (or undoing (equal expected actual))) 'current)
-        (read-only 'read-only)
-        ((equal expected actual) text)
+  (if (string-suffix-p "\r" actual) text (string-remove-suffix "\r" text)))
+
+(defun romacs-result-edit--change (expected text actual read-only)
+  "Return the text to write or a reason to refuse the edit."
+  (cond (read-only 'read-only)
+        ((equal (romacs-result-edit--source-text expected actual) actual)
+         (romacs-result-edit--source-text text actual))
         (t 'stale)))
 
 (defun romacs-result-edit--replace (old new)
@@ -107,12 +104,12 @@ By default use the Occur target at the start of the row."
         (goto-char (cdr row))
         (recenter line)
         (let* ((actual (buffer-substring-no-properties (pos-bol) (pos-eol)))
-               (change (romacs-result-edit--change (car row) text actual buffer-read-only undo-in-progress))
+               (change (romacs-result-edit--change (car row) text actual buffer-read-only))
                (inhibit-read-only nil))
           (pcase change
             ('read-only (message "Not written: the source buffer is read-only"))
             ('stale (message "Not written: the source line has changed"))
-            (_ (unless (eq change 'current) (romacs-result-edit--replace actual change))
+            (_ (unless (equal change actual) (romacs-result-edit--replace actual change))
                (setcar row text)
                (move-to-column column))))))))
 
@@ -127,9 +124,10 @@ By default use the Occur target at the start of the row."
             (goto-char beg)
             (when-let* ((row (get-text-property (pos-bol) 'romacs-result-row)))
               (unless undo-in-progress
-                (when-let* ((targets (get-text-property (pos-bol) 'occur-target)))
-                  (let ((inhibit-read-only t))
-                    (put-text-property beg end 'occur-target targets)))
+                ;; Undo must not relocate the original rows through a pasted copy.
+                (with-silent-modifications
+                  (add-text-properties beg end (list 'romacs-result-row nil
+                                                     'occur-target (get-text-property (pos-bol) 'occur-target))))
                 ;; A multi-line yank into one row contributes its first line.
                 (save-excursion
                   (when (search-forward "\n" end t)
