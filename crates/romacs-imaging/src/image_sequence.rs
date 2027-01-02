@@ -54,6 +54,11 @@ impl DecodedImageSequence {
         Arc::new(Self { count: frames.len(), first: 0, frames, decoded_bytes: memory_size, extension_bytes: 0 })
     }
 
+    fn resolve(&self, frame: ImageFrameIndex) -> ImageSequenceResolution {
+        self.frame(frame)
+            .map_or(ImageSequenceResolution::MissingFrame, ImageSequenceResolution::Frame)
+    }
+
     fn frame(&self, index: ImageFrameIndex) -> Option<ImageSequenceFrame> {
         let index = usize::try_from(index.get()).ok()?;
         let frame = self.frames.get(index.checked_sub(self.first)?)?;
@@ -121,12 +126,6 @@ struct SequenceCacheEntry {
 impl SequenceCacheEntry {
     fn memory_size(&self) -> usize {
         self.sequence.decoded_bytes
-    }
-
-    fn resolve(&self, frame: ImageFrameIndex) -> ImageSequenceResolution {
-        self.sequence
-            .frame(frame)
-            .map_or(ImageSequenceResolution::MissingFrame, ImageSequenceResolution::Frame)
     }
 }
 
@@ -295,7 +294,9 @@ impl ImageSequenceCache {
         let decode_lease = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(entry) = state.entry_for(sequence) {
-                return entry.resolve(frame);
+                let decoded = Arc::clone(&entry.sequence);
+                drop(state);
+                return decoded.resolve(frame);
             }
             state.begin_decode(sequence);
             DecodeLease {
@@ -311,10 +312,7 @@ impl ImageSequenceCache {
                 ImageSequenceResolution::MissingFrame
             };
         };
-        let published = decode_lease.publish(decoded);
-        published
-            .frame(frame)
-            .map_or(ImageSequenceResolution::MissingFrame, ImageSequenceResolution::Frame)
+        decode_lease.publish(decoded).resolve(frame)
     }
 
     fn publish_decoded(
@@ -332,12 +330,12 @@ impl ImageSequenceCache {
             return Arc::clone(&entry.sequence);
         }
         let memory_size = decoded.decoded_bytes;
-        if memory_size > self.max_bytes || decoded.extension_bytes > DEFAULT_SEQUENCE_CACHE_BYTES {
+        if memory_size > self.max_bytes || decoded.extension_bytes > self.max_bytes {
             return decoded;
         }
         // Bound extension storage separately so the decoded byte limit stays exact.
         while state.total_bytes.saturating_add(memory_size) > self.max_bytes
-            || state.extension_bytes.saturating_add(decoded.extension_bytes) > DEFAULT_SEQUENCE_CACHE_BYTES {
+            || state.extension_bytes.saturating_add(decoded.extension_bytes) > self.max_bytes {
             let Some(victim) = state
                 .entries
                 .iter()
@@ -472,15 +470,27 @@ fn decode_for_frame(
     let mut count = 0;
     let mut decoded_bytes = 0_usize;
     let animation = animation_frames(data)?;
+    let mut extensions = gif_extensions(data).fuse();
+    let mut extension_bytes = 0;
+    let mut keep_all = true;
     romacs_display_protocol::call_count::count("image.animation.walk");
     for result in animation {
         romacs_display_protocol::call_count::count("image.animation.frame");
         let next = result.ok()?;
-        let size = decoded_bytes.checked_add(next.buffer().len())?;
-        if decoded_bytes <= max_bytes && size > max_bytes {
+        decoded_bytes = decoded_bytes.checked_add(next.buffer().len())?;
+        // Inspect borrowed, disjoint slices before copying any payload. Once
+        // admission fails, only scan far enough to reach the requested frame.
+        let bytes = if keep_all || count <= wanted {
+            extensions.next().unwrap_or_default()
+        } else {
+            &[]
+        };
+        extension_bytes += bytes.len();
+        if keep_all && (decoded_bytes > max_bytes || extension_bytes > max_bytes) {
+            keep_all = false;
             frames = frames.into_iter().nth(wanted).into_iter().collect();
         }
-        if size <= max_bytes || count == wanted {
+        if keep_all || count == wanted {
             let (numerator, denominator) = next.delay().numer_denom_ms();
             let rgba = next.into_buffer();
             let (width, height) = rgba.dimensions();
@@ -489,17 +499,12 @@ fn decode_for_frame(
                 height,
                 rgba: rgba.into_raw().into(),
                 delay: ImageFrameDelay::milliseconds(numerator, denominator)?,
-                extensions: Box::default(),
+                extensions: bytes.into(),
             });
         }
-        decoded_bytes = size;
         count += 1;
     }
-    let first = if decoded_bytes > max_bytes { wanted } else { 0 };
-    for (frame, bytes) in frames.iter_mut().zip(gif_extensions(data).skip(first)) {
-        frame.extensions = bytes.into();
-    }
-    let extension_bytes = frames.iter().map(|frame| frame.extensions.len()).sum();
+    let first = if keep_all { 0 } else { wanted };
     (count > 0).then(|| Arc::new(DecodedImageSequence { frames, first, count, decoded_bytes, extension_bytes }))
 }
 
