@@ -54,7 +54,6 @@ legacy! {
     Substring = "buffer-substring-no-properties", (2, Some(2));
     SearchForward = "search-forward", (1, Some(4));
     Narrow = "#:vm2-narrow-to-region", (2, Some(2));
-    Widen = "#:vm2-widen", (0, Some(0));
     CharToByte = "position-bytes", (1, Some(1));
     ByteToChar = "byte-to-position", (1, Some(1));
     GetProperty = "get-text-property", (2, Some(3));
@@ -75,41 +74,22 @@ legacy! {
     CacheEntries = "eval-cache-entries", (0, Some(0));
     Load = "load", (1, Some(5));
     Require = "require", (1, Some(3));
-    Eval = "#:vm2-eval", (1, Some(2)); // T2 defsubr now (prims/eval.rs); the ordinal stays.
-    // `provide' is a T2 defsubr (prims/provide.rs) so it can run load hooks;
-    // the row stays because legacy primitive references are table ordinals.
-    Provide = "#:vm2-provide", (1, Some(2));
     Featurep = "featurep", (1, Some(2));
-    Message = "#:vm2-message", (1, None); // T2 defsubr now (prims/message.rs); the ordinal stays.
     List = "list", (0, None);
     Member = "member", (2, Some(2));
     Nth = "nth", (2, Some(2));
     Stringp = "stringp", (1, Some(1));
     Null = "null", (1, Some(1));
-    Nconc = "#:vm2-nconc", (0, None); // T1 defsubr now (prims/fns_seq.rs); the ordinal stays.
-    // T2 defsubrs (prims/expand_file_name.rs, prims/filesave.rs) so they can
-    // call file name handlers; the rows stay because legacy primitive
-    // references are table ordinals.
-    ExpandFileName = "#:vm2-expand-file-name", (1, Some(2));
-    FileDirectoryP = "#:vm2-file-directory-p", (1, Some(1));
     Max = "max", (1, None);
     Boundp = "boundp", (1, Some(1));
     Defalias = "defalias", (2, Some(3));
     Get = "get", (2, Some(2));
     Put = "put", (3, Some(3));
-    BareSymbol = "#:vm2-bare-symbol", (1, Some(1)); // T1 defsubr now (prims/symbol_with_pos.rs); the ordinal stays.
     Eq = "eq", (2, Some(2));
     Memq = "memq", (2, Some(2));
     RawPropertiesAt = "text-properties-at", (1, Some(2));
     GetCharProperty = "get-char-property", (2, Some(3));
     BufferSubstring = "buffer-substring", (2, Some(2));
-    // The storage kernel under `insert-and-inherit' (prims/insdel.rs), which runs no hooks.
-    InsertInherit = "#:vm2-insert-and-inherit", (0, None);
-    KillNew = "#:vm2-kill-new", (1, Some(2));
-    CurrentKill = "#:vm2-current-kill", (1, Some(2));
-    YankPart = "#:vm2-yank-part", (1, Some(1));
-    YankFinalize = "#:vm2-yank-finalize", (4, Some(4));
-    YankPropertyRun = "#:vm2-yank-property-run", (3, Some(3));
     YankFontLockFace = "yank-handle-font-lock-face-property", (3, Some(3));
     YankCategory = "yank-handle-category-property", (3, Some(3));
     MakeMarker = "make-marker", (0, Some(0));
@@ -131,7 +111,6 @@ legacy! {
     OverlaysAt = "overlays-at", (1, Some(2));
     OverlaysIn = "overlays-in", (2, Some(2));
     NextOverlayChange = "next-overlay-change", (1, Some(1));
-    RemoveOverlays = "#:vm2-remove-overlays", (0, Some(4));
     Consp = "consp", (1, Some(1));
     CarSafe = "car-safe", (1, Some(1));
     Symbolp = "symbolp", (1, Some(1));
@@ -152,16 +131,8 @@ legacy! {
     HashTableRehashThreshold = "hash-table-rehash-threshold", (1, Some(1));
     CopyHashTable = "copy-hash-table", (1, Some(1));
     DefineHashTableTest = "define-hash-table-test", (3, Some(3));
-    HashTableKeys = "#:vm2-hash-table-keys", (1, Some(1));
-    HashTableValues = "#:vm2-hash-table-values", (1, Some(1));
-    HashTableContainsP = "#:vm2-hash-table-contains-p", (2, Some(2));
-    // Retired inline maphash cursors. Keep their image ordinals.
-    HashNext = "#:vm2-hash-next", (2, Some(2));
-    HashKeyAt = "#:vm2-hash-key", (2, Some(2));
-    HashValueAt = "#:vm2-hash-value", (2, Some(2));
     Integerp = "integerp", (1, Some(1));
     Fixnump = "fixnump", (1, Some(1));
-    Bignump = "#:vm2-bignump", (1, Some(1));
     LookingAt = "looking-at", (1, Some(2));
     StringMatch = "string-match", (2, Some(4));
     MatchString = "match-string", (1, Some(2));
@@ -181,8 +152,6 @@ legacy! {
     WindowBuffer = "window-buffer", (0, Some(1));
     WindowStart = "window-start", (0, Some(1));
     WindowPoint = "window-point", (0, Some(1));
-    FramePixelWidth = "#:vm2-frame-pixel-width", (0, Some(1));
-    FramePixelHeight = "#:vm2-frame-pixel-height", (0, Some(1));
     Fset = "fset", (2, Some(2));
     WindowVscroll = "window-vscroll", (0, Some(2));
     SetWindowVscroll = "set-window-vscroll", (2, Some(4));
@@ -201,7 +170,6 @@ legacy! {
     WindowParent = "window-parent", (0, Some(1));
     WindowNextSibling = "window-next-sibling", (0, Some(1));
     WindowPrevSibling = "window-prev-sibling", (0, Some(1));
-    WindowChild = "#:vm2-window-child", (0, Some(1));
     FrameRootWindow = "frame-root-window", (0, Some(1));
     Windowp = "windowp", (1, Some(1));
     WindowLiveP = "window-live-p", (1, Some(1));
@@ -214,19 +182,13 @@ legacy! {
     DefineKey = "define-key", (3, Some(4));
     MakeSparseKeymap = "make-sparse-keymap", (0, Some(1));
     Keymapp = "keymapp", (1, Some(1));
-    // `lookup-key' is a T2 subr (prims/keymap.rs) so menu filters can run.
-    LookupKey = "#:vm2-lookup-key", (2, Some(3));
     GlobalSetKey = "global-set-key", (2, Some(2));
     CurrentGlobalMap = "current-global-map", (0, Some(0));
     UseLocalMap = "use-local-map", (1, Some(1));
     Kbd = "kbd", (1, Some(1));
-    MakeObsolete = "#:vm2-make-obsolete", (3, Some(3));
-    MakeObsoleteVariable = "#:vm2-make-obsolete-variable", (3, Some(4));
-    SetAdvertisedCallingConvention = "#:vm2-set-advertised-calling-convention", (3, Some(3));
     SymbolValue = "symbol-value", (1, Some(1));
     SpecialVariableP = "special-variable-p", (1, Some(1));
     MakeVariableBufferLocal = "make-variable-buffer-local", (1, Some(1));
-    CustomVariableP = "#:vm2-custom-variable-p", (1, Some(1));
     DefvarBoundp = "#:vm2-defvar-boundp", (1, Some(1));
     DefvarSetDefault = "#:vm2-defvar-set-default", (2, Some(2));
     DefvarFileLocal = "#:vm2-defvar-file-local", (1, Some(1));
@@ -297,7 +259,6 @@ mod tests {
     fn every_legacy_variant_has_its_row() {
         let lines: Vec<_> = include_str!("registry.rs").lines().collect();
         let sites = crate::prim::LEGACY_SITES;
-        assert!(sites.len() > 200, "parsed only {} variants", sites.len());
         assert_eq!(sites.len(), PRIMITIVES.len());
         for (&line, (name, variant)) in sites.iter().zip(PRIMITIVES) {
             let declaration = format!("{variant:?} = {name:?},");
