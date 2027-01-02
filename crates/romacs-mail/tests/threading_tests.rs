@@ -4,6 +4,7 @@
 
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::schema::open_writer;
+use romacs_mail::db::threads::rebuild_all_threads_in;
 use romacs_mail::model::MailConfig;
 use rusqlite::Connection;
 use std::path::Path;
@@ -316,4 +317,52 @@ fn bare_author_addresses_do_not_merge_threads() {
         )
         .expect("row");
     assert_eq!((irt.as_str(), refs.as_str()), ("", "root-beta@example.org"));
+}
+
+/// Each message with its thread, each thread with its size, and the mails that are missing.
+fn threading(conn: &Connection) -> [Vec<(String, i64)>; 3] {
+    [
+        "SELECT message_id, thread_id FROM messages ORDER BY 1",
+        "SELECT CAST(id AS TEXT), total FROM threads ORDER BY id",
+        "SELECT ref_mid, COUNT(*) FROM message_refs GROUP BY 1 ORDER BY 1",
+    ]
+    .map(|sql| {
+        let mut stmt = conn.prepare(sql).expect("sql");
+        stmt.query_map([], |r| r.try_into()).expect("rows").collect::<Result<_, _>>().expect("row")
+    })
+}
+
+/// Two threads each wait for another mail, and a mail that links to both of
+/// those joins them, in whichever order it names them.
+#[test]
+fn a_mail_that_links_to_two_missing_mails_joins_their_threads() {
+    for (first, second) in [("a", "b"), ("b", "a")] {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path().join("Mail");
+        let mut conn = open_writer(&tmp.path().join("index.sqlite")).expect("open");
+        let mut arrive = |id: &str, links: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let mail = format!(
+                "Message-ID: <{id}@example.org>\r\nFrom: Ann <ann@example.org>\r\n{links}\
+                 Subject: S\r\nDate: Mon, 01 Dec 2026 10:00:00 +0000\r\n\r\nText.\r\n"
+            );
+            write_msg(&root, &format!("{id}:2,S"), &mail);
+            index_maildir(&mut conn, &config(&root), |_, _| {}).expect("index");
+        };
+        arrive("seed", "");
+        arrive("reply-a", "In-Reply-To: <miss-a@example.org>\r\n");
+        arrive("reply-b", "In-Reply-To: <miss-b@example.org>\r\n");
+        arrive(
+            "bridge",
+            &format!("In-Reply-To: <miss-{first}@example.org>\r\nReferences: <miss-{first}@example.org> <miss-{second}@example.org>\r\n"),
+        );
+
+        let is = threading(&conn);
+        let named = |id: &str, n: i64| (format!("{id}@example.org"), n);
+        // Messages are numbered as they come, and a thread as its first one.
+        assert_eq!(is[0], [named("bridge", 2), named("reply-a", 2), named("reply-b", 2), named("seed", 1)], "{first} first");
+        assert_eq!(is[2], [named("miss-a", 1), named("miss-b", 1)], "{first} first");
+        rebuild_all_threads_in(&conn).expect("rebuild");
+        assert_eq!(is, threading(&conn), "{first} first");
+    }
 }
