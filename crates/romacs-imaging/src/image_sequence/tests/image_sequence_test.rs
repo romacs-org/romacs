@@ -210,3 +210,35 @@ fn gif_extension_data_is_the_frames_blocks_last_first() {
     assert_eq!(extensions(ANIM, 9), vec![]);
     assert_eq!(extensions(&ANIM[..20], 0), vec![]);
 }
+
+#[test]
+fn oversized_gif_comment_keeps_only_the_requested_frame_before_publication() {
+    // Both canvases fit in 16 bytes. Only the second frame has a large comment.
+    let mut bytes = animated_gif_bytes();
+    let second = bytes.windows(3).rposition(|w| w == [0x21, 0xf9, 4]).unwrap();
+    let mut comment = vec![0x21, 0xfe, 64];
+    comment.extend([b'x'; 64]);
+    comment.push(0);
+    bytes.splice(second..second, comment);
+    let decoder = crate::decode::SemanticImageDecoder {
+        sequences: Arc::new(ImageSequenceCache::with_max_bytes(32)),
+        ..Default::default()
+    };
+    let cache = &decoder.sequences;
+    let index = ImageFrameIndex::new(0);
+    let first = cache.resolve_with(sequence(1), index, || {
+        let animation = decode_for_frame(&bytes, index, cache.max_bytes)?;
+        let retained: usize = animation.frames.iter().map(|frame| frame.extensions.len()).sum();
+        assert_eq!(retained, 8, "only the first graphic control extension");
+        Some(animation)
+    }).expect_frame("small first frame");
+    assert_eq!(first.rgba(), [255, 0, 0, 255].repeat(2));
+    assert_eq!(first.extensions, [(249, vec![8, 2, 0, 0])]);
+    assert_eq!(first.embedded.frame_count(), Some(2));
+    cache.publish_size_snapshot(&decoder.sequence_bytes);
+    assert_eq!(decoder.cached_size_bytes(), 0);
+
+    let last = cache.resolve(sequence(1), &bytes, ImageFrameIndex::new(1)).expect_frame("large comment");
+    assert_eq!(last.extensions, [(249, vec![8, 4, 0, 0]), (254, vec![b'x'; 64])]);
+    assert!(!cache.contains(sequence(1)));
+}
