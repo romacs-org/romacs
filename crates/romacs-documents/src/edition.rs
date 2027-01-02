@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::{DocId, DocInfo, Error, Lease, artifact::Revision, mupdf_doc, registry::Entry};
+use crate::registry::{Entry, Source};
+use crate::{DocId, DocInfo, Error, Lease, artifact::Revision};
 
 const END: u64 = 64 * 1024;
 
@@ -78,20 +79,38 @@ impl Entry {
     }
 
     /// Each worker needs its own seek position on the opened inode.
-    pub(crate) fn open(&self) -> Result<mupdf::Document, Error> {
-        let Some(file) = self.file.get() else { return mupdf_doc::open(&self.source) };
-        // MuPDF needs the extension for some formats. Prefer the public name
-        // while it still opens this inode, and check again across the open.
-        let held = Revision::from(&file.metadata().map_err(|_| Error::Changed)?);
-        let matches = |path: &Path| path.metadata().is_ok_and(|m| Revision::from(&m) == held);
-        let mut source = self.source.clone();
-        let doc = if matches(&source.path) && let Ok(doc) = mupdf_doc::open(&source) {
+    pub(crate) fn open(
+        &self,
+        open: impl Fn(&Source) -> Result<mupdf::Document, Error>,
+    ) -> Result<mupdf::Document, Error> {
+        let Some(file) = self.file.get() else { return open(&self.source) };
+        // A replacement can change ctime during open. Compare both revisions now.
+        let matches = |path: &Path| {
+            matches!(
+                (path.metadata(), file.metadata()),
+                (Ok(named), Ok(held)) if Revision::from(&named) == Revision::from(&held)
+            )
+        };
+        let mut source = Source { path: self.path()?, ..self.source.clone() };
+        let directory;
+        let doc = if let Ok(doc) = open(&source) {
             doc
         } else {
-            source.path = self.path()?;
-            mupdf_doc::open(&source)?
+            // MuPDF sometimes needs the extension. Hold the directory so
+            // swapping it away and back cannot redirect the name mid-open.
+            let path = &self.source.path;
+            directory = File::open(path.parent().ok_or(Error::Changed)?).map_err(|_| Error::Changed)?;
+            source.path = descriptor_path(&directory)
+                .map_err(|_| Error::Changed)?
+                .join(path.file_name().ok_or(Error::Changed)?);
+            if !matches(&source.path) {
+                return Err(Error::Changed);
+            }
+            open(&source)?
         };
-        if !matches(&source.path) { return Err(Error::Changed); }
+        if !matches(&source.path) {
+            return Err(Error::Changed);
+        }
         Ok(doc)
     }
 

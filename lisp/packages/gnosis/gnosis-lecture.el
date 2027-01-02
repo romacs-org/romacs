@@ -53,17 +53,15 @@
       (user-error "Lecture source unavailable: %s" file))
     file))
 
-(defun gnosis-lecture--digest (file &optional reader)
-  "Return READER's document identity or hash all bytes of image FILE."
-  (if reader
-      (documents-reader-identity reader)
-    (let ((file (gnosis-lecture--file file)))
-      (when (> (file-attribute-size (file-attributes (file-truename file))) gnosis-image-max-bytes)
-        (user-error "Lecture image exceeds %d MiB" (/ gnosis-image-max-bytes 1048576)))
-      (with-temp-buffer
-        (set-buffer-multibyte nil)
-        (insert-file-contents-literally file)
-        (secure-hash 'sha256 (current-buffer))))))
+(defun gnosis-lecture--digest (file)
+  "Hash all bytes of image FILE within the image size limit."
+  (let ((file (gnosis-lecture--file file)))
+    (when (> (file-attribute-size (file-attributes (file-truename file))) gnosis-image-max-bytes)
+      (user-error "Lecture image exceeds %d MiB" (/ gnosis-image-max-bytes 1048576)))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert-file-contents-literally file)
+      (secure-hash 'sha256 (current-buffer)))))
 
 (defun gnosis-lecture--path (file &optional page)
   "Return canonical lecture link path for local FILE and optional PAGE."
@@ -454,7 +452,7 @@ content export, never the original document."
              (setf (plist-get job :file) resolved
                    (plist-get job :page) resolved-page
                    (plist-get job :reader) reader
-                   (plist-get job :digest) (gnosis-lecture--digest resolved reader)
+                   (plist-get job :digest) (unless document (gnosis-lecture--digest resolved))
                    (plist-get job :directory) (make-temp-file "gnosis-lecture-" t))
              (let ((image (if document
                               (gnosis-lecture--render-page reader resolved-page

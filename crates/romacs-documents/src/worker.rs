@@ -86,7 +86,7 @@ impl Handles {
     pub(crate) fn document(&mut self, id: DocId) -> Result<&Document, Error> {
         if !self.docs.contains_key(&id) {
             let entry = self.registry.entry(id)?;
-            self.docs.insert(id, entry.open()?);
+            self.docs.insert(id, entry.open(crate::mupdf_doc::open)?);
         }
         self.docs.get(&id).ok_or(Error::NotOpen(id))
     }
@@ -198,6 +198,25 @@ mod tests {
         2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n\
         3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>> endobj\n\
         trailer <</Root 1 0 R>>\n";
+
+    #[test]
+    fn replacement_during_a_worker_open_keeps_the_held_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.pdf");
+        std::fs::write(&path, PAGE).unwrap();
+        let engine = crate::Engine::with_cache(1, Some(path.clone()));
+        let view = engine.view(&path, None).unwrap();
+        let entry = engine.entry(view.id()).unwrap();
+        let result = entry.open(|source| {
+            let doc = mupdf_doc::open(source)?;
+            let next = dir.path().join("next.pdf");
+            std::fs::write(&next, "replacement").unwrap();
+            std::fs::rename(next, &path).unwrap();
+            Ok(doc)
+        });
+        // On macOS the descriptor resolves to a name that no longer holds.
+        assert!(result.is_ok() || (cfg!(target_os = "macos") && matches!(result, Err(Error::Changed))));
+    }
 
     #[test]
     fn queued_work_does_not_delay_closed_handles() {

@@ -16,6 +16,23 @@
           (should (equal (documents-store-identity file) (plist-get opened :identity)))
           (romacs-document-release (plist-get opened :edition)))))))
 
+(ert-deftest documents-reader-identity-reads-only-the-ends ()
+  (skip-unless (executable-find "truncate"))
+  (documents-tests--with-pdf file
+    ;; Keep the trailer at the end so MuPDF needn't repair a 300 MiB PDF.
+    (with-temp-buffer
+      (insert-file-contents-literally file)
+      (should (= 0 (call-process "truncate" nil nil nil "-s" "300M" file)))
+      (search-forward "startxref")
+      (write-region (match-beginning 0) (point-max) file t 'silent))
+    (let* ((start (float-time))
+           (identity (documents-store-identity file)))
+      (documents-call-with-reader
+       file (lambda (reader)
+              (delete-file file)
+              (should (equal identity (documents-reader-identity reader)))))
+      (should (< (- (float-time) start) 5)))))
+
 (defun documents-tests--epub (file)
   "Write a two-chapter EPUB to FILE."
   (let ((script "import sys, zipfile
