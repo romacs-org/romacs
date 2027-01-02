@@ -496,5 +496,40 @@
         (should-error (romacs-agent-contact-tests--send peer) :type 'user-error)
         (should-not wires)))))
 
+(ert-deftest romacs-agent-messages-drains-waiters-after-cancel-and-callback-error ()
+  "Cancelling a queued waiter skips it; a callback error still drains the next waiter."
+  (let* ((dir (expand-file-name "correspondence" (romacs-agent--state-root)))
+         (log (make-romacs-agent-messages--log :directory dir :busy t))
+         (romacs-agent-messages--store log)
+         (romacs-agent-messages--waiters nil)
+         (romacs-agent-messages--worker 'fake-worker)
+         (romacs-agent-messages--expiry nil)
+         (spawned nil))
+    (cl-letf (((symbol-function 'isolate-live-p) (lambda (_) t))
+              ((symbol-function 'run-at-time) #'ignore)
+              ((symbol-function 'isolate-spawn)
+               (lambda (_fn _dir _batch query &rest _)
+                 (push query spawned)
+                 'done-future))
+              ((symbol-function 'isolate-on-done) (lambda (future cb) (funcall cb future) future))
+              ((symbol-function 'isolate-await) (lambda (_) nil))
+              ((symbol-function 'thaw) (lambda (v) v)))
+      (let* ((first (romacs-agent-messages (romacs-mcp--object "contains" "cancelled")))
+             (second (romacs-agent-messages (romacs-mcp--object "contains" "kept"))))
+        (should (= 2 (length romacs-agent-messages--waiters)))
+        ;; Cancel the first waiter before the active flush finishes.
+        (funcall (nth 3 first))
+        (should (= 1 (length romacs-agent-messages--waiters)))
+        ;; Active flush finishes with a signalling callback: second waiter must still flush.
+        (should-error
+         (romacs-agent-messages--finish log (lambda (_r _e) (error "callback boom")) nil nil)
+         :type 'error)
+        (should-not romacs-agent-messages--waiters)
+        (should (= 1 (length spawned)))
+        (should (equal (nth 3 (car spawned)) "kept"))
+        (let ((answer (funcall (nth 1 second))))
+          (should (consp answer))
+          (should (equal (gethash "messages" (car answer)) [])))))))
+
 (provide 'romacs-agent-contact-tests)
 ;;; romacs-agent-contact-tests.el ends here
