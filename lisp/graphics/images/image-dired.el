@@ -448,7 +448,8 @@ Add text properties ORIGINAL-FILE-NAME, ASSOCIATED-DIRED-BUFFER."
                                  (gethash original-file-name (image-dired--metadata))))
 
 (defun image-dired--insert-thumbnail (file original-file-name associated-dired-buffer record)
-  "Insert thumbnail FILE for ORIGINAL-FILE-NAME with its Dired buffer and metadata RECORD."
+  "Insert thumbnail FILE for ORIGINAL-FILE-NAME with RECORD.
+ASSOCIATED-DIRED-BUFFER is the originating Dired buffer."
   (let ((beg (point)))
     (image-dired-insert-image
      file

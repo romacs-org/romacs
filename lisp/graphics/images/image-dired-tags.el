@@ -256,7 +256,7 @@ Optionally use old comment from FILE as initial value."
           text (propertize "\n" 'read-only t)))
 
 (defun image-dired-edit--insert-file (file record)
-  "Insert FILE's thumbnail if available, its name, and the comment and tags from RECORD."
+  "Insert FILE's thumbnail, name, and RECORD's comment and tags."
   (let ((start (point)) (thumbnail (image-dired-thumb-name file)))
     (when (and (display-images-p) (file-exists-p thumbnail))
       (insert-image (create-image thumbnail))
