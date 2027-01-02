@@ -177,13 +177,6 @@ Return nil if that option doesn't exist."
 Abstract classes cannot be instantiated."
   (eieio--class-option (cl--find-class class) :abstract))
 
-(defsubst eieio--class-method-invocation-order (class)
-  "Return the invocation order of CLASS.
-Abstract classes cannot be instantiated."
-  (or (eieio--class-option class :method-invocation-order)
-      :breadth-first))
-
-
 
 ;;;
 ;; Class Creation
@@ -967,70 +960,6 @@ need be... May remove that later...)"
     (if tuple
 	(cdr tuple)
       nil)))
-
-(defun eieio--class-precedence-c3 (class)
-  "Return all parents of CLASS in c3 order."
-  (let ((parents (cl--class-parents class)))
-    (cons class
-          (merge-ordered-lists
-           (append
-            (mapcar #'eieio--class-precedence-c3 parents)
-            (list parents))
-           (lambda (remaining-inputs)
-            (signal 'inconsistent-class-hierarchy
-                    (list remaining-inputs)))))))
-;;;
-;; Method Invocation Order: Depth First
-
-(defun eieio--class-precedence-dfs (class)
-  "Return all parents of CLASS in depth-first order."
-  (let* ((parents (cl--class-parents class))
-	 (classes (copy-sequence
-		   (apply #'append
-			  (list class)
-			  (mapcar
-			   (lambda (parent)
-			     (cons parent
-				   (eieio--class-precedence-dfs parent)))
-			   parents))))
-	 (tail classes))
-    ;; Remove duplicates.
-    (while tail
-      (setcdr tail (delq (car tail) (cdr tail)))
-      (setq tail (cdr tail)))
-    classes))
-
-;;;
-;; Method Invocation Order: Breadth First
-(defun eieio--class-precedence-bfs (class)
-  "Return all parents of CLASS in breadth-first order."
-  (let* ((result)
-         (queue (cl--class-parents class)))
-    (while queue
-      (let ((head (pop queue)))
-	(unless (member head result)
-	  (push head result)
-	  (setq queue (append queue (cl--class-parents head))))))
-    (cons class (nreverse result)))
-  )
-
-;;;
-;; Method Invocation Order
-
-(defun eieio--class-precedence-list (class)
-  "Return (transitively closed) list of parents of CLASS.
-The order, in which the parents are returned depends on the
-method invocation orders of the involved classes."
-  (if (or (null class) (eq class eieio-default-superclass))
-      nil
-    (let ((class (eieio--full-class-object class)))
-      (cl-case (eieio--class-method-invocation-order class)
-        (:depth-first
-         (eieio--class-precedence-dfs class))
-        (:breadth-first
-         (eieio--class-precedence-bfs class))
-        (:c3
-         (eieio--class-precedence-c3 class))))))
 
 
 ;;; Here are some special types of errors
