@@ -35,6 +35,8 @@ pub(crate) struct SpellText {
     accepted: u64,
     /// Why the last answer's dictionaries failed to load, if they did.
     problems: Vec<String>,
+    /// Whether `problems` holds one the user has not been told of.
+    untold: bool,
 }
 
 /// A copy of a text is checked anew, against the same languages.
@@ -62,13 +64,35 @@ impl SpellText {
         if self.on() { self.marks.edit(start, end, inserted); }
     }
 
-    /// Check against LANGUAGES from now on (none: off). Whether that
-    /// changed anything shown.
+    /// Check against LANGUAGES from now on (none: off), loading those that
+    /// failed again. Whether that changed anything shown.
     pub(crate) fn set_languages(&mut self, languages: Vec<Language>) -> bool {
-        if languages == self.languages { return false; }
+        if languages == self.languages { return self.retry(); }
+        service::retry(&languages);
         let shown = self.on();
         *self = Self { languages, ..Self::default() };
         shown
+    }
+
+    /// The user asks again: load the dictionaries that failed again, and
+    /// forget what was checked without them. The check out may have failed
+    /// before this, so its answer is not waited for. Whether marks went away.
+    pub(crate) fn retry(&mut self) -> bool {
+        service::retry(&self.languages);
+        self.out = None;
+        self.untold = false;
+        !std::mem::take(&mut self.problems).is_empty() && self.marks.reset()
+    }
+
+    /// LANGUAGES all loaded for another request: if they are this text's,
+    /// what it checked without one is checked again. Whether marks went away.
+    pub(crate) fn loaded(&mut self, languages: &[Language]) -> bool {
+        self.on() && self.languages == languages && self.retry()
+    }
+
+    /// The problems of the last check, if one is new since this was asked.
+    pub(crate) fn take_notice(&mut self) -> Option<String> {
+        std::mem::take(&mut self.untold).then(|| self.problems.join("; "))
     }
 
     /// The misspelled ranges overlapping R.
@@ -101,13 +125,18 @@ impl SpellText {
     }
 
     /// Take an answer to land, or finish with whether old marks went away.
+    /// An answer that no longer has an old problem is not landed: what was
+    /// checked with that problem goes, and a frame checks all of it again.
     pub(crate) fn receive(&mut self) -> ControlFlow<bool, Delivery> {
         if self.catch_up() { return ControlFlow::Break(true); }
         let Some((id, slot)) = &self.out else { return ControlFlow::Break(false) };
         let Some(answer) = service::take(slot) else { return ControlFlow::Break(false) };
         let id = *id;
         self.out = None;
-        self.problems = answer.problems;
+        let old = std::mem::replace(&mut self.problems, answer.problems);
+        let new = self.problems.iter().any(|problem| !old.contains(problem));
+        self.untold = new || (self.untold && !self.problems.is_empty());
+        if old.iter().any(|problem| !self.problems.contains(problem)) { return ControlFlow::Break(self.marks.reset()); }
         ControlFlow::Continue(Delivery { id, errors: answer.errors })
     }
 
