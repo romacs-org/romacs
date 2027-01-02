@@ -302,7 +302,12 @@ impl ReplaceState {
         CaseClassifier::classify_direct(cx, &slice, self.in_multibyte)
     }
 
-    fn emit_literal_cased(&mut self, cx: &mut Leaf<'_>, out: &mut Output, action: u8) -> Result<(), Fault> {
+    fn emit_literal_cased(
+        &mut self,
+        cx: &mut Leaf<'_>,
+        out: &mut Output,
+        action: u8,
+    ) -> Result<(), Fault> {
         let cache = match action {
             1 => &mut self.cached_up,
             2 => &mut self.cached_init,
@@ -314,7 +319,9 @@ impl ReplaceState {
         // Like replace-match, case a byte8-only middle as octets.
         let mut middle = self.rep;
         if self.rep_multibyte {
-            let part = cx.concat_part(self.rep).ok_or_else(|| Fault::Wrong("stringp", self.rep))?;
+            let part = cx
+                .concat_part(self.rep)
+                .ok_or_else(|| Fault::Wrong("stringp", self.rep))?;
             if !part.utf8 {
                 let mut normalized = Output::new(part.chars, JoinKind::AsciiText);
                 normalized.append_value(cx, self.rep)?;

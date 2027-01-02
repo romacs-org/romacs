@@ -5,7 +5,7 @@
 use super::{Fault, Leaf, Value, Vm, data};
 use romacs_store::Bias;
 use crate::annotations::Marker;
-use crate::lstring::{BYTE8_OFFSET, StrView};
+use crate::lstring::StrView;
 use crate::names::key_of;
 use crate::prim::Out;
 use crate::subprocess::{self as sp, Channel, Process, Slot, Writer};
@@ -432,10 +432,10 @@ impl Leaf<'_> {
         Fault::Signal(self.intern(condition), data)
     }
 
-    /// PROC's name for an error message (`shown_name`).
+    /// PROC's name for an error message (`BufferName::shown`).
     pub(super) fn process_shown_name(&self, proc: Value) -> Result<String> {
         let name = self.process(proc)?.get(Slot::Name);
-        self.string_ref(name).map(shown_name).ok_or_else(|| Fault::Wrong("stringp", name))
+        Ok(self.buffer_name_text(name)?.shown().into_owned())
     }
     /// The pid of a live real process (`process_send_signal`'s checks).
     fn signal_target(&mut self, proc: Value) -> Result<()> {
@@ -525,18 +525,6 @@ impl Leaf<'_> {
 /// same in either representation, and other unibyte names are never text.
 fn name_key(name: StrView<'_>) -> Cow<'_, [u8]> {
     key_of(name.bytes, name.multibyte)
-}
-
-/// A process name as message text: a raw byte as `\NNN`, and a character
-/// beyond Unicode as U+FFFD.
-fn shown_name(name: StrView<'_>) -> String {
-    name.chars().map(|code| {
-        let byte = if name.multibyte { code.checked_sub(BYTE8_OFFSET) } else { Some(code) };
-        match byte {
-            Some(byte @ 0x80..) => format!("\\{byte:03o}"),
-            _ => char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER).to_string(),
-        }
-    }).collect()
 }
 
 /// Parse a canonical `<N>` suffix (`N >= 1`, no leading zeros or sign).
@@ -717,6 +705,38 @@ mod tests {
                        (equal (funcall failure 'interrupt-process pipe) "Process \\377 is not a subprocess"))
                 (delete-process pipe))))"#).and_then(crate::Local::display);
         assert_eq!(result.as_deref(), Ok("((t signal 2) t t t)"));
+    }
+
+    /// Process diagnostics reuse `BufferName::shown`, keeping `#x110000`
+    /// distinct from `#xfffd` just like missing-process errors.
+    #[test]
+    fn non_unicode_and_replacement_process_names_stay_distinct_in_errors() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let result = vm
+            .eval_source(
+                r#"(let* ((hi (string #x110000))
+                          (rep (string #xfffd))
+                          (failure (lambda (f &rest args)
+                                     (condition-case e (apply f args) (error (error-message-string e)))))
+                          (p-hi (make-pipe-process :name hi :noquery t))
+                          (p-rep (make-pipe-process :name rep :noquery t))
+                          (sig-hi (funcall failure 'interrupt-process p-hi))
+                          (sig-rep (funcall failure 'interrupt-process p-rep)))
+                     (delete-process p-hi)
+                     (delete-process p-rep)
+                     (list (equal sig-hi "Process \\x110000 is not a subprocess")
+                           (equal sig-rep (concat "Process " rep " is not a subprocess"))
+                           (not (equal sig-hi sig-rep))
+                           (equal (funcall failure 'delete-process hi) "Process \\x110000 does not exist")
+                           (equal (funcall failure 'delete-process rep) (concat "Process " rep " does not exist"))
+                           (equal 0 (string-search "Process \\x110000 not running: "
+                                                   (funcall failure 'process-send-string p-hi "x")))
+                           (equal 0 (string-search (concat "Process " rep " not running: ")
+                                                   (funcall failure 'process-send-string p-rep "x")))))"#,
+            )
+            .and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok("(t t t t t t t)"));
     }
 
     /// Each of the two takes its own suffixes, and ASCII is one name in
