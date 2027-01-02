@@ -1,5 +1,5 @@
 //! Accessible buffer text, character and byte positions, and line/column caches.
-use super::{Fault, Kind, Leaf, Out, R, Value, data, ts};
+use super::{Fault, Leaf, R, Value, data, ts};
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::treesit::{Linecol, owner::needs_multibyte};
 
@@ -98,32 +98,5 @@ impl Leaf<'_> {
     /// The linecol caches (BEGV, POINT, ZV) of BUFFER.
     pub(super) fn ts_linecols(&self, buffer: Value) -> [Linecol; 3] {
         self.ts_buffer_text(buffer).map_or([ts::EMPTY_LINECOL; 3], |t| t.ts_linecols)
-    }
-
-    pub(crate) fn ts_linecol_at(&mut self, pos: Value) -> Out {
-        let buffer = self.current_buffer()?;
-        let pos = self.ts_position(pos, buffer)?;
-        let byte = self.ts_byte(buffer, pos)?;
-        let text = self.ts_text(buffer)?;
-        let linecol = ts::linecol_of_pos(text, byte, text.ts_linecols[1]);
-        Ok(self.cons(Value::expect_fixnum(linecol.line), Value::expect_fixnum(linecol.col)))
-    }
-    pub(crate) fn ts_linecol_cache_set(&mut self, line: Value, col: Value, bytepos: Value) -> Out {
-        let mut fields = [0; 3];
-        for (field, v) in fields.iter_mut().zip([line, col, bytepos]) {
-            if self.kind(v) != Kind::Integer { return Err(Fault::Wrong("fixnump", v)); }
-            *field = v.integer_value().unwrap_or(0);
-        }
-        let buffer = self.current_buffer()?;
-        let text = self.ts_text_mut(buffer)?;
-        text.ts_linecols[1] = Linecol { line: fields[0], col: fields[1], bytepos: fields[2] };
-        Ok(Value::NIL)
-    }
-    pub(crate) fn ts_linecol_cache(&mut self) -> Out {
-        let buffer = self.current_buffer()?;
-        let cache = self.ts_linecols(buffer)[1];
-        let keys = [self.intern(":line"), self.intern(":col"), self.intern(":bytepos")];
-        let plist = [keys[0], Value::expect_fixnum(cache.line), keys[1], Value::expect_fixnum(cache.col), keys[2], Value::expect_fixnum(cache.bytepos)];
-        Ok(self.list(&plist))
     }
 }

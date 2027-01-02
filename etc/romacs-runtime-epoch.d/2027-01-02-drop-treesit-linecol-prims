@@ -1,0 +1,1 @@
+Remove the internal treesit--linecol-at, treesit--linecol-cache-set and treesit--linecol-cache primitives.
