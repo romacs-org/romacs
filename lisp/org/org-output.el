@@ -164,6 +164,13 @@ FILES is a name, a list of them, or nil to report nested writes together."
   (declare (indent 1) (debug t))
   `(org-output-call ,files (lambda () ,@body)))
 
+(defun org-output-refresh-visitor (file)
+  "Return the buffer visiting FILE, refreshing it from disk only if clean."
+  (when-let* ((buffer (find-buffer-visiting file)))
+    (with-current-buffer buffer
+      (unless (buffer-modified-p) (revert-buffer t t t)))
+    buffer))
+
 (defun org-output-write-buffer (file &optional visit)
   "Write the prepared buffer to FILE, keeping earlier content.
 VISIT is passed to `write-region'."

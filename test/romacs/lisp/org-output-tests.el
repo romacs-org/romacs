@@ -162,7 +162,8 @@
     (make-directory "src")
     (make-symbolic-link (expand-file-name "src") "alias")
     (insert "#+begin_src emacs-lisp :tangle src/code.el\n42\n#+end_src\n")
-    (let ((org-babel-pre-tangle-hook nil)
+    (let ((find-file-existing-other-name nil)
+          (org-babel-pre-tangle-hook nil)
           (org-babel-post-tangle-hook
            (list (lambda ()
                    (should (derived-mode-p 'emacs-lisp-mode))
@@ -176,13 +177,14 @@
       (should (equal "43\n;; done\n" (org-output-tests-get "src/code.el")))
       (let ((find-file-hook (list (lambda () (insert ";; on visit\n")))))
         (org-babel-tangle)
+        (should (equal "43\n;; done\n" (org-output-tests-get "src/code.el")))
         (should-not (find-buffer-visiting "src/code.el"))))))
 
 (ert-deftest org-output-agenda-keeps-unsaved-edits ()
   (org-output-tests-with
     (org-output-tests-put "agenda.org" "* TODO task\n")
     (let ((org-agenda-files (list (expand-file-name "agenda.org")))
-          (org-agenda-custom-commands '(("x" "Tasks" alltodo "" nil ("view.org")))))
+          (org-agenda-custom-commands '(("x" "Tasks" alltodo "" nil ("view.org" "second.org")))))
       (org-output-tests-with-edit
        "view.org" #'org-store-agenda-views
        (lambda ()
@@ -193,6 +195,80 @@
            (org-agenda nil "x")
            (org-agenda-write (expand-file-name "view.org") t))))
       (should (string-match-p "TODO another" (org-output-tests-get "view.org"))))))
+
+(ert-deftest org-output-tangle-keeps-literal-visits ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (org-output-tests-put "code.el" "old\n")
+    (let ((buffer (find-file-noselect "code.el" nil t))
+          (org-babel-pre-tangle-hook nil)
+          (org-babel-post-tangle-hook
+           (list (lambda ()
+                   (should (derived-mode-p 'emacs-lisp-mode))
+                   (goto-char (point-max)) (insert ";; done\n") (save-buffer)))))
+      (unwind-protect
+          (progn
+            (org-babel-tangle)
+            (with-current-buffer buffer
+              (should find-file-literally)
+              (should-not enable-multibyte-characters)
+              (should (equal "42\n;; done\n" (buffer-string)))
+              (insert "draft "))
+            (org-babel-tangle)
+            (with-current-buffer buffer
+              (should find-file-literally)
+              (should-not enable-multibyte-characters)
+              (should (equal "draft 42\n;; done\n" (buffer-string)))
+              (should (buffer-modified-p))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
+(ert-deftest org-output-tangle-runs-visitors-local-hook ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (org-output-tests-put "code.el" "old\n")
+    (let ((buffer (find-file-noselect "code.el"))
+          (org-babel-pre-tangle-hook nil))
+      (unwind-protect
+          (progn
+            (with-current-buffer buffer
+              (insert "draft ")
+              (add-hook 'org-babel-post-tangle-hook
+                        (lambda () (goto-char (point-max)) (insert ";; local\n") (save-buffer))
+                        nil t))
+            (org-babel-tangle)
+            (should (equal "42\n;; local\n" (org-output-tests-get "code.el")))
+            (should (equal "draft old\n" (with-current-buffer buffer (buffer-string)))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
+(ert-deftest org-output-agenda-open-shows-the-unsaved-visit ()
+  (org-output-tests-with
+    (org-output-tests-put "agenda.org" "* TODO task\n")
+    (org-output-tests-put "view.org" "old\n")
+    (set-file-times "view.org" (seconds-to-time 1000000000))
+    (let* ((org-agenda-files (list (expand-file-name "agenda.org")))
+           (file (expand-file-name "view.org"))
+           (buffer (find-file-noselect file)))
+      (unwind-protect
+          (save-window-excursion
+            (with-current-buffer buffer (insert "draft "))
+            (org-agenda nil "t")
+            (org-agenda-write file t)
+            (should (eq buffer (window-buffer)))
+            (should (equal "draft old\n" (with-current-buffer buffer (buffer-string)))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
+
+(ert-deftest org-output-agenda-refreshes-plain-text ()
+  (org-output-tests-with
+    (org-output-tests-put "view.txt" "old\n")
+    (let ((buffer (find-file-noselect "view.txt")))
+      (unwind-protect
+          (progn
+            (org-agenda-write (expand-file-name "view.txt"))
+            (should (equal "* Heading\n" (with-current-buffer buffer (buffer-string)))))
+        (kill-buffer buffer)))))
 
 (ert-deftest org-output-unchanged-tangle-needs-no-storage ()
   (org-output-tests-with

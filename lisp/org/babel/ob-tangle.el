@@ -187,26 +187,43 @@ replace contents otherwise."
 
 (defun org-babel-find-file-noselect-refresh (file)
   "Visit FILE, refreshing only an unmodified buffer."
-  (with-current-buffer (find-file-noselect file 'nowarn)
-    (unless (buffer-modified-p) (revert-buffer t t t))
-    (current-buffer)))
+  (or (org-output-refresh-visitor file) (find-file-noselect file 'nowarn)))
 
 (defmacro org-babel-with-temp-filebuffer (file &rest body)
   "Run BODY on the disk contents of FILE, leaving unsaved edits alone."
   (declare (indent 1) (debug t))
-  (org-with-gensyms (path visited buffer)
+  (org-with-gensyms (path visitor literal buffer)
     `(let* ((,path ,file)
-            (,visited (find-buffer-visiting ,path))
-            (,buffer (org-babel-find-file-noselect-refresh ,path)))
+            (,visitor (find-buffer-visiting ,path))
+            (,literal (and ,visitor (buffer-local-value 'find-file-literally ,visitor)))
+            (,buffer (if ,literal ,visitor (org-babel-find-file-noselect-refresh ,path))))
        (unwind-protect
-           (if (buffer-modified-p ,buffer)
+           (if (or ,literal (buffer-modified-p ,buffer))
                (with-temp-buffer
                  (setq default-directory (file-name-directory (expand-file-name ,path)))
                  (insert-file-contents (buffer-file-name ,buffer) t)
                  (normal-mode t)
+                 (when (local-variable-p 'org-babel-post-tangle-hook ,buffer)
+                   (setq-local org-babel-post-tangle-hook
+                               (buffer-local-value 'org-babel-post-tangle-hook ,buffer)))
                  ,@body)
              (with-current-buffer ,buffer ,@body))
-         (unless ,visited (kill-buffer ,buffer))))))
+         (cond (,literal (org-output-refresh-visitor ,path))
+               ((not ,visitor) (kill-buffer ,buffer)))))))
+
+(defun org-babel--run-tangle-hooks (files)
+  "Run post-tangle hooks for FILES, including hooks local to their visitors."
+  (let ((targets
+         (if org-babel-post-tangle-hook files
+           (seq-filter (lambda (file)
+                         (when-let* ((buffer (find-buffer-visiting file)))
+                           (buffer-local-value 'org-babel-post-tangle-hook buffer)))
+                       files))))
+    (org-with-output (if org-babel-tangle-finished-hook files targets)
+      (dolist (file targets)
+        (org-babel-with-temp-filebuffer file
+          (run-hooks 'org-babel-post-tangle-hook)))
+      (run-hooks 'org-babel-tangle-finished-hook))))
 
 ;;;###autoload
 (defun org-babel-tangle-file (file &optional target-file lang-re)
@@ -364,16 +381,7 @@ matching a regular expression."
                        (current-buffer)
                        (and (org-src-edit-buffer-p)
                             (org-src-source-buffer))))))
-	;; run `org-babel-post-tangle-hook' in all tangled files
-        (org-with-output (and (or org-babel-post-tangle-hook org-babel-tangle-finished-hook)
-                              path-collector)
-          (when org-babel-post-tangle-hook
-            (mapc
-             (lambda (file)
-               (org-babel-with-temp-filebuffer file
-                 (run-hooks 'org-babel-post-tangle-hook)))
-             path-collector))
-          (run-hooks 'org-babel-tangle-finished-hook))
+	(org-babel--run-tangle-hooks path-collector)
 	path-collector))))
 
 (defun org-babel-interpret-file-mode (mode)

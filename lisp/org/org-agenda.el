@@ -3536,38 +3536,39 @@ This ensures the export commands can easily use it."
         (dir default-directory)
         cmd thiscmdkey thiscmdcmd match files opts cmd-or-set
         seriesp bufname)
-    (save-window-excursion
-      (while cmds
-	(setq cmd (pop cmds)
-	      thiscmdkey (car cmd)
-	      thiscmdcmd (cdr cmd)
-	      match (nth 2 thiscmdcmd)
-	      bufname (if org-agenda-sticky
-			  (or (and (stringp match)
-				   (format "*Org Agenda(%s:%s)*" thiscmdkey match))
-			      (format "*Org Agenda(%s)*" thiscmdkey))
-			org-agenda-buffer-name)
-              ;; series:     (0:key 1:desc 2:(cmd1 cmd2 ...) 3:general-settings 4:files)
-              ;; non-series: (0:key 1:desc 2:type 3:match    4:settings         5:files)
-	      cmd-or-set (nth 2 cmd)
-	      seriesp (not (or (symbolp cmd-or-set) (functionp cmd-or-set)))
-	      opts (nth (if seriesp 3 4) cmd)
-	      files (nth (if seriesp 4 5) cmd))
-	(if (stringp files) (setq files (list files)))
-	(when files
-	  (let* ((opts (append org-agenda-exporter-settings opts))
-	         (vars (append (mapcar #'car opts) vars))
-	         (vals (append (mapcar (lambda (binding) (eval (cadr binding) t))
-	                               opts)
-	                       vals)))
-	    (cl-progv vars vals
-	      (org-agenda nil thiscmdkey))
-	    (set-buffer bufname)
-	    (while files
-	      (cl-progv vars vals
-                (org-agenda-write (expand-file-name (pop files) dir) nil t))))
-	  (and (get-buffer bufname)
-	       (kill-buffer bufname)))))))
+    (org-with-output nil
+      (save-window-excursion
+        (while cmds
+          (setq cmd (pop cmds)
+                thiscmdkey (car cmd)
+                thiscmdcmd (cdr cmd)
+                match (nth 2 thiscmdcmd)
+                bufname (if org-agenda-sticky
+                            (or (and (stringp match)
+                                     (format "*Org Agenda(%s:%s)*" thiscmdkey match))
+                                (format "*Org Agenda(%s)*" thiscmdkey))
+                          org-agenda-buffer-name)
+                ;; series:     (0:key 1:desc 2:(cmd1 cmd2 ...) 3:general-settings 4:files)
+                ;; non-series: (0:key 1:desc 2:type 3:match    4:settings         5:files)
+                cmd-or-set (nth 2 cmd)
+                seriesp (not (or (symbolp cmd-or-set) (functionp cmd-or-set)))
+                opts (nth (if seriesp 3 4) cmd)
+                files (nth (if seriesp 4 5) cmd))
+          (if (stringp files) (setq files (list files)))
+          (when files
+            (let* ((opts (append org-agenda-exporter-settings opts))
+                   (vars (append (mapcar #'car opts) vars))
+                   (vals (append (mapcar (lambda (binding) (eval (cadr binding) t))
+                                         opts)
+                                 vals)))
+              (cl-progv vars vals
+                (org-agenda nil thiscmdkey))
+              (set-buffer bufname)
+              (while files
+                (cl-progv vars vals
+                  (org-agenda-write (expand-file-name (pop files) dir) nil t))))
+            (and (get-buffer bufname)
+                 (kill-buffer bufname))))))))
 
 (defvar org-agenda-current-span nil
   "The current span used in the agenda view.") ; local variable in the agenda buffer
@@ -3639,9 +3640,6 @@ wish to overrule other, higher priority settings."
                   (org-mode)
                   (dolist (s content) (org-paste-subtree 1 s))
                   (org-output-write-buffer file)
-                  (when-let* ((buffer (find-buffer-visiting file)))
-                    (with-current-buffer buffer
-                      (unless (buffer-modified-p) (revert-buffer t t t))))
                   (message "Org file written to %s" file)))
                ((member extension '("html" "htm"))
                 (org-require-package 'htmlize)
@@ -3666,7 +3664,9 @@ wish to overrule other, higher priority settings."
                (t
                 (org-output-write-buffer file)
                 (message "Plain text written to %s" file)))))))))
-  (when open (org-open-file file)))
+  (let ((visitor (org-output-refresh-visitor file)))
+    (when open
+      (if visitor (pop-to-buffer visitor) (org-open-file file)))))
 
 (defun org-agenda-remove-marked-text (property &optional value)
   "Delete all text marked with VALUE of PROPERTY.
