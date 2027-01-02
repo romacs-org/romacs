@@ -336,7 +336,9 @@
     (dolist (prefix '(nil t))
       (romacs-save-coding--visit "f" "caf\351\n"
         (let* ((target (concat host file))
-               (visitor (if (equal host "") buffer (find-file-noselect target)))
+               (visitor (if (equal host "") buffer
+                          (let ((coding-system-for-read 'iso-latin-1))
+                            (find-file-noselect target))))
                (make-backup-files nil))
           (unwind-protect
               (with-current-buffer visitor
