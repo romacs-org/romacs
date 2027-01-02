@@ -55,15 +55,9 @@ impl Primitive {
             | Op::DefineKey | Op::GlobalSetKey | Op::UseLocalMap
             | Op::EmacsLispMode | Op::MenuBarMode | Op::ForceModeLineUpdate | Op::FormatModeLine
             | Op::DaemonInitialized | Op::ReadHostEvent
-            // Retired names, and storage kernels no Lisp calls by name.
-            | Op::Insert | Op::DeleteRegion | Op::Narrow | Op::Widen | Op::SetMultibyte | Op::Eval | Op::Provide
-            | Op::Message | Op::Nconc | Op::ExpandFileName | Op::FileDirectoryP | Op::BareSymbol | Op::InsertInherit
-            | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun
-            | Op::InsertBeforeMarkers | Op::RemoveOverlays | Op::HashTableKeys | Op::HashTableValues
-            | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::Bignump
-            | Op::DisplayDefineFace | Op::FramePixelWidth | Op::FramePixelHeight
-            | Op::WindowChild | Op::LookupKey | Op::MakeObsolete | Op::MakeObsoleteVariable
-            | Op::SetAdvertisedCallingConvention | Op::CustomVariableP | Op::DefvarBoundp | Op::DefvarSetDefault
+            // Storage kernels no Lisp calls by name.
+            | Op::Insert | Op::DeleteRegion | Op::Narrow | Op::SetMultibyte | Op::InsertBeforeMarkers
+            | Op::DisplayDefineFace | Op::DefvarBoundp | Op::DefvarSetDefault
             | Op::DefvarFileLocal | Op::TempBuffer | Op::ClosureMetadata | Op::ClosureDocument => Effect::Global,
         }
     }
