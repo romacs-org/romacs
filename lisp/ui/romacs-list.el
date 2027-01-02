@@ -204,9 +204,10 @@ a row has them or not by where it stands.  Nil off a row."
   (eq (bound-and-true-p evil-state) 'visual))
 
 (defun romacs-list--selection ()
-  "The selected window's region as (ID MARK POINT TEXT): the row it is in, its
-ends from where that row's text starts, and its text.  Nil for any other."
-  (when-let* (((and (region-active-p) (not (romacs-list--evil-visual-p)) (eq (window-buffer) (current-buffer))))
+  "The selected window's region as (ID MARK POINT TEXT): its row, its ends from
+where that row's text starts, and the text M-w copies.  Nil for any other."
+  (when-let* (((and (region-active-p) (not (or (bound-and-true-p rectangle-mark-mode) (romacs-list--evil-visual-p)))
+                    (eq (window-buffer) (current-buffer))))
               (text (romacs-list--own-text))
               ((<= (car text) (region-beginning) (region-end) (1- (cdr text)))))
     (list (plist-get (romacs-list-row) :id) (- (mark) (car text)) (- (point) (car text))
@@ -214,14 +215,14 @@ ends from where that row's text starts, and its text.  Nil for any other."
 
 (defun romacs-list--reselect (selection)
   "Put the region back on SELECTION, or return nil where point's row lacks it."
-  (when-let* (((and selection (region-active-p))) (text (romacs-list--own-text)) (at (point)))
+  (when-let* ((selection) (text (romacs-list--own-text)) (at (point)))
     (goto-char (+ (car text) (nth 2 selection)))
     (set-marker (mark-marker) (+ (car text) (nth 1 selection)))
     (or (equal selection (romacs-list--selection)) (progn (goto-char at) nil))))
 
 (defun romacs-list--settle (draw selection)
-  "Call DRAW in the current list, then put SELECTION back or else, and if
-DRAW fails, end what is selected.  Return DRAW's value."
+  "Return what DRAW does in the current list, SELECTION put back.  Else, and if
+DRAW fails, clear the mark: M-w copies up to an inactive one as well."
   (let ((buffer (current-buffer)) (pending deactivate-mark) (kept nil))
     (unwind-protect
         (prog1 (let ((romacs-list--kept selection)) (funcall draw))
@@ -229,11 +230,11 @@ DRAW fails, end what is selected.  Return DRAW's value."
           (when (setq kept (romacs-list--reselect selection)) (setq deactivate-mark pending)))
       (unless (or kept (not (buffer-live-p buffer)))
         (with-current-buffer buffer
-          ;; What is between the ends by now was not selected: offer it to no
-          ;; program.  M-w copies up to a mark that is not active as well.
+          ;; What is between the ends by now was not selected: offer it to none.
           (let ((deactivate-mark 'dont-save))
-            (when (romacs-list--evil-visual-p) (save-excursion (evil-exit-visual-state)))
-            (if (region-active-p) (set-mark nil) (set-marker (mark-marker) nil))))))))
+            (unwind-protect (cond ((romacs-list--evil-visual-p) (save-excursion (evil-exit-visual-state)))
+                                  (mark-active (deactivate-mark t)))
+              (set-marker (mark-marker) nil))))))))
 
 (defun romacs-list-keep-selection (draw)
   "Call DRAW, the current list's own update with all it moves point by.
@@ -496,13 +497,12 @@ its windows: each window showing it keeps the row at its point and at
 its start, or once drawn first, the row the draw put point on.
 With REUSE, keep rows matching by `equal-including-properties' in a
 flat list with unique IDs, no hints and unchanged formatting.  Supply
-fresh rows instead of mutating them.  What is selected in BUFFER is no more,
-unless `romacs-list-keep-selection' calls this."
+fresh rows instead of mutating them.  BUFFER has no mark after, unless
+`romacs-list-keep-selection' calls this."
   (with-current-buffer buffer
     (let ((draw (lambda () (romacs-list--render buffer rows width reuse))))
-      (if (or (not (or (region-active-p) (romacs-list--evil-visual-p)))
-              ;; Another turn may have selected anew since the caller looked.
-              (and romacs-list--kept (equal romacs-list--kept (romacs-list--selection))))
+      ;; Another turn may have selected anew since the keeper looked.
+      (if (and romacs-list--kept (equal romacs-list--kept (romacs-list--selection)))
           (funcall draw)
         (romacs-list--settle draw nil)))))
 

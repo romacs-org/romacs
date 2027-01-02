@@ -601,6 +601,31 @@ other programs nothing to paste.  All else is as with nothing selected."
                 (should (= ended 1))))))))
     (should-not offered)))
 
+(ert-deftest romacs-list-redraw-clears-an-inactive-mark ()
+  "M-w copies up to a mark that C-g or an M-w left behind too, whoever draws:
+a list's own update keeps none either.  Else a draw leaves the mark's state."
+  (dolist (update (list #'funcall #'romacs-list-keep-selection))
+    (dolist (marked '(t nil))
+      (dolist (pending '(nil t))
+        (romacs-list-tests--with-texts '((a . "one") (b . "keep this title"))
+          (let ((ended 0))
+            (when marked (romacs-test-select "this") (deactivate-mark))
+            (add-hook 'deactivate-mark-hook (lambda () (cl-incf ended)) nil t)
+            (setq deactivate-mark pending)
+            (funcall update (lambda () (funcall draw '((a . "one") (b . "keep this title")) t)))
+            (should (eq deactivate-mark pending))
+            (should (= ended 0))
+            (should-not (romacs-test-copied))))))))
+
+(ert-deftest romacs-list-update-ends-a-rectangle ()
+  "M-w copies its columns, not the text between its ends that a row keeps."
+  (romacs-list-tests--with-texts '((a . "one") (b . "keep this\ntitle"))
+    (romacs-test-select "this\ntitle")
+    (rectangle-mark-mode 1)
+    (romacs-list-keep-selection (lambda () (funcall draw '((a . "one and more") (b . "keep this\ntitle")))))
+    (should-not rectangle-mark-mode)
+    (should-not (romacs-test-copied))))
+
 (ert-deftest romacs-list-redraw-that-fails-ends-the-selection ()
   "A draw that signals or is quit, in a row or in what follows its point,
 leaves other text where the selection was, and who called it hears of it."

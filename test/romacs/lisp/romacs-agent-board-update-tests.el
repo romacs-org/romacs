@@ -836,6 +836,19 @@ updates, as its thread moves and its time does."
           (should-not (string-search "this" (or (romacs-test-copied) "")))
           (should-not (mark t)))))))
 
+(ert-deftest romacs-agent-board-update-clears-what-was-copied ()
+  "A second M-w copies nothing once another thread has the board drawn."
+  (romacs-agent-board-update-tests--with
+    (let ((a (romacs-agent-board-update-tests--add "A" 'claude 10)))
+      (romacs-agent-board-update-tests--add "Keep this title" 'claude 5)
+      (romacs-agent-board--redraw t)
+      (romacs-test-select "this")
+      (should (equal (romacs-test-copied) "this"))
+      (setf (romacs-agent-state a) 'running)
+      (romacs-agent--changed a)
+      (romacs-agent-board-update-tests--flush)
+      (should-not (romacs-test-copied)))))
+
 (ert-deftest romacs-agent-board-narrowing-ends-the-selection ()
   "It goes to the start of the row it was on once it has drawn, for a key as
 for an agent."
