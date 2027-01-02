@@ -14,6 +14,8 @@
 (require 'romacs-agent-core)
 
 (declare-function romacs--journal-inputs "crates/romacs-vm/src/prims/agent_log.rs" (path ids))
+(declare-function romacs--journal-after-seq "crates/romacs-vm/src/prims/agent_log.rs" (path seq &optional limit at))
+(declare-function romacs--journal-notes "crates/romacs-vm/src/prims/agent_log.rs" (path type &optional from end))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
 (declare-function romacs--harness-log-close "crates/romacs-vm/src/prims/agent_log.rs" (handle))
@@ -153,32 +155,11 @@ and nothing nested can stand at a line's start or end."
                (and (re-search-backward (format "^{\"seq\":%d," seq) nil t) (line-end-position))))))
 
 (defun romacs-agent--journal-file-after (session seq &optional limit at)
-  "The byte at which SESSION's journal goes on after its record SEQ (with
-AT, the byte it begins at), looked for from the journal's end in growing
-spans; nil when no line there is record SEQ (`romacs-agent--record-line-end').
-With LIMIT, a number of bytes, `beyond' when the journal's last LIMIT bytes
-hold no such line: it is further back, if anywhere."
-  (let* ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
-         (size (file-attribute-size (file-attributes journal)))
-         (span 16384) (found nil))
-    (when size
-      (with-temp-buffer
-        (set-buffer-multibyte nil)
-        (while (not found)
-          (let ((start (max 0 (- size span))))
-            (widen)
-            (erase-buffer)
-            (insert-file-contents-literally journal nil start size)
-            ;; Begun inside a record: its part is no line's start.
-            (when (> start 0)
-              (goto-char (point-min))
-              (narrow-to-region (min (point-max) (1+ (line-end-position))) (point-max)))
-            (setq found (let ((end (romacs-agent--record-line-end seq)))
-                          (cond (end (min size (if at (+ start (line-beginning-position) -1) (+ start end))))
-                                ((= start 0) 'none)
-                                ((and limit (<= start (- size limit))) 'beyond))))
-            (setq span (* 4 span))))))
-    (and (or (integerp found) (eq found 'beyond)) found)))
+  "Return byte offset after SESSION's journal record SEQ (or start with AT).
+Return nil when no line matches SEQ.  With LIMIT bytes, return `beyond'
+when the journal's last LIMIT bytes hold no match and earlier bytes remain."
+  (let ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session))))
+    (romacs--journal-after-seq journal seq limit at)))
 
 (defconst romacs-agent--prompt-line-end
   "\"romacsRequest\":[0-9]+\\(?:,\"[A-Za-z]+\":\"[^\"\\\\]*\"\\)*},\"seq\":[0-9]+,\"t\":[-+.0-9eE]+}$"
@@ -231,28 +212,11 @@ sequence) would break that, and are read as raw bytes instead."
     start))
 
 (defun romacs-agent--journal-file-notes (session type &optional end from)
-  "SESSION's journal's notes of TYPE (a string) from byte FROM, a
-record's start, to byte END, oldest first, each a hash table: their
-lines are found by the type's text, which no string in a record can
-hold, and only those are parsed."
-  (let ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
-        (key (format "\"type\":%s" (json-serialize type))) (notes nil))
-    (when (file-readable-p journal)
-      (with-temp-buffer
-        ;; Bytes, exactly: only a line found is decoded, and a journal may
-        ;; be hundreds of megabytes.
-        (set-buffer-multibyte nil)
-        (insert-file-contents-literally journal nil (or from 0) end)
-        (goto-char (point-min))
-        (let ((case-fold-search nil))
-          (while (search-forward key nil t)
-            (let* ((line (decode-coding-string (buffer-substring (line-beginning-position) (line-end-position)) 'utf-8))
-                   (record (ignore-errors (json-parse-string line :object-type 'hash-table
-                                                             :null-object :null :false-object :false)))
-                   (note (and (hash-table-p record) (gethash "note" record))))
-              (when (and (hash-table-p note) (equal (gethash "type" note) type)) (push note notes)))
-            (forward-line 1)))))
-    (nreverse notes)))
+  "Return SESSION's journal notes of TYPE between bytes FROM and END.
+Return a list of decoded hash tables, oldest first."
+  (let ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session))))
+    (delq nil (mapcar #'romacs-agent--parse-line
+                      (romacs--journal-notes journal type from end)))))
 
 (provide 'romacs-agent-journal-file)
 ;;; romacs-agent-journal-file.el ends here

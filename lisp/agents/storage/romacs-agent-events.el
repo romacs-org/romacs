@@ -20,6 +20,10 @@
 (require 'romacs-agent-store)
 
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
+(declare-function romacs--journal-first-seq "crates/romacs-vm/src/prims/agent_log.rs" (path))
+(declare-function romacs--journal-line-at "crates/romacs-vm/src/prims/agent_log.rs" (path from &optional end))
+(declare-function romacs--journal-past-seq "crates/romacs-vm/src/prims/agent_log.rs" (path seq))
+(declare-function romacs--journal-agy-cut-p "crates/romacs-vm/src/prims/agent_log.rs" (path at))
 
 (defun romacs-agent-events--db ()
   "The store, opened to read, when it holds imported records; else nil.
@@ -218,40 +222,15 @@ but cannot be read."
             seam)))))
 
 (defun romacs-agent-events--line-at (journal size from)
-  "(START . SEQ): JOURNAL's first line from byte FROM on (SIZE its bytes),
-the byte it starts at and its record's seq (nil when its line says
-none); nil when no whole line starts there.  A record's line starts with
-its seq or ends with its seq and time; only its ends are read."
-  (with-temp-buffer
-    (set-buffer-multibyte nil)
-    (let ((base (max 0 (1- from))) (span 16384) (found nil))
-      (while (not found)
-        (erase-buffer)
-        (insert-file-contents-literally journal nil base (min size (+ base span)))
-        (goto-char (point-min))
-        (let* ((start (if (= from 0) (point-min) (and (search-forward "\n" nil t) (point))))
-               (end (and start (progn (goto-char start) (search-forward "\n" nil t)))))
-          (cond
-           (end (setq found (cons (+ base start -1)
-                                  (and (progn (goto-char start)
-                                              (or (looking-at "{\"seq\":\\([0-9]+\\),")
-                                                  (progn (goto-char (max start (- end 80)))
-                                                         (re-search-forward "\"seq\":\\([0-9]+\\),\"t\":[-+.0-9eE]+}$" end t))))
-                                       (string-to-number (match-string 1))))))
-           ((>= (+ base span) size) (setq found 'none))
-           (t (setq span (* 4 span))))))
-      (and (consp found) found))))
+  "Return (START . SEQ) for JOURNAL's first whole line from byte FROM.
+SIZE bounds the read.  SEQ is nil when the line carries no record seq;
+return nil when no whole line starts at or after FROM."
+  (romacs--journal-line-at journal from size))
 
 (defun romacs-agent-events--past (journal end)
-  "(AT . BEFORE): the byte of JOURNAL's first record from seq END on, or
-nil, and the seq of the record before it.  Its seqs rise through it, so
-that record is found by halves, a few short reads however long it is."
-  (let* ((size (file-attribute-size (file-attributes journal))) (lo 0) (hi size))
-    (while (< lo hi)
-      (let* ((mid (/ (+ lo hi) 2)) (line (romacs-agent-events--line-at journal size mid)))
-        (if (or (null line) (>= (or (cdr line) end) end)) (setq hi mid) (setq lo (1+ mid)))))
-    (let ((at (car (romacs-agent-events--line-at journal size lo))))
-      (cons at (romacs-agent-store--last-seq journal at)))))
+  "Return (AT . BEFORE) for JOURNAL's first record at or past seq END.
+AT is its byte offset (or nil) and BEFORE is the preceding record's seq."
+  (romacs--journal-past-seq journal end))
 
 (defun romacs-agent-events-journal-page (session items more)
   "SESSION's journal page ITEMS, MORE when the journal goes on above them,
@@ -268,17 +247,8 @@ the journal goes on above it); nil when SESSION was never imported."
         (cons (and (> (car seam) 1) (car seam)) past)))))
 
 (defun romacs-agent-events--first-seq (journal)
-  "The seq of JOURNAL's first record, read from its first line alone when
-that is short, or nil."
-  (with-temp-buffer
-    (insert-file-contents-literally journal nil 0 65536)
-    (goto-char (point-min))
-    (when-let* (((search-forward "\n" nil t))
-                (record (ignore-errors (json-parse-string (buffer-substring (point-min) (1- (point))))))
-                ((hash-table-p record))
-                (seq (gethash "seq" record))
-                ((integerp seq)))
-      seq)))
+  "Return the seq of JOURNAL's first short record line, or nil."
+  (romacs--journal-first-seq journal))
 
 (defun romacs-agent-events-journal-whole-p (session)
   "Whether SESSION's `journal.jsonl' holds its records from the first.
@@ -325,29 +295,11 @@ to replay: a line's JSON hash table, a record too long to read its
            items))
 
 (defun romacs-agent-events--agy-cut-p (session at)
-  "Whether SESSION's journal can be replayed from byte AT.
-An ACP steer looks like a fresh prompt.  Only an answer to the latest
-prompt closes it.  Look back at most 64 KiB, as for a legacy tail."
-  (with-temp-buffer
-    (let ((start (max 0 (- at 65536))) (case-fold-search nil) answers)
-      (set-buffer-multibyte nil)
-      (insert-file-contents-literally (expand-file-name "journal.jsonl" (romacs-agent-dir session)) nil start at)
-      (goto-char (point-max))
-      (catch 'cut
-        (while (re-search-backward "\"session/prompt\\|\"exit\"\\|\"renew\"" nil t)
-          (goto-char (line-beginning-position))
-          (when-let* ((line (buffer-substring (point) (line-end-position)))
-                      (record (romacs-agent--parse-line (decode-coding-string line 'utf-8)))
-                      ((hash-table-p record)))
-            (let* ((in (gethash "in" record)) (out (gethash "out" record))
-                   (id (and (hash-table-p out) (gethash "id" out))))
-              (cond ((or (gethash "exit" record) (romacs-agent--note-p record "renew")) (throw 'cut t))
-                    ((and (hash-table-p in) (equal (gethash "method" in) "session/prompt"))
-                     (throw 'cut (member (gethash "id" in) answers)))
-                    ((and (stringp id) (string-prefix-p "session/prompt:" id) (not (gethash "method" out)))
-                     (push id answers))))))
-        ;; The previous prompt may be outside the window.
-        (or (zerop start) answers)))))
+  "Return non-nil when SESSION's journal can replay cleanly from byte AT.
+An ACP steer looks like a fresh prompt; only a reply to the latest prompt
+closes it.  Scans at most 64 KiB before AT."
+  (romacs--journal-agy-cut-p
+   (expand-file-name "journal.jsonl" (romacs-agent-dir session)) at))
 
 (defun romacs-agent-events-journal-read-page (session handle budget)
   "Read from SESSION's `journal.jsonl' HANDLE with BUDGET up to a prompt.

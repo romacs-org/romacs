@@ -30,6 +30,7 @@ pub mod romacs_index;
 pub mod rows;
 mod stat;
 pub mod transcripts;
+pub mod wire;
 
 pub use page::{Budget, Direction, Error, Format, Item, Large, Line, Log, Page, Seam, SeamKind, Transcript};
 

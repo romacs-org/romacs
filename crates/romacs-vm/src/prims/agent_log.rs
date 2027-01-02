@@ -208,3 +208,71 @@ defsubr! { name = "romacs--agent-romacs-lookup", gnu = "romacs:agent-log", effec
 fn agent_romacs_lookup(cx, path: Value, uuids: Value, limit: Integer) {
     cx.quittable(|cx| cx.agent_romacs_lookup(path, uuids, limit.0))
 }}
+
+// (romacs--journal-notes PATH TYPE &optional FROM END): scan `journal.jsonl'
+// at PATH between byte offsets FROM (default 0) and END (default EOF) for
+// note records whose `note.type' equals TYPE. Return a list of raw JSON
+// strings for each matching `note' object, oldest first, or nil when absent.
+defsubr! { name = "romacs--journal-notes", gnu = "romacs:agent-log", effect = Global,
+fn agent_journal_notes(cx, path: Value, note_type: Value; optional from: Value, end: Value) {
+    cx.quittable(|cx| cx.agent_journal_notes(path, note_type, from, end))
+}}
+
+// (romacs--journal-first-seq PATH): return the integer `seq' of the first
+// newline-terminated JSON record within the first 64 KiB of PATH, or nil.
+// Signals a file error when PATH cannot be opened or read.
+defsubr! { name = "romacs--journal-first-seq", gnu = "romacs:agent-log", effect = Global,
+fn agent_journal_first_seq(cx, path: Value) {
+    cx.quittable(|cx| cx.agent_journal_first_seq(path))
+}}
+
+// (romacs--journal-last-seq PATH &optional END): return the integer `seq' of
+// the last journal record before byte END (default EOF) in PATH, scanning up
+// to 64 KiB backward, or nil when absent or no record matches.
+defsubr! { name = "romacs--journal-last-seq", gnu = "romacs:agent-log", effect = Global,
+fn agent_journal_last_seq(cx, path: Value; optional end: Value) {
+    cx.quittable(|cx| cx.agent_journal_last_seq(path, end))
+}}
+
+// (romacs--journal-after-seq PATH SEQ &optional LIMIT AT): scan `journal.jsonl'
+// at PATH backward from EOF for record SEQ. Return the byte offset after
+// that record's line (or where it begins when AT is non-nil), `beyond' when
+// LIMIT bytes before EOF hold no match and earlier bytes remain, or nil.
+defsubr! { name = "romacs--journal-after-seq", gnu = "romacs:agent-log", effect = Global,
+fn agent_journal_after_seq(cx, path: Value, seq: Integer; optional limit: Value, at: Value) {
+    cx.quittable(|cx| cx.agent_journal_after_seq(path, seq.0, limit, at))
+}}
+
+// (romacs--journal-line-at PATH FROM &optional END): return (START . SEQ)
+// for the first newline-terminated line starting at or after byte FROM
+// before byte END (default EOF) in PATH, SEQ nil when the line carries no
+// record seq; or nil when no whole line starts there.
+defsubr! { name = "romacs--journal-line-at", gnu = "romacs:agent-log", effect = Global,
+fn agent_journal_line_at(cx, path: Value, from: Integer; optional end: Value) {
+    cx.quittable(|cx| cx.agent_journal_line_at(path, from.0, end))
+}}
+
+// (romacs--journal-past-seq PATH SEQ): binary-search `journal.jsonl' at PATH
+// for the first record with seq >= SEQ. Return (AT . BEFORE), AT the byte
+// offset of that record (or nil when none) and BEFORE the seq of the record
+// before it (or nil).
+defsubr! { name = "romacs--journal-past-seq", gnu = "romacs:agent-log", effect = Global,
+fn agent_journal_past_seq(cx, path: Value, seq: Integer) {
+    cx.quittable(|cx| cx.agent_journal_past_seq(path, seq.0))
+}}
+
+// (romacs--journal-run-note-at PATH START END STARTED): return the byte
+// offset in PATH between START and END of the last `run' note whose timestamp
+// `t' lies within 60 seconds of STARTED, or nil.
+defsubr! { name = "romacs--journal-run-note-at", gnu = "romacs:agent-log", effect = Global,
+fn agent_journal_run_note_at(cx, path: Value, start: Integer, end: Integer, started: Value) {
+    cx.quittable(|cx| cx.agent_journal_run_note_at(path, start.0, end.0, started))
+}}
+
+// (romacs--journal-agy-cut-p PATH AT): return t when `journal.jsonl' at PATH
+// can be replayed cleanly from byte AT without splitting an active ACP
+// `session/prompt' steer, scanning at most 64 KiB before AT; else nil.
+defsubr! { name = "romacs--journal-agy-cut-p", gnu = "romacs:agent-log", effect = Global,
+fn agent_journal_agy_cut_p(cx, path: Value, at: Integer) {
+    cx.quittable(|cx| cx.agent_journal_agy_cut_p(path, at.0))
+}}

@@ -113,19 +113,12 @@ has no TABLE; `romacs-agent-store-unread' when it cannot be read."
     (romacs-agent-store-unread (signal (car err) (cdr err)))
     (error (signal 'romacs-agent-store-unread (list (romacs-agent-store--file) (error-message-string err))))))
 
+(declare-function romacs--journal-last-seq "crates/romacs-vm/src/prims/agent_log.rs" (path &optional end))
+
 (defun romacs-agent-store--last-seq (journal &optional end)
-  "The seq of JOURNAL's last record, or of its last before byte END, read
-from the bytes before alone, or nil."
-  (let ((size (or end (file-attribute-size (file-attributes journal)))))
-    (when (and size (> size 0))
-      (with-temp-buffer
-        (set-buffer-multibyte nil)
-        (insert-file-contents-literally journal nil (max 0 (- size 65536)) size)
-        (goto-char (point-max))
-        ;; A record's line ends with its seq and time, or starts with its
-        ;; seq: whichever the last line does.
-        (and (re-search-backward "\"seq\":\\([0-9]+\\),\"t\":[-+.0-9eE]+}$\\|^{\"seq\":\\([0-9]+\\)," nil t)
-             (string-to-number (or (match-string 1) (match-string 2))))))))
+  "Return the seq of JOURNAL's last record before byte END, or nil.
+Reads at most 64 KiB before END (default EOF)."
+  (romacs--journal-last-seq journal end))
 
 ;;; Pure session row projection helpers: 23 columns, then its config
 ;;; directory, its harness's own conversation id, its import's path,
