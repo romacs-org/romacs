@@ -1,7 +1,7 @@
 use image::AnimationDecoder;
 use romacs_display_protocol::{
     ImageEmbeddedMetadata, ImageFrameDelay, ImageFrameIndex, ImageSequenceId,
-    ImageSequenceRetirement,
+    ImageNativeExtent, ImageSequenceRetirement, ImageSizeLimit, OversizedImage,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -16,6 +16,7 @@ pub struct DecodedImageSequence {
     count: usize,
     // The full decoded cost determines eligibility even if only one frame remains.
     decoded_bytes: usize,
+    extension_bytes: usize,
 }
 
 #[derive(Clone)]
@@ -24,6 +25,7 @@ struct DecodedSequenceFrame {
     height: u32,
     rgba: Arc<[u8]>,
     delay: ImageFrameDelay,
+    extensions: Box<[u8]>,
 }
 
 impl DecodedImageSequence {
@@ -45,10 +47,11 @@ impl DecodedImageSequence {
                     height,
                     rgba,
                     delay,
+                    extensions: Box::default(),
                 }
             })
             .collect();
-        Arc::new(Self { count: frames.len(), first: 0, frames, decoded_bytes: memory_size })
+        Arc::new(Self { count: frames.len(), first: 0, frames, decoded_bytes: memory_size, extension_bytes: 0 })
     }
 
     fn frame(&self, index: ImageFrameIndex) -> Option<ImageSequenceFrame> {
@@ -63,12 +66,14 @@ impl DecodedImageSequence {
             width: frame.width,
             height: frame.height,
             rgba: frame.rgba.to_vec(),
+            extensions: blocks(&frame.extensions),
             embedded,
         })
     }
 }
 
 pub struct ImageSequenceFrame {
+    pub(crate) extensions: Vec<(u8, Vec<u8>)>,
     width: u32,
     height: u32,
     rgba: Vec<u8>,
@@ -131,6 +136,7 @@ struct ImageSequenceCacheState {
     in_flight: HashMap<ImageSequenceId, usize>,
     retired: HashSet<ImageSequenceId>,
     total_bytes: usize,
+    extension_bytes: usize,
     access_clock: u64,
     hits: u64,
     misses: u64,
@@ -161,6 +167,7 @@ impl ImageSequenceCacheState {
     fn remove(&mut self, sequence: ImageSequenceId) {
         if let Some(entry) = self.entries.remove(&sequence) {
             self.total_bytes = self.total_bytes.saturating_sub(entry.memory_size());
+            self.extension_bytes -= entry.sequence.extension_bytes;
         }
     }
 
@@ -241,6 +248,35 @@ impl ImageSequenceCache {
         }
     }
 
+    /// Reuse an admitted animation's native extent for the next header probe.
+    #[must_use]
+    pub fn extent(&self, sequence: ImageSequenceId) -> Option<ImageNativeExtent> {
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let frame = state.entries.get(&sequence)?.sequence.frames.first()?;
+        Some(ImageNativeExtent::new(frame.width, frame.height))
+    }
+
+    /// A file watch can go once the last queued job and resident frames are gone.
+    #[must_use]
+    pub fn in_use(&self, sequence: ImageSequenceId) -> bool {
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.entries.contains_key(&sequence) || state.in_flight.contains_key(&sequence)
+    }
+
+    pub(crate) fn cached(
+        &self, sequence: ImageSequenceId, frame: ImageFrameIndex, limit: ImageSizeLimit,
+    ) -> Result<Option<ImageSequenceFrame>, OversizedImage> {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(entry) = state.entry_for(sequence) else { return Ok(None) };
+        let decoded = Arc::clone(&entry.sequence);
+        drop(state);
+        if let Some(first) = decoded.frames.first() {
+            let extent = ImageNativeExtent::new(first.width, first.height);
+            if !limit.permits(extent) { return Err(OversizedImage::new(extent, limit)); }
+        }
+        Ok(decoded.frame(frame))
+    }
+
     pub fn resolve(
         &self,
         sequence: ImageSequenceId,
@@ -296,10 +332,12 @@ impl ImageSequenceCache {
             return Arc::clone(&entry.sequence);
         }
         let memory_size = decoded.decoded_bytes;
-        if memory_size > self.max_bytes {
+        if memory_size > self.max_bytes || decoded.extension_bytes > DEFAULT_SEQUENCE_CACHE_BYTES {
             return decoded;
         }
-        while state.total_bytes.saturating_add(memory_size) > self.max_bytes {
+        // Bound extension storage separately so the decoded byte limit stays exact.
+        while state.total_bytes.saturating_add(memory_size) > self.max_bytes
+            || state.extension_bytes.saturating_add(decoded.extension_bytes) > DEFAULT_SEQUENCE_CACHE_BYTES {
             let Some(victim) = state
                 .entries
                 .iter()
@@ -313,6 +351,7 @@ impl ImageSequenceCache {
         }
         let stamp = state.next_access();
         state.total_bytes = state.total_bytes.saturating_add(memory_size);
+        state.extension_bytes += decoded.extension_bytes;
         state.entries.insert(
             sequence,
             SequenceCacheEntry {
@@ -353,7 +392,7 @@ impl ImageSequenceCache {
     pub fn publish_size_snapshot(&self, snapshot: &std::sync::atomic::AtomicU64) {
         let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         snapshot.store(
-            state.total_bytes as u64,
+            (state.total_bytes + state.extension_bytes) as u64,
             std::sync::atomic::Ordering::Release,
         );
     }
@@ -432,7 +471,10 @@ fn decode_for_frame(
     let mut frames = Vec::new();
     let mut count = 0;
     let mut decoded_bytes = 0_usize;
-    for result in animation_frames(data)? {
+    let animation = animation_frames(data)?;
+    romacs_display_protocol::call_count::count("image.animation.walk");
+    for result in animation {
+        romacs_display_protocol::call_count::count("image.animation.frame");
         let next = result.ok()?;
         let size = decoded_bytes.checked_add(next.buffer().len())?;
         if decoded_bytes <= max_bytes && size > max_bytes {
@@ -447,13 +489,74 @@ fn decode_for_frame(
                 height,
                 rgba: rgba.into_raw().into(),
                 delay: ImageFrameDelay::milliseconds(numerator, denominator)?,
+                extensions: Box::default(),
             });
         }
         decoded_bytes = size;
         count += 1;
     }
     let first = if decoded_bytes > max_bytes { wanted } else { 0 };
-    (count > 0).then(|| Arc::new(DecodedImageSequence { frames, first, count, decoded_bytes }))
+    for (frame, bytes) in frames.iter_mut().zip(gif_extensions(data).skip(first)) {
+        frame.extensions = bytes.into();
+    }
+    let extension_bytes = frames.iter().map(|frame| frame.extensions.len()).sum();
+    (count > 0).then(|| Arc::new(DecodedImageSequence { frames, first, count, decoded_bytes, extension_bytes }))
+}
+
+/// Each frame's leading extension bytes. Skip compressed pixels by length,
+/// without copying them. The GIF header includes an optional global palette.
+fn gif_extensions(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut remaining = data.get(13..).filter(|_| data.starts_with(b"GIF")).and_then(|bytes| {
+        romacs_display_protocol::call_count::count("image.gif.scan");
+        bytes.get(palette(data[10])..)
+    }).unwrap_or_default();
+    std::iter::from_fn(move || {
+        let start = remaining;
+        while remaining.first() == Some(&0x21) {
+            remaining = skip_blocks(remaining.get(2..)?)?;
+        }
+        let extensions = &start[..start.len() - remaining.len()];
+        if remaining.first() != Some(&0x2c) { return None; }
+        // Image descriptor, local palette and LZW code size.
+        remaining = remaining.get(9).and_then(|&flags| remaining.get(11 + palette(flags)..))
+            .and_then(skip_blocks).unwrap_or_default();
+        Some(extensions)
+    })
+}
+
+fn palette(flags: u8) -> usize {
+    if flags & 0x80 == 0 { 0 } else { 6 << (flags & 7) }
+}
+
+fn skip_blocks(mut bytes: &[u8]) -> Option<&[u8]> {
+    loop {
+        let (&len, rest) = bytes.split_first()?;
+        if len == 0 { return Some(rest); }
+        bytes = rest.get(usize::from(len)..)?;
+    }
+}
+
+/// GNU lists the blocks last first, with label zero on continuations.
+fn blocks(mut bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut result = Vec::new();
+    while let [0x21, label, rest @ ..] = bytes {
+        let mut code = *label;
+        bytes = rest;
+        while let Some((&len, rest)) = bytes.split_first() {
+            bytes = rest;
+            if len == 0 { break; }
+            let Some((block, rest)) = bytes.split_at_checked(usize::from(len)) else { break };
+            result.push((code, block.to_vec()));
+            code = 0;
+            bytes = rest;
+        }
+    }
+    result.reverse();
+    result
+}
+
+pub(crate) fn extensions(data: &[u8], index: usize) -> Vec<(u8, Vec<u8>)> {
+    gif_extensions(data).nth(index).map_or_else(Vec::new, blocks)
 }
 
 #[cfg(test)]

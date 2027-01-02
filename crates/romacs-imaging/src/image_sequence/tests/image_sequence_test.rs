@@ -198,3 +198,15 @@ fn over_budget_decode_keeps_just_the_requested_frame_and_full_metadata() {
         ));
     }
 }
+
+const ANIM: &[u8] = include_bytes!("../../../../romacs-vm-gui/harness/fixtures/images/anim.gif");
+
+#[test]
+fn gif_extension_data_is_the_frames_blocks_last_first() {
+    // Pinned GNU: (extension-data (249 "\0\n\0\0" 0 "\1\0\0" 255 "NETSCAPE2.0")).
+    let first = vec![(249, b"\0\n\0\0".to_vec()), (0, b"\x01\0\0".to_vec()), (255, b"NETSCAPE2.0".to_vec())];
+    assert_eq!(extensions(ANIM, 0), first);
+    assert_eq!(extensions(ANIM, 1), vec![(249, b"\0\x1e\0\0".to_vec())]);
+    assert_eq!(extensions(ANIM, 9), vec![]);
+    assert_eq!(extensions(&ANIM[..20], 0), vec![]);
+}
