@@ -579,7 +579,7 @@ impl Vm {
     fn print_unreadable(&self, value: Value) -> bool {
         use data::Object;
         prim::name(value).is_some() || matches!(self.object_if(value), Some(Object::Buffer(_) | Object::ByteBuffer(_) | Object::Marker(_) | Object::Window(_) | Object::Frame(_)
-            | Object::Terminal(_) | Object::WindowConfiguration(_) | Object::Process(_) | Object::Overlay(_) | Object::Obarray(_) | Object::Sqlite(_) | Object::Treesit(_) | Object::SymbolWithPos(..)))
+            | Object::Terminal(_) | Object::WindowConfiguration(_) | Object::Process(_) | Object::Overlay(_) | Object::Obarray(_) | Object::DocumentEdition(_) | Object::Sqlite(_) | Object::Treesit(_) | Object::SymbolWithPos(..)))
     }
 
     /// print.c `PVEC_MARKER`: `#<marker [(moves after insertion) ]at N in

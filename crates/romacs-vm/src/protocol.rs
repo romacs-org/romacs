@@ -147,6 +147,7 @@ impl Vm {
                 data::Object::Frame(_) => Ok(json!({"type":"frame"})),
                 data::Object::Terminal(_) => Ok(json!({"type":"terminal"})),
                 data::Object::WindowConfiguration(_) => Ok(json!({"type":"window-configuration"})),
+                data::Object::DocumentEdition(_) => Ok(json!({"type":"document-edition"})),
                 data::Object::Sqlite(_) => Ok(json!({"type":"sqlite"})),
                 data::Object::Treesit(_) => Ok(json!({"type":"treesit"})),
                 data::Object::Finalizer(_) => Ok(json!({"type":"finalizer"})),

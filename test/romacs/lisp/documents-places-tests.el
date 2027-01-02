@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'bookmark)
+(require 'register)
 (require 'documents)
 (require 'documents-places)
 (require 'documents-test-fixture)
@@ -52,20 +53,27 @@
 (ert-deftest documents-places-ready-resumes-history-alone ()
   (documents-places-tests--opening nil nil
     (documents-store-visit documents--identity buffer-file-name documents--title 42)
+    (let ((register-alist nil))
+      (documents-point-to-register ?q)
+      (should-not (documents-register-page (get-register ?q))))
+    (should-not (assq 'page (cdr (bookmark-make-record))))
+    (should-not (documents--desktop-data nil))
+    (documents--restore-place nil nil)
     (should-not documents--pending)
     (documents--ready 50)
     (documents--moved '(:page 1 :top 0 :goto 0))
     (should (equal '(42 . 0) (documents-places-tests--bookmark)))
+    (should-not (member "book" (bookmark-prop-get (bookmark-make-record) 'defaults)))
     (documents--leave)
     (should (= 42 (documents-store-page documents--identity)))))
 
 (ert-deftest documents-places-retry-after-a-failed-store-read ()
   (documents-places-tests--opening nil nil
-    (with-temp-file buffer-file-name (insert "book"))
+    (documents-tests--pdf buffer-file-name)
     (let ((id (documents-store-identity buffer-file-name)))
       (documents-store-visit id buffer-file-name documents--title 42)
       (documents-store-add-note id 42 :note "Read again")
-      (setq documents--identity nil)
+      (setq documents--identity nil documents--generation (documents--generation buffer-file-name nil))
       (cl-letf (((symbol-function 'documents-store-notes)
                  (lambda (_) (error "Database locked"))))
         (should-error (documents--ready 50)))
@@ -73,6 +81,19 @@
       (should (= 42 (documents-store-page id)))
       (should (equal "Read again" (plist-get (car (documents-kept-notes)) :note)))
       (should (= 42 (documents-current-page))))))
+
+(ert-deftest documents-places-a-retry-respects-a-scroll-after-a-locked-read ()
+  (documents-places-tests--opening nil nil
+    (documents-tests--pdf buffer-file-name)
+    (let ((id (documents-store-identity buffer-file-name)))
+      (documents-store-visit id buffer-file-name documents--title 2)
+      (setq documents--identity nil documents--generation (documents--generation buffer-file-name nil))
+      (cl-letf (((symbol-function 'documents-store-notes) (lambda (_) (error "Database locked"))))
+        (should-error (documents--ready 3)))
+      (documents--moved '(:page 3 :top 17))
+      (documents-keep-note (documents-current-page) :note "here")
+      (should (equal '(3 . 17) (documents--place)))
+      (should (= 3 (plist-get (car (documents-kept-notes)) :page))))))
 
 (ert-deftest documents-places-leave-before-the-jump-lands ()
   (documents-places-tests--opening 42 17
@@ -104,17 +125,24 @@
     (documents--moved '(:page 49 :top 100 :goto 2))
     (should (equal '(49 . 100) (documents-places-tests--bookmark)))))
 
-(ert-deftest documents-places-no-jump-survives-a-lost-view ()
+(ert-deftest documents-places-a-requested-place-survives-a-lost-view ()
   (documents-places-tests--opening 42 17
     (documents--forget)
-    (should-not documents--pending)
+    (should (equal '(42 . 17) (documents--place)))
     (should-not documents-store--connection))
   (documents-places-tests--opening 42 17
     (documents--failed '(:error "Cannot open document"))
-    (should-not documents--pending)
+    (should (equal '(42 . 17) (documents--place)))
     (should-not documents--id)
     (should-error (bookmark-make-record) :type 'user-error)
     (should-not documents-store--connection)))
+
+(ert-deftest documents-places-header-without-a-page ()
+  (documents-places-tests--opening nil nil
+    (should (string-search "book.pdf" (documents--header)))
+    (dolist (failure '((:password t) (:error "Cannot open")))
+      (documents--failed failure)
+      (should (string-search documents--problem (documents--header))))))
 
 (ert-deftest documents-places-wait-for-a-password ()
   "A document that needs one opens where it was to open, after a wrong one too."

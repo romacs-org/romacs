@@ -38,7 +38,6 @@
 (autoload 'documents-delete-note "documents-notes" nil '(documents-mode))
 (put 'documents-delete-note 'romacs-danger t)
 (autoload 'documents-restore-note "documents-notes" nil '(documents-mode))
-(autoload 'documents-cache-notes "documents-notes")
 (autoload 'documents-refresh-notes "documents-notes")
 (declare-function documents-point-to-register "documents-places" (register))
 (define-error 'document-error "Document error")
@@ -97,28 +96,42 @@ Prefer a buffer that holds a password when more than one matches."
                        (and (file-exists-p expanded)
                             (file-exists-p buffer-file-name)
                             (file-equal-p expanded buffer-file-name))))
-          (when (or (null match) documents--password)
+          (when (or (null match) (plist-get documents--generation :password))
             (setq match buffer)))))))
 
 (cl-defstruct (documents-reader (:constructor documents--reader))
   "One edition and the credentials for a sequence of questions about it."
-  buffer generation password revision)
+  buffer generation)
 
 (defun documents-reader (file &optional buffer)
-  "Name one edition of FILE or its viewing BUFFER across worker queries.
-Each query leases the file. A changed or closed view invalidates the reader."
-  (let* ((view (or buffer (documents-find-buffer file)))
-         (generation (if view (with-current-buffer view (documents--ensure-view)) (documents--public file))))
-    (documents--reader :buffer view :generation generation
-                       ;; An unpinned view can start a fresh read of a changed file.
-                       :revision (if (and view (plist-get generation :revision))
-                                     (documents--revision (plist-get generation :file))
-                                   (plist-get generation :revision))
-                       :password (and view (buffer-local-value 'documents--password view)))))
+  "Borrow the edition of BUFFER viewing FILE.  Closing it ends the loan.
+For a file without a viewer use `documents-call-with-reader'."
+  (let ((view (or buffer (documents-find-buffer file))))
+    (unless (buffer-live-p view) (signal 'document-error '("The document has no viewer")))
+    (documents--reader :buffer view :generation (with-current-buffer view (documents--ensure-view)))))
+
+(defun documents-call-with-reader (source function)
+  "Call FUNCTION on a reader for SOURCE, a file, viewing buffer or nil.
+A view owns its edition.  An unvisited file is held just for this call.
+Pass nil through for an image."
+  (let ((view (if (stringp source) (documents-find-buffer source) source)))
+    (cond (view (funcall function (documents-reader nil view)))
+          (source
+           (let ((generation (documents--generation source nil)))
+             (documents--acquire generation 'edition
+                                 (lambda () (funcall function (documents--reader :generation generation))))))
+          (t (funcall function nil)))))
+
+(defun documents-reader-identity (reader)
+  "The notes identity of READER's opened bytes."
+  (let ((generation (documents-reader-generation reader)))
+    (documents--edition generation)
+    (plist-get generation :identity)))
 
 (defun documents-reader-file (reader)
   "Where the bytes of READER's edition are now."
   (let ((generation (documents-reader-generation reader)))
+    (documents--edition generation)
     (when (documents--missing-p generation)
       (signal 'document-error '("PDF cache cleared during this operation. Try again.")))
     (plist-get generation :file)))
@@ -126,19 +139,20 @@ Each query leases the file. A changed or closed view invalidates the reader."
 (defun documents-check-reader (reader)
   "Signal a document error if READER no longer names the same edition."
   (let ((generation (documents-reader-generation reader)) (buffer (documents-reader-buffer reader)))
+    ;; Callers can read a public file themselves: the engine says if it changed.
+    (unless (plist-get generation :private) (documents--ask generation '(info)))
     (when buffer
       (unless (buffer-live-p buffer) (signal 'document-error '("The document was closed meanwhile")))
-      (with-current-buffer buffer (documents--check generation)))
-    (unless (documents--holds-p generation (documents-reader-revision reader))
-      (signal 'document-error '("The document changed on disk meanwhile, ask again")))))
+      (with-current-buffer buffer (documents--check generation)))))
 
 (defun documents-query-file (file query)
   "QUERY of local document FILE or a reader made by `documents-reader'.
 Read the generation of a live buffer visiting FILE with its password."
   (cond
    ((documents-reader-p file)
-    (documents-check-reader file)
-    (prog1 (documents--ask (documents-reader-generation file) (documents-reader-password file) query)
+    ;; The worker checks the opened file before it reads. Check again
+    ;; after the wait, including changes while its answer was in transit.
+    (prog1 (documents--ask (documents-reader-generation file) query)
       (documents-check-reader file)))
    (t (if-let* ((buffer (documents-find-buffer file)))
           (with-current-buffer buffer (documents-query query))
@@ -257,7 +271,7 @@ CENTER shows Y a third of the way down the window rather than at its top."
 (defun documents--context-page ()
   "The page this document shows, will show once open, or was left at."
   (if (or documents--pending documents--pages) (documents-current-page)
-    (or (documents-store-page (documents-store-identity (documents--file))) 1)))
+    (or (documents-store-page (documents--store-id)) 1)))
 
 (defun documents-context (&optional reader)
   "What this document shows, checked against READER if given.
@@ -291,7 +305,7 @@ none pending, the page count, the labels and the notes."
                    (file-name-base (or buffer-file-name (buffer-name))))
           :page page :label (and page (listp documents--labels) (nth (1- page) documents--labels))
           :pages documents--pages :selection documents--selection :problem documents--problem
-          :notes (and documents--identity (length documents--notes)))))
+          :notes (and documents--identity (length (cdr documents--notes))))))
 
 (defun documents-link-target (path)
   "What a docview or pdfview link's PATH names: (FILE PAGE Y).
@@ -363,11 +377,12 @@ A document no longer at FILE opens where it was opened since
 
 (defun documents--header ()
   "The header line: the page, the document and what goes on."
-  (let ((label (and documents--pages (not (eq documents--labels 'unknown)) (documents-label documents--page))))
+  (let* ((page (car (documents--place)))
+         (label (and page documents--pages (not (eq documents--labels 'unknown)) (documents-label page))))
     (concat " "
-            (propertize (concat (format "%d" documents--page)
+            (propertize (concat (if page (number-to-string page) (or documents--problem "Opening…"))
                                 (when documents--pages (format " of %d" documents--pages))
-                                (when (and label (not (equal label (number-to-string documents--page))))
+                                (when (and label (not (equal label (number-to-string page))))
                                   (format " (label %s)" label)))
                         'face 'documents-page)
             "  " (propertize (if documents--pages (documents--title) (file-name-nondirectory buffer-file-name))
@@ -430,7 +445,7 @@ A document no longer at FILE opens where it was opened since
 (defun documents-password (password)
   "Open this document with PASSWORD."
   (interactive (list (read-passwd "Password: ")) documents-mode)
-  (documents--password password))
+  (documents--reload password))
 
 (defun documents-save-copy (file)
   "Copy this edition into FILE, checking it again after confirmation."

@@ -9,8 +9,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use mupdf::Document;
 
 use crate::queue::{Lane, Queue};
-use crate::registry::{Registry, lock};
-use crate::{DocId, Error, mupdf_doc};
+use crate::registry::{IDLE_KEEP, Registry, lock};
+use crate::{DocId, Error};
 
 /// What a job does, given the handles of the worker that runs it.
 pub(crate) type Work = Box<dyn FnOnce(&mut Handles) + Send>;
@@ -24,6 +24,8 @@ pub(crate) struct Job {
 pub(crate) struct State {
     pub(crate) queue: Queue<Job>,
     pub(crate) stopping: bool,
+    /// A document lost its last holder since a worker last reaped.
+    released: bool,
     /// How many documents were closed: a worker that saw them all has no
     /// handle to drop.
     closed: u64,
@@ -54,6 +56,17 @@ impl Shared {
         self.wake.notify_all();
     }
 
+    pub(crate) fn reap_soon(&self) {
+        lock(&self.state).released = true;
+        self.wake.notify_one();
+    }
+
+    fn reap(&self) {
+        for gone in self.registry.reap(IDLE_KEEP) {
+            self.drop_doc(gone);
+        }
+    }
+
     pub(crate) fn stop(&self) {
         lock(&self.state).stopping = true;
         self.wake.notify_all();
@@ -73,7 +86,7 @@ impl Handles {
     pub(crate) fn document(&mut self, id: DocId) -> Result<&Document, Error> {
         if !self.docs.contains_key(&id) {
             let entry = self.registry.entry(id)?;
-            self.docs.insert(id, mupdf_doc::open(&entry.source)?);
+            self.docs.insert(id, entry.open(crate::mupdf_doc::open)?);
         }
         self.docs.get(&id).ok_or(Error::NotOpen(id))
     }
@@ -85,10 +98,15 @@ impl Handles {
         id: DocId,
         f: impl FnOnce(&mut Handles) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        catch_unwind(AssertUnwindSafe(|| f(self))).unwrap_or_else(|panic| {
+        let entry = self.registry.entry(id)?;
+        entry.unchanged()?;
+        let answer = catch_unwind(AssertUnwindSafe(|| f(self))).unwrap_or_else(|panic| {
             self.docs.remove(&id);
             Err(Error::Panicked(panic_message(panic.as_ref())))
-        })
+        });
+        // Unchanged after the read means every byte of it was this edition's.
+        entry.unchanged()?;
+        answer
     }
 
     /// Drops the documents closed since the last time, if any of `closed` were.
@@ -147,6 +165,12 @@ fn next_job(shared: &Shared, handles: &mut Handles) -> Option<Job> {
         if state.stopping {
             return None;
         }
+        if std::mem::take(&mut state.released) {
+            drop(state);
+            shared.reap();
+            state = lock(&shared.state);
+            continue;
+        }
         match next(state.queue.pop(), state.closed, handles.seen_closed) {
             Next::Run(job) => return Some(job),
             Next::Prune(closed, job) => {
@@ -166,13 +190,33 @@ fn next_job(shared: &Shared, handles: &mut Handles) -> Option<Job> {
 
 #[cfg(test)]
 mod tests {
+    use crate::mupdf_doc;
     use super::*;
-    use crate::registry::{Hold, Source};
+    use crate::registry::Source;
 
     const PAGE: &str = "%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
         2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n\
         3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>> endobj\n\
         trailer <</Root 1 0 R>>\n";
+
+    #[test]
+    fn replacement_during_a_worker_open_keeps_the_held_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.pdf");
+        std::fs::write(&path, PAGE).unwrap();
+        let engine = crate::Engine::with_cache(1, Some(path.clone()));
+        let view = engine.view(&path, None).unwrap();
+        let entry = engine.entry(view.id()).unwrap();
+        let result = entry.open(|source| {
+            let doc = mupdf_doc::open(source)?;
+            let next = dir.path().join("next.pdf");
+            std::fs::write(&next, "replacement").unwrap();
+            std::fs::rename(next, &path).unwrap();
+            Ok(doc)
+        });
+        // On macOS the descriptor resolves to a name that no longer holds.
+        assert!(result.is_ok() || (cfg!(target_os = "macos") && matches!(result, Err(Error::Changed))));
+    }
 
     #[test]
     fn queued_work_does_not_delay_closed_handles() {
@@ -201,7 +245,7 @@ mod tests {
         let source = Source { path: path.clone(), revision: None, password: None };
         let shared = Shared::default();
         let summary = mupdf_doc::summary(&mupdf_doc::open(&source).expect("open")).expect("summary");
-        let id = shared.registry.register(source, summary, Hold::Pin).0.id;
+        let id = shared.registry.register(source, summary).0.id;
         let mut handles = Handles {
             registry: Arc::clone(&shared.registry),
             docs: HashMap::new(),

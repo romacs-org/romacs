@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use tempfile::{NamedTempFile, TempPath};
 
 use crate::registry::Source;
-use crate::{DocId, Engine, Error, Lease};
+use crate::{Engine, Error, edition::Edition};
 
 /// A private file, removed with its last reader.
 pub(crate) struct Artifact {
@@ -27,6 +27,12 @@ pub(crate) struct Revision {
     size: u64,
     modified: (i64, i64),
     changed: (i64, i64),
+}
+
+impl Revision {
+    pub(crate) fn only_ctime_differs(&self, other: &Self) -> bool {
+        self.inode == other.inode && self.size == other.size && self.modified == other.modified
+    }
 }
 
 impl From<&Metadata> for Revision {
@@ -346,20 +352,26 @@ impl Engine {
         &self,
         path: &Path,
         password: Option<&str>,
-    ) -> Result<(Lease, Option<PathBuf>), Error> {
-        if !path
+    ) -> Result<Edition, Error> {
+        let pdf = path
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-        {
-            return self.lease(path, password).map(|lease| (lease, None));
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+        if pdf && let Some(copy) = self.existing_copy(path, password)? {
+            return Ok(copy);
         }
-        if let Some((lease, file)) = self.existing_copy(path, password) {
-            return Ok((lease, Some(file).filter(|file| file != path)));
+        if pdf && let Ok(copy) = self.capture_pdf(path, password, Make::Clone, &|| false) {
+            return Ok(copy);
         }
-        match self.capture_pdf(path, password, Make::Clone, &|| false) {
-            Ok((lease, file)) => Ok((lease, Some(file))),
-            Err(_) => self.lease(path, password).map(|lease| (lease, None)),
-        }
+        // A writer can replace the file while it opens: take the next edition.
+        self.public(path, password)
+            .or_else(|e| if e == Error::Changed { self.public(path, password) } else { Err(e) })
+    }
+
+    /// The public file itself. Its id answers only while the file is unchanged.
+    fn public(&self, path: &Path, password: Option<&str>) -> Result<Edition, Error> {
+        let lease = self.lease(path, password)?;
+        let entry = self.entry(lease.info().id)?;
+        Edition::new(lease, &entry)
     }
 
     fn capture_pdf(
@@ -368,7 +380,7 @@ impl Engine {
         password: Option<&str>,
         make: Make,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<(Lease, PathBuf), Error> {
+    ) -> Result<Edition, Error> {
         let failure = |e: io::Error| Error::MuPdf(e.to_string());
         let dir = self.copy_directory().map_err(failure)?;
         let (mut copy, revision) =
@@ -385,15 +397,20 @@ impl Engine {
         if lease.info().pages == 0 {
             return Err(Error::MuPdf("PDF has no pages".into()));
         }
-        self.attach(lease.info().id, copy)?;
-        Ok((lease, file))
+        if self.attach(lease.info().id, copy)? {
+            let entry = self.entry(lease.info().id)?;
+            return Edition::new(lease, &entry);
+        }
+        // Another open cloned this edition first. Ours never had a second name.
+        self.close(lease.info().id);
+        self.existing_copy(path, password)?.ok_or(Error::Changed)
     }
 
     /// Capture and validate one private PDF, retaining it until release.
     ///
     /// # Errors
     /// I/O, a changing source, incomplete trailer or unreadable document.
-    pub fn snapshot(&self, path: &Path, password: Option<&str>) -> Result<(DocId, PathBuf), Error> {
+    pub fn snapshot(&self, path: &Path, password: Option<&str>) -> Result<Edition, Error> {
         self.snapshot_until(path, password, &|| false)
     }
 
@@ -406,11 +423,8 @@ impl Engine {
         path: &Path,
         password: Option<&str>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<(DocId, PathBuf), Error> {
-        let (lease, file) = self.capture_pdf(path, password, Make::Copy, cancelled)?;
-        let id = lease.info().id;
-        self.pin_snapshot(&self.entry(id)?.source);
-        Ok((id, file))
+    ) -> Result<Edition, Error> {
+        self.capture_pdf(path, password, Make::Copy, cancelled)
     }
 }
 

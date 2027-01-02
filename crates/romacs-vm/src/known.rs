@@ -41,6 +41,7 @@ known! {
     Frame = "frame",
     Terminal = "terminal",
     WindowConfiguration = "window-configuration",
+    DocumentEdition = "document-edition",
     Sqlite = "sqlite",
     Process = "process",
     Finalizer = "finalizer",

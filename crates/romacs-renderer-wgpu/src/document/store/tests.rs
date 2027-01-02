@@ -150,6 +150,20 @@ fn opened(pages: usize) -> (DocumentStore, Arc<Source>, Host, Instant) {
 }
 
 #[test]
+fn document_replies_wake_the_render_loop_without_a_poll() {
+    let mut store = DocumentStore::default();
+    let (wake, notifications) = channel();
+    store.wake_with(move || wake.send(()).unwrap());
+    store.create(1, (600, 800));
+    let sender = store.sender();
+    sender.send(Message::Opened(1, Ok(opening(source(1), 1)))).unwrap();
+    notifications.try_recv().expect("opened");
+    store.serve(Instant::now(), &mut Host::default());
+    notifications.try_recv().expect("first picture");
+    assert!(matches!(store.receiver.try_recv(), Ok(Message::Picture(1, _, Ok(_)))));
+}
+
+#[test]
 fn clamped_scroll_does_not_claim_a_later_layout() {
     for (page, lines) in [(1, -1.0), (10, 1.0)] {
         for layout in [DocumentChange::Zoom(1.1), DocumentChange::Resize { width: 660, height: 800 }] {
@@ -208,7 +222,7 @@ fn an_unchanged_jump_still_answers_the_latest_request() {
 fn opening_tells_lisp_and_draws_the_first_page() {
     let (mut store, source, host, _) = opened(10);
     let events = store.take_events();
-    assert!(events.contains(&(1, DocumentEvent::Ready { pages: 10, file: None })));
+    assert!(events.contains(&(1, DocumentEvent::Ready { pages: 10, edition: None })));
     assert!(matches!(events.last(), Some((1, DocumentEvent::Moved(place))) if place.page == 1));
     let draw = host.draws.last().unwrap();
     assert_eq!(draw.pages[0].key.page, 1);
@@ -234,7 +248,7 @@ fn until_sized(store: &mut DocumentStore, host: &mut Host, now: Instant) {
 fn the_first_page_is_asked_for_before_every_page_size() {
     let (mut store, source, mut host, now) = opened_uneven(&[2]);
     store.tick(now, &mut host);
-    assert!(store.take_events().contains(&(1, DocumentEvent::Ready { pages: 10, file: None })), "ready at once, sizes unread");
+    assert!(store.take_events().contains(&(1, DocumentEvent::Ready { pages: 10, edition: None })), "ready at once, sizes unread");
     assert_eq!(source.calls.lock().unwrap().first().map(String::as_str), Some("render 1"));
     assert!(!source.calls.lock().unwrap().iter().any(|call| call == "sizes"), "no sizes before a page is shown");
     until_sized(&mut store, &mut host, now);

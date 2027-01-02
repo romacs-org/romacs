@@ -16,7 +16,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use romacs_display_protocol::px;
-use romacs_display_protocol::document::{DocumentChange, DocumentEvent, DocumentFit, DocumentMark, DocumentPlace, PageRect};
+use romacs_display_protocol::document::{DocumentChange, DocumentEvent, DocumentFit, DocumentMark, DocumentPlace, EditionHandle, PageRect};
 
 use super::layout::{self, Column};
 use super::{DocumentDraw, DocumentGpuHost, PageKey, PlacedPage, Tint};
@@ -58,8 +58,8 @@ pub trait Pending: Send {
 /// engine threads; `link_at` and `select` may wait, and are made off the
 /// render thread.
 pub trait PageSource: Send + Sync {
-    /// The private file held by this view when an initial PDF opens.
-    fn snapshot(&self) -> Option<String> { None }
+    /// The engine's edition, when backed by a document.
+    fn edition(&self) -> Option<Arc<EditionHandle>> { None }
     fn render(&self, key: PageKey, ahead: bool, done: Box<dyn FnOnce(Result<Picture, String>) + Send>) -> Box<dyn Pending>;
     fn link_at(&self, page: u32, x: f32, y: f32) -> Option<DocumentEvent>;
     /// Extract the selected text and highlight rectangles between `from` and `to`.
@@ -92,6 +92,23 @@ pub enum Message {
     Sizes(u32, Result<Vec<(f32, f32)>, String>),
     Picture(u32, PageKey, Result<Picture, String>),
     Event(u32, DocumentEvent),
+}
+
+/// Workers publish their answer before waking the render loop.
+#[derive(Clone)]
+pub struct DocumentSender {
+    channel: Sender<Message>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl DocumentSender {
+    /// # Errors
+    /// Returns the answer if the store has gone away.
+    pub fn send(&self, message: Message) -> Result<(), std::sync::mpsc::SendError<Message>> {
+        self.channel.send(message)?;
+        (self.wake)();
+        Ok(())
+    }
 }
 
 /// Where a view's page sizes come from.
@@ -175,7 +192,7 @@ struct Doc {
 pub struct DocumentStore {
     docs: HashMap<u32, Doc>,
     events: Vec<(u32, DocumentEvent)>,
-    sender: Sender<Message>,
+    sender: DocumentSender,
     receiver: Receiver<Message>,
     scale: f32,
     /// Answers asked of engine threads and not yet taken.
@@ -184,7 +201,8 @@ pub struct DocumentStore {
 
 impl Default for DocumentStore {
     fn default() -> Self {
-        let (sender, receiver) = channel();
+        let (channel, receiver) = channel();
+        let sender = DocumentSender { channel, wake: Arc::new(|| {}) };
         Self { docs: HashMap::new(), events: Vec::new(), sender, receiver, scale: 1.0, answers: Arc::default() }
     }
 }
@@ -273,7 +291,7 @@ impl Doc {
         self.jump(at);
     }
 
-    fn ask_sizes(&mut self, id: u32, sender: &Sender<Message>) {
+    fn ask_sizes(&mut self, id: u32, sender: &DocumentSender) {
         if self.sizes_from != Sizes::Estimated {
             return;
         }
@@ -293,9 +311,14 @@ impl Doc {
 }
 
 impl DocumentStore {
+    /// Install the event loop's wake before handing out any senders.
+    pub fn wake_with(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.sender.wake = Arc::new(wake);
+    }
+
     /// A sender for engine threads, and a store to receive through it.
     #[must_use]
-    pub fn sender(&self) -> Sender<Message> {
+    pub fn sender(&self) -> DocumentSender {
         self.sender.clone()
     }
 
@@ -525,14 +548,14 @@ impl DocumentStore {
                 self.events.push((id, DocumentEvent::Failed { error: "Document has no pages".into(), password: false }));
             }
             Ok(Opening { source, pages, first_page }) => {
-                let file = source.snapshot();
+                let edition = source.edition();
                 doc.source = Some(source);
                 doc.sizes = vec![first_page; pages as usize];
                 doc.relayout();
                 if let Some((page, y, center)) = doc.goal {
                     doc.goto(page, y, center);
                 }
-                self.events.push((id, DocumentEvent::Ready { pages, file }));
+                self.events.push((id, DocumentEvent::Ready { pages, edition }));
             }
             Err((error, password)) => {
                 doc.failed = true;
@@ -646,7 +669,7 @@ fn ensure_target(id: u32, doc: &mut Doc, scale: f32, host: &mut dyn DocumentGpuH
 
 /// Redraw DOC's surface: its target, the pages it shows (or their nearest
 /// pictures meanwhile), and ask for what is missing.
-fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &Sender<Message>, host: &mut dyn DocumentGpuHost) -> Result<bool, String> {
+fn redraw(id: u32, doc: &mut Doc, scale: f32, sender: &DocumentSender, host: &mut dyn DocumentGpuHost) -> Result<bool, String> {
     doc.dirty = false;
     if doc.presentation.staging() {
         doc.ask_sizes(id, sender);
@@ -674,7 +697,7 @@ fn wanted(doc: &Doc, shown: &std::ops::Range<usize>) -> std::ops::Range<usize> {
     shown.start.saturating_sub(1)..(shown.end + 2).min(doc.sizes.len())
 }
 
-fn ask(id: u32, doc: &mut Doc, shown: &std::ops::Range<usize>, scale: f32, sender: &Sender<Message>) {
+fn ask(id: u32, doc: &mut Doc, shown: &std::ops::Range<usize>, scale: f32, sender: &DocumentSender) {
     let Some(source) = doc.source.clone() else { return };
     let keys: Vec<(PageKey, bool)> = wanted(doc, shown).map(|i| (wanted_key(doc, i, scale), !shown.contains(&i))).collect();
     doc.asked.retain(|key, pending| {

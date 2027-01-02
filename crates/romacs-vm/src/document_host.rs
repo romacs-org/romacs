@@ -11,8 +11,7 @@
 //! `romacs-document-query` parks its turn on (prim/leaf/document.rs). At
 //! most `WORKERS` questions run at once; the rest wait in order, and one
 //! given up before it runs never does. An isolate worker, whose process
-//! must hold no thread, asks in place instead (`query`). Releasing a
-//! snapshot pin also runs in place, without opening a document.
+//! must hold no thread, asks in place instead (`query`).
 use romacs_display_protocol::document::{DocumentAnswer, DocumentQuery};
 use std::sync::{Arc, OnceLock, atomic::{AtomicU64, Ordering}};
 
@@ -29,7 +28,7 @@ pub enum DocumentHostError {
 pub trait DocumentHost: Send + Sync {
     /// QUERY about the document in PATH, opened with PASSWORD if it needs one,
     /// polling CANCELLED during blocking waits. Called on a document worker,
-    /// or in place for an isolate worker or a snapshot release.
+    /// or in place for an isolate worker.
     ///
     /// # Errors
     /// [`DocumentHostError::Cancelled`] when CANCELLED fired, or
@@ -196,6 +195,19 @@ mod tests {
         let revents = crate::subprocess::poll(&[(ticket.fd(), libc::POLLIN)], Some(Duration::from_secs(10))).unwrap();
         assert_ne!(revents[0], 0, "the descriptor turned readable");
         ticket.take().expect("the answer is in once the descriptor is readable")
+    }
+
+    #[test]
+    fn quitting_after_delivery_drops_an_unclaimed_edition() {
+        use romacs_display_protocol::document::EditionHandle;
+        let cancelled = || Err(DocumentHostError::Cancelled);
+        let (ticket, promise) = Ticket::promised(crate::host::monotonic(), cancelled, cancelled).unwrap();
+        let handle = EditionHandle::new(42, "copy".into(), "digest".into(), true, ());
+        let held = Arc::downgrade(&handle);
+        promise.keep(Ok(DocumentAnswer::Edition(handle)));
+        assert!(held.upgrade().is_some());
+        drop(ticket);
+        assert!(held.upgrade().is_none());
     }
 
     #[test]

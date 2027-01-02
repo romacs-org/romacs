@@ -183,7 +183,7 @@ impl data::Object {
             | Self::Bignum(_)
             | Self::BoolVector(_)
             | Self::Bytes(..)
-            | Self::Sqlite(_) | Self::Backing(_) | Self::FileChunks(_)
+            | Self::DocumentEdition(_) | Self::Sqlite(_) | Self::Backing(_) | Self::FileChunks(_)
             | Self::Free => {}
         }
     }
