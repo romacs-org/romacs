@@ -75,7 +75,7 @@ as of one moment: what waits for the store waits before any is read."
         (when (eq (gethash id children t) t)
           (let ((rows (romacs--agent-rows-all root id romacs-agent--sessions nil t)))
             (if (eq rows t) (setq todo nil children nil)
-              (let ((stored (puthash id (mapcar #'car rows) children)))
+              (let ((stored (puthash id (mapcar #'romacs-agent-row-id rows) children)))
                 (setq todo (append (mapcar #'romacs-agent-id (gethash id romacs-agent--children)) stored todo))))))))
     children))
 
@@ -133,22 +133,52 @@ A child can finish while disconnected, before the editor marks its end owed."
          (romacs-agent--takes-ends-p parent)
          (romacs-agent--unacknowledged-p (romacs-agent--quiet-session dir) done))))
 
+(defun romacs-agent-index--row-pending-end-p (dir row)
+  "Whether DIR's indexed ROW shows a turn its parent may still need."
+  (let ((parent (romacs-agent-row-parent row))
+        (done (romacs-agent-row-done-seq row)))
+    (and (stringp parent) (integerp done) (> done 0)
+         (let* ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir)))
+                (options (and manifest (gethash "options" manifest))))
+           (and (hash-table-p options)
+                (romacs-agent-tools--reply-wakes-p (gethash "wake" options))
+                (not (romacs-agent--cancelled-on-disk-p dir))
+                (romacs-agent--takes-ends-p parent)
+                (romacs-agent--unacknowledged-p (romacs-agent--quiet-session dir) done))))))
+
+(defun romacs-agent-index--quiet-from-row (dir row)
+  "Quiet result for DIR from indexed ROW with validated status, or `fallback'."
+  (let ((state (romacs-agent-row-state row)))
+    (cond
+     ((or (romacs-agent-row-active-p row) (romacs-agent-row-failed-p row)) nil)
+     ((equal state "idle")
+      (cond ((eql (romacs-agent-row-settled-seq row) romacs-agent--inactive-settlement) 'settled)
+            ((romacs-agent-index--row-pending-end-p dir row) nil)
+            (t (romacs-agent-row-status-seq row))))
+     ((equal state "cancelled") 'fallback)
+     (t nil))))
+
 (defun romacs-agent-index-quiet-p (dir)
   "Whether DIR's session is idle with no outstanding task result."
-  (let ((status (romacs-agent--dir-status dir))
-        (manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
-    (cond
-     ((and status (or (romacs-agent--status-active-p status)
-                      (romacs-agent--value (gethash "failed" status))))
-      nil)
-     ((and status (equal (gethash "state" status) "idle"))
-      (cond ((eql (and manifest (gethash "settledSeq" manifest)) romacs-agent--inactive-settlement)
-             'settled)
-            ((romacs-agent-index--pending-end-p dir manifest status) nil)
-            (t (or (gethash "seq" status) 0))))
-     (status nil)
-     ((eql (and manifest (gethash "settledSeq" manifest)) romacs-agent--inactive-settlement)
-      'settled))))
+  (let* ((row (romacs-agent-index-dir-row dir))
+         (fast (if (and row (romacs-agent-row-status-seq row))
+                   (romacs-agent-index--quiet-from-row dir row)
+                 'fallback)))
+    (if (not (eq fast 'fallback)) fast
+      (let ((status (romacs-agent--dir-status dir))
+            (manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
+        (cond
+         ((and status (or (romacs-agent--status-active-p status)
+                          (romacs-agent--value (gethash "failed" status))))
+          nil)
+         ((and status (equal (gethash "state" status) "idle"))
+          (cond ((eql (and manifest (gethash "settledSeq" manifest)) romacs-agent--inactive-settlement)
+                 'settled)
+                ((romacs-agent-index--pending-end-p dir manifest status) nil)
+                (t (or (gethash "seq" status) 0))))
+         (status nil)
+         ((eql (and manifest (gethash "settledSeq" manifest)) romacs-agent--inactive-settlement)
+          'settled))))))
 
 (defvar romacs-agent-listed-p #'romacs-agent-index-listed-p
   "When non-nil, a function of a session's directory saying whether a

@@ -28,7 +28,7 @@ fn ids(root: &Path, prefix: &str) -> String { format!("(romacs--agent-rows-ids {
 
 /// The ids of the rows FORM answers.
 fn named(form: &str) -> String {
-    format!("(let ((rows {form}) (ids nil)) (while rows (setq ids (cons (car (car rows)) ids) rows (cdr rows))) (nreverse ids))")
+    format!("(let ((rows {form}) (ids nil)) (while rows (setq ids (cons (plist-get (car rows) :id) ids) rows (cdr rows))) (nreverse ids))")
 }
 
 fn all(root: &Path) -> String { named(&format!("(romacs--agent-rows-all {root:?} nil loaded)")) }
@@ -74,7 +74,7 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
         waits.push((TurnId(n), step));
     }
     assert_eq!(text(&mut vm, &format!("(romacs--agent-rows-window {held:?} (list loaded) 2 nil t)")), "t", "told now");
-    assert_eq!(text(&mut vm, &format!("(nth 0 (romacs--agent-rows-one {held:?} \"bb000002\"))")), "\"bb000002\"");
+    assert_eq!(text(&mut vm, &format!("(plist-get (romacs--agent-rows-one {held:?} \"bb000002\") :id)")), "\"bb000002\"");
     assert_eq!(text(&mut vm, &format!("(integerp (romacs--agent-rows-place {held:?}))")), "t");
     assert_eq!(vm.resume_turn(TurnId(5), Woke::Quit).unwrap(), Step::Done);
     assert_eq!(text(&mut vm, "(list r5 (boundp 'r1))"), "(quit nil)");
@@ -260,4 +260,23 @@ fn an_outline_has_every_session_and_each_directory_its_latest() {
     assert_eq!(text(&mut vm, "rows"), "((\"cc000003\" . \"aa000001\") (\"bb000002\" . \"aa000001\") (\"aa000001\"))");
     assert_eq!(text(&mut vm, "(eq (cdr (nth 0 rows)) (cdr (nth 1 rows)))"), "t");
     assert_eq!(text(&mut vm, &format!("(romacs--agent-rows-directories {root:?})")), "((\"/v\" . 1700000003.0) (\"/w\" . 1700000002.0))");
+}
+
+/// A session row is a keyword plist carrying `:status-seq` and `:attention`
+/// when validated status says so, and omitting `nil`/`false` fields.
+#[test]
+fn a_session_row_is_a_compact_keyword_plist() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().join("plist");
+    let dir = root.join("aa000001");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("manifest.json"), r#"{"id":"aa000001","harness":"claude"}"#).unwrap();
+    std::fs::write(dir.join("host.json"), r#"{"ring":true,"hostRun":"r1"}"#).unwrap();
+    std::fs::write(dir.join("status.json"), r#"{"harness":"claude","hostRun":"r1","state":"idle","seq":11,"doneSeq":4,"asksBytes":64}"#).unwrap();
+    let mut vm = vm();
+    text(&mut vm, &format!("(setq row (romacs--agent-rows-one {root:?} \"aa000001\"))"));
+    assert_eq!(text(&mut vm, "(list (plist-get row :id) (plist-get row :state) (plist-get row :done-seq) (plist-get row :status-seq) (plist-get row :attention))"),
+               "(\"aa000001\" \"idle\" 4 11 t)");
+    assert_eq!(text(&mut vm, "(list (plist-member row :title) (plist-member row :plan) (plist-member row :failed) (plist-member row :owed))"),
+               "(nil nil nil nil)");
 }

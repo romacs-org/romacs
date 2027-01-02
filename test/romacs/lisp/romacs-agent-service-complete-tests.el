@@ -95,8 +95,8 @@
         (romacs-agent--sessions (make-hash-table :test #'equal))
         (fetches 0))
     (cl-letf (((symbol-function 'romacs-agent-index-one)
-               (lambda (id) (append (list id nil "codex" "work") (make-list 19 nil)
-                                    '("/recorded" "native"))))
+               (lambda (id) (list :id id :harness "codex" :provider "work"
+                                  :config-dir "/recorded" :harness-session "native")))
               ((symbol-function 'romacs-agent-complete-fetch)
                (lambda (session _state)
                  (should (equal "/recorded" (romacs-agent-config-dir session)))

@@ -70,8 +70,9 @@ impl SessionState {
     }
 }
 
-/// A session's summary row, matching the columns of
-/// `romacs-agent-store--row-columns` plus `request` for idempotency lookups.
+/// A session's summary row, read from `manifest.json`, validated `status.json`,
+/// markers, and `journal.jsonl`, plus `request` for idempotency lookups.
+// SMELL(wide-struct): SessionRow projects manifest and validated host status fields for the disk index
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionRow {
     pub id: String,
@@ -108,6 +109,10 @@ pub struct SessionRow {
     /// When it was started and when its last turn ended, as its editor kept them.
     pub created: Option<f64>,
     pub ended_at: Option<f64>,
+    /// The highest record `seq` reported by validated `status.json`, or `None`.
+    pub status_seq: Option<i64>,
+    /// Whether validated `status.json` reports pending attention (`attention != 0` or `asksBytes != 0`).
+    pub attention: bool,
 }
 
 /// The process whose life a busy row's state depends on: its pid and start time.
@@ -328,18 +333,17 @@ fn state_of(marker: Option<SessionState>, status: Option<&Json>, used: bool) -> 
     }
 }
 
+/// Whether validated `status.json` reports pending user or automatic attention.
+fn status_attention(status: &Json) -> bool {
+    json_i64(status, "attention").is_some_and(|n| n != 0)
+        || json_i64(status, "asksBytes").is_some_and(|n| n != 0)
+}
+
 /// Build a `SessionRow` from `manifest.json` plus optional validated `status.json`.
 fn build_row(
-    fallback_id: &str,
-    dir: String,
-    manifest: &Json,
-    status: Option<&Json>,
-    state: SessionState,
-    last_time: Option<f64>,
+    fallback_id: &str, dir: String, manifest: &Json, status: Option<&Json>, state: SessionState, last_time: Option<f64>,
 ) -> Option<SessionRow> {
-    if !manifest.is_object() {
-        return None;
-    }
+    if !manifest.is_object() { return None; }
     let harness = json_str(manifest, "harness").unwrap_or_else(|| "claude".to_owned());
     let options = manifest.get("options").filter(|v| v.is_object());
     let seen_seq = json_i64(manifest, "seenSeq");
@@ -375,6 +379,8 @@ fn build_row(
         turns: status.and_then(|s| json_i64(s, "turns")),
         created: json_f64(manifest, "created"),
         ended_at: json_f64(manifest, "endedAt"),
+        status_seq: status.and_then(|s| json_i64(s, "seq")),
+        attention: status.is_some_and(status_attention),
     })
 }
 
@@ -459,208 +465,4 @@ pub fn try_lock_owner(root: &Path) -> io::Result<Option<File>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rustix::fs::{Timespec, Timestamps};
-    use serde_json::json;
-    use tempfile::TempDir;
-
-    fn read_one(root: &Path, id: &str) -> io::Result<Option<SessionRow>> {
-        super::read_one(root, id, romacs_keeper::process::alive)
-    }
-
-    fn set_mtime(path: &Path, secs: i64, nsec: i64) {
-        let ts = Timespec { tv_sec: secs, tv_nsec: nsec };
-        let times = Timestamps { last_access: ts, last_modification: ts };
-        rustix::fs::utimensat(rustix::fs::CWD, path, &times, rustix::fs::AtFlags::empty()).unwrap();
-    }
-
-    fn write_session(
-        root: &Path,
-        id: &str,
-        harness: &str,
-        parent: Option<&str>,
-        settled: Option<i64>,
-        status: Option<Json>,
-        mtime: i64,
-    ) {
-        let dir = root.join(id);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut options = json!({"model": format!("{harness}-model"), "effort": "high", "plan": false});
-        if let Some(p) = parent {
-            options["parent"] = json!(p);
-        }
-        let manifest = json!({
-            "id": id,
-            "harness": harness,
-            "provider": harness,
-            "cwd": "/work/proj",
-            "title": format!("Title {id}"),
-            "created": stamp_secs((mtime - 10, 0)),
-            "options": options,
-            "seenSeq": 3,
-            "settledSeq": settled,
-        });
-        let mpath = dir.join("manifest.json");
-        std::fs::write(&mpath, manifest.to_string()).unwrap();
-        set_mtime(&mpath, mtime, 0);
-        if let Some(st) = status {
-            let spath = dir.join("status.json");
-            std::fs::write(&spath, st.to_string()).unwrap();
-            set_mtime(&spath, mtime, 0);
-        }
-    }
-
-    #[test]
-    fn status_validation_accepts_all_harnesses_and_derives_legacy_fallback() {
-        let tmp = TempDir::new().unwrap();
-        // Valid Claude ring host.
-        write_session(
-            tmp.path(),
-            "s-claude",
-            "claude",
-            None,
-            Some(6),
-            Some(json!({"harness": "claude", "hostRun": "r1", "state": "idle", "seq": 12, "turnSeq": 5, "doneSeq": 6, "turns": 3, "failed": null, "updated": 1_700_000_100.5})),
-            1_700_000_100,
-        );
-        std::fs::write(tmp.path().join("s-claude/host.json"), json!({"ring": true, "hostRun": "r1"}).to_string()).unwrap();
-
-        // Valid non-ring Codex and agy hosts (no `ring: true`).
-        write_session(
-            tmp.path(),
-            "s-codex",
-            "codex",
-            None,
-            None,
-            Some(json!({"harness": "codex", "hostRun": "rc", "state": "ask", "seq": 7, "turnSeq": 6, "doneSeq": 4, "attention": 1, "updated": 1_700_000_200.0})),
-            1_700_000_200,
-        );
-        std::fs::write(tmp.path().join("s-codex/host.json"), json!({"hostRun": "rc"}).to_string()).unwrap();
-        write_session(
-            tmp.path(),
-            "s-agy",
-            "agy",
-            None,
-            None,
-            Some(json!({"harness": "agy", "hostRun": "ra", "state": "running", "seq": 9, "turnSeq": 8, "doneSeq": 4, "updated": 1_700_000_210.0})),
-            1_700_000_210,
-        );
-        std::fs::write(tmp.path().join("s-agy/host.json"), json!({"hostRun": "ra"}).to_string()).unwrap();
-
-        // Pre-ring legacy dir without status.json -> derived from manifest + journal/markers.
-        write_session(tmp.path(), "s-legacy", "codex", None, None, None, 1_700_000_050);
-        let jpath = tmp.path().join("s-legacy/journal.jsonl");
-        std::fs::write(&jpath, "{\"seq\":1}\n").unwrap();
-        set_mtime(&jpath, 1_700_000_055, 0);
-
-        // Notes-only host invalidates stale status.json -> falls back to derived idle (not ask).
-        write_session(
-            tmp.path(),
-            "s-notes",
-            "claude",
-            None,
-            None,
-            Some(json!({"harness": "claude", "hostRun": "r3", "state": "ask", "seq": 4, "doneSeq": 4})),
-            1_700_000_090,
-        );
-        std::fs::write(tmp.path().join("s-notes/host.json"), json!({"notesOnly": true}).to_string()).unwrap();
-
-        // Mismatched harness or hostRun -> falls back to derived state (not stale status).
-        write_session(
-            tmp.path(),
-            "s-stale",
-            "codex",
-            None,
-            None,
-            Some(json!({"harness": "claude", "hostRun": "old", "state": "ask", "seq": 4, "doneSeq": 4})),
-            1_700_000_070,
-        );
-        std::fs::write(tmp.path().join("s-stale/host.json"), json!({"hostRun": "new"}).to_string()).unwrap();
-
-        let claude = read_one(tmp.path(), "s-claude").unwrap().unwrap();
-        assert_eq!(claude.input_seq, Some(5));
-        assert_eq!(claude.done_seq, 6);
-        assert_eq!(claude.settled_seq, Some(6));
-        assert_eq!(claude.turns, Some(3));
-        let codex = read_one(tmp.path(), "s-codex").unwrap().unwrap();
-        assert_eq!(codex.state, SessionState::WaitingApproval);
-        assert_eq!(codex.harness, "codex");
-        assert_eq!(codex.turns, None, "a status with no count says none");
-        let agy = read_one(tmp.path(), "s-agy").unwrap().unwrap();
-        assert_eq!(agy.state, SessionState::Running);
-        assert_eq!(agy.harness, "agy");
-        let legacy = read_one(tmp.path(), "s-legacy").unwrap().unwrap();
-        assert_eq!(legacy.state, SessionState::Idle);
-        assert_eq!(legacy.last_time, Some(1_700_000_055.0));
-        assert_eq!(read_one(tmp.path(), "s-notes").unwrap().unwrap().state, SessionState::Idle);
-        assert_eq!(read_one(tmp.path(), "s-stale").unwrap().unwrap().state, SessionState::Idle);
-    }
-
-    #[test]
-    fn dead_and_reused_host_pid_resolves_to_ended() {
-        let tmp = TempDir::new().unwrap();
-        // Dead PID -> ended.
-        write_session(
-            tmp.path(),
-            "s-dead",
-            "codex",
-            None,
-            None,
-            Some(json!({"harness": "codex", "hostRun": "999999999-1", "state": "running", "seq": 5, "doneSeq": 0})),
-            1_700_000_100,
-        );
-        std::fs::write(tmp.path().join("s-dead/host.json"), json!({"pid": 999_999_999_u32, "hostRun": "999999999-1"}).to_string()).unwrap();
-        assert_eq!(read_one(tmp.path(), "s-dead").unwrap().unwrap().state, SessionState::Ended);
-
-        // Reused PID (our own PID, wrong startTime) -> ended.
-        let pid = std::process::id();
-        write_session(
-            tmp.path(),
-            "s-reused",
-            "agy",
-            None,
-            None,
-            Some(json!({"harness": "agy", "hostRun": format!("{pid}-1"), "state": "ask", "seq": 5, "doneSeq": 0})),
-            1_700_000_100,
-        );
-        std::fs::write(tmp.path().join("s-reused/host.json"), json!({"pid": pid, "startTime": u64::MAX, "hostRun": format!("{pid}-1")}).to_string()).unwrap();
-        assert_eq!(read_one(tmp.path(), "s-reused").unwrap().unwrap().state, SessionState::Ended);
-
-        // Live PID with matching startTime -> running.
-        let started_at = romacs_keeper::process::start(pid).unwrap();
-        write_session(
-            tmp.path(),
-            "s-live",
-            "claude",
-            None,
-            None,
-            Some(json!({"harness": "claude", "hostRun": format!("{pid}-1"), "state": "running", "seq": 5, "doneSeq": 0})),
-            1_700_000_100,
-        );
-        std::fs::write(tmp.path().join("s-live/host.json"), json!({"pid": pid, "startTime": started_at, "hostRun": format!("{pid}-1")}).to_string()).unwrap();
-        assert_eq!(read_one(tmp.path(), "s-live").unwrap().unwrap().state, SessionState::Running);
-    }
-
-    #[test]
-    fn row_projects_native_identity_and_owner_lock_excludes_second_open() {
-        let tmp = TempDir::new().unwrap();
-        let d1 = tmp.path().join("aa000001");
-        std::fs::create_dir_all(&d1).unwrap();
-        std::fs::write(
-            d1.join("manifest.json"),
-            json!({"id": "aa000001", "harness": "claude", "configDir": "/c", "harnessSession": "nat-1", "imported": {"path": "/p/1.jsonl"}}).to_string(),
-        ).unwrap();
-        let row = read_one(tmp.path(), "aa000001").unwrap().unwrap();
-        assert_eq!(row.config_dir.as_deref(), Some("/c"));
-        assert_eq!(row.harness_session.as_deref(), Some("nat-1"));
-        assert_eq!(row.imported_path.as_deref(), Some("/p/1.jsonl"));
-
-        let lock1 = try_lock_owner(tmp.path()).unwrap();
-        assert!(lock1.is_some());
-        assert!(try_lock_owner(tmp.path()).unwrap().is_none());
-        drop(lock1);
-        assert!(try_lock_owner(tmp.path()).unwrap().is_some());
-    }
-
-}
+mod tests;

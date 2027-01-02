@@ -212,7 +212,7 @@ the readings of sessions and transcripts."
     (romacs-agent-board--redraw t)
     (romacs-agent-board-desktop-tests--goto "s2")
     (let ((board (romacs-agent-board-desktop-tests--restart (current-buffer))))
-      (setq stored (seq-remove (lambda (row) (equal (car row) "s2")) stored))
+      (setq stored (seq-remove (lambda (row) (equal (romacs-agent-row-id row) "s2")) stored))
       (romacs-agent-board-desktop-tests--show board)
       (romacs-agent-board-desktop-tests--goto "s3")
       (should (equal (plist-get (cdr (romacs-desktop-view-save nil)) :row) "s3")))))

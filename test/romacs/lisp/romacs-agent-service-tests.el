@@ -52,10 +52,10 @@ and `wait' waiting until its form holds (5 s at most)."
            (delete-directory root t))))))
 
 (defun romacs-agent-service-tests--row (id &optional parent done)
-  "A 23-element disk row (`romacs-agent-store--row-of') of an idle Claude
+  "A disk row plist (`romacs-agent-store--row-of') of an idle Claude
 session ID in /p/, delegated by PARENT, its turns done through DONE."
-  (list id nil "claude" nil nil nil "/p/" parent "idle" nil nil nil (or done 0)
-        nil nil nil 0 nil nil nil nil 0 nil))
+  (append (list :id id :harness "claude" :cwd "/p/" :state "idle" :done-seq (or done 0))
+          (and parent (list :parent parent))))
 
 (defun romacs-agent-service-tests--list-all ()
   "Have the list hold every session's row as it is now: what a reader's
@@ -68,7 +68,7 @@ pages make, then what the next look at those loaded finds."
 
 (defun romacs-agent-service-tests--outline (rows)
   "The outline (`romacs-agent-index-outline') of store ROWS."
-  (mapcar (lambda (row) (cons (nth 0 row) (nth 7 row))) rows))
+  (mapcar (lambda (row) (cons (romacs-agent-row-id row) (romacs-agent-row-parent row))) rows))
 
 (defun romacs-agent-service-tests--raw (socket)
   "A raw connection to SOCKET whose lines are kept, in order, under its
@@ -611,7 +611,8 @@ rest, each once."
   (romacs-agent-service-tests--with
     (let ((stored (list (romacs-agent-service-tests--row "p") (romacs-agent-service-tests--row "c" "p" 4))))
       (cl-letf (((symbol-function 'romacs-agent-index-outline) (lambda () (romacs-agent-service-tests--outline stored)))
-                ((symbol-function 'romacs-agent-index-one) (lambda (id) (assoc id stored))))
+                ((symbol-function 'romacs-agent-index-one)
+                 (lambda (id) (cl-find id stored :key #'romacs-agent-row-id :test #'equal))))
         (romacs-agent-service-start socket)
         (romacs-agent-service-tests--list-all))
       (should (equal (gethash "key" (gethash "c" (romacs-agent-service--list-rows romacs-agent-service--list)))
@@ -624,7 +625,8 @@ rest, each once."
     (mk "c-late" 'idle :done-seq 4 :options '(:parent "p-late"))
     (let ((stored nil))
       (cl-letf (((symbol-function 'romacs-agent-index-outline) (lambda () (romacs-agent-service-tests--outline stored)))
-                ((symbol-function 'romacs-agent-index-one) (lambda (id) (assoc id stored))))
+                ((symbol-function 'romacs-agent-index-one)
+                 (lambda (id) (cl-find id stored :key #'romacs-agent-row-id :test #'equal))))
         (romacs-agent-service-start socket)
         (romacs-agent-service-tests--list-all)
         (should (equal (gethash "key" (gethash "c-late" (romacs-agent-service--list-rows romacs-agent-service--list)))
@@ -642,7 +644,8 @@ rest, each once."
     (mk "c-first" 'idle :done-seq 4 :options '(:parent "p-first"))
     (let ((stored nil))
       (cl-letf (((symbol-function 'romacs-agent-index-outline) (lambda () (romacs-agent-service-tests--outline stored)))
-                ((symbol-function 'romacs-agent-index-one) (lambda (id) (assoc id stored))))
+                ((symbol-function 'romacs-agent-index-one)
+                 (lambda (id) (cl-find id stored :key #'romacs-agent-row-id :test #'equal))))
         (romacs-agent-service-start socket)
         (romacs-agent-service-tests--list-all)
         (should (equal (gethash "key" (gethash "c-first" (romacs-agent-service--list-rows romacs-agent-service--list)))
