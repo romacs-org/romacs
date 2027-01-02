@@ -12,9 +12,7 @@
 
 (require 'compile)
 (require 'romacs-quantity)
-
-(defvar-local grep-edit--lines nil
-  "Each row's marker with the line of its file as the row last had it.")
+(require 'romacs-result-edit)
 
 (defun grep-edit--source-line (marker)
   "The whole line of MARKER in its file's buffer, nil when that is gone."
@@ -27,22 +25,9 @@
 
 (defun grep-edit--of-source-p (start marker)
   "Whether the row's text from START is still the line of MARKER."
-  (let ((text (save-excursion (goto-char start) (buffer-substring-no-properties start (pos-eol)))))
-    (equal (string-remove-suffix "\r" text) (grep-edit--source-line marker))))
-
-(defun grep-edit--after-change (beg end length)
-  "Write the row changed from BEG to END, LENGTH before, to its file.
-A line that has changed there since the row was read is left alone."
-  (without-restriction
-    (when-let* ((marker (caar (get-text-property (save-excursion (goto-char beg) (pos-bol)) 'occur-target))))
-      (let ((line (grep-edit--source-line marker))
-            (rows (current-buffer)))
-        (if (not (and line (equal line (gethash marker grep-edit--lines))))
-            (message "Not written: the line has changed in its file since")
-          (with-current-buffer (marker-buffer marker)
-            (without-restriction
-              (with-current-buffer rows (occur-after-change-function beg end length))))
-          (puthash marker (grep-edit--source-line marker) grep-edit--lines))))))
+  (when-let* ((source (grep-edit--source-line marker))
+              (text (save-excursion (goto-char start) (buffer-substring-no-properties start (pos-eol)))))
+    (equal (romacs-result-edit--source-text text source) source)))
 
 (defun grep-edit--prepare-buffer ()
   "Leave only the text of hits to edit, and give those their occur properties.
@@ -52,16 +37,16 @@ many such rows there are."
   (save-excursion
     (without-restriction
       (goto-char (point-min))
-      (setq grep-edit--lines (make-hash-table :test 'eq))
       (let ((inhibit-read-only t)
             (dummy (make-marker))
             (kept 0) match)
         ;; What an earlier edit left: its targets and its read-only rows.
-        (remove-list-of-text-properties (point-min) (point-max) '(occur-target read-only front-sticky))
+        (remove-list-of-text-properties
+         (point-min) (point-max) '(occur-target occur-prefix romacs-result-row read-only front-sticky))
         (add-text-properties (point-min) (point-max) '(read-only t front-sticky t))
         (while (setq match (text-property-search-forward 'compilation-message))
           (add-text-properties (prop-match-beginning match) (prop-match-end match)
-                               '( read-only t occur-prefix t
+                               '( read-only t
                                   ;; Allow insertion of text right
                                   ;; after prefix, but not before.
                                   front-sticky t
@@ -73,11 +58,10 @@ many such rows there are."
             (unless (and (compilation--loc->marker loc)
                          (marker-buffer (compilation--loc->marker loc)))
               (compilation--update-markers loc dummy compilation-error-screen-columns compilation-first-column))
-            ;; A marker of its own: two rows can show one line, as of a file named twice.
-            (setq m (copy-marker (compilation--loc->marker loc)))
+            (setq m (compilation--loc->marker loc))
             (if (grep-edit--of-source-p (prop-match-end match) m)
                 (progn
-                  (puthash m (grep-edit--source-line m) grep-edit--lines)
+                  (put-text-property (prop-match-beginning match) (prop-match-end match) 'occur-prefix t)
                   (put-text-property (prop-match-beginning match) end 'occur-target `((,m . ,m)))
                   (remove-list-of-text-properties (prop-match-end match) end '(read-only front-sticky))
                   ;; Text can still be added before the end of the row.
@@ -124,7 +108,7 @@ The only editable texts in a Grep-Edit buffer are the match results."
     (buffer-enable-undo)
     (set-buffer-modified-p nil)
     (setq buffer-undo-list nil)
-    (add-hook 'after-change-functions #'grep-edit--after-change nil t)
+    (romacs-result-edit-start)
     (setq-local query-replace-skip-read-only t)
     (run-mode-hooks 'grep-edit-mode-hook)
     (message "%s%s" (substitute-command-keys
@@ -137,7 +121,6 @@ The only editable texts in a Grep-Edit buffer are the match results."
   (interactive)
   (unless (derived-mode-p 'grep-edit-mode)
     (error "Not a Grep-Edit buffer"))
-  (remove-hook 'after-change-functions #'grep-edit--after-change t)
   (kill-local-variable 'query-replace-skip-read-only)
   ;; What is copied from the rows is not protected with them.
   (with-silent-modifications
@@ -150,7 +133,7 @@ The only editable texts in a Grep-Edit buffer are the match results."
   (force-mode-line-update)
   (buffer-disable-undo)
   (setq buffer-undo-list t)
-  (message "Switching to Grep mode"))
+  (message "%s" (romacs-result-edit-finish "Grep")))
 
 (provide 'grep-edit)
 ;;; grep-edit.el ends here

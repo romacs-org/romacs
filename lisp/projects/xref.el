@@ -1566,15 +1566,15 @@ The only editable texts in an Xref-Edit buffer are the match results."
   (unless (derived-mode-p 'xref--xref-buffer-mode)
     (error "Not an Xref buffer"))
   (use-local-map xref-edit-mode-map)
-  (xref-edit--prepare-buffer)
+  (without-restriction (xref-edit--prepare-buffer))
   (setq buffer-read-only nil)
   (setq major-mode 'xref-edit-mode)
   (setq mode-name "Xref-Edit")
   (buffer-enable-undo)
   (set-buffer-modified-p nil)
   (setq buffer-undo-list nil)
-  (add-hook 'before-change-functions #'xref-edit--before-change-function nil t)
-  (add-hook 'after-change-functions #'occur-after-change-function nil t)
+  (require 'romacs-result-edit)
+  (romacs-result-edit-start #'xref-edit--marker)
   (run-mode-hooks 'xref-edit-mode-hook)
   (message (substitute-command-keys
             "Editing: Type \\[xref-edit-save-changes] to return to Xref mode")))
@@ -1584,8 +1584,6 @@ The only editable texts in an Xref-Edit buffer are the match results."
   (interactive)
   (unless (derived-mode-p 'xref-edit-mode)
     (error "Not a Xref-Edit buffer"))
-  (remove-hook 'before-change-functions #'xref-edit--before-change-function t)
-  (remove-hook 'after-change-functions #'occur-after-change-function t)
   (use-local-map xref--xref-buffer-mode-map)
   (setq buffer-read-only t)
   (setq major-mode 'xref--xref-buffer-mode)
@@ -1593,29 +1591,11 @@ The only editable texts in an Xref-Edit buffer are the match results."
   (force-mode-line-update)
   (buffer-disable-undo)
   (setq buffer-undo-list t)
-  (message "Switching to Xref mode"))
+  (message "%s" (romacs-result-edit-finish "Xref")))
 
-(defun xref-edit--before-change-function (_beg _end)
-  "Lazily set the `occur-target' text property per buffer."
-  (save-excursion
-    (let ((inhibit-read-only t)
-          (buffer-undo-list t)
-          match)
-      (when (and (setq match (text-property-search-backward 'xref-group))
-                 (not (get-text-property (prop-match-beginning match) 'xref-edit-ready)))
-        (add-text-properties (prop-match-beginning match) (prop-match-end match)
-                             '(xref-edit-ready t))
-        (let ((items-end (save-excursion
-                           (or (and (setq match (text-property-search-forward 'xref-group nil nil t))
-                                    (prop-match-beginning match))
-                               (point-max)))))
-          (while (and (setq match (text-property-search-forward 'xref-item))
-                      (< (point) items-end))
-            (when (and (not (get-text-property (pos-bol) 'occur-target))
-                       (get-text-property (pos-bol) 'occur-prefix))
-              (let ((m (xref-location-marker (xref-item-location (prop-match-value match)))))
-                (add-text-properties (pos-bol) (pos-eol)
-                                     `(occur-target ((,m . ,m))))))))))))
+(defun xref-edit--marker ()
+  "Visit the file only when this row is edited."
+  (xref-location-marker (xref-item-location (get-text-property (point) 'xref-item))))
 
 
 (defcustom xref-show-xrefs-function 'xref--show-xref-buffer

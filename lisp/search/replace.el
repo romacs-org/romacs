@@ -2048,18 +2048,6 @@ Alternatively, click \\[occur-mode-mouse-goto] on an item to go to it.
     map)
   "Keymap for `occur-edit-mode'.")
 
-(defun occur--keep-lines-apart (editing)
-  "While EDITING, let no line of a match be joined to the next and written so."
-  (with-silent-modifications
-    (save-excursion
-      (without-restriction
-        (goto-char (point-min))
-        (while (search-forward "\n" nil t)
-          ;; A blank match has the property too, as nil.
-          (when (plist-member (text-properties-at (1- (point))) 'occur-target)
-            (funcall (if editing #'add-text-properties #'remove-text-properties)
-                     (1- (point)) (point) '(read-only t rear-nonsticky t))))))))
-
 (define-derived-mode occur-edit-mode occur-mode "Occur-Edit"
   "Major mode for editing *Occur* buffers.
 In this mode, changes to the *Occur* buffer are also applied to
@@ -2067,8 +2055,8 @@ the originating buffer.
 
 To return to ordinary Occur mode, use \\[occur-cease-edit]."
   (setq buffer-read-only nil)
-  (occur--keep-lines-apart t)
-  (add-hook 'after-change-functions #'occur-after-change-function nil t)
+  (require 'romacs-result-edit)
+  (romacs-result-edit-start)
   (message (substitute-command-keys
 	    "Editing: Type \\[occur-cease-edit] to return to Occur mode.")))
 
@@ -2076,65 +2064,15 @@ To return to ordinary Occur mode, use \\[occur-cease-edit]."
   "Switch from Occur Edit mode to Occur mode."
   (interactive)
   (when (derived-mode-p 'occur-edit-mode)
-    (occur--keep-lines-apart nil)
-    (occur-mode)
-    (message "Switching to Occur mode.")))
+    (let ((notice (romacs-result-edit-finish "Occur")))
+      (occur-mode)
+      (message "%s" notice))))
 
 (defun occur--targets-start (targets)
   "First marker of the `occur-target' property value TARGETS."
   (if (consp targets)
       (caar targets)
     targets)) ; Older buffers use a single marker.
-
-(defun occur-after-change-function (beg end length)
-  (save-excursion
-    (goto-char beg)
-    (let* ((line-beg (line-beginning-position))
-	   (targets (get-text-property line-beg 'occur-target))
-           (m (occur--targets-start targets))
-	   (buf (and m (marker-buffer m)))
-	   col)
-      (when (and (get-text-property line-beg 'occur-prefix)
-		 (not (get-text-property end 'occur-prefix)))
-	(unless undo-in-progress        ; undo inserts what was there
-	  ;; Apply occur-target property to inserted (e.g. yanked) text.
-	  (put-text-property beg end 'occur-target targets)
-	  ;; Did we insert a newline?  Occur Edit mode can't create new
-	  ;; Occur entries; just discard everything after the newline.
-	  (save-excursion
-	    (and (search-forward "\n" end t)
-		 (delete-region (1- (point)) end))))
-	(let* ((line (- (line-number-at-pos)
-			(line-number-at-pos (window-start))))
-	       (readonly (with-current-buffer buf buffer-read-only))
-	       (win (or (get-buffer-window buf)
-			(display-buffer buf
-					'(nil (inhibit-same-window . t)
-					      (inhibit-switch-frame . t)))))
-	       (line-end (line-end-position))
-	       (text (save-excursion
-		       (goto-char (next-single-property-change
-				   line-beg 'occur-prefix nil
-				   line-end))
-		       (setq col (- (point) line-beg))
-		       (buffer-substring-no-properties (point) line-end))))
-	  (with-selected-window win
-	    (goto-char m)
-	    (recenter line)
-	    (if readonly
-		(message "Buffer `%s' is read only." buf)
-              ;; Replace the line, but make the change as small as
-              ;; possible by shrink-wrapping.  That way, we avoid
-              ;; disturbing markers unnecessarily.
-              (let* ((buf-str (buffer-substring-no-properties (pos-bol) (pos-eol)))
-                     (prefix-len (length (fill-common-string-prefix buf-str text)))
-                     (suffix-len (length (fill-common-string-prefix
-                                          (reverse (substring buf-str prefix-len))
-                                          (reverse (substring text prefix-len))))))
-                (goto-char (+ (pos-bol) prefix-len))
-                (delete-region (point) (- (pos-eol) suffix-len))
-                (insert (substring text prefix-len (- (length text) suffix-len)))))
-	    (move-to-column col)))))))
 
 
 (defun occur-revert-function (_ignore1 _ignore2)
