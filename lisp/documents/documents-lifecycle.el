@@ -81,12 +81,6 @@ from them or is an error.  It is nil only until the first view or query
 opens the file.")
 (defvar documents--serial 0 "Generation order, assigned before the first wait.")
 
-(defun documents-generation ()
-  "The edition on view, or nil after close.
-Keep the object across related queries.  Its :edition names the bytes
-the renderer opened, even when the public file has since changed."
-  documents--generation)
-
 (defun documents--generation (file password)
   "A new generation of FILE with PASSWORD, naming no edition yet."
   (list :id (cl-incf documents--serial) :file file :password password :modtime nil
@@ -152,10 +146,6 @@ The returned generation holds its private copy until its last use."
 (defun documents--pdf-p ()
   "Whether the visited file is a PDF."
   (and buffer-file-name (equal (downcase (or (file-name-extension buffer-file-name) "")) "pdf")))
-
-(defun documents--file ()
-  "The file backing this view, independent of the name it visits."
-  (or (plist-get documents--generation :file) buffer-file-name))
 
 ;;;; Asking the engine
 

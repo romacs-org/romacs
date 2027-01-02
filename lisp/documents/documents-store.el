@@ -355,25 +355,17 @@ Each is (:id :page :label :quote :note :areas :author :version)."
   (documents-store--read-notes (if deleted documents-store--restorable "notes")
                                "document = ? ORDER BY page, id" (list id)))
 
-(defun documents-store-note-versions (id note)
-  "Earlier versions of document ID's NOTE, oldest first, excluding NOTE.
-Pass a live or deleted record from `documents-store-notes'.  Each record
-has the same fields, with the author who wrote that version of the text."
-  (documents-store--read-notes "deleted_notes" "document = ? AND id = ? AND version < ? ORDER BY version"
-                               (list id (plist-get note :id) (plist-get note :version))))
-
 (defun documents-store--change-note (db sql id note &rest values)
   "Run SQL with VALUES on exactly the version of NOTE seen in document ID."
   (unless (= 1 (sqlite-execute db (concat sql " WHERE document = ? AND id = ? AND version = ?")
                                (append values (list id (plist-get note :id) (plist-get note :version)))))
     (user-error "Note changed or is gone.  Choose it again")))
 
-(defun documents-store-edit-note (id note text &optional author)
-  "Replace document ID's NOTE with TEXT by AUTHOR if still current.
-AUTHOR is a session id, or nil for a person.  Keep the earlier version."
+(defun documents-store-edit-note (id note text)
+  "Replace document ID's NOTE with the person's TEXT if still current."
   (documents-store--change-note (documents-store--database)
-                                "UPDATE notes SET note = ?, author = ?, version = version + 1"
-                                id note text author))
+                                "UPDATE notes SET note = ?, author = NULL, version = version + 1"
+                                id note text))
 
 (defun documents-store-delete-note (id note)
   "Delete document ID's NOTE if still current, keeping it for restoration."

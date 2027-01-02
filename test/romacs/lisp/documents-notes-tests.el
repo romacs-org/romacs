@@ -134,12 +134,20 @@
             (should-error (documents-store-add-note "book" 1 :note "locked") :type 'sqlite-locked-error))
         (sqlite-close writer)))))
 
+(defun documents-notes-tests--history (id note)
+  "Earlier versions of document ID's NOTE, oldest first, excluding NOTE.
+Pass a live or deleted record from `documents-store-notes'.  Each record
+has the same fields, with the author who wrote that version of the text."
+  (documents-store--read-notes "deleted_notes" "document = ? AND id = ? AND version < ? ORDER BY version"
+                               (list id (plist-get note :id) (plist-get note :version))))
+
 (ert-deftest documents-notes-old-writer-cannot-erase-the-last-edit ()
   "An unversioned update and delete must not revive stale text or reuse a version."
   (documents-notes-tests--with-store
     (documents-store-know "book" "/book" nil)
-    (documents-store-add-note "book" 1 :note "mine")
-    (documents-store-edit-note "book" (car (documents-store-notes "book")) "edited" "agent")
+    (documents-store-add-note "book" 1 :note "mine" :author "agent")
+    (documents-store-delete-note "book" (car (documents-store-notes "book")))
+    (documents-store-restore-note "book" (car (documents-store-notes "book" t)))
     (let ((other (sqlite-open documents-database)))
       (unwind-protect
           (progn
@@ -152,9 +160,9 @@
       (documents-store-restore-note "book" last)
       (let ((live (car (documents-store-notes "book"))))
         (should (= 4 (plist-get live :version)))
-        (should (equal '("mine" "edited" "final")
+        (should (equal '("mine" "mine" "final")
                        (mapcar (lambda (n) (plist-get n :note))
-                               (documents-store-note-versions "book" live))))))))
+                               (documents-notes-tests--history "book" live))))))))
 
 (ert-deftest documents-notes-old-move-keeps-earlier-text-accessible ()
   "Changing a document id from an older session must carry the edit history."
@@ -162,13 +170,14 @@
     (documents-store-know "book" "/book" nil)
     (documents-store-know "moved" "/moved" nil)
     (documents-store-add-note "book" 1 :note "mine" :author "first")
-    (documents-store-edit-note "book" (car (documents-store-notes "book")) "edited" "agent")
+    (documents-store-edit-note "book" (car (documents-store-notes "book")) "edited")
+    (documents-store-add-note "book" 2 :note "another" :author "agent")
     (sqlite-execute (documents-store--database) "UPDATE notes SET document='moved' WHERE document='book'")
-    (let ((live (car (documents-store-notes "moved"))))
-      (should (equal "agent" (plist-get live :author)))
-      (should (equal '(("mine" "first") ("edited" "agent"))
+    (let ((live (documents-store-notes "moved")))
+      (should (equal "agent" (plist-get (cadr live) :author)))
+      (should (equal '(("mine" "first") ("edited" nil))
                      (mapcar (lambda (n) (list (plist-get n :note) (plist-get n :author)))
-                             (documents-store-note-versions "moved" live)))))))
+                             (documents-notes-tests--history "moved" (car live))))))))
 
 (ert-deftest documents-notes-orphan-and-missing-path-survive-upgrade ()
   "A missing parent must not block the rebuild or cause early path backfill."
@@ -318,15 +327,16 @@
   "An edit must not erase the person's text or make its history restorable as a deletion."
   (documents-notes-tests--with-store
     (documents-store-know "book" "/book" nil)
-    (documents-store-add-note "book" 1 :note "mine")
+    (documents-store-add-note "book" 1 :note "agent text" :author "session")
     ;; Reopen with authoring's unique id index.  Keeping it blocks the second edit.
     (sqlite-execute (documents-store--database) "CREATE UNIQUE INDEX deleted_note_id ON deleted_notes (id)")
     (sqlite-execute (documents-store--database) "DROP TRIGGER notes_legacy_update")
     (documents-notes-tests--close)
     (let ((first (car (documents-store-notes "book"))))
-      (documents-store-edit-note "book" first "agent text" "session")
+      (should (equal "session" (plist-get first :author)))
+      (documents-store-edit-note "book" first "mine")
       (let ((second (car (documents-store-notes "book"))))
-        (should (equal "session" (plist-get second :author)))
+        (should-not (plist-get second :author))
         (documents-store-edit-note "book" second "mine again")
         (should-not (documents-store-notes "book" t))
         (let ((third (car (documents-store-notes "book"))))
@@ -334,7 +344,7 @@
           (documents-store-delete-note "book" third)
           (documents-notes-tests--close)
           (should (equal (list third) (documents-store-notes "book" t)))
-          (should (equal (list first second) (documents-store-note-versions "book" third)))
+          (should (equal (list first second) (documents-notes-tests--history "book" third)))
           (should-error (documents-store-restore-note "book" second) :type 'user-error)
           (documents-store-restore-note "book" third)
           (should-error (documents-store-restore-note "book" third) :type 'user-error)
@@ -342,7 +352,7 @@
             (documents-store--move "book" "target")
             (should-not (documents-store-notes "target" t))
             (should (equal (list first second third restored)
-                           (documents-store-note-versions "target" (car (documents-store-notes "target")))))))))))
+                           (documents-notes-tests--history "target" (car (documents-store-notes "target")))))))))))
 
 (ert-deftest documents-notes-failed-edit-leaves-no-phantom-version ()
   "An aborted update must not reserve its version and prevent a retry."
@@ -355,7 +365,7 @@
       (should-not (sqlite-select db "SELECT id FROM deleted_notes"))
       (sqlite-execute db "DROP TRIGGER reject")
       (documents-store-edit-note "book" first "retried")
-      (should (equal (list first) (documents-store-note-versions "book" (car (documents-store-notes "book"))))))))
+      (should (equal (list first) (documents-notes-tests--history "book" (car (documents-store-notes "book"))))))))
 
 (ert-deftest documents-notes-guard-owner-and-version ()
   (documents-notes-tests--with-store
