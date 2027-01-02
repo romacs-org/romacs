@@ -189,11 +189,13 @@ See the tool romacs_task_messages for filters.  Never load a session."
         waiter)
     (romacs-mcp-defer-callback
      nil
-     (lambda (resolve _reject)
+     (lambda (resolve reject)
        (setq waiter (romacs-agent-messages--submit
                      log query
                      (lambda (rows _error)
-                       (funcall resolve (romacs-agent-messages--page log rows query))))))
+                       (condition-case err
+                           (funcall resolve (romacs-agent-messages--page log rows query))
+                         (error (funcall reject err)))))))
      (lambda ()
        (when waiter
          (setq romacs-agent-messages--waiters (delq waiter romacs-agent-messages--waiters)))))))

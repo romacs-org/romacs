@@ -137,13 +137,16 @@ fn named_press(name: &str, event: KeyEvent<'_>) -> Result<(Cow<'static, str>, Br
                           text: if types { text.to_owned() } else { String::new() }, commands: Vec::new() }))
 }
 
-fn encode_press(event: KeyEvent<'_>) -> Result<Option<(Cow<'static, str>, BrowserKey)>, String> {
+fn encode_press(
+    event: KeyEvent<'_>,
+    allow_char_symbol: bool,
+) -> Result<Option<(Cow<'static, str>, BrowserKey)>, String> {
     if event.other {
         return Ok(None);
     }
     let press = match event.base {
         Base::Char(c) => character_press(c, event)?,
-        Base::Key(name) => {
+        Base::Key(name) if allow_char_symbol => {
             let mut chars = name.chars();
             match (chars.next(), chars.next()) {
                 // `C-m` and the GUI's other control keys are their letter's.
@@ -151,6 +154,7 @@ fn encode_press(event: KeyEvent<'_>) -> Result<Option<(Cow<'static, str>, Browse
                 _ => named_press(name, event)?,
             }
         }
+        Base::Key(name) => named_press(name, event)?,
     };
     Ok(Some(press))
 }
@@ -160,7 +164,7 @@ fn encode_press(event: KeyEvent<'_>) -> Result<Option<(Cow<'static, str>, Browse
 /// mouse event's). When EDITING is set (Insert in a focused field),
 /// Emacs chords carry their Chromium editing commands.
 pub(crate) fn page_key(event: KeyEvent<'_>, editing: bool) -> Result<Option<BrowserKey>, String> {
-    let Some((_, mut press)) = encode_press(event)? else {
+    let Some((_, mut press)) = encode_press(event, true)? else {
         return Ok(None);
     };
     if editing && let Some(command) = editing_command(&press) {
@@ -173,7 +177,7 @@ pub(crate) fn page_key(event: KeyEvent<'_>, editing: bool) -> Result<Option<Brow
 /// with Super, Hyper or Alt, which stays Romacs's; an error for a symbol
 /// that names no key.
 pub(crate) fn dom_key(event: KeyEvent<'_>) -> Result<Option<DomKey>, String> {
-    let Some((key, press)) = encode_press(event)? else {
+    let Some((key, press)) = encode_press(event, false)? else {
         return Ok(None);
     };
     let text = (!press.text.is_empty()).then_some(press.text);
@@ -271,7 +275,6 @@ mod tests {
         assert_eq!(dom_sym("deletechar"), dom("Delete", 46, None, 0));
         assert_eq!(dom_chr('A' as i64), dom("A", 65, Some("A"), 8));
         assert_eq!(dom_chr(SHIFT | 'a' as i64), dom("A", 65, Some("A"), 8));
-        assert_eq!(dom_sym("S-a"), dom("A", 65, Some("A"), 8));
         assert_eq!(dom_chr(1), dom("a", 65, None, 2));
         assert_eq!(dom_chr(SHIFT | 1), dom("A", 65, None, 10));
         assert_eq!(dom_chr(META | 'f' as i64), dom("f", 70, None, 1));
@@ -300,9 +303,12 @@ mod tests {
         for bits in [SUPER, HYPER, ALT] {
             assert_eq!(dom_key(character_event(bits | 'a' as i64).unwrap()), Ok(None), "{bits:#x}");
         }
-        for bad in ["mouse-1", "f0", "f25", "f+1"] {
+        for bad in ["a", "C-w", "S-a", "mouse-1", "f0", "f25", "f+1"] {
             assert!(dom_key(symbol_event(bad)).is_err(), "{bad}");
         }
+        // Native page_key still accepts single-character key symbols.
+        let shifted = page_key(symbol_event("S-a"), false).unwrap().unwrap();
+        assert_eq!((shifted.code, shifted.shift, shifted.text.as_str()), (65, true, "A"));
     }
 
     #[test]

@@ -235,5 +235,21 @@
       (should (equal (romacs-browser-settle-note watch end) "Download requested; no file yet"))
       (should-not (romacs-browser-settle-load (plist-put watch :downloaded t) nil t 1)))))
 
+(ert-deftest romacs-browser-wait-autoloads-mcp-defer-standalone ()
+  "Loading `romacs-browser-wait' registers an autoload for `romacs-mcp-defer'."
+  (let ((had (fboundp 'romacs-mcp-defer))
+        (saved (and (fboundp 'romacs-mcp-defer) (symbol-function 'romacs-mcp-defer))))
+    (unwind-protect
+        (progn
+          (fmakunbound 'romacs-mcp-defer)
+          (load "romacs-browser-wait" nil t)
+          (should (autoloadp (symbol-function 'romacs-mcp-defer)))
+          (let ((job (romacs-browser-cdp-call 1 "Runtime.evaluate" nil 1)))
+            (should (eq (car-safe job) 'romacs-mcp--deferred))
+            (funcall (nth 3 job))))
+      (if had
+          (fset 'romacs-mcp-defer saved)
+        (fmakunbound 'romacs-mcp-defer)))))
+
 (provide 'romacs-agent-browser-wait-tests)
 ;;; romacs-agent-browser-wait-tests.el ends here

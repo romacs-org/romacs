@@ -9,6 +9,7 @@
 ;; (`romacs-browser-page-functions') and the pure settle/routing state
 ;; machine in `romacs-browser-settle.el'.  Manages per-page FIFO watch
 ;; turns, hidden-page records, late-event rings and quiet-DOM polling.
+;; Deferred watches autoload `romacs-mcp-defer' from `romacs-mcp-peer'.
 
 ;;; Code:
 
@@ -26,6 +27,7 @@
 (declare-function romacs-browser-read-head "romacs-browser-read" (page &optional timeout focus))
 (declare-function romacs-browser-read "romacs-browser-read" (page options &optional timeout))
 (declare-function romacs-mcp-defer "romacs-mcp-peer" (poll &optional deadline cleanup))
+(autoload 'romacs-mcp-defer "romacs-mcp-peer")
 (declare-function romacs-mcp-deferred-retime "romacs-mcp-peer" (deadline))
 (declare-function romacs-mcp-deferred-wake "romacs-mcp-peer" ())
 (declare-function romacs-mcp-call-wanted-function "romacs-mcp" ())

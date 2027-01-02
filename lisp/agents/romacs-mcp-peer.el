@@ -281,6 +281,7 @@ handle whose peer has gone answers nothing."
   "Set by a poll to receive whether its original result went to a live peer.
 Called once as that poll unwinds, even on cancellation or error.")
 
+;;;###autoload
 (defun romacs-mcp-defer (poll &optional deadline cleanup)
   "Answer later with the car of POLL's first non-nil result or its error.
 Call POLL with no arguments every 0.05 seconds, or with a DEADLINE
@@ -313,7 +314,8 @@ If CHECK is non-nil, call it on each poll before delivering."
                      (unless state (setq state 'cancelled))
                      (when cleanup (funcall cleanup)))))
          (settle (lambda (kind result)
-                   (unless state
+                   (when (and (null state)
+                              (or (null deadline) (< (float-time) deadline)))
                      (setq state kind value result)
                      (romacs-mcp-deferred-wake)))))
     (condition-case err
@@ -333,8 +335,9 @@ If CHECK is non-nil, call it on each poll before delivering."
 (defun romacs-mcp-defer-process (timeout start &optional cleanup)
   "Defer an MCP reply for a subprocess started by START.
 Call START with (RESOLVE REJECT) as in `romacs-mcp-defer-callback';
-START returns the process (or nil).  On cancel, timeout or failure,
-stop the live process without invoking its sentinel, then run CLEANUP."
+creating the process must be START's last step, returning it (or nil).
+On cancel, timeout or failure, stop the live process without invoking
+its sentinel, then run CLEANUP."
   (let (process)
     (romacs-mcp-defer-callback
      timeout

@@ -38,6 +38,10 @@
     (should-error (press "s-a") :type 'user-error)
     (should-error (press "H-a") :type 'user-error)
     (should-error (press "A-a") :type 'user-error)
+    (should-error (press "<a>") :type 'user-error)
+    (should-error (press "<C-w>") :type 'user-error)
+    (should-error (press "<S-a>") :type 'user-error)
+    (should-error (romacs-browser-key-presses "<a> RET") :type 'user-error)
     (should-error (press "<mouse-1>") :type 'user-error)))
 
 (provide 'romacs-agent-browser-keys-tests)

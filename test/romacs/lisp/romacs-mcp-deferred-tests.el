@@ -521,5 +521,28 @@ withdrawable."
            (let ((result (gethash "result" (json-parse-string (car sent)))))
              (should (eq t (gethash "isError" result))))))))))
 
+(ert-deftest romacs-mcp-defer-callback-respects-deadline-on-settlement ()
+  "Ignore settlement arriving at or after DEADLINE, but keep pre-deadline results."
+  (let ((now 100.0) resolve cleaned)
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) now)))
+      (pcase-let ((`(,_ ,poll ,_deadline ,_cleanup)
+                   (romacs-mcp-defer-callback
+                    0 (lambda (ok _err) (setq resolve ok))
+                    (lambda () (setq cleaned t)))))
+        (funcall resolve "late")
+        (should-error (funcall poll) :type 'user-error)
+        (should cleaned)))
+    (setq now 100.0 resolve nil cleaned nil)
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) now)))
+      (pcase-let ((`(,_ ,poll ,_deadline ,_cleanup)
+                   (romacs-mcp-defer-callback
+                    5 (lambda (ok _err) (setq resolve ok))
+                    (lambda () (setq cleaned t)))))
+        (setq now 102.0)
+        (funcall resolve "early")
+        (setq now 106.0)
+        (should (equal (funcall poll) '("early")))
+        (should-not cleaned)))))
+
 (provide 'romacs-mcp-deferred-tests)
 ;;; romacs-mcp-deferred-tests.el ends here
