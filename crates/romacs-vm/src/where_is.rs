@@ -219,43 +219,32 @@ fn embedded(cx: &Leaf<'_>, element: Value) -> Option<Value> {
         _ => keymap_noload(cx, element).filter(|map| map.tag() == 3),
     }
 }
-/// The keymaps MAP's list leads into without an event, onto MAPS: those
-/// embedded in it and the one it inherits from. Its head is an element too:
-/// the symbol `keymap` may itself name a keymap (`Cursor::outer`).
-fn inherited(cx: &mut Leaf<'_>, steps: &mut Steps, map: Value, maps: &mut Vec<Value>) -> Faulty<()> {
-    let Some((head, mut tail)) = cx.pair(map) else { return Ok(()) };
-    maps.extend(embedded(cx, head));
-    let mut chain = Chain::new(tail);
-    while let Some((element, rest)) = cx.pair(tail) {
-        if cx.map_is_head(element) { break; }
-        cx.map_step(steps)?;
-        chain.advance(rest).map_err(|_| circular())?;
-        maps.extend(embedded(cx, element));
-        tail = rest;
-    }
-    maps.extend(embedded(cx, tail));
-    Ok(())
-}
 fn circular() -> Fault {
     Fault::Error("circular keymap".into())
 }
 /// Signal unless a walk of MAP ends: its list may not lead back into itself,
-/// as a prefix may. MET has the keymaps looked at, true while what one leads
-/// into is.
+/// as a prefix may. A cons leads into the rest of its list, be it a tail that
+/// keymaps share or the keymap this one inherits from, and into a keymap it
+/// embeds; its head is an element too, as the symbol `keymap` may itself name
+/// a keymap (`Cursor::outer`). MET has each cons looked at, once in all: true
+/// while what it leads into is, and false when a walk from it is known to end.
 fn check_ends(cx: &mut Leaf<'_>, steps: &mut Steps, met: &mut HashMap<u64, bool>, map: Value) -> Faulty<()> {
-    let (mut pending, mut next) = (vec![(map, false)], Vec::new());
-    while let Some((map, done)) = pending.pop() {
+    let mut pending = vec![(map, false)];
+    while let Some((cons, done)) = pending.pop() {
         cx.map_step(steps)?;
-        if done { met.insert(map.0, false); continue; }
-        match met.get(&map.0) {
+        let Some((element, rest)) = cx.pair(cons) else { continue };
+        if done { met.insert(cons.0, false); continue; }
+        match met.get(&cons.0) {
             Some(true) => return Err(circular()),
             Some(false) => continue,
             None => {}
         }
-        met.insert(map.0, true);
-        pending.push((map, true));
-        inherited(cx, steps, map, &mut next)?;
-        pending.extend(next.drain(..).map(|map| (map, false)));
+        met.insert(cons.0, true);
+        pending.push((cons, true));
+        // The element is looked at first: one that leads back ends the check
+        // before a long rest is read.
+        let rest = if cx.pair(rest).is_some() { Some(rest) } else { embedded(cx, rest) };
+        pending.extend([rest, embedded(cx, element)].into_iter().flatten().map(|cons| (cons, false)));
     }
     Ok(())
 }

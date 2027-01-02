@@ -54,6 +54,9 @@ struct Reads {
     /// The keymaps, vectors, char-tables, menu items and symbols met, each
     /// read once however many refer to it.
     met: HashSet<u64>,
+    /// The conses of the lists read, each of which ends: keymaps may share a
+    /// tail. Not in `met`, as one may be a menu item too.
+    spines: HashSet<u64>,
     /// The keymaps still to read.
     queue: Vec<Value>,
     steps: Steps,
@@ -93,11 +96,11 @@ impl Reads {
     fn keymap(&mut self, map: Value) {
         if self.met.insert(map.0) { self.queue.push(map); }
     }
-    /// The list MAP, to its end or to the keymap it inherits from, and then,
-    /// as it does end, its elements.
+    /// The list MAP, to its end, the keymap it inherits from or a tail read
+    /// before, and then, as it does end, its elements.
     fn spine(&mut self, cx: &mut Leaf<'_>, wrappers: Wrappers, map: Value) -> Read {
         let (mut tail, mut chain, first) = (map, Chain::new(map), self.cells.len());
-        while let Some((_, rest)) = cx.pair(tail) {
+        while let Some((_, rest)) = cx.pair(tail).filter(|_| !self.spines.contains(&tail.0)) {
             self.step(cx)?;
             chain.advance(rest).map_err(|_| Halt::Unkept)?;
             self.cells.push(tail);
@@ -106,6 +109,7 @@ impl Reads {
         }
         for cell in first..self.cells.len() {
             self.step(cx)?;
+            self.spines.insert(self.cells[cell].0);
             if let Some((element, _)) = cx.pair(self.cells[cell]) { self.element(cx, wrappers, element)?; }
         }
         self.definition(cx, tail)
@@ -413,5 +417,39 @@ mod tests {
         // 1,024 slots, and for the circle only those the index and the walk
         // have for a keymap.
         assert_eq!((reads.cells.len(), reading, refusing), (205, 5, 2));
+    }
+
+    /// A tail that keymaps share is read, watched and checked once: that of 200
+    /// in one list, each with a binding of its own before it or none, or each
+    /// in the one before. So it is when it leads back to the keymap all are in,
+    /// or the last of them does.
+    #[test]
+    fn a_shared_tail_is_read_once() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let command = vm.intern("c");
+        let costs = [
+            ("(setcdr root (cons (cons 'keymap tail) (cdr root)))", "(setcdr (nthcdr 1999 tail) root)"),
+            ("(setcdr root (cons (cons 'keymap (cons (cons i 'c) tail)) (cdr root)))", "(setcdr (nthcdr 1999 tail) root)"),
+            ("(setq root (cons 'keymap (cons root tail)))", "(setcdr first (cons root tail))"),
+        ].map(|(add, close)| {
+            let parts = vm.eval_source_raw(&format!("(let ((shared (lambda (circular)
+                                                       (let* ((tail (make-list 2000 (cons ?a 'c))) (first (list 'keymap)) (root first) (i 0))
+                                                         (while (< i 200) {add} (setq i (1+ i)))
+                                                         (if circular {close})
+                                                         root))))
+                                                 (vector (funcall shared nil) (funcall shared t)))")).unwrap();
+            let cx = &mut Leaf::new(&mut vm);
+            let [map, circle] = cx.vector_values(parts).ok().expect("a vector")[..] else { panic!("two parts") };
+            let [cells, of_circle] = [map, circle].map(|map| Reads::of(cx, map).ok().flatten().expect("what an index reads").cells.len());
+            let (found, refusing) = count(None, || candidates(cx, &[circle], command, false, true));
+            assert!(matches!(found, Err(Fault::Error(message)) if message == "circular keymap"));
+            let (ends, checking) = count(None, || check_ends(cx, &mut Steps::default(), &mut HashMap::default(), map));
+            assert!(ends.is_ok());
+            (cells, of_circle, refusing, checking)
+        });
+        // The tail has 2,000 conses and as many bindings, and each keymap two
+        // or three conses and bindings more; a poll for each 1,024 or so.
+        assert_eq!(costs, [(4401, 4401, 9, 4), (4801, 4801, 10, 5), (4401, 4402, 8, 4)]);
     }
 }
