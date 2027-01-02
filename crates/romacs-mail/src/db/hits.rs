@@ -87,11 +87,11 @@ fn newest_matching(fi: &FastIndex, conn: &Connection, expr: &Expr, clock: Clock,
     )?;
     let mut found = Vec::with_capacity(threads.len());
     for &thread in threads {
-        let msgs: Vec<(i64, String, String)> =
-            stmt.query_map([thread], |r| r.try_into())?.collect::<Result<_, _>>()?;
-        for (id, name, author) in msgs {
+        let mut rows = stmt.query([thread])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get(0)?;
             if scoped.matches(id)? {
-                found.push((thread, id, name, author, paths_of(conn, id)?));
+                found.push((thread, id, row.get(1)?, row.get(2)?, paths_of(conn, id)?));
                 break;
             }
         }
