@@ -177,14 +177,13 @@ fn string(cx; rest args) {
 }}
 
 defsubr! { name = "make-string", gnu = "alloc.c:make-string", effect = Pure,
-fn make_string(cx, length: Value, initial: Value; optional multibyte: Value) {
+fn make_string(cx, length: Value, initial: Value; optional _multibyte: Value) {
     // Bytes filled between two polls; a string of one part never polls.
     const PART: usize = 1 << 14;
     let count = length.index_value()
         .ok_or_else(|| Fault::Wrong("wholenump", length))?;
     let code = character(initial)?;
-    let multibyte = multibyte != Value::NIL || code >= 128;
-    let unit = encode_chars([code], multibyte);
+    let unit = encode_chars([code], true);
     let size = count.checked_mul(unit.len())
         .ok_or_else(|| Fault::Error("String overflow".into()))?;
     let mut bytes = if size <= crate::data::INLINE_BYTES { crate::data::StrBytes::new() } else {
@@ -211,7 +210,8 @@ fn make_string(cx, length: Value, initial: Value; optional multibyte: Value) {
             Ok(())
         })?;
     }
-    Ok(cx.make_string(bytes, multibyte))
+    let utf8 = count == 0 || char::from_u32(code).is_some();
+    Ok(cx.make_multibyte_string(bytes, count, utf8))
 }}
 
 defsubr! { name = "char-equal", gnu = "editfns.c:char-equal", effect = Settings,
@@ -308,8 +308,6 @@ mod tests {
         let value = vm.eval_source_raw(&format!("(prin1-to-string (condition-case e {source} (error e)))")).expect("evaluation");
         Leaf::new(&mut vm).string_text(value).unwrap_or_else(|_| panic!("printer string"))
     }
-    // GNU lane_emacs: ((2 6 1114112 4194303) (t nil) (nil t 255) (t t)).
-
     // GNU lane_emacs: ((ignore) (yank-handler (ignore))).
     #[test] fn review_fill_properties() {
         // GNU lane_emacs: (help-echo "tip" face bold); fill preserves plist ordering.
@@ -353,8 +351,48 @@ mod tests {
     #[test] fn str_case_fold_search() {
         assert_eq!(printed("(list (char-equal 65 97) (let ((case-fold-search nil)) (char-equal 65 97)))"), "(t nil)");
     }
-    #[test] fn str_make_string_kind() {
-        assert_eq!(printed("(list (multibyte-string-p (make-string 1 97)) (multibyte-string-p (make-string 1 97 t)) (aref (make-string 1 255) 0))"), "(nil t 255)");
+    #[test]
+    fn str_make_string_kind() {
+        let mut vm = Vm::new();
+        for (expr, expected) in [
+            ("(make-string 0 ?a)", "(t)"),
+            ("(make-string 3 ?a)", "(t 97 97 97)"),
+            ("(make-string 3 ?a nil)", "(t 97 97 97)"),
+            ("(make-string 3 ?a t)", "(t 97 97 97)"),
+            ("(make-string 3 255)", "(t 255 255 255)"),
+            ("(make-string 3 #x3fffff)", "(t 4194303 4194303 4194303)"),
+            ("(make-string 3 ?α)", "(t 945 945 945)"),
+            ("(string-to-unibyte (make-string 3 0))", "(nil 0 0 0)"),
+        ] {
+            let form = format!("(let ((s {expr})) (cons (multibyte-string-p s) (append s nil)))");
+            let actual = vm.eval_source(&form).unwrap().display().unwrap();
+            assert_eq!(actual, expected, "{expr}");
+        }
+        for (expr, expected) in [
+            ("(make-string 0 #x3fffff)", ""),
+            ("(make-string 0 #xd800)", ""),
+            ("(make-string 3 ?a)", "aaa"),
+            ("(make-string 3 255)", "ÿÿÿ"),
+            ("(make-string 3 ?α)", "ααα"),
+        ] {
+            let value = vm.eval_source_raw(expr).unwrap();
+            let data::Object::String(s) = vm.object(value).unwrap() else {
+                panic!("expected String for {expr}");
+            };
+            assert!(s.is_multibyte() && s.is_utf8(), "{expr}");
+            let text = Leaf::new(&mut vm).string_text(value);
+            assert!(text.is_ok_and(|s| s == expected), "{expr}");
+        }
+        for code in ["#xd800", "#x110000", "#x3fffff"] {
+            let value = vm
+                .eval_source_raw(&format!("(make-string 3 {code})"))
+                .unwrap();
+            let data::Object::RawString(s) = vm.object(value).unwrap() else {
+                panic!("expected RawString for {code}");
+            };
+            assert!(s.is_multibyte() && !s.is_utf8(), "{code}");
+            assert!(Leaf::new(&mut vm).string_text(value).is_err(), "{code}");
+        }
     }
     #[test] fn str_characterp_ignored_argument() {
         assert_eq!(printed("(list (characterp 256 t) (characterp 4194303 t))"), "(t t)");
@@ -541,14 +579,14 @@ mod widen_tests {
     #[test]
     fn string_to_multibyte_covers_ascii_raw_bytes_and_chunk_edges() {
         let mut vm = Vm::new();
-        let form = r#"(let* ((all (make-string 256 0))
+        let form = r#"(let* ((all (string-to-unibyte (make-string 256 0)))
                              (i 0)
                              (_ (while (< i 256) (aset all i i) (setq i (1+ i))))
                              (wide (string-to-multibyte all))
                              (short-raw (string-to-multibyte (unibyte-string ?a 128 191 192 255 ?z)))
                              (already (string-to-multibyte "abc"))
                              (chunk-ascii (string-to-multibyte (string-to-unibyte (make-string 20000 ?a))))
-                             (u20k (let ((u (make-string 20000 0))) (fillarray u 200) u))
+                             (u20k (let ((u (string-to-unibyte (make-string 20000 0)))) (fillarray u 200) u))
                              (chunk-raw (string-to-multibyte u20k))
                              (edge (string-to-multibyte (concat (string-to-unibyte (make-string 16384 ?x)) (unibyte-string 255)))))
                         (list

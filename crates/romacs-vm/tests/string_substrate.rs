@@ -58,7 +58,7 @@ fn p1a_fill() { assert_eq!(printed("(fillarray (unibyte-string 97 98) 955)"), "\
 /// the host as bytes, through each way it reads a result.
 #[test]
 fn a_binary_string_reaches_the_host_as_bytes() {
-    let form = "(let ((s (make-string 2 0))) (aset s 0 255) s)";
+    let form = "(let ((s (string-to-unibyte (make-string 2 0)))) (aset s 0 255) s)";
     let mut vm = Vm::new();
     assert_eq!(vm.eval_source(form).unwrap().bytes().unwrap(), [255, 0]);
     assert_eq!(vm.eval_source(form).unwrap().display().unwrap(), "#u8(255 0)");
