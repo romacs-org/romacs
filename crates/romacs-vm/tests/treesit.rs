@@ -1566,6 +1566,24 @@ fn root_is_a_parse(parser: &str) -> String {
           (with-temp-buffer (insert text) (treesit-node-string (treesit-parser-root-node (treesit-parser-create 'c))))))")
 }
 
+#[test]
+fn linecol_primitives_are_absent() {
+    use romacs_vm::world::arena;
+
+    let mut world = gnu_lisp(&[]);
+    assert!(!arena::serves_heap() || arena::mapped_image().is_some(), "restored from a world");
+    let mut fresh = Vm::new();
+    let probe = "(list (fboundp 'treesit--linecol-at) (fboundp 'treesit--linecol-cache-set) (fboundp 'treesit--linecol-cache))";
+    let bindings = [eval_display(&mut fresh, probe).unwrap(), eval_display(&mut world, probe).unwrap()];
+    assert_eq!(bindings, ["(nil nil nil)", "(nil nil nil)"]);
+
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/primitives.json"))).unwrap();
+    for row in manifest.as_array().unwrap() {
+        assert!(!matches!(row["name"].as_str(), Some("treesit--linecol-at" | "treesit--linecol-cache-set" | "treesit--linecol-cache")));
+    }
+}
+
 /// Romacs parses multibyte text only (VM2-TREESIT-RUNTIME): a buffer made
 /// unibyte has its parsers deleted, as `treesit-parser-delete` leaves them,
 /// and the nodes taken before go out of date. Nothing panics, a unibyte
@@ -1588,7 +1606,7 @@ fn a_buffer_made_unibyte_deletes_its_parsers() {
             (list (funcall ask (lambda () (treesit-parser-root-node parser))) \
                   (funcall ask (lambda () (treesit-node-start node))) \
                   (funcall ask (lambda () (treesit-parser-set-included-ranges other '((1 . 2))))) \
-                  (funcall ask (lambda () (treesit--linecol-at 1))) \
+                  (funcall ask (lambda () (treesit-parser-create 'c nil t))) \
                   (progn (set-buffer-multibyte t) (goto-char (point-max)) (insert \"int g;\\n\") \
                     (funcall ask (lambda () (treesit-parser-root-node parser)))) \
                   (treesit-parser-list) \
