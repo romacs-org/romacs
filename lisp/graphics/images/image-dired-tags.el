@@ -83,9 +83,10 @@ Signal error if there are problems creating it."
       (pcase kind
         ('comment (setq comment (unless (string-empty-p value) value)))
         ('remove (setq tags (remove value tags)))
-        ('add (dolist (tag (split-string value ";" t))
-                (unless (member tag tags)
-                  (setq tags (append tags (list tag))))))))
+        ('add (unless (member value tags)
+                (setq tags (append tags (list value)))))))
+    (when (and (not comment) tags (string-prefix-p "comment:" (car tags)))
+      (user-error "Remove tag %S first or it would become the comment" (car tags)))
     (and (or comment tags) (cons comment tags))))
 
 (defun image-dired--insert-record (file record)
@@ -99,18 +100,36 @@ Signal error if there are problems creating it."
 (defun image-dired--pending-edits (changes)
   "Validate CHANGES before opening the database and group edits by filename."
   (let ((pending (make-hash-table :test #'equal)))
-    (pcase-dolist (`(,file . ,edit) changes)
+    (pcase-dolist (`(,file ,kind ,value) changes)
       (when (string-match-p "[;\n]" file)
         (user-error "Image-Dired cannot store filenames containing semicolons or newlines: %S" file))
-      (push edit (gethash file pending)))
+      (when (and (eq kind 'comment) (string-match-p "[;\n]" value))
+        (user-error "Image-Dired comments cannot contain semicolons or newlines"))
+      (if (eq kind 'add)
+          (dolist (tag (split-string value ";" t))
+            (when (or (string-prefix-p "comment:" tag) (string-search "\n" tag))
+              (user-error "Image-Dired tags cannot start with `comment:' or contain newlines: %S" tag))
+            (push (list 'add tag) (gethash file pending)))
+        (push (list kind value) (gethash file pending))))
     pending))
+
+(defun image-dired--save-metadata ()
+  "Save the current database buffer once, creating a private file if needed."
+  (setq buffer-file-name image-dired-tags-db-file)
+  (if (file-exists-p buffer-file-name)
+      (save-buffer)
+    (let ((dir (file-name-directory (expand-file-name buffer-file-name))))
+      (unless (file-directory-p dir)
+        (with-file-modes #o700 (make-directory dir t))))
+    (with-file-modes #o600 (save-buffer))))
 
 (defun image-dired--metadata (&optional changes)
   "Read the database once into a table of FILE to (COMMENT . TAGS).
-Apply CHANGES, a list of (FILE KIND VALUE), saving changed rows together."
+Apply CHANGES, a list of (FILE KIND VALUE), saving changed rows together.
+An absent database stays absent until there is a record to save."
   (let ((pending (image-dired--pending-edits changes))
         (index (make-hash-table :test #'equal)))
-    (image-dired-sane-db-file)
+    (require 'image-dired)
     (image-dired--with-db-file
       (setq-local case-fold-search nil)
       (set-buffer-modified-p nil)
@@ -133,9 +152,7 @@ Apply CHANGES, a list of (FILE KIND VALUE), saving changed rows together."
             (when-let* ((record (image-dired--change-record nil edits)))
               (puthash file record index)
               (image-dired--insert-record file record)))))
-      (when (buffer-modified-p)
-        (setq buffer-file-name image-dired-tags-db-file)
-        (save-buffer))
+      (when (buffer-modified-p) (image-dired--save-metadata))
       index)))
 
 (defun image-dired-write-tags (file-tags)
@@ -239,7 +256,7 @@ Optionally use old comment from FILE as initial value."
           text (propertize "\n" 'read-only t)))
 
 (defun image-dired-edit--insert-file (file record)
-  "Insert FILE's thumbnail, when made, its name, and its comment and tags."
+  "Insert FILE's thumbnail if available, its name, and the comment and tags from RECORD."
   (let ((start (point)) (thumbnail (image-dired-thumb-name file)))
     (when (and (display-images-p) (file-exists-p thumbnail))
       (insert-image (create-image thumbnail))
