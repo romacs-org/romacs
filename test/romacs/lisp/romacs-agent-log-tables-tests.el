@@ -450,12 +450,12 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
                             (romacs-agent-log-tables--grid (funcall table "late-grid")
                                                            (romacs-agent-log-fit-width))))))
           (should (equal (cdr (romacs-agent-log-tables-tests--grid-near "idle-grid")) idle))
-          (while romacs-agent-log-fit--next (romacs-agent-log-tables-tests--idle))
+          (while romacs-fit--pieces-next (romacs-agent-log-tables-tests--idle))
           (should (equal (cdr (romacs-agent-log-tables-tests--grid-near "idle-grid"))
                          (substring-no-properties
                           (romacs-agent-log-tables--grid (funcall table "idle-grid")
                                                          (romacs-agent-log-fit-width)))))
-          (should-not (memq #'romacs-agent-log-fit--before-redisplay pre-redisplay-functions)))))))
+          (should-not (memq #'romacs-fit--pieces-before-redisplay pre-redisplay-functions)))))))
 
 (ert-deftest romacs-agent-log-tables-unchanged-window-size-does-not-walk-again ()
   (romacs-agent-log-tables-tests--with 25
@@ -475,8 +475,8 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (should (zerop visits))))))
 
 (defun romacs-agent-log-tables-tests--idle ()
-  (cancel-timer romacs-agent-log-fit--timer)
-  (romacs-agent-log-fit--slice (current-buffer)))
+  (cancel-timer romacs-fit--pieces-timer)
+  (romacs-fit--pieces-slice (current-buffer)))
 
 (ert-deftest romacs-agent-log-tables-idle-yields-and-cancels ()
   (romacs-agent-log-tables-tests--with 80
@@ -487,19 +487,19 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (goto-char (point-min))
     (setq width 38)
     (romacs-agent-log-fit)
-    (let ((position (marker-position romacs-agent-log-fit--next)))
+    (let ((position (marker-position romacs-fit--pieces-next)))
       (cl-letf (((symbol-function 'input-pending-p) (lambda (&rest _) t)))
         (romacs-agent-log-tables-tests--idle))
-      (should (= (marker-position romacs-agent-log-fit--next) position)))
-    (let ((first romacs-agent-log-fit--timer))
+      (should (= (marker-position romacs-fit--pieces-next) position)))
+    (let ((first romacs-fit--pieces-timer))
       (setq width 46)
       (romacs-agent-log-fit)
       (should-not (memq first timer-idle-list))
-      (should-not (eq first romacs-agent-log-fit--timer)))
+      (should-not (eq first romacs-fit--pieces-timer)))
     (set-window-buffer (selected-window) (get-buffer-create " *table idle control*"))
     (romacs-agent-log-tables-tests--idle)
-    (should-not romacs-agent-log-fit--next)
-    (should-not (memq #'romacs-agent-log-fit--before-redisplay pre-redisplay-functions))))
+    (should-not romacs-fit--pieces-next)
+    (should-not (memq #'romacs-fit--pieces-before-redisplay pre-redisplay-functions))))
 
 (ert-deftest romacs-agent-log-tables-idle-finishes-a-fitting-chat ()
   (romacs-agent-log-tables-tests--with 70
@@ -510,18 +510,18 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
                    (lambda (&rest args) (cl-incf draws) (apply grid args))))
           (setq width 80)
           (romacs-agent-log-fit)
-          (while romacs-agent-log-fit--next (romacs-agent-log-tables-tests--idle)))
+          (while romacs-fit--pieces-next (romacs-agent-log-tables-tests--idle)))
         (should (equal text (transcript)))
         (should (zerop draws))
-        (should-not (memq #'romacs-agent-log-fit--before-redisplay pre-redisplay-functions))))))
+        (should-not (memq #'romacs-fit--pieces-before-redisplay pre-redisplay-functions))))))
 
 (ert-deftest romacs-agent-log-tables-kill-clears-a-pending-timer ()
   (let ((chat (generate-new-buffer " *table refit pending*")) timer)
     (unwind-protect
         (with-current-buffer chat
           (romacs-agent-log-mode)
-          (romacs-agent-log-fit--schedule)
-          (setq timer romacs-agent-log-fit--timer)
+          (romacs-fit--pieces-schedule)
+          (setq timer romacs-fit--pieces-timer)
           (should (memq timer timer-idle-list)))
       (kill-buffer chat))
     (should-not (memq timer timer-idle-list))))
@@ -614,12 +614,12 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
                   (set-window-buffer (selected-window) chat)
                   (romacs-agent-log-fit)
                   (when drained
-                    (while romacs-agent-log-fit--next
+                    (while romacs-fit--pieces-next
                       (romacs-agent-log-tables-tests--idle)))
                   (set-window-buffer (selected-window) control)
                   (unless drained
                     (romacs-agent-log-tables-tests--idle)
-                    (should-not romacs-agent-log-fit--target))
+                    (should-not romacs-fit--pieces-target))
                   (if page
                       (romacs-agent-log--draw-above session nil (lambda () (reply source)))
                     (reply source))
@@ -647,22 +647,22 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (cdr (nth 1 prop))))
 (defun romacs-agent-log-tables-tests--drain ()
   (let ((left 40))
-    (while (and romacs-agent-log-fit--next (> left 0))
+    (while (and romacs-fit--pieces-next (> left 0))
       (setq left (1- left))
-      (timer-event-handler romacs-agent-log-fit--timer))
-    (should-not romacs-agent-log-fit--next)))
+      (timer-event-handler romacs-fit--pieces-timer))
+    (should-not romacs-fit--pieces-next)))
 (ert-deftest romacs-agent-log-tables-tests--mode-change ()
   (romacs-agent-log-tables-tests--with 110
     (ignore #'transcript)
     (reply (romacs-agent-log-tables-tests--source "mode-grid"))
     (setq width 47)
     (romacs-agent-log-fit)
-    (let ((timer romacs-agent-log-fit--timer)
-          (cursor romacs-agent-log-fit--next))
+    (let ((timer romacs-fit--pieces-timer)
+          (cursor romacs-fit--pieces-next))
       (fundamental-mode)
       (message "mode=%S queue=%S cursor=%S hook=%S" major-mode
                (and (memq timer timer-idle-list) t) (marker-position cursor)
-               (memq #'romacs-agent-log-fit--before-redisplay pre-redisplay-functions))
+               (memq #'romacs-fit--pieces-before-redisplay pre-redisplay-functions))
       (unwind-protect
           (progn
             (should-not (memq timer timer-idle-list))
@@ -694,7 +694,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (run-hook-with-args 'window-size-change-functions win)
         (should injected)
         (message "quit=%S state=%S target=%S next=%S" caught (romacs-agent-log-tables-tests--state "quit-grid")
-                 romacs-agent-log-fit--target romacs-agent-log-fit--next)
+                 romacs-fit--pieces-target romacs-fit--pieces-next)
         (should (= (romacs-agent-log-tables-tests--state "quit-grid") (romacs-agent-log-fit-width)))))))
 (defun romacs-agent-log-tables-tests--quit-in-replacement (held)
   "Quit as a table's text is replaced; when HELD, with point in it, once the
@@ -732,10 +732,10 @@ old text is deleted."
         (set-window-margins win 7 7)
         (romacs--run-window-change-functions)
         (let ((limit 20))
-          (while (and (> limit 0) (bound-and-true-p romacs-agent-log-fit--next))
+          (while (and (> limit 0) (bound-and-true-p romacs-fit--pieces-next))
             (setq limit (1- limit))
-            (timer-event-handler romacs-agent-log-fit--timer))
-          (should-not (bound-and-true-p romacs-agent-log-fit--next)))
+            (timer-event-handler romacs-fit--pieces-timer))
+          (should-not (bound-and-true-p romacs-fit--pieces-next)))
         (let* ((after (filter-buffer-substring (progn (romacs-agent-log-test-unfold) (point)) romacs-agent-log--end))
                (copies (count-matches "quit-copy" (point-min) romacs-agent-log--end)))
           (message "before chars=%S after=%S transcript copies=%S" (length before) (length after) copies)
@@ -784,15 +784,15 @@ old text is deleted."
             (romacs--run-window-change-functions)
             (dolist (chat (list outer inner))
               (with-current-buffer chat
-                (while romacs-agent-log-fit--next
-                  (timer-event-handler romacs-agent-log-fit--timer))))
+                (while romacs-fit--pieces-next
+                  (timer-event-handler romacs-fit--pieces-timer))))
             (romacs-agent-log--draw-above session nil (lambda () (romacs-agent-log-tables-tests--nested-reply session "outer-page")))
             (with-current-buffer inner
               (let* ((inner-width (romacs-agent-log-fit-width))
                      (page (car (romacs-agent-log-tables-tests--grid-near "inner-page")))
                      (get-width (lambda (pos) (cdr (nth 1 (get-text-property pos 'romacs-agent-log-table))))))
-                (while romacs-agent-log-fit--next
-                  (timer-event-handler romacs-agent-log-fit--timer))
+                (while romacs-fit--pieces-next
+                  (timer-event-handler romacs-fit--pieces-timer))
                 (message "inner=%S page=%S incoming=%S" inner-width
                          (funcall get-width page)
                          (funcall get-width (car (romacs-agent-log-tables-tests--grid-near "incoming"))))
