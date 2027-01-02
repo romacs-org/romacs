@@ -54,7 +54,7 @@
   (pcase-dolist (`(,mailrc ,definition ,stored) mail-address-list-tests--cases)
     (ert-info ((format "%S, mailrc %S" definition mailrc))
       (should (equal (mail-address-list-tests--alias definition mailrc) stored))
-      (should (equal (or (mail-address-list-tests--abbrev definition mailrc) "") stored)))))
+      (should (equal (mail-address-list-tests--abbrev definition mailrc) stored)))))
 
 (ert-deftest mail-address-list-separator-is-for-abbrevs ()
   (let ((mail-alias-separator-string ",\n    "))

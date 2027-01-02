@@ -79,10 +79,38 @@ ANSWER is called with each question, and returns the reply."
   (project-list-tests--call
    '("gone1" "live1" "gone2" "gone3" "live2" "gone4") #'ignore
    (lambda ()
-     (project-forget-zombie-projects)
+     (should-not (project-forget-zombie-projects))
      (project-list-tests--should-hold '("live1" "live2") 1)
-     (project-forget-zombie-projects)
+     (should-not (project-forget-zombie-projects))
      (project-list-tests--should-hold '("live1" "live2") 1))))
+
+(ert-deftest project-list-first-read-and-command-save-once ()
+  "A command that reads the list prunes it and forgets its own in one save."
+  (let ((first
+         (lambda (root) (string-match-p "gone1\\|far1" root))))
+    (dolist (command (list #'project-forget-zombie-projects
+                           (lambda ()
+                             (cl-letf (((symbol-function 'completing-read)
+                                        (lambda (&rest _) "chosen")))
+                               (should (equal "chosen" (project-prompt-project-dir)))))))
+      (project-list-tests--call
+       '("gone1" "far1" "gone2" "live1") #'ignore
+       (lambda ()
+         (let ((project-prune-zombie-projects
+                `((list-first-read . ,first)
+                  (prompt . always) (list-write . always))))
+           (setq project--list 'unset)
+           (funcall command)
+           (project-list-tests--should-hold '("far1" "live1") 1)
+           (should (= 1 (length project-list-tests--asked)))))))
+    (project-list-tests--call
+     '("gone1" "live1" "live2") #'ignore
+     (lambda ()
+       (let ((project-prune-zombie-projects
+              `((list-first-read . ,first))))
+         (setq project--list 'unset)
+         (should (= 1 (project-forget-projects-under (expand-file-name "live1") t)))
+         (project-list-tests--should-hold '("live2") 1))))))
 
 (ert-deftest project-list-write-prunes-once ()
   "Saving drops what the user says to, asks once for each, and saves once."
@@ -108,17 +136,22 @@ ANSWER is called with each question, and returns the reply."
        (should (= 2 (length project-list-tests--asked)))))))
 
 (ert-deftest project-list-keeps-what-is-remembered-meanwhile ()
-  "Another turn can remember projects while this one checks or asks."
+  "Another turn can remember projects while this one checks or asks.
+Pruning for the save looks at neither these nor what was checked."
   (project-list-tests--call
    '("live1" "gone1" "far1")
    (lambda (_)
-     (project--remember-dir (project-list-tests--root "far1"))
-     (project--remember-dir (project-list-tests--root "live2"))
+     (project--remember-dir (project-list-tests--root "far1") t)
+     (project--remember-dir (project-list-tests--root "gone2") t)
      t)
    (lambda ()
-     (project-forget-zombie-projects)
-     ;; Two writes remembered, and one forgot gone1.
-     (project-list-tests--should-hold '("live2" "far1" "live1") 3))))
+     (let* (looked
+            (project-prune-zombie-projects
+             `((list-write . ,(lambda (root) (push root looked) t)))))
+       (project-forget-zombie-projects)
+       (should-not looked)
+       (project-list-tests--should-hold '("gone2" "far1" "live1") 1)
+       (should (= 1 (length project-list-tests--asked)))))))
 
 (ert-deftest project-list-quit-forgets-nothing ()
   (project-list-tests--call
