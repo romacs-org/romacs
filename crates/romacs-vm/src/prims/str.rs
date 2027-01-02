@@ -210,7 +210,8 @@ fn make_string(cx, length: Value, initial: Value; optional _multibyte: Value) {
             Ok(())
         })?;
     }
-    Ok(cx.make_multibyte_string(bytes, count, char::from_u32(code).is_some()))
+    let utf8 = count == 0 || char::from_u32(code).is_some();
+    Ok(cx.make_multibyte_string(bytes, count, utf8))
 }}
 
 defsubr! { name = "char-equal", gnu = "editfns.c:char-equal", effect = Settings,
@@ -352,20 +353,30 @@ mod tests {
     }
     #[test]
     fn str_make_string_kind() {
-        let form = "(mapcar (lambda (s) (cons (multibyte-string-p s) (append s nil)))
-                            (list (make-string 0 ?a)
-                                  (make-string 3 ?a)
-                                  (make-string 3 ?a nil)
-                                  (make-string 3 ?a t)
-                                  (make-string 3 255)
-                                  (make-string 3 #x3fffff)
-                                  (make-string 3 ?α)
-                                  (string-to-unibyte (make-string 3 0))))";
-        assert_eq!(
-            printed(form),
-            "((t) (t 97 97 97) (t 97 97 97) (t 97 97 97) (t 255 255 255) \
-             (t 4194303 4194303 4194303) (t 945 945 945) (nil 0 0 0))"
-        );
+        let mut vm = Vm::new();
+        for (expr, expected) in [
+            ("(make-string 0 ?a)", "(t)"),
+            ("(make-string 3 ?a)", "(t 97 97 97)"),
+            ("(make-string 3 ?a nil)", "(t 97 97 97)"),
+            ("(make-string 3 ?a t)", "(t 97 97 97)"),
+            ("(make-string 3 255)", "(t 255 255 255)"),
+            ("(make-string 3 #x3fffff)", "(t 4194303 4194303 4194303)"),
+            ("(make-string 3 ?α)", "(t 945 945 945)"),
+            ("(string-to-unibyte (make-string 3 0))", "(nil 0 0 0)"),
+        ] {
+            let form = format!("(let ((s {expr})) (cons (multibyte-string-p s) (append s nil)))");
+            let actual = vm.eval_source(&form).unwrap().display().unwrap();
+            assert_eq!(actual, expected, "{expr}");
+        }
+        for expr in ["(make-string 0 #x3fffff)", "(make-string 0 #xd800)"] {
+            let value = vm.eval_source_raw(expr).unwrap();
+            let leaf = Leaf::new(&mut vm);
+            assert!(matches!(leaf.string_shape(value), Ok((0, true))), "{expr}");
+            assert!(
+                leaf.string_text(value).is_ok_and(|s| s.is_empty()),
+                "{expr}"
+            );
+        }
     }
     #[test] fn str_characterp_ignored_argument() {
         assert_eq!(printed("(list (characterp 256 t) (characterp 4194303 t))"), "(t t)");
