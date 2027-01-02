@@ -442,18 +442,27 @@ impl Vm {
     }
 
     /// Wanted pixels and, when clipped, the buffer byte starting the last screen.
-    fn mini_fit(&mut self, mini: Value, buffer: Value, text: &str, width: u32, most: u32, adhoc: bool) -> Result<(u32, Option<usize>)> {
+    fn mini_fit(
+        &mut self,
+        mini: Value,
+        buffer: Value,
+        spliced: Option<Spliced>,
+        most: u32,
+        adhoc: bool,
+    ) -> Result<(u32, Option<usize>)> {
         let table = self.display_faces_for(mini, buffer)?;
         let [row, column] = self.default_cell(&table);
-        let all = 0..text.len();
+        let end = self.shown_text(buffer)?.len_bytes();
+        let all = 0..end;
         let accessible = self.shown_text(buffer)?.accessible();
         let whole = (accessible.start.0..accessible.end.0) == all;
-        let mut strings = self.splice_overlay_strings(mini, buffer, text)?;
+        let octets = spliced.is_none();
+        let mut strings = spliced.unwrap_or_default();
         let hidden = whole && !self.char_property_absent(buffer, crate::properties::Key::INVISIBLE.symbol(), all.clone());
         // The layout host sees accessible text only. Narrowed buffers are sized whole.
-        let measure = whole && self.ui.has_layout() && strings.needs_layout();
-        if hidden || measure {
-            let mut shown = self.window_text_for_query(mini, all, None, None)?;
+        let measure = self.ui.has_layout() && (octets || whole && strings.needs_layout());
+        if octets || hidden || measure {
+            let mut shown = self.window_text_kept(mini, 0, whole.then_some(all), true, None)?;
             if measure {
                 if !shown.has_segments() && strings.has_strings() {
                     shown.segments = self.apply_mini_strings(mini, &mut shown, strings)?;
@@ -473,9 +482,11 @@ impl Vm {
                 strings.segments = segments;
             }
         }
+        let width = self.window(mini)?.width;
         let starts = self.mini_row_starts(mini, buffer, (width, column), &strings.text)?;
         let capacity = (most / row).max(1) as usize;
-        let start = (adhoc && starts.len() > capacity).then(|| buffer_of(&strings.segments, starts[starts.len() - capacity], text.len()));
+        let start = (adhoc && starts.len() > capacity)
+            .then(|| buffer_of(&strings.segments, starts[starts.len() - capacity], end));
         let lines = u32::try_from(starts.len().min(capacity)).unwrap_or(u32::MAX);
         Ok((lines.saturating_mul(row), start))
     }
@@ -533,20 +544,27 @@ impl Vm {
         let mode = value(self, crate::known::Known::ResizeMiniWindows)?;
         if value(self, crate::known::Known::InhibitRedisplay)? != Value::NIL { return Ok(false); }
         let adhoc = value(self, crate::known::Known::AdhocScrollInResizeMiniWindows)? != Value::NIL;
-        let (buffer, marker, width) = { let w = self.window(mini)?; (w.buffer, w.start, w.width) };
-        let Ok(b) = self.shown_text(buffer) else { return Err("text buffer required".into()) };
+        let (buffer, marker) = (self.window(mini)?.buffer, self.window(mini)?.start);
+        self.mirror_shown(buffer)?;
+        let b = self.shown_text(buffer)?;
         if adhoc {
             let begv = b.char_of_byte(b.accessible().start)?.position();
             self.set_window_start_if_moved(marker, buffer, begv)?;
         }
         if mode == Value::NIL || mode == Value::UNBOUND { return Ok(false); }
-        // A placeholder counts the columns of the character it stands for.
         let b = self.shown_text(buffer)?;
         let empty = b.accessible().is_empty();
-        let range = coordinates::ByteOffset(0)..coordinates::ByteOffset(b.len_bytes());
-        let text = b.slice_standing_in(range, &crate::text::COLUMN_STAND_INS)?.into_owned();
+        let spliced = if self.shows_octets(buffer, &(0..b.len_bytes())) {
+            None
+        } else {
+            let range = coordinates::ByteOffset(0)..coordinates::ByteOffset(b.len_bytes());
+            let text = b
+                .slice_standing_in(range, &crate::text::COLUMN_STAND_INS)?
+                .into_owned();
+            Some(self.splice_overlay_strings(mini, buffer, &text)?)
+        };
         let most = self.most_mini_height(root)?;
-        let (wanted, start) = self.mini_fit(mini, buffer, &text, width, most, adhoc)?;
+        let (wanted, start) = self.mini_fit(mini, buffer, spliced, most, adhoc)?;
         if let Some(byte) = start {
             let Ok(b) = self.shown_text(buffer) else { return Err("text buffer required".into()) };
             let start = b.char_of_byte(coordinates::ByteOffset(byte))?.position();

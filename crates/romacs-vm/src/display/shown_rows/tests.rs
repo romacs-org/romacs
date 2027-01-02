@@ -157,3 +157,27 @@ fn cursor_property_on_overlay_string_wins_over_replaces_in_vm() {
     assert_eq!(with_runs, no_runs);
     assert_eq!(with_runs.point_byte, 2, "cursor lands on `<` (display byte 2), not `XX` (byte 3)");
 }
+
+#[test]
+fn unibyte_ascii_span_keeps_identity_and_escape_glyphs_share_one_origin() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 280, 20, 10).unwrap();
+    vm.eval_source("(set-buffer-multibyte nil) (insert (unibyte-string 65 233 66))")
+        .unwrap();
+    let window = vm.selected_window_value().unwrap();
+    let ascii = vm.window_text_for_query(window, 0..1, None, None).unwrap();
+    assert!(!ascii.has_segments());
+    let buffer = vm.window(window).unwrap().buffer;
+    let text = vm.shown_text(buffer).unwrap();
+    let end = text.len_bytes();
+    let last = text.char_start_before(end);
+    let shown = vm
+        .window_text_for_query(window, 0..end, None, None)
+        .unwrap();
+    assert_eq!(shown.text.utf8, "A\\351B");
+    assert_eq!(shown.display_byte(last), 5);
+    for glyph in 1..5 {
+        assert_eq!(shown.buffer_byte(glyph), 1);
+    }
+    assert_eq!(shown.buffer_byte(5), last);
+}

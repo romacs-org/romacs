@@ -439,11 +439,6 @@ impl Vm {
         let (mut question, rows, region, mini) = self.question(window, height, span, at, query)?;
         let buffer = self.window(window)?.buffer;
         let width = match query { Width(w) | QuerySize::Check(_, w) => w, _ => None };
-        // Where the window shows more than its buffer's characters, it
-        // publishes the elements GNU's iterator delivers; where the iterator
-        // refuses them, the characters. A
-        // walk is kept only while its window is converted (`keep_walk`):
-        // a question outside that keys none.
         // The layout host first certifies the plain text it can show.
         // Testing the original span for display elements would scan
         // every byte of a long line, even outside the viewport.
@@ -590,10 +585,12 @@ impl Vm {
         }
         Ok(())
     }
-    /// Whether BUFFER's bytes SHOWN have a `display' or `invisible'
-    /// property of their own, maybe through a category.
+    /// Escaped octets and text properties that require elements even in the mini-window.
     fn text_shows_elements(&mut self, buffer: Value, shown: &std::ops::Range<usize>) -> bool {
         use crate::known::Known;
+        if self.shows_octets(buffer, shown) {
+            return true;
+        }
         let names = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k));
         let Ok(b) = self.shown_text(buffer) else { return false };
         if b.store().props_is_empty() { return false; }

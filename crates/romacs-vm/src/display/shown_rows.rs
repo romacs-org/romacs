@@ -26,6 +26,7 @@
 //! as their width depends on point).
 mod coverage;
 mod marks;
+mod octets;
 use crate::terminal::binding::TerminalBinding;
 use coverage::Input;
 pub(super) use coverage::Screen;
@@ -104,6 +105,7 @@ pub(super) struct Walk {
 /// What one question asks of a window's text: the buffer bytes SHOWN,
 /// where its display starts (`START_BYTE`, START) and point (`POINT_BYTE`,
 /// POINT), and whether SHOWN reaches ZV.
+#[derive(Clone)]
 pub(super) struct Question {
     pub shown: std::ops::Range<usize>,
     pub start_byte: usize,
@@ -333,6 +335,9 @@ impl Vm {
             }
         };
         let region_face = self.known_symbol(crate::known::Known::Region);
+        if elements.is_none() && self.shows_octets(buffer, &shown) {
+            return Err("unibyte escapes require display elements".into());
+        }
         let mut sources = ElementFaces::new(self, window, buffer, shown.clone())?;
         match highlight {
             Highlight::None => {}

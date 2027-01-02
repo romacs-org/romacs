@@ -164,13 +164,15 @@ impl TextBody {
         }
         cursor.char_before_byte(text, at).map_or(0, |(_, w)| at - w)
     }
+    /// The stored character and its source width, before display expansion.
+    pub(crate) fn code_and_width(&self, at: usize) -> Option<(u32, usize)> {
+        self.cursor.borrow_mut().char_at_byte(self.store.text(), at)
+    }
+
     /// GNU byte width of the character starting at AT; 0 at/past EOF.
     #[inline]
     pub(crate) fn char_width_at(&self, at: usize) -> usize {
-        self.cursor
-            .borrow_mut()
-            .char_at_byte(self.store.text(), at)
-            .map_or(0, |(_, w)| w)
+        self.code_and_width(at).map_or(0, |(_, w)| w)
     }
     /// End byte of the character at AT (AT itself at/past EOF).
     #[inline]
@@ -443,9 +445,7 @@ impl TextBody {
             return Ok(None);
         }
         let (code, _) = self
-            .cursor
-            .borrow_mut()
-            .char_at_byte(self.store.text(), b.0)
+            .code_and_width(b.0)
             .ok_or_else(|| "index out of range".to_owned())?;
         Ok(Some(i64::from(code)))
     }

@@ -220,6 +220,7 @@ impl Leaf<'_> {
             for c in codes {
                 if steps.tick() { poll(self)?; }
                 if (0x20..0x7f).contains(&c) || c == 0x0a || c == 0x09 { continue; }
+                let c = super::display_code(c, text.is_multibyte());
                 let category = char::from_u32(c).map(get_general_category);
                 let nobreak = look.nobreak != NoBreak::Literal
                     && (category == Some(Category::SpaceSeparator) || matches!(c, 0xad | 0x2010 | 0x2011));
