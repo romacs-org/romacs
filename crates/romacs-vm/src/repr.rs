@@ -264,6 +264,14 @@ impl Value {
     pub(crate) fn integer_value(self) -> Option<i64> {
         self.tag_is(1).then_some(self.0.cast_signed() >> 2)
     }
+    /// The number of a fixnum from 0 up to END, for a loop that asks it of
+    /// each character: turned to the top bits, the tag makes any other value
+    /// a larger number, so one comparison decides.
+    #[inline]
+    pub(crate) fn fixnum_below(self, end: u32) -> Option<u32> {
+        let n = self.0.wrapping_sub(1).rotate_right(2);
+        (n < u64::from(end)).then(|| low_word(n))
+    }
     #[inline]
     pub(crate) fn index_value(self) -> Option<usize> {
         self.integer_value()?.try_into().ok()
@@ -459,6 +467,20 @@ mod tests {
         assert_eq!(super::low_word(u64::MAX), u32::MAX);
         assert_eq!(super::low_word(0x0000_0001_0000_0000), 0);
         assert_eq!(super::low_word(0xffff_ffff_e0e0_4123), 0xe0e0_4123);
+    }
+
+    #[test]
+    fn fixnum_below_is_the_number_of_a_fixnum_in_range() {
+        for n in [Value::MIN_FIXNUM, -128, -1, 0, 1, 127, 128, 0x3f_ffff, 0x40_0000, 1 << 32, Value::MAX_FIXNUM] {
+            for end in [128, 0x40_0000] {
+                let expected = u32::try_from(n).ok().filter(|&n| n < end);
+                assert_eq!(Value::expect_fixnum(n).fixnum_below(end), expected, "{n} below {end}");
+            }
+        }
+        // Every other tag, with a payload that would be a small number.
+        for bits in (0..4096).filter(|bits| bits & 3 != 1) {
+            assert_eq!(Value(bits).fixnum_below(0x40_0000), None, "{bits:#x}");
+        }
     }
 
     #[test]

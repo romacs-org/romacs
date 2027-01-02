@@ -237,6 +237,7 @@ fn text_loops_quit_before_they_change_anything() {
     reaches("skip-chars-forward", text, "(list \"a\")", "(= (point) 1)");
     reaches("string-width", "(setq s (make-string 50000 ?a))", "(list s)", "t");
     reaches("upcase", "(setq s (make-string 50000 ?a))", "(list s)", "(string= s (make-string 50000 ?a))");
+    reaches("downcase", "(setq s (concat (make-string 50000 ?A) \"Λ\"))", "(list s)", "(= (length s) 50001)");
     reaches("capitalize", "(setq s (make-string 50000 ?a))", "(list s)", "(string= s (make-string 50000 ?a))");
     reaches("upcase-initials", "(setq s (make-string 50000 ?a))", "(list s)", "(string= s (make-string 50000 ?a))");
     reaches("subst-char-in-region", text, "(list 1 (point-max) ?a ?b)", "(string= (buffer-string) (make-string 50000 ?a))");
