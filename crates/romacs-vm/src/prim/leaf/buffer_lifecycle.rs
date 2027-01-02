@@ -1,5 +1,6 @@
 use super::{Fault, Known, Leaf, Value, data};
 use crate::prim::Out;
+use crate::buffer::BufferName;
 use crate::data::Object;
 
 impl Leaf<'_> {
@@ -24,7 +25,7 @@ impl Leaf<'_> {
         if self.lifecycle_buffer_p(arg) { return Ok((arg, false)); }
         let name = self.buffer_name_text(arg)?;
         if !create {
-            return self.vm.named_buffer(&name).map(|buffer| (buffer, false))
+            return self.vm.find_buffer(&name).map(|buffer| (buffer, false))
                 .ok_or_else(|| Fault::Error(format!("No buffer named {name}")));
         }
         let (buffer, created) = self.vm.get_or_make_buffer(name).map_err(|error| {
@@ -43,19 +44,18 @@ impl Leaf<'_> {
         self.vm.buffer_state_if(buffer)
     }
 
-    /// The model's name for the buffer name string VALUE.
-    pub fn buffer_name_text(&self, value: Value) -> std::result::Result<String, Fault> {
+    /// The buffer name the string VALUE spells.
+    pub(crate) fn buffer_name_text(&self, value: Value) -> std::result::Result<BufferName, Fault> {
         self.vm.buffer_name_text(value).ok_or_else(|| Fault::Wrong("stringp", value))
     }
-    pub(crate) fn first_buffer_suffix(&self, base: &crate::lstring::StrView<'_>) -> u64 {
-        let name = crate::buffer::buffer_name_from_view(base);
-        self.vm.buffer_suffixes.first_free(&name)
+    pub(crate) fn first_buffer_suffix(&self, base: &BufferName) -> u64 {
+        self.vm.buffer_suffixes.first_free(base.key())
     }
-    pub fn buffer_name_exists(&self, name: &str) -> bool {
-        (name == "*scratch*" && self.vm.scratch_unmade()) || self.vm.buffer_name_slot(name)
+    pub(crate) fn buffer_name_exists(&self, name: &BufferName) -> bool {
+        (name.is_scratch() && self.vm.scratch_unmade()) || self.vm.buffer_name_slot(name)
             .is_some_and(|slot| {
                 self.buffer_state(self.vm.var(slot))
-                    .is_some_and(|state| state.live && state.name.as_deref() == Some(name))
+                    .is_some_and(|state| state.live && state.name.as_ref() == Some(name))
             })
     }
     /// GNU concat2 retains NAME's text properties, not those of IGNORE.
@@ -95,8 +95,8 @@ impl Leaf<'_> {
     /// buffer primitive makes it.
     pub fn select_buffer(&mut self, buffer_or_name: Value) -> Out {
         let buffer = match self.vm.buffer_name_text(buffer_or_name) {
-            Some(name) if name == "*scratch*" => self.vm.create_named_buffer(&name, false).map_err(Fault::Error)?,
-            Some(name) => self.vm.named_buffer(&name).ok_or_else(|| Fault::Error(format!("no buffer named {name}")))?,
+            Some(name) if name.is_scratch() => self.vm.create_named_buffer(name, false).map_err(Fault::Error)?,
+            Some(name) => self.vm.find_buffer(&name).ok_or_else(|| Fault::Error(format!("no buffer named {name}")))?,
             None => buffer_or_name,
         };
         self.vm.require_live_buffer(buffer).map_err(Fault::Error)?;
@@ -201,7 +201,7 @@ impl Leaf<'_> {
     /// BUFFER, being a live buffer other than BUFFER whose name does not
     /// start with a space.
     pub fn other_buffer_candidate(&self, b: Value, buffer: Value) -> bool {
-        b != buffer && self.buffer_state(b).is_some_and(|s| s.live && !s.name.as_deref().is_some_and(|n| n.starts_with(' ')))
+        b != buffer && self.buffer_state(b).is_some_and(|s| s.live && !s.name.as_ref().is_some_and(BufferName::is_hidden))
     }
     /// `other-buffer`'s choice against BUFFER with no FRAME predicate
     /// (buffer.c `Fother_buffer`): of FRAME's list, then the buffer list, the
@@ -296,22 +296,15 @@ impl Leaf<'_> {
         self.vm.buffer_order.advance(walk)
     }
     /// The name of a live BUFFER, still in the buffer model.
-    pub(crate) fn live_buffer_name(&self, buffer: Value) -> Option<&str> {
-        self.buffer_state(buffer).filter(|state| state.live)?.name.as_deref()
+    pub(crate) fn live_buffer_name(&self, buffer: Value) -> Option<&BufferName> {
+        self.buffer_state(buffer).filter(|state| state.live)?.name.as_ref()
     }
     /// Materialize BUFFER's name after it has passed the completion filters.
     pub(crate) fn buffer_completion_name(&mut self, buffer: Value) -> Option<Value> {
-        let name = crate::buffer::buffer_name_object(self.live_buffer_name(buffer)?);
+        let name = self.live_buffer_name(buffer)?.object();
         Some(self.vm.allocate_object(name))
     }
-    /// EXCEPT in the model's name encoding, when it can equal a buffer name.
-    pub(crate) fn buffer_completion_exclusion(&self, except: Value) -> Option<String> {
-        let view = self.vm.str_view(except)?;
-        let name = crate::buffer::buffer_name_from_view(&view);
-        (name.chars().count() == view.chars && crate::buffer::buffer_name_bytes(&name).as_ref() == view.bytes)
-            .then_some(name)
-    }
-    pub(crate) fn rename_buffer_model(&mut self, buffer: Value, name: &str, string: Value) -> std::result::Result<(), Fault> {
+    pub(crate) fn rename_buffer_model(&mut self, buffer: Value, name: BufferName, string: Value) -> std::result::Result<(), Fault> {
         self.vm.rename_buffer_model(buffer, name, string).map_err(Fault::Error)
     }
     /// `buffer-name` of BUFFER (`Vm::buffer_name_of`).
@@ -337,13 +330,13 @@ impl Leaf<'_> {
     /// checks, BASE-BUFFER's, the buffer and, with CLONE, BASE's state.
     /// Returns the buffer and the base whose text it shares.
     pub(crate) fn indirect_buffer(&mut self, base: Value, name: Value, clone: bool, inhibit: bool) -> std::result::Result<(Value, Value), Fault> {
-        let text = self.string_text(name).map_err(|_| Fault::Wrong("stringp", name))?;
-        if self.vm.named_buffer(&text).is_some() || (text == "*scratch*" && self.vm.scratch_unmade()) {
+        let text = self.buffer_name_text(name)?;
+        if self.buffer_name_exists(&text) {
             return Err(Fault::Error(format!("Buffer name ‘{text}’ is in use")));
         }
         let found = self.lifecycle_get(base)?;
         if found == Value::NIL {
-            return Err(Fault::Error(format!("No such buffer: ‘{}’", self.string_text(base)?)));
+            return Err(Fault::Error(format!("No such buffer: ‘{}’", self.buffer_name_text(base)?)));
         }
         if !self.lifecycle_live_p(found) {
             return Err(Fault::Error("Base buffer has been killed".into()));
@@ -351,7 +344,7 @@ impl Leaf<'_> {
         if text.is_empty() {
             return Err(Fault::Error("Empty string for buffer name is not allowed".into()));
         }
-        let buffer = self.vm.make_indirect_buffer(found, &text, inhibit).map_err(Fault::Error)?;
+        let buffer = self.vm.make_indirect_buffer(found, text, inhibit).map_err(Fault::Error)?;
         let base = self.buffer_base(buffer);
         if clone {
             self.vm.clone_indirect_state(buffer, base).map_err(Fault::Error)?;

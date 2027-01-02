@@ -73,9 +73,9 @@ impl<'vm> Local<'vm> {
     pub fn typed_value(self) -> Result<serde_json::Value> {
         self.vm.typed_value(self.value)
     }
-    /// Borrow the contents of a unibyte string.
+    /// Borrow the contents of a unibyte string or ASCII text.
     /// # Errors
-    /// Rejects multibyte strings and non-string values.
+    /// Rejects non-ASCII multibyte strings and non-string values.
     pub fn bytes(self) -> Result<&'vm [u8]> {
         self.vm.bytes_value(self.value)
     }

@@ -15,7 +15,8 @@
 
 (declare-function romacs--write-region-bytes "write_bytes.rs" (start end filename &optional append visit lockname))
 (declare-function romacs--remote-read-file "remote.rs" (filename &optional offset max-bytes))
-(declare-function romacs--remote-read-file-text "remote.rs" (filename &optional offset max-bytes try-utf8))
+(declare-function romacs--insert-file-bytes "insert_file.rs" (bytes filename visit beg end replace))
+(declare-function romacs--insert-file-range "insert_file.rs" (visit beg end replace))
 (declare-function romacs--remote-write-file "remote.rs" (filename bytes &optional offset append atomic mode))
 (declare-function romacs--remote-read-dir "remote.rs" (filename &optional with-attrs id-format))
 (declare-function romacs--remote-stat "remote.rs" (filename &optional follow id-format))
@@ -31,43 +32,6 @@
 (declare-function romacs--remote-invalidate "remote.rs" (filename))
 (declare-function ls-lisp--insert-directory "ls-lisp" (file switches wildcard full-directory-p))
 
-(defun romacs-remote--auto-coding (filename contents)
-  "The coding system FILENAME or its CONTENTS name, nil when neither does.
-CONTENTS are bytes, or text that was UTF-8."
-  (when set-auto-coding-function
-    ;; It wants the first 1k and the last 3k of the bytes.
-    (let* ((size (length contents))
-           (sample (if (<= size 4096) contents
-                     (concat (substring contents 0 1024) (substring contents (- size 3072))))))
-      (with-temp-buffer
-        (set-buffer-multibyte nil)
-        (insert (if (multibyte-string-p sample) (encode-coding-string sample 'utf-8-unix) sample))
-        (goto-char (point-min))
-        (save-excursion (funcall set-auto-coding-function filename (buffer-size)))))))
-
-(declare-function romacs--decode-file-string "coding.rs" (string coding))
-
-(defun romacs-remote--decode (contents utf-8 coding)
-  "Return the decoded text of CONTENTS and the selected coding as a cons.
-With UTF-8, CONTENTS already holds UTF-8 text.  An undecided CODING
-still needs the original bytes for detection."
-  (let ((system (or coding 'undecided)))
-    (if (and utf-8 enable-multibyte-characters
-             (or (eq system 'utf-8-unix)
-                 (and (eq system 'utf-8)
-                      (not (string-search "\r" contents))
-                      (not (string-search "\0" contents)))))
-        (cons contents 'utf-8-unix)
-      (let ((bytes (if (multibyte-string-p contents)
-                       (encode-coding-string contents 'utf-8-unix)
-                     contents)))
-        (cond
-         ((or (eq system 'no-conversion) (not enable-multibyte-characters))
-          (cons bytes coding))
-         ((eq (coding-system-type system) 'undecided)
-          (cons (romacs--decode-file-string bytes system) last-coding-system-used))
-         (t (cons (decode-coding-string bytes system) last-coding-system-used)))))))
-
 (defun romacs-remote--visited-attributes (file)
   "Read fresh target attributes for FILE even when its link is cached."
   (romacs--remote-invalidate file)
@@ -79,69 +43,28 @@ still needs the original bytes for detection."
   (set-visited-file-modtime mtime)
   (set-buffer-modified-p nil))
 
-(defun romacs-remote--read-text (file offset max-bytes want-utf8 visit)
-  "Read FILE with `romacs--remote-read-file-text' for `insert-file-contents'.
-OFFSET, MAX-BYTES and WANT-UTF8 are for that primitive.  With VISIT, an
-empty buffer that visits nothing yet visits a file its host says is
-missing, before the error.  Any other keeps its state: it may hold edits."
+(defun romacs-remote--read-bytes (file offset max-bytes visit)
+  "Read FILE with `romacs--remote-read-file' for `insert-file-contents'.
+OFFSET and MAX-BYTES are for that primitive.  With VISIT, an empty buffer
+that visits nothing yet visits a file its host says is missing, before the
+error.  Any other keeps its state: it may hold edits."
   (condition-case err
-      (romacs--remote-read-file-text file offset max-bytes want-utf8)
+      (romacs--remote-read-file file offset max-bytes)
     (file-error
      (when (and visit (not buffer-file-name) (zerop (buffer-size))
                 (not (romacs-remote--visited-attributes file)))
        (romacs-remote--set-visited file -1))
      (signal (car err) (cdr err)))))
 
-(defun romacs-remote--replace-text (text)
-  "Make TEXT the accessible text, as `insert-file-contents' does with REPLACE.
-Only what lies between their common head and tail changes, so markers and
-overlays elsewhere stay.  That is linear, where a full comparison is not.
-Point inside the change keeps its relative place."
-  (let* ((old (buffer-substring-no-properties (point-min) (point-max)))
-         (same (compare-strings old nil nil text nil nil)))
-    (unless (eq same t)
-      (let* ((head (1- (abs same)))
-             (tail (string-common-suffix-length
-                    old text (- (min (length old) (length text)) head)))
-             (from (+ (point-min) head))
-             (to (- (point-max) tail))
-             (new (substring text head (- (length text) tail)))
-             (inside (and (< from (point)) (<= (point) to)
-                          (/ (* (- (point) from) (length new)) (- to from)))))
-        (replace-region-contents from to new 0)
-        (when inside (goto-char (+ from inside)))))))
-
 (defun romacs-remote--insert-file-contents (filename &optional visit beg end replace)
-  "Stream remote FILENAME directly into the current buffer without temp files."
+  "Insert remote FILENAME in the current buffer, without a local copy.
+The arguments are those of `insert-file-contents'."
   (barf-if-buffer-read-only)
   (let* ((expanded (expand-file-name filename))
-         (offset (or beg 0))
-         (max-bytes (and end (- end offset)))
-         (want-utf8 (and enable-multibyte-characters
-                         (memq coding-system-for-read '(nil utf-8 utf-8-unix undecided))))
-         (res (romacs-remote--read-text expanded offset max-bytes want-utf8 visit))
-         (raw (nth 0 res))
-         (mtime (nth 2 res))
-         (named (or coding-system-for-read (romacs-remote--auto-coding expanded raw)
-                    (car (find-operation-coding-system 'insert-file-contents expanded))))
-         (_ (when (and visit named (zerop (buffer-size)) (coding-system-get named :for-unibyte))
-              (set-buffer-multibyte nil)))
-         (decoded-pair (romacs-remote--decode raw (nth 3 res) named))
-         (text (car decoded-pair))
-         (coding (cdr decoded-pair))
-         (inserted 0))
-    (if replace
-        (progn
-          (romacs-remote--replace-text text)
-          (setq inserted (length text)))
-      (let ((start (point)))
-        (insert text)
-        (setq inserted (- (point) start))
-        (goto-char start)))
-    (setq last-coding-system-used coding)
-    (when visit
-      (romacs-remote--set-visited expanded mtime)
-      (unless (zerop inserted) (after-insert-file-set-coding inserted visit)))
+         (range (romacs--insert-file-range visit beg end replace))
+         (read (romacs-remote--read-bytes expanded (car range) (cdr range) visit))
+         (inserted (romacs--insert-file-bytes (car read) expanded visit nil nil replace)))
+    (when visit (romacs-remote--set-visited expanded (nth 2 read)))
     (list expanded inserted)))
 
 (defun romacs-remote--encode-region (start end filename append visit lockname)
@@ -376,7 +299,8 @@ Return its path.  The caller is responsible for deleting it."
     (unwind-protect
         (progn
           (setq tmp (make-temp-file "romacs-remote-" nil ext))
-          (let ((coding-system-for-write 'no-conversion))
+          (let ((coding-system-for-write 'no-conversion)
+                (file-name-handler-alist nil))
             (write-region bytes nil tmp nil 'silent))
           (setq ok t)
           tmp)

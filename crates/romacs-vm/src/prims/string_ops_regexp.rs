@@ -1,12 +1,13 @@
 //! Native `replace-regexp-in-string` core (`romacs--replace-regexp-in-string`)
 //! behind `lisp/elisp/subr.el`.
+use super::concat::JoinKind;
 use super::string_ops::{
     PieceBuilder, char_to_byte, find_literal_matches, is_plain_ascii_literal, run_string_match,
-    slice_bytes, string_props,
+    slice_bytes,
 };
 use super::{Fault, Leaf, Out, Value};
 use crate::lstring::{BYTE8_OFFSET, StrView};
-use crate::quit::Steps;
+use crate::quit::{KERNEL_CHUNK, Steps};
 use std::ops::Range;
 
 const INVALID_BACKSLASH: &str = "Invalid use of `\\' in replacement text";
@@ -159,6 +160,93 @@ impl CaseClassifier {
 
 const CASE_TABLE_THRESHOLD: u8 = 4;
 
+// Allocate on the first nonempty piece. JoinKind only increases, so a
+// prefix is converted at most once to octets and once back to text.
+struct Output {
+    kind: JoinKind,
+    capacity: usize,
+    builder: Option<PieceBuilder>,
+}
+
+impl Output {
+    fn new(capacity: usize, kind: JoinKind) -> Self {
+        Self {
+            kind,
+            capacity,
+            builder: None,
+        }
+    }
+
+    fn builder(&mut self) -> &mut PieceBuilder {
+        self.builder
+            .get_or_insert_with(|| PieceBuilder::new(self.capacity, self.kind.multibyte()))
+    }
+
+    fn finish(self, cx: &mut Leaf<'_>) -> Value {
+        self.builder
+            .unwrap_or_else(|| PieceBuilder::new(0, self.kind.multibyte()))
+            .finish(cx)
+    }
+
+    fn append_value(&mut self, cx: &mut Leaf<'_>, value: Value) -> Result<(), Fault> {
+        let view = cx
+            .string_ref(value)
+            .ok_or_else(|| Fault::Wrong("stringp", value))?;
+        let len = view.bytes.len();
+        // prepare_on_first_match already counted empty literal text.
+        if len == 0 {
+            return Ok(());
+        }
+        if len <= KERNEL_CHUNK
+            && (self.kind == JoinKind::Text
+                || JoinKind::of(view.bytes, view.multibyte) <= self.kind)
+        {
+            return self.builder().append_value(cx, value);
+        }
+        self.append(cx, value, 0..len)
+    }
+
+    fn append(
+        &mut self,
+        cx: &mut Leaf<'_>,
+        value: Value,
+        range: Range<usize>,
+    ) -> Result<(), Fault> {
+        let mut at = range.start;
+        while at < range.end {
+            let part = cx
+                .concat_part(value)
+                .ok_or_else(|| Fault::Wrong("stringp", value))?;
+            let bytes = crate::lstring::byte_parts(
+                &part.bytes[at..range.end],
+                part.multibyte,
+                KERNEL_CHUNK,
+            )
+            .next()
+            .unwrap_or_default();
+            let next = at + bytes.len();
+            if self.kind != JoinKind::Text {
+                let previous = self.kind;
+                self.kind = previous.max(JoinKind::of(bytes, part.multibyte));
+                if previous.multibyte() != self.kind.multibyte()
+                    && let Some(prefix) = self.builder.take()
+                {
+                    let prefix = prefix.finish(cx);
+                    self.append_value(cx, prefix)?;
+                    continue;
+                }
+            }
+            self.builder()
+                .append_slice(part.bytes, part.multibyte, part.properties, at..next);
+            at = next;
+            if at < range.end {
+                cx.native_poll()?;
+            }
+        }
+        Ok(())
+    }
+}
+
 struct ReplaceState {
     string: Value,
     rep: Value,
@@ -177,7 +265,7 @@ struct ReplaceState {
 }
 
 impl ReplaceState {
-    fn prepare_on_first_match(&mut self, cx: &mut Leaf<'_>) -> Result<bool, Fault> {
+    fn prepare_on_first_match(&mut self, cx: &mut Leaf<'_>) -> Result<JoinKind, Fault> {
         let rep_has_bs = cx.string_ref(self.rep).is_some_and(|v| v.bytes.contains(&b'\\'));
         let rep_contributes = if !self.literal && rep_has_bs {
             let tpl = parse_rep_template(cx, self.rep)?;
@@ -189,7 +277,8 @@ impl ReplaceState {
             self.rep_multibyte
         };
         self.need_case = !self.fixedcase && cx.string_ref(self.rep).is_some_and(|v| v.chars != 0);
-        Ok(self.in_multibyte || rep_contributes)
+        // As in replace-match, empty slices count only for an all-ASCII result.
+        Ok(JoinKind::ascii(self.in_multibyte).max(JoinKind::ascii(rep_contributes)))
     }
 
     fn case_action_for(&mut self, cx: &mut Leaf<'_>, sub_bytes: Range<usize>) -> Result<u8, Fault> {
@@ -213,48 +302,56 @@ impl ReplaceState {
         CaseClassifier::classify_direct(cx, &slice, self.in_multibyte)
     }
 
-    fn emit_literal_cased(&mut self, cx: &mut Leaf<'_>, out: &mut PieceBuilder, action: u8) -> Result<(), Fault> {
-        let val = match action {
-            1 => {
-                if let Some(v) = self.cached_up { v } else {
-                    let v = cx.case_convert(self.rep, false)?;
-                    self.cached_up = Some(v);
-                    v
-                }
-            }
-            2 => {
-                if let Some(v) = self.cached_init { v } else {
-                    let v = super::capitalize::capitalized(cx, self.rep, true)?;
-                    self.cached_init = Some(v);
-                    v
-                }
-            }
-            _ => self.rep,
+    fn emit_literal_cased(
+        &mut self,
+        cx: &mut Leaf<'_>,
+        out: &mut Output,
+        action: u8,
+    ) -> Result<(), Fault> {
+        let cache = match action {
+            1 => &mut self.cached_up,
+            2 => &mut self.cached_init,
+            _ => return out.append_value(cx, self.rep),
         };
-        out.append_value(cx, val)
+        if let Some(value) = *cache {
+            return out.append_value(cx, value);
+        }
+        // Like replace-match, case a byte8-only middle as octets.
+        let mut middle = self.rep;
+        if self.rep_multibyte {
+            let part = cx
+                .concat_part(self.rep)
+                .ok_or_else(|| Fault::Wrong("stringp", self.rep))?;
+            if !part.utf8 {
+                let mut normalized = Output::new(part.chars, JoinKind::AsciiText);
+                normalized.append_value(cx, self.rep)?;
+                middle = normalized.finish(cx);
+            }
+        }
+        let value = case_middle(cx, middle, action)?;
+        *cache = Some(value);
+        out.append_value(cx, value)
     }
 
     fn emit_template_pieces(
         &self,
-        cx: &Leaf<'_>,
-        dst: &mut PieceBuilder,
+        cx: &mut Leaf<'_>,
+        dst: &mut Output,
         sub_bytes: &Range<usize>,
         groups: &[Option<(usize, usize)>],
     ) -> Result<(), Fault> {
         let Some(ref tpl) = self.template else { return Ok(()); };
-        let in_v = cx.string_ref(self.string).ok_or_else(|| Fault::Wrong("stringp", self.string))?;
-        let rep_v = cx.string_ref(self.rep).ok_or_else(|| Fault::Wrong("stringp", self.rep))?;
-        let in_p = string_props(cx, self.string);
-        let rep_p = string_props(cx, self.rep);
+        let mut steps = Steps::default();
         for &piece in tpl {
+            if steps.tick() { cx.native_poll()?; }
             match piece {
-                RepPiece::Literal(a, b) => dst.append_slice(rep_v.bytes, rep_v.multibyte, rep_p, a..b),
-                RepPiece::Whole => dst.append_slice(in_v.bytes, in_v.multibyte, in_p, sub_bytes.clone()),
+                RepPiece::Literal(a, b) => dst.append(cx, self.rep, a..b)?,
+                RepPiece::Whole => dst.append(cx, self.string, sub_bytes.clone())?,
                 RepPiece::Group(n) => {
                     if let Some(&(ga, gb)) = groups.get(n).and_then(Option::as_ref) {
                         let ba = char_to_byte(cx, self.string, ga, self.in_bytes_len, self.in_plain);
                         let bb = char_to_byte(cx, self.string, gb, self.in_bytes_len, self.in_plain);
-                        dst.append_slice(in_v.bytes, in_v.multibyte, in_p, ba..bb);
+                        dst.append(cx, self.string, ba..bb)?;
                     }
                 }
             }
@@ -265,7 +362,7 @@ impl ReplaceState {
     fn emit_replacement(
         &mut self,
         cx: &mut Leaf<'_>,
-        out: &mut PieceBuilder,
+        out: &mut Output,
         sub_bytes: Range<usize>,
         groups: &[Option<(usize, usize)>],
     ) -> Result<(), Fault> {
@@ -276,29 +373,17 @@ impl ReplaceState {
         if action == 0 {
             return self.emit_template_pieces(cx, out, &sub_bytes, groups);
         }
-        let (mut uses_in, mut has_lit) = (false, false);
-        if let Some(ref tpl) = self.template {
-            for &piece in tpl {
-                match piece {
-                    RepPiece::Literal(a, b) if a < b => has_lit = true,
-                    RepPiece::Whole if !sub_bytes.is_empty() => uses_in = true,
-                    RepPiece::Group(n)
-                        if groups.get(n).and_then(Option::as_ref).is_some_and(|&(a, b)| a < b) =>
-                    {
-                        uses_in = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mid_multi = (self.in_multibyte && uses_in) || (self.rep_multibyte && has_lit);
-        let mut mid = PieceBuilder::new(32, mid_multi);
+        let mut mid = Output::new(32, JoinKind::Ascii);
         self.emit_template_pieces(cx, &mut mid, &sub_bytes, groups)?;
         let mid_val = mid.finish(cx);
-        let cased = if action == 1 { cx.case_convert(mid_val, false)? }
-            else { super::capitalize::capitalized(cx, mid_val, true)? };
+        let cased = case_middle(cx, mid_val, action)?;
         out.append_value(cx, cased)
     }
+}
+
+fn case_middle(cx: &mut Leaf<'_>, middle: Value, action: u8) -> Out {
+    if action == 1 { cx.case_convert(middle, false) }
+    else { super::capitalize::capitalized(cx, middle, true) }
 }
 
 fn resolve_subexp(cx: &mut Leaf<'_>, subexp: Value) -> Result<(usize, usize), Fault> {
@@ -331,24 +416,18 @@ fn replace_regexp_literal(
     if matches.is_empty() {
         return slice_bytes(cx, state.string, start_byte..state.in_bytes_len);
     }
-    let out_multibyte = state.prepare_on_first_match(cx)?;
-    let mut out = PieceBuilder::new(state.in_bytes_len - start_byte, out_multibyte);
+    let kind = state.prepare_on_first_match(cx)?;
+    let mut out = Output::new(state.in_bytes_len - start_byte, kind);
     let pat_len = pat_bytes.len();
     let mut cur = start_byte;
     let mut steps = Steps::default();
     for at in matches {
         if steps.tick() { cx.native_poll()?; }
-        {
-            let in_v = cx.string_ref(state.string).ok_or_else(|| Fault::Wrong("stringp", state.string))?;
-            let in_p = string_props(cx, state.string);
-            out.append_slice(in_v.bytes, in_v.multibyte, in_p, cur..at);
-        }
+        out.append(cx, state.string, cur..at)?;
         state.emit_replacement(cx, &mut out, at..at + pat_len, &[])?;
         cur = at + pat_len;
     }
-    let in_v = cx.string_ref(state.string).ok_or_else(|| Fault::Wrong("stringp", state.string))?;
-    let in_p = string_props(cx, state.string);
-    out.append_slice(in_v.bytes, in_v.multibyte, in_p, cur..state.in_bytes_len);
+    out.append(cx, state.string, cur..state.in_bytes_len)?;
     Ok(out.finish(cx))
 }
 
@@ -361,7 +440,7 @@ fn replace_regexp_general(
     len: usize,
 ) -> Out {
     let mut cur = start_char;
-    let mut out: Option<PieceBuilder> = None;
+    let mut out: Option<Output> = None;
     let mut steps = Steps::default();
     while cur < len {
         if steps.tick() { cx.native_poll()?; }
@@ -371,35 +450,25 @@ fn replace_regexp_general(
         let builder = if let Some(b) = out.as_mut() {
             b
         } else {
-            let multi = state.prepare_on_first_match(cx)?;
-            out.insert(PieceBuilder::new(state.in_bytes_len, multi))
+            let kind = state.prepare_on_first_match(cx)?;
+            out.insert(Output::new(state.in_bytes_len, kind))
         };
         let cur_b = char_to_byte(cx, state.string, cur, state.in_bytes_len, state.in_plain);
         let sub_a = char_to_byte(cx, state.string, sub_start, state.in_bytes_len, state.in_plain);
         let sub_b = char_to_byte(cx, state.string, sub_end, state.in_bytes_len, state.in_plain);
         let adv_b = char_to_byte(cx, state.string, me_adv, state.in_bytes_len, state.in_plain);
-        {
-            let in_v = cx.string_ref(state.string).ok_or_else(|| Fault::Wrong("stringp", state.string))?;
-            let in_p = string_props(cx, state.string);
-            builder.append_slice(in_v.bytes, in_v.multibyte, in_p, cur_b..sub_a);
-        }
+        builder.append(cx, state.string, cur_b..sub_a)?;
         let groups = if state.literal { Vec::new() } else { cx.vm_mut().mutator.regexp.groups.clone() };
         state.emit_replacement(cx, builder, sub_a..sub_b, &groups)?;
-        {
-            let in_v = cx.string_ref(state.string).ok_or_else(|| Fault::Wrong("stringp", state.string))?;
-            let in_p = string_props(cx, state.string);
-            builder.append_slice(in_v.bytes, in_v.multibyte, in_p, sub_b..adv_b);
-        }
+        builder.append(cx, state.string, sub_b..adv_b)?;
         cur = me_adv;
     }
-    let Some(mut builder) = out else {
+    let Some(mut output) = out else {
         return cx.substring(state.string, Value::expect_fixnum(start_char), Value::expect_fixnum(len));
     };
     let cur_b = char_to_byte(cx, state.string, cur, state.in_bytes_len, state.in_plain);
-    let in_v = cx.string_ref(state.string).ok_or_else(|| Fault::Wrong("stringp", state.string))?;
-    let in_p = string_props(cx, state.string);
-    builder.append_slice(in_v.bytes, in_v.multibyte, in_p, cur_b..state.in_bytes_len);
-    Ok(builder.finish(cx))
+    output.append(cx, state.string, cur_b..state.in_bytes_len)?;
+    Ok(output.finish(cx))
 }
 
 fn normalize_replace_start(string: Value, start: Value, len: usize) -> Result<usize, Fault> {
@@ -468,11 +537,167 @@ mod tests {
     use std::sync::Arc;
 
     fn eval(source: &str) -> String {
-        let mut vm = Vm::new();
+        eval_in(&mut Vm::new(), source)
+    }
+
+    fn eval_in(vm: &mut Vm, source: &str) -> String {
         vm.set_collection_floor(1);
-        let value = vm.eval_source_raw(&format!("(prin1-to-string {source})")).expect("eval");
-        let Ok(text) = crate::prim::Leaf::new(&mut vm).string_text(value) else { panic!("printed string") };
+        let value = vm
+            .eval_source_raw(&format!("(prin1-to-string {source})"))
+            .expect("eval");
+        let Ok(text) = crate::prim::Leaf::new(vm).string_text(value) else {
+            panic!("printed string")
+        };
         text
+    }
+
+    #[test]
+    fn regexp_join_matrix_agrees_with_replace_match() {
+        let mut vm = Vm::new();
+        for subject in [
+            "(unibyte-string 65 255 195 169)",
+            r#"(string-to-multibyte "Ab")"#,
+            r#""Aα""#,
+            "(string 65 #x3fffff)",
+        ] {
+            for rep in [
+                "(unibyte-string 98)",
+                r#"(string-to-multibyte "b")"#,
+                "(unibyte-string 255)",
+                r#""é""#,
+                r#""ß""#,
+            ] {
+                for (suffix, flags) in [
+                    ("(unibyte-string)", "t t"),
+                    (r#""\\&""#, "t nil"),
+                    (r#""\\1""#, "t nil"),
+                    ("(unibyte-string)", "nil t"),
+                    (r#""\\1""#, "nil nil"),
+                ] {
+                    let form = format!(
+                        r#"(let* ((s {subject})
+                               (r (concat {rep} {suffix}))
+                               (re "\\(A\\)")
+                               (x (romacs--replace-regexp-in-string re r s {flags}))
+                               (hit (substring s 0 1))
+                               (y (progn (string-match re hit)
+                                         (concat (replace-match r {flags} hit)
+                                                 (substring s 1)))))
+                          (list (eq (multibyte-string-p x) (multibyte-string-p y))
+                                (equal (vconcat x) (vconcat y))))"#
+                    );
+                    assert_eq!(eval_in(&mut vm, &form), "(t t)", "{form}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn regexp_join_captures_and_case_across_matches() {
+        assert_eq!(
+            eval(
+                r#"(let* ((s (unibyte-string 65 255 65 195 169))
+                          (r (string-to-multibyte "b\\1"))
+                          (x (romacs--replace-regexp-in-string "A\\(.\\)" r s))
+                          (y (romacs--replace-regexp-in-string "A." "x" s t t))
+                          (v (romacs--replace-regexp-in-string "A" "ß" (unibyte-string 255 65)))
+                          (w (romacs--replace-regexp-in-string "α" (unibyte-string 255) "αα" t t))
+                          (z (romacs--replace-regexp-in-string
+                              "\\(.\\)" (string-to-multibyte "x\\&") "aα" t)))
+                     (list (multibyte-string-p x) (vconcat x)
+                           (multibyte-string-p y) (vconcat y)
+                           (multibyte-string-p v) (vconcat v)
+                           (multibyte-string-p w) (vconcat w)
+                           (multibyte-string-p z) (vconcat z)))"#
+            ),
+            "(nil [66 255 66 195 169] nil [120 120 169] nil [255 83 83] nil [255 255] t [120 97 120 945])"
+        );
+    }
+
+    #[test]
+    fn regexp_join_late_pieces_and_properties() {
+        assert_eq!(
+            eval(
+                r#"(let* ((s (unibyte-string 13 10 13 10 255))
+                          (r (string-to-multibyte "\n"))
+                          (x (romacs--replace-regexp-in-string "\r\n" r s t t))
+                          (z (unibyte-string 255 97))
+                          (q (copy-sequence "é")))
+                     (put-text-property 0 1 'face 'bold z)
+                     (put-text-property 0 1 'face 'italic q)
+                     (let ((y (romacs--replace-regexp-in-string "a" q z t t)))
+                       (list (multibyte-string-p x) (vconcat x)
+                             (multibyte-string-p y) (vconcat y)
+                             (get-text-property 0 'face y) (get-text-property 1 'face y))))"#
+            ),
+            "(nil [10 10 255] t [4194303 233] bold italic)"
+        );
+    }
+
+    #[test]
+    fn regexp_join_no_match_returns_fresh_strings() {
+        for pattern in ["!", "[x]"] {
+            for subject in [
+                "(unibyte-string 97 255)",
+                r#"(string-to-multibyte "abc")"#,
+                r#""""#,
+                r#"(string-to-multibyte "")"#,
+            ] {
+                let form = format!(
+                    r#"(let* ((s {subject})
+                              (x (romacs--replace-regexp-in-string "{pattern}" "r" s)))
+                         (put-text-property 0 (length x) 'face 'bold x)
+                         (list (equal s x) (eq s x)
+                               (eq (multibyte-string-p s) (multibyte-string-p x))
+                               (if (> (length x) 0) (get-text-property 0 'face s))
+                               (if (> (length x) 0)
+                                   (eq (get-text-property 0 'face x) 'bold)
+                                 t)))"#
+                );
+                assert_eq!(eval(&form), "(t nil t nil t)", "{form}");
+            }
+        }
+    }
+
+    #[test]
+    fn regexp_join_cased_byte8_literal_and_empty_text() {
+        assert_eq!(
+            eval(
+                r#"(let ((r (string 98 #x3fffff))
+                         (empty (string-to-multibyte "")))
+                     (put-text-property 1 2 'face 'bold r)
+                     (let ((x (romacs--replace-regexp-in-string "A" r "A" nil t))
+                           (y (romacs--replace-regexp-in-string "a" empty (unibyte-string 97))))
+                       (list (multibyte-string-p r) (multibyte-string-p x)
+                             (vconcat x) (get-text-property 1 'face x)
+                             (multibyte-string-p y) (length y))))"#
+            ),
+            "(t nil [66 255] bold t 0)"
+        );
+    }
+
+    #[test]
+    fn regexp_join_chunked_prefix_changes_kind_twice() {
+        let form = format!(
+            r#"(let* ((n {KERNEL_CHUNK})
+                      (end (+ n n 1))
+                      (s (concat (make-string end 97 t) (string #x3fffff) "α")))
+                 (put-text-property (1- n) (1+ n) 'face 'bold s)
+                 (put-text-property end (1+ end) 'face 'italic s)
+                 (let ((x (romacs--replace-regexp-in-string "α" "é" s t t)))
+                   (list (multibyte-string-p x) (= (length x) (+ end 2))
+                         (vconcat (substring x (1- end)))
+                         (get-text-property (- n 2) 'face x)
+                         (get-text-property (1- n) 'face x)
+                         (get-text-property n 'face x)
+                         (get-text-property (1+ n) 'face x)
+                         (get-text-property end 'face x)
+                         (get-text-property (1+ end) 'face x))))"#
+        );
+        assert_eq!(
+            eval(&form),
+            "(t t [97 4194303 233] nil bold bold nil italic nil)"
+        );
     }
 
     #[test]
@@ -506,7 +731,7 @@ mod tests {
             need_case: false, case_hits: 0, template: None, classifier: None,
             cached_up: None, cached_init: None,
         };
-        assert!(matches!(state.prepare_on_first_match(&mut cx), Ok(false)));
+        assert!(matches!(state.prepare_on_first_match(&mut cx), Ok(JoinKind::Ascii)));
         assert!(state.classifier.is_none(), "must not build 128-entry CaseClassifier on match #1");
         assert!(matches!(state.case_action_for(&mut cx, 3..4), Ok(0)));
         assert!(state.classifier.is_none(), "1-hit default call must skip 128-entry table build");

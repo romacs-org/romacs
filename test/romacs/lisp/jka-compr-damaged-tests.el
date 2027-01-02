@@ -19,6 +19,7 @@
             (with-temp-buffer
               (insert-file-contents file t)
               (should (eq buffer-file-coding-system coding))
+              (should (eq enable-multibyte-characters (not (eq coding 'no-conversion))))
               (should (equal (buffer-string) text))))
         (delete-file file)))))
 

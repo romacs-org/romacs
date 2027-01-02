@@ -15,7 +15,7 @@
     (should (equal (cdr (assoc "Subject" headers)) "caféα")))
   (dolist (input (list "café%CE%B1"
                        (concat "caf" (unibyte-string 195 169) "%CE%B1")
-                       (concat "caf" (string #x3fffc3 #x3fffa9) "%CE%B1")))
+                       (string-to-multibyte "caf\303\251%CE%B1")))
     (should (equal (rfc6068-unhexify-string input t)
                    (unibyte-string 99 97 102 195 169 206 177)))))
 

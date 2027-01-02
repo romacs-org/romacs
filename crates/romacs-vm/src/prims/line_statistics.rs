@@ -41,7 +41,7 @@ fn buffer_line_statistics(cx; optional buffer_or_name: Value) {
     let buffer = if buffer_or_name == Value::NIL { cx.current_buffer()? } else { cx.lifecycle_get(buffer_or_name)? };
     if buffer == Value::NIL {
         // nsberror (buffer.c:408)
-        return Err(Fault::Error(format!("No buffer named {}", cx.string_text(buffer_or_name)?)));
+        return Err(Fault::Error(format!("No buffer named {}", cx.buffer_name_text(buffer_or_name)?)));
     }
     let (lines, longest, mean) = if cx.lifecycle_live_p(buffer) { statistics(cx, buffer)? } else { (0, 0, 0.0) };
     let count = |n: usize| i64::try_from(n).map_err(|e| Fault::Error(e.to_string())).and_then(|n| Value::integer(n).map_err(Fault::Error));

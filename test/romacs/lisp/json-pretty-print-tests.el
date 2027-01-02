@@ -35,7 +35,7 @@
 
 (ert-deftest json-pretty-print-keeps-an-object-whose-key-has-a-raw-byte ()
   (should (equal (json-pretty-print-tests--minimized
-                  (concat "{\"a\":1,\"caf" (string #x3fffe9) "\":2,\"b\":3}"))
+                  (string-to-multibyte "{\"a\":1,\"caf\351\":2,\"b\":3}"))
                  "{\"a\":1,\"caf\\\\351\":2,\"b\":3}")))
 
 (ert-deftest json-pretty-print-leaves-no-key-behind ()

@@ -90,10 +90,10 @@ impl Vm {
     fn eval_named_buffer(&mut self, arg: Value, switch: bool) -> Result<Value> {
         let value = if let Some(name) = self.buffer_name_text(arg) {
             if switch && name.is_empty() { return Err("empty buffer name".into()); }
-            if switch || (name == "*scratch*" && self.scratch_unmade()) {
-                self.create_named_buffer(&name, false)?
+            if switch || (name.is_scratch() && self.scratch_unmade()) {
+                self.create_named_buffer(name, false)?
             } else {
-                self.named_buffer(&name).unwrap_or(Value::NIL)
+                self.find_buffer(&name).unwrap_or(Value::NIL)
             }
         } else if self.buffer_state_if(arg).is_some() {
             arg

@@ -416,7 +416,7 @@ impl Vm {
             LineDependency::Lisp(bar.slow.line_cycle)
         } else {
             let motion = self.header_line_motion(bar.owner, format)?;
-            let name = if motion.is_some() { super::name_hash(self.buffer_state(bar.buffer)?.name.as_deref()) } else { 0 };
+            let name = if motion.is_some() { super::name_hash(self.buffer_state(bar.buffer)?.name.as_ref().map(crate::buffer::BufferName::key)) } else { 0 };
             LineDependency::String((bar.window, bar.buffer.0, self.content_key(format), self.mode_line_stamp(bar.buffer),
                                     self.gc.stats.collections, bar.columns, motion, name))
         };
@@ -581,7 +581,7 @@ impl Vm {
             _ => None,
         }.filter(|(g, _)| !g.is_empty());
         let narrow = narrow.then_some(&icons[ICON_NARROW]);
-        let full = self.buffer_state(of)?.name.clone().unwrap_or_default();
+        let full = self.buffer_state(of)?.shown_name().into_owned();
         let mut mode = PieceOut::new(None, None);
         self.push_mode_name("", dim, ClickPiece::ModeName, of, bar, &mut mode)?;
         let mut fixed = format!("  {glyph}");
@@ -654,7 +654,7 @@ impl Vm {
             if n > 0 { out.clicks.push(ClickPiece::Plain(n)); }
         }
         if matches!(which, Builtin::Buffer | Builtin::BufferName) {
-            let full = self.buffer_state(bar.buffer)?.name.clone().unwrap_or_default();
+            let full = self.buffer_state(bar.buffer)?.shown_name().into_owned();
             let shown = self.shown_buffer_name(&full, usize::MAX, bar.buffer, &mut None)?;
             out.push_buffer_name(&shown, None);
         }

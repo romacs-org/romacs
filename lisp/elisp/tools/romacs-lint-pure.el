@@ -62,7 +62,11 @@
   (require 'romacs-lint-fresh (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
-(declare-function romacs-lint--effect "romacs-lint" (function))
+
+(defun romacs-lint--effect (function)
+  "The effect class of primitive FUNCTION (`pure', `reads', ...), or nil."
+  (let ((definition (indirect-function function)))
+    (and (subrp definition) (romacs--subr-effect definition))))
 
 ;;;; The marker
 

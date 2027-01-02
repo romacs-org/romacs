@@ -1,0 +1,1 @@
+insert-file-contents binds romacs--replaced-at around a file name handler, for romacs--insert-file-bytes to say where a REPLACE put its text. Handlers ask romacs--insert-file-range what to read. romacs--remote-read-file-text and romacs--decode-file-string are gone.

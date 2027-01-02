@@ -16,7 +16,9 @@
 (require 'hex-util)
 (require 'hmac-md5)
 (require 'md4)
+(require 'message)
 (require 'ntlm)
+(require 'ogonek)
 (require 'qp)
 (require 'rfc2104)
 (require 'uuid)
@@ -73,6 +75,20 @@
     (cl-letf (((symbol-function 'make-string)
                (lambda (length init &optional _multibyte) (funcall allocate length init t))))
       (funcall thunk))))
+
+(ert-deftest romacs-byte-builders-caesar-table-keeps-octets ()
+  (let ((table (romacs-byte-builders-tests--as-text
+                (lambda () (message-make-caesar-translation-table 13)))))
+    (should-not (multibyte-string-p table))
+    (should (= (aref table ?A) ?N))
+    (should (= (aref table 254) 254))))
+
+(ert-deftest romacs-byte-builders-ogonek-table-keeps-octets ()
+  (let ((table (romacs-byte-builders-tests--as-text
+                (lambda () (ogonek-build-table '((128 . 255)))))))
+    (should-not (multibyte-string-p table))
+    (should (= (aref table 128) 255))
+    (should (= (aref table 255) 255))))
 
 (defun romacs-byte-builders-tests--challenge (flag target)
   "An NTLM challenge with FLAG as its third byte of flags and TARGET information."

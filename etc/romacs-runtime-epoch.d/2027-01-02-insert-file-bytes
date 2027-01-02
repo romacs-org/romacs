@@ -1,0 +1,1 @@
+Remote and compressed file reads hand their bytes to the new primitive romacs--insert-file-bytes, which decides, decodes and replaces as insert-file-contents does.

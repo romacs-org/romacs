@@ -143,7 +143,11 @@ fn compare_non_cons(
         Kind::Marker => marker_cmp(cx, a, b, depth),
         Kind::Buffer => {
             let state = |v| cx.buffer_state(v).ok_or_else(|| Fault::Wrong("bufferp", v));
-            Ok(state(a)?.name.cmp(&state(b)?.name))
+            // A killed buffer has no name and comes first.
+            Ok(match (state(a)?.name.as_ref(), state(b)?.name.as_ref()) {
+                (Some(a), Some(b)) => a.compare_chars(b),
+                (a, b) => a.is_some().cmp(&b.is_some()),
+            })
         }
         _ if vectorlike(kind) => Ok(Ordering::Equal),
         _ => Err(Fault::TypeMismatch(a, b)),

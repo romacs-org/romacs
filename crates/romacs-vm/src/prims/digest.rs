@@ -55,7 +55,7 @@ fn buffer_hash(cx; optional buffer_or_name: Value) {
     let buffer = if buffer_or_name == Value::NIL { cx.current_buffer()? } else { cx.lifecycle_get(buffer_or_name)? };
     if buffer == Value::NIL {
         // nsberror (buffer.c:408)
-        return Err(Fault::Error(format!("No buffer named {}", cx.string_text(buffer_or_name)?)));
+        return Err(Fault::Error(format!("No buffer named {}", cx.buffer_name_text(buffer_or_name)?)));
     }
     let digest = cx.quittable(|cx| hashed(cx, |cx, stop| cx.with_buffer_internal_bytes(buffer, |bytes| crate::digest::digest_until("sha1", bytes, stop))))?;
     Ok(cx.make_string(crate::digest::hex(&digest.expect("sha1 is an algorithm")).into_bytes(), false))

@@ -32,7 +32,7 @@ fn romacs_buffer_name_completions(cx, string: Value; optional except: Value) {
     let fold = fold_case(cx)?;
     let prefix = cx.buffer_name_prefix(string, fold)?;
     let regexps = cx.variable_or_nil("completion-regexp-list")? != Value::NIL;
-    let except = cx.buffer_completion_exclusion(except);
+    let except = cx.buffer_name_text(except).ok();
     let empty = prefix.is_empty();
     let mut compiled = None;
     let mut order = cx.buffer_order_walk();
@@ -43,8 +43,8 @@ fn romacs_buffer_name_completions(cx, string: Value; optional except: Value) {
         if steps.tick() { cx.quittable(Leaf::native_poll)?; }
         let Some(name) = cx.live_buffer_name(buffer) else { continue };
         if !prefix.matches(cx, name)? { continue; }
-        let hidden = empty && name.starts_with(' ');
-        let excluded = !hidden && except.as_deref() == Some(name);
+        let hidden = empty && name.is_hidden();
+        let excluded = !hidden && except.as_ref() == Some(name);
         let matched = !regexps || buffer_regexp_matches(cx, &mut compiled, fold, buffer)?;
         // The provisional list of hidden names survives only if every buffer is hidden and matches.
         if keep_hidden && (!hidden || !matched) {

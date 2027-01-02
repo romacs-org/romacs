@@ -232,9 +232,9 @@ impl Vm {
         }
         let _ = write!(out, r#"],"depth":{total},"shown":{shown}"#);
         let buffer = self.buffer_cell();
-        if let Some(name) = self.buffer_state(buffer).ok().and_then(|state| state.name.as_deref()) {
+        if let Some(name) = self.buffer_state(buffer).ok().and_then(|state| state.name.as_ref()) {
             out.push_str(r#","buffer":"#);
-            string(&mut out, name.as_bytes());
+            string(&mut out, name.shown().as_bytes());
         }
         self.inspect_claim_waits(&mut out);
         out.push('}');

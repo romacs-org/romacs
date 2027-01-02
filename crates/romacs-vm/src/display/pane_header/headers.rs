@@ -251,7 +251,7 @@ impl Vm {
         let text = self.text(buf)?;
         let (state, accessible, len) = (text.state(), text.accessible(), text.len_bytes());
         let narrowed = accessible.start.0 > 0 || accessible.end.0 < len;
-        let (name, flags) = (super::name_hash(state.name.as_deref()), [state.modified(), read_only, narrowed]);
+        let (name, flags) = (super::name_hash(state.name.as_ref().map(crate::buffer::BufferName::key)), [state.modified(), read_only, narrowed]);
         Ok((self.assign_busy_buffer_id(buf).unwrap_or(0), name, flags))
     }
 
