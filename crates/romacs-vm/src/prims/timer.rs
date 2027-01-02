@@ -728,7 +728,7 @@ mod tests {
         }
     }
 
-    /// Hosts run the idle pass through `romacs--idle-round', and no primitive
+    /// Hosts run the idle pass through `romacs--idle-round`, and no primitive
     /// is there for tests alone.
     #[test]
     fn a_fresh_vm_has_no_timer_primitive_without_a_caller() {

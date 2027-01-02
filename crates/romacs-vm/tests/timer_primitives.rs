@@ -1,5 +1,5 @@
 //! The timer primitives a session has, made afresh or restored from a world.
-#[path = "../support/gnu_lisp.rs"]
+#[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 use romacs_vm::{Vm, world::arena};
 
