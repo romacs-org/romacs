@@ -14,15 +14,16 @@
 
 (declare-function romacs-agent-rows-define "romacs-agent-rows" (name &rest renderer))
 (declare-function romacs-agent-rows--json "romacs-agent-rows-output" (output))
-(declare-function romacs-agent-rows--dim "romacs-agent-rows-output" (text))
 (declare-function romacs-agent-rows--field "romacs-agent-rows-output" (table key))
+(declare-function romacs-agent-rows-format-summary "romacs-agent-rows-output" (head &rest parts))
+(declare-function romacs-agent-rows-format-spec "romacs-agent-rows-output" (spec input &optional output))
 
 (defun romacs-agent-gnosis--row-head (domain input &optional detail)
   "Format one-line text-only row for Gnosis DOMAIN, INPUT, and optional DETAIL."
-  (let ((act (or (romacs-agent-rows--field input "action") "")))
-    (concat "gnosis " domain
-            (unless (string-empty-p act) (romacs-agent-rows--dim (concat " · " act)))
-            (if (and detail (not (string-empty-p detail))) (romacs-agent-rows--dim (concat " · " detail)) ""))))
+  (romacs-agent-rows-format-summary
+   (concat "gnosis " domain)
+   (romacs-agent-rows--field input "action")
+   detail))
 
 (defun romacs-agent-gnosis--row-tally (items key)
   "Summarize counts of KEY string values across JSON vector ITEMS."
@@ -118,9 +119,11 @@
                             (mapconcat (lambda (q) (or (romacs-agent-rows--field q "question") "")) qs "\n")))))
                   ("gnosis_content" "content" "text" ,(lambda (_ out) (romacs-agent-gnosis--row-list-body out '("items"))))
                   ("gnosis_model" "model" "target" ,(lambda (_ out) (romacs-agent-gnosis--row-list-body out '("scenes" "targets" "viewers"))))))
-    (pcase-let ((`(,tool ,dom ,fld ,body) spec))
+    (pcase-let* ((`(,tool ,dom ,fld ,body) spec)
+                 (row-spec (append (list (concat "gnosis " dom) '(:in "action"))
+                                   (and fld (list `(:in ,fld))))))
       (romacs-agent-rows-define tool
-                                :row (lambda (in) (romacs-agent-gnosis--row-head dom in (and fld (romacs-agent-rows--field in fld))))
+                                :row (lambda (in) (romacs-agent-rows-format-spec row-spec in))
                                 :ended (lambda (in out) (romacs-agent-gnosis--row-ended dom in out))
                                 :body body))))
 

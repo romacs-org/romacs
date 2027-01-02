@@ -111,6 +111,57 @@ past the bound COUNT is nil."
 (defun romacs-agent-rows--dim (text)
   (propertize text 'face 'romacs-agent-dim))
 
+(defun romacs-agent-rows--format-part (part)
+  "Render one detail PART for `romacs-agent-rows-format-summary', or nil."
+  (pcase part
+    ((or `nil "") nil)
+    ((pred stringp) part)
+    (`(:count ,n ,one . ,many) (romacs-counted n one (car many)))
+    (`(,text . ,(and (pred integerp) width))
+     (when text
+       (let ((s (if (stringp text) text (format "%s" text))))
+         (unless (string-empty-p s)
+           (truncate-string-to-width s width nil nil "…")))))))
+
+(defun romacs-agent-rows-format-summary (head &rest parts)
+  "Format a chat row as HEAD followed by dimmed ` · '-separated PARTS.
+Each element of PARTS is omitted when nil or empty, kept as a string,
+or decoded from a declarative spec:
+  (TEXT . WIDTH)        non-empty TEXT truncated to WIDTH columns with `…'
+  (:count N ONE [MANY]) singular/plural count via `romacs-counted'."
+  (let ((items (delq nil (mapcar #'romacs-agent-rows--format-part parts))))
+    (if items
+        (concat head (romacs-agent-rows--dim (concat " · " (string-join items " · "))))
+      head)))
+
+(defun romacs-agent-rows--spec-part (spec input record)
+  "Resolve one declarative SPEC part against INPUT and output RECORD."
+  (pcase spec
+    (`(:in ,key . ,rest)
+     (let ((val (romacs-agent-rows--get input key)))
+       (if (car rest) (cons val (car rest)) (and (stringp val) val))))
+    (`(:out ,key . ,rest)
+     (let ((val (romacs-agent-rows--get record key)))
+       (if (car rest) (cons val (car rest)) (and (stringp val) val))))
+    (`(:count-out ,key ,one . ,many)
+     (let ((val (romacs-agent-rows--get record key)))
+       (list :count (cond ((vectorp val) (length val)) ((integerp val) val) (t 0))
+             one (car many))))
+    (_ spec)))
+
+(defun romacs-agent-rows-format-spec (spec input &optional output)
+  "Format a chat row from declarative SPEC `(HEAD . PARTS)' for INPUT and OUTPUT.
+Each element of PARTS is passed to `romacs-agent-rows-format-summary' after
+expanding:
+  (:in KEY [WIDTH])           field KEY from INPUT, truncated to WIDTH if given
+  (:out KEY [WIDTH])          field KEY from JSON OUTPUT, truncated to WIDTH
+  (:count-out KEY ONE [MANY]) vector length or integer at KEY in JSON OUTPUT."
+  (let ((record (and output (romacs-agent-rows--json output))))
+    (apply #'romacs-agent-rows-format-summary
+           (car spec)
+           (mapcar (lambda (part) (romacs-agent-rows--spec-part part input record))
+                   (cdr spec)))))
+
 (defun romacs-agent-rows--value-words (value)
   "Describe JSON VALUE in the details of a tool's answer."
   (cond ((stringp value)

@@ -13,6 +13,8 @@
 (require 'romacs-rpc)
 (require 'romacs-mcp-deferred)
 
+(declare-function isolate-poll "isolate-delivery" ())
+
 (defvar server-name)                    ; server.el
 
 (defgroup romacs-mcp nil
@@ -287,6 +289,59 @@ Closing or cancelling stops polling.  Call CLEANUP with no arguments
 when the request retires."
   (unless (functionp poll) (error "Invalid deferred MCP poll"))
   (list 'romacs-mcp--deferred poll deadline cleanup))
+
+(defun romacs-mcp--signal-deferred (err)
+  "Signal ERR from a deferred callback, as `user-error' unless already an error."
+  (if (and (consp err) (symbolp (car err)))
+      (signal (car err) (cdr err))
+    (user-error "%s" err)))
+
+(defun romacs-mcp-defer-callback (timeout start &optional cleanup check)
+  "Defer an MCP reply until START calls RESOLVE or REJECT.
+Call START with (RESOLVE REJECT); only the first call settles the reply.
+With non-nil TIMEOUT, signal a `user-error' after TIMEOUT seconds.
+Run CLEANUP once on retirement, timeout, or if START fails.
+If CHECK is non-nil, call it on each poll before delivering."
+  (let* ((deadline (and timeout (+ (float-time) timeout)))
+         state value cleaned
+         (finish (lambda ()
+                   (unless cleaned
+                     (setq cleaned t)
+                     (unless state (setq state 'cancelled))
+                     (when cleanup (funcall cleanup)))))
+         (settle (lambda (kind result)
+                   (unless state
+                     (setq state kind value result)
+                     (romacs-mcp-deferred-wake)))))
+    (condition-case err
+        (funcall start (lambda (v) (funcall settle 'ok v))
+                 (lambda (e) (funcall settle 'err e)))
+      ((error quit) (funcall finish) (signal (car err) (cdr err))))
+    (romacs-mcp-defer
+     (lambda ()
+       (when (and noninteractive (not state) (fboundp 'isolate-poll)) (isolate-poll))
+       (when check (funcall check))
+       (cond ((eq state 'ok) (list value))
+             ((eq state 'err) (romacs-mcp--signal-deferred value))
+             ((and deadline (>= (float-time) deadline))
+              (setq state 'timeout) (funcall finish) (user-error "Timed out"))))
+     deadline finish)))
+
+(defun romacs-mcp-defer-process (timeout start &optional cleanup)
+  "Defer an MCP reply for a subprocess started by START.
+Call START with (RESOLVE REJECT) as in `romacs-mcp-defer-callback';
+START returns the process (or nil).  On cancel, timeout or failure,
+stop the live process without invoking its sentinel, then run CLEANUP."
+  (let (process)
+    (romacs-mcp-defer-callback
+     timeout
+     (lambda (resolve reject)
+       (setq process (funcall start resolve reject)))
+     (lambda ()
+       (when (and (processp process) (process-live-p process))
+         (set-process-sentinel process #'ignore)
+         (delete-process process))
+       (when cleanup (funcall cleanup))))))
 
 (defun romacs-mcp-deferred-wake ()
   "Something a woken deferred request waits on changed: ask them again at

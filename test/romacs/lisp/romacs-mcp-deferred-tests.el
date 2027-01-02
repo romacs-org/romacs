@@ -381,5 +381,97 @@ withdrawable."
          (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm))
        (should (equal during '(1 2 1)))))))
 
+;;;; Deferred callback and process combinators
+
+(ert-deftest romacs-mcp-defer-callback-settles-once-and-wakes ()
+  "First resolve or reject wins, wakes a deadline request, and runs cleanup once."
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (let ((cleaned 0) (sent nil) resolve reject)
+       (pcase-let ((`(,_ ,poll ,deadline ,cleanup)
+                    (romacs-mcp-defer-callback
+                     60 (lambda (ok err) (setq resolve ok reject err))
+                     (lambda () (cl-incf cleaned)))))
+         (romacs-mcp-deferred-tests--defer peer 1 poll deadline cleanup)
+         (should-not (romacs-mcp-deferred-tests--wakes))
+         (funcall resolve "first")
+         (funcall resolve "second")
+         (funcall reject "late-error")
+         (should (= 1 (length (romacs-mcp-deferred-tests--wakes))))
+         (cl-letf (((symbol-function 'process-send-string) (lambda (_ wire) (push wire sent))))
+           (romacs-mcp-deferred-tests--fire (car (romacs-mcp-deferred-tests--wakes))))
+         (should (= cleaned 1))
+         (should (= 1 (length sent)))
+         (let* ((reply (json-parse-string (car sent)))
+                (content (gethash "content" (gethash "result" reply))))
+           (should (equal "first" (gethash "text" (aref content 0))))))))))
+
+(ert-deftest romacs-mcp-defer-callback-cancel-timeout-and-start-error ()
+  "Cancel, timeout and start failure each run cleanup once and drop late callbacks."
+  ;; Cancel while pending.
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (let ((cleaned 0) resolve)
+       (pcase-let ((`(,_ ,poll ,deadline ,cleanup)
+                    (romacs-mcp-defer-callback
+                     60 (lambda (ok _err) (setq resolve ok))
+                     (lambda () (cl-incf cleaned)))))
+         (romacs-mcp-deferred-tests--defer peer 1 poll deadline cleanup)
+         (romacs-mcp--cancel peer 1)
+         (should (= cleaned 1))
+         (funcall resolve "too-late")
+         (should-not (romacs-mcp-deferred-tests--wakes))
+         (should (= cleaned 1))))))
+  ;; Timeout expires before callback.
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (let ((cleaned 0) (sent nil) resolve)
+       (pcase-let ((`(,_ ,poll ,deadline ,cleanup)
+                    (romacs-mcp-defer-callback
+                     0 (lambda (ok _err) (setq resolve ok))
+                     (lambda () (cl-incf cleaned)))))
+         (romacs-mcp-deferred-tests--defer peer 2 poll deadline cleanup)
+         (cl-letf (((symbol-function 'process-send-string) (lambda (_ wire) (push wire sent))))
+           (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm))
+         (should (= cleaned 1))
+         (funcall resolve "after-timeout")
+         (should (= cleaned 1))
+         (let* ((reply (json-parse-string (car sent)))
+                (result (gethash "result" reply)))
+           (should (eq t (gethash "isError" result)))
+           (should (string-match-p "Timed out" (gethash "text" (aref (gethash "content" result) 0)))))))))
+  ;; Start failure runs cleanup and re-signals.
+  (let ((cleaned 0))
+    (should-error
+     (romacs-mcp-defer-callback nil (lambda (_ _) (user-error "boom"))
+                                (lambda () (cl-incf cleaned)))
+     :type 'user-error)
+    (should (= cleaned 1))))
+
+(ert-deftest romacs-mcp-defer-process-kills-on-cancel-and-silences-sentinel ()
+  "Cancelling a deferred subprocess kills it without invoking its sentinel."
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (let ((cleaned 0) (sentinel-ran nil) proc)
+       (pcase-let ((`(,_ ,poll ,deadline ,cleanup)
+                    (romacs-mcp-defer-process
+                     60
+                     (lambda (resolve _reject)
+                       (setq proc (make-process
+                                   :name "defer-cancel-test" :buffer nil
+                                   :command '("sleep" "30")
+                                   :connection-type 'pipe :noquery t
+                                   :sentinel (lambda (p _e)
+                                               (unless (process-live-p p)
+                                                 (setq sentinel-ran t)
+                                                 (funcall resolve "unexpected"))))))
+                     (lambda () (cl-incf cleaned)))))
+         (should (process-live-p proc))
+         (romacs-mcp-deferred-tests--defer peer 1 poll deadline cleanup)
+         (romacs-mcp--cancel peer 1)
+         (should-not (process-live-p proc))
+         (should-not sentinel-ran)
+         (should (= cleaned 1)))))))
+
 (provide 'romacs-mcp-deferred-tests)
 ;;; romacs-mcp-deferred-tests.el ends here
