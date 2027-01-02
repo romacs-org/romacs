@@ -3623,7 +3623,7 @@ wish to overrule other, higher priority settings."
                ((bound-and-true-p org-mobile-creating-agendas)
                 (org-mobile-write-agenda-for-mobile file))
                ((string= "org" extension)
-                (let (content p m)
+                (let (content p m message-log-max)
                   (goto-char (point-min))
                   (while (setq p (next-single-property-change (point) 'org-hd-marker nil))
                     (goto-char p)
@@ -3631,7 +3631,7 @@ wish to overrule other, higher priority settings."
                     (when m
                       (cl-pushnew (with-current-buffer (marker-buffer m)
                                     (goto-char m)
-                                    (let (message-log-max) (org-copy-subtree 1 nil t t))
+                                    (org-copy-subtree 1 nil t t)
                                     org-subtree-clip)
                                   content
                                   :test #'equal)))

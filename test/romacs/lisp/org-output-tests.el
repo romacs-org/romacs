@@ -1,6 +1,7 @@
 ;;; org-output-tests.el --- Org keeps what it did not write  -*- lexical-binding: t; -*-
 
 (require 'ert)
+(require 'ert-x)
 (require 'documents) ; Tangling invokes the DocView link store function.
 (require 'ob-emacs-lisp)
 (require 'ob-java)
@@ -137,7 +138,11 @@
     (unwind-protect
         (progn
           (with-current-buffer buffer (insert "draft "))
-          (funcall write)
+          (ert-with-message-capture messages
+            (funcall write)
+            (let ((notice (car (last (split-string messages "\n" t)))))
+              (should (string-search file notice))
+              (should (string-search "changed on disk" notice))))
           (should (buffer-live-p buffer))
           (should-not (verify-visited-file-modtime buffer))
           (with-current-buffer buffer

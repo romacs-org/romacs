@@ -14,6 +14,9 @@
 (defvar org-output--notes 'none
   "Replacement notes, `none' outside a command or `stream' in an async child.")
 
+(defvar org-output--edited nil
+  "Files changed on disk with unsaved edits in a visiting buffer.")
+
 (defvar org-output--temporary nil
   "Directory standing in for an unusable state directory in this session.")
 
@@ -87,12 +90,20 @@
 (defun org-output-report (notes &optional failure)
   "Log full paths in NOTES and show one summary with any async FAILURE."
   (let ((inhibit-message (not noninteractive))) (dolist (note notes) (message "%s" note)))
-  (when (or failure (and notes (not noninteractive)))
-    (let ((text (concat failure
-                        (cond ((cdr notes) (format "Replaced %d files. Your earlier versions are kept, see *Messages*"
-                                                   (length notes)))
-                              (notes (format "Replaced %s. Your earlier version is kept, see *Messages*"
-                                             (file-name-nondirectory (car notes))))))))
+  (when (or failure org-output--edited (and notes (not noninteractive)))
+    (let ((text
+           (concat failure
+                   (cond
+                    (org-output--edited
+                     (format "%s changed on disk. Unsaved edits kept.%s"
+                             (mapconcat #'file-name-nondirectory org-output--edited ", ")
+                             (if notes " See *Messages* for kept copies." "")))
+                    ((cdr notes)
+                     (format "Replaced %d files. Your earlier versions are kept, see *Messages*"
+                             (length notes)))
+                    (notes
+                     (format "Replaced %s. Your earlier version is kept, see *Messages*"
+                             (file-name-nondirectory (car notes))))))))
       (message "%s" text)
       (when (fboundp 'romacs-layer-notify) (romacs-layer-notify text (and failure 'error))))))
 
@@ -112,8 +123,10 @@
     (when copy
       (let ((note (format "Org replaced %s, earlier version in %s" file copy)))
         (if (eq org-output--notes 'stream) (message "%s" note) (push note org-output--notes))))
-    (when-let* ((buffer (get-file-buffer file)) ((buffer-modified-p buffer)))
-      (message "File %s changed on disk. Kept unsaved edits in %s" file (buffer-name buffer)))
+    (when-let* (((listp org-output--notes))
+                (buffer (get-file-buffer file))
+                ((buffer-modified-p buffer)))
+      (cl-pushnew file org-output--edited :test #'equal))
     (org-output--record file after)))
 
 (defun org-output--record (file digest)
@@ -131,7 +144,7 @@
   "Call FUNCTION, keeping what Org did not write in FILES, a name or a list.
 The outermost call reports what was replaced, once."
   (if (eq org-output--notes 'none)
-      (let ((org-output--notes nil))
+      (let ((org-output--notes nil) (org-output--edited nil))
         (unwind-protect (org-output-call files function)
           (org-output-report (reverse org-output--notes))))
     (let* ((files (mapcar #'expand-file-name (ensure-list files)))
