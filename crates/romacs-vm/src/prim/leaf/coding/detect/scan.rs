@@ -52,6 +52,10 @@ pub(super) fn eol_index(seen: u8) -> Option<usize> {
 /// the even and odd byte dispersion rejects the no-signature ones.
 pub(super) fn detect_utf_16(bytes: &[u8], info: &mut DetectInfo, pass: &mut Pass) -> bool {
     info.checked |= MASK_UTF_16;
+    if pass.stream.is_none() && !bytes.len().is_multiple_of(2) {
+        info.rejected |= MASK_UTF_16;
+        return true;
+    }
     let mut pairs = bytes.chunks_exact(2).map(|p| (p[0], p[1]));
     let Some((c1, c2)) = pairs.next() else { return true };
     let (le, be) = (1 << CATEGORY_UTF_16_LE, 1 << CATEGORY_UTF_16_BE);

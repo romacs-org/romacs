@@ -1,15 +1,21 @@
 //! A user's hash and test functions run inside the native probe, when they
-//! are native reads and nothing more. Each is translated once, op for op,
-//! into steps over a few registers, and stands until a function cell is
-//! written anywhere (`world_version`). A step goes through `&Vm`: it makes
-//! nothing, runs no Lisp and can stop anywhere, so where one cannot answer
-//! the whole lookup starts over in the call's Lisp half (`user.rs`), which
-//! signals the function's errors too.
+//! are native reads and nothing more, or call such functions. Each is
+//! translated once, op for op and with the steps of what it calls in place of
+//! the calls, into steps over a few registers, and stands until a function
+//! cell is written anywhere (`world_version`). A step goes through `&Vm`: it
+//! makes nothing, runs no Lisp and can stop anywhere, so where one cannot
+//! answer the whole lookup starts over in the call's Lisp half (`user.rs`),
+//! which signals the function's errors too.
 use super::{HashTable, user::user_hash};
-use crate::{Value, Vm, data, ir::Op, prim, sealed};
+use crate::{Value, Vm, data, ir::{Function, Op}, prim, sealed};
+use std::{ops::Range, result::Result};
 
 /// The aliases followed from a function's name to the function.
 const ALIASES: usize = 8;
+/// The ops the functions called may add in all, one's again for each call of
+/// it. What takes more is left to Lisp: a recursion, functions that each call
+/// the next one twice, a chain of long ones.
+const CALLED: usize = 128;
 
 #[derive(Clone, Copy, romacs_snapshot::Snapshot)]
 pub(super) enum Read {
@@ -48,13 +54,42 @@ impl Room {
     }
 }
 
+/// The steps of a function and of what it calls, if that FOLLOWS its calls,
+/// the registers they use, and the ops its calls may still add.
+struct Translation {
+    follows: bool,
+    budget: usize,
+    steps: Vec<Step>,
+    registers: usize,
+}
+
+/// The jumps whose op is not reached yet: the step each is, and that op's
+/// number in its function, which a call before it puts at a later step.
+#[derive(Default)]
+struct Jumps(Vec<(usize, usize)>);
+impl Jumps {
+    fn add(&mut self, steps: &mut Vec<Step>, step: Step) {
+        if let Step::Jump(op) | Step::Unless(_, op) = step { self.0.push((steps.len(), op)); }
+        steps.push(step);
+    }
+    /// The next of STEPS is the first of the op numbered HERE.
+    fn land(&mut self, steps: &mut [Step], here: usize) {
+        let next = steps.len();
+        self.0.retain(|&(jump, op)| {
+            if op == here && let Step::Jump(target) | Step::Unless(_, target) = &mut steps[jump] { *target = next; }
+            op != here
+        });
+    }
+}
+
 /// How a lookup runs one of the table's functions.
 #[derive(Clone, Default, romacs_snapshot::Snapshot)]
 pub(super) enum Way {
     InPlace(Room, Vec<Step>),
     #[default]
     Lisp,
-    /// This function has no code yet. Its first call, from Lisp, compiles it.
+    /// This function, the table's or one it calls, has no code yet. Its first
+    /// call, from Lisp, compiles it.
     Uncompiled(usize),
 }
 #[derive(Clone, Default, romacs_snapshot::Snapshot)]
@@ -65,9 +100,17 @@ pub(super) struct Plan {
     test: Way,
 }
 impl Plan {
-    fn is_current(&self, vm: &Vm) -> bool {
+    pub(super) fn is_current(&self, vm: &Vm) -> bool {
         let compiled = |way: &Way| matches!(way, Way::Uncompiled(function) if vm.has_code(*function));
         self.world == vm.world_version && !compiled(&self.hash) && !compiled(&self.test)
+    }
+}
+
+#[cfg(test)]
+impl Plan {
+    /// Whether the hash function runs in place, and whether the test does.
+    pub(super) fn in_place(&self) -> (bool, bool) {
+        (matches!(self.hash, Way::InPlace(..)), matches!(self.test, Way::InPlace(..)))
     }
 }
 
@@ -112,29 +155,77 @@ impl Vm {
     fn has_code(&self, function: usize) -> bool {
         !self.needs_compile(function) && self.functions[self.current_code(function)].pending.is_none()
     }
-    pub(super) fn way(&self, function: Value, argc: usize) -> Way {
+    /// How to run FUNCTION on ARGC arguments, one that calls functions of the
+    /// user's in Lisp unless this FOLLOWS the calls.
+    pub(super) fn way(&self, function: Value, argc: usize, follows: bool) -> Way {
         let Some(function) = self.unaliased(function) else { return Way::Lisp };
         if let Some(read) = read_of(function, argc) {
             return Way::InPlace(Room::R16, vec![Step::Read(0, read, 0), Step::Return(0)]);
         }
-        let Some(closure) = function.index_if(4).and_then(|i| self.closures.get(i)) else { return Way::Lisp };
-        if !self.has_code(closure.function) { return Way::Uncompiled(closure.function); }
-        let f = &self.functions[self.current_code(closure.function)];
-        if f.captures != 0 || f.rest || f.required != argc || f.arity != argc { return Way::Lisp; }
-        let Some(room) = Room::of(f.regs) else { return Way::Lisp };
-        let steps: Option<Vec<_>> = f.code.iter().enumerate().map(|(at, &op)| self.step(at, op)).collect();
-        steps.map_or(Way::Lisp, |steps| Way::InPlace(room, steps))
+        let mut made = Translation { follows, budget: CALLED, steps: vec![], registers: 0 };
+        match self.code_of(function, argc).and_then(|f| self.translate(&mut made, f, 0, None)) {
+            Ok(()) => Room::of(made.registers).map_or(Way::Lisp, |room| Way::InPlace(room, made.steps)),
+            Err(way) => way,
+        }
     }
-    /// The step of OP, the function's op number AT, or None for Lisp's.
-    fn step(&self, at: usize, op: Op) -> Option<Step> {
+    /// The code of FUNCTION, a closure over nothing that takes just ARGC
+    /// arguments, or the way of what calls it.
+    fn code_of(&self, function: Value, argc: usize) -> Result<&Function, Way> {
+        let closure = function.index_if(4).and_then(|i| self.closures.get(i)).ok_or(Way::Lisp)?;
+        if !self.has_code(closure.function) { return Err(Way::Uncompiled(closure.function)); }
+        let f = &self.functions[self.current_code(closure.function)];
+        if f.captures != 0 || f.rest || f.required != argc || f.arity != argc { return Err(Way::Lisp); }
+        Ok(f)
+    }
+    /// Add F's steps to MADE, its registers from BASE up. Its value goes to
+    /// the register TO and the run on after the last step, or ends the run.
+    fn translate(&self, made: &mut Translation, f: &Function, base: usize, to: Option<usize>) -> Result<(), Way> {
+        let above = base + f.regs;
+        if Room::of(above).is_none() { return Err(Way::Lisp); }
+        made.registers = made.registers.max(above);
+        made.steps.reserve(f.code.len());
+        let mut jumps = Jumps::default();
+        for (at, &op) in f.code.iter().enumerate() {
+            jumps.land(&mut made.steps, at);
+            match (op, to) {
+                (Op::Direct(result, slot, start, argc), _) => {
+                    self.translate_call(made, slot, base + start..base + start + argc, base + result, above)?;
+                }
+                // The compiler returns once, at the end.
+                (Op::Return(from), Some(to)) if at + 1 == f.code.len() => made.steps.push(Step::Move(to, base + from)),
+                (Op::Return(_), Some(_)) => return Err(Way::Lisp),
+                _ => jumps.add(&mut made.steps, self.step(at, op, base).ok_or(Way::Lisp)?),
+            }
+        }
+        Ok(())
+    }
+    /// Add a call of the symbol SLOT's function on the registers ARGUMENTS,
+    /// its value to the register TO: a read, or the function's own steps on
+    /// the registers from ABOVE up, which the caller does not use.
+    fn translate_call(&self, made: &mut Translation, slot: usize, arguments: Range<usize>, to: usize, above: usize) -> Result<(), Way> {
+        let function = self.unaliased(Value::reference(slot + 1, 7)).ok_or(Way::Lisp)?;
+        if let Some(read) = read_of(function, arguments.len()) {
+            made.steps.push(Step::Read(to, read, arguments.start));
+            return Ok(());
+        }
+        if !made.follows { return Err(Way::Lisp); }
+        let f = self.code_of(function, arguments.len())?;
+        made.budget = made.budget.checked_sub(f.code.len()).ok_or(Way::Lisp)?;
+        made.steps.extend(arguments.enumerate().map(|(n, from)| Step::Move(above + n, from)));
+        self.translate(made, f, above, Some(to))
+    }
+    /// The step of OP, the function's op number AT, with its registers from
+    /// BASE up and a jump's target still an op number, or None for Lisp's.
+    fn step(&self, at: usize, op: Op, base: usize) -> Option<Step> {
         Some(match op {
-            Op::Const(to, value) if value.tag_is(1) || value == Value::NIL || value == Value::TRUE => Step::Const(to, value),
-            Op::Move(to, from) => Step::Move(to, from),
-            Op::Direct(to, slot, start, argc) => Step::Read(to, read_of(self.unaliased(Value::reference(slot + 1, 7))?, argc)?, start),
-            Op::Sealed(to, slot, start, argc) => Step::Read(to, read_of(sealed::target(&self.symbol_names[slot], argc)?, argc)?, start),
+            Op::Const(to, value) if value.tag_is(1) || value == Value::NIL || value == Value::TRUE => Step::Const(base + to, value),
+            Op::Move(to, from) => Step::Move(base + to, base + from),
+            Op::Sealed(to, slot, start, argc) => {
+                Step::Read(base + to, read_of(sealed::target(&self.symbol_names[slot], argc)?, argc)?, base + start)
+            }
             Op::Jump(target) if target > at => Step::Jump(target),
-            Op::Unless(from, target) if target > at => Step::Unless(from, target),
-            Op::Return(from) => Step::Return(from),
+            Op::Unless(from, target) if target > at => Step::Unless(base + from, target),
+            Op::Return(from) => Step::Return(base + from),
             _ => return None,
         })
     }
@@ -183,7 +274,7 @@ impl Vm {
         }
     }
     /// WAY's function on X and Y, or None for Lisp to call it.
-    fn run_in_place(&self, way: &Way, x: Value, y: Value) -> Option<Value> {
+    pub(super) fn run_in_place(&self, way: &Way, x: Value, y: Value) -> Option<Value> {
         let Way::InPlace(room, steps) = way else { return None };
         match room {
             Room::R16 => self.run_steps(steps, &mut [Value::NIL; 16], x, y),
@@ -211,16 +302,19 @@ impl Vm {
     }
     /// The slot of KEY in a user's TABLE, which is fresh, if it is there, and
     /// KEY's hash; or None for the Lisp half. A watched call is Lisp's, so
-    /// that whoever watches sees the functions run.
+    /// that whoever watches sees the functions run. So is one by a macro's
+    /// expander: what is compiled with the expansion is compiled again once a
+    /// macro these functions used changes, which entering them records
+    /// (`record_expander_entry`).
     pub(super) fn find_in_place(&mut self, table: Value, key: Value) -> Option<(Option<usize>, u64)> {
-        if self.call_flags != 0 || self.tracking.is_some() { return None; }
+        if self.call_flags != 0 || self.tracking.is_some() || !self.mutator.expanding.is_empty() { return None; }
         if !self.user_plan(table)?.1.is_current(self) { self.replan(table); }
         let (t, plan) = self.user_plan(table)?;
         let hash = user_hash(self, self.run_in_place(&plan.hash, key, Value::NIL)?);
         let same = |stored| self.run_in_place(&plan.test, key, stored).map(|same| same != Value::NIL).ok_or(());
         Some((t.find(key, hash, same).ok()?, hash))
     }
-    fn user_plan(&self, table: Value) -> Option<(&HashTable, &Plan)> {
+    pub(super) fn user_plan(&self, table: Value) -> Option<(&HashTable, &Plan)> {
         let t = self.table(table).ok()?;
         Some((t, &t.user.as_ref()?.plan))
     }
@@ -229,7 +323,11 @@ impl Vm {
     fn replan(&mut self, table: Value) {
         let Ok(HashTable { user: Some(user), .. }) = self.table(table) else { return };
         let Some((hash, test)) = self.cons_pair_if(user.functions) else { return };
-        let plan = Plan { world: self.world_version, hash: self.way(hash, 1), test: self.way(test, 2) };
+        let test = self.way(test, 2, true);
+        // Lisp asks the hash function again. So while the test is Lisp's, a
+        // dearer hash than a few reads is not worth its run here.
+        let hash = self.way(hash, 1, matches!(test, Way::InPlace(..)));
+        let plan = Plan { world: self.world_version, hash, test };
         if let Some(user) = &mut self.table_mut(table.payload() - 1).0.user { user.plan = plan; }
     }
 }

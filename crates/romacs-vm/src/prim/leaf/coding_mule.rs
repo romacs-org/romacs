@@ -6,7 +6,7 @@
 //! `consume_chars` do. Composition sequences signal (ledger/divergences
 //! VM2-CODING-COMPOSITION).
 use super::{Fault, Leaf, Value};
-use super::coding::{CHUNK, CodingToken, Decoded, Pass, Runs};
+use super::coding::{CHUNK, CodingToken, Decoded, EncodeFrom, Pass, Runs};
 
 mod encode;
 
@@ -541,12 +541,50 @@ mod tests {
                 assert!(made.is_ok_and(|made| stop.is_some() || made >= 3 * CHUNK), "{name}");
             }
         };
+        let from = super::EncodeFrom::String(leaf.make_string(vec![b'a'; chars.len()], true));
         // A line is read once for its designations and once for its characters.
-        check("iso-2022 encoder", 4, &mut |pass| Ok(leaf.coding_encode_iso_2022(iso, &chars, false, pass)?.len()));
+        check("iso-2022 encoder", 4, &mut |pass| Ok(leaf.coding_encode_iso_2022(iso, &chars, from, 0, pass)?.len()));
         check("emacs-mule encoder", 2, &mut |pass| Ok(leaf.coding_encode_emacs_mule(mule, &chars, pass)?.len()));
         check("big5 encoder", 2, &mut |pass| Ok(leaf.coding_encode_double(big5, &chars, false, pass)?.len()));
         check("iso-2022 decoder", 2, &mut |pass| Ok(leaf.coding_decode_iso_2022(iso, &bytes, pass)?.0.len()));
         check("emacs-mule decoder", 2, &mut |pass| Ok(leaf.coding_decode_emacs_mule(&bytes, pass)?.0.len()));
+    }
+
+    #[test]
+    fn iso_retry_preserves_charset_runs_and_mac_line_designations() {
+        let mut vm = crate::Vm::new();
+        // X and Y both encode character 300 as '!'. Designate G1 before
+        // the line's ASCII prefix, never before the preceding Mac CR.
+        let flags = DESIGNATION | super::DESIGNATE_AT_BOL | super::RESET_AT_EOL | super::SEVEN_BITS | super::LOCKING_SHIFT;
+        let padding = CHUNK - 4;
+        let text = vm.eval_source_raw(&format!("(progn
+            (define-charset-internal 'probe-x 1 [33 126 0 0 0 0 0 0] nil nil ?X nil nil nil nil nil 300 nil nil nil nil nil)
+            (define-charset-internal 'probe-y 1 [33 126 0 0 0 0 0 0] nil nil ?Y nil nil nil nil nil 300 nil nil nil nil nil)
+            (define-coding-system-internal 'probe-mac ?I 'iso-2022 'iso-2022 nil nil nil nil nil ?? nil nil 'mac
+              [ascii nil nil nil] '(1 . 1) '((ascii . 0)) {flags})
+            (let ((x (propertize (string 300) 'charset 'probe-x))
+                  (y (propertize (string 300) 'charset 'probe-y)))
+              (concat (string 10 ?a) y (string 10) (make-string {padding} ?z)
+                      (string 10 ?b) x (string 10 ?c) y)))")).expect("propertized ISO source");
+        let mut expected = b"\r\x1b)Ya\x0e!\x0f\r".to_vec();
+        expected.extend(std::iter::repeat_n(b'z', padding));
+        expected.extend_from_slice(b"\r\x1b)Xb\x0e!\x0f\r\x1b)Yc\x0e!\x0f");
+
+        let mut leaf = super::Leaf::new(&mut vm);
+        let coding = leaf.intern("probe-mac");
+        let mut encode = || {
+            let nil = super::Value::NIL;
+            let encoded = leaf.coding_convert_string(text, coding, nil, nil, true).unwrap_or_else(|_| panic!("ISO conversion"));
+            leaf.string_bytes(encoded).unwrap_or_else(|_| panic!("encoded string"))
+        };
+        // Every line fits within a chunk. The last poll is the main
+        // encoder crossing CHUNK after it already consumed the first run.
+        let (normal, polls) = query_polls::count(None, &mut encode);
+        assert_eq!(normal, expected);
+        assert!(polls > 0);
+        let (retried, total) = query_polls::count_once(polls, encode);
+        assert_eq!(total, polls * 2);
+        assert_eq!(retried, expected);
     }
 
     #[test]

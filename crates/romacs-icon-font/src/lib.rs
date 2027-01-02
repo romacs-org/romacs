@@ -46,7 +46,8 @@ pub fn path_in(dir: &Path) -> PathBuf {
 
 /// Atomically write `TTF` to `path_in(dir)` through a temporary staging file so
 /// no reader or concurrent writer observes partial bytes. Used both on cold
-/// cache miss and to self-heal a corrupt cache file.
+/// cache miss and to self-heal a corrupt cache file. A failed write or rename
+/// removes this call's staging file and no other.
 ///
 /// # Errors
 ///
@@ -56,8 +57,9 @@ pub fn write_in(dir: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let partial = dir.join(format!(".RomacsIcons-{}-{call}.partial", std::process::id()));
-    std::fs::write(&partial, TTF)?;
-    std::fs::rename(&partial, &path)?;
+    std::fs::write(&partial, TTF)
+        .and_then(|()| std::fs::rename(&partial, &path))
+        .inspect_err(|_| { let _ = std::fs::remove_file(&partial); })?;
     Ok(path)
 }
 
@@ -118,6 +120,26 @@ mod tests {
         let repaired = file_in(&dir).unwrap();
         assert_eq!(repaired, first);
         assert_eq!(std::fs::read(&repaired).unwrap(), TTF);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_publish_removes_only_its_own_partial_file() {
+        let dir = std::env::temp_dir().join(format!("romacs-icon-font-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A directory in the font's place: the partial file is written whole,
+        // then its rename fails.
+        let kept = path_in(&dir).join("kept");
+        std::fs::create_dir_all(path_in(&dir)).unwrap();
+        std::fs::write(&kept, "kept").unwrap();
+        let other = dir.join(".RomacsIcons-other-0.partial");
+        std::fs::write(&other, "another writer's").unwrap();
+        assert!(write_in(&dir).is_err());
+        assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
+        assert_eq!(std::fs::read(&other).unwrap(), b"another writer's");
+        let mut left: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+        left.sort();
+        assert_eq!(left, [other, path_in(&dir)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,1 @@
+insert-file-contents settles a visited file as text or bytes and a REPLACE visit switches its buffer, which the revert Lisp relies on.
