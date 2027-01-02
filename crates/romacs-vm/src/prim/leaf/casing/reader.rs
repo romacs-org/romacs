@@ -1,5 +1,6 @@
 //! One direction of a buffer's case tables, read one character after another.
-use super::{CaseMapping, Fault, Leaf, Value, Vm, ascii_case, byte_code, simple, special};
+use super::{CaseMapping, Fault, Leaf, Value, Vm, ascii_case, byte_code, data, simple, special};
+use crate::lstring::low_byte;
 
 /// The event modifier bits an integer keeps through a case conversion.
 pub(super) const FLAGS: i64 = 0x0fc0_0000;
@@ -29,7 +30,53 @@ pub(crate) struct CaseReader<'a> {
     pub(super) down: bool,
 }
 
+/// The bytes a casing pass adds to its result at once.
+pub(super) const PIECE: usize = 64;
+
 impl CaseReader<'_> {
+    /// The character below END the table gives for CODE, as its view holds
+    /// it. None is for the readers below: what no view holds yet, another
+    /// character, and an entry that is none, nil among them.
+    #[inline]
+    fn held(&self, code: u32, end: u32) -> Option<u32> {
+        self.table.held(code)?.fixnum_below(end)
+    }
+
+    /// The ASCII character the table gives for BYTE, an ASCII one (`held`).
+    #[inline]
+    pub(crate) fn ascii(&self, byte: u8) -> Option<u8> {
+        if !byte.is_ascii() { return None; }
+        self.held(u32::from(byte), 128).map(low_byte)
+    }
+
+    /// Add to OUT what CASED gives for each byte of PIECE, no longer than
+    /// one, up to the first it has nothing for: how many it added.
+    #[inline]
+    fn push_piece(piece: &[u8], out: &mut data::StrBytes, cased: impl Fn(u8) -> Option<u8>) -> usize {
+        let mut result = [0; PIECE];
+        let n = result.iter_mut().zip(piece).map_while(|(slot, &byte)| { *slot = cased(byte)?; Some(()) }).count();
+        out.extend_from_slice(&result[..n]);
+        n
+    }
+
+    /// `push_piece` of ASCII, as `ascii` gives it. Its own function, as is the
+    /// next: inlined, its loop shares registers and reloads what it reads.
+    #[inline(never)]
+    pub(super) fn push_ascii(&self, piece: &[u8], out: &mut data::StrBytes) -> usize {
+        Self::push_piece(piece, out, |byte| self.ascii(byte))
+    }
+
+    /// `push_piece` of what `push_ascii` has nothing for: nil is the byte
+    /// itself, in ASCII and, in unibyte text, above it.
+    #[inline(never)]
+    pub(super) fn push_kept(&self, piece: &[u8], out: &mut data::StrBytes) -> usize {
+        let raw = self.table.held_page(crate::lstring::BYTE8_OFFSET);
+        Self::push_piece(piece, out, |byte| self.ascii(byte).or_else(|| {
+            let entry = if byte.is_ascii() { self.table.held(u32::from(byte))? } else { raw?[usize::from(byte)] };
+            (entry == Value::NIL).then_some(byte)
+        }))
+    }
+
     fn entry(&self, code: u32) -> std::result::Result<Value, Fault> {
         self.table.get(code).map_err(Fault::Error)
     }
@@ -85,15 +132,6 @@ impl CaseReader<'_> {
         Ok(Leaf::byte_case_result(mapped, code, self.down))
     }
 
-    pub(super) fn ascii_lut(&self) -> Option<([u32; 128], bool)> {
-        let (mut lut, mut all_ascii) = ([0u32; 128], true);
-        for (i, slot) in lut.iter_mut().enumerate() {
-            *slot = self.ascii_mapped(u8::try_from(i).unwrap_or(0)).ok()?;
-            all_ascii &= *slot < 128;
-        }
-        Some((lut, all_ascii))
-    }
-
     /// casefiddle.c `do_casify_natnum` of N, a character with its event
     /// modifiers, in a buffer that is MULTIBYTE or not: below 256 in a
     /// unibyte buffer it is a byte, cased as one.
@@ -107,7 +145,17 @@ impl CaseReader<'_> {
 
     /// `upcase' or `downcase' of the character CODE in a buffer that is
     /// MULTIBYTE or not, as `Fcompare_strings` and completion fold one.
+    #[inline]
     pub(crate) fn character(&self, code: u32, multibyte: bool) -> std::result::Result<u32, Fault> {
+        match self.held(code, crate::lstring::MAX_CHAR + 1) {
+            // Below 256 in a unibyte buffer, CODE is a byte and its case one.
+            Some(cased) if multibyte || code >= 256 || (code | cased) < 128 => Ok(cased),
+            _ => self.other_character(code, multibyte),
+        }
+    }
+
+    /// `character` of what `held` does not answer.
+    fn other_character(&self, code: u32, multibyte: bool) -> std::result::Result<u32, Fault> {
         let entry = self.entry(code)?;
         if entry == Value::NIL && (code < 128 || !self.native) {
             return Ok(code);

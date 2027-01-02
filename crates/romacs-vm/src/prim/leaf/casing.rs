@@ -7,7 +7,7 @@ pub(super) mod batch;
 mod prep;
 mod reader;
 pub(crate) use reader::{CaseReader, CaseTable};
-use reader::FLAGS;
+use reader::{FLAGS, PIECE};
 
 /// Committed change span `(first, last, added)` paired with any deferred fault.
 pub(crate) type CasifyOutcome = (Option<(i64, i64, i64)>, Option<Fault>);
@@ -317,27 +317,16 @@ impl Leaf<'_> {
 
     fn case_convert_bytes(&mut self, value: Value, len: usize, multibyte: bool, table: CaseTable) -> std::result::Result<data::StrBytes, Fault> {
         let mut out = data::StrBytes::with_capacity(len);
-        let (wide, fast) = if len < if multibyte { 128 } else { 256 } { (None, None) } else if multibyte {
-            match table.reader(self.vm).ascii_lut() {
-                Some((lut, true)) => (None, Some(std::array::from_fn(|i| u8::try_from(lut[i.min(127)]).unwrap_or(0)))),
-                Some((lut, false)) => (Some(lut), None),
-                None => (None, None),
-            }
-        } else {
-            let reader = table.reader(self.vm);
-            let mut lut = [0u8; 256];
-            let ok = lut.iter_mut().enumerate().try_for_each(|(i, s)| { *s = reader.unibyte_byte(u8::try_from(i).unwrap_or(0)).ok()?; Some(()) });
-            (None, ok.map(|()| lut))
-        };
         for start in (0..len).step_by(CASE_CHUNK) {
             if start > 0 { self.native_poll()?; }
             let bytes = &self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes[start..len.min(start + CASE_CHUNK)];
-            if let Some(lut) = &fast { out.extend(bytes.iter().map(|&b| lut[usize::from(b)])); }
-            else if let Some(lut) = &wide { for &b in bytes { push_multibyte_char(&mut out, lut[usize::from(b)]); } }
-            else {
-                let reader = table.reader(self.vm);
-                if multibyte { for &b in bytes { push_multibyte_char(&mut out, reader.ascii_mapped(b)?); } }
-                else { for &b in bytes { out.push(reader.unibyte_byte(b)?); } }
+            let reader = table.reader(self.vm);
+            for piece in bytes.chunks(PIECE) {
+                let mut read = if piece[0].is_ascii() { reader.push_ascii(piece, &mut out) } else { 0 };
+                if read < piece.len() { read += reader.push_kept(&piece[read..], &mut out); }
+                for &byte in &piece[read..] {
+                    if multibyte { push_multibyte_char(&mut out, reader.ascii_mapped(byte)?); } else { out.push(reader.unibyte_byte(byte)?); }
+                }
             }
         }
         Ok(out)
@@ -347,7 +336,6 @@ impl Leaf<'_> {
         let src_bytes = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes;
         let sigma = memchr::memchr_iter(SIGMA_UTF8[0], src_bytes).any(|i| src_bytes.get(i + 1) == Some(&SIGMA_UTF8[1]));
         let word_syntax = if sigma { Some(self.word_syntax()?) } else { None };
-        let ascii = if chars >= 128 { table.reader(self.vm).ascii_lut().map(|(lut, _)| lut) } else { None };
         let (mut cache, mut out, mut pos, mut prev) = (crate::HashMap::default(), data::StrBytes::with_capacity(byte_len), 0usize, None);
         while pos < byte_len {
             if pos > 0 { self.native_poll()?; }
@@ -357,7 +345,10 @@ impl Leaf<'_> {
             while pos < byte_len && taken < CASE_CHUNK {
                 let lead = bytes[pos];
                 if lead < 0x80 {
-                    push_multibyte_char(&mut out, match &ascii { Some(lut) => lut[usize::from(lead)], None => reader.ascii_mapped(lead)? });
+                    match reader.ascii(lead) {
+                        Some(cased) => out.push(cased),
+                        None => push_multibyte_char(&mut out, reader.ascii_mapped(lead)?),
+                    }
                     prev = Some(u32::from(lead));
                     pos += 1;
                 } else {
