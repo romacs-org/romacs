@@ -9,11 +9,11 @@
 //! turn inside a minibuffer) goes through, counted by its site, and so does
 //! a callback borrowing its caller's turn (D3). A background process turn
 //! holds free buffers through its waits. A callback cannot queue behind
-//! a command which may be waiting for its reply. A timer run in a
-//! command's wait claims nothing for the command, but queues behind a peer.
-//! An isolate's callback claims for itself: what it newly claims is its
-//! own through its waits, and let go as it ends (`enter_callback`), but
-//! for the command's own buffer, which stays the command's.
+//! a command which may be waiting for its reply. A timer or an isolate's
+//! callback a command's wait runs claims for itself, in a scope: what it
+//! newly claims is its own through its waits, and let go as it ends
+//! (`enter_scope`), but for the command's own buffer, which stays the
+//! command's.
 use std::collections::BTreeMap;
 
 use romacs_core::claims::{Claims, Queued};
@@ -45,9 +45,9 @@ pub(crate) struct TurnClaims {
     /// Whether the primitive running now has counted its write through:
     /// one count a call, however many gates its write passes.
     counted: bool,
-    /// The callbacks turns are running, each with the buffers it claimed: a
-    /// turn's innermost is its last.
-    callbacks: Vec<(TurnId, Vec<BufferId>)>,
+    /// The claim scopes open in turns, each with the buffers claimed in it:
+    /// a turn's innermost is its last.
+    scopes: Vec<(TurnId, Vec<BufferId>)>,
     /// A process's output goes into its buffer with no Lisp run
     /// (`romacs--read-process-output`'s quiet insertion): a filter's write.
     quiet_filter: bool,
@@ -71,27 +71,27 @@ impl TurnClaims {
         self.set_running(None);
     }
 
-    /// The running turn begins a callback, whose claims end with it
-    /// (`leave_callback`): false outside a turn, which claims nothing.
-    pub(crate) fn enter_callback(&mut self) -> bool {
-        self.callbacks.extend(self.running.map(|turn| (turn, Vec::new())));
+    /// The running turn begins a timer or a callback, whose claims end with
+    /// it (`leave_scope`): false outside a turn, which claims nothing.
+    pub(crate) fn enter_scope(&mut self) -> bool {
+        self.scopes.extend(self.running.map(|turn| (turn, Vec::new())));
         self.running.is_some()
     }
 
-    /// The running turn's innermost callback ended, however it did: release
-    /// what it claimed, and neither its caller's claims nor an outer one's.
+    /// The running turn's innermost scope ended, however it did: release
+    /// what was claimed in it, neither its caller's claims nor an outer one's.
     /// OWN, the buffer the turn's command runs for, stays the command's
     /// however the claim came, or type-ahead there would not wait for it.
-    pub(crate) fn leave_callback(&mut self, own: Option<BufferId>) {
-        let ended = self.callbacks.iter().rposition(|&(turn, _)| Some(turn) == self.running);
-        let claimed = ended.map(|at| self.callbacks.remove(at).1);
+    pub(crate) fn leave_scope(&mut self, own: Option<BufferId>) {
+        let ended = self.scopes.iter().rposition(|&(turn, _)| Some(turn) == self.running);
+        let claimed = ended.map(|at| self.scopes.remove(at).1);
         for buffer in claimed.into_iter().flatten().filter(|&buffer| Some(buffer) != own) { self.release(ClaimKey::Buffer(buffer)); }
     }
 
-    /// TURN has newly claimed KEY: its innermost callback's, if it runs one.
+    /// TURN has newly claimed KEY: its innermost scope's, if one is open.
     fn note_claim(&mut self, key: ClaimKey, turn: TurnId) {
         if let ClaimKey::Buffer(buffer) = key
-            && let Some((_, claimed)) = self.callbacks.iter_mut().rfind(|(id, _)| *id == turn) { claimed.push(buffer); }
+            && let Some((_, claimed)) = self.scopes.iter_mut().rfind(|(id, _)| *id == turn) { claimed.push(buffer); }
     }
 
     /// KEY went to NEXT, first in line, for the host to resume.
@@ -103,7 +103,7 @@ impl TurnClaims {
     /// Hand each claim to the first turn queued for it.
     pub(crate) fn end(&mut self, id: TurnId) {
         for (key, next) in self.claims.release(id) { self.hand(key, next); }
-        self.callbacks.retain(|&(turn, _)| turn != id);
+        self.scopes.retain(|&(turn, _)| turn != id);
         self.cycled.remove(&id);
         self.set_running(None);
     }
@@ -140,19 +140,14 @@ impl TurnClaims {
         }
     }
 
+    /// Whether TURN may write BUFFER now, claimed for it from here on.
     fn grant_buffer(&mut self, buffer: BufferId, turn: TurnId) -> bool {
         let key = ClaimKey::Buffer(buffer);
-        let free = !self.callbacks.is_empty() && self.claims.holder(key).is_none();
+        let free = !self.scopes.is_empty() && self.claims.holder(key).is_none();
         if !self.claims.grant(key, turn) { return false; }
         if free { self.note_claim(key, turn); }
         self.granted = Some(buffer);
         true
-    }
-
-    /// Whether TURN may write BUFFER now: claimed for it, or, by a timer
-    /// that BORROWS the turn's wait, only free of a peer.
-    fn takes(&mut self, buffer: BufferId, turn: TurnId, borrows: bool) -> bool {
-        if borrows { !self.held_by_peer(ClaimKey::Buffer(buffer)) } else { self.grant_buffer(buffer, turn) }
     }
 
     /// Quit can be caught by a command which waits again.
@@ -214,8 +209,7 @@ impl Vm {
             if self.turn_claims.held_by_peer(ClaimKey::Buffer(buffer)) { self.turn_claims.count(site); }
             return Ok(());
         };
-        let borrows = self.marked(crate::Known::RomacsTimerBorrows);
-        if self.turn_claims.takes(buffer, turn, borrows) {
+        if self.turn_claims.grant_buffer(buffer, turn) {
             self.turn_claims.parks = false;
             return Ok(());
         }
@@ -252,8 +246,7 @@ impl Vm {
     pub(crate) fn claim_free(&mut self, index: usize) -> bool {
         let Some(buffer) = self.buffer_to_check(index) else { return true };
         if let Some(turn) = self.claiming_turn() {
-            let borrows = self.marked(crate::Known::RomacsTimerBorrows);
-            return self.turn_claims.takes(buffer, turn, borrows);
+            return self.turn_claims.grant_buffer(buffer, turn);
         }
         !self.turn_claims.held_by_peer(ClaimKey::Buffer(buffer))
     }
@@ -291,12 +284,7 @@ impl Vm {
     }
 
     pub(crate) fn process_turn(&self) -> bool {
-        self.marked(crate::Known::RomacsProcessTurn)
-    }
-
-    /// Whether the turn running now binds NAME to non-nil.
-    fn marked(&self, name: crate::Known) -> bool {
-        self.known_slot_peek(name).is_some_and(|slot| !matches!(self.var(slot), Value::NIL | Value::UNBOUND))
+        self.known_slot_peek(crate::Known::RomacsProcessTurn).is_some_and(|slot| !matches!(self.var(slot), Value::NIL | Value::UNBOUND))
     }
 
     fn callback_process(&self) -> Option<Value> {
@@ -454,11 +442,6 @@ fn claimed(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let [buffer, written, target, args @ ..] = saved else { unreachable!("park_for_claim registers") };
     let id = |v: Value| v.integer_value().and_then(|n| u64::try_from(n).ok());
     let vm = cx.vm_mut();
-    // A timer that borrows the turn queued in its place, but keeps nothing:
-    // however this activation ends, the next turn in line has the buffer.
-    if vm.marked(crate::Known::RomacsTimerBorrows) && let Some(base) = id(*buffer) {
-        vm.hold_output(ClaimKey::Buffer(BufferId(base)));
-    }
     if vm.poll_quit().is_err() {
         vm.turn_claims.abandon_wait();
         if let Some(base) = id(*buffer) {
@@ -516,59 +499,39 @@ mod tests {
         ]));
     }
 
-    /// A write that borrows its turn leaves a free buffer free, and waits in
-    /// line for a held one: before who asked later, after who asked first.
+    /// A timer or callback lets go of what it claimed itself, at once or in
+    /// line, as it ends: its caller's claims, an outer one's and those of one
+    /// another turn runs stay theirs.
     #[test]
-    fn a_borrowed_write_holds_nothing_and_keeps_its_place() {
-        let (buffer, key) = (BufferId(7), ClaimKey::Buffer(BufferId(7)));
-        let [command, typed, later] = [1, 2, 3].map(TurnId);
-        let mut claims = TurnClaims::default();
-        let write = |claims: &mut TurnClaims, turn, borrows| {
-            claims.set_running(Some(turn));
-            claims.takes(buffer, turn, borrows) || !claims.enqueue(key, turn)
-        };
-        assert!(write(&mut claims, command, true));
-        assert!(write(&mut claims, typed, false), "the borrowed write held nothing");
-        assert!(!write(&mut claims, command, true), "a held buffer is waited for");
-        assert!(!write(&mut claims, later, false));
-        claims.end(typed);
-        claims.end(command);
-        assert_eq!(claims.handed, [(command, key), (later, key)]);
-    }
-
-    /// A callback lets go of what it claimed itself, at once or in line, as
-    /// it ends: its caller's claims, an outer callback's and those of a
-    /// callback another turn runs stay theirs.
-    #[test]
-    fn a_callback_releases_only_its_own_claims() {
+    fn a_scope_releases_only_its_own_claims() {
         let [caller_s, outer_s, inner_s, queued_s, peer_s, owner_s] = [1, 2, 3, 4, 5, 6].map(BufferId);
         let [command, peer] = [1, 2].map(TurnId);
         let mut claims = TurnClaims::default();
         let held = |claims: &TurnClaims| [caller_s, outer_s, inner_s, queued_s, peer_s, owner_s]
             .map(|buffer| claims.claims.holder(ClaimKey::Buffer(buffer)).map_or(0, |turn| turn.0));
         claims.set_running(Some(command));
-        assert!(claims.takes(caller_s, command, false));
-        assert!(claims.enter_callback());
-        assert!(claims.takes(outer_s, command, false) && claims.takes(owner_s, command, false));
-        assert!(claims.enter_callback());
-        for buffer in [caller_s, outer_s, inner_s] { assert!(claims.takes(buffer, command, false)); }
-        // The inner one waits, and a peer begins a callback, which outlasts
+        assert!(claims.grant_buffer(caller_s, command));
+        assert!(claims.enter_scope());
+        assert!(claims.grant_buffer(outer_s, command) && claims.grant_buffer(owner_s, command));
+        assert!(claims.enter_scope());
+        for buffer in [caller_s, outer_s, inner_s] { assert!(claims.grant_buffer(buffer, command)); }
+        // The inner one waits, and a peer begins one of its own, which outlasts
         // both.
         claims.park(command, Some(owner_s));
         claims.set_running(Some(peer));
-        assert!(claims.takes(queued_s, peer, false) && claims.enter_callback() && claims.takes(peer_s, peer, false));
+        assert!(claims.grant_buffer(queued_s, peer) && claims.enter_scope() && claims.grant_buffer(peer_s, peer));
         claims.set_running(Some(command));
-        assert!(!claims.takes(queued_s, command, false) && claims.enqueue(ClaimKey::Buffer(queued_s), command));
+        assert!(!claims.grant_buffer(queued_s, command) && claims.enqueue(ClaimKey::Buffer(queued_s), command));
         claims.set_running(Some(peer));
         claims.release(ClaimKey::Buffer(queued_s));
         claims.set_running(Some(command));
         assert_eq!(held(&claims), [1, 1, 1, 1, 2, 1]);
-        claims.leave_callback(Some(owner_s));
-        assert_eq!(held(&claims), [1, 1, 0, 0, 2, 1], "the inner callback's, one handed to it in line");
-        claims.leave_callback(Some(owner_s));
-        assert_eq!(held(&claims), [1, 0, 0, 0, 2, 1], "the outer callback's");
-        claims.leave_callback(Some(owner_s));
-        assert_eq!(held(&claims), [1, 0, 0, 0, 2, 1], "the command runs none");
+        claims.leave_scope(Some(owner_s));
+        assert_eq!(held(&claims), [1, 1, 0, 0, 2, 1], "the inner scope's, one handed to it in line");
+        claims.leave_scope(Some(owner_s));
+        assert_eq!(held(&claims), [1, 0, 0, 0, 2, 1], "the outer scope's");
+        claims.leave_scope(Some(owner_s));
+        assert_eq!(held(&claims), [1, 0, 0, 0, 2, 1], "none is open");
     }
 
     /// The waiting command's own buffer stays the command's when a callback
@@ -581,14 +544,14 @@ mod tests {
         let (key, [command, peer]) = (ClaimKey::Buffer(own), [1, 2].map(TurnId));
         vm.note_command_owner(buffer);
         vm.turn_claims.set_running(Some(peer));
-        assert!(vm.turn_claims.takes(own, peer, false));
+        assert!(vm.turn_claims.grant_buffer(own, peer));
         vm.turn_claims.set_running(Some(command));
-        assert!(vm.turn_claims.enter_callback() && vm.turn_claims.enqueue(key, command));
+        assert!(vm.turn_claims.enter_scope() && vm.turn_claims.enqueue(key, command));
         vm.turn_claims.park(command, Some(own));
         vm.turn_claims.end(peer);
         vm.turn_claims.set_running(Some(command));
         assert_eq!(vm.turn_claims.claims.holder(key), Some(command));
-        vm.release_hold(crate::repr::Hold::Callback, crate::Value::NIL, crate::Value::NIL).unwrap();
+        vm.release_hold(crate::repr::Hold::Claims, crate::Value::NIL, crate::Value::NIL).unwrap();
         assert_eq!(vm.turn_claims.claims.holder(key), Some(command));
     }
 }

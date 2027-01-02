@@ -215,7 +215,7 @@ known! {
     RomacsMinibuffersMade = "romacs--minibuffers-made",
     RomacsFiltering = "romacs--filtering",
     RomacsProcessTurn = "romacs--process-turn",
-    RomacsTimerBorrows = "romacs--timer-borrows",
+    RomacsCallInClaimScope = "romacs--call-in-claim-scope",
     BufferLockCycle = "buffer-lock-cycle",
     RomacsLastAutoSave = "romacs--last-auto-save",
     RomacsLastNonMinibufferSize = "romacs--last-non-minibuffer-size",

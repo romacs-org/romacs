@@ -39,8 +39,6 @@ or it took its one job), :lingering (a zygote with busy children,
 
 ;;;; The edge
 
-(defvar romacs--timer-borrows)
-
 (defun romacs--isolate-resolve (future state value)
   "Resolve FUTURE as STATE with VALUE and run its callbacks once the
 batch's effects are done (`romacs--isolate-call-batched')."
@@ -78,10 +76,9 @@ no quit comes.  A future has one at most."
 (defun romacs--isolate-call-out (function &rest args)
   "Call FUNCTION, a callback or a hook's run, with ARGS after a batch's
 effects: a quit ends it alone, unless the batch's caller held quits.  It
-is not the command's whose wait runs it, nor a timer's: a buffer it edits
-is its own until it ends, its waits included."
-  (let ((inhibit-quit romacs--isolate-caller-inhibit)
-        (romacs--timer-borrows nil))
+is not the command's whose wait runs it: a buffer it edits is its own
+until it ends, its waits included."
+  (let ((inhibit-quit romacs--isolate-caller-inhibit))
     (apply 'romacs--call-in-claim-scope function args)))
 
 (defun romacs--isolate-defer (thunk)
