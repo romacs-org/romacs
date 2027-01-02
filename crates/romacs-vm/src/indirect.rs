@@ -172,7 +172,7 @@ impl Vm {
     /// `Fmake_indirect_buffer`'s storage: a live buffer NAME sharing the text
     /// of BASE (or of BASE's own base), at BASE's point and narrowing, with
     /// a new buffer's variables. CLONE and the hooks are its caller's.
-    pub(crate) fn make_indirect_buffer(&mut self, base: Value, name: &str, inhibit_hooks: bool) -> Result<Value> {
+    pub(crate) fn make_indirect_buffer(&mut self, base: Value, name: impl Into<crate::buffer::BufferName>, inhibit_hooks: bool) -> Result<Value> {
         let base = match &self.objects[arena(base)?] {
             Object::Buffer(b) if b.base != Value::NIL => b.base,
             Object::Buffer(_) => base,
@@ -195,8 +195,9 @@ impl Vm {
         }
         buffer.base = base;
         buffer.state.inhibit_buffer_hooks = inhibit_hooks;
-        let slot = self.buffer_name_slot_made(name);
-        let value = self.register_buffer(buffer, name.to_owned(), slot)?;
+        let name = name.into();
+        let slot = self.buffer_name_slot_made(&name);
+        let value = self.register_buffer(buffer, name, slot)?;
         let Object::Buffer(b) = self.objects.entry_mut(arena(base)?) else { unreachable!("base buffer") };
         b.indirect.push(value);
         Ok(value)

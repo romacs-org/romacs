@@ -541,7 +541,7 @@ impl Vm {
     /// A frame's pointer is its record's address, as GNU's is.
     fn print_display_object(&self, value: Value, options: &PrintOptions, depth: usize) -> Result<Option<String>> {
         let buffer_name = |buffer: Value| self.buffer_state(buffer).ok()
-            .and_then(|state| state.name.as_deref()).map(|name| crate::symkey::escape_text(name).into_owned());
+            .and_then(|state| state.name.as_ref()).map(crate::buffer::BufferName::printed);
         Ok(Some(match self.object_if(value) {
             Some(data::Object::Window(window)) => match buffer_name(window.buffer).filter(|_| !window.dead()) {
                 Some(name) => format!("#<window {} on {name}>", window.id),
@@ -588,10 +588,10 @@ impl Vm {
         let Some(data::Object::Marker(marker)) = self.object_if(value) else { return None };
         let mut text = String::from("#<marker ");
         if marker.bias == romacs_store::Bias::Right { text.push_str("(moves after insertion) "); }
-        let name = self.buffer_state(marker.buffer).ok().and_then(|state| state.name.clone());
+        let name = self.buffer_state(marker.buffer).ok().and_then(|state| state.name.as_ref());
         match (name, self.marker_position_value(value).ok().and_then(|p| p.as_integer().ok())) {
             (Some(name), Some(position)) => {
-                let name = if escaped { crate::symkey::escape_text(&name).into_owned() } else { name };
+                let name = if escaped { name.printed() } else { name.to_string() };
                 let _ = write!(text, "at {position} in {name}");
             }
             _ => text.push_str("in no buffer"),

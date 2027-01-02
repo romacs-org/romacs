@@ -1,10 +1,9 @@
 ;;; romacs-raw-bytes-tests.el --- Raw bytes in multibyte buffers -*- lexical-binding: t; -*-
 
 ;; GNU's eight-bit characters (#x3FFF80..#x3FFFFF) in multibyte buffers
-;; (ledger/divergences VM2-RAWTEXT1, VM2-BUFNAME-RAW1).  Every
-;; expected value below is pinned GNU Emacs 32.0.50's answer to the same
-;; form (2026-10-30); the file passes under GNU itself:
-;;   emacs -Q --batch -l romacs-raw-bytes-tests.el -f ert-run-tests-batch-and-exit
+;; (ledger/divergences VM2-RAWTEXT1, VM2-BUFNAME-RAW1).  Buffer behavior follows
+;; GNU Emacs 32.0.50 (2026-10-30).  Romacs keeps high bytes unibyte when
+;; joined with ASCII text, including in format and format-message.
 
 (require 'ert)
 
@@ -188,11 +187,13 @@ multibyte, so expectations compare against this."
         (should-not (multibyte-string-p text)))
       (should (equal (funcall formatter "%c" ?é) "é"))
       (let ((text (funcall formatter template raw)))
-        (should (equal (vconcat text) [97 32 4194281]))
+        (should-not (multibyte-string-p text))
+        (should (equal (vconcat text) [97 32 233]))
         (should (eq (get-text-property 2 'face text) 'bold)))
       (should (multibyte-string-p (funcall formatter (rb "%d") 1)))
       (let ((text (funcall formatter "%s%s" raw (propertize (rb "a") 'face 'italic))))
-        (should (equal (vconcat text) [4194281 97]))
+        (should-not (multibyte-string-p text))
+        (should (equal (vconcat text) [233 97]))
         (should (eq (get-text-property 0 'face text) 'bold))
         (should (eq (get-text-property 1 'face text) 'italic))))
     (let ((text-quoting-style 'curve))
@@ -229,6 +230,144 @@ multibyte, so expectations compare against this."
           (should (equal (buffer-name b) (rb "z\200"))))
       (kill-buffer b))))
 
+;; A unibyte name is not the multibyte name of its raw
+;; bytes (`romacs-vm' symkey.rs), as with symbols.
+(defun raw-bytes-test-names ()
+  "Names of different buffers, some of which once named the same one."
+  (list (unibyte-string 255) (string #x3fffff) (string #x10ffff) (string #x10ff80) "ÿ"
+        (unibyte-string 195 169) "é" (string #x110000) (string #xfffd)
+        ;; U+FDD0 before the characters the name codec writes after it.
+        (string #xfdd0 #xf0800) (string #xfdd0 #xf07ff #xf07ff) "#:vm2-buffer:x"))
+
+(defmacro raw-bytes-test-with-buffers (names &rest body)
+  "Run BODY with `buffers' bound to new buffers named NAMES, then kill them."
+  (declare (indent 1))
+  `(let ((buffers (mapcar #'get-buffer-create ,names)))
+     (unwind-protect (progn ,@body)
+       (mapc #'kill-buffer buffers))))
+
+(ert-deftest raw-bytes-buffer-names-coexist ()
+  "Each name is one buffer's alone, through lookup, suffixes, renames and GC."
+  (let ((names (raw-bytes-test-names)))
+    (raw-bytes-test-with-buffers names
+      (should (= (length (delete-dups (copy-sequence buffers))) (length names)))
+      (garbage-collect)
+      (should (equal (mapcar #'get-buffer names) buffers))
+      (should (equal (mapcar #'buffer-name buffers) names))
+      (dolist (name names)
+        (let* ((second (generate-new-buffer-name name))
+               (b (get-buffer-create second)))
+          (unwind-protect
+              (progn
+                (should (equal (substring second 0 (length name)) name))
+                (should (string= (substring second (length name)) "<2>"))
+                (should (string= (substring (generate-new-buffer-name name) (length name)) "<3>"))
+                (should (equal (generate-new-buffer-name name second) second)))
+            (kill-buffer b))
+          (should (equal (generate-new-buffer-name name) second))))
+      (dolist (b buffers)
+        (let ((name (buffer-name b)))
+          (with-current-buffer b (rename-buffer "raw-bytes-renamed"))
+          (should-not (get-buffer name))
+          (with-current-buffer b (rename-buffer name))
+          (should (eq (get-buffer name) b))))
+      (kill-buffer (car buffers))
+      (should (equal (mapcar #'get-buffer names) (cons nil (cdr buffers))))))
+  (raw-bytes-test-with-buffers '("raw-bytes-ascii")
+    (should (eq (get-buffer (string-to-unibyte "raw-bytes-ascii")) (car buffers)))))
+
+(ert-deftest raw-bytes-buffer-names-hidden ()
+  "A leading space hides a buffer whatever bytes follow it."
+  (raw-bytes-test-with-buffers (list (unibyte-string 32 255) (string 32 #x3fffff) (unibyte-string 255 32))
+    (should (equal (mapcar (lambda (b) (buffer-local-value 'buffer-undo-list b)) buffers) '(t t nil)))
+    (buffer-enable-undo (unibyte-string 32 255))
+    (should (equal (mapcar (lambda (b) (buffer-local-value 'buffer-undo-list b)) buffers) '(nil t nil)))
+    (should (consp (buffer-text-pixel-size (unibyte-string 32 255))))
+    (should-not (memq (other-buffer) (take 2 buffers)))))
+
+(ert-deftest raw-bytes-buffer-names-indirect-and-swap ()
+  "Indirect buffers take any name, and a text swap leaves names in place."
+  (raw-bytes-test-with-buffers (list "raw-bytes-base" (string #x3fffff))
+    (let* ((name (unibyte-string 255))
+           (base (car buffers))
+           (indirect (make-indirect-buffer base name)))
+      (should (eq (get-buffer name) indirect))
+      (should (equal (buffer-name indirect) name))
+      (should-error (make-indirect-buffer base name))
+      (kill-buffer base)
+      (should-not (get-buffer name))
+      (should (eq (get-buffer (string #x3fffff)) (cadr buffers)))))
+  (let ((names (list (unibyte-string 255) (string #x3fffff))))
+    (raw-bytes-test-with-buffers names
+      (with-current-buffer (car buffers)
+        (insert "swapped")
+        (buffer-swap-text (cadr buffers)))
+      (should (equal (mapcar #'buffer-name buffers) names))
+      (should (equal (mapcar #'get-buffer names) buffers))
+      (should (equal (with-current-buffer (cadr buffers) (buffer-string)) "swapped")))))
+
+(ert-deftest raw-bytes-buffer-names-cloned-indirect ()
+  "A clone answers its own name, not the base's string it was copied with."
+  (let ((name (unibyte-string 195 169)))
+    (raw-bytes-test-with-buffers '("é")
+      (let ((base (car buffers)))
+        (should (equal (buffer-name base) "é"))
+        (let ((clone (make-indirect-buffer base name t)))
+          (should (equal (buffer-name clone) name))
+          (should (equal (buffer-name base) "é"))
+          (should (equal (list (get-buffer name) (get-buffer "é")) (list clone base))))))))
+
+(ert-deftest raw-bytes-buffer-names-windows ()
+  "A window shows and is found by the one buffer a name names."
+  (let ((names (list (unibyte-string 195 169) "é")))
+    (raw-bytes-test-with-buffers names
+      (save-window-excursion
+        (dolist (name names)
+          (set-window-buffer nil name)
+          (should (eq (window-buffer) (get-buffer name)))
+          (dolist (other names)
+            (should (eq (and (get-buffer-window other) t) (equal other name)))
+            (should (eq (force-window-update other) (equal other name)))))))))
+
+(ert-deftest raw-bytes-buffer-names-processes ()
+  "A process is found by its buffer's name, and by no missing name."
+  (let ((name (unibyte-string 255)))
+    (should-not (process-status name))
+    (should (equal (should-error (process-type name)) '(error "Process \\377 does not exist")))
+    (should (equal (should-error (delete-process name)) '(error "Process \\377 does not exist")))
+    (raw-bytes-test-with-buffers (list name)
+      (should-not (process-status name))
+      (should (equal (should-error (process-type name)) '(error "Buffer \\377 has no process")))
+      (let ((process (make-process :name "raw-bytes-process" :buffer (car buffers)
+                                   :command '("sleep" "60") :noquery t)))
+        (unwind-protect
+            (progn
+              (should (eq (process-type name) 'real))
+              ;; A signal goes to a process's name or id, never a buffer's.
+              (should (equal (internal-default-signal-process "raw-bytes-process" 0) 0))
+              (should-not (internal-default-signal-process name 0))
+              (should-not (internal-default-signal-process (string #x3fffff) 0))
+              (delete-process name)
+              (should-not (process-live-p process)))
+          (delete-process process))))))
+
+(ert-deftest raw-bytes-buffer-names-missing ()
+  "A missing buffer is reported by its name, whatever the name holds."
+  (dolist (name (list (unibyte-string 255) (string #x3fffff)))
+    (dolist (call (list #'buffer-hash #'buffer-line-statistics
+                        (lambda (b) (compare-buffer-substrings b nil nil nil nil nil))))
+      (should (equal (should-error (funcall call name)) '(error "No buffer named \\377"))))))
+
+(ert-deftest raw-bytes-buffer-names-print ()
+  "Printing shows a raw byte as its escape and any other character as itself."
+  (raw-bytes-test-with-buffers (list (unibyte-string 97 255) (string #x10ffff) (string #xfdd0 #xf0800))
+    (should (equal (mapcar #'prin1-to-string buffers)
+                   (list "#<buffer a\\377>" (format "#<buffer %c>" #x10ffff)
+                         (format "#<buffer %c%c>" #xfdd0 #xf0800))))
+    (with-current-buffer (car buffers)
+      (should (equal (prin1-to-string (point-marker)) "#<marker at 1 in a\\377>"))
+      (should (equal (prin1-to-string (make-overlay 1 1)) "#<overlay from 1 to 1 in a\\377>")))))
+
 (ert-deftest raw-bytes-symbols-and-file-names ()
   "Unibyte names intern as raw-byte symbols; file names with raw bytes name
 the file whose name has those bytes."
@@ -239,15 +378,15 @@ the file whose name has those bytes."
     (unwind-protect
         (progn
           (with-temp-file raw (insert "raw name\n"))
-          (should (equal (directory-files dir nil "txt") (list (concat raw-bytes-test-e9 "x.txt"))))
+          (should (equal (directory-files dir nil "txt") (list (rb "\351x.txt"))))
           (should (file-exists-p raw))
           (should (= (file-attribute-size (file-attributes raw)) 9))
           (should (equal (with-temp-buffer (insert-file-contents raw) (buffer-string)) "raw name\n"))
           (should (equal (file-name-all-completions (string #x3fffe9) dir)
-                         (list (concat raw-bytes-test-e9 "x.txt"))))
+                         (list (rb "\351x.txt"))))
           (rename-file raw (concat (file-name-as-directory dir) "renamed-" raw-bytes-test-e9 ".txt"))
           (should (equal (directory-files dir nil "txt")
-                         (list (concat "renamed-" raw-bytes-test-e9 ".txt")))))
+                         (list (rb "renamed-\351.txt")))))
       (delete-directory dir t))))
 
 (provide 'romacs-raw-bytes-tests)

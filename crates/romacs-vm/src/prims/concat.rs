@@ -9,19 +9,67 @@ fn concat(cx; rest args) {
     concat_fallback(cx, args)
 }}
 
+/// Ordered by precedence. ASCII keeps its old representation only if the
+/// whole join is ASCII. Internal byte8 characters count as high octets.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum JoinKind {
+    Ascii,
+    AsciiText,
+    Octets,
+    Text,
+}
+
+impl JoinKind {
+    pub(crate) fn ascii(multibyte: bool) -> Self {
+        if multibyte { Self::AsciiText } else { Self::Ascii }
+    }
+
+    pub(crate) fn of(bytes: &[u8], multibyte: bool) -> Self {
+        if multibyte {
+            Self::encoded(bytes).max(Self::AsciiText)
+        } else if bytes.is_ascii() {
+            Self::Ascii
+        } else {
+            Self::Octets
+        }
+    }
+
+    /// Internal characters without a string's ASCII representation flag.
+    pub(crate) fn encoded(bytes: &[u8]) -> Self {
+        if bytes.is_ascii() { return Self::Ascii; }
+        // In canonical internal text only C0 and C1 lead byte8 characters.
+        if bytes.iter().any(|&b| b >= 0xc2) { Self::Text } else { Self::Octets }
+    }
+
+    pub(crate) fn multibyte(self) -> bool {
+        matches!(self, Self::AsciiText | Self::Text)
+    }
+}
+
+pub(crate) fn append_byte8(out: &mut impl Extend<u8>, bytes: &[u8]) {
+    out.extend(crate::lstring::chars_of(bytes, true).map(romacs_regex::emacs_char::char_to_byte8));
+}
+
 fn concat_fallback(cx: &mut Leaf<'_>, args: &[Value]) -> Out {
     let mut encoded_parts = Vec::new();
     let mut capacity = 0usize;
     let mut extra = 0usize;
-    let mut multibyte = false;
+    let mut kind = JoinKind::Ascii;
     for (index, &arg) in args.iter().enumerate() {
         if index != 0 && index.is_multiple_of(POLL_STEPS as usize) {
             cx.quittable(Leaf::native_poll)?;
         }
         if let Some(part) = cx.concat_part(arg) {
-            multibyte |= part.multibyte;
+            let piece = if part.ascii {
+                JoinKind::ascii(part.multibyte)
+            } else if part.multibyte && part.utf8 && part.chars < part.bytes.len() {
+                JoinKind::Text
+            } else {
+                JoinKind::of(part.bytes, part.multibyte)
+            };
+            kind = kind.max(piece);
             capacity = capacity.saturating_add(part.bytes.len());
-            if !part.multibyte && !part.ascii {
+            if !part.multibyte && piece == JoinKind::Octets {
                 extra = extra.saturating_add(part.bytes.len());
             }
         } else if arg != Value::NIL {
@@ -32,10 +80,15 @@ fn concat_fallback(cx: &mut Leaf<'_>, args: &[Value]) -> Out {
             };
             let encoded = encode_concat_chars(cx, &values)?;
             capacity = capacity.saturating_add(encoded.bytes.len());
-            multibyte |= encoded.needs_multibyte;
+            if encoded.needs_multibyte {
+                kind = JoinKind::Text;
+            } else if encoded.chars != encoded.bytes.len() {
+                kind = kind.max(JoinKind::Octets);
+            }
             encoded_parts.push((index, encoded));
         }
     }
+    let multibyte = kind.multibyte();
     let size = if multibyte { capacity.saturating_add(extra) } else { capacity };
     build_string(cx, size, multibyte, |out, cx, poll| out.append(cx, args, &encoded_parts, poll))
 }
@@ -229,12 +282,7 @@ impl ConcatOutput {
                 if widen {
                     crate::text::append_multibyte_octets(dst, chunk);
                 } else if shrink {
-                    let mut raw = chunk;
-                    while !raw.is_empty() {
-                        let (code, width) = crate::lstring::string_char(raw);
-                        dst.push(romacs_regex::emacs_char::char_to_byte8(code));
-                        raw = &raw[width..];
-                    }
+                    append_byte8(dst, chunk);
                 } else {
                     dst.extend_from_slice(chunk);
                 }
@@ -243,16 +291,19 @@ impl ConcatOutput {
             }
             Ok(())
         };
-        if let Some(props) = part.properties.filter(|props| !props.is_empty()) && widen {
+        if let Some(props) = part.properties.filter(|props| !props.is_empty()) && (widen || shrink) {
             // Widths come from the encoder's output at the property boundaries.
             // The same pass emits both the text and the mapped offsets.
-            let mut widened = Vec::new();
+            let mut converted = Vec::new();
+            let mut covered = 0;
             for (range, set) in props.runs().iter(0..part.bytes.len()) {
+                covered = range.end;
                 let start = self.bytes.len();
                 copy(&mut self.bytes, &part.bytes[range])?;
-                if self.bytes.len() > start { widened.push((self.bytes.len() - start, set.clone())); }
+                if self.bytes.len() > start { converted.push((self.bytes.len() - start, set.clone())); }
             }
-            self.properties.append_runs_at(at, romacs_store::Runs::from_runs(widened), props.has_uninterned_key());
+            copy(&mut self.bytes, &part.bytes[covered..])?;
+            self.properties.append_runs_at(at, romacs_store::Runs::from_runs(converted), props.has_uninterned_key());
         } else {
             copy(&mut self.bytes, part.bytes)?;
             if let Some(props) = part.properties {

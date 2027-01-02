@@ -87,6 +87,8 @@ fn session(marks: &Path) -> Vm {
                    (puthash '(a . 1) 'user live-user-table) (gethash '(b . 1) live-user-table) (gethash '(b . 1) live-user-table)
                    (fset 'live-function (let ((n 41)) (lambda () (setq n (1+ n)))))
                    (dotimes (i 2000) (list i i))
+                   (set-buffer (get-buffer-create (unibyte-string 255))) (insert \"byte\")
+                   (set-buffer (get-buffer-create (string #x3fffff))) (insert \"raw\")
                    (set-buffer (get-buffer-create \"live\")) (insert \"some text in a buffer\")
                    (set-syntax-table (copy-syntax-table))
                    (aset (syntax-table) ?x (list 2))
@@ -218,7 +220,9 @@ fn adopt(image: &Json) {
                               (get-text-property 0 'face live-str)
                               (get-text-property 0 live-str-key live-str)
                               (romacs--written-p 'live-list)
-                              (gethash '(c . 1) live-user-table) (gethash '(c . 2) live-user-table))");
+                              (gethash '(c . 1) live-user-table) (gethash '(c . 2) live-user-table)
+                              (with-current-buffer (unibyte-string 255) (buffer-string))
+                              (with-current-buffer (string #x3fffff) (buffer-string)) (get-buffer (string #x10ffff)))");
     let changed = eval(&mut vm, "(with-current-buffer \"live\"
         (let ((before (romacs--syntax-cons-writes)))
           (setcar (aref (syntax-table) ?x) 5)
@@ -282,7 +286,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     let outcome = text.lines().find_map(|l| l.split_once("LIVE-IMAGE ").map(|(_, outcome)| outcome)).unwrap_or_else(|| panic!("no outcome: {text}{}", String::from_utf8_lossy(&output.stderr)));
     let adopted: Json = serde_json::from_str(outcome).unwrap();
     assert_eq!(adopted["counts"], json!(before), "the image holds every kind as the VM did");
-    assert_eq!(adopted["held"], "((1 2 \"three\") (1 2 \"three\") [x x x] 42 \"some text in a buffer\" (bold live) (str . live) (7 8) t user nil)");
+    assert_eq!(adopted["held"], "((1 2 \"three\") (1 2 \"three\") [x x x] 42 \"some text in a buffer\" (bold live) (str . live) (7 8) t user nil \"byte\" \"raw\" nil)");
     assert_eq!(adopted["fresh"], "((y y y) 43)");
     assert_eq!(adopted["ended"], "(nil signal nil nil)", "no process, exit hook or auto-save file of the session's in its worker");
     assert!(!dir.join("sentinel").exists() && !dir.join("exit").exists(), "no sentinel or exit hook ran");

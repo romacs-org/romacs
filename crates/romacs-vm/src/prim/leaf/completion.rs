@@ -168,7 +168,7 @@ impl Leaf<'_> {
     pub(crate) fn buffer_completion_regexps_match(&mut self, matcher: &mut crate::regexp::StringMatcher, buffer: Value)
         -> std::result::Result<bool, Fault> {
         let Some(name) = self.live_buffer_name(buffer) else { return Ok(false) };
-        let bytes = crate::buffer::buffer_name_bytes(name).into_owned();
+        let bytes = name.characters().into_owned();
         self.vm.string_matcher_matches_bytes(matcher, &bytes)
     }
 

@@ -1,6 +1,6 @@
 //! Native string operations (`string-replace`, `subst-char-in-string`,
 //! `split-string`) and shared helpers for `string_ops_regexp`.
-use super::{Fault, Leaf, Out, Value};
+use super::{Fault, Leaf, Out, Value, concat::{JoinKind, append_byte8}};
 use crate::data::{self, LispString, StrBytes, StringProperties};
 use crate::lstring::{StrView, char_string};
 use crate::quit::{KERNEL_CHUNK, POLL_STEPS, Steps};
@@ -12,50 +12,57 @@ const DEFAULT_SPLIT_SEPARATORS: &[u8] = b"[ \x0c\t\n\r\x0b]+";
 
 // --- Shared string / piece / regexp helpers ---
 
-pub(super) struct PieceBuilder {
-    bytes: Vec<u8>,
+pub(in crate::prim) struct PieceBuilder {
+    bytes: StrBytes,
     properties: StringProperties,
     multibyte: bool,
 }
 
 impl PieceBuilder {
     pub(super) fn new(capacity: usize, multibyte: bool) -> Self {
-        Self { bytes: Vec::with_capacity(capacity), properties: StringProperties::default(), multibyte }
+        Self::with_storage(StrBytes::with_capacity(capacity), multibyte)
     }
 
-    pub(super) fn append_slice(
-        &mut self,
-        src_bytes: &[u8],
-        src_multibyte: bool,
-        src_props: Option<&StringProperties>,
-        range: Range<usize>,
+    pub(in crate::prim) fn with_storage(bytes: StrBytes, multibyte: bool) -> Self {
+        Self { bytes, properties: StringProperties::default(), multibyte }
+    }
+
+    pub(in crate::prim) fn append_slice(
+        &mut self, src_bytes: &[u8], src_multibyte: bool,
+        src_props: Option<&StringProperties>, range: Range<usize>,
     ) {
         if range.is_empty() { return; }
         let at = self.bytes.len();
         let slice = &src_bytes[range.clone()];
-        let widen = self.multibyte && !src_multibyte && !slice.is_ascii();
-        if widen {
-            if let Some(sliced) = src_props.map(|p| p.slice(range)).filter(|p| !p.is_empty()) {
-                let mut runs = Vec::new();
-                let mut covered = 0usize;
-                for (sub, set) in sliced.runs().iter(0..slice.len()) {
-                    let start = self.bytes.len();
-                    crate::text::append_multibyte_octets(&mut self.bytes, &slice[sub.clone()]);
-                    covered = sub.end;
-                    if self.bytes.len() > start { runs.push((self.bytes.len() - start, set.clone())); }
-                }
-                if covered < slice.len() {
-                    crate::text::append_multibyte_octets(&mut self.bytes, &slice[covered..]);
-                }
-                self.properties.append_runs_at(at, romacs_store::Runs::from_runs(runs), sliced.has_uninterned_key());
-            } else {
-                crate::text::append_multibyte_octets(&mut self.bytes, slice);
+        let props = src_props.filter(|p| !p.is_empty()).map(|p| p.slice(range));
+        if self.multibyte == src_multibyte || slice.is_ascii() {
+            self.bytes.extend_from_slice(slice);
+            if let Some(props) = props { self.properties.append_at(at, &props); }
+        } else if let Some(props) = props.filter(|p| !p.is_empty()) {
+            let mut runs = Vec::new();
+            let mut covered = 0;
+            for (sub, set) in props.runs().iter(0..slice.len()) {
+                covered = sub.end;
+                let start = self.bytes.len();
+                self.convert(&slice[sub]);
+                runs.push((self.bytes.len() - start, set.clone()));
+            }
+            self.convert(&slice[covered..]);
+            self.properties.append_runs_at(at, romacs_store::Runs::from_runs(runs), props.has_uninterned_key());
+        } else {
+            self.convert(slice);
+        }
+    }
+
+    fn convert(&mut self, slice: &[u8]) {
+        if self.multibyte {
+            let mut encoded = [0; 5];
+            for &byte in slice {
+                let width = char_string(unibyte_to_char(byte), &mut encoded);
+                self.bytes.extend_from_slice(&encoded[..width]);
             }
         } else {
-            self.bytes.extend_from_slice(slice);
-            if let Some(props) = src_props.filter(|p| !p.is_empty()) {
-                self.properties.append_at(at, &props.slice(range));
-            }
+            append_byte8(&mut self.bytes, slice);
         }
     }
 
@@ -66,7 +73,7 @@ impl PieceBuilder {
         Ok(())
     }
 
-    pub(super) fn finish(self, cx: &mut Leaf<'_>) -> Value {
+    pub(in crate::prim) fn finish(self, cx: &mut Leaf<'_>) -> Value {
         let mut string = LispString::from_bytes(self.bytes, self.multibyte);
         let len = string.bytes().len();
         string.properties = self.properties.into_for_len(len);
@@ -268,48 +275,41 @@ fn reconcile_needle(from: StrView<'_>, in_multibyte: bool) -> Option<Cow<'_, [u8
 }
 
 fn assemble_string_replace(
-    cx: &mut Leaf<'_>,
-    in_string: Value,
-    to_string: Value,
-    matches: &[usize],
-    pat_len: usize,
+    cx: &mut Leaf<'_>, in_string: Value, to_string: Value, matches: &[usize], pat_len: usize,
 ) -> Out {
-    let (in_len, in_multibyte) = {
-        let v = cx.string_ref(in_string).ok_or_else(|| Fault::Wrong("stringp", in_string))?;
-        (v.bytes.len(), v.multibyte)
-    };
-    let (to_len, to_multibyte) = {
-        let v = cx.string_ref(to_string).ok_or_else(|| Fault::Wrong("stringp", to_string))?;
-        (v.bytes.len(), v.multibyte)
-    };
-    let has_in_slice = matches[0] > 0
-        || matches[matches.len() - 1] + pat_len < in_len
-        || matches.windows(2).any(|w| w[0] + pat_len < w[1]);
-    let out_multibyte = (has_in_slice && in_multibyte) || to_multibyte;
-    let est = in_len.saturating_sub(matches.len().saturating_mul(pat_len))
-        .saturating_add(matches.len().saturating_mul(to_len));
-    let mut out = PieceBuilder::new(est, out_multibyte);
-    let mut cursor = 0usize;
-    let mut i = 0usize;
-    while i < matches.len() {
-        let chunk_end = (i + POLL_STEPS as usize).min(matches.len());
-        {
-            let in_v = cx.string_ref(in_string).ok_or_else(|| Fault::Wrong("stringp", in_string))?;
-            let to_v = cx.string_ref(to_string).ok_or_else(|| Fault::Wrong("stringp", to_string))?;
-            let in_p = string_props(cx, in_string);
-            let to_p = string_props(cx, to_string);
-            for &at in &matches[i..chunk_end] {
-                out.append_slice(in_v.bytes, in_v.multibyte, in_p, cursor..at);
-                out.append_slice(to_v.bytes, to_v.multibyte, to_p, 0..to_v.bytes.len());
-                cursor = at + pat_len;
-            }
+    let bad_input = || Fault::Wrong("stringp", in_string);
+    let to = cx.string_ref(to_string).ok_or_else(|| Fault::Wrong("stringp", to_string))?;
+    let src = cx.concat_part(in_string).ok_or_else(bad_input)?;
+    let in_len = src.bytes.len();
+    let retained = in_len - matches.len() * pat_len;
+    let size = retained.saturating_add(matches.len().saturating_mul(to.bytes.len()));
+    let mut kind = JoinKind::of(to.bytes, to.multibyte);
+    if retained > 0 && src.ascii { kind = kind.max(JoinKind::ascii(src.multibyte)); }
+    let scan = retained > 0 && !src.ascii;
+    let mut start = 0;
+    for (i, end) in matches.iter().copied().chain([in_len]).enumerate() {
+        if !scan || kind == JoinKind::Text { break; }
+        if i != 0 && i.is_multiple_of(POLL_STEPS as usize) { cx.native_poll()?; }
+        if start < end {
+            let part = cx.concat_part(in_string).ok_or_else(bad_input)?;
+            kind = kind.max(JoinKind::of(&part.bytes[start..end], part.multibyte));
         }
-        i = chunk_end;
-        if i < matches.len() { cx.native_poll()?; }
+        start = end + pat_len;
     }
-    let in_v = cx.string_ref(in_string).ok_or_else(|| Fault::Wrong("stringp", in_string))?;
-    let in_p = string_props(cx, in_string);
-    out.append_slice(in_v.bytes, in_v.multibyte, in_p, cursor..in_len);
+    let mut out = PieceBuilder::new(size, kind.multibyte());
+    let mut cursor = 0;
+    for (i, chunk) in matches.chunks(POLL_STEPS as usize).enumerate() {
+        if i != 0 { cx.native_poll()?; }
+        let src = cx.concat_part(in_string).ok_or_else(bad_input)?;
+        let dst = cx.concat_part(to_string).ok_or_else(|| Fault::Wrong("stringp", to_string))?;
+        for &at in chunk {
+            out.append_slice(src.bytes, src.multibyte, src.properties, cursor..at);
+            out.append_slice(dst.bytes, dst.multibyte, dst.properties, 0..dst.bytes.len());
+            cursor = at + pat_len;
+        }
+    }
+    let src = cx.concat_part(in_string).ok_or_else(bad_input)?;
+    out.append_slice(src.bytes, src.multibyte, src.properties, cursor..in_len);
     Ok(out.finish(cx))
 }
 
@@ -762,7 +762,7 @@ mod tests {
               (condition-case e (romacs--string-replace "" "x" "abc") (error e))
               (let ((u (unibyte-string ?a 200 ?b)))
                 (eq u (romacs--string-replace "λ" "x" u)))
-              (let ((m (romacs--string-replace (unibyte-string 200) "X" (concat "a" (string (+ #x3fff00 200)) "b"))))
+              (let ((m (romacs--string-replace (unibyte-string 200) "X" (string ?a (+ #x3fff00 200) ?b))))
                 (list m (multibyte-string-p m)))
               (let ((r (romacs--string-replace "a" "λ" (unibyte-string ?a 200))))
                 (list (multibyte-string-p r) (length r) (aref r 0) (aref r 1))))"#),

@@ -51,7 +51,7 @@ impl Leaf<'_> {
         let Some(name) = self.vm.buffer_name_text(name) else {
             return Ok(false);
         };
-        let Some(buffer) = self.vm.named_buffer(&name) else {
+        let Some(buffer) = self.vm.find_buffer(&name) else {
             return Ok(false);
         };
         let current = self.vm.buffer_cell();

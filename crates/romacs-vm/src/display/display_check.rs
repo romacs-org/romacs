@@ -194,7 +194,7 @@ impl Vm {
         let Ok(w) = self.window(window) else { return "(deleted)".into() };
         let (buffer, start) = (w.buffer, w.start);
         let state = self.buffer_state(buffer).ok();
-        let name = state.and_then(|state| state.name.clone()).unwrap_or_default();
+        let name = state.map(crate::bytes::BufferState::shown_name).unwrap_or_default().into_owned();
         let modiff = state.map_or(0, |state| state.modiff);
         let start = self.marker_position_value(start).ok().and_then(Value::integer_value).unwrap_or(0);
         let point = self.window_point_value(window).ok().and_then(Value::integer_value).unwrap_or(0);

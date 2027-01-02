@@ -99,12 +99,12 @@ const CASES: &[(&str, &str)] = &[
     ("(string= (intern (string-to-multibyte (unibyte-string 233))) (intern (string-to-multibyte (unibyte-string 233))))", "t"),
     ("(string-lessp (string-to-multibyte (unibyte-string 233)) (intern (string-to-multibyte (unibyte-string 233))))", "nil"),
     ("(string-lessp (intern (string-to-multibyte (unibyte-string 233))) (string-to-multibyte (unibyte-string 233)))", "nil"),
-    ("(string-lessp (intern (string-to-multibyte (unibyte-string 233))) (concat (string-to-multibyte (unibyte-string 233)) \"z\"))", "t"),
-    ("(string-lessp (concat (string-to-multibyte (unibyte-string 233)) \"\\0\") (intern (string-to-multibyte (unibyte-string 233))))", "nil"),
+    ("(string-lessp (intern (string-to-multibyte (unibyte-string 233))) (string #x3fffe9 ?z))", "t"),
+    ("(string-lessp (string #x3fffe9 0) (intern (string-to-multibyte (unibyte-string 233))))", "nil"),
     ("(and (assoc-string (intern (string-to-multibyte (unibyte-string 233))) (list (list (string-to-multibyte (unibyte-string 233))))) t)", "t"),
     ("(and (assoc-string (intern (string-to-multibyte (unibyte-string 233))) (list (list (upcase (string-to-multibyte (unibyte-string 233))))) t) t)", "t"),
     ("(and (assoc-string (string-to-multibyte (unibyte-string 233)) (list (list (intern (string-to-multibyte (unibyte-string 233)))))) t)", "t"),
-    ("(and (assoc-string (intern (concat (string-to-multibyte (unibyte-string 233)) \"b\")) (list (list (concat (string-to-multibyte (unibyte-string 233)) \"B\"))) t) t)", "t"),
+    ("(and (assoc-string (intern (string #x3fffe9 ?b)) (list (list (string #x3fffe9 ?B))) t) t)", "t"),
     ("(string-version-lessp (string-to-multibyte (unibyte-string 233)) (intern (string-to-multibyte (unibyte-string 233))))", "nil"),
     ("(string-version-lessp (intern (string-to-multibyte (unibyte-string 233))) (string-to-multibyte (unibyte-string 233)))", "nil"),
     ("(string-collate-equalp (intern (string-to-multibyte (unibyte-string 233))) (string-to-multibyte (unibyte-string 233)) \"C\")", "t"),
@@ -113,43 +113,43 @@ const CASES: &[(&str, &str)] = &[
     ("(string= (make-symbol (string-to-multibyte (unibyte-string 233))) (intern (string-to-multibyte (unibyte-string 233))))", "t"),
     ("(string-lessp (string-to-multibyte (unibyte-string 233)) (make-symbol (string-to-multibyte (unibyte-string 233))))", "nil"),
     ("(string-lessp (make-symbol (string-to-multibyte (unibyte-string 233))) (string-to-multibyte (unibyte-string 233)))", "nil"),
-    ("(string-lessp (make-symbol (string-to-multibyte (unibyte-string 233))) (concat (string-to-multibyte (unibyte-string 233)) \"z\"))", "t"),
-    ("(string-lessp (concat (string-to-multibyte (unibyte-string 233)) \"\\0\") (make-symbol (string-to-multibyte (unibyte-string 233))))", "nil"),
+    ("(string-lessp (make-symbol (string-to-multibyte (unibyte-string 233))) (string #x3fffe9 ?z))", "t"),
+    ("(string-lessp (string #x3fffe9 0) (make-symbol (string-to-multibyte (unibyte-string 233))))", "nil"),
     ("(and (assoc-string (make-symbol (string-to-multibyte (unibyte-string 233))) (list (list (string-to-multibyte (unibyte-string 233))))) t)", "t"),
     ("(and (assoc-string (make-symbol (string-to-multibyte (unibyte-string 233))) (list (list (upcase (string-to-multibyte (unibyte-string 233))))) t) t)", "t"),
     ("(and (assoc-string (string-to-multibyte (unibyte-string 233)) (list (list (make-symbol (string-to-multibyte (unibyte-string 233)))))) t)", "t"),
-    ("(and (assoc-string (make-symbol (concat (string-to-multibyte (unibyte-string 233)) \"b\")) (list (list (concat (string-to-multibyte (unibyte-string 233)) \"B\"))) t) t)", "t"),
+    ("(and (assoc-string (make-symbol (string #x3fffe9 ?b)) (list (list (string #x3fffe9 ?B))) t) t)", "t"),
     ("(string-version-lessp (string-to-multibyte (unibyte-string 233)) (make-symbol (string-to-multibyte (unibyte-string 233))))", "nil"),
     ("(string-version-lessp (make-symbol (string-to-multibyte (unibyte-string 233))) (string-to-multibyte (unibyte-string 233)))", "nil"),
     ("(string-collate-equalp (make-symbol (string-to-multibyte (unibyte-string 233))) (string-to-multibyte (unibyte-string 233)) \"C\")", "t"),
-    ("(string= (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\"))", "t"),
-    ("(string= (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "t"),
-    ("(string= (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "t"),
-    ("(string-lessp (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "nil"),
-    ("(string-lessp (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\"))", "nil"),
-    ("(string-lessp (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"z\"))", "t"),
-    ("(string-lessp (concat (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"\\0\") (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "nil"),
-    ("(and (assoc-string (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (list (list (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))) t)", "t"),
-    ("(and (assoc-string (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (list (list (upcase (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))) t) t)", "t"),
-    ("(and (assoc-string (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") (list (list (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\"))))) t)", "t"),
-    ("(and (assoc-string (intern (concat (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"b\")) (list (list (concat (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"B\"))) t) t)", "t"),
-    ("(string-version-lessp (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "nil"),
-    ("(string-version-lessp (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\"))", "nil"),
-    ("(string-collate-equalp (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"C\")", "t"),
-    ("(string= (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\"))", "t"),
-    ("(string= (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "t"),
-    ("(string= (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (intern (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "t"),
-    ("(string-lessp (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "nil"),
-    ("(string-lessp (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\"))", "nil"),
-    ("(string-lessp (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"z\"))", "t"),
-    ("(string-lessp (concat (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"\\0\") (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "nil"),
-    ("(and (assoc-string (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (list (list (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))) t)", "t"),
-    ("(and (assoc-string (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (list (list (upcase (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))) t) t)", "t"),
-    ("(and (assoc-string (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") (list (list (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\"))))) t)", "t"),
-    ("(and (assoc-string (make-symbol (concat (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"b\")) (list (list (concat (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"B\"))) t) t)", "t"),
-    ("(string-version-lessp (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")))", "nil"),
-    ("(string-version-lessp (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\"))", "nil"),
-    ("(string-collate-equalp (make-symbol (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\")) (concat \"a\" (string-to-multibyte (unibyte-string 255)) \"z\") \"C\")", "t"),
+    ("(string= (intern (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z))", "t"),
+    ("(string= (string ?a #x3fffff ?z) (intern (string ?a #x3fffff ?z)))", "t"),
+    ("(string= (intern (string ?a #x3fffff ?z)) (intern (string ?a #x3fffff ?z)))", "t"),
+    ("(string-lessp (string ?a #x3fffff ?z) (intern (string ?a #x3fffff ?z)))", "nil"),
+    ("(string-lessp (intern (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z))", "nil"),
+    ("(string-lessp (intern (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z ?z))", "t"),
+    ("(string-lessp (string ?a #x3fffff ?z 0) (intern (string ?a #x3fffff ?z)))", "nil"),
+    ("(and (assoc-string (intern (string ?a #x3fffff ?z)) (list (list (string ?a #x3fffff ?z)))) t)", "t"),
+    ("(and (assoc-string (intern (string ?a #x3fffff ?z)) (list (list (upcase (string ?a #x3fffff ?z)))) t) t)", "t"),
+    ("(and (assoc-string (string ?a #x3fffff ?z) (list (list (intern (string ?a #x3fffff ?z))))) t)", "t"),
+    ("(and (assoc-string (intern (string ?a #x3fffff ?z ?b)) (list (list (string ?a #x3fffff ?z ?B))) t) t)", "t"),
+    ("(string-version-lessp (string ?a #x3fffff ?z) (intern (string ?a #x3fffff ?z)))", "nil"),
+    ("(string-version-lessp (intern (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z))", "nil"),
+    ("(string-collate-equalp (intern (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z) \"C\")", "t"),
+    ("(string= (make-symbol (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z))", "t"),
+    ("(string= (string ?a #x3fffff ?z) (make-symbol (string ?a #x3fffff ?z)))", "t"),
+    ("(string= (make-symbol (string ?a #x3fffff ?z)) (intern (string ?a #x3fffff ?z)))", "t"),
+    ("(string-lessp (string ?a #x3fffff ?z) (make-symbol (string ?a #x3fffff ?z)))", "nil"),
+    ("(string-lessp (make-symbol (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z))", "nil"),
+    ("(string-lessp (make-symbol (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z ?z))", "t"),
+    ("(string-lessp (string ?a #x3fffff ?z 0) (make-symbol (string ?a #x3fffff ?z)))", "nil"),
+    ("(and (assoc-string (make-symbol (string ?a #x3fffff ?z)) (list (list (string ?a #x3fffff ?z)))) t)", "t"),
+    ("(and (assoc-string (make-symbol (string ?a #x3fffff ?z)) (list (list (upcase (string ?a #x3fffff ?z)))) t) t)", "t"),
+    ("(and (assoc-string (string ?a #x3fffff ?z) (list (list (make-symbol (string ?a #x3fffff ?z))))) t)", "t"),
+    ("(and (assoc-string (make-symbol (string ?a #x3fffff ?z ?b)) (list (list (string ?a #x3fffff ?z ?B))) t) t)", "t"),
+    ("(string-version-lessp (string ?a #x3fffff ?z) (make-symbol (string ?a #x3fffff ?z)))", "nil"),
+    ("(string-version-lessp (make-symbol (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z))", "nil"),
+    ("(string-collate-equalp (make-symbol (string ?a #x3fffff ?z)) (string ?a #x3fffff ?z) \"C\")", "t"),
     ("(string= (intern (char-to-string #x200000)) (char-to-string #x200000))", "t"),
     ("(string= (char-to-string #x200000) (intern (char-to-string #x200000)))", "t"),
     ("(string= (intern (char-to-string #x200000)) (intern (char-to-string #x200000)))", "t"),
@@ -228,4 +228,38 @@ fn symbol_names_compare_as_gnu_compares_them() {
         (got != gnu).then(|| format!("{form}: {got}, GNU {gnu}"))
     }).collect();
     assert!(wrong.is_empty(), "{} of {} cases differ from GNU:\n{}", wrong.len(), CASES.len(), wrong.join("\n"));
+}
+
+/// Names whose characters or bytes look alike are symbols of their own in
+/// the initial obarray and in a private one, taken out one at a time. A
+/// buffer's name is registered apart from both.
+#[test]
+fn names_that_look_alike_are_symbols_of_their_own_in_both_obarrays() {
+    const NAMES: &str = r##"(list (unibyte-string 255) (string #x3fffff) (string #x10ffff) (string #x10ff80) "ÿ"
+        (unibyte-string 195 169) "é" (string #xfdd0 #xf0800) (string #xfdd0 #xf07ff #xf07ff) "#:vm2-buffer:x")"##;
+    const MAP: &str = "(lambda (f xs) (let (out) (while xs (setq out (cons (funcall f (car xs)) out) xs (cdr xs))) (nreverse out)))";
+    let mut vm = Vm::new();
+    vm.set_collection_floor(1);
+    for table in ["obarray", "(obarray-make)"] {
+        let source = format!("(let* ((map {MAP}) (table {table}) (names {NAMES})
+                (buffers (funcall map (lambda (name) (get-buffer-create name)) names))
+                (symbols (funcall map (lambda (name) (intern name table)) names))
+                (own (lambda () (let ((ok t) (i 0))
+                       (while (< i (length names))
+                         (if (eq (intern-soft (nth i names) table) (nth i symbols)) nil (setq ok (cons i ok)))
+                         (setq i (1+ i)))
+                       ok)))
+                (whole (funcall own)))
+           (garbage-collect)
+           (list whole (funcall own) (equal (funcall map (lambda (s) (symbol-name s)) symbols) names)
+                 (progn (unintern (car names) table) (funcall own))
+                 (equal (funcall map (lambda (name) (get-buffer name)) names) buffers)))");
+        assert_eq!(eval_display(&mut vm, &source).unwrap(), "(t t t (0 . t) t)", "{table}");
+    }
+    let cleared = format!("(let ((map {MAP}) (table (obarray-make)) (names {NAMES}))
+        (funcall map (lambda (name) (intern name table)) names)
+        (obarray-clear table)
+        (list (delq nil (funcall map (lambda (name) (intern-soft name table)) names))
+              (length (delq nil (funcall map (lambda (name) (get-buffer name)) names)))))");
+    assert_eq!(eval_display(&mut vm, &cleared).unwrap(), "(nil 10)");
 }
