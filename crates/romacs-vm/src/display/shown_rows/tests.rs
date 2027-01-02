@@ -209,8 +209,8 @@ fn element_walk_advances_one_byte_per_native_octet() {
     let crate::data::Object::Buffer(own) = vm.object_mut(buffer).unwrap() else {
         panic!("expected the initial text buffer");
     };
-    let piece = romacs_store::Piece::from_raw(vec![b'A', 0xff, 0xe9, b'B'], false);
-    own.text = crate::text::Text::from_store(romacs_store::Buffer::new(&piece, false));
+    let piece = romacs_store::BytePiece::octets(&[b'A', 0xff, 0xe9, b'B']);
+    own.text = crate::text::Text::from_store(romacs_store::Buffer::unibyte(&piece));
     assert!(!own.text.store_text().is_multibyte());
     assert_eq!(own.text.len_bytes(), 4);
     let elements = crate::prim::Leaf::new(&mut vm)
