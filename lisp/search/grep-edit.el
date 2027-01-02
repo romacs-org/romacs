@@ -27,7 +27,7 @@
   "Whether the row's text from START is still the line of MARKER."
   (when-let* ((source (grep-edit--source-line marker))
               (text (save-excursion (goto-char start) (buffer-substring-no-properties start (pos-eol)))))
-    (equal (romacs-result-edit--source-text text source) source)))
+    (stringp (romacs-result-edit--change text text source nil))))
 
 (defun grep-edit--prepare-buffer ()
   "Leave only the text of hits to edit, and give those their occur properties.
@@ -43,6 +43,8 @@ many such rows there are."
         ;; What an earlier edit left: its targets and its read-only rows.
         (remove-list-of-text-properties
          (point-min) (point-max) '(occur-target occur-prefix romacs-result-row read-only front-sticky))
+        ;; Output for a CRLF file has the CR of its line endings.
+        (save-excursion (while (re-search-forward "\r$" nil t) (replace-match "")))
         (add-text-properties (point-min) (point-max) '(read-only t front-sticky t))
         (while (setq match (text-property-search-forward 'compilation-message))
           (add-text-properties (prop-match-beginning match) (prop-match-end match)

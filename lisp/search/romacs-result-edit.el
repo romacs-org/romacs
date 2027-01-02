@@ -5,7 +5,9 @@
 ;; A protected prefix holds a (TEXT . MARKER) cell.  Updating the cell
 ;; stays outside undo: undoing the row is itself another source edit.
 ;; If the source and row undo the same edit independently, search again.
-;; A different but identical line at the marker is indistinguishable.
+;; A different but identical line at the marker is indistinguishable, as when
+;; the source changes before the first edit of an Xref row finds its lines.
+;; A CR that ends a source line counts as its line ending.
 
 ;;; Code:
 
@@ -14,17 +16,24 @@
 (defvar-local romacs-result-edit--locate nil
   "Function returning the source marker from the start of a row.")
 
-(defvar-local romacs-result-edit--crossed nil
-  "Whether the change reached past an existing row boundary.")
-
-(defun romacs-result-edit--before (beg end)
-  ;; Undo can temporarily restore discarded yank text, including its newlines.
-  (setq romacs-result-edit--crossed
-        (and (not undo-in-progress) (< beg end)
-             (save-excursion (goto-char beg) (> end (pos-eol))))))
+(defvar-local romacs-result-edit--own nil
+  "Where the changed row's own prefix ends, nil outside a row.
+The symbol `crossed' if the change reaches past the boundary of a row.")
 
 (defun romacs-result-edit--start ()
   (next-single-property-change (pos-bol) 'occur-prefix nil (pos-eol)))
+
+(defun romacs-result-edit--before (beg end)
+  (setq romacs-result-edit--own
+        (save-excursion
+          (without-restriction
+            (goto-char beg)
+            (let ((row (get-text-property (pos-bol) 'romacs-result-row)))
+              ;; Undo can temporarily restore discarded yank text, including its newlines.
+              (cond ((and (not undo-in-progress) (> end (pos-eol))
+                          (or row (text-property-not-all beg end 'romacs-result-row nil)))
+                     'crossed)
+                    (row (romacs-result-edit--start))))))))
 
 (defun romacs-result-edit--text ()
   (buffer-substring-no-properties (romacs-result-edit--start) (pos-eol)))
@@ -72,15 +81,12 @@ By default use the Occur target at the start of the row."
             (unless (zerop count)
               (format "  %s not written." (romacs-counted count "row"))))))
 
-(defun romacs-result-edit--source-text (text actual)
-  ;; A lazy file visit can decode CRLF.  Mixed line endings retain the CR.
-  (if (string-suffix-p "\r" actual) text (string-remove-suffix "\r" text)))
-
 (defun romacs-result-edit--change (expected text actual read-only)
   "Return the text to write or a reason to refuse the edit."
   (cond (read-only 'read-only)
-        ((equal (romacs-result-edit--source-text expected actual) actual)
-         (romacs-result-edit--source-text text actual))
+        ((equal expected actual) text)
+        ;; Grep and Xref rows leave out the CR, which a file of mixed line endings keeps.
+        ((equal (concat expected "\r") actual) (concat text "\r"))
         (t 'stale)))
 
 (defun romacs-result-edit--replace (old new)
@@ -108,7 +114,7 @@ By default use the Occur target at the start of the row."
                (inhibit-read-only nil))
           (pcase change
             ('read-only (message "Not written: the source buffer is read-only"))
-            ('stale (message "Not written: the source line has changed"))
+            ('stale (message "Not written: the source line differs from this row"))
             (_ (unless (equal change actual) (romacs-result-edit--replace actual change))
                (setcar row text)
                (move-to-column column))))))))
@@ -117,17 +123,21 @@ By default use the Occur target at the start of the row."
   "Write the row changed from BEG to END only over its last known text."
   ;; An escaping error would disable the hook for the remaining rows.
   (condition-case err
-      (if romacs-result-edit--crossed
+      (if (eq romacs-result-edit--own 'crossed)
           (message "Not written: edit one result row at a time")
         (save-excursion
           (without-restriction
             (goto-char beg)
+            ;; A pasted row is text, here and on the next entry.
+            (unless undo-in-progress
+              (with-silent-modifications
+                (add-text-properties
+                 (min end (max beg (or romacs-result-edit--own beg))) end
+                 '(romacs-result-row nil occur-prefix nil compilation-message nil))))
             (when-let* ((row (get-text-property (pos-bol) 'romacs-result-row)))
               (unless undo-in-progress
-                ;; Undo must not relocate the original rows through a pasted copy.
                 (with-silent-modifications
-                  (add-text-properties beg end (list 'romacs-result-row nil
-                                                     'occur-target (get-text-property (pos-bol) 'occur-target))))
+                  (put-text-property beg end 'occur-target (get-text-property (pos-bol) 'occur-target)))
                 ;; A multi-line yank into one row contributes its first line.
                 (save-excursion
                   (when (search-forward "\n" end t)

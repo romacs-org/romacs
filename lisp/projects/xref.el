@@ -1517,6 +1517,9 @@ between them by typing in the minibuffer with completion."
       (let ((inhibit-read-only t)
             match line-number-end)
         (goto-char (point-min))
+        ;; Matches in a CRLF file that is not open have the CR of its line endings.
+        (while (re-search-forward "\r$" nil t) (replace-match ""))
+        (goto-char (point-min))
         (while (setq match (text-property-search-forward 'xref-group))
           (add-text-properties (prop-match-beginning match) (prop-match-end match)
                                '( read-only t
@@ -1594,8 +1597,18 @@ The only editable texts in an Xref-Edit buffer are the match results."
   (message "%s" (romacs-result-edit-finish "Xref")))
 
 (defun xref-edit--marker ()
-  "Visit the file only when this row is edited."
-  (xref-location-marker (xref-item-location (get-text-property (point) 'xref-item))))
+  "Return the marker of the row at point, and locate its file's other rows.
+Once the file is open its lines can move, so no row waits for its own edit."
+  (save-excursion
+    (while (and (not (get-text-property (pos-bol) 'xref-group)) (zerop (forward-line -1))))
+    (let (found)
+      (while (and (zerop (forward-line)) (not (get-text-property (point) 'xref-group)))
+        (when-let* ((row (get-text-property (point) 'romacs-result-row)))
+          (push (cons row (xref-location-marker (xref-item-location (get-text-property (point) 'xref-item))))
+                found)))
+      ;; A quit above leaves every row to the next edit.
+      (pcase-dolist (`(,row . ,marker) found) (setcdr row marker))))
+  (cdr (get-text-property (point) 'romacs-result-row)))
 
 
 (defcustom xref-show-xrefs-function 'xref--show-xref-buffer

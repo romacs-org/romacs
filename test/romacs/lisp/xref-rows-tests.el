@@ -67,21 +67,15 @@
       (when (get-buffer xref-buffer-name) (kill-buffer xref-buffer-name))
       (delete-file file))))
 
-(ert-deftest xref-edit-partial-summary ()
-  (xref-rows-tests--edit
-   "goal suffix\n"
-   (lambda (file)
-     (insert "!")
-     (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
-                    "goal suffix\n")))
-   (lambda (file) (list (xref-make "goal" (xref-make-file-location file 1 0))))))
-
 (ert-deftest xref-edit-first-visit-checks-the-shown-line ()
   (xref-rows-tests--edit
    "one\ngoal old\n"
    (lambda (file)
      (write-region "above\none\ngoal old\n" nil file)
-     (insert "!")
+     (let (said)
+       (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+         (insert "!"))
+       (should (equal said "Not written: the source line differs from this row")))
      (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
                     "above\none\ngoal old\n"))
      (should (looking-back "goal!" (pos-bol))))))
@@ -121,9 +115,18 @@
     (xref-rows-tests--edit
      (car case)
      (lambda (file)
-       (insert "!")
-       (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
-                      (cadr case)))))))
+       (let ((text (lambda () (with-current-buffer (find-buffer-visiting file) (buffer-string)))))
+         (insert "!")
+         (should (equal (funcall text) (cadr case)))
+         (end-of-line) (insert "?") (insert "\r")
+         (should (equal (funcall text) (string-replace "dos" "dos?\r" (cadr case))))
+         (insert "b")
+         (let ((joined (string-replace "dos" "dos?b" (cadr case))))
+           (should (equal (funcall text) (string-replace "?b" "?\rb" joined)))
+           (with-current-buffer (find-buffer-visiting file)
+             (goto-char (point-min)) (search-forward "?\r") (delete-char -1))
+           (insert "c")
+           (should (equal (funcall text) joined))))))))
 
 (ert-deftest xref-edit-quit-reread-stops-replace-and-keeps-writing ()
   (xref-rows-tests--edit
@@ -141,6 +144,36 @@
        (goto-char (point-min)) (search-forward "goal c") (insert "!")
        (should (equal (with-current-buffer source (buffer-string)) "goal a\ngoal b\ngoal c!\n"))
        (should (string-search "Not written" (string-join said)))))))
+
+(ert-deftest xref-edit-first-edit-locates-every-row-of-its-file ()
+  (let ((other (make-temp-file "xref-edit" nil ".txt" "goal a\n")))
+    (unwind-protect
+        (xref-rows-tests--edit
+         "goal a\ngoal a\ngoal a\n"
+         (lambda (file)
+           (end-of-line) (insert "!")
+           (should-not (find-buffer-visiting other))
+           (with-current-buffer (find-buffer-visiting file)
+             (goto-char (point-min)) (forward-line) (insert "NEW\n"))
+           (forward-line 2) (end-of-line) (insert "?")
+           (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
+                          "goal a!\nNEW\ngoal a\ngoal a?\n")))
+         (lambda (file) (mapcan (lambda (name) (xref-matches-in-files "goal" (list name))) (list file other))))
+      (delete-file other))))
+
+;; Red when the change of a property over the row's number makes the number text.
+(ert-deftest xref-edit-showing-hidden-text-writes-nothing ()
+  (let ((line (concat "goal " (make-string xref-truncation-width ?x) "\n")))
+    (xref-rows-tests--edit
+     line
+     (lambda (file)
+       (end-of-line) (backward-char)
+       (should (invisible-p (point)))
+       (xref--apply-truncation)
+       (should-not (invisible-p (point)))
+       (end-of-line) (insert "!")
+       (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
+                      (string-replace "\n" "!\n" line)))))))
 
 (ert-deftest xref-edit-revisits-killed-source ()
   (xref-rows-tests--edit

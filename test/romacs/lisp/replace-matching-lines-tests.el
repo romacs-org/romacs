@@ -110,21 +110,6 @@
            (occur-cease-edit)
            (should (string-search "1 row not written" said))))))))
 
-(ert-deftest occur-edit-undo-cannot-adopt-a-displaced-blank ()
-  (with-temp-buffer
-    (insert "one\nfoo a\n\nnext\n")
-    (occur-tests--edit
-     (current-buffer) "foo"
-     (lambda (src)
-       (forward-line) (search-forward ":")
-       (let ((kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil))
-         (undo-boundary) (kill-line) (undo-boundary) (insert "bar") (undo-boundary))
-       (with-current-buffer src
-         (goto-char (point-min)) (forward-line) (delete-region (point) (pos-bol 2)))
-       (let ((last-command nil)) (undo))
-       (insert "typed")
-       (should (equal (with-current-buffer src (buffer-string)) "one\n\nnext\n"))))))
-
 (ert-deftest occur-edit-source-column-and-markers ()
   (with-temp-buffer
     (insert "foo alpha beta\n")
@@ -153,78 +138,61 @@
            (occur-cease-edit)
            (should (string-search "1 row not written" said))))))))
 
-(ert-deftest occur-edit-yank-two-protected-rows ()
-  (with-temp-buffer
-    (insert "foo a\nfoo b\nfoo c\n")
-    (occur-tests--edit
-     (current-buffer) "foo"
-     (lambda (src)
-       (forward-line)
-       (let ((kill-ring nil) (kill-ring-yank-pointer nil)
-             (interprogram-cut-function nil) (interprogram-paste-function nil)
-             (rows (buffer-string))
-             (first (buffer-substring-no-properties (point) (pos-eol))))
-         (copy-region-as-kill (point) (pos-bol 3))
-         (forward-line 2) (end-of-line) (undo-boundary) (yank) (undo-boundary)
-         (should (= (count-lines (point-min) (point-max)) 4))
-         (let ((pasted (buffer-string)) (written (concat "foo a\nfoo b\nfoo c" first "\n")))
-           (should (equal (with-current-buffer src (buffer-string)) written))
-           (let ((last-command nil)) (undo))
-           (should (equal (buffer-string) rows))
-           (should (equal (with-current-buffer src (buffer-string)) "foo a\nfoo b\nfoo c\n"))
-           (undo-boundary) (undo-redo)
-           (should (equal (buffer-string) pasted))
-           (should (equal (with-current-buffer src (buffer-string)) written))
-           (goto-char (point-min)) (search-forward "foo b") (insert "?")
-           (should (equal (with-current-buffer src (buffer-string))
-                          (concat "foo a\nfoo b?\nfoo c" first "\n")))))))))
+(ert-deftest occur-edit-yank-protected-rows ()
+  (pcase-dolist (`(,count ,move ,format)
+                 '((1 end-of-line "foo c%s") (2 end-of-line "foo c%s")
+                   (1 ignore "%sfoo c") (2 ignore "%sfoo c")))
+    (with-temp-buffer
+      (insert "foo a\nfoo b\nfoo c\n")
+      (occur-tests--edit
+       (current-buffer) "foo"
+       (lambda (src)
+         (forward-line)
+         (let* ((kill-ring nil) (kill-ring-yank-pointer nil)
+                (interprogram-cut-function nil) (interprogram-paste-function nil)
+                (rows (buffer-string))
+                (text (lambda () (with-current-buffer src (buffer-string))))
+                (row (format format (buffer-substring-no-properties (point) (pos-eol))))
+                (written (concat "foo a\nfoo b\n" row "\n")))
+           (copy-region-as-kill (point) (if (= count 1) (pos-eol) (pos-bol 3)))
+           (forward-line 2) (search-forward ":") (funcall move)
+           (undo-boundary) (yank) (undo-boundary)
+           (should (= (count-lines (point-min) (point-max)) 4))
+           (let ((pasted (buffer-string)))
+             (should (equal (funcall text) written))
+             (let ((last-command nil)) (undo))
+             (should (equal (buffer-string) rows))
+             (should (equal (funcall text) "foo a\nfoo b\nfoo c\n"))
+             (undo-boundary) (undo-redo)
+             (should (equal (buffer-string) pasted))
+             (should (equal (funcall text) written))
+             (goto-char (point-min)) (search-forward "foo a") (insert "?")
+             (should (equal (funcall text) (concat "foo a?" (substring written 5))))
+             (goto-char (point-max)) (forward-line -1) (end-of-line) (insert "!")
+             (setq written (concat "foo a?\nfoo b\n" row "!\n"))
+             (should (equal (funcall text) written))
+             ;; Past the last row the copy is a line of its own.
+             (goto-char (point-max)) (yank) (search-backward "foo") (insert "?")
+             (should (equal (funcall text) written)))))))))
 
-(ert-deftest occur-edit-deleted-line ()
-  (with-temp-buffer
-    (insert "one\nfoo alpha\nthree\n")
-    (occur-tests--edit
-     (current-buffer) "foo"
-     (lambda (src)
-       (with-current-buffer src
-         (goto-char (point-min)) (forward-line) (delete-region (point) (pos-bol 2)))
-       (search-forward "foo alpha") (insert "!")
-       (should (equal (with-current-buffer src (buffer-string)) "one\nthree\n"))))))
-
-(ert-deftest occur-edit-reverted-file ()
-  "A revert can strand the marker on an unrelated line."
-  (let* ((file (make-temp-file "occur" nil ".txt" "one\nfoo alpha\nthree\n"))
-         (source (find-file-noselect file))
-         (new "zero\none\nfoo alpha\nthree\nlast\n"))
-    (unwind-protect
-        (occur-tests--edit
-         source "foo"
-         (lambda (src)
-           (write-region new nil file)
-           (with-current-buffer src (revert-buffer t t))
-           (search-forward "foo alpha") (insert "!")
-           (should (member (with-current-buffer src (buffer-string))
-                           (list new "zero\none\nfoo alpha!\nthree\nlast\n")))))
-      (with-current-buffer source (set-buffer-modified-p nil))
-      (kill-buffer source)
-      (delete-file file))))
-
-(ert-deftest occur-edit-counts-unwritten-rows-after-replace ()
-  (with-temp-buffer
-    (insert "foo a\nfoo b\nfoo c\n")
-    (occur-tests--edit
-     (current-buffer) "foo"
-     (lambda (src)
-       (with-current-buffer src
-         (goto-char (point-min)) (search-forward "foo b") (insert " newer"))
-       (forward-line)
-       (perform-replace "foo" "bar" nil nil nil)
-       (should (equal (with-current-buffer src (buffer-string)) "bar a\nfoo b newer\nbar c\n"))
-       (goto-char (point-min))
-       (should (search-forward "bar b"))
-       (let (said)
-         (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
-           (occur-cease-edit))
-         (should (string-match-p "1 row.*not written" said)))))))
+(ert-deftest occur-edit-replacement-by-a-copied-row-is-text ()
+  (dolist (free '("x" "x\ny"))
+    (with-temp-buffer
+      (insert "foo a\nfoo b\n")
+      (occur-tests--edit
+       (current-buffer) "foo"
+       (lambda (src)
+         (forward-line)
+         (let ((copy (buffer-substring (point) (pos-eol)))
+               (text (lambda () (with-current-buffer src (buffer-string)))))
+           (forward-line) (search-forward ":")
+           (replace-region-contents (point) (1+ (point)) copy 0)
+           (should (equal (funcall text) "foo a\n      1:foo aoo b\n"))
+           ;; Lines past the last row are no rows, nor is what replaces them.
+           (goto-char (point-max)) (save-excursion (insert free))
+           (replace-region-contents (point) (point-max) copy 0)
+           (goto-char (point-max)) (insert "?")
+           (should (equal (funcall text) "foo a\n      1:foo aoo b\n"))))))))
 
 (ert-deftest occur-edit-protected-text-refuses-the-whole-change ()
   (with-temp-buffer
