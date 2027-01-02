@@ -870,8 +870,11 @@ too.  It yanks nothing then."
                   (search-forward "keep ")
                   (execute-kbd-macro keys)
                   (should (evil-visual-state-p))
-                  (let ((this-command nil) (rows '((:id a :text "one and more") (:id b :text "keep this title"))))
-                    (funcall update (lambda () (romacs-list-render (current-buffer) rows 40))))
+                  (let ((this-command nil) (ended 0) (rows '((:id a :text "one and more") (:id b :text "keep this title"))))
+                    (add-hook 'deactivate-mark-hook (lambda () (cl-incf ended)) nil t)
+                    (funcall update (lambda () (romacs-list-render (current-buffer) rows 40)))
+                    ;; A block has no active region to end.
+                    (should (= ended (if (string-prefix-p "\C-v" keys) 0 1))))
                   (should (eq evil-state 'normal))
                   (should-not (region-active-p))
                   (should-not (mark t))))))))

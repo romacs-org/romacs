@@ -233,7 +233,7 @@ DRAW fails, end what is selected.  Return DRAW's value."
           ;; program.  M-w copies up to a mark that is not active as well.
           (let ((deactivate-mark 'dont-save))
             (when (romacs-list--evil-visual-p) (save-excursion (evil-exit-visual-state)))
-            (when (mark t) (set-mark nil))))))))
+            (if (region-active-p) (set-mark nil) (set-marker (mark-marker) nil))))))))
 
 (defun romacs-list-keep-selection (draw)
   "Call DRAW, the current list's own update with all it moves point by.
