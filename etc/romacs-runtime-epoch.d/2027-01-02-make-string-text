@@ -1,0 +1,1 @@
+make-string always returns multibyte text, including empty and ASCII strings.
