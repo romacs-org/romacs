@@ -77,20 +77,27 @@ impl CaseReader<'_> {
         }))
     }
 
+    #[inline]
     fn entry(&self, code: u32) -> std::result::Result<Value, Fault> {
-        self.table.get(code).map_err(Fault::Error)
+        match self.table.held(code) {
+            Some(entry) => Ok(entry),
+            None => self.table.get(code).map_err(Fault::Error),
+        }
     }
 
     /// The table's mapping of CODE, None for the Unicode default. A nil
     /// entry is identity (buffer.h downcase/upcase), except above ASCII
     /// in the native startup tables before GNU's Lisp enriches them
     /// (VM2-COMPLETION-CASE).
+    #[inline]
     pub(crate) fn mapped(&self, code: u32) -> std::result::Result<Option<u32>, Fault> {
         self.mapping(code, self.entry(code)?)
     }
 
     /// `mapped` from VALUE, the table's entry for CODE.
+    #[inline]
     fn mapping(&self, code: u32, value: Value) -> std::result::Result<Option<u32>, Fault> {
+        if let Some(cased) = value.fixnum_below(crate::lstring::MAX_CHAR + 1) { return Ok(Some(cased)); }
         if value == Value::NIL {
             return Ok((code < 128 || !self.native).then_some(code));
         }
@@ -116,6 +123,7 @@ impl CaseReader<'_> {
     }
 
     /// buffer.h downcase or upcase of CODE.
+    #[inline]
     pub(crate) fn of(&self, code: u32) -> std::result::Result<u32, Fault> {
         Ok(self.mapped(code)?.unwrap_or_else(|| simple(code, self.down)))
     }

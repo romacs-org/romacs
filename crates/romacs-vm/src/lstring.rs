@@ -63,9 +63,13 @@ pub(crate) fn string_char(bytes: &[u8]) -> (u32, usize) {
     if lead < 0x80 {
         return (u32::from(lead), 1);
     }
+    let tail = |i: usize| u32::from(bytes[i] & 0x3f);
     let (width, mut code) = match lead {
-        0xc0..=0xdf => (2, u32::from(lead & 0x1f)),
-        0xe0..=0xef => (3, u32::from(lead & 0x0f)),
+        // Without the loop, which most text above ASCII would spend as long in
+        // as on what it is read for.
+        0xc2..=0xdf => return ((u32::from(lead & 0x1f) << 6) | tail(1), 2),
+        0xe0..=0xef => return ((u32::from(lead & 0x0f) << 12) | (tail(1) << 6) | tail(2), 3),
+        0xc0..=0xc1 => (2, u32::from(lead & 0x1f)),
         0xf0..=0xf7 => (4, u32::from(lead & 7)),
         0xf8 => (5, 0),
         _ => panic!("invalid internal string lead"),
