@@ -1490,28 +1490,26 @@ Use \"export %s\" instead"
                  "Possibly incomplete citation markup")))))
 
 (defun org-lint-item-number (ast)
-  (org-element-map ast 'item
-    (lambda (item)
-      (unless (org-element-property :counter item)
-        (when-let* ((bullet (org-element-property :bullet item))
-                    (bullet-number
-                     (cond
-                      ((string-match "[A-Za-z]" bullet)
-		       (- (string-to-char (upcase (match-string 0 bullet)))
-			  64))
-                      ((string-match "[0-9]+" bullet)
-		       (string-to-number (match-string 0 bullet)))))
-                    (true-number
-                     (org-list-get-item-number
-                      (org-element-begin item)
-                      (org-element-property :structure item)
-                      (org-list-prevs-alist (org-element-property :structure item))
-                      (org-list-parents-alist (org-element-property :structure item)))))
-          (unless (equal bullet-number (car (last true-number)))
-            (list
-             (org-element-begin item)
-             (format "Bullet counter \"%s\" is not the same with item position %d.  Consider adding manual [@%d] counter."
-                     bullet (car (last true-number)) bullet-number))))))))
+  (let ((lists (make-hash-table :test #'eq)))
+    (org-element-map ast 'item
+      (lambda (item)
+        (unless (org-element-property :counter item)
+          (when-let* ((bullet (org-element-property :bullet item))
+                      (bullet-number
+                       (cond
+                        ((string-match "[A-Za-z]" bullet)
+                         (- (string-to-char (upcase (match-string 0 bullet))) 64))
+                        ((string-match "[0-9]+" bullet)
+                         (string-to-number (match-string 0 bullet)))))
+                      (struct (org-element-property :structure item))
+                      (numbers (or (gethash struct lists)
+                                   (puthash struct (org-list-item-numbers struct) lists)))
+                      (pos (org-element-begin item))
+                      (true-number (gethash pos numbers)))
+            (unless (equal bullet-number true-number)
+              (list pos
+                    (format "Bullet counter \"%s\" is not the same with item position %d.  Consider adding manual [@%d] counter."
+                            bullet true-number bullet-number)))))))))
 
 (defun org-lint-priority (ast)
   "Report out-of-bounds, invalid, and malformed priorities.

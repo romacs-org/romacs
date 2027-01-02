@@ -54,11 +54,15 @@ impl FlatTable {
         }
     }
 
+    /// The page of CODE, when it was read.
+    #[inline]
+    fn page(&self, code: usize) -> Option<&Page> {
+        self.planes.get(code >> 16)?.get()?[(code >> 8) & 0xff].get().map(|page| &**page)
+    }
+
     fn paged(&self, vm: &Vm, code: usize) -> Result<Value> {
         let plane = self.planes.get(code >> 16).ok_or("index out of range")?;
-        if let Some(page) = plane.get().and_then(|plane| plane[(code >> 8) & 0xff].get()) {
-            return Ok(page[code & (PAGE - 1)]);
-        }
+        if let Some(page) = self.page(code) { return Ok(page[code & (PAGE - 1)]); }
         if self.pages.get() == PAGES { return vm.char_table_get(self.table, code); }
         let mut page = Box::new([Value::NIL; PAGE]);
         // A page whose other characters a table cannot give (a literal's
@@ -135,7 +139,7 @@ pub(crate) struct TableReader<'a> {
     flat: Option<&'a FlatTable>,
 }
 
-impl TableReader<'_> {
+impl<'a> TableReader<'a> {
     /// `Vm::char_table_get` of CODE.
     #[inline]
     pub(crate) fn get(&self, code: u32) -> Result<Value> {
@@ -143,6 +147,20 @@ impl TableReader<'_> {
             Some(flat) => flat.get(self.vm, code),
             None => self.vm.char_table_get(self.table, code as usize),
         }
+    }
+
+    /// `get` of CODE from what the table's view has read: None for a table
+    /// without a view, and for a character no page was read for yet.
+    #[inline]
+    pub(crate) fn held(&self, code: u32) -> Option<Value> {
+        let (flat, code) = (self.flat?, code as usize);
+        flat.ascii.get(code).copied().or_else(|| Some(flat.page(code)?[code & (PAGE - 1)]))
+    }
+
+    /// `held` of the 256 characters from FIRST, a multiple of that.
+    #[inline]
+    pub(crate) fn held_page(&self, first: u32) -> Option<&'a [Value; PAGE]> {
+        self.flat?.page(first as usize)
     }
 }
 

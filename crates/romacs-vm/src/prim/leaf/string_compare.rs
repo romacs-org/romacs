@@ -88,12 +88,21 @@ fn shared_bytes(a: &[u8], b: &[u8]) -> usize {
     a.len().min(low + PIECE * pieces)
 }
 
-/// Skip shared bytes before decoding only when neither view has
-/// characters left to skip and both use the same representation.
+/// How many of the bytes A and B start with are pairs of ASCII characters that
+/// ASCII gives one character for: none of them needs decoding.
+fn ascii_pairs(a: &[u8], b: &[u8], ascii: impl Fn(u8) -> Option<u8>) -> usize {
+    a.iter().zip(b).take_while(|&(&x, &y)| ascii(x).is_some_and(|x| ascii(y) == Some(x))).count()
+}
+
+/// Skip shared bytes and ASCII that matches before decoding, only when
+/// neither view has characters left to skip; shared bytes, when both use the
+/// same representation. ASCII is FOLD of an ASCII character where that is
+/// one, or None to leave it to FOLD; the two come as one value, to be handed
+/// on as one.
 fn view_parting(
     (mut a, sa, na): (StrView<'_>, usize, usize),
     (mut b, sb, nb): (StrView<'_>, usize, usize),
-    fold: impl Fn(u32) -> std::result::Result<u32, Fault>,
+    (ascii, fold): &(impl Fn(u8) -> Option<u8>, impl Fn(u32) -> std::result::Result<u32, Fault>),
 ) -> std::result::Result<(Ordering, usize, bool), Fault> {
     if sa != 0 || sb != 0 {
         return parting(after(a, sa, na), after(b, sb, nb), fold);
@@ -114,6 +123,9 @@ fn view_parting(
             if bytes < n { break; }
         }
     }
+    let pairs = ascii_pairs(&a.bytes[..a.bytes.len().min(na - matched)], &b.bytes[..b.bytes.len().min(nb - matched)], ascii);
+    (a.bytes, b.bytes) = (&a.bytes[pairs..], &b.bytes[pairs..]);
+    matched += pairs;
     let (order, rest, differ) = parting(codes(a, na - matched), codes(b, nb - matched), fold)?;
     Ok((order, matched + rest, differ))
 }
@@ -173,13 +185,14 @@ impl Leaf<'_> {
         matches!(self.kind(value), Kind::Symbol | Kind::String | Kind::Bytes)
     }
 
-    /// A and B's parting from character SKIP of each, as FOLD folds.
-    fn text_parting(&self, a: Span, b: Span, skip: usize, fold: impl Fn(u32) -> std::result::Result<u32, Fault>)
+    /// A and B's parting from character SKIP of each, as FOLDS fold
+    /// (`view_parting`).
+    fn text_parting(&self, a: Span, b: Span, skip: usize, folds: &(impl Fn(u8) -> Option<u8>, impl Fn(u32) -> std::result::Result<u32, Fault>))
         -> std::result::Result<(Ordering, usize, bool), Fault> {
         let (from_a, from_b) = (a.start + skip, b.start + skip);
         let (count_a, count_b) = (a.end.saturating_sub(from_a), b.end.saturating_sub(from_b));
         let (order, matched, differ) = self.with_compared(a.text, from_a, |va, sa| {
-            self.with_compared(b.text, from_b, |vb, sb| view_parting((va, sa, count_a), (vb, sb, count_b), &fold))
+            self.with_compared(b.text, from_b, |vb, sb| view_parting((va, sa, count_a), (vb, sb, count_b), folds))
         })???;
         Ok((order, skip + matched, differ))
     }
@@ -189,11 +202,11 @@ impl Leaf<'_> {
     /// that differ are compared as `upcase` gives each in the current
     /// buffer; its table is looked for at the first such pair, not before.
     pub(crate) fn compare_text(&mut self, a: Span, b: Span, fold: bool) -> std::result::Result<(Ordering, usize), Fault> {
-        let (order, matched, differ) = self.text_parting(a, b, 0, Ok)?;
+        let (order, matched, differ) = self.text_parting(a, b, 0, &(|_| None, Ok))?;
         if !(fold && differ) { return Ok((order, matched)); }
         let (table, multibyte) = (self.case_table(false)?, self.buffer_multibyte()?);
         let upcase = table.reader(self.vm);
-        let (order, matched, _) = self.text_parting(a, b, matched, |code| upcase.character(code, multibyte))?;
+        let (order, matched, _) = self.text_parting(a, b, matched, &(|byte| upcase.ascii(byte), |code| upcase.character(code, multibyte)))?;
         Ok((order, matched))
     }
 

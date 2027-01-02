@@ -1,17 +1,21 @@
 //! Unicode defaults with a thin, buffer-local Lisp case-table override.
 use super::{Fault, Kind, Leaf, Value, Vm, data};
 use crate::coordinates::CharOffset;
+use crate::lstring::low_byte;
 use crate::threaded::Escape;
 use icu_casemap::CaseMapper;
 pub(super) mod batch;
 mod prep;
+mod reader;
+pub(crate) use reader::{CaseReader, CaseTable};
+use reader::{FLAGS, PIECE};
 
 /// Committed change span `(first, last, added)` paired with any deferred fault.
 pub(crate) type CasifyOutcome = (Option<(i64, i64, i64)>, Option<Fault>);
 
 const SIGMA: u32 = 0x3a3;
 const SIGMA_UTF8: [u8; 2] = [0xce, 0xa3];
-const FINAL_SIGMA_UTF8: [u8; 2] = [0xcf, 0x82];
+const FINAL_SIGMA: u32 = 0x3c2;
 
 /// Flattened syntax-table handles for zero-allocation word classification.
 #[derive(Clone, Copy)]
@@ -48,32 +52,36 @@ impl WordReader<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct EncodedCase { bytes: [u8; 6], len: u8, sigma_changed: bool }
-
-fn encode_multibyte_case(reader: &CaseReader<'_>, code: u32, down: bool) -> std::result::Result<EncodedCase, Fault> {
-    if let Some(out) = special_inline(code, down) {
-        return Ok(EncodedCase { bytes: out.bytes, len: out.byte_len, sigma_changed: false });
-    }
-    let cased = reader.of(code)?;
-    let mut bytes = [0u8; 6];
-    let len = crate::lstring::char_string(cased, &mut bytes);
-    Ok(EncodedCase { bytes, len: u8::try_from(len).unwrap_or(6), sigma_changed: code == SIGMA && cased != SIGMA })
-}
-
 #[inline]
 fn push_multibyte_char(out: &mut data::StrBytes, code: u32) {
-    if let Ok(byte @ ..=127) = u8::try_from(code) { out.push(byte); return; }
-    let mut buf = [0u8; 5];
-    let len = crate::lstring::char_string(code, &mut buf);
-    out.extend_from_slice(&buf[..len]);
+    let tail = |shift: u32| 0x80 | (low_byte(code >> shift) & 0x3f);
+    match code {
+        0..0x80 => out.push(low_byte(code)),
+        // Most of what has case, and Han: lengths known here are stored, not
+        // copied by a call.
+        0x80..0x800 => out.extend_from_slice(&[0xc0 | low_byte(code >> 6), tail(0)]),
+        0x800..0x1_0000 => out.extend_from_slice(&[0xe0 | low_byte(code >> 12), tail(6), tail(0)]),
+        _ => {
+            let mut buf = [0u8; 5];
+            let len = crate::lstring::char_string(code, &mut buf);
+            out.extend_from_slice(&buf[..len]);
+        }
+    }
 }
 
 fn ascii_case(byte: u8, down: bool) -> u8 {
     if down { byte.to_ascii_lowercase() } else { byte.to_ascii_uppercase() }
 }
 
+/// Whether CODE is of a script without case, whose texts would ask ICU about
+/// each character: Hebrew to Burmese, Hangul and Ethiopic, kana, Han and Yi,
+/// and emoji.
+fn caseless(code: u32) -> bool {
+    matches!(code, 0x590..=0x109f | 0x1100..=0x139f | 0x2e80..=0xa63f | 0xac00..=0xd7ff | 0x1_f000..=0x3_ffff)
+}
+
 fn simple(code: u32, down: bool) -> u32 {
+    if caseless(code) { return code; }
     if let Ok(byte @ ..=127) = u8::try_from(code) {
         return u32::from(ascii_case(byte, down));
     }
@@ -121,10 +129,31 @@ impl std::fmt::Write for SpecialCase {
     }
 }
 
+/// Whether CODE's full Unicode mapping may be more than one character: every
+/// one that is, and few others. Asking ICU costs some hundred instructions,
+/// and no plain or accented Greek, no Cyrillic and next to no Latin letter
+/// has one.
+fn may_expand(code: u32, down: bool) -> bool {
+    if down { return code == 0x130; }
+    matches!(code, 0xdf | 0x149 | 0x1f0 | 0x390 | 0x3b0 | 0x587 | 0x1e96..=0x1e9a
+        // Greek with a smooth breathing on upsilon, an iota below, or a
+        // perispomeni or dialytika and no capital of its own.
+        | 0x1f50 | 0x1f52 | 0x1f54 | 0x1f56 | 0x1f80..=0x1faf | 0x1fb2..=0x1fb7 | 0x1fbc | 0x1fc2..=0x1fc7 | 0x1fcc
+        | 0x1fd2..=0x1fd7 | 0x1fe2..=0x1fe4 | 0x1fe6..=0x1fe7 | 0x1ff2..=0x1ff7 | 0x1ffc
+        // Ligatures.
+        | 0xfb00..=0xfb06 | 0xfb13..=0xfb17)
+}
+
 /// GNU's unconditional special casing of CODE (uni-special-uppercase.el,
 /// uni-special-lowercase.el): its full Unicode mapping when that is not
 /// one character, and fits `case_character_impl`'s six-byte buffer.
+#[inline]
 fn special_inline(code: u32, down: bool) -> Option<batch::SmallCaseOut> {
+    if may_expand(code, down) { expansion(code, down) } else { None }
+}
+
+/// `special_inline` as ICU gives it.
+fn expansion(code: u32, down: bool) -> Option<batch::SmallCaseOut> {
     use writeable::Writeable;
     let c = char::from_u32(code)?;
     let mut bytes = [0; 4];
@@ -178,124 +207,6 @@ impl Leaf<'_> {
             // Both ASCII and byte8 carry the raw octet in their low byte.
             code.to_le_bytes()[0]
         }
-    }
-}
-
-/// The event modifier bits an integer keeps through a case conversion.
-const FLAGS: i64 = 0x0fc0_0000;
-
-/// One direction of the current buffer's case tables, found for a call
-/// (`Leaf::case_table`), its flat view made current.
-#[derive(Clone, Copy)]
-pub(crate) struct CaseTable {
-    pub(super) table: Value,
-    /// Whether it is Romacs's own startup table of that direction.
-    pub(super) native: bool,
-    pub(super) down: bool,
-}
-
-impl CaseTable {
-    /// The table to read for this borrow of VM.
-    #[inline]
-    pub(crate) fn reader(self, vm: &Vm) -> CaseReader<'_> {
-        CaseReader { table: vm.char_table_reader(self.table), native: self.native, down: self.down }
-    }
-}
-
-/// A case table read one character after another (`CaseTable::reader`).
-pub(crate) struct CaseReader<'a> {
-    table: crate::char_table::TableReader<'a>,
-    native: bool,
-    down: bool,
-}
-
-impl CaseReader<'_> {
-    fn entry(&self, code: u32) -> std::result::Result<Value, Fault> {
-        self.table.get(code).map_err(Fault::Error)
-    }
-
-    /// The table's mapping of CODE, None for the Unicode default. A nil
-    /// entry is identity (buffer.h downcase/upcase), except above ASCII
-    /// in the native startup tables before GNU's Lisp enriches them
-    /// (VM2-COMPLETION-CASE).
-    pub(crate) fn mapped(&self, code: u32) -> std::result::Result<Option<u32>, Fault> {
-        self.mapping(code, self.entry(code)?)
-    }
-
-    /// `mapped` from VALUE, the table's entry for CODE.
-    fn mapping(&self, code: u32, value: Value) -> std::result::Result<Option<u32>, Fault> {
-        if value == Value::NIL {
-            return Ok((code < 128 || !self.native).then_some(code));
-        }
-        // GNU ignores non-natural-number entries, but they remain explicit
-        // identity overrides rather than requests for the Unicode default.
-        if value.integer_value().is_none_or(|n| n < 0) {
-            return Ok(Some(code));
-        }
-        super::charset::character(value).map(Some)
-    }
-
-    /// What casefiddle.c's `case_character` makes of CODE in a string or
-    /// buffer that is MULTIBYTE or not, final sigma aside: in multibyte
-    /// text the special casing first, then the table's mapping, else the
-    /// Unicode default.
-    fn case_mapping(&self, code: u32, multibyte: bool, down: bool) -> std::result::Result<CaseMapping, Fault> {
-        // No ASCII character cases to several (SpecialCasing has none).
-        if let Some(special) = (multibyte && code >= 128).then(|| special(code, down)).flatten() {
-            return Ok(special);
-        }
-        Ok(CaseMapping::One(self.mapped(byte_code(code, !multibyte))?
-            .unwrap_or_else(|| if multibyte || code < 128 { simple(code, down) } else { code })))
-    }
-
-    /// buffer.h downcase or upcase of CODE.
-    pub(crate) fn of(&self, code: u32) -> std::result::Result<u32, Fault> {
-        Ok(self.mapped(code)?.unwrap_or_else(|| simple(code, self.down)))
-    }
-
-    #[inline]
-    fn ascii_mapped(&self, byte: u8) -> std::result::Result<u32, Fault> {
-        Ok(self.mapped(u32::from(byte))?.unwrap_or_else(|| u32::from(ascii_case(byte, self.down))))
-    }
-
-    #[inline]
-    fn unibyte_byte(&self, byte: u8) -> std::result::Result<u8, Fault> {
-        let code = u32::from(byte);
-        let mapped = self.mapped(byte_code(code, true))?.unwrap_or_else(|| if byte < 128 { u32::from(ascii_case(byte, self.down)) } else { code });
-        Ok(Leaf::byte_case_result(mapped, code, self.down))
-    }
-
-    fn ascii_lut(&self) -> Option<([u32; 128], bool)> {
-        let (mut lut, mut all_ascii) = ([0u32; 128], true);
-        for (i, slot) in lut.iter_mut().enumerate() {
-            *slot = self.ascii_mapped(u8::try_from(i).unwrap_or(0)).ok()?;
-            all_ascii &= *slot < 128;
-        }
-        Some((lut, all_ascii))
-    }
-
-    /// casefiddle.c `do_casify_natnum` of N, a character with its event
-    /// modifiers, in a buffer that is MULTIBYTE or not: below 256 in a
-    /// unibyte buffer it is a byte, cased as one.
-    fn natnum(&self, n: i64, multibyte: bool) -> std::result::Result<i64, Fault> {
-        let code = u32::try_from(n & !FLAGS).expect("a character code below the modifier bits");
-        let unibyte = code < 256 && !multibyte;
-        let mapped = self.of(byte_code(code, unibyte))?;
-        let mapped = if unibyte { u32::from(Leaf::byte_case_result(mapped, code, self.down)) } else { mapped };
-        Ok(i64::from(mapped) | (n & FLAGS))
-    }
-
-    /// `upcase' or `downcase' of the character CODE in a buffer that is
-    /// MULTIBYTE or not, as `Fcompare_strings` and completion fold one.
-    pub(crate) fn character(&self, code: u32, multibyte: bool) -> std::result::Result<u32, Fault> {
-        let entry = self.entry(code)?;
-        if entry == Value::NIL && (code < 128 || !self.native) {
-            return Ok(code);
-        }
-        if code < 256 && !multibyte {
-            return Ok(u32::from(Leaf::byte_case_result(self.of(byte_code(code, true))?, code, self.down)));
-        }
-        Ok(self.mapping(code, entry)?.unwrap_or_else(|| simple(code, self.down)))
     }
 }
 
@@ -388,7 +299,7 @@ impl Leaf<'_> {
                     expansion @ CaseMapping::Expansion(_) => { mappings.push(expansion); continue; }
                 };
                 let last = !words.get(i + 1).copied().unwrap_or(false);
-                mappings.push(CaseMapping::One(if was_inword && code == SIGMA && cased != code && last { 0x3c2 } else { cased }));
+                mappings.push(CaseMapping::One(if was_inword && code == SIGMA && cased != code && last { FINAL_SIGMA } else { cased }));
             }
         }
         Ok(mappings)
@@ -416,7 +327,7 @@ impl Leaf<'_> {
         let bytes = if !multibyte || chars == byte_len {
             self.case_convert_bytes(value, byte_len, multibyte, table)?
         } else {
-            self.case_convert_multibyte(value, chars, byte_len, table, down)?
+            self.case_convert_multibyte(value, byte_len, table, down)?
         };
         let mut result = data::LispString::from_bytes(bytes, multibyte);
         // GNU's multibyte case path constructs fresh unpropertied text; its
@@ -432,38 +343,27 @@ impl Leaf<'_> {
 
     fn case_convert_bytes(&mut self, value: Value, len: usize, multibyte: bool, table: CaseTable) -> std::result::Result<data::StrBytes, Fault> {
         let mut out = data::StrBytes::with_capacity(len);
-        let (wide, fast) = if len < if multibyte { 128 } else { 256 } { (None, None) } else if multibyte {
-            match table.reader(self.vm).ascii_lut() {
-                Some((lut, true)) => (None, Some(std::array::from_fn(|i| u8::try_from(lut[i.min(127)]).unwrap_or(0)))),
-                Some((lut, false)) => (Some(lut), None),
-                None => (None, None),
-            }
-        } else {
-            let reader = table.reader(self.vm);
-            let mut lut = [0u8; 256];
-            let ok = lut.iter_mut().enumerate().try_for_each(|(i, s)| { *s = reader.unibyte_byte(u8::try_from(i).unwrap_or(0)).ok()?; Some(()) });
-            (None, ok.map(|()| lut))
-        };
         for start in (0..len).step_by(CASE_CHUNK) {
             if start > 0 { self.native_poll()?; }
             let bytes = &self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes[start..len.min(start + CASE_CHUNK)];
-            if let Some(lut) = &fast { out.extend(bytes.iter().map(|&b| lut[usize::from(b)])); }
-            else if let Some(lut) = &wide { for &b in bytes { push_multibyte_char(&mut out, lut[usize::from(b)]); } }
-            else {
-                let reader = table.reader(self.vm);
-                if multibyte { for &b in bytes { push_multibyte_char(&mut out, reader.ascii_mapped(b)?); } }
-                else { for &b in bytes { out.push(reader.unibyte_byte(b)?); } }
+            let reader = table.reader(self.vm);
+            for piece in bytes.chunks(PIECE) {
+                let mut read = if piece[0].is_ascii() { reader.push_ascii(piece, &mut out) } else { 0 };
+                if read < piece.len() { read += reader.push_kept(&piece[read..], &mut out); }
+                for &byte in &piece[read..] {
+                    if multibyte { push_multibyte_char(&mut out, reader.ascii_mapped(byte)?); } else { out.push(reader.unibyte_byte(byte)?); }
+                }
             }
         }
         Ok(out)
     }
 
-    fn case_convert_multibyte(&mut self, value: Value, chars: usize, byte_len: usize, table: CaseTable, down: bool) -> std::result::Result<data::StrBytes, Fault> {
+    fn case_convert_multibyte(&mut self, value: Value, byte_len: usize, table: CaseTable, down: bool) -> std::result::Result<data::StrBytes, Fault> {
         let src_bytes = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes;
-        let sigma = memchr::memchr_iter(SIGMA_UTF8[0], src_bytes).any(|i| src_bytes.get(i + 1) == Some(&SIGMA_UTF8[1]));
+        // By its second byte: the first is that of half the Greek letters.
+        let sigma = memchr::memchr_iter(SIGMA_UTF8[1], src_bytes).any(|i| i > 0 && src_bytes[i - 1] == SIGMA_UTF8[0]);
         let word_syntax = if sigma { Some(self.word_syntax()?) } else { None };
-        let ascii = if chars >= 128 { table.reader(self.vm).ascii_lut().map(|(lut, _)| lut) } else { None };
-        let (mut cache, mut out, mut pos, mut prev) = (crate::HashMap::default(), data::StrBytes::with_capacity(byte_len), 0usize, None);
+        let (mut out, mut pos, mut prev) = (data::StrBytes::with_capacity(byte_len), 0usize, None);
         while pos < byte_len {
             if pos > 0 { self.native_poll()?; }
             let (reader, words) = (table.reader(self.vm), word_syntax.map(|s| s.reader(self.vm)));
@@ -472,15 +372,22 @@ impl Leaf<'_> {
             while pos < byte_len && taken < CASE_CHUNK {
                 let lead = bytes[pos];
                 if lead < 0x80 {
-                    push_multibyte_char(&mut out, match &ascii { Some(lut) => lut[usize::from(lead)], None => reader.ascii_mapped(lead)? });
+                    match reader.ascii(lead) {
+                        Some(cased) => out.push(cased),
+                        None => push_multibyte_char(&mut out, reader.ascii_mapped(lead)?),
+                    }
                     prev = Some(u32::from(lead));
                     pos += 1;
                 } else {
                     let (code, width) = crate::lstring::string_char(&bytes[pos..]);
-                    let encoded = cached_multibyte_case(&mut cache, chars > 64, &reader, code, down)?;
                     let next_pos = pos + width;
-                    let slice = if encoded.sigma_changed && is_final_sigma(words.as_ref(), prev, bytes, next_pos) { &FINAL_SIGMA_UTF8[..] } else { &encoded.bytes[..usize::from(encoded.len)] };
-                    out.extend_from_slice(slice);
+                    if let Some(special) = special_inline(code, down) {
+                        out.extend_from_slice(&special.bytes[..usize::from(special.byte_len)]);
+                    } else {
+                        let cased = reader.of(code)?;
+                        let last = code == SIGMA && cased != SIGMA && is_final_sigma(words.as_ref(), prev, bytes, next_pos);
+                        push_multibyte_char(&mut out, if last { FINAL_SIGMA } else { cased });
+                    }
                     prev = Some(code);
                     pos = next_pos;
                 }
@@ -489,14 +396,6 @@ impl Leaf<'_> {
         }
         Ok(out)
     }
-}
-
-fn cached_multibyte_case(cache: &mut crate::HashMap<u32, EncodedCase>, use_cache: bool, reader: &CaseReader<'_>, code: u32, down: bool) -> std::result::Result<EncodedCase, Fault> {
-    if !use_cache { return encode_multibyte_case(reader, code, down); }
-    if let Some(&hit) = cache.get(&code) { return Ok(hit); }
-    let computed = encode_multibyte_case(reader, code, down)?;
-    cache.insert(code, computed);
-    Ok(computed)
 }
 
 fn is_final_sigma(words: Option<&WordReader<'_>>, prev: Option<u32>, bytes: &[u8], next_pos: usize) -> bool {
@@ -808,6 +707,40 @@ mod tests {
         let Ok(mut span) = CaseSpan::try_new(5) else { panic!("allocate five case bytes") };
         for nth in [0, 2, 4] { span.changed(nth, nth..nth + 1); }
         assert_eq!(span.span, Some((0..5, 0..5)));
+    }
+
+    /// `may_expand` and `caseless` leave ICU unasked, so an update that gives
+    /// another character a longer mapping, or a case, is to fail here.
+    #[test]
+    fn icu_has_nothing_for_the_characters_it_is_not_asked_about() {
+        let missed: Vec<(u32, bool)> = (0x80..=0x10_ffff).flat_map(|code| [(code, false), (code, true)])
+            .filter(|&(code, down)| !super::may_expand(code, down) && super::expansion(code, down).is_some()).collect();
+        assert!(missed.is_empty(), "{missed:x?} (character, down)");
+        let mapper = super::CaseMapper::new();
+        let cased: Vec<char> = (0x80..=0x10_ffff).filter(|&code| super::caseless(code)).filter_map(char::from_u32)
+            .filter(|&c| mapper.simple_uppercase(c) != c || mapper.simple_lowercase(c) != c).collect();
+        assert!(cased.is_empty(), "{cased:?} has case");
+        let plain = "αβγδεζηθικλμνξοπρσςτυφχψωάέήίόύώϊϋΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩΆΈΉΊΌΎΏΪΫἀἁἂἃἄἅἐἑἡἱὁὑὡὰὲὴὶὸὺὼῥабвгдяАБВГДЯéèêëñüçøåéÉ漢字";
+        for c in plain.chars() {
+            assert!(!super::may_expand(u32::from(c), false) && !super::may_expand(u32::from(c), true), "ICU is asked about {c}");
+        }
+    }
+
+    /// A capital sigma is final after a word character and before none, in
+    /// text of any length, and only where the table changes it.
+    #[test]
+    fn a_capital_sigma_that_ends_a_word_is_final() {
+        let mut vm = crate::Vm::new();
+        let out = vm.eval_source_raw(r#"(let ((d (copy-sequence (standard-case-table))) (long (make-string 70 ?Ο)) out)
+              (dolist (s '("ΟΔΟΣ" "ΟΔΟΣ ΜΟΥ" "ΣΑΣ" "Σ" "Α.Σ" "ΣΣ" "ΟΔΟΣ." "(ΣΟΣ)" "aΣ" "Σa" "Σ1 1Σ" "ΌΣ" "ϢΣ" "УΣУ УΣ")) (push (downcase s) out))
+              (push (substring (downcase (concat long "Σ" long "Σ, Σ")) 139) out)
+              (with-temp-buffer
+                (aset d ?Σ ?x) (aset d ?Α ?ω) (aset d ?Β nil) (set-case-table d)
+                (push (downcase "ΑΣ ΣΑ ΒΑ") out)
+                (aset d ?Σ nil)
+                (push (downcase "ΑΣ ΣΑ") out))
+              (nreverse out))"#).unwrap();
+        assert_eq!(vm.display(out).unwrap(), r#"("οδος" "οδος μου" "σας" "σ" "α.σ" "σς" "οδος." "(σος)" "aς" "σa" "σ1 1ς" "ός" "ϣς" "уσу уς" "οος, σ" "ως xω Βω" "ωΣ Σω")"#);
     }
 
     #[test]

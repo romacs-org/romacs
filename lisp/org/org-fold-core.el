@@ -766,12 +766,7 @@ future org buffers."
   (add-hook 'clone-indirect-buffer-hook #'org-fold-core-decouple-indirect-buffer-folds nil 'local)
   ;; Setup killing text
   (setq-local filter-buffer-substring-function #'org-fold-core--buffer-substring-filter)
-  (if (and (boundp 'isearch-opened-regions)
-           (eq org-fold-core-style 'text-properties))
-      ;; Use new implementation of isearch allowing to search inside text
-      ;; hidden via text properties.
-      (org-fold-core--isearch-setup 'text-properties)
-    (org-fold-core--isearch-setup 'overlays)))
+  (org-fold-core--isearch-setup))
 
 ;;;; Searching and examining folded text
 
@@ -1188,66 +1183,20 @@ As for [2020-05-09 Sat], Isearch only has special handling of hidden overlays.
 Any text hidden via text properties is not revealed even if `search-invisible'
 is set to t.")
 
-(defvar-local org-fold-core--isearch-local-regions (make-hash-table :test 'equal)
-  "Hash table storing temporarily shown folds from isearch matches.")
-
-(defun org-fold-core--isearch-setup (type)
-  "Initialize isearch in org buffer.
-TYPE can be either `text-properties' or `overlays'."
-  (pcase type
-    (`text-properties
-     (setq-local search-invisible 'open-all)
-     (add-hook 'isearch-mode-end-hook #'org-fold-core--clear-isearch-state nil 'local)
-     (add-hook 'isearch-mode-hook #'org-fold-core--clear-isearch-state nil 'local)
-     (setq-local isearch-filter-predicate #'org-fold-core--isearch-filter-predicate-text-properties))
-    (`overlays
-     (when (eq org-fold-core-style 'text-properties)
-       (add-function :before (local 'isearch-filter-predicate) #'org-fold-core--create-isearch-overlays)
-       ;; When `isearch-filter-predicate' is called outside isearch,
-       ;; it is common that `isearch-mode-end-hook' does not get
-       ;; executed, but `isearch-clean-overlays' usually does.
-       (advice-add
-        'isearch-clean-overlays :after
-        #'org-fold-core--clear-isearch-overlays
-        '((name . isearch-clean-overlays@org-fold-core)))))
-    (_ (error "%s: Unknown type of setup for `org-fold-core--isearch-setup'" type))))
+(defun org-fold-core--isearch-setup ()
+  "Let isearch open folds stored as text properties through temporary overlays."
+  (when (eq org-fold-core-style 'text-properties)
+    (add-function :before (local 'isearch-filter-predicate) #'org-fold-core--create-isearch-overlays)
+    ;; Outside isearch, callers of `isearch-filter-predicate' usually run
+    ;; `isearch-clean-overlays' without running `isearch-mode-end-hook'.
+    (advice-add 'isearch-clean-overlays :after
+                #'org-fold-core--clear-isearch-overlays
+                '((name . isearch-clean-overlays@org-fold-core)))))
 
 (defun org-fold-core--isearch-reveal (pos)
   "Default function used to reveal hidden text at POS for isearch."
   (let ((region (org-fold-core-get-region-at-point nil pos)))
     (org-fold-core-region (car region) (cdr region) nil)))
-
-(defun org-fold-core--isearch-filter-predicate-text-properties (beg end)
-  "Make sure that folded text is searchable when user want so.
-This function is intended to be used as `isearch-filter-predicate'."
-  (and
-   ;; Check folding specs that cannot be searched
-   (not (memq nil (mapcar (lambda (spec) (not (org-fold-core-get-folding-spec-property spec :isearch-ignore)))
-                      (org-fold-core-get-folding-specs-in-region beg end))))
-   ;; Check 'invisible properties that are not folding specs.
-   (or (eq search-invisible t) ; User wants to search anyway, allow it.
-       (let ((pos beg)
-	     unknown-invisible-property)
-	 (while (and (< pos end)
-		     (not unknown-invisible-property))
-	   (when (and (get-text-property pos 'invisible)
-                      (not (org-fold-core-folding-spec-p (get-text-property pos 'invisible))))
-	     (setq unknown-invisible-property t))
-	   (setq pos (next-single-char-property-change pos 'invisible)))
-	 (not unknown-invisible-property)))
-   (or (and (eq search-invisible t)
-	    ;; FIXME: this opens regions permanenly for now.
-            ;; I also tried to force search-invisible 'open-all around
-            ;; `isearch-range-invisible', but that somehow causes
-            ;; infinite loop in `isearch-lazy-highlight'.
-            (prog1 t
-	      ;; We still need to reveal the folded location
-	      (org-fold-core--isearch-show-temporary (cons beg end) nil)))
-       (not (isearch-range-invisible beg end)))))
-
-(defun org-fold-core--clear-isearch-state ()
-  "Clear `org-fold-core--isearch-local-regions'."
-  (clrhash org-fold-core--isearch-local-regions))
 
 (defun org-fold-core--isearch-show (overlay-or-region)
   "Reveal text at OVERLAY-OR-REGION found by isearch."

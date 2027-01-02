@@ -135,30 +135,25 @@ FILE-PREDICATE is a function which takes two arguments: the file and its
 directory.
 
 DIRECTORY-PREDICATE is used to decide whether to descend into directories.
-It is a function which takes two arguments, the directory and its parent."
+It is a function which takes two arguments, the directory and its parent.
+
+The files found under a directory come before the directory itself."
+  (nreverse (find-lisp--collect directory file-predicate directory-predicate nil)))
+
+(defun find-lisp--collect (directory file-predicate directory-predicate found)
+  "Push the files `find-lisp-find-files-internal' finds onto FOUND.
+Return the new list, latest first.  DIRECTORY, FILE-PREDICATE and
+DIRECTORY-PREDICATE are as there."
   (setq directory (file-name-as-directory directory))
-  (let (results sub-results)
-    (dolist (file (directory-files directory nil nil t))
-      (let ((fullname (expand-file-name file directory)))
-	(when (file-readable-p (expand-file-name file directory))
-	  ;; If a directory, check it we should descend into it
-	  (and (file-directory-p fullname)
-	       (funcall directory-predicate file directory)
-	       (progn
-		 (setq sub-results
-		       (find-lisp-find-files-internal
-			fullname
-			file-predicate
-			directory-predicate))
-		 (if results
-		     (nconc results sub-results)
-		   (setq results sub-results))))
-	  ;; For all files and directories, call the file predicate
-	  (and (funcall file-predicate file directory)
-	       (if results
-		   (nconc results (list fullname))
-		 (setq results (list fullname)))))))
-    results))
+  (dolist (file (directory-files directory nil nil t) found)
+    (let ((fullname (expand-file-name file directory)))
+      (when (file-readable-p fullname)
+        (when (and (file-directory-p fullname)
+                   (funcall directory-predicate file directory))
+          (setq found (find-lisp--collect fullname file-predicate
+                                          directory-predicate found)))
+        (when (funcall file-predicate file directory)
+          (push fullname found))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Find-dired all in Lisp

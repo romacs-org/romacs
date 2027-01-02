@@ -64,7 +64,11 @@ impl StrBytes {
         }
         self.spill().extend_from_slice(more);
     }
-    pub(crate) fn push(&mut self, byte: u8) { self.extend_from_slice(&[byte]); }
+    #[inline]
+    pub(crate) fn push(&mut self, byte: u8) {
+        if let Self::Heap(bytes) = self { return bytes.push(byte); }
+        self.extend_from_slice(&[byte]);
+    }
     /// Grow to N bytes, each new one BYTE.
     pub(crate) fn resize(&mut self, n: usize, byte: u8) {
         if let Self::Inline(len, buf) = self && let Some(new_len) = Self::inline_len(n) {
