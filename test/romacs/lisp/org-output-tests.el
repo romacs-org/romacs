@@ -196,6 +196,31 @@
            (org-agenda-write (expand-file-name "view.org") t))))
       (should (string-match-p "TODO another" (org-output-tests-get "view.org"))))))
 
+(ert-deftest org-output-tangle-closes-its-own-modified-buffers-without-asking ()
+  (org-output-tests-with
+    (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
+    (let* ((edit (lambda () (insert ";; unsaved\n")))
+           (org-babel-pre-tangle-hook nil)
+           (org-babel-post-tangle-hook (list edit))
+           asked)
+      (cl-letf (((symbol-function 'kill-buffer--possibly-save)
+                 (lambda (buffer) (push (buffer-name buffer) asked) t)))
+        (let ((noninteractive nil))
+          (org-babel-tangle)
+          (let ((find-file-hook (list edit))) (org-babel-tangle)))
+        (should-not (find-buffer-visiting "code.el"))
+        (let ((visitor (find-file-noselect "code.el")))
+          (unwind-protect
+              (progn
+                (with-current-buffer visitor (insert "draft "))
+                (let ((noninteractive nil)) (org-babel-tangle))
+                (should (buffer-modified-p visitor))
+                (should (equal "draft 42\n" (with-current-buffer visitor (buffer-string)))))
+            (with-current-buffer visitor (set-buffer-modified-p nil))
+            (kill-buffer visitor))))
+      (should (equal "42\n" (org-output-tests-get "code.el")))
+      (should-not asked))))
+
 (ert-deftest org-output-tangle-keeps-literal-visits ()
   (org-output-tests-with
     (insert "#+begin_src emacs-lisp :tangle code.el\n42\n#+end_src\n")
@@ -262,18 +287,26 @@
 
 (ert-deftest org-output-agenda-open-honors-handler-for-clean-visitor ()
   (org-output-tests-with
-    (org-output-tests-put "view.txt" "old\n")
-    (let* ((file (expand-file-name "view.txt"))
-           (buffer (find-file-noselect file))
-           (opened nil)
-           (handler (lambda (path _link)
-                      (setq opened (list path (with-current-buffer buffer (buffer-string))))))
-           (org-file-apps (list (cons "txt" handler))))
-      (unwind-protect
-          (save-window-excursion
-            (org-agenda-write file t)
-            (should (equal opened (list file "* Heading\n"))))
-        (kill-buffer buffer)))))
+    (let ((features (cons 'htmlize features)))
+      (cl-letf (((symbol-function 'htmlize-buffer)
+                 (lambda (_buffer)
+                   (with-current-buffer (generate-new-buffer " *html*")
+                     (insert "<html>agenda</html>")
+                     (current-buffer)))))
+        (pcase-dolist (`(,name ,expected) '(("view.html" "<html>agenda</html>\n")
+                                            ("view.txt" "* Heading\n")))
+          (org-output-tests-put name "old\n")
+          (let* ((file (expand-file-name name))
+                 (buffer (find-file-noselect file))
+                 (opened nil)
+                 (handler (lambda (path _link)
+                            (setq opened (list path (with-current-buffer buffer (buffer-string))))))
+                 (org-file-apps (list (cons (file-name-extension file) handler))))
+            (unwind-protect
+                (save-window-excursion
+                  (org-agenda-write file t)
+                  (should (equal opened (list file expected))))
+              (kill-buffer buffer))))))))
 
 (ert-deftest org-output-agenda-refreshes-plain-text ()
   (org-output-tests-with

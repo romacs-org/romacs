@@ -189,27 +189,35 @@ replace contents otherwise."
   "Visit FILE, refreshing only an unmodified buffer."
   (or (org-output-refresh-visitor file) (find-file-noselect file 'nowarn)))
 
+(defun org-babel--discard-tangle-buffer (buffer)
+  "Discard a BUFFER created for a tangle hook, including any unsaved changes."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer (set-buffer-modified-p nil))
+    (kill-buffer buffer)))
+
 (defmacro org-babel-with-temp-filebuffer (file &rest body)
   "Run BODY on the disk contents of FILE, leaving unsaved edits alone."
   (declare (indent 1) (debug t))
-  (org-with-gensyms (path visitor literal buffer)
+  (org-with-gensyms (path visitor literal buffer scratch)
     `(let* ((,path ,file)
             (,visitor (find-buffer-visiting ,path))
             (,literal (and ,visitor (buffer-local-value 'find-file-literally ,visitor)))
-            (,buffer (if ,literal ,visitor (org-babel-find-file-noselect-refresh ,path))))
+            (,buffer (if ,literal ,visitor (org-babel-find-file-noselect-refresh ,path)))
+            (,scratch (and (or ,literal (buffer-modified-p ,buffer))
+                           (generate-new-buffer " *tangle*" t))))
        (unwind-protect
-           (if (or ,literal (buffer-modified-p ,buffer))
-               (with-temp-buffer
-                 (setq default-directory (file-name-directory (expand-file-name ,path)))
-                 (insert-file-contents (buffer-file-name ,buffer) t)
-                 (normal-mode t)
-                 (when (local-variable-p 'org-babel-post-tangle-hook ,buffer)
-                   (setq-local org-babel-post-tangle-hook
-                               (buffer-local-value 'org-babel-post-tangle-hook ,buffer)))
-                 ,@body)
-             (with-current-buffer ,buffer ,@body))
+           (with-current-buffer (or ,scratch ,buffer)
+             (when ,scratch
+               (setq default-directory (file-name-directory (expand-file-name ,path)))
+               (insert-file-contents (buffer-file-name ,buffer) t)
+               (normal-mode t)
+               (when (local-variable-p 'org-babel-post-tangle-hook ,buffer)
+                 (setq-local org-babel-post-tangle-hook
+                             (buffer-local-value 'org-babel-post-tangle-hook ,buffer))))
+             ,@body)
+         (when ,scratch (org-babel--discard-tangle-buffer ,scratch))
          (cond (,literal (org-output-refresh-visitor ,path))
-               ((not ,visitor) (kill-buffer ,buffer)))))))
+               ((not ,visitor) (org-babel--discard-tangle-buffer ,buffer)))))))
 
 (defun org-babel--run-tangle-hooks (files)
   "Run post-tangle hooks for FILES, including hooks local to their visitors."
