@@ -213,12 +213,28 @@ impl Leaf<'_> {
     /// The elements WINDOW shows of its buffer from FROM, a line start,
     /// through TO, in the pixels of a window-system frame (VM2-WTPS1).
     pub(crate) fn window_shown_elements(&mut self, window: Value, from: i64, to: i64, pixels: Option<u32>, font_width: u32) -> std::result::Result<super::display_hosted::Elements, Fault> {
-        let mut area = self.windows().text_area(window, "redisplay")?;
-        area.hosted = true;
-        let buffer = area.buffer;
+        // Redisplay only needs horizontal geometry. A hosted window can
+        // publish elements before its layout host can measure a text area.
+        let sides = self.vm.window_sides(window).map_err(Fault::Error)?;
+        let w = self.vm.window(window).map_err(Fault::Error)?;
+        let buffer = w.buffer;
+        let box_width = i64::from(sides.shown_width(w.width));
+        let [left_margin, right_margin] = sides.margins.map(i64::from);
+        let column = i64::from(self.vm.window_state.column);
         self.with_buffer(buffer, |leaf| {
             let (begv, zv) = leaf.accessible_positions(buffer)?;
-            leaf.shown_elements(Self::view(&area, font_width, begv, zv), from, to, pixels)
+            let view = View {
+                window,
+                buffer,
+                begv,
+                zv,
+                column,
+                font_width: i64::from(font_width),
+                box_width,
+                left_margin,
+                right_margin,
+            };
+            leaf.shown_elements(view, from, to, pixels)
         })
     }
 

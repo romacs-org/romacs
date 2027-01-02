@@ -400,8 +400,11 @@ impl Vm {
         if defaults != Value::NIL || (aliases != Value::NIL && (!b.overlay_values.is_empty() || !self.valid_aliases(aliases, annotated))) {
             return Ok(false);
         }
-        // A unibyte buffer's properties and overlays run in its own bytes.
-        if let Some(Object::ByteBuffer(own)) = self.object_if(buffer) && (spelling || has_annotations(own)) { return Ok(false); }
+        if let Some(Object::ByteBuffer(own)) = self.object_if(buffer)
+            && (!is_ascii || spelling || has_annotations(own))
+        {
+            return Ok(false);
+        }
         if !props_empty {
             // The first property symbols have collision-free store bits.
             let shows = [Key::DISPLAY, Key::INVISIBLE, Key::CATEGORY, Key::ROMACS_TILES].map(store_key);
@@ -558,11 +561,8 @@ impl Vm {
     }
 
     fn query_buffer(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query, prefixes: Option<bool>) -> Result<Option<Reply>> {
-        // One table for every round, as `convert_rows' holds one: taken
-        // again, a table past its limit would start empty. Each round makes
-        // the faces the last lacked, which the table then knows, so a round
-        // lacks only faces no round met before: the rounds end. A face a
-        // round could not make answers None, never a reply in a wrong face.
+        // Reuse one table so each round realizes previously missing faces
+        // without dropping earlier ones at the table limit.
         let table = self.window_faces(window)?;
         loop {
             let (reply, missing) = self.query_window(window, buffer, None, Some((&table, prefixes)), opts, q)?;
@@ -663,7 +663,7 @@ mod tests {
         let narrow = BufferView::new(&text);
         assert_eq!((narrow.bounds(), narrow.newline_before(11, 0), narrow.newline_after(24, full.len())), (6..26, None, None));
         assert_eq!(read_str(&narrow, 0..full.len()), &full[6..26]);
-        let raw_text = Text::from_piece(&romacs_store::Piece::from_raw(vec![0x80, b'\n', 0xFF, b'x'], true));
+        let raw_text = Text::from_piece(&romacs_store::BytePiece::octets(&[0x80, b'\n', 0xFF, b'x']).into_raw_text().into());
         let raw_view = BufferView::new(&raw_text);
         assert_eq!((raw_view.newline_after(0, raw_text.len_bytes()), raw_view.newline_before(raw_text.len_bytes(), 0)), (Some(2), Some(2)));
         let mut raw_out = Vec::new();

@@ -243,9 +243,10 @@ impl<'l, 'a> Source<'l, 'a> {
         match self.leaf.vm.shown_text(self.view.buffer) { Ok(b) => b, _ => unreachable!("checked text buffer") }
     }
     fn char_at(&self, byte: usize) -> u32 {
-        // The text's scalar where it lies, then the raw-byte listing (empty
-        // for pure Unicode text) decides its code.
-        self.text().character_at(ByteOffset(byte)).ok().flatten().and_then(|code| u32::try_from(code).ok()).unwrap_or(0)
+        let text = self.text();
+        text.code_and_width(byte).map_or(0, |(c, _)| {
+            display_code(c, text.store_text().is_multibyte())
+        })
     }
     fn buffer_whitespace(&self, pos: i64) -> R<bool> {
         if pos >= self.view.zv { return Ok(false); }
@@ -278,9 +279,13 @@ impl<'l, 'a> Source<'l, 'a> {
 
     fn buffer_char(&mut self) -> R<()> {
         let (pos, byte) = (self.next, self.byte);
-        let c = self.char_at(byte);
+        let text = self.text();
+        let (code, width) = text
+            .code_and_width(byte)
+            .ok_or_else(|| fault("index out of range"))?;
+        let c = display_code(code, text.store_text().is_multibyte());
         self.next += 1;
-        self.byte += crate::lstring::char_string(c, &mut [0; 5]);
+        self.byte += width;
         let origin = Origin { charpos: pos, string: Value::NIL, strpos: None, from_display: false, text_area: true,
             whitespace_under: matches!(c, 0x20 | 0x09) };
         self.character(c, origin)
@@ -430,7 +435,7 @@ impl<'l, 'a> Source<'l, 'a> {
             let end = bytes.len().min(at + DECODE_BYTES);
             while at < end {
                 if unibyte {
-                    out.push((at, unibyte_char(bytes[at])));
+                    out.push((at, display_code(u32::from(bytes[at]), false)));
                     at += 1;
                 } else {
                     let (c, width) = crate::lstring::string_char(&bytes[at..]);
@@ -590,10 +595,14 @@ fn char_at_byte(chars: &[(usize, u32)], byte: usize) -> usize {
     chars.partition_point(|&(b, _)| b < byte)
 }
 
-/// A unibyte string's byte as `get_next_display_element` shows it: a
-/// non-ASCII byte is a raw-byte character (`BYTE8_TO_CHAR`).
-fn unibyte_char(b: u8) -> u32 {
-    if b.is_ascii() { u32::from(b) } else { 0x3f_ff_00 + u32::from(b) }
+/// A multibyte mirror already carries BYTE8 characters. Only native
+/// octets need promotion, even when their value is a Unicode scalar.
+fn display_code(code: u32, multibyte: bool) -> u32 {
+    if !multibyte && let Ok(byte) = u8::try_from(code) {
+        romacs_regex::emacs_char::unibyte_to_char(byte)
+    } else {
+        code
+    }
 }
 
 impl Source<'_, '_> {

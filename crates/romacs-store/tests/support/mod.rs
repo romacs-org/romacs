@@ -1,6 +1,6 @@
 //! A Lisp value stand-in and op builders for the store's tests.
 
-use romacs_store::{Insert, Op, Piece, Value};
+use romacs_store::{Insert, Op, TextPiece, Value};
 
 /// nil or a number.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,7 +19,7 @@ impl Value for V {
 pub fn insert(at: usize, s: &str) -> Op<V> {
     Op::Insert(Insert {
         at,
-        piece: Piece::plain(s),
+        piece: TextPiece::plain(s).into(),
         props: vec![].into(),
         before_markers: false,
         moves_point: false,

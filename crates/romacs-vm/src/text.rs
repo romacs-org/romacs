@@ -11,10 +11,10 @@ use crate::indirect::Shared;
 use crate::store_val::StoreVal;
 use crate::treesit::byte_position;
 use crate::{Result, Value};
-use romacs_store::{Buffer as StoreBuffer, Piece, PropSet, Runs, Slice};
+use romacs_store::{Buffer as StoreBuffer, Piece, PropSet, Runs, Slice, TextPiece};
 use std::ops::Range;
 
-pub(crate) use edit::{apply_store_marker, apply_store_overlay};
+pub(crate) use edit::{apply_store_marker, apply_store_overlay, edit_error};
 use encoding::collect_unibyte_bytes;
 pub(crate) use encoding::{
     internal_with_stand_ins,
@@ -189,7 +189,7 @@ impl TextBody {
         }
     }
     fn empty() -> Self {
-        Self::from_store(StoreBuf::new(&Piece::default(), true))
+        Self::from_store(StoreBuf::new(&TextPiece::default()))
     }
     pub(crate) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
         self.treesit.visit_values(visit);
@@ -324,12 +324,12 @@ impl Text {
     /// Malformed text and five-byte characters cannot be stored.
     pub fn new(bytes: &[u8]) -> Result<Self> {
         if bytes.is_empty() { return Ok(Self::empty()); }
-        let piece = Piece::internal(bytes).map_err(|unheld| unheld_message(&unheld, 1))?;
-        Ok(Self::from_piece(&piece))
+        let piece = TextPiece::internal(bytes).map_err(|unheld| unheld_message(&unheld, 1))?;
+        Ok(Self::from_piece(&Piece::from(piece)))
     }
-    /// A new multibyte text from a store PIECE.
+    /// A new text from a store PIECE, of its kind.
     pub(crate) fn from_piece(piece: &Piece) -> Self {
-        Self::from_store(StoreBuffer::new(piece, true))
+        Self::from_store(StoreBuffer::from_text(piece.into()))
     }
     /// A new text over STORE, which a unibyte buffer's may also be.
     pub(crate) fn from_store(store: StoreBuf) -> Self {
@@ -547,15 +547,21 @@ impl Text {
         before_markers: bool,
     ) -> Result<Vec<romacs_store::overlays::OverlayId>> {
         self.validate_range(&r)?;
-        let piece = Piece::internal(inserted).map_err(|unheld| self.body.unheld(r.start, &unheld))?;
+        let piece =
+            TextPiece::internal(inserted).map_err(|unheld| self.body.unheld(r.start, &unheld))?;
         self.replace_piece_checked(r, piece, before_markers)
     }
     #[cfg(test)]
-    pub(crate) fn replace_piece(&mut self, r: Range<ByteOffset>, piece: Piece) -> Result<()> {
+    pub(crate) fn replace_piece(&mut self, r: Range<ByteOffset>, piece: TextPiece) -> Result<()> {
         self.replace_piece_with_bias(r, piece, false)
     }
     /// Replace character-boundary range R with a pre-built store PIECE and explicit marker bias.
-    pub(crate) fn replace_piece_with_bias(&mut self, r: Range<ByteOffset>, piece: Piece, before_markers: bool) -> Result<()> {
+    pub(crate) fn replace_piece_with_bias(
+        &mut self,
+        r: Range<ByteOffset>,
+        piece: TextPiece,
+        before_markers: bool,
+    ) -> Result<()> {
         self.validate_range(&r)?;
         let _ = self.replace_piece_checked(r, piece, before_markers)?;
         Ok(())
@@ -563,7 +569,7 @@ impl Text {
     fn replace_piece_checked(
         &mut self,
         r: Range<ByteOffset>,
-        piece: Piece,
+        piece: TextPiece,
         before_markers: bool,
     ) -> Result<Vec<romacs_store::overlays::OverlayId>> {
         if r.is_empty() && piece.is_empty() {
@@ -580,7 +586,7 @@ impl Text {
             })
         };
         let linecols = self.ts_linecols_before(r.start.0..r.end.0);
-        let (changed, emptied) = self.body.replace_body(&r, piece, before_markers)?;
+        let (changed, emptied) = self.body.replace_body(&r, piece.into(), before_markers)?;
         self.point = shift(self.point);
         let old = self.restriction.clone();
         self.restriction = (if old.start <= r.start {
@@ -598,7 +604,8 @@ impl Text {
     /// the restriction kept at their characters.
     pub(crate) fn rewrite_unanchored(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {
         self.validate_range(&r)?;
-        let piece = Piece::internal(replacement).map_err(|unheld| self.body.unheld(r.start, &unheld))?;
+        let piece = TextPiece::internal(replacement)
+            .map_err(|unheld| self.body.unheld(r.start, &unheld))?;
         let ins_len = piece.len();
         let (start, old) = (r.start.0, r.end.0);
         let shift = |p: ByteOffset| if p.0 < old { p } else { ByteOffset(p.0 - (old - start) + ins_len) };
@@ -619,9 +626,14 @@ impl Text {
     /// `TextBody::overwrite_piece` of R by a prebuilt PIECE with precomputed
     /// changed-character width CHARGE, recorded for tree-sitter and edit
     /// tracking.
-    pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: Piece, charge: usize) -> Result<()> {
+    pub(crate) fn overwrite_piece(
+        &mut self,
+        r: Range<ByteOffset>,
+        piece: TextPiece,
+        charge: usize,
+    ) -> Result<()> {
         let linecols = self.ts_linecols_before(r.start.0..r.end.0);
-        self.body.overwrite_piece(r.clone(), piece)?;
+        self.body.overwrite_piece(r.clone(), piece.into())?;
         let charge = if self.body.treesit.is_empty() { 0 } else { charge };
         self.ts_record(r.start.0..r.end.0, r.end.0 - r.start.0, linecols, charge);
         Ok(())

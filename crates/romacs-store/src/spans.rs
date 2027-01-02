@@ -102,7 +102,7 @@ impl<V: Value> Buffer<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AnchorId, Op, OverlayEdit, Piece};
+    use crate::{AnchorId, Op, OverlayEdit, TextPiece};
     use std::cell::Cell;
 
     /// N overlays that every one of 200 deletions shortens are each read
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn overlays_are_walked_once_for_all_spans() {
         let n = 2_000_u32;
-        let mut b = Buffer::<()>::new(&Piece::plain(&"x".repeat(10_000)), true);
+        let mut b = Buffer::<()>::new(&TextPiece::plain(&"x".repeat(10_000)));
         let mut place = b.whole();
         for serial in 0..n {
             let edit = OverlayEdit::Make { range: 0..10_000, front_advance: false, rear_advance: false, owner: 0 };

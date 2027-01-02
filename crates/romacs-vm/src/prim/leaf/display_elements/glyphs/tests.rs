@@ -132,3 +132,15 @@ fn plain_glyph_scan_polls_under_a_local_ellipsis_table() {
     assert_eq!(result.err().as_deref(), Some(cancel::STOPPED));
     assert_eq!(polls, 2);
 }
+
+#[test]
+fn display_codes_distinguish_native_octets_from_unicode_and_mirrored_bytes() {
+    use super::super::display_code;
+    for byte in 0..=u8::MAX {
+        let scalar = u32::from(byte);
+        let raw = romacs_regex::emacs_char::unibyte_to_char(byte);
+        assert_eq!(display_code(scalar, false), raw);
+        assert_eq!(display_code(scalar, true), scalar);
+        assert_eq!(display_code(raw, true), raw);
+    }
+}

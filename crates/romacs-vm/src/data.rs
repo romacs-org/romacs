@@ -151,7 +151,7 @@ pub(super) enum Object {
     /// Transient chunked piece during `insert-file-contents`, never live at rest.
     #[snapshot(at_rest)]
     // GC_CLASS(Free)
-    FileChunks(Box<romacs_store::Piece>),
+    FileChunks(Box<romacs_store::BytePiece>),
     /// A free table entry (table.rs `sweep`): no Value names it but a
     /// stale one, which finds no object here. Never in an image, whose
     /// tables are dense (gc.rs `collect_compacting`).

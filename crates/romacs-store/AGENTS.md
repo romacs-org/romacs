@@ -18,6 +18,9 @@ data, edited by ops.
 - `Buffer::apply` takes one `Op`, bumps the version and returns a
   `Delta` (old range, new length, removed text and runs, changed property
   segments) for the VM's undo and indexes. No op is kept.
+- A payload is a `TextPiece` or a `BytePiece`. Bytes become text only by
+  `into_raw_text` or `decode_utf8_mixed`. `apply` refuses a non-ASCII payload
+  of the other mode with `Error::Mode`. ASCII fits both.
 - Indirect buffers share a text. Each buffer's point and narrowing are a plain `Place` the VM keeps; `apply` shifts the
   one it is given, and other buffers' places are parked as anchors.
 - Edits and property changes stay inside the place's narrowing (GNU

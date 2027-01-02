@@ -392,7 +392,7 @@ impl Leaf<'_> {
     }
 
     /// Allocate a GC-managed `FileChunks` holder for streamed file reads.
-    pub fn make_file_chunks(&mut self, piece: romacs_store::Piece) -> Value {
+    pub fn make_file_chunks(&mut self, piece: romacs_store::BytePiece) -> Value {
         self.vm.allocate_object(data::Object::FileChunks(Box::new(piece)))
     }
 
@@ -417,8 +417,8 @@ impl Leaf<'_> {
         Ok(self.string_view(value)?.bytes().len())
     }
 
-    /// Take the owned `Piece` out of a `FileChunks` value without copying.
-    pub fn take_file_chunks(&mut self, value: Value) -> Option<romacs_store::Piece> {
+    /// Take the owned `BytePiece` out of a `FileChunks` value without copying.
+    pub fn take_file_chunks(&mut self, value: Value) -> Option<romacs_store::BytePiece> {
         let index = value.index_if(0)?.checked_sub(1)?;
         if !matches!(self.vm.objects.get(index), Some(data::Object::FileChunks(_))) {
             return None;
@@ -426,7 +426,10 @@ impl Leaf<'_> {
         let data::Object::FileChunks(piece) = self.vm.objects.entry_mut(index) else {
             return None;
         };
-        Some(std::mem::replace(&mut **piece, romacs_store::Piece::octets(&[])))
+        Some(std::mem::replace(
+            &mut **piece,
+            romacs_store::BytePiece::octets(&[]),
+        ))
     }
 
     /// Copy the 1 KiB head and optional 15 KiB tail sample from a `FileChunks`
@@ -556,7 +559,9 @@ impl Leaf<'_> {
         let file = match (bytes, self.take_file_chunks(bytes)) {
             (Value::NIL, _) => None,
             (_, Some(piece)) => Some(piece),
-            (_, None) => Some(romacs_store::Piece::octets(self.string_view(bytes)?.bytes())),
+            (_, None) => Some(romacs_store::BytePiece::octets(
+                self.string_view(bytes)?.bytes(),
+            )),
         };
         let Some((mut text, at, markers)) = kept else {
             return file.map_or(Ok(()), |piece| self.fileio_fill_piece(piece));
@@ -607,12 +612,18 @@ impl Leaf<'_> {
     }
 
     /// GNU `insert_from_gap_1` into the empty current unibyte buffer from a store PIECE.
-    pub fn fileio_fill_piece(&mut self, piece: romacs_store::Piece) -> std::result::Result<(), Fault> {
-        self.vm.current_text_mut().and_then(|mut t| t.fill_raw_piece(piece)).map_err(Fault::Error)
+    pub fn fileio_fill_piece(
+        &mut self,
+        piece: romacs_store::BytePiece,
+    ) -> std::result::Result<(), Fault> {
+        self.vm
+            .current_text_mut()
+            .and_then(|mut t| t.fill_raw_piece(piece))
+            .map_err(Fault::Error)
     }
 
     /// `decide_coding_unwind`'s zero-copy text extraction: returns either a
-    /// unibyte `Piece` or multibyte internal bytes.
+    /// `BytePiece` or multibyte internal bytes.
     pub fn fileio_take_piece(&mut self) -> std::result::Result<crate::text_access::TakenBufferText, Fault> {
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         let marks = self.vm.family_record(index);

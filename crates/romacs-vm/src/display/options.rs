@@ -576,7 +576,7 @@ impl Vm {
         // Point's visible line: hidden newlines join lines, as paint shows them.
         let line = self.visible_line_start(window, buffer, point_byte)?;
         let to = self.visible_line_end(window, buffer, to, zv)?;
-        let shown = self.window_text_kept(window, 0, Some(line..to), true, Some(point_byte))?;
+        let shown = self.window_text_down(window, line..to, Some(point_byte), line, 0)?;
         let opts = crate::layout_view::QueryOpts { point_byte: Some(shown.point_byte), ..opts };
         let Some(romacs_layout_input::Reply::XOf(place)) = self.query_shown(window, buffer, &shown, opts, romacs_layout_input::Query::XOf { pos: shown.point_byte })? else { return Ok(None) };
         Ok(Some(place))

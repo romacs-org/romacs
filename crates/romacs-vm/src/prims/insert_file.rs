@@ -75,7 +75,7 @@ fn supplied(
     cx: &Leaf<'_>,
     bytes: Value,
     range: &Range<u64>,
-) -> std::result::Result<romacs_store::Piece, Fault> {
+) -> std::result::Result<romacs_store::BytePiece, Fault> {
     if !cx.is_string(bytes) {
         return Err(Fault::Wrong("stringp", bytes));
     }
@@ -85,7 +85,7 @@ fn supplied(
             return None;
         }
         let offset = |at: u64| usize::try_from(at).unwrap_or(usize::MAX).min(octets.len());
-        Some(romacs_store::Piece::octets(
+        Some(romacs_store::BytePiece::octets(
             &octets[offset(range.start)..offset(range.end)],
         ))
     })?;
@@ -141,7 +141,7 @@ pub(super) fn insert_expanded(cx: &mut Leaf<'_>, orig: Value, saved: &[Value]) -
     // or read error discards what was read.
     let chunks = file.read_range_chunks(range.start, range.end - range.start, romacs_store::CHUNK_BYTES)
         .map_err(|e| file_errno(cx, "Read error", orig, &e))?;
-    let bytes = romacs_store::Piece::from_raw_chunks(chunks, false);
+    let bytes = romacs_store::BytePiece::from_raw_chunks(chunks);
     let tail = auto_coding_tail(bytes.len(), meta.len(), range.start, range.end);
     insert_coding::start(cx, read(Some(bytes), metadata_modtime(&meta), 0, tail))
 }

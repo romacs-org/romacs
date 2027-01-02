@@ -97,13 +97,19 @@ impl Coverage {
 }
 
 impl Vm {
-    /// Pause only for images. When a retained walk already contains
-    /// images, check those before requesting another line.
+    /// Bound binary lines by their measured coverage. For images, check
+    /// retained rows before requesting another line.
     pub(super) fn convert_screen(&mut self, window: Value, question: &mut Question,
         highlight: &Highlight, kept: Option<Walk>) -> Result<Option<Walk>> {
         // Layout accumulates y in f32. Above the exact integer range
         // an addition can round down by whole pixels.
         let screen = question.screen.filter(|s| self.ui.has_layout() && (1..=1 << 24).contains(&s.pixels));
+        let mut kept = kept;
+        if let Some(screen) = screen
+            && let Some(walk) = self.octet_screen(window, question, screen, highlight, &mut kept)?
+        {
+            return Ok(Some(walk));
+        }
         let (start, limit) = (question.shown.start, question.shown.end);
         let mut to = limit;
         if let (Some(s), Some(w)) = (screen, &kept)

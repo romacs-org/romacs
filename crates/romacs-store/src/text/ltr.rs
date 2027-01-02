@@ -36,6 +36,47 @@ impl Text {
             yes?.then_some(())
         }).is_some()
     }
+
+    /// Whether every byte in `range` is ASCII. Visits only O(log N) subtree
+    /// summaries and at most two partial boundary chunks.
+    ///
+    /// # Errors
+    /// `Error::Range` when `range` is out of bounds, reversed, or off a character boundary.
+    pub fn is_ascii_range(&self, range: Range<usize>) -> Result<bool, crate::Error> {
+        self.check_ascii_range(range, |_| {})
+    }
+
+    fn check_ascii_range(
+        &self,
+        range: Range<usize>,
+        mut on_item: impl FnMut(usize),
+    ) -> Result<bool, crate::Error> {
+        self.check_range(&range)?;
+        if self.is_ascii() || range.is_empty() {
+            return Ok(true);
+        }
+        Ok(self
+            .tree
+            .cover(range, |part| {
+                let ascii = match part {
+                    Cover::Whole(node) => !node.summary().non_ascii(),
+                    Cover::Item(node, local) => {
+                        let chunk = node.item();
+                        if chunk.is_ascii() {
+                            true
+                        } else if local.len() == chunk.gnu_len() {
+                            false
+                        } else {
+                            let bytes = chunk.slice_gnu(local).as_bytes();
+                            on_item(bytes.len());
+                            bytes.is_ascii()
+                        }
+                    }
+                };
+                ascii.then_some(())
+            })
+            .is_some())
+    }
 }
 
 fn subtree(node: &Branch<'_, Chunk>, scan: &impl Fn(usize) -> bool) -> Option<bool> {
@@ -63,13 +104,13 @@ fn certify(chunk: &Chunk, part: Range<usize>, scan: &impl Fn(usize) -> bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CHUNK_BYTES, Piece};
+    use crate::{BytePiece, CHUNK_BYTES, TextPiece};
     use std::cell::Cell;
 
     #[test]
     fn warm_edits_do_not_rescan_the_tail() {
         for n in [4, 128] {
-            let mut text = Text::new(&Piece::plain(&"λ".repeat(n * CHUNK_BYTES / 2)), true);
+            let mut text = Text::new(&TextPiece::plain(&"λ".repeat(n * CHUNK_BYTES / 2)));
             let reads = Cell::new(0);
             let count = |n| {
                 reads.set(reads.get() + n);
@@ -80,12 +121,12 @@ mod tests {
             assert_eq!(reads.replace(0), text.len_bytes());
             let snapshot = text.clone();
             for _ in 0..20 {
-                text.insert(54, &Piece::plain("x"));
+                text.insert(54, &TextPiece::plain("x"));
                 assert!(text.basic_ltr(0..text.len_bytes(), count));
                 assert!(reads.replace(0) <= CHUNK_BYTES);
             }
             assert!(snapshot.basic_ltr(0..snapshot.len_bytes(), |_| false));
-            text.insert(text.len_bytes() - 2, &Piece::plain("א"));
+            text.insert(text.len_bytes() - 2, &TextPiece::plain("א"));
             assert!(!text.basic_ltr(0..text.len_bytes(), count));
         }
     }
@@ -94,7 +135,7 @@ mod tests {
     fn warm_queries_rescan_at_most_the_two_uncertain_edges() {
         for n in [4, 128] {
             let body = "λ\t界".repeat(n * CHUNK_BYTES / 6);
-            let text = Text::new(&Piece::plain(&format!("א{body}क")), true);
+            let text = Text::new(&TextPiece::plain(&format!("א{body}क")));
             let range = "א".len().."א".len() + body.len();
             assert!(text.basic_ltr(range.clone(), |_| true));
             assert!(!text.basic_ltr(0..range.end, |_| true));
@@ -114,13 +155,13 @@ mod tests {
     #[test]
     fn both_split_directions_and_inline_growth_preserve_the_proof() {
         for n in [3, CHUNK_BYTES] {
-            let mut text = Text::new(&Piece::plain(&"λ".repeat(n)), true);
+            let mut text = Text::new(&TextPiece::plain(&"λ".repeat(n)));
             for cut in [2, text.len_bytes() - 2] {
                 for bad in [
                     "א", "س", "١", "\u{200e}", "\u{202e}", "\u{2067}", "\u{301}", "\u{200d}", "क",
                 ] {
                     assert!(text.basic_ltr(0..text.len_bytes(), |_| true));
-                    text.insert(cut, &Piece::plain(bad));
+                    text.insert(cut, &TextPiece::plain(bad));
                     let old = text.clone();
                     assert!(text.basic_ltr(0..cut, |_| true));
                     assert!(text.basic_ltr(cut + bad.len()..text.len_bytes(), |_| true));
@@ -134,21 +175,64 @@ mod tests {
 
     #[test]
     fn raw_bytes_never_certify() {
-        let mut text = Text::new(&Piece::plain(&"א".repeat(65536)), true);
-        text.insert(0, &Piece::plain("λ"));
+        let mut text = Text::new(&TextPiece::plain(&"א".repeat(65536)));
+        text.insert(0, &TextPiece::plain("λ"));
         assert!(!text.basic_ltr(0..text.len_bytes(), |_| true));
         text.remove(2..text.len_bytes(), false);
         assert!(text.basic_ltr(0..2, |_| true));
         for raw in [
-            Piece::raw_multibyte("λ".as_bytes()),
-            Piece::internal(b"\xed\xa0\x80").unwrap(),
+            BytePiece::octets("λ".as_bytes()).into_raw_text(),
+            TextPiece::internal(b"\xed\xa0\x80").unwrap(),
         ] {
             text.insert(2, &raw);
             assert!(!text.basic_ltr(0..text.len_bytes(), |_| true));
             text.remove(2..text.len_bytes(), false);
             assert!(text.basic_ltr(0..2, |_| true));
         }
-        let bytes = Text::new(&Piece::octets("λ".as_bytes()), false);
+        let bytes = Text::unibyte(&BytePiece::octets("λ".as_bytes()));
         assert!(!bytes.basic_ltr(0..bytes.len_bytes(), |_| true));
+    }
+
+    #[test]
+    fn is_ascii_range_uses_subtree_summaries_on_sparse_non_ascii() {
+        let prefix = 128 * CHUNK_BYTES;
+        let mut raw = vec![b'a'; prefix];
+        raw.push(0xff);
+        raw.resize(prefix + 1 + CHUNK_BYTES, b'b');
+        for (text, hi_start, hi_end) in [
+            (Text::unibyte(&BytePiece::octets(&raw)), prefix, prefix + 1),
+            (
+                Text::new(&BytePiece::octets(&raw).into_raw_text()),
+                prefix,
+                prefix + 2,
+            ),
+        ] {
+            let mut scans = 0usize;
+            assert_eq!(
+                text.check_ascii_range(0..text.len_bytes(), |_| scans += 1),
+                Ok(false)
+            );
+            assert!(scans <= 2, "scanned {scans} chunks");
+            scans = 0;
+            assert_eq!(text.check_ascii_range(0..hi_start, |_| scans += 1), Ok(true));
+            assert!(scans <= 2, "prefix scanned {scans} chunks");
+            assert_eq!(text.is_ascii_range(hi_end..text.len_bytes()), Ok(true));
+            assert_eq!(text.is_ascii_range(hi_start..hi_end), Ok(false));
+            assert_eq!(text.is_ascii_range(hi_start..hi_start), Ok(true));
+            assert_eq!(
+                text.is_ascii_range(hi_end..hi_start),
+                Err(crate::Error::Range(hi_end..hi_start))
+            );
+            assert_eq!(
+                text.is_ascii_range(0..text.len_bytes() + 1),
+                Err(crate::Error::Range(0..text.len_bytes() + 1))
+            );
+            if hi_end - hi_start == 2 {
+                assert_eq!(
+                    text.is_ascii_range(hi_start + 1..hi_end),
+                    Err(crate::Error::Range(hi_start + 1..hi_end))
+                );
+            }
+        }
     }
 }
