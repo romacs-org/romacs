@@ -348,6 +348,14 @@
     (should (equal "\\draw (0,0);" (org-output-tests-get "fig.tikz")))
     (should (equal '("tuned") (org-output-tests-kept)))))
 
+(ert-deftest org-output-htlatex-missing-html-is-a-failure ()
+  (org-output-tests-with
+    (org-output-tests-put "fig.html" "manual")
+    (let ((org-babel-latex-htlatex "true"))
+      (should-error (org-babel-execute:latex "x" '((:file . "fig.html")))))
+    (should (equal "manual" (org-output-tests-get "fig.html")))
+    (should-not (org-output-tests-kept))))
+
 (ert-deftest org-output-babel-failed-compilation-leaves-pdf-in-place ()
   (org-output-tests-with
     (org-output-tests-put "fig.pdf" "manual")
