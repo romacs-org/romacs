@@ -257,48 +257,54 @@ impl Leaf<'_> {
         text.map_or(Value::NIL, |s| self.string(s))
     }
 
-    /// Encode one `SessionRow` in the order `romacs-agent-store--row-of` reads.
+    /// Encode one `SessionRow` as a keyword plist, omitting `nil`/`false` fields.
     fn agent_row_value(&mut self, row: &SessionRow) -> Out {
-        let opt_f = |f: Option<f64>, cx: &mut Self| f.map_or(Value::NIL, |v| cx.float(v));
-        let opt_i = |n: Option<i64>| -> Result<Value> {
-            match n {
-                Some(v) => Value::integer(v).map_err(Fault::Error),
-                None => Ok(Value::NIL),
-            }
-        };
-        let fields = [
-            self.string(&row.id),
-            self.string(&row.dir),
-            self.string(&row.harness),
-            self.string(&row.provider),
-            self.opt_str(row.model.as_deref()),
-            self.opt_str(row.title.as_deref()),
-            self.opt_str(row.cwd.as_deref()),
-            self.opt_str(row.parent.as_deref()),
-            self.string(row.state.as_str()),
-            opt_f(row.last_time, self),
-            opt_f(row.cost, self),
-            opt_i(row.input_seq)?,
-            Value::integer(row.done_seq).map_err(Fault::Error)?,
-            opt_i(row.seen_seq)?,
-            opt_i(row.settled_seq)?,
-            self.opt_str(row.effort.as_deref()),
-            Value::integer(row.plan).map_err(Fault::Error)?,
-            self.opt_str(row.permission_mode.as_deref()),
-            opt_i(row.context_used)?,
-            opt_i(row.context_window)?,
-            opt_f(row.resume_time, self),
-            Value::integer(row.failed).map_err(Fault::Error)?,
-            opt_i(row.plan_offer)?,
-            self.opt_str(row.config_dir.as_deref()),
-            self.opt_str(row.harness_session.as_deref()),
-            self.opt_str(row.imported_path.as_deref()),
-            Value::integer(row.owed).map_err(Fault::Error)?,
-            opt_i(row.turns)?,
-            opt_f(row.created, self),
-            opt_f(row.ended_at, self),
-        ];
-        Ok(self.vm.list_value(&fields))
+        let mut fields = Vec::with_capacity(16);
+        fields.push((":id", self.string(&row.id)));
+        fields.push((":dir", self.string(&row.dir)));
+        fields.push((":harness", self.string(&row.harness)));
+        fields.push((":provider", self.string(&row.provider)));
+        fields.push((":state", self.string(row.state.as_str())));
+        fields.push((":done-seq", Value::integer(row.done_seq).map_err(Fault::Error)?));
+        self.push_row_strings(&mut fields, row);
+        self.push_row_numbers(&mut fields, row)?;
+        for (key, flag) in [
+            (":plan", row.plan), (":failed", row.failed),
+            (":owed", row.owed), (":attention", row.attention),
+        ] {
+            if flag { fields.push((key, Value::TRUE)); }
+        }
+        Ok(self.plist(&fields))
+    }
+
+    fn push_row_strings(&mut self, fields: &mut Vec<(&'static str, Value)>, row: &SessionRow) {
+        for (key, value) in [
+            (":model", row.model.as_deref()), (":title", row.title.as_deref()),
+            (":cwd", row.cwd.as_deref()), (":parent", row.parent.as_deref()),
+            (":effort", row.effort.as_deref()), (":permission-mode", row.permission_mode.as_deref()),
+            (":config-dir", row.config_dir.as_deref()), (":harness-session", row.harness_session.as_deref()),
+            (":imported-path", row.imported_path.as_deref()),
+        ] {
+            if let Some(text) = value { fields.push((key, self.string(text))); }
+        }
+    }
+
+    fn push_row_numbers(&mut self, fields: &mut Vec<(&'static str, Value)>, row: &SessionRow) -> Result<()> {
+        for (key, value) in [
+            (":last-time", row.last_time), (":cost", row.cost),
+            (":resume-time", row.resume_time), (":created", row.created), (":ended-at", row.ended_at),
+        ] {
+            if let Some(v) = value { fields.push((key, self.float(v))); }
+        }
+        for (key, value) in [
+            (":input-seq", row.input_seq), (":seen-seq", row.seen_seq),
+            (":settled-seq", row.settled_seq), (":context-used", row.context_used),
+            (":context-window", row.context_window), (":plan-offer", row.plan_offer),
+            (":turns", row.turns), (":status-seq", row.status_seq),
+        ] {
+            if let Some(v) = value { fields.push((key, Value::integer(v).map_err(Fault::Error)?)); }
+        }
+        Ok(())
     }
 
     /// Encode a slice of `SessionRow` into a Lisp list.

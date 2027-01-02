@@ -1,0 +1,1 @@
+Session rows returned by romacs--agent-rows-one, romacs--agent-rows-all, and romacs--agent-rows-window are keyword plists (omitting nil/false fields) including :status-seq and :attention, replacing the 30-element positional row list.

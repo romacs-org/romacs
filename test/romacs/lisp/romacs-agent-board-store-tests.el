@@ -11,8 +11,10 @@
 
 (defun romacs-agent-board-store-tests--row (id at &optional settled parent)
   "An unloaded session ID's store row, last active AT, SETTLED or not, of PARENT."
-  (list id nil "claude" nil (concat "stored " id) nil "/p/stored/" parent "idle" at nil nil 0
-        nil (and settled -1) nil 0 nil nil nil nil 0 nil))
+  (append (list :id id :harness "claude" :model (concat "stored " id) :cwd "/p/stored/"
+                :state "idle" :last-time at :done-seq 0)
+          (and parent (list :parent parent))
+          (and settled (list :settled-seq -1))))
 
 (defmacro romacs-agent-board-store-tests--with (&rest body)
   "BODY with a shown board of three loaded sessions.
@@ -42,7 +44,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
                                               :harness 'claude :provider "claude" :cwd "/p/live/"
                                               :state 'idle :last-time (+ 2e9 i))))
              (puthash (romacs-agent-id session) session romacs-agent--sessions)))
-         (cl-labels ((unloaded () (seq-remove (lambda (row) (gethash (car row) romacs-agent--sessions)) stored)))
+         (cl-labels ((unloaded () (seq-remove (lambda (row) (gethash (romacs-agent-row-id row) romacs-agent--sessions)) stored)))
            (cl-letf (((symbol-function 'romacs-agent-board--now-p) #'always)
                      ((symbol-function 'romacs-agent-index-window)
                       (lambda (limit &optional group words)
@@ -52,10 +54,11 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
                         (let* ((parent (and (stringp (car words)) (string-prefix-p "parent:" (car words)) (substring (car words) 7)))
                                (rows (seq-filter
                                       (lambda (row)
-                                        (and (equal (nth 7 row) parent) (eq (and (nth 14 row) 'settled) group)
+                                        (and (equal (romacs-agent-row-parent row) parent)
+                                             (eq (and (romacs-agent-row-settled-seq row) 'settled) group)
                                              (or parent (seq-every-p (lambda (word)
-                                                                       (if (consp word) (member (car word) row)
-                                                                         (string-search (downcase word) (nth 4 row))))
+                                                                       (if (consp word) (member (romacs-agent-row-cwd row) word)
+                                                                         (string-search (downcase word) (romacs-agent-row-model row))))
                                                                      words))))
                                       (unloaded))))
                           (list :rows (if limit (seq-take rows limit) rows) :total (length rows) :stale unread
@@ -68,7 +71,8 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
                           (setq unread nil))))
                      ((symbol-function 'romacs-agent-history-list) (lambda () (setq romacs-agent-history--listing listed)))
                      ((symbol-function 'romacs-agent-index-named) #'ignore)
-                     ((symbol-function 'romacs-agent-index-one) (lambda (id) (assoc id stored)))
+                     ((symbol-function 'romacs-agent-index-one)
+                      (lambda (id) (cl-find id stored :key #'romacs-agent-row-id :test #'equal)))
                      ((symbol-function 'romacs-agent-know-sessions) (lambda () (cl-incf known) (funcall new))))
              (switch-to-buffer (current-buffer))
              (romacs-agent-board-mode)
@@ -376,7 +380,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (romacs-agent-board-toggle-settled)
     ;; One unloaded and one loaded, right after a switch: each is in the
     ;; other view at once, and no more in this one.
-    (setf (nth 14 (car stored)) -1)
+    (setcar stored (plist-put (copy-sequence (car stored)) :settled-seq -1))
     (romacs-agent--raise (romacs-agent--make :id "u1") (list :type 'settled))
     (setf (romacs-agent-settled-seq (gethash "live1" romacs-agent--sessions)) -1)
     (romacs-agent--summary-stale "live1")

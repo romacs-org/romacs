@@ -129,8 +129,9 @@ fn agent_rows_named(cx, root: Value, kind: Value, name: Value; optional now: Val
     cx.agent_rows_named(root, kind, name, now)
 }}
 
-// (romacs--agent-rows-one ROOT ID): session ID's row under ROOT, or nil when
-// absent. It never waits: until the store is read, ID's own files are.
+// (romacs--agent-rows-one ROOT ID): session ID's row under ROOT as a keyword
+// plist (omitting nil/false fields, including `:status-seq' and `:attention'),
+// or nil when absent. It never waits: until the store is read, ID's own files are.
 defsubr! { name = "romacs--agent-rows-one", gnu = "romacs:agent-log", effect = Global,
 fn agent_rows_one(cx, root: Value, id: Value) {
     cx.agent_rows_one(root, id)

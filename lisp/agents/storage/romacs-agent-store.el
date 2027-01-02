@@ -5,13 +5,14 @@
 ;;; Commentary:
 ;; Per-session atomic JSON persistence (`DIR/queued.json') for queued user
 ;; drafts (with one-time lazy migration from the legacy SQLite `queued'
-;; table via `romacs-agent-sqlite'), plus pure row-tuple helpers over the
-;; 23-element rows returned by `romacs-agent-index'.
+;; table via `romacs-agent-sqlite'), plus pure row projection helpers over
+;; the keyword plists returned by `romacs-agent-index'.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'romacs-agent-incoming)
+(require 'romacs-agent-index-window)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transport)
@@ -49,32 +50,43 @@ Return non-nil when held by this process."
 Reads at most 64 KiB before END (default EOF)."
   (romacs--journal-last-seq journal end))
 
-;;; Pure session row projection helpers: 23 columns, then its config
-;;; directory, its harness's own conversation id, its import's path,
-;; whether it owes its parent an end and its turns
+;;; Pure session row projection helpers over `SessionRow' plists
 
 (defun romacs-agent-store-row-parent (row)
   "The id of the session that delegated the one ROW is, or nil."
-  (nth 7 row))
+  (romacs-agent-row-parent row))
 
 (defun romacs-agent-store-row-owed-p (row)
   "Whether the session ROW is marked as owing its parent an end."
-  (eql (nth 26 row) 1))
+  (romacs-agent-row-owed-p row))
 
 (defun romacs-agent-store--row-of (row)
   "The `romacs-agent' record constructed from session ROW alone, its turns
 uncounted (`romacs-agent--turns-partial') when ROW says none."
-  (pcase-let* ((`(,id ,dir ,harness ,provider ,model ,title ,cwd ,parent ,state ,last ,cost ,input ,done ,seen ,settled
-                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native ,_ ,_ ,turns ,created ,ended)
-                row)
-               (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown")))
-               (session
-                (romacs-agent--make-of-row
-                 id dir harness provider model title cwd config-dir
-                 (append (and parent (list :parent parent)) (and effort (list :effort effort))
-                         (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
-                 (intern (or state "detached")) last cost input (or done 0) seen settled (and (eql failed 1) 'stored) mode used window
-                 offer native created ended)))
+  (let* ((raw (romacs-agent-row-harness row))
+         (harness (intern (if (and (stringp raw) (not (string-empty-p raw))) raw "unknown")))
+         (parent (romacs-agent-row-parent row))
+         (effort (romacs-agent-row-effort row))
+         (resume (romacs-agent-row-resume-time row))
+         (turns (romacs-agent-row-turns row))
+         (session
+          (romacs-agent--make-of-row
+           (romacs-agent-row-id row) (romacs-agent-row-dir row) harness
+           (romacs-agent-row-provider row) (romacs-agent-row-model row)
+           (romacs-agent-row-title row) (romacs-agent-row-cwd row)
+           (romacs-agent-row-config-dir row)
+           (append (and parent (list :parent parent)) (and effort (list :effort effort))
+                   (and (romacs-agent-row-plan-p row) (list :plan t))
+                   (and resume (list :resume-at resume)))
+           (intern (or (romacs-agent-row-state row) "detached"))
+           (romacs-agent-row-last-time row) (romacs-agent-row-cost row)
+           (romacs-agent-row-input-seq row) (or (romacs-agent-row-done-seq row) 0)
+           (romacs-agent-row-seen-seq row) (romacs-agent-row-settled-seq row)
+           (and (romacs-agent-row-failed-p row) 'stored)
+           (romacs-agent-row-permission-mode row)
+           (romacs-agent-row-context-used row) (romacs-agent-row-context-window row)
+           (romacs-agent-row-plan-offer row) (romacs-agent-row-harness-session row)
+           (romacs-agent-row-created row) (romacs-agent-row-ended-at row))))
     (when (eq (romacs-agent-state session) 'cancelled)
       (setf (romacs-agent-state session) 'ended (romacs-agent-cancelled session) t))
     (if turns (setf (romacs-agent-turns session) turns)

@@ -31,7 +31,8 @@
                                    romacs-agent-board--rows)
                            (list (list (romacs-agent-id read) 'needs) (list id "/work/same"))))
             (should (string-search "1 needs you" (substring-no-properties header-line-format)))))
-        (should (equal (caar (plist-get (romacs-agent-index-window 1) :rows)) (romacs-agent-id read)))))))
+        (should (equal (romacs-agent-row-id (car (plist-get (romacs-agent-index-window 1) :rows)))
+                       (romacs-agent-id read)))))))
 
 (defun romacs-agent-index-window-tests--any (&rest values)
   "One of VALUES, by chance."

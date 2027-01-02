@@ -125,10 +125,11 @@ row and its journal, read one after the other, are of the same moment."
             (should (equal (romacs-agent-model (romacs-agent-index-session id)) "gpt-5.4"))
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "method" "turn/start" "id" "turn/start:3" "params" (romacs-mcp--object "input" [])))
             (romacs-agent-index-tests--wait-state id 'waiting-approval)
-            (let ((row (assoc id (plist-get (romacs-agent-index-window 16) :rows))))
+            (let ((row (cl-find id (plist-get (romacs-agent-index-window 16) :rows)
+                                :key #'romacs-agent-row-id :test #'equal)))
               (should row)
-              (should (equal (nth 2 row) "codex"))
-              (should (equal (nth 8 row) "waiting-approval")))
+              (should (equal (romacs-agent-row-harness row) "codex"))
+              (should (equal (romacs-agent-row-state row) "waiting-approval")))
             (should (eq (romacs-agent-summary-state-key (romacs-agent-summary id)) 'approval))
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "id" 7 "result" (romacs-mcp--object "decision" "accept")))
             (romacs-agent-index-tests--wait (lambda () (not (process-live-p host))))
@@ -176,10 +177,11 @@ row and its journal, read one after the other, are of the same moment."
               (should (stringp (gethash "hostRun" meta))))
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "jsonrpc" "2.0" "method" "session/prompt" "id" "session/prompt:3" "params" (romacs-mcp--object "prompt" [])))
             (romacs-agent-index-tests--wait-state id 'waiting-approval)
-            (let ((row (assoc id (plist-get (romacs-agent-index-window 16) :rows))))
+            (let ((row (cl-find id (plist-get (romacs-agent-index-window 16) :rows)
+                                :key #'romacs-agent-row-id :test #'equal)))
               (should row)
-              (should (equal (nth 2 row) "agy"))
-              (should (equal (nth 8 row) "waiting-approval")))
+              (should (equal (romacs-agent-row-harness row) "agy"))
+              (should (equal (romacs-agent-row-state row) "waiting-approval")))
             (should (eq (romacs-agent-summary-state-key (romacs-agent-summary id)) 'approval))
             (romacs-agent-index-tests--send-write client (romacs-mcp--object "jsonrpc" "2.0" "id" "perm-1" "result" (romacs-mcp--object "outcome" (romacs-mcp--object "optionId" "allow_once"))))
             (romacs-agent-index-tests--wait (lambda () (not (process-live-p host))))
@@ -521,7 +523,7 @@ Asked as a task, which loads it, it says the same."
           (set-file-times (expand-file-name "manifest.json" (romacs-agent-dir old))
                           (seconds-to-time (+ 1710000000 i)))))
       (let ((rows (plist-get (romacs-agent-index-window 64) :rows)))
-        (should (equal active-id (caar rows))))
+        (should (equal active-id (romacs-agent-row-id (car rows)))))
       (let* ((place (cdr (romacs-agent-index-since nil)))
              (dir (romacs-agent-dir active))
              (host-file (expand-file-name "host.json" dir))
@@ -947,6 +949,51 @@ as a board of every session recorded would."
                                                                              romacs-agent-service--list))))))
                             (should (eq 'ended (romacs-agent-state (romacs-agent-get id t))))))
                       (dolist (p (list client host)) (when (process-live-p p) (delete-process p)))))))))
+
+(ert-deftest romacs-agent-index-row-plist-status-seq-attention-and-quiet ()
+  "Index rows are compact keyword plists with `:status-seq' and `:attention',
+and `romacs-agent-index-quiet-p' answers from them without reading JSON files."
+  (romacs-agent-test-index-with-no-sqlite
+    (let* ((s (romacs-agent-test-index-seed
+               root 910 'claude 'idle :id "cc000001-0000-4000-8000-000000000001"
+               :at 1700000010 :status "idle" :done 7 :numbered 9))
+           (id (romacs-agent-id s))
+           (dir (romacs-agent-dir s))
+           (row (romacs-agent-index-one id))
+           (reads 0) (read-json (symbol-function 'romacs-agent--read-json)))
+      (should (equal (romacs-agent-row-id row) id))
+      (should (eql (romacs-agent-row-status-seq row) 9))
+      (should-not (romacs-agent-row-attention-p row))
+      (should-not (plist-member row :attention))
+      (should-not (plist-member row :plan))
+      (should-not (plist-member row :failed))
+      (should-not (plist-member row :owed))
+      (should-not (plist-member row :parent))
+      ;; SMELL(test-stub): verify index-first quiet-p skips JSON disk reads
+      (cl-letf (((symbol-function 'romacs-agent--read-json)
+                 (lambda (file) (cl-incf reads) (funcall read-json file))))
+        (should (eql (romacs-agent-index-quiet-p dir) 9))
+        ;; asksBytes != 0 while state is idle sets :attention t and makes it non-quiet.
+        (romacs-agent--write-json
+         (expand-file-name "status.json" dir)
+         (romacs-mcp--object "harness" "claude" "hostRun" "fixture-host-910"
+                             "state" "idle" "seq" 10 "doneSeq" 7 "attention" 0 "asksBytes" 120))
+        (let ((updated (romacs-agent-index-one id)))
+          (should (eql (romacs-agent-row-status-seq updated) 10))
+          (should (romacs-agent-row-attention-p updated))
+          (should (eq (plist-get updated :attention) t)))
+        (should-not (romacs-agent-index-quiet-p dir))
+        (should (= reads 0)))
+      ;; Without host.json, row status_seq is nil and quiet-p falls back to disk status.
+      (delete-file (expand-file-name "host.json" dir))
+      (let ((unmatched (romacs-agent-index-one id)))
+        (should-not (romacs-agent-row-status-seq unmatched))
+        (should-not (romacs-agent-row-attention-p unmatched)))
+      (should-not (romacs-agent-index-quiet-p dir))
+      (romacs-agent--write-json
+       (expand-file-name "status.json" dir)
+       (romacs-mcp--object "state" "idle" "seq" 11 "attention" 0 "asksBytes" 0))
+      (should (eql (romacs-agent-index-quiet-p dir) 11)))))
 
 (provide 'romacs-agent-index-tests)
 ;;; romacs-agent-index-tests.el ends here

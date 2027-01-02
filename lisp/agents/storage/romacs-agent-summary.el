@@ -151,7 +151,7 @@ as its record says when loaded, else as its row does."
   (if (romacs-agent-loaded (romacs-agent-id session))
       (and (not (romacs-agent-cancelled session))
            (cl-some (lambda (end) (romacs-agent--unacknowledged-p session (car end))) (romacs-agent-ends session)))
-    (when-let* ((row (romacs-agent-index-one (romacs-agent-id session)))) (romacs-agent-store-row-owed-p row))))
+    (when-let* ((row (romacs-agent-index-one (romacs-agent-id session)))) (romacs-agent-row-owed-p row))))
 
 (defun romacs-agent-summary--known (parent owes)
   "What is known of a session's PARENT (`romacs-agent-summary--parent-known')
@@ -169,7 +169,7 @@ made from it: no MAKE.  PARENT is what is known of its parent."
   "Session ROW as an entry (`romacs-agent-summary--entries'), stamped by
 itself, its record made from it alone (`romacs-agent-store--row-of').
 PARENT is what is known of its parent."
-  (cl-list* (car row) row (romacs-agent-summary--known parent (romacs-agent-store-row-owed-p row))
+  (cl-list* (romacs-agent-row-id row) row (romacs-agent-summary--known parent (romacs-agent-row-owed-p row))
             (lambda () (romacs-agent-store--row-of row))))
 
 (defvar romacs-agent-summary--asking nil
@@ -196,7 +196,7 @@ its summary says that, else t."
                          session (known (plist-get (romacs-agent-options session) :parent))))
                       sessions)
               (mapcar (lambda (row)
-                        (romacs-agent-summary--row-entry row (known (romacs-agent-store-row-parent row))))
+                        (romacs-agent-summary--row-entry row (known (romacs-agent-row-parent row))))
                       rows)))))
 
 (defun romacs-agent-summary--own (id)
@@ -208,7 +208,7 @@ ones first, as the registry holds them, then those not loaded."
                  session (romacs-agent-summary--parent-known (plist-get (romacs-agent-options session) :parent))))
         (and-let* ((row (romacs-agent-index-one id)))
           (list (romacs-agent-summary--row-entry
-                 row (romacs-agent-summary--parent-known (romacs-agent-store-row-parent row))))))
+                 row (romacs-agent-summary--parent-known (romacs-agent-row-parent row))))))
     (let ((rows (romacs-agent-index-unloaded)))
       ;; Read after the rows, which may wait.
       (romacs-agent-summary--entries-of (hash-table-values romacs-agent--sessions) rows))))
