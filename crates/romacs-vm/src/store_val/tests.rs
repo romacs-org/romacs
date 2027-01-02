@@ -1,6 +1,6 @@
 use super::*;
 use romacs_snapshot::{Copier, Schema};
-use romacs_store::{Buffer, Op, Piece, Place, PropEdit, PropSet, Typed};
+use romacs_store::{Buffer, Op, Place, PropEdit, PropSet, TextPiece, Typed};
 
 #[test]
 fn store_keys_preserve_symbol_identity_through_the_last_slot() {
@@ -106,7 +106,7 @@ fn dropping_store_buffer_releases_handles_for_collection() {
 
     let only_in_store = vm.alloc_cons(Value::fixnum(99).unwrap(), Value::NIL);
     let val = vm.intern_store_val(only_in_store);
-    let mut buf: Buffer<StoreVal> = Buffer::new(&Piece::plain("hello"), true);
+    let mut buf: Buffer<StoreVal> = Buffer::new(&TextPiece::plain("hello"));
     let set = PropSet::default().put(Key(0), &val, &Typed::None);
     let mut place = Place::whole(5);
     buf.apply(

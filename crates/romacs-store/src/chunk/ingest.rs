@@ -101,12 +101,9 @@ fn bounded_sources(
     })
 }
 
-pub(crate) fn chunks_from_raw_iter(
-    chunks: impl IntoIterator<Item = Vec<u8>>,
-    multibyte: bool,
-) -> Vec<Chunk> {
+pub(crate) fn chunks_from_raw_iter(chunks: impl IntoIterator<Item = Vec<u8>>) -> Vec<Chunk> {
     bounded_sources(chunks)
-        .map(|(buf, start, end)| Chunk::new_raw(buf, start, end, multibyte))
+        .map(|(buf, start, end)| Chunk::new_raw(buf, start, end, false))
         .collect()
 }
 

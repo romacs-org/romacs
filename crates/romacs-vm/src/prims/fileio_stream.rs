@@ -2,6 +2,7 @@
 //! decoder when the bytes or coding system require more than a direct insert.
 use super::{checked_fixnum, Fault, Leaf, Value};
 use romacs_core::file_encoding::{SPECIAL_CR, SPECIAL_NUL};
+use romacs_store::{BytePiece, Piece};
 
 #[derive(Clone, Copy)]
 enum StreamKind {
@@ -97,6 +98,20 @@ fn stream_plan(cx: &mut Leaf<'_>, bytes: Value, coding: Value) -> std::result::R
     Ok(None)
 }
 
+/// PIECE as a buffer of mode MULTIBYTE takes it, sharing its chunks. None
+/// leaves the extended UTF-8 that only the ordinary decoder reads.
+fn piece_for(kind: StreamKind, piece: &BytePiece, multibyte: bool) -> Option<Piece> {
+    if !multibyte {
+        return Some(piece.clone().into());
+    }
+    let text = match kind {
+        StreamKind::Raw => piece.clone().into_raw_text(),
+        StreamKind::Utf8 => piece.clone().decode_utf8_mixed(),
+    };
+    let extended = matches!(kind, StreamKind::Utf8) && text.has_extended_utf8_raw();
+    (!extended).then(|| text.into())
+}
+
 /// Stream file chunks directly into the current buffer's `romacs-store`
 /// without flattening when the decided coding is identity or valid UTF-8.
 pub(super) fn try_stream_insert(
@@ -112,23 +127,15 @@ pub(super) fn try_stream_insert(
     let Some((kind, final_coding)) = stream_plan(cx, *bytes, *coding)? else { return Ok(None) };
     let Some(piece) = cx.take_file_chunks(*bytes) else { return Ok(None) };
     let target_multibyte = !cx.buffer_shape()?.unibyte && !switch_unibyte;
-    let piece = match kind {
-        StreamKind::Raw => piece.retag_raw(target_multibyte),
-        StreamKind::Utf8 if target_multibyte && piece.has_raw() => {
-            let orig = piece.clone();
-            let decoded = piece.decode_utf8_mixed(true);
-            if decoded.has_raw() && decoded.has_extended_utf8_raw() {
-                *bytes = cx.make_file_chunks(orig);
-                return Ok(None);
-            }
-            decoded
-        }
-        StreamKind::Utf8 => piece.decode_utf8_mixed(target_multibyte),
+    let Some(ready) = piece_for(kind, &piece, target_multibyte) else {
+        *bytes = cx.make_file_chunks(piece);
+        return Ok(None);
     };
+    drop(piece);
     if switch_unibyte {
         cx.fileio_commit_unibyte()?;
     }
-    let inserted = cx.insert_piece_before_point(piece)?;
+    let inserted = cx.insert_piece_before_point(ready)?;
     *coding = final_coding;
     *bytes = Value::NIL;
     Ok(Some(inserted))
@@ -177,7 +184,7 @@ mod tests {
             let mut first = vec![b'a'; 32 * 1024];
             first[..prefix.len()].copy_from_slice(prefix);
             first[32 * 1024 - 1] = last;
-            let piece = romacs_store::Piece::from_raw_chunks([first, tail.to_vec()], false);
+            let piece = romacs_store::BytePiece::from_raw_chunks([first, tail.to_vec()]);
             let bytes = cx.make_file_chunks(piece);
             let Ok(result) = super::stream_plan(&mut cx, bytes, coding) else { panic!("stream planning failed") };
             result

@@ -352,21 +352,16 @@ impl Chunk {
         self.enc == Encoding::Raw { multibyte: true }
     }
 
-    pub(crate) fn with_raw_multibyte(&self, multibyte: bool) -> Self {
-        let enc = match self.enc {
-            Encoding::Raw { .. } => Encoding::Raw { multibyte },
-            other @ Encoding::Internal { .. } => other,
-        };
-        if enc == (Encoding::Raw { multibyte: true })
-            && self.blocks.is_none()
-            && self.raw_len() > BLOCK_BYTES
-        {
+    /// The chunk with each unibyte octet above 127 as a raw-byte character,
+    /// sharing its bytes.
+    pub(crate) fn to_raw_multibyte(&self) -> Self {
+        if self.enc != (Encoding::Raw { multibyte: false }) {
+            return self.clone();
+        }
+        if self.raw_len() > BLOCK_BYTES {
             return Self::new_raw(self.buf.clone(), self.start, self.end, true);
         }
-        Self {
-            enc,
-            ..self.clone()
-        }
+        Self { enc: Encoding::Raw { multibyte: true }, ..self.clone() }
     }
 
     pub(crate) fn to_unibyte(&self) -> Self {
@@ -651,7 +646,7 @@ mod tests {
         assert_eq!(c.char_at(1), Some((0x3F_FF80, 2)));
         assert_eq!(c.char_at(2), None);
         assert_eq!(
-            crate::Text::new(&crate::Piece::raw_multibyte(b"a\x80\n\xffz"), true)
+            crate::Text::new(&crate::BytePiece::octets(b"a\x80\n\xffz").into_raw_text())
                 .cursor()
                 .char_before(3),
             Some((0x3F_FF80, 2))

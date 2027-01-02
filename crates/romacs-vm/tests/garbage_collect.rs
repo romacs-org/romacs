@@ -559,7 +559,7 @@ fn protected_forms_run_from_native_code_collect() {
 /// it ran in a cleanup, leaving its aftermath pending: an explicit
 /// `garbage-collect' in that cleanup runs it at once, and no poll inside the
 /// long finalizer starts another run. Nor when a wait for input
-/// (`romacs--timer-check-idle') starts the run, outside any cleanup.
+/// (`romacs--idle-round') starts the run, outside any cleanup.
 #[test]
 fn a_long_finalizer_run_from_a_cleanup_or_a_wait_keeps_its_order() {
     let mut vm = Vm::new();
@@ -586,7 +586,7 @@ fn a_long_finalizer_run_from_a_cleanup_or_a_wait_keeps_its_order() {
     // A collection with no engine leaves them pending for the wait.
     vm.collect_garbage();
     let idle = eval(&mut vm, &format!("(progn (setq post-gc-hook '((lambda () (lf-note 'hook)))) \
-        (romacs--timer-check-idle) {report})"));
+        (romacs--idle-round nil) {report})"));
     assert_eq!(idle, ran, "a wait for input");
 }
 
@@ -678,8 +678,8 @@ fn a_cleanup_whose_first_call_polls_runs_whole() {
 }
 
 /// A wait for input reached inside a cleanup is no safe point: a prompt's
-/// idle collection (`romacs--collect-idle') and the idle pass's timer check
-/// (`romacs--timer-check-idle') run no finalizer there; after the cleanup the
+/// idle collection (`romacs--collect-idle') and the host's idle pass
+/// (`romacs--idle-round') run no finalizer there; after the cleanup the
 /// next poll does.
 #[test]
 fn a_wait_for_input_inside_a_cleanup_runs_no_aftermath() {
@@ -691,7 +691,7 @@ fn a_wait_for_input_inside_a_cleanup_runs_no_aftermath() {
     let value = eval(&mut vm, "(progn (setq wi-kept nil) \
         (let (inside) \
           (unwind-protect nil \
-            (setq inside (list (romacs--collect-idle) (progn (romacs--timer-check-idle) wi-ran)))) \
+            (setq inside (list (romacs--collect-idle) (progn (romacs--idle-round nil) wi-ran)))) \
           (list inside (progn (romacs--safepoint) wi-ran))))");
     assert_eq!(value, "((t nil) t)", "collected inside the cleanup, finalized after it");
 }

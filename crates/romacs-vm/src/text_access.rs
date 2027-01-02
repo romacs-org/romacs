@@ -36,7 +36,7 @@ impl AnchorIds {
 
 /// Text extracted from a buffer during `decide_coding_unwind`.
 pub(crate) enum TakenBufferText {
-    Unibyte(romacs_store::Piece),
+    Unibyte(romacs_store::BytePiece),
     Multibyte(Vec<u8>),
 }
 
@@ -209,22 +209,26 @@ impl<'a> TextRef<'a> {
         }
     }
 
-    /// Lower decoded file BYTES (internal multibyte when MULTIBYTE, else octets)
-    /// into a store Piece compatible with this buffer's mode.
+    /// Decoded file BYTES (internal multibyte when MULTIBYTE, else octets) as a
+    /// store piece of this buffer's mode. ASCII fits either.
     pub(crate) fn piece_from_bytes(self, bytes: &[u8], multibyte: bool) -> Result<romacs_store::Piece> {
         if !self.multibyte() {
-            if multibyte {
+            if multibyte && !bytes.is_ascii() {
                 return Err("multibyte text for a unibyte buffer".into());
             }
-            return Ok(romacs_store::Piece::octets(bytes));
+            return Ok(romacs_store::BytePiece::octets(bytes).into());
         }
         if !multibyte {
-            return Ok(romacs_store::Piece::raw_multibyte(bytes));
+            return Ok(romacs_store::BytePiece::octets(bytes)
+                .into_raw_text()
+                .into());
         }
-        romacs_store::Piece::internal(bytes).map_err(|unheld| {
-            let pos = self.char_of_byte(self.point()).map_or(0, |c| c.0) + 1;
-            crate::text::unheld_message(&unheld, pos)
-        })
+        romacs_store::TextPiece::internal(bytes)
+            .map(Into::into)
+            .map_err(|unheld| {
+                let pos = self.char_of_byte(self.point()).map_or(0, |c| c.0) + 1;
+                crate::text::unheld_message(&unheld, pos)
+            })
     }
 
     /// Number of newlines before byte AT (0-based line index).
@@ -397,9 +401,12 @@ impl<'a> TextMut<'a> {
     }
     /// Replace byte range R with a pre-built store PIECE.
     pub(crate) fn replace_piece(&mut self, r: Range<ByteOffset>, piece: romacs_store::Piece) -> Result<()> {
+        let refused = |e| crate::text::edit_error(&e);
         match self {
-            Self::Multibyte(b) => b.replace_piece_with_bias(r, piece, false),
-            Self::Unibyte(b) => b.replace_piece(r, piece, false),
+            Self::Multibyte(b) => {
+                b.replace_piece_with_bias(r, piece.into_text().map_err(refused)?, false)
+            }
+            Self::Unibyte(b) => b.replace_piece(r, piece.into_bytes().map_err(refused)?, false),
         }
     }
     /// Replace R with INSERTED; with `BEFORE_MARKERS` an insertion leaves
@@ -439,9 +446,10 @@ impl<'a> TextMut<'a> {
     /// length and precomputed tree-sitter CHARGE: point, markers and text
     /// properties stay put.
     pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: romacs_store::Piece, charge: usize) -> Result<()> {
+        let refused = |e| crate::text::edit_error(&e);
         match self {
-            Self::Multibyte(b) => b.overwrite_piece(r, piece, charge),
-            Self::Unibyte(b) => b.overwrite_piece(r, piece),
+            Self::Multibyte(b) => b.overwrite_piece(r, piece.into_text().map_err(refused)?, charge),
+            Self::Unibyte(b) => b.overwrite_piece(r, piece.into_bytes().map_err(refused)?),
         }
     }
     /// Overwrite byte range R in place where characters move (e.g. transpose-regions).
@@ -471,11 +479,11 @@ impl<'a> TextMut<'a> {
     }
     /// Fill an empty unibyte buffer with raw BYTES, leaving point and markers at BEG.
     pub(crate) fn fill_raw(&mut self, bytes: &[u8]) -> Result<()> {
-        self.fill_raw_piece(romacs_store::Piece::octets(bytes))
+        self.fill_raw_piece(romacs_store::BytePiece::octets(bytes))
     }
-    /// Fill an empty unibyte buffer with a unibyte store PIECE, leaving point
+    /// Fill an empty unibyte buffer with a store PIECE, leaving point
     /// and markers at BEG.
-    pub(crate) fn fill_raw_piece(&mut self, piece: romacs_store::Piece) -> Result<()> {
+    pub(crate) fn fill_raw_piece(&mut self, piece: romacs_store::BytePiece) -> Result<()> {
         let Self::Unibyte(b) = self else {
             return Err("unibyte buffer required".into());
         };
@@ -502,7 +510,7 @@ impl<'a> TextMut<'a> {
         Ok(())
     }
     /// Empty the buffer without recording a modification and return either a
-    /// zero-copy unibyte `Piece` or owned multibyte internal bytes.
+    /// zero-copy `BytePiece` or owned multibyte internal bytes.
     pub(crate) fn take_piece_or_internal(&mut self) -> Result<TakenBufferText> {
         match self {
             Self::Unibyte(b) => Ok(TakenBufferText::Unibyte(b.take_piece_unmodified()?)),

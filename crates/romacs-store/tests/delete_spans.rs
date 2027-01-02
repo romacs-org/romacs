@@ -6,7 +6,7 @@
 
 mod support;
 
-use romacs_store::{AnchorId, Bias, Buffer, Insert, Key, Op, OverlayEdit, Piece, Place, PropEdit, Typed};
+use romacs_store::{AnchorId, Bias, Buffer, BytePiece, Insert, Key, Op, OverlayEdit, Place, PropEdit, TextPiece, Typed};
 use std::ops::Range;
 use support::V;
 
@@ -31,13 +31,13 @@ fn id(serial: usize) -> AnchorId {
 /// Lines of ASCII, multibyte and blank text, with runs of raw bytes: about
 /// LINES lines.
 fn buffer(rng: &mut Rng, lines: usize) -> Buffer<V> {
-    let mut b = Buffer::new(&Piece::plain(""), true);
+    let mut b = Buffer::new(&TextPiece::plain(""));
     let mut place = b.whole();
     let words = ["alpha ", "é", "漢字", "\t", " ", "x"];
     for _ in 0..lines {
         let at = b.text().len_bytes();
         let op = if rng.next(40) == 0 {
-            let piece = Piece::raw_multibyte(&[0x80, b'r', 0xFF, 0xC3]);
+            let piece = BytePiece::octets(&[0x80, b'r', 0xFF, 0xC3]).into_raw_text().into();
             Op::Insert(Insert { at, piece, props: vec![].into(), before_markers: false, moves_point: false })
         } else {
             let line: String = (0..rng.next(12)).map(|_| words[rng.next(words.len())]).collect();
@@ -162,7 +162,7 @@ fn spans_deleted_at_once_are_spans_deleted_in_turn() {
 
 #[test]
 fn a_span_out_of_place_refuses_the_pass() {
-    let mut b = Buffer::<V>::new(&Piece::plain("ab\nécd\n"), true);
+    let mut b = Buffer::<V>::new(&TextPiece::plain("ab\nécd\n"));
     let before = seen(&b, 0);
     let cases: [&[(usize, usize)]; 6] = [&[(3, 4)], &[(0, 1), (0, 0)], &[(2, 3), (1, 2)], &[(0, 9)], &[(0, 1), (6, 9)], &[(2, 4), (1, 3)]];
     for pairs in cases {
@@ -179,7 +179,7 @@ fn a_span_out_of_place_refuses_the_pass() {
 
 #[test]
 fn no_spans_change_nothing() {
-    let mut b = Buffer::<V>::new(&Piece::plain("ab\ncd\n"), true);
+    let mut b = Buffer::<V>::new(&TextPiece::plain("ab\ncd\n"));
     let mut place = b.whole();
     assert!(b.apply(Op::Delete { range: 0..1, keep: false }, &mut place).is_ok());
     let edit = PropEdit::Put { key: FACE, value: V::N(1), typed: Typed::None };

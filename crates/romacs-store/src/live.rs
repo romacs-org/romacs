@@ -23,7 +23,7 @@ mod tests {
     use crate::ops::{Insert, Op, PropEdit};
     use crate::props::{Key, PropSet, Typed, Value};
     use crate::recode::Recode;
-    use crate::text::{Piece, Text};
+    use crate::text::{BytePiece, Piece, Text, TextPiece};
     use std::cell::{Cell, RefCell};
 
     const KEY: Key = Key(1);
@@ -167,10 +167,10 @@ mod tests {
                 },
             },
             2 => {
-                let piece = if text.is_multibyte() {
-                    Piece::plain("yé")
+                let piece: Piece = if text.is_multibyte() {
+                    TextPiece::plain("yé").into()
                 } else {
-                    Piece::octets(b"y\xe9")
+                    BytePiece::octets(b"y\xe9").into()
                 };
                 Op::Insert(Insert {
                     at: a,
@@ -196,7 +196,7 @@ mod tests {
     /// everything gone, exactly zero.
     #[test]
     fn counted_handles_keep_live_exactly_what_the_buffers_hold() {
-        let mut head = Buffer::new(&Piece::plain(&"x".repeat(64)), true);
+        let mut head = Buffer::new(&TextPiece::plain(&"x".repeat(64)));
         let mut snaps: Vec<Buffer<H>> = Vec::new();
         let mut next = stream(11);
         for step in 0..3_000 {
@@ -223,7 +223,7 @@ mod tests {
     /// value it puts, whatever the text's runs.
     #[test]
     fn a_handle_is_cloned_only_when_a_set_is_made() {
-        let mut b = Buffer::new(&Piece::plain(&"x".repeat(20_000)), true);
+        let mut b = Buffer::new(&TextPiece::plain(&"x".repeat(20_000)));
         for at in (0..20_000).step_by(2) {
             let runs = vec![(1, set(u32::try_from(at % 900).unwrap_or(0)))].into();
             apply(&mut b, Op::Props { range: at..at + 1, edit: PropEdit::Set { runs } });

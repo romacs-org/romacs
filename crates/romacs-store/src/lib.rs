@@ -46,4 +46,4 @@ pub use props::{Key, PropSet, Typed, Value};
 pub use recode::Recode;
 pub use runs::{Dir, Runs};
 pub use spans::Deleted;
-pub use text::{ChunksFrom, Cursor, Piece, Text, Work};
+pub use text::{BytePiece, ChunksFrom, Cursor, Piece, Text, TextPiece, Work};

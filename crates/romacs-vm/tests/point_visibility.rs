@@ -554,3 +554,212 @@ fn a_vscroll_hides_the_rows_above_the_window() {
     assert_eq!(shown(&mut s, &format!("(+ 2 {rows})")), kept);
     assert_ne!(shown(&mut s, "1"), kept);
 }
+
+fn check_octet_hits(s: &mut Session, expected: &str) {
+    let (outside, cursor) = s.paint();
+    assert!(cursor && outside.is_empty(), "{outside:?}");
+    let frame = s.vm.frame_snapshot(s.width, s.height).unwrap();
+    let text = &frame.windows[0].snapshot.text;
+    assert!(text.raw.is_empty());
+    assert_eq!(text.utf8, expected);
+    let hits = eval(
+        s,
+        r"(let ((p (point-min)) misses)
+            (while (< p (point-max))
+              (let* ((xy (nth 2 (posn-at-point p)))
+                     (hit (and xy (posn-at-x-y (1+ (car xy)) (1+ (cdr xy)) (selected-window)))))
+                (unless (equal p (nth 5 hit)) (push (list p xy hit) misses)))
+              (setq p (1+ p)))
+            misses)",
+    );
+    assert_eq!(hits, "nil", "{expected:?}");
+}
+
+#[test]
+fn unibyte_octets_round_trip_through_hosted_pixels() {
+    let mut s = session();
+    eval(
+        &mut s,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "octets"))
+             (set-buffer-multibyte nil)
+             (insert (unibyte-string 65 255 233 9 66 10))
+             (goto-char 5)
+             (set-marker (mark-marker) 2)
+             (setq mark-active t transient-mark-mode t auto-hscroll-mode nil)
+             (setq-local truncate-lines nil)
+             (setq-local display-raw-bytes-as-hex nil))"#,
+    );
+    check_octet_hits(&mut s, "A\\377\\351\tB\n");
+    eval(
+        &mut s,
+        r#"(progn
+             (setq octet-overlay (make-overlay 1 4))
+             (overlay-put octet-overlay 'before-string (make-string 96 ?-))
+             (overlay-put octet-overlay 'after-string ">")
+             (setq-local display-raw-bytes-as-hex t))"#,
+    );
+    check_octet_hits(&mut s, &format!("{}A\\xff\\xe9>\tB\n", "-".repeat(96)));
+    assert_eq!(
+        eval(
+            &mut s,
+            "(< (cdr (posn-x-y (posn-at-point 1))) (cdr (posn-x-y (posn-at-point 5))))"
+        ),
+        "t"
+    );
+    eval(
+        &mut s,
+        r#"(progn
+             (overlay-put octet-overlay 'before-string "--------")
+             (setq-local truncate-lines t)
+             (set-window-hscroll nil 3))"#,
+    );
+    check_octet_hits(&mut s, "--------A\\xff\\xe9>\tB\n");
+    eval(
+        &mut s,
+        r"(progn
+            (set-window-hscroll nil 0)
+            (delete-overlay octet-overlay)
+            (narrow-to-region 2 7)
+            (set-window-start nil 2)
+            (setq-local buffer-display-table (make-display-table))
+            (aset buffer-display-table #x3fffff [88]))",
+    );
+    check_octet_hits(&mut s, "X\\xe9\tB\n");
+}
+
+#[test]
+fn unibyte_long_line_converts_only_screenfuls_of_escapes() {
+    let mut s = session();
+    eval(
+        &mut s,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "binary line"))
+             (set-buffer-multibyte nil)
+             (let ((bytes (unibyte-string 255)))
+               (dotimes (_ 17) (setq bytes (concat bytes bytes)))
+               (insert bytes))
+             (goto-char 1)
+             (setq-local truncate-lines nil)
+             (setq-local display-raw-bytes-as-hex nil)
+             (romacs--display-stats t))"#,
+    );
+    let frame = s.vm.frame_snapshot(s.width, s.height).unwrap();
+    let text = &frame.windows[0].snapshot.text;
+    assert!(text.raw.is_empty());
+    assert!(text.utf8.starts_with("\\377"));
+    assert_eq!(text.utf8, "\\377".repeat(text.utf8.len() / 4));
+    let converted = eval(
+        &mut s,
+        "(cdr (assq 'window-text-bytes (romacs--display-stats)))",
+    );
+    let bytes = converted.parse::<usize>().unwrap();
+    assert!((1..100 * 24 * 16).contains(&bytes), "{bytes} source bytes");
+    assert!((100 * 20..100 * 24 * 8).contains(&text.utf8.len()));
+}
+
+fn assert_binary_window_budget(s: &mut Session) {
+    let converted = eval(s, "(cdr (assq 'window-text-bytes (romacs--display-stats)))");
+    let bytes = converted.parse::<usize>().unwrap();
+    assert!(bytes < 100 * 24 * 10, "{bytes} source bytes");
+}
+
+#[test]
+fn unibyte_window_end_preserves_truncated_tails_and_bounds_narrowed_probes() {
+    let mut s = session();
+    eval(
+        &mut s,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "binary window end"))
+             (set-buffer-multibyte nil)
+             (let ((bytes (unibyte-string 255)))
+               (dotimes (_ 17) (setq bytes (concat bytes bytes)))
+               (insert bytes))
+             (goto-char 1)
+             (setq romacs-display-check t)
+             (setq-local truncate-lines t))"#,
+    );
+    for setup in [
+        "nil",
+        r#"(save-excursion (goto-char (point-max)) (insert "\nshort\n"))"#,
+        r#"(progn (goto-char 1) (insert "a\n")
+                  (set-window-start nil 1)
+                  (narrow-to-region 80001 131073)
+                  (goto-char (point-min)))"#,
+    ] {
+        eval(&mut s, setup);
+        eval(&mut s, "(romacs--display-stats t)");
+        assert_eq!(eval(&mut s, "(= (window-end nil t) (point-max))"), "t");
+        assert_binary_window_budget(&mut s);
+        eval(&mut s, "(romacs--display-stats t)");
+        s.paint();
+        let mismatches = "(cdr (assq 'check-mismatches (romacs--display-stats)))";
+        assert_eq!(eval(&mut s, mismatches), "0");
+        assert_eq!(
+            eval(&mut s, "(= (window-end) (window-end nil t) (point-max))"),
+            "t"
+        );
+        assert_binary_window_budget(&mut s);
+    }
+    eval(
+        &mut s,
+        "(progn (widen) (set-window-start nil 1)
+                (narrow-to-region 80001 131073)
+                (setq-local truncate-lines nil)
+                (romacs--display-stats t))",
+    );
+    assert_eq!(
+        eval(&mut s, "(< (point-min) (window-end nil t) (point-max))"),
+        "t"
+    );
+    assert_binary_window_budget(&mut s);
+}
+
+#[test]
+fn unibyte_sparse_high_octet_bounds_truncated_and_wrapped_conversion() {
+    let mut s = session();
+    eval(
+        &mut s,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "sparse binary"))
+             (set-buffer-multibyte nil)
+             (insert (unibyte-string ?a))
+             (dotimes (_ 17)
+               (let ((chunk (buffer-string)))
+                 (insert chunk)))
+             (insert (unibyte-string 255))
+             (goto-char 1)
+             (setq romacs-display-check t)
+             (setq-local truncate-lines t))"#,
+    );
+    eval(&mut s, "(romacs--display-stats t)");
+    assert_eq!(eval(&mut s, "(= (window-end nil t) (point-max))"), "t");
+    assert_binary_window_budget(&mut s);
+    eval(&mut s, "(romacs--display-stats t)");
+    s.paint();
+    assert_eq!(
+        eval(&mut s, "(cdr (assq 'check-mismatches (romacs--display-stats)))"),
+        "0"
+    );
+    assert_eq!(
+        eval(&mut s, "(= (window-end) (window-end nil t) (point-max))"),
+        "t"
+    );
+    assert_binary_window_budget(&mut s);
+    assert_eq!(
+        eval(
+            &mut s,
+            "(progn (goto-char (point-min)) (dotimes (_ 200) (move-point-visually 1)) (point))"
+        ),
+        "201"
+    );
+    eval(
+        &mut s,
+        "(progn (goto-char (point-min)) (setq-local truncate-lines nil) (romacs--display-stats t))",
+    );
+    assert_eq!(
+        eval(&mut s, "(< (point-min) (window-end nil t) (point-max))"),
+        "t"
+    );
+    assert_binary_window_budget(&mut s);
+}
