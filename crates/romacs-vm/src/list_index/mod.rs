@@ -36,7 +36,9 @@ pub(crate) enum Kind {
     SyntaxTable,
     Fzf,
     Keymap,
+    WhereIs,
 }
+const _: () = assert!((Kind::WhereIs as usize) < crate::table::watch::KINDS);
 
 /// When an index of a kind was made current: the collections, and the
 /// stores into the conses and objects its kind watches.
