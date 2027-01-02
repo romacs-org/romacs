@@ -119,12 +119,11 @@
     (should (equal (romacs-agent-sqlite-queued-inputs "s1" '("q1" "missing")) '(t "q1")))
     (should (equal (mapcar #'car (romacs-agent-sqlite-queued-rows "s1")) '("q2")))
     (should (equal (mapcar #'car (romacs-agent-sqlite-commands-rows 100.0)) '("peer c1")))
-    (let* ((romacs-agent-events--page 2)
-           (pager (romacs-agent-sqlite-open-pager "s1" 4))
-           (page1 (funcall (car pager) 0))
-           (page2 (funcall (car pager) (cdr page1))))
+    (let ((romacs-agent-events--page 2)
+          (pager (romacs-agent-sqlite-open-pager "s1" 4)))
       (unwind-protect
-          (progn
+          (let* ((page1 (funcall (car pager) 0))
+                 (page2 (funcall (car pager) (cdr page1))))
             (should (= (length (car page1)) 2))
             (should (consp (cdr page1)))
             (should (= (length (car page2)) 1))
