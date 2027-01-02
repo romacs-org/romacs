@@ -7,7 +7,16 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'mule-util)
 (require 'subword)
+
+(ert-deftest prelude-hash-ascii-ignores-preferred-coding ()
+  (let* ((text (string-to-multibyte "abc"))
+         (bytes (string-to-unibyte text)))
+    (with-coding-priority '(utf-16le-unix)
+      (should (equal (secure-hash 'sha256 text) (secure-hash 'sha256 bytes)))
+      (should (equal (md5 text nil nil 'utf-16le-unix)
+                     (md5 (encode-coding-string text 'utf-16le-unix)))))))
 
 (ert-deftest prelude-hash-string-slices-encoded-bytes ()
   (let ((last-coding-system-used 'latin-1))

@@ -238,6 +238,7 @@ impl Vm {
             // across a subsequent :eval or property lookup.
             Form::Object(obj) => match self.object_if(obj.value(self)?) {
                 Some(Object::String(s)) => Some(Cow::Owned(s.as_str().to_owned())),
+                Some(Object::Bytes(b)) => Some(Cow::Owned(String::from_utf8_lossy(b).into_owned())),
                 _ => None,
             },
             _ => None,

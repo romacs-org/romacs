@@ -355,7 +355,7 @@ is not an identity.
 By using the built-in `translate-region' function
 we gain better performance compared to converting characters
 by a hand-written routine as it is done for prefix encodings."
-  (let ((table (make-string 256 0))
+  (let ((table (string-to-unibyte (make-string 256 0)))
         (i 0))
     (while (< i 256)
       (aset table i i)

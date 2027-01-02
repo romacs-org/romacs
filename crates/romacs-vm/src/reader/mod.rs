@@ -225,33 +225,29 @@ impl Vm {
         }
     }
 
-    /// A non-vector heap literal. Preserve object identity where the
-    /// compiler cannot spell the value as an ordinary source constant.
+    /// A non-vector heap literal. Only source strings can become constants
+    /// by content: evaluation and expansion must retain mutable objects.
     fn datum_literal(&self, value: Value, object: &Object, mode: Datum) -> Result<Form> {
         let retained = || Form::Object(crate::handle::FormObject::new(self, value));
         match object {
+            Object::Float(n) => Ok(Form::Float(*n)),
+            _ if mode != Datum::Source => Ok(retained()),
             Object::Bignum(_)
             | Object::Record(_)
             | Object::BoolVector(_)
             | Object::HashTable(_)
             | Object::CharTable(_)
-            | Object::SubCharTable(_) => {
-                Ok(retained())
-            }
-            Object::Float(n) => Ok(Form::Float(*n)),
+            | Object::SubCharTable(_)
+            | Object::RawString(_) => Ok(retained()),
             Object::Bytes(bytes) => Ok(Form::Bytes(bytes.clone())),
-            Object::String(s) | Object::RawString(s) if !s.properties.is_empty() => {
-                Ok(retained())
+            Object::String(s) if !s.properties.is_empty() => Ok(retained()),
+            Object::String(s) if !s.is_multibyte() && s.bytes().is_ascii() => {
+                Ok(Form::Bytes(s.bytes().to_vec()))
             }
-            // A source literal's ASCII unibyte text is a cacheable
-            // constant; other unibyte strings keep their identity.
-            Object::String(s) if !s.is_multibyte() && mode == Datum::Source && s.bytes().is_ascii() => Ok(Form::Bytes(s.bytes().to_vec())),
-            Object::String(s) | Object::RawString(s) if !s.is_multibyte() => Ok(retained()),
+            Object::String(s) if !s.is_multibyte() => Ok(retained()),
             Object::String(_) => Ok(Form::String(
                 String::from_utf8(self.string_bytes(value)?).map_err(|e| e.to_string())?,
             )),
-            Object::RawString(_) => Ok(retained()),
-            _ if mode != Datum::Source => Ok(retained()),
             _ => Err("source datum required".into()),
         }
     }

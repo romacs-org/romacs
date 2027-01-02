@@ -14,6 +14,26 @@ fn printed(vm: &mut Vm, expression: &str) -> Result<String, String> {
     serde_json::from_str(&value).map_err(|e| format!("{e}: {value}"))
 }
 
+#[test]
+fn formats_retained_octets_alone_and_in_lists() {
+    let mut vm = gnu_lisp(&[]);
+    vm.eval_source("(setq noninteractive nil)").unwrap();
+    for (form, expected) in [
+        ("(format-mode-line (unibyte-string #xc3 #xa9))", "é"),
+        (
+            r#"(format-mode-line (list (unibyte-string #xc3 #xa9) "ok"))"#,
+            "éok",
+        ),
+        ("(format-mode-line (unibyte-string 255))", "\u{fffd}"),
+    ] {
+        assert_eq!(
+            vm.eval_source(form).unwrap().as_str(),
+            Some(expected),
+            "{form}"
+        );
+    }
+}
+
 /// The fixture's SETUP line, then pairs of an expression and GNU's answer
 /// on a terminal frame. Romacs evaluates them interactively, as the GUI
 /// session does (`noninteractive' nil). Step 2 drops GNU's internal
