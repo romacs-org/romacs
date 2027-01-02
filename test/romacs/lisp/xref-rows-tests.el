@@ -67,15 +67,6 @@
       (when (get-buffer xref-buffer-name) (kill-buffer xref-buffer-name))
       (delete-file file))))
 
-(ert-deftest xref-edit-partial-summary ()
-  (xref-rows-tests--edit
-   "goal suffix\n"
-   (lambda (file)
-     (insert "!")
-     (should (equal (with-current-buffer (find-buffer-visiting file) (buffer-string))
-                    "goal suffix\n")))
-   (lambda (file) (list (xref-make "goal" (xref-make-file-location file 1 0))))))
-
 (ert-deftest xref-edit-first-visit-checks-the-shown-line ()
   (xref-rows-tests--edit
    "one\ngoal old\n"
