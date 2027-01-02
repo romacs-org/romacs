@@ -413,6 +413,8 @@
 (ert-deftest org-output-custom-publisher-remembers-its-final-page ()
   (org-output-tests-with
     (make-directory "src")
+    (make-directory "out")
+    (org-output-tests-put "out/a.md" "manual")
     (let ((org-publish-project-alist
            '(("pages" :base-directory "src" :publishing-directory "out"
               :publishing-function org-output-tests-publish))))
@@ -425,7 +427,7 @@
           (org-output-tests-put "src/a.org" (format "* Draft %d\n" i))
           (org-publish "pages" t))
         (should (string-match-p "Draft 1" (org-output-tests-get "out/a.md")))
-        (should-not (org-output-tests-kept))))))
+        (should (equal '("manual") (org-output-tests-kept)))))))
 
 (ert-deftest org-output-java-keeps-source-in-block-directory ()
   (org-output-tests-with
