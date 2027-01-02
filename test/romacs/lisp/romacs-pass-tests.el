@@ -77,6 +77,7 @@
 ;;;; Authenticator
 
 (require 'romacs-authenticator)
+(require 'romacs-test-selection)
 
 (defconst romacs-pass-tests--uri "otpauth://totp/demo?secret=JBSWY3DPEHPK3PXP")
 
@@ -135,6 +136,24 @@
       (funcall callback romacs-pass-tests--uri)
       (should (= delay 0.125))
       (romacs-pass--forget-all))))
+
+(ert-deftest romacs-authenticator-fitted-draw-keeps-or-drops-the-selection ()
+  "A split window has the list drawn again, which moves point off the heading."
+  (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () '("otp/Alpha" "otp/Beta"))))
+    (pcase-dolist (`(,text . ,copied) '(("Accounts") ("Beta" . "Beta")))
+      (save-window-excursion
+        (delete-other-windows)
+        (unwind-protect
+            (let (columns)
+              (romacs-authenticator)
+              (setq columns romacs-list-drawn-width)
+              (romacs-test-select text)
+              (split-window-right)
+              (romacs-list-fit)
+              (should (< romacs-list-drawn-width columns))
+              (should (eq (region-active-p) (and copied t)))
+              (should (equal (romacs-test-copied) copied)))
+          (kill-buffer "*Authenticator*"))))))
 
 (ert-deftest romacs-authenticator-private-view ()
   (let (pending (now 59))
@@ -722,6 +741,17 @@ is open."
       (romacs-pass-menu-close)
       (should (equal (romacs-pass-menu--at) '(folder . "email/")))
       (should-not (string-search "work" (buffer-string)))
+      (kill-buffer))))
+
+(ert-deftest romacs-pass-menu-opening-a-folder-drops-the-selection ()
+  "RET goes on to the folder's first entry once it has drawn."
+  (romacs-pass-tests--with-store romacs-pass-tests--entries
+    (save-window-excursion
+      (romacs-pass)
+      (romacs-test-select "email")
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (romacs-pass-menu--at) '(entry . "email/work")))
+      (should-not (romacs-test-copied))
       (kill-buffer))))
 
 (ert-deftest romacs-pass-menu-acts-on-no-entry-that-is-gone ()

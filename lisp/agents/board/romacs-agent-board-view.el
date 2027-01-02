@@ -555,13 +555,11 @@ to the row ID, while point is still on the row AT, nil for none.")
 
 (defun romacs-agent-board--return (id)
   "Go to the row ID here and in the windows; nil when it does not show."
-  (let ((selection (romacs-list-selection)))
-    (when-let* ((at (romacs-list-goto id)))
-      (romacs-desktop-view-goto at)
-      (romacs-list-reselect selection)
-      (dolist (window (romacs-list-windows (current-buffer))) (romacs-agent-board--show-entry window))
-      (romacs-list-highlight)
-      at)))
+  (when-let* ((at (save-excursion (romacs-list-goto id))))
+    (romacs-list-keep-selection (lambda () (romacs-desktop-view-goto at)))
+    (dolist (window (romacs-list-windows (current-buffer))) (romacs-agent-board--show-entry window))
+    (romacs-list-highlight)
+    at))
 
 (defun romacs-agent-board--await (id)
   "Return to the row ID now, or once more is read: from the row this draw
@@ -678,14 +676,14 @@ way to its row."
     (setq romacs-agent-board--listing nil romacs-agent-board--unread nil)
     (when (romacs-list-windows (current-buffer)) (romacs-agent-board--redraw))
     (when top
-      (let ((selection (romacs-list-selection)))
-        (dolist (window top)
-          (set-window-point window (point-min))
-          (romacs-agent-board--top window))
-        ;; Another window's place is not the selected one's.
-        (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
-          (goto-char (point-min)))
-        (romacs-list-reselect selection))
+      (romacs-list-keep-selection
+       (lambda ()
+         (dolist (window top)
+           (set-window-point window (point-min))
+           (romacs-agent-board--top window))
+         ;; Another window's place is not the selected one's.
+         (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
+           (goto-char (point-min)))))
       (romacs-list-highlight))))
 
 (defun romacs-agent-board--fresh (row)

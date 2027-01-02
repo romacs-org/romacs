@@ -7,6 +7,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-remote-ui)
+(require 'romacs-test-selection)
 
 (defvar romacs-remote-ui-tests--up nil "The keys of the connections there are.")
 (defvar romacs-remote-ui-tests--hosts nil "The ssh hosts there are.")
@@ -180,19 +181,14 @@ asks again, and takes the newest request's answer alone."
 (ert-deftest romacs-remote-ui-late-peers-keep-or-drop-the-selection ()
   "The dashboard puts point on a host after the draw: what is selected in
 that one is selected still, and goes with a host that is gone."
-  (let ((transient-mark-mode t) (interprogram-cut-function nil))
-    (pcase-dolist (`(,now . ,copied) '((("p0" "peer2") "peer2") (("p0"))))
-      (romacs-remote-ui-tests--with (list "ssh:a") nil
-        (let ((kill-ring nil))
-          (funcall (pop romacs-remote-ui-tests--asked) (romacs-remote-ui-tests--peers "peer2") t)
-          (execute-kbd-macro "g")
-          (goto-char (point-min))
-          (search-forward "peer2")
-          (push-mark (- (point) 5) t t)
-          (funcall (pop romacs-remote-ui-tests--asked) (apply #'romacs-remote-ui-tests--peers now) t)
-          (should (eq (region-active-p) (and copied t)))
-          (ignore-errors (execute-kbd-macro (kbd "M-w")))
-          (should (equal (mapcar #'substring-no-properties kill-ring) copied)))))))
+  (pcase-dolist (`(,copied . ,now) '(("peer2" "p0" "peer2") (nil "p0")))
+    (romacs-remote-ui-tests--with (list "ssh:a") nil
+      (funcall (pop romacs-remote-ui-tests--asked) (romacs-remote-ui-tests--peers "peer2") t)
+      (execute-kbd-macro "g")
+      (romacs-test-select "peer2")
+      (funcall (pop romacs-remote-ui-tests--asked) (apply #'romacs-remote-ui-tests--peers now) t)
+      (should (eq (region-active-p) (and copied t)))
+      (should (equal (romacs-test-copied) copied)))))
 
 (provide 'romacs-remote-ui-tests)
 ;;; romacs-remote-ui-tests.el ends here

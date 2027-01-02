@@ -234,11 +234,13 @@ prompt would drop the code asked for."
                         (and entries (cons (list :id 'heading :count (length entries))
                                            (mapcar (lambda (entry) (list :id entry :entry entry)) entries))))
     ;; First drawn, point is on the heading; the last account gone, past them.
-    (dolist (window (romacs-list-windows (current-buffer)))
-      (set-window-point window (save-excursion (goto-char (window-point window))
-                                               (romacs-authenticator--to-account)
-                                               (point))))
-    (romacs-authenticator--to-account)
+    (romacs-list-keep-selection
+     (lambda ()
+       (dolist (window (romacs-list-windows (current-buffer)))
+         (set-window-point window (save-excursion (goto-char (window-point window))
+                                                  (romacs-authenticator--to-account)
+                                                  (point))))
+       (romacs-authenticator--to-account)))
     (romacs-list-highlight))
   (romacs-authenticator--keep-shown))
 

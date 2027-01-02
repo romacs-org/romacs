@@ -62,8 +62,6 @@
 (declare-function xref-prev-line-no-show "xref" ())
 (declare-function Man-kill "man" ())
 (declare-function ert-results-jump-between-summary-and-result "ert" ())
-(declare-function evil-visual-refresh "evil-states" (&optional mark point type &rest properties))
-(declare-function evil-visual-highlight "evil-states" (&optional arg))
 (declare-function evil-exit-visual-state "evil-states" (&optional later buffer))
 (defvar evil-state)
 
@@ -279,13 +277,12 @@ composed popup map would hide the underlying native command."
     (setq romacs-evil-views--active nil)
     (setf (alist-get 'romacs-evil-views--active minor-mode-overriding-map-alist nil t) nil)))
 
-(defun romacs-evil-views--follow-selection ()
-  "Take a list's selection into visual state once a draw has put it back.
-Evil keeps its bounds itself, and the draw moved them.  Leave the state with
-a selection that went, and with a block, which has no active region."
-  (when (and (eq (bound-and-true-p evil-state) 'visual) (derived-mode-p 'romacs-list-mode))
-    (if (region-active-p) (progn (evil-visual-refresh) (evil-visual-highlight))
-      (evil-exit-visual-state))))
+(defun romacs-evil-views--end-visual ()
+  "Leave visual state, and the mark with it, before a list is drawn anew.
+Evil yanks bounds it keeps itself, more than the region a list can keep."
+  (when (eq (bound-and-true-p evil-state) 'visual)
+    (evil-exit-visual-state)
+    (set-mark nil)))
 
 (defun romacs-evil-views--full-menu ()
   "Show the view's own menu with its Vim bindings even when ? has a custom menu."
@@ -305,7 +302,7 @@ a selection that went, and with a block, which has no active region."
   (add-hook 'read-only-mode-hook #'romacs-evil-views--enter)
   (add-hook 'evil-emacs-state-entry-hook #'romacs-evil-views--enter)
   (add-hook 'evil-emacs-state-exit-hook #'romacs-evil-views--leave)
-  (add-hook 'romacs-list-highlight-hook #'romacs-evil-views--follow-selection)
+  (add-hook 'romacs-list-before-draw-hook #'romacs-evil-views--end-visual)
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer (romacs-evil-views--enter))))
 
@@ -315,7 +312,7 @@ a selection that went, and with a block, which has no active region."
   (remove-hook 'read-only-mode-hook #'romacs-evil-views--enter)
   (remove-hook 'evil-emacs-state-entry-hook #'romacs-evil-views--enter)
   (remove-hook 'evil-emacs-state-exit-hook #'romacs-evil-views--leave)
-  (remove-hook 'romacs-list-highlight-hook #'romacs-evil-views--follow-selection)
+  (remove-hook 'romacs-list-before-draw-hook #'romacs-evil-views--end-visual)
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer (romacs-evil-views--leave))))
 
