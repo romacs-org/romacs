@@ -2,9 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; What a person does with a view's text: select some, and copy it.  A plain
-;; call is then a draw that no command made: `this-command' is nil, as the
-;; command loop leaves it, which a test's own calls may not.
+;; What a person does with a view's text: select some, and copy it.
 
 ;;; Code:
 
@@ -13,7 +11,6 @@
 (defun romacs-test-select (text &optional backward)
   "Select the first TEXT of the buffer, BACKWARD with point at its start."
   (setq-local transient-mark-mode t)
-  (setq this-command nil)
   (goto-char (point-min))
   (search-forward text)
   (push-mark (if backward (point) (- (point) (length text))) t t)

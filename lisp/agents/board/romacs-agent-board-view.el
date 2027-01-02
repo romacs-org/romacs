@@ -481,7 +481,7 @@ another machine's, only in the settled view."
 (defun romacs-agent-board--draw-soon ()
   "Draw this board for what threads did: paced, but at once from a new source."
   (let* ((buffer (current-buffer))
-         (draw (lambda () (with-current-buffer buffer (romacs-agent-board--redraw)))))
+         (draw (lambda () (with-current-buffer buffer (romacs-list-keep-selection #'romacs-agent-board--redraw)))))
     (if (eq romacs-agent-board-source romacs-agent-board--drawn-source)
         (romacs-agent-board--draw-paced draw)
       (funcall draw))))
@@ -555,8 +555,8 @@ to the row ID, while point is still on the row AT, nil for none.")
 
 (defun romacs-agent-board--return (id)
   "Go to the row ID here and in the windows; nil when it does not show."
-  (when-let* ((at (save-excursion (romacs-list-goto id))))
-    (romacs-list-keep-selection (lambda () (romacs-desktop-view-goto at)))
+  (when-let* ((at (romacs-list-goto id)))
+    (romacs-desktop-view-goto at)
     (dolist (window (romacs-list-windows (current-buffer))) (romacs-agent-board--show-entry window))
     (romacs-list-highlight)
     at))
@@ -656,7 +656,7 @@ On REFRESH keep unchanged rows of the same source and layout."
 
 (defun romacs-agent-board--catch-up ()
   "Know what others recorded once the current board has painted, and draw it."
-  (romacs-agent-board--know-soon #'romacs-agent-board--draw-read))
+  (romacs-agent-board--know-soon (lambda () (romacs-list-keep-selection #'romacs-agent-board--draw-read))))
 
 (defun romacs-agent-board--windows-at-top ()
   "The windows that show the board from its start, point on its first row."
@@ -676,14 +676,12 @@ way to its row."
     (setq romacs-agent-board--listing nil romacs-agent-board--unread nil)
     (when (romacs-list-windows (current-buffer)) (romacs-agent-board--redraw))
     (when top
-      (romacs-list-keep-selection
-       (lambda ()
-         (dolist (window top)
-           (set-window-point window (point-min))
-           (romacs-agent-board--top window))
-         ;; Another window's place is not the selected one's.
-         (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
-           (goto-char (point-min)))))
+      (dolist (window top)
+        (set-window-point window (point-min))
+        (romacs-agent-board--top window))
+      ;; Another window's place is not the selected one's.
+      (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
+        (goto-char (point-min)))
       (romacs-list-highlight))))
 
 (defun romacs-agent-board--fresh (row)

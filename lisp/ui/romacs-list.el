@@ -9,10 +9,9 @@
 ;; runs, romacs-working.el) and over a line of key hints.  What a row is
 ;; belongs to the mode: a plist with at least :id, which names it across
 ;; redraws, and :kind.  The list owns drawing, point kept on its row across
-;; redraws in every window showing it, text selected in the selected one's row
-;; kept so or dropped (`romacs-list-keep-selection'), row motion past rules,
-;; columns fitted to the width, cells asked again every second while their row
-;; is live, drill-down into a level, and the banner.
+;; redraws in every window showing it, row motion past rules, columns fitted
+;; to the width, cells asked again every second while their row is live,
+;; drill-down into a level, and the banner.
 ;;
 ;; A mode derived from `romacs-list-mode' sets, buffer-locally:
 ;;
@@ -189,48 +188,58 @@ multi-line list or when a lost row would leave point past the last row."
 
 ;;; The selection
 
+(declare-function evil-exit-visual-state "evil-states" (&optional later buffer))
+
+(defvar romacs-list--kept nil
+  "The selection that `romacs-list-keep-selection' puts back after this draw.")
+
 (defun romacs-list--own-text ()
   "(START . END) of what point's row says, past the blank lines that open it:
 a row has them or not by where it stands.  Nil off a row."
   (when-let* ((bounds (romacs-list-row-bounds)))
     (cons (save-excursion (goto-char (car bounds)) (romacs-list--to-text) (point)) (cdr bounds))))
 
+(defun romacs-list--evil-visual-p ()
+  "Whether Evil selects here, by bounds of its own and not only the region."
+  (eq (bound-and-true-p evil-state) 'visual))
+
 (defun romacs-list--selection ()
-  "Where the active region is, (ID MARK POINT TEXT): its row, its ends from
-where that row's text starts, and its text.  Nil if a draw cannot keep it:
-across rows, in no row of the selected window, or the draw a command's."
-  ;; A command may move point once it has drawn.  None runs between two, as a
-  ;; timer, a filter or a window's new size draws.
-  (pcase-let ((`(,start . ,end) (and (null this-command) (eq (window-buffer) (current-buffer)) (romacs-list--own-text))))
-    (when (and start (<= start (region-beginning)) (< (region-end) end))
-      (list (plist-get (romacs-list-row) :id) (- (mark) start) (- (point) start)
-            (buffer-substring-no-properties (mark) (point))))))
+  "The selected window's region as (ID MARK POINT TEXT): the row it is in, its
+ends from where that row's text starts, and its text.  Nil for any other."
+  (when-let* (((and (region-active-p) (not (romacs-list--evil-visual-p)) (eq (window-buffer) (current-buffer))))
+              (text (romacs-list--own-text))
+              ((<= (car text) (region-beginning) (region-end) (1- (cdr text)))))
+    (list (plist-get (romacs-list-row) :id) (- (mark) (car text)) (- (point) (car text))
+          (buffer-substring-no-properties (mark) (point)))))
 
 (defun romacs-list--reselect (selection)
-  "Put the active region back on SELECTION (`romacs-list--selection').
-Return nil if point left its row or it has other text there."
-  (pcase-let* ((`(,id ,mark ,point ,text) selection)
-               (`(,start . ,end) (and id (region-active-p) (equal id (plist-get (romacs-list-row) :id)) (romacs-list--own-text))))
-    ;; An empty TEXT is anywhere, so its place has to be in the row too.
-    (when (and start (< (+ start (max mark point)) end)
-               (equal text (buffer-substring-no-properties (+ start mark) (+ start point))))
-      (goto-char (+ start point))
-      (set-marker (mark-marker) (+ start mark)))))
+  "Put the region back on SELECTION, or return nil where point's row lacks it."
+  (when-let* (((and selection (region-active-p))) (text (romacs-list--own-text)) (at (point)))
+    (goto-char (+ (car text) (nth 2 selection)))
+    (set-marker (mark-marker) (+ (car text) (nth 1 selection)))
+    (or (equal selection (romacs-list--selection)) (progn (goto-char at) nil))))
+
+(defun romacs-list--settle (draw selection)
+  "Call DRAW in the current list, then put SELECTION back or else, and if
+DRAW fails, end what is selected.  Return DRAW's value."
+  (let ((buffer (current-buffer)) (pending deactivate-mark) (kept nil))
+    (unwind-protect
+        (prog1 (let ((romacs-list--kept selection)) (funcall draw))
+          ;; The edits of a draw ask for the region to end after this command.
+          (when (setq kept (romacs-list--reselect selection)) (setq deactivate-mark pending)))
+      (unless (or kept (not (buffer-live-p buffer)))
+        (with-current-buffer buffer
+          ;; What is between the ends by now was not selected: offer it to no
+          ;; program.  M-w copies up to a mark that is not active as well.
+          (let ((deactivate-mark 'dont-save))
+            (when (romacs-list--evil-visual-p) (save-excursion (evil-exit-visual-state)))
+            (when (mark t) (set-mark nil))))))))
 
 (defun romacs-list-keep-selection (draw)
-  "Call DRAW, which draws the current list anew or moves point in it, and
-return its value.  Text selected in a row stays selected if no command draws,
-and point is on that row after.  Else, and if DRAW fails, the region goes.
-Who moves point after `romacs-list-render' calls this around that too.
-A mouse drag under way still goes by the place where its button went down."
-  (if (not (region-active-p)) (funcall draw)
-    (let ((buffer (current-buffer)) (selection (romacs-list--selection)) (kept nil))
-      (unwind-protect (prog1 (funcall draw) (setq kept (romacs-list--reselect selection)))
-        (unless (or kept (not (buffer-live-p buffer)))
-          (with-current-buffer buffer
-            ;; M-w copies up to a mark that is not active as well.  What lies
-            ;; between the ends by now was not selected: offer it to none.
-            (let ((deactivate-mark 'dont-save)) (set-mark nil))))))))
+  "Call DRAW, the current list's own update with all it moves point by.
+Text selected in a row stays so if that row has it still and point is there
+after.  Not for a draw that a command makes: it may go elsewhere after."
+  (if-let* ((selection (romacs-list--selection))) (romacs-list--settle draw selection) (funcall draw)))
 
 ;;; Columns
 
@@ -481,18 +490,25 @@ slack."
          (multi (buffer-local-value 'romacs-list-multiline buffer)))
     (max 1 (- raw (if multi 1 3)))))
 
-(defvar romacs-list-before-draw-hook nil
-  "Run in a list before `romacs-list-render' draws it anew.")
-
 (defun romacs-list-render (buffer rows &optional width reuse)
   "Draw ROWS in BUFFER's list, WIDTH columns wide, by default as wide as
 its windows: each window showing it keeps the row at its point and at
 its start, or once drawn first, the row the draw put point on.
 With REUSE, keep rows matching by `equal-including-properties' in a
 flat list with unique IDs, no hints and unchanged formatting.  Supply
-fresh rows instead of mutating them."
+fresh rows instead of mutating them.  What is selected in BUFFER is no more,
+unless `romacs-list-keep-selection' calls this."
   (with-current-buffer buffer
-    (run-hooks 'romacs-list-before-draw-hook)
+    (let ((draw (lambda () (romacs-list--render buffer rows width reuse))))
+      (if (or (not (or (region-active-p) (romacs-list--evil-visual-p)))
+              ;; Another turn may have selected anew since the caller looked.
+              (and romacs-list--kept (equal romacs-list--kept (romacs-list--selection))))
+          (funcall draw)
+        (romacs-list--settle draw nil)))))
+
+(defun romacs-list--render (buffer rows width reuse)
+  "Draw ROWS in BUFFER's list and place its windows (`romacs-list-render')."
+  (with-current-buffer buffer
     ;; A draw is of every row, those a narrowing leaves out too.
     (widen)
     (let* ((windows (romacs-list-windows buffer))
@@ -501,22 +517,20 @@ fresh rows instead of mutating them."
                                   (romacs-list--spot (window-start window))))
                           windows))
            (drawn romacs-list-drawn-width))
-      (romacs-list-keep-selection
-       (lambda ()
-         (romacs-list-draw rows (or width (romacs-list-columns buffer)) reuse)
-         (pcase-dolist (`(,window ,at ,start) spots)
-           (if (not drawn)
-               ;; Drawn first: where the draw put point, starting at the top.
-               (progn
-                 (set-window-point window (point))
-                 (set-window-start window (point-min) t))
-             (set-window-point window (romacs-list--back at t))
-             (set-window-start window (save-excursion (goto-char (romacs-list--back start)) (line-beginning-position))
-                               t)))
-         ;; A multi-line list's selection goes on the row at point of the first
-         ;; window showing it, when the selected window does not.
-         (when (and romacs-list-multiline windows (not (memq (selected-window) windows)))
-           (goto-char (window-point (car windows))))))
+      (romacs-list-draw rows (or width (romacs-list-columns buffer)) reuse)
+      (pcase-dolist (`(,window ,at ,start) spots)
+        (if (not drawn)
+            ;; Drawn first: where the draw put point, starting at the top.
+            (progn
+              (set-window-point window (point))
+              (set-window-start window (point-min) t))
+          (set-window-point window (romacs-list--back at t))
+          (set-window-start window (save-excursion (goto-char (romacs-list--back start)) (line-beginning-position))
+                            t)))
+      ;; A multi-line list's selection goes on the row at point of the first
+      ;; window showing it, when the selected window does not.
+      (when (and romacs-list-multiline windows (not (memq (selected-window) windows)))
+        (goto-char (window-point (car windows))))
       (romacs-list-highlight)
       (when (and windows (not romacs-list--ticker)
                  (text-property-not-all (point-min) (point-max) 'romacs-list-live nil))

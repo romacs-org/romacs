@@ -388,12 +388,10 @@ last heard of stay."
          (new (romacs-remote--host-ids rows))
          (here (plist-get (romacs-list-row) :id)))
     (setq romacs-remote--layout (romacs-remote--lay-out rows (romacs-list-columns (current-buffer))))
-    (romacs-list-keep-selection
-     (lambda ()
-       (romacs-list-keep-places (lambda (_window) (plist-get (romacs-list-row) :id))
-                                (lambda (_window id) (romacs-remote--place id old new))
-                                (lambda () (romacs-list-render (current-buffer) rows)))
-       (romacs-remote--place here old new)))
+    (romacs-list-keep-places (lambda (_window) (plist-get (romacs-list-row) :id))
+                             (lambda (_window id) (romacs-remote--place id old new))
+                             (lambda () (romacs-list-render (current-buffer) rows)))
+    (romacs-remote--place here old new)
     (romacs-list-highlight)))
 
 (defun romacs-remote--show-heading ()

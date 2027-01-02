@@ -51,7 +51,6 @@
 (require 'package)
 (require 'romacs-editing-style)
 (require 'romacs-evil-views)
-(require 'romacs-test-selection)
 
 (declare-function evil-emacs-state "evil-states")
 
@@ -851,25 +850,31 @@
     (evil-mode -1)))
 
 (ert-deftest romacs-evil-views-list-redraw-leaves-visual-state ()
-  "Evil yanks bounds it keeps itself, more than the region: a list drawn anew
-by a timer, its text changed or not, ends the selection, its mark too."
-  (romacs-evil-views-tests--in-vim
-    (dolist (keys '("ve" "V" "\C-vl"))
-      (dolist (title '("keep this title" "keep thiX other"))
-        (ert-info ((format "%s, then %s" keys title))
-          (save-window-excursion
-            (with-temp-buffer
-              (switch-to-buffer (current-buffer))
-              (romacs-list-mode)
-              (setq-local romacs-list-line-function (lambda (row _) (plist-get row :text)))
-              (romacs-list-render (current-buffer) '((:id a :text "one") (:id b :text "keep this title")) 40)
-              (evil-normal-state)
-              (search-forward "keep ")
-              (execute-kbd-macro keys)
-              (should (evil-visual-state-p))
-              (romacs-list-render (current-buffer) `((:id a :text "one and more") (:id b :text ,title)) 40)
-              (should-not (evil-visual-state-p))
-              (should-not (region-active-p))
-              (should-not (romacs-test-copied)))))))))
+  "Evil yanks by bounds of its own, over what a timer drew there since: a
+list drawn anew leaves visual state wherever Evil is on, a list's own update
+too.  It yanks nothing then."
+  (require 'evil)
+  (unwind-protect
+      (progn
+        (evil-mode 1)
+        (dolist (keys '("ve" "V" "\C-vl"))
+          (dolist (update (list #'funcall #'romacs-list-keep-selection))
+            (ert-info ((format "%s, %s" keys update))
+              (save-window-excursion
+                (with-temp-buffer
+                  (switch-to-buffer (current-buffer))
+                  (romacs-list-mode)
+                  (setq-local romacs-list-line-function (lambda (row _) (plist-get row :text)))
+                  (romacs-list-render (current-buffer) '((:id a :text "one") (:id b :text "keep this title")) 40)
+                  (evil-normal-state)
+                  (search-forward "keep ")
+                  (execute-kbd-macro keys)
+                  (should (evil-visual-state-p))
+                  (let ((this-command nil) (rows '((:id a :text "one and more") (:id b :text "keep this title"))))
+                    (funcall update (lambda () (romacs-list-render (current-buffer) rows 40))))
+                  (should (eq evil-state 'normal))
+                  (should-not (region-active-p))
+                  (should-not (mark t))))))))
+    (evil-mode -1)))
 
 ;;; romacs-evil-views-tests.el ends here

@@ -3,7 +3,6 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'recentf)
-(require 'romacs-test-selection)
 
 (defmacro recentf-tests--with-list (files &rest body)
   "Evaluate BODY in the list of recent FILES, noting in `opened' what it opens."
@@ -55,14 +54,6 @@
     (let ((recentf-show-file-shortcuts-flag nil))
       (recentf-tests--key "g")
       (should-not (string-match-p "\\`  1 " (buffer-substring (pos-bol) (pos-eol)))))))
-
-(ert-deftest recentf-list-marking-drops-the-selection ()
-  "m goes on to the next file once it has drawn."
-  (recentf-tests--with-list '("/tmp/alpha.el" "/tmp/beta.el")
-    (romacs-test-select "alpha")
-    (execute-kbd-macro "m")
-    (should (equal (recentf--file) "/tmp/beta.el"))
-    (should-not (romacs-test-copied))))
 
 (ert-deftest recentf-list-removes-the-marked-files-else-the-one-at-point ()
   (recentf-tests--with-list recentf-tests--files

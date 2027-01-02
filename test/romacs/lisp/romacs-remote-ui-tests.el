@@ -7,7 +7,6 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-remote-ui)
-(require 'romacs-test-selection)
 
 (defvar romacs-remote-ui-tests--up nil "The keys of the connections there are.")
 (defvar romacs-remote-ui-tests--hosts nil "The ssh hosts there are.")
@@ -177,18 +176,6 @@ asks again, and takes the newest request's answer alone."
           (kill-buffer dashboard)
           (funcall (pop romacs-remote-ui-tests--asked) (romacs-remote-ui-tests--peers "p3") t)
           (should-not (get-buffer "*romacs-remote*")))))))
-
-(ert-deftest romacs-remote-ui-late-peers-keep-or-drop-the-selection ()
-  "The dashboard puts point on a host after the draw: what is selected in
-that one is selected still, and goes with a host that is gone."
-  (pcase-dolist (`(,copied . ,now) '(("peer2" "p0" "peer2") (nil "p0")))
-    (romacs-remote-ui-tests--with (list "ssh:a") nil
-      (funcall (pop romacs-remote-ui-tests--asked) (romacs-remote-ui-tests--peers "peer2") t)
-      (execute-kbd-macro "g")
-      (romacs-test-select "peer2")
-      (funcall (pop romacs-remote-ui-tests--asked) (apply #'romacs-remote-ui-tests--peers now) t)
-      (should (eq (region-active-p) (and copied t)))
-      (should (equal (romacs-test-copied) copied)))))
 
 (provide 'romacs-remote-ui-tests)
 ;;; romacs-remote-ui-tests.el ends here

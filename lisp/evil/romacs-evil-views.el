@@ -62,7 +62,6 @@
 (declare-function xref-prev-line-no-show "xref" ())
 (declare-function Man-kill "man" ())
 (declare-function ert-results-jump-between-summary-and-result "ert" ())
-(declare-function evil-exit-visual-state "evil-states" (&optional later buffer))
 (defvar evil-state)
 
 (defvar-keymap romacs-evil-views-map
@@ -277,13 +276,6 @@ composed popup map would hide the underlying native command."
     (setq romacs-evil-views--active nil)
     (setf (alist-get 'romacs-evil-views--active minor-mode-overriding-map-alist nil t) nil)))
 
-(defun romacs-evil-views--end-visual ()
-  "Leave visual state, and the mark with it, before a list is drawn anew.
-Evil yanks bounds it keeps itself, more than the region a list can keep."
-  (when (eq (bound-and-true-p evil-state) 'visual)
-    (evil-exit-visual-state)
-    (set-mark nil)))
-
 (defun romacs-evil-views--full-menu ()
   "Show the view's own menu with its Vim bindings even when ? has a custom menu."
   (interactive)
@@ -302,7 +294,6 @@ Evil yanks bounds it keeps itself, more than the region a list can keep."
   (add-hook 'read-only-mode-hook #'romacs-evil-views--enter)
   (add-hook 'evil-emacs-state-entry-hook #'romacs-evil-views--enter)
   (add-hook 'evil-emacs-state-exit-hook #'romacs-evil-views--leave)
-  (add-hook 'romacs-list-before-draw-hook #'romacs-evil-views--end-visual)
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer (romacs-evil-views--enter))))
 
@@ -312,7 +303,6 @@ Evil yanks bounds it keeps itself, more than the region a list can keep."
   (remove-hook 'read-only-mode-hook #'romacs-evil-views--enter)
   (remove-hook 'evil-emacs-state-entry-hook #'romacs-evil-views--enter)
   (remove-hook 'evil-emacs-state-exit-hook #'romacs-evil-views--leave)
-  (remove-hook 'romacs-list-before-draw-hook #'romacs-evil-views--end-visual)
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer (romacs-evil-views--leave))))
 
