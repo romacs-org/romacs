@@ -73,30 +73,30 @@ impl<V> Delta<V> {
 }
 
 impl<V: Value> Buffer<V> {
-    pub(crate) fn apply_op(&mut self, op: &Op<V>, place: &mut Place) -> Result<Delta<V>, Error> {
+    pub(crate) fn apply_op(&mut self, op: Op<V>, place: &mut Place) -> Result<Delta<V>, Error> {
         match op {
-            Op::Insert(ins) => self.insert(ins, place),
-            Op::Delete { range, keep } => self.delete(range, *keep, place),
-            Op::Props { range, edit } => self.edit_props(range, edit, place),
+            Op::Insert(ins) => self.insert(&ins, place),
+            Op::Delete { range, keep } => self.delete(&range, keep, place),
+            Op::Props { range, edit } => self.edit_props(&range, &edit, place),
             Op::Marker {
                 id,
                 at: Some((pos, bias)),
             } => {
-                self.check_pos(*pos)?;
-                Arc::make_mut(&mut self.markers).create(*id, *pos, *bias);
+                self.check_pos(pos)?;
+                Arc::make_mut(&mut self.markers).create(id, pos, bias);
                 Ok(Delta::none())
             }
             Op::Marker { id, at: None } => {
-                Arc::make_mut(&mut self.markers).remove(*id);
+                Arc::make_mut(&mut self.markers).remove(id);
                 Ok(Delta::none())
             }
             Op::Overlay { id, edit } => {
                 let mut delta = Delta::none();
-                delta.evaporated = self.edit_overlay(*id, edit)?;
+                delta.evaporated = self.edit_overlay(id, &edit)?;
                 Ok(delta)
             }
-            Op::Overwrite { range, piece } => self.overwrite(range, piece, place),
-            Op::SetMultibyte(how) => self.set_multibyte(*how, place),
+            Op::Overwrite { range, piece } => self.overwrite(&range, &piece, place),
+            Op::SetMultibyte(how) => self.set_multibyte(how, place),
         }
     }
 
@@ -158,6 +158,7 @@ impl<V: Value> Buffer<V> {
 
     fn insert(&mut self, ins: &Insert<V>, place: &mut Place) -> Result<Delta<V>, Error> {
         self.check_visible_pos(ins.at, place)?;
+        self.text.check_piece(&ins.piece)?;
         let (at, len) = (ins.at, ins.piece.len());
         Self::check_len(self.text.len_bytes().saturating_add(len))?;
         if len == 0 {
@@ -226,6 +227,7 @@ impl<V: Value> Buffer<V> {
         place: &Place,
     ) -> Result<Delta<V>, Error> {
         self.check_visible_range(range, place)?;
+        self.text.check_piece(piece)?;
         if piece.len() != range.len() {
             return Err(Error::Range(range.clone()));
         }

@@ -119,8 +119,8 @@ pub(super) enum Source {
 pub(super) struct Read {
     pub orig: Value,
     pub args: [Value; 4],
-    /// The file's bytes as a zero-copy unibyte store piece; None for a visited missing file.
-    pub bytes: Option<romacs_store::Piece>,
+    /// The file's bytes as a zero-copy store piece; None for a visited missing file.
+    pub bytes: Option<romacs_store::BytePiece>,
     pub source: Source,
     pub empty_undo: bool,
     pub had_text: bool,
@@ -166,7 +166,7 @@ fn registers(
     let mut r = vec![Value::NIL; REGISTERS];
     r[ORIG] = read.orig;
     r[VISIT..=REPLACE].copy_from_slice(&read.args);
-    let inserted = read.bytes.as_ref().map_or(0, romacs_store::Piece::len);
+    let inserted = read.bytes.as_ref().map_or(0, |piece| piece.len());
     if let Some(piece) = read.bytes { r[BYTES] = cx.make_file_chunks(piece); }
     r[INSERTED] = checked_fixnum(inserted)?;
     let supplied = matches!(read.source, Source::Handler);

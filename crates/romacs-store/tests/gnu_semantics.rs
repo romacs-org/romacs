@@ -6,8 +6,8 @@ use romacs_store::internal::{Unheld, encode};
 use romacs_store::ops::{OverlayEdit, PropEdit};
 use romacs_store::props::{FaceKey, Typed};
 use romacs_store::{
-    AnchorId, Bias, Buffer, Delta, Error, Insert, Key, Op, Piece, Place,
-    Recode,
+    AnchorId, Bias, Buffer, BytePiece, Delta, Error, Insert, Key, Op, Piece, Place, Recode,
+    TextPiece,
 };
 use std::ops::{Deref, Range};
 use support::{V, insert, text};
@@ -47,7 +47,7 @@ impl Shown {
 }
 
 fn buffer(s: &str) -> Shown {
-    let b = Buffer::new(&Piece::plain(s), true);
+    let b = Buffer::new(&TextPiece::plain(s));
     let p = b.whole();
     Shown { b, p }
 }
@@ -57,13 +57,13 @@ fn char_and_byte_positions_multibyte_and_unibyte() {
     let mut bytes = "aé".as_bytes().to_vec();
     bytes.extend(encode(0x3F_FF90).expect("raw byte"));
     bytes.push(b'z');
-    let b: Buffer<V> = Buffer::new(&Piece::internal(&bytes).expect("held"), true);
+    let b: Buffer<V> = Buffer::new(&TextPiece::internal(&bytes).expect("held"));
     let t = b.text();
     assert_eq!((t.len_chars(), t.len_bytes()), (4, 6));
     assert_eq!((t.byte_of_char(2), t.char_of_byte(5)), (3, 3));
     assert_eq!(t.code_at(3), Some(0x3F_FF90));
     assert_eq!(t.internal(0..6), bytes);
-    let u: Buffer<V> = Buffer::new(&Piece::octets(b"a\xe9z"), false);
+    let u: Buffer<V> = Buffer::unibyte(&BytePiece::octets(b"a\xe9z"));
     assert!(!u.text().is_multibyte());
     assert_eq!((u.text().len_chars(), u.text().len_bytes()), (3, 3));
     assert_eq!(u.text().code_at(1), Some(0xE9));
@@ -87,7 +87,7 @@ fn marker_insertion_types_and_insert_before_markers() {
     );
     let before = Op::Insert(Insert {
         at: 2,
-        piece: Piece::plain("Y"),
+        piece: TextPiece::plain("Y").into(),
         props: vec![].into(),
         before_markers: true,
         moves_point: false,
@@ -298,7 +298,7 @@ fn a_parked_place_moves_with_another_buffers_edits() {
 }
 
 fn unibyte(octets: &[u8]) -> Shown {
-    let b = Buffer::new(&Piece::octets(octets), false);
+    let b = Buffer::unibyte(&BytePiece::octets(octets));
     let p = b.whole();
     Shown { b, p }
 }
@@ -344,7 +344,7 @@ fn set_buffer_multibyte_round_trips_every_byte() {
     }
     bytes.push(b'z');
     let mut m = Shown {
-        b: Buffer::new(&Piece::internal(&bytes).expect("held"), true),
+        b: Buffer::new(&TextPiece::internal(&bytes).expect("held")),
         p: Place::whole(0),
     };
     m.p = m.b.whole();
@@ -686,7 +686,7 @@ fn raw_chunks_in_both_buffer_kinds_split_mixed_and_line_view() {
     use romacs_store::Slice;
 
     // Unibyte raw bytes: width 1, code is the byte value.
-    let u: Buffer<V> = Buffer::new(&Piece::from_raw(b"a\x80\xffz".to_vec(), false), false);
+    let u: Buffer<V> = Buffer::unibyte(&BytePiece::from_raw(b"a\x80\xffz".to_vec()));
     assert_eq!((u.text().len_bytes(), u.text().len_chars()), (4, 4));
     assert_eq!(u.text().code_at(1), Some(0x80));
     assert_eq!(u.text().code_at(2), Some(0xFF));
@@ -696,7 +696,7 @@ fn raw_chunks_in_both_buffer_kinds_split_mixed_and_line_view() {
     // inside a raw chunk at a GNU position shifts markers cleanly and refuses
     // an interior (non-boundary) position.
     let mut b = Shown {
-        b: Buffer::new(&Piece::from_raw(b"a\x80\xffb".to_vec(), true), true),
+        b: Buffer::new(&BytePiece::from_raw(b"a\x80\xffb".to_vec()).into_raw_text()),
         p: Place::whole(0),
     };
     b.p = b.b.whole();
@@ -713,7 +713,8 @@ fn raw_chunks_in_both_buffer_kinds_split_mixed_and_line_view() {
     assert_eq!(b.text().code_at(4), Some(0x3F_FFFF));
 
     // Mixed UTF-8 + raw input exposed by kind through Buffer::text.
-    let mixed: Buffer<V> = Buffer::new(&Piece::from_bytes(b"ok \xc3\xa9\xff!".to_vec(), true), true);
+    let mixed: Buffer<V> =
+        Buffer::new(&BytePiece::from_raw(b"ok \xc3\xa9\xff!".to_vec()).decode_utf8_mixed());
     let slices: Vec<_> = mixed
         .text()
         .chunks(0..mixed.text().len_bytes())
@@ -735,18 +736,28 @@ fn raw_chunks_in_both_buffer_kinds_split_mixed_and_line_view() {
     assert_eq!(mixed.text().bytes(0..8).as_ref(), b"ok \xc3\xa9\xc1\xbf!");
 }
 
-#[test]
-fn cross_mode_insert_lowers_payload_properties_as_gnu() {
-    use romacs_store::PropSet;
+/// The buffer's version, text, markers, overlays and place.
+type State = (u64, Vec<u8>, Option<usize>, Option<Range<usize>>, Place);
 
-    // Direction 1: unibyte 0xFF inserted after "x" in a multibyte buffer (RAW-01).
-    let mut mb = buffer("x");
-    mb.goto(1);
-    mb.ok(Op::Marker {
+fn state(b: &Shown) -> State {
+    let bytes = b.text().internal(0..b.text().len_bytes());
+    (
+        b.version(),
+        bytes,
+        b.markers().resolve(id(1)),
+        b.overlays().range(id(2)),
+        b.p,
+    )
+}
+
+/// A marker and the end of an overlay that an insertion at 1 would move.
+fn annotated(mut b: Shown) -> Shown {
+    b.goto(1);
+    b.ok(Op::Marker {
         id: id(1),
         at: Some((1, Bias::Right)),
     });
-    mb.ok(Op::Overlay {
+    b.ok(Op::Overlay {
         id: id(2),
         edit: OverlayEdit::Make {
             range: 0..1,
@@ -755,63 +766,43 @@ fn cross_mode_insert_lowers_payload_properties_as_gnu() {
             owner: 0,
         },
     });
-    let prop = PropSet::default().put(FACE, &V::N(7), &Typed::Face(FaceKey(7)));
-    let op = mb.b.insert_op(
-        Piece::octets(&[0xFF]),
-        Some(vec![(1, prop)]),
-        &mb.p,
-    );
-    let delta = mb.apply(op).expect("applies");
-    assert_eq!(delta.new_len, 2);
-    assert_eq!(mb.text().len_bytes(), 3);
-    assert_eq!(mb.p.point, 3);
-    assert_eq!(mb.p.zv, 3);
-    assert_eq!(mb.markers().resolve(id(1)), Some(3));
-    assert_eq!(mb.overlays().range(id(2)), Some(0..3));
-    assert_eq!(mb.props_at(1).face(), Some(FaceKey(7)));
-    // Consecutive insert at point succeeds at byte 3.
-    let op2 = mb.b.insert_op(Piece::plain("!"), None, &mb.p);
-    mb.ok(op2);
-    assert_eq!(mb.text().len_bytes(), 4);
-    assert_eq!(mb.text().code_at(1), Some(0x3F_FFFF));
-    assert_eq!(mb.text().code_at(3), Some(u32::from('!')));
+    b
+}
 
-    // Direction 2: multibyte "é日" inserted into a unibyte buffer becomes [0xE9, 0xE5].
-    let mut uni = unibyte(b"x");
-    uni.goto(1);
-    uni.ok(Op::Marker {
-        id: id(3),
-        at: Some((1, Bias::Right)),
-    });
-    uni.ok(Op::Overlay {
-        id: id(4),
-        edit: OverlayEdit::Make {
-            range: 0..1,
-            front_advance: false,
-            rear_advance: true,
-            owner: 0,
-        },
-    });
-    let p1 = PropSet::default().put(FACE, &V::N(1), &Typed::Face(FaceKey(1)));
-    let p2 = PropSet::default().put(FACE, &V::N(2), &Typed::Face(FaceKey(2)));
-    let op = uni.b.insert_op(
-        Piece::plain("é日"),
-        Some(vec![(2, p1), (3, p2)]),
-        &uni.p,
-    );
-    let delta = uni.apply(op).expect("applies");
-    assert_eq!(delta.new_len, 2);
-    assert_eq!(uni.text().len_bytes(), 3);
-    assert_eq!(uni.text().len_chars(), 3);
-    assert_eq!(uni.p.point, 3);
-    assert_eq!(uni.markers().resolve(id(3)), Some(3));
-    assert_eq!(uni.overlays().range(id(4)), Some(0..3));
-    assert_eq!(uni.text().internal(0..3), vec![b'x', 0xE9, 0xE5]);
-    assert_eq!(uni.props_at(1).face(), Some(FaceKey(1)));
-    assert_eq!(uni.props_at(2).face(), Some(FaceKey(2)));
-    let op2 = uni.b.insert_op(Piece::octets(b"!"), None, &uni.p);
-    uni.ok(op2);
-    assert_eq!(uni.text().internal(0..4), vec![b'x', 0xE9, 0xE5, b'!']);
+#[test]
+fn a_payload_of_the_other_mode_is_refused_and_changes_nothing() {
+    let octets = Piece::from(BytePiece::octets(b"\xc3\xa9"));
+    let text = Piece::from(TextPiece::plain("é"));
+    for (mut b, other) in [
+        (annotated(buffer("xyz")), octets),
+        (annotated(unibyte(b"xyz")), text),
+    ] {
+        let before = state(&b);
+        let insert = b.b.insert_op(other.clone(), None, &b.p);
+        assert_eq!(b.apply(insert).err(), Some(Error::Mode));
+        let overwrite = Op::Overwrite {
+            range: 1..3,
+            piece: other,
+        };
+        assert_eq!(b.apply(overwrite).err(), Some(Error::Mode));
+        assert_eq!(state(&b), before);
+        // ASCII and nothing at all are the same in both modes.
+        for same in [
+            Piece::from(TextPiece::plain("!")),
+            BytePiece::octets(b"!").into(),
+        ] {
+            let op = b.b.insert_op(same, None, &b.p);
+            b.ok(op);
+        }
+        for empty in [
+            Piece::from(TextPiece::default()),
+            BytePiece::default().into(),
+        ] {
+            let op = b.b.insert_op(empty, None, &b.p);
+            b.ok(op);
+        }
+        assert_eq!(b.text().internal(0..5), b"x!!yz");
+    }
 }
 
 #[test]
@@ -822,12 +813,12 @@ fn deleting_all_but_one_byte_releases_other_chunk_backings() {
     let raw_chunks: Vec<Vec<u8>> = (0..total_chunks)
         .map(|i| vec![u8::try_from(i & 0xFF).unwrap_or(0) | 0x80; chunk_size])
         .collect();
-    let piece = Piece::from_raw_chunks(raw_chunks, false);
+    let piece = BytePiece::from_raw_chunks(raw_chunks);
     let backings = piece.weak_backings();
     assert_eq!(backings.len(), total_chunks);
 
     let mut b = Shown {
-        b: Buffer::new(&Piece::octets(b""), false),
+        b: Buffer::unibyte(&BytePiece::octets(b"")),
         p: Place::whole(0),
     };
     let op = b.b.insert_op(piece, None, &b.p);

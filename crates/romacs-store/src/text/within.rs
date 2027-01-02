@@ -3,32 +3,31 @@
 //! and leave a node per insert behind (undo's reinsertions, one per line a
 //! filter deleted, cost about 40K instructions each that way).
 use super::seam::append_joined;
-use super::{Piece, PieceData, Text};
+use super::{PieceBody, PieceData, Text};
 use crate::chunk::{BLOCK_BYTES, Chunk, Encoding};
 use crate::tree::Tree;
 
 impl Text {
-    /// Insert at a checked character boundary. Prefer one path update,
+    /// Insert at a checked character boundary a piece that passed
+    /// [`Text::check_piece`]. Prefer one path update,
     /// falling back to a split and a join around the inserted piece.
-    pub(crate) fn insert(&mut self, at: usize, piece: &Piece) {
+    pub(crate) fn insert(&mut self, at: usize, piece: &PieceBody) {
         if piece.is_empty() {
             return;
         }
-        let lower = piece.needs_lower(self.multibyte);
-        let flat = if lower { None } else { piece.flat() };
+        let flat = piece.flat();
         if let Some((bytes, enc)) = flat {
             let probe = at.saturating_sub(1);
-            if self.tree.grow_at(probe, &piece.summary, |chunk, local| chunk.try_insert(local + (at - probe), bytes, enc, &piece.summary)) {
+            if self.tree.grow_at(probe, piece.summary(), |chunk, local| chunk.try_insert(local + (at - probe), bytes, enc, piece.summary())) {
                 return;
             }
         }
         // Copy a small paste at its own size so later edits can extend it
         // without sharing the piece's backing.
         let mid = match flat {
-            Some((bytes, enc)) if bytes.len() <= BLOCK_BYTES && matches!(piece.data, PieceData::Chunks(_)) => {
-                Tree::from_items([Chunk::fresh(bytes, enc, &piece.summary, bytes.len())])
+            Some((bytes, enc)) if bytes.len() <= BLOCK_BYTES && matches!(piece.data(), PieceData::Chunks(_)) => {
+                Tree::from_items([Chunk::fresh(bytes, enc, piece.summary(), bytes.len())])
             }
-            _ if lower => piece.lower(self.multibyte).to_tree(),
             _ => piece.to_tree(),
         };
         let rest = self.tree.split_off(at);
@@ -37,10 +36,10 @@ impl Text {
     }
 }
 
-impl Piece {
+impl PieceBody {
     /// The piece's bytes when they lie in one place with no block table.
     fn flat(&self) -> Option<(&[u8], Encoding)> {
-        match &self.data {
+        match self.data() {
             PieceData::Inline { buf, len, enc } => Some((&buf[..usize::from(*len)], *enc)),
             PieceData::Chunks(chunks) => match &**chunks {
                 [chunk] => chunk.unindexed_bytes().map(|bytes| (bytes, chunk.enc)),
@@ -53,7 +52,7 @@ impl Piece {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::CHUNK_BYTES;
+    use crate::{BytePiece, CHUNK_BYTES, Piece, TextPiece};
 
     fn lines(n: usize) -> Vec<u8> {
         (0..n).flat_map(|i| format!("line {i} {}\n", "x".repeat(i % 37)).into_bytes()).collect()
@@ -65,7 +64,7 @@ mod tests {
     #[test]
     fn undo_reinsertions_land_in_their_chunks() {
         let whole = lines(20_000);
-        let mut text = Text::new(&Piece::from_bytes(whole.clone(), true), true);
+        let mut text = Text::new(&BytePiece::from_raw(whole.clone()).decode_utf8_mixed());
         let mut gone = Vec::new();
         let mut at = 0;
         while let Some(nl) = whole[at..].iter().position(|&b| b == b'\n') {
@@ -92,11 +91,11 @@ mod tests {
     /// into that small chunk, and no snapshot changes.
     #[test]
     fn keys_under_held_snapshots_copy_a_small_chunk() {
-        let mut text = Text::new(&Piece::from_bytes(vec![b'a'; CHUNK_BYTES], true), true);
+        let mut text = Text::new(&BytePiece::from_raw(vec![b'a'; CHUNK_BYTES]).decode_utf8_mixed());
         let mut held = Vec::new();
         for i in 0..100 {
             held.push(text.clone());
-            text.insert(100 + i, &Piece::internal(b"k").expect("held"));
+            text.insert(100 + i, &TextPiece::internal(b"k").expect("held"));
         }
         assert_eq!(text.tree.count(), 2, "one split, the keys joined to the piece before them");
         assert_eq!(&text.bytes(98..202)[..], [&b"aa"[..], &[b'k'; 100], b"aa"].concat().as_slice());
@@ -105,14 +104,14 @@ mod tests {
 
     #[test]
     fn multibyte_and_raw_inserts_keep_their_metrics() {
-        let mut text = Text::new(&Piece::internal("aé\nb".as_bytes()).expect("held"), true);
-        text.insert(1, &Piece::internal("ü\n".as_bytes()).expect("held"));
+        let mut text = Text::new(&TextPiece::internal("aé\nb".as_bytes()).expect("held"));
+        text.insert(1, &TextPiece::internal("ü\n".as_bytes()).expect("held"));
         assert_eq!(text.bytes(0..text.len_bytes()), "aü\né\nb".as_bytes());
         assert_eq!((text.len_chars(), text.tree.summary().newlines), (6, 2));
         assert_eq!((text.char_of_byte(3), text.byte_of_char(4)), (2, 6));
-        let mut raw = Text::new(&Piece::raw_multibyte(b"ab\xff"), true);
-        raw.insert(1, &Piece::raw_multibyte(b"\xfe"));
+        let mut raw = Text::new(&BytePiece::octets(b"ab\xff").into_raw_text());
+        raw.insert(1, &BytePiece::octets(b"\xfe").into_raw_text());
         assert_eq!((raw.len_chars(), raw.len_bytes()), (4, 6));
-        assert_eq!(raw.code_at(1), Text::new(&Piece::raw_multibyte(b"\xfe"), true).code_at(0));
+        assert_eq!(raw.code_at(1), Text::new(&BytePiece::octets(b"\xfe").into_raw_text()).code_at(0));
     }
 }

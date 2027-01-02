@@ -9,7 +9,7 @@ use crate::ops::{Insert, Op};
 use crate::overlays::{OverlayId, Overlays};
 use crate::props::{self, Key, PropSet, Value};
 use crate::runs::Runs;
-use crate::text::{Piece, Text};
+use crate::text::{BytePiece, Piece, Text, TextPiece};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -47,6 +47,9 @@ pub enum Error {
     Narrowed,
     /// An edit that would make the text this long, past `MAX_LEN`.
     TooLong(usize),
+    /// Non-ASCII text for a unibyte buffer, or octets above 127 for a
+    /// multibyte one: the caller converts them first.
+    Mode,
 }
 
 /// One Lisp buffer's place in a text: point and narrowing, plain byte
@@ -89,11 +92,17 @@ pub struct Buffer<V> {
 }
 
 impl<V: Value> Buffer<V> {
-    /// A text holding PIECE, unmodified. PIECE is at most `MAX_LEN` bytes:
-    /// the VM refuses a longer file before it makes one.
+    /// A multibyte text holding PIECE, unmodified. PIECE is at most `MAX_LEN`
+    /// bytes: the VM refuses a longer file before it makes one.
     #[must_use]
-    pub fn new(piece: &Piece, multibyte: bool) -> Self {
-        Self::from_text(Text::new(piece, multibyte))
+    pub fn new(piece: &TextPiece) -> Self {
+        Self::from_text(Text::new(piece))
+    }
+
+    /// As in [`Self::new`], a unibyte text.
+    #[must_use]
+    pub fn unibyte(piece: &BytePiece) -> Self {
+        Self::from_text(Text::unibyte(piece))
     }
 
     /// An unmodified buffer of TEXT, at most [`MAX_LEN`] bytes.
@@ -302,31 +311,19 @@ impl<V: Value> Buffer<V> {
     #[must_use]
     pub fn insert_op(
         &self,
-        piece: Piece,
+        piece: impl Into<Piece>,
         props: Option<Vec<(usize, PropSet<V>)>>,
         place: &Place,
     ) -> Op<V> {
-        let at = place.point;
+        let (at, piece) = (place.point, piece.into());
         let props = props.unwrap_or_else(|| vec![(piece.len(), PropSet::default())]);
-        let mut op = Op::Insert(Insert {
+        Op::Insert(Insert {
             at,
             piece,
             props: props.into(),
             before_markers: false,
             moves_point: true,
-        });
-        self.lower_op(&mut op);
-        op
-    }
-
-    /// Lower an insertion op's payload and property boundaries once to this
-    /// buffer's multibyte mode before applying it.
-    pub(crate) fn lower_op(&self, op: &mut Op<V>) {
-        match op {
-            Op::Insert(ins) => crate::text::lower_insert(ins, self.text.is_multibyte()),
-            Op::Overwrite { piece, .. } => crate::text::lower_piece(piece, self.text.is_multibyte()),
-            _ => {}
-        }
+        })
     }
 
     /// A text LEN bytes long may be held.
@@ -389,16 +386,15 @@ impl<V: Value> Buffer<V> {
     /// it changed.
     ///
     /// # Errors
-    /// An op naming positions or ids the text does not hold, or an edit
-    /// outside PLACE's narrowing; nothing changes then.
-    pub fn apply(&mut self, mut op: Op<V>, place: &mut Place) -> Result<Delta<V>, Error> {
+    /// An op naming positions or ids the text does not hold, a payload of the
+    /// other mode, or an edit outside PLACE's narrowing; nothing changes then.
+    pub fn apply(&mut self, op: Op<V>, place: &mut Place) -> Result<Delta<V>, Error> {
         if let Op::SetMultibyte(how) = &op
             && how.multibyte() == self.text.is_multibyte()
         {
             return Ok(Delta::none());
         }
-        self.lower_op(&mut op);
-        let delta = self.apply_op(&op, place)?;
+        let delta = self.apply_op(op, place)?;
         self.version += 1;
         Ok(delta)
     }
@@ -416,7 +412,7 @@ fn parked(place: &Place) -> [(usize, Bias); 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::{Buffer, Error, MAX_LEN, Op, Piece, TEST_MAX_LEN};
+    use super::{Buffer, Error, MAX_LEN, Op, TEST_MAX_LEN, TextPiece};
     use crate::props::{self, Key, PropSet, Typed, tests::V};
     use crate::runs::Dir::{Backward, Forward};
 
@@ -424,10 +420,10 @@ mod tests {
     #[test]
     fn an_insertion_past_the_limit_is_refused_and_changes_nothing() {
         TEST_MAX_LEN.with(|l| l.set(64));
-        let mut buf: Buffer<V> = Buffer::new(&Piece::plain(&"a".repeat(60)), true);
+        let mut buf: Buffer<V> = Buffer::new(&TextPiece::plain(&"a".repeat(60)));
         let mut place = buf.whole();
         buf.goto(&mut place, 30).expect("inside");
-        let insert = |buf: &Buffer<V>, place: &_, len: usize| -> Op<V> { buf.insert_op(Piece::plain(&"b".repeat(len)), None, place) };
+        let insert = |buf: &Buffer<V>, place: &_, len: usize| -> Op<V> { buf.insert_op(TextPiece::plain(&"b".repeat(len)), None, place) };
         let (op, before) = (insert(&buf, &place, 5), place);
         assert_eq!(buf.apply(op, &mut place).err(), Some(Error::TooLong(65)));
         assert_eq!((buf.text().internal(0..60), buf.version(), place), (vec![b'a'; 60], 0, before));
@@ -439,7 +435,7 @@ mod tests {
 
     #[test]
     fn key_mask_skips_unrelated_runs_and_direct_edits_track_changes() {
-        let mut buf: Buffer<V> = Buffer::new(&Piece::plain(&"a".repeat(20_000)), true);
+        let mut buf: Buffer<V> = Buffer::new(&TextPiece::plain(&"a".repeat(20_000)));
         assert!(buf.props_is_empty());
         let face = Key(2);
         let syntax = Key(4);
@@ -488,7 +484,7 @@ mod tests {
         // unrelated face runs grow across three orders of magnitude.
         for &n_faces in &[100usize, 1_000, 10_000, 40_000] {
             let len = n_faces * 2;
-            let mut buf: Buffer<V> = Buffer::new(&Piece::plain(&"a".repeat(len)), true);
+            let mut buf: Buffer<V> = Buffer::new(&TextPiece::plain(&"a".repeat(len)));
             assert!(buf.put_props(0..len, &[(fontified, t.clone(), Typed::None)]));
             for i in 0..n_faces {
                 assert!(buf.put_props(i * 2..i * 2 + 1, &[(face, V::N(u32::try_from(i % 7).unwrap()), Typed::None)]));
@@ -532,7 +528,7 @@ mod tests {
             .find(|&k| props::key_bit(k) == bit)
             .expect("colliding upper key");
 
-        let mut buf: Buffer<V> = Buffer::new(&Piece::plain(&"x".repeat(200)), true);
+        let mut buf: Buffer<V> = Buffer::new(&TextPiece::plain(&"x".repeat(200)));
         assert!(buf.put_props(0..200, &[(k1, V::N(1), Typed::None)]));
         assert!(buf.put_props(50..100, &[(k2, V::N(2), Typed::None)]));
         assert!(buf.put_props(120..140, &[(k1, V::N(3), Typed::None)]));
@@ -564,7 +560,7 @@ mod tests {
         let face = Key(2);
         let fontified = Key(6);
         let len = 4_000usize;
-        let mut buf: Buffer<V> = Buffer::new(&Piece::plain(&"a".repeat(len)), true);
+        let mut buf: Buffer<V> = Buffer::new(&TextPiece::plain(&"a".repeat(len)));
         assert!(buf.put_props(0..len, &[(fontified, V::N(1), Typed::None)]));
         let mut snap_at_half = None;
         for i in 0..500 {
@@ -592,7 +588,7 @@ mod tests {
     #[test]
     fn right_edge_keeps_each_plist_order_s3b04() {
         let (p, q) = (Key(10), Key(11));
-        let mut buf: Buffer<V> = Buffer::new(&Piece::plain("abcd"), true);
+        let mut buf: Buffer<V> = Buffer::new(&TextPiece::plain("abcd"));
         let left = PropSet::from_pairs(&[(p, V::N(1), Typed::None), (q, V::N(2), Typed::None)]);
         let right = PropSet::from_pairs(&[(q, V::N(2), Typed::None), (p, V::N(3), Typed::None)]);
         assert!(buf.set_prop_set(0..2, left));

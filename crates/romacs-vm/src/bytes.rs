@@ -1,6 +1,6 @@
 //! Binary edge storage is not text and never validates or decodes UTF-8.
 use crate::{Result, Value, annotations::AnnotatedBuffer, coordinates::{ByteOffset, CharOffset}, text::StoreBuf};
-use romacs_store::Piece;
+use romacs_store::BytePiece;
 use std::{borrow::Cow, ops::{Deref, DerefMut, Range}};
 /// What a buffer's kill may skip: the walks over the places that never
 /// held it. Each flag is sticky, never cleared, a conservative choice: a
@@ -221,9 +221,9 @@ impl ByteBuffer {
     }
     /// Overwrite R in place with REPLACEMENT of the same byte length: no marker moves.
     pub(crate) fn overwrite(&mut self, r: Range<ByteOffset>, replacement: &[u8]) -> Result<()> {
-        self.overwrite_piece(r, Piece::octets(replacement))
+        self.overwrite_piece(r, BytePiece::octets(replacement))
     }
-    pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: Piece) -> Result<()> {
+    pub(crate) fn overwrite_piece(&mut self, r: Range<ByteOffset>, piece: BytePiece) -> Result<()> {
         if r.start > r.end || r.end.0 > self.len_bytes() {
             return Err("index out of range".into());
         }
@@ -235,11 +235,11 @@ impl ByteBuffer {
             return Ok(());
         }
         let old = r.start.0..r.end.0;
-        self.own.body.overwrite_piece(r, piece)?;
+        self.own.body.overwrite_piece(r, piece.into())?;
         self.edited(&old, len)
     }
     /// PIECE becomes the empty buffer's text, every marker staying at BEG.
-    pub(crate) fn fill_piece(&mut self, piece: Piece) -> Result<()> {
+    pub(crate) fn fill_piece(&mut self, piece: BytePiece) -> Result<()> {
         debug_assert!(self.is_empty());
         let len = piece.len();
         let pinned_right: Vec<romacs_store::AnchorId> = if self.store().markers().is_empty() {
@@ -261,16 +261,21 @@ impl ByteBuffer {
         self.edited(&(0..0), len)
     }
     /// Empty this unibyte buffer without recording a modification and return
-    /// its text as a zero-copy [`Piece`]. Its markers and overlays, which
+    /// its text as a zero-copy [`BytePiece`]. Its markers and overlays, which
     /// none of this evaporates, go to BEG.
-    pub(crate) fn take_piece_unmodified(&mut self) -> Result<Piece> {
+    pub(crate) fn take_piece_unmodified(&mut self) -> Result<BytePiece> {
         let len = self.len_bytes();
-        // First, as it can fail, and by the bytes it still mirrors.
+        let piece = self
+            .store_text()
+            .to_piece()
+            .into_bytes()
+            .map_err(|e| crate::text::edit_error(&e))?;
+        // Before the text changes, as it can fail, and by the bytes it still mirrors.
         if let Some(mirror) = &mut self.mirror {
             mirror.replace(&(0..len), &[])?;
         }
-        let piece = self.store_text().to_piece();
-        self.own.replace_octets(0..len, Piece::octets(&[]), false)?;
+        self.own
+            .replace_octets(0..len, BytePiece::octets(&[]), false)?;
         self.point = ByteOffset(0);
         self.restriction = ByteOffset(0)..ByteOffset(0);
         self.had_intervals = false;
@@ -280,7 +285,7 @@ impl ByteBuffer {
     /// BYTES become the empty buffer's text, every marker staying at BEG.
     #[cfg(test)]
     pub(crate) fn fill(&mut self, bytes: &[u8]) -> Result<()> {
-        self.fill_piece(Piece::octets(bytes))
+        self.fill_piece(BytePiece::octets(bytes))
     }
     /// `make_buffer_string_both` with properties for R: its bytes, as a
     /// unibyte string holding R's text properties when it has any.
@@ -308,8 +313,16 @@ impl ByteBuffer {
         ByteBuffer { own, held: None, mirror: None }
     }
     /// A unibyte buffer holding BYTES, with STATE and `PER_BUFFER`.
-    pub(crate) fn from_bytes(state: BufferState, per_buffer: crate::forwarded::PerBuffer, bytes: &[u8]) -> Self {
-        Self::from_store(state, per_buffer, StoreBuf::new(&Piece::octets(bytes), false))
+    pub(crate) fn from_bytes(
+        state: BufferState,
+        per_buffer: crate::forwarded::PerBuffer,
+        bytes: &[u8],
+    ) -> Self {
+        Self::from_store(
+            state,
+            per_buffer,
+            StoreBuf::unibyte(&BytePiece::octets(bytes)),
+        )
     }
     /// An empty buffer's storage, with STATE.
     pub(crate) fn empty(state: BufferState, per_buffer: crate::forwarded::PerBuffer) -> Self {
@@ -338,17 +351,23 @@ impl ByteBuffer {
         inserted: &[u8],
         before_markers: bool,
     ) -> Result<Vec<romacs_store::overlays::OverlayId>> {
-        self.replace_piece_emptied(r, Piece::octets(inserted), before_markers)
+        self.replace_piece_emptied(r, BytePiece::octets(inserted), before_markers)
     }
-    /// Replace R with PIECE (unibyte); with `BEFORE_MARKERS` an insertion leaves
+    /// Replace R with PIECE; with `BEFORE_MARKERS` an insertion leaves
     /// every marker at it after the new bytes.
-    pub(crate) fn replace_piece(&mut self, r: Range<ByteOffset>, piece: Piece, before_markers: bool) -> Result<()> {
-        self.replace_piece_emptied(r, piece, before_markers).map(drop)
+    pub(crate) fn replace_piece(
+        &mut self,
+        r: Range<ByteOffset>,
+        piece: BytePiece,
+        before_markers: bool,
+    ) -> Result<()> {
+        self.replace_piece_emptied(r, piece, before_markers)
+            .map(drop)
     }
     fn replace_piece_emptied(
         &mut self,
         r: Range<ByteOffset>,
-        piece: Piece,
+        piece: BytePiece,
         before_markers: bool,
     ) -> Result<Vec<romacs_store::overlays::OverlayId>> {
         let inserted_len = piece.len();
@@ -449,5 +468,18 @@ mod tests {
             }
             assert_eq!(b.all_bytes().as_ref(), b"\x80\x00zz\x01ef");
         }
+    }
+
+    /// A replacement is two store ops, so its text is refused before the first.
+    #[test]
+    fn text_the_bytes_cannot_hold_deletes_nothing() {
+        let mut b = ByteBuffer::from_bytes(BufferState::default(), PerBuffer::default(), b"abc");
+        let text = romacs_store::TextPiece::plain("é");
+        assert!(
+            b.own
+                .replace_piece_with_bias(ByteOffset(0)..ByteOffset(2), text, false)
+                .is_err()
+        );
+        assert_eq!(b.all_bytes().as_ref(), b"abc");
     }
 }

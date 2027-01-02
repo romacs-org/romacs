@@ -10,12 +10,13 @@ mod piece;
 mod remove;
 mod seam;
 mod stream;
+mod typed;
 mod within;
 
-pub use piece::Piece;
-pub(crate) use piece::{PieceData, lower_insert, lower_piece};
+pub(crate) use piece::{PieceBody, PieceData};
 use stream::clip_chunk;
 pub use stream::{Chars, ChunksFrom, Cursor};
+pub use typed::{BytePiece, Piece, TextPiece};
 
 use crate::buffer::Error;
 use crate::chunk::{Chunk, Slice, TextSummary};
@@ -49,21 +50,16 @@ impl Default for Text {
 }
 
 impl Text {
-    /// A text of PIECE, lowered to MULTIBYTE when needed.
+    /// A multibyte text of PIECE.
     #[must_use]
-    pub fn new(piece: &Piece, multibyte: bool) -> Self {
-        let tree = if piece.needs_lower(multibyte) {
-            piece.lower(multibyte).to_tree()
-        } else {
-            piece.to_tree()
-        };
-        Self { tree, multibyte }
+    pub fn new(piece: &TextPiece) -> Self {
+        Self::from_tree(piece.to_tree(), true)
     }
 
-    /// Append PIECE without coalescing its first chunk with the last one here.
-    /// The caller bounds the complete text as for [`Self::new`].
-    pub fn append_piece(&mut self, piece: &Piece) {
-        self.tree.append(Self::new(piece, self.multibyte).tree);
+    /// A unibyte text of PIECE.
+    #[must_use]
+    pub fn unibyte(piece: &BytePiece) -> Self {
+        Self::from_tree(piece.to_tree(), false)
     }
 
     pub(crate) fn from_tree(tree: Tree<Chunk>, multibyte: bool) -> Self {
@@ -357,7 +353,7 @@ impl Text {
     pub fn piece(&self, range: Range<usize>) -> Result<Piece, Error> {
         self.check_range(&range)?;
         if range.is_empty() {
-            return Ok(Piece::empty(self.multibyte));
+            return Ok(Piece::from_chunks(Vec::new(), self.multibyte));
         }
         let out = self
             .range_chunks(range.start, range.end)
@@ -435,7 +431,7 @@ mod tests {
     fn non_printable_chunks_skip_ascii_gaps_and_clip_edges() {
         let pad = "a".repeat(12 * CHUNK_BYTES);
         let source = format!("xxλ{pad}\t{pad}βzz");
-        let text = Text::new(&Piece::plain(&source), true);
+        let text = Text::new(&TextPiece::plain(&source));
         let end = source.len() - 2;
         let mut next = 2;
         let mut skipped = 0;
@@ -454,15 +450,15 @@ mod tests {
     fn printable_ascii_matches_internal_bytes_even_inside_characters() {
         for text in [
             Text::default(),
-            Text::new(&Piece::plain("\0 ~\t\r\n\x7fα🦀!"), true),
-            Text::new(&Piece::octets(b"a\x80 ~\xffb"), false),
-            Text::new(&Piece::raw_multibyte(b"a\x80 ~\xffb"), true),
-            Text::new(&Piece::internal(b"a\xed\xa0\x80 ~").expect("surrogate"), true),
+            Text::new(&TextPiece::plain("\0 ~\t\r\n\x7fα🦀!")),
+            Text::unibyte(&BytePiece::octets(b"a\x80 ~\xffb")),
+            Text::new(&BytePiece::octets(b"a\x80 ~\xffb").into_raw_text()),
+            Text::new(&TextPiece::internal(b"a\xed\xa0\x80 ~").expect("surrogate")),
         ] {
             check_printable(&text, &(0..=text.len_bytes()).collect::<Vec<_>>());
         }
         let octets: Vec<u8> = (0..=255).collect();
-        let text = Text::new(&Piece::octets(&octets), false);
+        let text = Text::unibyte(&BytePiece::octets(&octets));
         for byte in 0..=255 {
             assert_eq!(text.printable_ascii(byte..byte + 1), (32..=126).contains(&byte));
         }
@@ -475,7 +471,7 @@ mod tests {
         let mut bytes = vec![b' '; CHUNK_BYTES];
         bytes[31] = 0xfe;
         bytes[CHUNK_BYTES - 15] = 0xff;
-        let mut text = Text::new(&Piece::from_raw(bytes, true), true);
+        let mut text = Text::new(&BytePiece::from_raw(bytes).into_raw_text());
         let cut = text.byte_of_char(CHUNK_BYTES - 15);
         let points = [31, 32, 33, cut, cut + 1, cut + 2, text.len_bytes()];
         check_printable(&text, &points);
@@ -489,11 +485,11 @@ mod tests {
     fn printable_blocks_keep_exact_coordinates_across_a_wide_insertion() {
         let n = 2 * CHUNK_BYTES + 1;
         let s = "~".repeat(n);
-        for piece in [Piece::plain(&s), Piece::from_raw(s.as_bytes().to_vec(), true)] {
-            let old = Text::new(&piece, true);
+        for piece in [TextPiece::plain(&s), BytePiece::from_raw(s.as_bytes().to_vec()).into_raw_text()] {
+            let old = Text::new(&piece);
             for cut in [511, 512, 513, CHUNK_BYTES - 1, CHUNK_BYTES, CHUNK_BYTES + 1] {
                 let mut next = old.clone();
-                next.insert(cut, &Piece::plain("β\n"));
+                next.insert(cut, &TextPiece::plain("β\n"));
                 assert_eq!(next.len_chars(), n + 2);
                 assert_eq!(next.len_bytes(), n + 3);
                 assert_eq!(next.byte_of_line(1), cut + 3);
@@ -518,12 +514,12 @@ mod tests {
     fn printable_line_survives_splits_joins_and_undo() {
         let prefix = "α\t\n";
         let line = " ~".repeat(2 * CHUNK_BYTES + 19);
-        let mut text = Text::new(&Piece::plain(&format!("{prefix}{line}\n\rβ")), true);
+        let mut text = Text::new(&TextPiece::plain(&format!("{prefix}{line}\n\rβ")));
         let (start, end) = (prefix.len(), prefix.len() + line.len());
         let cut = CHUNK_BYTES + 37;
         let original = text.clone();
-        text.insert(cut, &Piece::plain("\t"));
-        text.insert(cut + 1, &Piece::plain("~"));
+        text.insert(cut, &TextPiece::plain("\t"));
+        text.insert(cut + 1, &TextPiece::plain("~"));
         let edited = text.clone();
         let tab = text.remove(cut..cut + 1, true).expect("kept");
         assert!(text.printable_ascii(start..end + 1));
@@ -541,7 +537,7 @@ mod tests {
         let mut bytes = b"ab\n".to_vec();
         bytes.extend(internal::encode(0x3F_FF80).expect("raw"));
         bytes.extend("é\nz".as_bytes());
-        let text = Text::new(&Piece::internal(&bytes).expect("held"), true);
+        let text = Text::new(&TextPiece::internal(&bytes).expect("held"));
         assert_eq!(text.len_bytes(), bytes.len());
         assert_eq!(text.len_chars(), 7);
         assert_eq!(text.code_at(3), Some(0x3F_FF80));
@@ -576,15 +572,15 @@ mod tests {
     #[test]
     fn small_sequential_inserts_fill_a_chunk() {
         let line = b"int x = f(a, \"b;\"); /* c; */ y = 2;\n";
-        let mut text = Text::new(&Piece::from_bytes(line.to_vec(), true), true);
+        let mut text = Text::new(&BytePiece::from_raw(line.to_vec()).decode_utf8_mixed());
         let mut copy = None;
         for n in 1..10_000 {
-            text.insert(text.len_bytes(), &Piece::from_bytes(line.to_vec(), true));
+            text.insert(text.len_bytes(), &BytePiece::from_raw(line.to_vec()).decode_utf8_mixed());
             if n == 5_000 { copy = Some(text.clone()); }
         }
         let whole = line.repeat(10_000);
         assert_eq!(text.bytes(0..text.len_bytes()).as_ref(), whole.as_slice());
-        let one = Text::new(&Piece::from_bytes(whole.clone(), true), true);
+        let one = Text::new(&BytePiece::from_raw(whole.clone()).decode_utf8_mixed());
         let metrics = |t: &Text| (t.tree.summary().bytes, t.tree.summary().chars, t.tree.summary().newlines);
         assert_eq!(metrics(&text), metrics(&one));
         assert!(text.tree.items().count() <= whole.len() / CHUNK_BYTES + 2, "{} chunks", text.tree.items().count());
@@ -594,8 +590,8 @@ mod tests {
 
     #[test]
     fn edits_keep_raw_bytes_in_place() {
-        let mut text = Text::new(&Piece::plain("hello"), true);
-        text.insert(2, &Piece::raw_multibyte(b"\xff"));
+        let mut text = Text::new(&TextPiece::plain("hello"));
+        text.insert(2, &BytePiece::octets(b"\xff").into_raw_text());
         assert_eq!(text.code_at(2), Some(0x3F_FFFF));
         assert_eq!(text.code_at(4), Some(u32::from('l')));
         assert_eq!(text.contiguous(0..text.len_bytes()), Ok(None));
@@ -613,14 +609,14 @@ mod tests {
 
     #[test]
     fn partial_byte_reads_clip_and_checked_reads_refuse_mid_char() {
-        let single = Text::new(&Piece::raw_multibyte(&[0xFF]), true);
+        let single = Text::new(&BytePiece::octets(&[0xFF]).into_raw_text());
         assert_eq!(single.piece(0..1), Err(Error::Range(0..1)));
         assert_eq!(single.bytes(0..1).as_ref(), &[0xC1]);
         assert_eq!(single.bytes(1..2).as_ref(), &[0xBF]);
         assert_eq!(single.bytes(1..1).as_ref(), &[]);
         assert_eq!(single.chunks(0..1).err(), Some(Error::Range(0..1)));
 
-        let mixed = Text::new(&Piece::from_bytes(b"\xc3\xa9\xff".to_vec(), true), true);
+        let mixed = Text::new(&BytePiece::from_raw(b"\xc3\xa9\xff".to_vec()).decode_utf8_mixed());
         assert_eq!(mixed.bytes(2..3).as_ref(), &[0xC1]);
         assert_eq!(mixed.bytes(3..4).as_ref(), &[0xBF]);
         assert_eq!(mixed.internal(1..3), vec![0xA9, 0xC1]);
@@ -638,8 +634,8 @@ mod tests {
         let mut b = vec![0xFE, b'c', 0x81, b'd'];
         a.resize(CHUNK_BYTES, 0x90);
         b.resize(64, b'z');
-        let piece = Piece::from_raw_chunks([a, b], true);
-        let text = Text::new(&piece, true);
+        let piece = BytePiece::from_raw_chunks([a, b]).into_raw_text();
+        let text = Text::new(&piece);
         let expected: Vec<u32> = text.chars(0..text.len_bytes()).expect("valid").collect();
         let mut cursor = text.cursor();
         let mut forward = Vec::with_capacity(expected.len());
@@ -670,7 +666,7 @@ mod tests {
         let mut c2 = vec![b'c'; 64];
         c2[12] = b'\n';
         c2[50] = b'\n';
-        let text = Text::new(&Piece::from_bytes_chunks([c0, c1, c2], true), true);
+        let text = Text::new(&BytePiece::from_raw_chunks([c0, c1, c2]).decode_utf8_mixed());
         let nl0 = 10;
         let nl1 = CHUNK_BYTES - 5;
         let nl2 = 2 * CHUNK_BYTES + 12;
@@ -694,7 +690,7 @@ mod tests {
         assert_eq!(text.newline_before(nl1, 0), Some(nl0));
         assert_eq!(text.newline_before(nl0, 0), None);
 
-        let raw = Text::new(&Piece::from_raw_chunks([vec![0x80, b'\n', 0xFF, b'\n', b'x']], true), true);
+        let raw = Text::new(&BytePiece::from_raw_chunks([vec![0x80, b'\n', 0xFF, b'\n', b'x']]).into_raw_text());
         assert_eq!(raw.newline_after(0, raw.len_bytes()), Some(2));
         assert_eq!(raw.newline_after(3, raw.len_bytes()), Some(5));
         assert_eq!(raw.newline_before(raw.len_bytes(), 0), Some(5));
@@ -711,12 +707,12 @@ mod tests {
             let b = (s >> 24) as u8;
             raw.push(if b == b'\n' { 0x0b } else { b });
         }
-        let mut text = Text::new(&Piece::from_raw(raw.clone(), true), true);
+        let mut text = Text::new(&BytePiece::from_raw(raw.clone()).into_raw_text());
         // Force unaligned split inside chunk 0 so block_base/block_origin are exercised.
         let cut_a = text.byte_of_char(700);
         let cut_b = text.byte_of_char(1_234);
         text.remove(cut_a..cut_b, false);
-        text.insert(cut_a, &Piece::from_raw(vec![0x81, b'x', 0xFF], true));
+        text.insert(cut_a, &BytePiece::from_raw(vec![0x81, b'x', 0xFF]).into_raw_text());
         let expected_codes: Vec<u32> = text.chars(0..text.len_bytes()).expect("chars").collect();
 
         let mut cur = crate::ReadCursor::default();
@@ -756,7 +752,7 @@ mod tests {
         for i in 0..3_000 {
             writeln!(s, "line-{i:04}-αβγ-text").unwrap();
         }
-        let text = Text::new(&Piece::plain(&s), true);
+        let text = Text::new(&TextPiece::plain(&s));
         let len = text.len_bytes();
         assert!(text.chunks(0..len).unwrap().count() >= 3);
         let mut cur = text.cursor();
@@ -770,14 +766,14 @@ mod tests {
             let end = if text.is_boundary(end) { end } else { text.byte_of_char(text.char_of_byte(end)) };
             assert_eq!(cur.chunks_in(at..end).collect::<Vec<_>>(), text.chunks(at..end).unwrap().collect::<Vec<_>>());
         }
-        let long = Text::new(&Piece::plain(&format!("{}\n{}", "a".repeat(10_000), "b".repeat(10_000))), true);
+        let long = Text::new(&TextPiece::plain(&format!("{}\n{}", "a".repeat(10_000), "b".repeat(10_000))));
         let mut lcur = long.cursor();
         assert_eq!((lcur.newline_after(0, long.len_bytes()), lcur.newline_before(long.len_bytes(), 0)), (Some(10_000), Some(10_000)));
     }
 
     #[test]
     fn repeated_paste_of_one_piece_stays_balanced() {
-        let piece = Piece::plain(&"x".repeat(513));
+        let piece = TextPiece::plain(&"x".repeat(513));
         let mut text = Text::default();
         for _ in 0..4_096 {
             let at = text.len_bytes();

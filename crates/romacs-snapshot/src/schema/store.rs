@@ -4,7 +4,10 @@ use super::{Schema, Settle, Walk};
 use crate::copy::{Copier, Partial, broken, next_field, unbox};
 use romacs_store::overlays::Overlays;
 use romacs_store::props::Prop;
-use romacs_store::{Buffer, Op, OverlayEdit, Piece, PropSet, ReadCursor, Runs, Slice, Text, Value};
+use romacs_store::{
+    Buffer, BytePiece, Op, OverlayEdit, Piece, PropSet, ReadCursor, Runs, Slice, Text, TextPiece,
+    Value,
+};
 use std::any::Any;
 
 impl<V: Value + Schema> Schema for Buffer<V> {
@@ -20,7 +23,7 @@ impl<V: Value + Schema> Schema for Buffer<V> {
         let text = self.text();
         let piece = rebuild(text.is_multibyte(), copy_chunks(text, 0));
         let props = (!self.props_is_empty()).then(|| self.props().copy(c));
-        finish(self, Text::new(&piece, text.is_multibyte()), props)
+        finish(self, Text::from(&piece), props)
     }
     fn weigh(&self, budget: &mut usize) {
         *budget = budget.saturating_sub(self.text().len_bytes() / 64 + self.props().count());
@@ -29,12 +32,16 @@ impl<V: Value + Schema> Schema for Buffer<V> {
         if p.fields.is_empty() {
             let text = self.text();
             let len = text.len_bytes();
-            let mut made = p.made.take().map_or_else(|| Text::new(&Piece::default(), text.is_multibyte()), unbox);
+            let mut made = p
+                .made
+                .take()
+                .map_or_else(|| Text::from(&rebuild(text.is_multibyte(), [])), unbox);
             // Each source slice ends on a character boundary. Reindex its
             // complete internal bytes here, before checking the deadline.
             for bytes in copy_chunks(text, p.at) {
                 p.at += bytes.len();
-                made.append_piece(&rebuild(text.is_multibyte(), [bytes]));
+                made.append_piece(&rebuild(text.is_multibyte(), [bytes]))
+                    .unwrap_or_else(|_| broken("store buffer changed its mode while copied"));
                 if p.at < len && c.spent() {
                     p.made = Some(Box::new(made));
                     return None;
@@ -58,17 +65,21 @@ fn copy_chunks(text: &Text, start: usize) -> impl Iterator<Item = Vec<u8>> {
     text.chunks(start..text.len_bytes())
         .unwrap_or_else(|_| broken("store buffer chunk boundary corrupted"))
         .map(move |(slice, _)| match slice {
-            Slice::Raw(bytes) if multibyte => Piece::raw_multibyte(bytes).to_internal().into_owned(),
+            Slice::Raw(bytes) if multibyte => BytePiece::octets(bytes)
+                .into_raw_text()
+                .to_internal()
+                .into_owned(),
             Slice::Raw(_) | Slice::Utf8(_) | Slice::Verbatim(_) => slice.as_bytes().to_vec(),
         })
 }
 
 fn rebuild(multibyte: bool, chunks: impl IntoIterator<Item = Vec<u8>>) -> Piece {
     if multibyte {
-        Piece::from_internal_chunks(chunks)
+        TextPiece::from_internal_chunks(chunks)
             .unwrap_or_else(|_| broken("store buffer held unrepresentable internal bytes"))
+            .into()
     } else {
-        Piece::from_raw_chunks(chunks, false)
+        BytePiece::from_raw_chunks(chunks).into()
     }
 }
 
@@ -187,8 +198,8 @@ mod tests {
     fn store_buffer_copy_and_copy_step_preserve_both_kinds() {
         let mut raw = vec![0x80u8, b'a', 0xFF];
         raw.extend_from_slice(&romacs_store::internal::encode(0x11_00_00).unwrap());
-        let mb = Buffer::<()>::new(&Piece::from_bytes(raw.clone(), true), true);
-        let ub = Buffer::new(&Piece::octets(&raw), false);
+        let mb = Buffer::<()>::new(&BytePiece::from_raw(raw.clone()).decode_utf8_mixed());
+        let ub = Buffer::unibyte(&BytePiece::octets(&raw));
         let a = AnchorId { origin: 0, serial: 1 };
         let b = AnchorId { origin: 0, serial: 2 };
         let id = AnchorId { origin: 0, serial: 3 };
@@ -241,7 +252,7 @@ mod tests {
 
     #[test]
     fn store_buffer_copy_preserves_properties() {
-        let mut buf = Buffer::new(&Piece::plain("abcdef"), true);
+        let mut buf = Buffer::new(&TextPiece::plain("abcdef"));
         let k1 = Key(2);
         let k2 = Key(40);
         assert!(buf.put_props(0..3, &[(k1, TestVal(11), Typed::None)]));
@@ -266,11 +277,15 @@ mod tests {
     fn store_buffer_steps_keep_chunk_seams_and_properties() {
         let chunks = vec![vec![b'a'; romacs_store::CHUNK_BYTES - 1], vec![b'b'], vec![0x80; 20000],
                           vec![b'c'; 17], vec![0xff; 37], vec![b'd'; 2]];
-        let raw = Piece::from_raw_chunks(chunks.clone(), false);
-        let mixed = Piece::from_bytes(chunks.concat(), true);
-        let utf8 = Piece::from_string("abλ😀".repeat(50000));
-        for (piece, multibyte) in [(raw, false), (mixed, true), (utf8, true)] {
-            let mut buf = Buffer::new(&piece, multibyte);
+        let raw = BytePiece::from_raw_chunks(chunks.clone());
+        let mixed = BytePiece::from_raw(chunks.concat()).decode_utf8_mixed();
+        let utf8 = TextPiece::from_string("abλ😀".repeat(50000));
+        for (piece, multibyte) in [
+            (Piece::from(raw), false),
+            (mixed.into(), true),
+            (utf8.into(), true),
+        ] {
+            let mut buf = Buffer::from_text(Text::from(&piece));
             let len = buf.text().len_bytes();
             assert!(buf.put_props(1..len, &[(Key(2), TestVal(11), Typed::None)]));
             let whole = buf.copy(&mut Copier::new());
