@@ -4586,17 +4586,14 @@ When SNIPPET is nil and `org-latex-remove-logfiles' non-nil,
 log files (as specified by `org-latex-logfiles-extensions') are deleted."
   (unless snippet
     (when org-latex-remove-logfiles
-      (let ((pattern (concat "\\`" (regexp-quote (file-name-base outfile))
-                             "\\(?:\\.[0-9]+\\)?\\."
-                             (regexp-opt org-latex-logfiles-extensions) "\\'")))
-        (dolist (file (directory-files (or (file-name-directory outfile) default-directory)
-                                       t pattern t))
-          (when (or (not (string-suffix-p ".log" file t))
-                    (and (file-regular-p file) (file-readable-p file)
-                         (with-temp-buffer
-                           (insert-file-contents-literally file nil 0 64)
-                           (looking-at-p "This is [[:alnum:]-]*TeX, Version "))))
-            (delete-file file)))))
+      (mapc #'delete-file
+            (directory-files
+             (or (file-name-directory outfile) default-directory)
+             t
+             (concat "\\`" (regexp-quote (file-name-base outfile))
+                     "\\(?:\\.[0-9]+\\)?\\."
+                     (regexp-opt org-latex-logfiles-extensions) "\\'")
+             t)))
     (let ((warnings (org-latex--collect-warnings log-buf)))
       (funcall
        (if warnings
