@@ -24,9 +24,57 @@ store is not read yet and this turn cannot wait for it."
             (list (romacs-agent--state-root)
                   "the sessions are still being read and a prompt or nested call cannot wait; use a full id or try again"))))
 
+(defun romacs-agent-row-id (row) "Session id of store ROW." (plist-get row :id))
+(defun romacs-agent-row-dir (row) "Session directory of store ROW." (plist-get row :dir))
+(defun romacs-agent-row-harness (row) "Harness name string of store ROW." (plist-get row :harness))
+(defun romacs-agent-row-provider (row) "Provider name of store ROW." (plist-get row :provider))
+(defun romacs-agent-row-model (row) "Model name of store ROW, or nil." (plist-get row :model))
+(defun romacs-agent-row-title (row) "Title of store ROW, or nil." (plist-get row :title))
+(defun romacs-agent-row-cwd (row) "Working directory of store ROW, or nil." (plist-get row :cwd))
+(defun romacs-agent-row-parent (row) "Delegating parent id of store ROW, or nil." (plist-get row :parent))
+(defun romacs-agent-row-state (row) "State name string of store ROW." (plist-get row :state))
+(defun romacs-agent-row-last-time (row) "Last activity timestamp of store ROW, or nil." (plist-get row :last-time))
+(defun romacs-agent-row-cost (row) "Recorded cost of store ROW, or nil." (plist-get row :cost))
+(defun romacs-agent-row-input-seq (row) "Last turn input seq of store ROW, or nil." (plist-get row :input-seq))
+(defun romacs-agent-row-done-seq (row) "Last completed turn seq of store ROW." (plist-get row :done-seq))
+(defun romacs-agent-row-seen-seq (row) "Last chat-seen seq of store ROW, or nil." (plist-get row :seen-seq))
+(defun romacs-agent-row-settled-seq (row) "Settled seq of store ROW, or nil." (plist-get row :settled-seq))
+(defun romacs-agent-row-effort (row) "Effort setting of store ROW, or nil." (plist-get row :effort))
+(defun romacs-agent-row-plan-p (row) "Non-nil when store ROW is in plan mode." (and (plist-get row :plan) t))
+(defun romacs-agent-row-permission-mode (row) "Permission mode of store ROW, or nil." (plist-get row :permission-mode))
+(defun romacs-agent-row-context-used (row) "Context tokens used in store ROW, or nil." (plist-get row :context-used))
+(defun romacs-agent-row-context-window (row) "Context window size of store ROW, or nil." (plist-get row :context-window))
+(defun romacs-agent-row-resume-time (row) "Scheduled resume timestamp of store ROW, or nil." (plist-get row :resume-time))
+(defun romacs-agent-row-failed-p (row) "Non-nil when store ROW reports failure." (and (plist-get row :failed) t))
+(defun romacs-agent-row-plan-offer (row) "Offered plan seq of store ROW, or nil." (plist-get row :plan-offer))
+(defun romacs-agent-row-config-dir (row) "Harness config directory of store ROW, or nil." (plist-get row :config-dir))
+(defun romacs-agent-row-harness-session (row) "Native harness session id of store ROW, or nil." (plist-get row :harness-session))
+(defun romacs-agent-row-imported-path (row) "Imported transcript path of store ROW, or nil." (plist-get row :imported-path))
+(defun romacs-agent-row-owed-p (row) "Non-nil when store ROW owes its parent an end." (and (plist-get row :owed) t))
+(defun romacs-agent-row-turns (row) "Host-counted turns of store ROW, or nil." (plist-get row :turns))
+(defun romacs-agent-row-created (row) "Creation timestamp of store ROW, or nil." (plist-get row :created))
+(defun romacs-agent-row-ended-at (row) "Last turn end timestamp of store ROW, or nil." (plist-get row :ended-at))
+(defun romacs-agent-row-status-seq (row) "Validated host status seq of store ROW, or nil." (plist-get row :status-seq))
+(defun romacs-agent-row-attention-p (row) "Non-nil when validated host status awaits attention." (and (plist-get row :attention) t))
+
+(defun romacs-agent-row-active-p (row)
+  "Whether store ROW reports active work or pending attention."
+  (and row
+       (or (member (romacs-agent-row-state row) '("starting" "running" "waiting-approval"))
+           (romacs-agent-row-attention-p row))))
+
 (defun romacs-agent-index-one (id)
   "Session ID's row (`romacs-agent-store--row-of'), or nil.  It never waits."
   (romacs--agent-rows-one (romacs-agent--state-root) id))
+
+(defun romacs-agent-index-dir-row (dir)
+  "Return the indexed row for session directory DIR under the state root."
+  (when dir
+    (let* ((clean (directory-file-name (expand-file-name dir)))
+           (row (romacs-agent-index-one (file-name-nondirectory clean)))
+           (row-dir (romacs-agent-row-dir row)))
+      (when (and row-dir (equal (directory-file-name (expand-file-name row-dir)) clean))
+        row))))
 
 (defun romacs-agent-link-check (id)
   "Report a known session ID without restoring it.  A miss is inconclusive."
@@ -36,7 +84,7 @@ store is not read yet and this turn cannot wait for it."
   "Return the recorded title of ID without opening its chat."
   (if-let* ((session (romacs-agent-loaded id)))
       (romacs-agent-title session)
-    (nth 5 (romacs-agent-index-one id))))
+    (romacs-agent-row-title (romacs-agent-index-one id))))
 
 (defvar romacs-agent-index-held nil
   "Bound non-nil, a window, a listing and a name are answered as the store
@@ -78,7 +126,10 @@ and `comparing' while its files are (`romacs-agent-index-compare')."
                   (ignore-error romacs-agent-store-unread (romacs-agent-index-compare))
                   nil))))
     (when (and page (not (plist-get page :stale)))
-      (let ((rows (mapcar (lambda (r) (list (car r) (nth 5 r) (nth 9 r))) (plist-get page :rows))))
+      (let ((rows (mapcar (lambda (r)
+                            (list (romacs-agent-row-id r) (romacs-agent-row-title r)
+                                  (romacs-agent-row-last-time r)))
+                          (plist-get page :rows))))
         (when (> (hash-table-count romacs-agent--sessions) 0)
           (maphash (lambda (id s) (push (list id (romacs-agent-title s) (romacs-agent-last-time s)) rows))
                    romacs-agent--sessions)

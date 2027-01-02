@@ -302,7 +302,7 @@ ANNOTATED)."
       (should (equal (mapcar (lambda (task) (gethash "taskId" task))
                              (gethash "tasks" (romacs-agent-task-summary-tests--call "romacs_task_list")))
                      (append '("a0000000-0000-4000-8000-00000000000a" "b0000000-0000-4000-8000-00000000000b")
-                             (mapcar #'car (romacs-agent-index-unloaded))))))))
+                             (mapcar #'romacs-agent-row-id (romacs-agent-index-unloaded))))))))
 
 ;;; A Claude rollback's conversation anew
 

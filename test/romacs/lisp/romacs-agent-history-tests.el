@@ -17,6 +17,7 @@
   (require 'romacs-agent-menu)
   (require 'romacs-agent-history))
 (require 'romacs-agent-test-stored)
+(require 'romacs-agent-test-ring)
 
 (defvar romacs-agent-t3-settings)
 
@@ -1751,3 +1752,115 @@ chat opens and it resumes with that."
             (should (= (length globs) 1))
             (should-not (string-search "*/*" (car globs)))))
       (delete-directory root t))))
+
+(ert-deftest romacs-agent-history-backend-selects-all-four-backends ()
+  "The shared history router selects sqlite, ring, journal, and transcript."
+  (let* ((dir (make-temp-file "romacs-history-backend-" t))
+         (journal (expand-file-name "journal.jsonl" dir))
+         (host (expand-file-name "host.json" dir))
+         (manifest (expand-file-name "manifest.json" dir))
+         (claude (romacs-agent--make :id "hb-claude" :harness 'claude :dir dir))
+         (agy (romacs-agent--make :id "hb-agy" :harness 'agy :dir dir)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-events-p) #'ignore))
+          ;; Default with no journal or SQLite routes to native transcript.
+          (should (eq (romacs-agent-history-backend claude) 'transcript))
+          ;; Live ring host wins over journal and SQLite.
+          (write-region "{\"ring\":true}\n" nil host nil 'silent)
+          (should (eq (romacs-agent-history-backend claude :live t) 'ring))
+          (should (eq (romacs-agent-history-backend claude :live nil) 'transcript))
+          (cl-letf (((symbol-function 'romacs-agent-events-p) (lambda (_) t)))
+            (should (eq (romacs-agent-history-backend claude :live nil) 'sqlite))
+            (should (eq (romacs-agent-history-backend claude :live t) 'ring))
+            (should (eq (romacs-agent-history-backend claude :live t :prefer-sqlite t) 'sqlite)))
+          ;; Whole journal starting at seq 1: journal by default, transcript when
+          ;; :whole-journal is nil on a paged harness, or after a switch to logs.
+          (write-region "{\"seq\":1,\"note\":{\"type\":\"run\"}}\n" nil journal nil 'silent)
+          (should (eq (romacs-agent-history-backend claude :live nil) 'journal))
+          (should (eq (romacs-agent-history-backend claude :live nil :whole-journal nil) 'transcript))
+          (should (eq (romacs-agent-history-backend agy :live nil :whole-journal nil) 'journal))
+          (let ((switched (romacs-agent--make :id "hb-sw" :harness 'claude :dir dir)))
+            (romacs-agent--set-segments switched '((:harness claude :id "seg-1")))
+            (write-region "{\"startHarness\":\"agy\"}\n" nil manifest nil 'silent)
+            (should (eq (romacs-agent-history-backend switched :live nil) 'transcript))
+            (delete-file manifest))
+          ;; Partial journal starting at seq 10 respects cursor upto and no-logs-fn.
+          (write-region "{\"seq\":10,\"note\":{\"type\":\"run\"}}\n" nil journal nil 'silent)
+          (should (eq (romacs-agent-history-backend agy :live nil :upto 12) 'journal))
+          (should (eq (romacs-agent-history-backend agy :live nil :upto 5) 'transcript))
+          (should (eq (romacs-agent-history-backend claude :live nil :upto 12 :no-logs-fn (lambda () nil))
+                      'transcript))
+          (should (eq (romacs-agent-history-backend claude :live nil :upto 12 :no-logs-fn (lambda () 'empty))
+                      'journal))
+          (should (eq (romacs-agent-history-backend claude :live nil :upto 12 :no-logs-fn (lambda () 'gaps))
+                      'journal))
+          (should (eq (romacs-agent-history-backend claude :live nil :upto 5 :no-logs-fn (lambda () 'gaps))
+                      'transcript))
+          (should (eq (romacs-agent-history-backend claude :live nil :upto -1 :no-logs-fn (lambda () 'empty))
+                      'transcript)))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-history-ring-plan-bounds-and-strips-active ()
+  "The shared ring-plan helper bounds the ring log and drops an active tail."
+  (let* ((session (romacs-agent--make :id "rp-1" :harness 'claude :harness-session "active-id"))
+         (earlier-missing '(:kind missing :harness claude :id "old-missing"))
+         (paged-seg '(:kind paged :harness claude :paths ("/tmp/a.jsonl")))
+         (active-missing '(:kind missing :harness claude :id "active-id"))
+         (full-plan (list earlier-missing paged-seg active-missing))
+         (meta (romacs-mcp--object "logPath" "/tmp/a.jsonl" "logEnd" 512))
+         (zero-meta (romacs-mcp--object "logPath" "/tmp/a.jsonl" "logEnd" 0)))
+    (cl-letf (((symbol-function 'romacs-agent-history-segment-plan)
+               (lambda (_s &optional include-empty)
+                 (if include-empty full-plan (list paged-seg)))))
+      (should (equal (romacs-agent-history-ring-plan session nil) (list paged-seg)))
+      (should (equal (romacs-agent-history-ring-plan session meta)
+                     (list earlier-missing '(:kind paged :harness claude :paths (("/tmp/a.jsonl" . 512))))))
+      (should (equal (romacs-agent-history-ring-plan session zero-meta)
+                     (list earlier-missing))))))
+
+(ert-deftest romacs-agent-service-history-sqlite-wins-over-live-ring-host ()
+  "Service history keeps sqlite > ring precedence, matching `--last-seq'."
+  (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
+  (romacs-agent-test-with-store
+    (let* ((dir (expand-file-name "sql-ring" (romacs-agent--state-root)))
+           (journal (expand-file-name "journal.jsonl" dir))
+           (session (romacs-agent--make :id "sql-ring" :harness 'claude :provider "claude" :dir dir))
+           (ops (list :unit-budget 1000000 :live-peer-p #'always :epoch (lambda (_) 1)
+                      :adapter #'symbol-name
+                      :bounded (lambda (events _) (romacs-agent-service--bounded events))
+                      :token #'ignore))
+           (pipe (make-pipe-process :name "sqlite-ring-test" :buffer nil :noquery t)))
+      (unwind-protect
+          (progn
+            (make-directory dir t)
+            (romacs-agent-history-tests--append-journal
+             journal 1 "in" (romacs-agent-history-tests--user-obj "sqlite prompt" 1))
+            (romacs-agent-history-tests--append-journal
+             journal 2 "out" (romacs-agent-history-tests--assistant-obj "sqlite reply" "m1" "u1"))
+            (should (romacs-agent-test-import session))
+            (write-region "{\"ring\":true}\n" nil (expand-file-name "host.json" dir) nil 'silent)
+            (setf (romacs-agent-connection session) pipe)
+            (should (romacs-agent-events-p session))
+            (should (romacs-agent--live-host-p session))
+            (should (romacs-agent--ring-host-p session))
+            (should (= (romacs-agent-service--last-seq session) 2))
+            (let ((reply (romacs-agent-test-history-read nil ops session 2 nil 3 100)))
+              (should (eq (gethash "reset" reply) :false))
+              (should (= (gethash "seq" (gethash "cursor" reply)) 2))
+              (should (string-search "sqlite reply" (json-serialize (gethash "units" reply))))))
+        (setf (romacs-agent-connection session) nil)
+        (when (process-live-p pipe) (delete-process pipe))))))
+
+(ert-deftest romacs-agent-history-backend-respects-pre-resolved-journal ()
+  "Supplying `:journal' uses that snapshot without re-probing disk."
+  (let* ((dir (make-temp-file "romacs-history-snap-" t))
+         (journal (expand-file-name "journal.jsonl" dir))
+         (session (romacs-agent--make :id "snap-1" :harness 'claude :provider "claude" :dir dir)))
+    (unwind-protect
+        (progn
+          (write-region "{\"seq\":1,\"t\":1.0}\n" nil journal nil 'silent)
+          (should (eq (romacs-agent-history-backend session :live nil :journal nil :no-logs-fn (lambda () 'empty))
+                      'transcript))
+          (should (eq (romacs-agent-history-backend session :live nil :journal journal :no-logs-fn (lambda () 'empty))
+                      'journal)))
+      (delete-directory dir t))))

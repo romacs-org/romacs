@@ -250,12 +250,24 @@ its mirror's approvals, each the approval event that asks it."
   (if-let* ((client (romacs-agent-remote-client source))) (romacs-agent-client-rows client)
     (make-hash-table :test #'equal)))
 
+(defun romacs-agent-remote--summary (source row)
+  "Build a `romacs-agent-summary' directly from SOURCE's JSON ROW.
+Reuse approvals and live worker state from an existing mirror if one
+has already been opened, without creating a mirror on the board path."
+  (let* ((id (gethash "id" row))
+         (mirror (gethash id (romacs-agent-remote-sessions source))))
+    (if (and mirror (or (romacs-agent-crew mirror)
+                        (romacs-agent-children-summary mirror)
+                        (romacs-agent-subagents mirror)))
+        (romacs-agent-summary--of source (romacs-agent-remote--mirror source row) nil)
+      (romacs-agent-summary-from-remote-row row (and mirror (romacs-agent-approvals mirror))))))
+
 (cl-defmethod romacs-agent-summary--entries ((source romacs-agent-remote) id)
   "SOURCE's service's row of ID, or each row it lists, stamping its
-summary: a row changed comes as a new one.  Its record is its mirror;
-its key is the service's, whatever its parent here."
+summary: a row changed comes as a new one.  Summaries build directly
+from the row without allocating a mirror; its key is the service's."
   (let ((rows (romacs-agent-remote--rows source)))
-    (cl-flet ((entry (row) (cl-list* (gethash "id" row) row nil (lambda () (romacs-agent-remote--mirror source row)))))
+    (cl-flet ((entry (row) (cl-list* (gethash "id" row) row nil (lambda () (romacs-agent-remote--summary source row)))))
       (if id
           (and-let* ((row (gethash id rows))) (list (entry row)))
         (let ((entries nil))

@@ -17,7 +17,10 @@
 (require 'romacs-agent-ends)
 (require 'romacs-agent-index)
 (require 'romacs-agent-record)
+(require 'romacs-agent-sqlite)
 (require 'romacs-agent-events)
+
+(declare-function romacs--journal-run-note-at "crates/romacs-vm/src/prims/agent_log.rs" (path start end started))
 
 (defvar romacs-agent-loaded-functions nil
   "Functions called with each session a server loads and its manifest (a
@@ -96,24 +99,9 @@ looked into for its host's `run' note (`romacs-agent--handshake'): it is
 never looked for further.")
 
 (defun romacs-agent--run-note-at (journal start end started)
-  "Where in JOURNAL, a file, between bytes START and END, the last `run'
-note begins that its host STARTED (a time, within a minute), or nil."
-  (with-temp-buffer
-    (set-buffer-multibyte nil)
-    (insert-file-contents-literally journal nil start end)
-    (goto-char (point-max))
-    (let ((found nil))
-      (while (and (not found) (search-backward "\"type\":\"run\"" nil t))
-        (let* ((line (line-beginning-position))
-               ;; Begun before START: no record's start.
-               (record (and (or (= start 0) (> line (point-min)))
-                            (romacs-agent--parse-line
-                             (decode-coding-string (buffer-substring line (line-end-position)) 'utf-8))))
-               (time (and (hash-table-p record) (romacs-agent--time (gethash "t" record)))))
-          (when (and (romacs-agent--note-p record "run") (numberp time) (<= (abs (- time started)) 60))
-            (setq found (+ start line -1)))
-          (goto-char line)))
-      found)))
+  "Return byte offset in JOURNAL between START and END of the last `run' note.
+Match a note whose timestamp lies within 60 seconds of STARTED, or nil."
+  (romacs--journal-run-note-at journal start end started))
 
 (defun romacs-agent--handshake (session journal size)
   "SESSION's live host's startup in JOURNAL, its file of SIZE bytes: its
@@ -335,7 +323,7 @@ prompt on (`romacs-agent--load-events-tail'), not from its first.")
 is more than `romacs-agent--events-tail-seqs' records in: one indexed
 query finds it.  Non-nil when handled."
   (when-let* (((romacs-agent-events-p session))
-              (from (romacs-agent-events-last-prompt session))
+              (from (romacs-agent-sqlite-last-prompt (romacs-agent-id session)))
               ((> from romacs-agent--events-tail-seqs)))
     (puthash session 0 romacs-agent--turns-partial)
     (when (and (hash-table-p manifest) (stringp (gethash "harness" manifest)))

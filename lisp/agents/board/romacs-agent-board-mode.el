@@ -264,7 +264,7 @@ ABOVE holds ancestor IDs to guard against cycles."
                     (not (or (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
                              (romacs-agent-tools--waits now) (romacs-agent-tools--asks-user-p now)
                              (and (romacs-agent-summary-parent now)
-                                  (romacs-agent-store-row-owed-p (romacs-agent-index-one id))))))))))))
+                                  (romacs-agent-row-owed-p (romacs-agent-index-one id))))))))))))
 
 (defun romacs-agent-board-settle-finished ()
   "Settle the view's finished threads, folded ones too, once confirmed."

@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-agent)
+(require 'romacs-agent-sqlite)
 (require 'romacs-agent-ask)
 (require 'romacs-agent-rpc)
 (require 'romacs-agent-renew)
@@ -124,15 +125,12 @@ Drops expired entries older than BEFORE and caps at
   "Load unexpired rows from legacy SQLite `commands' table (leaving it untouched).
 Acquires ownership first, re-checks FILE under ownership, and signals on a
 legacy DB read error so the table remains unloaded and migration retries later."
-  (when (file-attributes (romacs-agent-store--file))
+  (when (romacs-agent-sqlite-exists-p)
     (let ((owned (romacs-agent-store--ensure-owner)))
       (if (file-exists-p file)
           (romacs-agent-service--commands-read-file file before)
         (let ((loaded nil))
-          (pcase-dolist (`(,key ,digest ,outcome ,at)
-                         (romacs-agent-store--legacy-rows
-                          "commands" "select key, digest, outcome, at from commands where at >= ?"
-                          (list before)))
+          (pcase-dolist (`(,key ,digest ,outcome ,at) (romacs-agent-sqlite-commands-rows before))
             (when (and (stringp key) (stringp digest) (stringp outcome) (numberp at))
               (romacs-agent-service--commands-ingest key digest outcome at)
               (setq loaded t)))

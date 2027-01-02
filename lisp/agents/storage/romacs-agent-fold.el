@@ -11,8 +11,10 @@
 (require 'cl-lib)
 (require 'json)
 (require 'seq)
+(require 'romacs-agent-index-window)
 (require 'romacs-agent-kept)
 (require 'romacs-agent-queue)
+(require 'romacs-agent-sqlite)
 (require 'romacs-agent-events)
 (require 'romacs-agent-store)
 
@@ -95,15 +97,16 @@ none is no longer marked.  Only DIRS' marked sessions are read."
 
 (defun romacs-agent--dir-activity (dir manifest)
   "The seq of the last activity of the session recorded in DIR, with
-MANIFEST, its own files tell: the last its `status.json' says (its turn,
-its end, its last record), else its journal's last record, and no older
-than the last its chat showed (`seenSeq'); nil when none tells."
+MANIFEST: from its indexed host status first, else `status.json' or its
+journal's last record, and no older than `seenSeq'; nil when none tells."
   (let* ((seen (gethash "seenSeq" manifest))
-         (status (romacs-agent--dir-status dir))
-         (last (if status
-                   (apply #'max (mapcar (lambda (key) (let ((seq (gethash key status))) (if (integerp seq) seq 0)))
-                                        '("turnSeq" "doneSeq" "seq")))
-                 (romacs-agent-store--last-seq (expand-file-name "journal.jsonl" dir)))))
+         (row (romacs-agent-index-dir-row dir))
+         (seq (romacs-agent-row-status-seq row))
+         (status (unless seq (romacs-agent--dir-status dir)))
+         (last (cond (seq (max (or (romacs-agent-row-input-seq row) 0) (or (romacs-agent-row-done-seq row) 0) seq))
+                     (status (apply #'max (mapcar (lambda (k) (let ((n (gethash k status))) (if (integerp n) n 0)))
+                                                  '("turnSeq" "doneSeq" "seq"))))
+                     (t (romacs-agent-store--last-seq (expand-file-name "journal.jsonl" dir))))))
     (and last (max last (if (integerp seen) seen 0)))))
 
 (defun romacs-agent--dir-settled-p (dir manifest)
@@ -307,17 +310,11 @@ when next asked for.  Return how many were unloaded."
         (message "Unloaded %d idle sessions, %d loaded" (length gone) (hash-table-count romacs-agent--sessions)))
       (length gone))))
 
-;; A quiet session whose supervisor runs is left a row; what its supervisor
-;; writes meanwhile (a message come in, a task's end, an ask) is seen in its
-;; records, and loads it: attached, it reads them as it would have live.  A
-;; timer looks while any is left, reading a status only once its file's
-;; stamp moved, one query for every quiet session in SQLite, a file's size
-;; for one still in a journal, and stops when none is: the editor at rest
-;; does nothing.  (A watch on the database's log was tried instead: this
-;; build delivered it no file-notify event in a batch process, so the timer
-;; is what can be relied on.  `romacs-agent-rows-since' says no more: where
-;; the store is not watched it looks each 10 s alone, it sees no socket go,
-;; and its answer may wait for the whole store's first read.)
+;; A quiet session whose supervisor runs stays a row; what its supervisor
+;; writes meanwhile is seen in its records, and loads it.  A 2s timer looks
+;; while any is left (inotify-backed index first, falling back to stamped
+;; `status.json', SQLite, or journal size) and watches for `host.sock' going,
+;; stopping once none is left.
 
 (defvar romacs-agent--quiet (make-hash-table :test #'equal)
   "The quiet sessions left unloaded whose supervisor runs: id to its
@@ -348,29 +345,31 @@ since is new."
             (run-with-timer romacs-agent--quiet-every romacs-agent--quiet-every #'romacs-agent--quiet-tick)))))
 
 (defun romacs-agent--quiet-status-end (look)
-  "How far LOOK's `status.json' says its records go, past any place when
-it is active or awaits attention; nil with none that reads.  The file is
-read only when its inode, size or time is not as when last read."
-  (let* ((file (expand-file-name "status.json" (romacs-agent--quiet-look-dir look)))
-         (now (file-attributes file))
-         ;; Taken before the read: one written meanwhile differs from it.
-         (stamp (and now (list (file-attribute-inode-number now) (file-attribute-size now)
-                               (file-attribute-modification-time now)))))
-    (unless (and stamp (equal stamp (romacs-agent--quiet-look-stamp look)))
-      (let ((status (and stamp (romacs-agent--read-json file))))
-        ;; One that does not read is read again at the next look.
-        (setf (romacs-agent--quiet-look-stamp look) (and status stamp)
-              (romacs-agent--quiet-look-end look)
-              (and status (if (romacs-agent--status-active-p status) most-positive-fixnum
-                            (or (gethash "seq" status) 0))))))
-    (romacs-agent--quiet-look-end look)))
+  "How far LOOK's status says its records go, past any place when active or
+awaiting attention; nil with none that reads.  Consults the session index
+first, falling back to stamped `status.json' reads when unmatched."
+  (let* ((dir (romacs-agent--quiet-look-dir look))
+         (row (romacs-agent-index-dir-row dir))
+         (seq (romacs-agent-row-status-seq row)))
+    (if seq (if (romacs-agent-row-active-p row) most-positive-fixnum seq)
+      (let* ((file (expand-file-name "status.json" dir))
+             (now (file-attributes file))
+             (stamp (and now (list (file-attribute-inode-number now) (file-attribute-size now)
+                                   (file-attribute-modification-time now)))))
+        (unless (and stamp (equal stamp (romacs-agent--quiet-look-stamp look)))
+          (let ((status (and stamp (romacs-agent--read-json file))))
+            (setf (romacs-agent--quiet-look-stamp look) (and status stamp)
+                  (romacs-agent--quiet-look-end look)
+                  (and status (if (romacs-agent--status-active-p status) most-positive-fixnum
+                                (or (gethash "seq" status) 0))))))
+        (romacs-agent--quiet-look-end look)))))
 
 (defun romacs-agent--quiet-record-ends (looks)
   "How far the records of LOOKS, (ID . LOOK) of sessions no status tells
 of, go now, as (ID . PLACE): one query for those in SQLite, a journal's
 size for the others.  None while the store is not read."
   (ignore-error romacs-agent-store-unread
-    (let* ((imported (and looks (romacs-agent-store--ids-in 'imported))) (ends nil)
+    (let* ((imported (and looks (romacs-agent-sqlite-ids-in 'imported))) (ends nil)
            (in-sqlite (make-hash-table :test #'equal)))
       (pcase-dolist (`(,id . ,look) looks)
         (let ((journal (expand-file-name "journal.jsonl" (romacs-agent--quiet-look-dir look))))
@@ -378,7 +377,7 @@ size for the others.  None while the store is not read."
             (push (cons id (or (file-attribute-size (file-attributes journal)) 0)) ends))))
       ;; Past SQLite's records, an old chat resumed writes its journal.
       (pcase-dolist (`(,id . ,end) (and (< 0 (hash-table-count in-sqlite))
-                                      (romacs-agent-events-ends (hash-table-keys in-sqlite)))
+                                      (romacs-agent-sqlite-events-ends (hash-table-keys in-sqlite)))
                     ends)
         (push (cons id (max end (1+ (or (romacs-agent-store--last-seq (gethash id in-sqlite)) 0)))) ends)))))
 

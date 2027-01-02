@@ -12,6 +12,7 @@ use romacs_agent_log::{Budget, Direction, Error, Format, Item, Log, Page, SeamKi
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+mod journal;
 mod store;
 
 type Result<T> = std::result::Result<T, Fault>;
@@ -89,7 +90,7 @@ impl super::job_wait::Parked for Scanned {
             }
             Scanned::Transcripts(walk, found) => cx.agent_transcripts_list(walk, &found).map(Step::Done),
             Scanned::Store(ask) => cx.agent_answer(ask, args[0], store::Wait::Park),
-            Scanned::Turns(turns) => number(turns.map_err(|error| journal_failed(&error))?).map(Step::Done),
+            Scanned::Turns(turns) => number(turns.map_err(|error| journal::journal_failed(&error))?).map(Step::Done),
             Scanned::Failed => Err(Fault::Error("Agent rows: the scan failed".into())),
         }
     }
@@ -108,15 +109,6 @@ fn transcript_scans() -> Result<&'static crate::worker_jobs::Pool> {
     POOL.get_or_init(|| crate::worker_jobs::Pool::new("agent-transcripts", 1)).as_ref()
         .ok_or_else(|| Fault::Error("Agent transcripts: could not start the worker".into()))
 }
-
-/// One worker for whole passes over a journal, which hold up no other look.
-fn journal_counts() -> Result<&'static crate::worker_jobs::Pool> {
-    static POOL: std::sync::OnceLock<Option<crate::worker_jobs::Pool>> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| crate::worker_jobs::Pool::new("agent-journals", 1)).as_ref()
-        .ok_or_else(|| Fault::Error("Agent journal: could not start the worker".into()))
-}
-
-fn journal_failed(error: &std::io::Error) -> Fault { Fault::Error(format!("Agent journal: {error}")) }
 
 /// The crate's ERROR as Lisp's `error`.
 fn fault(error: &Error) -> Fault {
@@ -192,38 +184,6 @@ impl Leaf<'_> {
         self.vm.agent_logs.walks.remove(&handle);
     }
 
-    /// The turns the `journal.jsonl` at PATH saw end up to seq UPTO, counted
-    /// on a worker while the turn waits; nil where it cannot wait.
-    pub(crate) fn agent_journal_turns(&mut self, path: Value, upto: i64) -> Next {
-        gated()?;
-        let path = self.file_name_path(path)?;
-        if self.agent_wait_would_block() { return Ok(Step::Done(Value::NIL)); }
-        let upto = u64::try_from(upto).unwrap_or(0);
-        let ticket = journal_counts()?.start(
-            move |stop| Scanned::Turns(romacs_agent_log::journal::count_turns(&path, upto, stop)), || Scanned::Failed);
-        self.job_park(ticket.map_err(|error| journal_failed(&error))?, &[])
-    }
-
-    /// Which of IDS the journal at PATH names as inputs.
-    pub(crate) fn agent_journal_inputs(&mut self, path: Value, ids: Value) -> Out {
-        gated()?;
-        let path = self.file_name_path(path)?;
-        let mut steps = super::quit_poll::Steps::default();
-        let mut pending = HashSet::new();
-        for id in self.list_elements(ids)? {
-            if steps.tick() { self.native_poll()?; }
-            pending.insert(self.string_text(id)?);
-        }
-        let (complete, matched) = romacs_agent_log::journal::inputs(&path, pending, || self.native_poll())?;
-        let mut result = Value::NIL;
-        for id in matched {
-            if steps.tick() { self.native_poll()?; }
-            let value = self.string(&id);
-            result = self.cons(value, result);
-        }
-        Ok(self.cons(Value::from_bool(complete), result))
-    }
-
     /// PAGE as `romacs--harness-log-fill` gives it.
     fn agent_log_page(&mut self, page: Page) -> Out {
         let mut items = Vec::with_capacity(page.items.len());
@@ -297,48 +257,54 @@ impl Leaf<'_> {
         text.map_or(Value::NIL, |s| self.string(s))
     }
 
-    /// Encode one `SessionRow` in the order `romacs-agent-store--row-of` reads.
+    /// Encode one `SessionRow` as a keyword plist, omitting `nil`/`false` fields.
     fn agent_row_value(&mut self, row: &SessionRow) -> Out {
-        let opt_f = |f: Option<f64>, cx: &mut Self| f.map_or(Value::NIL, |v| cx.float(v));
-        let opt_i = |n: Option<i64>| -> Result<Value> {
-            match n {
-                Some(v) => Value::integer(v).map_err(Fault::Error),
-                None => Ok(Value::NIL),
-            }
-        };
-        let fields = [
-            self.string(&row.id),
-            self.string(&row.dir),
-            self.string(&row.harness),
-            self.string(&row.provider),
-            self.opt_str(row.model.as_deref()),
-            self.opt_str(row.title.as_deref()),
-            self.opt_str(row.cwd.as_deref()),
-            self.opt_str(row.parent.as_deref()),
-            self.string(row.state.as_str()),
-            opt_f(row.last_time, self),
-            opt_f(row.cost, self),
-            opt_i(row.input_seq)?,
-            Value::integer(row.done_seq).map_err(Fault::Error)?,
-            opt_i(row.seen_seq)?,
-            opt_i(row.settled_seq)?,
-            self.opt_str(row.effort.as_deref()),
-            Value::integer(row.plan).map_err(Fault::Error)?,
-            self.opt_str(row.permission_mode.as_deref()),
-            opt_i(row.context_used)?,
-            opt_i(row.context_window)?,
-            opt_f(row.resume_time, self),
-            Value::integer(row.failed).map_err(Fault::Error)?,
-            opt_i(row.plan_offer)?,
-            self.opt_str(row.config_dir.as_deref()),
-            self.opt_str(row.harness_session.as_deref()),
-            self.opt_str(row.imported_path.as_deref()),
-            Value::integer(row.owed).map_err(Fault::Error)?,
-            opt_i(row.turns)?,
-            opt_f(row.created, self),
-            opt_f(row.ended_at, self),
-        ];
-        Ok(self.vm.list_value(&fields))
+        let mut fields = Vec::with_capacity(16);
+        fields.push((":id", self.string(&row.id)));
+        fields.push((":dir", self.string(&row.dir)));
+        fields.push((":harness", self.string(&row.harness)));
+        fields.push((":provider", self.string(&row.provider)));
+        fields.push((":state", self.string(row.state.as_str())));
+        fields.push((":done-seq", Value::integer(row.done_seq).map_err(Fault::Error)?));
+        self.push_row_strings(&mut fields, row);
+        self.push_row_numbers(&mut fields, row)?;
+        for (key, flag) in [
+            (":plan", row.plan), (":failed", row.failed),
+            (":owed", row.owed), (":attention", row.attention),
+        ] {
+            if flag { fields.push((key, Value::TRUE)); }
+        }
+        Ok(self.plist(&fields))
+    }
+
+    fn push_row_strings(&mut self, fields: &mut Vec<(&'static str, Value)>, row: &SessionRow) {
+        for (key, value) in [
+            (":model", row.model.as_deref()), (":title", row.title.as_deref()),
+            (":cwd", row.cwd.as_deref()), (":parent", row.parent.as_deref()),
+            (":effort", row.effort.as_deref()), (":permission-mode", row.permission_mode.as_deref()),
+            (":config-dir", row.config_dir.as_deref()), (":harness-session", row.harness_session.as_deref()),
+            (":imported-path", row.imported_path.as_deref()),
+        ] {
+            if let Some(text) = value { fields.push((key, self.string(text))); }
+        }
+    }
+
+    fn push_row_numbers(&mut self, fields: &mut Vec<(&'static str, Value)>, row: &SessionRow) -> Result<()> {
+        for (key, value) in [
+            (":last-time", row.last_time), (":cost", row.cost),
+            (":resume-time", row.resume_time), (":created", row.created), (":ended-at", row.ended_at),
+        ] {
+            if let Some(v) = value { fields.push((key, self.float(v))); }
+        }
+        for (key, value) in [
+            (":input-seq", row.input_seq), (":seen-seq", row.seen_seq),
+            (":settled-seq", row.settled_seq), (":context-used", row.context_used),
+            (":context-window", row.context_window), (":plan-offer", row.plan_offer),
+            (":turns", row.turns), (":status-seq", row.status_seq),
+        ] {
+            if let Some(v) = value { fields.push((key, Value::integer(v).map_err(Fault::Error)?)); }
+        }
+        Ok(())
     }
 
     /// Encode a slice of `SessionRow` into a Lisp list.
@@ -607,45 +573,4 @@ mod tests {
         assert_eq!(step, Step::Done);
     }
 
-}
-
-/// A long journal is counted while other turns run, and a quit ends the
-/// wait; one that cannot be read is an error, never no turns.
-#[cfg(test)]
-#[test]
-fn a_journal_s_turns_are_counted_while_other_turns_run() {
-    use romacs_core::{Step, TurnId, Woke};
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.jsonl");
-    std::fs::write(&path, "{\"out\":{\"type\":\"result\"},\"seq\":1}\n".repeat(200_000)).unwrap();
-    let mut vm = tests::vm();
-    let count = |name: &str| format!("(setq {name} (condition-case nil (romacs--journal-turn-count {path:?} 1) (quit 'quit)))");
-    let quit = vm.run_turn(TurnId(1), &count("first")).unwrap();
-    let step = vm.run_turn(TurnId(2), &count("second")).unwrap();
-    assert!(matches!((&quit, &step), (Step::Waiting(_), Step::Waiting(_))), "both turns parked");
-    assert_eq!(tests::text(&mut vm, "(+ 1 1)"), "2", "another turn runs");
-    assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
-    tests::resumed(&mut vm, TurnId(2), step);
-    assert_eq!(tests::text(&mut vm, "(list first second)"), "(quit 200000)");
-    let missing = format!("(condition-case nil (romacs--journal-turn-count {:?} 1) (error 'failed))", dir.path().join("none"));
-    let step = vm.run_turn(TurnId(3), &format!("(setq third {missing})")).unwrap();
-    tests::resumed(&mut vm, TurnId(3), step);
-    assert_eq!(tests::text(&mut vm, "third"), "failed");
-}
-
-#[cfg(test)]
-#[test]
-fn journal_inputs_reports_partial_results_and_signals_argument_errors() -> crate::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.jsonl");
-    std::fs::write(&path, b"{\"in\":{\"romacsQueued\":\"sent\"}}\ntorn").unwrap();
-    let mut vm = crate::Vm::new();
-    let path = serde_json::to_string(&path).unwrap();
-    let query = format!(r#"(equal (romacs--journal-inputs {path} '("sent" "other" "sent")) '(nil "sent"))"#);
-    assert!(vm.eval_source(&query)?.is_t());
-    for args in ["nil nil", r#""" '("id" . 1)"#, r#""" '(42)"#] {
-        let query = format!("(condition-case nil (romacs--journal-inputs {args}) (wrong-type-argument t))");
-        assert!(vm.eval_source(&query)?.is_t(), "{args}");
-    }
-    Ok(())
 }

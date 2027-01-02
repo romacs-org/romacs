@@ -158,7 +158,7 @@
     (romacs-agent-test-write-row session)
     (romacs-agent-plan-offer-tests--close-store)
     (clrhash romacs-agent--sessions)
-    (should (eql (nth 22 (romacs-agent-index-one romacs-agent-plan-offer-tests--id)) 43))
+    (should (eql (romacs-agent-row-plan-offer (romacs-agent-index-one romacs-agent-plan-offer-tests--id)) 43))
     (should (= (romacs-agent-plan-offer-tests--current) 43))
     (should-not (gethash romacs-agent-plan-offer-tests--id romacs-agent--sessions))
     (should-error (funcall 'romacs-agent-proceed romacs-agent-plan-offer-tests--id 41) :type 'user-error)

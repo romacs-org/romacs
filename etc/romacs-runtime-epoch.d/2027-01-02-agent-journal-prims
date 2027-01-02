@@ -1,0 +1,1 @@
+Bounded Rust journal.jsonl scanner primitives (romacs--journal-notes, romacs--journal-first-seq, romacs--journal-last-seq, romacs--journal-after-seq, romacs--journal-line-at, romacs--journal-past-seq, romacs--journal-run-note-at, romacs--journal-agy-cut-p) replace temp-buffer scans in agent storage Lisp.

@@ -142,8 +142,8 @@ every session SOURCE shows, as a list of (ID STAMP KNOWN . MAKE): STAMP
 what its summary is made from, the same while it holds; KNOWN what is
 known of its parent, which its key reads (`romacs-agent-summary--key')
 and no fact of its own says: nil for nothing, `settled' when it is and
-the session owes it no end, else t; MAKE a function giving its record, nil when
-STAMP is that record.")
+the session owes it no end, else t; MAKE a function giving its record or
+a `romacs-agent-summary' directly, nil when STAMP is that record.")
 
 (defun romacs-agent-summary--owes-p (session)
   "Whether an end SESSION keeps for its parent is still to be given to it:
@@ -151,7 +151,7 @@ as its record says when loaded, else as its row does."
   (if (romacs-agent-loaded (romacs-agent-id session))
       (and (not (romacs-agent-cancelled session))
            (cl-some (lambda (end) (romacs-agent--unacknowledged-p session (car end))) (romacs-agent-ends session)))
-    (when-let* ((row (romacs-agent-index-one (romacs-agent-id session)))) (romacs-agent-store-row-owed-p row))))
+    (when-let* ((row (romacs-agent-index-one (romacs-agent-id session)))) (romacs-agent-row-owed-p row))))
 
 (defun romacs-agent-summary--known (parent owes)
   "What is known of a session's PARENT (`romacs-agent-summary--parent-known')
@@ -169,7 +169,7 @@ made from it: no MAKE.  PARENT is what is known of its parent."
   "Session ROW as an entry (`romacs-agent-summary--entries'), stamped by
 itself, its record made from it alone (`romacs-agent-store--row-of').
 PARENT is what is known of its parent."
-  (cl-list* (car row) row (romacs-agent-summary--known parent (romacs-agent-store-row-owed-p row))
+  (cl-list* (romacs-agent-row-id row) row (romacs-agent-summary--known parent (romacs-agent-row-owed-p row))
             (lambda () (romacs-agent-store--row-of row))))
 
 (defvar romacs-agent-summary--asking nil
@@ -196,7 +196,7 @@ its summary says that, else t."
                          session (known (plist-get (romacs-agent-options session) :parent))))
                       sessions)
               (mapcar (lambda (row)
-                        (romacs-agent-summary--row-entry row (known (romacs-agent-store-row-parent row))))
+                        (romacs-agent-summary--row-entry row (known (romacs-agent-row-parent row))))
                       rows)))))
 
 (defun romacs-agent-summary--own (id)
@@ -208,7 +208,7 @@ ones first, as the registry holds them, then those not loaded."
                  session (romacs-agent-summary--parent-known (plist-get (romacs-agent-options session) :parent))))
         (and-let* ((row (romacs-agent-index-one id)))
           (list (romacs-agent-summary--row-entry
-                 row (romacs-agent-summary--parent-known (romacs-agent-store-row-parent row))))))
+                 row (romacs-agent-summary--parent-known (romacs-agent-row-parent row))))))
     (let ((rows (romacs-agent-index-unloaded)))
       ;; Read after the rows, which may wait.
       (romacs-agent-summary--entries-of (hash-table-values romacs-agent--sessions) rows))))
@@ -354,6 +354,48 @@ its user: as data, its reply shared, not copied
           (and (plist-get options :parent) (romacs-agent-tools--any-wanted-p session summary)))
     summary))
 
+(defun romacs-agent-summary--remote-doing (state failed asks)
+  "What a remote session in STATE (with FAILED and user-answered ASKS) does."
+  (cond ((or (eq state 'waiting-approval) (> asks 0)) 'waiting)
+        ((memq state '(starting running)) 'working)
+        ((and (eq state 'idle) failed) 'failed)
+        (t 'idle)))
+
+(defun romacs-agent-summary-from-remote-row (row &optional approvals)
+  "Build a `romacs-agent-summary' directly from a service JSON ROW.
+APPROVALS, when non-nil, is the live pending approvals hash table for
+this remote session."
+  (cl-flet ((field (key) (romacs-agent--value (gethash key row))))
+    (let* ((id (gethash "id" row))
+           (harness (when-let* ((name (field "harness"))) (intern name)))
+           (model (field "model"))
+           (state (intern (or (field "state") "detached")))
+           (key (let ((k (gethash "key" row))) (if (stringp k) (intern k) 'idle)))
+           (failed (or (eq (gethash "failed" row) t) (equal (gethash "key" row) "failed")))
+           (waiting-count (if approvals (hash-table-count approvals) 0))
+           (asks (if (eq romacs-agent-approval-policy 'allow) 0 waiting-count))
+           (doing (romacs-agent-summary--remote-doing state failed asks))
+           (summary
+            (romacs-agent-summary--plain
+             (romacs-agent-summary--new
+              :id id :harness harness :provider (field "provider")
+              :model model :title (field "title") :cwd (field "cwd")
+              :parent (field "parent") :effort (field "effort")
+              :state state :last-time (field "last_time") :cost (field "cost")
+              :input-seq (field "input_seq") :done-seq (or (field "done_seq") 0)
+              :seen-seq (field "seen_seq") :settled-seq (field "settled_seq")
+              :failed failed
+              :context-used (field "context_used")
+              :context-window (field "context_window")
+              :activity doing :turn-start (field "turn_start")
+              :waiting-count waiting-count :queue-length 0
+              :user-wait-kind (when (eq doing 'waiting) (if (eq key 'question) 'question 'approval))
+              :user-wait-count asks :state-key key
+              :active-tool (field "activity") :selected-model model
+              :turns 0 :conversation id :wake-rule "end" :objective (field "objective")))))
+      (setf (romacs-agent-summary-reply summary) (romacs-agent-summary--shared (field "reply")))
+      summary)))
+
 (defun romacs-agent-summary--kept (source entry cache)
   "ENTRY's summary (`romacs-agent-summary--entries'), SOURCE's in CACHE,
 kept while its stamp, and what is known of its parent, hold; else made
@@ -363,8 +405,10 @@ and kept, as (STAMP KNOWN . SUMMARY)."
     (if (and kept (or (eq (car kept) stamp) (and (consp stamp) (equal (car kept) stamp)))
              (eq (cadr kept) known))
         (cddr kept)
-      (cddr (puthash id (cl-list* stamp known (romacs-agent-summary--of source (if make (funcall make) stamp) known))
-                     cache)))))
+      (let* ((built (if make (funcall make) stamp))
+             (summary (if (romacs-agent-summary-p built) built
+                        (romacs-agent-summary--of source built known))))
+        (cddr (puthash id (cl-list* stamp known summary) cache))))))
 
 (defun romacs-agent-summary-held (session)
   "SESSION's summary (`romacs-agent-summary'), by its id; for a record

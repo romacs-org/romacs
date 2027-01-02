@@ -30,6 +30,7 @@
 (require 'romacs-agent-summary)
 (require 'romacs-agent-handoff)
 (require 'romacs-agent-history-read)
+(require 'romacs-agent-sqlite)
 (require 'romacs-agent-events)
 
 ;;; Progress: what a task does now
@@ -97,7 +98,6 @@ and unreadMessages, those that result predates."
 
 ;;; Reading: a session's latest events, bounded
 
-(declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
 
 (defconst romacs-agent-task-read--records 4000
@@ -117,7 +117,7 @@ unread (the run's start, or runs before it); nil when the newest
 segment has no named log or shows nothing yet. Return a failure or
 `gone' unchanged so a gap cannot hide a turn in another source."
   (when-let* ((run (car (last plan)))
-              ((eq (plist-get run :kind) 'paged))
+              ((romacs-agent-history-paged-run-p run))
               (harness (plist-get run :harness))
               (read (or (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget)
                                                        :session session :current t)
@@ -191,20 +191,15 @@ for no snapshot."
   "The page at the end of SESSION's journal read within
 `romacs-agent-task-read--budget' (`romacs--harness-log-fill'): (ITEMS .
 MORE), MORE when the journal goes on above them; nil for no journal."
-  (when-let* ((dir (romacs-agent-dir session))
-              (journal (expand-file-name "journal.jsonl" dir))
-              ((file-regular-p journal))
-              (handle (condition-case nil (romacs--harness-log-open (list journal) 'journal) (error nil))))
+  (when-let* ((handle (romacs-agent-history-open-journal session)))
     (unwind-protect
         (let ((page (apply #'romacs--harness-log-fill handle 'up (romacs-agent-task-read--budget))))
           (cons (plist-get page :items) (and (plist-get page :hole) t)))
       (romacs-agent-history-close handle))))
 
 (defun romacs-agent-task-read--sqlite-records (session start end)
-  "SESSION's SQLite records from seq START to seq END, oldest first."
-  (let ((records nil))
-    (romacs-agent-events-read session (lambda (record) (push record records)) start end)
-    (nreverse records)))
+  "Return SESSION's SQLite records from seq START to seq END, oldest first."
+  (romacs-agent-sqlite-collect-events (romacs-agent-id session) start end))
 
 (defun romacs-agent-task-read--past (records end)
   "Journal RECORDS after the last whose seq is before END, SQLite's end:
@@ -249,8 +244,14 @@ those, history in older segments is left out, and said to be."
          (log (and plan (romacs-agent-task-read--plan-events plan session))))
     (if (and log (not (romacs-agent-history-gap-p log)))
         log
-      (let ((read (or (and (romacs-agent--live-host-p session) (romacs-agent-task-read--ring-events session))
-                      (romacs-agent-task-read--kept-events session))))
+      (let* ((live (romacs-agent--live-host-p session))
+             (backend (romacs-agent-history-backend session :live live))
+             (read (pcase backend
+                     ('ring (or (romacs-agent-task-read--ring-events session)
+                                (romacs-agent-task-read--kept-events session)))
+                     ((or 'sqlite 'journal) (romacs-agent-task-read--kept-events session))
+                     (_ (or (and live (romacs-agent-task-read--ring-events session))
+                            (romacs-agent-task-read--kept-events session))))))
         (cons (append (car (romacs-agent-history-gap log 'gap)) (car read))
               (or (cdr read) (and (or log (cdr plan)) t)))))))
 

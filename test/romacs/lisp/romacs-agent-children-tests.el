@@ -203,7 +203,7 @@
               (cl-letf (((symbol-function 'romacs--agent-rows-all)
                          (lambda (_root id &rest _)
                            (when (equal id (romacs-agent-id coordinator))
-                             (list (list "gone-coordinator" nil nil nil nil nil nil id)))))
+                             (list (list :id "gone-coordinator" :parent id)))))
                         ((symbol-function 'romacs-agent-loaded)
                          (lambda (id) (and (not (equal id "gone-coordinator")) (gethash id romacs-agent--sessions)))))
                 (romacs-agent--index late)

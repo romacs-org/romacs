@@ -6,6 +6,8 @@
 
 use serde_json::Value;
 
+use crate::wire;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Kind {
     User,
@@ -83,27 +85,16 @@ impl Record {
         let obj: Value = serde_json::from_slice(bytes).ok()?;
         let map = obj.as_object()?;
         let (kind, prompt) = if let Some(inp) = map.get("in").filter(|v| v.is_object()) {
-            let method = inp.get("method").and_then(Value::as_str);
-            let prompt = matches!(method, Some("turn/start" | "session/prompt"))
-                || (inp.get("type").and_then(Value::as_str) == Some("user")
-                    && inp.pointer("/message/content").is_some_and(|c| !has_result(c)));
-            (Kind::User, prompt)
+            (Kind::User, wire::is_journal_prompt_input(inp))
         } else if let Some(out) = map.get("out").filter(|v| v.is_object()) {
-            let method = out.get("method").and_then(Value::as_str);
-            let update = out.pointer("/params/update/sessionUpdate").and_then(Value::as_str);
-            let delta = matches!(
-                method,
-                Some(
-                    "item/agentMessage/delta"
-                        | "item/reasoning/summaryTextDelta"
-                        | "item/reasoning/textDelta"
-                        | "item/plan/delta"
-                        | "item/commandExecution/outputDelta"
-                        | "item/fileChange/outputDelta"
-                )
-            ) || matches!(update, Some("agent_message_chunk" | "agent_thought_chunk"))
-                || out.get("type").and_then(Value::as_str) == Some("stream_event");
-            (if delta { Kind::Delta } else if out["type"] == "user" { Kind::User } else { Kind::Assistant }, false)
+            let kind = if wire::is_stream_delta_output(out) {
+                Kind::Delta
+            } else if out["type"] == "user" {
+                Kind::User
+            } else {
+                Kind::Assistant
+            };
+            (kind, false)
         } else if map.contains_key("written") {
             (Kind::Delta, false)
         } else if map.contains_key("note") || map.contains_key("exit") || map.contains_key("err") {
@@ -189,7 +180,7 @@ impl Record {
         let (calls, results) = tool_ids(kind, content);
         let sidechain = obj["isSidechain"] == true;
         let meta = obj["isMeta"] == true && !(kind == Kind::User && obj["origin"]["kind"] == "peer");
-        let prompt = obj["type"] == "user" && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
+        let prompt = obj["type"] == "user" && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(wire::has_tool_result);
         let uuid = obj["uuid"].as_str().map(str::to_owned);
         let parent = obj["parentUuid"].as_str().map(str::to_owned);
         let unread = match obj["type"].as_str() {
@@ -245,21 +236,12 @@ fn has_text(parts: &Value, summary: bool) -> bool {
 }
 
 fn tool_ids(kind: Kind, content: Option<&Value>) -> (Vec<String>, Vec<String>) {
-    let blocks = content.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    let ids = |kind: &str, key: &str| -> Vec<String> {
-        blocks
-            .iter()
-            .filter(|b| b.get("type").and_then(Value::as_str) == Some(kind))
-            .filter_map(|b| b.get(key).and_then(Value::as_str).map(str::to_owned))
-            .collect()
+    let ids = |block_kind: &str, key: &str| -> Vec<String> {
+        wire::content_block_ids(content, block_kind, key).map(str::to_owned).collect()
     };
     let calls = if kind == Kind::Assistant { ids("tool_use", "id") } else { Vec::new() };
     let results = if kind == Kind::User { ids("tool_result", "tool_use_id") } else { Vec::new() };
     (calls, results)
-}
-
-fn has_result(content: &Value) -> bool {
-    content.as_array().is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "tool_result"))
 }
 
 /// Whether a record too long to read is one the chat shows for FORMAT.

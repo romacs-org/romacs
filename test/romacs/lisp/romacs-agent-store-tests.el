@@ -172,11 +172,12 @@
       (should (= scans 1)))))
 
 (ert-deftest romacs-agent-store-row-without-harness-reads-unknown ()
-  ;; A 23-element row with a nil or empty harness must project cleanly
+  ;; A row plist with a nil or empty harness must project cleanly
   ;; as `unknown' instead of signaling (wrong-type-argument stringp nil).
   (dolist (raw '(nil ""))
-    (let* ((row (list "id-1" "/tmp/id-1" raw "claude" "claude-x" "t" "/tmp" nil "idle"
-                      1700000000.0 nil nil 0 nil nil nil nil nil nil nil nil nil nil))
+    (let* ((row (append (list :id "id-1" :dir "/tmp/id-1" :provider "claude" :model "claude-x"
+                              :title "t" :cwd "/tmp" :state "idle" :last-time 1700000000.0 :done-seq 0)
+                        (and raw (list :harness raw))))
            (session (romacs-agent-store--row-of row)))
       (should (eq (romacs-agent-harness session) 'unknown))
       (should (eq (romacs-agent-state session) 'idle)))))
@@ -301,6 +302,70 @@ change of its files or its supervisor's loads it at the next look."
         (should (equal (romacs-agent--state-root) unset))))
     (setenv "XDG_STATE_HOME" "/var/state")
     (should (equal (romacs-agent--state-root) "/var/state/romacs/agents/"))))
+
+(ert-deftest romacs-agent-store-fold-uses-index-row-and-falls-back ()
+  "Fold activity and quiet-status checks use indexed rows first and fall back
+to disk status/journal when `host.json' is absent or unmatched."
+  (romacs-agent-store-tests--with
+    (let* ((id "aaaaaaaa-0000-4000-8000-000000000901")
+           (session (romacs-agent--make :id id :harness 'claude :provider "claude"
+                                        :state 'idle :input-seq 5 :done-seq 7))
+           (dir (romacs-agent-test-write-row session 'idle))
+           (manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir)))
+           (look (romacs-agent--quiet-look-make :mark 7 :dir dir :socket (romacs-agent--host-socket id)))
+           (reads 0) (read-json (symbol-function 'romacs-agent--read-json)))
+      ;; Warm index, then prove steady-state calls read zero JSON files in Lisp.
+      (should (romacs-agent-index-one id))
+      ;; SMELL(test-stub): verify index-first quiet/activity paths skip JSON disk reads
+      (cl-letf (((symbol-function 'romacs-agent--read-json)
+                 (lambda (file) (cl-incf reads) (funcall read-json file))))
+        (should (eql (romacs-agent--dir-activity dir manifest) 7))
+        (should (eql (romacs-agent--quiet-status-end look) 5))
+        ;; Pending asksBytes in validated status reports active end from the index.
+        (romacs-agent--write-json
+         (expand-file-name "status.json" dir)
+         (romacs-mcp--object "harness" "claude" "hostRun" "test-run" "state" "idle"
+                             "seq" 7 "doneSeq" 7 "attention" 0 "asksBytes" 96))
+        (should (eql (romacs-agent--quiet-status-end look) most-positive-fixnum))
+        (should (= reads 0)))
+      ;; Remove host.json -> status_seq becomes nil -> falls back to status.json.
+      (delete-file (expand-file-name "host.json" dir))
+      (should-not (romacs-agent-row-status-seq (romacs-agent-index-one id)))
+      (should (eql (romacs-agent--dir-activity dir manifest) 7))
+      (should (eql (romacs-agent--quiet-status-end look) most-positive-fixnum)))))
+
+(ert-deftest romacs-agent-store-markers-fall-back-to-host-status ()
+  "Stopped/reaped markers clear indexed `:status-seq' so quiet checks read `status.json'."
+  (romacs-agent-store-tests--with
+    ;; 1. User Stop (`stopped' = "") beside idle status: still quiet (stays unloaded).
+    (let* ((id1 "aaaaaaaa-0000-4000-8000-000000000902")
+           (s1 (romacs-agent--make :id id1 :harness 'claude :provider "claude"
+                                   :state 'idle :input-seq 7 :done-seq 7))
+           (dir1 (romacs-agent-test-write-row s1 'idle)))
+      (write-region "" nil (expand-file-name "stopped" dir1) nil 'silent)
+      (let ((row (romacs-agent-index-one id1)))
+        (should (equal (romacs-agent-row-state row) "ended"))
+        (should-not (romacs-agent-row-status-seq row)))
+      (should (eql (romacs-agent-index-quiet-p dir1) 7)))
+    ;; 2. Stale `reaped' marker beside running status (even with inactive settlement): active!
+    (let* ((id2 "aaaaaaaa-0000-4000-8000-000000000903")
+           (s2 (romacs-agent--make :id id2 :harness 'claude :provider "claude"
+                                   :state 'running :input-seq 9 :done-seq 9
+                                   :settled-seq romacs-agent--inactive-settlement))
+           (dir2 (romacs-agent-test-write-row s2 'running))
+           (look (romacs-agent--quiet-look-make :mark 9 :dir dir2 :socket (romacs-agent--host-socket id2))))
+      (write-region "reaped" nil (expand-file-name "stopped" dir2) nil 'silent)
+      (let ((row (romacs-agent-index-one id2)))
+        (should (equal (romacs-agent-row-state row) "idle"))
+        (should-not (romacs-agent-row-status-seq row)))
+      (should-not (romacs-agent-index-quiet-p dir2))
+      (should (eql (romacs-agent--quiet-status-end look) most-positive-fixnum)))
+    ;; 3. Journal scanners propagate EISDIR as `file-error' rather than returning nil.
+    (let ((dir (romacs-agent--state-root)))
+      (make-directory dir t)
+      (should-error (romacs--journal-notes dir "run") :type 'file-error)
+      (should-error (romacs--journal-after-seq dir 1) :type 'file-error)
+      (should-error (romacs--journal-last-seq dir) :type 'file-error))))
 
 (provide 'romacs-agent-store-tests)
 ;;; romacs-agent-store-tests.el ends here

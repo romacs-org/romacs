@@ -17,174 +17,73 @@
 (require 'seq)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-journal-file)
+(require 'romacs-agent-sqlite)
 (require 'romacs-agent-store)
 
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
+(declare-function romacs--journal-first-seq "crates/romacs-vm/src/prims/agent_log.rs" (path))
+(declare-function romacs--journal-line-at "crates/romacs-vm/src/prims/agent_log.rs" (path from &optional end))
+(declare-function romacs--journal-past-seq "crates/romacs-vm/src/prims/agent_log.rs" (path seq))
+(declare-function romacs--journal-agy-cut-p "crates/romacs-vm/src/prims/agent_log.rs" (path at))
 
-(defun romacs-agent-events--db ()
-  "The store, opened to read, when it holds imported records; else nil.
-Whether it does is asked once for each version of its files
-\(`romacs-agent-store--ids-in')."
-  (and (romacs-agent-store--ids-in 'imported) (romacs-agent-store--open)))
+(defalias 'romacs-agent-events--db #'romacs-agent-sqlite-events-db)
+(defvaralias 'romacs-agent-events--page 'romacs-agent-sqlite-page-size)
 
 (defun romacs-agent-events-p (session)
-  "Whether SESSION's records are read from SQLite: it has been imported.
-The sessions imported are read once for each version of the store's
-files (`romacs-agent-store--ids-in'): one not among them asks no query,
-and a store replaced or gone is asked anew."
-  (when-let* ((ids (romacs-agent-store--ids-in 'imported)))
-    (and (gethash (romacs-agent-id session) ids) t)))
-
-(defmacro romacs-agent-events--reading (db &rest body)
-  "BODY in one snapshot of DB's records: a savepoint, so a read within a
-read nests."
-  (declare (indent 1))
-  `(progn (sqlite-execute ,db "savepoint reading")
-          (unwind-protect (progn ,@body) (ignore-errors (sqlite-execute ,db "release reading")))))
-
-(defconst romacs-agent-events--page 500 "The records a page of `romacs-agent-events-pager' holds.")
+  "Return non-nil when SESSION's records were imported into legacy SQLite."
+  (romacs-agent-sqlite-imported-p (romacs-agent-id session)))
 
 (defun romacs-agent-events-pager (session &optional from)
-  "Imported SESSION's records a page at a time: (FETCH . CLOSE), FETCH
-called with a place, 0 for the first page, giving (LINES . NEXT) as
-`romacs-agent--journal-lines' does: SQLite's before its seam
-\(`romacs-agent-events-seam'), all from one snapshot, then its journal's
-from there; a reader from seq FROM on is let skip the journal's records
-before it.  The snapshot is a read transaction on a connection of its
-own; CLOSE ends it."
+  "Page imported SESSION's SQLite records before its seam, then its journal.
+Return (FETCH . CLOSE), where FETCH takes a place (0 first) and returns
+\(LINES . NEXT).  With FROM past the seam, skip earlier journal records."
   (pcase-let* ((`(,end . ,at) (romacs-agent-events-seam session))
                (journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
                (size (file-attribute-size (file-attributes journal)))
                (at (or (and at from (> from end) (romacs-agent--journal-file-after session (1- from))) at))
-               (db (and (file-exists-p (romacs-agent-store--file)) (ignore-errors (sqlite-open (romacs-agent-store--file) t))))
-               (id (romacs-agent-id session)))
-    (if (not db) (cons #'ignore #'ignore)
-      (sqlite-pragma db "busy_timeout = 200")
-      (sqlite-execute db "begin")
-      ;; SQLite's cursor is the last row read, (SEQ . ROWID): two records
-      ;; of one seq are never split from each other by a page's end.  The
-      ;; journal's is (journal . BYTE).
+               (sqlite-pager (romacs-agent-sqlite-open-pager (romacs-agent-id session) end)))
+    (if (not sqlite-pager) (cons #'ignore #'ignore)
       (cl-labels ((fetch (place)
                     (if (eq (car-safe place) 'journal)
                         (pcase (and size (romacs-agent--journal-lines journal (cdr place) size))
                           (`(,lines . ,next) (cons lines (and next (cons 'journal next)))))
-                      (let* ((seq (if (consp place) (car place) -1)) (rowid (if (consp place) (cdr place) -1))
-                             ;; seq >= ? bounds the index seek: the OR alone reads
-                             ;; the session's records from its first on every page.
-                             (rows (sqlite-select db (concat "select seq, record, rowid from events where session = ? and seq < ?"
-                                                             " and seq >= ? and (seq > ? or (seq = ? and rowid > ?))"
-                                                             " order by seq, rowid limit ?")
-                                                  (list id end seq seq seq rowid romacs-agent-events--page)))
-                             (journal (and at (cons 'journal at))))
-                        (cond ((null rows) (and journal (fetch journal)))
-                              ((= (length rows) romacs-agent-events--page)
-                               (let ((last (car (last rows)))) (cons (mapcar #'cadr rows) (cons (nth 0 last) (nth 2 last)))))
-                              (t (cons (mapcar #'cadr rows) journal)))))))
-        (cons #'fetch
-              (lambda () (ignore-errors (sqlite-execute db "commit")) (ignore-errors (sqlite-close db))))))))
+                      (let ((jnext (and at (cons 'journal at))))
+                        (pcase (funcall (car sqlite-pager) place)
+                          ('nil (and jnext (fetch jnext)))
+                          (`(,lines . ,next) (cons lines (or next jnext))))))))
+        (cons #'fetch (cdr sqlite-pager))))))
 
 ;;; Reading
 
 (defun romacs-agent-events-read (session function &optional from end skip)
-  "Call FUNCTION with each of SESSION's records, in order, from seq FROM
-\(inclusive) to seq END (exclusive) when given, but for those SKIP passes
-over (`romacs-agent--read-journal'): with it they are all held at once."
-  (when-let* ((db (romacs-agent-events--db)))
-    (romacs-agent-events--reading db
-      (let ((rows (sqlite-select db "select record from events where session = ? and seq >= ? and seq < ? order by seq, rowid"
-                                 (list (romacs-agent-id session) (or from 0) (or end most-positive-fixnum)) 'set)))
-        (unwind-protect
-            (let (row)
-              (if skip
-                  (with-temp-buffer
-                    (while (setq row (sqlite-next rows)) (insert (car row) "\n"))
-                    (romacs-agent--read-lines function skip))
-                (while (setq row (sqlite-next rows))
-                  (when-let* ((record (romacs-agent--parse-line (car row))))
-                    (when (hash-table-p record) (funcall function record))))))
-          (sqlite-finalize rows))))))
+  "Call FUNCTION with each of SESSION's SQLite records in [FROM, END).
+Passes SKIP through to `romacs-agent-sqlite-read-events'."
+  (romacs-agent-sqlite-read-events (romacs-agent-id session) function from end skip))
 
 (defun romacs-agent-events-after (session seq &optional limit)
-  "The place after SESSION's record SEQ, or nil when it has none: before
-its seam (`romacs-agent-events-seam') in SQLite, past it in its journal,
-`beyond' with LIMIT as `romacs-agent--journal-file-after' says."
+  "Return the place after SESSION's record SEQ, or nil when absent.
+Before the seam (`romacs-agent-events-seam') checks SQLite; past it
+delegates to `romacs-agent--journal-file-after' with LIMIT."
   (pcase-let ((`(,end . ,at) (romacs-agent-events-seam session)))
     (cond ((< seq end)
-           (when-let* ((db (romacs-agent-events--db))
-                       ((sqlite-select db "select 1 from events where session = ? and seq = ?" (list (romacs-agent-id session) seq))))
+           (when (romacs-agent-sqlite-has-seq-p (romacs-agent-id session) seq)
              (1+ seq)))
           (at (let ((after (romacs-agent--journal-file-after session seq limit)))
                 (if (integerp after) (1+ seq) after))))))
 
 (defun romacs-agent-events-end (session)
-  "The place after SESSION's last record (1 when it has none)."
-  (if-let* ((db (romacs-agent-events--db))
-            (last (caar (sqlite-select db "select max(seq) from events where session = ?" (list (romacs-agent-id session))))))
-      (1+ last)
-    1))
+  "Return the place after SESSION's last SQLite record, or 1 if none."
+  (romacs-agent-sqlite-events-end (romacs-agent-id session)))
 
 (defun romacs-agent-events-last-prompt (session)
-  "The seq of SESSION's last prompt, or nil: one indexed query."
-  (when-let* ((db (romacs-agent-events--db)))
-    (caar (sqlite-select db (concat "select seq from events where session = ? and kind = 'in'"
-                                    " and json_extract(record, '$.in.romacsRequest') is not null"
-                                    " order by seq desc limit 1")
-                         (list (romacs-agent-id session))))))
-
-(defconst romacs-agent-events--agy-reply
-  "(instr(record, '\"id\":\"session/prompt:') and json_extract(record, '$.out.id') glob 'session/prompt:*'
-    and json_extract(record, '$.out.method') is null)")
-
-(defun romacs-agent-events--superseded (db session-id from upto)
-  "Count superseded ACP replies for SESSION-ID in DB from FROM through UPTO.
-Start with no active prompt and retain up to 16 replaced IDs per run."
-  (let ((rows (sqlite-select
-               db (concat "select kind, case kind when 'in' then json_extract(record, '$.in.id')
-                                                  when 'out' then json_extract(record, '$.out.id') end as rpc
-                   from events where session = ? and seq between ? and ? and
-                   (kind = 'exit' or (kind = 'note' and json_extract(record, '$.note.type') in ('run','renew'))
-                    or (kind = 'in' and instr(record, '\"method\":\"session/prompt\"')
-                        and json_extract(record, '$.in.method') = 'session/prompt' and rpc glob 'session/prompt:*')
-                    or (kind = 'out' and " romacs-agent-events--agy-reply ")) order by seq, rowid")
-               (list session-id from upto) 'set))
-        (excluded 0) active replaced row)
-    (unwind-protect
-        (while (setq row (sqlite-next rows))
-          (let ((id (cadr row)))
-            (pcase (car row)
-              ("in" (when (and active (not (equal id active)))
-                      (setq replaced (seq-take (cons active (remove active replaced)) 16)))
-               (setq active id))
-              ("out" (cond ((member id replaced)
-                            (setq replaced (remove id replaced))
-                            (cl-incf excluded))
-                           ((equal id active) (setq active nil))))
-              (_ (setq active nil replaced nil)))))
-      (sqlite-finalize rows))
-    excluded))
+  "Return the seq of SESSION's last prompt in SQLite, or nil."
+  (romacs-agent-sqlite-last-prompt (romacs-agent-id session)))
 
 (defun romacs-agent-events-turns (session &optional end journal-upto)
   "Count SESSION's SQLite turn ends before seq END.
 With JOURNAL-UPTO, return the contribution to a journal counted from END
-through JOURNAL-UPTO.  Subtract only exclusions the journal cannot see."
-  (when-let* ((db (romacs-agent-events--db))
-              (id (romacs-agent-id session))
-              (last (min (1- (or end most-positive-fixnum)) (or journal-upto most-positive-fixnum))))
-    (romacs-agent-events--reading db
-      (- (caar (sqlite-select
-                db (concat "select count(*) from events where session = ? and seq <= ? and kind = 'out' and ("
-                           romacs-agent-events--agy-reply "
-                    or (instr(record, '\"method\":\"turn/completed\"') and
-                     coalesce(json_extract(record, '$.out.params.turn.rootTurnId')
-                              = json_extract(record, '$.out.params.turn.id'), 1))
-                    or instr(record, '\"type\":\"result\"') or instr(record, '\"type\":\"turn.completed\"')
-                    or instr(record, '\"type\":\"turn.failed\"')
-                    or (instr(record, '\"id\":\"turn/start:') and json_extract(record, '$.out.id') glob 'turn/start:*'
-                        and json_type(record, '$.out.error') = 'object'))") (list id last)))
-         (- (romacs-agent-events--superseded db id 0 (or journal-upto last))
-            (if (and end journal-upto (<= end journal-upto))
-                (romacs-agent-events--superseded db id end journal-upto)
-              0))))))
+through JOURNAL-UPTO."
+  (romacs-agent-sqlite-turns (romacs-agent-id session) end journal-upto))
 
 (defvar romacs-agent-events--seams (make-hash-table :test #'equal)
   "Each seam found (`romacs-agent-events-seam') whose journal goes past
@@ -218,40 +117,15 @@ but cannot be read."
             seam)))))
 
 (defun romacs-agent-events--line-at (journal size from)
-  "(START . SEQ): JOURNAL's first line from byte FROM on (SIZE its bytes),
-the byte it starts at and its record's seq (nil when its line says
-none); nil when no whole line starts there.  A record's line starts with
-its seq or ends with its seq and time; only its ends are read."
-  (with-temp-buffer
-    (set-buffer-multibyte nil)
-    (let ((base (max 0 (1- from))) (span 16384) (found nil))
-      (while (not found)
-        (erase-buffer)
-        (insert-file-contents-literally journal nil base (min size (+ base span)))
-        (goto-char (point-min))
-        (let* ((start (if (= from 0) (point-min) (and (search-forward "\n" nil t) (point))))
-               (end (and start (progn (goto-char start) (search-forward "\n" nil t)))))
-          (cond
-           (end (setq found (cons (+ base start -1)
-                                  (and (progn (goto-char start)
-                                              (or (looking-at "{\"seq\":\\([0-9]+\\),")
-                                                  (progn (goto-char (max start (- end 80)))
-                                                         (re-search-forward "\"seq\":\\([0-9]+\\),\"t\":[-+.0-9eE]+}$" end t))))
-                                       (string-to-number (match-string 1))))))
-           ((>= (+ base span) size) (setq found 'none))
-           (t (setq span (* 4 span))))))
-      (and (consp found) found))))
+  "Return (START . SEQ) for JOURNAL's first whole line from byte FROM.
+SIZE bounds the read.  SEQ is nil when the line carries no record seq;
+return nil when no whole line starts at or after FROM."
+  (romacs--journal-line-at journal from size))
 
 (defun romacs-agent-events--past (journal end)
-  "(AT . BEFORE): the byte of JOURNAL's first record from seq END on, or
-nil, and the seq of the record before it.  Its seqs rise through it, so
-that record is found by halves, a few short reads however long it is."
-  (let* ((size (file-attribute-size (file-attributes journal))) (lo 0) (hi size))
-    (while (< lo hi)
-      (let* ((mid (/ (+ lo hi) 2)) (line (romacs-agent-events--line-at journal size mid)))
-        (if (or (null line) (>= (or (cdr line) end) end)) (setq hi mid) (setq lo (1+ mid)))))
-    (let ((at (car (romacs-agent-events--line-at journal size lo))))
-      (cons at (romacs-agent-store--last-seq journal at)))))
+  "Return (AT . BEFORE) for JOURNAL's first record at or past seq END.
+AT is its byte offset (or nil) and BEFORE is the preceding record's seq."
+  (romacs--journal-past-seq journal end))
 
 (defun romacs-agent-events-journal-page (session items more)
   "SESSION's journal page ITEMS, MORE when the journal goes on above them,
@@ -268,17 +142,8 @@ the journal goes on above it); nil when SESSION was never imported."
         (cons (and (> (car seam) 1) (car seam)) past)))))
 
 (defun romacs-agent-events--first-seq (journal)
-  "The seq of JOURNAL's first record, read from its first line alone when
-that is short, or nil."
-  (with-temp-buffer
-    (insert-file-contents-literally journal nil 0 65536)
-    (goto-char (point-min))
-    (when-let* (((search-forward "\n" nil t))
-                (record (ignore-errors (json-parse-string (buffer-substring (point-min) (1- (point))))))
-                ((hash-table-p record))
-                (seq (gethash "seq" record))
-                ((integerp seq)))
-      seq)))
+  "Return the seq of JOURNAL's first short record line, or nil."
+  (romacs--journal-first-seq journal))
 
 (defun romacs-agent-events-journal-whole-p (session)
   "Whether SESSION's `journal.jsonl' holds its records from the first.
@@ -325,29 +190,11 @@ to replay: a line's JSON hash table, a record too long to read its
            items))
 
 (defun romacs-agent-events--agy-cut-p (session at)
-  "Whether SESSION's journal can be replayed from byte AT.
-An ACP steer looks like a fresh prompt.  Only an answer to the latest
-prompt closes it.  Look back at most 64 KiB, as for a legacy tail."
-  (with-temp-buffer
-    (let ((start (max 0 (- at 65536))) (case-fold-search nil) answers)
-      (set-buffer-multibyte nil)
-      (insert-file-contents-literally (expand-file-name "journal.jsonl" (romacs-agent-dir session)) nil start at)
-      (goto-char (point-max))
-      (catch 'cut
-        (while (re-search-backward "\"session/prompt\\|\"exit\"\\|\"renew\"" nil t)
-          (goto-char (line-beginning-position))
-          (when-let* ((line (buffer-substring (point) (line-end-position)))
-                      (record (romacs-agent--parse-line (decode-coding-string line 'utf-8)))
-                      ((hash-table-p record)))
-            (let* ((in (gethash "in" record)) (out (gethash "out" record))
-                   (id (and (hash-table-p out) (gethash "id" out))))
-              (cond ((or (gethash "exit" record) (romacs-agent--note-p record "renew")) (throw 'cut t))
-                    ((and (hash-table-p in) (equal (gethash "method" in) "session/prompt"))
-                     (throw 'cut (member (gethash "id" in) answers)))
-                    ((and (stringp id) (string-prefix-p "session/prompt:" id) (not (gethash "method" out)))
-                     (push id answers))))))
-        ;; The previous prompt may be outside the window.
-        (or (zerop start) answers)))))
+  "Return non-nil when SESSION's journal can replay cleanly from byte AT.
+An ACP steer looks like a fresh prompt; only a reply to the latest prompt
+closes it.  Scans at most 64 KiB before AT."
+  (romacs--journal-agy-cut-p
+   (expand-file-name "journal.jsonl" (romacs-agent-dir session)) at))
 
 (defun romacs-agent-events-journal-read-page (session handle budget)
   "Read from SESSION's `journal.jsonl' HANDLE with BUDGET up to a prompt.
@@ -380,36 +227,16 @@ SQLite's last turns are read first, then its journal past them."
            items))
 
 (defun romacs-agent-events-notes (session type &optional end)
-  "SESSION's notes of TYPE (a string) before place END, oldest first.
-Uses the `events_kind' index, bounded by SESSION's note count."
-  (when-let* ((db (romacs-agent-events--db)))
-    (delq nil (mapcar (lambda (row) (let ((record (romacs-agent--parse-line (car row))))
-                                      (and (hash-table-p record) (gethash "note" record))))
-                      (sqlite-select db (concat "select record from events indexed by events_kind"
-                                                " where session = ? and kind = 'note' and seq < ?"
-                                                " and json_extract(record, '$.note.type') = ? order by seq, rowid")
-                                     (list (romacs-agent-id session) (or end most-positive-fixnum) type))))))
+  "Return SESSION's SQLite notes of TYPE before place END, oldest first."
+  (romacs-agent-sqlite-notes (romacs-agent-id session) type end))
 
 (defun romacs-agent-events-last-note (session type end)
-  "SESSION's last note of TYPE (a string) before seq END, or nil: one row
-read and parsed, newest first by the `events_kind' index, however many
-come before it."
-  (when-let* ((db (romacs-agent-events--db))
-              (row (car (sqlite-select db (concat "select record from events indexed by events_kind"
-                                                  " where session = ? and kind = 'note' and seq < ?"
-                                                  " and json_extract(record, '$.note.type') = ?"
-                                                  " order by seq desc, rowid desc limit 1")
-                                       (list (romacs-agent-id session) end type))))
-              (record (romacs-agent--parse-line (car row)))
-              ((hash-table-p record)))
-    (gethash "note" record)))
+  "Return SESSION's last SQLite note of TYPE before seq END, or nil."
+  (romacs-agent-sqlite-last-note (romacs-agent-id session) type end))
 
 (defun romacs-agent-events-note-seq (session type end)
-  "The seq of SESSION's last note of TYPE (a string) before seq END, or nil."
-  (when-let* ((db (romacs-agent-events--db)))
-    (caar (sqlite-select db (concat "select max(seq) from events where session = ? and kind = 'note' and seq < ?"
-                                    " and json_extract(record, '$.note.type') = ?")
-                         (list (romacs-agent-id session) end type)))))
+  "Return the seq of SESSION's last SQLite note of TYPE before seq END."
+  (romacs-agent-sqlite-note-seq (romacs-agent-id session) type end))
 
 (defun romacs-agent-events-tail (session turns &optional end)
   "As `romacs-agent--journal-tail', in places that are seqs: its last
@@ -431,65 +258,22 @@ there: what came before that prompt is SQLite's."
 
 (defun romacs-agent-events--sqlite-tail (session turns end)
   "As `romacs-agent-events-tail', of SQLite's records before seq END alone."
-  (if-let* ((db (romacs-agent-events--db)))
-      (romacs-agent-events--reading db
-        (let* ((id (romacs-agent-id session)) (probe (romacs-agent--scratch session))
-               (prompts (mapcar #'car (sqlite-select
-                                       db (concat "select seq from events where session = ? and kind = 'in' and seq < ?"
-                                                  " and json_extract(record, '$.in.romacsRequest') is not null order by seq desc limit ?")
-                                       (list id end (+ turns 16)))))
-               (seen 0) (found nil))
-          (while (and prompts (not found))
-            (let ((seq (pop prompts)))
-              (setq seen (1+ seen))
-              (when (and (>= seen turns)
-                         (let ((before (mapcar (lambda (row) (romacs-agent--parse-line (car row)))
-                                               (sqlite-select db (concat "select record from events where session = ?"
-                                                                         " and seq < ? order by seq desc limit ?")
-                                                              (list id seq romacs-agent--turn-free-reach)))))
-                           ;; Fewer than it looks at: it reached their start.
-                           (romacs-agent--turn-free-records-p
-                            session probe before (< (length before) romacs-agent--turn-free-reach))))
-                ;; With no prompt before it, it is no cut.
-                (setq found (and prompts (cons seq seen))))))
-          (or found (cons nil (+ seen (length prompts))))))
-    (cons nil 0)))
+  (let ((probe (romacs-agent--scratch session)))
+    (romacs-agent-sqlite-tail
+     (romacs-agent-id session) turns end romacs-agent--turn-free-reach
+     (lambda (before all) (romacs-agent--turn-free-records-p session probe before all)))))
 
 ;; What a journal's readers find from its ends, from SQLite.
 
 (defun romacs-agent-events-last (session needles predicate &optional end)
-  "As `romacs-agent--journal-last': SESSION's last record before seq END
-that PREDICATE holds for, only a record holding one of NEEDLES (strings)
-parsed."
-  (when-let* ((db (romacs-agent-events--db)))
-    (romacs-agent-events--reading db
-      (let ((rows (sqlite-select db (concat "select record from events where session = ? and seq < ? and ("
-                                            (mapconcat (lambda (_) "instr(record, ?) > 0") needles " or ")
-                                            ") order by seq desc, rowid desc")
-                                 (cl-list* (romacs-agent-id session) (or end most-positive-fixnum) needles) 'set))
-            (found nil))
-        (unwind-protect
-            (let (row)
-              (while (and (not found) (setq row (sqlite-next rows)))
-                (let ((record (romacs-agent--parse-line (car row))))
-                  (when (and (hash-table-p record) (funcall predicate record)) (setq found record)))))
-          (sqlite-finalize rows))
-        found))))
+  "Return SESSION's last SQLite record before seq END matching PREDICATE.
+Only records holding one of NEEDLES (strings) are parsed."
+  (romacs-agent-sqlite-last-event (romacs-agent-id session) needles predicate end))
 
 (defun romacs-agent-events-ends (ids)
-  "How far the records of the sessions IDS names go, in one read: each
-\(ID . PLACE), PLACE the seq after its last (as `romacs-agent-events-end')."
-  (when-let* ((db (romacs-agent-events--db)))
-    ;; Each session's last seq by its own look into the index, not every
-    ;; seq of it (a `group by' reads them all); a query for each 200, well
-    ;; inside SQLite's limit on a compound select.
-    (romacs-agent-events--reading db
-      (mapcan (lambda (chunk)
-              (delq nil (mapcar (lambda (row) (and (cadr row) (cons (car row) (1+ (cadr row)))))
-                                (sqlite-select db (mapconcat (lambda (_) "select ?, (select max(seq) from events where session = ?)")
-                                                             chunk " union all ")
-                                               (mapcan (lambda (id) (list id id)) chunk)))))
-              (seq-partition ids 200)))))
+  "Return ((ID . PLACE) ...) for SQLite sessions in IDS.
+PLACE is the seq after each session's last event."
+  (romacs-agent-sqlite-events-ends ids))
 
 ;;; Records across both sources
 
@@ -770,15 +554,7 @@ The old store predates joined inputs.  Ignore unrelated fields, and
 keep the matches even if another row is broken."
   (condition-case nil
       (if (not (romacs-agent-events-p session)) '(t)
-        (let* ((rows (sqlite-select
-                      (romacs-agent-events--db)
-                      (concat "select distinct case when json_valid(record)"
-                              " then json_extract(record, '$.in.romacsQueued') else 0 end as queued"
-                              " from events where session = ? and kind = 'in'"
-                              " and (queued = 0 or queued in (select value from json_each(?)))")
-                      (list (romacs-agent-id session) (json-serialize (vconcat ids)))))
-               (found (mapcar #'car rows)))
-          (cons (not (memq 0 found)) (delq 0 found))))
+        (romacs-agent-sqlite-queued-inputs (romacs-agent-id session) ids))
     (error nil)))
 
 (defun romacs-agent--sent-queued (session ids)
