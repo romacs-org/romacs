@@ -10,13 +10,13 @@ use crate::subprocess::Slot;
 /// `get_process`: a process, a process or buffer name, a buffer, or nil for
 /// the current buffer.
 pub(crate) fn get_process(cx: &mut Leaf<'_>, name: Value) -> Out {
-    let obj = if matches!(cx.kind(name), Kind::String) {
+    let obj = if cx.is_string(name) {
         let mut obj = cx.process_named(name)?;
         if obj == Value::NIL {
             obj = cx.lifecycle_get(name)?;
         }
         if obj == Value::NIL {
-            return Err(Fault::Error(format!("Process {} does not exist", cx.string_text(name)?)));
+            return Err(Fault::Error(format!("Process {} does not exist", cx.buffer_name_text(name)?)));
         }
         obj
     } else if name == Value::NIL {
@@ -30,7 +30,7 @@ pub(crate) fn get_process(cx: &mut Leaf<'_>, name: Value) -> Out {
         }
         let proc = cx.buffer_process(obj);
         if proc == Value::NIL {
-            let name = cx.buffer_state(obj).and_then(|s| s.name.clone()).unwrap_or_default();
+            let name = cx.buffer_state(obj).map(crate::bytes::BufferState::shown_name).unwrap_or_default();
             return Err(Fault::Error(format!("Buffer {name} has no process")));
         }
         return Ok(proc);
@@ -74,7 +74,7 @@ fn get_buffer_process(cx, buffer: Value) {
 
 defsubr! { name = "process-status", gnu = "process.c:1205", effect = Reads,
 fn process_status(cx, process: Value) {
-    let process = if matches!(cx.kind(process), Kind::String) { cx.process_named(process)? } else { get_process(cx, process)? };
+    let process = if cx.is_string(process) { cx.process_named(process)? } else { get_process(cx, process)? };
     if process == Value::NIL { return Ok(Value::NIL); }
     cx.process_status(process)
 }}
@@ -295,10 +295,12 @@ enum SignalTarget {
 fn signal_target(cx: &mut Leaf<'_>, process: Value) -> Result<Option<SignalTarget>, Fault> {
     let process = match cx.kind(process) {
         Kind::Integer | Kind::Bignum | Kind::Float => return super::system_process::process_id(cx, process).map(|id| Some(SignalTarget::Pid(id))),
-        Kind::String => {
+        // A string names a process or spells its id, never a buffer.
+        Kind::String | Kind::Bytes => {
             let found = cx.process_named(process)?;
             if found == Value::NIL {
-                return Ok(super::system_process::decimal_pid(&cx.string_text(process)?)?.map(SignalTarget::Pid));
+                let id = cx.string_ref(process).and_then(|name| name.as_str()).map(super::system_process::decimal_pid);
+                return Ok(id.transpose()?.flatten().map(SignalTarget::Pid));
             }
             found
         }

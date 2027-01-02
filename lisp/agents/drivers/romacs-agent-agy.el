@@ -33,7 +33,7 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transport)
-(require 'romacs-mcp)
+(require 'romacs-rpc)
 
 (defcustom romacs-agent-agy-arguments nil
   "Further arguments for `agy acp', passed through untouched, as
@@ -86,16 +86,16 @@
   "ACP mcpServers vector for SESSION: Romacs's relay, then
 `romacs-agent-extra-mcp-servers'."
   (vconcat
-   (list (romacs-mcp--object
+   (list (romacs-rpc-object
           "name" "romacs"
           "command" (romacs-agent--program "romacs-mcp")
           "args" (vconcat (romacs-agent--relay-args session))
           "env" []))
    (mapcar (pcase-lambda (`(,name ,command ,args ,env))
-             (romacs-mcp--object
+             (romacs-rpc-object
               "name" name "command" command "args" (vconcat args)
               "env" (vconcat (mapcar (pcase-lambda (`(,variable . ,value))
-                                       (romacs-mcp--object "name" variable "value" value))
+                                       (romacs-rpc-object "name" variable "value" value))
                                      env))))
            (romacs-agent--extra-mcp-servers session))))
 
@@ -105,9 +105,9 @@
   "Romacs's ACP `initialize' request with id NUMBER."
   (romacs-agent--agy-request
    "initialize" number
-   (romacs-mcp--object "protocolVersion" 1
-                       "clientCapabilities" (romacs-mcp--object "elicitation" (romacs-mcp--object "form" (romacs-mcp--object)))
-                       "clientInfo" (romacs-mcp--object "name" "romacs" "title" "Romacs" "version" emacs-version))))
+   (romacs-rpc-object "protocolVersion" 1
+                       "clientCapabilities" (romacs-rpc-object "elicitation" (romacs-rpc-object "form" (romacs-rpc-object)))
+                       "clientInfo" (romacs-rpc-object "name" "romacs" "title" "Romacs" "version" emacs-version))))
 
 (defun romacs-agent--agy-probed-models (line)
   "What LINE says to the models probe, or nil."
@@ -141,7 +141,7 @@ skills.json entries, plugin manifests and skills at the root itself."
                             (list (romacs-agent--agy-initialize 1)
                                   (romacs-agent--agy-request
                                    "session/new" 2
-                                   (romacs-mcp--object "cwd" (expand-file-name "~/") "mcpServers" [])))
+                                   (romacs-rpc-object "cwd" (expand-file-name "~/") "mcpServers" [])))
                             "")
           :read #'romacs-agent--agy-probed-models)))
 
@@ -150,12 +150,12 @@ skills.json entries, plugin manifests and skills at the root itself."
 (defun romacs-agent--agy-session-request (session number)
   "Start or resume SESSION's ACP conversation with request id NUMBER."
   (let* ((native (romacs-agent-harness-session session))
-         (params (romacs-mcp--object
+         (params (romacs-rpc-object
                   "cwd" (romacs-agent-cwd session)
                   "mcpServers" (romacs-agent--agy-mcp-servers session)
-                  "_meta" (romacs-mcp--object
-                           "antigravity" (romacs-mcp--object
-                                          "systemPrompt" (romacs-mcp--object
+                  "_meta" (romacs-rpc-object
+                           "antigravity" (romacs-rpc-object
+                                          "systemPrompt" (romacs-rpc-object
                                                           "append" (romacs-agent--instructions session)))))))
     (when native (puthash "sessionId" native params))
     (romacs-agent--agy-request (if native "session/resume" "session/new") number params)))
@@ -164,7 +164,7 @@ skills.json entries, plugin manifests and skills at the root itself."
   "Build a `session/set_config_option' request for SESSION."
   (romacs-agent--agy-request
    "session/set_config_option" number
-   (romacs-mcp--object "sessionId" (romacs-agent-harness-session session)
+   (romacs-rpc-object "sessionId" (romacs-agent-harness-session session)
                        "configId" config-id "value" value)))
 
 (defun romacs-agent--agy-select (session model effort)
@@ -211,16 +211,16 @@ toggling `--dangerously-skip-permissions' is required."
 
 (defun romacs-agent--agy-image (file)
   "FILE as an ACP image content block."
-  (romacs-mcp--object
+  (romacs-rpc-object
    "type" "image"
    "mimeType" (romacs-agent-driver-image-mime file)
    "data" (romacs-agent-driver-image-base64 file)))
 
 (defun romacs-agent--agy-prompt-blocks (text)
   "ACP prompt content vector for TEXT and attached images."
-  (vconcat (list (romacs-mcp--object "type" "text" "text" text))
+  (vconcat (list (romacs-rpc-object "type" "text" "text" text))
            (mapcan (lambda (file)
-                     (list (romacs-mcp--object "type" "text" "text" (romacs-agent--image-caption file))
+                     (list (romacs-rpc-object "type" "text" "text" (romacs-agent--image-caption file))
                            (romacs-agent--agy-image file)))
                    (seq-filter #'romacs-agent-image-file-p romacs-agent--message-images))))
 
@@ -242,7 +242,7 @@ Further mentions remain ordinary text."
   (let* ((prompt (romacs-agent--agy-skill-text text romacs-agent--message-skill-spans))
          (req (romacs-agent--agy-request
                "session/prompt" id
-               (romacs-mcp--object "sessionId" (romacs-agent-harness-session session)
+               (romacs-rpc-object "sessionId" (romacs-agent-harness-session session)
                                    "prompt" (romacs-agent--agy-prompt-blocks prompt))))
          (req-id (gethash "id" req))
          (state (romacs-agent-driver-state session))
@@ -263,7 +263,7 @@ Further mentions remain ordinary text."
              (romacs-agent-harness-session session))
     (romacs-agent-driver-rpc-notification
      "session/cancel"
-     (romacs-mcp--object "sessionId" (romacs-agent-harness-session session))
+     (romacs-rpc-object "sessionId" (romacs-agent-harness-session session))
      "2.0")))
 
 (defun romacs-agent--agy-steerable-p (session)

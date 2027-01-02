@@ -1,13 +1,14 @@
 //! Assemble format fields in their original encoding. For multibyte
 //! results, promote raw octets and move property spans with them.
 use super::properties::Placement;
+use crate::prim::prims::concat::{JoinKind, append_byte8};
 use crate::{Result, Value, Vm, lstring};
 use std::ops::Range;
 
 pub(super) struct Output {
     bytes: Vec<u8>,
     raw: Vec<Range<usize>>,
-    pub(super) multibyte: bool,
+    kind: JoinKind,
     placement: Placement,
 }
 
@@ -16,9 +17,13 @@ impl Output {
         Self {
             bytes: Vec::new(),
             raw: Vec::new(),
-            multibyte,
+            kind: JoinKind::ascii(multibyte),
             placement: Placement::new(template, styled),
         }
+    }
+
+    pub(super) fn note(&mut self, kind: JoinKind) {
+        self.kind = self.kind.max(kind);
     }
 
     pub(super) fn land(&mut self, range: Range<usize>) {
@@ -37,8 +42,12 @@ impl Output {
 
     /// Keep a leading printed field in its own storage. Copying an entire
     /// string again here would follow the printer's last quit check.
-    pub(super) fn append_field(&mut self, bytes: Vec<u8>, multibyte: bool) {
-        self.multibyte |= multibyte;
+    pub(super) fn append_field(&mut self, bytes: Vec<u8>, kind: JoinKind) {
+        if kind == JoinKind::Octets {
+            self.octets(&bytes, false);
+            return;
+        }
+        self.note(kind);
         // Precision may have truncated a very large field to a few bytes.
         if self.bytes.is_empty() && bytes.capacity() / 2 <= bytes.len() {
             self.bytes = bytes;
@@ -48,17 +57,29 @@ impl Output {
     }
 
     pub(super) fn append(&mut self, bytes: &[u8], raw: bool) {
-        let start = self.bytes.len();
-        self.bytes.extend_from_slice(bytes);
-        if bytes.is_ascii() { return; }
-        if raw {
-            if let Some(last) = self.raw.last_mut() && last.end == start {
-                last.end = self.bytes.len();
-            } else {
-                self.raw.push(start..self.bytes.len());
-            }
+        let kind = if raw { JoinKind::of(bytes, false) } else { JoinKind::encoded(bytes) };
+        if kind == JoinKind::Octets {
+            self.octets(bytes, raw);
         } else {
-            self.multibyte = true;
+            self.note(kind);
+            self.bytes.extend_from_slice(bytes);
+        }
+    }
+
+    /// Keep byte8 in the same ranges as raw fields until we know whether
+    /// a later field requires promotion.
+    fn octets(&mut self, bytes: &[u8], raw: bool) {
+        self.note(JoinKind::Octets);
+        let start = self.bytes.len();
+        if raw {
+            self.bytes.extend_from_slice(bytes);
+        } else {
+            append_byte8(&mut self.bytes, bytes);
+        }
+        if let Some(last) = self.raw.last_mut() && last.end == start {
+            last.end = self.bytes.len();
+        } else {
+            self.raw.push(start..self.bytes.len());
         }
     }
 
@@ -72,12 +93,12 @@ impl Output {
 
     #[inline]
     pub(super) fn needs_promote(&self) -> bool {
-        self.multibyte && !self.raw.is_empty()
+        self.kind == JoinKind::Text && !self.raw.is_empty()
     }
 
     #[inline]
     pub(super) fn into_parts(self) -> (Vec<u8>, bool, Placement) {
-        (self.bytes, self.multibyte, self.placement)
+        (self.bytes, self.kind.multibyte(), self.placement)
     }
 
     #[cold]

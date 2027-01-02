@@ -216,6 +216,12 @@ buffer.  Return non-nil when FRAME was visible."
               :position (frame-position frame)
               :size (cons (frame-text-cols frame) (frame-text-lines frame)))))))
 
+(defun romacs-floater-select-row (frame row)
+  "Set FRAME's `romacs-layer-selection' parameter to ROW when it differs.
+Does nothing when FRAME is not a frame."
+  (when (and (framep frame) (not (eq (frame-parameter frame 'romacs-layer-selection) row)))
+    (set-frame-parameter frame 'romacs-layer-selection row)))
+
 ;;;; Menus that take keys
 
 (defvar romacs-floater--keys-map

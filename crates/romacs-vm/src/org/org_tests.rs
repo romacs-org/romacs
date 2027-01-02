@@ -7,7 +7,7 @@ use crate::offset_tree::OffsetTree;
 use super::{
     Anchor, Config, ElementKind, EmphasisKind, FaceKind, FontifyOptions,
     GreaterBlockKind, Index, IndexedBlockKind, LinkKind, ListKind, ObjectKind, OrgRun, OrgSummary,
-    RunFlags, TimestampKind, element_at, element_chain_at, fontify_runs, object_at, parse_elements,
+    RunFlags, element_at, element_chain_at, fontify_runs, object_at, parse_elements,
     parse_objects, parse_section,
 };
 
@@ -438,20 +438,7 @@ fn assert_scanner_elements_core(doc: &str, elems: &[super::elements::Element], c
     assert_scanner_blocks_and_lists(doc, elems, cfg);
 }
 
-#[test]
-fn objects_parses_all_org_inline_objects_and_boundaries() {
-    let text = concat!(
-        "See *bold*, /italic/, _under_, ~code~, =verb=, +strike+, not a*b*c! ",
-        "Links: [[https://orgmode.org][Org]], [[file:a.org]], <https://gnu.org>, https://example.com/a(1). ",
-        "Footnotes: [fn:1], [fn:2:inline [nested] def], [fn::anon]. ",
-        "Dates: <2026-01-10 Sat +1w>--<2026-01-12 Mon> and [2026-01-11 Sun]. ",
-        "Cite [cite/t:@knuth84], snippet @@html:<br>@@, macro {{{kbd(C-c)}}}, ",
-        "src_rust[:exports code]{1+1}, call_foo[in](a=1)[out], <<tgt>>, <<<radio>>>, ",
-        "[1/2] [100%] \\alpha a_{bc} x^2 $x+1$ \\(y\\) \\\\\n",
-    );
-    let cfg = Config::default();
-    let objs = parse_objects(text.as_bytes(), 0, &cfg);
-
+fn assert_emphasis_and_links(text: &str, objs: &[super::objects::Object]) {
     let emph: Vec<EmphasisKind> = objs
         .iter()
         .filter_map(|o| match o.kind {
@@ -489,10 +476,29 @@ fn objects_parses_all_org_inline_objects_and_boundaries() {
             (LinkKind::Plain, "https://example.com/a(1)", None),
         ]
     );
+}
 
+#[test]
+fn objects_parses_all_org_inline_objects_and_boundaries() {
+    let text = concat!(
+        "See *bold*, /italic/, _under_, ~code~, =verb=, +strike+, not a*b*c! ",
+        "Links: [[https://orgmode.org][Org]], [[file:a.org]], <https://gnu.org>, https://example.com/a(1). ",
+        "Footnotes: [fn:1], [fn:2:inline [nested] def], [fn::anon]. ",
+        "Dates: <2026-01-10 Sat +1w>--<2026-01-12 Mon> and [2026-01-11 Sun]. ",
+        "Cite [cite/t:@knuth84], snippet @@html:<br>@@, macro {{{kbd(C-c)}}}, ",
+        "src_rust[:exports code]{1+1}, call_foo[in](a=1)[out], <<tgt>>, <<<radio>>>, ",
+        "[1/2] [100%] \\alpha a_{bc} x^2 $x+1$ \\(y\\) \\\\\n",
+    );
+    let cfg = Config::default();
+    let objs = parse_objects(text.as_bytes(), 0, &cfg);
+
+    assert_emphasis_and_links(text, &objs);
     assert_eq!(objs.iter().filter(|o| matches!(o.kind, ObjectKind::FootnoteReference { .. })).count(), 3);
-    assert!(objs.iter().any(|o| matches!(o.kind, ObjectKind::Timestamp { kind: TimestampKind::ActiveRange, active: true })));
-    assert!(objs.iter().any(|o| matches!(o.kind, ObjectKind::Timestamp { kind: TimestampKind::Inactive, active: false })));
+    let dates: Vec<_> = objs.iter()
+        .filter(|o| matches!(o.kind, ObjectKind::Timestamp))
+        .map(|o| &text[o.begin..o.end])
+        .collect();
+    assert_eq!(dates, ["<2026-01-10 Sat +1w>--<2026-01-12 Mon>", "[2026-01-11 Sun]"]);
     assert!(objs.iter().any(|o| matches!(o.kind, ObjectKind::Citation { style: Some(_), .. })));
     assert!(objs.iter().any(|o| matches!(o.kind, ObjectKind::ExportSnippet { .. })));
     assert!(objs.iter().any(|o| matches!(o.kind, ObjectKind::Macro { .. })));
@@ -511,6 +517,17 @@ fn objects_parses_all_org_inline_objects_and_boundaries() {
     let bold_inner = text.find("bold").unwrap();
     let hit = object_at(text.as_bytes(), 0, bold_inner, &cfg).unwrap();
     assert!(matches!(hit.kind, ObjectKind::Emphasis { kind: EmphasisKind::Bold, .. }));
+}
+
+#[test]
+fn inline_timestamp_ranges_are_clickable_only_across_matching_openers() {
+    let text = "Dates <2026-01-10>--<2026-01-12> and [2026-02-01]--<2026-02-03>.";
+    let result = fontify_runs(text.as_bytes(), 0, 0..text.len(), &Config::default());
+    let dates: Vec<_> = result.runs.iter()
+        .filter(|r| r.face == FaceKind::Date && r.flags.contains(RunFlags::MOUSE_CLICKABLE))
+        .map(|r| &text[r.start..r.end])
+        .collect();
+    assert_eq!(dates, ["<2026-01-10>--<2026-01-12>", "[2026-02-01]", "<2026-02-03>"]);
 }
 
 #[test]

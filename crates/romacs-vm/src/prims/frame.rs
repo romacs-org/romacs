@@ -616,7 +616,7 @@ fn frame_buffer_entries(cx: &mut Leaf<'_>) -> std::result::Result<(Vec<Value>, u
     let (mut buffers, mut count) = (cx.lifecycle_list(), 0);
     while let Some((buffer, rest)) = cx.pair(buffers) {
         count += 1;
-        if !cx.buffer_state(buffer).unwrap().name.as_deref().is_some_and(|name| name.starts_with(' ')) {
+        if !cx.buffer_state(buffer).unwrap().name.as_ref().is_some_and(crate::buffer::BufferName::is_hidden) {
             let flag = cx.buffer_local_read(read_only, buffer)?;
             let state = cx.buffer_modification(buffer)?;
             let modified = if state.save_modiff >= state.modiff { Value::NIL }

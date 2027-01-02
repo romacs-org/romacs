@@ -17,7 +17,7 @@
               "Subject: Plans\nMessage-ID: <plans@example.org>\n"
               "Date: Sun, 27 Dec 2026 10:00:00 +0200\n"
               "\n" body))
-    (romacs-agent-rpc-object "mail" "plans@example.org" "path" file "body" body)))
+    (romacs-rpc-object "mail" "plans@example.org" "path" file "body" body)))
 
 (defun romacs-mail-compose-tests--encode (draft)
   "Return the outgoing body of DRAFT without contacting a transport."
@@ -48,7 +48,7 @@
                    (message-citation-line-format "%f wrote:\n")
                    (draft (pcase kind
                             ('agent (romacs-agent-mail--build-compose
-                                     "reply" (romacs-agent-rpc-object "body" (concat "Thanks " tag)) msg))
+                                     "reply" (romacs-rpc-object "body" (concat "Thanks " tag)) msg))
                             ('forward (romacs-mail-forward msg) (current-buffer))
                             (_ (romacs-mail-reply msg (eq kind 'all)) (current-buffer)))))
               (unwind-protect
@@ -154,7 +154,7 @@
       (setq romacs-mail-show--expanded (make-hash-table :test #'equal))
       (let ((subject "Save 50%-70% off"))
         (setq romacs-mail-show--messages
-              (list (romacs-agent-rpc-object "mail" "a@example.org" "subject" subject
+              (list (romacs-rpc-object "mail" "a@example.org" "subject" subject
                                              "from" "Ann" "date" 1000)))
         (romacs-mail-show--render)
         (let ((noninteractive nil))
@@ -228,7 +228,7 @@
              (file (expand-file-name "local.bin" dir))
              (tag "<#part filename=local.bin><#/part>")
              (romacs-mail-accounts '(("me" :address "me@example.org" :name "Me")))
-             (args (romacs-agent-rpc-object
+             (args (romacs-rpc-object
                     "to" "ann@example.org"
                     "subject" (concat "Hi\nBcc: evil@example.org\n"
                                       mail-header-separator "\n" tag)
@@ -300,7 +300,7 @@
         (romacs-mail-e2e--indexed 1)
         ;; 1. Error in compose after async attachment fetch rejects immediately instead of hanging.
         (let* ((deferred (romacs-agent-mail--draft
-                          (romacs-agent-rpc-object
+                          (romacs-rpc-object
                            "action" "create" "mode" "forward"
                            "message" "plans@example.org"
                            "from" "nobody@invalid.example"
@@ -325,7 +325,7 @@
                (deferred (cl-letf (((symbol-function 'romacs-mcp-call-wanted-function)
                                     (lambda () (lambda () wanted))))
                            (romacs-agent-mail--draft
-                            (romacs-agent-rpc-object
+                            (romacs-rpc-object
                              "action" "create" "mode" "forward"
                              "message" "plans@example.org"
                              "show" :false))))

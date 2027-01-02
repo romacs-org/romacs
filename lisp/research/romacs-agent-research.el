@@ -9,14 +9,18 @@
 ;;; Code:
 
 (require 'isolate)
-(require 'romacs-agent-core)
+(require 'xdg)
+
+(defun romacs-agent-research--root ()
+  "Return the root directory for project research journals."
+  (expand-file-name "romacs/agents/research" (xdg-state-home)))
 
 (defun romacs-agent-research-submit (cwd session harness request callback &optional view-project)
   "Submit REQUEST for SESSION and HARNESS in CWD to a pooled worker.
 VIEW-PROJECT pins an open view, or t requests its initial binding.
 Call CALLBACK with (RESULT FAILURE), a result plist or a failure string.
 Return a function that cancels any outstanding request and its callback."
-  (let* ((root (expand-file-name "research" (romacs-agent--state-root)))
+  (let* ((root (romacs-agent-research--root))
          (isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
          (future (isolate-spawn 'romacs-agent-research-run root cwd session harness request view-project
                                 :require '(romacs-agent-research-search))))

@@ -55,7 +55,7 @@ impl Windows<'_> {
             return Ok(Value::TRUE);
         }
         let buffer = match self.vm.buffer_name_text(object) {
-            Some(name) => self.vm.named_buffer(&name).unwrap_or(Value::NIL),
+            Some(name) => self.vm.find_buffer(&name).unwrap_or(Value::NIL),
             None => object,
         };
         if !self.vm.live_buffer_value(buffer) { return Ok(Value::NIL); }

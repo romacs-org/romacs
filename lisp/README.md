@@ -15,6 +15,7 @@ do that job, wherever the code first came from.
 | Work with dates or numbers | [calendar](calendar/) and [calculator](calculator/) |
 | Edit code or parse a language | [languages](languages/) and [tree-sitter](languages/treesit/) |
 | Build a project or review changes | [projects](projects/) and [vc](vc/) |
+| Keep a project research journal | [research](research/) |
 | Read help or run Lisp | [help](help/) and [elisp](elisp/) |
 | Talk to an agent or run a shell | [agents](agents/) and [terminal](terminal/) |
 | Read mail, browse the web or sign in | [mail](mail/), [browser](browser/) and [passwords](passwords/) |

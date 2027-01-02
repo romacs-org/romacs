@@ -30,7 +30,7 @@ unavailable, the first prompt remains the title."
       (romacs-agent--line
        session (romacs-agent-driver-rpc-request
                 "thread/read" (romacs-agent-request-id session)
-                (romacs-mcp--object "threadId" thread "includeTurns" :false))))))
+                (romacs-rpc-object "threadId" thread "includeTurns" :false))))))
 
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--codex-title-caught-up)
 
@@ -43,14 +43,14 @@ unavailable, the first prompt remains the title."
          (when (and (stringp turn) (zerop (romacs-agent-turns session)) (equal turn (plist-get state :turn)))
            (romacs-agent-driver-rpc-request
             "thread/sample" (romacs-agent-request-id session)
-            (romacs-mcp--object
+            (romacs-rpc-object
              "threadId" thread "expectedTurnId" turn "allowInProgressTurn" t
              "effort" "low" "disableMcp" t
              "prompt" "Give this conversation a concise title describing the user's task in their language. Return only the title, one line, at most 60 characters, without quotes or Markdown."))))
         (`(set ,name)
          (romacs-agent-driver-rpc-request
           "thread/name/set" (romacs-agent-request-id session)
-          (romacs-mcp--object "threadId" thread "name" name)))))))
+          (romacs-rpc-object "threadId" thread "name" name)))))))
 
 (provide 'romacs-agent-codex-title)
 ;;; romacs-agent-codex-title.el ends here

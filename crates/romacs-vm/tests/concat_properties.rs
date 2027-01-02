@@ -81,5 +81,77 @@ fn concat_preserves_multibyte_ascii_and_widens_only_mixed_octets() {
               (multibyte-string-p (concat (make-string 38 ?x) m))
               (multibyte-string-p u) (string-bytes u) (aref u 1)
               (multibyte-string-p mixed) (aref mixed 1)))"#).unwrap();
-    assert_eq!(result.display().unwrap(), r#"(nil t "aa" t t t nil 3 255 t 4194303)"#);
+    assert_eq!(result.display().unwrap(), r#"(nil t "aa" t t t nil 3 255 nil 255)"#);
+}
+
+#[test]
+fn ascii_is_neutral_for_high_bytes_across_string_joins() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    for join in [
+        "(concat prefix tail)",
+        r#"(mapconcat #'identity (list prefix tail) "")"#,
+        r#"(format "%s%s" prefix tail)"#,
+        r#"(let ((s (concat prefix "x"))) (string-match "x" s) (replace-match tail t t s))"#,
+        r#"(romacs--string-replace "x" tail (concat prefix "x"))"#,
+    ] {
+        for (prefix, tail, expected) in [
+            ("ascii", r#""\377""#, "(nil 97 255)"),
+            ("ascii", "(char-to-string 4194303)", "(nil 97 255)"),
+            (r#""\377""#, "ascii", "(nil 255 97)"),
+            (r#""λ""#, r#""\377""#, "(t 955 4194303)"),
+            ("ascii", "mutated", "(t 97 98)"),
+            ("mutated", "ascii", "(t 98 97)"),
+            ("mutated", "mutated", "(nil 98 98)"),
+        ] {
+            let form = format!(r#"
+                (let ((ascii (string-to-multibyte "a")) (mutated (unibyte-string 255)))
+                  (aset mutated 0 ?b)
+                  (let* ((prefix {prefix}) (tail {tail}) (s {join}))
+                    (list (multibyte-string-p s) (aref s 0) (aref s 1))))"#);
+            let result = vm.eval_source(&form).unwrap().display().unwrap();
+            assert_eq!(result, expected, "{form}");
+        }
+    }
+}
+
+#[test]
+fn ascii_template_and_separator_do_not_promote_octets() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let result = vm.eval_source(r#"
+      (let ((tpl (string-to-multibyte "a%s")) (a (string-to-multibyte "a")))
+        (list (multibyte-string-p (format tpl "b"))
+              (vconcat (format tpl "\377"))
+              (vconcat (format (string-to-multibyte "%c") 4194303))
+              (vconcat (mapconcat #'identity '("x" "\377") a))
+              (vconcat (mapconcat #'identity (list a "z") "\377"))))"#).unwrap();
+    assert_eq!(result.display().unwrap(), "(t [97 255] [255] [120 97 255] [97 255 122])");
+}
+
+#[test]
+fn concat_classifies_character_sequences_and_remaps_byte_properties() {
+    let mut vm = Vm::new();
+    let result = vm.eval_source(r#"
+      (let* ((a (string-to-multibyte "a"))
+             (raw (propertize (char-to-string 4194303) 'face 'raw))
+             (out (concat a [4194303] '(4194303) raw (propertize "z" 'face 'end))))
+        (list (multibyte-string-p (concat a [98] '(99)))
+              (multibyte-string-p (concat [98] '(99)))
+              (vconcat (concat a [4194303])) (vconcat (concat a '(4194303)))
+              (multibyte-string-p out) (vconcat out)
+              (get-text-property 3 'face out) (get-text-property 4 'face out)
+              (vconcat (concat [955] raw)) (vconcat (concat raw '(955)))))"#).unwrap();
+    assert_eq!(result.display().unwrap(), "(t nil [97 255] [97 255] nil [97 255 255 255 122] raw end [955 4194303] [4194303 955])");
+}
+
+#[test]
+fn concat_keeps_meta_key_after_ascii_control_prefix() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let result = vm.eval_source(r#"
+        (let ((map (make-sparse-keymap)))
+          (define-key map (concat (string-to-multibyte "\C-x") "\M-a") 'hit)
+          (lookup-key map [?\C-x ?\M-a]))"#).unwrap();
+    assert_eq!(result.display().unwrap(), "hit");
 }

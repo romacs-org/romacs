@@ -25,7 +25,7 @@ impl Span {
             let found = cx.lifecycle_get(buffer)?;
             if found == Value::NIL {
                 return Err(Fault::Error(match cx.vm.str_view(buffer) {
-                    Some(_) => format!("No buffer named {}", cx.string_text(buffer)?),
+                    Some(_) => format!("No buffer named {}", cx.buffer_name_text(buffer)?),
                     None => "Invalid buffer argument".into(),
                 }));
             }

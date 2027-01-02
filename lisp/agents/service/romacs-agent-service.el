@@ -199,6 +199,7 @@ session's fold."
 
 (defconst romacs-agent-service--methods
   '(("agents/hello" . romacs-agent-service--hello)
+    ("agents/ping" . romacs-agent-service--ping)
     ("agents/sessions.watch" . romacs-agent-service--watch)
     ("agents/complete" . romacs-agent-service--complete)
     ("agents/page" . romacs-agent-service--page)
@@ -266,6 +267,10 @@ from a client, of which none is defined, is ignored."
           (romacs-agent-rpc-send rpc reply))))))
 
 ;;; Session queries
+
+(defun romacs-agent-service--ping (_rpc _params)
+  "`agents/ping': answer a liveness check with an empty object."
+  (romacs-agent-rpc-object))
 
 (defun romacs-agent-service--page (rpc params)
   "`agents/page': the rest of a paged reply, by its token."

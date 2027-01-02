@@ -542,7 +542,7 @@ on the local socket."
 ;;;###autoload
 (defun romacs-mcp-stop ()
   "Retire admission and close only this endpoint's connections and socket.
-Keep boot identity and companion receipts until the editor process exits."
+Keep boot identity until the editor process exits."
   (interactive)
   (cl-incf romacs-mcp--generation)
   (when romacs-mcp--timer (cancel-timer romacs-mcp--timer))

@@ -11,7 +11,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'xdg)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-icons-roles)
 (require 'romacs-key-hint)
 (require 'romacs-mail-core)
@@ -144,7 +144,7 @@ Each element is a plist with :name, :query, :key, optional :icon and :face."
   (if (null spec)
       :null
     (pcase-let ((`(,host . ,port) (romacs-mail--parse-host-port spec default-port)))
-      (romacs-agent-rpc-object
+      (romacs-rpc-object
        "host" host "port" port
        "tls" (or (and tls (romacs-mail--mode-string tls)) (romacs-mail--default-tls port))
        "user" user "pass" (or pass :null)))))
@@ -172,13 +172,13 @@ Each element is a plist with :name, :query, :key, optional :icon and :face."
       (puthash "sync" (romacs-mail--mode-string (or (plist-get plist :sync) 'two-way)) imap)
       (puthash "folders" (romacs-mail--expand-folders (plist-get plist :folders)) imap)
       (puthash "idle" (or (romacs-mail--plist-get-or plist :idle defs "INBOX") :null) imap))
-    (romacs-agent-rpc-object
+    (romacs-rpc-object
      "name" name "address" address "display" display "maildir" maildir
      "smtp" smtp "imap" imap "sent" (romacs-mail--plist-get-or plist :sent defs "Sent"))))
 
 (defun romacs-mail--configure-params ()
   "Build the `configure' RPC parameter table from current options."
-  (romacs-agent-rpc-object
+  (romacs-rpc-object
    "root" romacs-mail-root
    "ignore" (vconcat romacs-mail-ignore)
    "readonly" (if romacs-mail-readonly t :false)
@@ -337,7 +337,7 @@ It is beside the index and, unlike the outbox, outlasts the login."
 (defun romacs-mail--socket-live-p (conn)
   "Return non-nil while CONN has a live socket, even before `hello'."
   (when-let* ((rpc (romacs-mail--conn-rpc conn)))
-    (romacs-agent-rpc-live-p rpc)))
+    (romacs-rpc-live-p rpc)))
 
 (defun romacs-mail-connected-p ()
   "Return non-nil when connected to the daemon and `hello' was received."
@@ -407,7 +407,7 @@ It is beside the index and, unlike the outbox, outlasts the login."
         (pending (mapcar #'cdr (hash-table-values (romacs-mail--conn-pending conn)))))
     (clrhash (romacs-mail--conn-pending conn))
     (when-let* ((rpc (romacs-mail--conn-rpc conn)))
-      (romacs-agent-rpc-close rpc))
+      (romacs-rpc-close rpc))
     ;; What was pending may be done; what was queued never went out.
     (romacs-mail--fail-callbacks
      pending (romacs-mail--error "disconnected" "Mail daemon left before it answered: it may have done this"))
@@ -473,7 +473,7 @@ process this one starts and does not keep.  Nil: its directory is not private."
                :sentinel #'romacs-mail--sentinel)))
     (if (not (eq conn romacs-mail--conn)) (delete-process proc)
       (process-put proc 'romacs-mail-conn conn)
-      (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make proc conn)))))
+      (setf (romacs-mail--conn-rpc conn) (romacs-rpc-make proc conn)))))
 
 (defun romacs-mail--try-socket (conn)
   "Attempt a local socket connection for CONN; nil when it is to be retried.
@@ -529,9 +529,9 @@ ADMIT is as in `romacs-mail-request': nothing waits between it and the write."
              nil)
     (let ((id (cl-incf (romacs-mail--conn-next conn))))
       (puthash id (cons method callback) (romacs-mail--conn-pending conn))
-      (romacs-agent-rpc-send
+      (romacs-rpc-send
        (romacs-mail--conn-rpc conn)
-       (romacs-agent-rpc-request id method (or params (romacs-agent-rpc-object))))
+       (romacs-rpc-request id method (or params (romacs-rpc-object))))
       id)))
 
 (defun romacs-mail--failed-connect (conn callbacks)
@@ -636,7 +636,7 @@ A daemon that cannot take `client' is asked for nothing."
     (romacs-mail--dispatch-request
      conn "client"
      (unless romacs-mail--replaced
-       (romacs-agent-rpc-object "program" (or (romacs-mail--program) :null)))
+       (romacs-rpc-object "program" (or (romacs-mail--program) :null)))
      (lambda (result err)
        (cond ((and (null err) (eq t (gethash "retiring" result)))
               (romacs-mail--step conn '(taken retires)))
@@ -699,7 +699,7 @@ It upgrades the index, or cannot: each request is then answered with that."
             (when callback (funcall callback (gethash "result" msg) (gethash "error" msg)))
           (error (romacs-mail--notify (error-message-string err) 'error)))))
      ((stringp method)
-      (let ((params (or (gethash "params" msg) (romacs-agent-rpc-object))))
+      (let ((params (or (gethash "params" msg) (romacs-rpc-object))))
         (if (romacs-mail--conn-hello conn)
             (romacs-mail--handle-event method params)
           (romacs-mail--handle-early conn method params)))))))
@@ -722,7 +722,7 @@ upgrade that did not finish, or nil to wait for the next request."
       ('interrupted
        (romacs-mail--notify "The mail daemon ended before the index was upgraded.  Nothing is lost: the next mail command tries again"
                             'error)))
-    (run-hook-with-args 'romacs-mail-status-functions (romacs-agent-rpc-object))))
+    (run-hook-with-args 'romacs-mail-status-functions (romacs-rpc-object))))
 
 (defun romacs-mail--hand-over (waiting)
   "Queue WAITING, requests in the order they were made, on the next daemon."
@@ -735,14 +735,14 @@ upgrade that did not finish, or nil to wait for the next request."
 (defun romacs-mail--filter (process chunk)
   "Process filter for the `romacs-mail' socket PROCESS receiving CHUNK."
   (when-let* ((conn (process-get process 'romacs-mail-conn)))
-    (let ((lines (romacs-agent-rpc-lines (romacs-mail--conn-rpc conn) chunk)))
+    (let ((lines (romacs-rpc-lines (romacs-mail--conn-rpc conn) chunk)))
       (if (eq lines 'over)
           (romacs-mail--drop conn)
         ;; All these replies have already left the socket.
         (let (interrupted)
           (dolist (line lines)
             (condition-case err
-                (when-let* ((msg (romacs-agent-rpc-parse line)))
+                (when-let* ((msg (romacs-rpc-parse line)))
                   (romacs-mail--receive conn msg))
               (quit (setq interrupted (or interrupted err)))))
           (when interrupted (signal (car interrupted) (cdr interrupted))))))))

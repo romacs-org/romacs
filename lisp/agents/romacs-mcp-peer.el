@@ -10,7 +10,7 @@
 
 (require 'cl-lib)
 (require 'json)
-(require 'romacs-agent-rpc)
+(require 'romacs-rpc)
 (require 'romacs-mcp-deferred)
 
 (defvar server-name)                    ; server.el
@@ -74,7 +74,7 @@ rather than broken.  Errors in them are dropped: the call's answer stands.")
     (with-demoted-errors "romacs-mcp-failure-functions: %S"
       (funcall function peer name arguments message refused))))
 
-(defalias 'romacs-mcp--object #'romacs-agent-rpc-object)
+(defalias 'romacs-mcp--object #'romacs-rpc-object)
 
 (defun romacs-mcp-identity ()
   "Return the stable process identity, independent of endpoint restarts."
@@ -268,7 +268,7 @@ handle whose peer has gone answers nothing."
      (if error-message
          (romacs-mcp--object "jsonrpc" "2.0" "id" id
                              "error" (romacs-mcp--object "code" -32000 "message" error-message))
-       (romacs-agent-rpc-result id result)))))
+       (romacs-rpc-result id result)))))
 
 ;;; Deferred calls
 
@@ -380,7 +380,7 @@ FAILURE is what the poll signalled, or nil."
             (setq effects (romacs-mcp--deferred-step entry (if answer 'answer 'empty) poll)))
           (when (memq 'send effects)
             (let ((result (romacs-mcp--result (car answer) (and failure t) modern)))
-              (setq sent (romacs-mcp--send request (romacs-agent-rpc-result id result))))))
+              (setq sent (romacs-mcp--send request (romacs-rpc-result id result))))))
       (romacs-mcp--deferred-step entry 'leave poll)
       (romacs-mcp--finish-poll sent failure))))
 

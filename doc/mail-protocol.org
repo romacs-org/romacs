@@ -38,7 +38,7 @@ service, NDJSON).
 * Framing
 
 One JSON object a line, JSON-RPC 2.0 shapes, as
-=lisp/agents/romacs-agent-rpc.el= frames them.  The longest line is
+=lisp/services/romacs-rpc.el= frames them.  The longest line is
 1 MiB; bodies larger than that travel as a file path.
 
 - The socket is there before the index is ready, so a client that is

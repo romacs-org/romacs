@@ -53,7 +53,7 @@ request's method, or says too which of several of one method it is.")
   "Have the daemon at CONN stop work on the search ID, nil when none was sent."
   (when (and (integerp id) (romacs-mail-connected-p) (eq conn romacs-mail--conn)
              (romacs-mail-find-capable-p "cancel"))
-    (romacs-mail-request "cancel" (romacs-agent-rpc-object "id" id))))
+    (romacs-mail-request "cancel" (romacs-rpc-object "id" id))))
 
 (defun romacs-mail-view-end-search ()
   "Have the daemon give up the search this view waits for: nobody wants it."

@@ -56,12 +56,18 @@ impl Leaf<'_> {
     }
 
     /// TEXTS checked against LANGUAGES, waiting for the thread; an error
-    /// when their dictionaries failed to load.
-    fn spell_check_now(&mut self, languages: Vec<Language>, texts: Vec<String>) -> R<service::Checked> {
+    /// when their dictionaries failed to load. Those that failed before are
+    /// loaded again, and the current buffer's text follows those that now
+    /// load, even if another still fails.
+    fn spell_check_now(&mut self, languages: &[Language], texts: Vec<String>) -> R<service::Checked> {
         let (wake, arrived) = service::arrival(None);
-        let slot = service::check(service::Job { languages, spans: texts }, Some(wake));
+        service::retry(languages);
+        let slot = service::check(service::Job { languages: languages.to_vec(), spans: texts }, Some(wake));
         self.spell_wait(&arrived)?;
         let checked = service::take(&slot).unwrap_or_default();
+        let buffer = self.current_buffer()?;
+        let changed = self.vm.spell_text(buffer).is_some_and(|text| text.spell.borrow_mut().reconcile(languages, &checked.problems));
+        if changed { self.vm.spell_marks_changed(buffer); }
         if checked.problems.is_empty() { Ok(checked) } else { Err(Fault::Error(checked.problems.join("; "))) }
     }
 
@@ -105,7 +111,8 @@ impl Leaf<'_> {
         let arrived = {
             let text = self.spell_of(buffer)?;
             if !text.spell.borrow().on() { return Ok(Value::NIL); }
-            if text.spell.borrow_mut().land() { self.vm.spell_marks_changed(buffer); }
+            let (landed, retried) = { let mut spell = text.spell.borrow_mut(); (spell.land(), spell.retry()) };
+            if landed || retried { self.vm.spell_marks_changed(buffer); }
             let text = self.spell_of(buffer)?;
             let (from, to) = (spell_offset(b).saturating_sub(MARGIN), (spell_offset(e) + MARGIN).min(text.len_chars()));
             let chars = self.vm.spell_read(buffer, from..to).map_err(Fault::Error)?;
@@ -119,7 +126,12 @@ impl Leaf<'_> {
         };
         self.spell_wait(&arrived)?;
         if self.spell_of(buffer)?.spell.borrow_mut().land() { self.vm.spell_marks_changed(buffer); }
-        let problems = self.spell_of(buffer)?.spell.borrow().problems().join("; ");
+        let problems = {
+            let mut spell = self.spell_of(buffer)?.spell.borrow_mut();
+            // The error tells them, so no notice does.
+            let _ = spell.take_notice();
+            spell.problems().join("; ")
+        };
         if !problems.is_empty() { return Err(Fault::Error(problems)); }
         self.spell_errors(beg, end)
     }
@@ -129,7 +141,7 @@ impl Leaf<'_> {
     pub(crate) fn spell_suggest(&mut self, word: Value, languages: Value) -> R<Value> {
         let text = self.spell_string(word)?;
         let languages = self.spell_languages_or_buffers(languages)?;
-        let checked = self.spell_check_now(languages.clone(), vec![text.clone()])?;
+        let checked = self.spell_check_now(&languages, vec![text.clone()])?;
         if checked.errors.iter().all(Vec::is_empty) { return Ok(Value::TRUE); }
         let found = self.spell_wait(&service::suggestions(languages, text))?.unwrap_or_default();
         Ok(found.into_iter().rev().fold(Value::NIL, |tail, s| {
@@ -144,7 +156,7 @@ impl Leaf<'_> {
         let text = self.spell_string(string)?;
         let languages = self.spell_languages_or_buffers(languages)?;
         if languages.is_empty() { return Ok(Value::NIL); }
-        let errors = self.spell_check_now(languages, vec![text])?.errors.into_iter().next().unwrap_or_default();
+        let errors = self.spell_check_now(&languages, vec![text])?.errors.into_iter().next().unwrap_or_default();
         errors.into_iter().rev().try_fold(Value::NIL, |tail, r| {
             let pair = self.cons(offset(r.start)?, offset(r.end)?);
             Ok(self.cons(pair, tail))
@@ -183,4 +195,55 @@ fn offset(o: usize) -> R<Value> {
 /// Text offset O as a buffer position.
 fn position(o: usize) -> Value {
     Value::integer(i64::try_from(o).unwrap_or(i64::MAX - 1) + 1).unwrap_or(Value::NIL)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Vm;
+
+    /// A session whose text was checked while its dictionary was broken,
+    /// which has since been repaired.
+    fn repaired(name: &str) -> (Vm, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("romacs-spell-leaf-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dictionary dir");
+        let [aff, dic] = ["t.aff", "t.dic"].map(|file| dir.join(file));
+        std::fs::write(&aff, "SET UTF-8\n").expect("aff");
+        std::fs::write(&dic, b"1\nhe\xffllo\n").expect("broken dic");
+        let mut vm = Vm::new();
+        let (aff, language) = (aff.display().to_string(), dic.display().to_string());
+        vm.eval_source(&format!(r#"(progn (insert "hello qwzx") (romacs-spell-set-languages (list (list "t" {aff:?} {language:?} nil))))"#))
+            .expect("setup");
+        for form in [REGION, SUGGEST, MISSPELLED] {
+            let error = vm.eval_source(form).and_then(crate::Local::display).expect_err("broken");
+            assert!(error.contains("UTF-8"), "{form}: {error}");
+        }
+        let buffer = vm.buffer_cell();
+        assert!(vm.spell_text(buffer).expect("text").spell.borrow_mut().take_notice().is_none(), "the error told it");
+        std::fs::write(&dic, "1\nhello\n").expect("repaired dic");
+        (vm, dir)
+    }
+
+    const REGION: &str = "(romacs-spell-check-region (point-min) (point-max))";
+    const SUGGEST: &str = r#"(romacs-spell-suggest "helo")"#;
+    const MISSPELLED: &str = r#"(romacs-spell-misspelled "helo hello")"#;
+
+    /// Each request the user makes reads a repaired dictionary again, and
+    /// what the text checked without it no longer counts as checked.
+    #[test]
+    fn every_explicit_request_reads_a_repaired_dictionary_again() {
+        for (name, form, answer) in [("region", REGION, "((7 . 11))"), ("suggest", SUGGEST, "(\"hello\")"), ("misspelled", MISSPELLED, "((0 . 4))")] {
+            let (mut vm, dir) = repaired(name);
+            let printed = vm.eval_source(form).and_then(crate::Local::display).expect(name);
+            assert_eq!(printed, answer, "{name}");
+            let buffer = vm.buffer_cell();
+            {
+                let spell = vm.spell_text(buffer).expect("text").spell.borrow();
+                assert!(spell.problems().is_empty(), "{name}");
+                assert_eq!(spell.settled(0..10), form == REGION, "{name}");
+            }
+            let printed = vm.eval_source(REGION).and_then(crate::Local::display).expect(name);
+            assert_eq!(printed, "((7 . 11))", "{name}: the misspelling is found");
+            std::fs::remove_dir_all(dir).expect("cleanup");
+        }
+    }
 }

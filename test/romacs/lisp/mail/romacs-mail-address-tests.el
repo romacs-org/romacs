@@ -37,7 +37,7 @@
           (dolist (query '("a" "an" "ann"))
             (romacs-mail-find--people "from" query)
             (if (equal query "an")
-                (funcall reply (romacs-agent-rpc-object "addresses" []) nil)
+                (funcall reply (romacs-rpc-object "addresses" []) nil)
               (funcall reply nil (romacs-mail--error "unavailable" "Offline"))))
           (should (equal notices '("Offline" "Offline"))))))))
 
@@ -80,10 +80,10 @@
               (completion-in-region-function #'romacs-complete-at-point)
               (completion-styles '(fzf basic)) (noninteractive nil) replies)
           (cl-labels ((person (name)
-                        (romacs-agent-rpc-object "name" name "address" (concat name "@example.org")))
+                        (romacs-rpc-object "name" name "address" (concat name "@example.org")))
                       (answer (query &rest names)
                         (when-let* ((reply (cdr (assoc query replies))))
-                          (funcall reply (romacs-agent-rpc-object "addresses" (vconcat (mapcar #'person names))) nil)))
+                          (funcall reply (romacs-rpc-object "addresses" (vconcat (mapcar #'person names))) nil)))
                       (wake () (when completion-region--timer (timer-event-handler completion-region--timer))))
             (cl-letf (((symbol-function 'display-graphic-p) #'always)
                       ((symbol-function 'romacs-mail-request)
@@ -123,8 +123,8 @@
         (let ((completion-at-point-functions '(romacs-mail-address-at-point))
               (completion-in-region-function #'romacs-complete-at-point)
               (noninteractive nil) replies shown
-              (result (romacs-agent-rpc-object
-                       "addresses" (vector (romacs-agent-rpc-object "name" "Αννα, Β" "address" "a@example.org")))))
+              (result (romacs-rpc-object
+                       "addresses" (vector (romacs-rpc-object "name" "Αννα, Β" "address" "a@example.org")))))
           (cl-letf (((symbol-function 'display-graphic-p) #'always)
                     ((symbol-function 'completing-read) (lambda (&rest _) (ert-fail "Opened a second reader")))
                     ((symbol-function 'romacs-mail-request)
@@ -163,7 +163,7 @@
   (romacs-mail-test-buffers--excursion
     (let ((on romacs-complete-mode) (romacs-complete-map (copy-keymap romacs-complete-map))
           (executing-kbd-macro t) (unread-command-events (list 'f7 ?n 'f7 'f7 ?n 'f7 ?\r))
-          (ann (romacs-agent-rpc-object "name" "Ann" "address" "ann@example.org"))
+          (ann (romacs-rpc-object "name" "Ann" "address" "ann@example.org"))
           replies seen)
       (define-key romacs-complete-map [f7]
         (lambda () (interactive)
@@ -171,7 +171,7 @@
           (pcase (length seen)
             (1 (funcall (cdr (assoc "a" replies)) nil nil))
             (2 (funcall (cdr (assoc "an" replies)) nil nil))
-            (3 (funcall (cdr (assoc "ann" replies)) (romacs-agent-rpc-object "addresses" (vector ann)) nil)))
+            (3 (funcall (cdr (assoc "ann" replies)) (romacs-rpc-object "addresses" (vector ann)) nil)))
           (romacs-complete--update)
           (romacs-complete--lay-out)
           (push (length romacs-complete--lines) seen)))
@@ -196,7 +196,7 @@
                    (with-temp-buffer
                      (let* ((completion-styles nil)
                             (address "jk@example.org")
-                            (person (romacs-agent-rpc-object "name" "Jan \"Jo\" (HQ)" "address" address))
+                            (person (romacs-rpc-object "name" "Jan \"Jo\" (HQ)" "address" address))
                             (inputs (list "\"Jo" address initial)))
                        (setq romacs-mail-find--people (make-hash-table :test #'equal))
                        (dolist (typed inputs)

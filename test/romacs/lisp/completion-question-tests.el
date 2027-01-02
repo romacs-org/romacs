@@ -11,7 +11,6 @@
 (require 'rmc-test-ask)
 (require 'completion-region-test-support)
 (require 'romacs-agent-complete-ui)
-(require 'romacs-agent-complete-skills)
 (require 'romacs-agent-codex)
 (require 'romacs-agent-log-source)
 

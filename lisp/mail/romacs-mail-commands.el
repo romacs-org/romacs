@@ -280,7 +280,7 @@ headers a view has are not all of them."
   (if (romacs-mail--file-p msg)
       (funcall fn msg)
     (romacs-mail-request
-     "show" (romacs-agent-rpc-object "message" (romacs-mail-name msg))
+     "show" (romacs-rpc-object "message" (romacs-mail-name msg))
      (lambda (result err)
        (let ((now (and (not err) (seq-first (gethash "messages" result)))))
          (if (and now (romacs-mail--file-p now))
@@ -329,7 +329,7 @@ headers a view has are not all of them."
   "Ask for PART of the file of MSG that was shown.
 CALLBACK is as in `romacs-mail-request'."
   (romacs-mail-request
-   "part" (romacs-agent-rpc-object "message" (romacs-mail-name msg) "part" part
+   "part" (romacs-rpc-object "message" (romacs-mail-name msg) "part" part
                                    "digest" (gethash "digest" msg :null))
    callback))
 
@@ -480,7 +480,7 @@ query.  A NEW entry may not take an existing command or prefix."
   (interactive)
   (romacs-mail--notify "Syncing mail..." nil 'mail-inbox 'romacs-working-running)
   (romacs-mail-request
-   "sync" (romacs-agent-rpc-object)
+   "sync" (romacs-rpc-object)
    (lambda (_res err)
      (when err
        (romacs-mail--notify

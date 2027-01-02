@@ -3,7 +3,6 @@
 (require 'romacs-test-socket)
 (require 'cl-lib)
 (require 'romacs-mcp)
-(require 'romacs-mcp-companion)
 (require 'romacs-agent-tools)
 
 (ert-deftest romacs-mcp-bundled-entrypoints ()
@@ -97,24 +96,6 @@ shorthands are not the client's."
       (should (string-prefix-p "Unknown argument: x. This tool takes no arguments. If your tool list" none)))
     ;; A near field is a typo: only the suggestion.
     (should (equal (funcall refusal schema "cod") "Unknown argument: cod. Did you mean code?"))))
-
-(ert-deftest romacs-mcp-companion-preserves-study ()
-  (romacs-mcp-enable-companion-tools)
-  (let* ((study (current-buffer))
-         (point (point))
-         (identity (gethash "instance" (romacs-mcp-identity)))
-         (claim (romacs-mcp--companion-claim (romacs-mcp--object "instance" identity)))
-         (args (romacs-mcp--object "instance" identity
-                                    "handle" (gethash "handle" claim)
-                                    "operationId" "ert-edit" "tick" (gethash "tick" claim)
-                                    "start" 1 "end" 1 "text" "study\nΕλλάδα")))
-    (unwind-protect
-        (progn
-          (should (equal "succeeded" (gethash "status" (romacs-mcp--companion-edit args))))
-          (should (equal "succeeded" (gethash "status" (romacs-mcp--companion-edit args))))
-          (should (eq study (current-buffer)))
-          (should (= point (point))))
-      (kill-buffer (gethash "buffer" claim)))))
 
 (ert-deftest romacs-mcp-nested-json-unicode ()
   (let ((romacs-mcp-tools nil))

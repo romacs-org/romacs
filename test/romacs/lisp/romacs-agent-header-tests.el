@@ -598,7 +598,7 @@ string, an overlay."
                 (string-match "  \\([a-z]+\\)\\'" text)
                 (list (match-string-no-properties 1 text)
                       (get-text-property (match-beginning 1) 'face text)))))
-    (should (equal (mapcar #'romacs-agent--claude-mode-kind
+    (should (equal (mapcar (lambda (m) (romacs-agent-mode-kind-of 'claude m))
                            '("bypassPermissions" "auto" "default" "acceptEdits" "plan" "dontAsk"))
                    '(bypass auto ask edits plan nil)))
     (should (eq (codex "{\"approvalPolicy\":\"never\",\"sandbox\":{\"type\":\"dangerFullAccess\"},\"approvalsReviewer\":\"user\"}")

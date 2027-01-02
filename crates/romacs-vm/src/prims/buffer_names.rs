@@ -1,4 +1,5 @@
 use super::{Kind, Leaf, Next, Out, Step, Value};
+use crate::buffer::BufferName;
 use crate::prim::Fault;
 defsubr! { name = "generate-new-buffer-name", gnu = "buffer.c:1252", effect = Reads,
 fn generate_new_buffer_name(cx, name: Value; optional ignore: Value) {
@@ -16,8 +17,8 @@ fn generate(cx: &mut Leaf<'_>, name: Value, ignore: Value) -> Out {
     // symbol or a string, is checked first, as GNU checks it.
     let ignore_typed = cx.is_readable_string(ignore) || cx.symbol_name_ref(ignore).is_ok();
     if ignore_typed
-        && let Some(text) = cx.string_ref(name).and_then(|view| view.as_str())
-        && !cx.buffer_name_exists(text) {
+        && let Some(text) = cx.string_ref(name).map(BufferName::from_view)
+        && !cx.buffer_name_exists(&text) {
         return Ok(name);
     }
     generate_checked(cx, name, ignore)
@@ -31,7 +32,7 @@ fn generate_checked(cx: &mut Leaf<'_>, name: Value, ignore: Value) -> Out {
     let multibyte = view.is_multibyte();
     let exists = |cx: &Leaf<'_>, bytes: &[u8]| {
         let candidate = crate::lstring::StrView { bytes, chars: 0, multibyte };
-        cx.buffer_name_exists(&crate::buffer::buffer_name_from_view(&candidate))
+        cx.buffer_name_exists(&BufferName::from_view(candidate))
     };
     if (ignore != Value::NIL && allowed(&view.bytes, view.chars)) || !exists(cx, &view.bytes) {
         return Ok(name);
@@ -47,7 +48,7 @@ fn generate_checked(cx: &mut Leaf<'_>, name: Value, ignore: Value) -> Out {
         }
     }
     let key = crate::lstring::StrView { bytes: &base, chars, multibyte };
-    let mut counter = cx.first_buffer_suffix(&key);
+    let mut counter = cx.first_buffer_suffix(&BufferName::from_view(key));
     // IGNORE compares the original storage bytes and character count.
     if let Some(rest) = ignored.0.strip_prefix(base.as_slice())
         && chars + rest.len() == ignored.1
@@ -88,7 +89,7 @@ fn rename_buffer(cx, newname: Value; optional unique: Value) -> Next {
         (cx.buffer_name_text(generated)?, generated)
     };
     // Frename_buffer keeps the string it names the buffer with.
-    cx.rename_buffer_model(buffer, &name, string)?;
+    cx.rename_buffer_model(buffer, name, string)?;
     // An auto-saved buffer that visits no file renames its auto-save file.
     let visited = cx.intern("buffer-file-name");
     let visited = cx.variable_value(visited)?.unwrap_or(Value::NIL);
@@ -175,7 +176,7 @@ mod tests {
         let base = "numbered";
         vm.create_named_buffer(base, false).unwrap();
         let old = vm.create_named_buffer(base, true).unwrap();
-        let slot = vm.buffer_name_slot("numbered<2>").unwrap();
+        let slot = vm.buffer_name_slot(&"numbered<2>".into()).unwrap();
         assert_eq!(vm.replace_var(slot, Value::UNBOUND), old);
         assert_eq!(vm.buffer_suffixes.first_free(base), 2);
         assert!(!vm.try_set_plain_var(slot, old));

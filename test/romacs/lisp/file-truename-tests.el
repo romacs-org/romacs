@@ -181,7 +181,7 @@ other operation on."
               (should (equal (multibyte-string-p (same unibyte))
                              (multibyte-string-p (file-truename unibyte (list 100))))))
             ;; A multibyte name holding raw bytes.
-            (let ((raw (concat root "real/" (string-to-multibyte (unibyte-string #xc3 #xa9)))))
+            (let ((raw (string-to-multibyte (concat root "real/" (unibyte-string #xc3 #xa9)))))
               (should (equal (multibyte-string-p (same raw))
                              (multibyte-string-p (file-truename raw (list 100))))))
             (let ((multibyte (concat root "l/λ")))

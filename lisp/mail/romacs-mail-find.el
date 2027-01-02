@@ -77,7 +77,7 @@ field stays where it is from one to the other.  A subject of 75 is whole there."
 Then run `romacs-mail-tags-functions', and DONE, if given, with the error."
   (let ((reading (cl-incf romacs-mail--tags-asked)))
     (romacs-mail-request
-     "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
+     "tags" (romacs-rpc-object "utc_offset" (romacs-mail-utc-offset))
      (lambda (result err)
        (unwind-protect
            (cond ((or err (not (hash-table-p result)))
@@ -282,7 +282,7 @@ adds no column to it."
     (unless (or ready (eq found 'wait))
       (puthash asked 'wait table)
       (let ((reply (apply-partially #'romacs-mail-find--people-reply (current-buffer) table asked))
-            (params (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
+            (params (apply #'romacs-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
         (condition-case err (romacs-mail-request "addresses" params reply)
           (error (funcall reply nil (romacs-mail--error "addresses" (error-message-string err)))))))
     (setq found (gethash asked table))

@@ -30,8 +30,8 @@ impl Leaf<'_> {
         } else if matches!(self.kind(buffer), Kind::Buffer | Kind::ByteBuffer) {
             buffer
         } else {
-            let name = self.string_text(buffer).map_err(|_| Fault::Wrong("stringp", buffer))?;
-            self.vm.named_buffer(&name).ok_or_else(|| Fault::Error(format!("No buffer named {name}")))?
+            let name = self.buffer_name_text(buffer)?;
+            self.vm.find_buffer(&name).ok_or_else(|| Fault::Error(format!("No buffer named {name}")))?
         };
         let index = buffer.index(0).map_err(Fault::Error)? - 1;
         if self.vm.undo_list_of(index) == Value::TRUE {
