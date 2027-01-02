@@ -12,7 +12,6 @@
 (require 'subr-x)
 (require 'romacs-agent-research)
 (require 'romacs-agent-research-org)
-(require 'romacs-agent-rpc)
 (require 'romacs-view-keys)
 (require 'romacs-list)
 
@@ -286,6 +285,12 @@
      ((y-or-n-p (romacs-icons-question 'delete "Discard the previous unsaved journal draft? ")) nil)
      (t (user-error "Journal draft retained")))))
 
+(defun romacs-agent-research-view--uuid ()
+  "Return a random version 4 UUID for a journal record request."
+  (format "%04x%04x-%04x-4%03x-%04x-%04x%04x%04x"
+          (random 65536) (random 65536) (random 65536) (random 4096)
+          (logior #x8000 (random 16384)) (random 65536) (random 65536) (random 65536)))
+
 (defun romacs-agent-research-view--record (entry)
   (romacs-agent-research-view--check-idle)
   (unless romacs-agent-research-view--cwd (user-error "Read-only research link"))
@@ -305,7 +310,7 @@
       (when (or (string-blank-p text) (string-blank-p evidence))
         (user-error "Both entry and evidence are required"))
       (let ((request (romacs-agent-research-view--record-request
-                      draft kind text evidence id #'romacs-agent--uuid)))
+                      draft kind text evidence id #'romacs-agent-research-view--uuid)))
         (setq romacs-agent-research-view--draft request)
         (romacs-agent-research-view--request request)))))
 
