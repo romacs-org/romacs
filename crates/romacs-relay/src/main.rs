@@ -8,8 +8,9 @@
 //! `GET /agents` upgrades to a WebSocket. Before anything else, the request
 //! must carry `Tailscale-User-Login` (Serve sets it for a user's device, and
 //! strips what a caller sends) naming a login of the allowlist,
-//! `$XDG_CONFIG_HOME/romacs/relay.json` (`{"allow": ["LOGIN"]}`), and an
-//! `Origin`, when there is one, must be the page's own: Serve passes the
+//! `romacs/relay.json` (`{"allow": ["LOGIN"]}`). The relay uses an absolute
+//! `XDG_CONFIG_HOME`, falling back to `$HOME/.config` only if `HOME` is absolute.
+//! An `Origin`, when there is one, must be the page's own: Serve passes the
 //! public authority as `X-Forwarded-Host`. The relay then connects to the
 //! service's `service-relay.sock` and says first who called
 //! (`agents/transport`); a caller's message naming that method is dropped.
@@ -40,6 +41,7 @@ mod stdio;
 mod websocket;
 
 use serde_json::{Value as Json, json};
+use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -60,11 +62,9 @@ const POLL: Duration = Duration::from_millis(25);
 /// connection is given up.
 const DEADLINE: Duration = Duration::from_secs(10);
 
-/// The login's runtime directory in VALUE, `$XDG_RUNTIME_DIR`, as its
-/// components spell it: a trailing `/` would have its symlink followed where
-/// it is checked. An empty or relative value is none, as to
-/// `romacs-agent--runtime-root` in Lisp.
-fn login_dir(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+/// An absolute login directory as its components spell it. A trailing `/`
+/// would follow a symlink when checking the runtime directory.
+fn login_dir(value: Option<OsString>) -> Option<PathBuf> {
     value.map(PathBuf::from).filter(|dir| dir.is_absolute()).map(|dir| dir.components().collect())
 }
 
@@ -85,11 +85,15 @@ fn default_service() -> Result<PathBuf, String> {
     Ok(socket)
 }
 
-fn allowlist_file() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .unwrap_or_default()
-        .join("romacs/relay.json")
+fn allowlist_file() -> Result<PathBuf, String> {
+    allowlist_path(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
+}
+
+fn allowlist_path(config: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, String> {
+    let base = login_dir(config)
+        .or_else(|| login_dir(home).map(|dir| dir.join(".config")))
+        .ok_or("allowlist requires an absolute XDG_CONFIG_HOME or HOME")?;
+    Ok(base.join("romacs/relay.json"))
 }
 
 /// The logins the allowlist file names; none when it is missing.
@@ -252,11 +256,11 @@ fn listen(socket: &Path) -> Result<(UnixListener, std::fs::File), String> {
 
 /// Whether tailscale serves SOCKET: what `tailscale serve status` says.
 fn check(socket: &Path) -> Result<(), String> {
+    let file = allowlist_file()?;
     let status = std::process::Command::new("tailscale").args(["serve", "status"]).output()
         .map_err(|e| format!("tailscale: {e}"))?;
     let text = String::from_utf8_lossy(&status.stdout);
     let target = format!("unix:{}", socket.display());
-    let file = allowlist_file();
     println!("socket: {}", socket.display());
     let allowed = allowlist(&file)?;
     println!("allowlist: {} ({} login{})", file.display(), allowed.len(), if allowed.len() == 1 { "" } else { "s" });
@@ -316,6 +320,23 @@ mod tests {
     fn the_runtime_directory_is_read_as_its_components_spell_it() {
         assert_eq!(login_dir(Some("/run/user/1000/".into())).unwrap().as_os_str(), "/run/user/1000");
         for none in [None, Some("".into()), Some("relative".into())] { assert_eq!(login_dir(none), None); }
+    }
+
+    #[test]
+    fn allowlist_requires_absolute_base() {
+        let path = |config: Option<&str>, home: Option<&str>| {
+            allowlist_path(config.map(Into::into), home.map(Into::into))
+        };
+        let invalid = [None, Some(""), Some("relative")];
+        for config in invalid {
+            for home in invalid {
+                assert!(path(config, home).is_err(), "{config:?}, {home:?}");
+            }
+            assert_eq!(path(config, Some("/home/me")), Ok(PathBuf::from("/home/me/.config/romacs/relay.json")));
+        }
+        for home in [None, Some(""), Some("relative"), Some("/home/me")] {
+            assert_eq!(path(Some("/cfg"), home), Ok(PathBuf::from("/cfg/romacs/relay.json")));
+        }
     }
 
     #[test]

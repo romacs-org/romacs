@@ -1,5 +1,6 @@
 //! Tailscale peer discovery and `~/.ssh/config` host listing.
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -25,10 +26,16 @@ fn now_epoch_secs() -> u64 {
 }
 
 fn endpoint_cache_path() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_CACHE_HOME") {
-        return Some(PathBuf::from(dir).join("romacs/remote-endpoints.json"));
-    }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/romacs/remote-endpoints.json"))
+    endpoint_cache_under(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME"))
+}
+
+/// The endpoint cache under `CACHE_HOME`, else under HOME's `.cache`. Entries
+/// hold tokens, so a base that is not absolute, and so names a place under
+/// the working directory, is as good as none.
+fn endpoint_cache_under(cache_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    let absolute = |base: Option<OsString>| base.map(PathBuf::from).filter(|base| base.is_absolute());
+    let base = absolute(cache_home).or_else(|| Some(absolute(home)?.join(".cache")))?;
+    Some(base.join("romacs/remote-endpoints.json"))
 }
 
 pub fn load_endpoint_state(key: &str) -> EndpointState {
@@ -145,4 +152,29 @@ pub fn discover_ssh_config_hosts() -> Vec<String> {
         }
     }
     hosts.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::endpoint_cache_under;
+
+    #[test]
+    fn endpoint_cache_requires_absolute_base() {
+        let cache = |cache_home: Option<&str>, home: Option<&str>| {
+            endpoint_cache_under(cache_home.map(Into::into), home.map(Into::into))
+        };
+        let in_cache_home = Some(PathBuf::from("/c/romacs/remote-endpoints.json"));
+        let in_home = Some(PathBuf::from("/h/.cache/romacs/remote-endpoints.json"));
+        let unusable = [None, Some(""), Some("rel"), Some("./rel")];
+        assert_eq!(cache(Some("/c"), Some("/h")), in_cache_home);
+        for bad in unusable {
+            assert_eq!(cache(Some("/c"), bad), in_cache_home, "HOME {bad:?}");
+            assert_eq!(cache(bad, Some("/h")), in_home, "XDG_CACHE_HOME {bad:?}");
+            for home in unusable {
+                assert_eq!(cache(bad, home), None, "XDG_CACHE_HOME {bad:?}, HOME {home:?}");
+            }
+        }
+    }
 }
