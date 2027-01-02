@@ -10,13 +10,7 @@ impl Vm {
     pub(in crate::display) fn shows_octets(&self, buffer: Value, span: &Range<usize>) -> bool {
         matches!(self.object_if(buffer), Some(Object::ByteBuffer(_)))
             && self.shown_text(buffer).is_ok_and(|text| {
-                !text.is_ascii()
-                    && text
-                        .store_text()
-                        .chunks(span.clone())
-                        .is_ok_and(|mut chunks| {
-                            chunks.any(|(slice, _)| !slice.as_bytes().is_ascii())
-                        })
+                !text.is_ascii() && text.store_text().is_ascii_range(span.clone()) == Ok(false)
             })
     }
 
@@ -64,7 +58,8 @@ impl Vm {
         let limit = question.shown.end;
         let anchor = screen.anchor.clamp(question.shown.start, limit);
         let screen = Screen { anchor, ..screen };
-        if limit - anchor <= romacs_store::CHUNK_BYTES
+        if screen.pixels == 0
+            || limit - anchor <= romacs_store::CHUNK_BYTES
             || !self.shows_octets(buffer, &question.shown)
             || self.window_line_wrap(window, buffer)? == LineWrap::Truncate
         {

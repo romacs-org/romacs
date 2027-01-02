@@ -622,7 +622,7 @@ fn unibyte_octets_round_trip_through_hosted_pixels() {
             (delete-overlay octet-overlay)
             (narrow-to-region 2 7)
             (set-window-start nil 2)
-            (setq-local buffer-display-table (make-char-table 'display-table nil))
+            (setq-local buffer-display-table (make-display-table))
             (aset buffer-display-table #x3fffff [88]))",
     );
     check_octet_hits(&mut s, "X\\xe9\tB\n");
@@ -707,6 +707,48 @@ fn unibyte_window_end_preserves_truncated_tails_and_bounds_narrowed_probes() {
                 (narrow-to-region 80001 131073)
                 (setq-local truncate-lines nil)
                 (romacs--display-stats t))",
+    );
+    assert_eq!(
+        eval(&mut s, "(< (point-min) (window-end nil t) (point-max))"),
+        "t"
+    );
+    assert_binary_window_budget(&mut s);
+}
+
+#[test]
+fn unibyte_sparse_high_octet_bounds_truncated_and_wrapped_conversion() {
+    let mut s = session();
+    eval(
+        &mut s,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "sparse binary"))
+             (set-buffer-multibyte nil)
+             (insert (unibyte-string ?a))
+             (dotimes (_ 17)
+               (let ((chunk (buffer-string)))
+                 (insert chunk)))
+             (insert (unibyte-string 255))
+             (goto-char 1)
+             (setq romacs-display-check t)
+             (setq-local truncate-lines t))"#,
+    );
+    eval(&mut s, "(romacs--display-stats t)");
+    assert_eq!(eval(&mut s, "(= (window-end nil t) (point-max))"), "t");
+    assert_binary_window_budget(&mut s);
+    eval(&mut s, "(romacs--display-stats t)");
+    s.paint();
+    assert_eq!(
+        eval(&mut s, "(cdr (assq 'check-mismatches (romacs--display-stats)))"),
+        "0"
+    );
+    assert_eq!(
+        eval(&mut s, "(= (window-end) (window-end nil t) (point-max))"),
+        "t"
+    );
+    assert_binary_window_budget(&mut s);
+    eval(
+        &mut s,
+        "(progn (setq-local truncate-lines nil) (romacs--display-stats t))",
     );
     assert_eq!(
         eval(&mut s, "(< (point-min) (window-end nil t) (point-max))"),

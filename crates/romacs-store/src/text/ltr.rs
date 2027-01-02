@@ -36,6 +36,45 @@ impl Text {
             yes?.then_some(())
         }).is_some()
     }
+
+    /// Whether every byte in `range` is ASCII. Visits only O(log N) subtree
+    /// summaries and at most two partial boundary chunks.
+    ///
+    /// # Errors
+    /// `Error::Range` when `range` is out of bounds, reversed, or off a character boundary.
+    pub fn is_ascii_range(&self, range: Range<usize>) -> Result<bool, crate::Error> {
+        self.check_ascii_range(range, |_| {})
+    }
+
+    fn check_ascii_range(
+        &self,
+        range: Range<usize>,
+        mut on_item: impl FnMut(usize),
+    ) -> Result<bool, crate::Error> {
+        self.check_range(&range)?;
+        if self.is_ascii() || range.is_empty() {
+            return Ok(true);
+        }
+        Ok(self
+            .tree
+            .cover(range, |part| {
+                let ascii = match part {
+                    Cover::Whole(node) => !node.summary().non_ascii(),
+                    Cover::Item(node, local) => {
+                        let chunk = node.item();
+                        if chunk.is_ascii() {
+                            true
+                        } else {
+                            let bytes = chunk.slice_gnu(local).as_bytes();
+                            on_item(bytes.len());
+                            bytes.is_ascii()
+                        }
+                    }
+                };
+                ascii.then_some(())
+            })
+            .is_some())
+    }
 }
 
 fn subtree(node: &Branch<'_, Chunk>, scan: &impl Fn(usize) -> bool) -> Option<bool> {
@@ -150,5 +189,48 @@ mod tests {
         }
         let bytes = Text::unibyte(&BytePiece::octets("λ".as_bytes()));
         assert!(!bytes.basic_ltr(0..bytes.len_bytes(), |_| true));
+    }
+
+    #[test]
+    fn is_ascii_range_uses_subtree_summaries_on_sparse_non_ascii() {
+        let prefix = 128 * CHUNK_BYTES;
+        let mut raw = vec![b'a'; prefix];
+        raw.push(0xff);
+        raw.resize(prefix + 1 + CHUNK_BYTES, b'b');
+        for (text, hi_start, hi_end) in [
+            (Text::unibyte(&BytePiece::octets(&raw)), prefix, prefix + 1),
+            (
+                Text::new(&BytePiece::octets(&raw).into_raw_text()),
+                prefix,
+                prefix + 2,
+            ),
+        ] {
+            let mut scans = 0usize;
+            assert_eq!(
+                text.check_ascii_range(0..text.len_bytes(), |_| scans += 1),
+                Ok(false)
+            );
+            assert!(scans <= 2, "scanned {scans} chunks");
+            scans = 0;
+            assert_eq!(text.check_ascii_range(0..hi_start, |_| scans += 1), Ok(true));
+            assert!(scans <= 2, "prefix scanned {scans} chunks");
+            assert_eq!(text.is_ascii_range(hi_end..text.len_bytes()), Ok(true));
+            assert_eq!(text.is_ascii_range(hi_start..hi_end), Ok(false));
+            assert_eq!(text.is_ascii_range(hi_start..hi_start), Ok(true));
+            assert_eq!(
+                text.is_ascii_range(hi_end..hi_start),
+                Err(crate::Error::Range)
+            );
+            assert_eq!(
+                text.is_ascii_range(0..text.len_bytes() + 1),
+                Err(crate::Error::Range)
+            );
+            if hi_end - hi_start == 2 {
+                assert_eq!(
+                    text.is_ascii_range(hi_start + 1..hi_end),
+                    Err(crate::Error::Range)
+                );
+            }
+        }
     }
 }
