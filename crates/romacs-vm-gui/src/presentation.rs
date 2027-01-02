@@ -177,7 +177,7 @@ impl Presentation {
 
     /// A frame is due and will be drawn: no paint before it is stalled.
     #[must_use]
-    pub fn due(&self) -> bool { self.pending() && !self.stalled(render_stall()) }
+    pub fn due(&self) -> bool { self.pending() && !self.stalled(render_stall(), Instant::now()) }
 
     /// A frame left work for the next (`Vm::deferred_parse_done`): ask for
     /// it, and whether it can be built at once, none being in flight, as
@@ -328,17 +328,17 @@ impl Presentation {
         if self.in_flight.is_none() { self.in_flight = in_flight; }
     }
 
-    /// The in-flight paint has waited past STALL for its render.
+    /// The in-flight paint has waited at least STALL for its render.
     #[must_use]
-    pub fn stalled(&self, stall: Duration) -> bool {
-        self.in_flight.is_some_and(|(_, since)| since.elapsed() >= stall)
+    pub fn stalled(&self, stall: Duration, now: Instant) -> bool {
+        self.in_flight.is_some_and(|(_, since)| now.duration_since(since) >= stall)
     }
 
     /// Once per stall: the paint waiting and for how long.
-    pub fn stall_warning(&mut self, stall: Duration) -> Option<(u64, Duration)> {
-        let (presentation, since) = self.in_flight.filter(|_| !self.warned && self.stalled(stall))?;
+    pub fn stall_warning(&mut self, stall: Duration, now: Instant) -> Option<(u64, Duration)> {
+        let (presentation, since) = self.in_flight.filter(|_| !self.warned && self.stalled(stall, now))?;
         self.warned = true;
-        Some((presentation, since.elapsed()))
+        Some((presentation, now.duration_since(since)))
     }
 
     /// PRESENTATION rendered, whether the loop saw it or a prompt settled
@@ -357,10 +357,10 @@ impl Presentation {
     /// so nothing polls for it; None otherwise, and once stalled (a hidden
     /// window may stay undrawn for hours): until input or a wake.
     #[must_use]
-    pub fn wait(&self, stall: Duration) -> Option<Duration> {
+    pub fn wait(&self, stall: Duration, now: Instant) -> Option<Duration> {
         // The deadline can pass between checking the stall and going idle.
         if self.warned { return None; }
-        self.in_flight.map(|(_, since)| stall.saturating_sub(since.elapsed()))
+        self.in_flight.map(|(_, since)| stall.saturating_sub(now.duration_since(since)))
     }
 }
 
@@ -582,13 +582,14 @@ mod tests {
     #[test]
     fn a_stalled_paint_stops_arming_the_deadline() {
         let mut live = Presentation::default();
-        live.submitted(1, Instant::now());
-        assert_eq!(live.wait(Duration::ZERO), Some(Duration::ZERO));
-        live.stall_warning(Duration::ZERO);
-        assert_eq!(live.wait(Duration::ZERO), None);
+        let now = Instant::now();
+        live.submitted(1, now);
+        assert_eq!(live.wait(Duration::ZERO, now), Some(Duration::ZERO));
+        live.stall_warning(Duration::ZERO, now);
+        assert_eq!(live.wait(Duration::ZERO, now), None);
         live.completed(1);
-        live.lent_back(Some((2, Instant::now())));
-        assert_eq!(live.wait(Duration::ZERO), Some(Duration::ZERO));
+        live.lent_back(Some((2, now)));
+        assert_eq!(live.wait(Duration::ZERO, now), Some(Duration::ZERO));
     }
 
     /// A window the compositor stops drawing: its paint stays in flight,
@@ -597,21 +598,28 @@ mod tests {
     #[test]
     fn an_undrawn_paint_stalls_without_ending_and_releases_when_drawn() {
         let stall = Duration::from_millis(20);
+        let start = Instant::now();
+        let deadline = start + stall;
+        let before = deadline.checked_sub(Duration::from_nanos(1)).expect("one nanosecond before the deadline");
         let mut presentation = Presentation::default();
-        presentation.submitted(7, Instant::now());
-        assert!(!presentation.stalled(stall) && presentation.stall_warning(stall).is_none());
-        assert!(presentation.wait(stall).is_some_and(|left| left > Duration::from_millis(1) && left <= stall), "waits for the stall, not a poll");
-        std::thread::sleep(stall);
+        presentation.submitted(7, start);
+        assert_eq!(presentation.wait(stall, start), Some(stall));
+        assert!(!presentation.stalled(stall, before));
+        assert_eq!(presentation.stall_warning(stall, before), None);
+        assert_eq!(presentation.wait(stall, before), Some(Duration::from_nanos(1)));
         for _ in 0..3 { presentation.changed(); }
-        assert!(presentation.stalled(stall) && !presentation.ready(), "commands coalesce while undrawn");
-        assert_eq!(presentation.stall_warning(stall).map(|(p, _)| p), Some(7));
-        assert_eq!(presentation.stall_warning(stall), None, "one warning per stall");
-        assert_eq!(presentation.wait(stall), None, "nothing polls while hidden: the render wakes the wait");
+        assert!(!presentation.ready(), "commands coalesce while undrawn");
+        assert!(presentation.stalled(stall, deadline));
+        assert_eq!(presentation.wait(stall, deadline), Some(Duration::ZERO));
+        assert_eq!(presentation.stall_warning(stall, deadline), Some((7, stall)));
+        assert_eq!(presentation.stall_warning(stall, deadline + stall), None, "one warning per stall");
+        assert_eq!(presentation.wait(stall, deadline + stall), None, "nothing polls while hidden");
         presentation.completed(7);
         assert!(presentation.ready(), "the frame drawn on showing releases the newest");
-        presentation.submitted(8, Instant::now());
-        std::thread::sleep(stall);
-        assert_eq!(presentation.stall_warning(stall).map(|(p, _)| p), Some(8), "a new stall is told again");
+        let next = deadline + stall;
+        presentation.submitted(8, next);
+        assert_eq!(presentation.wait(stall, next), Some(stall));
+        assert_eq!(presentation.stall_warning(stall, next + stall), Some((8, stall)), "a new stall is told again");
     }
 
     #[test]
@@ -648,14 +656,16 @@ mod tests {
     #[test]
     fn a_replaced_paint_preserves_the_oldest_unanswered_deadline() {
         let mut live = Presentation::default();
-        let now = Instant::now();
+        let start = Instant::now();
         let stall = Duration::from_secs(2);
-        live.submitted(1, now.checked_sub(stall).expect("two seconds before now"));
+        let waited = stall + Duration::from_millis(1);
+        let now = start + waited;
+        live.submitted(1, start);
         live.submitted(2, now);
-        assert!(live.stalled(stall), "a repainting timer must not postpone idle auto-save");
-        assert_eq!(live.stall_warning(stall).map(|(p, _)| p), Some(2));
+        assert!(live.stalled(stall, now), "a repainting timer must not postpone idle auto-save");
+        assert_eq!(live.stall_warning(stall, now), Some((2, waited)));
         live.submitted(3, now);
-        assert!(live.stall_warning(stall).is_none());
+        assert!(live.stall_warning(stall, now).is_none());
         live.completed(3);
         assert!(live.in_flight().is_none());
     }

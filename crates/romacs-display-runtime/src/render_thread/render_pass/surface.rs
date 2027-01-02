@@ -2,8 +2,9 @@
 //! ways that can fail.
 //!
 //! Owns: the call to `wgpu::Surface::get_current_texture`, the mapping from
-//! every `CurrentSurfaceTexture` variant to a [`FrameRenderFailure`], and the
-//! device-loss streak bookkeeping that a repeated `Lost` feeds.
+//! every `CurrentSurfaceTexture` variant to a [`FrameRenderFailure`], and
+//! counting a `Lost` in its window's streak, which may escalate to a device
+//! loss. The pass ends the streak once the surface is acquired.
 //!
 //! Must not: draw, sample motion, touch the compositor, or advance any
 //! retained state. Everything here runs *before* the frame is composed, and
@@ -11,7 +12,9 @@
 //! thrown away outright on a lost, outdated or occluded surface. The pass
 //! keeps that work strictly below the acquisition for that reason.
 
-use crate::render_thread::device_loss::{CONSECUTIVE_SURFACE_LOST_THRESHOLD, DeviceLossDetector};
+use crate::render_thread::device_loss::{
+    CONSECUTIVE_SURFACE_LOST_THRESHOLD, DeviceLossDetector, SurfaceLostStreak,
+};
 use crate::render_thread::frame_sched::SubmissionResult;
 
 /// Failures before a frame reaches `present`, kept distinct until the frame
@@ -75,13 +78,24 @@ pub(in crate::render_thread) struct AcquiredSurface {
 
 pub(super) fn acquire_current_texture(
     surface: &wgpu::Surface<'static>,
-    device_lost: &mut DeviceLossDetector,
+    streak: &mut SurfaceLostStreak,
+    device_lost: &DeviceLossDetector,
     emacs_frame_id: u64,
 ) -> Result<AcquiredSurface, FrameRenderFailure> {
-    match surface.get_current_texture() {
+    classify_acquisition(surface.get_current_texture(), streak, device_lost, emacs_frame_id)
+}
+
+/// What the answer TEXTURE means for the frame. Only a `Lost` counts in
+/// STREAK: an outdated surface is configured anew, and waiting is no loss.
+fn classify_acquisition(
+    texture: wgpu::CurrentSurfaceTexture,
+    streak: &mut SurfaceLostStreak,
+    device_lost: &DeviceLossDetector,
+    emacs_frame_id: u64,
+) -> Result<AcquiredSurface, FrameRenderFailure> {
+    match texture {
         wgpu::CurrentSurfaceTexture::Success(output)
         | wgpu::CurrentSurfaceTexture::Suboptimal(output) => {
-            device_lost.record_surface_acquired();
             Ok(AcquiredSurface {
                 output,
                 acquired: SurfaceAcquired(()),
@@ -91,7 +105,7 @@ pub(super) fn acquire_current_texture(
             // A one-off Lost is a swapchain hiccup; an unbroken
             // streak means the device itself is gone (TDR) and only
             // a full GPU rebuild brings frames back.
-            if device_lost.record_surface_lost() {
+            if device_lost.record_surface_lost(streak) {
                 tracing::error!(
                     "Surface for frame 0x{:x} lost {} times in a row: treating the wgpu device as lost",
                     emacs_frame_id,
@@ -124,3 +138,29 @@ pub(super) fn acquire_current_texture(
 #[cfg(test)]
 #[path = "tests/surface_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod streak_tests {
+    use super::*;
+    use wgpu::CurrentSurfaceTexture::{Lost, Outdated};
+
+    /// An outdated surface is configured anew: it neither counts as a loss
+    /// nor ends a streak of them.
+    #[test]
+    fn an_outdated_surface_leaves_the_streak_as_it_is() {
+        let mut detector = DeviceLossDetector::new();
+        let mut streak = SurfaceLostStreak::default();
+        for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD - 1 {
+            let failure = classify_acquisition(Lost, &mut streak, &detector, 1).err();
+            assert_eq!(failure, Some(FrameRenderFailure::SurfaceLost));
+        }
+        for _ in 0..CONSECUTIVE_SURFACE_LOST_THRESHOLD {
+            let failure = classify_acquisition(Outdated, &mut streak, &detector, 1).err();
+            assert_eq!(failure, Some(FrameRenderFailure::SurfaceOutdated));
+        }
+        assert!(!detector.take(), "outdated is no loss");
+        let failure = classify_acquisition(Lost, &mut streak, &detector, 1).err();
+        assert_eq!(failure, Some(FrameRenderFailure::SurfaceLost));
+        assert!(detector.take(), "the losses still count in a row");
+    }
+}
