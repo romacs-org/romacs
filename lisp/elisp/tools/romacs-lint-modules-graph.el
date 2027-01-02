@@ -46,8 +46,8 @@ top-level form READS as (LINE NAME . READ), the features it PROVIDES, the
 what the form defines, or nil, and READ the names in it that another file
 could own.  A form that reads none is left out, and READS is a function until
 `romacs-lint-modules--reading' asks.  HASH is of the text a node written down
-was read from."
-  path subsystem reads provides requires owns hash)
+was read from.  CLAIMS lists the operations it declares."
+  path subsystem reads provides requires owns hash claims)
 
 (cl-defstruct (romacs-lint-modules--index (:constructor romacs-lint-modules--make-index) (:copier nil))
   "The own files of a tree: NODES by path, the path that PROVIDES each
@@ -94,6 +94,7 @@ LAYOUT, the tree's lisp/bundled.json, and its PREFIXES."
         (unless (gethash name defines) (puthash name t defines) (push name names))))
     (romacs-lint-modules--make-node
      :path path :subsystem (romacs-lint-modules--subsystem path)
+     :claims (romacs-lint-modules-check-operations (romacs-lint-modules-flatten forms))
      :reads (lambda () (romacs-lint-modules--reads forms defines prefixes))
      :provides (mapcan (lambda (entry) (romacs-lint-modules--features 'provide (cdr entry))) forms)
      :requires (mapcan (lambda (entry)
@@ -187,9 +188,9 @@ one built since: what the world store knows an executable it has hashed by."
 ran and the layout of the tree at ROOT."
   (cons (romacs-lint-modules--host)
         (mapcar #'romacs-lint-modules--hash
-                (cons (expand-file-name "lisp/bundled.json" root)
-                      (mapcar (lambda (name) (expand-file-name name romacs-lint-modules--directory))
-                              '("romacs-lint-read.el" "romacs-lint-modules.el" "romacs-lint-modules-graph.el"))))))
+                (append (list (expand-file-name "lisp/bundled.json" root) (locate-library "operation"))
+                        (mapcar (lambda (name) (expand-file-name name romacs-lint-modules--directory))
+                                '("romacs-lint-read.el" "romacs-lint-modules.el" "romacs-lint-modules-graph.el"))))))
 
 (defun romacs-lint-modules--true-root (root)
   "ROOT under the one name every run gives it."
@@ -387,6 +388,18 @@ PATH as (LINE . FORM), write and that only other files own, by INDEX."
                                                 (romacs-lint-modules--naming "in %s: " (romacs-lint-modules--form-name form))
                                                 name (string-join owners ", ") (car owners))))))
 
+(defun romacs-lint-modules--duplicate-actions (index path)
+  "Errors for operations of PATH that another bundled function also declares."
+  (let* ((nodes (romacs-lint-modules--index-nodes index))
+         (claims (romacs-lint-modules--node-claims (gethash path nodes))) issues)
+    (when claims
+      (romacs-lint-modules-check-claims
+       claims (cl-loop for node being the hash-values of nodes append (romacs-lint-modules--node-claims node))
+       (lambda (line rule _level _name message)
+         (push (list line 'error (format "[%s] %s" rule message)) issues))
+       (lambda (fn) (gethash fn (romacs-lint-modules--index-owners index)))))
+    issues))
+
 (defun romacs-lint-modules-findings (file forms root)
   "The module-boundary findings for FILE of the tree at ROOT, whose
 top-level FORMS are (LINE . FORM), each (LINE LEVEL TEXT): `require'
@@ -398,7 +411,8 @@ for a file that is not Romacs's own Lisp."
     (when (romacs-lint-modules--own-p path layout)
       (let* ((index (romacs-lint-modules--index path forms root layout))
              (internals (romacs-lint-modules--internals index path)))
-        (append (romacs-lint-modules--cycles index path)
+        (append (romacs-lint-modules--duplicate-actions index path)
+                (romacs-lint-modules--cycles index path)
                 (romacs-lint-modules--internal-findings index internals)
                 (romacs-lint-modules--upward index path internals)
                 (romacs-lint-modules--foreign-writes index path (romacs-lint-modules-flatten forms))

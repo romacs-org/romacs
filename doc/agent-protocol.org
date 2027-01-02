@@ -144,9 +144,10 @@ alone may stop working if a new item moves. For a specific page, write
 inserts the page of an open document. Gnosis shows the citing notes and
 themata in the Library preview when its database is open.
 
-Use =get= or =open= with an =id= or =path=. Only =open= visits the item.
-Use =add= with =path=, =title= and =type=, then =tag= with arrays =add= and
-=remove= to change personal tags. Folder tags belong to the scanner.
+For =get=, =open= and =tag=, pass the item ID or path in =id=. Only
+=open= visits the item. Use =add= with =path= and =title=. The =type=
+is optional. To change personal tags, use =tag= with an =add= array,
+a =remove= array or both. Folder tags belong to the scanner.
 
 ** Scheduled prompts
 Call =romacs_task_schedule= from the dedicated chat with

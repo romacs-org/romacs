@@ -114,7 +114,7 @@ import zlib
 import agent_runner
 import parity_live
 from agent_tour import (OPENED_PAGE, REFUSED_IN_TOUR, RELAY_ONLY, RESEARCH, TREE, browser_ready,
-                        browser_tour, missing_tools, tour, tour_pdf, tour_web)
+                        browser_tour, missing_tools, step_key, tour, tour_pdf, tour_web)
 from romacs_mcp_client import RomacsMcp
 import server_live
 from server_live import Server, lisp
@@ -1047,6 +1047,11 @@ REVIEW = ('Review only; do not edit or run anything. Is this diff correct and be
           'Reply with VERDICT: APPROVE or VERDICT: CHANGES and one line why.\n' + DIFF)
 
 
+def registry(a):
+    return parity_live.read_sexp(a.eval(
+        "(mapcar (lambda (group) (list (symbol-name (car group)) (mapcar #'car (cdr group)))) (operation-groups))"))
+
+
 def offered(a):
     """The tools the session's endpoint offers, through the harness MCP client."""
     with RomacsMcp.for_server(a, agent_tools=True) as mcp:
@@ -1072,7 +1077,7 @@ def tools(args, base):
         tour_setup(a)
         sid = a.start('say ready')
         a.idle(sid)
-        steps = tour(a.work, {'task': 'review this', 'target': {'provider': 'codex'}})
+        steps = tour(a.work, {'task': 'review this', 'target': {'provider': 'codex'}}, registry(a))
         task_id = page_id = research_id = None
         results = []
         for tool, arguments, _ in steps:
@@ -1094,13 +1099,14 @@ def tools(args, base):
                 research_id = json.loads(call['text'])['id']
             if tool == 'browser_open' and not call['error']:
                 page_id = json.loads(call['text'])['page']
-        checked = {tool: (name == tool and bool(error) == (tool in REFUSED_IN_TOUR) and check(text))
-                   for (tool, _, check), (name, text, error) in zip(steps, results)}
+        checked = {step_key(tool, args): (name == tool and bool(error) == (tool in REFUSED_IN_TOUR) and check(text))
+                   for (tool, args, check), (name, text, error) in zip(steps, results)}
         missing = missing_tools(offered(a), checked)
         result = {'checked': checked, 'not_in_tour': missing,
                   'notes': a.eval('(with-current-buffer "notes" (buffer-string))'),
                   'file': (a.work / 'tour.txt').read_text(),
-                  'failed': {t: x[:200] for (t, _, _), (_, x, e) in zip(steps, results) if not checked.get(t)}}
+                  'failed': {step_key(t, arg): x[:200] for (t, arg, _), (_, x, e) in zip(steps, results)
+                             if not checked[step_key(t, arg)]}}
         result['ok'] = all(checked.values()) and not missing and result['file'] == 'written by the tour\n'
         return result
     finally:
@@ -3728,7 +3734,7 @@ def real(args, base):
                      ('codex', args.codex_home, args.codex_program or real_program('codex'), [])])
         tour_setup(a)
         target = {'provider': 'codex', 'model': args.codex_model, 'options': {'reasoningEffort': args.codex_effort}}
-        steps = tour(a.work, {'task': REVIEW, 'target': target})
+        steps = tour(a.work, {'task': REVIEW, 'target': target}, registry(a))
         plan = '\n'.join(f'{n}. {tool} {json.dumps(arguments)}' for n, (tool, arguments, _) in enumerate(steps, 1))
         sid = a.start('Using only the romacs MCP tools, make these calls in this order, each exactly once, '
                       'with exactly these arguments (fill a taskId from the delegate call\'s reply, a page from browser_open\'s, '
@@ -3748,15 +3754,15 @@ def real(args, base):
             if out.get('type') == 'assistant' and isinstance(content, list):
                 for block in content:
                     if block.get('type') == 'tool_use':
-                        uses[block['id']] = block['name'].removeprefix('mcp__romacs__')
+                        uses[block['id']] = step_key(block['name'].removeprefix('mcp__romacs__'), block.get('input') or {})
             if out.get('type') == 'user' and isinstance(content, list):
                 for block in content:
                     if block.get('type') == 'tool_result':
                         text = block.get('content')
                         text = ''.join(c.get('text', '') for c in text) if isinstance(text, list) else str(text)
                         outputs.setdefault(uses.get(block['tool_use_id']), (text, block.get('is_error')))
-        checked = {tool: tool in outputs and bool(outputs[tool][1]) == (tool in REFUSED_IN_TOUR) and check(outputs[tool][0])
-                   for tool, _, check in steps}
+        checked = {key: key in outputs and bool(outputs[key][1]) == (tool in REFUSED_IN_TOUR) and check(outputs[key][0])
+                   for tool, arguments, check in steps for key in [step_key(tool, arguments)]}
         missing = missing_tools(offered(a), checked)
         cost = [r['out'].get('total_cost_usd') for r in records
                 if isinstance(r.get('out'), dict) and r['out'].get('type') == 'result']

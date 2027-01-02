@@ -308,8 +308,12 @@ DEFAULT-BODY, if present, is used as the body of a default method.
          (when doc (error "Multiple doc strings for %S" name))
          (setq doc (cadr (pop options-and-methods))))
         (`declare
-         (when declarations (error "Multiple `declare' for %S" name))
-         (setq declarations (pop options-and-methods)))
+         (let ((form (pop options-and-methods)))
+           (when declarations
+             (push (macroexp-warn-and-return
+                    (format "Multiple `declare' for %S" name) nil nil nil form)
+                   warnings))
+           (setq declarations (if declarations (append declarations (cdr form)) form))))
         (`:method (push (cdr (pop options-and-methods)) methods))
         (_ (push (pop options-and-methods) options))))
     (when options-and-methods
@@ -335,15 +339,8 @@ DEFAULT-BODY, if present, is used as the body of a default method.
               `(with-suppressed-warnings ((obsolete ,name))
                  ,@(mapcar (lambda (method) `(cl-defmethod ,name ,@method))
                            (nreverse methods)))))
-       ,@(mapcar (lambda (declaration)
-                   (let ((f (cdr (assq (car declaration)
-                                       defun-declarations-alist))))
-                     (cond
-                      (f (apply (car f) name args (cdr declaration)))
-                      (t (message "Warning: Unknown defun property `%S' in %S"
-                                  (car declaration) name)
-                         nil))))
-                 (cdr declarations)))))
+       ,@(car (byte-run--parse-declarations
+               name args (cdr declarations) 'defun defun-declarations-alist)))))
 
 ;;;###autoload
 (defun cl-generic-define (name args options)

@@ -83,6 +83,7 @@ Only primitives and subr.el: the chain names it before files.el loads."
 (load "macroexp.el" nil t t)
 (load "cus-face.el" nil t t)
 (load "faces.el" nil t t)
+(load "operation.el" nil t t)
 (load "loaddefs.el" nil t t)
 (load "button.el" nil t t)
 ;; loadup.el: add-hook is interpreted here, so gv is required now.
