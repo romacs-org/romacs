@@ -296,10 +296,9 @@ fn timer_delay(cx) {
 // A continuation roots two private order trees. The fallback for
 // non-indexable lists holds their members in original order instead.
 const START: usize = 0;
-const IDLE_FORM: usize = 1;
-const COMPACTIONS: usize = 2;
-const QUEUES: usize = 3;
-const STORES: usize = 5;
+const COMPACTIONS: usize = 1;
+const QUEUES: usize = 2;
+const STORES: usize = 4;
 
 defsubr! { name = "romacs--timer-check", gnu = "keyboard.c:4851", effect = Global,
 fn timer_check(cx; optional idle: Value) -> Next {
@@ -309,7 +308,7 @@ fn timer_check(cx; optional idle: Value) -> Next {
     // pass has run `romacs-timer-pass-budget' and input is pending, it
     // stops and answers 0: the ripe timers left run on the next pass.
     let idle = idle != Value::NIL || wait_runs_idle(cx);
-    pass(cx, false, idle)
+    pass(cx, idle)
 }}
 
 defsubr! { name = "romacs--timer-run-ripe", gnu = "keyboard.c:4851", effect = Global,
@@ -323,30 +322,6 @@ fn timer_run_ripe(cx) -> Next {
     Ok(Step::Call { f, args, then: super::RETURN_TRUE, saved: Vec::new() })
 }}
 
-defsubr! { name = "romacs--timer-check-idle", gnu = "keyboard.c:2830", effect = Global,
-fn timer_check_idle(cx) -> Next {
-    // What keyboard.c read_char does before it blocks for a command key
-    // with no time limit: start idling, reach a safe point (what
-    // collections left pending runs here, unless this wait is reached
-    // inside a cleanup: VM2-GC-FINALIZER), then run ripe timers as its
-    // wait does. Answer (RAN . DELAY): whether a timer ran, so the caller
-    // redisplays, and the seconds until the next timer, or nil.
-    match start_idle(cx)? {
-        Some(redefined) => Ok(Step::Call { f: redefined, args: Vec::new(), then: idle_started, saved: Vec::new() }),
-        None => idle_started(cx, Value::NIL, &[]),
-    }
-}}
-
-/// Idleness started: the safe point, then the pass.
-fn idle_started(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
-    let safepoint = crate::prim::subr_named("romacs--safepoint").ok_or_else(|| Fault::VoidFunction(cx.intern("romacs--safepoint")))?;
-    Ok(Step::Call { f: safepoint, args: Vec::new(), then: idle_safe, saved: Vec::new() })
-}
-
-fn idle_safe(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
-    pass(cx, true, true)
-}
-
 fn monotonic_micros() -> i64 {
     // HOST(quit::clock, pure): a pass measures elapsed time across callbacks
     (crate::quit::clock() / 1_000).cast_signed()
@@ -357,14 +332,14 @@ fn past_budget(start: i64, now: i64, budget: i64) -> bool {
 }
 
 /// Run ripe timers in order, including idle timers with IDLE.
-fn pass(cx: &mut Leaf<'_>, idle_form: bool, idle: bool) -> Next {
+fn pass(cx: &mut Leaf<'_>, idle: bool) -> Next {
     let (timers, idle_timers) = live_lists(cx, idle)?;
     let first = match choose_live(cx, timers, idle_timers) {
         Due::Ripe(timer) => timer,
-        due => return answer(cx, idle_form, false, due),
+        due => return Ok(Step::Done(delay(cx, due)?)),
     };
     let start = checked_fixnum(monotonic_micros())?;
-    let mut saved = cx.step_vec(&[start, Value::from_bool(idle_form), Value::NIL]);
+    let mut saved = cx.step_vec(&[start, Value::NIL]);
     if let Some(ordinary) = cx.vm_mut().timer_snapshot(false, timers)
         && let Some(idle) = cx.vm_mut().timer_snapshot(true, idle_timers)
     {
@@ -379,13 +354,6 @@ fn pass(cx: &mut Leaf<'_>, idle_form: bool, idle: bool) -> Next {
     Ok(run(cx, first, saved))
 }
 
-/// What a pass answers once it is over: the delay until DUE; for the idle
-/// form, (RAN . DELAY).
-fn answer(cx: &mut Leaf<'_>, idle_form: bool, ran: bool, due: Due) -> Next {
-    let delay = delay(cx, due)?;
-    Ok(Step::Done(if idle_form { cx.cons(if ran { Value::TRUE } else { Value::NIL }, delay) } else { delay }))
-}
-
 /// Run TIMER through `romacs--timer-run`, what it claims its own and not
 /// the turn's whose wait this is, then go on with the pass.
 fn run(cx: &mut Leaf<'_>, timer: Value, saved: Vec<Value>) -> Step {
@@ -395,13 +363,12 @@ fn run(cx: &mut Leaf<'_>, timer: Value, saved: Vec<Value>) -> Step {
 }
 
 fn ran(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    let idle_form = saved[IDLE_FORM] != Value::NIL;
     if let Some(budget) = cx.known_value(Known::RomacsTimerPassBudget)?.filter(|&budget| budget != Value::NIL) {
         let budget_micros = micros(cx, budget)?;
         let start = saved[START].integer_value().unwrap_or(0);
         if past_budget(start, monotonic_micros(), budget_micros) && input_pending(cx)? {
             // Ripe timers are left for the next pass: 0.
-            return answer(cx, idle_form, true, Due::Ripe(Value::NIL));
+            return Ok(Step::Done(checked_fixnum(0)?));
         }
     }
     let mut saved = cx.step_vec(saved);
@@ -411,7 +378,7 @@ fn ran(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
             if saved[COMPACTIONS] != Value::NIL { stamp(cx, &mut saved); }
             Ok(run(cx, timer, saved))
         }
-        due => answer(cx, idle_form, true, due),
+        due => Ok(Step::Done(delay(cx, due)?)),
     }
 }
 
@@ -700,6 +667,29 @@ mod tests {
             (at -5 (lambda () (setcdr timer-list nil) (garbage-collect)))
             (at -4 (lambda () (push 'original ran)))))");
         assert_eq!(printed(&mut vm, "(list (romacs--timer-check) ran)"), "(nil (original))");
+    }
+
+    /// A list with a member no index orders is walked instead, its copy
+    /// rooted and its members in their order: junk and triggered timers are
+    /// passed over, and one rearmed in its place hides no ripe one behind it.
+    #[test]
+    fn a_pass_over_lists_with_no_index_runs_their_ripe_timers() {
+        let mut vm = timers_vm();
+        vm.set_gc_moving(true);
+        printed(&mut vm, "(setq again (at -5 (lambda () (push 'again ran) (aset again 1 (1+ (aref again 1))) (aset again 0 nil) (garbage-collect)))
+                                 over (at -9 (lambda () (push 'over ran)))
+                                 timer-list (list 'junk [1 2] over again (at -1 (lambda () (push 'behind ran))))
+                                 timer-idle-list (list 'junk (at 0 (lambda () (push 'idle ran)) nil t)))
+                          (aset over 0 t)
+                          (romacs--timer-start-idle)");
+        assert_eq!(printed(&mut vm, "(let ((check (romacs--timer-check))) (list (< 65000 check 65537) (reverse ran)))"), "(t (again behind idle))");
+    }
+
+    /// Hosts run the idle pass through `romacs--idle-round'.
+    #[test]
+    fn a_fresh_vm_has_no_second_idle_pass() {
+        let mut vm = timers_vm();
+        assert_eq!(printed(&mut vm, "(list (fboundp 'romacs--timer-check) (fboundp 'romacs--timer-check-idle))"), "(t nil)");
     }
 
     #[test]

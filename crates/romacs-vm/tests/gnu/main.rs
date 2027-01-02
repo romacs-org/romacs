@@ -20,3 +20,5 @@ use romacs_vm::world::arena::Arena;
 static ALLOCATOR: Arena = Arena;
 
 romacs_vm_test_build::gnu_modules!();
+
+mod timer_primitives;

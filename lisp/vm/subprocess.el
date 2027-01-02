@@ -530,9 +530,8 @@ the processes this one did not."
 
 ;; keyboard.c's timer pass, idleness and the next deadline are Rust
 ;; (crates/romacs-vm/src/prims/timer.rs): `romacs--timer-check',
-;; `romacs--timer-check-idle', `romacs--timer-delay',
-;; `romacs--timer-start-idle' and `romacs--timer-stop-idle'.  Lisp runs a
-;; ripe timer.
+;; `romacs--timer-delay', `romacs--timer-start-idle' and
+;; `romacs--timer-stop-idle'.  Lisp runs a ripe timer.
 
 (defvar romacs--timers-run 0 "keyboard.c timers_run: how many timers have run.")
 
