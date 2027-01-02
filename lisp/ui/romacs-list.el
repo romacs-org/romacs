@@ -234,7 +234,7 @@ DRAW fails, clear the mark: M-w copies up to an inactive one as well."
           (let ((deactivate-mark 'dont-save))
             (unwind-protect (cond ((romacs-list--evil-visual-p) (save-excursion (evil-exit-visual-state)))
                                   (mark-active (deactivate-mark t)))
-              (set-marker (mark-marker) nil))))))))
+              (if mark-active (set-mark nil) (set-marker (mark-marker) nil)))))))))
 
 (defun romacs-list-keep-selection (draw)
   "Call DRAW, the current list's own update with all it moves point by.
