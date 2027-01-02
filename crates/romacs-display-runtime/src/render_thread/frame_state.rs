@@ -1,12 +1,5 @@
 use super::RenderApp;
 
-/// Next unique generation for a frame scene and its derived render state.
-pub(super) fn next_scene_generation() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static GENERATION: AtomicU64 = AtomicU64::new(1);
-    GENERATION.fetch_add(1, Ordering::Relaxed)
-}
-
 impl RenderApp {
     pub(super) fn prepare_frame_state_for_render(&mut self, frame: u64) {
         self.render_dirty_models();

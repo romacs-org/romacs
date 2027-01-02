@@ -86,7 +86,6 @@ impl RenderApp {
     fn update_child(&mut self, parent: u64, frame: romacs_display_protocol::frame_glyphs::FrameGlyphBuffer) {
         let frame_id = frame.frame_placement.frame();
         if let Some(ws) = self.frame_windows.get_mut(parent) {
-            ws.show_child_frame(frame_id.get());
             let old_presentation = ws
                 .render
                 .compositor

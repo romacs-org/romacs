@@ -83,7 +83,6 @@ fn obsolete_native_owner_retires_before_required_child_under_same_pressure() {
         .acquire_snapshot(SnapshotSize::new(512, 496).unwrap())
         .unwrap();
     let current = render.compositor.current_frame.clone();
-    let generation = render.compositor.current_scene_generation;
     require_retry(&mut renderer, &mut render, &mut controls, surface, &pressure);
     assert_eq!(render.native_content_src.as_ref().unwrap().id(), old_id);
     controls.accept(42, [1.0; 2], 0.0);
@@ -117,6 +116,5 @@ fn obsolete_native_owner_retires_before_required_child_under_same_pressure() {
         assert_eq!(px(&data, 2, 60), [0, 0, 0, 255]);
         render.child_opacity_src = None;
     }
-    assert!(render.compositor.current_scene_generation >= generation);
     drop(pressure);
 }

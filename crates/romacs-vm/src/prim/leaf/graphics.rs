@@ -355,8 +355,10 @@ impl Leaf<'_> {
             found => found.is_some(),
         };
         let mut dependencies = if auto { vec![Dependency::Auto] } else { vec![] };
+        let mut extension = None;
         let loaded = match self.image_query(spec, env, scale)? {
             Ok((query, file)) => {
+                extension.clone_from(&query.gif_extensions);
                 if let Some(file) = file { dependencies.push(Dependency::File(file)); }
                 // A failed image is loaded again, as GNU's lookup_image frees
                 // and reloads one; here at once, so a decode that fails after
@@ -375,24 +377,9 @@ impl Leaf<'_> {
             }
         };
         let margins = if failed { (0, 0) } else { self.image_margins(spec) };
-        let extension = if failed || spec.kind != "gif" { vec![] } else { self.gif_extension(spec)? };
         let entry = ImageEntry { facts, margins, failed, dependencies, extension };
         self.vm.images.insert(key.clone(), entry.clone());
         Ok((key, entry, error))
-    }
-
-    /// A GIF's extension blocks before its `:index` frame, last first, as
-    /// GNU's `gif_load` lists them for `image-metadata`'s `extension-data`:
-    /// each block's first sub-block under its label, the rest under 0.
-    fn gif_extension(&mut self, spec: &Spec) -> std::result::Result<Vec<(u8, Vec<u8>)>, Fault> {
-        let bytes = if let Some(file) = spec.get(":file") {
-            let name = String::from_utf8_lossy(self.vm.str_view(file).unwrap().bytes()).into_owned();
-            match self.image_find_file(&name)?.and_then(|path| crate::host::read_file(path).ok()) { Some(b) => b, None => return Ok(vec![]) }
-        } else {
-            spec.get(":data").and_then(|d| self.vm.str_view(d)).map_or(vec![], |s| s.bytes().to_vec())
-        };
-        let index = spec.get(":index").and_then(Value::index_value).unwrap_or(0);
-        Ok(gif_frame_extensions(&bytes, index))
     }
 
     /// GNU `produce_image_glyph`'s glyph for SPEC on the selected frame,
@@ -520,7 +507,8 @@ impl Leaf<'_> {
                 ImageSizeLimit::from_frame_ratio(r, Some(ImageNativeExtent::new(env.frame_pixels.0, env.frame_pixels.1)))
             } else { ImageSizeLimit::UNLIMITED }
         };
-        let query = ImageQuery { kind: spec.kind.clone(), source, size, rotation,
+        let gif_extensions = (spec.kind == "gif").then(Default::default);
+        let query = ImageQuery { kind: spec.kind.clone(), source, size, rotation, gif_extensions,
                                  realization: ImageRealization::new(px::narrow(scale), env.device_scale, 1.0), colors, mask, frame, limit };
         Ok(Ok((query, file)))
     }
@@ -686,45 +674,6 @@ fn reshown(key: &ImageKey, before: &ImageEntry, after: &ImageEntry) -> bool {
         || (before.facts.background != after.facts.background && key.relief() != 0)
 }
 
-/// The extension blocks before frame INDEX of GIF BYTES, last first.
-fn gif_frame_extensions(bytes: &[u8], index: usize) -> Vec<(u8, Vec<u8>)> {
-    if bytes.len() < 13 || &bytes[..3] != b"GIF" { return vec![] }
-    let table = |flags: u8| if flags & 0x80 != 0 { 3 * (1usize << ((flags & 7) + 1)) } else { 0 };
-    let mut at = 13 + table(bytes[10]);
-    let (mut frame, mut blocks) = (0, vec![]);
-    // The sub-blocks from AT: their data, and where they end.
-    let sub_blocks = |mut at: usize| -> (Vec<Vec<u8>>, usize) {
-        let mut out = vec![];
-        while let Some(&n) = bytes.get(at) {
-            at += 1;
-            if n == 0 { break }
-            out.push(bytes.get(at..at + n as usize).map_or(vec![], <[u8]>::to_vec));
-            at += n as usize;
-        }
-        (out, at)
-    };
-    while let Some(&kind) = bytes.get(at) {
-        match kind {
-            0x21 => {
-                let label = bytes.get(at + 1).copied().unwrap_or(0);
-                let (subs, end) = sub_blocks(at + 2);
-                for (i, data) in subs.into_iter().enumerate() { blocks.push((if i == 0 { label } else { 0 }, data)); }
-                at = end;
-            }
-            0x2c => {
-                if frame == index { blocks.reverse(); return blocks }
-                let flags = bytes.get(at + 9).copied().unwrap_or(0);
-                let (_, end) = sub_blocks(at + 10 + table(flags) + 1);
-                at = end;
-                frame += 1;
-                blocks.clear();
-            }
-            _ => break,
-        }
-    }
-    vec![]
-}
-
 /// GNU `xbm_file_p': DATA reads as an XBM file (its `#define's).
 fn xbm_file_p(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(data);
@@ -735,21 +684,4 @@ fn xbm_file_p(data: &[u8]) -> bool {
 fn color_pixel(name: &str) -> Option<u32> {
     let (r, g, b) = romacs_display_protocol::x11_colors::x11_color_value(name)?;
     Some(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::gif_frame_extensions;
-
-    const ANIM: &[u8] = include_bytes!("../../../../romacs-vm-gui/harness/fixtures/images/anim.gif");
-
-    #[test]
-    fn gif_extension_data_is_the_frames_blocks_last_first() {
-        // Pinned GNU: (extension-data (249 "\0\n\0\0" 0 "\1\0\0" 255 "NETSCAPE2.0")).
-        let first = vec![(249, b"\0\n\0\0".to_vec()), (0, b"\x01\0\0".to_vec()), (255, b"NETSCAPE2.0".to_vec())];
-        assert_eq!(gif_frame_extensions(ANIM, 0), first);
-        assert_eq!(gif_frame_extensions(ANIM, 1), vec![(249, b"\0\x1e\0\0".to_vec())]);
-        assert_eq!(gif_frame_extensions(ANIM, 9), vec![]);
-        assert_eq!(gif_frame_extensions(&ANIM[..20], 0), vec![]);
-    }
 }

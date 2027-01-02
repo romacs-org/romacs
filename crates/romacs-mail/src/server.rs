@@ -24,13 +24,13 @@ use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
 pub use retire::lock_offline;
 use retire::{Retirement, Session};
 use search::{GivenUp, Searches, Slots};
-use waiting::Waiting;
+use waiting::{Waiting, accept_failed};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::io::{BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
@@ -331,7 +331,7 @@ pub fn start_server_with_rescan(
     let writer = writer::Writer::new(conn, Arc::clone(&shared));
     let writer_thread = thread::spawn(move || writer.run(writer_rx, rescan_interval));
     let accept_shared = Arc::clone(&shared);
-    let accept_thread = thread::spawn(move || accept_loop(&listener, early, &accept_shared));
+    let accept_thread = thread::spawn(move || accept_loop(early.into_iter().map(Ok).chain(listener.incoming()), &accept_shared, accept_failed));
     Ok(Some(ServerHandle {
         accept_thread,
         writer_thread,
@@ -375,14 +375,17 @@ fn ensure_socket_dir(socket_path: &Path) -> Result<(), MailError> {
     Ok(())
 }
 
-/// Serve `early` and every client until `closing`; those there are then.
-fn accept_loop(listener: &UnixListener, early: Vec<UnixStream>, shared: &Arc<SharedState>) -> Vec<Session> {
+/// Serve every client of `incoming` until `closing`; those there are then.
+/// `failed` waits, so look at `closing` again before each accept.
+fn accept_loop(
+    mut incoming: impl Iterator<Item = std::io::Result<UnixStream>>,
+    shared: &Arc<SharedState>,
+    failed: impl Fn(&std::io::Error),
+) -> Vec<Session> {
+    let open = || !shared.closing.load(Ordering::SeqCst);
     let mut sessions: Vec<Session> = Vec::new();
-    for stream in early.into_iter().map(Ok).chain(listener.incoming()) {
-        if shared.closing.load(Ordering::SeqCst) {
-            break;
-        }
-        let Ok(stream) = stream else { continue };
+    while open() && let Some(stream) = incoming.next() && open() {
+        let Ok(stream) = stream.inspect_err(&failed) else { continue };
         let Ok(served) = stream.try_clone() else { continue };
         let state = Arc::clone(shared);
         sessions.retain(|session| !session.thread.is_finished());

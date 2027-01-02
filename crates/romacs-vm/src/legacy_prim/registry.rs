@@ -192,7 +192,6 @@ legacy! {
     MinibufferWindow = "minibuffer-window", (0, Some(1));
     SetWindowMargins = "set-window-margins", (2, Some(3));
     SetWindowParameter = "set-window-parameter", (3, Some(3));
-    SetWindowPoint = "#:vm2-set-window-point", (2, Some(2));
     SetWindowStart = "set-window-start", (2, Some(3));
     WindowTotalHeight = "window-total-height", (0, Some(2));
     SplitWindowInternal = "split-window-internal", (4, Some(5));

@@ -217,9 +217,10 @@ jobs:
             grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
           done
           cargo test --locked -p romacs-vm-gui --lib -- --exact \
+            fonts::decodes::tests::rewritten_and_replaced_animations_start_new_sequences \
             native::pointer_tests::pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not \
             --test-threads=1 2>&1 | tee "$log"
-          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+          grep -Eq '^test result: ok\. 2 passed' "$log"
           cargo test --locked -p romacs-display-protocol --lib -- modifier_policy::
           cargo test --locked -p romacs-display-runtime --lib -- app_quit:: macos_app:: \
             render_thread::modifier_sides:: render_thread::bootstrap::composite_alpha_tests:: \

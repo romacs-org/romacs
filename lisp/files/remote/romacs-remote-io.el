@@ -92,18 +92,6 @@ missing, before the error.  Any other keeps its state: it may hold edits."
        (romacs-remote--set-visited file -1))
      (signal (car err) (cdr err)))))
 
-(defun romacs-remote--common-tail (old new head)
-  "How many characters OLD and NEW end with alike, past their first HEAD.
-Halving what is left to compare reads each character about once."
-  (let ((low 0) (high (- (min (length old) (length new)) head)))
-    (while (< low high)
-      (let ((middle (- high (/ (- high low) 2))))
-        (if (eq t (compare-strings old (- (length old) middle) (- (length old) low)
-                                   new (- (length new) middle) (- (length new) low)))
-            (setq low middle)
-          (setq high (1- middle)))))
-    low))
-
 (defun romacs-remote--replace-text (text)
   "Make TEXT the accessible text, as `insert-file-contents' does with REPLACE.
 Only what lies between their common head and tail changes, so markers and
@@ -113,7 +101,8 @@ Point inside the change keeps its relative place."
          (same (compare-strings old nil nil text nil nil)))
     (unless (eq same t)
       (let* ((head (1- (abs same)))
-             (tail (romacs-remote--common-tail old text head))
+             (tail (string-common-suffix-length
+                    old text (- (min (length old) (length text)) head)))
              (from (+ (point-min) head))
              (to (- (point-max) tail))
              (new (substring text head (- (length text) tail)))
