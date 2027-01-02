@@ -511,7 +511,7 @@ included, and a display pass ran after the last timer other than the
 loop's own."
   (and (romacs--redisplay-since-mark)
        ;; No timer ripe, ordinary or (while idle) idle, as the host's
-       ;; own pass chooses them (`romacs--timer-next').
+       ;; own pass chooses them.
        (not (eql (romacs--timer-delay) 0))
        (or (null display-stages--owed)
            (and (> (display-stages--passes) display-stages--owed)

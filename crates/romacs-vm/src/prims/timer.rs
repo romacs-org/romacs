@@ -183,33 +183,57 @@ enum Due {
     Never,
 }
 
-/// `timer_check_2`'s choice between ORDINARY and IDLE, each list's
-/// next timer and when it fires. An idle timer's time counts from the
-/// start of idleness, zero when Emacs is not idle.
-fn choose(cx: &Leaf<'_>, ordinary: Option<(Value, i64)>, idle: Option<(Value, i64)>) -> Due {
-    // (TIMER, ripe, distance from its clock) of each list's next timer,
-    // each clock read only for a list with one.
-    let head = |(timer, time): (Value, i64), clock: i64| (timer, time <= clock, clock.saturating_sub(time).saturating_abs());
-    let ordinary = ordinary.map(|first| head(first, now_nanos()));
-    let idle = idle.map(|first| head(first, cx.idle_since().map_or(0, |since| timer_nanos(since.elapsed().as_nanos().cast_signed()))));
-    let chosen = match (ordinary, idle) {
-        (None, None) => return Due::Never,
-        (Some(timer), None) | (None, Some(timer)) => timer,
-        (Some(ordinary), Some(idle)) => {
-            // The ripe one; of two ripe, the one ripe longest; of two
-            // waiting, the one due first.
-            let ordinary_first = if ordinary.1 == idle.1 {
-                if ordinary.1 { idle.2 < ordinary.2 } else { ordinary.2 < idle.2 }
-            } else {
-                ordinary.1
-            };
-            if ordinary_first { ordinary } else { idle }
-        }
-    };
-    match chosen {
-        (timer, true, _) => Due::Ripe(timer),
-        (_, false, distance) => Due::In(distance),
+/// A list's next timer, when it fires and what its clock reads, both in
+/// nanoseconds.
+#[derive(Clone, Copy)]
+struct Head {
+    timer: Value,
+    time: i64,
+    clock: i64,
+}
+
+impl Head {
+    fn ripe(self) -> bool {
+        self.time <= self.clock
     }
+
+    /// How far TIME is from CLOCK, either way.
+    fn distance(self) -> i64 {
+        self.clock.saturating_sub(self.time).saturating_abs()
+    }
+
+    fn due(self) -> Due {
+        if self.ripe() { Due::Ripe(self.timer) } else { Due::In(self.distance()) }
+    }
+}
+
+/// `timer_check_2`'s choice between each list's next timer: the ripe one; of
+/// two ripe, the one ripe longest; of two waiting, the one due first. The
+/// idle one wins a tie.
+fn choose(ordinary: Option<Head>, idle: Option<Head>) -> Due {
+    let (ordinary, idle) = match (ordinary, idle) {
+        (None, None) => return Due::Never,
+        (Some(head), None) | (None, Some(head)) => return head.due(),
+        (Some(ordinary), Some(idle)) => (ordinary, idle),
+    };
+    let ordinary_first = match (ordinary.ripe(), idle.ripe()) {
+        (true, true) => idle.distance() < ordinary.distance(),
+        (false, false) => ordinary.distance() < idle.distance(),
+        (ripe, _) => ripe,
+    };
+    if ordinary_first { ordinary.due() } else { idle.due() }
+}
+
+/// The choice now between ORDINARY and IDLE, each list's next timer and when
+/// it fires, each clock read only for a list with one. An idle timer's time
+/// counts from the start of idleness, zero when Emacs is not idle.
+fn choose_now(cx: &Leaf<'_>, ordinary: Option<(Value, i64)>, idle: Option<(Value, i64)>) -> Due {
+    let ordinary = ordinary.map(|(timer, time)| Head { timer, time, clock: now_nanos() });
+    let idle = idle.map(|(timer, time)| {
+        let clock = cx.idle_since().map_or(0, |since| timer_nanos(since.elapsed().as_nanos().cast_signed()));
+        Head { timer, time, clock }
+    });
+    choose(ordinary, idle)
 }
 
 /// Whether the idle timers are for the running turn's wait to run. One the
@@ -233,7 +257,7 @@ fn live_lists(cx: &mut Leaf<'_>, idle: bool) -> Result<(Value, Value), Fault> {
 fn choose_live(cx: &mut Leaf<'_>, timers: Value, idle_timers: Value) -> Due {
     let first = first_valid(cx, timers, false);
     let idle = first_valid(cx, idle_timers, true);
-    choose(cx, first, idle)
+    choose_now(cx, first, idle)
 }
 
 /// The nanoseconds until the next valid timer in the live lists is ripe,
@@ -269,17 +293,6 @@ fn timer_time(cx, timer: Value) -> Value {
     match decode_timer(cx, timer) {
         Some(nanos) => float_seconds(cx, nanos),
         None => Value::NIL,
-    }
-}}
-
-defsubr! { name = "romacs--timer-next", gnu = "keyboard.c:4763", effect = Reads,
-fn timer_next(cx, timers: Value, idle_timers: Value) {
-    // timer_check_2's choice of TIMERS and IDLE-TIMERS: the timer to run,
-    // a ripe one, else the seconds until the next becomes ripe, or nil if
-    // none is valid.
-    match choose(cx, earliest(cx, members(cx, timers)), earliest(cx, members(cx, idle_timers))) {
-        Due::Ripe(timer) => Ok(timer),
-        due => delay(cx, due),
     }
 }}
 
@@ -373,7 +386,7 @@ fn ran(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     }
     let mut saved = cx.step_vec(saved);
     let [ordinary, idle] = [false, true].map(|idle| next_in_pass(cx, &mut saved, idle));
-    match choose(cx, ordinary, idle) {
+    match choose_now(cx, ordinary, idle) {
         Due::Ripe(timer) => {
             if saved[COMPACTIONS] != Value::NIL { stamp(cx, &mut saved); }
             Ok(run(cx, timer, saved))
@@ -449,14 +462,6 @@ fn timer_stop_idle(cx) -> Value {
     Value::NIL
 }}
 
-defsubr! { name = "romacs--set-idle", gnu = "keyboard.c:4695", effect = Global,
-fn set_idle(cx, idle: Value) -> Value {
-    // The state timer_start_idle (IDLE non-nil) and timer_stop_idle set,
-    // with no idle timer rearmed.
-    cx.set_idle_since((idle != Value::NIL).then(crate::host::monotonic));
-    Value::NIL
-}}
-
 defsubr! { name = "internal-timer-start-idle", gnu = "timer.el:578", effect = Global,
 fn internal_timer_start_idle(cx) {
     // Mark all idle-time timers as once again candidates for running.
@@ -520,30 +525,66 @@ mod tests {
         vm
     }
 
-    /// `timer_check_2`'s choice: invalid and triggered timers are skipped, a
-    /// ripe one is returned to run, an ordinary timer and an idle one are
-    /// compared by ripeness and distance, and otherwise the seconds until
-    /// the next one fires.
+    /// `timer_check_2`'s choice at fixed clocks. A head is (TIME, CLOCK), the
+    /// ordinary timer is t and the idle one nil.
     #[test]
-    fn timer_next_chooses_as_timer_check_2() {
-        let mut vm = Vm::new();
-        // A timer.el vector TRIGGERED-P HIGH LOW USEC REPEAT FUNCTION ARGS IDLE PSECS, firing at SECONDS (relative to NOW).
-        vm.eval_source_raw("(defun at (seconds name &optional now) (let* ((s (+ (or now (float-time)) seconds)) (whole (floor s))) (vector nil (/ whole 65536) (% whole 65536) (floor (* 1e6 (- s whole))) nil name nil nil 0 nil)))").unwrap();
-        assert_eq!(printed(&mut vm, "(list (romacs--timer-next nil nil) (romacs--timer-next '(junk [1 2]) nil))"), "(nil nil)");
-        assert_eq!(printed(&mut vm, "(aref (romacs--timer-next (list 'junk (at -5 'past) (at 5 'later)) nil) 5)"), "past");
-        assert_eq!(printed(&mut vm, "(let ((ripe (at -5 'triggered))) (aset ripe 0 t) (aref (romacs--timer-next (list ripe (at -1 'next)) nil) 5))"), "next");
-        assert_eq!(printed(&mut vm, "(let ((wait (romacs--timer-next (list (at 30 'later)) nil))) (and (floatp wait) (< 29 wait 30.01)))"), "t");
-        // A repeating timer that ran is re-armed in place in timer_check's
-        // copy of the list; it must not hide the ripe timer behind it.
-        assert_eq!(printed(&mut vm, "(aref (romacs--timer-next (list (at 0.4 'rearmed) (at -0.1 'ripe)) nil) 5)"), "ripe");
-        // Not idle: idle timers count from zero idleness, so one due at
-        // 0 s of idleness is ripe and one due at 10 s is not.
-        assert_eq!(printed(&mut vm, "(aref (romacs--timer-next (list (at 60 'ordinary)) (list (vector nil 0 0 0 nil 'idle nil t 0 nil))) 5)"), "idle");
-        assert_eq!(printed(&mut vm, "(let ((wait (romacs--timer-next (list (at 60 'ordinary)) (list (vector nil 0 10 0 nil 'idle nil t 0 nil))))) (and (floatp wait) (< 9.9 wait 10.01)))"), "t");
-        // Both ripe: the one ripe longest runs first.
-        assert_eq!(printed(&mut vm, "(aref (romacs--timer-next (list (at -1 'ordinary)) (list (vector nil 0 0 0 nil 'idle nil t 0 nil))) 5)"), "ordinary");
-        assert_eq!(printed(&mut vm, "(romacs--timer-time (at 0 'x 1000.5))"), "1000.5");
+    fn the_choice_follows_ripeness_then_distance_and_the_idle_timer_wins_ties() {
+        use super::{Due, Head, Value};
+
+        let chosen = |ordinary: Option<(i64, i64)>, idle: Option<(i64, i64)>| {
+            let head = |timer| move |(time, clock)| Head { timer, time, clock };
+            match super::choose(ordinary.map(head(Value::TRUE)), idle.map(head(Value::NIL))) {
+                Due::Ripe(timer) if timer == Value::TRUE => "ordinary".to_owned(),
+                Due::Ripe(_) => "idle".to_owned(),
+                Due::In(nanos) => nanos.to_string(),
+                Due::Never => "never".to_owned(),
+            }
+        };
+        for (ordinary, idle, expected) in [
+            (None, None, "never"),
+            (Some((5, 5)), None, "ordinary"),
+            (None, Some((0, 0)), "idle"),
+            (None, Some((10, 0)), "10"),
+            // Both ripe: the one ripe longest, the idle one at a tie.
+            (Some((90, 100)), Some((0, 9)), "ordinary"),
+            (Some((91, 100)), Some((0, 10)), "idle"),
+            (Some((90, 100)), Some((0, 10)), "idle"),
+            // One ripe, however near the other is.
+            (Some((0, 100)), Some((11, 10)), "ordinary"),
+            (Some((101, 100)), Some((0, 100)), "idle"),
+            // Both waiting: the one due first.
+            (Some((103, 100)), Some((14, 10)), "3"),
+            (Some((105, 100)), Some((14, 10)), "4"),
+            (Some((104, 100)), Some((14, 10)), "4"),
+            // Distances saturate.
+            (Some((i64::MAX, i64::MIN)), None, "9223372036854775807"),
+            (Some((i64::MIN, i64::MAX)), Some((0, i64::MAX)), "idle"),
+            (Some((i64::MIN, i64::MAX)), Some((1, i64::MAX)), "ordinary"),
+        ] {
+            assert_eq!(chosen(ordinary, idle), expected, "{ordinary:?} {idle:?}");
+        }
+    }
+
+    /// Lists with no valid timer have no next one, and a time is read as
+    /// `decode_timer` reads it.
+    #[test]
+    fn invalid_timers_have_no_time() {
+        let mut vm = timers_vm();
+        printed(&mut vm, "(setq timer-list (list 'junk [1 2] [t 0 1 0 nil x nil nil 0 nil]))");
+        assert_eq!(printed(&mut vm, "(list (romacs--timer-delay) (romacs--timer-check) romacs--timers-run)"), "(nil nil 0)");
+        assert_eq!(printed(&mut vm, "(romacs--timer-time [nil 0 1000 500000 nil x nil nil 0 nil])"), "1000.5");
         assert_eq!(printed(&mut vm, "(romacs--timer-time [t 0 1 0 nil x nil nil 0 nil])"), "nil");
+    }
+
+    /// A timer that ends idleness leaves the pass its idle timers, whose
+    /// time then counts from zero idleness.
+    #[test]
+    fn a_pass_whose_timer_ends_idleness_counts_from_zero() {
+        let mut vm = timers_vm();
+        printed(&mut vm, "(setq timer-list (list (at -1 (lambda () (push 'stop ran) (romacs--timer-stop-idle))) (at 60 #'ignore))
+                                 timer-idle-list (list (at 0 (lambda () (push 'idle ran)) nil t) (at 10 #'ignore nil t)))
+                          (romacs--timer-start-idle)");
+        assert_eq!(printed(&mut vm, "(list (romacs--timer-check) (reverse ran))"), "(10.0 (stop idle))");
     }
 
     /// `timer--activate`'s insertion: a new timer goes before the first
@@ -669,27 +710,30 @@ mod tests {
         assert_eq!(printed(&mut vm, "(list (romacs--timer-check) ran)"), "(nil (original))");
     }
 
-    /// A list with a member no index orders is walked instead, its copy
-    /// rooted and its members in their order: junk and triggered timers are
-    /// passed over, and one rearmed in its place hides no ripe one behind it.
+    /// Triggered timers are passed over, and one rearmed in its place hides
+    /// no ripe one behind it, across a moving collection. A list with a
+    /// member no index orders is walked instead, its junk passed over.
     #[test]
-    fn a_pass_over_lists_with_no_index_runs_their_ripe_timers() {
-        let mut vm = timers_vm();
-        vm.set_gc_moving(true);
-        printed(&mut vm, "(setq again (at -5 (lambda () (push 'again ran) (aset again 1 (1+ (aref again 1))) (aset again 0 nil) (garbage-collect)))
-                                 over (at -9 (lambda () (push 'over ran)))
-                                 timer-list (list 'junk [1 2] over again (at -1 (lambda () (push 'behind ran))))
-                                 timer-idle-list (list 'junk (at 0 (lambda () (push 'idle ran)) nil t)))
-                          (aset over 0 t)
-                          (romacs--timer-start-idle)");
-        assert_eq!(printed(&mut vm, "(let ((check (romacs--timer-check))) (list (< 65000 check 65537) (reverse ran)))"), "(t (again behind idle))");
+    fn a_pass_runs_ripe_timers_past_triggered_and_rearmed_ones() {
+        for junk in ["", "'junk [1 2]"] {
+            let mut vm = timers_vm();
+            vm.set_gc_moving(true);
+            printed(&mut vm, &format!("(setq again (at -5 (lambda () (push 'again ran) (aset again 1 (1+ (aref again 1))) (aset again 0 nil) (garbage-collect)))
+                                     over (at -9 (lambda () (push 'over ran)))
+                                     timer-list (list {junk} over again (at -1 (lambda () (push 'behind ran))))
+                                     timer-idle-list (list {junk} (at 0 (lambda () (push 'idle ran)) nil t)))
+                              (aset over 0 t)
+                              (romacs--timer-start-idle)"));
+            assert_eq!(printed(&mut vm, "(let ((check (romacs--timer-check))) (list (< 65000 check 65537) (reverse ran)))"), "(t (again behind idle))", "{junk}");
+        }
     }
 
-    /// Hosts run the idle pass through `romacs--idle-round'.
+    /// Hosts run the idle pass through `romacs--idle-round', and no primitive
+    /// is there for tests alone.
     #[test]
-    fn a_fresh_vm_has_no_second_idle_pass() {
+    fn a_fresh_vm_has_no_timer_primitive_without_a_caller() {
         let mut vm = timers_vm();
-        assert_eq!(printed(&mut vm, "(list (fboundp 'romacs--timer-check) (fboundp 'romacs--timer-check-idle))"), "(t nil)");
+        assert_eq!(printed(&mut vm, "(mapcar #'fboundp '(romacs--timer-check romacs--timer-check-idle romacs--timer-next romacs--set-idle))"), "(t nil nil nil)");
     }
 
     #[test]
