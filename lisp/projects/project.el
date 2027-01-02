@@ -2224,17 +2224,13 @@ With some possible metadata (to be decided).")
                 (inhibit-message t))
       (project--delete-zombie-projects pred))))
 
-(defun project--write-project-list ()
-  "Save `project--list' in `project-list-file'."
+(defun project--save-project-list ()
+  "Save `project--list' in `project-list-file' as it is."
   (let ((filename project-list-file))
     (with-temp-buffer
       (insert ";;; -*- lisp-data -*-\n")
       (let ((print-length nil)
             (print-level nil))
-        (when-let* ((pred (alist-get 'list-write project-prune-zombie-projects))
-                    ((consp project--list))
-                    (inhibit-message t))
-          (project--delete-zombie-projects pred))
         (pp (mapcar (lambda (elem)
                       (let ((name (car elem)))
                         (list (if (file-remote-p name) name
@@ -2242,6 +2238,14 @@ With some possible metadata (to be decided).")
                     project--list)
             (current-buffer)))
       (write-region nil nil filename nil 'silent))))
+
+(defun project--write-project-list ()
+  "Save `project--list' in `project-list-file'.
+First forget the projects `project-prune-zombie-projects' says to."
+  (let ((zombies (project--list-write-zombies))
+        (inhibit-message t))
+    (project--drop-entries zombies))
+  (project--save-project-list))
 
 (defun project--remember-dir (root &optional no-write stable)
   "Add project root ROOT to the front of the project list.
@@ -2514,21 +2518,70 @@ Return the number of detected projects."
                          count) count))
     count))
 
+;; Checking a project can wait, and another turn can then change the list.
+;; So first choose the entries to remove, and only then drop them from the
+;; list as it has become.  A quit while choosing changes nothing.
+
+(defun project--entries-matching (predicate)
+  "The entries of `project--list' whose root directory satisfies PREDICATE."
+  (project--ensure-read-project-list)
+  (seq-filter (lambda (entry) (funcall predicate (car entry)))
+              (copy-sequence project--list)))
+
+(defun project--zombies (entries)
+  "Those of ENTRIES whose project is gone, or that the user gives up.
+Ask about each project that cannot be reached."
+  (defvar tramp-error-show-message-timeout)
+  (let (tramp-error-show-message-timeout)
+    (seq-filter (lambda (entry)
+                  (condition-case-unless-debug nil
+                      (not (file-exists-p (car entry)))
+                    (file-error
+                     (yes-or-no-p
+                      (format "Forget unreachable project `%s'? "
+                              (car entry))))))
+                entries)))
+
+(defun project--list-write-zombies (&optional checked)
+  "The entries to forget before saving the project list.
+Leave out the entries CHECKED, which the caller has dealt with."
+  (when-let* ((pred (alist-get 'list-write project-prune-zombie-projects))
+              ((consp project--list))
+              (inhibit-message t))
+    (project--zombies (seq-difference (project--entries-matching pred)
+                                      checked #'eq))))
+
+(defun project--drop-entries (entries)
+  "Remove ENTRIES from `project--list', and return those it still had.
+Entries compare by `eq': a project remembered anew since ENTRIES were
+chosen has a new entry, and stays."
+  (let ((dropped (seq-intersection project--list entries #'eq)))
+    (when dropped
+      (setq project--list (seq-difference project--list dropped #'eq))
+      (pcase-dolist (`(,root) dropped)
+        (message "Project `%s' removed from known projects" root)))
+    dropped))
+
+(defun project--forget-entries (entries &optional checked)
+  "Remove ENTRIES from the project list, and save it once if that changed it.
+CHECKED, by default ENTRIES, are those the save need not check again.
+Return the number of ENTRIES removed."
+  (if (null entries)
+      0
+    (let* ((zombies (project--list-write-zombies (or checked entries)))
+           (dropped (project--drop-entries entries))
+           (pruned (let ((inhibit-message t))
+                     (project--drop-entries zombies))))
+      (when (or dropped pruned)
+        (project--save-project-list))
+      (length dropped))))
+
 (defun project--delete-zombie-projects (predicate)
   "Helper function used by `project-forget-zombie-projects'.
 PREDICATE can be a function with 1 argument which determines which
 projects should be deleted."
-  (defvar tramp-error-show-message-timeout)
-  (let (tramp-error-show-message-timeout)
-    (dolist (proj (project-known-project-roots))
-      (when (and (funcall (or predicate #'identity) proj)
-                 (condition-case-unless-debug nil
-                     (not (file-exists-p proj))
-                   (file-error
-                    (yes-or-no-p
-                     (format "Forget unreachable project `%s'? "
-                             proj)))))
-        (project-forget-project proj)))))
+  (let ((checked (project--entries-matching (or predicate #'identity))))
+    (project--forget-entries (project--zombies checked) checked)))
 
 (defun project-forget-zombie-projects (&optional interactive)
   "Forget all known projects that don't exist any more."
@@ -2547,19 +2600,14 @@ Display a message at the end summarizing what was forgotten.
 Return the number of forgotten projects."
   (interactive "DDirectory: \nP")
   (project--clear-cache)
-  (let ((count 0))
-    (if recursive
-        (dolist (proj (project-known-project-roots))
-          (when (file-in-directory-p proj dir)
-            (project-forget-project proj)
-            (setq count (1+ count))))
-      (dolist (proj (project-known-project-roots))
-        (when (file-equal-p (file-name-directory proj) dir)
-          (project-forget-project proj)
-          (setq count (1+ count)))))
+  (let ((count (project--forget-entries
+                (project--entries-matching
+                 (if recursive
+                     (lambda (root) (file-in-directory-p root dir))
+                   (lambda (root)
+                     (file-equal-p (file-name-directory root) dir)))))))
     (if (zerop count)
         (message "No projects were forgotten")
-      (project--write-project-list)
       (message (ngettext "%d project was forgotten"
                          "%d projects were forgotten"
                          count) count))
