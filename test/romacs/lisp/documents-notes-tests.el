@@ -161,13 +161,13 @@
   (documents-notes-tests--with-store
     (documents-store-know "book" "/book" nil)
     (documents-store-know "moved" "/moved" nil)
-    (documents-store-add-note "book" 1 :note "mine")
+    (documents-store-add-note "book" 1 :note "mine" :author "first")
     (documents-store-edit-note "book" (car (documents-store-notes "book")) "edited" "agent")
     (sqlite-execute (documents-store--database) "UPDATE notes SET document='moved' WHERE document='book'")
     (let ((live (car (documents-store-notes "moved"))))
       (should (equal "agent" (plist-get live :author)))
-      (should (equal '("mine" "edited")
-                     (mapcar (lambda (n) (plist-get n :note))
+      (should (equal '(("mine" "first") ("edited" "agent"))
+                     (mapcar (lambda (n) (list (plist-get n :note) (plist-get n :author)))
                              (documents-store-note-versions "moved" live)))))))
 
 (ert-deftest documents-notes-orphan-and-missing-path-survive-upgrade ()
