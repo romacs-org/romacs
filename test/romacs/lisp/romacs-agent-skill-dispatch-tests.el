@@ -9,8 +9,7 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-composer)
-  (require 'romacs-agent-complete)
-  (require 'romacs-agent-complete-skills))
+  (require 'romacs-agent-complete))
 
 (defun romacs-agent-skill-test--fixtures (root)
   (dolist (folder '(".claude/skills/3d-art" ".agents/skills/3d-art"))

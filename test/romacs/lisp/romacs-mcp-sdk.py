@@ -27,7 +27,7 @@ async def exercise(relay, socket, env, pid, rows, output):
                 initialized = await session.initialize()
                 rows.append({"name": "sdk-legacy-initialize", "pass": initialized.protocolVersion == "2025-11-25", "observed": initialized.model_dump(mode="json", by_alias=True)})
                 listed = await session.list_tools()
-                rows.append({"name": "sdk-discovery", "pass": len(listed.tools) == 9, "observed": listed.model_dump(mode="json", by_alias=True)})
+                rows.append({"name": "sdk-discovery", "pass": len(listed.tools) == 3, "observed": listed.model_dump(mode="json", by_alias=True)})
 
                 async def tool(name, args, data=False):
                     result = await session.call_tool(name, args)
@@ -48,19 +48,12 @@ async def exercise(relay, socket, env, pid, rows, output):
                              and progress_result["content"][0]["text"] == "42", "observed": progress_result})
                 assert rows[-1]["pass"], progressed
                 await tool("romacs_eval", {"instance": instance, "code": '(switch-to-buffer (get-buffer-create "*SDK study*")) (insert "learner") (goto-char 2) (setq sdk-study (list (selected-window) (window-buffer) (point) (window-start) (buffer-string) buffer-undo-list))'})
-                claim = await tool("romacs_companion_claim", {"instance": instance}, True)
-                edit = {"instance": instance, "operationId": "sdk-edit", "handle": claim["handle"], "tick": claim["tick"], "start": 1, "end": 1, "text": "SDK Ελλάδα\n"}
-                receipt = await tool("romacs_companion_edit", edit, True)
-                assert receipt["status"] == "succeeded"
-                assert receipt == await tool("romacs_companion_receipt", {"instance": instance, "operationId": "sdk-edit"}, True)
-                state = await tool("romacs_companion_read", {"instance": instance, "handle": claim["handle"]}, True)
-                assert state["text"] == edit["text"]
-                await tool("romacs_companion_undo", {"instance": instance, "handle": claim["handle"], "tick": state["tick"]}, True)
-                after = await tool("romacs_companion_read", {"instance": instance, "handle": claim["handle"]}, True)
-                assert after["text"] == ""
+                await tool("romacs_eval", {"instance": instance, "code": '(progn (require \'romacs-mcp-editor) (romacs-mcp-enable-editor-tools) (with-current-buffer (get-buffer-create "*SDK target*") (erase-buffer) (insert "SDK Ελλάδα\\n")))'})
+                readback = await tool("romacs_buffer_read", {"instance": instance, "name": "*SDK target*", "start": 1, "maxChars": 64}, True)
+                assert readback["text"] == "SDK Ελλάδα\n"
                 preserved = await tool("romacs_eval", {"instance": instance, "code": '(with-current-buffer (window-buffer (selected-window)) (equal sdk-study (list (selected-window) (window-buffer) (point) (window-start) (buffer-string) buffer-undo-list)))'})
                 assert preserved == "t"
-                rows.append({"name": "sdk-native-companion-study-journey", "pass": True})
+                rows.append({"name": "sdk-native-editor-study-journey", "pass": True})
     return instance
 
 
@@ -75,7 +68,7 @@ def run(output):
     env = {"HOME": str(root/"home"), "XDG_RUNTIME_DIR": str(root/"run"), "TMPDIR": str(root), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "RUST_LOG": "error"}
     env.update({"XDG_"+name.upper()+"_HOME": str(root/name) for name in ("cache", "config", "state", "data")})
     socket = root/"run/mcp"
-    command = [str(executable), "-Q", "--fg-daemon=native-mcp-sdk", "-L", str(repo/"lisp/agents"), "--eval", f'(setq server-socket-dir {json.dumps(str(root/"run"))})', "--eval", '(progn (require \'romacs-mcp-companion) (romacs-mcp-enable-companion-tools))', "--eval", f'(romacs-mcp-start {json.dumps(str(socket))})']
+    command = [str(executable), "-Q", "--fg-daemon=native-mcp-sdk", "-L", str(repo/"lisp/agents"), "--eval", f'(setq server-socket-dir {json.dumps(str(root/"run"))})', "--eval", "(require 'romacs-mcp)", "--eval", f'(romacs-mcp-start {json.dumps(str(socket))})']
     output.mkdir(parents=True, exist_ok=True)
     log = (output/"daemon.log").open("w")
     rows = []
