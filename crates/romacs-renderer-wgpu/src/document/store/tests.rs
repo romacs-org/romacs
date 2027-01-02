@@ -561,6 +561,26 @@ fn a_view_draws_again_on_the_renderer_after_a_loss() {
 }
 
 #[test]
+fn the_last_view_releases_queued_and_late_openings_without_another_frame() {
+    let mut store = DocumentStore::default();
+    for late in [true, false] {
+        store.create(1, (600, 800));
+        let sender = store.sender();
+        let book = source(1);
+        let weak = Arc::downgrade(&book);
+        let reply = Message::Opened(1, Ok(opening(book, 1)));
+        if late {
+            store.free(1, None);
+            let _ = sender.send(reply);
+        } else {
+            sender.send(reply).unwrap();
+            store.free(1, None);
+        }
+        assert!(weak.upgrade().is_none(), "opening still held, late={late}");
+    }
+}
+
+#[test]
 fn free_cancels_and_releases_the_target() {
     let (mut store, _, mut host, _) = opened(3);
     store.free(1, Some(&mut host));

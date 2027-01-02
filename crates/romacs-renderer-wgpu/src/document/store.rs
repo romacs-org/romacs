@@ -429,6 +429,11 @@ impl DocumentStore {
     pub fn free(&mut self, id: u32, host: Option<&mut dyn DocumentGpuHost>) {
         if let Some(doc) = self.docs.remove(&id) {
             doc.asked.values().for_each(|pending| pending.cancel());
+            if self.docs.is_empty() {
+                // An empty store is never serviced. Drop queued replies and
+                // disconnect outstanding workers before their openings arrive.
+                (self.sender.channel, self.receiver) = channel();
+            }
         }
         if let Some(host) = host {
             host.document_free(id);
