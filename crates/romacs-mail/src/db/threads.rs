@@ -3,7 +3,7 @@
 use crate::db::disjoint_set::DisjointSet;
 use crate::db::name;
 use crate::model::{EXCLUDED_TAGS, MailError};
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Recompute `messages.thread_id` for all messages via union-find over
@@ -373,6 +373,23 @@ fn write_thread_rollup(
     Ok(())
 }
 
+/// The thread of the other messages that link to `target`, which no message is.
+/// They are all in one, so as in [`link_references`] one stands for them, and
+/// `msg_db_id` does when there is no other.
+fn thread_missing(tx: &Connection, target: &str, msg_db_id: i64) -> Result<Option<i64>, MailError> {
+    let mut sibling = tx.prepare_cached(
+        "SELECT m.thread_id
+         FROM message_refs r
+         JOIN messages m ON m.id = r.message_id
+         WHERE r.ref_mid = ?1 AND m.id != ?2 LIMIT 1",
+    )?;
+    let thread = sibling.query_row(params![target, msg_db_id], |r| r.get(0)).optional()?;
+    if thread.is_none() {
+        save_dangling_refs(tx, &[(target.to_owned(), msg_db_id)])?;
+    }
+    Ok(thread)
+}
+
 /// Resolve thread id for a newly inserted message in incremental mode, merging threads if needed.
 /// Returns `(assigned_thread_id, merged_old_thread_ids)`.
 ///
@@ -394,9 +411,6 @@ pub fn resolve_incremental_thread(
          JOIN messages m ON m.id = r.message_id
          WHERE r.ref_mid = ?1 AND m.id != ?2",
     )?;
-    let mut ins_ref = tx.prepare_cached(
-        "INSERT OR IGNORE INTO message_refs (ref_mid, message_id) VALUES (?1, ?2)",
-    )?;
     for target in in_reply_to.iter().chain(references.iter()) {
         if target.is_empty() {
             continue;
@@ -404,11 +418,7 @@ pub fn resolve_incremental_thread(
         if let Some((_, thread)) = name::mails_with_id(tx, target)?.first() {
             linked_threads.push(*thread);
         } else {
-            let siblings = by_ref.query_map(params![target, msg_db_id], |r| r.get::<_, i64>(0))?;
-            for tid in siblings {
-                linked_threads.push(tid?);
-            }
-            ins_ref.execute(params![target, msg_db_id])?;
+            linked_threads.extend(thread_missing(tx, target, msg_db_id)?);
         }
     }
     let children = by_ref.query_map(params![message_id, msg_db_id], |r| r.get::<_, i64>(0))?;
