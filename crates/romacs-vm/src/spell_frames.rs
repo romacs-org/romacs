@@ -603,8 +603,8 @@ mod tests {
 
     /// Two windows, the second showing OTHER.
     fn beside(other: &str) -> String {
-        format!(r#"(set-window-new-pixel (selected-window) 288)
-            (set-window-buffer (split-window-internal (selected-window) 288 nil 0.5) {other})"#)
+        format!(r"(set-window-new-pixel (selected-window) 288)
+            (set-window-buffer (split-window-internal (selected-window) 288 nil 0.5) {other})")
     }
 
     /// A dictionary that is not UTF-8 is told once for a text two buffers
@@ -663,6 +663,32 @@ mod tests {
         assert!(s.settle_shown());
         assert_eq!(s.errors(), [6..10, 11..15], "its first line is checked again");
         assert!(s.vm.take_spell_notices().is_empty());
+    }
+
+    /// Of two broken dictionaries one is repaired. A request that reads it
+    /// again still fails for the other, and the words shown all along are
+    /// checked with the one that now loads.
+    #[test]
+    fn a_request_that_still_fails_has_the_repaired_dictionary_mark_the_text() {
+        for (name, form) in [("suggest", r#"(romacs-spell-suggest "helo")"#), ("misspelled", r#"(romacs-spell-misspelled "helo")"#)] {
+            let mut s = Session::new(&format!("partial-{name}"), r#"(insert "hello qwzx\n") (goto-char 1)"#);
+            let [aff, dic, other] = ["t.aff", "t.dic", "u.dic"].map(|file| s.dir.join(file).display().to_string());
+            s.dictionary(true);
+            std::fs::copy(&dic, &other).expect("broken too");
+            s.vm.eval_source_raw(&format!(r#"(romacs-spell-set-languages (list (list "t" {aff:?} {dic:?} nil) (list "u" {aff:?} {other:?} nil)))"#))
+                .expect("choose");
+            s.shown(0);
+            assert!(!s.settle_shown());
+            assert_eq!(s.vm.take_spell_notices().len(), 1, "{name}");
+
+            s.dictionary(false);
+            let error = s.vm.eval_source(form).and_then(crate::Local::display).expect_err("one is still broken");
+            assert!(error.contains("u.dic") && !error.contains("t.dic"), "{name}: {error}");
+            s.shown(0);
+            assert!(s.settle_shown(), "{name}: the settled words are checked again");
+            assert_eq!(s.errors(), [6..10], "{name}");
+            assert!(s.vm.take_spell_notices().is_empty(), "{name}: the error told what is left");
+        }
     }
 
     /// One answer can hold both: marks from the dictionary that loaded, and

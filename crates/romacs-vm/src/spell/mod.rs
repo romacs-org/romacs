@@ -84,10 +84,24 @@ impl SpellText {
         !std::mem::take(&mut self.problems).is_empty() && self.marks.reset()
     }
 
-    /// LANGUAGES all loaded for another request: if they are this text's,
-    /// what it checked without one is checked again. Whether marks went away.
-    pub(crate) fn loaded(&mut self, languages: &[Language]) -> bool {
-        self.on() && self.languages == languages && self.retry()
+    /// Another request just loaded LANGUAGES, and told PROBLEMS, those left:
+    /// if they are this text's, what it checked with one that is gone is
+    /// checked again. The check out may have failed before that, so its
+    /// answer is not waited for. Whether marks went away.
+    pub(crate) fn reconcile(&mut self, languages: &[Language], problems: &[String]) -> bool {
+        if !self.on() || self.languages != languages { return false; }
+        self.out = None;
+        let recovered = self.learn(problems.to_vec());
+        self.untold = false;
+        recovered && self.marks.reset()
+    }
+
+    /// PROBLEMS are the dictionaries' now: whether one they had is gone.
+    fn learn(&mut self, problems: Vec<String>) -> bool {
+        let old = std::mem::replace(&mut self.problems, problems);
+        let new = self.problems.iter().any(|problem| !old.contains(problem));
+        self.untold = new || (self.untold && !self.problems.is_empty());
+        old.iter().any(|problem| !self.problems.contains(problem))
     }
 
     /// The problems of the last check, if one is new since this was asked.
@@ -133,10 +147,7 @@ impl SpellText {
         let Some(answer) = service::take(slot) else { return ControlFlow::Break(false) };
         let id = *id;
         self.out = None;
-        let old = std::mem::replace(&mut self.problems, answer.problems);
-        let new = self.problems.iter().any(|problem| !old.contains(problem));
-        self.untold = new || (self.untold && !self.problems.is_empty());
-        if old.iter().any(|problem| !self.problems.contains(problem)) { return ControlFlow::Break(self.marks.reset()); }
+        if self.learn(answer.problems) { return ControlFlow::Break(self.marks.reset()); }
         ControlFlow::Continue(Delivery { id, errors: answer.errors })
     }
 

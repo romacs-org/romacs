@@ -32,8 +32,9 @@ impl CommandLoop<'_> {
         // Pixels landed, a parse a window waits on did, a spell check
         // changed what a window marks, a publication left images to
         // send, or the renderer lost its images (a device reset woke
-        // this wait): paint again.
-        if vm.land_images()? || vm.land_treesit() || vm.land_spell() || self.session.images.borrow().behind(sender.as_ref()) { self.view.presentation.changed(); }
+        // this wait): paint again. Each lands whatever the others did.
+        let (images, parsed, spelled) = (vm.land_images()?, vm.land_treesit(), vm.land_spell());
+        if images || parsed || spelled || self.session.images.borrow().behind(sender.as_ref()) { self.view.presentation.changed(); }
         tell_spell_problems(vm);
         let redraw = self.view.presentation.after_batch(host.borrow().roots.independent()) && host.borrow().can_paint();
         if redraw {

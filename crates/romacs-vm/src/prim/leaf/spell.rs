@@ -57,18 +57,18 @@ impl Leaf<'_> {
 
     /// TEXTS checked against LANGUAGES, waiting for the thread; an error
     /// when their dictionaries failed to load. Those that failed before are
-    /// loaded again, and the current buffer's marks follow if they now load.
-    fn spell_check_now(&mut self, languages: Vec<Language>, texts: Vec<String>) -> R<service::Checked> {
+    /// loaded again, and the current buffer's text follows those that now
+    /// load, even if another still fails.
+    fn spell_check_now(&mut self, languages: &[Language], texts: Vec<String>) -> R<service::Checked> {
         let (wake, arrived) = service::arrival(None);
-        service::retry(&languages);
-        let slot = service::check(service::Job { languages: languages.clone(), spans: texts }, Some(wake));
+        service::retry(languages);
+        let slot = service::check(service::Job { languages: languages.to_vec(), spans: texts }, Some(wake));
         self.spell_wait(&arrived)?;
         let checked = service::take(&slot).unwrap_or_default();
-        if !checked.problems.is_empty() { return Err(Fault::Error(checked.problems.join("; "))); }
         let buffer = self.current_buffer()?;
-        let changed = self.vm.spell_text(buffer).is_some_and(|text| text.spell.borrow_mut().loaded(&languages));
+        let changed = self.vm.spell_text(buffer).is_some_and(|text| text.spell.borrow_mut().reconcile(languages, &checked.problems));
         if changed { self.vm.spell_marks_changed(buffer); }
-        Ok(checked)
+        if checked.problems.is_empty() { Ok(checked) } else { Err(Fault::Error(checked.problems.join("; "))) }
     }
 
     /// Check BUFFER against LANGUAGES from now on; nil turns checking off.
@@ -141,7 +141,7 @@ impl Leaf<'_> {
     pub(crate) fn spell_suggest(&mut self, word: Value, languages: Value) -> R<Value> {
         let text = self.spell_string(word)?;
         let languages = self.spell_languages_or_buffers(languages)?;
-        let checked = self.spell_check_now(languages.clone(), vec![text.clone()])?;
+        let checked = self.spell_check_now(&languages, vec![text.clone()])?;
         if checked.errors.iter().all(Vec::is_empty) { return Ok(Value::TRUE); }
         let found = self.spell_wait(&service::suggestions(languages, text))?.unwrap_or_default();
         Ok(found.into_iter().rev().fold(Value::NIL, |tail, s| {
@@ -156,7 +156,7 @@ impl Leaf<'_> {
         let text = self.spell_string(string)?;
         let languages = self.spell_languages_or_buffers(languages)?;
         if languages.is_empty() { return Ok(Value::NIL); }
-        let errors = self.spell_check_now(languages, vec![text])?.errors.into_iter().next().unwrap_or_default();
+        let errors = self.spell_check_now(&languages, vec![text])?.errors.into_iter().next().unwrap_or_default();
         errors.into_iter().rev().try_fold(Value::NIL, |tail, r| {
             let pair = self.cons(offset(r.start)?, offset(r.end)?);
             Ok(self.cons(pair, tail))
